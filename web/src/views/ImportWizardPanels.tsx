@@ -448,6 +448,7 @@ export function CloudImportPanel({
 
       {isMicrosoftService ? (
         <div
+          role="presentation"
           className={`io-panel ${oauthState === 'pending' ? 'io-oauth' : ''}`}
           data-testid="io-import-oauth-card"
           onKeyDown={(e) => {
@@ -630,8 +631,6 @@ export function CloudImportPanel({
                     <EmptyState message={t('settingsIoOneNoteEmpty')} />
                   ) : (
                     <ul
-                      role="listbox"
-                      aria-multiselectable="true"
                       className="io-onenote-list"
                       data-testid="io-import-onenote-list"
                     >
@@ -870,7 +869,7 @@ export function ImportCsvMappingPanel({
   onChange,
   onValidationChange,
 }: ImportCsvMappingProps) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   // Rust reads `mode` as a string and imports anything but `table` as pages.
   const mode: 'pages' | 'table' = options.mode === 'table' ? 'table' : 'pages';
   const columns = analysis?.columns ?? [];
@@ -920,7 +919,10 @@ export function ImportCsvMappingPanel({
         <span>{t('settingsIoCsvPanelTitle')}</span>
         {analysis ? (
           <span className="voice-meta">
-            {t('settingsIoCsvStats', { rows: analysis.rowCount, cols: analysis.columns.length })}
+            {t('settingsIoCsvStats', {
+              rows: tp('countRows', analysis.rowCount),
+              cols: tp('countColumns', analysis.columns.length),
+            })}
           </span>
         ) : null}
       </div>
@@ -1218,10 +1220,7 @@ export function ImportCsvMappingPanel({
             <div className="io-panel__head">
               <span>{t('settingsIoCsvPreviewTitle')}</span>
               <span className="voice-meta">
-                {t('settingsIoCsvPreviewCaption', {
-                  shown: Math.min(8, analysis.rows.length),
-                  total: analysis.rowCount,
-                })}
+                {tp('settingsIoCsvPreviewCaption', analysis.rowCount, { shown: Math.min(8, analysis.rows.length) })}
               </span>
             </div>
             <div className="io-table-wrap" aria-busy={analyzing ? 'true' : undefined}>
@@ -1288,6 +1287,7 @@ export function ImportPreviewPanel({
   }, []);
 
   return (
+    // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a dialog or alert handles its own keys (Escape, Tab, Enter); eslint-plugin-jsx-a11y allows key handlers on them by default, oxlint does not
     <div
       className="io-panel"
       data-testid="io-import-preview"
@@ -1420,7 +1420,7 @@ export function WasmImportDropzone({
   onChange,
   disabled = false,
 }: WasmImportDropzoneProps) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [dragging, setDragging] = useState(false);
   const [rejectedCount, setRejectedCount] = useState(0);
@@ -1540,7 +1540,7 @@ export function WasmImportDropzone({
       {rejectedCount > 0 ? (
         <div className="io-banner--warning" role="status">
           <AlertTriangle size={14} aria-hidden="true" />
-          <span>{t('settingsIoDropzoneRejected', { count: rejectedCount })}</span>
+          <span>{tp('settingsIoDropzoneRejected', rejectedCount)}</span>
         </div>
       ) : null}
     </div>

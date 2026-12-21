@@ -784,7 +784,7 @@ describe('ImageLightbox closing', () => {
   it('does not pass its clicks on to the view that opened it', () => {
     const onViewClick = vi.fn();
     render(
-      <div onClick={onViewClick} onPointerDown={onViewClick}>
+      <div role="presentation" onClick={onViewClick} onPointerDown={onViewClick}>
         <ImageLightbox images={PHOTOS} initialIndex={0} onClose={() => {}} />
       </div>,
     );

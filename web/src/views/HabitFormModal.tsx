@@ -386,7 +386,9 @@ export function HabitFormModal({
                   />
                   <datalist id="habit-form-unit-hints">
                     {UNIT_HINTS.map((hint) => (
-                      <option key={hint} value={hint} />
+                      <option key={hint} value={hint}>
+                        {hint}
+                      </option>
                     ))}
                   </datalist>
                 </div>

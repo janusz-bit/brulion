@@ -48,7 +48,7 @@ export function SettingsEditorSection({
 }: {
   isRowHighlighted?: (section: 'editor', rowId: string) => boolean;
 }) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const settings = useAppStore((s) => s.settings);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const client = useAppStore((s) => s.client);
@@ -709,7 +709,7 @@ export function SettingsEditorSection({
               <div className="sp-subgroup__title">
                 <span>{t('editorSetDictTitle')}</span>
                 <span className="sp-count">
-                  {t('editorSetDictCount', { count: spellDictionary.length })}
+                  {tp('editorSetDictCount', spellDictionary.length)}
                 </span>
               </div>
               <TokenField

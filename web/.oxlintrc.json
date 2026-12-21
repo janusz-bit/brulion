@@ -1,0 +1,8 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "oxc", "jsx-a11y"],
+  "rules": {
+    "jsx-a11y/anchor-ambiguous-text": "error",
+    "jsx-a11y/prefer-tag-over-role": "off"
+  }
+}

@@ -14,11 +14,16 @@ import {
 } from './remotePictures';
 
 type Translate = ReturnType<typeof useI18n>['t'];
+type TranslatePlural = ReturnType<typeof useI18n>['tp'];
 
 const MEGABYTE = 1024 * 1024;
 
 /** Why a file was not attached, in the user's language. */
-export function pictureRefusalText(refusal: PictureRefusal, t: Translate): string {
+export function pictureRefusalText(
+  refusal: PictureRefusal,
+  t: Translate,
+  tp: TranslatePlural,
+): string {
   switch (refusal.kind) {
     case 'type':
       return t('agentsRemotePictureBadType', { name: refusal.name });
@@ -32,7 +37,7 @@ export function pictureRefusalText(refusal: PictureRefusal, t: Translate): strin
     case 'total':
       return t('agentsRemotePicturesTooLarge', { limit: REMOTE_PICTURES_MAX_BYTES / MEGABYTE });
     case 'count':
-      return t('agentsRemotePicturesTooMany', { count: REMOTE_PICTURES_MAX_COUNT });
+      return tp('agentsRemotePicturesTooMany', REMOTE_PICTURES_MAX_COUNT);
   }
 }
 

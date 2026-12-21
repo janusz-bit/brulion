@@ -148,7 +148,7 @@ export interface SyncLiveProgressProps {
 }
 
 export function SyncLiveProgress({ progress, cancelling, onCancel }: SyncLiveProgressProps) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
 
   const phaseLabel = (() => {
     if (cancelling) return t('settingsSyncPhaseCancelling');
@@ -213,10 +213,7 @@ export function SyncLiveProgress({ progress, cancelling, onCancel }: SyncLivePro
         aria-valuenow={hasDeterminateCount ? progress.done : undefined}
         aria-valuetext={
           hasDeterminateCount
-            ? t('settingsSyncProgressAria', {
-                done: progress.done,
-                total: progress.total,
-              })
+            ? tp('settingsSyncProgressAria', progress.total, { done: progress.done })
             : phaseLabel
         }
         data-testid="sync-progress-bar"
@@ -255,13 +252,13 @@ export interface SyncGuardBannerProps {
 }
 
 export function SyncGuardBanner({ count, onReview }: SyncGuardBannerProps) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   if (count <= 0) return null;
   return (
     <div className="sync-guard-banner" role="alert" data-testid="sync-guard-banner">
       <div className="sync-guard-banner__main">
         <ShieldAlert size={16} aria-hidden="true" />
-        <span>{t('settingsSyncGuardBanner', { count })}</span>
+        <span>{tp('settingsSyncGuardBanner', count)}</span>
       </div>
       <Button
         variant="secondary"

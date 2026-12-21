@@ -60,7 +60,7 @@ export function SettingsMediaSection({
 }: {
   isRowHighlighted?: (section: 'media', rowId: string) => boolean;
 }) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const client = useAppStore((s) => s.client);
   const platform = useAppStore((s) => s.platform);
   const settings = useAppStore((s) => s.settings);
@@ -487,13 +487,10 @@ export function SettingsMediaSection({
               >
                 <span>
                   {reindexing
-                    ? t('mediaSetReindexing', {
-                        done: indexedNotesCount,
-                        total: Math.max(totalNotesCount, 1),
-                      })
+                    ? tp('mediaSetReindexing', Math.max(totalNotesCount, 1), { done: indexedNotesCount })
                     : modelChangedNeedsReindex
                       ? t('mediaSetReindexNeeded')
-                      : t('mediaSetReindexDone', { count: indexedNotesCount })}
+                      : tp('mediaSetReindexDone', indexedNotesCount)}
                 </span>
                 <Button
                   type="button"

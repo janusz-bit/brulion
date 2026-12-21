@@ -67,7 +67,7 @@ describe('c1: compact desktop page header', () => {
     ]) {
       expect(within(menu).getByTestId(id)).toBeInTheDocument();
     }
-    expect(within(menu).getAllByRole('separator').length).toBeGreaterThanOrEqual(3);
+    expect(menu.querySelectorAll('.eo-menu__sep').length).toBeGreaterThanOrEqual(3);
     expect(within(menu).getByTestId('page-delete-btn')).toHaveClass('eo-menu__item--danger');
 
     // Escape closes it.

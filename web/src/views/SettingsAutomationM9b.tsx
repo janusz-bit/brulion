@@ -166,6 +166,7 @@ export function SecretPill({
         data-inactive={inactive ? 'true' : 'false'}
         aria-label={isMasked && hiddenLabel ? hiddenLabel : ariaLabel}
         data-testid={testId}
+        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a scrollable region has to be reachable by keyboard so it can be scrolled (WCAG 2.1.1); WebKit does not focus scrollers by itself
         tabIndex={0}
       >
         {display}
@@ -175,7 +176,7 @@ export function SecretPill({
           variant="icon"
           size="sm"
           aria-pressed={revealed}
-          aria-label={revealed ? (hideLabel ?? 'Hide') : (showLabel ?? 'Show')}
+          aria-label={revealed ? (hideLabel ?? t('settingsIoHideSecret')) : (showLabel ?? t('settingsIoShowSecret'))}
           onClick={() => setRevealed((prev) => !prev)}
           data-testid={`${testId}-reveal`}
         >
@@ -241,6 +242,7 @@ export function LogDrawer({
           role="log"
           aria-live="off"
           aria-label={logAriaLabel}
+          // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a scrollable region has to be reachable by keyboard so it can be scrolled (WCAG 2.1.1); WebKit does not focus scrollers by itself
           tabIndex={0}
           data-testid={`${testId}-body`}
         >
@@ -362,7 +364,7 @@ function VaultRulesCard({
   nativeTauri: boolean;
   onMetaLoaded?: (meta: { active: boolean; lastCheckedAt: string }) => void;
 }) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const extensions = useAppStore((s) => s.extensions);
   const pushToast = useAppStore((s) => s.pushToast);
   const canUseRules = nativeTauri || isWasmRuntime();
@@ -681,6 +683,7 @@ function VaultRulesCard({
       ) : (
         <div className="m9b-rules" data-testid="vault-rules-list">
           {formOpen ? (
+            // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a dialog or alert handles its own keys (Escape, Tab, Enter); eslint-plugin-jsx-a11y allows key handlers on them by default, oxlint does not
             <form
               className="m9b-form"
               data-testid="vault-rule-form"
@@ -1056,7 +1059,7 @@ function VaultRulesCard({
                         {t('vaultRuleFilterText', { value: rule.filterContains })} ·{' '}
                       </>
                     ) : null}
-                    {t('vaultRuleRuns', { count: rule.runCount })} ·{' '}
+                    {tp('vaultRuleRuns', rule.runCount)} ·{' '}
                     {rule.lastStatus === 'error' ? (
                       <span className="m9b-rule__meta-fail" title={rule.lastError}>
                         <CircleAlert size={12} />
@@ -1552,7 +1555,7 @@ function UriAutomationCard({ nativeTauri }: { nativeTauri: boolean }) {
                   {plan.ok ? (
                     <>
                       <div>
-                        <strong>{plan.action}</strong> → <code>{plan.targetPath || 'notebook'}</code>
+                        <strong>{plan.action}</strong> → <code>{plan.targetPath || t('planTargetFallback')}</code>
                       </div>
                       {plan.previewText ? (
                         <div className="m9b-plan__quote">{plan.previewText}</div>
@@ -1599,7 +1602,7 @@ function UriAutomationCard({ nativeTauri }: { nativeTauri: boolean }) {
 // ---------------------------------------------------------------------------
 
 function ChatHooksCard({ nativeTauri }: { nativeTauri: boolean }) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const pushToast = useAppStore((s) => s.pushToast);
 
   const [status, setStatus] = useState<HookServerStatusDto | null>(null);
@@ -1950,7 +1953,7 @@ function ChatHooksCard({ nativeTauri }: { nativeTauri: boolean }) {
             onClear={() => void handleClearLog()}
             clearLabel={t('chatHooksLogClear')}
             emptyLabel={t('chatHooksLogEmpty')}
-            countLabel={t('chatHooksLogCount', { count: status?.log.length ?? 0 })}
+            countLabel={tp('chatHooksLogCount', status?.log.length ?? 0)}
             logAriaLabel={t('chatHooksLogAria')}
             testId="chat-hooks-log"
           />

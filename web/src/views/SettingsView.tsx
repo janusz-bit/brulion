@@ -1202,7 +1202,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
         id: `schedule-due-${Date.now()}`,
         message:
           res.dueIds.length > 0
-            ? t('settingsSchedulesFoundDueToast', { count: res.dueIds.length })
+            ? tp('settingsSchedulesFoundDueToast', res.dueIds.length)
             : t('settingsSchedulesNoneDueToast'),
         tone: res.dueIds.length > 0 ? 'warning' : 'neutral',
       });
@@ -2040,8 +2040,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
         pushToast({
           id: `io-import-ok-${Date.now()}`,
           message: t('settingsIoImportSuccessToast', {
-            pages: result.importedPages,
-            assets: result.importedAssets,
+            pages: tp('countPages', result.importedPages),
+            assets: tp('countAssets', result.importedAssets),
           }),
           tone: 'success',
         });
@@ -2120,7 +2120,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       setExportResult(result);
       pushToast({
         id: `io-export-ok-${Date.now()}`,
-        message: t('settingsIoExportSuccessToast', { files: result.filesWritten }),
+        message: tp('settingsIoExportSuccessToast', result.filesWritten),
         tone: 'success',
       });
     } catch (err) {
@@ -2210,7 +2210,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
         setPublishRemoteResult(result);
         pushToast({
           id: `io-publish-ok-${Date.now()}`,
-          message: t('settingsIoPublishSuccessToast', { files: result.filesWritten }),
+          message: tp('settingsIoPublishSuccessToast', result.filesWritten),
           tone: 'success',
         });
       }
@@ -2272,7 +2272,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
       setPublishFolderResult(result);
       pushToast({
         id: `io-publish-ok-${Date.now()}`,
-        message: t('settingsIoPublishSuccessToast', { files: result.filesWritten }),
+        message: tp('settingsIoPublishSuccessToast', result.filesWritten),
         tone: 'success',
       });
     } catch (err) {
@@ -6183,7 +6183,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                 </div>
                 {backupsInfo ? (
                   <div className="settings-field-desc">
-                    {t('settingsBackupsKeep', { count: backupsInfo.keep })}
+                    {tp('settingsBackupsKeep', backupsInfo.keep)}
                   </div>
                 ) : null}
               </div>
@@ -6522,8 +6522,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                   <div className="io-result-banner__summary">
                     <Chip kind="done">
                       {t('settingsIoImportSummary', {
-                        pages: importResult.importedPages,
-                        assets: importResult.importedAssets,
+                        pages: tp('countPages', importResult.importedPages),
+                        assets: tp('countAssets', importResult.importedAssets),
                       })}
                     </Chip>
                     {importResult.targetFolder ? (
@@ -6785,8 +6785,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                     >
                       <div className="io-result-banner__summary">
                         <Chip kind="done">
-                          {t('settingsIoExportSummary', {
-                            files: exportResult.filesWritten,
+                          {tp('settingsIoExportSummary', exportResult.filesWritten, {
                             size: formatBytes(exportResult.totalBytes),
                           })}
                         </Chip>
@@ -6870,7 +6869,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                       <div className="io-plan-card__meta">
                         <Chip kind="neutral">
                           <span className="voice-meta">
-                            {t('settingsIoPlanFiles', { count: ioExportPlan.fileCount })}
+                            {tp('settingsIoPlanFiles', ioExportPlan.fileCount)}
                           </span>
                         </Chip>
                         <span className="settings-field-desc">{t('settingsIoPlanTarget')}:</span>
@@ -6959,7 +6958,9 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                         />
                         <datalist id="io-publish-tags-datalist">
                           {tags.map((entry) => (
-                            <option key={entry.name} value={entry.name} />
+                            <option key={entry.name} value={entry.name}>
+                              {entry.name}
+                            </option>
                           ))}
                         </datalist>
                       </label>
@@ -7152,8 +7153,8 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                     >
                       <div className="io-plan-card__summary">
                         {t('settingsIoPublishPreviewSummary', {
-                          pages: publishPreviewResult.pageCount,
-                          assets: publishPreviewResult.assetCount,
+                          pages: tp('countPages', publishPreviewResult.pageCount),
+                          assets: tp('countAssets', publishPreviewResult.assetCount),
                           size: formatBytes(publishPreviewResult.totalBytes),
                         })}
                       </div>
@@ -7189,8 +7190,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                     >
                       <div className="io-result-banner__summary">
                         <Chip kind="done">
-                          {t('settingsIoPublishRemoteResultSummary', {
-                            files: publishRemoteResult.filesWritten,
+                          {tp('settingsIoPublishRemoteResultSummary', publishRemoteResult.filesWritten, {
                             uploaded: publishRemoteResult.uploaded + publishRemoteResult.updated,
                           })}
                         </Chip>
@@ -7277,8 +7277,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                     >
                       <div className="io-result-banner__summary">
                         <Chip kind="done">
-                          {t('settingsIoPublishResultSummary', {
-                            files: publishFolderResult.filesWritten,
+                          {tp('settingsIoPublishResultSummary', publishFolderResult.filesWritten, {
                             size: formatBytes(publishFolderResult.totalBytes),
                           })}
                         </Chip>

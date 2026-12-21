@@ -669,6 +669,7 @@ describe('type', () => {
             <input
               key={index}
               data-testid={`line${index}`}
+              // oxlint-disable-next-line jsx-a11y/no-autofocus -- a test fixture of inputs that take focus one after another
               autoFocus={index > 0}
               onKeyDown={(event) => {
                 if (event.key === 'Enter') {

@@ -880,6 +880,7 @@ export function RemotePublishPanel({
                       />
                       {openMenuId === target.id ? (
                         <div
+                          role="presentation"
                           className="io-target__popover"
                           onKeyDown={(e) => {
                             if (e.key === 'Escape') {

@@ -305,7 +305,7 @@ export function ChatWorklog({
   streaming: boolean;
   startedAtMs: number;
 }) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   if (steps.length === 0) return null;
   const lastMs = steps.reduce(
     (max, s) => Math.max(max, s.finishedAtMs ?? Date.now()),
@@ -328,7 +328,7 @@ export function ChatWorklog({
         </span>
         <span className="t3-worklog__label">
           {t('aiChatWorklog')} ·{' '}
-          {t('aiChatWorklogSummary', { count: steps.length, duration: `${durSec} s` })}
+          {tp('aiChatWorklogSummary', steps.length, { duration: `${durSec} s` })}
         </span>
         <ChevronRight size={12} className="chat-worklog__chevron" aria-hidden="true" />
       </summary>
@@ -494,7 +494,7 @@ export function ChatChanges({
   onApplyAll?: () => Promise<void> | void;
   onDismissAll?: () => Promise<void> | void;
 }) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [applyingIds, setApplyingIds] = useState<Record<string, boolean>>({});
   const [failedIds, setFailedIds] = useState<Record<string, boolean>>({});
@@ -532,7 +532,7 @@ export function ChatChanges({
         <div>
           <span>{t('aiChatChangesTitle')}</span>
           <span className="chat-changes__count">
-            {t('aiChatChangesCount', { count: changes.length })}
+            {tp('aiChatChangesCount', changes.length)}
           </span>
         </div>
         {pendingChanges.length > 0 ? (
@@ -661,6 +661,7 @@ export function ChatChanges({
             </header>
 
             {visibleLines.length > 0 ? (
+              // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a scrollable region has to be reachable by keyboard so it can be scrolled (WCAG 2.1.1); WebKit does not focus scrollers by itself
               <pre className="chat-diff" role="group" tabIndex={0}>
                 {visibleLines.map((line, lIdx) => (
                   <div
@@ -684,7 +685,7 @@ export function ChatChanges({
                 data-testid={`chat-change-${idx}-more`}
                 onClick={() => setExpandedIds((prev) => ({ ...prev, [change.id]: true }))}
               >
-                {t('aiChatChangesShowMore', { count: hiddenCount })}
+                {tp('aiChatChangesShowMore', hiddenCount)}
               </Button>
             ) : null}
 
@@ -969,6 +970,7 @@ export function ChatDrawingPreview({
       </figure>
 
       {expanded ? (
+        // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a dialog or alert handles its own keys (Escape, Tab, Enter); eslint-plugin-jsx-a11y allows key handlers on them by default, oxlint does not
         <div
           ref={lightboxRef}
           tabIndex={-1}
@@ -984,7 +986,7 @@ export function ChatDrawingPreview({
             }
           }}
         >
-          <div className="ofm-lightbox__inner" onClick={(e) => e.stopPropagation()}>
+          <div role="presentation" className="ofm-lightbox__inner" onClick={(e) => e.stopPropagation()}>
             <Button
               type="button"
               variant="icon"

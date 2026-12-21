@@ -46,7 +46,7 @@ export function formatAllPagesTimestamp(updatedMs: number, fallbackUpdatedAt: st
 }
 
 export function AllPagesView() {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const language = useAppStore((s) => s.language);
   const tree = useAppStore((s) => s.tree);
   const pagesMeta = useAppStore((s) => s.pagesMeta);
@@ -230,7 +230,7 @@ export function AllPagesView() {
         setSelectedIds(new Set());
         pushToast({
           id: `ap-bulk-tag-${Date.now()}`,
-          message: t('allPagesBulkTagged', { count: res.affected }),
+          message: tp('allPagesBulkTagged', res.affected),
           tone: 'success',
         });
       }
@@ -252,7 +252,7 @@ export function AllPagesView() {
         setSelectedIds(new Set());
         pushToast({
           id: `ap-bulk-fav-${Date.now()}`,
-          message: t('allPagesBulkFavorited', { count: res.affected }),
+          message: tp('allPagesBulkFavorited', res.affected),
           tone: 'success',
         });
       }
@@ -275,7 +275,7 @@ export function AllPagesView() {
         setSelectedIds(new Set());
         pushToast({
           id: `ap-bulk-del-${Date.now()}`,
-          message: t('allPagesBulkDeleted', { count: res.affected }),
+          message: tp('allPagesBulkDeleted', res.affected),
           tone: 'neutral',
         });
       }
@@ -417,9 +417,9 @@ export function AllPagesView() {
             const selected = selectedIds.has(page.id);
             const sortMetric =
               sortBy === 'links'
-                ? t('allPagesMetaLinks', { count: page.linkCount })
+                ? tp('allPagesMetaLinks', page.linkCount)
                 : sortBy === 'words'
-                  ? t('allPagesMetaWords', { count: page.wordCount })
+                  ? tp('allPagesMetaWords', page.wordCount)
                   : formatAllPagesTimestamp(page.updatedMs, page.updatedAt);
             return (
               <div
@@ -497,6 +497,7 @@ export function AllPagesView() {
               {t('allPagesBulkAddTag')}
             </Button>
             {bulkTagOpen ? (
+              // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a dialog or alert handles its own keys (Escape, Tab, Enter); eslint-plugin-jsx-a11y allows key handlers on them by default, oxlint does not
               <form
                 className="rbv-popover ap-bulk__tag-popover"
                 role="dialog"
@@ -568,11 +569,11 @@ export function AllPagesView() {
       <Modal
         open={bulkDeleteConfirmOpen}
         onClose={() => setBulkDeleteConfirmOpen(false)}
-        ariaLabel={t('allPagesBulkDeleteTitle', { count: selectedIds.size })}
+        ariaLabel={tp('allPagesBulkDeleteTitle', selectedIds.size)}
       >
         <div className="tg-rename">
           <h2 className="view-title" style={{ margin: 0, fontSize: 'var(--brulion-text-title)' }}>
-            {t('allPagesBulkDeleteTitle', { count: selectedIds.size })}
+            {tp('allPagesBulkDeleteTitle', selectedIds.size)}
           </h2>
           <p className="tg-rename__impact">{t('allPagesBulkDeleteBody')}</p>
           <div className="tg-rename__foot">

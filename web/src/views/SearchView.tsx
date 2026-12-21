@@ -334,7 +334,7 @@ function formatFilterToken(key: BuilderFilterKind, value: string, negated: boole
 }
 
 export function SearchView() {
-  const { t, language } = useI18n();
+  const { t, tp, language } = useI18n();
   const client = useAppStore((s) => s.client);
   const vaultPath = useAppStore((s) => s.vaultPath);
   const query = useAppStore((s) => s.searchQuery);
@@ -652,8 +652,8 @@ export function SearchView() {
         setReindexMessage({
           ok: true,
           text: t('searchSemanticReindexedDone', {
-            notes: res.indexedNotes,
-            chunks: res.indexedChunks,
+            notes: tp('countNotes', res.indexedNotes),
+            chunks: tp('countChunks', res.indexedChunks),
             ms: res.elapsedMs,
           }),
         });
@@ -783,7 +783,10 @@ export function SearchView() {
           >
             <span data-testid="search-results-count">
               <Badge>
-                {t('searchNotesMatchesCount', { notes: notesCount, matches: matchesCount })}
+                {t('searchNotesMatchesCount', {
+                  notes: tp('countNotes', notesCount),
+                  matches: tp('countMatches', matchesCount),
+                })}
               </Badge>
             </span>
             {attachmentsCount > 0 ? (
@@ -1020,6 +1023,7 @@ export function SearchView() {
                       <input
                         type="text"
                         className="b-field"
+                        // oxlint-disable-next-line jsx-a11y/no-autofocus -- an inline editor the user has just opened: focus moves into it (WAI-ARIA APG)
                         autoFocus
                         autoComplete="off"
                         data-testid="search-filter-value-input"
@@ -1192,6 +1196,7 @@ export function SearchView() {
               <input
                 type="text"
                 className="b-field"
+                // oxlint-disable-next-line jsx-a11y/no-autofocus -- an inline editor the user has just opened: focus moves into it (WAI-ARIA APG)
                 autoFocus
                 autoComplete="off"
                 data-testid="search-saved-name-input"
@@ -1307,8 +1312,8 @@ export function SearchView() {
               {semStatus.indexedChunks > 0 ? (
                 <Badge kind="accent">
                   {t('searchSemanticChunksBadge', {
-                    chunks: semStatus.indexedChunks,
-                    notes: semStatus.indexedNotes,
+                    chunks: tp('countChunks', semStatus.indexedChunks),
+                    notes: tp('countNotes', semStatus.indexedNotes),
                   })}
                 </Badge>
               ) : (

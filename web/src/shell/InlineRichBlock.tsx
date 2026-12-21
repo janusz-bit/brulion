@@ -750,9 +750,11 @@ export function InlineRichBlock({
 
   if (detected.kind === 'xEmbed' && detected.xEmbedBlock) {
     return (
+      // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a dialog or alert handles its own keys (Escape, Tab, Enter); eslint-plugin-jsx-a11y allows key handlers on them by default, oxlint does not
       <div
         className={cardClasses}
         role="group"
+        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a composite widget: one tab stop with its own arrow-key handling inside (WAI-ARIA APG)
         tabIndex={0}
         aria-label={t('richInlineAria', { kind: kindLabel() })}
         data-kind="xEmbed"
@@ -772,9 +774,11 @@ export function InlineRichBlock({
 
   if (detected.kind === 'youtubeEmbed' && detected.youtubeEmbedBlock) {
     return (
+      // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a dialog or alert handles its own keys (Escape, Tab, Enter); eslint-plugin-jsx-a11y allows key handlers on them by default, oxlint does not
       <div
         className={cardClasses}
         role="group"
+        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a composite widget: one tab stop with its own arrow-key handling inside (WAI-ARIA APG)
         tabIndex={0}
         aria-label={t('richInlineAria', { kind: kindLabel() })}
         data-kind="youtubeEmbed"
@@ -793,9 +797,11 @@ export function InlineRichBlock({
   }
 
   return (
+    // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a dialog or alert handles its own keys (Escape, Tab, Enter); eslint-plugin-jsx-a11y allows key handlers on them by default, oxlint does not
     <div
       className={cardClasses}
       role="group"
+      // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a composite widget: one tab stop with its own arrow-key handling inside (WAI-ARIA APG)
       tabIndex={0}
       aria-label={t('richInlineAria', { kind: kindLabel() })}
       data-kind={detected.kind}

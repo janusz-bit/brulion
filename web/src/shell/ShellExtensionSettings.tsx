@@ -20,7 +20,7 @@ export function ExtensionSettingsFields({
   onChange: (key: string, value: unknown) => void;
   onButton?: (key: string) => void;
 }) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const knownKinds = new Set(['heading', 'toggle', 'number', 'text', 'choice', 'button']);
   let skipped = 0;
 
@@ -181,7 +181,7 @@ export function ExtensionSettingsFields({
           </div>
         );
       })}
-      {skipped > 0 ? <p className="sp-hint">{t('extPrefsSkipped', { count: skipped })}</p> : null}
+      {skipped > 0 ? <p className="sp-hint">{tp('extPrefsSkipped', skipped)}</p> : null}
     </div>
   );
 }

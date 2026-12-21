@@ -124,7 +124,7 @@ describe('Phase 9 M4 Shell Modals & Overlays', () => {
       fireEvent.change(replaceInput, { target: { value: 'Tauri2' } });
 
       const summary = await within(modal).findByTestId('replace-summary-bar');
-      expect(summary).toHaveTextContent(/trafień/);
+      expect(summary).toHaveTextContent(/4 trafienia na 3 stronach/);
 
       const tauriCard = await within(modal).findByTestId('replace-file-page-tauri');
       expect(tauriCard).toHaveTextContent('Tauri2');
@@ -138,7 +138,7 @@ describe('Phase 9 M4 Shell Modals & Overlays', () => {
       fireEvent.click(within(modal).getByTestId('replace-apply-btn'));
 
       await waitFor(() => {
-        expect(screen.getByText(/Zamieniono \d+ wystąpień na \d+ stronach/)).toBeInTheDocument();
+        expect(screen.getByText(/Zamieniono \d+ wystąpienia na \d+ stronach/)).toBeInTheDocument();
       });
 
       const updatedTauri = await client.call('page.read', { pageId: 'page-tauri' });

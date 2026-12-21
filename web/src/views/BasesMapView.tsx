@@ -541,11 +541,13 @@ export function BasesMapView({
         </div>
       </div>
 
+      {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a dialog or alert handles its own keys (Escape, Tab, Enter); eslint-plugin-jsx-a11y allows key handlers on them by default, oxlint does not */}
       <div
         ref={stageRef}
         className="base-map__stage"
         data-testid="base-map-stage"
         data-dragging={dragging ? 'true' : undefined}
+        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a composite widget: one tab stop with its own arrow-key handling inside (WAI-ARIA APG)
         tabIndex={0}
         role="region"
         aria-label={t('baseMapAria')}

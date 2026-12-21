@@ -991,6 +991,7 @@ export function CodeFilePicker({
         <input
           type="text"
           className="b-input cide-picker__input"
+          // oxlint-disable-next-line jsx-a11y/no-autofocus -- the first control of a dialog the user has just opened: focus moves into it (WAI-ARIA APG dialog)
           autoFocus
           value={raw}
           placeholder={t('codeModePickerPlaceholder')}
@@ -1599,7 +1600,7 @@ export function CodePrDialog({
                       data-state={pr.isDraft ? 'draft' : pr.state.toLowerCase()}
                       data-testid={`code-pr-status-${idx}`}
                     >
-                      {pr.isDraft ? 'draft' : pr.state}
+                      {pr.isDraft ? t('codePrDraft') : pr.state}
                     </span>
                     <div className="cide-pr-row__actions">
                       <Button
@@ -2225,7 +2226,7 @@ export function CodeThreadsDrawer({
 
   return (
     <>
-      <div className="m10a-drawer-scrim" onClick={onClose} />
+      <div role="presentation" className="m10a-drawer-scrim" onClick={onClose} />
       <aside
         className="m10a-drawer"
         role="dialog"

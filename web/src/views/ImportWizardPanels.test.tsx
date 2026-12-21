@@ -73,6 +73,7 @@ function Harness({
     <>
       <button
         type="button"
+        aria-label="Edit token"
         data-testid="parent-edit-todoist-token"
         onClick={() => setValue((v) => ({ ...v, todoistToken: POLISH }))}
       />

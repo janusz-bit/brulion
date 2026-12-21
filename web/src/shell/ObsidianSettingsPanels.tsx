@@ -309,7 +309,7 @@ export function ObsidianSettingsPanels() {
           data-testid="settings-readable-line-length-toggle"
           onClick={toggleReadable}
         >
-          {readableLineLength ? 'ON' : 'OFF'}
+          {readableLineLength ? t('settingsToggleOn') : t('settingsToggleOff')}
         </Button>
       </div>
 
@@ -325,7 +325,7 @@ export function ObsidianSettingsPanels() {
           data-testid="settings-strict-breaks-toggle"
           onClick={toggleStrictBreaks}
         >
-          {strictLineBreaks ? 'ON' : 'OFF'}
+          {strictLineBreaks ? t('settingsToggleOn') : t('settingsToggleOff')}
         </Button>
       </div>
 
@@ -353,21 +353,21 @@ export function ObsidianSettingsPanels() {
           <input
             type="text"
             className="b-field"
-            placeholder="Reading font (e.g. Georgia, serif)"
+            placeholder={t('obsidianFontReadingPlaceholder')}
             value={fontReading}
             onChange={(e) => handleCustomFont('reading', e.target.value)}
           />
           <input
             type="text"
             className="b-field"
-            placeholder="UI font (e.g. Inter, sans-serif)"
+            placeholder={t('obsidianFontUiPlaceholder')}
             value={fontUi}
             onChange={(e) => handleCustomFont('ui', e.target.value)}
           />
           <input
             type="text"
             className="b-field"
-            placeholder="Mono font (e.g. JetBrains Mono)"
+            placeholder={t('obsidianFontMonoPlaceholder')}
             value={fontMono}
             onChange={(e) => handleCustomFont('mono', e.target.value)}
           />
@@ -446,7 +446,7 @@ export function ObsidianSettingsPanels() {
                   aria-pressed={sn.enabled}
                   onClick={() => void handleToggleSnippet(sn.name, !sn.enabled)}
                 >
-                  {sn.enabled ? 'ON' : 'OFF'}
+                  {sn.enabled ? t('settingsToggleOn') : t('settingsToggleOff')}
                 </Button>
                 <Button
                   type="button"
@@ -494,7 +494,7 @@ export function ObsidianSettingsPanels() {
           <input
             type="text"
             className="b-field"
-            placeholder="e.g. Writing / Research"
+            placeholder={t('workspacesNamePlaceholder')}
             data-testid="workspaces-name-input"
             value={workspaceName}
             onChange={(e) => setWorkspaceName(e.target.value)}

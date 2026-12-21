@@ -284,7 +284,7 @@ export function ContentExportDialog({
       ariaLabel={t('contentExportTitle')}
       className="lifecycle-modal"
     >
-      <div data-testid="content-export-dialog" onKeyDown={handleDialogKeyDown}>
+      <div role="presentation" data-testid="content-export-dialog" onKeyDown={handleDialogKeyDown}>
       <div className="lifecycle-modal__header">
         <div className="lifecycle-modal__heading">
           <Download size={18} aria-hidden="true" />

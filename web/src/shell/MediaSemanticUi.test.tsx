@@ -381,17 +381,17 @@ describe('Wave 12C: PDF Inspector, Media #t=, Web Picture, DocScan & Hybrid Sema
     // Semantic index badge shows initial status once async semantic_status resolves
     await waitFor(() => {
       expect(within(searchView).getByTestId('search-semantic-status-badge')).toHaveTextContent(
-        'Indeks: 8 fragm. (3 not.)',
+        'Indeks: 8 fragmentów (3 notatki)',
       );
     });
 
     // Trigger reindex and verify badge updates
     fireEvent.click(within(searchView).getByTestId('search-semantic-reindex-btn'));
     const reindexFeedback = await within(searchView).findByTestId('search-semantic-reindex-feedback');
-    expect(reindexFeedback).toHaveTextContent('Zaindeksowano 5 notatek (16 fragmentów) w 19 ms.');
+    expect(reindexFeedback).toHaveTextContent('Zaindeksowano: 5 notatek (16 fragmentów) w 19 ms.');
     await waitFor(() => {
       expect(within(searchView).getByTestId('search-semantic-status-badge')).toHaveTextContent(
-        'Indeks: 16 fragm. (5 not.)',
+        'Indeks: 16 fragmentów (5 notatek)',
       );
     });
 

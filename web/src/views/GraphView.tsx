@@ -318,7 +318,7 @@ type DragInteraction =
     };
 
 export function GraphView() {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const storeGraph = useAppStore((s) => s.graph);
   const activePageId = useAppStore((s) => s.activePageId);
   const tags = useAppStore((s) => s.tags);
@@ -1082,7 +1082,10 @@ export function GraphView() {
         </div>
         <div className="graph-header-actions">
           <Badge data-testid="graph-stats-badge">
-            {t('graphNodesCount', { nodes: visibleNodes.length, edges: visibleEdges.length })}
+            {t('graphNodesCount', {
+              nodes: tp('countNodes', visibleNodes.length),
+              edges: tp('graphConnections', visibleEdges.length),
+            })}
           </Badge>
           {compact && graph.nodes.length > 0 ? (
             <Button
@@ -1288,7 +1291,7 @@ export function GraphView() {
                 <input
                   type="text"
                   className="b-field"
-                  placeholder="tag:#work or path:Projects"
+                  placeholder={t('graphGroupQueryPlaceholder')}
                   data-testid="graph-group-query"
                   value={newGroupQuery}
                   onChange={(e) => setNewGroupQuery(e.target.value)}
@@ -1341,7 +1344,7 @@ export function GraphView() {
               ) : null}
               <div className="graph-forces-row">
                 <label className="graph-force-slider">
-                  <span>Center ({centerStrength.toFixed(1)})</span>
+                  <span>{t('graphForceCenter', { value: centerStrength.toFixed(1) })}</span>
                   <input
                     type="range"
                     min={0}
@@ -1353,7 +1356,7 @@ export function GraphView() {
                   />
                 </label>
                 <label className="graph-force-slider">
-                  <span>Repel ({repelStrength})</span>
+                  <span>{t('graphForceRepel', { value: repelStrength })}</span>
                   <input
                     type="range"
                     min={2}
@@ -1365,7 +1368,7 @@ export function GraphView() {
                   />
                 </label>
                 <label className="graph-force-slider">
-                  <span>Link ({linkStrength.toFixed(1)})</span>
+                  <span>{t('graphForceLink', { value: linkStrength.toFixed(1) })}</span>
                   <input
                     type="range"
                     min={0.1}
@@ -1377,7 +1380,7 @@ export function GraphView() {
                   />
                 </label>
                 <Button variant="secondary" size="sm" onClick={runForceStep}>
-                  Layout
+                  {t('graphForceLayout')}
                 </Button>
               </div>
             </div>

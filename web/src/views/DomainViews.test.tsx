@@ -66,7 +66,7 @@ describe('Domain Views: Extensions, Projects, and Settings (Backups / Sync / IO)
     const view = await screen.findByTestId('projects-view');
     expect(within(view).getByText('brulion')).toBeInTheDocument();
     expect(within(view).getByText('t3/rust-phase9-web-m2')).toBeInTheDocument();
-    expect(within(view).getByText('3 zmian')).toBeInTheDocument();
+    expect(within(view).getByText('3 zmiany')).toBeInTheDocument();
     expect(within(view).getByText('2 worktree')).toBeInTheDocument();
     expect(within(view).getByText('2 wątki')).toBeInTheDocument();
 
@@ -160,7 +160,7 @@ describe('Domain Views: Extensions, Projects, and Settings (Backups / Sync / IO)
 
     await waitFor(() => {
       const updated = within(ioSection).getByTestId('io-export-plan-preview');
-      expect(within(updated).getByText('1 plików')).toBeInTheDocument();
+      expect(within(updated).getByText('1 plik')).toBeInTheDocument();
       expect(within(updated).getByText(/\.pdf$/)).toBeInTheDocument();
     });
   });

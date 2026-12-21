@@ -240,6 +240,7 @@ export function GitHubOpenDialog({ open, onClose, onCloned }: GitHubOpenDialogPr
       className="b-modal--wide git-wizard"
     >
       <div
+        role="presentation"
         className="git-wizard"
         data-testid="github-open-dialog"
         onKeyDown={(e) => {

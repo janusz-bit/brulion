@@ -301,7 +301,7 @@ export function DataviewBlockCard({
   onOpenPage?: (pageId: string) => void;
   title?: string;
 }) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   return (
     <section className="rich-card" data-testid={`rich-dataview-block-${block.index}`}>
       <header className="rich-card__head">
@@ -310,7 +310,7 @@ export function DataviewBlockCard({
           {title ?? t('richDataviewTitle')} · {block.kind.toUpperCase()}
         </span>
         {block.kind !== 'error' ? (
-          <Chip>{t('richBlocksCount', { count: block.total })}</Chip>
+          <Chip>{tp('richBlocksCount', block.total)}</Chip>
         ) : (
           <Chip kind="overdue">ERR</Chip>
         )}

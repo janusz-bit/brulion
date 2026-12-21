@@ -103,6 +103,7 @@ export function TableEditorModal({ open, onInsert, onClose }: TableEditorModalPr
                       <input
                         type="text"
                         className="base-table__input"
+                        aria-label={t('tableEditorColumnAria', { n: ci + 1 })}
                         value={h}
                         onChange={(e) =>
                           setHeaders((prev) => prev.map((x, i) => (i === ci ? e.target.value : x)))
@@ -121,7 +122,7 @@ export function TableEditorModal({ open, onInsert, onClose }: TableEditorModalPr
                     </div>
                   </th>
                 ))}
-                <th />
+                <th aria-label={t('tableEditorRowActionsHeader')} />
               </tr>
             </thead>
             <tbody>
@@ -132,6 +133,7 @@ export function TableEditorModal({ open, onInsert, onClose }: TableEditorModalPr
                       <input
                         type="text"
                         className="base-table__input"
+                        aria-label={t('tableEditorCellAria', { row: ri + 1, col: ci + 1 })}
                         value={cell}
                         onChange={(e) =>
                           setRows((prev) =>

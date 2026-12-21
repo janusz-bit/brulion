@@ -503,7 +503,7 @@ function isNotesThread(thread: AgentThread): boolean {
 }
 
 export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsViewProps) {
-  const { t, language } = useI18n();
+  const { t, tp, language } = useI18n();
   const platform = useAppStore((s) => s.platform);
   const threads = useAppStore((s) => s.agentThreads);
   const devices = useAppStore((s) => s.agentDevices);
@@ -2010,7 +2010,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       setSecretDrops(res.drops);
       pushToast({
         id: `secret-discard-${Date.now()}`,
-        message: t('acpSecretDiscardedToast', { count: res.discardedCount }),
+        message: tp('acpSecretDiscardedToast', res.discardedCount),
         tone: 'neutral',
       });
     } finally {
@@ -2026,7 +2026,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       setSecretDrops(res.drops);
       pushToast({
         id: `secret-discard-all-${Date.now()}`,
-        message: t('acpSecretDiscardedToast', { count: res.discardedCount }),
+        message: tp('acpSecretDiscardedToast', res.discardedCount),
         tone: 'neutral',
       });
     } finally {
@@ -2646,6 +2646,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                     {renderApprovalTextWithInvisibleMarkers(diff.path)}
                   </code>
                   {diffLines.length > 0 ? (
+                    // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a scrollable region has to be reachable by keyboard so it can be scrolled (WCAG 2.1.1); WebKit does not focus scrollers by itself
                     <pre className="chat-diff" role="group" tabIndex={0}>
                       {diffLines.slice(0, 40).map((line, lIdx) => (
                         <div
@@ -2901,6 +2902,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               aria-label={t('aiChatThreadRenameAria')}
               data-testid="thread-rename-input"
               value={renameDraft}
+              // oxlint-disable-next-line jsx-a11y/no-autofocus -- an inline editor the user has just opened: focus moves into it (WAI-ARIA APG)
               autoFocus
               onClick={(e) => e.stopPropagation()}
               onChange={(e) => setRenameDraft(e.target.value)}
@@ -2956,7 +2958,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
             <span className="voice-meta agents-unified-thread__ago t3-thread-row__ago">
               {thread.updatedAgo}
             </span>
-            <div className="chat-thread-actions t3-thread-row__actions" onClick={(e) => e.stopPropagation()}>
+            <div role="presentation" className="chat-thread-actions t3-thread-row__actions" onClick={(e) => e.stopPropagation()}>
               <button
                 type="button"
                 className="asm-icon-btn"
@@ -3507,7 +3509,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                     )}
                     {worktrees.map((wt) => (
                       <option key={wt.path} value={wt.path}>
-                        {wt.branch || (wt.detached ? 'detached' : wt.path)}
+                        {wt.branch || (wt.detached ? t('agentsWorktreeDetached') : wt.path)}
                       </option>
                     ))}
                   </select>
@@ -4333,7 +4335,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                       aria-label={t('agentsUnifiedToggleDiffAria')}
                       title={
                         changedCount > 0
-                          ? t('agentsUnifiedDiffTooltipCount', { count: changedCount })
+                          ? tp('agentsUnifiedDiffTooltipCount', changedCount)
                           : t('agentsUnifiedToggleDiff')
                       }
                       onClick={toggleDiffDock}
@@ -4425,6 +4427,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                 data-testid="agents-header-rename-input"
                 aria-label={t('agentsHeaderRenameAria')}
                 value={headerRenameDraft}
+                // oxlint-disable-next-line jsx-a11y/no-autofocus -- an inline editor the user has just opened: focus moves into it (WAI-ARIA APG)
                 autoFocus
                 onChange={(e) => setHeaderRenameDraft(e.target.value)}
                 onBlur={commitHeaderRename}
@@ -4439,6 +4442,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                 }}
               />
             ) : (
+              // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a double-click renames the thread, as the rename item of the thread menu does
               <strong
                 className="agents-unified-crumbs__title"
                 title={activeThread ? activeThread.title : undefined}
@@ -4514,7 +4518,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               aria-label={t('agentsUnifiedToggleDiffAria')}
               title={
                 changedCount > 0
-                  ? t('agentsUnifiedDiffTooltipCount', { count: changedCount })
+                  ? tp('agentsUnifiedDiffTooltipCount', changedCount)
                   : t('agentsUnifiedToggleDiff')
               }
               onClick={toggleDiffDock}
@@ -4654,6 +4658,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                 className="agents-transcript-scroll"
                 onScroll={handleTranscriptScroll}
               >
+                {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a dialog or alert handles its own keys (Escape, Tab, Enter); eslint-plugin-jsx-a11y allows key handlers on them by default, oxlint does not */}
                 <div
                   className="agents-transcript"
                   role="log"
@@ -5005,7 +5010,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                           key={toolKey}
                           className={`acp-tool-call ${completed ? 'acp-tool-call--done' : failed ? 'acp-tool-call--failed' : 'acp-tool-call--running'}`}
                           data-testid={`acp-tool-call-${idx}`}
-                          data-status={tool.status || tool.kind || 'tool'}
+                          data-status={tool.status || tool.kind || t('agentsToolCallKindFallback')}
                           open={isOpen}
                         >
                           <summary
@@ -5026,7 +5031,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                               aria-hidden="true"
                             />
                             <Chip kind={completed ? 'done' : failed ? 'overdue' : 'agent'}>
-                              {tool.status || tool.kind || 'tool'}
+                              {tool.status || tool.kind || t('agentsToolCallKindFallback')}
                             </Chip>
                             <span className="acp-tool-call__title">{tool.title}</span>
                             {tool.paths && tool.paths.length > 0 && !isOpen ? (
@@ -5063,6 +5068,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                                       {parsedDiff.path}
                                     </button>
                                   ) : null}
+                                  {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a scrollable region has to be reachable by keyboard so it can be scrolled (WCAG 2.1.1); WebKit does not focus scrollers by itself */}
                                   <pre className="chat-diff" role="group" tabIndex={0}>
                                     {parsedDiff.lines.slice(0, 60).map((line, lIdx) => (
                                       <div
@@ -5142,9 +5148,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                                     aria-hidden="true"
                                   />
                                   <span>
-                                    {t('agentsToolsWorklogSummary', {
-                                      count: completedTools.length,
-                                    })}
+                                    {tp('agentsToolsWorklogSummary', completedTools.length)}
                                   </span>
                                 </button>
                                 {acpToolsDoneExpanded ? (

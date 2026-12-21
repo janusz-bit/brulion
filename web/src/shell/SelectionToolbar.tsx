@@ -175,8 +175,8 @@ export function SelectionToolbar({
             type="button"
             className="selection-toolbar__btn"
             data-testid="selection-toolbar-highlight"
-            aria-label="Highlight =="
-            title="Highlight =="
+            aria-label={t('selectionToolbarHighlight')}
+            title={t('selectionToolbarHighlight')}
             onMouseDown={keepSelectionOnMouseDown}
             onClick={() => onFormat('highlight')}
           >

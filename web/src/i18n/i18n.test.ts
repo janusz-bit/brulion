@@ -56,7 +56,7 @@ function hasBalancedBraces(template: string): boolean {
 }
 
 function I18nProbe() {
-  const { language, t } = useI18n();
+  const { language, t, tp } = useI18n();
   return createElement(
     'div',
     { 'data-testid': 'i18n-probe', 'data-language': language },
@@ -65,7 +65,10 @@ function I18nProbe() {
     createElement(
       'span',
       { 'data-testid': 'probe-summary' },
-      t('replaceAppliedToast', { count: 4, pages: 2 }),
+      t('replaceAppliedToast', {
+        occurrences: tp('replaceOccurrencesCount', 4),
+        pages: tp('replacePagesCount', 2),
+      }),
     ),
     createElement(
       'span',
@@ -221,7 +224,7 @@ describe('i18n dictionary parity (pl / en / de) & useI18n', () => {
     expect(screen.getByTestId('i18n-probe')).toHaveAttribute('data-language', 'pl');
     expect(screen.getByTestId('probe-journal')).toHaveTextContent('Dziennik');
     expect(screen.getByTestId('probe-settings')).toHaveTextContent('Ustawienia');
-    expect(screen.getByTestId('probe-summary')).toHaveTextContent('Zamieniono 4 wystąpień na 2 stronach');
+    expect(screen.getByTestId('probe-summary')).toHaveTextContent('Zamieniono 4 wystąpienia na 2 stronach');
     expect(screen.getByTestId('probe-habit')).toHaveTextContent('Gym — 2026-12-07: ukończono');
     expect(document.documentElement.lang).toBe('pl');
 

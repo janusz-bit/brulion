@@ -424,6 +424,7 @@ export function InteractiveTableBlock({
   const isTableActive = Boolean(selectedCell || editing || openColMenu !== null);
 
   const innerContent = (
+    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- the handler only keeps the click from reaching the editor line or card under it; it is not an action
     <div
       ref={containerRef}
       className="itb"
@@ -669,11 +670,13 @@ export function InteractiveTableBlock({
         <div className="itb__scroll">
           <table
             className="itb__table"
+            // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-to-interactive-role -- A native table is an allowed host of the grid role (ARIA in HTML); oxlint has no such exception. The keys follow the APG data grid
             role="grid"
             aria-rowcount={displayRows.length + 1}
             aria-colcount={colCount}
           >
           <thead>
+            {/* oxlint-disable-next-line jsx-a11y/no-interactive-element-to-noninteractive-role, jsx-a11y/no-redundant-roles -- a row of the grid: ARIA in HTML allows role=row on tr, oxlint does not know the grid context; the explicit grid roles are the DOM contract of the grid: tests and assistive technology select cells and headers by role */}
             <tr role="row">
               {table.headers.map((header, hIdx) => {
                 const isSorted = sortState?.col === hIdx;
@@ -682,6 +685,7 @@ export function InteractiveTableBlock({
                   <th
                     key={hIdx}
                     className="itb__th"
+                    // oxlint-disable-next-line jsx-a11y/no-redundant-roles -- the explicit grid roles are the DOM contract of the grid: tests and assistive technology select cells and headers by role
                     role="columnheader"
                     data-align={alignments[hIdx]}
                     aria-sort={
@@ -721,6 +725,7 @@ export function InteractiveTableBlock({
               return (
                 <tr
                   key={origRow}
+                  // oxlint-disable-next-line jsx-a11y/no-interactive-element-to-noninteractive-role, jsx-a11y/no-redundant-roles -- a row of the grid: ARIA in HTML allows role=row on tr, oxlint does not know the grid context; the explicit grid roles are the DOM contract of the grid: tests and assistive technology select cells and headers by role
                   role="row"
                   draggable={canEdit}
                   className={dragRowIdx === origRow ? 'itb__row--dragging' : undefined}
@@ -765,6 +770,7 @@ export function InteractiveTableBlock({
                           if (el) cellRefs.current.set(k, el);
                           else cellRefs.current.delete(k);
                         }}
+                        // oxlint-disable-next-line jsx-a11y/no-redundant-roles -- the explicit grid roles are the DOM contract of the grid: tests and assistive technology select cells and headers by role
                         role="gridcell"
                         tabIndex={isSelected || isFirstFocusTarget ? 0 : -1}
                         aria-selected={isSelected}
@@ -919,7 +925,7 @@ export function InteractiveTableBlock({
               <span>{t('itableSortApplySource')}</span>
             </button>
           ) : null}
-          <div className="eo-menu__sep" role="separator" />
+          <div className="eo-menu__sep" aria-hidden="true" />
           <input
             type="text"
             className="b-field"
@@ -947,7 +953,7 @@ export function InteractiveTableBlock({
           </button>
           {canEdit ? (
             <>
-              <div className="eo-menu__sep" role="separator" />
+              <div className="eo-menu__sep" aria-hidden="true" />
               <button
                 type="button"
                 className="eo-menu__item"

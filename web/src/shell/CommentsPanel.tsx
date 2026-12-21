@@ -538,6 +538,7 @@ export function CommentsPanel() {
                       placeholder={t('commentsReplyPlaceholder')}
                       aria-label={t('commentsReplyPlaceholder')}
                       value={replyBodyDraft}
+                      // oxlint-disable-next-line jsx-a11y/no-autofocus -- an inline editor the user has just opened: focus moves into it (WAI-ARIA APG)
                       autoFocus
                       onChange={(e) => setReplyBodyDraft(e.target.value)}
                     />

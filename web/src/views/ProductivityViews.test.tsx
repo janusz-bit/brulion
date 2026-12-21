@@ -291,7 +291,7 @@ describe('Phase 9 M3 Productivity Views: Flashcards, Habits, Canvas & DrawingBoa
     fireEvent.pointerMove(svg, { clientX: 90, clientY: 110 });
     fireEvent.pointerUp(svg, { clientX: 120, clientY: 120 });
 
-    expect(within(drawing).getByTestId('drawing-stroke-count')).toHaveTextContent('1 elementów');
+    expect(within(drawing).getByTestId('drawing-stroke-count')).toHaveTextContent('1 element');
     expect(svg.querySelectorAll('path[data-stroke-id]')).toHaveLength(1);
 
     // Switch to Rectangle tool and draw a rectangle
@@ -300,12 +300,12 @@ describe('Phase 9 M3 Productivity Views: Flashcards, Habits, Canvas & DrawingBoa
     fireEvent.pointerMove(svg, { clientX: 250, clientY: 140 });
     fireEvent.pointerUp(svg, { clientX: 250, clientY: 140 });
 
-    expect(within(drawing).getByTestId('drawing-stroke-count')).toHaveTextContent('2 elementów');
+    expect(within(drawing).getByTestId('drawing-stroke-count')).toHaveTextContent('2 elementy');
     expect(svg.querySelectorAll('rect[data-stroke-id]')).toHaveLength(1);
 
     // Undo removes the rectangle, leaving the pen stroke
     fireEvent.click(within(drawing).getByRole('button', { name: 'Cofnij' }));
-    expect(within(drawing).getByTestId('drawing-stroke-count')).toHaveTextContent('1 elementów');
+    expect(within(drawing).getByTestId('drawing-stroke-count')).toHaveTextContent('1 element');
     expect(svg.querySelectorAll('rect[data-stroke-id]')).toHaveLength(0);
 
     // Clear removes all remaining strokes
@@ -329,7 +329,7 @@ describe('Phase 9 M3 Productivity Views: Flashcards, Habits, Canvas & DrawingBoa
     fireEvent.pointerDown(svg, { clientX: 20, clientY: 20 });
     fireEvent.pointerMove(svg, { clientX: 80, clientY: 80 });
     fireEvent.pointerUp(svg, { clientX: 80, clientY: 80 });
-    expect(within(drawing).getByTestId('drawing-stroke-count')).toHaveTextContent('1 elementów');
+    expect(within(drawing).getByTestId('drawing-stroke-count')).toHaveTextContent('1 element');
 
     fireEvent.keyDown(drawing, { key: 'z', ctrlKey: true });
     expect(within(drawing).getByTestId('drawing-stroke-count')).toHaveTextContent('0 elementów');

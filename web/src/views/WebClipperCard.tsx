@@ -19,7 +19,7 @@ import { useAppStore } from '@/store/appStore';
 const CHROME_EXT_ID_RE = /^[a-p]{32}$/;
 
 export function WebClipperCard() {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const platform = useAppStore((s) => s.platform);
   const desktopNative = isDesktopTauri(platform);
 
@@ -153,7 +153,7 @@ export function WebClipperCard() {
       const ids = detectedDisconnected.map((b) => b.id);
       const next = await clipperInstallHost(ids, config.extraChromeIds);
       setStatus(next);
-      setToastMsg(t('settingsClipperConnectedToast', { count: ids.length }));
+      setToastMsg(tp('settingsClipperConnectedToast', ids.length));
     } catch (err) {
       setTestError(err instanceof Error ? err.message : String(err));
     } finally {

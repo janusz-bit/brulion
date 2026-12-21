@@ -865,7 +865,9 @@ export function Inspector() {
                         className="inspector-stack__toggle"
                         data-testid={`inspector-stack-toggle-${card.id}`}
                         aria-expanded={!card.collapsed}
-                        aria-label={card.collapsed ? `Expand ${card.title}` : `Collapse ${card.title}`}
+                        aria-label={t(card.collapsed ? 'inspectorStackExpand' : 'inspectorStackCollapse', {
+                          title: card.title,
+                        })}
                         onClick={() => toggleStackCard(card.id)}
                       >
                         {card.collapsed ? (

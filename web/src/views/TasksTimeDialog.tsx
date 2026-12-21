@@ -100,7 +100,7 @@ export function TasksTimeDialog({
           <div className="tasks-time__total">
             <span className="suite-form__label">{t('tasksTimeTotal')}</span>
             <span className="suite-kpi__value voice-meta" data-testid="tasks-time-total">
-              {summary?.totalLabel ?? '0 min'}
+              {summary?.totalLabel ?? t('tasksTimeZero')}
             </span>
           </div>
 

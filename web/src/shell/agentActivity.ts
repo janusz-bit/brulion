@@ -231,7 +231,7 @@ export function agentServiceState(
   return {
     active: true,
     count,
-    title: count === 1 ? t('androidAgentNotifOne') : t('androidAgentNotifMany', { count }),
+    title: count === 1 ? t('androidAgentNotifSingle') : t('androidAgentNotifMultiple', { count }),
     body: names.slice(0, NAMED_AGENTS).join(', ') + more,
     stop: t(count === 1 ? 'androidAgentNotifStop' : 'androidAgentNotifStopAll'),
   };

@@ -97,6 +97,7 @@ export function YouTubeEmbedCard({
     .join(' ');
 
   return (
+    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- the handler only keeps the click from reaching the editor line or card under it; it is not an action
     <article
       className={cardClasses}
       data-testid={testId ?? 'youtube-embed-card'}

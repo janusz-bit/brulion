@@ -9,6 +9,7 @@ import {
   Film,
   FolderOpen,
   Frame,
+  Maximize2,
   MoreHorizontal,
   Music,
   Share2,
@@ -311,8 +312,10 @@ export function ImageEmbed({
   };
 
   return (
+    // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- the figure is the focus target of the image: Enter opens its toolbar, Escape closes it (WAI-ARIA APG)
     <figure
       ref={figureRef}
+      // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a composite widget: one tab stop with its own arrow-key handling inside (WAI-ARIA APG)
       tabIndex={0}
       className="met-img"
       data-testid={`image-embed-${index}`}
@@ -334,6 +337,7 @@ export function ImageEmbed({
           {t('mediaImageLoadError')}
         </span>
       ) : (
+        // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- a click opens the viewer, the toolbar's Open button is the keyboard path
         <img
           ref={imgRef}
           src={src}
@@ -372,7 +376,9 @@ export function ImageEmbed({
         <MoreHorizontal size={14} aria-hidden="true" />
       </button>
 
+      {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- the handler only keeps the click from reaching the editor line under the toolbar; it is not an action */}
       <div
+        tabIndex={-1}
         id={toolbarId}
         className="met-img__bar rbv-toolbar"
         role="toolbar"
@@ -380,6 +386,18 @@ export function ImageEmbed({
         data-testid={toolbarId}
         onClick={(e) => e.stopPropagation()}
       >
+        {onOpenLightbox && !loadError ? (
+          <Button
+            variant="icon"
+            className="rbv-icon-btn"
+            data-testid={`image-open-${index}`}
+            aria-label={t('mediaImageOpen')}
+            title={t('mediaImageOpen')}
+            onClick={() => onOpenLightbox(src, alt, vaultPath)}
+          >
+            <Maximize2 size={14} aria-hidden="true" />
+          </Button>
+        ) : null}
         <button
           type="button"
           className="rbv-icon-btn"
@@ -589,14 +607,16 @@ export function PdfEmbedTile({
   error,
   onOpenPdf,
 }: PdfEmbedTileProps) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const [page, setPage] = useState(Math.max(1, initialPage));
   const safeTotal = Math.max(page, totalPages);
 
   return (
+    // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a dialog or alert handles its own keys (Escape, Tab, Enter); eslint-plugin-jsx-a11y allows key handlers on them by default, oxlint does not
     <div
       className="met-pdf"
       role="group"
+      // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a composite widget: one tab stop with its own arrow-key handling inside (WAI-ARIA APG)
       tabIndex={0}
       aria-label={t('mediaPdfAria', { name })}
       data-testid={`pdf-embed-${index}`}
@@ -608,8 +628,10 @@ export function PdfEmbedTile({
         }
       }}
     >
+      {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- the preview pages with the arrow keys: one tab stop with its own key handling (WAI-ARIA APG) */}
       <div
         className="met-pdf__preview"
+        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a composite widget: one tab stop with its own arrow-key handling inside (WAI-ARIA APG)
         tabIndex={0}
         data-testid={`pdf-embed-preview-${index}`}
         onKeyDown={(e) => {
@@ -643,7 +665,7 @@ export function PdfEmbedTile({
           <span className="met-pdf__sub">
             {error
               ? t('mediaPdfPreviewError')
-              : t('mediaPdfMeta', { pages: safeTotal, size: sizeLabel || 'PDF' })}
+              : tp('mediaPdfMeta', safeTotal, { size: sizeLabel || 'PDF' })}
           </span>
         </div>
 
@@ -946,6 +968,7 @@ export function MediaEmbedTile({
   }, -1);
 
   return (
+    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- the handler only keeps the click from reaching the editor line or card under it; it is not an action
     <div
       ref={rootRef}
       className="met-media"
@@ -976,8 +999,10 @@ export function MediaEmbedTile({
           {t('mediaNpError')}
         </span>
       ) : shownKind === 'audio' ? (
+        // oxlint-disable-next-line jsx-a11y/media-has-caption -- the notebook has no caption track for the user's own recording; a caption feature would have to be built first, an empty track would only silence the rule
         <audio ref={audioRef} className="met-media__player" controls preload="metadata" src={src} {...playerProps} />
       ) : (
+        // oxlint-disable-next-line jsx-a11y/media-has-caption -- the notebook has no caption track for the user's own recording; a caption feature would have to be built first, an empty track would only silence the rule
         <video ref={videoRef} className="met-media__player" controls preload="metadata" src={src} {...playerProps} />
       )}
 

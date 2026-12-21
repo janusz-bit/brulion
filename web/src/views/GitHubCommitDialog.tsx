@@ -36,7 +36,7 @@ export function GitHubCommitDialog({
   onClose,
   onCommitted,
 }: GitHubCommitDialogProps) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const refreshCoreData = useAppStore((s) => s.refreshCoreData);
 
   const [loading, setLoading] = useState(false);
@@ -236,6 +236,7 @@ export function GitHubCommitDialog({
       className="b-modal--wide"
     >
       <div
+        role="presentation"
         className="git-commit-modal"
         data-testid="github-commit-dialog"
         onKeyDown={(e) => {
@@ -268,10 +269,9 @@ export function GitHubCommitDialog({
             <p>
               {result.proposalUrl
                 ? result.message
-                : t('settingsGithubCommitDoneDirect', {
-                    count: result.pushedFiles || selectedPaths.size,
-                    sha: result.headSha.slice(0, 7) || 'HEAD',
-                  })}
+                : tp('settingsGithubCommitDoneDirect', result.pushedFiles || selectedPaths.size, {
+                  sha: result.headSha.slice(0, 7) || 'HEAD',
+                })}
             </p>
             <div className="sync-guard__confirm-actions">
               {result.proposalUrl ? (

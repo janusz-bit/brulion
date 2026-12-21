@@ -719,6 +719,7 @@ export function AgentsModelPicker({
                 aria-label={t('agentsUnifiedModelSearchAria')}
                 placeholder={t('agentsUnifiedModelSearchPlaceholder')}
                 value={query}
+                // oxlint-disable-next-line jsx-a11y/no-autofocus -- an inline editor the user has just opened: focus moves into it (WAI-ARIA APG)
                 autoFocus={!isTouchSheet}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => {
@@ -1126,6 +1127,7 @@ function AcpOptionSelectChip({
                 aria-label={t('agentsUnifiedModelSearchAria')}
                 placeholder={t('agentsUnifiedModelSearchPlaceholder')}
                 value={query}
+                // oxlint-disable-next-line jsx-a11y/no-autofocus -- an inline editor the user has just opened: focus moves into it (WAI-ARIA APG)
                 autoFocus
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => {
@@ -1576,7 +1578,7 @@ export function AgentsUsageFooter({
   automationsActiveCount = 0,
   onToggleAutomations,
 }: AgentsUsageFooterProps) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const summary = summarizeLimitWindows(limits);
   const idle = !summary.fiveHour && !summary.sevenDay;
   const rows: Array<{ id: '5h' | '7d'; label: string; win: AgentLimitWindowDto | null }> = [
@@ -1587,8 +1589,10 @@ export function AgentsUsageFooter({
   const idleNote =
     usage.totalTokens > 0
       ? t('agentsUnifiedUsageTokens', {
-          tokens: formatCompactTokens(usage.totalTokens),
-          days: usage.days,
+          tokens: tp('countTokens', usage.totalTokens, {
+            count: formatCompactTokens(usage.totalTokens),
+          }),
+          days: tp('countDays', usage.days),
         })
       : t('agentsUnifiedUsageIdle');
 

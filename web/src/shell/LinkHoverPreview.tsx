@@ -75,7 +75,7 @@ export function LinkHoverPreview({
   onOpenLink,
   isUnresolved,
 }: LinkHoverPreviewProps) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const client = useAppStore((s) => s.client);
   const tree = useAppStore((s) => s.tree);
   const vaultPath = useAppStore((s) => s.vaultPath);
@@ -235,6 +235,7 @@ export function LinkHoverPreview({
       </button>
 
       {open ? (
+        // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- the handler only keeps the click from reaching the editor line or card under it; it is not an action
         <span
           role="tooltip"
           className="link-hover-preview"
@@ -252,7 +253,7 @@ export function LinkHoverPreview({
               <span className="link-hover-preview__meta">
                 <span className="link-hover-preview__backlinks">
                   <BrulionIcon name="link" size={12} />
-                  <span>{t('pageBacklinksCount', { count: preview.backlinksCount })}</span>
+                  <span>{tp('pageBacklinksCount', preview.backlinksCount)}</span>
                 </span>
                 {preview.tags.slice(0, 4).map((tag) => (
                   <span key={tag} className="link-hover-preview__tag">

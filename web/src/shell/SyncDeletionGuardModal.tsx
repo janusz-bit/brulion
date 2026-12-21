@@ -10,7 +10,7 @@ const ARM_DELAY_MS = 1500;
 const MAX_VISIBLE_ROWS = 300;
 
 export function SyncDeletionGuardModal() {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const open = useAppStore((s) => s.syncDeletionGuardOpen);
   const pendingDeletions = useAppStore((s) => s.syncPendingDeletions);
   const totalPages = useAppStore((s) => s.tree?.totalPages ?? 0);
@@ -117,11 +117,7 @@ export function SyncDeletionGuardModal() {
           <div className="sync-guard__summary">
             <p className="sync-guard__summary-text">
               <strong>
-                {t('settingsSyncGuardSummary', {
-                  count: counts.total,
-                  total: denominator,
-                  percent,
-                })}
+                {tp('settingsSyncGuardSummary', denominator, { deleted: counts.total, percent })}
               </strong>{' '}
               {t('settingsSyncGuardNothingDeleted')}
             </p>
@@ -209,7 +205,7 @@ export function SyncDeletionGuardModal() {
               role="alert"
               data-testid="sync-guard-confirm-row"
             >
-              <span>{t('settingsSyncGuardConfirmText', { count: counts.total })}</span>
+              <span>{tp('settingsSyncGuardConfirmText', counts.total)}</span>
               <div className="sync-guard__confirm-actions">
                 <Button
                   ref={backBtnRef}
@@ -230,7 +226,7 @@ export function SyncDeletionGuardModal() {
                   data-testid="sync-guard-allow-confirm-btn"
                   onClick={() => void handleAction('allow')}
                 >
-                  {t('settingsSyncGuardConfirmYes', { count: counts.total })}
+                  {tp('settingsSyncGuardConfirmYes', counts.total)}
                 </Button>
               </div>
             </div>

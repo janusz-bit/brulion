@@ -79,7 +79,7 @@ export function BMergeView({
   focusConflictIndex,
   onSaveShortcut,
 }: BMergeViewProps) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const [showPreview, setShowPreview] = useState(false);
   const [expandedContexts, setExpandedContexts] = useState<Record<number, boolean>>({});
   const [editingHunk, setEditingHunk] = useState<number | null>(null);
@@ -276,6 +276,7 @@ export function BMergeView({
 
   return (
     <div
+      role="presentation"
       className={`b-merge ${showPreview ? 'b-merge--with-preview' : ''}`.trim()}
       data-testid="conflict-merge-view"
       onKeyDown={handleContainerKeyDown}
@@ -287,7 +288,7 @@ export function BMergeView({
             aria-live="polite"
             data-testid="conflict-merge-progress"
           >
-            {t('conflictsMergeProgress', { done: resolvedCount, total: totalConflicts })}
+            {tp('conflictsMergeProgress', totalConflicts, { done: resolvedCount })}
           </span>
           <div
             className="b-merge__progress"
@@ -349,7 +350,7 @@ export function BMergeView({
                     }))
                   }
                 >
-                  <span>⋯ {t('conflictsMergeContext', { count: lines.length })}</span>
+                  <span>⋯ {tp('conflictsMergeContext', lines.length)}</span>
                   <span>
                     {expanded
                       ? t('conflictsMergeContextCollapse')
@@ -388,12 +389,14 @@ export function BMergeView({
           const remoteDimmed = isResolved && sel?.kind === 'local';
 
           return (
+            // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- the handler only keeps the click from reaching the editor line or card under it; it is not an action
             <div
               key={`hunk-${item.rawIdx}`}
               ref={(el) => {
                 hunkRefs.current[cIdx] = el;
               }}
               role="group"
+              // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a scrollable region has to be reachable by keyboard so it can be scrolled (WCAG 2.1.1); WebKit does not focus scrollers by itself
               tabIndex={0}
               aria-label={t('conflictsMergeHunkAria', {
                 n: cIdx + 1,

@@ -29,7 +29,7 @@ function computeRemaining(timer: GlobalTimerItem, nowMs: number): number {
 }
 
 export function ShellTimerBanner({ compact = false }: ShellTimerBannerProps) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const activeTimers = useAppStore((s) => s.activeTimers);
   const primaryTimerId = useAppStore((s) => s.primaryTimerId);
   const activeDestination = useAppStore((s) => s.activeDestination);
@@ -206,7 +206,7 @@ export function ShellTimerBanner({ compact = false }: ShellTimerBannerProps) {
             <button
               type="button"
               className="b-btn b-btn--ghost b-btn--sm"
-              aria-label={t('shellTimerMoreAria', { count: extraCount })}
+              aria-label={tp('shellTimerMoreAria', extraCount)}
               data-testid="shell-timer-more-btn"
               onClick={() => setSwitcherOpen((v) => !v)}
             >

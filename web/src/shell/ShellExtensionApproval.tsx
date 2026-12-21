@@ -110,7 +110,7 @@ export function buildApprovalPreviewEntries(lines: DiffRow[]): ApprovalPreviewEn
 }
 
 export function ShellExtensionApproval() {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const target = useAppStore((s) => s.extensionApprovalTarget);
   const closeExtensionApproval = useAppStore((s) => s.closeExtensionApproval);
   const client = useAppStore((s) => s.client);
@@ -352,6 +352,7 @@ export function ShellExtensionApproval() {
           role="region"
           aria-label={t('extReviewDiffAria')}
           data-single={review && !review.before ? 'true' : 'false'}
+          // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a scrollable region has to be reachable by keyboard so it can be scrolled (WCAG 2.1.1); WebKit does not focus scrollers by itself
           tabIndex={0}
           data-testid="ext-approval-diff"
         >
@@ -389,10 +390,7 @@ export function ShellExtensionApproval() {
                       data-testid="ext-approval-wasm-summary"
                     >
                       <span className="m9b-diff__wasm-text">
-                        {t('extReviewWasmSummary', {
-                          size: entry.sizeLabel,
-                          lines: entry.lineCount,
-                        })}
+                        {tp('extReviewWasmSummary', entry.lineCount, { size: entry.sizeLabel })}
                       </span>
                       <Button
                         type="button"

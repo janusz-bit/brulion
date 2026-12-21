@@ -36,7 +36,6 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import { Button, Chip, SegmentedControl } from '@/components';
-import { pluralizePolish } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
 import type {
   CanvasDocument,
@@ -44,7 +43,6 @@ import type {
   CanvasNode,
   CanvasSummaryDto,
   PageDetail,
-  UiLanguage,
 } from '@/rpc';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import { useViewport } from '@/shell/useViewport';
@@ -75,13 +73,6 @@ const MIN_ZOOM = 0.35;
 const MAX_ZOOM = 2.4;
 const GRID_STEP = 16;
 const HISTORY_LIMIT = 100;
-
-/** Plural category of `count` for the UI language (Polish has a separate "few" form). */
-function pluralSuffix(language: UiLanguage, count: number): 'One' | 'Few' | 'Many' {
-  if (language !== 'pl') return Math.abs(Math.trunc(count)) === 1 ? 'One' : 'Many';
-  const form = pluralizePolish(count, 'One', 'Few', 'Many');
-  return form === 'One' ? 'One' : form === 'Few' ? 'Few' : 'Many';
-}
 
 function nodeColorClass(color?: string): string {
   switch (color) {
@@ -427,7 +418,7 @@ function renderCanvasCardMarkdown(
 }
 
 export function CanvasView() {
-  const { t, language } = useI18n();
+  const { t, tp } = useI18n();
   const client = useAppStore((s) => s.client);
   const activeCanvas = useAppStore((s) => s.activeCanvas);
   const tree = useAppStore((s) => s.tree);
@@ -1611,13 +1602,9 @@ export function CanvasView() {
             </select>
           ) : null}
           <span className="voice-meta view-count-summary">
-            {t(`canvasStatsCards${pluralSuffix(language, draft.nodes.length)}`, {
-              count: draft.nodes.length,
-            })}
+            {tp('canvasStatsCards', draft.nodes.length)}
             {' · '}
-            {t(`canvasStatsLinks${pluralSuffix(language, totalEdgeCount)}`, {
-              count: totalEdgeCount,
-            })}
+            {tp('canvasStatsLinks', totalEdgeCount)}
           </span>
           <SegmentedControl<BoardMode>
             ariaLabel={t('navCanvas')}
@@ -1929,11 +1916,13 @@ export function CanvasView() {
             </div>
           ) : null}
 
+          {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- a composite widget: one tab stop with its own key handling inside (WAI-ARIA APG) */}
           <div
             ref={boardRef}
             className={`canvas-board ${snapToGrid ? 'canvas-board--grid' : ''}`.trim()}
             data-testid="canvas-board"
             data-marquee={marquee ? 'true' : undefined}
+            // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a composite widget: one tab stop with its own arrow-key handling inside (WAI-ARIA APG)
             tabIndex={0}
             onKeyDown={handleBoardKeyDown}
             onKeyUp={(e) => {
@@ -2100,6 +2089,7 @@ export function CanvasView() {
                 const groupTitle = node.label ?? node.text;
                 return (
                   <div
+                    role="presentation"
                     key={node.id}
                     data-testid={`canvas-node-${node.id}`}
                     data-selected={selected ? 'true' : 'false'}
@@ -2155,6 +2145,7 @@ export function CanvasView() {
                           type="text"
                           className="canvas-group-pill__input"
                           aria-label={t('editBlockAria')}
+                          // oxlint-disable-next-line jsx-a11y/no-autofocus -- an inline editor the user has just opened: focus moves into it (WAI-ARIA APG)
                           autoFocus
                           value={groupTitle}
                           onPointerDown={(e) => e.stopPropagation()}
@@ -2319,6 +2310,7 @@ export function CanvasView() {
                 const previewLines = livePreview ? extractFilePreviewLines(livePreview) : [];
                 return (
                   <div
+                    role="presentation"
                     key={node.id}
                     data-testid={`canvas-node-${node.id}`}
                     data-selected={selected ? 'true' : 'false'}
@@ -2399,6 +2391,7 @@ export function CanvasView() {
                         <textarea
                           className="canvas-node__textarea voice-reading"
                           aria-label={t('editBlockAria')}
+                          // oxlint-disable-next-line jsx-a11y/no-autofocus -- an inline editor the user has just opened: focus moves into it (WAI-ARIA APG)
                           autoFocus
                           value={node.text}
                           onChange={(e) => handleUpdateNodeText(node.id, e.target.value)}

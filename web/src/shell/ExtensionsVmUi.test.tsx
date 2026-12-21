@@ -450,7 +450,7 @@ describe('Wave 10: Live Luau Extensions VM, Gym Log, ViewRenderer & Console UI',
     });
 
     // Expand Polish step-by-step instructions
-    fireEvent.click(within(drawer).getByRole('button', { name: 'Instrukcja (2 kroków)' }));
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Instrukcja (2 kroki)' }));
     expect(
       within(drawer).getByText('Ustaw sztangę na górnej części pleców.'),
     ).toBeInTheDocument();

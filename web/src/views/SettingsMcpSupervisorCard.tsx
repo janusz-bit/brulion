@@ -15,7 +15,7 @@ import { LogDrawer, StatusPill } from './SettingsAutomationM9b';
 import { InlineConfirm, SettingsCard, SettingsSwitchRow } from './SettingsM7Primitives';
 
 export function SettingsMcpSupervisorCard({ nativeTauri }: { nativeTauri: boolean }) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const pushToast = useAppStore((s) => s.pushToast);
   const isAndroid = useAppStore((s) => s.platform === 'android');
   const mcpSupported = nativeTauri && !isAndroid;
@@ -445,7 +445,7 @@ export function SettingsMcpSupervisorCard({ nativeTauri }: { nativeTauri: boolea
             onClear={() => void handleClearLog()}
             clearLabel={t('chatHooksLogClear')}
             emptyLabel={t('chatHooksLogEmpty')}
-            countLabel={t('chatHooksLogCount', { count: status?.log.length ?? 0 })}
+            countLabel={tp('chatHooksLogCount', status?.log.length ?? 0)}
             logAriaLabel={t('mcpRemoteLogAria')}
             testId="mcp-remote-log"
           />

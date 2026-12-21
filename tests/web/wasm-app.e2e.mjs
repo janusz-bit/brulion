@@ -4913,8 +4913,8 @@ test('import/export round trip: a Polish Obsidian vault (CRLF, front matter, lin
   await card.getByTestId('io-import-run-btn').click();
 
   // Two pages and one picture, said in the card and in a success toast; no error.
-  await expect(card.getByTestId('io-import-result')).toContainText('Zaimportowano 2 stron i 1 załączników');
-  await expect(page.locator('.b-toast--success', { hasText: 'Import zakończony: 2 stron, 1 załączników' })).toBeVisible();
+  await expect(card.getByTestId('io-import-result')).toContainText('Zaimportowano: 2 strony i 1 załącznik');
+  await expect(page.locator('.b-toast--success', { hasText: 'Import zakończony: 2 strony, 1 załącznik' })).toBeVisible();
   await expect(card.getByTestId('io-import-error')).toHaveCount(0);
   await expect(page.locator('.b-toast--danger')).toHaveCount(0);
 
@@ -5020,8 +5020,8 @@ test('import of malformed files: an empty note and a Windows-1250 note are taken
   ]);
   await expect(card.getByTestId('io-import-file-list')).toContainText('stary-cp1250.md');
   await card.getByTestId('io-import-run-btn').click();
-  await expect(card.getByTestId('io-import-result')).toContainText('Zaimportowano 2 stron i 0 załączników');
-  await expect(page.locator('.b-toast--success', { hasText: 'Import zakończony: 2 stron, 0 załączników' })).toBeVisible();
+  await expect(card.getByTestId('io-import-result')).toContainText('Zaimportowano: 2 strony i 0 załączników');
+  await expect(page.locator('.b-toast--success', { hasText: 'Import zakończony: 2 strony, 0 załączników' })).toBeVisible();
   await expect(page.locator('.b-toast--danger')).toHaveCount(0);
   // The empty note is an empty page; the Windows-1250 bytes are the Polish letters they are.
   expect(await vaultFileBytes(page, 'Uszkodzone/pusty.md')).toEqual([]);
@@ -5042,7 +5042,7 @@ test('import of malformed files: an empty note and a Windows-1250 note are taken
   await expect(card.getByTestId('io-import-file-list')).toContainText('uszkodzony żółw.zip');
   await card.getByTestId('io-import-run-btn').click();
   // (The file itself is kept as an attachment, with the warning.)
-  await expect(card.getByTestId('io-import-result')).toContainText('Zaimportowano 0 stron i 1 załączników');
+  await expect(card.getByTestId('io-import-result')).toContainText('Zaimportowano: 0 stron i 1 załącznik');
   await expect(card.getByTestId('io-import-warnings')).toContainText('The file is not a valid ZIP archive.');
   await expect(page.locator('.b-toast--danger')).toHaveCount(0);
 
@@ -5080,7 +5080,7 @@ test('import: a picture of an imported vault is drawn in the browser edition', a
     buffer: makeZip(files),
   });
   await card.getByTestId('io-import-run-btn').click();
-  await expect(card.getByTestId('io-import-result')).toContainText('Zaimportowano 2 stron i 1 załączników');
+  await expect(card.getByTestId('io-import-result')).toContainText('Zaimportowano: 2 strony i 1 załącznik');
 
   /** The `<img>`'s drawn size once it has loaded (`error` when it could not be). */
   const drawnSize = (image) =>

@@ -265,6 +265,7 @@ export function DateChipMenu({
   };
 
   const content = (
+    // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a dialog or alert handles its own keys (Escape, Tab, Enter); eslint-plugin-jsx-a11y allows key handlers on them by default, oxlint does not
     <div
       ref={dialogRef}
       className={isMobile ? 'eo-sheet date-chip-menu' : 'eo-popover date-chip-menu'}
@@ -367,6 +368,7 @@ export function DateChipMenu({
           type="button"
           role="switch"
           aria-checked={alarm}
+          aria-label={t('dateChipAlarmLabel')}
           className="date-chip-menu__alarm"
           data-testid="date-chip-alarm-toggle"
           onClick={() => commit({ alarm: !alarm })}
@@ -460,6 +462,7 @@ export function DateChipMenu({
   if (isMobile) {
     return (
       <div
+        role="presentation"
         className="eo-sheet-backdrop"
         onClick={(e) => {
           if (e.target === e.currentTarget) onClose();

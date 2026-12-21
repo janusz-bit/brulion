@@ -391,6 +391,7 @@ export function ExerciseMedia({
                 // data and battery), and a file the system cannot decode cannot get in the way.
                 return playing.has(url) ? (
                   <figure key={key} className="gym-media__video">
+                    {/* oxlint-disable-next-line jsx-a11y/media-has-caption -- the notebook has no caption track for the user's own recording; a caption feature would have to be built first, an empty track would only silence the rule */}
                     <video
                       src={url}
                       controls
@@ -471,6 +472,7 @@ export function ExerciseMedia({
       >
         {shown ? (
           <div
+            role="presentation"
             className="gym-media-lightbox__body"
             data-testid={`${testIdPrefix}-lightbox`}
             onKeyDown={(event) => {
@@ -490,6 +492,7 @@ export function ExerciseMedia({
                 type="button"
                 variant="ghost"
                 size="sm"
+                // oxlint-disable-next-line jsx-a11y/no-autofocus -- the first control of a dialog the user has just opened: focus moves into it (WAI-ARIA APG dialog)
                 autoFocus
                 data-testid={`${testIdPrefix}-lightbox-close`}
                 aria-label={t('close')}

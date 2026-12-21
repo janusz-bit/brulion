@@ -229,6 +229,13 @@ export function renderTerminalRowContent(
               onOpenLink(p.link!);
             }
           }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              e.stopPropagation();
+              onOpenLink(p.link!);
+            }
+          }}
         >
           {p.text}
         </span>

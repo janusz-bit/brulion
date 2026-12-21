@@ -255,6 +255,7 @@ export function AndroidShareSheet({
 
   return (
     <div
+      role="presentation"
       className="as-scrim"
       data-testid="android-share-scrim"
       onClick={(e) => {
@@ -372,6 +373,7 @@ export function AndroidShareSheet({
                   </span>
                   <ul
                     className="as-attachments"
+                    // oxlint-disable-next-line jsx-a11y/no-redundant-roles -- role=list on a ul without list markers keeps the list semantics in WebKit and VoiceOver, which drop them otherwise
                     role="list"
                     data-testid="android-share-attachments"
                   >
@@ -451,6 +453,7 @@ export function AndroidShareSheet({
               ) : null}
             </>
           ) : (
+            // oxlint-disable-next-line jsx-a11y/no-redundant-roles -- role=list on a ul without list markers keeps the list semantics in WebKit and VoiceOver, which drop them otherwise
             <ul className="as-inbox" role="list">
               {summaryItems.map((item, idx) => (
                 <li

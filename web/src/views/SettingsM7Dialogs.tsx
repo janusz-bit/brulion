@@ -301,7 +301,7 @@ export function FontPickerDialog({
   onApply: (fontName: string) => void;
   onClose: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const titleId = useId();
   const listId = useId();
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -448,7 +448,7 @@ export function FontPickerDialog({
               { value: 'mono', label: t('fontPickerTabMono') },
             ]}
           />
-          <span className="sp-count">{t('fontPickerCount', { count: filtered.length })}</span>
+          <span className="sp-count">{tp('fontPickerCount', filtered.length)}</span>
         </div>
 
         {loading ? (
@@ -471,11 +471,13 @@ export function FontPickerDialog({
                   ? `${t('fontPickerPangram')} · ${t('fontPickerPangramMono')}`
                   : t('fontPickerPangram');
               return (
+                // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- an aria-activedescendant listbox: the listbox owns the keys, the options are not tab stops
                 <div
                   key={item.slug}
                   id={`${listId}-${item.slug}`}
                   role="option"
                   aria-selected={isSelected}
+                  tabIndex={-1}
                   data-testid={`font-picker-option-${item.slug}`}
                   className={`sp-font ${isActive ? 'sp-font--active' : ''}`.trim()}
                   onClick={() => {

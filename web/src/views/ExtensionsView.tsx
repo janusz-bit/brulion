@@ -76,7 +76,7 @@ function isGymExtension(ext: { id: string; name: string }): boolean {
 }
 
 export function ExtensionsView() {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const extensions = useAppStore((s) => s.extensions);
   const toggleExtension = useAppStore((s) => s.toggleExtension);
   const runExtensionCommand = useAppStore((s) => s.runExtensionCommand);
@@ -1400,9 +1400,7 @@ export function ExtensionsView() {
                                 >
                                   {isExpanded
                                     ? t('extensionsExercisesHideInstructionsBtn')
-                                    : t('extensionsExercisesInstructionsBtn', {
-                                        count: item.instructions.length,
-                                      })}
+                                    : tp('extensionsExercisesInstructionsBtn', item.instructions.length)}
                                 </Button>
                                 {isExpanded ? (
                                   <ol className="ext-exercise-steps">

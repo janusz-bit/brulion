@@ -370,6 +370,7 @@ export function InlineConfirm({
 
   return (
     <div
+      role="presentation"
       className="sp-confirm"
       data-testid={testId}
       onKeyDown={handleKeyDown}
@@ -478,6 +479,7 @@ export function TokenField({
           </p>
         ) : null
       ) : (
+        // oxlint-disable-next-line jsx-a11y/no-redundant-roles -- role=list on a ul without list markers keeps the list semantics in WebKit and VoiceOver, which drop them otherwise
         <ul className="sp-tokens__list" role="list">
           {items.map((item, idx) => (
             <li key={item}>
@@ -623,6 +625,7 @@ export function ReorderList({
           const upDisabled = !onMove || isFirst || Boolean(item.disableMove || item.disableMoveUp);
           const downDisabled = !onMove || isLast || Boolean(item.disableMove || item.disableMoveDown);
           return (
+            // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- the row reorders on Alt+Arrow and through its own buttons; the handler sees the keys of those buttons
             <li
               key={item.id}
               className={`sp-reorder__item ${!item.visible ? 'sp-reorder__item--off' : ''}`.trim()}

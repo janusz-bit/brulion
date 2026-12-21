@@ -632,7 +632,6 @@ export function SettingsCalDavCard() {
             type="button"
             role="switch"
             aria-checked={current.syncTasksBidirectional}
-            aria-pressed={current.syncTasksBidirectional}
             aria-label={t('settingsCaldavTasksBidiTitle')}
             className={`b-switch ${current.syncTasksBidirectional ? 'b-switch--on' : ''}`.trim()}
             data-testid="caldav-tasks-bidi-toggle"

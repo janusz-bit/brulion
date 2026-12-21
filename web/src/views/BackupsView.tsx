@@ -556,7 +556,7 @@ export function BrowserQuarantinedSnapshots() {
 }
 
 export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const client = useAppStore((s) => s.client);
   const platform = useAppStore((s) => s.platform);
   const storeTab = useAppStore((s) => s.maintenanceModalTab);
@@ -1001,6 +1001,7 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
                   id="bk-auto-toggle"
                   type="checkbox"
                   role="switch"
+                  aria-checked={autoEnabled}
                   aria-label={t('lifecycleBackupsAutoLabel')}
                   className="b-switch"
                   data-testid="backups-auto-toggle"
@@ -1058,6 +1059,7 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
                   id="bk-skip-toggle"
                   type="checkbox"
                   role="switch"
+                  aria-checked={skipIfUnchanged}
                   aria-label={t('lifecycleBackupsSkipUnchangedLabel')}
                   className="b-switch"
                   data-testid="backups-skip-unchanged-toggle"
@@ -1075,7 +1077,7 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
                   ) : null}
                   {excessCount > 0 ? (
                     <span className="backup-schedule__warning" data-testid="backups-keep-warning">
-                      {t('lifecycleBackupsKeepWarning', { count: excessCount })}
+                      {tp('lifecycleBackupsKeepWarning', excessCount)}
                     </span>
                   ) : null}
                 </div>
@@ -1231,9 +1233,11 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
                   <Download size={14} />
                 );
                 return (
+                  // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- the Delete key asks to remove the focused backup, as its button does; the row is a single tab stop with its own keys (WAI-ARIA APG)
                   <div
                     key={entry.name}
                     className="sheet-row lifecycle-row"
+                    // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a composite widget: one tab stop with its own arrow-key handling inside (WAI-ARIA APG)
                     tabIndex={0}
                     onKeyDown={(e) => {
                       if (e.key === 'Delete' && !confirmingDelete) {
@@ -1496,10 +1500,7 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
         <section className="lifecycle-panel" data-testid="maintenance-tab-cleanup">
           <div className="lifecycle-panel__bar">
             <span className="voice-meta lifecycle-panel__hint">
-              {t('lifecycleCleanupSummary', {
-                count: cleanupItems.length,
-                size: formatBytes(cleanupTotalBytes),
-              })}
+              {tp('lifecycleCleanupSummary', cleanupItems.length, { size: formatBytes(cleanupTotalBytes) })}
             </span>
             <div className="lifecycle-panel__actions">
               <Button
@@ -1626,8 +1627,7 @@ export function BackupsView({ initialTab, embedded = false }: BackupsViewProps) 
               <div className="stats-card">
                 <span className="stats-card__label">{t('lifecycleStatsJournalStreak')}</span>
                 <strong className="stats-card__value voice-meta">
-                  {t('lifecycleStatsJournalStreakValue', {
-                    current: vaultStats.currentJournalStreakDays,
+                  {tp('lifecycleStatsJournalStreakValue', vaultStats.currentJournalStreakDays, {
                     longest: vaultStats.longestJournalStreakDays,
                   })}
                 </strong>

@@ -116,6 +116,7 @@ export function SpellPopover({
 
   const content = (
     <div
+      tabIndex={-1}
       ref={menuRef}
       className={isMobile ? 'eo-sheet spell-popover' : 'eo-popover spell-popover'}
       role="menu"
@@ -158,7 +159,7 @@ export function SpellPopover({
         <div className="spell-popover__empty">{t('spellNoSuggestions')}</div>
       )}
 
-      <div className="eo-menu__sep" role="separator" />
+      <div className="eo-menu__sep" aria-hidden="true" />
 
       <div className="eo-menu__group" role="group">
         <button
@@ -204,7 +205,7 @@ export function SpellPopover({
         </button>
       </div>
 
-      <div className="eo-menu__sep" role="separator" />
+      <div className="eo-menu__sep" aria-hidden="true" />
 
       <div className="eo-menu__group" role="group">
         <button
@@ -234,6 +235,7 @@ export function SpellPopover({
   if (isMobile) {
     return (
       <div
+        role="presentation"
         className="eo-sheet-backdrop"
         onClick={(e) => {
           if (e.target === e.currentTarget) onClose();

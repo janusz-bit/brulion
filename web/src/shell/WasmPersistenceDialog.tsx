@@ -249,6 +249,7 @@ function WasmBlockedDialog({ persistence, block }: WasmBlockedDialogProps) {
                 </Button>
                 <Button
                   variant="primary"
+                  // oxlint-disable-next-line jsx-a11y/no-autofocus -- the first control of a dialog the user has just opened: focus moves into it (WAI-ARIA APG dialog)
                   autoFocus
                   loading={busy === 'retry'}
                   disabled={busy !== null}
@@ -276,6 +277,7 @@ function WasmBlockedDialog({ persistence, block }: WasmBlockedDialogProps) {
               <div className="wp-dialog__actions">
                 <Button
                   variant="primary"
+                  // oxlint-disable-next-line jsx-a11y/no-autofocus -- the first control of a dialog the user has just opened: focus moves into it (WAI-ARIA APG dialog)
                   autoFocus
                   loading={busy === 'takeover'}
                   disabled={busy !== null}

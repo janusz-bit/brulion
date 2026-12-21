@@ -812,7 +812,7 @@ export function BlockItem({
   pendingSplitDraft = null,
   onConsumePendingSplitDraft,
 }: BlockItemProps) {
-  const { t } = useI18n();
+  const { t, tp } = useI18n();
   const listBlockRefs = useAppStore((s) => s.listBlockRefs);
   const listPageHeadings = useAppStore((s) => s.listPageHeadings);
   const parseNaturalDate = useAppStore((s) => s.parseNaturalDate);
@@ -2554,7 +2554,6 @@ export function BlockItem({
             className="task-check-btn"
             role="checkbox"
             aria-checked={Boolean(block.done)}
-            aria-haspopup="menu"
             aria-label={block.text}
             onClick={() => void onToggleTask?.(block.id, isFocused ? draft : undefined)}
             onContextMenu={(e) => {
@@ -2610,6 +2609,7 @@ export function BlockItem({
         ) : null}
 
         <div
+          role="presentation"
           className={[
             'block-content',
             block.done ? 'block-content--done' : '',
@@ -3119,7 +3119,7 @@ export function BlockItem({
                     onClick={() => void onToggleFold?.(block.id)}
                     title={t('expandBlock')}
                   >
-                    {t('hiddenBlocks', { count: block.hiddenCount ?? 0 })}
+                    {tp('hiddenBlocks', block.hiddenCount ?? 0)}
                   </Chip>
                 </>
               ) : null}

@@ -67,6 +67,7 @@ export function ShellExtensionQuestion() {
       className="m9b-question"
     >
       <div
+        role="presentation"
         data-testid="ext-question"
         data-kind={question.kind}
         onKeyDown={(e) => {
@@ -117,6 +118,7 @@ export function ShellExtensionQuestion() {
             <pre
               className="m9b-quote"
               aria-label={t('extQuestionDetailsAria')}
+              // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a scrollable region has to be reachable by keyboard so it can be scrolled (WCAG 2.1.1); WebKit does not focus scrollers by itself
               tabIndex={0}
               data-testid="ext-question-details"
             >
