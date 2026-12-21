@@ -927,6 +927,42 @@ link or global of the page: the one caller is the remote control's DOM bridge
 (`web/src/shell/renderFaults.ts`; `renderFaults.test.tsx` keeps it so), which is off unless the
 app was started with `--remote-control` or the setting, and never fetched before a first request.
 
+## Engine floor
+
+The page is drawn by the platform's own web engine, so the minimum systems Brulion advertises have
+to ship an engine that understands every stylesheet and script in `web/src`. The floor of each
+target:
+
+| Target | Engine floor | Where it is declared |
+|---|---|---|
+| macOS (WKWebView) | Safari 16.4, i.e. **macOS 13.3** | `bundle.macOS.minimumSystemVersion` in `src-tauri/tauri.conf.json` (read by the test), the "macOS" row of `.github/release-notes.md` and of the download page `packaging/fdroid-repo/index.html`, and the Rust config test in `src-tauri/src/lib.rs` |
+| Linux (WebKitGTK) | WebKitGTK 2.40 (Safari 16.4) | the system's `libwebkit2gtk-4.1`: the package cannot pin it |
+| Windows (WebView2) | Chromium 117 | the evergreen runtime the installer's bootstrapper fetches |
+| Android (System WebView) | Chromium 117 | the WebView is updated through the store, independently of `minSdkVersion` |
+| Browser (WASM) | Safari 16.4, Chromium 117, Firefox 121 | — |
+
+`web/src/styles/engineFloor.test.ts` (with the table and scanners in `engineFloor.ts`) keeps the
+code and these numbers together. It scans every stylesheet and script for features from a table
+(the first stable engine version of each, e.g. `color-mix()` Safari 16.2, `:has()` Firefox 121,
+regex lookbehind Safari 16.4, `subgrid` Chromium 117) and fails when a feature that breaks an
+older engine needs a newer one than a target's floor. It also fails when the macOS minimum is
+*higher* than the code needs, or when the release notes, the download page or the Rust config
+test say another number. A feature is accepted above the floor only when it is:
+
+* **guarded**: CSS inside an `@supports` block that tests it; a script that tests it in the same
+  file (`typeof x.name === 'function'`, `'name' in x`), or
+* **progressive**: an older engine ignores it harmlessly (`scrollbar-width`, `text-wrap: balance`,
+  `accent-color`, …). The table says what an older engine shows instead.
+
+Today's floor is set by **regular expression lookbehind** (`(?<=…)`, `(?<!…)`; Safari 16.4):
+a regex *literal* with one is a syntax error that fails the whole script chunk on an older engine.
+`color-mix()` (Safari 16.2, 80+ uses without a fallback) and `:has()` / `dvh` (Safari 15.4) come
+before it. macOS 13.3 is the first macOS that *ships* Safari 16.4; a user on an older macOS who
+updated Safari separately may also run, but the advertised minimum counts only what the OS brings.
+To use a newer feature, guard it or raise the floor in the test, `tauri.conf.json`, the release
+notes, the download page and the Rust config test together; the test names every one that
+disagrees.
+
 ## Desktop end-to-end tests
 
 `tests/desktop/` runs the **real desktop app** — the built `brulion` binary with the real

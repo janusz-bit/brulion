@@ -8,6 +8,10 @@ on:
       - assets/fonts/ui/**
       - .claude/rules/**
       - tests/scripts/tst_design_tokens.py
+      # The engine-floor test (web/src/styles/engineFloor.test.ts) reads what the project advertises.
+      - src-tauri/tauri.conf.json
+      - .github/release-notes.md
+      - packaging/fdroid-repo/index.html
       - .github/workflows/web.yml
   pull_request:
     paths:
@@ -15,6 +19,10 @@ on:
       - assets/fonts/ui/**
       - .claude/rules/**
       - tests/scripts/tst_design_tokens.py
+      # The engine-floor test (web/src/styles/engineFloor.test.ts) reads what the project advertises.
+      - src-tauri/tauri.conf.json
+      - .github/release-notes.md
+      - packaging/fdroid-repo/index.html
       - .github/workflows/web.yml
   workflow_dispatch:
 
