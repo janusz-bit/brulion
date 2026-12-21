@@ -25,9 +25,9 @@ on:
       - tests/android/lib/mobile-qa.mjs
       - tests/android/lib/qa-vault.mjs
       - scripts/desktop-qa-sweep.mjs
-      # (tests/desktop/ux-bench-chat-start.test.mjs runs the benchmark's scripted agent in its project.)
-      - scripts/ux-bench/fake-agent.mjs
-      - scripts/ux-bench/sample-repo/**
+      # (tests/desktop/ux-bench-smoke.test.mjs and ux-bench-chat-start.test.mjs run the UX benchmark driver and its scripted agent.)
+      - scripts/ux-bench/**
+      - scripts/app-control.sh
       - scripts/desktop-test.sh
       - scripts/rust-setup.sh
       - rust/rust-toolchain.toml
@@ -45,9 +45,9 @@ on:
       - tests/android/lib/mobile-qa.mjs
       - tests/android/lib/qa-vault.mjs
       - scripts/desktop-qa-sweep.mjs
-      # (tests/desktop/ux-bench-chat-start.test.mjs runs the benchmark's scripted agent in its project.)
-      - scripts/ux-bench/fake-agent.mjs
-      - scripts/ux-bench/sample-repo/**
+      # (tests/desktop/ux-bench-smoke.test.mjs and ux-bench-chat-start.test.mjs run the UX benchmark driver and its scripted agent.)
+      - scripts/ux-bench/**
+      - scripts/app-control.sh
       - scripts/desktop-test.sh
       - scripts/rust-setup.sh
       - rust/rust-toolchain.toml

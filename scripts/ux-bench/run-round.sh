@@ -24,7 +24,7 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 
-if [[ -z "${IN_NIX_SHELL:-}" ]]; then
+if [[ -z "${IN_NIX_SHELL:-}" && "${UXB_NO_NIX:-0}" != 1 ]] && command -v nix > /dev/null 2>&1; then
   exec nix develop "path:$repo" -c "$0" "$@"
 fi
 
@@ -52,12 +52,21 @@ export UXB_NOW="${UXB_NOW:-$(date +%F) 10:00}"
 # Tools from the repository's nixpkgs: its flake.lock, read through git where the repository is a
 # checkout — as a plain path Nix first copies the whole folder into its store, the build
 # directories (tens of gigabytes after a build) with it.
+has_nix=0
+[[ "${UXB_NO_NIX:-0}" != 1 ]] && command -v nix > /dev/null 2>&1 && has_nix=1
 inputs="path:$repo"
 git -C "$repo" rev-parse --is-inside-work-tree > /dev/null 2>&1 && inputs="git+file://$repo"
 nixbuild() { nix build --no-link --print-out-paths --inputs-from "$inputs" "$@"; }
-node="$(nixbuild nixpkgs#nodejs_22)/bin/node"
-magick="$(nixbuild nixpkgs#imagemagick | head -1)/bin/magick"
-font="$(nixbuild nixpkgs#dejavu_fonts | head -1)/share/fonts/truetype/DejaVuSans.ttf"
+if [[ $has_nix == 1 ]]; then
+  node="$(nixbuild nixpkgs#nodejs_22)/bin/node"
+  magick="$(nixbuild nixpkgs#imagemagick | head -1)/bin/magick"
+  font="$(nixbuild nixpkgs#dejavu_fonts | head -1)/share/fonts/truetype/DejaVuSans.ttf"
+else
+  node="$(command -v node || true)"
+  [[ -n "$node" ]] || { echo "run-round: node (22 or newer) is not on PATH" >&2; exit 2; }
+  magick="$(command -v magick || command -v convert || true)"
+  font=""
+fi
 
 if [[ $aggregate == 1 ]]; then
   "$node" "$here/aggregate.mjs" --runs "$out/runs" --key "$out/judging/key.json" --votes "$out/judging/votes" --out "$out/results"
@@ -65,17 +74,25 @@ if [[ $aggregate == 1 ]]; then
 fi
 
 tool_path=""
-for p in $(nixbuild nixpkgs#git nixpkgs#python3 nixpkgs#bashInteractive nixpkgs#coreutils nixpkgs#procps \
-  nixpkgs#findutils nixpkgs#gnugrep nixpkgs#gnused nixpkgs#which nixpkgs#ripgrep); do
-  [[ -d "$p/bin" ]] && tool_path="${tool_path:+$tool_path:}$p/bin"
-done
+if [[ $has_nix == 1 ]]; then
+  for p in $(nixbuild nixpkgs#git nixpkgs#python3 nixpkgs#bashInteractive nixpkgs#coreutils nixpkgs#procps \
+    nixpkgs#findutils nixpkgs#gnugrep nixpkgs#gnused nixpkgs#which nixpkgs#ripgrep); do
+    [[ -d "$p/bin" ]] && tool_path="${tool_path:+$tool_path:}$p/bin"
+  done
+else
+  for tool in git python3 bash; do
+    command -v "$tool" > /dev/null 2>&1 || { echo "run-round: $tool is not on PATH" >&2; exit 2; }
+  done
+fi
 export UXB_TOOL_PATH="$tool_path"
 
 if [[ ",$apps," == *,obsidian,* ]]; then
+  [[ $has_nix == 1 ]] || { echo "run-round: obsidian requires Nix" >&2; exit 2; }
   obsidian="$(NIXPKGS_ALLOW_UNFREE=1 nix build --impure --no-link --print-out-paths --inputs-from "$inputs" nixpkgs#obsidian)/bin/obsidian"
   xvfb_run="$(nixbuild nixpkgs#xvfb-run)/bin/xvfb-run"
 fi
 if [[ ",$apps," == *,t3code,* ]]; then
+  [[ $has_nix == 1 ]] || { echo "run-round: t3code requires Nix" >&2; exit 2; }
   browsers="$(nixbuild nixpkgs#playwright-driver.browsers)"
   chrome="$(find -L "$browsers" -maxdepth 3 -type f -name chrome-headless-shell | head -1)"
   t3="${T3CODE_BIN:-}"
@@ -131,31 +148,72 @@ trap cleanup EXIT
 # after another.
 pids=()
 if [[ ",$apps," == *,brulion,* ]]; then
-  ( for v in $brulion_variants; do
+  ( rc=0
+    for v in $brulion_variants; do
       "$node" "$here/brulion.mjs" --work "$out/work" --out "$out/runs" --variant "$v" --bin "$bin" --cli "$cli" \
-        --node "$node" "${only_args[@]}"
-    done ) > "$out/logs/brulion.log" 2>&1 &
+        --node "$node" "${only_args[@]}" || rc=1
+    done
+    exit "$rc" ) > "$out/logs/brulion.log" 2>&1 &
   pids+=($!)
 fi
 if [[ ",$apps," == *,obsidian,* ]]; then
-  ( for v in $other_variants; do
+  ( rc=0
+    for v in $other_variants; do
       "$node" "$here/obsidian.mjs" --work "$out/work" --out "$out/runs" --variant "$v" --obsidian "$obsidian" \
-        --xvfb-run "$xvfb_run" "${only_args[@]}"
-    done ) > "$out/logs/obsidian.log" 2>&1 &
+        --xvfb-run "$xvfb_run" "${only_args[@]}" || rc=1
+    done
+    exit "$rc" ) > "$out/logs/obsidian.log" 2>&1 &
   pids+=($!)
 fi
 if [[ ",$apps," == *,t3code,* ]]; then
-  ( for v in $other_variants; do
+  ( rc=0
+    for v in $other_variants; do
       [[ "$v" == phone-light ]] && continue
       "$node" "$here/t3code.mjs" --work "$out/work" --out "$out/runs" --variant "$v" --t3 "$t3" --chromium "$chrome" \
-        --node "$node" --tool-path "$tool_path" "${only_args[@]}"
-    done ) > "$out/logs/t3code.log" 2>&1 &
+        --node "$node" --tool-path "$tool_path" "${only_args[@]}" || rc=1
+    done
+    exit "$rc" ) > "$out/logs/t3code.log" 2>&1 &
   pids+=($!)
 fi
 failed=0
 for p in "${pids[@]}"; do wait "$p" || failed=1; done
 # (A partial run, `--apps brulion`, has no log of the others: not a failure.)
 cat "$out"/logs/{brulion,obsidian,t3code}.log 2>/dev/null | grep -v '^\s*$' | tail -80 || true
+
+# Every requested scenario run must have finished with status "ok".
+"$node" -e '
+const [runsDir, appsCsv, brulionVars, otherVars, onlyCsv] = process.argv.slice(1);
+const fs = require("node:fs");
+const path = require("node:path");
+const apps = appsCsv.split(",").filter(Boolean);
+const only = onlyCsv ? new Set(onlyCsv.split(",").filter(Boolean)) : null;
+let bad = 0;
+let seen = 0;
+for (const app of apps) {
+  const vars = (app === "brulion" ? brulionVars : otherVars).trim().split(/\s+/).filter(Boolean);
+  for (const v of vars) {
+    if (app === "t3code" && v === "phone-light") continue;
+    const vdir = path.join(runsDir, app, v);
+    if (!fs.existsSync(vdir)) {
+      if (!only) { console.error(`run-round: missing ${app}/${v}`); bad++; }
+      continue;
+    }
+    for (const sc of fs.readdirSync(vdir).sort()) {
+      if (only && !only.has(sc)) continue;
+      const rf = path.join(vdir, sc, "result.json");
+      if (!fs.existsSync(rf)) continue;
+      seen++;
+      const r = JSON.parse(fs.readFileSync(rf, "utf8"));
+      if (r.status !== "ok") {
+        const msg = String(r.error || "status=" + r.status).split("\n")[0];
+        console.error(`run-round: FAILED ${app}/${v}/${sc}: ${msg}`);
+        bad++;
+      }
+    }
+  }
+}
+if (seen === 0 || bad > 0) process.exit(1);
+' "$out/runs" "$apps" "$brulion_variants" "$other_variants" "$only" || failed=1
 
 # The manifest: what ran, which versions, the content's hashes.
 rev="$(git -C "$repo" rev-parse HEAD 2>/dev/null || echo unknown)"
@@ -176,8 +234,10 @@ fs.writeFileSync(out + "/manifest.json", JSON.stringify({
 }, null, 2) + "\n");' "$out" "$rev" "$dirty" "${t3:-}" "${obsidian:-}" "${chrome:-}"
 
 # The judging packets (blind: A/B/C drawn per judge and scenario).
+font_args=()
+[[ -n "$font" ]] && font_args=(--font "$font")
 "$node" "$here/pack.mjs" --runs "$out/runs" --out "$out/judging/packets" --key "$out/judging/key.json" \
-  --magick "$magick" --font "$font" --seed "${UXB_SEED:-1}"
+  --magick "${magick:-magick}" "${font_args[@]}" --seed "${UXB_SEED:-1}"
 mkdir -p "$out/judging/votes"
 echo "run-round: round $round in $out — judge the packets (docs/UX-BENCHMARK.md \"Judging\"), then --aggregate"
 exit "$failed"
