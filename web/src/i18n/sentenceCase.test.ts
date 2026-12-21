@@ -34,7 +34,17 @@ describe('English dictionary is in sentence case', () => {
 
   it('keeps no allow-list entry that nothing in the dictionary needs any more', () => {
     const unusedWords = Object.keys(ALLOWED_WORDS).filter((word) => !usage.words.has(word));
-    const unusedPhrases = Object.keys(ALLOWED_PHRASES).filter((phrase) => !usage.phrases.has(phrase));
+    const unusedPhrases = Object.keys(ALLOWED_PHRASES).filter((phrase) => {
+      if (!usage.phrases.has(phrase)) return true;
+      const withoutPhrase = Object.fromEntries(
+        Object.entries(ALLOWED_PHRASES).filter(([key]) => key !== phrase),
+      );
+      return !entries.some(
+        ([, value]) =>
+          value.includes(phrase) &&
+          findTitleCaseWords(value, emptyUsage(), ALLOWED_WORDS, withoutPhrase).length > 0,
+      );
+    });
     expect({ unusedWords, unusedPhrases }).toEqual({ unusedWords: [], unusedPhrases: [] });
   });
 
@@ -52,7 +62,21 @@ describe('English dictionary is in sentence case', () => {
   });
 
   it('does not allow a plain common word that sentence case would lower', () => {
-    for (const word of ['Local', 'Import', 'History', 'Export', 'Folder', 'Mode', 'Panel']) {
+    for (const word of [
+      'Local',
+      'Import',
+      'History',
+      'Export',
+      'Folder',
+      'Mode',
+      'Panel',
+      'Settings',
+      'Delete',
+      'Space',
+      'Habits',
+      'Flashcards',
+      'Gym',
+    ]) {
       expect(Object.keys(ALLOWED_WORDS)).not.toContain(word);
     }
   });
@@ -71,7 +95,15 @@ describe('findTitleCaseWords', () => {
       ['Multi-Page PDF', ['Page']],
       ['Sketch / Drawing', ['Drawing']],
       ['Reset to default Theme', ['Theme']],
-      ['Save {name} Settings Now', ['Now']],
+      ['Save {name} Settings Now', ['Settings', 'Now']],
+      ['Save Settings', ['Settings']],
+      ['Open Settings', ['Settings']],
+      ['Confirm Delete', ['Delete']],
+      ['Disk Space', ['Space']],
+      ['Daily Habits', ['Habits']],
+      ['Review Flashcards', ['Flashcards']],
+      ['Click "Start" Now', ['Start', 'Now']],
+      ['Use "foo" Bar', ['Bar']],
       ['{count} Notes', ['Notes']],
       ['Opened {name} Today', ['Today']],
       ['Push / Sync Now', ['Sync', 'Now']],
@@ -121,8 +153,9 @@ describe('findTitleCaseWords', () => {
     });
 
     it('a step of a menu path and a quoted label start with a capital', () => {
-      expect(find('Open Settings → Sync → New page')).toEqual([]);
-      expect(find('Open Settings → Sync Now')).toEqual(['Now']);
+      expect(find('Settings → Sync → New page')).toEqual([]);
+      expect(find('Settings → Sync Now')).toEqual(['Now']);
+      expect(find('Open Settings → AI')).toEqual([]);
       expect(find('Choose “Decode image…”, or paste its text.')).toEqual([]);
       expect(find('[Embedded binary: 3 KiB]')).toEqual([]);
     });
@@ -152,7 +185,7 @@ describe('findTitleCaseWords', () => {
       expect(find('Sign in with Microsoft')).toEqual([]);
       expect(find('Import from Obsidian and Logseq')).toEqual([]);
       expect(find('Press Ctrl+Enter or Shift+Enter')).toEqual([]);
-      expect(find('Opens Brulion’s Settings → Sync')).toEqual([]);
+      expect(find('Change this later in Settings → Sync')).toEqual([]);
       expect(find('It works on Android’s keyboard')).toEqual([]);
     });
   });

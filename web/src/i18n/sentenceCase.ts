@@ -57,25 +57,16 @@ export const ALLOWED_WORDS: Readonly<Record<string, string>> = {
   Chromium: 'Product, service or company name',
   Twitter: 'Product, service or company name',
   Epley: 'Name of the 1RM formula',
-  Settings: "Brulion's Settings screen, named in a path or a pointer (\"Open Settings → AI\")",
-  Letter: 'Paper size name (US Letter)',
-  Legal: 'Paper size name (US Legal)',
   Enter: 'Key name',
   Ctrl: 'Key name',
   Shift: 'Key name',
   Cmd: 'Key name',
   Esc: 'Key name',
   Escape: 'Key name',
-  Space: 'Key name',
   Backspace: 'Key name',
-  Delete: 'Key name',
-  Gym: 'Name of the built-in Gym plugin ("The Gym plugin is turned off")',
-  Habits: 'Name of the built-in Habits plugin',
-  Flashcards: 'Name of the built-in Flashcards plugin',
   English: 'Language name',
   Tuesday: 'Day name',
   Friday: 'Day name',
-  May: 'Month name',
 };
 
 /**
@@ -124,7 +115,21 @@ export const ALLOWED_PHRASES: Readonly<Record<string, string>> = {
   '(Agents)': 'The Agents screen, named as a destination',
   'in Projects': 'The Projects screen, named as a destination',
   'in Inbox': "The folder's real name",
+  'in Settings': "Brulion's Settings screen, named as a destination",
+  'Open Settings → AI': "Brulion's Settings screen, named in a navigation path",
+  'open Settings → AI': "Brulion's Settings screen, named in a navigation path",
   'Sync settings': 'The Sync section of Settings',
+  'Delete clears': 'Keyboard Delete key instruction (baseGridHint)',
+  'Press Space': 'Keyboard Space key instruction (flashcardsFlipHint)',
+  'Space to drop': 'Keyboard Space key instruction in drag-and-drop hints',
+  'Gym plugin': 'Name of the built-in Gym plugin',
+  'Gym extension': 'Name of the built-in Gym extension',
+  'Open Gym': 'Button opening the built-in Gym plugin',
+  'Habits plugin': 'Name of the built-in Habits plugin',
+  'Flashcards plugin': 'Name of the built-in Flashcards plugin',
+  '12 May': 'Example date with month name in jump-to-date placeholder',
+  'A4/Letter/Legal/A5': 'Standard paper size list (US Letter / Legal)',
+  'A4/Letter': 'Standard paper size list (US Letter)',
 };
 
 /** What a scan of the dictionary used, so the test can fail on an entry nothing needs any more. */
@@ -140,7 +145,7 @@ export function emptyUsage(): AllowListUsage {
 const WORD = /[\p{L}\p{N}][\p{L}\p{N}'’]*(?:-[\p{L}\p{N}][\p{L}\p{N}'’]*)*/gu;
 
 /** A character that opens a part of a string which starts like a sentence (a quoted label, `[…]`). */
-const OPENERS = /[“"‘[]\s*$/u;
+const OPENERS = /[“‘[]\s*$/u;
 
 /** The text before a word ends a sentence or a clause that stands on its own. */
 function startsClause(before: string): boolean {
