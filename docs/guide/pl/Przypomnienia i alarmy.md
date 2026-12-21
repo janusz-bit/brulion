@@ -45,7 +45,7 @@ Dzwonek na górnym pasku (na telefonie widoczny, gdy jest coś nieprzeczytanego;
 ## Przypomnienia z innych urządzeń
 Przypomnienie dopisane na komputerze (albo przez agenta AI z `brulion-cli`) dociera do telefonu razem z notatką, przez Syncthing albo Nextcloud. Na Androidzie zadzwoni także wtedy, gdy Brulion jest zamknięty: co jakiś czas telefon sam sprawdza notatki w tle — przy Nextcloud najpierw je synchronizuje — i nastawia to, co znalazł. Nowe przypomnienia dochodzą, a usunięte albo przesunięte na komputerze znikają albo się przesuwają.
 - Jak często, wybierzesz w *Ustawienia → Przypomnienia → Sprawdzaj notatki w tle*: co 15 minut, co 30 minut (domyślnie), co godzinę albo wcale. Pod tym ustawieniem widać, kiedy było ostatnie sprawdzenie.
-- Android może odłożyć sprawdzanie, gdy telefon długo leży nieużywany (nawet o godzinę lub więcej), więc przypomnienie na „za 10 minut” może nie zdążyć, a to na jutro rano zdąży. Pomaga ustawienie baterii Brulionu na „Bez ograniczeń”.
+- Android może odłożyć sprawdzanie lub opóźnić przypomnienia, gdy telefon długo leży nieużywany (nawet o godzinę lub więcej), więc przypomnienie na „za 10 minut” może nie zdążyć, a to na jutro rano zdąży. *Ustawienia → Przypomnienia* (pod **Dostarczanie**) oraz *Ustawienia → Android → Usługi w tle* pokazują stan **Optymalizacji baterii** Brulionu (**Bez ograniczeń** albo **Optymalizowana**) i przycisk **Ustawienia baterii**, który otwiera systemową listę optymalizacji baterii Androida, gdzie możesz ustawić Brulion na „Bez ograniczeń”.
 - Gdy notatnika nie da się przeczytać (np. karta pamięci jest odłączona), nastawione przypomnienia zostają bez zmian.
 
 ## Który notatnik przypomina

@@ -1139,11 +1139,20 @@ e2e('Settings shows live Android battery optimisation status and refreshes on fo
   );
   const initialState = initialNative.granted ? 'exempt' : 'optimized';
 
-  // Open Settings -> Reminders and verify the live battery optimisation row and action button.
+  // Open Settings -> section list (backing out if Settings opens directly on a section).
   await app.tap(tid('mobile-avatar-btn'));
   await app.waitForSelector(tid('mobile-drawer'));
-  await app.tap(`${tid('mobile-drawer')} [data-destination="settings"]`);
-  await app.waitForSelector(tid('settings-nav-reminders'), { timeoutMs: 15_000 });
+  await app.tap(tid('mobile-drawer-settings-btn'));
+  await app.waitForGone(tid('mobile-drawer'), { timeoutMs: 10_000 }).catch(() => {});
+  await app.waitForSelector(tid('settings-view'), { timeoutMs: 15_000 });
+  if (!(await app.exists(tid('settings-nav-reminders')))) {
+    if (await app.exists(tid('mobile-back-btn'))) {
+      await app.tap(tid('mobile-back-btn'));
+    } else if (await app.exists(tid('mobile-settings-back-crumb'))) {
+      await app.tap(tid('mobile-settings-back-crumb'));
+    }
+    await app.waitForSelector(tid('settings-nav-reminders'), { timeoutMs: 15_000 });
+  }
   await app.tap(tid('settings-nav-reminders'));
   await app.waitForSelector(tid('settings-reminders-battery'), { timeoutMs: 15_000 });
 
@@ -1167,7 +1176,7 @@ e2e('Settings shows live Android battery optimisation status and refreshes on fo
   );
   await app.screenshot('settings-reminders-battery');
 
-  // Toggle Doze whitelist via adb when supported by the emulator, and confirm live refresh on focus.
+  // Toggle Doze whitelist via adb and assert live refresh on focus.
   const toggledTarget = !initialNative.granted;
   const toggleFlag = toggledTarget ? `+${PACKAGE}` : `-${PACKAGE}`;
   const restoreFlag = initialNative.granted ? `+${PACKAGE}` : `-${PACKAGE}`;
@@ -1176,19 +1185,22 @@ e2e('Settings shows live Android battery optimisation status and refreshes on fo
     const afterNative = await app.evaluate(() =>
       window.__TAURI_INTERNALS__.invoke('plugin:brulion-android|is_ignoring_battery_optimizations'),
     );
-    if (afterNative?.granted === toggledTarget) {
-      await app.evaluate(() => window.dispatchEvent(new Event('focus')));
-      await app.waitFor(
-        (sel, expected) =>
-          document.querySelector(sel)?.getAttribute('data-battery-state') === expected,
-        {
-          args: [tid('settings-reminders-battery-status'), toggledTarget ? 'exempt' : 'optimized'],
-          timeoutMs: 15_000,
-          message: `reminders battery row to refresh to ${toggledTarget ? 'exempt' : 'optimized'} on focus`,
-        },
-      );
-      await app.screenshot('settings-reminders-battery-toggled');
-    }
+    assert.equal(
+      afterNative?.granted,
+      toggledTarget,
+      `dumpsys deviceidle whitelist ${toggleFlag} must flip PowerManager.isIgnoringBatteryOptimizations to ${toggledTarget} (got ${JSON.stringify(afterNative)})`,
+    );
+    await app.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await app.waitFor(
+      (sel, expected) =>
+        document.querySelector(sel)?.getAttribute('data-battery-state') === expected,
+      {
+        args: [tid('settings-reminders-battery-status'), toggledTarget ? 'exempt' : 'optimized'],
+        timeoutMs: 15_000,
+        message: `reminders battery row to refresh to ${toggledTarget ? 'exempt' : 'optimized'} on focus`,
+      },
+    );
+    await app.screenshot('settings-reminders-battery-toggled');
   } finally {
     await adb.shell(`dumpsys deviceidle whitelist ${restoreFlag}`).catch(() => {});
   }

@@ -439,16 +439,25 @@ describe('SettingsRemindersSection', () => {
     expect(batteryBtn.textContent).toContain('Ustawienia baterii');
     expect(batteryBtn.className).toContain('sa-battery-btn');
 
+    const origVisibilityDescriptor = Object.getOwnPropertyDescriptor(document, 'visibilityState');
     Object.defineProperty(document, 'visibilityState', {
       configurable: true,
       value: 'visible',
     });
-    fireEvent(document, new Event('visibilitychange'));
-    await waitFor(() => {
-      expect(screen.getByTestId('settings-reminders-battery-status').textContent).toBe(
-        'Bez ograniczeń',
-      );
-    });
-    expect(row.textContent).toContain('nie będzie opóźniać przypomnień');
+    try {
+      fireEvent(document, new Event('visibilitychange'));
+      await waitFor(() => {
+        expect(screen.getByTestId('settings-reminders-battery-status').textContent).toBe(
+          'Bez ograniczeń',
+        );
+      });
+      expect(row.textContent).toContain('nie będzie opóźniać przypomnień');
+    } finally {
+      if (origVisibilityDescriptor) {
+        Object.defineProperty(document, 'visibilityState', origVisibilityDescriptor);
+      } else {
+        delete (document as unknown as Record<string, unknown>).visibilityState;
+      }
+    }
   });
 });

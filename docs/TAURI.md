@@ -533,7 +533,7 @@ neutral values (`granted: true`, `scheduled: 0`, empty activation).
 | `request_exact_alarms` | – | `null` (opens settings on Android 12+) |
 | `can_use_full_screen_intent` | – | `{ granted: boolean }` — may alarms open the alarm screen over the lock screen (Android 14+ `canUseFullScreenIntent()`; `true` below) |
 | `request_full_screen_intent` | – | `null` (Android 14+ when not granted: opens "Full-screen notifications" settings, fallback the app's notification settings; app re-checks on resume) |
-| `is_ignoring_battery_optimizations` | – | `{ granted: boolean }` — whether Android excludes Brulion from battery optimisations (`PowerManager.isIgnoringBatteryOptimizations`; `true` on desktop/pre-Android M) |
+| `is_ignoring_battery_optimizations` | – | `{ granted: boolean }` — whether Android excludes Brulion from battery optimisations (`PowerManager.isIgnoringBatteryOptimizations`; `true` on desktop) |
 | `open_battery_optimization_settings` | – | `null` — opens Android's system battery-optimisation list (`ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS`, fallback app details; no manifest permission; app re-checks on resume) |
 | `schedule_reminders` | `{ items: AndroidReminder[]; settings?: AndroidReminderSettings }` | `{ scheduled: number; exact: boolean }` — replaces the whole set; `settings` (the app's reminder settings) are applied natively first, a field left out keeps what the phone has |
 | `open_notification_channel` | `{ channel: "reminders" \| "alarms" \| "missed-alarms" }` | `null` — opens Android 8+ system notification channel settings for the chosen Brulion channel (no-op on desktop) |

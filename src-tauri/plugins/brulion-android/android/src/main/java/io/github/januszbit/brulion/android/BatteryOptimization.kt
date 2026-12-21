@@ -7,7 +7,6 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.PowerManager
 import android.util.Log
 
@@ -15,10 +14,10 @@ import android.util.Log
  * Battery optimisation status query and settings navigation without declaring the Play-restricted
  * `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` permission (`docs/GOOGLE_PLAY.md`).
  *
- * Uses `PowerManager.isIgnoringBatteryOptimizations(packageName)` to report whether Android's
- * Doze / App Standby restrictions apply to Brulion, and opens Android's battery-optimisation list
- * (`ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS`) with fallback to app details so the user can
- * choose Unrestricted / Don't optimise manually.
+ * Uses `PowerManager.isIgnoringBatteryOptimizations(packageName)` (available since API 23;
+ * `minSdk = 24`) to report whether Android's Doze / App Standby restrictions apply to Brulion,
+ * and opens Android's battery-optimisation list (`ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS`)
+ * with fallback to app details so the user can choose Unrestricted / Don't optimise manually.
  */
 internal object BatteryOptimization {
   private const val TAG = "BrulionAndroid"
@@ -36,16 +35,13 @@ internal object BatteryOptimization {
 
   /**
    * Pure decision helper tested on plain JVM: returns `true` when Android reports that battery
-   * optimisations are ignored for [packageName] (or below Android M, where Doze did not exist).
-   * Missing/null service, thrown [RuntimeException], or blank package name fails closed (`false`)
-   * on Android M+.
+   * optimisations are ignored for [packageName]. Missing/null service, thrown [RuntimeException],
+   * or blank package name fails closed (`false`).
    */
   internal fun isIgnoring(
-    sdkInt: Int,
     packageName: String?,
     query: (String) -> Boolean?,
   ): Boolean {
-    if (sdkInt < Build.VERSION_CODES.M) return true
     val pkg = packageName?.trim().orEmpty()
     if (pkg.isEmpty()) return false
     return try {
@@ -59,12 +55,10 @@ internal object BatteryOptimization {
    * Ordered list of system settings screens to try when opening battery optimisation settings.
    * Deliberately opens the system list rather than the restricted per-app direct request action.
    */
-  internal fun settingsIntents(sdkInt: Int, packageName: String?): List<IntentSpec> {
+  internal fun settingsIntents(packageName: String?): List<IntentSpec> {
     val pkg = packageName?.trim().orEmpty()
     val out = ArrayList<IntentSpec>(2)
-    if (sdkInt >= Build.VERSION_CODES.M) {
-      out.add(IntentSpec(action = ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-    }
+    out.add(IntentSpec(action = ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
     if (pkg.isNotEmpty()) {
       out.add(IntentSpec(action = ACTION_APPLICATION_DETAILS_SETTINGS, dataUri = "package:$pkg"))
     }
@@ -93,13 +87,13 @@ internal object BatteryOptimization {
 
   fun isIgnoring(context: Context): Boolean {
     val pm = context.getSystemService(PowerManager::class.java)
-    return isIgnoring(Build.VERSION.SDK_INT, context.packageName) { pkg ->
+    return isIgnoring(context.packageName) { pkg ->
       pm?.isIgnoringBatteryOptimizations(pkg)
     }
   }
 
   fun open(activity: Activity): Boolean =
-    openWithFallback(settingsIntents(Build.VERSION.SDK_INT, activity.packageName)) { spec ->
+    openWithFallback(settingsIntents(activity.packageName)) { spec ->
       val intent = if (spec.dataUri != null) {
         Intent(spec.action, Uri.parse(spec.dataUri))
       } else {
