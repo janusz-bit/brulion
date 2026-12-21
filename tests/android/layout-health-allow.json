@@ -579,7 +579,7 @@
       "max": 6,
       "theme": "any",
       "rule": "DESIGN.md Do's and Don'ts: touch targets ≥ 44 px",
-      "reason": "Phone action buttons on InlineRichBlock headers (inline-rich-edit-*, inline-rich-copy-*, inline-rich-open-*, inline-rich-fold-*) measure 28 x 28 px on the Android emulator, under the 44 px of DESIGN.md (harvested on run 50762891619 on 2026-12-21); whether a rich block enters the viewport depends on scroll offset, so optional=true avoids false staleness until burned down by the touch-target work.",
+      "reason": "InlineRichBlock phone header buttons (inline-rich-fold-* 26 x 26 px, inline-rich-{open,copy,edit}-* 28 x 28 px element boxes in web/src/styles/android-mobile.css:2136-2179) expand their touch hit-area to 44 x 44 px via ::after pseudo-elements, which layoutProbe.ts does not measure; API 34 run 50762891619 measured inline-rich-edit-blk-16 (28 x 28 px) on 2026-12-21, and visibility depends on scroll offset (optional=true). Remove once layoutProbe accounts for ::after hit-areas or the button boxes themselves reach 44 px.",
       "since": "2026-12-21",
       "optional": true
     },
