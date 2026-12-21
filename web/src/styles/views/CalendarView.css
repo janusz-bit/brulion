@@ -304,7 +304,7 @@
   align-items: center;
   justify-content: center;
   gap: 2px;
-  min-height: 44px;
+  min-height: var(--brulion-touch-target);
   padding: 4px 2px;
   border: none;
   border-radius: var(--brulion-radius-sm);
@@ -558,7 +558,7 @@
   align-items: center;
   justify-content: center;
   gap: 2px;
-  min-height: 44px;
+  min-height: var(--brulion-touch-target);
   padding: 4px 2px;
   border: none;
   border-radius: var(--brulion-radius-sm);
@@ -1018,8 +1018,8 @@
   justify-content: space-between;
 }
 :root[data-mobile-shell='true'] .calendar-sync {
-  min-width: 44px;
-  min-height: 44px;
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
   justify-content: center;
 }
 :root[data-mobile-shell='true'] .calendar-week {
@@ -1037,8 +1037,8 @@
   --cal-gutter: 40px;
 }
 :root[data-mobile-shell='true'] .calendar-day-view__check-btn {
-  width: 44px;
-  height: 44px;
+  width: var(--brulion-touch-target);
+  height: var(--brulion-touch-target);
 }
 :root[data-mobile-shell='true'] .calendar-event {
   padding: 2px 4px;

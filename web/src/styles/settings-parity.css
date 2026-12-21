@@ -368,7 +368,7 @@
   display: flex;
   align-items: center;
   gap: var(--brulion-space-2);
-  min-height: 44px;
+  min-height: var(--brulion-touch-target);
   cursor: pointer;
   list-style: none;
   font: 500 var(--brulion-text-body)/1.3 var(--brulion-font-ui);
@@ -544,7 +544,7 @@
 :root[data-mobile-shell='true'] .settings-layout--mobile .sp-field--path {
   width: 100%;
   min-width: 0;
-  min-height: 44px;
+  min-height: var(--brulion-touch-target);
 }
 
 :root[data-mobile-shell='true'] .settings-layout--mobile .sp-row__control .b-segmented {
@@ -553,7 +553,7 @@
 
 :root[data-mobile-shell='true'] .settings-layout--mobile .sp-row__control .b-segmented__item {
   flex: 1;
-  min-height: 44px;
+  min-height: var(--brulion-touch-target);
 }
 
 :root[data-mobile-shell='true'] .settings-layout--mobile .sp-scale {
@@ -563,8 +563,8 @@
 :root[data-mobile-shell='true'] .settings-layout--mobile .sp-scale .b-btn--icon,
 :root[data-mobile-shell='true'] .settings-layout--mobile .sp-reorder__moves .b-btn--icon,
 :root[data-mobile-shell='true'] .settings-layout--mobile .sp-key-row .b-btn--icon {
-  min-width: 44px;
-  min-height: 44px;
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
 }
 
 :root[data-mobile-shell='true'] .settings-layout--mobile .sp-reorder__item {
@@ -580,11 +580,11 @@
 
 :root[data-mobile-shell='true'] .settings-layout--mobile .sp-tokens__add .b-field,
 :root[data-mobile-shell='true'] .settings-layout--mobile .sp-tokens__add .b-btn {
-  min-height: 44px;
+  min-height: var(--brulion-touch-target);
 }
 
 :root[data-mobile-shell='true'] .settings-layout--mobile .sp-details__summary {
-  min-height: 48px;
+  min-height: var(--brulion-touch-target-comfortable);
 }
 
 :root[data-mobile-shell='true'] .settings-layout--mobile .sp-conflict__actions {
@@ -594,12 +594,12 @@
 :root[data-mobile-shell='true'] .settings-layout--mobile .sp-conflict__actions .b-btn,
 :root[data-mobile-shell='true'] .settings-layout--mobile .sp-confirm .b-btn {
   flex: 1;
-  min-height: 44px;
+  min-height: var(--brulion-touch-target);
 }
 
 :root[data-mobile-shell='true'] .settings-layout--mobile .sp-ext__actions .b-btn {
   flex: 0 0 auto;
-  min-height: 44px;
+  min-height: var(--brulion-touch-target);
   white-space: nowrap;
 }
 
@@ -628,5 +628,5 @@
 }
 
 :root[data-mobile-shell='true'] .sp-modal-footer .b-btn {
-  min-height: 44px;
+  min-height: var(--brulion-touch-target);
 }

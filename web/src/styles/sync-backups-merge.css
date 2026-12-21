@@ -986,8 +986,8 @@
     min-height: 44px;
   }
   .b-stepper__btn {
-    width: 44px;
-    height: 44px;
+    width: var(--brulion-touch-target);
+    height: var(--brulion-touch-target);
   }
 }
 
@@ -1009,7 +1009,7 @@
     grid-template-columns: 1fr 1fr;
   }
   .b-merge__choice {
-    min-height: 44px;
+    min-height: var(--brulion-touch-target);
   }
   .b-merge__line {
     white-space: pre;
@@ -1040,7 +1040,7 @@
     max-width: none;
   }
   .b-stepper__btn {
-    width: 44px;
-    height: 44px;
+    width: var(--brulion-touch-target);
+    height: var(--brulion-touch-target);
   }
 }

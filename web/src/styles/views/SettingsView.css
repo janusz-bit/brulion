@@ -507,7 +507,7 @@
   justify-content: space-between;
   gap: var(--brulion-space-3);
   width: 100%;
-  min-height: 44px;
+  min-height: var(--brulion-touch-target);
   padding: 9px 12px;
   border-radius: var(--brulion-radius-lg);
   background: transparent;
@@ -921,7 +921,7 @@
   align-items: center;
   justify-content: space-between;
   width: 100%;
-  min-height: 48px;
+  min-height: var(--brulion-touch-target-comfortable);
   border: none;
   background: transparent;
   color: inherit;
@@ -1186,7 +1186,7 @@
     display: block;
   }
   .git-commit__file {
-    min-height: 44px;
+    min-height: var(--brulion-touch-target);
   }
 }
 /* From io-publish-qr-clipper.css */
@@ -1581,8 +1581,8 @@
   gap: var(--brulion-space-3);
 }
 .sp-accent-native {
-  width: 44px;
-  height: 44px;
+  width: var(--brulion-touch-target);
+  height: var(--brulion-touch-target);
   padding: 0;
   border: 1px solid var(--brulion-border-control);
   border-radius: var(--brulion-radius-md);
@@ -1872,7 +1872,7 @@
 :root[data-mobile-shell='true'] .settings-layout--mobile .sp-range {
   flex: 1;
   width: auto;
-  min-height: 44px;
+  min-height: var(--brulion-touch-target);
 }
 :root[data-mobile-shell='true'] .settings-layout--mobile .sp-surface {
   width: auto;
@@ -1887,7 +1887,7 @@
   }
 }
 :root[data-mobile-shell='true'] .settings-layout--mobile .sp-check {
-  min-height: 44px;
+  min-height: var(--brulion-touch-target);
 }
 :root[data-mobile-shell='true'] .settings-layout--mobile .sp-key-row {
   grid-template-columns: 1fr auto;
@@ -1898,7 +1898,7 @@
 }
 :root[data-mobile-shell='true'] .settings-layout--mobile .sp-key-record {
   justify-content: flex-start;
-  min-height: 44px;
+  min-height: var(--brulion-touch-target);
 }
 :root[data-mobile-shell='true'] .settings-layout--mobile .sp-keys-bar {
   top: 0;
@@ -1915,8 +1915,8 @@
   font-size: var(--brulion-text-body);
 }
 :root[data-mobile-shell='true'] .sp-accent-native {
-  width: 48px;
-  height: 48px;
+  width: var(--brulion-touch-target-comfortable);
+  height: var(--brulion-touch-target-comfortable);
 }
 /* From android-mobile.css */
 :root[data-mobile-shell='true'] .settings-layout.settings-layout--mobile {
@@ -1968,7 +1968,7 @@
 }
 :root[data-mobile-shell='true'] .settings-layout--mobile .settings-reminders-segmented-row .b-segmented__item,
 :root[data-mobile-shell='true'] .settings-layout--mobile .settings-sound-row__controls .b-segmented__item {
-  min-height: 44px;
+  min-height: var(--brulion-touch-target);
 }
 :root[data-mobile-shell='true'] .settings-layout--mobile .settings-sound-row__controls {
   flex-direction: column;
@@ -2101,7 +2101,7 @@
 }
 @media (max-width: 720px) {
   .sa-copy {
-    min-width: 44px;
+    min-width: var(--brulion-touch-target);
   }
   .sa-stack .sheet-row > .b-segmented {
     max-width: 100%;
@@ -2113,7 +2113,7 @@
     display: none;
   }
   .sa-stack .sheet-row > .b-segmented .b-segmented__item {
-    min-height: 44px;
+    min-height: var(--brulion-touch-target);
     flex-shrink: 0;
   }
 }
@@ -2127,7 +2127,7 @@
   display: none;
 }
 :root[data-mobile-shell='true'] .sa-stack .sheet-row > .b-segmented .b-segmented__item {
-  min-height: 44px;
+  min-height: var(--brulion-touch-target);
   flex-shrink: 0;
 }
 /* From ai-speech-media.css */
@@ -2348,16 +2348,16 @@
 }
 @media (max-width: 720px) {
   .ai-provider-seg .b-segmented__item {
-    min-height: 44px;
+    min-height: var(--brulion-touch-target);
     height: auto;
     padding-block: 8px;
   }
   .ai-model-preset {
-    min-height: 44px;
+    min-height: var(--brulion-touch-target);
     padding: 8px 12px;
   }
   .ai-local-android-actions .b-btn {
-    min-height: 44px;
+    min-height: var(--brulion-touch-target);
   }
 }
 @media (max-width: 560px) {
@@ -2511,7 +2511,7 @@
   display: flex;
   align-items: center;
   gap: var(--brulion-space-3);
-  min-height: 48px;
+  min-height: var(--brulion-touch-target-comfortable);
   padding: var(--brulion-space-2);
   border: 0;
   border-radius: var(--brulion-radius-sm);
@@ -2713,7 +2713,7 @@
   display: flex;
   align-items: center;
   gap: var(--brulion-space-2);
-  min-height: 44px;
+  min-height: var(--brulion-touch-target);
   font-weight: 600;
   color: var(--brulion-fg);
   cursor: pointer;
@@ -2785,7 +2785,7 @@
   justify-content: flex-start;
 }
 :root[data-mobile-shell='true'] .pwa-settings .pwa-settings__control .b-btn {
-  min-height: 44px;
+  min-height: var(--brulion-touch-target);
 }
 :root[data-mobile-shell='true'] .pwa-caps {
   gap: var(--brulion-space-5);

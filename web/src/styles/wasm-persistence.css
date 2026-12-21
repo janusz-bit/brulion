@@ -114,6 +114,6 @@
 
   .wp-dialog__footer .b-btn {
     justify-content: center;
-    min-height: 44px;
+    min-height: var(--brulion-touch-target);
   }
 }

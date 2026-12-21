@@ -1,4 +1,4 @@
-import type { KeyboardEvent, ReactNode } from 'react';
+import { useRef, type KeyboardEvent, type ReactNode } from 'react';
 
 export interface SegmentedOption<T extends string> {
   value: T;
@@ -31,15 +31,58 @@ export function SegmentedControl<T extends string>({
   testIdPrefix,
   'data-testid': dataTestId,
 }: SegmentedControlProps<T>) {
+  const buttonRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const enabledIndices: number[] = [];
+  for (let i = 0; i < options.length; i += 1) {
+    if (!options[i]?.disabled) {
+      enabledIndices.push(i);
+    }
+  }
+
+  const selectedEnabledIndex = options.findIndex((opt) => opt.value === value && !opt.disabled);
+  const tabStopIndex = selectedEnabledIndex >= 0 ? selectedEnabledIndex : (enabledIndices[0] ?? -1);
+
   const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
-    if (event.key === 'ArrowRight') {
-      event.preventDefault();
-      const next = options[(index + 1) % options.length];
-      if (next) onChange(next.value);
-    } else if (event.key === 'ArrowLeft') {
-      event.preventDefault();
-      const prev = options[(index - 1 + options.length) % options.length];
-      if (prev) onChange(prev.value);
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (
+      event.key !== 'ArrowRight' &&
+      event.key !== 'ArrowLeft' &&
+      event.key !== 'Home' &&
+      event.key !== 'End'
+    ) {
+      return;
+    }
+
+    event.preventDefault();
+    if (enabledIndices.length === 0) return;
+
+    let targetIndex: number;
+    if (event.key === 'Home') {
+      targetIndex = enabledIndices[0]!;
+    } else if (event.key === 'End') {
+      targetIndex = enabledIndices[enabledIndices.length - 1]!;
+    } else {
+      const pos = enabledIndices.indexOf(index);
+      if (event.key === 'ArrowRight') {
+        if (pos >= 0) {
+          targetIndex = enabledIndices[(pos + 1) % enabledIndices.length]!;
+        } else {
+          targetIndex = enabledIndices.find((i) => i > index) ?? enabledIndices[0]!;
+        }
+      } else if (pos >= 0) {
+        targetIndex = enabledIndices[(pos - 1 + enabledIndices.length) % enabledIndices.length]!;
+      } else {
+        targetIndex =
+          [...enabledIndices].reverse().find((i) => i < index) ??
+          enabledIndices[enabledIndices.length - 1]!;
+      }
+    }
+
+    buttonRefs.current[targetIndex]?.focus();
+    const target = options[targetIndex];
+    if (target && target.value !== value) {
+      onChange(target.value);
     }
   };
 
@@ -57,13 +100,16 @@ export function SegmentedControl<T extends string>({
         return (
           <button
             key={opt.value}
+            ref={(el) => {
+              buttonRefs.current[index] = el;
+            }}
             type="button"
             role={isRadio ? 'radio' : 'tab'}
             aria-selected={isRadio ? undefined : selected}
             aria-checked={isRadio ? selected : undefined}
             disabled={opt.disabled}
             title={opt.title}
-            tabIndex={selected ? 0 : -1}
+            tabIndex={index === tabStopIndex ? 0 : -1}
             data-testid={testIdPrefix ? `${testIdPrefix}-${opt.value}` : undefined}
             data-active={selected ? 'true' : 'false'}
             className={`b-segmented__item${selected ? ' b-segmented__item--active' : ''}`}

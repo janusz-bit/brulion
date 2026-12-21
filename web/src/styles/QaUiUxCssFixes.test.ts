@@ -245,7 +245,7 @@ describe('QA UI/UX CSS & Harness Regression Suite', () => {
 
     const mobile = css('android-mobile.css');
     expect(rulesFor(mobile, '.mobile-inspector-drawer .shell-inspector__tabs .b-segmented__item')).toMatch(
-      /min-height:\s*44px/,
+      /min-height:\s*var\(--brulion-touch-target\)/,
     );
     expect(rulesFor(mobile, '.page-mobile-menu__mode .b-segmented')).toMatch(
       /grid-template-columns:\s*repeat\(2,\s*1fr\)/,

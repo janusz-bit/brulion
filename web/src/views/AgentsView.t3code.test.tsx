@@ -471,7 +471,7 @@ describe('T3 Code v0.1.14 AgentsView redesign', () => {
     );
     expect(
       declarationsOf(css, ":root[data-mobile-shell='true'] .acp-manager-agent__actions .b-btn"),
-    ).toMatch(/min-height:\s*44px/);
+    ).toMatch(/min-height:\s*var\(--brulion-touch-target\)/);
 
     firstRender.unmount();
 

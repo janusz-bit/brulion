@@ -6,11 +6,15 @@ on:
     paths:
       - web/**
       - assets/fonts/ui/**
+      - .claude/rules/**
+      - tests/scripts/tst_design_tokens.py
       - .github/workflows/web.yml
   pull_request:
     paths:
       - web/**
       - assets/fonts/ui/**
+      - .claude/rules/**
+      - tests/scripts/tst_design_tokens.py
       - .github/workflows/web.yml
   workflow_dispatch:
 

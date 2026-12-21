@@ -1,0 +1,497 @@
+{
+  "_rule": "Counts per TSX file of web/src outside components/: raw <button elements and dialog roles on an element other than Modal. A count may only fall: lower the entry in the change that replaces the element with Button or Modal (the test prints the entry), delete an entry whose counts are both 0, never raise one and never add one. When a change moves code from one file to another, the count moves with it and the totals do not rise.",
+  "files": {
+    "shell/AndroidShareSheet.tsx": {
+      "buttons": 1,
+      "dialogs": 1
+    },
+    "shell/AppShell.tsx": {
+      "buttons": 1,
+      "dialogs": 1
+    },
+    "shell/BMergeView.tsx": {
+      "buttons": 6,
+      "dialogs": 0
+    },
+    "shell/BlockItem.tsx": {
+      "buttons": 16,
+      "dialogs": 0
+    },
+    "shell/BlockMenu.tsx": {
+      "buttons": 1,
+      "dialogs": 0
+    },
+    "shell/BlockOutliner.tsx": {
+      "buttons": 10,
+      "dialogs": 0
+    },
+    "shell/BrowserPwaSettingsCard.tsx": {
+      "buttons": 1,
+      "dialogs": 0
+    },
+    "shell/ChatSidePane.tsx": {
+      "buttons": 6,
+      "dialogs": 1
+    },
+    "shell/CommandPalette.tsx": {
+      "buttons": 2,
+      "dialogs": 0
+    },
+    "shell/CommentsPanel.tsx": {
+      "buttons": 8,
+      "dialogs": 0
+    },
+    "shell/ConflictResolverModal.tsx": {
+      "buttons": 1,
+      "dialogs": 0
+    },
+    "shell/DateChipMenu.tsx": {
+      "buttons": 6,
+      "dialogs": 1
+    },
+    "shell/DrawingBoardModal.tsx": {
+      "buttons": 3,
+      "dialogs": 0
+    },
+    "shell/EditorAutocomplete.tsx": {
+      "buttons": 2,
+      "dialogs": 0
+    },
+    "shell/ExtensionViewRenderer.tsx": {
+      "buttons": 7,
+      "dialogs": 0
+    },
+    "shell/FindBar.tsx": {
+      "buttons": 3,
+      "dialogs": 0
+    },
+    "shell/FolderActionModal.tsx": {
+      "buttons": 2,
+      "dialogs": 0
+    },
+    "shell/InlineMarkdown.tsx": {
+      "buttons": 15,
+      "dialogs": 0
+    },
+    "shell/InlineRichBlock.tsx": {
+      "buttons": 7,
+      "dialogs": 0
+    },
+    "shell/Inspector.tsx": {
+      "buttons": 17,
+      "dialogs": 0
+    },
+    "shell/InteractiveTableBlock.tsx": {
+      "buttons": 25,
+      "dialogs": 1
+    },
+    "shell/LinkHoverPreview.tsx": {
+      "buttons": 1,
+      "dialogs": 0
+    },
+    "shell/LiveDictationBar.tsx": {
+      "buttons": 2,
+      "dialogs": 0
+    },
+    "shell/LockScreenOverlay.tsx": {
+      "buttons": 0,
+      "dialogs": 1
+    },
+    "shell/MediaEmbedTiles.tsx": {
+      "buttons": 15,
+      "dialogs": 0
+    },
+    "shell/MediaFullscreen.tsx": {
+      "buttons": 10,
+      "dialogs": 1
+    },
+    "shell/MediaNowPlaying.tsx": {
+      "buttons": 7,
+      "dialogs": 0
+    },
+    "shell/MobileChrome.tsx": {
+      "buttons": 31,
+      "dialogs": 2
+    },
+    "shell/MobileKeyboardBar.tsx": {
+      "buttons": 23,
+      "dialogs": 0
+    },
+    "shell/NotificationCenterPopover.tsx": {
+      "buttons": 1,
+      "dialogs": 1
+    },
+    "shell/OfmBlocks.tsx": {
+      "buttons": 16,
+      "dialogs": 1
+    },
+    "shell/PageHistoryModal.tsx": {
+      "buttons": 1,
+      "dialogs": 0
+    },
+    "shell/PageTree.tsx": {
+      "buttons": 14,
+      "dialogs": 0
+    },
+    "shell/PropertiesModal.tsx": {
+      "buttons": 1,
+      "dialogs": 0
+    },
+    "shell/QuickCaptureWindow.tsx": {
+      "buttons": 3,
+      "dialogs": 1
+    },
+    "shell/QuickSwitcher.tsx": {
+      "buttons": 3,
+      "dialogs": 0
+    },
+    "shell/Rail.tsx": {
+      "buttons": 8,
+      "dialogs": 0
+    },
+    "shell/RichPageBlocks.tsx": {
+      "buttons": 7,
+      "dialogs": 0
+    },
+    "shell/RootErrorBoundary.tsx": {
+      "buttons": 2,
+      "dialogs": 0
+    },
+    "shell/SelectionToolbar.tsx": {
+      "buttons": 9,
+      "dialogs": 0
+    },
+    "shell/ShellContributionItems.tsx": {
+      "buttons": 8,
+      "dialogs": 0
+    },
+    "shell/ShellExtensionQuestion.tsx": {
+      "buttons": 3,
+      "dialogs": 0
+    },
+    "shell/ShellExtensionSettings.tsx": {
+      "buttons": 2,
+      "dialogs": 0
+    },
+    "shell/ShellMacroDialog.tsx": {
+      "buttons": 3,
+      "dialogs": 0
+    },
+    "shell/ShellTimerBanner.tsx": {
+      "buttons": 2,
+      "dialogs": 0
+    },
+    "shell/ShortcutField.tsx": {
+      "buttons": 1,
+      "dialogs": 0
+    },
+    "shell/SlashMenu.tsx": {
+      "buttons": 6,
+      "dialogs": 3
+    },
+    "shell/SlidesModal.tsx": {
+      "buttons": 3,
+      "dialogs": 1
+    },
+    "shell/SpellPopover.tsx": {
+      "buttons": 4,
+      "dialogs": 0
+    },
+    "shell/StatusBar.tsx": {
+      "buttons": 16,
+      "dialogs": 0
+    },
+    "shell/TabStrip.tsx": {
+      "buttons": 5,
+      "dialogs": 0
+    },
+    "shell/TableEditorModal.tsx": {
+      "buttons": 2,
+      "dialogs": 0
+    },
+    "shell/TaskDependencyDialog.tsx": {
+      "buttons": 1,
+      "dialogs": 0
+    },
+    "shell/TaskStatusMenu.tsx": {
+      "buttons": 3,
+      "dialogs": 0
+    },
+    "shell/TemplatePickerModal.tsx": {
+      "buttons": 1,
+      "dialogs": 0
+    },
+    "shell/TrayCalendarPopup.tsx": {
+      "buttons": 4,
+      "dialogs": 0
+    },
+    "shell/TypedPropertyRow.tsx": {
+      "buttons": 9,
+      "dialogs": 0
+    },
+    "shell/VaultSwitcherModal.tsx": {
+      "buttons": 2,
+      "dialogs": 1
+    },
+    "shell/XPostEmbedCard.tsx": {
+      "buttons": 2,
+      "dialogs": 0
+    },
+    "shell/YouTubeEmbedCard.tsx": {
+      "buttons": 3,
+      "dialogs": 0
+    },
+    "views/AcpAgentsManagerModal.tsx": {
+      "buttons": 0,
+      "dialogs": 1
+    },
+    "views/AcpDelegateModal.tsx": {
+      "buttons": 3,
+      "dialogs": 1
+    },
+    "views/AcpSharePanel.tsx": {
+      "buttons": 6,
+      "dialogs": 0
+    },
+    "views/AgentMarkdown.tsx": {
+      "buttons": 1,
+      "dialogs": 0
+    },
+    "views/AgentsView.tsx": {
+      "buttons": 63,
+      "dialogs": 1
+    },
+    "views/AllPagesView.tsx": {
+      "buttons": 4,
+      "dialogs": 1
+    },
+    "views/AttachmentsView.tsx": {
+      "buttons": 7,
+      "dialogs": 1
+    },
+    "views/BackupsView.tsx": {
+      "buttons": 2,
+      "dialogs": 0
+    },
+    "views/BasesMapView.tsx": {
+      "buttons": 8,
+      "dialogs": 1
+    },
+    "views/BasesView.tsx": {
+      "buttons": 36,
+      "dialogs": 1
+    },
+    "views/CalendarAddDialog.tsx": {
+      "buttons": 3,
+      "dialogs": 0
+    },
+    "views/CalendarDayView.tsx": {
+      "buttons": 7,
+      "dialogs": 0
+    },
+    "views/CalendarEventDialog.tsx": {
+      "buttons": 4,
+      "dialogs": 2
+    },
+    "views/CalendarView.tsx": {
+      "buttons": 11,
+      "dialogs": 0
+    },
+    "views/CalendarWeekGrid.tsx": {
+      "buttons": 10,
+      "dialogs": 0
+    },
+    "views/CanvasPortalCard.tsx": {
+      "buttons": 2,
+      "dialogs": 0
+    },
+    "views/CanvasView.tsx": {
+      "buttons": 19,
+      "dialogs": 0
+    },
+    "views/ChatRichCards.tsx": {
+      "buttons": 3,
+      "dialogs": 1
+    },
+    "views/CodeView.tsx": {
+      "buttons": 18,
+      "dialogs": 0
+    },
+    "views/ContentExportDialog.tsx": {
+      "buttons": 1,
+      "dialogs": 0
+    },
+    "views/ExtensionsView.tsx": {
+      "buttons": 3,
+      "dialogs": 0
+    },
+    "views/FlashcardsOcclusion.tsx": {
+      "buttons": 3,
+      "dialogs": 0
+    },
+    "views/FlashcardsSettingsModal.tsx": {
+      "buttons": 3,
+      "dialogs": 0
+    },
+    "views/FlashcardsView.tsx": {
+      "buttons": 4,
+      "dialogs": 0
+    },
+    "views/GraphView.tsx": {
+      "buttons": 4,
+      "dialogs": 0
+    },
+    "views/GymExerciseMedia.tsx": {
+      "buttons": 3,
+      "dialogs": 0
+    },
+    "views/GymView.tsx": {
+      "buttons": 14,
+      "dialogs": 0
+    },
+    "views/HabitFormModal.tsx": {
+      "buttons": 3,
+      "dialogs": 0
+    },
+    "views/HabitsView.tsx": {
+      "buttons": 11,
+      "dialogs": 1
+    },
+    "views/ImportWizardPanels.tsx": {
+      "buttons": 5,
+      "dialogs": 0
+    },
+    "views/IntroView.tsx": {
+      "buttons": 9,
+      "dialogs": 1
+    },
+    "views/JournalView.tsx": {
+      "buttons": 11,
+      "dialogs": 0
+    },
+    "views/LogsView.tsx": {
+      "buttons": 4,
+      "dialogs": 0
+    },
+    "views/PageView.tsx": {
+      "buttons": 35,
+      "dialogs": 0
+    },
+    "views/PaperOptionsPanel.tsx": {
+      "buttons": 4,
+      "dialogs": 0
+    },
+    "views/PdfVisualPreview.tsx": {
+      "buttons": 1,
+      "dialogs": 0
+    },
+    "views/RemotePublishPanel.tsx": {
+      "buttons": 4,
+      "dialogs": 0
+    },
+    "views/RemoteThreadCanvas.tsx": {
+      "buttons": 26,
+      "dialogs": 0
+    },
+    "views/RemoteThreadPictures.tsx": {
+      "buttons": 1,
+      "dialogs": 0
+    },
+    "views/SearchView.tsx": {
+      "buttons": 21,
+      "dialogs": 0
+    },
+    "views/SettingsAiLocalSection.tsx": {
+      "buttons": 2,
+      "dialogs": 0
+    },
+    "views/SettingsAppearanceLook.tsx": {
+      "buttons": 3,
+      "dialogs": 0
+    },
+    "views/SettingsAutomationM9b.tsx": {
+      "buttons": 5,
+      "dialogs": 0
+    },
+    "views/SettingsCalDavCard.tsx": {
+      "buttons": 3,
+      "dialogs": 1
+    },
+    "views/SettingsM7Primitives.tsx": {
+      "buttons": 3,
+      "dialogs": 0
+    },
+    "views/SettingsMcpSupervisorCard.tsx": {
+      "buttons": 1,
+      "dialogs": 0
+    },
+    "views/SettingsRemindersSection.tsx": {
+      "buttons": 6,
+      "dialogs": 0
+    },
+    "views/SettingsShortcutsSection.tsx": {
+      "buttons": 3,
+      "dialogs": 0
+    },
+    "views/SettingsSystemSection.tsx": {
+      "buttons": 5,
+      "dialogs": 0
+    },
+    "views/SettingsView.tsx": {
+      "buttons": 14,
+      "dialogs": 1
+    },
+    "views/StartView.tsx": {
+      "buttons": 5,
+      "dialogs": 1
+    },
+    "views/SyncPanels.tsx": {
+      "buttons": 1,
+      "dialogs": 0
+    },
+    "views/TagsView.tsx": {
+      "buttons": 7,
+      "dialogs": 0
+    },
+    "views/TasksTimeDialog.tsx": {
+      "buttons": 1,
+      "dialogs": 0
+    },
+    "views/TasksView.tsx": {
+      "buttons": 16,
+      "dialogs": 0
+    },
+    "views/WebClipperCard.tsx": {
+      "buttons": 1,
+      "dialogs": 0
+    },
+    "views/agentsUnified.tsx": {
+      "buttons": 20,
+      "dialogs": 0
+    },
+    "views/m10a/code/CodeModals.tsx": {
+      "buttons": 37,
+      "dialogs": 3
+    },
+    "views/m10a/code/CodeTerminalPanel.tsx": {
+      "buttons": 9,
+      "dialogs": 1
+    },
+    "views/m10a/ink/InkControls.tsx": {
+      "buttons": 25,
+      "dialogs": 2
+    },
+    "views/m10a/pdf/PdfViewer.tsx": {
+      "buttons": 22,
+      "dialogs": 1
+    },
+    "views/m10a/scan/ScanView.tsx": {
+      "buttons": 16,
+      "dialogs": 0
+    },
+    "views/m10a/shared/M10aPrimitives.tsx": {
+      "buttons": 5,
+      "dialogs": 0
+    }
+  }
+}

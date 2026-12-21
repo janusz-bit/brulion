@@ -1921,8 +1921,8 @@
   :root[data-mobile-shell='true'] .agents-layout.agents-unified.agents-layout--mobile .agents-mobile-bar__thread-btn {
     flex: 1 1 0;
     min-width: 0;
-    height: 44px;
-    min-height: 44px;
+    height: var(--brulion-touch-target);
+    min-height: var(--brulion-touch-target);
     padding: 0 8px;
     border: none;
     border-radius: var(--brulion-radius-md);
@@ -1942,9 +1942,9 @@
     flex-shrink: 0;
   }
   .t3-mobile-bar__right .t3-panel-btn {
-    min-width: 44px;
-    min-height: 44px;
-    height: 44px;
+    min-width: var(--brulion-touch-target);
+    min-height: var(--brulion-touch-target);
+    height: var(--brulion-touch-target);
     padding: 0 8px;
   }
   .t3-mobile-projects-btn {
@@ -1987,8 +1987,8 @@
   }
   .agents-unified .t3-composer-circle-btn,
   .agents-unified .t3-composer-icon-btn {
-    width: 44px;
-    height: 44px;
+    width: var(--brulion-touch-target);
+    height: var(--brulion-touch-target);
   }
   .agents-unified .agent-msg-user {
     max-width: 88%;
@@ -2015,7 +2015,7 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 44px;
+  min-height: var(--brulion-touch-target);
   padding: 6px 10px;
   border: 1px solid var(--brulion-border-subtle);
   border-radius: var(--brulion-radius-md);
@@ -2791,7 +2791,7 @@
   padding: 6px 12px;
 }
 :root[data-mobile-shell='true'] .agents-configure-ai-strip__actions .b-btn {
-  min-height: 44px;
+  min-height: var(--brulion-touch-target);
 }
 :root[data-mobile-shell='true'].mobile-keyboard-open .agents-configure-ai-strip,
 :root[data-mobile-shell='true'][data-android-ime='open'] .agents-configure-ai-strip {
@@ -2816,7 +2816,7 @@
 :root[data-android-native='true'] .agents-unified-model__scrim {
   position: fixed;
   inset: 0;
-  z-index: 85;
+  z-index: var(--brulion-z-overlay);
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -2891,7 +2891,7 @@
 }
 :root[data-mobile-shell='true'] .agents-unified-model__custom-btn,
 :root[data-android-native='true'] .agents-unified-model__custom-btn {
-  min-height: 44px;
+  min-height: var(--brulion-touch-target);
   padding: 8px 12px;
 }
 :root[data-mobile-shell='true'] .agents-mobile-bar {
@@ -2913,8 +2913,8 @@
   gap: 7px;
   flex: 1 1 0;
   min-width: 144px;
-  min-height: 44px;
-  height: 44px;
+  min-height: var(--brulion-touch-target);
+  height: var(--brulion-touch-target);
   padding: 0 8px;
   border-radius: var(--brulion-radius-md);
   background: transparent;
@@ -2951,9 +2951,9 @@
   flex-shrink: 0;
 }
 :root[data-mobile-shell='true'] .t3-mobile-bar__right .t3-panel-btn {
-  min-width: 44px;
-  min-height: 44px;
-  height: 44px;
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+  height: var(--brulion-touch-target);
   padding: 0 8px;
 }
 :root[data-mobile-shell='true'] .agents-mobile-threads-scrim {
@@ -3032,10 +3032,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 44px;
-  min-height: 44px;
-  width: 44px;
-  height: 44px;
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+  width: var(--brulion-touch-target);
+  height: var(--brulion-touch-target);
   border: none;
   border-radius: var(--brulion-radius-md);
   background: transparent;
@@ -3111,7 +3111,7 @@
 :root[data-mobile-shell='true'] .acp-delegate-agent-pill,
 :root[data-mobile-shell='true'] .acp-manager-agent__actions .b-btn,
 :root[data-mobile-shell='true'] .t3-composer-action-pill {
-  min-height: 44px;
+  min-height: var(--brulion-touch-target);
 }
 :root[data-mobile-shell='true'] .t3-queue-bar {
   margin-bottom: 6px;
@@ -3459,10 +3459,10 @@
   .cide-line__pick { opacity: 1; width: 22px; height: 22px; }
   .t3-project-folder__add {
     opacity: 1;
-    min-width: 44px;
-    min-height: 44px;
-    width: 44px;
-    height: 44px;
+    min-width: var(--brulion-touch-target);
+    min-height: var(--brulion-touch-target);
+    width: var(--brulion-touch-target);
+    height: var(--brulion-touch-target);
   }
   .agents-unified .t3-thread-row__actions {
     opacity: 1;
@@ -3480,10 +3480,10 @@
 
 .agents-layout--mobile .t3-project-folder__add {
   opacity: 1;
-  min-width: 44px;
-  min-height: 44px;
-  width: 44px;
-  height: 44px;
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+  width: var(--brulion-touch-target);
+  height: var(--brulion-touch-target);
 }
 .agents-layout--mobile .t3-thread-row__actions {
   opacity: 1;

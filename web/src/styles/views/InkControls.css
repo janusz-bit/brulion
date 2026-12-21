@@ -36,7 +36,7 @@
   position: absolute;
   top: var(--brulion-space-3);
   left: 50%;
-  z-index: 20;
+  z-index: var(--brulion-z-sticky);
   transform: translateX(-50%);
   margin: 0;
   display: inline-flex;
@@ -170,8 +170,8 @@
 .ink-width[aria-pressed='true'] { background: var(--brulion-bg-selected); }
 .ink-width[aria-pressed='true']::before { background: var(--brulion-fg); }
 .ink-width:focus-visible { outline: 2px solid var(--brulion-focus-ring); outline-offset: 1px; }
-.ink-zoom { position: absolute; left: var(--brulion-space-3); bottom: var(--brulion-space-3); z-index: 20; }
-.ink-status { position: absolute; right: var(--brulion-space-3); bottom: var(--brulion-space-3); z-index: 20; display: inline-flex; align-items: center; gap: var(--brulion-space-2); }
+.ink-zoom { position: absolute; left: var(--brulion-space-3); bottom: var(--brulion-space-3); z-index: var(--brulion-z-sticky); }
+.ink-status { position: absolute; right: var(--brulion-space-3); bottom: var(--brulion-space-3); z-index: var(--brulion-z-sticky); display: inline-flex; align-items: center; gap: var(--brulion-space-2); }
 .ink-pressure { width: 36px; height: 4px; overflow: hidden; border-radius: var(--brulion-radius-full); background: var(--brulion-bg-sunken); }
 .ink-selbar { position: absolute; z-index: 21; transform: translate(-50%, calc(-100% - 14px)); white-space: nowrap; }
 .ink-selbar[data-flip='true'] { transform: translate(-50%, 14px); }
@@ -218,6 +218,6 @@
 }
 @media (pointer: coarse) {
   .m10a-swatch { width: 30px; height: 30px; }
-  .ink-dock .drawing-tool-btn { min-width: 44px; height: 44px; }
-  .ink-width { width: 44px; height: 44px; }
+  .ink-dock .drawing-tool-btn { min-width: var(--brulion-touch-target); height: var(--brulion-touch-target); }
+  .ink-width { width: var(--brulion-touch-target); height: var(--brulion-touch-target); }
 }

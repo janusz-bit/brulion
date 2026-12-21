@@ -2379,13 +2379,13 @@ button.rtc-worklog-row:focus-visible {
   }
 
   .rtc-header__back {
-    width: 44px;
-    height: 44px;
+    width: var(--brulion-touch-target);
+    height: var(--brulion-touch-target);
   }
 
   .rtc-panel-btn {
-    min-width: 44px;
-    min-height: 44px;
+    min-width: var(--brulion-touch-target);
+    min-height: var(--brulion-touch-target);
   }
 
   .rtc-panel-btn__label {
@@ -2436,8 +2436,8 @@ button.rtc-worklog-row:focus-visible {
   .rtc-attach-icon,
   .rtc-circle-btn,
   .rtc-scroll-bottom {
-    width: 44px;
-    height: 44px;
+    width: var(--brulion-touch-target);
+    height: var(--brulion-touch-target);
   }
 
   .rtc-action-pill__label {
@@ -2445,8 +2445,8 @@ button.rtc-worklog-row:focus-visible {
   }
 
   .rtc-action-pill {
-    min-width: 44px;
-    min-height: 44px;
+    min-width: var(--brulion-touch-target);
+    min-height: var(--brulion-touch-target);
     padding: 0 10px;
   }
 
@@ -2486,13 +2486,13 @@ button.rtc-worklog-row:focus-visible {
   }
 
   .rtc-term-key {
-    min-width: 44px;
-    min-height: 44px;
+    min-width: var(--brulion-touch-target);
+    min-height: var(--brulion-touch-target);
     padding: 0 10px;
   }
 
   .rtc-terminal__input {
-    min-height: 44px;
+    min-height: var(--brulion-touch-target);
   }
 
   .rtc-new-stage {
@@ -2507,8 +2507,8 @@ button.rtc-worklog-row:focus-visible {
   .rtc-attach-icon,
   .rtc-circle-btn,
   .rtc-scroll-bottom {
-    min-width: 44px;
-    min-height: 44px;
+    min-width: var(--brulion-touch-target);
+    min-height: var(--brulion-touch-target);
   }
 
   .rtc-worklog-row,

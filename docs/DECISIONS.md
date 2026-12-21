@@ -33,6 +33,14 @@ project, add a line here in the same commit.
 
 ## Chosen
 
+* **2026-12-20 — DESIGN.md follows the shipped code where the two disagreed.** Papier 2's Layer 2 is
+  `#f0f2f5` (the document's front matter and Layers prose said `#f3f5f7`; `tokens.css` and
+  `palette.rs` never held it), and the day heading's token is 25 px (the front matter said 30 px;
+  `--brulion-text-day-heading` has been 25 px since it was written). `tests/scripts/tst_design_tokens.py`
+  fails when DESIGN.md, `web/src/styles/tokens.css` and `rust/crates/brulion-app-ui/src/palette.rs`
+  disagree again (see DESIGN.md, "In code"). Stacking levels (`--brulion-z-*`) and touch targets
+  (`--brulion-touch-target`, 44 px; `--brulion-touch-target-comfortable`, 48 px) are tokens, and the
+  three layout bands are the only breakpoints (DESIGN.md, "Layout").
 * **2026-12-20 — UI/UX quality is bound by tests and shared primitives first, by skills second.**
   The owner approved the UI/UX quality program of that day (`TODO.md`): what a test can check or a
   shared primitive can hold is bound there; a skill covers what neither can. Project skills live in

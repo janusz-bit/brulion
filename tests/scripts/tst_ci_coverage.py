@@ -470,6 +470,23 @@ scripts = check_triggers(
         "GEMINI.md",
         "rust/crates/brulion-cli/src/registry/defs.rs",
         "tests/scripts/tst_agent_skills.py",
+        "DESIGN.md",
+        "docs/REDESIGN.md",
+        "web/src/styles/tokens.css",
+        "web/src/styles/theme.ts",
+        "web/src/styles/views-polish.css",
+        "web/src/styles/views/AgentsView.css",
+        "web/src/styles/tokenHygiene.test.ts",
+        "web/src/styles/scaleRatchet.baseline.json",
+        "web/src/shell/useViewport.ts",
+        "web/src/shell/nativeFeel.ts",
+        "web/src/components/Modal.tsx",
+        "rust/crates/brulion-app-ui/src/palette.rs",
+        "rust/crates/brulion-app-ui/tests/palette.rs",
+        "rust/crates/brulion-app-terminal/tests/view.rs",
+        "rust/crates/brulion-codefiles/src/highlight.rs",
+        "rust/crates/brulion-app-settings/src/appsettings.rs",
+        "tests/scripts/tst_design_tokens.py",
         "src-tauri/plugins/brulion-android/android/src/main/res/values-pl/strings.xml",
         "src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/AppLanguage.kt",
         "tests/android/lib/index-cache.mjs",
@@ -491,6 +508,7 @@ for suite in (
     "tests/scripts/tst_ci_coverage.py",
     "tests/scripts/tst_android_resources.py",
     "tests/scripts/tst_agent_skills.py",
+    "tests/scripts/tst_design_tokens.py",
 ):
     check_runs_unconditionally("script-tests.yml", scripts, suite)
 if scripts is not None:
@@ -499,6 +517,15 @@ if scripts is not None:
         "script-tests.yml gives tst_store_manifests.sh the script it tests",
         "tests/scripts/tst_store_manifests.sh scripts/store-manifests.py" in text,
     )
+
+check_triggers(
+    "web.yml",
+    [
+        "web/src/styles/tokens.css",
+        ".claude/rules/design.md",
+        "tests/scripts/tst_design_tokens.py",
+    ],
+)
 
 print()
 if uncovered:
