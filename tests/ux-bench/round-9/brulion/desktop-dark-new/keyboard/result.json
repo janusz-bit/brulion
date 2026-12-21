@@ -1,0 +1,178 @@
+{
+  "app": "brulion",
+  "variant": "desktop-dark-new",
+  "scenario": "keyboard",
+  "title": "Keyboard only: create a note \"Groceries\" with two items, link it from today's journal and follow the link; the focus ring on Tab",
+  "started": "2026-12-21T12:38:18.687Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "key",
+      "what": "Tab",
+      "at": 14677
+    },
+    {
+      "n": 2,
+      "kind": "key",
+      "what": "Tab",
+      "at": 14831
+    },
+    {
+      "n": 3,
+      "kind": "key",
+      "what": "Tab",
+      "at": 14969
+    },
+    {
+      "n": 4,
+      "kind": "key",
+      "what": "Escape",
+      "at": 15437
+    },
+    {
+      "n": 5,
+      "kind": "key",
+      "what": "Ctrl+N",
+      "at": 15560
+    },
+    {
+      "n": 6,
+      "kind": "type",
+      "what": "Groceries",
+      "at": 16204,
+      "chars": 9
+    },
+    {
+      "n": 7,
+      "kind": "key",
+      "what": "Return",
+      "at": 16356
+    },
+    {
+      "n": 8,
+      "kind": "type",
+      "what": "Milk",
+      "at": 16995,
+      "chars": 4
+    },
+    {
+      "n": 9,
+      "kind": "key",
+      "what": "Return",
+      "at": 17132
+    },
+    {
+      "n": 10,
+      "kind": "type",
+      "what": "Bread",
+      "at": 17300,
+      "chars": 5
+    },
+    {
+      "n": 11,
+      "kind": "key",
+      "what": "Ctrl+J",
+      "at": 17837
+    },
+    {
+      "n": 12,
+      "kind": "key",
+      "what": "Return",
+      "at": 18985
+    },
+    {
+      "n": 13,
+      "kind": "click",
+      "what": "the end of Quick notes (Ctrl+Shift+N (mouse: no keyboard way)",
+      "at": 19083
+    },
+    {
+      "n": 14,
+      "kind": "key",
+      "what": "Return",
+      "at": 19408
+    },
+    {
+      "n": 15,
+      "kind": "type",
+      "what": "See [[Groc",
+      "at": 19439,
+      "chars": 10
+    },
+    {
+      "n": 16,
+      "kind": "key",
+      "what": "Return",
+      "at": 21119
+    },
+    {
+      "n": 17,
+      "kind": "key",
+      "what": "Escape",
+      "at": 21907
+    },
+    {
+      "n": 18,
+      "kind": "click",
+      "what": "the link \"Groceries\"",
+      "at": 22354
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-focus-ring.png",
+      "name": "focus-ring",
+      "afterStep": 3,
+      "at": 15107
+    },
+    {
+      "file": "02-new-page.png",
+      "name": "new-page",
+      "afterStep": 5,
+      "at": 15592
+    },
+    {
+      "file": "03-groceries.png",
+      "name": "groceries",
+      "afterStep": 10,
+      "at": 17515
+    },
+    {
+      "file": "04-journal-focus.png",
+      "name": "journal-focus",
+      "afterStep": 11,
+      "at": 18138
+    },
+    {
+      "file": "05-linked.png",
+      "name": "linked",
+      "afterStep": 16,
+      "at": 21287
+    },
+    {
+      "file": "06-followed.png",
+      "name": "followed",
+      "afterStep": 18,
+      "at": 22979
+    }
+  ],
+  "timings": {
+    "controlMs": 5713,
+    "firstReadyMs": 5745,
+    "idleMs": 7057
+  },
+  "notes": [
+    "the caret is ready in the new page",
+    "keyboard dead end: no key starts writing in today's journal; one click instead",
+    "no key follows the link at the caret: Escape, then a click on the link"
+  ],
+  "counts": {
+    "clicks": 2,
+    "keys": 12,
+    "typed": 4,
+    "chars": 28,
+    "actions": 18
+  },
+  "durationMs": 23101
+}

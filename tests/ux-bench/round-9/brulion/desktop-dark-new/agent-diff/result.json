@@ -1,0 +1,42 @@
+{
+  "app": "brulion",
+  "variant": "desktop-dark-new",
+  "scenario": "agent-diff",
+  "title": "Agent thread: review the diff the turn made",
+  "started": "2026-12-21T12:38:41.939Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "click",
+      "what": "the changed file pantry/units.py in the Changes panel",
+      "at": 32338
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-changes-panel.png",
+      "name": "changes-panel",
+      "afterStep": 0,
+      "at": 32143
+    },
+    {
+      "file": "02-diff.png",
+      "name": "diff",
+      "afterStep": 1,
+      "at": 32999
+    }
+  ],
+  "timings": {},
+  "notes": [
+    "the turn edited a file: the Changes panel opens by itself"
+  ],
+  "counts": {
+    "clicks": 1,
+    "keys": 0,
+    "typed": 0,
+    "chars": 0,
+    "actions": 1
+  },
+  "durationMs": 39456
+}

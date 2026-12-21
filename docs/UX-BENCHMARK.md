@@ -2234,3 +2234,328 @@ scripts/ux-bench/export-shots.sh ~/.cache/brulion-ux-bench/round-9 tests/ux-benc
 Gaps 1 and 2 first (seven judges; a real duplicate), then the palette's level cells (gap 3) and the raw
 markup of gap 4. Before packing, read every step label of the packets against the shots too: a label that
 describes the app (round 8's "(on hover)") is read by the judges as a fact.
+
+## Round 9
+
+**2026-12-21.** First measurement of the **pure-Rust + Tauri v2 + React 19** app (replacing the removed
+C++/Qt app measured in rounds 1–8). Brulion: `origin/main` at `4f9643164` (`7cfabd29d` on branch
+`docs/ux-benchmark-round-9` with the two harness fixes below; no product code changed between those two
+commits), built as a debug binary (`web/dist`, `src-tauri/target/debug/brulion` with `tauri/custom-protocol`,
+and `rust/target/debug/brulion-cli-rs`), Nocny 2 (dark) and Papier 2 (light). Competitors: Obsidian 1.15.0
+(nixpkgs, core plugins only), T3 Code 0.1.14 (updated from 0.1.13 in round 8; Chrome for Testing headless
+shell, build 1248). 19 scenarios, 9 blind judges (Claude Opus 5.5, packets `j01`–`j09` with the same seed
+as rounds 1–8): every scenario's score is the median of three independent judges. All 99 runs across
+`desktop-dark-new` (18), `desktop-light-new` (18), `phone-dark-new` (8), `phone-light-new` (8) for Brulion,
+all 26 Obsidian runs and all 21 T3 Code runs finished with `status: "ok"`. Across all 213 consecutive
+screenshot pairs, `magick compare -metric AE` found 0 identical pairs (`AE > 0` everywhere; `answer-streaming`
+captures the mid-stream state distinct from `working` and `answer-done`). Two harness issues were fixed
+before judging: `scripts/ux-bench/lib/cdp.mjs` strips `ELECTRON_RUN_AS_NODE`, `CHROME_DEVEL_SANDBOX`,
+`T3_ACP_MCP_NODE` and `BROWSER` in `isolatedEnv()` so Obsidian's Electron binary does not launch in Node
+mode when run from an Electron host (`tests/scripts/tst_ux_bench.sh` guards this), and
+`scripts/ux-bench/brulion.mjs` waits for the new-thread heading and filters `agents-model-search` for
+`"Bench Agent"` in `ensureBenchAgent()` so host ACP agents listed above it on `412×915` phone width do not
+push it behind the picker footer. Every problem the judges named for Brulion was checked against its
+screenshots and is real product behaviour (no harness artefacts required re-judging). Every votes file
+(`j01.json`–`j09.json`) parses cleanly. Data: `tests/ux-bench/round-9/` (`manifest.json`, `results.json`,
+`results.md`, `judging/key.json`, `judging/votes/` and WebP exports of the judged variants).
+
+### Scores (0–10: the judges' median per scenario, then the mean over scenarios)
+
+| Category | Notes head-to-head (8 scenarios) | | Agent threads head-to-head (6) | | Shared by all three (5) | | |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| | **Brulion** | **Obsidian** | **Brulion** | **T3 Code** | **Brulion** | **Obsidian** | **T3 Code** |
+| hierarchy & typography | **7.50** | 5.88 | 6.50 | **7.83** | **8.00** | 6.20 | 7.40 |
+| consistency | **7.63** | 7.00 | 6.67 | **8.00** | **7.80** | 6.80 | 7.60 |
+| clarity & density | **6.88** | 5.38 | 6.00 | **7.83** | **7.80** | 5.40 | 6.60 |
+| navigation & wayfinding | **8.00** | 6.88 | **7.33** | 7.17 | **8.00** | 6.60 | 6.80 |
+| efficiency (steps) | **8.00** | 6.63 | 7.40 | **8.60** | **8.20** | 5.80 | 5.80 |
+| feedback & state | **8.00** | 5.50 | **7.17** | 6.83 | **8.00** | 5.60 | 6.80 |
+| keyboard & accessibility | **6.00** | 5.63 | **6.17** | 5.83 | **6.60** | 5.40 | 5.40 |
+| aesthetics & delight | **7.63** | 5.75 | 6.50 | **8.00** | **7.80** | 5.80 | 7.60 |
+| onboarding (first run) | | | | | **8** | 5 | 3 |
+| mobile (phone) | | | | | **7** | 5 | 6 |
+| **overall** | **7.46** | 6.08 | 6.72 | **7.51** | **7.72** | 5.76 | 6.30 |
+
+(As in round 8, agent efficiency is over five scenarios: `agent-stream` has no user steps and its efficiency
+median is `null` for both apps.)
+
+Over every scenario each app did (round 8 Qt → round 9 React):
+
+| Category | Brulion (19) | Obsidian (13) | T3 Code (11) |
+|---|---|---|---|
+| hierarchy | 8.16 → 7.32 (−0.84) | 5.85 → 6.00 | 6.55 → 7.64 (+1.09) |
+| consistency | 8.05 → 7.37 (−0.68) | 6.69 → 6.92 | 6.64 → 7.82 (+1.18) |
+| clarity | 8.32 → 6.84 (−1.48) | 5.00 → 5.38 | 6.18 → 7.27 (+1.09) |
+| navigation | 8.32 → 7.79 (−0.53) | 6.54 → 6.77 | 6.45 → 7.00 (+0.55) |
+| efficiency | 9.17 → 7.89 (−1.28) | 5.85 → 6.31 | 6.40 → 7.20 (+0.80) |
+| feedback | 8.58 → 7.74 (−0.84) | 5.08 → 5.54 | 6.18 → 6.82 (+0.64) |
+| accessibility | 7.16 → 6.21 (−0.95) | 5.54 → 5.54 | 5.09 → 5.64 (+0.55) |
+| aesthetics | 8.11 → 7.32 (−0.79) | 5.62 → 5.77 | 6.91 → 7.82 (+0.91) |
+| onboarding | 9 → 8 (−1) | 5 → 5 | 3 → 3 |
+| mobile | 8 → 7 (−1) | 5 → 5 | 4 → 6 (+2) |
+| **overall** | **8.29 → 7.35 (−0.94)** | 5.62 → 5.82 (+0.20) | 5.74 → 6.62 (+0.88) |
+
+**Brulion stays first overall (7.35 vs T3 Code 6.62 and Obsidian 5.82), first in every category of Notes
+(7.46 vs 6.08) and Shared (7.72 vs 6.30 / 5.76), and wins 13 of 19 scenarios with 2 ties (`keyboard`,
+`agent-stream`), but falls behind T3 Code 0.1.14 in Agent threads (6.72 vs 7.51, −0.79; losing 4 of 6
+agent scenarios).** Moving from the tuned round-8 Qt UI to the React/Tauri v2 app cost Brulion **−0.94**
+overall (−0.70 in notes, −0.70 in shared, **−1.48** in agents), while T3 Code 0.1.14 simultaneously gained
+**+0.88** overall (+1.10 in agents, +0.64 in shared; mobile 4 → 6). Per scenario and category, Brulion is
+now **behind in 39 cells** (0 in rounds 6–8): 31 across the six agent scenarios vs T3 Code (all eight
+categories in `agent-approve`, six in `agent-terminal`, five each in `agent-start` and `agent-switch`, four
+in `agent-diff`, three in `agent-stream`), three in `keyboard` vs Obsidian (consistency 7 vs 8, clarity 6
+vs 7, efficiency 5 vs 9), plus one each in `open-edit` (accessibility 6 vs 7), `search` (consistency 7 vs
+8), `settings` (feedback 7 vs 8), `theme` (aesthetics 8 vs 9) and `phone` (efficiency 6 vs 7). Another **39
+cells are level**. Accessibility remains Brulion's lowest category (**6.21**, down from 7.16: 6 in fourteen
+scenarios, 7 in `outline`, `settings`, `theme`, `tasks` and `phone`, and 5 in `agent-approve`).
+
+**Change from round 8** (round 8 Qt → round 9 React; ±0.5 or more marked):
+
+| Category | Brulion notes | Obsidian notes | Brulion agents | T3 Code agents | Brulion shared | Obsidian shared | T3 Code shared |
+|---|---|---|---|---|---|---|---|
+| hierarchy | 8.00 → 7.50 (−0.50) | 5.63 → 5.88 | 8.17 → 6.50 (−1.67) | 6.17 → 7.83 (+1.66) | 8.40 → 8.00 | 6.20 → 6.20 | 7.00 → 7.40 |
+| consistency | 8.00 → 7.63 | 6.63 → 7.00 | 8.00 → 6.67 (−1.33) | 6.50 → 8.00 (+1.50) | 8.20 → 7.80 | 6.80 → 6.80 | 6.80 → 7.60 (+0.80) |
+| clarity | 8.13 → 6.88 (−1.25) | 4.88 → 5.38 (+0.50) | 8.33 → 6.00 (−2.33) | 6.17 → 7.83 (+1.66) | 8.60 → 7.80 (−0.80) | 5.20 → 5.40 | 6.20 → 6.60 |
+| navigation | 8.63 → 8.00 (−0.63) | 6.75 → 6.88 | 8.00 → 7.33 (−0.67) | 6.50 → 7.17 (+0.67) | 8.20 → 8.00 | 6.20 → 6.60 | 6.40 → 6.80 |
+| efficiency | 8.88 → 8.00 (−0.88) | 6.25 → 6.63 | 9.40 → 7.40 (−2.00) | 7.60 → 8.60 (+1.00) | 9.40 → 8.20 (−1.20) | 5.20 → 5.80 (+0.60) | 5.20 → 5.80 (+0.60) |
+| feedback | 8.50 → 8.00 (−0.50) | 5.13 → 5.50 | 8.50 → 7.17 (−1.33) | 6.33 → 6.83 (+0.50) | 8.80 → 8.00 (−0.80) | 5.00 → 5.60 (+0.60) | 6.00 → 6.80 (+0.80) |
+| accessibility | 7.13 → 6.00 (−1.13) | 5.50 → 5.63 | 7.17 → 6.17 (−1.00) | 5.33 → 5.83 (+0.50) | 7.20 → 6.60 (−0.60) | 5.60 → 5.40 | 4.80 → 5.40 (+0.60) |
+| aesthetics | 8.00 → 7.63 | 5.38 → 5.75 | 8.00 → 6.50 (−1.50) | 6.67 → 8.00 (+1.33) | 8.40 → 7.80 (−0.60) | 6.00 → 5.80 | 7.20 → 7.60 |
+| onboarding | | | | | 9 → 8 (−1) | 5 → 5 | 3 → 3 |
+| mobile | | | | | 8 → 7 (−1) | 5 → 5 | 4 → 6 (+2) |
+| **overall** | 8.16 → **7.46** (−0.70) | 5.77 → 6.08 | 8.20 → **6.72** (−1.48) | 6.41 → **7.51** (+1.10) | 8.42 → **7.72** (−0.70) | 5.62 → 5.76 | 5.66 → 6.30 (+0.64) |
+
+| Scenario | Brulion | Obsidian | T3 Code | Round 8 (B / O / T) | Steps B / O / T | Winner, margin |
+|---|---:|---:|---:|---|---|---|
+| first-run | 7.56 | 6.11 | 5.44 | 8.11 / 5.89 / 5.00 | 7 / 9 (3 estimated) / **6** | Brulion +1.45 |
+| open-edit | 7.50 | 6.25 | – | 8.00 / 5.63 | **3** / 4 | Brulion +1.25 |
+| outline | 7.88 | 5.88 | – | 8.00 / 6.00 | **6** / 7 | Brulion +2.00 |
+| link-backlinks | 7.38 | 6.38 | – | 8.13 / 6.38 | 7 / 7 | Brulion +1.00 |
+| daily | 7.63 | 6.50 | – | 8.38 / 6.50 | 4 / 4 | Brulion +1.13 |
+| switcher | 7.50 | 6.75 | – | 8.13 / 6.50 | 3 / 3 | Brulion +0.75 |
+| search | 7.00 | 6.63 | – | 8.13 / 6.00 | 3 / 3 | Brulion +0.37 |
+| palette | 8.00 | 6.38 | 7.63 | 8.38 / 6.13 / 7.50 | **3** / 5 / 3 | Brulion +0.37 |
+| tasks | 7.88 | 3.38 | – | 8.25 / 3.50 | **2** / 3 (no calendar) | Brulion +4.50 |
+| settings | 7.88 | 6.13 | 6.75 | 9.00 / 5.88 / 6.25 | **2** / 3 / 4 | Brulion +1.13 |
+| theme | 8.25 | 6.00 | 7.13 | 8.63 / 6.00 / 6.38 | **3** / 5 / 6 | Brulion +1.12 |
+| keyboard | 6.88 | 6.88 | – | 8.25 / 5.63 | **18** (2 clicks) / 19 (no mouse) | Tied 0.00 |
+| agent-start | 6.38 | – | 7.38 | 8.00 / 6.13 | 5 / **3** (+2 setup) | T3 Code +1.00 |
+| agent-stream | 7.14 | – | 7.14 | 8.00 / 6.14 | 0 / 0 | Tied 0.00 |
+| agent-approve | 6.50 | – | 8.13 | 8.63 / 5.75 | 1 / 1 | T3 Code +1.63 |
+| agent-diff | 7.13 | – | 7.00 | 8.38 / 6.75 | **1** / 2 | Brulion +0.13 |
+| agent-terminal | 6.50 | – | 7.50 | 8.00 / 6.50 | 4 / 4 | T3 Code +1.00 |
+| agent-switch | 6.63 | – | 7.75 | 8.00 / 7.00 | 2 / 2 | T3 Code +1.12 |
+| phone | 7.22 | 5.00 | 6.44 | 8.00 / 4.89 / 5.44 | 8 / 8 / **5** | Brulion +0.78 |
+
+**Steps that grew on React:** `first-run` 5 → 7 (four wizard steps + a click because no key starts writing in
+today's journal), `daily` 3 → 4 (Ctrl+J opens the journal without focusing today's entry), `keyboard` 16 (no
+mouse) → 18 (two mouse clicks: journal focus + follow link), `agent-start` 3 → 5 (switch to Agents + click
+into composer because `+ New project thread` does not focus it), `agent-diff` 0 → 1 (the auto-opened Changes
+panel waits for a click on the sole changed file), `phone` 7 → 8 (`MobileKeyboardBar` covers `mobile-pill`,
+forcing a "hide keyboard" tap before searching). One scenario got shorter: `open-edit` 4 → 3 (the folder is
+already expanded in the sidebar tree).
+
+**Time to first paint** (medians of the dark desktop runs): Brulion's remote control ready 4.27 s after
+process start (`firstReadyMs`: 4.32 s, `idleMs`: 7.01 s — debug Tauri + WebKitGTK build vs round 8's 0.56 s
+native Qt start); Obsidian's window 3.62 s (`firstReadyMs`: 3.84 s, `readyMs`: 5.09 s, `vaultReadyMs`:
+5.06 s); T3 Code's server 2.01 s (`firstContentfulPaintMs`: 44 ms after navigation, `settledMs`: 1.89 s).
+
+**What moved, and why** (the judges' words):
+
+* **Agent threads (−1.48; behind T3 Code 6.72 vs 7.51).** Every judge praised Brulion's live plan checklist,
+  progress bar, explicit work log, unified diff with `+` markers / old+new line numbers / Stage & Revert
+  hunk, and labelled terminal controls — and every judge docked Brulion for layout overlap, clutter and
+  unfinished thread metadata that the React Agents view has not yet brought to round 8's polish:
+  * `agent-approve` (8.63 → 6.50, −2.13; T3 Code 8.13): all three judges (j03, j04, j08) report that the
+    floating composer covers the bottom of the pending approval card so `Allow once` / `Deny` are below the
+    fold until scrolled; the sidebar marks the thread only with a thin bar and the generic `"New thread"`
+    instead of an explicit `"Needs approval"` badge (j08), while work log, thinking, raw JSON and status
+    chips compete with the decision (j04).
+  * `agent-stream` (8.00 → 7.14, −0.86; tied with T3 Code 7.14): judges liked the explicit numbered plan
+    with percentage and tool-call work log (feedback 9 vs T3 Code 6; j02, j06, j09), but the streaming
+    answer slides behind the floating composer with no bottom scroll padding (all three judges), the work log
+    repeats `"3 completed tool calls"` with identical `"5.2 s"` durations and a still-spinning spinner at
+    100% (j02, j09), and the Changes panel opens on its own at turn end to an empty `"Select a file on the
+    left"` state that halves the transcript (j02, j06, j09).
+  * `agent-switch` (8.00 → 6.63, −1.37; T3 Code 7.75): the thread that finished coding stays titled `"New
+    thread"` in both sidebar and breadcrumb (j06, j07), the floating composer clips the bottom of the final
+    code block (j06), the Changes panel with commit box and two toolbar rows stays open even on an
+    explanation-only thread (j01, j07), empty `Devices` and `Notes` sidebar sections waste space (j01), and
+    the saturated red tint/border on the active thread and unstaged file reads as an error (j01, j07).
+  * `agent-start` (8.00 → 6.38, −1.62; T3 Code 7.38): `+ New project thread` does not focus the composer
+    (5 steps vs 3; j02, j05, j07), and all three judges caught a live consistency bug — the new thread's
+    sidebar chip says `"Antigravity"` while the composer's picker says `"Bench Agent"` (and the model picker
+    disappears after creating the thread, j05).
+  * `agent-terminal` (8.00 → 6.50, −1.50; T3 Code 7.50): opening the labelled Terminal panel alongside the
+    open Changes panel squeezes the chat and cuts off the bottom of `git status` and the returning prompt
+    (j03, j05, j09); the long working-directory path appears twice (header + `Working directory:` row; j05,
+    j09), and `"and/or"` in terminal output is underlined like a link (j05).
+  * `agent-diff` (8.38 → 7.13, −1.25; Brulion +0.13 over T3 Code 7.00): still Brulion's one agent win
+    thanks to auto-open, `+` markers, dual line numbers and per-hunk Stage/Revert (j01, j05, j09), but the
+    single changed file is not pre-selected (1 click instead of 0), the empty state says `"Select a file on
+    the left"` when the file list sits *above* it (j01, j05, j09), two toolbar rows + filter + commit box
+    push the diff into the lower half (j01, j05, j09), and the selected file's red border reads like an
+    error (j01, j09).
+* **Notes (−0.70; still ahead of Obsidian 7.46 vs 6.08 in every category).** Brulion's core note features
+  — computed tables (`open-edit`, `search`), caret before `^budget1` (`open-edit`), Alt+Up and `"2 hidden"`
+  fold badges (`outline`), `"From: …"` back-trail and counted Links panel (`link-backlinks`), human date
+  with `"Today"` badge (`daily`), and the dedicated Tasks view + month calendar (`tasks`, +4.50 over
+  Obsidian) — remain decisive wins. What cost points on React:
+  * `keyboard` (8.25 → 6.88, −1.37; tied with Obsidian 6.88, efficiency 5 vs 9): all three judges (j01,
+    j06, j09) praised the bright focus ring with tooltip, but Brulion hits two keyboard dead ends — `Ctrl+J`
+    does not place the caret in today's journal, and no key follows `[[link]]` under the caret (`Escape` +
+    click).
+  * `search` (8.13 → 7.00, −1.13; +0.37 over Obsidian): results group well with `"4 notes · 6 matches"` and
+    scroll to the computed cost table, but nine operator chips, saved-search controls and a `"Semantic index
+    has not been built yet"` banner crowd the top third (j01, j04, j09), snippets render raw `[[…]]` and
+    table pipes (j01, j04, j09), and the opened note does not highlight `"paint"` (j01, j09).
+  * `switcher` (8.13 → 7.50, −0.63): the switcher itself beat Obsidian (j01, j05, j07), but in Document
+    mode four flashcard lines under `Animals` (and three under `Numbers`) merge into a single garbled card
+    (`el perro → dog el gato::cat la tortuga:::turtle…`) with raw `::`/`:::` left in, and every Spanish word
+    carries red spell-check squiggles (j01, j07); the switcher does not bold matched characters and shows a
+    lone unlabelled `"1"` in its footer (j05).
+  * `link-backlinks` (8.13 → 7.38, −0.75) and `open-edit` (8.00 → 7.50, −0.50): backlinks and context cards
+    display raw `[[Recipes#Pancakes|pancakes]]` and `**outline**` Markdown (j02, j04, j06, j07, j08), and
+    three columns + status bar feel dense on desktop (`outline`, `daily`, `open-edit`).
+  * `daily` (8.38 → 7.63, −0.75): the block `⋯` menu sits in the middle of a wrapped line (j05), and
+    `"Today 0"` beside a day full of journal blocks confuses (j05).
+  * `tasks` (8.25 → 7.88, −0.37): round 8's calendar truncation (`Meeting wi…`, `Return the …`) and faint
+    `+1 more` / adjacent-month labels persist (j02, j04, j09).
+* **Shared screens (−0.70; Brulion wins all 5, 7.72 vs T3 Code 6.30 and Obsidian 5.76).**
+  * `theme` (8.63 → 8.25, highest Brulion scenario): 3-step `Ctrl+K → theme → Switch to light theme (Papier
+    2)` still wins cleanly (j03, j05, j07); light-mode sidebar meta text is pale (j03, j07).
+  * `palette` (8.38 → 8.00, +0.37 over T3 Code): 3-step `"new page Ideas"` stays fastest, but the tab stays
+    labelled `"Journal"` after `"Ideas"` opens (j01) and the new page shows `"Click here to write…"` with no
+    visible caret (j01, j08).
+  * `settings` (9.00 → 7.88, +1.13 over T3 Code): still opens straight on Appearance in 2 steps, but
+    `Interface scale` sits at the bottom fold with `Density` cut off and 5% steps feel subtle (j01, j06,
+    j08).
+  * `first-run` (8.11 → 7.56, +1.45 over Obsidian): guided 4-step wizard with live preview beats both
+    competitors, but opens in Polish even under `LANG=en_US.UTF-8` before English is selected (j03, j06,
+    j08), step 4 prints a raw `/run/user/…` path (j06), and landing in today's journal needs a mouse click
+    on `"Add a block…"` (j03, j06, j08).
+  * `phone` (8.00 → 7.22, +0.78 over T3 Code): labelled bottom pill, breadcrumb with back arrow and full-text
+    search beat Obsidian and T3 Code, but the cost table clips its `Total` column (`1,`, `4,`, `6,`) without
+    a horizontal-scroll cue (j03, j04, j07), `MobileKeyboardBar` replaces `mobile-pill` so searching requires
+    an extra `"hide keyboard"` tap (8 steps vs 5; j03, j04, j07), and the drawer needs a scroll to reach
+    pages (j03, j04, j07).
+
+### Brulion's gaps, ranked
+
+Ranked by score lost, number of judges citing the defect, and whether the issue is a broken interaction or
+visual obstruction. React paths under `web/src/` unless noted.
+
+1. **Floating Agents composer obscures pending approval buttons, streaming output and code blocks**
+   (`agent-approve` −1.63, `agent-stream` tied, `agent-switch` −1.12; j02, j03, j04, j06, j08, j09 — six
+   judges in three scenarios, 16 lost cells). Pending tool-approval `Allow once` / `Deny` buttons sit below
+   the fold behind the composer, the live streaming answer slides under it, and the bottom of the final code
+   block is clipped; the sidebar also lacks a `"Needs approval"` badge, and the work log duplicates
+   `"3 completed tool calls"` with identical `"5.2 s"` durations and a spinning indicator at 100%.
+   * Fix: `web/src/views/AgentsView.tsx`, `web/src/styles/views/AgentsView.css` — reserve scroll padding
+     above the floating composer (or dock the composer in flex flow below the scroll container), auto-scroll
+     and pin pending approval actions visibly above the composer, show a `"Needs approval"` badge on
+     waiting sidebar threads, and collapse duplicate work-log / tool-call summary rows with per-call
+     durations that stop spinning when complete.
+2. **Agent threads stay `"New thread"`, sidebar shows stale `"Antigravity"` tag, and new threads do not
+   focus the composer** (`agent-start` −1.00, `agent-switch` −1.12, `agent-approve`, `agent-stream`,
+   `agent-diff`; j02, j05, j06, j07, j08 — five judges in five scenarios). Clicking `+ New project thread`
+   leaves `chat-composer-input` unfocused (+1 step), labels the new sidebar row `"Antigravity"` while the
+   composer selects `"Bench Agent"`, drops the model picker on the created thread, and keeps the title
+   `"New thread"` in sidebar and breadcrumb even after a turn completes.
+   * Fix: `web/src/views/AgentsView.tsx`, `web/src/store/appStore.ts` — focus `chat-composer-input` when a
+     new thread opens, derive the sidebar agent badge from the thread's actual selected agent/model, keep
+     the model picker visible on fresh threads, and auto-title threads from the first user prompt as soon as
+     it is sent.
+3. **Agent terminal clips output at the bottom, repeats the working directory path, and crowds the 3-pane
+   layout** (`agent-terminal` −1.00; j03, j05, j09 — all three judges, 6 lost cells). When Terminal opens
+   with Changes still open, `git status` and the returning shell prompt are cut off at the bottom edge, the
+   working-directory path is shown twice (header and `Working directory:` row), and Changes diff collapses
+   to a sliver.
+   * Fix: `web/src/views/m10a/code/CodeTerminalPanel.tsx`, `web/src/views/AgentsView.tsx`,
+     `web/src/styles/views/AgentsView.css` — size the terminal viewport cleanly to its container with a
+     usable default height, auto-scroll to the bottom prompt after output, show a single shortened working
+     directory path, and shrink/collapse Changes (or dock Terminal under the chat column only) when opened.
+4. **Agent Changes panel auto-opens empty with wrong copy, crowded header, and red selection styling**
+   (`agent-diff` +0.13, `agent-stream`, `agent-switch`; j01, j02, j05, j06, j07, j09 — six judges in three
+   scenarios). After a turn edits one file, the Changes panel opens on its own with `"Select a file on the
+   left to inspect its unified diff."` even though the file list is *above*, requiring a click where round 8
+   needed 0; it also stays open on explanation-only threads, puts two rows of toolbars + filter + commit box
+   above the diff, and styles the selected file and selected thread with red/coral borders and tints that
+   read as errors (plus empty `Devices` / `Notes` sidebar sections in code tasks).
+   * Fix: `web/src/views/CodeView.tsx`, `web/src/views/AgentsView.tsx`, `web/src/styles/views/AgentsView.css`,
+     `web/src/i18n/{en,pl,de}.ts` — auto-select the first/sole changed file when Changes opens (and keep
+     Changes collapsed on turns that changed no files), fix the empty-state copy (`Select a file above…`),
+     tuck secondary repo actions into an overflow menu and collapse the commit box until something is staged,
+     and replace red selection borders/fills with neutral surface + accent indicator.
+5. **Keyboard dead ends in today's journal, wiki links, and newly created pages** (`keyboard` tied 6.88,
+   efficiency 5 vs 9; `first-run`, `daily`, `link-backlinks`, `palette`; j01, j02, j03, j04, j06, j08, j09 —
+   seven judges in five scenarios). `Ctrl+J`, onboarding completion, and palette `"new page Ideas"` leave the
+   editor unfocused (`Add a block…` / `Click here to write…` require a click); no keyboard shortcut follows a
+   `[[link]]` under the caret (`Escape` + click); and palette `"new page Ideas"` leaves the active tab
+   titled `"Journal"`.
+   * Fix: `web/src/views/JournalView.tsx`, `web/src/shell/BlockOutliner.tsx`, `web/src/shell/CommandPalette.tsx`,
+     `web/src/views/PageView.tsx` — focus the end of today's entry on `Ctrl+J` and onboarding finish, focus
+     the first block of a newly created page and update the active tab label immediately, and add a
+     follow-link chord (`Alt+Enter` / `Ctrl+Enter`) when the caret sits inside a `[[wikilink]]`.
+6. **Multi-line flashcards collapse into one garbled card in Document mode (+ spell-check noise)**
+   (`switcher`; j01, j07). In `Learning/Spanish.md`, four consecutive `::`/`:::` lines under `Animals` (and
+   three under `Numbers`) merge into a single flashcard (`el perro → dog el gato::cat la tortuga:::turtle…`)
+   leaving raw `::`/`:::` inline, while red spell-check squiggles underline every Spanish word; the quick
+   switcher also omits match-letter highlighting and prints an unlabelled `"1"` in its footer (j05).
+   * Fix: `web/src/shell/InlineMarkdown.tsx` (`parseFlashcardLine`), `web/src/shell/BlockItem.tsx`,
+     `web/src/shell/CommandPalette.tsx`, `rust/crates/brulion-app-shell/src/spell_writing.rs` — parse and
+     render each soft-broken `::`/`:::` line as its own card row, respect note language / deck tags for
+     spell-check, highlight matched query substrings in the switcher, and label the footer count (`1 result`).
+7. **Raw Markdown in backlinks and search snippets, crowded Search header, and missing match flash**
+   (`search` +0.37, `link-backlinks`, `open-edit`; j01, j02, j04, j06, j07, j08, j09 — seven judges in three
+   scenarios). Backlink reference cards and search snippets render raw `[[Recipes#Pancakes|pancakes]]`,
+   `**outline**` and table pipes; Search puts nine operator chips, saved-search controls and a `"Semantic
+   index has not been built yet"` banner above results even outside Semantic/Hybrid mode; opening a search
+   hit scrolls near the block without highlighting the matched term.
+   * Fix: `web/src/views/SearchView.tsx`, `web/src/shell/Inspector.tsx`, `web/src/views/PageView.tsx` —
+     render search and backlink snippets as clean inline text with highlighted matches, tuck operator chips
+     behind the Filter toggle, show the semantic-index banner only in Semantic/Hybrid mode, and flash the
+     matched term when jumping from Search into a note.
+8. **Phone wide table clipping and editing toolbar hiding bottom navigation** (`phone` +0.78; j03, j04,
+   j07 — all three judges). Wide cost tables clip the `Total` column (`1,`, `4,`, `6,`) on `412×915` with no
+   horizontal-scroll cue; `MobileKeyboardBar` replaces `mobile-pill` while editing so opening Search costs an
+   extra `"hide keyboard"` tap (8 steps vs T3 Code's 5); and the mobile drawer requires scrolling past
+   navigation sections to reach pages.
+   * Fix: `web/src/shell/InteractiveTableBlock.tsx`, `web/src/shell/MobileKeyboardBar.tsx`,
+     `web/src/styles/android-mobile.css` — wrap wide tables in a horizontally scrollable container with a
+     right-edge fade cue, offer a quick Done/Search exit or keep navigation reachable without a separate
+     hide-keyboard step, and group drawer sections compactly so pages sit above the fold.
+9. **Accessibility, light-theme secondary contrast, and desktop density (6.21, lowest category)** (`tasks`,
+   `theme`, `daily`, `outline`, `settings`, `first-run`; j01–j09). Light-theme sidebar meta text and
+   calendar `+1 more` / adjacent-month labels read faint (j02, j03, j07); calendar month chips truncate to
+   8–10 characters (j02, j04, j09); `Settings → Appearance` pushes `Interface scale` to the bottom fold with
+   small 5% steps (j01, j06, j08); `first-run` opens in Polish despite `LANG=en_US.UTF-8` and shows a raw
+   `/run/user/…` folder path on step 4 (j03, j06, j08); and the block `⋯` menu overlaps wrapped lines in
+   `daily` (j05).
+   * Fix: `web/src/styles/tokens.css`, `web/src/views/CalendarView.tsx`, `web/src/views/SettingsAppearanceLook.tsx`,
+     `web/src/views/IntroView.tsx`, `web/src/shell/BlockItem.tsx` — raise light-theme muted-text contrast
+     to AA, widen/wrap calendar chips with full hover titles, move `Interface scale` higher with 10% steps,
+     detect locale on first run with a friendly folder label, and anchor the `⋯` block menu in the outer
+     gutter.
+
+Where Brulion wins cleanly on React (named by judges across all 19 scenarios): the 4-step guided onboarding
+with live preview, Settings opening straight on Appearance with one-click live scaling, 3-step `Ctrl+K →
+theme` with a faithful Papier 2 light theme, 3-step `"new page Ideas"` palette creation, computed cost tables
+and caret placement before `^budget1`, `Alt+Up` with always-visible fold arrows and `"2 hidden"` chips,
+link suggestions with folder labels and `"Create page"` plus `"From: …"` back-trail and counted Links panel,
+dedicated Tasks view + month calendar, bright keyboard focus ring with tooltip, live numbered Agent plan
+checklist with progress bar and per-hunk diff review, and the labelled mobile pill + full-text phone search.
+
+### Next round
+
+```sh
+scripts/ux-bench/run-round.sh --round 10 --variants all
+# judges: one fresh Agent (model opus) per packet with scripts/ux-bench/judge-brief.md
+scripts/ux-bench/run-round.sh --round 10 --aggregate
+scripts/ux-bench/export-shots.sh ~/.cache/brulion-ux-bench/round-10 tests/ux-bench/round-10   # MAGICK=…
+```
+
+Gaps 1–4 first (Agent threads account for 31 of 39 lost cells and all 4 lost scenarios against T3 Code
+0.1.14), then gap 5 (keyboard dead ends in `keyboard`, `daily`, `first-run`, `link-backlinks`, `palette`),
+gap 6 (multi-line flashcard collapse in Document mode), gap 7 (rendered snippets and Search header), and
+gap 8 (phone table scroll cue and editing navigation).

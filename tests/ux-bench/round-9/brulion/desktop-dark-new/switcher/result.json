@@ -1,0 +1,57 @@
+{
+  "app": "brulion",
+  "variant": "desktop-dark-new",
+  "scenario": "switcher",
+  "title": "Quick switcher: open the note \"Spanish\" by typing part of its name",
+  "started": "2026-12-21T12:36:40.466Z",
+  "status": "ok",
+  "steps": [
+    {
+      "n": 1,
+      "kind": "key",
+      "what": "Ctrl+O",
+      "at": 14465
+    },
+    {
+      "n": 2,
+      "kind": "type",
+      "what": "span",
+      "at": 14632,
+      "chars": 4
+    },
+    {
+      "n": 3,
+      "kind": "key",
+      "what": "Return",
+      "at": 15119
+    }
+  ],
+  "shots": [
+    {
+      "file": "01-switcher.png",
+      "name": "switcher",
+      "afterStep": 2,
+      "at": 14997
+    },
+    {
+      "file": "02-spanish.png",
+      "name": "spanish",
+      "afterStep": 3,
+      "at": 15657
+    }
+  ],
+  "timings": {
+    "controlMs": 4135,
+    "firstReadyMs": 4166,
+    "idleMs": 6887
+  },
+  "notes": [],
+  "counts": {
+    "clicks": 0,
+    "keys": 2,
+    "typed": 1,
+    "chars": 4,
+    "actions": 3
+  },
+  "durationMs": 16449
+}

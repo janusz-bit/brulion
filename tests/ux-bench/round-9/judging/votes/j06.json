@@ -1,0 +1,108 @@
+[
+  {
+    "scenario": "keyboard",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 8, "clarity": 7, "navigation": 7, "efficiency": 9, "feedback": 6, "accessibility": 5, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 5, "navigation": 8, "efficiency": 5, "feedback": 8, "accessibility": 7, "aesthetics": 7, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The whole task is done with the keyboard: Ctrl+N with the title selected, Ctrl+P to the daily note, [[ completion and Alt+Enter to follow the link (A6). The weak point is the Tab focus ring in A1: a faint grey outline on a small forward-arrow button that is easy to miss, and the link stays raw [[Groceries]] in A5.",
+      "B": "The focus ring in B1 is clear (a bright outline plus a 'Calendar' tooltip), and the followed page in B6 shows 'From: Monday…', a linked reference and a backlink count. But the keyboard path breaks twice: no key starts writing in today's journal, and no key follows the link at the caret, so two mouse clicks are needed. The three dense panes and small secondary text crowd the screen."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "keyboard-B-04.png", "problem": "After Ctrl+J opens the journal, no key puts the caret into today's entry, which is a keyboard dead end.", "fix": "Put the caret at the end of today's entry when the journal opens (or let Enter or a shortcut such as 'a' start a new block there)."},
+      {"app": "B", "screen": "keyboard-B-05.png", "problem": "No key follows a [[link]] at the caret. The user has to press Escape and click the link.", "fix": "Bind a key (for example Ctrl/Alt+Enter) that opens the link under the caret, and show it in the link's tooltip."},
+      {"app": "A", "screen": "keyboard-A-01.png", "problem": "The Tab focus indicator is a faint 1px grey box on a tiny nav button, far below 3:1 against the dark chrome.", "fix": "Use a 2px accent-coloured focus ring with offset on every focusable control."}
+    ]
+  },
+  {
+    "scenario": "open-edit",
+    "scores": {
+      "A": {"hierarchy": 6, "consistency": 7, "clarity": 4, "navigation": 8, "efficiency": 7, "feedback": 5, "accessibility": 7, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 7, "consistency": 7, "clarity": 7, "navigation": 8, "efficiency": 9, "feedback": 8, "accessibility": 6, "aesthetics": 7, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The folder tree, breadcrumb (Projects / Home renovation) and highlighted row make it clear where the user is, but the note needs one extra click to expand the folder. In A3 the new sentence lands after the raw '^budget1' block id, the cost table shows raw formulas (=[Price]*[Qty]) instead of numbers, the title appears twice, and no caret shows the edit point.",
+      "B": "The note is one click away in the sidebar. B2 renders the table with computed totals and a 'From: Monday…' back-trail, and in B3 the edited block is highlighted with the caret placed before '^budget1'. The right pane full of linked references adds a lot of small low-contrast text beside the editor."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "open-edit-A-03.png", "problem": "Clicking at the end of the first item put the caret after the block id, so the typed sentence follows '^budget1'. This breaks the block reference and shows raw markup in the text.", "fix": "Hide block ids in the rendered view and keep the caret before a trailing ^id when clicking at the end of the line."},
+      {"app": "A", "screen": "open-edit-A-02.png", "problem": "The cost table shows formulas (=[Price]*[Qty], =sum(above)) instead of results, which is raw markup where a rendered form is expected.", "fix": "Evaluate table formulas in the rendered view and show the source only while editing the cell."},
+      {"app": "B", "screen": "open-edit-B-03.png", "problem": "The linked-references pane repeats seven long snippets in small grey text, which competes with the note being edited.", "fix": "Collapse references to titles by default and raise the snippet text contrast."}
+    ]
+  },
+  {
+    "scenario": "agent-switch",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 7, "efficiency": 9, "feedback": 7, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 5, "navigation": 7, "efficiency": 9, "feedback": 7, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Calm and readable: the selected thread is highlighted, the header title follows the thread, and A2 opens the diff beside the answer. The sidebar thread titles are truncated ('Add tablespoons to the unit co…'), and the right-hand repo panel floats over empty space without a clear tie to the conversation.",
+      "B": "Switching is just as direct, the selected row is marked with an accent bar, and there is a full breadcrumb. But the thread that did the work is still called 'New thread' in both the sidebar and breadcrumb, so it can only be told apart by position. The diff and commit pane, two rows of toolbars and a busy composer crowd the answer, and the composer covers the bottom of the code block in B2."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "agent-switch-B-02.png", "problem": "The thread is titled 'New thread' although its first message is 'Add tablespoons to the unit converter…', which makes threads hard to tell apart in the sidebar.", "fix": "Name a thread automatically from its first message (editable), as soon as that message is sent."},
+      {"app": "B", "screen": "agent-switch-B-02.png", "problem": "The composer overlaps the code block above it. There is no bottom padding, so the last content is hidden.", "fix": "Reserve scroll padding equal to the composer height below the last message."},
+      {"app": "A", "screen": "agent-switch-A-01.png", "problem": "The sidebar truncates thread titles to one line ('Add tablespoons to the unit co…') with no other way to see the full title on screen.", "fix": "Allow two lines for titles or show the full title on hover/focus."}
+    ]
+  },
+  {
+    "scenario": "settings",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 8, "clarity": 6, "navigation": 7, "efficiency": 7, "feedback": 4, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 5, "navigation": 7, "efficiency": 5, "feedback": 8, "accessibility": 5, "aesthetics": 7, "onboarding": null, "mobile": null},
+      "C": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 9, "feedback": 7, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Ctrl+, and a clear category list reach Appearance quickly, but the Font size slider sits at the cut-off bottom edge of the modal. Its effect can't be seen, because the modal covers the note. In A3 the value jumped 16→23 ('two steps') with no preview.",
+      "B": "In B4 the whole interface visibly grows to 18 px, which is good feedback. But the control is buried: the user must scroll past themes and many interface options to Typography, then open a long px dropdown. The font size dropdown overlays other rows in B3, and the descriptions are small and grey.",
+      "C": "Settings open straight on Appearance, and 'Interface scale' with −/+ and a % readout is on the first screen, so the task takes one keypress and one click (C2: 100%→105% with the UI growing). The large title and grouped cards read well. The scale row sits near the bottom fold, with 'Density' cut off."
+    },
+    "best": "C",
+    "worst_problems": [
+      {"app": "B", "screen": "settings-B-03.png", "problem": "Text size lives under Appearance → Typography below the fold, behind a scroll and a long dropdown of px values.", "fix": "Put a 'Text size' control (−/+ or Small–Larger) at the top of Appearance and keep px only in an advanced field."},
+      {"app": "A", "screen": "settings-A-03.png", "problem": "The font size slider is cut off at the bottom of the modal. Its effect on the note is hidden behind the modal, and the description text is clipped.", "fix": "Scroll the row fully into view and show a live text sample next to the slider."},
+      {"app": "C", "screen": "settings-C-02.png", "problem": "The interface scale row is at the bottom fold, and the next section ('Density') is cut in half.", "fix": "Move 'Interface scale & density' above the surface swatches, or shrink the theme cards so it sits fully on the first screen."}
+    ]
+  },
+  {
+    "scenario": "first-run",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 7, "navigation": 8, "efficiency": 7, "feedback": 8, "accessibility": 6, "aesthetics": 8, "onboarding": 8, "mobile": null},
+      "B": {"hierarchy": 7, "consistency": 7, "clarity": 6, "navigation": 7, "efficiency": 5, "feedback": 6, "accessibility": 7, "aesthetics": 6, "onboarding": 5, "mobile": null},
+      "C": {"hierarchy": 6, "consistency": 6, "clarity": 5, "navigation": 6, "efficiency": 4, "feedback": 5, "accessibility": 5, "aesthetics": 7, "onboarding": 3, "mobile": null}
+    },
+    "reasons": {
+      "A": "A guided four-step intro (language, look with a live preview, reminders, outline vs document) has a progress bar, Back/Skip and a Ctrl+Enter hint. It ends in a journal pre-filled with a short welcome and an 'Add a block…' row. The intro opens in Polish while the user picks English, step 4 shows a raw /run/user/… folder path, and no key starts writing in the journal (a click is needed).",
+      "B": "The start screen is plain and understandable, but it opens with the 'vault' jargon and a system folder dialog (three steps estimated) before any note exists. It then lands on an empty 'New tab' that needs another click. The final note is clean ('Untitled' title, text).",
+      "C": "The welcome lists agents that are not authenticated, and the user can only 'Start without an agent'. Adding a project means typing a 94-character path. The end state can't send anything ('Enable a provider in Settings to send a message'), so no useful work is reached. 'What should we build in pantry? / or start without a project' is confusing."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "C", "screen": "first-run-C-05.png", "problem": "After onboarding, the first message can't be sent without a provider sign-in. The user reaches an input that does nothing.", "fix": "Make provider sign-in the first, required onboarding step (or offer a built-in/local option), and disable the composer with one clear 'Connect an agent' button until then."},
+      {"app": "B", "screen": "first-run-B-02.png", "problem": "Before writing anything, the user must name a 'vault' and choose its location in a system dialog.", "fix": "Offer a one-click default vault in the user's Documents folder, with location as an optional advanced choice."},
+      {"app": "A", "screen": "first-run-A-04.png", "problem": "The notebook folder is shown as a raw /run/user/1000/… path, and the journal needs a mouse click on 'Add a block…' to start typing.", "fix": "Show a friendly folder name, and place the caret in a new block of today's journal when the intro finishes."}
+    ]
+  },
+  {
+    "scenario": "agent-stream",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 7, "navigation": 7, "efficiency": null, "feedback": 6, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 7, "navigation": 7, "efficiency": null, "feedback": 9, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "A clean, readable stream with 'Working for 5s', a sidebar 'Working' section with a spinner, and a final answer with a table and code. Both the plan and the tool calls are collapsed into single lines ('Tasks 0/3', 'Changed 1 file, ran 1 command…'), so the user can't read the plan steps or which tools ran without expanding them.",
+      "B": "The plan is a visible card with a progress bar and per-step state, the work log lists each tool call (read, edit, test command) with timings, and the thinking is shown. This is excellent state feedback. But in B2 the streaming answer runs under the composer with no bottom padding, the user message fades at the top, and the diff pane auto-opens in B3 to an empty 'Select a file' state that squeezes the answer."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "B", "screen": "agent-stream-B-02.png", "problem": "The text being streamed slides under the composer, so the newest lines (the ones the user is reading) are hidden.", "fix": "Add bottom scroll padding equal to the composer height and keep autoscroll pinned just above it."},
+      {"app": "A", "screen": "agent-stream-A-01.png", "problem": "The plan shows only 'Tasks 0/3' and the tool calls are summarised in one line. The steps and the commands run are not readable while streaming.", "fix": "Show the plan steps expanded (with check marks) while the agent works, and list each tool call with its target."},
+      {"app": "B", "screen": "agent-stream-B-03.png", "problem": "The diff pane opens by itself with 'Select a file on the left to inspect its unified diff', which wastes half the width and narrows the answer.", "fix": "Open the pane with the single changed file's diff already shown, or leave it closed with a 'Changes 1' badge."}
+    ]
+  }
+]

@@ -1,0 +1,125 @@
+[
+  {
+    "scenario": "agent-approve",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 9, "feedback": 7, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 5, "navigation": 7, "efficiency": 6, "feedback": 7, "accessibility": 5, "aesthetics": 6, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The approval sits inline right under the command (Decline / Approve, primary in blue) and the sidebar row carries an 'Approval' badge, so the request is visible at once and one click settles it. Weak point: the 'Waiting for approval' label is small orange text and only the pre-approval screen is shown, so what follows the click is not visible.",
+      "B": "The approval card is rich (title with the command, a 'Waiting for you' chip in the plan, progress bar), but it is partly hidden under the composer so the user had to scroll before 'Allow once' was even visible. The screen is crowded with work log, thinking, plan, status bar and many small chips competing with the one decision that matters."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "agent-approve-B-01.png", "problem": "The tool-approval card is cut off by the floating composer; its Allow/Deny buttons are below the fold and require a scroll.", "fix": "Pin a pending approval above the composer (or scroll it into view automatically) so its buttons are always visible."},
+      {"app": "B", "screen": "agent-approve-B-01.png", "problem": "Many small, low-weight elements (work-log timings, Raw JSON, status-bar chips) compete with the approval for attention.", "fix": "Collapse the work log and thinking while an approval is pending and give the approval card the strongest weight on screen."},
+      {"app": "A", "screen": "agent-approve-A-01.png", "problem": "'Waiting for approval' is tiny orange text next to the buttons; the state is easy to miss at a glance.", "fix": "Give the pending command a bordered, tinted row with a clearer status label at body size."}
+    ]
+  },
+  {
+    "scenario": "search",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 8, "clarity": 5, "navigation": 7, "efficiency": 8, "feedback": 6, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 7, "navigation": 7, "efficiency": 8, "feedback": 8, "accessibility": 6, "aesthetics": 7, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The sidebar list shows all six matches grouped by note with counts, compact and easy to scan. But the opened note lands at its top with no highlight of the match, repeats its title twice, and shows the cost table as raw formulas (=[Price]*[Qty], =sum(above)) instead of values.",
+      "B": "Results are grouped by note with path, tags and a '4 notes · 6 matches' count, and the opened note shows the table with computed values scrolled near the match. The search page is noisy, though: a row of operator chips, saved-search controls and a 'Semantic index has not been built yet' notice sit above the results, and '+2 more in this note' hides matches."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "search-A-02.png", "problem": "The opened note shows raw table formulas (=[Price]*[Qty]) instead of computed totals, and does not scroll to or highlight the clicked match.", "fix": "Render calculated cells as values in the reading view and scroll to / flash the matched line when opening from a search result."},
+      {"app": "B", "screen": "search-B-01.png", "problem": "Operator chips (path:, file:, tag:#, task-todo:, …), match/regex/explain controls and a semantic-index notice push the results down and dilute the page.", "fix": "Fold the operators and options into the Filter popover and show the semantic-index notice only in Hybrid mode."},
+      {"app": "B", "screen": "search-B-01.png", "problem": "Result snippets show raw Markdown table syntax and [[wikilinks]] in a serif body font.", "fix": "Render snippets as plain text (strip pipes and brackets) and use the UI font for result text."}
+    ]
+  },
+  {
+    "scenario": "tasks",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 9, "feedback": 8, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 4, "consistency": 5, "clarity": 2, "navigation": 4, "efficiency": 1, "feedback": 2, "accessibility": 4, "aesthetics": 4, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Two rail clicks give a dedicated Tasks view (filters All/Overdue/Today/With reminder/Done, groups by date, priority and source note) and a month calendar with today marked, event chips and a day panel. Weak points: calendar chips are truncated to a few letters ('Meeting wi…') and the small metadata text is dim.",
+      "B": "There is no task view and no calendar; the workaround through search failed visibly: the query became 'task-todo:path:' and the panel says '14 results' above 'No matches found.' The journal stays on screen unchanged, so the user sees neither tasks nor dates."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "tasks-B-01.png", "problem": "The search shows '14 results' and 'No matches found.' at the same time, with a mangled query; no tasks are listed.", "fix": "Provide a real task list (open tasks with due dates) and make the search count and result list agree; never rewrite the user's operator query."},
+      {"app": "B", "screen": "tasks-B-01.png", "problem": "No calendar view exists in the core app, so the second half of the task cannot be done.", "fix": "Ship a month calendar that shows dated tasks and daily notes."},
+      {"app": "A", "screen": "tasks-A-02.png", "problem": "Calendar event chips are truncated to a handful of characters and '+N more' hides the rest.", "fix": "Show full titles on hover/focus and let a day cell expand, or use the agenda list for busy days."}
+    ]
+  },
+  {
+    "scenario": "outline",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 8, "clarity": 8, "navigation": 7, "efficiency": 9, "feedback": 9, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 7, "navigation": 6, "efficiency": 5, "feedback": 5, "accessibility": 4, "aesthetics": 6, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Every step answers visibly: the edited block is highlighted, Alt+Up moves it at once, the fold arrow is always shown and the collapsed parent gets a '2 hidden' chip. The page is busy (two side panels, the week strip, status bar) and secondary text is small.",
+      "B": "The outline itself is clean and the move worked, but moving a line needs the command palette (no default key), the fold arrow appears only on hover, and the collapsed state is shown only by a tiny '…'. Text is small on a very wide empty page."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "outline-B-03.png", "problem": "Moving a line up has no default shortcut; the user must open the palette and type 'move line up'.", "fix": "Bind Alt+Up/Alt+Down (or Ctrl+Shift+Up/Down) to move line/block by default."},
+      {"app": "B", "screen": "outline-B-04.png", "problem": "The fold arrow is hover-only and the collapsed item shows only a small '…', so the hidden children are easy to miss.", "fix": "Keep fold arrows visible on items with children and show a count of hidden items on collapse."},
+      {"app": "A", "screen": "outline-A-04.png", "problem": "Two side panels and the week strip squeeze the journal; small dim metadata competes with the outline.", "fix": "Let the right panel collapse by default in the journal and raise the contrast of secondary text."}
+    ]
+  },
+  {
+    "scenario": "phone",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 7, "clarity": 8, "navigation": 6, "efficiency": 7, "feedback": 7, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": 7},
+      "B": {"hierarchy": 7, "consistency": 7, "clarity": 6, "navigation": 7, "efficiency": 5, "feedback": 7, "accessibility": 7, "aesthetics": 7, "onboarding": null, "mobile": 7},
+      "C": {"hierarchy": 6, "consistency": 6, "clarity": 4, "navigation": 5, "efficiency": 3, "feedback": 3, "accessibility": 5, "aesthetics": 5, "onboarding": null, "mobile": 4}
+    },
+    "reasons": {
+      "A": "A calm, readable thread with the composer at the bottom in thumb reach. But picking a thread left the drawer open (an extra tap to close it), the drawer is mostly empty with the list pushed to the bottom, the composer changes shape between screens, and header icons are small.",
+      "B": "A floating bottom bar (Journal, Tasks, Search, Agents) with labelled targets, a breadcrumb with back arrow and a working full-text search with counts. Weak points: reaching a page needs a drawer scroll, the editing toolbar replaces the bottom bar so 'hide keyboard' is needed first, the cost table is cut off on the right, and '^budget1' shows raw while editing.",
+      "C": "The note opens fine, but the cost table shows raw formulas and runs under the floating bar, edited text shows '^budget1' raw, and the magnifier opens a title switcher ('Enter to create') over a blurred, empty list, so the full-text search for 'paint' finds nothing."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "C", "screen": "phone-C-05.png", "problem": "The bottom-bar magnifier opens a note switcher that only offers 'Enter to create'; no note containing 'paint' is shown.", "fix": "Make the bottom-bar search a full-text search (or offer a 'Search in notes' row) with results listed under the field."},
+      {"app": "B", "screen": "phone-B-03.png", "problem": "The cost table overflows to the right with the Total column cut ('1,', '4,'), with no visible horizontal-scroll cue.", "fix": "Let tables scroll horizontally with a fade/shadow cue, or stack rows as cards at phone width."},
+      {"app": "A", "screen": "phone-A-02.png", "problem": "Tapping a thread in the drawer leaves the drawer open; the user needs another tap to see the thread.", "fix": "Close the drawer automatically on selection at phone width."}
+    ]
+  },
+  {
+    "scenario": "link-backlinks",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 8, "clarity": 6, "navigation": 8, "efficiency": 7, "feedback": 8, "accessibility": 6, "aesthetics": 7, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 6, "navigation": 7, "efficiency": 6, "feedback": 7, "accessibility": 5, "aesthetics": 6, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The link popup is clear (pages with folders, 'Create page \"Rec\"', key hints), and the target page shows 'From: Monday, December 21, 2026' as a way back; the Links panel lists linked references, unlinked mentions and outgoing links with counts. The references show raw [[Recipes#…]] markup and following needs Escape plus a click.",
+      "B": "Suggestions are tidy and the backlinks panel highlights the link in each reference. But following the link needs Left then Alt+Enter (undiscoverable), the opened page shows a raw '# Recipes' marker under a duplicated title, and the side-panel text is tiny with a low-contrast 'Unlinked mentions'."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "link-backlinks-B-03.png", "problem": "The opened page shows the raw '# ' heading marker under an identical title, so the top of the note looks broken.", "fix": "Hide the heading's Markdown marker until the caret is on it, and do not repeat the file title when the first heading matches it."},
+      {"app": "A", "screen": "link-backlinks-A-04.png", "problem": "Linked references show raw markup ([[Recipes#Pancakes|pancakes]]), harder to read than rendered links.", "fix": "Render references with links as link text and highlight the linking word."},
+      {"app": "B", "screen": "link-backlinks-B-04.png", "problem": "Backlinks panel text is very small and 'Unlinked mentions' is near-invisible grey.", "fix": "Use body-size text in the panel and AA-contrast section labels."}
+    ]
+  },
+  {
+    "scenario": "palette",
+    "scores": {
+      "A": {"hierarchy": 6, "consistency": 8, "clarity": 5, "navigation": 7, "efficiency": 6, "feedback": 7, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 9, "feedback": 8, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "C": {"hierarchy": 7, "consistency": 8, "clarity": 7, "navigation": 7, "efficiency": 9, "feedback": 7, "accessibility": 5, "aesthetics": 7, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The palette works and the shortcut (Ctrl+N) is shown, and the new note opens with 'Untitled' selected for renaming. But it opens as a long flat alphabetical list ('Add alias', 'Add cursor above'…), and creating a named note takes five steps (command, then rename).",
+      "B": "The palette is grouped with icons and descriptions, and typing 'new page Ideas' offers 'New page \"Ideas\"' directly, so three steps create a named page that is then selected in the tree. The backdrop is dimmed very dark and the key hints are small.",
+      "C": "Grouped actions with shortcuts and a clear key legend; 'new thread' creates a thread in three steps and lands on a focused composer ('What should we build in pantry?'). The filtered list mixes settings entries with actions, and much of the surrounding text is tiny and low-contrast."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "palette-A-01.png", "problem": "The palette opens on a long flat alphabetical list of commands with no grouping or recent items.", "fix": "Show recent and common commands first, grouped with icons, before the full list."},
+      {"app": "A", "screen": "palette-A-03.png", "problem": "'Create new note' makes an 'Untitled' note, so naming it is a second step.", "fix": "Let the palette create a note named by the typed text (e.g. 'new note Ideas')."},
+      {"app": "C", "screen": "palette-C-03.png", "problem": "Sidebar text ('No threads yet') and the composer's secondary labels are very small and low-contrast on black.", "fix": "Raise secondary text to AA contrast and at least 12–13 px."}
+    ]
+  }
+]

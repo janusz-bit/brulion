@@ -1,0 +1,104 @@
+[
+  {
+    "scenario": "agent-start",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 7, "clarity": 7, "navigation": 6, "efficiency": 8, "feedback": 5, "accessibility": 5, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 7, "consistency": 6, "clarity": 7, "navigation": 8, "efficiency": 6, "feedback": 7, "accessibility": 6, "aesthetics": 7, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "One click opens a calm, centred 'What should we build in pantry?' composer with the caret already in it, so typing follows at once (A2-A3). But the new draft thread never appears in the sidebar, the project/git panel floats over the top right of the page, and the access level defaults to 'Full access' in small grey text that is easy to miss.",
+      "B": "The new thread appears at once in the project tree under pantry, with the breadcrumb 'Projects / pantry / New thread' and starter chips under the heading (B3), so it is always clear where you are. It needs two more clicks (the rail, then the field, because the new thread does not focus its composer), and the new thread's tag says 'Antigravity' while the composer says 'Bench Agent'."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "agent-start-B-03.png", "problem": "The new thread opens without focus in its message field, so the user must click before typing; its sidebar tag reads 'Antigravity' while the composer's agent picker reads 'Bench Agent'.", "fix": "Focus the composer when a new thread opens and show the agent the thread will actually use in its sidebar tag."},
+      {"app": "A", "screen": "agent-start-A-03.png", "problem": "The new draft thread is missing from the sidebar list, and the floating project/git panel covers the top-right of the content, so where the thread lives is unclear until it is sent.", "fix": "List the draft as 'New thread' under pantry in the sidebar, and dock the project panel or let it collapse."},
+      {"app": "A", "screen": "agent-start-A-02.png", "problem": "A new thread starts with 'Full access' shown as tiny low-contrast footer text; the user must notice it and switch it before sending.", "fix": "Default to the safer mode, or show the access level as a clear chip next to the send button."}
+    ]
+  },
+  {
+    "scenario": "open-edit",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 7, "clarity": 7, "navigation": 8, "efficiency": 9, "feedback": 8, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 6, "clarity": 4, "navigation": 8, "efficiency": 7, "feedback": 5, "accessibility": 7, "aesthetics": 6, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The note opens from the already-expanded tree in one click, with its title, mode tabs, tags, backlink count and a computed cost table (A2). The edited block is highlighted, and the text lands before the '^budget1' anchor, so the block reference survives (A3). The screen is dense, though: three columns, a busy toolbar and a backlinks panel full of raw [[…]] previews compete for attention.",
+      "B": "A plain, readable page with a breadcrumb and a highlighted file in the tree (B2). But the table shows raw formulas ('=[Price]*[Qty]', '=sum(above)') instead of values, the title is repeated as an H1 under the properties, and the typed text goes after '^budget1' (B3). That leaves the block ID mid-line and gives no sign of whether it still works."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "open-edit-B-03.png", "problem": "The sentence is appended after the '^budget1' block ID, so the ID is no longer at the end of the item and references to the block may break, with no warning.", "fix": "When the caret is placed at the end of an item with a block ID, put it before the ID (or hide the ID as a chip), as the other app does."},
+      {"app": "B", "screen": "open-edit-B-02.png", "problem": "The cost table shows raw formula text ('=[Price]*[Qty]') where the user expects totals.", "fix": "Evaluate table formulas in the live view and show the source only when the cell is being edited."},
+      {"app": "A", "screen": "open-edit-A-03.png", "problem": "The backlinks side panel shows raw '[[Home renovation]]' and '**outline**' markup in every preview card, adding noise next to the note.", "fix": "Render the context snippets as formatted text with the matched link highlighted."}
+    ]
+  },
+  {
+    "scenario": "agent-stream",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 7, "navigation": 7, "efficiency": null, "feedback": 6, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 7, "consistency": 6, "clarity": 7, "navigation": 7, "efficiency": null, "feedback": 8, "accessibility": 6, "aesthetics": 7, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Calm and tidy: a 'Working for 5s' header, a one-line reasoning summary, 'Tasks 3/3' and 'Changed 1 file, ran 1 command…', then a clean final answer with a table and a code block (A2-A3). The thread gets a real title. But the plan steps and the individual tool calls are folded into single lines, so the user cannot read them while it streams, and the sidebar still lists the thread under 'Working' after it finished.",
+      "B": "The plan is shown in full with numbered steps, a progress bar and per-step checks, plus a work log naming each tool call (B1-B2). That is the richest live state. The weak points: the answer streams behind the composer and is cut off (B2), the work log keeps spinning while the plan is 100% done, tool calls are listed twice, the thread stays 'New thread', and the Changes panel opens by itself and squeezes the answer (B3)."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "B", "screen": "agent-stream-B-02.png", "problem": "The streaming answer runs under the composer and is clipped; the work log spinner still spins and every step shows the same '5.2 s' while the plan reads 3 of 3 done.", "fix": "Reserve space above the composer and keep the transcript scrolled to the end; stop the spinner and show each step's own duration when it finishes."},
+      {"app": "A", "screen": "agent-stream-A-01.png", "problem": "The plan ('Tasks 0/3') and the tool calls are collapsed into one-line summaries, so the user cannot see which step is running or which file was read without expanding them.", "fix": "Expand the plan with per-step status while the agent works, and collapse it after the turn ends."},
+      {"app": "B", "screen": "agent-stream-B-03.png", "problem": "The Changes panel opens on its own when the answer finishes, halving the transcript width, while the thread keeps the title 'New thread'.", "fix": "Show a changes badge instead of opening the panel, and name the thread from the first message."}
+    ]
+  },
+  {
+    "scenario": "daily",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 7, "navigation": 8, "efficiency": 8, "feedback": 8, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 7, "navigation": 7, "efficiency": 8, "feedback": 6, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Ctrl+J opens a journal headed 'Monday, December 21, 2026' with a 'Today' badge, yesterday below and a week strip plus the alarms beside it (A2). The new item is highlighted as it is typed (A3). The price is density: three columns of side information around a short list.",
+      "B": "A ribbon click opens a quiet, uncluttered page with a 'journals / 2026-12-21' breadcrumb, and the new line simply appears (B3). The title is a bare ISO date with no weekday or 'today' cue, the small grey text in the tree and ribbon is low in contrast, and no caret or active-line mark shows where typing landed."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "daily-B-02.png", "problem": "Today's note is titled only '2026-12-21', with no weekday and nothing saying it is today.", "fix": "Show a human date heading ('Monday, December 21') with a Today marker, and keep the file name in the breadcrumb."},
+      {"app": "A", "screen": "daily-A-02.png", "problem": "The journal sits between a long tree and a side panel of calendar, tasks and alarms, so a quick note competes with a lot of chrome.", "fix": "Let the side panel collapse by default on the journal, or make it narrower."},
+      {"app": "B", "screen": "daily-B-03.png", "problem": "After typing, no caret or block highlight shows which line is being edited.", "fix": "Show a visible caret and a subtle highlight on the active line."}
+    ]
+  },
+  {
+    "scenario": "link-backlinks",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 7, "clarity": 6, "navigation": 9, "efficiency": 7, "feedback": 8, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 6, "navigation": 7, "efficiency": 7, "feedback": 7, "accessibility": 5, "aesthetics": 6, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The suggestion popup groups pages, shows each page's folder, offers 'Create page \"Rec\"' and keyboard hints (A1). After following the link, a 'From: Monday, December 21, 2026' back link and an already-open Links panel with counts for linked references, unlinked mentions and outgoing links make wayfinding excellent (A3). The link has no key to follow it from the caret (Escape, then a click), and the reference cards show raw [[…]] markup.",
+      "B": "Suggestions highlight the matched letters and teach '#', '^' and '|' in a footer (B1), and Alt+Enter follows the link from the keyboard (B3). The backlinks open in a narrow pane in small type, with the links shown as raw '[[Recipes#…]]' on yellow highlights. The heading's '#' marker shows raw at the caret, and nothing on the page says where the user came from."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "link-backlinks-B-04.png", "problem": "The backlinks pane shows small, raw '[[Recipes#Grandma's apple pie]]' snippets on yellow highlight, hard to read and low in contrast.", "fix": "Render snippets with formatted links, use the body text size and an accent underline instead of yellow fill."},
+      {"app": "A", "screen": "link-backlinks-A-02.png", "problem": "No key follows the link under the caret; the user has to press Escape, then reach for the mouse.", "fix": "Add a follow-link shortcut (e.g. Ctrl+Enter or Alt+Enter on a link) and show it in the suggestion footer."},
+      {"app": "A", "screen": "link-backlinks-A-03.png", "problem": "Linked-reference cards show raw '[[Recipes#Pancakes|pancakes]]' syntax.", "fix": "Render the context as formatted text with the link highlighted."}
+    ]
+  },
+  {
+    "scenario": "tasks",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 8, "efficiency": 9, "feedback": 8, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 3, "consistency": 4, "clarity": 2, "navigation": 4, "efficiency": 1, "feedback": 1, "accessibility": 5, "aesthetics": 4, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Two rail clicks give a real task list, grouped into Tomorrow and This week, with filter chips (All 18, Overdue, With reminder), dates, priorities and source pages (A1). Then a month calendar with today marked, entries per day and Month/Week/Day/Agenda views (A2). Calendar entries are truncated to a few characters, and the small dim week numbers and '+1 more' links are faint.",
+      "B": "There is no task view and no calendar. Search with 'task-todo:' is the only route, and the screen even contradicts itself: the field reads 'task-todo:path:', the count says '14 results' and the list below says 'No matches found.' (B1). The user does not get to see tasks with dates, and does not get a calendar at all."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "tasks-B-01.png", "problem": "The search shows '14 results' and 'No matches found.' at the same time, and the query was rewritten to 'task-todo:path:', so the user cannot tell whether there are open tasks.", "fix": "Keep the typed query intact, list the matching tasks with their dates, and make the count and the list agree."},
+      {"app": "B", "screen": "tasks-B-01.png", "problem": "There is no task overview and no calendar: open tasks need a search operator and dates cannot be seen by month.", "fix": "Provide a Tasks view grouped by due date and a month calendar reachable from the ribbon."},
+      {"app": "A", "screen": "tasks-A-02.png", "problem": "Calendar chips truncate titles to a word ('Meeting wi…', 'Return the …') and the dim '+1 more' and adjacent-month text is low in contrast.", "fix": "Show full titles on hover or wrap to two lines, and raise the contrast of secondary calendar text."}
+    ]
+  }
+]

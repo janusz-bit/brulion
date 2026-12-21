@@ -1,0 +1,104 @@
+[
+  {
+    "scenario": "keyboard",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 7, "navigation": 8, "efficiency": 5, "feedback": 8, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 7, "navigation": 7, "efficiency": 8, "feedback": 6, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The Tab focus ring on the rail (01) is bright and labelled with a 'Calendar' tooltip, and the followed page (06) says where you came from ('From: Monday, December 21') with the backlink in the right panel. But the keyboard-only task breaks twice: no key starts writing in today's journal and no key follows the link at the caret, so two mouse clicks were needed; the link also shows raw '[[Groceries]]' while the caret is on it (05).",
+      "B": "The whole task was done with keys only (palette 'daily', Ctrl+End, Alt+Enter follows the link), the shortest true keyboard path. The focus ring on Tab (01) is a faint grey outline around a small arrow button that is easy to miss, the new note title is just a selected word (02), and the plain, small type gives the pages little hierarchy; opening the journal needed a palette search rather than a direct key."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "keyboard-A-05.png", "problem": "No keyboard way to put the caret in today's journal or to follow a link under the caret; the user had to click twice in a keyboard-only flow.", "fix": "Make Ctrl+J (or Enter on the focused day) place the caret at the end of today's journal, and add a 'follow link at caret' key (e.g. Alt+Enter / Ctrl+Enter)."},
+      {"app": "B", "screen": "keyboard-B-01.png", "problem": "The keyboard focus ring after three Tabs is a thin low-contrast grey box around the forward arrow; it is hard to see where focus is.", "fix": "Use a 2 px accent-coloured focus ring with 3:1 contrast against the toolbar background."},
+      {"app": "A", "screen": "keyboard-A-05.png", "problem": "The link line shows the raw '[[Groceries]]' markup while being edited, so it is not visible that the link resolved.", "fix": "Render the wiki link as a link chip even in the editing block (show brackets only on the characters under the caret)."}
+    ]
+  },
+  {
+    "scenario": "agent-diff",
+    "scores": {
+      "A": {"hierarchy": 6, "consistency": 7, "clarity": 6, "navigation": 8, "efficiency": 9, "feedback": 8, "accessibility": 7, "aesthetics": 7, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 8, "navigation": 7, "efficiency": 7, "feedback": 6, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "The Changes panel opens by itself after the turn, so one click on the file shows the diff (02) with line numbers on both sides, a '+' marker, Stage hunk and Revert hunk — the most actionable review. The panel is crowded: two rows of buttons (Go to file, Open in, Scripts, Pull request, Clone, refresh), a commit box and filter sit above the diff and push it down; the selected file gets a red border that reads like an error, and the empty state says 'select a file on the left' though the list is above.",
+      "B": "Calm, well-spaced diff panel (03) with the change highlighted and +1/-0 counts, and the transcript stays readable beside it. It takes two clicks (open the summary, then expand the file), the diff shows only new-side line numbers and no '+' sign, and the toolbar is a row of tiny unlabelled icons; 'More unchanged context may be available' is vague."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "A", "screen": "agent-diff-A-02.png", "problem": "Two rows of toolbar buttons, a filter and a commit message box sit above the diff, so the diff starts in the lower half of the panel.", "fix": "Move Scripts/Pull request/Clone into an overflow menu and collapse the commit box until the user stages something."},
+      {"app": "A", "screen": "agent-diff-A-02.png", "problem": "The selected changed file is outlined in red, the same colour as destructive/error states.", "fix": "Show selection with a neutral or accent background, not a red border."},
+      {"app": "B", "screen": "agent-diff-B-03.png", "problem": "Diff toolbar is a row of unlabelled 12 px icons; the added line has no '+' marker, only a green tint, so colour is the only cue.", "fix": "Add tooltips/labels for the toolbar and a '+'/'-' gutter sign on changed lines."}
+    ]
+  },
+  {
+    "scenario": "agent-terminal",
+    "scores": {
+      "A": {"hierarchy": 7, "consistency": 8, "clarity": 8, "navigation": 6, "efficiency": 9, "feedback": 8, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 6, "consistency": 7, "clarity": 5, "navigation": 8, "efficiency": 7, "feedback": 6, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Ctrl+J toggles a terminal docked under the chat, and the full git status output with coloured 'modified' line and the next prompt is visible (02). The terminal has no title or path header, only four tiny icons, so it is less obvious which project/shell it is; the dark red 'modified' text is low contrast on black.",
+      "B": "A clearly labelled Terminal panel with path, tabs and labelled actions (New, Split, Find, Maximize, Clear) and an active 'Terminal' header button. But it squeezes the chat down to a table header, repeats the long temp path twice, and the output is cut off at the bottom so the new prompt is not visible (02); opening needs mouse clicks."
+    },
+    "best": "A",
+    "worst_problems": [
+      {"app": "B", "screen": "agent-terminal-B-02.png", "problem": "The terminal output is clipped at the bottom edge; the last lines and the new prompt are hidden, so it is unclear the command finished.", "fix": "Size the terminal panel to its container and auto-scroll to the prompt after output."},
+      {"app": "B", "screen": "agent-terminal-B-02.png", "problem": "The long working directory path is shown twice (header and 'Working directory:' line), wasting a row in a small panel.", "fix": "Show the path once, shortened relative to the project (e.g. '~/pantry')."},
+      {"app": "A", "screen": "agent-terminal-A-02.png", "problem": "The terminal has no header naming the shell or directory, and its controls are four unlabelled icons.", "fix": "Add a slim header with the project directory and tooltips/labels on the icons."}
+    ]
+  },
+  {
+    "scenario": "tasks",
+    "scores": {
+      "A": {"hierarchy": 5, "consistency": 6, "clarity": 2, "navigation": 4, "efficiency": 1, "feedback": 2, "accessibility": 6, "aesthetics": 5, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 9, "consistency": 8, "clarity": 8, "navigation": 9, "efficiency": 9, "feedback": 8, "accessibility": 7, "aesthetics": 9, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "There is no task view or calendar; the search workaround with 'task-todo:' turned into 'task-todo:path:' and the panel says '14 results' next to 'No matches found.' (01) — contradictory and empty. The task could not be done.",
+      "B": "One click opens a Tasks view grouped by Tomorrow/This week with dates, priority, source page and filter chips (All 18, Overdue, Today, With reminder, Done), and one more click a month calendar with entries, week numbers and today marked (02). Calendar cells truncate titles heavily ('Meeting wi…', 'Return the …') and one empty cell (16) looks highlighted for no reason."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "tasks-A-01.png", "problem": "The search header says '14 results' while the list says 'No matches found.', and the query was rewritten to 'task-todo:path:'.", "fix": "Keep the count and list in sync, do not autocomplete operators on Enter, and offer a real open-tasks view."},
+      {"app": "A", "screen": "tasks-A-01.png", "problem": "No calendar exists at all, so half of the task is impossible.", "fix": "Provide a month calendar of tasks and journal days."},
+      {"app": "B", "screen": "tasks-B-02.png", "problem": "Calendar entries are truncated to 8–10 characters, so most items are unreadable without opening the day.", "fix": "Show full titles on hover and in the selected-day panel below; allow two-line chips in month view."}
+    ]
+  },
+  {
+    "scenario": "search",
+    "scores": {
+      "A": {"hierarchy": 6, "consistency": 7, "clarity": 5, "navigation": 6, "efficiency": 8, "feedback": 5, "accessibility": 6, "aesthetics": 6, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 8, "consistency": 8, "clarity": 7, "navigation": 8, "efficiency": 8, "feedback": 7, "accessibility": 7, "aesthetics": 8, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Results appear live in the sidebar, grouped by note with highlighted matches (01). They are raw Markdown ('- [ ] Go through [[Home renovation]]', '| Paint (gallon) | 45 | 6 | =[Price]*[Qty] |'), the count says 6 while 7 snippets are listed, and the clicked result opens the page at the top without scrolling to or marking the match; the opened table shows raw formulas instead of totals (02).",
+      "B": "A full search page with note title, folder, tags and highlighted match, '+2 more in this note' grouping and a '4 notes · 6 matches' count (01); the opened note scrolls to the cost table with computed totals (02). The search page is busy (operator chips, saved searches, a 'Semantic index has not been built yet' banner) and snippets still show raw '[[…]]' and table pipes; the match is not highlighted in the opened page."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "A", "screen": "search-A-02.png", "problem": "Clicking the 'Paint (gallon)' result opens Home renovation at the top; the match is not scrolled to or highlighted.", "fix": "Scroll to the matched line and flash-highlight the term."},
+      {"app": "A", "screen": "search-A-01.png", "problem": "Snippets are raw Markdown table rows and task syntax, which are hard to read.", "fix": "Render snippets (strip list/task markers, show links as text, render table rows as cells)."},
+      {"app": "B", "screen": "search-B-01.png", "problem": "Nine operator chips, saved searches, match options and a semantic-index banner sit above the results, competing with them.", "fix": "Collapse operators/options behind the Filter button and show the index banner only when semantic mode is chosen."}
+    ]
+  },
+  {
+    "scenario": "agent-stream",
+    "scores": {
+      "A": {"hierarchy": 8, "consistency": 8, "clarity": 7, "navigation": 7, "efficiency": null, "feedback": 7, "accessibility": 6, "aesthetics": 8, "onboarding": null, "mobile": null},
+      "B": {"hierarchy": 7, "consistency": 7, "clarity": 7, "navigation": 8, "efficiency": null, "feedback": 9, "accessibility": 7, "aesthetics": 7, "onboarding": null, "mobile": null}
+    },
+    "reasons": {
+      "A": "Clean, quiet transcript: 'Working for 5s', a one-line reasoning summary, 'Tasks 3/3' and 'Changed 1 file, ran 1 command…' rows, then the answer streams below (02); the sidebar shows a 'Working' spinner. The plan and tool calls are collapsed to single grey rows, so the plan items themselves are not visible while working, and after completion everything folds into 'Worked for 8.3s' (03).",
+      "B": "The plan is an explicit numbered checklist with 'In progress' state, a progress bar and percentage, plus a work log listing each tool call (02) and a 'Queue'/'Send now' composer and '1 running' in the status bar — the richest live state. But the work log and '3 completed tool calls' repeat the same information, every step shows the same '5.2 s', the streaming answer runs under the composer, and on completion a Changes panel opens and halves the transcript (03)."
+    },
+    "best": "B",
+    "worst_problems": [
+      {"app": "B", "screen": "agent-stream-B-02.png", "problem": "The streaming answer continues behind the floating composer; the last visible line is clipped at its top edge.", "fix": "Reserve bottom padding equal to the composer height and keep the newest line scrolled into view."},
+      {"app": "B", "screen": "agent-stream-B-02.png", "problem": "Work log (3 steps, each '5.2 s') and '3 completed tool calls' duplicate each other and the timings look wrong.", "fix": "Show one tool-call list with per-step durations measured individually."},
+      {"app": "A", "screen": "agent-stream-A-01.png", "problem": "The plan is reduced to 'Tasks 0/3 · Read the unit converter'; the user cannot see the remaining steps without expanding.", "fix": "Show the plan's steps inline (with check states) while the turn runs, then collapse when done."}
+    ]
+  }
+]
