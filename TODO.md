@@ -38,12 +38,6 @@ Deduplicated from the 4-domain independent live QA sweep (`editor + menus`, `pla
 light). After all items below land, a full 4-domain independent QA retest runs on `origin/main`
 until 0 reproduced bugs remain.
 
-- [ ] **P2: Multi-line `Q :: A` flashcards merge into one card in editor, and image lightbox requires two `Esc` presses**
-  - **Scope:** `web/src/shell/InlineMarkdown.tsx`, `web/src/shell/MediaEmbedTiles.tsx`, `web/src/shell/OfmBlocks.tsx`.
-  - **Problem:** `InlineMarkdown.tsx:596,1671` passes the whole multi-line block text to `parseFlashcardLine`, merging consecutive single-line `Q :: A` / `Q ::: A` cards into a single garbled card in both Document and Outliner modes (while Rust & `FlashcardsView` correctly parse 3 cards per `docs/SYNTAX.md` §15). Separately, opening the image lightbox via `image-toolbar-toggle-0` → `image-open-0` leaves `.met-img__bar` open behind the lightbox with a window-capture `keydown` listener calling `stopPropagation()` on `Esc` (`MediaEmbedTiles.tsx:283-289`), forcing two `Esc` presses and reporting 6 `obscuredItems` in `layoutHealth.clippedPopups`.
-  - **Acceptance criteria:** Consecutive `::` / `:::` lines render as distinct flashcard rows (including Polish diacritics); opening the image lightbox immediately closes the image toolbar so a single `Esc` closes the lightbox with `clippedPopups: []`.
-  - **Test plan:** Failing Vitest tests for multi-line `::`/`:::` blocks in `InlineMarkdown` and single-`Esc` lightbox dismissal from `image-toolbar-toggle-0`; desktop E2E step.
-
 - [ ] **P2: Wire `editorSourceMode` setting, fix source-mode ghost highlight bleed, and prevent block `⋯` button overlap on wrapped lines**
   - **Scope:** `web/src/views/SettingsEditorSection.tsx`, `web/src/views/PageView.tsx`, `web/src/views/JournalView.tsx`, `web/src/styles/editor-outliner.css`, `web/src/styles/app.css`.
   - **Problem:** `Settings → Editor → Tryb źródłowy` (`editorSourceMode`, `SettingsEditorSection.tsx:366-372`) saves to settings but is never read by `PageView` or `JournalView` (dead control). In Source mode, `.source-editor-wrap` (`min-height: 420px`, `editor-outliner.css:1627-1659`) is taller than `.page-source-editor` (`min-height: 320px`, `app.css:2521-2531`), causing `.source-highlight` to bleed non-scrollable "ghost" text ~100 px below the textarea. On desktop text blocks, `.block-actions-btn` (`position: absolute; right: 2px`, `editor-outliner.css:274-307`) overlaps the last glyph of wrapped first lines because `.block-body` reserves `padding-right` only for `--has-rich`.
