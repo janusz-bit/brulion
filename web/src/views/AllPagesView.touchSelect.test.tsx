@@ -91,4 +91,15 @@ describe('AllPagesView bulk selection without hover (BUG-M3)', () => {
     expect(touch?.[1]).toMatch(/inline-size:\s*(?:44px|var\(--brulion-touch-target\))/);
     expect(touch?.[1]).toMatch(/block-size:\s*(?:44px|var\(--brulion-touch-target\))/);
   });
+
+  it('positions the mobile bulk action bar above the floating bottom pill so taps do not hit the pill', () => {
+    const css = readStylesheet('rich-blocks-views.css');
+    const tokens = readStylesheet('tokens.css');
+    const mobileBulk = css.match(/:root\[data-mobile-shell='true'\] \.ap-bulk\s*\{([^}]*)\}/);
+    expect(mobileBulk?.[1]).toBeTruthy();
+    // Must clear the floating bottom pill (--mobile-pill-clearance + safe area) and stack above it.
+    expect(mobileBulk?.[1]).toMatch(/bottom:\s*calc\([^)]*--mobile-pill-clearance/);
+    expect(mobileBulk?.[1]).toMatch(/z-index:\s*var\(--brulion-z-popover\)/);
+    expect(tokens).toMatch(/--brulion-z-popover:\s*60/);
+  });
 });

@@ -2349,9 +2349,13 @@
   position: fixed;
   left: var(--brulion-space-3);
   right: var(--brulion-space-3);
-  bottom: calc(var(--brulion-space-3) + var(--brulion-safe-bottom));
+  bottom: calc(
+    var(--mobile-pill-clearance, 86px) +
+      max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom))
+  );
   width: auto;
   justify-content: space-between;
+  z-index: var(--brulion-z-popover);
 }
 
 :root[data-mobile-shell='true'] .tg-node__row {
