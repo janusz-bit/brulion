@@ -2633,10 +2633,30 @@ export function BlockOutliner({
         const nextLines = res.text.split('\n');
         let createdDestBlockId: string | null = null;
 
+        // What was typed into the focused block (Vim's insert mode edits the textarea natively,
+        // so the engine sees it as an unchanged line) must reach the store before the drafts are
+        // re-synced from it below: the re-sync replaces the draft with the stored text, and that
+        // would throw the typing away on `Esc`.
+        const focusedBlk = visibleEntries[visIdx]?.block;
+        const typedDraftPending = focusedBlk !== undefined && draft !== focusedBlk.text;
+        const persistTypedDraft = async () => {
+          if (!focusedBlk || !typedDraftPending) return;
+          await runEditorCommand(pageId, {
+            type: 'updateBlock',
+            blockId: focusedBlk.id,
+            text: draft,
+          });
+        };
+
         // Persist edited block line if text mutated inside current block
         if (nextLines.length === joinedLines.length) {
+          let vimChangedText = false;
+          if (nextLines[visIdx] === joinedLines[visIdx]) {
+            await persistTypedDraft();
+          }
           for (let i = 0; i < nextLines.length; i += 1) {
             if (nextLines[i] !== joinedLines[i]) {
+              vimChangedText = true;
               const targetBlk = visibleEntries[i]?.block;
               if (targetBlk) {
                 await runEditorCommand(pageId, {
@@ -2647,9 +2667,12 @@ export function BlockOutliner({
               }
             }
           }
-          setDraftSyncVersion((v) => v + 1);
+          // A key that left every line as it was (a motion, `i`, `a`, `Esc`) has nothing to
+          // re-sync, and a forced re-sync would overwrite what is typed right after it.
+          if (vimChangedText) setDraftSyncVersion((v) => v + 1);
         } else if (nextLines.length > joinedLines.length) {
           // New lines inserted (e.g. `o`, `O`, `p`, `P`)
+          await persistTypedDraft();
           const insertedCount = nextLines.length - joinedLines.length;
           let prefix = 0;
           while (
