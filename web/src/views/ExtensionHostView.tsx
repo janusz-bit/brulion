@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { BrulionIcon, Button, EmptyState, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
@@ -10,6 +10,7 @@ import {
 } from '@/rpc';
 import { ExtensionViewRenderer } from '@/shell/ExtensionViewRenderer';
 import { useAppStore } from '@/store/appStore';
+import { useLatestWins } from '@/utils/latestWins';
 
 export interface ExtensionHostViewProps {
   extensionId: string;
@@ -43,7 +44,7 @@ export function ExtensionHostView({
   const [result, setResult] = useState<ExtViewResultDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const renderSeqRef = useRef(0);
+  const renders = useLatestWins({ keepAfterUnmount: true });
 
   // Desktop Tauri uses persistent VmSession for both Luau and WASM (`wasm:*`) plugins.
   const useNativeLuauVm = isTauriRuntime();
@@ -51,7 +52,7 @@ export function ExtensionHostView({
   const renderView = useCallback(
     async (targetViewId: string, params?: Record<string, unknown>) => {
       if (!extensionId) return;
-      const mySeq = ++renderSeqRef.current;
+      const ticket = renders.begin();
       setBusy(true);
       try {
         if (useNativeLuauVm) {
@@ -62,7 +63,7 @@ export function ExtensionHostView({
             theme: dark ? 'dark' : 'light',
             params,
           });
-          if (mySeq !== renderSeqRef.current) return;
+          if (!ticket.isCurrent()) return;
           setResult(res);
           setCurrentViewId(res.viewId || targetViewId);
         } else if (client) {
@@ -71,7 +72,7 @@ export function ExtensionHostView({
             viewId: targetViewId,
             ...(params ? { payload: params } : {}),
           });
-          if (mySeq !== renderSeqRef.current) return;
+          if (!ticket.isCurrent()) return;
           setResult({
             extensionId: res.extensionId,
             viewId: res.viewId,
@@ -84,20 +85,20 @@ export function ExtensionHostView({
           setCurrentViewId(res.viewId || targetViewId);
         }
       } catch (err) {
-        if (mySeq !== renderSeqRef.current) return;
+        if (!ticket.isCurrent()) return;
         pushToast({
           id: `ext-host-err-${Date.now()}`,
           message: err instanceof Error ? err.message : String(err),
           tone: 'danger',
         });
       } finally {
-        if (mySeq === renderSeqRef.current) {
+        if (ticket.isCurrent()) {
           setLoading(false);
           setBusy(false);
         }
       }
     },
-    [client, dark, extensionId, language, pushToast, useNativeLuauVm],
+    [client, dark, extensionId, language, pushToast, renders, useNativeLuauVm],
   );
 
   // Single authoritative effect on prop changes: clear stale result immediately, reset viewId,
@@ -116,7 +117,7 @@ export function ExtensionHostView({
       formState?: Record<string, unknown>,
     ) => {
       if (!extensionId) return;
-      const mySeq = ++renderSeqRef.current;
+      const ticket = renders.begin();
       setBusy(true);
       try {
         // User formState overrides default action payload fields.
@@ -129,7 +130,7 @@ export function ExtensionHostView({
             payload,
             formState,
           });
-          if (mySeq !== renderSeqRef.current) return;
+          if (!ticket.isCurrent()) return;
           setResult(res.view);
           setCurrentViewId(res.view.viewId || currentViewId);
           if (res.mutatedPaths.length > 0) {
@@ -149,7 +150,7 @@ export function ExtensionHostView({
             action: actionId,
             payload: mergedPayload,
           });
-          if (mySeq !== renderSeqRef.current) return;
+          if (!ticket.isCurrent()) return;
           setResult({
             extensionId: res.extensionId,
             viewId: res.viewId,
@@ -168,19 +169,19 @@ export function ExtensionHostView({
           }
         }
       } catch (err) {
-        if (mySeq !== renderSeqRef.current) return;
+        if (!ticket.isCurrent()) return;
         pushToast({
           id: `ext-act-err-${Date.now()}`,
           message: err instanceof Error ? err.message : String(err),
           tone: 'danger',
         });
       } finally {
-        if (mySeq === renderSeqRef.current) {
+        if (ticket.isCurrent()) {
           setBusy(false);
         }
       }
     },
-    [client, currentViewId, extensionId, pushToast, refreshCoreData, useNativeLuauVm],
+    [client, currentViewId, extensionId, pushToast, refreshCoreData, renders, useNativeLuauVm],
   );
 
   return (

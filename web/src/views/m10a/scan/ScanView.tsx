@@ -28,6 +28,7 @@ import {
 } from 'react';
 import { Button, Modal, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
+import { useLatestWins } from '@/utils/latestWins';
 import {
   docscanDetectCorners,
   docscanProcessPage,
@@ -243,14 +244,14 @@ export function ScanView() {
   }, [draftPage, pages, currentId]);
 
   /**
-   * Bumped by every `stopCamera()` (and so by every `startCamera()`, closing, leaving capture
-   * mode, switching cameras and unmounting). A `startCamera()` whose number is no longer current
+   * Invalidated by every `stopCamera()` (and so by every `startCamera()`, closing, leaving capture
+   * mode, switching cameras and unmounting). A `startCamera()` whose ticket is no longer current
    * was superseded: it must not open, keep or show a camera, nor report its errors.
    */
-  const cameraRequestRef = useRef(0);
+  const cameraRequests = useLatestWins();
 
   const stopCamera = useCallback(() => {
-    cameraRequestRef.current += 1;
+    cameraRequests.invalidate();
     const stream = streamRef.current;
     if (stream) {
       for (const track of stream.getTracks()) {
@@ -263,7 +264,7 @@ export function ScanView() {
     }
     setTorchOn(false);
     setTorchSupported(false);
-  }, []);
+  }, [cameraRequests]);
 
   const startCamera = useCallback(async () => {
     stopCamera();
@@ -271,8 +272,8 @@ export function ScanView() {
       setCameraState('unavailable');
       return;
     }
-    const request = cameraRequestRef.current;
-    const isCurrent = () => cameraRequestRef.current === request;
+    const ticket = cameraRequests.watch();
+    const isCurrent = () => ticket.isCurrent();
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       setCameraState('unavailable');
       return;
@@ -317,7 +318,7 @@ export function ScanView() {
         setCameraState('error');
       }
     }
-  }, [facing, isAndroid, stopCamera]);
+  }, [cameraRequests, facing, isAndroid, stopCamera]);
 
   useEffect(() => {
     if (!open) {

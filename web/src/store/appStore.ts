@@ -3,6 +3,7 @@ import { create } from 'zustand';
 import type { ToastItem } from '@/components';
 import { normalizePolishCountdown, translate, translatePlural } from '@/i18n';
 import { createNewPage as createNewPageRpc } from '@/rpc/createNewPage';
+import { createLatestWins, type LatestTicket } from '@/utils/latestWins';
 import { findVaultAttachment } from '@/shell/assetUrls';
 import { flushActiveEdits, settleWithin } from '@/shell/draftFlush';
 import { slugifyHeading } from '@/shell/OfmBlocks';
@@ -1981,24 +1982,25 @@ function showsTarget(state: AppState, target: NavigateTarget): boolean {
   );
 }
 
-let navSeq = 0;
-let calendarLoadSeq = 0;
-let derivedRefreshSeq = 0;
-let androidReminderSyncSeq = 0;
+const navGuard = createLatestWins();
+const calendarLoadGuard = createLatestWins();
+const derivedRefreshGuard = createLatestWins();
+const androidReminderSyncGuard = createLatestWins();
 let docsVaultTransitionInFlight = false;
-let canvasLoadSeq = 0;
+const canvasLoadGuard = createLatestWins();
 /**
  * Which task list request is the latest one. `loadTasks` and the lists taken again after a task
- * changes bump it; an answer (or a failure) that finds a newer request in charge is dropped, so the
- * filter, its params and the sections shown always come from the same, latest request.
+ * changes begin a new ticket; an answer (or a failure) that finds a newer request in charge is
+ * dropped, so the filter, its params and the sections shown always come from the same, latest
+ * request.
  */
-let tasksLoadSeq = 0;
+const tasksLoadGuard = createLatestWins();
 /**
  * Which `runSearch` is the latest one, a cleared query included: an older query answering later
  * (or failing) changes nothing.
  */
-let searchSeq = 0;
-let attachmentsLoadSeq = 0;
+const searchGuard = createLatestWins();
+const attachmentsLoadGuard = createLatestWins();
 
 /** The parts of the state a `tasks.list` answer fills. */
 function taskListState(res: TasksListResult, fallbackQueryText: string) {
@@ -2014,22 +2016,22 @@ function taskListState(res: TasksListResult, fallbackQueryText: string) {
 /**
  * Lists the tasks again after one changed, with the params in force when the list is asked for
  * (not those from before the change, which a filter chosen meanwhile has replaced). It takes part
- * in `tasksLoadSeq` like `loadTasks`: a newer list request wins over it, whichever answers last.
+ * in `tasksLoadGuard` like `loadTasks`: a newer list request wins over it, whichever answers last.
  */
 async function relistTasks(
   client: BrulionClient,
   get: () => AppState,
   set: StoreSetter,
 ): Promise<void> {
-  const mySeq = ++tasksLoadSeq;
+  const ticket = tasksLoadGuard.begin();
   let res: TasksListResult;
   try {
     res = await client.call('tasks.list', get().taskListParams);
   } catch (error) {
-    if (mySeq !== tasksLoadSeq) return;
+    if (!ticket.isCurrent()) return;
     throw error;
   }
-  if (mySeq !== tasksLoadSeq) return;
+  if (!ticket.isCurrent()) return;
   set(taskListState(res, get().taskQueryText));
 }
 
@@ -2058,9 +2060,9 @@ async function relistExternalEvents(get: () => AppState, set: StoreSetter): Prom
  * the views that are not the first one) answers after `ready`; an answer that finds a newer start
  * in charge — or another notebook, or a disposed store — is dropped.
  */
-let bootstrapGeneration = 0;
-let aiConfigLoadSeq = 0;
-let editorMutationSeq = 0;
+const bootstrapGuard = createLatestWins();
+const aiConfigLoadGuard = createLatestWins();
+const editorMutationGuard = createLatestWins();
 
 interface InFlightEditorCommand {
   vaultPath: string;
@@ -2076,29 +2078,29 @@ const OWN_EDITOR_EVENT_TTL_MS = 2000;
 let inFlightEditorCommands: InFlightEditorCommand[] = [];
 let pendingOwnEditorEvents: PendingOwnEditorEvent[] = [];
 
-let coreRefreshEpoch = 0;
+const coreRefreshGuard = createLatestWins();
 let coreRefreshInFlight: Promise<void> | null = null;
 let coreRefreshQueued = false;
 let coreRefreshQueuedPromise: Promise<void> | null = null;
 let coreRefreshQueuedResolve: (() => void) | null = null;
-let disabledTabsReconcileEpoch = 0;
+const disabledTabsReconcileGuard = createLatestWins();
 let disabledTabsReconcileInFlight: Promise<void> | null = null;
 
 function resetCoreRefreshCoordination(): void {
-  coreRefreshEpoch += 1;
+  coreRefreshGuard.invalidate();
   coreRefreshInFlight = null;
   coreRefreshQueued = false;
   const pendingResolve = coreRefreshQueuedResolve;
   coreRefreshQueuedPromise = null;
   coreRefreshQueuedResolve = null;
   pendingResolve?.();
-  disabledTabsReconcileEpoch += 1;
+  disabledTabsReconcileGuard.invalidate();
   disabledTabsReconcileInFlight = null;
   inFlightEditorCommands = [];
   pendingOwnEditorEvents = [];
-  editorMutationSeq += 1;
-  derivedRefreshSeq += 1;
-  androidReminderSyncSeq += 1;
+  editorMutationGuard.invalidate();
+  derivedRefreshGuard.invalidate();
+  androidReminderSyncGuard.invalidate();
 }
 
 interface ReconcileDisabledTabsOptions {
@@ -2119,12 +2121,12 @@ type StoreSetter = (
 
 async function runDisabledExtensionReconcilePass(
   client: BrulionClient,
-  myEpoch: number,
+  epoch: LatestTicket,
   get: () => AppState,
   set: StoreSetter,
   options: ReconcileDisabledTabsOptions,
 ): Promise<void> {
-  if (myEpoch !== disabledTabsReconcileEpoch || get().client !== client) return;
+  if (!epoch.isCurrent() || get().client !== client) return;
 
   set((state) => {
     const nextBack = state.historyBack.filter((entry) => targetIsEnabled(state, entry));
@@ -2155,7 +2157,7 @@ async function runDisabledExtensionReconcilePass(
   let tabsChanged = false;
 
   for (const tabId of disabledTabIds) {
-    if (myEpoch !== disabledTabsReconcileEpoch || get().client !== client) return;
+    if (!epoch.isCurrent() || get().client !== client) return;
     const liveTab = latestTabs.find((candidate) => candidate.id === tabId);
     if (!liveTab || targetIsEnabled(get(), liveTab.target)) {
       continue;
@@ -2167,14 +2169,14 @@ async function runDisabledExtensionReconcilePass(
       const unpinned = await client
         .call('tabs.pin', { tabId: liveTab.id, pinned: false })
         .catch(() => null);
-      if (myEpoch !== disabledTabsReconcileEpoch || get().client !== client) return;
+      if (!epoch.isCurrent() || get().client !== client) return;
       if (unpinned) {
         latestTabs = unpinned.tabs;
         latestActiveTabId = unpinned.activeTabId;
       }
     }
     const closed = await client.call('tabs.close', { tabId: liveTab.id });
-    if (myEpoch !== disabledTabsReconcileEpoch || get().client !== client) return;
+    if (!epoch.isCurrent() || get().client !== client) return;
     latestTabs = closed.tabs;
     latestActiveTabId = closed.activeTabId;
     tabsChanged = true;
@@ -2185,7 +2187,7 @@ async function runDisabledExtensionReconcilePass(
   }
 
   let after = get();
-  if (myEpoch !== disabledTabsReconcileEpoch || after.client !== client) return;
+  if (!epoch.isCurrent() || after.client !== client) return;
   let activeTab = after.tabs.find((tab) => tab.id === after.activeTabId);
   const currentViewDisabled = !targetIsEnabled(after, currentTargetFromState(after));
   const activeTabDisabled = activeTab ? !targetIsEnabled(after, activeTab.target) : false;
@@ -2198,7 +2200,7 @@ async function runDisabledExtensionReconcilePass(
       const journalTab = after.tabs.find((tab) => tab.target.destination === 'journal');
       if (journalTab && journalTab.id !== after.activeTabId) {
         const selected = await client.call('tabs.select', { tabId: journalTab.id });
-        if (myEpoch !== disabledTabsReconcileEpoch || get().client !== client) return;
+        if (!epoch.isCurrent() || get().client !== client) return;
         set({ tabs: selected.tabs, activeTabId: selected.activeTabId });
         after = get();
         activeTab = after.tabs.find((tab) => tab.id === after.activeTabId);
@@ -2225,16 +2227,16 @@ function reconcileDisabledExtensionState(
   set: StoreSetter,
   options: ReconcileDisabledTabsOptions = {},
 ): Promise<void> {
-  const myEpoch = disabledTabsReconcileEpoch;
+  const epoch = disabledTabsReconcileGuard.watch();
   const prev = disabledTabsReconcileInFlight;
   const run = (async () => {
     if (prev) {
       await prev.catch(() => {});
     }
-    if (myEpoch !== disabledTabsReconcileEpoch || get().client !== client) {
+    if (!epoch.isCurrent() || get().client !== client) {
       return;
     }
-    await runDisabledExtensionReconcilePass(client, myEpoch, get, set, options);
+    await runDisabledExtensionReconcilePass(client, epoch, get, set, options);
   })();
   const tracked = run.finally(() => {
     if (disabledTabsReconcileInFlight === tracked) {
@@ -2360,7 +2362,7 @@ async function syncAndroidRemindersFromBackend(
   if (!isAndroidTauri(platform) || !client || isDocsVault?.() || docsVaultTransitionInFlight) {
     return;
   }
-  const syncSeq = ++androidReminderSyncSeq;
+  const syncTicket = androidReminderSyncGuard.begin();
   if (settings && !settings.remindersEnabled) {
     if (isDocsVault?.() || docsVaultTransitionInFlight) {
       return;
@@ -2381,7 +2383,7 @@ async function syncAndroidRemindersFromBackend(
       }),
       fetchAndroidCaldavAlarms(),
     ]);
-    if (syncSeq !== androidReminderSyncSeq || isDocsVault?.() || docsVaultTransitionInFlight) {
+    if (!syncTicket.isCurrent() || isDocsVault?.() || docsVaultTransitionInFlight) {
       return;
     }
     await syncAndroidRemindersBestEffort(
@@ -2713,7 +2715,7 @@ async function hydrateBootstrapData(args: {
   client: BrulionClient;
   get: () => AppState;
   set: StoreSetter;
-  generation: number;
+  bootstrap: LatestTicket;
   vaultPath: string;
   todayIso: string;
   extensionsKnown: boolean;
@@ -2724,7 +2726,7 @@ async function hydrateBootstrapData(args: {
     client,
     get,
     set,
-    generation,
+    bootstrap,
     vaultPath,
     todayIso,
     extensionsKnown,
@@ -2732,7 +2734,7 @@ async function hydrateBootstrapData(args: {
     hasAiConfigStore,
   } = args;
   const current = () =>
-    generation === bootstrapGeneration &&
+    bootstrap.isCurrent() &&
     get().client === client &&
     get().vaultPath === vaultPath;
   // Applies one answer; a call that failed leaves the default the first phase set.
@@ -2748,11 +2750,11 @@ async function hydrateBootstrapData(args: {
 
   // This read of `canvas-main` supersedes board reads and saves still on their way from before
   // this start; a board read or save started after it wins over it.
-  const canvasSeq = ++canvasLoadSeq;
+  const canvasTicket = canvasLoadGuard.begin();
   set({ canvasRequestedId: null });
-  const tasksSeq = tasksLoadSeq;
-  const attachmentsSeq = attachmentsLoadSeq;
-  const calendarSeq = calendarLoadSeq;
+  const tasksTicket = tasksLoadGuard.watch();
+  const attachmentsTicket = attachmentsLoadGuard.watch();
+  const calendarTicket = calendarLoadGuard.watch();
   const initialCalRange = currentMonthRange();
 
   // In the order the views are likely to be wanted: the shell answers one call at a time.
@@ -2766,7 +2768,7 @@ async function hydrateBootstrapData(args: {
   jobs.push(
     client.call('attachments.list', { kind: 'all' }).then(
       (res) => {
-        if (!current() || attachmentsSeq !== attachmentsLoadSeq) return;
+        if (!current() || !attachmentsTicket.isCurrent()) return;
         set({
           attachments: res.items,
           attachmentsTotalBytes: res.totalBytes,
@@ -2774,7 +2776,7 @@ async function hydrateBootstrapData(args: {
         });
       },
       () => {
-        if (!current() || attachmentsSeq !== attachmentsLoadSeq) return;
+        if (!current() || !attachmentsTicket.isCurrent()) return;
         set({ attachmentsHydrated: true });
       },
     ),
@@ -2803,7 +2805,7 @@ async function hydrateBootstrapData(args: {
       set({ commands: res.commands, recentCommandIds: res.recentIds });
     }),
     settle(client.call('tasks.list', { filter: 'all' }), (res) => {
-      if (tasksSeq !== tasksLoadSeq) return;
+      if (!tasksTicket.isCurrent()) return;
       set({ taskSections: res.sections, taskCounts: res.counts });
     }),
     settle(client.call('sync.status', {}), (res) =>
@@ -2856,7 +2858,7 @@ async function hydrateBootstrapData(args: {
           calendarToday: res.today,
           ...(state.selectedCalendarDate === todayIso ? { selectedCalendarDate: res.today } : {}),
           ...(state.habitsToday === todayIso ? { habitsToday: res.today } : {}),
-          ...(calendarSeq === calendarLoadSeq
+          ...(calendarTicket.isCurrent()
             ? {
                 calendarItems: res.items,
                 calendarRange: { start: range.start, end: range.end, view: 'month' as const },
@@ -2878,7 +2880,7 @@ async function hydrateBootstrapData(args: {
     }),
     settle(client.call('conflicts.list', {}), (res) => set({ conflicts: res.conflicts })),
     settle(client.call('canvas.read', { canvasId: 'canvas-main' }), (res) => {
-      if (canvasSeq === canvasLoadSeq) set({ activeCanvas: res });
+      if (canvasTicket.isCurrent()) set({ activeCanvas: res });
     }),
     settle(client.call('backups.list', {}), (res) => set({ backupsInfo: res })),
     settle(client.call('io.formats', {}), (res) => set({ ioFormats: res })),
@@ -2904,7 +2906,7 @@ async function reloadVaultSecondaryData(
 ): Promise<void> {
   // Reading `canvas-main` of the notebook just opened supersedes any board read or save still on
   // its way from the previous notebook; a board read or save started after this one wins.
-  const canvasSeq = ++canvasLoadSeq;
+  const canvasTicket = canvasLoadGuard.begin();
   set({ canvasRequestedId: null });
   const [
     cmdList,
@@ -2980,7 +2982,7 @@ async function reloadVaultSecondaryData(
       : {}),
     attachmentsHydrated: true,
     ...(lockRes ? { lockStatus: lockRes } : {}),
-    ...(canvasRes && canvasSeq === canvasLoadSeq ? { activeCanvas: canvasRes } : {}),
+    ...(canvasRes && canvasTicket.isCurrent() ? { activeCanvas: canvasRes } : {}),
     ...(periodicRes ? { periodicNotes: periodicRes } : {}),
     ...(templatesRes ? { templates: templatesRes.templates } : {}),
     selectedCalendarDate: state.calendarToday || state.selectedCalendarDate,
@@ -3428,8 +3430,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     // A page that starts has shown no view yet; a store that is set up again while it shows
     // one (the browser build after a notebook was restored from a file) keeps that view.
     const pageStarts = !get().ready;
-    const myBootstrap = ++bootstrapGeneration;
-    aiConfigLoadSeq += 1;
+    const myBootstrap = bootstrapGuard.begin();
+    aiConfigLoadGuard.invalidate();
     get().unsubscribe?.();
     get().nativeCleanup?.();
     if (providedClient) {
@@ -3842,7 +3844,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const extensionsRes = tabsRes.tabs.some((tab) => tab.target.destination === 'extension')
         ? await client.call('extensions.list', {}).catch(() => null)
         : null;
-      if (myBootstrap !== bootstrapGeneration) {
+      if (!myBootstrap.isCurrent()) {
         // A newer start took over while this one was asking: it sets everything up itself.
         unsubscribe();
         return;
@@ -3974,7 +3976,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         client,
         get,
         set,
-        generation: myBootstrap,
+        bootstrap: myBootstrap,
         vaultPath: boot.vaultPath,
         todayIso,
         extensionsKnown: extensionsRes !== null,
@@ -4072,8 +4074,8 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   dispose: () => {
     const { unsubscribe, nativeCleanup, client } = get();
-    bootstrapGeneration += 1;
-    aiConfigLoadSeq += 1;
+    bootstrapGuard.invalidate();
+    aiConfigLoadGuard.invalidate();
     docsVaultTransitionInFlight = false;
     cleanupActiveAcpThreadStream();
     resetCoreRefreshCoordination();
@@ -4089,7 +4091,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   refreshCoreData: () => {
     if (!get().client) return Promise.resolve();
-    const myEpoch = coreRefreshEpoch;
+    const epoch = coreRefreshGuard.watch();
 
     if (coreRefreshInFlight) {
       coreRefreshQueued = true;
@@ -4102,7 +4104,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     const executePass = async (): Promise<void> => {
-      if (myEpoch !== coreRefreshEpoch) return;
+      if (!epoch.isCurrent()) return;
       const {
         client,
         vaultPath: expectedVaultPath,
@@ -4118,8 +4120,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         filter: taskFilter,
       };
       const shouldFetchGraph = activeDestination === 'graph' || get().inspectorTab === 'graph';
-      const coreEditorSeq = editorMutationSeq;
-      const coreDerivedSeq = derivedRefreshSeq;
+      const coreEditorTicket = editorMutationGuard.watch();
+      const coreDerivedTicket = derivedRefreshGuard.watch();
       const [tree, journal, tasksRes, tagsRes, graphRes, tabsRes, notificationsRes, agentsRes] =
         await Promise.all([
           client.call('tree.list', {}),
@@ -4131,7 +4133,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           client.call('notifications.list', {}).catch(() => null),
           client.call('agents.list', {}).catch(() => null),
         ]);
-      if (myEpoch !== coreRefreshEpoch || get().vaultPath !== expectedVaultPath) return;
+      if (!epoch.isCurrent() || get().vaultPath !== expectedVaultPath) return;
 
       const todayIso = journal.days.find((d) => d.isToday)?.date ?? journal.todaySummary.date;
       const fallbackRange =
@@ -4154,11 +4156,11 @@ export const useAppStore = create<AppState>((set, get) => ({
           .catch(() => null),
         client.call('journal.dayContext', todayIso ? { date: todayIso } : {}).catch(() => null),
       ]);
-      if (myEpoch !== coreRefreshEpoch || get().vaultPath !== expectedVaultPath) return;
+      if (!epoch.isCurrent() || get().vaultPath !== expectedVaultPath) return;
 
       const editorMutatedDuringCore =
-        editorMutationSeq !== coreEditorSeq || inFlightEditorCommands.length > 0;
-      const derivedStaleDuringCore = derivedRefreshSeq !== coreDerivedSeq;
+        !coreEditorTicket.isCurrent() || inFlightEditorCommands.length > 0;
+      const derivedStaleDuringCore = !coreDerivedTicket.isCurrent();
 
       set((state) => ({
         ...nextWidgetRevisionPatch(state),
@@ -4227,8 +4229,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         activePageId &&
         get().activePageId === activePageId
       ) {
-        const pageReadEditorSeq = editorMutationSeq;
-        const pageReadDerivedSeq = derivedRefreshSeq;
+        const pageReadEditorTicket = editorMutationGuard.watch();
+        const pageReadDerivedTicket = derivedRefreshGuard.watch();
         try {
           const [page, backlinks, outline, richBlocks, statsRes, encStatus, commentsRes] =
             await Promise.all([
@@ -4240,11 +4242,11 @@ export const useAppStore = create<AppState>((set, get) => ({
               client.call('encryption.status', { pageId: activePageId }).catch(() => null),
               client.call('comments.list', { pageId: activePageId }).catch(() => null),
             ]);
-          if (myEpoch !== coreRefreshEpoch || get().vaultPath !== expectedVaultPath) return;
+          if (!epoch.isCurrent() || get().vaultPath !== expectedVaultPath) return;
           if (get().activeDestination !== 'page' || get().activePageId !== activePageId) return;
           const editorMutatedDuringPageRead =
-            editorMutationSeq !== pageReadEditorSeq || inFlightEditorCommands.length > 0;
-          const derivedStaleDuringPageRead = derivedRefreshSeq !== pageReadDerivedSeq;
+            !pageReadEditorTicket.isCurrent() || inFlightEditorCommands.length > 0;
+          const derivedStaleDuringPageRead = !pageReadDerivedTicket.isCurrent();
           set((state) => ({
             ...(!editorMutatedDuringPageRead ? { activePage: page } : {}),
             ...(!editorMutatedDuringPageRead && !derivedStaleDuringPageRead
@@ -4265,22 +4267,22 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
       const currentSplitId = get().splitPageId;
       if (currentSplitId) {
-        const splitReadEditorSeq = editorMutationSeq;
+        const splitReadEditorTicket = editorMutationGuard.watch();
         try {
           const splitPage = await client.call('page.read', { pageId: currentSplitId });
-          if (myEpoch !== coreRefreshEpoch || get().vaultPath !== expectedVaultPath) return;
+          if (!epoch.isCurrent() || get().vaultPath !== expectedVaultPath) return;
           const editorMutatedDuringSplitRead =
-            editorMutationSeq !== splitReadEditorSeq || inFlightEditorCommands.length > 0;
+            !splitReadEditorTicket.isCurrent() || inFlightEditorCommands.length > 0;
           if (!editorMutatedDuringSplitRead && get().splitPageId === currentSplitId) {
             set({ splitPage });
           }
         } catch {
-          if (myEpoch === coreRefreshEpoch && get().splitPageId === currentSplitId) {
+          if (epoch.isCurrent() && get().splitPageId === currentSplitId) {
             set({ splitPageId: null, splitPage: null });
           }
         }
       }
-      if (myEpoch === coreRefreshEpoch && isAndroidTauri(get().platform) && !get().isDocsVault) {
+      if (epoch.isCurrent() && isAndroidTauri(get().platform) && !get().isDocsVault) {
         await syncAndroidRemindersFromBackend(
           client,
           get().platform,
@@ -4294,7 +4296,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       try {
         await executePass();
       } finally {
-        while (coreRefreshQueued && myEpoch === coreRefreshEpoch) {
+        while (coreRefreshQueued && epoch.isCurrent()) {
           coreRefreshQueued = false;
           const resolveQueued = coreRefreshQueuedResolve;
           coreRefreshQueuedPromise = null;
@@ -4305,7 +4307,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             resolveQueued?.();
           }
         }
-        if (myEpoch === coreRefreshEpoch) {
+        if (epoch.isCurrent()) {
           coreRefreshInFlight = null;
         }
       }
@@ -4342,7 +4344,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       target = { destination: 'journal' };
     }
 
-    const myNavSeq = ++navSeq;
+    const navTicket = navGuard.begin();
     const recordHistory = options.recordHistory !== false;
     const prev = currentTargetFromState(state);
     const sameSpot =
@@ -4453,7 +4455,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             client.call('encryption.status', { pageId: target.pageId }).catch(() => null),
             client.call('comments.list', { pageId: target.pageId }).catch(() => null),
           ]);
-        if (navSeq !== myNavSeq) {
+        if (!navTicket.isCurrent()) {
           return;
         }
         tabTitle = page.title;
@@ -4468,7 +4470,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           activePageComments: commentsRes,
         });
       } catch (err) {
-        if (navSeq !== myNavSeq) {
+        if (!navTicket.isCurrent()) {
           return;
         }
         set({
@@ -4501,7 +4503,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
     }
 
-    if (navSeq !== myNavSeq) {
+    if (!navTicket.isCurrent()) {
       return;
     }
 
@@ -4577,7 +4579,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         activate: true,
         replace: options.newTab !== true,
       });
-      if (navSeq !== myNavSeq) {
+      if (!navTicket.isCurrent()) {
         return;
       }
       set({ tabs: tabsState.tabs, activeTabId: tabsState.activeTabId });
@@ -4700,12 +4702,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       },
       { arrivedFromPage },
     );
-    // `navigate` takes its sequence number before its first await: this is our navigation's.
-    const myNavSeq = navSeq;
+    // `navigate` takes its ticket before its first await: this is our navigation's.
+    const navTicket = navGuard.watch();
     await navigation;
     const after = get();
     if (
-      navSeq !== myNavSeq ||
+      !navTicket.isCurrent() ||
       after.activeDestination !== 'page' ||
       after.activePageId !== pageId
     ) {
@@ -5131,11 +5133,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     // The main pane belongs to this save only while no newer navigation has happened and the
     // saved page is still the one shown; checked after every await, since a click elsewhere
     // while the save's answers are on their way must not bring this page back.
-    const myNavSeq = navSeq;
+    const navTicket = navGuard.watch();
     const stillMain = () => {
       const state = get();
       return (
-        navSeq === myNavSeq && (state.activePageId === pageId || state.activePage?.id === pageId)
+        navTicket.isCurrent() && (state.activePageId === pageId || state.activePage?.id === pageId)
       );
     };
     const updated = await client.call('page.write', {
@@ -5245,7 +5247,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const prevSource = prevPage ? prevPage.content : null;
     const wasUnwritten = prevPage?.unwritten === true;
 
-    editorMutationSeq += 1;
+    editorMutationGuard.invalidate();
     const flight: InFlightEditorCommand = {
       vaultPath: expectedVaultPath ?? '',
       absorbed: false,
@@ -5278,7 +5280,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
     }
 
-    editorMutationSeq += 1;
+    editorMutationGuard.invalidate();
     set((state) => ({
       ...(sourceChanged ? nextWidgetRevisionPatch(state) : {}),
       activePage:
@@ -5313,7 +5315,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     // Refresh derived indexes (tree, tasks, tags, outline/backlinks/stats) with a generation guard
     // WITHOUT re-fetching `page.read` or `journal.list` so rapid typing/Enter never rolls back
     // authoritative blocks returned by `editor.command` or races `ownCommandsRef`.
-    const mySeq = ++derivedRefreshSeq;
+    const derivedTicket = derivedRefreshGuard.begin();
     const {
       taskFilter,
       taskListParams,
@@ -5347,7 +5349,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           ])
         : Promise.resolve(null),
     ]);
-    if (mySeq !== derivedRefreshSeq || get().vaultPath !== expectedVaultPath) {
+    if (!derivedTicket.isCurrent() || get().vaultPath !== expectedVaultPath) {
       return res;
     }
     set((state) => ({
@@ -5378,7 +5380,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         : {}),
     }));
     if (
-      mySeq === derivedRefreshSeq &&
+      derivedTicket.isCurrent() &&
       get().vaultPath === expectedVaultPath &&
       isAndroidTauri(get().platform) &&
       !get().isDocsVault
@@ -5431,7 +5433,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           filter: nextFilter,
           ...(query !== undefined ? { query } : {}),
         };
-    const mySeq = ++tasksLoadSeq;
+    const ticket = tasksLoadGuard.begin();
     // The filter asked for is the one in force from now on: the next request builds on it, and
     // the sections that come back are those of the latest request only.
     set({ taskFilter: nextFilter, taskListParams: mergedParams });
@@ -5439,10 +5441,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       res = await client.call('tasks.list', mergedParams);
     } catch (error) {
-      if (mySeq !== tasksLoadSeq) return;
+      if (!ticket.isCurrent()) return;
       throw error;
     }
-    if (mySeq !== tasksLoadSeq) return;
+    if (!ticket.isCurrent()) return;
     set(taskListState(res, 'type:tasks status:open'));
   },
 
@@ -5522,9 +5524,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   loadCalendar: async (start, end, view = 'month') => {
     const { client, vaultPath: expectedVaultPath } = get();
     if (!client) return;
-    const myCalSeq = ++calendarLoadSeq;
+    const calTicket = calendarLoadGuard.begin();
     const res = await client.call('calendar.range', { start, end, view });
-    if (myCalSeq !== calendarLoadSeq || get().vaultPath !== expectedVaultPath) return;
+    if (!calTicket.isCurrent() || get().vaultPath !== expectedVaultPath) return;
     set({
       calendarItems: res.items,
       calendarToday: res.today,
@@ -5532,7 +5534,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
     if (isTauriRuntime()) {
       const ext = await caldavListEvents(start, end);
-      if (myCalSeq !== calendarLoadSeq || get().vaultPath !== expectedVaultPath) return;
+      if (!calTicket.isCurrent() || get().vaultPath !== expectedVaultPath) return;
       set({
         externalCalendarEvents: ext.events,
         externalCalendarSummaries: ext.calendars,
@@ -5622,7 +5624,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client, searchSemantic } = get();
     if (!client) return;
     // Every call, a cleared query included, supersedes the queries still on their way.
-    const mySeq = ++searchSeq;
+    const ticket = searchGuard.begin();
     const nextSemantic = semantic ?? searchSemantic;
     set({ searchQuery: query, searchSemantic: nextSemantic });
     if (query.trim().length === 0) {
@@ -5639,10 +5641,10 @@ export const useAppStore = create<AppState>((set, get) => ({
         ...(opts?.sort ? { sort: opts.sort } : {}),
       });
     } catch (error) {
-      if (mySeq !== searchSeq) return;
+      if (!ticket.isCurrent()) return;
       throw error;
     }
-    if (mySeq !== searchSeq) return;
+    if (!ticket.isCurrent()) return;
     set({
       searchResults: res.results,
       searchExplain: res.explain ?? null,
@@ -6000,14 +6002,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   setActiveProjectFilter: (project) => set({ activeProjectFilter: project }),
 
   loadAiConfig: async () => {
-    const req = ++aiConfigLoadSeq;
+    const ticket = aiConfigLoadGuard.begin();
     set({ aiConfigLoading: true });
     try {
       const cfg = await getAiConfig();
-      if (req !== aiConfigLoadSeq) return;
+      if (!ticket.isCurrent()) return;
       set({ aiConfig: cfg, aiConfigLoading: false, aiConfigHydrated: true });
     } catch (err) {
-      if (req === aiConfigLoadSeq) {
+      if (ticket.isCurrent()) {
         set({ aiConfigLoading: false, aiConfigHydrated: true });
       }
       throw err;
@@ -6015,7 +6017,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   setAiConfig: (config) => {
-    aiConfigLoadSeq += 1;
+    aiConfigLoadGuard.invalidate();
     set({ aiConfig: config, aiConfigLoading: false, aiConfigHydrated: true });
   },
 
@@ -6188,7 +6190,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
 
       const aiCfg = await getAiConfig();
-      aiConfigLoadSeq += 1;
+      aiConfigLoadGuard.invalidate();
       set({ aiConfig: aiCfg, aiConfigLoading: false, aiConfigHydrated: true });
       if (aiCfg.provider !== 'none') {
         const now = new Date();
@@ -7704,17 +7706,17 @@ export const useAppStore = create<AppState>((set, get) => ({
   loadCanvas: async (canvasId = 'canvas-main') => {
     const { client } = get();
     if (!client) return;
-    const mySeq = ++canvasLoadSeq;
+    const ticket = canvasLoadGuard.begin();
     // An explicit board is on its way: `CanvasView`'s first-listed-board fallback waits for it.
     // A read of the synthetic `canvas-main` asks for no board in particular and lets it run.
     set({ canvasRequestedId: canvasId === 'canvas-main' ? null : canvasId });
     try {
       const doc = await client.call('canvas.read', { canvasId });
-      if (mySeq === canvasLoadSeq) {
+      if (ticket.isCurrent()) {
         set({ activeCanvas: doc, canvasRequestedId: null });
       }
     } catch (err) {
-      if (mySeq === canvasLoadSeq) set({ canvasRequestedId: null });
+      if (ticket.isCurrent()) set({ canvasRequestedId: null });
       throw err;
     }
   },
@@ -7724,11 +7726,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) return null;
     // A save is the newest word on the board: a `canvas.read` that started before it must not
     // put the pre-save board back, and a board read or save started after it wins over it.
-    const mySeq = ++canvasLoadSeq;
+    const ticket = canvasLoadGuard.begin();
     // The save supersedes any board read still on its way, so nothing is pending any more.
     set({ canvasRequestedId: null });
     const saved = await client.call('canvas.save', { canvas });
-    if (mySeq === canvasLoadSeq) {
+    if (ticket.isCurrent()) {
       set({ activeCanvas: saved });
     }
     return saved;
@@ -8219,7 +8221,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (enteringDocs) {
       docsVaultTransitionInFlight = true;
     }
-    androidReminderSyncSeq += 1;
+    androidReminderSyncGuard.invalidate();
     try {
       const res = await client.call('vault.openDocs', {
         toggle: Boolean(options?.toggle),
@@ -8321,11 +8323,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     const nextKind = kind ?? attachmentsKind;
     const nextQuery = query ?? attachmentsQuery;
     set({ attachmentsKind: nextKind, attachmentsQuery: nextQuery });
-    const mySeq = ++attachmentsLoadSeq;
+    const ticket = attachmentsLoadGuard.begin();
     // An answer (or a failure) that finds a newer request in charge, or another notebook open, is
     // dropped: the list shown is always that of the filter and the query in the state.
     const current = () =>
-      mySeq === attachmentsLoadSeq && get().vaultPath === expectedVaultPath;
+      ticket.isCurrent() && get().vaultPath === expectedVaultPath;
     let res: AttachmentsListResult;
     try {
       res = await client.call('attachments.list', { kind: nextKind, query: nextQuery });

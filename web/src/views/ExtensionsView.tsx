@@ -27,6 +27,7 @@ import {
 } from '@/rpc';
 import { ExtensionViewRenderer } from '@/shell/ExtensionViewRenderer';
 import { useAppStore } from '@/store/appStore';
+import { useLatestWins } from '@/utils/latestWins';
 import { bareVmCommandId } from './extensionCommandId';
 import '@/styles/views/ExtensionsView.css';
 
@@ -139,7 +140,7 @@ export function ExtensionsView() {
   const vmAvailable = Boolean((isNative && vmList?.available) || sandboxAvailable);
 
   const mountedRef = useRef(true);
-  const vmReqSeqRef = useRef(0);
+  const vmRequests = useLatestWins();
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -191,15 +192,15 @@ export function ExtensionsView() {
       setVmLoading(false);
       return;
     }
-    const reqId = ++vmReqSeqRef.current;
+    const ticket = vmRequests.begin();
     setVmLoading(true);
     try {
       const res = await extVmList(language);
-      if (mountedRef.current && reqId === vmReqSeqRef.current) {
+      if (mountedRef.current && ticket.isCurrent()) {
         setVmList(res);
       }
     } catch (err) {
-      if (mountedRef.current && reqId === vmReqSeqRef.current) {
+      if (mountedRef.current && ticket.isCurrent()) {
         pushToast({
           id: `ext-vm-list-err-${Date.now()}`,
           message: err instanceof Error ? err.message : String(err),
@@ -207,11 +208,11 @@ export function ExtensionsView() {
         });
       }
     } finally {
-      if (mountedRef.current && reqId === vmReqSeqRef.current) {
+      if (mountedRef.current && ticket.isCurrent()) {
         setVmLoading(false);
       }
     }
-  }, [buildSandboxVmList, language, pushToast]);
+  }, [buildSandboxVmList, language, pushToast, vmRequests]);
 
   useEffect(() => {
     if (!isTauriRuntime()) {
@@ -222,16 +223,16 @@ export function ExtensionsView() {
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
-    const reqId = ++vmReqSeqRef.current;
+    const ticket = vmRequests.begin();
     setVmLoading(true);
     void extVmList(language)
       .then((res) => {
-        if (mountedRef.current && reqId === vmReqSeqRef.current) {
+        if (mountedRef.current && ticket.isCurrent()) {
           setVmList(res);
         }
       })
       .catch((err) => {
-        if (mountedRef.current && reqId === vmReqSeqRef.current) {
+        if (mountedRef.current && ticket.isCurrent()) {
           pushToast({
             id: `ext-vm-list-err-${Date.now()}`,
             message: err instanceof Error ? err.message : String(err),
@@ -240,11 +241,11 @@ export function ExtensionsView() {
         }
       })
       .finally(() => {
-        if (mountedRef.current && reqId === vmReqSeqRef.current) {
+        if (mountedRef.current && ticket.isCurrent()) {
           setVmLoading(false);
         }
       });
-  }, [extensionsSignature, language, pushToast, vaultPath]);
+  }, [extensionsSignature, language, pushToast, vaultPath, vmRequests]);
 
   const vmById = useMemo(() => {
     const map = new Map<string, ExtensionRuntimeDto>();

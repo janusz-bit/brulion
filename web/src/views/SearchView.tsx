@@ -18,6 +18,7 @@ import {
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, Chip, EmptyState, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
+import { useLatestWins } from '@/utils/latestWins';
 import {
   DEFAULT_SEMANTIC_STATUS,
   isTauriRuntime,
@@ -423,24 +424,23 @@ export function SearchView() {
 
   // Each read of a note's other matches belongs to one (query, case, regex) generation and is
   // the newest for its note; one that comes back after either moved on is dropped.
-  const extraGenerationRef = useRef(0);
+  const extraReads = useLatestWins();
   const extraRequestRef = useRef<Record<string, number>>({});
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      extraGenerationRef.current += 1;
     };
   }, []);
 
   useEffect(() => {
-    extraGenerationRef.current += 1;
+    extraReads.invalidate();
     extraRequestRef.current = {};
     setExpandedPages({});
     setLoadingExtraPages({});
     setExtraLinesByPage({});
-  }, [query, caseSensitive, regexMode]);
+  }, [extraReads, query, caseSensitive, regexMode]);
 
   const addFilterAnchorRef = useRef<HTMLDivElement | null>(null);
 
@@ -698,14 +698,14 @@ export function SearchView() {
       return;
     }
 
-    const generation = extraGenerationRef.current;
+    const generation = extraReads.watch();
     const request = (extraRequestRef.current[res.pageId] ?? 0) + 1;
     extraRequestRef.current[res.pageId] = request;
     // Late answers of an older query, older options, an older read of this note or a closed view
     // are dropped: the reset above already cleared what they would fill.
     const isCurrent = () =>
       mountedRef.current &&
-      extraGenerationRef.current === generation &&
+      generation.isCurrent() &&
       extraRequestRef.current[res.pageId] === request;
     const matchers = lineMatchers(query, { caseSensitive, regex: regexMode });
 

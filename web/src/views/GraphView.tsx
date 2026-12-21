@@ -22,6 +22,7 @@ import {
 } from 'react';
 import { Badge, Button, Chip, EmptyState } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
+import { useLatestWins } from '@/utils/latestWins';
 import type {
   GraphColorGroupDto,
   GraphConfigDto,
@@ -366,8 +367,8 @@ export function GraphView() {
   const saveChainRef = useRef<Promise<void>>(Promise.resolve());
   const sliderTimerRef = useRef<number | null>(null);
   const baseFetchRef = useRef<Promise<void> | null>(null);
-  /** Counts writes of the config: a fetch begun before a write carries the file as it was. */
-  const configWritesRef = useRef(0);
+  /** Tracks writes of the config: a fetch begun before a write carries the file as it was. */
+  const configWrites = useLatestWins({ keepAfterUnmount: true });
   const mountedRef = useRef(true);
   const {
     colorGroups,
@@ -396,7 +397,7 @@ export function GraphView() {
       return;
     }
     let cancelled = false;
-    const writesAtStart = configWritesRef.current;
+    const writesAtStart = configWrites.watch();
     const centerId = localOnly ? selectedNodeId ?? activePageId ?? undefined : undefined;
     void client
       .call('graph.data', {
@@ -414,7 +415,7 @@ export function GraphView() {
         // The settings this answer read may be older than a write made meanwhile: keep its
         // nodes, not its config.
         setRemoteGraph(
-          configWritesRef.current === writesAtStart
+          writesAtStart.isCurrent()
             ? res
             : { nodes: res.nodes, edges: res.edges },
         );
@@ -427,6 +428,7 @@ export function GraphView() {
     };
   }, [
     client,
+    configWrites,
     needsCustomFetch,
     localOnly,
     selectedNodeId,
@@ -474,7 +476,7 @@ export function GraphView() {
           // Writing now could replace colour groups this view has never seen.
           throw new Error('graph settings are not loaded yet');
         }
-        configWritesRef.current += 1;
+        configWrites.invalidate();
         const saved = await rpc.call('graph.saveConfig', { config });
         const fileConfig = normalizeGraphConfig(saved) ?? config;
         fileConfigKeyRef.current = graphConfigKey(fileConfig);
@@ -493,7 +495,7 @@ export function GraphView() {
     };
     saveChainRef.current = saveChainRef.current.then(run, run);
     return saveChainRef.current;
-  }, []);
+  }, [configWrites]);
 
   /** Learns what the file holds before the first edit when no config has arrived yet. */
   const loadFileConfig = useCallback((): Promise<void> => {

@@ -9,6 +9,7 @@ import {
   type WritingDiffChangeDto,
 } from '@/rpc';
 import { isAiConfigConfigured, useAppStore } from '@/store/appStore';
+import { useLatestWins } from '@/utils/latestWins';
 
 const PRESET_IDS = ['shorter', 'clearer', 'grammar', 'formal', 'casual', 'translate'] as const;
 type PresetId = (typeof PRESET_IDS)[number];
@@ -43,7 +44,7 @@ export function WritingDialog() {
   const [errorMessage, setErrorMessage] = useState('');
   const [liveAnnounce, setLiveAnnounce] = useState('');
 
-  const requestIdRef = useRef(0);
+  const generations = useLatestWins();
   const retryBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const open = Boolean(writingDialog?.open);
@@ -63,10 +64,10 @@ export function WritingDialog() {
 
   useEffect(() => {
     if (!open) {
-      requestIdRef.current += 1;
+      generations.invalidate();
       return;
     }
-    requestIdRef.current += 1;
+    generations.invalidate();
     setMode('rewrite');
     setPreset(null);
     setInstruction('');
@@ -76,13 +77,13 @@ export function WritingDialog() {
     setChanges([]);
     setErrorMessage('');
     setLiveAnnounce('');
-  }, [open, sourceText]);
+  }, [generations, open, sourceText]);
 
   const handleGenerate = async (overridePreset?: PresetId | null, overrideMode?: AiWritingMode) => {
     if (!writingDialog || isEmptySource || status === 'streaming') return;
     const activeMode = overrideMode ?? mode;
     const activePreset = overridePreset !== undefined ? overridePreset : preset;
-    const reqId = ++requestIdRef.current;
+    const ticket = generations.begin();
     setStatus('streaming');
     setErrorMessage('');
     setLiveAnnounce('');
@@ -97,7 +98,7 @@ export function WritingDialog() {
         targetLanguage: activePreset === 'translate' ? targetLanguage : undefined,
         inline: writingDialog.scope === 'selection',
       });
-      if (requestIdRef.current !== reqId) return;
+      if (!ticket.isCurrent()) return;
       if (!response.ok) {
         setStatus('error');
         setErrorMessage(
@@ -113,7 +114,7 @@ export function WritingDialog() {
       setStatus('done');
       setLiveAnnounce(t('writingDoneAnnounce'));
     } catch (err) {
-      if (requestIdRef.current !== reqId) return;
+      if (!ticket.isCurrent()) return;
       const msg = err instanceof Error ? err.message : String(err);
       setStatus('error');
       setErrorMessage(t('writingErrorGeneric', { message: msg }));
@@ -122,7 +123,7 @@ export function WritingDialog() {
   };
 
   const handleStop = () => {
-    requestIdRef.current += 1;
+    generations.invalidate();
     setStatus(resultText ? 'done' : 'idle');
   };
 
