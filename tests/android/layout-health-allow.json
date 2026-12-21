@@ -15,6 +15,17 @@
     },
     {
       "kind": "contrast",
+      "platform": "android",
+      "surface": "*",
+      "objectName": "allpages-row-* > span.b-badge",
+      "max": 4,
+      "theme": "light",
+      "rule": "DESIGN.md Do's and Don'ts: keep text ≥ 4.5:1, large text ≥ 3:1",
+      "reason": "allpages-row-* > span.b-badge (danger overdue-task count badge on a selected AllPages row) measures 4.35:1 against the 4.5:1 of DESIGN.md (text 192 31 67 on 231 216 221 at 12 px in light mode on Android); harvested on the API 34 emulator on 2026-12-21, the fix is a light-theme badge contrast change in its own pull request.",
+      "since": "2026-12-21"
+    },
+    {
+      "kind": "contrast",
       "platform": "any",
       "surface": "*",
       "objectName": "calendar-grid > span.calendar-cell__num",
@@ -92,6 +103,18 @@
       "theme": "light",
       "rule": "DESIGN.md Do's and Don'ts: keep text ≥ 4.5:1, large text ≥ 3:1",
       "reason": "settings-android-perm-* > span warning badges (Wymaga zgody) measure 4.41:1 against the 4.5:1 of DESIGN.md (text 138 89 0 on 226 221 211 at 12 px in light mode on Android Settings -> Vault); a first harvest on the API 34 emulator on 2026-12-21, the fix is an amber warning token change in its own PR. Shown only while a permission is ungranted, so it is exempt from the stale check.",
+      "since": "2026-12-21",
+      "optional": true
+    },
+    {
+      "kind": "contrast",
+      "platform": "android",
+      "surface": "*",
+      "objectName": "settings-*-battery-status",
+      "max": 2,
+      "theme": "light",
+      "rule": "DESIGN.md Do's and Don'ts: keep text ≥ 4.5:1, large text ≥ 3:1",
+      "reason": "settings-*-battery-status reminder chip uses the amber --brulion-chip-reminder-* token (text 138 89 0 on 226 221 211, 4.41:1 < 4.5:1 at 12 px in light mode on Android Settings -> Reminders and Android, introduced by PR #947); the fix is an amber chip token change in its own PR. Shown only when battery optimisation is active in light mode, so it is exempt from the stale check.",
       "since": "2026-12-21",
       "optional": true
     },
@@ -205,28 +228,6 @@
       "theme": "any",
       "rule": "DESIGN.md Do's and Don'ts: the focus ring visible on every control (the focus comes back)",
       "reason": "Closing page-mobile-menu sheet leaves focus on body instead of returning it to page-mobile-actions-btn on Android; harvested on the API 34 emulator on 2026-12-21, to be fixed when page actions sheet adopts shared focus-return handling.",
-      "since": "2026-12-21"
-    },
-    {
-      "kind": "focus-lost",
-      "platform": "desktop",
-      "surface": "*",
-      "objectName": "page-tree > button.shell-tree__row",
-      "max": 1,
-      "theme": "any",
-      "rule": "DESIGN.md Do's and Don'ts: the focus ring visible on every control (the focus comes back)",
-      "reason": "Closing pagetree-context-menu leaves the focus on the page body instead of returning it to its opener page-tree > button.shell-tree__row (a keyboard user is dropped at the page's top); a first harvest of the probe on 2026-12-21, the fix belongs in the overlay primitives work (focus return on useOverlay).",
-      "since": "2026-12-21"
-    },
-    {
-      "kind": "focus-lost",
-      "platform": "desktop",
-      "surface": "*",
-      "objectName": "task-row-* > button.task-check-btn",
-      "max": 1,
-      "theme": "any",
-      "rule": "DESIGN.md Do's and Don'ts: the focus ring visible on every control (the focus comes back)",
-      "reason": "Closing task-status-menu leaves the focus on the page body instead of returning it to its opener task-row-* > button.task-check-btn (a keyboard user is dropped at the page's top); a first harvest of the probe on 2026-12-21, the fix belongs in the overlay primitives work (focus return on useOverlay).",
       "since": "2026-12-21"
     },
     {
@@ -447,6 +448,17 @@
       "theme": "any",
       "rule": "DESIGN.md Do's and Don'ts: touch targets ≥ 44 px",
       "reason": "Phone controls named chat-* measure 354 x 36 px, under the 44 px of DESIGN.md (seen on 1 surface(s), at most 1 in one read); a first harvest of the probe on 2026-12-21, to be burned down by the touch-target token work, each fix its own pull request with before and after pictures.",
+      "since": "2026-12-21"
+    },
+    {
+      "kind": "target-size",
+      "platform": "android",
+      "surface": "*",
+      "objectName": "component-gallery*",
+      "max": 24,
+      "theme": "any",
+      "rule": "DESIGN.md Do's and Don'ts: touch targets ≥ 44 px",
+      "reason": "Phone controls inside overlays/component-gallery (theme toggle segments 26 px, close button 34 px, showcase Button sm/md/icon samples 28 to 34 px; 14 on-screen at 412x915, introduced by PR #959) are under the 44 px of DESIGN.md; to be burned down with the touch-target token work.",
       "since": "2026-12-21"
     },
     {
