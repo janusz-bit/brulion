@@ -90,7 +90,7 @@ async function openImportExport(app) {
 
 /** Puts `text` into the field named `objectName` as typed by the user (what it held replaced). */
 async function fillField(app, objectName, text) {
-  let actual = '';
+  const seen = [];
   for (let attempt = 0; attempt < 3; attempt += 1) {
     await app.click({ objectName });
     await app.key('Ctrl+A');
@@ -100,12 +100,15 @@ async function fillField(app, objectName, text) {
     }
     await app.idle();
     const [field] = await app.find({ objectName });
-    actual = field?.text ?? '';
+    const actual = field?.text ?? '';
     if (actual === text) {
       return;
     }
+    seen.push(actual);
   }
-  assert.equal(actual, text, `${objectName} holds ${text}`);
+  // Every attempt, not only the last: a field that rewrites the same character each time (the
+  // platform's autocorrect) differs from one that loses a different keystroke each time.
+  assert.deepEqual(seen, [text, text, text], `${objectName} holds ${text} after each attempt`);
 }
 
 /** The toasts shown since `since` (an index into `lastToasts` is not stable: by time). */

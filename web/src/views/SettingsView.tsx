@@ -145,6 +145,7 @@ import {
 } from '@/rpc';
 import { useAppStore, type SettingsSectionId } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
+import { PATH_INPUT_PROPS } from '@/utils/pathInputProps';
 import { copySecret } from '@/shell/copySecret';
 import { ObsidianSettingsPanels } from '@/shell/ObsidianSettingsPanels';
 import { recordQaSettingsSection } from '@/shell/qaCoverage';
@@ -6358,6 +6359,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                             type="text"
                             className="b-field voice-meta"
                             data-testid="io-import-source-input"
+                            {...PATH_INPUT_PROPS}
                             placeholder={t('settingsIoImportSourcePlaceholder')}
                             value={importSourcePath}
                             onChange={(e) => {
@@ -6446,6 +6448,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                     type="text"
                     className="b-field"
                     data-testid="io-import-target-input"
+                    {...PATH_INPUT_PROPS}
                     placeholder={t('settingsIoImportTargetPlaceholder')}
                     value={importTargetFolder}
                     onChange={(e) => {
@@ -6725,6 +6728,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                             type="text"
                             className="b-field voice-meta"
                             data-testid="io-export-dest-input"
+                            {...PATH_INPUT_PROPS}
                             placeholder={t('settingsIoExportDestPlaceholder')}
                             value={exportDestPath}
                             onChange={(e) => {
