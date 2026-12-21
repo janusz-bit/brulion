@@ -725,6 +725,12 @@ export async function runDesktopQaSweep(
         return verifyDesktopPopup(app, {
           id: 'image-embed-toolbar',
           openFn: async () => {
+            if (await app.exists({ objectName: 'link-hover-preview' })) {
+              await app.key('Escape');
+              await app
+                .waitFor({ objectName: 'link-hover-preview', gone: true }, 5_000)
+                .catch(() => {});
+            }
             await app.click({ objectName: 'image-toolbar-toggle-0' });
           },
           popupSelector: { objectName: 'image-toolbar-0' },

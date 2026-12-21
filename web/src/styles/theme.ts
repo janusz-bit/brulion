@@ -70,8 +70,9 @@ export function hydrateCachedStartupTheme(): void {
         return;
       }
     }
-  } catch {
-    // Ignore storage errors in restricted environments.
+  } catch (err) {
+    // Ignore storage errors in restricted environments, but keep a warning in console.
+    console.warn('theme: failed to hydrate cached startup theme', err);
   }
   const osDark = systemPrefersDark();
   if (osDark !== null) {
@@ -228,8 +229,9 @@ export function applyThemeCssVars(
         backgroundHex: cssVars['--brulion-bg-rail'] || cssVars['--brulion-bg'],
       };
       window.localStorage.setItem(STARTUP_THEME_STORAGE_KEY, JSON.stringify(cached));
-    } catch {
-      // Ignore storage errors (private browsing / quota).
+    } catch (err) {
+      // Ignore storage errors (private browsing / quota), but keep a warning in console.
+      console.warn('theme: failed to persist startup theme hint', err);
     }
   }
 

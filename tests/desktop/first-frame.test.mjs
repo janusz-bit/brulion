@@ -70,8 +70,18 @@ async function launchAndCaptureFirstFrames(profile, themeLabel) {
   let mapPromise = null;
   if (isLinuxX11) {
     x11 = await X11Client.connect(process.env.DISPLAY);
-    await x11.watchSubstructure();
-    mapPromise = x11.waitForMappedWindow({ minWidth: 360, minHeight: 480, timeoutMs: 30_000 });
+    try {
+      const ptr = await x11.queryPointer();
+      assert.ok(
+        ptr.rootX >= 1200 || ptr.rootY >= 800,
+        `Expected Xvfb pointer parked outside the 1200x800 window, got (${ptr.rootX}, ${ptr.rootY})`,
+      );
+      await x11.watchSubstructure();
+      mapPromise = x11.waitForMappedWindow({ minWidth: 360, minHeight: 480, timeoutMs: 30_000 });
+    } catch (err) {
+      x11.close();
+      throw err;
+    }
   }
 
   const output = [];
@@ -255,6 +265,7 @@ test('first mapped frame on desktop start matches dark theme (Nocny 2)', async (
     const state = await darkRun.app.state();
     assert.equal(state.window.visible, true, 'window must be visible after dark startup');
     assert.equal(state.theme.dark, true, 'dark theme must remain active after restart');
+    await darkRun.app.assertNoJsErrors();
   } finally {
     await darkRun.app.stop();
   }
@@ -272,6 +283,7 @@ test('first mapped frame on desktop start matches light theme (Papier 2)', async
     const state = await lightRun.app.state();
     assert.equal(state.window.visible, true, 'window must be visible after light startup');
     assert.equal(state.theme.dark, false, 'light theme must remain active after restart');
+    await lightRun.app.assertNoJsErrors();
   } finally {
     await lightRun.app.stop();
   }

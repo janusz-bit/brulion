@@ -79,13 +79,15 @@ export async function revealDesktopWindowAfterFirstPaint(
       void document.documentElement.offsetHeight;
     }
     await waitPaint();
-  } catch {
+  } catch (err) {
     // Fall through to reveal so the window never remains hidden.
+    console.warn('desktopFirstPaint: failed to sync startup theme', err);
   }
 
   try {
     await call('desktop_mark_first_paint', { dark: resolvedDark });
-  } catch {
+  } catch (err) {
     // Rust's bounded safety fallback timer still guarantees window reveal.
+    console.warn('desktopFirstPaint: failed to mark first paint', err);
   }
 }

@@ -7,6 +7,8 @@ import zlib from 'node:zlib';
 
 const OPCODE_CHANGE_WINDOW_ATTRIBUTES = 2;
 const OPCODE_GET_GEOMETRY = 14;
+const OPCODE_QUERY_POINTER = 38;
+const OPCODE_WARP_POINTER = 41;
 const OPCODE_GET_IMAGE = 73;
 
 const EVENT_MAP_NOTIFY = 19;
@@ -422,6 +424,37 @@ export class X11Client {
       width: reply.readUInt16LE(16),
       height: reply.readUInt16LE(18),
     };
+  }
+
+  /** Queries the current root pointer position `(x, y)`. */
+  async queryPointer() {
+    const req = Buffer.alloc(8);
+    req[0] = OPCODE_QUERY_POINTER;
+    req.writeUInt16LE(2, 2);
+    req.writeUInt32LE(this.root, 4);
+    const reply = await this.#send(req, true);
+    return {
+      sameScreen: reply[1] !== 0,
+      rootX: reply.readInt16LE(20),
+      rootY: reply.readInt16LE(22),
+    };
+  }
+
+  /** Warps the X11 pointer to `(x, y)` on the root window and synchronizes with the server. */
+  async warpPointer(x, y) {
+    const req = Buffer.alloc(24);
+    req[0] = OPCODE_WARP_POINTER;
+    req.writeUInt16LE(6, 2);
+    req.writeUInt32LE(0, 4);
+    req.writeUInt32LE(this.root, 8);
+    req.writeInt16LE(0, 12);
+    req.writeInt16LE(0, 14);
+    req.writeUInt16LE(0, 16);
+    req.writeUInt16LE(0, 18);
+    req.writeInt16LE(x, 20);
+    req.writeInt16LE(y, 22);
+    await this.#send(req, false);
+    await this.queryPointer();
   }
 
   /** Captures a rectangle from the root framebuffer (what is actually visible on screen). */
