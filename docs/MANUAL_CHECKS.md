@@ -145,6 +145,15 @@ third-party accounts. Delete an entry once verified by hand.
   real servers, and Google CalDAV (needs OAuth).
 * **Reminder chips on a real phone** — long press on an edited ⏰ chip with Android / GrapheneOS
   text selection handles.
+* **Android battery optimisation & late reminders on real OEM phones** — on a real Android phone
+  (e.g. Samsung One UI, Xiaomi MIUI/HyperOS, Pixel) (PR #947), open *Settings → Reminders* and
+  *Settings → Android → Background services*, confirm **Battery optimisation** initially reports
+  **Optimised**, tap **Battery settings** to confirm Android's battery-optimisation list opens (or
+  falls back cleanly to App Info on OEMs without the list), set Brulion to **Unrestricted**,
+  navigate back to Brulion, and confirm the row updates immediately to **Unrestricted** without
+  restarting the app and scheduled reminders arrive on time while the screen is locked; verify on
+  both Direct/F-Droid and Google Play (`BRULION_ANDROID_PLAY=1`) builds that no
+  `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` manifest permission is requested.
 * **Cloud imports with real accounts and data** — OneNote (throttling of large notebook, real HTML
   with ink/math/positioned outlines), Todoist real account (including completed tasks older than
   3 months, archived projects, comments with files on completed tasks, confirming `limit=200` and
