@@ -23,6 +23,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import { Badge, Button, Chip, Kbd, SegmentedControl } from '@/components';
+import { useFocusReturn } from '@/components/overlay/useFocusReturn';
 import { useI18n } from '@/i18n/useI18n';
 import {
   getAndroidPermissions,
@@ -41,6 +42,7 @@ import {
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { useOverlay } from '@/shell/overlayStack';
 import { useAppStore } from '@/store/appStore';
+import { requestJournalTodayFocus } from './JournalView';
 
 type IntroStepId = 'language' | 'look' | 'permissions' | 'notes';
 type ThemeTileId = 'graphite' | 'black' | 'light' | 'system';
@@ -290,12 +292,16 @@ export function IntroView() {
           }
           await saveDesktopSettings({ onboardingCompleted: true });
           setIntroOpen(false);
+          requestJournalTodayFocus();
           await navigate({ destination: 'journal' });
+          requestJournalTodayFocus();
         } else {
           await openOrCreateVault(startFolder, { applyPendingStyle: true });
           await saveDesktopSettings({ onboardingCompleted: true });
           setIntroOpen(false);
+          requestJournalTodayFocus();
           await navigate({ destination: 'journal' });
+          requestJournalTodayFocus();
         }
       } else {
         await saveDesktopSettings({ onboardingCompleted: true });
@@ -361,6 +367,9 @@ export function IntroView() {
       setIntroOpen(false);
     }
   });
+
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useFocusReturn(introOpen && introRerun, dialogRef);
 
   useOverlay(introOpen, {
     blocking: true,
@@ -599,6 +608,7 @@ export function IntroView() {
 
   return (
     <div
+      ref={dialogRef}
       className="intro"
       role="dialog"
       aria-modal="true"

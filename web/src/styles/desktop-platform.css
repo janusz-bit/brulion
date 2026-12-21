@@ -731,9 +731,10 @@
   gap: var(--brulion-space-2);
 }
 
-.intro-primary-kbd {
-  background: color-mix(in srgb, var(--brulion-accent-on) 18%, transparent);
-  border-color: color-mix(in srgb, var(--brulion-accent-on) 28%, transparent);
+.b-btn--primary .b-kbd.intro-primary-kbd,
+:root[data-theme='light'] .b-kbd.intro-primary-kbd {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--brulion-accent-on) 36%, transparent);
   color: var(--brulion-accent-on);
 }
 

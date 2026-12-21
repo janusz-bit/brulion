@@ -644,7 +644,7 @@ export function TagsView() {
           </div>
 
           {affectedForDialog.pages.length > 0 ? (
-            <ul className="tg-rename__pages voice-meta">
+            <ul className="tg-rename__pages voice-meta" data-testid="tags-rename-pages">
               {affectedForDialog.pages.map((pid) => (
                 <li key={pid}>{pid}</li>
               ))}

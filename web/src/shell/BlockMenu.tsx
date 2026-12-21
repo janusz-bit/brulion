@@ -26,8 +26,10 @@ import {
   type ReactNode,
 } from 'react';
 import { Kbd } from '@/components';
+import { useFocusReturn } from '@/components/overlay/useFocusReturn';
 import { useI18n } from '@/i18n/useI18n';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
+import { useOverlay } from './overlayStack';
 import { recordQaMenu } from './qaCoverage';
 import { ShellContributionItems } from './ShellContributionItems';
 import { useViewport } from './useViewport';
@@ -55,6 +57,7 @@ export type BlockMenuAction =
 export interface BlockMenuProps {
   open: boolean;
   anchor: { x: number; y: number } | null;
+  returnFocusTo?: HTMLElement | null;
   blockPreview: string;
   hasExplicitId: boolean;
   isHeading: boolean;
@@ -83,6 +86,7 @@ interface MenuEntry {
 export function BlockMenu({
   open,
   anchor,
+  returnFocusTo,
   blockPreview,
   hasExplicitId,
   isHeading,
@@ -100,8 +104,19 @@ export function BlockMenu({
   const multiSelect = selectedCount > 1;
   const menuRef = useRef<HTMLDivElement | null>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const [activeIndex, setActiveIndex] = useState(0);
   const [measuredSize, setMeasuredSize] = useState<{ width: number; height: number } | null>(null);
+
+  useFocusReturn(open, menuRef, returnFocusTo);
+  useOverlay(open, {
+    blocking: false,
+    onEscape: () => {
+      onCloseRef.current();
+      return true;
+    },
+  });
 
   useEffect(() => {
     if (open) recordQaMenu('block-context-menu');
@@ -306,9 +321,14 @@ export function BlockMenu({
     const firstEnabled = entries.findIndex((entry) => !entry.disabled);
     const idx = firstEnabled >= 0 ? firstEnabled : 0;
     setActiveIndex(idx);
-    window.requestAnimationFrame(() => {
-      itemRefs.current[idx]?.focus();
-    });
+    const initialItem = itemRefs.current[idx];
+    if (initialItem) {
+      initialItem.focus();
+    } else {
+      window.requestAnimationFrame(() => {
+        itemRefs.current[idx]?.focus();
+      });
+    }
   }, [open, entries]);
 
   useEffect(() => {
