@@ -387,8 +387,8 @@ export function ImageEmbed({
         onClick={(e) => e.stopPropagation()}
       >
         {onOpenLightbox && !loadError ? (
-          <button
-            type="button"
+          <Button
+            variant="icon"
             className="rbv-icon-btn"
             data-testid={`image-open-${index}`}
             aria-label={t('mediaImageOpen')}
@@ -396,7 +396,7 @@ export function ImageEmbed({
             onClick={() => onOpenLightbox(src, alt, vaultPath)}
           >
             <Maximize2 size={14} aria-hidden="true" />
-          </button>
+          </Button>
         ) : null}
         <button
           type="button"
