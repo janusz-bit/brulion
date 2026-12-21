@@ -325,9 +325,9 @@ export function ShellExtensionSettings() {
             </div>
           ) : rows.length === 0 ? (
             error ? null : (
-            <div data-testid="ext-settings-empty">
-              <EmptyState message={t('extPrefsEmpty')} />
-            </div>
+              <div data-testid="ext-settings-empty">
+                <EmptyState message={t('extPrefsEmpty')} />
+              </div>
             )
           ) : (
             <ExtensionSettingsFields
