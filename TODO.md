@@ -53,12 +53,6 @@ second. The last three items carry decisions the owner may still change.
   - **Acceptance criteria:** The five components exist on `useOverlay` with Escape, focus trap and return, Android back and viewport clamping, and look like today's hand-written ones; a gallery page shows every shared component in every state in both themes and is reachable through the remote control and in the browser build; the first hand-written instances are replaced with no visible change; per-file ratchets stop new hand-written ones.
   - **Test plan:** Vitest per component (keyboard, focus return, roles, phone width); before/after pictures of every replaced instance from the real app; the gallery in the desktop and Android QA sweeps.
 
-- [ ] **P1: app-control scenes, both themes, by-name picture diff and source labels; CI publishes the desktop binary for UI pull requests**
-  - **Scope:** `scripts/app-control.sh`, `tests/desktop/lib/png.mjs`, `.agents/skills/app-control/`, `.github/workflows/desktop-e2e.yml:205-212`, `.github/workflows/tauri-desktop.yml`, `nix/packages/`.
-  - **Problem:** 10 of 38 CSS pull requests of 2026-12-14..20 had no pictures and four fixes skipped the real app for lack of WebKitGTK: no workflow publishes a desktop binary for an ordinary pull request, and the recipe that runs a CI build without compiling exists only in an agent's notes. Pictures do not say which build produced them.
-  - **Acceptance criteria:** `app-control.sh` takes a named list of scenes in both themes at the desktop and the phone size, writes a label beside every picture (real app, browser build or mock; commit; size; theme), and compares two sets by name; a pull request that touches `web/src` or `src-tauri` gets a downloadable Linux binary (x86_64 and aarch64) and keeps its sweep pictures on green runs; one command fetches such a build and runs it on a host without a compiler.
-  - **Test plan:** Script tests for the scene list, the label and the diff on fixture pictures; the workflow change proved by its own run on the pull request; the fetch command proved on the Raspberry Pi with that run's artifact.
-
 - [ ] **P1: One layout-health probe for desktop and Android with contrast, target size, focus return, hover-only controls and unresolved placeholders**
   - **Scope:** `web/src/shell/ipcDomBridge.ts:1535-1559` (`layoutHealth`), `tests/android/lib/sweep.mjs:28-64`, `scripts/desktop-qa-sweep.mjs`, `scripts/mobile-qa-sweep.mjs`, `.agents/skills/{desktop-qa,mobile-qa}/`.
   - **Problem:** Desktop and Android measure layout health with two separate probes, and neither measures what the Qt-era lint did (contrast, target size; removed on 2026-12-07 with no successor). The nightly Android sweep visits 46 of 81 surfaces.
@@ -70,12 +64,6 @@ second. The last three items carry decisions the owner may still change.
   - **Problem:** 191 of 212 strings with `{count}` have no plural forms and in about 30 the noun stands in one fixed form; a test pins "Zamieniono 4 wystąpień"; at least 10 English literals are hard-coded; oxlint runs with its accessibility rules off.
   - **Acceptance criteria:** Every string whose noun depends on `{count}` has One/Few/Many forms in the three languages; no user-visible literal outside the dictionaries; oxlint's `jsx-a11y` rules are on and the code passes them without blanket disables.
   - **Test plan:** A dictionary test that flags a `{count}` followed by a noun outside a plural triple (reviewed allow-list); Vitest of the corrected strings with Polish counts 1, 2, 5, 22; the lint in `web.yml`.
-
-- [ ] **P2: Rich-text paste (text/html) into the editor as Markdown**
-  - **Scope:** `web/src/shell/BlockItem.tsx:2518`, `web/src/shell/BlockOutliner.tsx:4179` (`handleAppendPaste`), the HTML-to-Markdown converter of the Web Clipper in `rust/crates/`.
-  - **Problem (confirm in code first):** Paste handles image files and plain text only: text copied from a browser or an office document loses its links, lists and emphasis.
-  - **Acceptance criteria:** Pasting `text/html` inserts Markdown converted by the Rust converter (never raw HTML), with a plain-text paste shortcut that skips conversion; plain-text and image paste behave as before.
-  - **Test plan:** Rust tests of the conversion on malicious and malformed HTML and Polish text; Vitest of the paste paths; a Playwright test in the browser build with a real clipboard event.
 
 - [ ] **P2: No unpainted first frame on desktop start**
   - **Scope:** `src-tauri/tauri.conf.json` (`app.windows[0]`: `visible: false`, no `backgroundColor`), `src-tauri/src/platform_desktop.rs:1166` (`win.show()`).
@@ -100,12 +88,6 @@ second. The last three items carry decisions the owner may still change.
   - **Problem:** DESIGN.md rules sentence case for section names and about 1,700 labels follow it, the rest do not.
   - **Acceptance criteria:** Every English label is in sentence case except proper nouns and product names; the pull request lists every changed string; a dictionary test keeps it so.
   - **Test plan:** A dictionary test with an explicit list of allowed capitalised words; the end-to-end suites that select by text still pass.
-
-- [ ] **P2: Engine floor: a test of the web features the frontend uses, and the macOS minimum that follows**
-  - **Scope:** `web/src/styles/*.css` (`color-mix()` 86 uses, `scrollbar-width` 60), `src-tauri/tauri.conf.json` (`minimumSystemVersion` 11.0), `.github/release-notes.md:13-16`.
-  - **Problem:** The advertised minimum systems ship engines that lack features the stylesheets use without a fallback (macOS 11 to 13.0 has no `color-mix()`); nothing ties the advertised floor to the code.
-  - **Acceptance criteria:** A test lists the CSS and JS features in use against a table of the engine version each needs and fails when one exceeds the declared floor; the macOS minimum and the release notes state the floor the code really needs.
-  - **Test plan:** The feature test in Vitest with fixtures for a too-new feature; `scripts/sync-versions.py --check` and the release-notes checks unchanged.
 
 - [ ] **P2: UX benchmark round 9 on the React app**
   - **Scope:** `scripts/ux-bench/`, `docs/UX-BENCHMARK.md`.

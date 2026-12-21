@@ -80,6 +80,11 @@ third-party accounts. Delete an entry once verified by hand.
   and the middle of a block, of a task with date chips, and of a wrapped line; verify the caret and
   the keyboard's first typed letter land at the tapped position (PR #341; `tests/android/` has no
   layout-exact tap on rendered text).
+* **Rich-text paste (`text/html`) and plain-text paste on real OS engines** — on macOS
+  (`WKWebView`), Windows (`WebView2`), and a physical Android phone (PR #956), verify pasting
+  formatted HTML from a browser or office app inserts sanitized Markdown, `Ctrl/Cmd+Shift+V` on
+  macOS/Windows pastes plain text without conversion, and Android's long-press "Paste" / "Paste as
+  plain text" behave as expected.
 * **Pictures from the internet on a real phone** — panning a zoomed picture with a finger and edge
   Back gesture, pasting an address copied in Chrome via text menu "Paste", export with "Include
   copies".
@@ -201,6 +206,12 @@ third-party accounts. Delete an entry once verified by hand.
   Brulion's own shortcuts (in-page find `Ctrl+F`, global search `Ctrl+Shift+F`, print from
   page/PDF actions, and diagram/canvas/UI zoom) continue to work normally (synthetic DOM events do
   not reach WebView2 browser accelerators).
+* **Fetching and running a CI desktop build on Raspberry Pi 4 (`aarch64`)** — on the Raspberry Pi 4
+  host without compiling (PR #950), run `scripts/app-control.sh up --pr <N>` and
+  `scripts/app-control.sh scenes scripts/app-control-scenes/core.json --pr <N>` against a PR that
+  published `brulion-desktop-linux-aarch64` and confirm `scripts/ci-build.sh fetch` verifies
+  `SHA256SUMS`, wraps the binary via `nix/packages/ci-app.nix`, and captures settled screenshots
+  cleanly.
 * **iOS / iPadOS / macOS native apps** — product scope (alarms, folder access, Syncthing on iOS).
 * **More interface languages** — beyond English, Polish, and German (`CLAUDE.md`, `web/src/i18n/`).
 * **Real-hardware performance measurements** — indexing, list refresh, undo, no-change sync,
