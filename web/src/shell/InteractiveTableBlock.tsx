@@ -19,17 +19,21 @@ import {
 } from 'lucide-react';
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { Chip } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { RichTableBlock, TableOp } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { InlineMarkdown } from './InlineMarkdown';
 import { recordQaMenu } from './qaCoverage';
+import { useViewport } from './useViewport';
 
 export interface InteractiveTableBlockProps {
   table: RichTableBlock;
@@ -61,6 +65,7 @@ export function InteractiveTableBlock({
   onOpenLink,
 }: InteractiveTableBlockProps) {
   const { t } = useI18n();
+  const viewport = useViewport();
   const mutateTable = useAppStore((s) => s.mutateTable);
   const exportTableCsv = useAppStore((s) => s.exportTableCsv);
   const followLink = useAppStore((s) => s.followLink);
@@ -84,11 +89,20 @@ export function InteractiveTableBlock({
   const [sortState, setSortState] = useState<{ col: number; asc: boolean } | null>(null);
   const [filters, setFilters] = useState<Record<number, string>>({});
   const [openColMenu, setOpenColMenu] = useState<number | null>(null);
+  const [colMenuPos, setColMenuPos] = useState<{
+    top?: number;
+    bottom?: number;
+    left: number;
+    maxHeight: number;
+    placement: 'above' | 'below';
+  } | null>(null);
   const [dragRowIdx, setDragRowIdx] = useState<number | null>(null);
   const [dropRowIdx, setDropRowIdx] = useState<number | null>(null);
 
   const cellInputRef = useRef<HTMLInputElement>(null);
   const cellRefs = useRef<Map<string, HTMLTableCellElement>>(new Map());
+  const colMenuBtnRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
+  const popoverRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
   const alignments: Array<'left' | 'center' | 'right'> = useMemo(() => {
@@ -143,17 +157,92 @@ export function InteractiveTableBlock({
     }
   }, [openColMenu]);
 
+  useLayoutEffect(() => {
+    if (openColMenu === null || viewport.usesPill || typeof window === 'undefined') {
+      setColMenuPos(null);
+      return;
+    }
+    const updatePos = () => {
+      const trigger = colMenuBtnRefs.current.get(openColMenu);
+      const anchor = trigger?.getBoundingClientRect();
+      if (!anchor || (anchor.width === 0 && anchor.height === 0)) {
+        setColMenuPos({ top: 36, left: 8, maxHeight: 360, placement: 'below' });
+        return;
+      }
+      const vw = window.innerWidth || 1200;
+      const vh = window.innerHeight || 800;
+      const edge = 8;
+      const topLimit = 10;
+      let bottomLimit = vh - 10;
+      for (const chrome of document.querySelectorAll<HTMLElement>(
+        '[data-testid="status-bar"], [data-testid="mobile-pill"], .mobile-pill-wrap',
+      )) {
+        const cr = chrome.getBoundingClientRect();
+        if (cr.width > 0 && cr.height > 0 && cr.top > 0 && cr.top < bottomLimit) {
+          bottomLimit = Math.min(bottomLimit, cr.top - edge);
+        }
+      }
+      const pop = popoverRef.current;
+      const width = Math.max(pop?.offsetWidth || 236, 230);
+      const naturalHeight = Math.max(pop?.scrollHeight || 0, pop?.offsetHeight || 0) || 340;
+      const left = Math.max(edge, Math.min(anchor.right - width, vw - width - edge));
+      const spaceBelow = Math.max(0, bottomLimit - (anchor.bottom + 4));
+      const spaceAbove = Math.max(0, anchor.top - 4 - topLimit);
+
+      let placement: 'above' | 'below' = 'below';
+      let top: number | undefined;
+      let bottom: number | undefined;
+      let maxHeight: number;
+      if (naturalHeight <= spaceBelow || spaceBelow >= spaceAbove) {
+        placement = 'below';
+        top = Math.max(topLimit, Math.min(anchor.bottom + 4, bottomLimit - 120));
+        maxHeight = Math.max(120, Math.floor(bottomLimit - top));
+      } else {
+        placement = 'above';
+        const bottomAnchorY = Math.max(topLimit + 120, Math.min(anchor.top - 4, bottomLimit));
+        bottom = Math.max(edge, vh - bottomAnchorY);
+        maxHeight = Math.max(120, Math.floor(bottomAnchorY - topLimit));
+      }
+      setColMenuPos((prev) =>
+        prev &&
+        prev.top === top &&
+        prev.bottom === bottom &&
+        Math.abs(prev.left - left) < 1 &&
+        Math.abs(prev.maxHeight - maxHeight) < 1 &&
+        prev.placement === placement
+          ? prev
+          : { top, bottom, left, maxHeight, placement },
+      );
+    };
+    updatePos();
+    const onScroll = (ev: Event) => {
+      if (popoverRef.current?.contains(ev.target as Node)) return;
+      updatePos();
+    };
+    window.addEventListener('resize', updatePos);
+    window.addEventListener('scroll', onScroll, true);
+    return () => {
+      window.removeEventListener('resize', updatePos);
+      window.removeEventListener('scroll', onScroll, true);
+    };
+  }, [openColMenu, viewport.usesPill]);
+
   useEffect(() => {
     if (!selectedCell && openColMenu === null) return;
+    const isInsideTableOrPopover = (target: Node | null): boolean =>
+      Boolean(
+        target &&
+          (containerRef.current?.contains(target) || popoverRef.current?.contains(target)),
+      );
     const onDocDown = (ev: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(ev.target as Node)) {
+      if (!isInsideTableOrPopover(ev.target as Node | null)) {
         setOpenColMenu(null);
       }
     };
     const onDocClick = (ev: MouseEvent) => {
       const target = ev.target as HTMLElement | null;
       if (target?.closest('.mobile-keyboard-bar')) return;
-      if (containerRef.current && !containerRef.current.contains(ev.target as Node)) {
+      if (!isInsideTableOrPopover(target)) {
         setSelectedCell(null);
         setEditing(false);
       }
@@ -162,7 +251,9 @@ export function InteractiveTableBlock({
       if (ev.key === 'Escape' && openColMenu !== null) {
         ev.preventDefault();
         ev.stopPropagation();
+        const colToFocus = openColMenu;
         setOpenColMenu(null);
+        colMenuBtnRefs.current.get(colToFocus)?.focus();
       }
     };
     document.addEventListener('mousedown', onDocDown);
@@ -698,6 +789,10 @@ export function InteractiveTableBlock({
                         <InlineMarkdown text={header} onOpenLink={openLinkedTitle} />
                       </span>
                       <button
+                        ref={(el) => {
+                          if (el) colMenuBtnRefs.current.set(hIdx, el);
+                          else colMenuBtnRefs.current.delete(hIdx);
+                        }}
                         type="button"
                         className="rbv-icon-btn itb__th-menu"
                         data-testid={`itable-col-menu-${hIdx}`}
@@ -866,15 +961,28 @@ export function InteractiveTableBlock({
         </button>
       ) : null}
 
-      {openColMenu !== null ? (
-        <div
-          className="rbv-popover eo-popover itb__col-popover"
-          role="dialog"
-          aria-label={t('itableColumnMenuAria', {
-            column: table.headers[openColMenu] || String(openColMenu + 1),
-          })}
-          data-testid="itable-sort-filter-popover"
-        >
+      {openColMenu !== null
+        ? createPortal(
+            <div
+              ref={popoverRef}
+              className="rbv-popover eo-popover itb__col-popover"
+              role="dialog"
+              aria-label={t('itableColumnMenuAria', {
+                column: table.headers[openColMenu] || String(openColMenu + 1),
+              })}
+              data-testid="itable-sort-filter-popover"
+              data-placement={viewport.usesPill ? 'sheet' : (colMenuPos?.placement ?? 'below')}
+              style={
+                viewport.usesPill || !colMenuPos
+                  ? undefined
+                  : ({
+                      top: colMenuPos.top !== undefined ? colMenuPos.top : 'auto',
+                      bottom: colMenuPos.bottom,
+                      left: colMenuPos.left,
+                      maxHeight: colMenuPos.maxHeight,
+                    } as CSSProperties)
+              }
+            >
           <button
             type="button"
             className="eo-menu__item"
@@ -1009,8 +1117,10 @@ export function InteractiveTableBlock({
               </button>
             </>
           ) : null}
-        </div>
-      ) : null}
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 

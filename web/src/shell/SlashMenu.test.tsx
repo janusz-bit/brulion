@@ -1,5 +1,6 @@
 import { createEvent, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { readStylesheet } from '@/test/stylesheets';
 import type { AutocompleteOption, AutocompleteTrigger } from './EditorAutocomplete';
 import { SlashMenu, type SlashMenuProps } from './SlashMenu';
 
@@ -290,6 +291,19 @@ describe('SlashMenu categorized sections and inline X / YouTube pickers', () => 
 
     fireEvent.keyDown(input, { key: 'Escape' });
     expect(onCloseSubPicker).toHaveBeenCalledTimes(1);
+  });
+
+  it('meets the 44px mobile touch-target minimum for slash-menu date shortcut and keyboard hide button', () => {
+    const css = readStylesheet('android-mobile.css');
+    const doneRule = css.match(/\.mobile-keyboard-bar__done\s*\{([^}]*)\}/);
+    expect(doneRule?.[1]).toBeTruthy();
+    expect(doneRule?.[1]).toMatch(/height:\s*(?:44px|var\(--brulion-touch-target\))/);
+
+    const dateShortcutRule = css.match(
+      /:root\[data-mobile-shell='true'\] \.slash-menu__date-shortcut\s*\{([^}]*)\}/,
+    );
+    expect(dateShortcutRule?.[1]).toBeTruthy();
+    expect(dateShortcutRule?.[1]).toMatch(/min-height:\s*(?:44px|var\(--brulion-touch-target\))/);
   });
 });
 

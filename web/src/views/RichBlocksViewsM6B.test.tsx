@@ -132,6 +132,88 @@ describe('Milestone 6B — Rich Inline Blocks, Tables, Bases, Properties, Media,
     });
   });
 
+  it('portals InteractiveTableBlock column popover above the fixed status bar when near the bottom edge', () => {
+    const prevHeight = window.innerHeight;
+    const prevWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerHeight', { writable: true, configurable: true, value: 600 });
+    Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 1000 });
+
+    const statusBar = document.createElement('div');
+    statusBar.dataset.testid = 'status-bar';
+    vi.spyOn(statusBar, 'getBoundingClientRect').mockReturnValue({
+      x: 0,
+      y: 572,
+      left: 0,
+      top: 572,
+      right: 1000,
+      bottom: 600,
+      width: 1000,
+      height: 28,
+      toJSON: () => ({}),
+    });
+    document.body.appendChild(statusBar);
+
+    const table: RichTableBlock = {
+      index: 0,
+      startLine: 0,
+      headers: ['Item', 'Cost'],
+      alignments: ['left', 'right'],
+      rows: [['Server', '100']],
+      evaluatedCells: [
+        [
+          { value: 'Server', isFormula: false },
+          { value: '100', isFormula: false },
+        ],
+      ],
+      hasFormulas: false,
+    };
+
+    try {
+      const { container } = render(<InteractiveTableBlock table={table} pageId="page-nocny2" />);
+      const trigger = screen.getByTestId('itable-col-menu-0');
+      vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue({
+        x: 420,
+        y: 500,
+        left: 420,
+        top: 500,
+        right: 444,
+        bottom: 524,
+        width: 24,
+        height: 24,
+        toJSON: () => ({}),
+      });
+
+      fireEvent.click(trigger);
+      const popover = screen.getByTestId('itable-sort-filter-popover');
+      // Must portal to document.body so scrolling ancestors and lower stacking contexts never clip it
+      expect(popover.parentElement).toBe(document.body);
+      expect(container.contains(popover)).toBe(false);
+      // Must flip above the anchor and stay clear of the status bar at y=572
+      expect(popover).toHaveAttribute('data-placement', 'above');
+      const bottomPx = Number.parseFloat(popover.style.bottom);
+      const maxHeightPx = Number.parseFloat(popover.style.maxHeight);
+      expect(Number.isFinite(bottomPx)).toBe(true);
+      expect(Number.isFinite(maxHeightPx)).toBe(true);
+      // Viewport bottom (600) minus CSS bottom offset equals popover bottom edge, strictly above anchor (500) & status bar (572)
+      const popoverBottom = 600 - bottomPx;
+      expect(popoverBottom).toBeLessThanOrEqual(500);
+      expect(popoverBottom).toBeLessThanOrEqual(572);
+      expect(popoverBottom - maxHeightPx).toBeGreaterThanOrEqual(8);
+
+      // Clicking inside the portaled popover keeps it open; Escape closes it and restores focus to trigger
+      fireEvent.mouseDown(within(popover).getByTestId('itable-filter-input'));
+      expect(screen.getByTestId('itable-sort-filter-popover')).toBeInTheDocument();
+
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(screen.queryByTestId('itable-sort-filter-popover')).toBeNull();
+      expect(document.activeElement).toBe(trigger);
+    } finally {
+      statusBar.remove();
+      Object.defineProperty(window, 'innerHeight', { writable: true, configurable: true, value: prevHeight });
+      Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: prevWidth });
+    }
+  });
+
   it('supports BaseBlockRenderer view switcher, columns picker, query editor & Kanban Add Card', async () => {
     const onCellSave = vi.fn().mockResolvedValue(undefined);
     const onCreateCard = vi.fn().mockResolvedValue(undefined);

@@ -1176,7 +1176,7 @@
 
 .mobile-keyboard-bar__done {
   width: var(--brulion-touch-target);
-  height: 42px;
+  height: var(--brulion-touch-target);
   padding: 0;
   background: transparent;
   color: var(--brulion-fg);
@@ -1618,6 +1618,12 @@ input[type='search']::-webkit-search-decoration {
 
 :root[data-mobile-shell='true'][data-android-ime='open'] .editor-autocomplete {
   bottom: calc(52px + var(--brulion-ime-bottom, 0px));
+}
+
+:root[data-mobile-shell='true'] .slash-menu__date-shortcut {
+  min-height: var(--brulion-touch-target);
+  padding: 0 var(--brulion-space-3);
+  font-size: var(--brulion-text-label);
 }
 
 :root[data-mobile-shell='true'] .editor-autocomplete__item {

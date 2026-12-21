@@ -547,12 +547,13 @@
 }
 
 .itb__col-popover {
-  position: absolute;
-  top: 36px;
-  right: var(--brulion-space-2);
+  position: fixed;
   display: grid;
   gap: var(--brulion-space-1);
   min-width: 230px;
+  max-width: calc(100vw - 16px);
+  overflow-y: auto;
+  z-index: var(--brulion-z-popover);
 }
 
 .itb__row--dragging {
