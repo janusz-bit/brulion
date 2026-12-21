@@ -137,6 +137,20 @@ describe('useItemContextMenu', () => {
     expect(screen.queryByTestId('menu')).toBeNull();
   });
 
+  it('lets touch pointerdown bubble to window so AppLock inactivity tracking still sees touches', () => {
+    const windowPointerDown = vi.fn();
+    window.addEventListener('pointerdown', windowPointerDown);
+    try {
+      render(<List />);
+      useLongPressTimers();
+      longPress(screen.getByTestId('row-a'), 50, 60);
+      expect(screen.getByTestId('menu')).toBeInTheDocument();
+      expect(windowPointerDown).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener('pointerdown', windowPointerDown);
+    }
+  });
+
   it('does not open on right-click, keyboard, or long press while a pointer drag is active', () => {
     document.documentElement.dataset.dndActive = 'true';
     try {

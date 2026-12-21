@@ -1,3 +1,4 @@
+import { StrictMode } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -730,5 +731,16 @@ describe('CalendarEventDialog initial mode (the calendar context menu)', () => {
       const confirm = within(dialog()).getByTestId('calendar-delete-confirm');
       expect(within(confirm).getByRole('button', { name: 'Cancel' })).toHaveFocus();
     });
+  });
+
+  it('focuses the close button in inspect mode under StrictMode', async () => {
+    render(
+      <StrictMode>
+        <CalendarEventDialog event={makeEvent({ id: 'e-strict' })} onClose={vi.fn()} />
+      </StrictMode>,
+    );
+    await waitFor(() =>
+      expect(within(dialog()).getByRole('button', { name: 'Close' })).toHaveFocus(),
+    );
   });
 });

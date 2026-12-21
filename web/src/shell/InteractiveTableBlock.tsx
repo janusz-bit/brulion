@@ -35,6 +35,7 @@ import { InlineMarkdown } from './InlineMarkdown';
 import {
   hasTextSelection,
   isContextMenuKey,
+  isLongPressEventClaimed,
   isPointerDragActive,
   keepsSystemContextMenu,
 } from './itemContextMenu';
@@ -807,7 +808,7 @@ export function InteractiveTableBlock({
                     data-testid={`itable-header-${hIdx}`}
                     {...press}
                     onPointerDown={(e) => {
-                      if (isPointerDragActive()) return;
+                      if (isPointerDragActive() || isLongPressEventClaimed(e.nativeEvent)) return;
                       press.onPointerDown(e);
                     }}
                     onContextMenu={(e) => {

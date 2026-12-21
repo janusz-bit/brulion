@@ -64,6 +64,22 @@ export function isPointerDragActive(): boolean {
   return typeof document !== 'undefined' && document.documentElement.dataset.dndActive === 'true';
 }
 
+const claimedLongPressEvents = new WeakSet<Event>();
+
+/**
+ * Mark a touch `pointerdown` native event as handled by an inner long-press surface without
+ * calling `stopPropagation()`, so bubble-phase window listeners (such as AppLock inactivity
+ * tracking in `AppShell.tsx`) still observe every touch while outer long-press wrappers skip it.
+ */
+export function claimLongPressEvent(nativeEvent: Event): void {
+  claimedLongPressEvents.add(nativeEvent);
+}
+
+/** True when an inner surface already started a long press for this `pointerdown` native event. */
+export function isLongPressEventClaimed(nativeEvent: Event): boolean {
+  return claimedLongPressEvents.has(nativeEvent);
+}
+
 /** Over an editable field or a selected piece of text the system's own menu stays. */
 export function keepsSystemContextMenu(target: EventTarget | null): boolean {
   return isEditableTarget(target) || hasTextSelection();
@@ -115,11 +131,18 @@ export function useItemContextMenu<T>(hasMenu: (item: T) => boolean = ALWAYS_HAS
         ...press,
         // A finger held in a text field is the system's (selection handles, its own menu).
         onPointerDown: (event) => {
-          if (isPointerDragActive() || isEditableTarget(event.target)) return;
-          // Stop touch pointerdown so an outer long-press ancestor (e.g. a table header wrapping a
-          // link) does not start a second timer and open two popups together.
+          if (
+            isPointerDragActive() ||
+            isEditableTarget(event.target) ||
+            isLongPressEventClaimed(event.nativeEvent)
+          ) {
+            return;
+          }
+          // Mark touch pointerdown as claimed without stopping propagation: bubble-phase window
+          // listeners (AppLock inactivity timer) keep seeing touches while outer long-press
+          // ancestors (such as a table header wrapping a link) skip starting a second timer.
           if (event.pointerType === 'touch') {
-            event.stopPropagation();
+            claimLongPressEvent(event.nativeEvent);
           }
           press.onPointerDown(event);
         },

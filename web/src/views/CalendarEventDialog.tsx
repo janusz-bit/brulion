@@ -150,7 +150,7 @@ export function CalendarEventDialog({
   const initialModeRef = useRef<CalendarEventDialogMode>(initialMode);
   initialModeRef.current = initialMode;
 
-  const hydrateFromEvent = useCallback((ev: ExternalCalendarEventDto): CalendarEventDialogMode => {
+  const hydrateFromEvent = useCallback((ev: ExternalCalendarEventDto) => {
     const mode = isCalendarEventWritable(ev) ? initialModeRef.current : 'inspect';
     setViewMode(mode === 'edit' ? 'edit' : 'inspect');
     setConfirmDelete(mode === 'confirm-delete');
@@ -208,10 +208,10 @@ export function CalendarEventDialog({
       nextRem,
       nextInv,
     });
-    return mode;
   }, []);
 
   const hydratedEventIdRef = useRef<string | null>(null);
+  const eventId = event?.id ?? null;
 
   useEffect(() => {
     if (!event) {
@@ -222,33 +222,25 @@ export function CalendarEventDialog({
     }
     if (hydratedEventIdRef.current !== event.id) {
       hydratedEventIdRef.current = event.id;
-      const mode = hydrateFromEvent(event);
-      const rafId = requestAnimationFrame(() => {
-        if (mode === 'edit') {
-          titleInputRef.current?.focus();
-        } else if (mode === 'confirm-delete') {
-          cancelDeleteBtnRef.current?.focus();
-        } else {
-          closeBtnRef.current?.focus();
-        }
-      });
-      return () => cancelAnimationFrame(rafId);
+      hydrateFromEvent(event);
     } else if (rsvpBusy === null) {
       setRsvpStatus(event.myStatus);
     }
   }, [event, hydrateFromEvent, rsvpBusy]);
 
   useEffect(() => {
-    if (viewMode === 'edit') {
-      requestAnimationFrame(() => titleInputRef.current?.focus());
-    }
-  }, [viewMode]);
-
-  useEffect(() => {
-    if (confirmDelete) {
-      requestAnimationFrame(() => cancelDeleteBtnRef.current?.focus());
-    }
-  }, [confirmDelete]);
+    if (!eventId) return;
+    const rafId = requestAnimationFrame(() => {
+      if (viewMode === 'edit') {
+        titleInputRef.current?.focus();
+      } else if (confirmDelete) {
+        cancelDeleteBtnRef.current?.focus();
+      } else {
+        closeBtnRef.current?.focus();
+      }
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [eventId, viewMode, confirmDelete]);
 
   const isDirty = useMemo(() => {
     if (viewMode !== 'edit') return false;
