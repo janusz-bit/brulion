@@ -10,6 +10,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -305,6 +306,34 @@ export function BasesMapView({
   const [dragging, setDragging] = useState(false);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const [stageSize, setStageSize] = useState<{ width: number; height: number }>(() => {
+    const winW = typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1200;
+    return {
+      width: Math.max(180, winW - 44),
+      height: winW <= 600 ? 310 : 480,
+    };
+  });
+
+  useLayoutEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setStageSize((prev) =>
+          Math.abs(prev.width - rect.width) < 0.5 && Math.abs(prev.height - rect.height) < 0.5
+            ? prev
+            : { width: rect.width, height: rect.height },
+        );
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
   const dragRef = useRef<{
     startClientX: number;
     startClientY: number;
@@ -630,6 +659,14 @@ export function BasesMapView({
               const isSelected = selectedPath === pin.row.path;
               const showLabel = visibleLabelPaths.has(pin.row.path);
               const pinScale = invScale * (isSelected ? 1.2 : 1);
+              const baseUnitPx = Math.max(
+                0.05,
+                Math.min(stageSize.width / MAP_WIDTH, stageSize.height / MAP_HEIGHT),
+              );
+              const hitRadius = Math.max(
+                22,
+                Math.ceil(22.5 / (baseUnitPx * (isSelected ? 1.2 : 1))),
+              );
               const coordLabel = formatCoordinates(pin.lat, pin.lon);
               const shortTitle =
                 pin.row.title.length > 18 ? `${pin.row.title.slice(0, 17)}…` : pin.row.title;
@@ -666,6 +703,7 @@ export function BasesMapView({
                     }
                   }}
                 >
+                  <circle cx={0} cy={-10} r={hitRadius} className="base-map__pin-hit" />
                   <circle cx={0} cy={-10} r={14} className="base-map__pin-halo" />
                   <path
                     d="M 0 0 C -5 -7 -8 -11 -8 -15 A 8 8 0 1 1 8 -15 C 8 -11 5 -7 0 0 Z"
