@@ -1257,13 +1257,14 @@
 
 .eo-sheet.date-chip-menu {
   width: 100%;
-  padding: 0 var(--brulion-space-4)
+  padding: 0 var(--brulion-space-2)
     calc(var(--brulion-space-4) + max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom)));
 }
 
 :root[data-mobile-shell='true'] .date-chip-menu__quick-btn,
 :root[data-mobile-shell='true'] .date-chip-menu__alarm,
-:root[data-mobile-shell='true'] .date-chip-menu__time-clear {
+:root[data-mobile-shell='true'] .date-chip-menu__time-clear,
+:root[data-mobile-shell='true'] .date-chip-menu__recur-chips .b-chip {
   min-width: var(--brulion-touch-target);
   min-height: var(--brulion-touch-target);
 }

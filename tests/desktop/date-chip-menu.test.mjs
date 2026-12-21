@@ -3,15 +3,17 @@
 // DateChipMenu in the real desktop app (desktop 1200×800 and phone width 412×915):
 // - Clicking a date chip opens `date-chip-menu`; pressing `Escape` immediately closes it and
 //   restores focus to the opener chip (`layoutHealth` has 0 `focus-lost` and 0 `clippedPopups`).
+// - Clicking `date-chip-remove` removes the date via RPC and moves focus onto a block control
+//   without `focus-lost`.
 // - At 412×915 with an editor block focused (`MobileKeyboardBar` visible), opening
 //   `date-chip-menu` renders full width (`>= 400 px`) above `MobileKeyboardBar`
-//   (`obscuredItems: []`, touch targets `>= 44 px`), and clicking `date-chip-done` commits drafts
-//   and restores focus cleanly.
+//   (`obscuredItems: []`, touch targets `>= 44 px` incl. recurrence chips), and clicking
+//   `date-chip-done` commits Polish recurrence text (`co 2 tygodnie w środę`) and restores focus.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, afterEach, test } from 'node:test';
-import { sleep, until, useApp } from './lib/app.mjs';
+import { until, useApp } from './lib/app.mjs';
 
 const session = useApp({ after, afterEach }, { setup: true });
 
@@ -48,13 +50,27 @@ async function findDueChip(app) {
   }, 'the due date chip button is rendered');
 }
 
-test('desktop 1200×800: Escape immediately closes DateChipMenu and restores focus without focus-lost', async () => {
+async function waitForFocusReturnSettle(app, prevCloses, expectedObjectName) {
+  return until(
+    async () => {
+      const state = await app.state();
+      if (state.openPopups.some((p) => p.objectName === 'date-chip-menu')) return null;
+      if (state.layoutHealth.checks.focusReturn.closes <= prevCloses) return null;
+      if (expectedObjectName && state.focusedItem?.objectName !== expectedObjectName) return null;
+      return state;
+    },
+    `focusReturn settles after closing date-chip-menu${expectedObjectName ? ` onto ${expectedObjectName}` : ''}`,
+    6_000,
+  );
+}
+
+test('desktop 1200×800: Escape restores focus to opener chip and Remove restores focus into block row without focus-lost', async () => {
   const app = await session.app();
   await openTestPage(app);
   await app.state(); // ensure focus tracker is running
 
   const chip = await findDueChip(app);
-  const beforeFocusStats = (await app.state()).layoutHealth.checks.focusReturn;
+  const beforeEscapeCloses = (await app.state()).layoutHealth.checks.focusReturn.closes;
 
   await app.click({ objectName: chip.objectName });
   await app.waitFor({ objectName: 'date-chip-menu' });
@@ -71,32 +87,50 @@ test('desktop 1200×800: Escape immediately closes DateChipMenu and restores foc
   );
 
   await app.key('Escape');
-  await until(
-    async () => !(await app.state()).openPopups.some((p) => p.objectName === 'date-chip-menu'),
-    'Escape closes date-chip-menu immediately',
-    4_000,
-  );
-  await sleep(600);
-
-  const afterClose = await app.state();
+  const afterEscape = await waitForFocusReturnSettle(app, beforeEscapeCloses, chip.objectName);
   assert.equal(
-    afterClose.focusedItem?.objectName,
+    afterEscape.focusedItem?.objectName,
     chip.objectName,
-    `expected focus back on ${chip.objectName}, got ${JSON.stringify(afterClose.focusedItem)}`,
+    `expected focus back on ${chip.objectName}, got ${JSON.stringify(afterEscape.focusedItem)}`,
   );
-  const focusLost = afterClose.layoutHealth.findings.filter((f) => f.kind === 'focus-lost');
   assert.deepEqual(
-    focusLost,
+    afterEscape.layoutHealth.findings.filter((f) => f.kind === 'focus-lost'),
     [],
-    `focus-lost findings after Escape: ${JSON.stringify(focusLost)}`,
+    `focus-lost findings after Escape: ${JSON.stringify(afterEscape.layoutHealth.findings)}`,
   );
+
+  // Reopen and remove the date chip via real RPC: async chip unmount must move focus to a block control.
+  const beforeRemoveCloses = afterEscape.layoutHealth.checks.focusReturn.closes;
+  await app.click({ objectName: chip.objectName });
+  await app.waitFor({ objectName: 'date-chip-menu' });
+  await app.click({ objectName: 'date-chip-remove' });
+
+  await until(async () => {
+    const text = await app.read(NOTE_FILE);
+    return !text.includes('2026-12-28') ? text : null;
+  }, 'Remove persists removal of the due date to disk');
+
+  const afterRemove = await until(async () => {
+    const state = await app.state();
+    if (state.openPopups.some((p) => p.objectName === 'date-chip-menu')) return null;
+    if (state.layoutHealth.checks.focusReturn.closes <= beforeRemoveCloses) return null;
+    if (await app.exists({ objectName: chip.objectName })) return null;
+    if (!state.focusedItem) return null;
+    return state;
+  }, 'Remove unmounts the chip and focuses a block fallback control', 8_000);
+
   assert.ok(
-    afterClose.layoutHealth.checks.focusReturn.closes > beforeFocusStats.closes,
-    'focusReturn tracker observed date-chip-menu closing',
+    afterRemove.focusedItem && afterRemove.focusedItem.objectName !== chip.objectName,
+    `expected fallback focus after Remove, got ${JSON.stringify(afterRemove.focusedItem)}`,
+  );
+  assert.deepEqual(
+    afterRemove.layoutHealth.findings.filter((f) => f.kind === 'focus-lost'),
+    [],
+    `focus-lost findings after Remove: ${JSON.stringify(afterRemove.layoutHealth.findings)}`,
   );
 });
 
-test('phone width 412×915: DateChipMenu spans full width (>= 400 px) above MobileKeyboardBar and Done restores focus', async () => {
+test('phone width 412×915: DateChipMenu spans full width (>= 400 px), meets 44 px targets, commits Polish recurrence on Done, and restores focus', async () => {
   let app = await session.app();
   app = await session.restart(['--size', '412x915']);
   const { window: win } = await app.state();
@@ -110,7 +144,7 @@ test('phone width 412×915: DateChipMenu spans full width (>= 400 px) above Mobi
   await app.waitFor({ objectName: 'mobile-keyboard-bar' });
 
   const chip = await findDueChip(app);
-  const beforeFocusStats = (await app.state()).layoutHealth.checks.focusReturn;
+  const beforeDoneCloses = (await app.state()).layoutHealth.checks.focusReturn.closes;
 
   await app.click({ objectName: chip.objectName });
   await app.waitFor({ objectName: 'date-chip-menu' });
@@ -123,18 +157,14 @@ test('phone width 412×915: DateChipMenu spans full width (>= 400 px) above Mobi
     `expected full-width sheet (>= 400 px) on 412 px viewport, got ${menuItem.geometry.width} px`,
   );
 
-  const [removeBtn] = await app.find({ objectName: 'date-chip-remove' });
-  const [doneBtn] = await app.find({ objectName: 'date-chip-done' });
-  assert.ok(removeBtn && !removeBtn.obscured, `date-chip-remove obscured: ${JSON.stringify(removeBtn)}`);
-  assert.ok(doneBtn && !doneBtn.obscured, `date-chip-done obscured: ${JSON.stringify(doneBtn)}`);
-  assert.ok(
-    removeBtn.geometry.height >= 44 && removeBtn.geometry.width >= 44,
-    `date-chip-remove touch target < 44 px: ${JSON.stringify(removeBtn.geometry)}`,
-  );
-  assert.ok(
-    doneBtn.geometry.height >= 44 && doneBtn.geometry.width >= 44,
-    `date-chip-done touch target < 44 px: ${JSON.stringify(doneBtn.geometry)}`,
-  );
+  for (const name of ['date-chip-remove', 'date-chip-done', 'date-chip-recur-daily']) {
+    const [control] = await app.find({ objectName: name });
+    assert.ok(control && !control.obscured, `${name} obscured: ${JSON.stringify(control)}`);
+    assert.ok(
+      control.geometry.height >= 44 && control.geometry.width >= 44,
+      `${name} touch target < 44 px: ${JSON.stringify(control.geometry)}`,
+    );
+  }
 
   const whileOpen = (await app.state()).layoutHealth;
   const popupHealth = whileOpen.popups.find((p) => p.objectName === 'date-chip-menu');
@@ -150,37 +180,26 @@ test('phone width 412×915: DateChipMenu spans full width (>= 400 px) above Mobi
     `unexpected clippedPopups on phone width: ${JSON.stringify(whileOpen.clippedPopups)}`,
   );
 
-  // Enter a Polish recurrence rule and close with Done: commits draft and restores focus cleanly.
+  // Enter a Polish recurrence rule and close with Done: commits draft (incl. diacritics) and restores focus.
   await app.click({ objectName: 'date-chip-recur-input' });
   await app.type('co 2 tygodnie w środę');
   await app.click({ objectName: 'date-chip-done' });
-  await until(
-    async () => !(await app.state()).openPopups.some((p) => p.objectName === 'date-chip-menu'),
-    'Done closes date-chip-menu',
-    4_000,
-  );
-  await sleep(600);
 
-  const afterDone = await app.state();
+  const afterDone = await waitForFocusReturnSettle(app, beforeDoneCloses, chip.objectName);
   assert.equal(
     afterDone.focusedItem?.objectName,
     chip.objectName,
     `expected focus back on ${chip.objectName} after Done, got ${JSON.stringify(afterDone.focusedItem)}`,
   );
-  const focusLost = afterDone.layoutHealth.findings.filter((f) => f.kind === 'focus-lost');
   assert.deepEqual(
-    focusLost,
+    afterDone.layoutHealth.findings.filter((f) => f.kind === 'focus-lost'),
     [],
-    `focus-lost findings after Done on phone width: ${JSON.stringify(focusLost)}`,
-  );
-  assert.ok(
-    afterDone.layoutHealth.checks.focusReturn.closes > beforeFocusStats.closes,
-    'focusReturn tracker observed date-chip-menu closing on phone width',
+    `focus-lost findings after Done on phone width: ${JSON.stringify(afterDone.layoutHealth.findings)}`,
   );
 
   const saved = await until(async () => {
     const text = await app.read(NOTE_FILE);
-    return text.includes('2026-12-28') && /🔁/.test(text) ? text : null;
-  }, 'the recurrence rule is saved to the note on disk');
-  assert.match(saved, /🔁/);
+    return text.includes('2026-12-28') && text.includes('co 2 tygodnie w środę') ? text : null;
+  }, 'the Polish recurrence rule "co 2 tygodnie w środę" is saved to the note on disk');
+  assert.match(saved, /🔁\s*co 2 tygodnie w środę/);
 });

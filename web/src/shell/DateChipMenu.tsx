@@ -14,17 +14,11 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type MutableRefObject,
 } from 'react';
-import { createPortal } from 'react-dom';
-import { Button, Chip } from '@/components';
-import { portalTarget } from '@/components/overlay/portalTarget';
-import { useViewportClampedPopover } from '@/components/overlay/useAnchoredPosition';
-import { useFocusReturn } from '@/components/overlay/useFocusReturn';
+import { Button, Chip, Popover } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import { useOverlay } from './overlayStack';
-import { recordQaMenu } from './qaCoverage';
-import { useViewport } from './useViewport';
 
 export type DateChipKind = 'due' | 'scheduled' | 'start' | 'reminder' | 'alarm';
 
@@ -46,30 +40,108 @@ export interface DateChipMenuProps {
   onClose: () => void;
 }
 
-const CONTAINED_KEYS = new Set([
-  'ArrowUp',
-  'ArrowDown',
-  'ArrowLeft',
-  'ArrowRight',
-  'Home',
-  'End',
-  'PageUp',
-  'PageDown',
-  'Enter',
-  'Backspace',
-  'Delete',
-]);
+const FALLBACK_SELECTORS = [
+  '.task-check-btn:not([disabled])',
+  '.block-bullet-btn:not([disabled])',
+  '.block-actions-btn:not([disabled])',
+  'button:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+] as const;
 
+const ASYNC_REMOVE_OBSERVER_MS = 2000;
+
+function isFocusLostOrInside(surface: HTMLElement | null): boolean {
+  const current = document.activeElement;
+  return (
+    current === null ||
+    current === document.body ||
+    (surface !== null && surface.contains(current)) ||
+    (current instanceof HTMLElement && !current.isConnected)
+  );
+}
+
+/**
+ * Moves focus to the highest-priority interactive control remaining in `blockRow` when removing
+ * a date chip unmounts the trigger button that opened this menu.
+ */
 function focusFallbackInBlock(blockRow: HTMLElement | null): boolean {
   if (!blockRow || !blockRow.isConnected) return false;
-  const fallback = blockRow.querySelector<HTMLElement>(
-    '.task-check-btn:not([disabled]), .block-bullet-btn:not([disabled]), .block-actions-btn:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])',
-  );
-  if (fallback) {
-    fallback.focus({ preventScroll: true });
-    return true;
+  for (const selector of FALLBACK_SELECTORS) {
+    const fallback = blockRow.querySelector<HTMLElement>(selector);
+    if (fallback) {
+      fallback.focus({ preventScroll: true });
+      return true;
+    }
   }
   return false;
+}
+
+/**
+ * Mounted as the sibling right before `<Popover>` so its layout effect runs BEFORE `<Popover>`
+ * moves focus into the surface, capturing the opener chip and enclosing block row for the Remove
+ * unmount fallback (both synchronous unmounts in tests and asynchronous RPC unmounts in the app).
+ */
+function CaptureDateChipOpener({
+  open,
+  surfaceRef,
+  removedRef,
+}: {
+  open: boolean;
+  surfaceRef: MutableRefObject<HTMLDivElement | null>;
+  removedRef: MutableRefObject<boolean>;
+}) {
+  const activeObserverRef = useRef<{ observer: MutationObserver; timer: number } | null>(null);
+  const stopObserver = () => {
+    if (!activeObserverRef.current) return;
+    activeObserverRef.current.observer.disconnect();
+    window.clearTimeout(activeObserverRef.current.timer);
+    activeObserverRef.current = null;
+  };
+
+  useEffect(() => stopObserver, []);
+
+  useLayoutEffect(() => {
+    if (!open || typeof document === 'undefined') return;
+    stopObserver();
+
+    removedRef.current = false;
+    const surface = surfaceRef.current;
+    const active = document.activeElement;
+    const opener =
+      active instanceof HTMLElement && active !== document.body && !surface?.contains(active)
+        ? active
+        : null;
+    const blockRow = opener?.closest<HTMLElement>('[data-block-id]') ?? null;
+
+    return () => {
+      const wasRemoved = removedRef.current;
+      removedRef.current = false;
+      if (!wasRemoved || !blockRow) return;
+
+      if (!opener || !opener.isConnected) {
+        if (isFocusLostOrInside(surfaceRef.current)) {
+          focusFallbackInBlock(blockRow);
+        }
+        return;
+      }
+
+      if (typeof MutationObserver !== 'undefined') {
+        const observer = new MutationObserver(() => {
+          if (!opener.isConnected) {
+            stopObserver();
+            if (isFocusLostOrInside(surfaceRef.current)) {
+              focusFallbackInBlock(blockRow);
+            }
+          }
+        });
+        observer.observe(blockRow, { childList: true, subtree: true });
+        const timer = window.setTimeout(stopObserver, ASYNC_REMOVE_OBSERVER_MS);
+        activeObserverRef.current = { observer, timer };
+      }
+    };
+  }, [open, surfaceRef, removedRef]);
+
+  return null;
 }
 
 function addLocalDays(iso: string, days: number): string {
@@ -145,12 +217,10 @@ export function DateChipMenu({
   onClose,
 }: DateChipMenuProps) {
   const { t } = useI18n();
-  const viewport = useViewport();
-  const isMobile = viewport.usesPill;
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  const openerRef = useRef<HTMLElement | null>(null);
-  const openerBlockRowRef = useRef<HTMLElement | null>(null);
   const removedRef = useRef(false);
+  const openRef = useRef(open);
+  openRef.current = open;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
@@ -162,92 +232,6 @@ export function DateChipMenu({
   // stops the date or the time from being changed.
   const [recurrenceEdited, setRecurrenceEdited] = useState(false);
   const commitDraftsRef = useRef<() => void>(() => {});
-  const style = useViewportClampedPopover(dialogRef, anchor, open && !isMobile, {
-    width: 292,
-    height: 420,
-  });
-
-  useOverlay(open, {
-    blocking: false,
-    onEscape: () => {
-      onCloseRef.current();
-      return true;
-    },
-  });
-
-  useAndroidBackHandler(open, BACK_PRIORITY.POPOVER, () => {
-    onCloseRef.current();
-    return true;
-  });
-
-  // Record the focused trigger BEFORE moving focus inside the dialog so closing restores it.
-  useFocusReturn(open, dialogRef);
-
-  useLayoutEffect(() => {
-    if (!open || typeof document === 'undefined') return;
-    recordQaMenu('date-chip-menu');
-    removedRef.current = false;
-    const surface = dialogRef.current;
-    const active = document.activeElement;
-    const opener =
-      active instanceof HTMLElement && active !== document.body && !surface?.contains(active)
-        ? active
-        : null;
-    openerRef.current = opener;
-    openerBlockRowRef.current = opener?.closest<HTMLElement>('[data-block-id]') ?? null;
-
-    if (surface && !surface.contains(active)) {
-      const first = surface.querySelector<HTMLElement>(
-        'button:not([disabled]), input:not([disabled]):not([type="hidden"])',
-      );
-      if (first) {
-        first.focus({ preventScroll: true });
-      } else {
-        surface.focus({ preventScroll: true });
-      }
-    }
-
-    return () => {
-      const savedOpener = openerRef.current;
-      const savedBlockRow = openerBlockRowRef.current;
-      const wasRemoved = removedRef.current;
-      openerRef.current = null;
-      openerBlockRowRef.current = null;
-      removedRef.current = false;
-
-      if (!wasRemoved || !savedBlockRow) return;
-      if (!savedOpener || !savedOpener.isConnected) {
-        const current = document.activeElement;
-        if (
-          current === null ||
-          current === document.body ||
-          (current instanceof HTMLElement && !current.isConnected)
-        ) {
-          focusFallbackInBlock(savedBlockRow);
-        }
-        return;
-      }
-      if (typeof MutationObserver !== 'undefined') {
-        let timer = 0;
-        const observer = new MutationObserver(() => {
-          if (!savedOpener.isConnected) {
-            observer.disconnect();
-            window.clearTimeout(timer);
-            const current = document.activeElement;
-            if (
-              current === null ||
-              current === document.body ||
-              (current instanceof HTMLElement && !current.isConnected)
-            ) {
-              focusFallbackInBlock(savedBlockRow);
-            }
-          }
-        });
-        observer.observe(savedBlockRow, { childList: true, subtree: true });
-        timer = window.setTimeout(() => observer.disconnect(), 600);
-      }
-    };
-  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -258,51 +242,24 @@ export function DateChipMenu({
     setRecurrenceEdited(false);
   }, [open, value.date, value.time, value.alarm, value.recurrence, kind, todayIso]);
 
-  useEffect(() => {
-    if (!open) return;
-    let dismissed = false;
-    const dismissWithDrafts = () => {
-      if (dismissed) return;
-      dismissed = true;
-      commitDraftsRef.current();
+  // Registered in the parent so it sits above Popover's own non-blocking Escape entry on the
+  // overlay stack: Escape (including events dispatched straight on `window`) cancels without
+  // committing unfinished drafts, while outside presses, focus-out, and Done commit drafts first.
+  useOverlay(open, {
+    blocking: false,
+    onEscape: () => {
+      if (!openRef.current) return false;
+      openRef.current = false;
       onCloseRef.current();
-    };
-    const onOutsidePress = (event: Event) => {
-      const target = event.target;
-      if (target instanceof Node && dialogRef.current && !dialogRef.current.contains(target)) {
-        // A press outside keeps what the fields hold, as Done does.
-        dismissWithDrafts();
-      }
-    };
-    const onFocusIn = (event: FocusEvent) => {
-      const target = event.target;
-      if (
-        target instanceof Node &&
-        target !== document.body &&
-        dialogRef.current &&
-        !dialogRef.current.contains(target)
-      ) {
-        dismissWithDrafts();
-      }
-    };
-    window.addEventListener('pointerdown', onOutsidePress, true);
-    window.addEventListener('mousedown', onOutsidePress, true);
-    document.addEventListener('focusin', onFocusIn, true);
-    return () => {
-      window.removeEventListener('pointerdown', onOutsidePress, true);
-      window.removeEventListener('mousedown', onOutsidePress, true);
-      document.removeEventListener('focusin', onFocusIn, true);
-    };
-  }, [open]);
+      return true;
+    },
+  });
 
   const tomorrowIso = useMemo(() => addLocalDays(todayIso, 1), [todayIso]);
   const nextWeekIso = useMemo(() => addLocalDays(todayIso, 7), [todayIso]);
 
   const recurrenceTrimmed = recurrence.trim();
   const recurrenceInvalid = recurrenceEdited && !isValidRecurrenceRule(recurrenceTrimmed);
-
-  if (!open) return null;
-
   const isReminderKind = kind === 'reminder' || kind === 'alarm';
 
   // The fields are drafts: a value is written when it is complete and the field is left (blur,
@@ -347,6 +304,32 @@ export function DateChipMenu({
   };
 
   commitDraftsRef.current = commitDrafts;
+
+  const handlePopoverClose = () => {
+    if (!openRef.current) return;
+    openRef.current = false;
+    commitDraftsRef.current();
+    onClose();
+  };
+
+  const handlePopoverKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (!openRef.current) return;
+      openRef.current = false;
+      onClose();
+      return;
+    }
+    // Windows AltGr reports ctrlKey + altKey; contain typed diacritics so they never bubble
+    // through the portal to the underlying outliner.
+    if (event.getModifierState?.('AltGraph')) {
+      event.stopPropagation();
+      return;
+    }
+    if (!event.ctrlKey && !event.metaKey && !event.altKey && Array.from(event.key).length === 1) {
+      event.stopPropagation();
+    }
+  };
 
   const onFieldKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
@@ -399,235 +382,205 @@ export function DateChipMenu({
     }
   };
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-      return;
-    }
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
-    if (CONTAINED_KEYS.has(event.key) || event.key.length === 1) {
-      event.stopPropagation();
-    }
-  };
-
-  const content = (
-    // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a dialog or alert handles its own keys (Escape, Tab, Enter); eslint-plugin-jsx-a11y allows key handlers on them by default, oxlint does not
-    <div
-      ref={dialogRef}
-      className={isMobile ? 'eo-sheet date-chip-menu' : 'eo-popover date-chip-menu'}
-      role="dialog"
-      aria-label={t('dateChipMenuAria', { kind: kindLabel() })}
-      tabIndex={-1}
-      data-testid="date-chip-menu"
-      data-kind={kind}
-      style={style}
-      onKeyDown={handleKeyDown}
-    >
-      {isMobile ? <div className="eo-sheet__grabber" aria-hidden="true" /> : null}
-
-      <div className="date-chip-menu__head">
-        <span className="date-chip-menu__head-kind">
-          {kindIcon()}
-          <span>{kindLabel()}</span>
-        </span>
-        <span className="date-chip-menu__head-value">
-          {date}
-          {time ? ` ${time}` : ''}
-        </span>
-      </div>
-
-      <div className="date-chip-menu__quick">
-        <button
-          type="button"
-          className="date-chip-menu__quick-btn"
-          data-testid="date-chip-today"
-          onClick={() => commit({ date: todayIso })}
-        >
-          <span>{t('dateChipToday')}</span>
-          <span className="date-chip-menu__quick-date">{todayIso}</span>
-        </button>
-        <button
-          type="button"
-          className="date-chip-menu__quick-btn"
-          data-testid="date-chip-tomorrow"
-          onClick={() => commit({ date: tomorrowIso })}
-        >
-          <span>{t('dateChipTomorrow')}</span>
-          <span className="date-chip-menu__quick-date">{tomorrowIso}</span>
-        </button>
-        <button
-          type="button"
-          className="date-chip-menu__quick-btn"
-          data-testid="date-chip-next-week"
-          onClick={() => commit({ date: nextWeekIso })}
-        >
-          <span>{t('dateChipNextWeek')}</span>
-          <span className="date-chip-menu__quick-date">{nextWeekIso}</span>
-        </button>
-      </div>
-
-      <div className="date-chip-menu__fields">
-        <label className="date-chip-menu__field">
-          <span className="date-chip-menu__field-label">{t('dateChipDateLabel')}</span>
-          <input
-            type="date"
-            className="b-field"
-            value={date}
-            data-testid="date-chip-date"
-            onChange={(e) => setDate(e.target.value)}
-            onBlur={commitDrafts}
-            onKeyDown={onFieldKeyDown}
-          />
-        </label>
-
-        <label className="date-chip-menu__field">
-          <span className="date-chip-menu__field-label">
-            <span>{t('dateChipTimeLabel')}</span>
-            {!isReminderKind && time ? (
-              <button
-                type="button"
-                className="date-chip-menu__time-clear"
-                data-testid="date-chip-time-clear"
-                onClick={(e) => {
-                  e.preventDefault();
-                  commit({ time: '' });
-                }}
-              >
-                {t('dateChipTimeClear')}
-              </button>
-            ) : null}
+  return (
+    <>
+      <CaptureDateChipOpener open={open} surfaceRef={dialogRef} removedRef={removedRef} />
+      <Popover
+        open={open}
+        onClose={handlePopoverClose}
+        anchor={anchor}
+        aria-label={t('dateChipMenuAria', { kind: kindLabel() })}
+        phone="sheet"
+        look="editor"
+        className="date-chip-menu"
+        testId="date-chip-menu"
+        qaName="date-chip-menu"
+        estimatedSize={{ width: 292, height: 420 }}
+        surfaceRef={dialogRef}
+        onKeyDown={handlePopoverKeyDown}
+      >
+        <div className="date-chip-menu__head" data-kind={kind}>
+          <span className="date-chip-menu__head-kind">
+            {kindIcon()}
+            <span>{kindLabel()}</span>
           </span>
-          <input
-            type="time"
-            className="b-field"
-            value={time}
-            required={isReminderKind}
-            data-testid="date-chip-time"
-            onChange={(e) => setTime(e.target.value)}
-            onBlur={commitDrafts}
-            onKeyDown={onFieldKeyDown}
-          />
-        </label>
-      </div>
-
-      {isReminderKind ? (
-        <button
-          type="button"
-          role="switch"
-          aria-checked={alarm}
-          aria-label={t('dateChipAlarmLabel')}
-          className="date-chip-menu__alarm"
-          data-testid="date-chip-alarm-toggle"
-          onClick={() => commit({ alarm: !alarm })}
-        >
-          <div>
-            <div className="date-chip-menu__alarm-title">
-              <span>{t('dateChipAlarmLabel')}</span>
-              <BellRing size={14} className="eo-menu__hint" aria-hidden="true" />
-            </div>
-            <div className="date-chip-menu__alarm-desc">{t('dateChipAlarmDesc')}</div>
-          </div>
-          <span className="date-chip-menu__switch" aria-hidden="true" />
-        </button>
-      ) : null}
-
-      <div className="date-chip-menu__recur">
-        <span className="date-chip-menu__field-label">{t('dateChipRecurLabel')}</span>
-        <div className="date-chip-menu__recur-chips">
-          {RECURRENCE_PRESETS.map((preset) => {
-            const pressed = recurrenceTrimmed.toLowerCase() === preset.rule;
-            return (
-              <Chip
-                key={preset.id}
-                kind={pressed ? 'tag' : 'neutral'}
-                ariaPressed={pressed}
-                data-testid={`date-chip-recur-${preset.id}`}
-                onClick={() => {
-                  setRecurrenceEdited(false);
-                  commit({ recurrence: pressed ? '' : preset.rule }, false);
-                }}
-              >
-                {presetLabel(preset.id)}
-              </Chip>
-            );
-          })}
+          <span className="date-chip-menu__head-value">
+            {date}
+            {time ? ` ${time}` : ''}
+          </span>
         </div>
-        <input
-          type="text"
-          className="b-field"
-          value={recurrence}
-          placeholder={t('dateChipRecurPlaceholder')}
-          aria-invalid={recurrenceInvalid || undefined}
-          data-testid="date-chip-recur-input"
-          onChange={(e) => {
-            setRecurrence(e.target.value);
-            setRecurrenceEdited(true);
-          }}
-          onBlur={commitDrafts}
-          onKeyDown={onFieldKeyDown}
-        />
-        {recurrenceInvalid ? (
-          <div className="date-chip-menu__recur-error" role="alert" data-testid="date-chip-recur-error">
-            <AlertCircle size={13} aria-hidden="true" />
-            <span>{t('dateChipRecurInvalid')}</span>
-          </div>
+
+        <div className="date-chip-menu__quick">
+          <button
+            type="button"
+            className="date-chip-menu__quick-btn"
+            data-testid="date-chip-today"
+            onClick={() => commit({ date: todayIso })}
+          >
+            <span>{t('dateChipToday')}</span>
+            <span className="date-chip-menu__quick-date">{todayIso}</span>
+          </button>
+          <button
+            type="button"
+            className="date-chip-menu__quick-btn"
+            data-testid="date-chip-tomorrow"
+            onClick={() => commit({ date: tomorrowIso })}
+          >
+            <span>{t('dateChipTomorrow')}</span>
+            <span className="date-chip-menu__quick-date">{tomorrowIso}</span>
+          </button>
+          <button
+            type="button"
+            className="date-chip-menu__quick-btn"
+            data-testid="date-chip-next-week"
+            onClick={() => commit({ date: nextWeekIso })}
+          >
+            <span>{t('dateChipNextWeek')}</span>
+            <span className="date-chip-menu__quick-date">{nextWeekIso}</span>
+          </button>
+        </div>
+
+        <div className="date-chip-menu__fields">
+          <label className="date-chip-menu__field">
+            <span className="date-chip-menu__field-label">{t('dateChipDateLabel')}</span>
+            <input
+              type="date"
+              className="b-field"
+              value={date}
+              data-testid="date-chip-date"
+              onChange={(e) => setDate(e.target.value)}
+              onBlur={commitDrafts}
+              onKeyDown={onFieldKeyDown}
+            />
+          </label>
+
+          <label className="date-chip-menu__field">
+            <span className="date-chip-menu__field-label">
+              <span>{t('dateChipTimeLabel')}</span>
+              {!isReminderKind && time ? (
+                <button
+                  type="button"
+                  className="date-chip-menu__time-clear"
+                  data-testid="date-chip-time-clear"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    commit({ time: '' });
+                  }}
+                >
+                  {t('dateChipTimeClear')}
+                </button>
+              ) : null}
+            </span>
+            <input
+              type="time"
+              className="b-field"
+              value={time}
+              required={isReminderKind}
+              data-testid="date-chip-time"
+              onChange={(e) => setTime(e.target.value)}
+              onBlur={commitDrafts}
+              onKeyDown={onFieldKeyDown}
+            />
+          </label>
+        </div>
+
+        {isReminderKind ? (
+          <button
+            type="button"
+            role="switch"
+            aria-checked={alarm}
+            aria-label={t('dateChipAlarmLabel')}
+            className="date-chip-menu__alarm"
+            data-testid="date-chip-alarm-toggle"
+            onClick={() => commit({ alarm: !alarm })}
+          >
+            <div>
+              <div className="date-chip-menu__alarm-title">
+                <span>{t('dateChipAlarmLabel')}</span>
+                <BellRing size={14} className="eo-menu__hint" aria-hidden="true" />
+              </div>
+              <div className="date-chip-menu__alarm-desc">{t('dateChipAlarmDesc')}</div>
+            </div>
+            <span className="date-chip-menu__switch" aria-hidden="true" />
+          </button>
         ) : null}
-      </div>
 
-      <div className="date-chip-menu__footer">
-        <button
-          type="button"
-          className="eo-menu__item eo-menu__item--danger"
-          style={{ width: 'auto' }}
-          data-testid="date-chip-remove"
-          onClick={() => {
-            removedRef.current = true;
-            onRemove();
-            onClose();
-          }}
-        >
-          <span className="eo-menu__icon" aria-hidden="true">
-            <Trash2 size={15} />
-          </span>
-          <span>{t('dateChipRemove')}</span>
-        </button>
+        <div className="date-chip-menu__recur">
+          <span className="date-chip-menu__field-label">{t('dateChipRecurLabel')}</span>
+          <div className="date-chip-menu__recur-chips">
+            {RECURRENCE_PRESETS.map((preset) => {
+              const pressed = recurrenceTrimmed.toLowerCase() === preset.rule;
+              return (
+                <Chip
+                  key={preset.id}
+                  kind={pressed ? 'tag' : 'neutral'}
+                  ariaPressed={pressed}
+                  data-testid={`date-chip-recur-${preset.id}`}
+                  onClick={() => {
+                    setRecurrenceEdited(false);
+                    commit({ recurrence: pressed ? '' : preset.rule }, false);
+                  }}
+                >
+                  {presetLabel(preset.id)}
+                </Chip>
+              );
+            })}
+          </div>
+          <input
+            type="text"
+            className="b-field"
+            value={recurrence}
+            placeholder={t('dateChipRecurPlaceholder')}
+            aria-invalid={recurrenceInvalid || undefined}
+            data-testid="date-chip-recur-input"
+            onChange={(e) => {
+              setRecurrence(e.target.value);
+              setRecurrenceEdited(true);
+            }}
+            onBlur={commitDrafts}
+            onKeyDown={onFieldKeyDown}
+          />
+          {recurrenceInvalid ? (
+            <div className="date-chip-menu__recur-error" role="alert" data-testid="date-chip-recur-error">
+              <AlertCircle size={13} aria-hidden="true" />
+              <span>{t('dateChipRecurInvalid')}</span>
+            </div>
+          ) : null}
+        </div>
 
-        <Button
-          variant="secondary"
-          size="sm"
-          data-testid="date-chip-done"
-          onClick={() => {
-            commitDrafts();
-            onClose();
-          }}
-        >
-          {t('dateChipDone')}
-        </Button>
-      </div>
-    </div>
+        <div className="date-chip-menu__footer">
+          <button
+            type="button"
+            className="eo-menu__item eo-menu__item--danger"
+            style={{ width: 'auto' }}
+            data-testid="date-chip-remove"
+            onClick={() => {
+              openRef.current = false;
+              removedRef.current = true;
+              onRemove();
+              onClose();
+            }}
+          >
+            <span className="eo-menu__icon" aria-hidden="true">
+              <Trash2 size={15} />
+            </span>
+            <span>{t('dateChipRemove')}</span>
+          </button>
+
+          <Button
+            variant="secondary"
+            size="sm"
+            data-testid="date-chip-done"
+            onClick={() => {
+              openRef.current = false;
+              commitDrafts();
+              onClose();
+            }}
+          >
+            {t('dateChipDone')}
+          </Button>
+        </div>
+      </Popover>
+    </>
   );
-
-  const node = isMobile ? (
-    <div
-      role="presentation"
-      className="eo-sheet-backdrop"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          commitDrafts();
-          onClose();
-        }
-      }}
-    >
-      {content}
-    </div>
-  ) : (
-    content
-  );
-
-  const target = portalTarget(
-    openerRef.current ?? (typeof document !== 'undefined' ? document.activeElement : null),
-  );
-  return target ? createPortal(node, target) : node;
 }

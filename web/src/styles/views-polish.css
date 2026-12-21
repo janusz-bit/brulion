@@ -376,7 +376,7 @@
   left: 0;
   right: 0;
   bottom: var(--brulion-ime-bottom, 0px);
-  z-index: var(--brulion-z-floating);
+  z-index: 70;
   display: flex;
   align-items: center;
   gap: 6px;

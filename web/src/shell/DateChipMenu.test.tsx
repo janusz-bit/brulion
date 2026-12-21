@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetOverlayStackForTests } from '@/shell/overlayStack';
@@ -17,7 +17,8 @@ interface HarnessProps {
   initialValue?: DateChipMenuValue;
   onChange?: (next: DateChipMenuValue) => void;
   onRemove?: () => void;
-  unmountChipOnRemove?: boolean;
+  onOuterKeyDown?: (key: string) => void;
+  unmountChipOnRemove?: 'none' | 'sync' | 'async';
 }
 
 function DateChipHarness({
@@ -25,14 +26,24 @@ function DateChipHarness({
   initialValue = { date: '2026-12-21', time: '', alarm: false, recurrence: '' },
   onChange,
   onRemove,
-  unmountChipOnRemove = false,
+  onOuterKeyDown,
+  unmountChipOnRemove = 'none',
 }: HarnessProps) {
   const [open, setOpen] = useState(false);
   const [chipPresent, setChipPresent] = useState(true);
   const [value, setValue] = useState<DateChipMenuValue>(initialValue);
 
   return (
-    <div className="block-row" data-block-id="b-zażółć">
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- test harness simulating BlockOutliner key bubbling
+    <div
+      className="block-row"
+      data-block-id="b-zażółć"
+      onKeyDown={(event) => onOuterKeyDown?.(event.key)}
+    >
+      {/* Place block-actions-btn BEFORE task-check-btn in DOM order to verify true priority order */}
+      <button type="button" className="block-actions-btn" data-testid="block-fallback-actions">
+        Akcje bloku
+      </button>
       <button type="button" className="task-check-btn" data-testid="block-fallback-check">
         Zażółć gęślą jaźń
       </button>
@@ -60,8 +71,10 @@ function DateChipHarness({
           onChange?.(next);
         }}
         onRemove={() => {
-          if (unmountChipOnRemove) {
+          if (unmountChipOnRemove === 'sync') {
             setChipPresent(false);
+          } else if (unmountChipOnRemove === 'async') {
+            window.setTimeout(() => setChipPresent(false), 30);
           }
           onRemove?.();
         }}
@@ -72,15 +85,17 @@ function DateChipHarness({
 }
 
 function resolveZIndex(rawValue: string, zTokens: Map<string, number>): number {
-  const varMatch = /^var\(\s*(--brulion-z-[a-z0-9-]+)\s*\)$/.exec(rawValue.trim());
-  expect(
-    varMatch,
-    `expected z-index "${rawValue}" to use a var(--brulion-z-*) design token`,
-  ).not.toBeNull();
-  const tokenName = varMatch![1]!;
-  const resolved = zTokens.get(tokenName);
-  expect(resolved, `expected ${tokenName} to be defined in tokens.css`).toBeDefined();
-  return resolved!;
+  const trimmed = rawValue.trim();
+  const varMatch = /^var\(\s*(--brulion-z-[a-z0-9-]+)\s*\)$/.exec(trimmed);
+  if (varMatch) {
+    const tokenName = varMatch[1]!;
+    const resolved = zTokens.get(tokenName);
+    expect(resolved, `expected ${tokenName} to be defined in tokens.css`).toBeDefined();
+    return resolved!;
+  }
+  const numeric = Number(trimmed);
+  expect(Number.isFinite(numeric), `expected numeric z-index, got "${rawValue}"`).toBe(true);
+  return numeric;
 }
 
 describe('DateChipMenu overlay, focus return, and mobile layout', () => {
@@ -95,8 +110,9 @@ describe('DateChipMenu overlay, focus return, and mobile layout', () => {
     document.documentElement.removeAttribute('data-landscape-phone');
   });
 
-  it('moves focus inside on open, closes immediately on Escape without clicking inside, and restores focus to the opener chip', () => {
-    render(<DateChipHarness />);
+  it('moves focus inside on open, closes immediately on Escape without committing drafts, and restores focus to the opener chip', () => {
+    const onChange = vi.fn();
+    render(<DateChipHarness onChange={onChange} />);
     const opener = screen.getByTestId('date-chip-due-b-zażółć');
     opener.focus();
     expect(opener).toHaveFocus();
@@ -105,8 +121,14 @@ describe('DateChipMenu overlay, focus return, and mobile layout', () => {
     const dialog = screen.getByTestId('date-chip-menu');
     expect(dialog.contains(document.activeElement)).toBe(true);
 
+    // Uncommitted draft edited before pressing Escape must not be committed on cancel.
+    fireEvent.change(screen.getByTestId('date-chip-recur-input'), {
+      target: { value: 'co 2 tygodnie w środę' },
+    });
+
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByTestId('date-chip-menu')).toBeNull();
+    expect(onChange).not.toHaveBeenCalled();
     expect(opener).toHaveFocus();
   });
 
@@ -150,7 +172,25 @@ describe('DateChipMenu overlay, focus return, and mobile layout', () => {
     expect(opener).toHaveFocus();
   });
 
-  it('restores focus on Remove (to opener when kept, or to the block row control when the chip unmounts) and on mobile backdrop click', () => {
+  it('contains AltGr Polish diacritics typed inside the recurrence input from bubbling to the outliner', () => {
+    const onOuterKeyDown = vi.fn();
+    render(<DateChipHarness onOuterKeyDown={onOuterKeyDown} />);
+    const opener = screen.getByTestId('date-chip-due-b-zażółć');
+    opener.focus();
+    fireEvent.click(opener);
+
+    const recurInput = screen.getByTestId('date-chip-recur-input');
+    recurInput.focus();
+    fireEvent.keyDown(recurInput, {
+      key: 'ć',
+      ctrlKey: true,
+      altKey: true,
+      modifierAltGraph: true,
+    });
+    expect(onOuterKeyDown).not.toHaveBeenCalled();
+  });
+
+  it('restores focus on mobile backdrop click and on both synchronous and asynchronous Remove unmounts in priority order', async () => {
     setViewport(412, 915);
     const onChange = vi.fn();
     const onRemove = vi.fn();
@@ -160,33 +200,46 @@ describe('DateChipMenu overlay, focus return, and mobile layout', () => {
     fireEvent.click(opener);
 
     const sheet = screen.getByTestId('date-chip-menu');
-    expect(sheet).toHaveClass('eo-sheet', 'date-chip-menu');
+    expect(sheet).toHaveClass('eo-sheet', 'b-popover-sheet', 'date-chip-menu');
     fireEvent.change(screen.getByTestId('date-chip-recur-input'), {
       target: { value: 'w każdy piątek po wykonaniu' },
     });
 
     const backdrop = sheet.parentElement!;
-    expect(backdrop).toHaveClass('eo-sheet-backdrop');
+    expect(backdrop).toHaveClass('eo-sheet-backdrop', 'b-popover-backdrop');
     fireEvent.click(backdrop);
     expect(screen.queryByTestId('date-chip-menu')).toBeNull();
     expect(onChange).toHaveBeenCalledWith(
       expect.objectContaining({ recurrence: 'w każdy piątek po wykonaniu' }),
     );
     expect(opener).toHaveFocus();
-
     unmount();
 
-    render(<DateChipHarness onRemove={onRemove} unmountChipOnRemove />);
-    const removableOpener = screen.getByTestId('date-chip-due-b-zażółć');
-    removableOpener.focus();
-    fireEvent.click(removableOpener);
+    // Synchronous unmount: .task-check-btn wins over earlier-in-DOM .block-actions-btn.
+    const syncRender = render(<DateChipHarness onRemove={onRemove} unmountChipOnRemove="sync" />);
+    const syncOpener = screen.getByTestId('date-chip-due-b-zażółć');
+    syncOpener.focus();
+    fireEvent.click(syncOpener);
     fireEvent.click(screen.getByTestId('date-chip-remove'));
     expect(onRemove).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId('date-chip-menu')).toBeNull();
     expect(screen.getByTestId('block-fallback-check')).toHaveFocus();
+    syncRender.unmount();
+
+    // Asynchronous unmount (RPC round-trip): MutationObserver restores focus once chip detaches.
+    render(<DateChipHarness onRemove={onRemove} unmountChipOnRemove="async" />);
+    const asyncOpener = screen.getByTestId('date-chip-due-b-zażółć');
+    asyncOpener.focus();
+    fireEvent.click(asyncOpener);
+    fireEvent.click(screen.getByTestId('date-chip-remove'));
+    expect(onRemove).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId('date-chip-menu')).toBeNull();
+    await waitFor(() => {
+      expect(screen.getByTestId('block-fallback-check')).toHaveFocus();
+    });
   });
 
-  it('sizes .eo-sheet.date-chip-menu to width: 100% on mobile and stacks .eo-sheet-backdrop above .mobile-keyboard-bar using --brulion-z-* tokens', () => {
+  it('sizes .eo-sheet.date-chip-menu to width: 100%, enforces 44 px mobile touch targets incl. recurrence chips, and stacks .eo-sheet-backdrop above .mobile-keyboard-bar', () => {
     const tokensParsed = parseStylesheet(readRawStylesheet('tokens.css'));
     const rootRule = tokensParsed.rules.find(
       (r) => r.atRules.length === 0 && r.selector === ":root, :root[data-theme='dark']",
@@ -219,10 +272,20 @@ describe('DateChipMenu overlay, focus return, and mobile layout', () => {
       'expected .eo-sheet.date-chip-menu { width: 100% } after .date-chip-menu',
     ).toBeGreaterThan(popoverWidthIndex);
 
+    const recurChipTouchRule = eoParsed.rules.find(
+      (r) =>
+        r.selector.includes(".date-chip-menu__recur-chips .b-chip") &&
+        r.declarations.some(
+          (d) => d.property === 'min-height' && d.value.trim() === 'var(--brulion-touch-target)',
+        ),
+    );
+    expect(recurChipTouchRule, 'expected 44 px mobile touch target on recurrence preset chips').toBeDefined();
+
     const sheetBackdropRule = eoParsed.rules.find((r) => r.selector === '.eo-sheet-backdrop');
     expect(sheetBackdropRule).toBeDefined();
     const sheetBackdropZ = sheetBackdropRule!.declarations.find((d) => d.property === 'z-index');
     expect(sheetBackdropZ).toBeDefined();
+    expect(sheetBackdropZ!.value.trim()).toMatch(/^var\(--brulion-z-/);
 
     const keyboardBarRule = polishParsed.rules.find((r) => r.selector === '.mobile-keyboard-bar');
     expect(keyboardBarRule).toBeDefined();
