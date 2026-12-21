@@ -244,6 +244,8 @@
 .m10a-banner > svg { flex-shrink: 0; margin-top: 2px; color: var(--brulion-fg-muted); }
 .m10a-banner--error { background: var(--brulion-danger-bg); }
 .m10a-banner--error > svg { color: var(--brulion-danger-text); }
+.m10a-banner--danger { background: var(--brulion-danger-bg); color: var(--brulion-danger-text); }
+.m10a-banner--danger > svg { color: var(--brulion-danger-text); }
 .m10a-banner--info { background: var(--brulion-info-bg); }
 .m10a-banner--info > svg { color: var(--brulion-info-text); }
 .m10a-banner__actions { display: flex; gap: var(--brulion-space-2); margin-left: auto; flex-shrink: 0; }
@@ -887,10 +889,10 @@
   .cide-hunk__actions .m10a-iconbtn,
   .cide-thread__actions .m10a-iconbtn,
   .ink-dock__submode .m10a-iconbtn { --m10a-btn: 40px; }
-  .m10a-menu__item { min-height: 44px; }
+  .m10a-menu__item { min-height: var(--brulion-touch-target); }
   .pdfv-outline__row,
   .cide-picker__row,
-  .cide-search__match { min-height: 44px; }
+  .cide-search__match { min-height: var(--brulion-touch-target); }
   .ink-sel__handle,
   .ink-sel__rotate { stroke-width: 2; }
 }

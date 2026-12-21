@@ -285,7 +285,7 @@
 }
 .gym-catalog__row-btn {
   width: 100%;
-  min-height: 48px;
+  min-height: var(--brulion-touch-target-comfortable);
   border: 0;
   background: transparent;
   padding: var(--brulion-space-2) var(--brulion-space-3);
@@ -499,8 +499,8 @@
 }
 @media (pointer: coarse) {
   .gym-exercise__media-toggle {
-    min-width: 44px;
-    min-height: 44px;
+    min-width: var(--brulion-touch-target);
+    min-height: var(--brulion-touch-target);
   }
 }
 .gym-catalog__chips {

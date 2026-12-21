@@ -553,7 +553,7 @@ textarea,
 .b-modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 90;
+  z-index: var(--brulion-z-modal);
   display: flex;
   align-items: flex-start;
   justify-content: center;
@@ -663,7 +663,7 @@ input[type='radio'] {
   position: fixed;
   right: var(--brulion-space-4);
   bottom: 38px;
-  z-index: 95;
+  z-index: var(--brulion-z-toast);
   display: flex;
   flex-direction: column;
   gap: var(--brulion-space-2);
@@ -843,7 +843,7 @@ input[type='radio'] {
   position: fixed;
   right: var(--brulion-space-4);
   bottom: var(--brulion-space-4);
-  z-index: 40;
+  z-index: var(--brulion-z-floating);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1555,7 +1555,7 @@ input[type='radio'] {
   position: fixed;
   top: 12px;
   right: 14px;
-  z-index: 40;
+  z-index: var(--brulion-z-floating);
 }
 
 /* Inspector (Layer 2, 300px) */
@@ -1864,7 +1864,7 @@ input[type='radio'] {
   align-items: center;
   gap: 16px;
   width: 100%;
-  min-height: 48px;
+  min-height: var(--brulion-touch-target-comfortable);
   padding: 0 12px;
   border-radius: var(--brulion-radius-md);
   color: var(--brulion-fg);
@@ -1956,7 +1956,7 @@ input[type='radio'] {
   height: 40px;
   border-radius: var(--brulion-radius-full);
   background: var(--brulion-border-strong);
-  z-index: 40;
+  z-index: var(--brulion-z-floating);
 }
 
 /* --- Note / Journal Reading Column & Live Margin --------------------------------------------- */
@@ -2450,8 +2450,8 @@ button.inline-link,
 
 @media (max-width: 899px) {
   .task-check-btn {
-    width: 44px;
-    height: 44px;
+    width: var(--brulion-touch-target);
+    height: var(--brulion-touch-target);
     margin: -8px 0 -8px -10px;
   }
 }
@@ -2936,7 +2936,7 @@ button.inline-link,
   font-family: var(--brulion-font-ui);
   font-size: var(--brulion-text-body);
   line-height: 1.5;
-  min-height: 44px;
+  min-height: var(--brulion-touch-target);
 }
 
 .agents-composer__foot {
@@ -4783,7 +4783,7 @@ input[type='checkbox'].b-switch:focus-visible {
   gap: 10px;
   min-width: 0;
   flex: 1;
-  min-height: 44px;
+  min-height: var(--brulion-touch-target);
   padding: 0 8px 0 0;
   border-radius: var(--brulion-radius-md);
   font-weight: 600;
@@ -5521,7 +5521,7 @@ input[type='checkbox'].b-switch:focus-visible {
 .lock-overlay {
   position: fixed;
   inset: 0;
-  z-index: 120;
+  z-index: var(--brulion-z-lock);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -5631,7 +5631,7 @@ input[type='checkbox'].b-switch:focus-visible {
 .notif-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 85;
+  z-index: var(--brulion-z-overlay);
   background: transparent;
 }
 
@@ -9276,7 +9276,7 @@ input[type='checkbox'].b-switch:focus-visible {
 
 @media (max-width: 720px) {
   .acp-input {
-    min-height: 44px;
+    min-height: var(--brulion-touch-target);
     padding: 10px 12px;
   }
   .acp-field,
@@ -9286,7 +9286,7 @@ input[type='checkbox'].b-switch:focus-visible {
     flex: 1 1 100%;
   }
   .acp-devices__actions .b-btn {
-    min-height: 44px;
+    min-height: var(--brulion-touch-target);
   }
 }
 
@@ -11148,7 +11148,7 @@ input[type='checkbox'].b-switch:focus-visible {
 .recovery-screen {
   position: fixed;
   inset: 0;
-  z-index: 2000;
+  z-index: var(--brulion-z-system);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -11195,13 +11195,13 @@ input[type='checkbox'].b-switch:focus-visible {
 
 :root[data-mobile-shell='true'] .render-error .b-btn,
 :root[data-mobile-shell='true'] .recovery-screen .b-btn {
-  min-height: 44px;
+  min-height: var(--brulion-touch-target);
 }
 
 @media (pointer: coarse) {
   .render-error .b-btn,
   .recovery-screen .b-btn {
-    min-height: 44px;
+    min-height: var(--brulion-touch-target);
   }
 }
 
@@ -11349,25 +11349,25 @@ input[type='checkbox'].b-switch:focus-visible {
 :root[data-mobile-shell='true'] .bv-grid-bar__btn {
   flex-direction: column;
   gap: 2px;
-  min-height: 48px;
-  min-width: 44px;
+  min-height: var(--brulion-touch-target-comfortable);
+  min-width: var(--brulion-touch-target);
   padding: 0 var(--brulion-space-2);
   border-radius: var(--brulion-radius-lg);
   font-size: var(--brulion-text-meta);
 }
 
 :root[data-mobile-shell='true'] .bv-grid-bar__btn--icon {
-  width: 44px;
+  width: var(--brulion-touch-target);
   padding: 0;
 }
 
 @media (pointer: coarse) {
   .bv-grid-bar__btn {
-    min-height: 44px;
+    min-height: var(--brulion-touch-target);
   }
 
   .bv-grid-bar__btn--icon {
-    width: 44px;
+    width: var(--brulion-touch-target);
   }
 }
 
@@ -11515,6 +11515,6 @@ input[type='checkbox'].b-switch:focus-visible {
 
   .wp-save-banner__actions .b-btn {
     justify-content: center;
-    min-height: 44px;
+    min-height: var(--brulion-touch-target);
   }
 }

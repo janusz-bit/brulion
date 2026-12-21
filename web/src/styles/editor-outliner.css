@@ -483,7 +483,7 @@
 .block-bulk-bar {
   position: sticky;
   bottom: var(--brulion-space-4);
-  z-index: 20;
+  z-index: var(--brulion-z-sticky);
   margin: var(--brulion-space-3) auto 0;
   width: max-content;
   max-width: calc(100% - 32px);
@@ -1873,7 +1873,7 @@
 /* ── Mobile shell overrides ───────────────────────────────────────────────── */
 
 :root[data-mobile-shell='true'] .eo-menu__item {
-  min-height: 44px;
+  min-height: var(--brulion-touch-target);
 }
 
 :root[data-mobile-shell='true'] .eo-sheet.block-menu .eo-menu__item {
@@ -1890,8 +1890,8 @@
   position: absolute;
   right: 0;
   top: 2px;
-  width: 44px;
-  height: 44px;
+  width: var(--brulion-touch-target);
+  height: var(--brulion-touch-target);
   opacity: 0;
 }
 
@@ -1926,8 +1926,8 @@
     position: absolute;
     right: 0;
     top: 2px;
-    width: 44px;
-    height: 44px;
+    width: var(--brulion-touch-target);
+    height: var(--brulion-touch-target);
     opacity: 0;
   }
 
@@ -1956,8 +1956,8 @@
 }
 
 :root[data-mobile-shell='true'] .block-bulk-bar__btn {
-  min-width: 44px;
-  height: 44px;
+  min-width: var(--brulion-touch-target);
+  height: var(--brulion-touch-target);
   padding: 0 10px;
   justify-content: center;
 }

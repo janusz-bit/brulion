@@ -1191,7 +1191,7 @@
 }
 
 :root[data-mobile-shell='true'] .intro__footer .b-btn {
-  min-height: 44px;
+  min-height: var(--brulion-touch-target);
 }
 
 :root[data-mobile-shell='true'] .intro-primary-kbd {
@@ -1526,7 +1526,7 @@
 }
 
 .tray-day {
-  height: 48px;
+  height: var(--brulion-touch-target-comfortable);
   display: flex;
   flex-direction: column;
   align-items: center;

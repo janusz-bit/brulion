@@ -196,6 +196,21 @@
   --brulion-statusbar-height: 26px;
   --brulion-measure: 680px;
 
+  /* Touch targets (DESIGN.md "Touch targets") */
+  --brulion-touch-target: 44px;
+  --brulion-touch-target-comfortable: 48px;
+
+  /* Stacking levels (DESIGN.md "Stacking") */
+  --brulion-z-raised: 1;
+  --brulion-z-sticky: 20;
+  --brulion-z-floating: 40;
+  --brulion-z-popover: 60;
+  --brulion-z-overlay: 85;
+  --brulion-z-modal: 90;
+  --brulion-z-toast: 95;
+  --brulion-z-lock: 120;
+  --brulion-z-system: 2000;
+
   /* Motion */
   --brulion-duration-instant: 70ms;
   --brulion-duration-fast: 120ms;

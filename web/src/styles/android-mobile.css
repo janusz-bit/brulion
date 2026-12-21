@@ -24,8 +24,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 44px;
+  width: var(--brulion-touch-target);
+  height: var(--brulion-touch-target);
   flex-shrink: 0;
   border-radius: var(--brulion-radius-full);
 }
@@ -64,7 +64,7 @@
 
 .mobile-appbar__back-btn {
   width: 40px;
-  height: 44px;
+  height: var(--brulion-touch-target);
   flex-shrink: 0;
   color: var(--brulion-fg-muted);
 }
@@ -313,7 +313,7 @@
 
 .mobile-pill__item {
   height: auto;
-  min-height: 48px;
+  min-height: var(--brulion-touch-target-comfortable);
   padding: 4px 2px;
   gap: 2px;
   transition:
@@ -433,7 +433,7 @@
 }
 
 .mobile-drawer__place {
-  min-height: 48px;
+  min-height: var(--brulion-touch-target-comfortable);
   gap: 14px;
   padding: 8px 12px;
   border-radius: var(--brulion-radius-lg);
@@ -588,7 +588,7 @@
   gap: 10px;
   width: 100%;
   min-width: 0;
-  min-height: 44px;
+  min-height: var(--brulion-touch-target);
   padding: 6px 10px;
   border-radius: var(--brulion-radius-lg);
   color: var(--brulion-fg);
@@ -869,7 +869,7 @@
 .page-mobile-sheet-scrim {
   position: fixed;
   inset: 0;
-  z-index: 85;
+  z-index: var(--brulion-z-overlay);
   background: var(--brulion-scrim-drawer);
   display: flex;
   align-items: flex-end;
@@ -999,7 +999,7 @@
   align-items: center;
   gap: 14px;
   width: 100%;
-  min-height: 48px;
+  min-height: var(--brulion-touch-target-comfortable);
   padding: 10px 12px;
   border-radius: var(--brulion-radius-lg);
   color: var(--brulion-fg);
@@ -1168,7 +1168,7 @@
 }
 
 .mobile-keyboard-bar__done {
-  width: 44px;
+  width: var(--brulion-touch-target);
   height: 42px;
   padding: 0;
   background: transparent;
@@ -1293,8 +1293,8 @@ input[type='search']::-webkit-search-decoration {
 
 /* Keep 44×44 touch targets on phones even in landscape (> 899px CSS width) */
 :root[data-mobile-shell='true'] .task-check-btn {
-  width: 44px;
-  height: 44px;
+  width: var(--brulion-touch-target);
+  height: var(--brulion-touch-target);
   margin: -8px 0 -8px -10px;
 }
 
@@ -1373,7 +1373,7 @@ input[type='search']::-webkit-search-decoration {
 }
 
 :root[data-mobile-shell='true'] .search-bar__input {
-  min-height: 44px;
+  min-height: var(--brulion-touch-target);
   border-radius: var(--brulion-radius-md);
   font-size: var(--brulion-text-transcript);
 }
@@ -1712,7 +1712,7 @@ input[type='search']::-webkit-search-decoration {
 }
 
 :root[data-mobile-shell='true'] .palette-row {
-  min-height: 48px;
+  min-height: var(--brulion-touch-target-comfortable);
   padding: 10px 12px;
   align-items: center;
 }
@@ -1839,7 +1839,7 @@ input[type='search']::-webkit-search-decoration {
 :root[data-mobile-shell='true'] .vault-create-form__actions .b-btn {
   width: 100%;
   justify-content: center;
-  min-height: 44px;
+  min-height: var(--brulion-touch-target);
 }
 
 :root[data-mobile-shell='true'] .vault-row {
@@ -1857,8 +1857,8 @@ input[type='search']::-webkit-search-decoration {
 }
 
 :root[data-mobile-shell='true'] .vault-row__delete-btn {
-  width: 44px;
-  height: 44px;
+  width: var(--brulion-touch-target);
+  height: var(--brulion-touch-target);
 }
 
 :root[data-mobile-shell='true'] .vault-docs-card {
@@ -1879,7 +1879,7 @@ input[type='search']::-webkit-search-decoration {
 :root[data-mobile-shell='true'] .vault-delete-confirm__actions .b-btn {
   width: 100%;
   justify-content: center;
-  min-height: 44px;
+  min-height: var(--brulion-touch-target);
 }
 
 :root[data-mobile-shell='true'] .docs-vault-banner {
@@ -1971,20 +1971,20 @@ input[type='search']::-webkit-search-decoration {
 /* Settings → Reminders mobile touch layout & anti-overflow rules */
 
 :root[data-mobile-shell='true'] .settings-layout--mobile .settings-stepper .b-btn--icon {
-  min-width: 44px;
-  min-height: 44px;
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
 }
 
 :root[data-mobile-shell='true'] .settings-layout--mobile .settings-sound-row__detail select.b-field,
 :root[data-mobile-shell='true'] .settings-layout--mobile .settings-sound-row__detail .b-btn {
   width: 100%;
   max-width: 100%;
-  min-height: 44px;
+  min-height: var(--brulion-touch-target);
 }
 
 :root[data-mobile-shell='true'] .settings-layout--mobile .settings-reminder-item .b-btn--icon {
-  min-width: 44px;
-  min-height: 44px;
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
 }
 
 :root[data-mobile-shell='true'] .settings-layout--mobile .settings-reminders-test-actions {
@@ -1996,7 +1996,7 @@ input[type='search']::-webkit-search-decoration {
 :root[data-mobile-shell='true'] .settings-layout--mobile .settings-reminders-test-actions .b-btn {
   flex: 1 1 0;
   white-space: normal;
-  min-height: 44px;
+  min-height: var(--brulion-touch-target);
 }
 
 /* ==========================================================================
@@ -2023,7 +2023,7 @@ input[type='search']::-webkit-search-decoration {
 }
 
 :root[data-mobile-shell='true'] .caldav-account__actions .b-btn {
-  min-height: 44px;
+  min-height: var(--brulion-touch-target);
 }
 
 /* ==========================================================================
@@ -2282,7 +2282,7 @@ input[type='search']::-webkit-search-decoration {
   min-width: 0;
   justify-content: center;
   padding: 0 6px;
-  min-height: 44px;
+  min-height: var(--brulion-touch-target);
   overflow: hidden;
   text-overflow: ellipsis;
 }

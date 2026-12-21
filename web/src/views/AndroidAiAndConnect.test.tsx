@@ -455,7 +455,7 @@ describe('Android Agents view: Connect to computer discoverability and real API 
     expect(agentsCss).toMatch(/max-height:[^;]*var\(--brulion-ime-bottom/);
 
     const settingsCss = readStylesheet('views/SettingsView.css');
-    expect(settingsCss).toMatch(/\.ai-provider-seg \.b-segmented__item\s*\{[^}]*min-height:\s*44px/);
-    expect(settingsCss).toMatch(/\.ai-model-preset\s*\{[^}]*min-height:\s*44px/);
+    expect(settingsCss).toMatch(/\.ai-provider-seg \.b-segmented__item\s*\{[^}]*min-height:\s*var\(--brulion-touch-target\)/);
+    expect(settingsCss).toMatch(/\.ai-model-preset\s*\{[^}]*min-height:\s*var\(--brulion-touch-target\)/);
   });
 });

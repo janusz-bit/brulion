@@ -237,7 +237,7 @@ button.logs-row__main:hover {
 :root[data-mobile-shell='true'] .logs-row__main {
   grid-template-columns: auto auto 1fr 20px;
   row-gap: 2px;
-  min-height: 48px;
+  min-height: var(--brulion-touch-target-comfortable);
 }
 :root[data-mobile-shell='true'] .logs-row__msg {
   grid-column: 1 / -1;

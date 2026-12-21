@@ -1,0 +1,180 @@
+{
+  "_rule": "Counts of raw values per stylesheet of web/src/styles. A count may only fall: lower the entry in the change that removes the raw value (the test prints the entry), delete an entry whose counts are all 0, never raise one and never add one. When a change moves rules from one stylesheet to another, the count moves with them and the totals do not rise.",
+  "files": {
+    "agents-unified.css": {
+      "fontSizePx": 27,
+      "zIndex": 0,
+      "touchTargetPx": 3
+    },
+    "ai-speech-media.css": {
+      "fontSizePx": 0,
+      "zIndex": 11,
+      "touchTargetPx": 5
+    },
+    "android-mobile.css": {
+      "fontSizePx": 0,
+      "zIndex": 2,
+      "touchTargetPx": 1
+    },
+    "android-platform.css": {
+      "fontSizePx": 0,
+      "zIndex": 1,
+      "touchTargetPx": 2
+    },
+    "app.css": {
+      "fontSizePx": 34,
+      "zIndex": 14,
+      "touchTargetPx": 4
+    },
+    "automation-macros-plugins.css": {
+      "fontSizePx": 0,
+      "zIndex": 1,
+      "touchTargetPx": 1
+    },
+    "desktop-platform.css": {
+      "fontSizePx": 1,
+      "zIndex": 3,
+      "touchTargetPx": 5
+    },
+    "editor-outliner.css": {
+      "fontSizePx": 0,
+      "zIndex": 10,
+      "touchTargetPx": 1
+    },
+    "io-publish-qr-clipper.css": {
+      "fontSizePx": 0,
+      "zIndex": 0,
+      "touchTargetPx": 3
+    },
+    "nocny2-clean.css": {
+      "fontSizePx": 0,
+      "zIndex": 3,
+      "touchTargetPx": 0
+    },
+    "pdf-gym-polish.css": {
+      "fontSizePx": 0,
+      "zIndex": 1,
+      "touchTargetPx": 0
+    },
+    "productivity-suite.css": {
+      "fontSizePx": 9,
+      "zIndex": 1,
+      "touchTargetPx": 1
+    },
+    "rich-blocks-views.css": {
+      "fontSizePx": 1,
+      "zIndex": 13,
+      "touchTargetPx": 4
+    },
+    "settings-parity.css": {
+      "fontSizePx": 0,
+      "zIndex": 0,
+      "touchTargetPx": 3
+    },
+    "sync-backups-merge.css": {
+      "fontSizePx": 0,
+      "zIndex": 1,
+      "touchTargetPx": 2
+    },
+    "views/AgentMarkdown.css": {
+      "fontSizePx": 1,
+      "zIndex": 0,
+      "touchTargetPx": 2
+    },
+    "views/AgentsView.css": {
+      "fontSizePx": 39,
+      "zIndex": 9,
+      "touchTargetPx": 19
+    },
+    "views/BasesMapView.css": {
+      "fontSizePx": 2,
+      "zIndex": 1,
+      "touchTargetPx": 1
+    },
+    "views/CalendarView.css": {
+      "fontSizePx": 1,
+      "zIndex": 6,
+      "touchTargetPx": 0
+    },
+    "views/CanvasView.css": {
+      "fontSizePx": 1,
+      "zIndex": 4,
+      "touchTargetPx": 1
+    },
+    "views/FlashcardsView.css": {
+      "fontSizePx": 5,
+      "zIndex": 0,
+      "touchTargetPx": 1
+    },
+    "views/GlobalReplaceModal.css": {
+      "fontSizePx": 1,
+      "zIndex": 0,
+      "touchTargetPx": 0
+    },
+    "views/GymView.css": {
+      "fontSizePx": 6,
+      "zIndex": 1,
+      "touchTargetPx": 2
+    },
+    "views/HabitsView.css": {
+      "fontSizePx": 8,
+      "zIndex": 0,
+      "touchTargetPx": 0
+    },
+    "views/InkControls.css": {
+      "fontSizePx": 0,
+      "zIndex": 2,
+      "touchTargetPx": 1
+    },
+    "views/PdfViewer.css": {
+      "fontSizePx": 0,
+      "zIndex": 2,
+      "touchTargetPx": 0
+    },
+    "views/RemoteThreadCanvas.css": {
+      "fontSizePx": 61,
+      "zIndex": 3,
+      "touchTargetPx": 8
+    },
+    "views/ScanView.css": {
+      "fontSizePx": 0,
+      "zIndex": 2,
+      "touchTargetPx": 0
+    },
+    "views/SettingsView.css": {
+      "fontSizePx": 1,
+      "zIndex": 3,
+      "touchTargetPx": 9
+    },
+    "views-parity-m10a.css": {
+      "fontSizePx": 0,
+      "zIndex": 9,
+      "touchTargetPx": 0
+    },
+    "views-polish.css": {
+      "fontSizePx": 1,
+      "zIndex": 12,
+      "touchTargetPx": 2
+    }
+  },
+  "mediaWidths": [
+    "max-width: 380px",
+    "max-width: 520px",
+    "max-width: 560px",
+    "max-width: 600px",
+    "max-width: 639px",
+    "max-width: 640px",
+    "max-width: 680px",
+    "max-width: 720px",
+    "max-width: 760px",
+    "max-width: 767px",
+    "max-width: 860px",
+    "max-width: 879px",
+    "max-width: 900px",
+    "max-width: 980px",
+    "max-width: 1099px",
+    "max-width: 1100px",
+    "min-width: 721px",
+    "min-width: 1100px"
+  ]
+}

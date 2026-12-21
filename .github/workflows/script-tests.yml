@@ -13,6 +13,8 @@
 #   - tests/scripts/tst_agent_skills.py: agent skills' frontmatter, .claude/skills and instruction
 #     symlinks, CLAUDE.md size and routing, and every brulion-cli app command, path, workflow and
 #     --object-name testid named in the skills;
+#   - tests/scripts/tst_design_tokens.py: DESIGN.md, web/src/styles/tokens.css and the palette of
+#     rust/crates/brulion-app-ui agree, and DESIGN.md names only carriers that exist;
 #   - tests/scripts/tst_recursion_audit.py: scripts/recursion-audit.py static recursion/stack-budget
 #     audit for untrusted-input parser crates and scripts/recursion-audit-allowlist.txt;
 #   - tests/scripts/tst_devloop.sh: scripts/devloop.sh isolated verification gate;
@@ -40,6 +42,15 @@ on:
       - web/src/rpc/protocol.generated.ts
       - web/src/store/appStore.ts
       - web/src/shell/AppShell.tsx
+      - DESIGN.md
+      - web/src/styles/tokens.css
+      - web/src/styles/theme.ts
+      - web/src/shell/useViewport.ts
+      - web/src/components/**
+      - rust/crates/brulion-app-ui/**
+      - rust/crates/brulion-app-terminal/tests/view.rs
+      - rust/crates/brulion-codefiles/src/highlight.rs
+      - rust/crates/brulion-app-settings/src/appsettings.rs
       - scripts/mobile-qa-sweep.mjs
       - scripts/desktop-qa-sweep.mjs
       - tests/android/**
@@ -75,6 +86,15 @@ on:
       - web/src/rpc/protocol.generated.ts
       - web/src/store/appStore.ts
       - web/src/shell/AppShell.tsx
+      - DESIGN.md
+      - web/src/styles/tokens.css
+      - web/src/styles/theme.ts
+      - web/src/shell/useViewport.ts
+      - web/src/components/**
+      - rust/crates/brulion-app-ui/**
+      - rust/crates/brulion-app-terminal/tests/view.rs
+      - rust/crates/brulion-codefiles/src/highlight.rs
+      - rust/crates/brulion-app-settings/src/appsettings.rs
       - scripts/mobile-qa-sweep.mjs
       - scripts/desktop-qa-sweep.mjs
       - tests/android/**
@@ -138,6 +158,9 @@ jobs:
 
       - name: Static recursion audit (tst_recursion_audit.py)
         run: python3 tests/scripts/tst_recursion_audit.py
+
+      - name: Design tokens cross-check (tst_design_tokens.py)
+        run: python3 tests/scripts/tst_design_tokens.py
 
       - name: Devloop gate script (tst_devloop.sh)
         run: bash tests/scripts/tst_devloop.sh

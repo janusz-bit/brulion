@@ -455,7 +455,7 @@
   display: flex;
   align-items: center;
   gap: var(--brulion-space-3);
-  min-height: 44px;
+  min-height: var(--brulion-touch-target);
   padding: var(--brulion-space-2) var(--brulion-space-3);
   border: 1px solid var(--brulion-border);
   border-radius: var(--brulion-radius-md);
@@ -614,15 +614,15 @@
 :root[data-mobile-shell='true'] .b-modal.m9b-approval { height: auto; max-height: 92dvh; }
 :root[data-mobile-shell='true'] .m9b-macro-item,
 :root[data-mobile-shell='true'] .m9b-choice,
-:root[data-mobile-shell='true'] .m9b-template-row { min-height: 48px; }
+:root[data-mobile-shell='true'] .m9b-template-row { min-height: var(--brulion-touch-target-comfortable); }
 :root[data-mobile-shell='true'] .m9b-contrib { min-height: 52px; }
 :root[data-mobile-shell='true'] .m9b-var,
-:root[data-mobile-shell='true'] .m9b-approve-btn { height: 44px; padding-inline: var(--brulion-space-4); }
-:root[data-mobile-shell='true'] .m9b-stepper__btn { width: 44px; height: 44px; }
+:root[data-mobile-shell='true'] .m9b-approve-btn { height: var(--brulion-touch-target); padding-inline: var(--brulion-space-4); }
+:root[data-mobile-shell='true'] .m9b-stepper__btn { width: var(--brulion-touch-target); height: var(--brulion-touch-target); }
 :root[data-mobile-shell='true'] .m9b-stepper__input,
 :root[data-mobile-shell='true'] .m9b-form .b-field,
-:root[data-mobile-shell='true'] .m9b-server .b-field { min-height: 44px; }
-:root[data-mobile-shell='true'] .editor-autocomplete__manage { bottom: 0; min-height: 44px; font-size: var(--brulion-text-body); }
+:root[data-mobile-shell='true'] .m9b-server .b-field { min-height: var(--brulion-touch-target); }
+:root[data-mobile-shell='true'] .editor-autocomplete__manage { bottom: 0; min-height: var(--brulion-touch-target); font-size: var(--brulion-text-body); }
 
 /* ── 11. Reduced motion ──────────────────────────────────────────────────── */
 :root[data-reduce-motion='true'] .m9b-var,

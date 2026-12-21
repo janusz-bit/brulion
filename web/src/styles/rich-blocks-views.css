@@ -66,7 +66,7 @@
 
 .rbv-popover {
   position: relative;
-  z-index: 60;
+  z-index: var(--brulion-z-popover);
   background: var(--brulion-bg-elevated2);
   border: 1px solid var(--brulion-border-subtle);
   border-radius: var(--brulion-radius-md);
@@ -2191,8 +2191,8 @@
 }
 
 :root[data-mobile-shell='true'] .rbv-icon-btn {
-  width: 44px;
-  height: 44px;
+  width: var(--brulion-touch-target);
+  height: var(--brulion-touch-target);
 }
 
 :root[data-mobile-shell='true'] .irb {
@@ -2260,7 +2260,7 @@
 }
 
 :root[data-mobile-shell='true'] .tp-input {
-  height: 44px;
+  height: var(--brulion-touch-target);
 }
 
 :root[data-mobile-shell='true'] .tp-row__remove {
@@ -2324,7 +2324,7 @@
 }
 
 :root[data-mobile-shell='true'] .ap-row {
-  min-height: 48px;
+  min-height: var(--brulion-touch-target-comfortable);
 }
 
 :root[data-mobile-shell='true'] .ap-bulk {
@@ -2337,7 +2337,7 @@
 }
 
 :root[data-mobile-shell='true'] .tg-node__row {
-  min-height: 48px;
+  min-height: var(--brulion-touch-target-comfortable);
 }
 
 :root[data-mobile-shell='true'] .tg-node__rename {

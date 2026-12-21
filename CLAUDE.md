@@ -41,6 +41,7 @@ Read before changing code:
 * `DESIGN.md` (the design system "Nocny 2": tokens, type, layout, components and their states;
   normative for every value), `PRODUCT.md` (who Brulion is for, its principles) and
   `docs/REDESIGN.md` (screens and flows).
+* `.claude/rules/design.md` — which component, token and layout band to use, with each rule's test.
 * `docs/UX-BENCHMARK.md` — the task-based UX benchmark against Obsidian and T3 Code
   (`scripts/ux-bench/run-round.sh`), its rubric, each round's scores and Brulion's ranked gaps.
 * `docs/CODE.md` — Code mode (projects and AI agents' threads, as in T3 Code), with

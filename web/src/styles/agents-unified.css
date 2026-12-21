@@ -102,7 +102,7 @@
   position: absolute;
   top: calc(100% + 6px);
   left: 0;
-  z-index: 60;
+  z-index: var(--brulion-z-popover);
   min-width: 244px;
   max-height: min(70vh, 520px);
   overflow-y: auto;
@@ -603,7 +603,7 @@
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
-  z-index: 60;
+  z-index: var(--brulion-z-popover);
   width: 316px;
   display: flex;
   flex-direction: column;
@@ -1214,8 +1214,8 @@
 
   .agents-layout.agents-unified .agents-mobile-bar__new-btn,
   :root[data-mobile-shell='true'] .agents-layout.agents-unified.agents-layout--mobile .agents-mobile-bar__new-btn {
-    min-width: 44px;
-    min-height: 44px;
+    min-width: var(--brulion-touch-target);
+    min-height: var(--brulion-touch-target);
     flex-shrink: 0;
   }
 
@@ -1252,7 +1252,7 @@
     .b-segmented__item {
     width: 100%;
     min-width: 0;
-    min-height: 44px;
+    min-height: var(--brulion-touch-target);
     justify-content: center;
     padding: 6px 8px;
     gap: 5px;

@@ -21,3 +21,20 @@ export function readStylesheet(name: string): string {
   }
   return parts.join('\n');
 }
+
+/** Every stylesheet of src/styles as a name relative to it ('app.css', 'views/AgentsView.css'), sorted. */
+export function listStylesheets(): string[] {
+  const rootFiles = readdirSync(STYLES)
+    .filter((f) => f.endsWith('.css'))
+    .sort();
+  const viewFiles = readdirSync(VIEWS)
+    .filter((f) => f.endsWith('.css'))
+    .sort()
+    .map((f) => `views/${f}`);
+  return [...rootFiles, ...viewFiles].sort();
+}
+
+/** The file itself, without the lazy views' sections readStylesheet() adds. */
+export function readRawStylesheet(name: string): string {
+  return readFileSync(resolve(STYLES, name), 'utf8');
+}
