@@ -144,28 +144,6 @@
     },
     {
       "kind": "focus-lost",
-      "platform": "any",
-      "surface": "*",
-      "objectName": "block-actions-*",
-      "max": 1,
-      "theme": "any",
-      "rule": "DESIGN.md Do's and Don'ts: the focus ring visible on every control (the focus comes back)",
-      "reason": "Closing block-menu leaves the focus on the page body instead of returning it to its opener block-actions-* (a keyboard user is dropped at the page's top); a first harvest of the probe on 2026-12-21, the fix belongs in the overlay primitives work (focus return on useOverlay).",
-      "since": "2026-12-21"
-    },
-    {
-      "kind": "focus-lost",
-      "platform": "any",
-      "surface": "*",
-      "objectName": "journal-jump-btn",
-      "max": 1,
-      "theme": "any",
-      "rule": "DESIGN.md Do's and Don'ts: the focus ring visible on every control (the focus comes back)",
-      "reason": "Closing dialog leaves the focus on the page body instead of returning it to its opener journal-jump-btn (a keyboard user is dropped at the page's top); a first harvest of the probe on 2026-12-21, the fix belongs in the overlay primitives work (focus return on useOverlay).",
-      "since": "2026-12-21"
-    },
-    {
-      "kind": "focus-lost",
       "platform": "android",
       "surface": "*",
       "objectName": "mobile-avatar-btn",

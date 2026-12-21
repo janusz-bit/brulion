@@ -14,7 +14,11 @@ export function ShellExtensionQuestion() {
   const [activeOptionIdx, setActiveOptionIdx] = useState(0);
   const [formState, setFormState] = useState<Record<string, string | number>>({});
 
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const askInputRef = useRef<HTMLInputElement | null>(null);
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const activeOptionIdxRef = useRef(activeOptionIdx);
+  activeOptionIdxRef.current = activeOptionIdx;
 
   useEffect(() => {
     if (!question) return;
@@ -26,11 +30,17 @@ export function ShellExtensionQuestion() {
     }
     setFormState(initial);
     if (question.kind === 'ask') {
+      askInputRef.current?.focus();
       window.setTimeout(() => askInputRef.current?.focus(), 20);
+    } else if (question.kind === 'choose') {
+      const firstOption = optionRefs.current[0];
+      if (firstOption) {
+        firstOption.focus();
+      } else {
+        rootRef.current?.focus();
+      }
     }
   }, [question]);
-
-  if (!question) return null;
 
   const submitAsk = () => {
     void answerExtensionQuestion({ text: askText }).catch(() => {});
@@ -40,9 +50,65 @@ export function ShellExtensionQuestion() {
     void answerExtensionQuestion({ choice: opt }).catch(() => {});
   };
 
+  const submitChoiceRef = useRef(submitChoice);
+  submitChoiceRef.current = submitChoice;
+
   const submitForm = () => {
     void answerExtensionQuestion({ formValues: formState }).catch(() => {});
   };
+
+  useEffect(() => {
+    if (!question || question.kind !== 'choose' || question.options.length === 0) return;
+    const dialog = rootRef.current?.closest<HTMLElement>('[role="dialog"]') ?? rootRef.current;
+    if (!dialog) return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+      const len = question.options.length;
+      if (len === 0) return;
+
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        const next = (activeOptionIdxRef.current + 1) % len;
+        activeOptionIdxRef.current = next;
+        setActiveOptionIdx(next);
+        optionRefs.current[next]?.focus();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        const next = (activeOptionIdxRef.current - 1 + len) % len;
+        activeOptionIdxRef.current = next;
+        setActiveOptionIdx(next);
+        optionRefs.current[next]?.focus();
+      } else if (e.key === 'Enter') {
+        const targetEl = e.target instanceof HTMLElement ? e.target : null;
+        if (targetEl?.closest('button:not(.m9b-choice)')) {
+          return;
+        }
+        const focusedChoice = targetEl?.closest<HTMLElement>('.m9b-choice');
+        const parsedIdx =
+          focusedChoice?.dataset.optionIndex !== undefined
+            ? Number.parseInt(focusedChoice.dataset.optionIndex, 10)
+            : Number.NaN;
+        const idx = Number.isNaN(parsedIdx) ? activeOptionIdxRef.current : parsedIdx;
+        e.preventDefault();
+        const picked = question.options[idx];
+        if (picked !== undefined) {
+          submitChoiceRef.current(picked);
+        }
+      } else if (/^[1-9]$/.test(e.key)) {
+        const idx = Number.parseInt(e.key, 10) - 1;
+        if (idx < len) {
+          e.preventDefault();
+          submitChoiceRef.current(question.options[idx]!);
+        }
+      }
+    };
+
+    dialog.addEventListener('keydown', onKeyDown);
+    return () => dialog.removeEventListener('keydown', onKeyDown);
+  }, [question]);
+
+  if (!question) return null;
 
   const stepNumber = (
     key: string,
@@ -67,32 +133,10 @@ export function ShellExtensionQuestion() {
       className="m9b-question"
     >
       <div
-        role="presentation"
+        ref={rootRef}
+        tabIndex={-1}
         data-testid="ext-question"
         data-kind={question.kind}
-        onKeyDown={(e) => {
-          if (question.kind === 'choose' && question.options.length > 0) {
-            if (e.key === 'ArrowDown') {
-              e.preventDefault();
-              setActiveOptionIdx((i) => (i + 1) % question.options.length);
-            } else if (e.key === 'ArrowUp') {
-              e.preventDefault();
-              setActiveOptionIdx(
-                (i) => (i - 1 + question.options.length) % question.options.length,
-              );
-            } else if (e.key === 'Enter') {
-              e.preventDefault();
-              const picked = question.options[activeOptionIdx];
-              if (picked !== undefined) submitChoice(picked);
-            } else if (/^[1-9]$/.test(e.key)) {
-              const idx = Number.parseInt(e.key, 10) - 1;
-              if (idx < question.options.length) {
-                e.preventDefault();
-                submitChoice(question.options[idx]!);
-              }
-            }
-          }
-        }}
       >
         <div className="b-modal-header">
           <div>
@@ -157,11 +201,22 @@ export function ShellExtensionQuestion() {
                 {question.options.map((opt, idx) => (
                   <button
                     key={`${idx}-${opt}`}
+                    ref={(el) => {
+                      optionRefs.current[idx] = el;
+                    }}
                     type="button"
                     role="option"
                     aria-selected={activeOptionIdx === idx}
                     className="m9b-choice"
-                    onMouseEnter={() => setActiveOptionIdx(idx)}
+                    data-option-index={idx}
+                    onFocus={() => {
+                      activeOptionIdxRef.current = idx;
+                      setActiveOptionIdx(idx);
+                    }}
+                    onMouseEnter={() => {
+                      activeOptionIdxRef.current = idx;
+                      setActiveOptionIdx(idx);
+                    }}
                     onClick={() => submitChoice(opt)}
                     data-testid={`ext-question-option-${idx}`}
                   >

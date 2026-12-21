@@ -6,6 +6,7 @@ import { normalizeRpcError, type MarginTick } from '@/rpc';
 import { resolveNoteAssetUrl } from '@/shell/assetUrls';
 import { BlockOutliner, type BlockOutlinerImageHandle } from '@/shell/BlockOutliner';
 import { collectLightboxGallery, ImageLightbox, type LightboxImageItem } from '@/shell/OfmBlocks';
+import { hasBlockingOverlay } from '@/shell/overlayStack';
 import { markdownToPreviewText } from '@/shell/plainText';
 import { useAppStore } from '@/store/appStore';
 import { useJournalRichBlocks } from './journalRichBlocks';
@@ -43,6 +44,29 @@ export function shiftIsoYears(baseIso: string, yearsDelta: number): string {
 export interface JournalViewProps {
   compact?: boolean;
   focusMode?: boolean;
+}
+
+const JOURNAL_TODAY_FOCUS_TTL_MS = 5_000;
+let pendingJournalTodayFocusUntil = 0;
+
+function hasPendingJournalTodayFocus(): boolean {
+  if (pendingJournalTodayFocusUntil === 0) return false;
+  if (Date.now() > pendingJournalTodayFocusUntil) {
+    pendingJournalTodayFocusUntil = 0;
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Asks the journal view to place keyboard focus on today's write entry point (active editor,
+ * append trigger, or empty-day block) as soon as the journal stream is interactive.
+ */
+export function requestJournalTodayFocus(): void {
+  pendingJournalTodayFocusUntil = Date.now() + JOURNAL_TODAY_FOCUS_TTL_MS;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('brulion:focus-journal-today'));
+  }
 }
 
 function splitDayHeading(heading: string): { weekday: string; dateText: string } {
@@ -89,6 +113,8 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
   const { t, tp } = useI18n();
   const vaultPath = useAppStore((s) => s.vaultPath);
   const language = useAppStore((s) => s.language);
+  const introOpen = useAppStore((s) => s.introOpen);
+  const startScreenOpen = useAppStore((s) => s.startScreenOpen);
   const days = useAppStore((s) => s.journalDays);
   const totalDaysWithNotes = useAppStore((s) => s.totalDaysWithNotes);
   const journalDayContext = useAppStore((s) => s.journalDayContext);
@@ -129,8 +155,77 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
     iso: null,
     error: false,
   });
+  const [journalFocusTick, setJournalFocusTick] = useState(0);
 
   const todayIso = days.find((d) => d.isToday)?.date;
+
+  useEffect(() => {
+    const onFocusToday = () => {
+      pendingJournalTodayFocusUntil = Date.now() + JOURNAL_TODAY_FOCUS_TTL_MS;
+      setJournalFocusTick((n) => n + 1);
+    };
+    window.addEventListener('brulion:focus-journal-today', onFocusToday);
+    return () => {
+      window.removeEventListener('brulion:focus-journal-today', onFocusToday);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!hasPendingJournalTodayFocus() || introOpen || startScreenOpen) return;
+    if (hasBlockingOverlay()) {
+      pendingJournalTodayFocusUntil = 0;
+      return;
+    }
+    const stream = streamRef.current;
+    if (!stream) return;
+    const todaySection = stream.querySelector<HTMLElement>('[data-testid="journal-day-today"]');
+    if (!todaySection) return;
+
+    const activeInput = todaySection.querySelector<HTMLElement>(
+      '[data-testid="outliner-append-input"], textarea.block-input',
+    );
+    if (activeInput) {
+      activeInput.focus();
+      if (todaySection.contains(document.activeElement)) {
+        pendingJournalTodayFocusUntil = 0;
+        return;
+      }
+    }
+
+    const appendTrigger = todaySection.querySelector<HTMLElement>(
+      '[data-testid="outliner-append-trigger"]',
+    );
+    if (appendTrigger) {
+      appendTrigger.focus();
+      if (todaySection.contains(document.activeElement)) {
+        pendingJournalTodayFocusUntil = 0;
+        return;
+      }
+    }
+
+    const clickableBlocks = todaySection.querySelectorAll<HTMLElement>('.block-content--clickable');
+    const lastClickable =
+      clickableBlocks.length > 0 ? clickableBlocks[clickableBlocks.length - 1] : null;
+    if (lastClickable) {
+      lastClickable.click();
+      const mountedInput = todaySection.querySelector<HTMLElement>('textarea.block-input');
+      mountedInput?.focus();
+      if (todaySection.contains(document.activeElement)) {
+        pendingJournalTodayFocusUntil = 0;
+        return;
+      }
+    }
+
+    const fallbackControl = todaySection.querySelector<HTMLElement>(
+      'button:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    );
+    if (fallbackControl) {
+      fallbackControl.focus();
+      if (todaySection.contains(document.activeElement)) {
+        pendingJournalTodayFocusUntil = 0;
+      }
+    }
+  }, [days, journalFocusTick, introOpen, startScreenOpen]);
 
   useEffect(() => {
     if (!vaultPath) return;

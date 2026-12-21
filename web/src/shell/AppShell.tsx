@@ -22,7 +22,7 @@ import { hasBlockingOverlay, useOverlay } from '@/shell/overlayStack';
 import { useAppStore } from '@/store/appStore';
 import { applyStoredTypographyPreferences } from './ObsidianSettingsPanels';
 import { BasesView } from '@/views/BasesView';
-import { JournalView } from '@/views/JournalView';
+import { JournalView, requestJournalTodayFocus } from '@/views/JournalView';
 import { PageView, requestPageTitleFocus } from '@/views/PageView';
 import { ViewErrorBoundary } from './ErrorBoundary';
 import { Inspector } from './Inspector';
@@ -529,6 +529,9 @@ export function AppShell() {
         );
         if (match) {
           event.preventDefault();
+          if (match.commandId === 'go-journal' || match.commandId === 'nav.journal') {
+            requestJournalTodayFocus();
+          }
           void runCommand(match.commandId);
           return;
         }
@@ -686,6 +689,7 @@ export function AppShell() {
         !isDefaultOverridden('go-journal', 'nav.journal')
       ) {
         event.preventDefault();
+        requestJournalTodayFocus();
         void navigate({ destination: 'journal' });
         return;
       }
