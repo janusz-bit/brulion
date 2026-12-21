@@ -1,5 +1,5 @@
 import { ExternalLink, Pencil } from 'lucide-react';
-import { Fragment, useEffect, useId, useState, type MouseEvent } from 'react';
+import { Fragment, useEffect, useId, useRef, useState, type MouseEvent } from 'react';
 import { useI18n } from '@/i18n/useI18n';
 import {
   isSafeExternalUrl,
@@ -8,7 +8,11 @@ import {
   type RichXEmbedBlock,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
-import { buildXWidgetIframeUrl, extractAuthorMonogram } from './xEmbedFallback';
+import {
+  buildXWidgetIframeUrl,
+  extractAuthorMonogram,
+  sanitizeXWidgetEmbedId,
+} from './xEmbedFallback';
 
 export interface XPostEmbedCardProps {
   embed: RichXEmbedBlock;
@@ -25,8 +29,8 @@ const TRUSTED_WIDGET_ORIGINS = new Set([
   'https://platform.x.com',
 ]);
 
-const DEFAULT_IFRAME_HEIGHT = 420;
-const MIN_IFRAME_HEIGHT = 180;
+const DEFAULT_IFRAME_HEIGHT = 240;
+const MIN_IFRAME_HEIGHT = 120;
 const MAX_IFRAME_HEIGHT = 2400;
 
 function XLogoGlyph() {
@@ -69,7 +73,8 @@ export function XPostEmbedCard({
   const { t, language } = useI18n();
   const dark = useAppStore((s) => s.dark);
   const rawReactId = useId();
-  const embedId = `brulion-x-${rawReactId.replace(/[^A-Za-z0-9_-]/g, '')}-${embed.statusId}`;
+  const embedId = sanitizeXWidgetEmbedId(`brulion-x-${rawReactId}-${embed.statusId}`, embed.statusId);
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
 
   const [liveWidget, setLiveWidget] = useState(false);
   const [widgetLoaded, setWidgetLoaded] = useState(false);
@@ -90,20 +95,52 @@ export function XPostEmbedCard({
       return;
     }
 
+    setWidgetLoaded(false);
+
     const onMessage = (event: MessageEvent) => {
       if (!TRUSTED_WIDGET_ORIGINS.has(event.origin)) return;
-      const data = event.data as Record<string, unknown> | null;
-      if (!data || typeof data !== 'object') return;
+
+      let rawData: unknown = event.data;
+      if (typeof rawData === 'string') {
+        try {
+          rawData = JSON.parse(rawData);
+        } catch {
+          return;
+        }
+      }
+      if (!rawData || typeof rawData !== 'object') return;
+
+      const data = rawData as Record<string, unknown>;
       const payload = data['twttr.embed'] as Record<string, unknown> | undefined;
       if (!payload || typeof payload !== 'object') return;
+
+      const iframeWindow = iframeRef.current?.contentWindow ?? null;
+      if (event.source !== null) {
+        if (!iframeWindow || event.source !== iframeWindow) return;
+      } else if (typeof payload.id !== 'string' || payload.id !== embedId) {
+        return;
+      }
+
+      if (payload.method === 'twttr.private.rendered' || payload.method === 'twttr.private.no_results') {
+        setWidgetLoaded(true);
+        return;
+      }
+
       if (payload.method !== 'twttr.private.resize') return;
-      if (typeof payload.id === 'string' && payload.id !== embedId) return;
       const params = payload.params;
       if (!Array.isArray(params) || params.length === 0) return;
       const first = params[0] as Record<string, unknown> | undefined;
-      const rawHeight = typeof first?.height === 'number' ? first.height : Number.NaN;
+      const rawHeight =
+        typeof first?.height === 'number'
+          ? first.height
+          : typeof first?.height === 'string'
+            ? Number(first.height)
+            : Number.NaN;
       if (Number.isFinite(rawHeight) && rawHeight > 0) {
-        const clamped = Math.min(MAX_IFRAME_HEIGHT, Math.max(MIN_IFRAME_HEIGHT, Math.ceil(rawHeight)));
+        const clamped = Math.min(
+          MAX_IFRAME_HEIGHT,
+          Math.max(MIN_IFRAME_HEIGHT, Math.ceil(rawHeight)),
+        );
         setIframeHeight(clamped);
         setWidgetLoaded(true);
       }
@@ -113,7 +150,7 @@ export function XPostEmbedCard({
     return () => {
       window.removeEventListener('message', onMessage);
     };
-  }, [liveWidget, embedId]);
+  }, [liveWidget, iframeUrl, embedId]);
 
   const primaryName =
     embed.authorName || (embed.authorHandle ? `@${embed.authorHandle}` : 'X');
@@ -186,11 +223,13 @@ export function XPostEmbedCard({
               </div>
             ) : null}
             <iframe
+              ref={iframeRef}
               className="x-embed-card__iframe"
               data-testid="x-embed-iframe"
               title={t('xEmbedWidgetTitle')}
               src={iframeUrl}
               style={{ height: `${iframeHeight}px` }}
+              scrolling="no"
               sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
               referrerPolicy="no-referrer"
               loading="lazy"
