@@ -498,6 +498,11 @@ scripts = check_triggers(
         "rust/crates/brulion-codefiles/src/highlight.rs",
         "rust/crates/brulion-app-settings/src/appsettings.rs",
         "tests/scripts/tst_design_tokens.py",
+        "web/src/rpc/nativeBridge.ts",
+        "src-tauri/src/lib.rs",
+        "src-tauri/plugins/brulion-android/src/command_names.rs",
+        "src-tauri/capabilities/default.json",
+        "tests/scripts/tst_ipc_parity.py",
         "src-tauri/plugins/brulion-android/android/src/main/res/values-pl/strings.xml",
         "src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/AppLanguage.kt",
         "tests/android/lib/index-cache.mjs",
@@ -522,6 +527,7 @@ for suite in (
     "tests/scripts/tst_design_tokens.py",
     "tests/scripts/tst_ci_build.sh",
     "tests/scripts/tst_app_control_scenes.mjs",
+    "tests/scripts/tst_ipc_parity.py",
 ):
     check_runs_unconditionally("script-tests.yml", scripts, suite)
 if scripts is not None:

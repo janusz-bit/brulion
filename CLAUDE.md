@@ -180,6 +180,8 @@ work it covers:
   `scripts/desktop-test.sh` (the desktop app's own end-to-end tests), a look of your own with the
   app-control skill (`.agents/skills/app-control/`, `scripts/app-control.sh`), and for Android the
   `e2e-android` label, which runs the emulator lane on the pull request.
+  A fix of a dead control or of stale state adds, or names, the `tests/desktop` or
+  `tests/android` step that exercises it in the real app.
 * **A UI change** has its before/after pictures (desktop and phone width) taken from the real app
   with the app-control skill.
 * **Generated files are regenerated and committed** with the change: the RPC types

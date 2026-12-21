@@ -23,6 +23,8 @@
 #   - tests/scripts/tst_recursion_audit.py: scripts/recursion-audit.py static recursion/stack-budget
 #     audit for untrusted-input parser crates and scripts/recursion-audit-allowlist.txt;
 #   - tests/scripts/tst_devloop.sh: scripts/devloop.sh isolated verification gate;
+#   - tests/scripts/tst_ipc_parity.py: every command and argument key the frontend invokes exists
+#     in src-tauri, and every brulion:* window event has a dispatcher and a listener;
 #   - tests/android/unit/*.test.mjs: the Android E2E lane's own helpers (index cache probes, the
 #     report summary; docs/TAURI.md "Android end-to-end tests") — android-e2e.yml runs only nightly
 #     and for labelled pull requests, and its glob does not reach unit/.
@@ -72,6 +74,10 @@ on:
       - rust/crates/brulion-app-terminal/tests/view.rs
       - rust/crates/brulion-codefiles/src/highlight.rs
       - rust/crates/brulion-app-settings/src/appsettings.rs
+      - web/src/**
+      - src-tauri/src/**
+      - src-tauri/plugins/**
+      - src-tauri/capabilities/**
       - scripts/mobile-qa-sweep.mjs
       - scripts/desktop-qa-sweep.mjs
       - tests/android/**
@@ -132,6 +138,10 @@ on:
       - rust/crates/brulion-app-terminal/tests/view.rs
       - rust/crates/brulion-codefiles/src/highlight.rs
       - rust/crates/brulion-app-settings/src/appsettings.rs
+      - web/src/**
+      - src-tauri/src/**
+      - src-tauri/plugins/**
+      - src-tauri/capabilities/**
       - scripts/mobile-qa-sweep.mjs
       - scripts/desktop-qa-sweep.mjs
       - tests/android/**
@@ -206,6 +216,9 @@ jobs:
         run: |
           bash -n scripts/ci-build.sh scripts/app-control.sh
           bash tests/scripts/tst_ci_build.sh
+
+      - name: Frontend and native shell agree on commands, arguments and events (tst_ipc_parity.py)
+        run: python3 tests/scripts/tst_ipc_parity.py
 
   android-unit:
     name: Android E2E helpers' unit tests (node --test)
