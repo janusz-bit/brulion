@@ -424,13 +424,14 @@ export function SearchView() {
   // A live search can drop the result a menu was opened on: the menu goes with it.
   const closeResultMenu = resultMenu.close;
   const menuPageId = resultMenu.menuState?.payload.pageId ?? null;
+  const isNativeHybridMode = isNative && mode === 'hybrid';
   useEffect(() => {
     if (menuPageId === null) return;
-    const listed =
-      results.some((res) => res.kind !== 'attachment' && res.pageId === menuPageId) ||
-      hybridHits.some((hit) => hit.pageId === menuPageId);
+    const listed = isNativeHybridMode
+      ? hybridHits.some((hit) => hit.pageId === menuPageId)
+      : results.some((res) => res.kind !== 'attachment' && res.pageId === menuPageId);
     if (!listed) closeResultMenu();
-  }, [menuPageId, results, hybridHits, closeResultMenu]);
+  }, [menuPageId, isNativeHybridMode, results, hybridHits, closeResultMenu]);
   const [hybridLoading, setHybridLoading] = useState(false);
   const [hybridError, setHybridError] = useState<string | null>(null);
   const [caseSensitive, setCaseSensitive] = useState(false);

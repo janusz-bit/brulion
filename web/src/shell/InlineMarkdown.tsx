@@ -459,13 +459,19 @@ function WikiLinkWithMenu({
   );
 }
 
-function openExternalHref(href: string): void {
+function isMailtoHref(href: string): boolean {
+  return /^mailto:/i.test(href.trim());
+}
+
+export function openExternalHref(href: string): void {
+  const trimmed = href.trim();
+  if (!isSafeExternalUrl(trimmed)) return;
   if (isTauriRuntime()) {
-    void openExternalUrl(href);
-  } else if (href.startsWith('mailto:')) {
-    window.location.href = href;
+    void openExternalUrl(trimmed);
+  } else if (isMailtoHref(trimmed)) {
+    window.location.href = trimmed;
   } else {
-    window.open(href, '_blank', 'noopener,noreferrer');
+    window.open(trimmed, '_blank', 'noopener,noreferrer');
   }
 }
 
@@ -482,12 +488,13 @@ function ExternalLinkWithMenu({
   const { t } = useI18n();
   const deps = usePageActionDeps();
   const menu = useItemContextMenu<string>();
+  const mailto = isMailtoHref(href);
   return (
     <>
       <a
         href={href}
-        target={href.startsWith('mailto:') ? undefined : '_blank'}
-        rel={href.startsWith('mailto:') ? undefined : 'noopener noreferrer'}
+        target={mailto ? undefined : '_blank'}
+        rel={mailto ? undefined : 'noopener noreferrer'}
         title={title}
         className="inline-link inline-link--external"
         onClick={(e) => handleExternalLinkClick(e, href)}

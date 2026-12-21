@@ -32,7 +32,12 @@ import { useI18n } from '@/i18n/useI18n';
 import type { RichTableBlock, TableOp } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { InlineMarkdown } from './InlineMarkdown';
-import { hasTextSelection, isContextMenuKey, keepsSystemContextMenu } from './itemContextMenu';
+import {
+  hasTextSelection,
+  isContextMenuKey,
+  isPointerDragActive,
+  keepsSystemContextMenu,
+} from './itemContextMenu';
 import { recordQaMenu } from './qaCoverage';
 import { useViewport } from './useViewport';
 
@@ -93,7 +98,7 @@ export function InteractiveTableBlock({
   // A right-click, the ContextMenu key or a finger held on a column header opens its sort and
   // filter popover: the one the header's "more" button opens.
   const headerLongPress = useLongPress<number>((hIdx) => {
-    if (!hasTextSelection()) setOpenColMenu(hIdx);
+    if (!isPointerDragActive() && !hasTextSelection()) setOpenColMenu(hIdx);
   });
   const [colMenuPos, setColMenuPos] = useState<{
     top?: number;
@@ -788,6 +793,7 @@ export function InteractiveTableBlock({
               {table.headers.map((header, hIdx) => {
                 const isSorted = sortState?.col === hIdx;
                 const hasFilter = Boolean(filters[hIdx]?.trim());
+                const press = headerLongPress.bind(hIdx);
                 return (
                   <th
                     key={hIdx}
@@ -799,8 +805,17 @@ export function InteractiveTableBlock({
                       isSorted ? (sortState.asc ? 'ascending' : 'descending') : 'none'
                     }
                     data-testid={`itable-header-${hIdx}`}
-                    {...headerLongPress.bind(hIdx)}
+                    {...press}
+                    onPointerDown={(e) => {
+                      if (isPointerDragActive()) return;
+                      press.onPointerDown(e);
+                    }}
                     onContextMenu={(e) => {
+                      if (isPointerDragActive()) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        return;
+                      }
                       if (keepsSystemContextMenu(e.target)) return;
                       e.preventDefault();
                       e.stopPropagation();
@@ -811,6 +826,7 @@ export function InteractiveTableBlock({
                       if (!isContextMenuKey(e) || keepsSystemContextMenu(e.target)) return;
                       e.preventDefault();
                       e.stopPropagation();
+                      if (isPointerDragActive()) return;
                       setOpenColMenu(hIdx);
                     }}
                   >

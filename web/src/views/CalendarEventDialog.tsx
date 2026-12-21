@@ -150,7 +150,7 @@ export function CalendarEventDialog({
   const initialModeRef = useRef<CalendarEventDialogMode>(initialMode);
   initialModeRef.current = initialMode;
 
-  const hydrateFromEvent = useCallback((ev: ExternalCalendarEventDto) => {
+  const hydrateFromEvent = useCallback((ev: ExternalCalendarEventDto): CalendarEventDialogMode => {
     const mode = isCalendarEventWritable(ev) ? initialModeRef.current : 'inspect';
     setViewMode(mode === 'edit' ? 'edit' : 'inspect');
     setConfirmDelete(mode === 'confirm-delete');
@@ -208,6 +208,7 @@ export function CalendarEventDialog({
       nextRem,
       nextInv,
     });
+    return mode;
   }, []);
 
   const hydratedEventIdRef = useRef<string | null>(null);
@@ -215,12 +216,23 @@ export function CalendarEventDialog({
   useEffect(() => {
     if (!event) {
       hydratedEventIdRef.current = null;
+      setViewMode('inspect');
+      setConfirmDelete(false);
       return;
     }
     if (hydratedEventIdRef.current !== event.id) {
       hydratedEventIdRef.current = event.id;
-      hydrateFromEvent(event);
-      requestAnimationFrame(() => closeBtnRef.current?.focus());
+      const mode = hydrateFromEvent(event);
+      const rafId = requestAnimationFrame(() => {
+        if (mode === 'edit') {
+          titleInputRef.current?.focus();
+        } else if (mode === 'confirm-delete') {
+          cancelDeleteBtnRef.current?.focus();
+        } else {
+          closeBtnRef.current?.focus();
+        }
+      });
+      return () => cancelAnimationFrame(rafId);
     } else if (rsvpBusy === null) {
       setRsvpStatus(event.myStatus);
     }

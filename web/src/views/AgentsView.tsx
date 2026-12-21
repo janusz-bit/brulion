@@ -3908,6 +3908,13 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const menuThread = threadMenu.menuState
     ? (threads.find((th) => th.id === threadMenu.menuState?.payload) ?? null)
     : null;
+  const closeThreadMenu = threadMenu.close;
+  const menuThreadId = threadMenu.menuState?.payload ?? null;
+  useEffect(() => {
+    if (menuThreadId !== null && !threads.some((th) => th.id === menuThreadId)) {
+      closeThreadMenu();
+    }
+  }, [menuThreadId, threads, closeThreadMenu]);
   const threadMenuEntries: MenuItemEntry[] = menuThread
     ? [
         {

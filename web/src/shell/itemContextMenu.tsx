@@ -59,15 +59,29 @@ function focusTargetOf(row: HTMLElement): HTMLElement {
   return row.querySelector<HTMLElement>(focusable) ?? row;
 }
 
+/** True while a pointer drag (`utils/pointerDnd.ts`) is underway. */
+export function isPointerDragActive(): boolean {
+  return typeof document !== 'undefined' && document.documentElement.dataset.dndActive === 'true';
+}
+
 /** Over an editable field or a selected piece of text the system's own menu stays. */
 export function keepsSystemContextMenu(target: EventTarget | null): boolean {
   return isEditableTarget(target) || hasTextSelection();
 }
 
-/** The ContextMenu key and Shift+F10 open a context menu from the keyboard. */
-export function isContextMenuKey(event: { key: string; shiftKey: boolean }): boolean {
+/** The ContextMenu key and Shift+F10 (with no extra modifiers) open a context menu from the keyboard. */
+export function isContextMenuKey(event: {
+  key: string;
+  shiftKey: boolean;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  altKey?: boolean;
+}): boolean {
+  if (event.ctrlKey || event.metaKey || event.altKey) return false;
   return event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey);
 }
+
+const ALWAYS_HAS_MENU = () => true;
 
 /**
  * One context menu for a list of items, each with its own payload. The surface renders a single
@@ -80,7 +94,7 @@ export function isContextMenuKey(event: { key: string; shiftKey: boolean }): boo
  * and on a touch held for half a second (a sheet on the phone). Over an editable field and with a
  * selected piece of text the system's menu stays.
  */
-export function useItemContextMenu<T>(hasMenu: (item: T) => boolean = () => true) {
+export function useItemContextMenu<T>(hasMenu: (item: T) => boolean = ALWAYS_HAS_MENU) {
   const [menuState, setMenuState] = useState<ItemMenuState<T> | null>(null);
 
   const openAt = useCallback((payload: T, x: number, y: number, returnFocusTo: HTMLElement | null) => {
@@ -89,7 +103,7 @@ export function useItemContextMenu<T>(hasMenu: (item: T) => boolean = () => true
   const close = useCallback(() => setMenuState(null), []);
 
   const longPress = useLongPress<T>((payload, at, target) => {
-    if (hasTextSelection()) return;
+    if (isPointerDragActive() || hasTextSelection()) return;
     openAt(payload, at.x, at.y, focusTargetOf(target));
   });
 
@@ -101,10 +115,20 @@ export function useItemContextMenu<T>(hasMenu: (item: T) => boolean = () => true
         ...press,
         // A finger held in a text field is the system's (selection handles, its own menu).
         onPointerDown: (event) => {
-          if (isEditableTarget(event.target)) return;
+          if (isPointerDragActive() || isEditableTarget(event.target)) return;
+          // Stop touch pointerdown so an outer long-press ancestor (e.g. a table header wrapping a
+          // link) does not start a second timer and open two popups together.
+          if (event.pointerType === 'touch') {
+            event.stopPropagation();
+          }
           press.onPointerDown(event);
         },
         onContextMenu: (event) => {
+          if (isPointerDragActive()) {
+            event.preventDefault();
+            event.stopPropagation();
+            return;
+          }
           if (keepsSystemContextMenu(event.target)) return;
           event.preventDefault();
           event.stopPropagation();
@@ -116,6 +140,7 @@ export function useItemContextMenu<T>(hasMenu: (item: T) => boolean = () => true
           if (!isContextMenuKey(event) || isEditableTarget(event.target)) return;
           event.preventDefault();
           event.stopPropagation();
+          if (isPointerDragActive()) return;
           const rect = event.currentTarget.getBoundingClientRect();
           openAt(item, rect.left, rect.bottom, focusTargetOf(event.currentTarget));
         },
@@ -128,6 +153,12 @@ export function useItemContextMenu<T>(hasMenu: (item: T) => boolean = () => true
 }
 
 const stopReactBubbling = (event: SyntheticEvent) => event.stopPropagation();
+const stopContextMenuKeyBubbling = (event: ReactKeyboardEvent<HTMLElement>) => {
+  if (isContextMenuKey(event)) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+};
 
 /**
  * Wraps a `Menu` rendered inside a clickable row (a link in a block): a portal's events still
@@ -144,6 +175,7 @@ export function MenuEventShield({ children }: { children: ReactNode }) {
       onMouseDown={stopReactBubbling}
       onPointerDown={stopReactBubbling}
       onContextMenu={stopReactBubbling}
+      onKeyDown={stopContextMenuKeyBubbling}
     >
       {children}
     </span>

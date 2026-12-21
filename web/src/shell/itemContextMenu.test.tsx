@@ -136,31 +136,66 @@ describe('useItemContextMenu', () => {
     longPress(screen.getByLabelText('field-a'));
     expect(screen.queryByTestId('menu')).toBeNull();
   });
+
+  it('does not open on right-click, keyboard, or long press while a pointer drag is active', () => {
+    document.documentElement.dataset.dndActive = 'true';
+    try {
+      const outer = vi.fn();
+      render(
+        <div role="presentation" onContextMenu={outer}>
+          <List />
+        </div>,
+      );
+      useLongPressTimers();
+
+      const event = rightClick(screen.getByTestId('row-a'));
+      expect(event.defaultPrevented).toBe(true);
+      expect(outer).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('menu')).toBeNull();
+
+      fireEvent.keyDown(screen.getByTestId('btn-a'), { key: 'ContextMenu' });
+      fireEvent.keyDown(screen.getByTestId('btn-a'), { key: 'F10', shiftKey: true });
+      expect(screen.queryByTestId('menu')).toBeNull();
+
+      longPress(screen.getByTestId('row-a'), 50, 60);
+      expect(screen.queryByTestId('menu')).toBeNull();
+    } finally {
+      delete document.documentElement.dataset.dndActive;
+    }
+  });
 });
 
 describe('isContextMenuKey', () => {
-  it('is the ContextMenu key and Shift+F10 only', () => {
+  it('is the ContextMenu key and Shift+F10 only (without extra modifiers)', () => {
     expect(isContextMenuKey({ key: 'ContextMenu', shiftKey: false })).toBe(true);
     expect(isContextMenuKey({ key: 'F10', shiftKey: true })).toBe(true);
     expect(isContextMenuKey({ key: 'F10', shiftKey: false })).toBe(false);
     expect(isContextMenuKey({ key: 'Enter', shiftKey: true })).toBe(false);
+    expect(isContextMenuKey({ key: 'F10', shiftKey: true, ctrlKey: true })).toBe(false);
+    expect(isContextMenuKey({ key: 'F10', shiftKey: true, altKey: true })).toBe(false);
+    expect(isContextMenuKey({ key: 'ContextMenu', shiftKey: false, metaKey: true })).toBe(false);
   });
 });
 
 describe('MenuEventShield', () => {
-  it('keeps clicks and right-clicks on its children from reaching the row around it', () => {
+  it('keeps clicks, right-clicks, and ContextMenu/Shift+F10 keys from reaching the row around it', () => {
     const rowClick = vi.fn();
     const rowMenu = vi.fn();
+    const rowKey = vi.fn();
     render(
-      <div role="presentation" onClick={rowClick} onContextMenu={rowMenu}>
+      <div role="presentation" onClick={rowClick} onContextMenu={rowMenu} onKeyDown={rowKey}>
         <MenuEventShield>
           <button type="button">item</button>
         </MenuEventShield>
       </div>,
     );
-    fireEvent.click(screen.getByRole('button', { name: 'item' }));
-    fireEvent.contextMenu(screen.getByRole('button', { name: 'item' }));
+    const btn = screen.getByRole('button', { name: 'item' });
+    fireEvent.click(btn);
+    fireEvent.contextMenu(btn);
+    fireEvent.keyDown(btn, { key: 'ContextMenu' });
+    fireEvent.keyDown(btn, { key: 'F10', shiftKey: true });
     expect(rowClick).not.toHaveBeenCalled();
     expect(rowMenu).not.toHaveBeenCalled();
+    expect(rowKey).not.toHaveBeenCalled();
   });
 });

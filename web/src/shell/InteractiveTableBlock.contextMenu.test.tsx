@@ -4,6 +4,7 @@ import { BrulionClient, createMockTransport, type RichTableBlock } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { longPress, rightClick, setViewport, useLongPressTimers } from '@/test/contextMenuUtils';
 import { InteractiveTableBlock } from './InteractiveTableBlock';
+import { resetOverlayStackForTests } from './overlayStack';
 
 const TABLE: RichTableBlock = {
   index: 0,
@@ -30,6 +31,7 @@ const TABLE: RichTableBlock = {
 describe('InteractiveTableBlock column header context menu', () => {
   beforeEach(async () => {
     window.localStorage.clear();
+    resetOverlayStackForTests();
     setViewport(1280, 900);
     await act(async () => {
       await useAppStore.getState().bootstrap(new BrulionClient(createMockTransport({ language: 'en' })));
@@ -37,7 +39,9 @@ describe('InteractiveTableBlock column header context menu', () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
     cleanup();
+    resetOverlayStackForTests();
     useAppStore.getState().dispose();
   });
 
@@ -88,6 +92,46 @@ describe('InteractiveTableBlock column header context menu', () => {
     const event = rightClick(screen.getByTestId('itable-header-1'));
 
     expect(event.defaultPrevented).toBe(false);
+    expect(screen.queryByTestId('itable-sort-filter-popover')).toBeNull();
+  });
+
+  it('does not open the column popover during an active pointer drag', () => {
+    document.documentElement.dataset.dndActive = 'true';
+    try {
+      render(<InteractiveTableBlock table={TABLE} pageId="page-nocny2" />);
+      useLongPressTimers();
+
+      const event = rightClick(screen.getByTestId('itable-header-0'));
+      expect(event.defaultPrevented).toBe(true);
+      expect(screen.queryByTestId('itable-sort-filter-popover')).toBeNull();
+
+      fireEvent.keyDown(screen.getByTestId('itable-col-menu-0'), { key: 'ContextMenu' });
+      expect(screen.queryByTestId('itable-sort-filter-popover')).toBeNull();
+
+      longPress(screen.getByTestId('itable-header-0'));
+      expect(screen.queryByTestId('itable-sort-filter-popover')).toBeNull();
+    } finally {
+      delete document.documentElement.dataset.dndActive;
+    }
+  });
+
+  it('does not also open the column popover when long-pressing or pressing ContextMenu inside a link in a header', () => {
+    setViewport(390, 844);
+    const tableWithLink: RichTableBlock = {
+      ...TABLE,
+      headers: ['See https://example.com/a', 'Koszt żółwia'],
+    };
+    render(<InteractiveTableBlock table={tableWithLink} pageId="page-nocny2" />);
+    useLongPressTimers();
+
+    const link = screen.getByRole('link', { name: 'https://example.com/a' });
+    longPress(link);
+    expect(screen.getByTestId('external-link-context-menu')).toBeInTheDocument();
+    expect(screen.queryByTestId('itable-sort-filter-popover')).toBeNull();
+
+    // Pressing ContextMenu / Shift+F10 while inside the open link menu must not open the column popover.
+    fireEvent.keyDown(screen.getByTestId('ext-link-ctx-open'), { key: 'ContextMenu' });
+    fireEvent.keyDown(screen.getByTestId('ext-link-ctx-open'), { key: 'F10', shiftKey: true });
     expect(screen.queryByTestId('itable-sort-filter-popover')).toBeNull();
   });
 });

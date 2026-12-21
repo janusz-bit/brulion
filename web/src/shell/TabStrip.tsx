@@ -145,6 +145,13 @@ export function TabStrip() {
   const menuTab = tabMenu.menuState
     ? (tabs.find((tab) => tab.id === tabMenu.menuState?.payload) ?? null)
     : null;
+  const closeTabMenu = tabMenu.close;
+  const menuTabId = tabMenu.menuState?.payload ?? null;
+  useEffect(() => {
+    if (menuTabId !== null && !tabs.some((tab) => tab.id === menuTabId)) {
+      closeTabMenu();
+    }
+  }, [menuTabId, tabs, closeTabMenu]);
   const menuTabTitle = menuTab ? labelForTab(menuTab) : '';
   const menuEntries: MenuItemEntry[] = menuTab
     ? [

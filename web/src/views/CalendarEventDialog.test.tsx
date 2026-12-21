@@ -685,4 +685,50 @@ describe('CalendarEventDialog initial mode (the calendar context menu)', () => {
     expect(isCalendarEventWritable(makeEvent({ uid: undefined }))).toBe(false);
     expect(isCalendarEventWritable(makeEvent({ calendarId: undefined }))).toBe(false);
   });
+
+  it('focuses the title input on repeated initialMode="edit" opens while kept mounted', async () => {
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <CalendarEventDialog event={makeEvent({ id: 'e1' })} initialMode="edit" onClose={onClose} />,
+    );
+    await waitFor(() =>
+      expect(within(dialog()).getByTestId('calendar-edit-title-input')).toHaveFocus(),
+    );
+
+    rerender(<CalendarEventDialog event={null} initialMode="edit" onClose={onClose} />);
+    rerender(
+      <CalendarEventDialog event={makeEvent({ id: 'e2' })} initialMode="edit" onClose={onClose} />,
+    );
+    await waitFor(() =>
+      expect(within(dialog()).getByTestId('calendar-edit-title-input')).toHaveFocus(),
+    );
+  });
+
+  it('focuses the delete cancel button on repeated initialMode="confirm-delete" opens while kept mounted', async () => {
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <CalendarEventDialog
+        event={makeEvent({ id: 'e1' })}
+        initialMode="confirm-delete"
+        onClose={onClose}
+      />,
+    );
+    await waitFor(() => {
+      const confirm = within(dialog()).getByTestId('calendar-delete-confirm');
+      expect(within(confirm).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    });
+
+    rerender(<CalendarEventDialog event={null} initialMode="confirm-delete" onClose={onClose} />);
+    rerender(
+      <CalendarEventDialog
+        event={makeEvent({ id: 'e2' })}
+        initialMode="confirm-delete"
+        onClose={onClose}
+      />,
+    );
+    await waitFor(() => {
+      const confirm = within(dialog()).getByTestId('calendar-delete-confirm');
+      expect(within(confirm).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    });
+  });
 });

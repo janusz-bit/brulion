@@ -243,5 +243,26 @@ describe('InlineMarkdown link context menus', () => {
       fireEvent.click(screen.getByRole('link', { name: 'https://example.com/a' }));
       expect(rowSpies.rowClick).not.toHaveBeenCalled();
     });
+
+    it('treats uppercase MAILTO: links as mailto without target=_blank or window.open', () => {
+      const open = vi.spyOn(window, 'open').mockReturnValue(null);
+      render(<Row text="[Mail](MAILTO:a@example.org)" />);
+      const link = screen.getByRole('link', { name: 'Mail' });
+      expect(link.getAttribute('target')).toBeNull();
+      expect(link.getAttribute('rel')).toBeNull();
+
+      rightClick(link);
+      fireEvent.click(screen.getByTestId('ext-link-ctx-open'));
+      expect(open).not.toHaveBeenCalled();
+    });
+
+    it('refuses unsafe URL schemes in openExternalHref', async () => {
+      const { openExternalHref } = await import('./InlineMarkdown');
+      const open = vi.spyOn(window, 'open').mockReturnValue(null);
+      openExternalHref('javascript:alert(1)');
+      openExternalHref('data:text/html,<script>alert(1)</script>');
+      openExternalHref('file:///etc/passwd');
+      expect(open).not.toHaveBeenCalled();
+    });
   });
 });
