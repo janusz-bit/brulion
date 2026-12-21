@@ -28,7 +28,7 @@ The following components are trusted to enforce Brulion's security boundaries:
 
 Outside third-party dependencies, `unsafe` exists in only **two** places in the entire repository:
 
-1. **Tauri host OS/FFI boundaries (4 files, every block annotated with `SAFETY:`):**
+1. **Tauri host OS/FFI boundaries (4 files, 10 `unsafe` blocks and 3 `unsafe fn`s, every block annotated with `SAFETY:`):**
    * `src-tauri/src/main.rs` — pins `LC_NUMERIC=C` once at process start before GTK3 or any worker threads spawn so non-English comma-decimal locales (`pl_PL.UTF-8`) do not break Luau's `strtod` numeric lexer.
    * `src-tauri/src/media_linux.rs` — sets `GST_PLUGIN_PATH` (only for packaged `.deb`/`.rpm` installs via `is_packaged()`, never untrusted temporary directories) and `WEBKIT_GST_ALLOWED_PROTOCOLS` once at startup before threads/WebView start so `asset://` media works in WebKitGTK.
    * `src-tauri/src/tray.rs` — probes `libayatana-appindicator3` / `libappindicator3` with `libloading::Library::new` on Linux before constructing the tray icon so missing system tray libraries fail gracefully instead of panicking inside `libappindicator-sys`.

@@ -184,7 +184,7 @@ jobs:
         working-directory: src-tauri
         run: |
           cargo test --locked --features "${{ matrix.features }}" --test windows_pipe_ipc
-          cargo test --locked --features "${{ matrix.features }}" --lib -- webview_privacy
+          cargo test --locked --features "${{ matrix.features }}" --test webview2_hardening
 
       - name: Build the desktop app (${{ matrix.features }})
         shell: bash
