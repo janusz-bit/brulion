@@ -88,7 +88,7 @@ A UI change needs pictures of the desktop and the phone width, before and after 
   docs/TAURI.md "Desktop end-to-end tests") — the same commands, written down.
 - For full-surface desktop QA (every view, all 19 desktop Settings sections (20 on Android),
   overlays, and the pairwise option matrix without skipping screens), use
-  `.claude/skills/desktop-qa/SKILL.md` and
+  `.agents/skills/desktop-qa/SKILL.md` and
   `node scripts/desktop-qa-sweep.mjs --run --name <name> --out /tmp/brulion-desktop-qa` (`app state`
   also exposes live `qaCoverage` and `layoutHealth`).
 

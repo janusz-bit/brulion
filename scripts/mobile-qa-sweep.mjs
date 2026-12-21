@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 //
 // Partially-automated mobile QA helper & sweep runner for Brulion (docs/TAURI.md,
-// .claude/skills/mobile-qa/SKILL.md).
+// .agents/skills/mobile-qa/SKILL.md).
 //
 // Usage:
 //   node scripts/mobile-qa-sweep.mjs --plan [--domain <id>] [--platform android|desktop|web] [--format md|json]

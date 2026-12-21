@@ -10,6 +10,9 @@
 #     default, Polish and German translations with the same keys and placeholders;
 #   - tests/scripts/tst_mobile_qa_manifest.py: tests/android/mobile-surface-manifest.json stays in
 #     1:1 sync with DestinationKind, SettingsSectionId, and AppShell overlays;
+#   - tests/scripts/tst_agent_skills.py: agent skills' frontmatter, .claude/skills and instruction
+#     symlinks, CLAUDE.md size and routing, and every brulion-cli app command, path, workflow and
+#     --object-name testid named in the skills;
 #   - tests/scripts/tst_recursion_audit.py: scripts/recursion-audit.py static recursion/stack-budget
 #     audit for untrusted-input parser crates and scripts/recursion-audit-allowlist.txt;
 #   - tests/scripts/tst_devloop.sh: scripts/devloop.sh isolated verification gate;
@@ -46,6 +49,14 @@ on:
       - tests/scripts/tst_*
       - scripts/web-test.sh
       - scripts/desktop-test.sh
+      - .agents/skills/**
+      - .claude/skills/**
+      - packaging/agent/**
+      - CLAUDE.md
+      - AGENTS.md
+      - GEMINI.md
+      - rust/crates/brulion-cli/src/registry/defs.rs
+      - web/src/**/*.tsx
       - .github/workflows/**
   pull_request:
     paths:
@@ -73,6 +84,14 @@ on:
       - tests/scripts/tst_*
       - scripts/web-test.sh
       - scripts/desktop-test.sh
+      - .agents/skills/**
+      - .claude/skills/**
+      - packaging/agent/**
+      - CLAUDE.md
+      - AGENTS.md
+      - GEMINI.md
+      - rust/crates/brulion-cli/src/registry/defs.rs
+      - web/src/**/*.tsx
       - .github/workflows/**
   workflow_dispatch:
 
@@ -113,6 +132,9 @@ jobs:
 
       - name: Mobile QA surface manifest sync (tst_mobile_qa_manifest.py)
         run: python3 tests/scripts/tst_mobile_qa_manifest.py
+
+      - name: Agent skills, their links and commands (tst_agent_skills.py)
+        run: python3 tests/scripts/tst_agent_skills.py
 
       - name: Static recursion audit (tst_recursion_audit.py)
         run: python3 tests/scripts/tst_recursion_audit.py

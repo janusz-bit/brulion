@@ -54,7 +54,7 @@ by `tests/scripts/tst_mobile_qa_manifest.py`).
    ```
 
    To also test narrow/tablet/phone desktop breakpoints, start additional isolated instances with
-   `--size 820x1024` or `--size 412x915` (and see `.claude/skills/mobile-qa/SKILL.md`).
+   `--size 820x1024` or `--size 412x915` (and see `.agents/skills/mobile-qa/SKILL.md`).
 
    For CI / headless verification of the desktop suite itself:
 

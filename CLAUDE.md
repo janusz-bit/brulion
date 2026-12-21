@@ -22,7 +22,7 @@ NixOS/Linux, Windows, macOS, Android, and the browser.
 * Brulion needs to be fully controllable by AI agents (keep `brulion-cli`, the MCP server, the
   typed RPC contract, and the live app remote-control surface complete and up to date whenever
   adding or changing capabilities — see `docs/CLI.md`, `docs/TAURI.md`, and
-  `.claude/skills/app-control/`).
+  `.agents/skills/app-control/`).
 
 Read before changing code:
 
@@ -77,6 +77,15 @@ Read before changing code:
 * Branch `archive/web-v1` holds an earlier TypeScript/Tauri v2 prototype kept as a historical
   reference.
 
+## Skills
+
+Skills live in `.agents/skills/<name>/` (`.claude/skills/<name>` links there). Load one before the
+work it covers:
+
+* When running, driving, checking or screenshotting the app, load `app-control`.
+* When doing a desktop QA pass, load `desktop-qa`.
+* When doing a mobile QA pass, load `mobile-qa`.
+
 ## Repository layout
 
 * `rust/` — main pure-Rust Cargo workspace (`rust/Cargo.toml`, edition 2024):
@@ -120,13 +129,13 @@ Read before changing code:
   in headless Chromium), `clipper.e2e.mjs` (Web Clipper + `brulion-cli`), and `publish.e2e.mjs`
   (password-protected published pages).
 * `docs/guide/{en,pl,de}/` — in-app documentation notebook in English, Polish, and German.
-* `.claude/skills/app-control/` — the skill for coding agents: start the real desktop app aside
+* `.agents/skills/app-control/` — the skill for coding agents: start the real desktop app aside
   with `scripts/app-control.sh`, drive it with `brulion-cli app …`, take its pictures.
-* `.claude/skills/desktop-qa/` — the partially-automated desktop QA skill for coding agents:
+* `.agents/skills/desktop-qa/` — the partially-automated desktop QA skill for coding agents:
   desktop surface plan, kitchen-sink QA vault, 8-profile 2-way pairwise option matrix, live
   `qaCoverage` / `layoutHealth` in `app state`, and `scripts/desktop-qa-sweep.mjs` (also run on
   Linux, macOS, and Windows by `tests/desktop/desktop-qa-sweep.test.mjs`).
-* `.claude/skills/mobile-qa/` — the partially-automated mobile QA skill for coding agents:
+* `.agents/skills/mobile-qa/` — the partially-automated mobile QA skill for coding agents:
   canonical surface manifest (`tests/android/mobile-surface-manifest.json`), kitchen-sink QA vault
   seeder, 2-way pairwise option matrix, runtime coverage tracker (`window.__BRULION_QA_COVERAGE__`),
   and automated Android sweep (`scripts/mobile-qa-sweep.mjs`).
@@ -167,7 +176,7 @@ Read before changing code:
   listed as "not run" with the reason, never left out.
 * **What the running app does is checked in the running app**, not concluded from unit tests:
   `scripts/desktop-test.sh` (the desktop app's own end-to-end tests), a look of your own with the
-  app-control skill (`.claude/skills/app-control/`, `scripts/app-control.sh`), and for Android the
+  app-control skill (`.agents/skills/app-control/`, `scripts/app-control.sh`), and for Android the
   `e2e-android` label, which runs the emulator lane on the pull request.
 * **A UI change** has its before/after pictures (desktop and phone width) taken from the real app
   with the app-control skill.
@@ -290,7 +299,8 @@ a full x86_64 workstation) run compilations and test suites.
   workflow or suite change), `tests/scripts/tst_markdown_page.sh` (`scripts/markdown-page.py`),
   `tests/scripts/tst_store_manifests.sh` (`scripts/store-manifests.py`),
   `tests/scripts/tst_mobile_qa_manifest.py` (keeps `tests/android/mobile-surface-manifest.json` in
-  1:1 sync with `DestinationKind`, `SettingsSectionId`, and `AppShell.tsx` overlays), and the Android
+  1:1 sync with `DestinationKind`, `SettingsSectionId`, and `AppShell.tsx` overlays),
+  `tests/scripts/tst_agent_skills.py` (the skills' frontmatter, links, commands and paths), and the Android
   E2E helpers' unit tests (`node --test tests/android/unit/*.test.mjs`) on every PR touching
   `tests/android/**`.
 * `nix-rust.yml` — `pre-commit` (`nixfmt`, `statix`, `deadnix`, `gitleaks`),
