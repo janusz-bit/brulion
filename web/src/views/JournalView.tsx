@@ -6,6 +6,7 @@ import { normalizeRpcError, type MarginTick } from '@/rpc';
 import { resolveNoteAssetUrl } from '@/shell/assetUrls';
 import { BlockOutliner, type BlockOutlinerImageHandle } from '@/shell/BlockOutliner';
 import { collectLightboxGallery, ImageLightbox, type LightboxImageItem } from '@/shell/OfmBlocks';
+import { hasBlockingOverlay } from '@/shell/overlayStack';
 import { markdownToPreviewText } from '@/shell/plainText';
 import { useAppStore } from '@/store/appStore';
 import { useJournalRichBlocks } from './journalRichBlocks';
@@ -45,14 +46,24 @@ export interface JournalViewProps {
   focusMode?: boolean;
 }
 
-let pendingJournalTodayFocus = false;
+const JOURNAL_TODAY_FOCUS_TTL_MS = 5_000;
+let pendingJournalTodayFocusUntil = 0;
+
+function hasPendingJournalTodayFocus(): boolean {
+  if (pendingJournalTodayFocusUntil === 0) return false;
+  if (Date.now() > pendingJournalTodayFocusUntil) {
+    pendingJournalTodayFocusUntil = 0;
+    return false;
+  }
+  return true;
+}
 
 /**
  * Asks the journal view to place keyboard focus on today's write entry point (active editor,
  * append trigger, or empty-day block) as soon as the journal stream is interactive.
  */
 export function requestJournalTodayFocus(): void {
-  pendingJournalTodayFocus = true;
+  pendingJournalTodayFocusUntil = Date.now() + JOURNAL_TODAY_FOCUS_TTL_MS;
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('brulion:focus-journal-today'));
   }
@@ -150,20 +161,24 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
 
   useEffect(() => {
     const onFocusToday = () => {
-      pendingJournalTodayFocus = true;
+      pendingJournalTodayFocusUntil = Date.now() + JOURNAL_TODAY_FOCUS_TTL_MS;
       setJournalFocusTick((n) => n + 1);
     };
     window.addEventListener('brulion:focus-journal-today', onFocusToday);
-    return () => window.removeEventListener('brulion:focus-journal-today', onFocusToday);
+    return () => {
+      window.removeEventListener('brulion:focus-journal-today', onFocusToday);
+    };
   }, []);
 
   useEffect(() => {
-    if (!pendingJournalTodayFocus || introOpen || startScreenOpen) return;
+    if (!hasPendingJournalTodayFocus() || introOpen || startScreenOpen) return;
+    if (hasBlockingOverlay()) {
+      pendingJournalTodayFocusUntil = 0;
+      return;
+    }
     const stream = streamRef.current;
     if (!stream) return;
-    const todaySection =
-      stream.querySelector<HTMLElement>('[data-testid="journal-day-today"]') ??
-      stream.querySelector<HTMLElement>('.journal-day');
+    const todaySection = stream.querySelector<HTMLElement>('[data-testid="journal-day-today"]');
     if (!todaySection) return;
 
     const activeInput = todaySection.querySelector<HTMLElement>(
@@ -172,7 +187,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
     if (activeInput) {
       activeInput.focus();
       if (todaySection.contains(document.activeElement)) {
-        pendingJournalTodayFocus = false;
+        pendingJournalTodayFocusUntil = 0;
         return;
       }
     }
@@ -183,7 +198,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
     if (appendTrigger) {
       appendTrigger.focus();
       if (todaySection.contains(document.activeElement)) {
-        pendingJournalTodayFocus = false;
+        pendingJournalTodayFocusUntil = 0;
         return;
       }
     }
@@ -196,7 +211,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
       const mountedInput = todaySection.querySelector<HTMLElement>('textarea.block-input');
       mountedInput?.focus();
       if (todaySection.contains(document.activeElement)) {
-        pendingJournalTodayFocus = false;
+        pendingJournalTodayFocusUntil = 0;
         return;
       }
     }
@@ -207,7 +222,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
     if (fallbackControl) {
       fallbackControl.focus();
       if (todaySection.contains(document.activeElement)) {
-        pendingJournalTodayFocus = false;
+        pendingJournalTodayFocusUntil = 0;
       }
     }
   }, [days, journalFocusTick, introOpen, startScreenOpen]);

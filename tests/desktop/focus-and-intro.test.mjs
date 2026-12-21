@@ -17,6 +17,19 @@ const session = useApp({ after, afterEach }, { setup: true });
 const TAG_PAGE =
   '# Zażółć gęślą jaźń\r\n\r\n- Pierwszy blok testowy z tagiem #notatki/żółw oraz ąćęłńóśźż\r\n- Drugi blok do menu kontekstowego\r\n';
 
+async function waitForFocusReturnSettle(app, prevCloses, matchFocus) {
+  return until(
+    async () => {
+      const state = await app.state();
+      if (state.layoutHealth.checks.focusReturn.closes <= prevCloses) return null;
+      if (matchFocus && !matchFocus(state.focusedItem)) return null;
+      return state;
+    },
+    'focusReturn settles after closing overlay',
+    6_000,
+  );
+}
+
 test('Intro light-theme Ctrl+Enter kbd meets >= 4.5:1 contrast and "Start writing" focuses today’s journal', async () => {
   const profile = new Profile();
   let app;
@@ -91,13 +104,17 @@ test('Modals with autoFocus inputs (Go to day & Rename tag) return focus to thei
   await app.state(); // Ensure focus-return tracker is active
 
   // 1. Journal "Go to day" modal (`<input type="date" autoFocus />`)
+  const beforeJumpCloses = (await app.state()).layoutHealth.checks.focusReturn.closes;
   await app.click({ objectName: 'journal-jump-btn' });
   await app.waitFor({ objectName: 'journal-jump-dialog' });
   await app.key('Escape');
   await app.waitFor({ objectName: 'journal-jump-dialog', gone: true });
-  await new Promise((resolve) => setTimeout(resolve, 250));
 
-  const afterJump = await app.state();
+  const afterJump = await waitForFocusReturnSettle(
+    app,
+    beforeJumpCloses,
+    (f) => f?.objectName === 'journal-jump-btn',
+  );
   assert.equal(afterJump.focusedItem?.objectName, 'journal-jump-btn');
   assert.deepEqual(
     afterJump.layoutHealth.findings.filter((f) => f.kind === 'focus-lost'),
@@ -110,6 +127,7 @@ test('Modals with autoFocus inputs (Go to day & Rename tag) return focus to thei
   await app.waitFor({ text: 'notatki' }, 20_000);
   await app.click({ text: 'notatki' });
   await app.waitFor({ objectName: 'tags-rename-btn' });
+  const beforeRenameCloses = (await app.state()).layoutHealth.checks.focusReturn.closes;
   await app.click({ objectName: 'tags-rename-btn' });
   await app.waitFor({ objectName: 'tags-rename-dialog' });
   await app.idle();
@@ -124,9 +142,10 @@ test('Modals with autoFocus inputs (Go to day & Rename tag) return focus to thei
 
   await app.key('Escape');
   await app.waitFor({ objectName: 'tags-rename-dialog', gone: true });
-  await new Promise((resolve) => setTimeout(resolve, 250));
 
-  const afterRename = await app.state();
+  const afterRename = await waitForFocusReturnSettle(app, beforeRenameCloses, (f) =>
+    Boolean(f?.objectName.startsWith('tags-rename-btn')),
+  );
   assert.ok(
     afterRename.focusedItem?.objectName.startsWith('tags-rename-btn'),
     `expected focus back on tags-rename-btn*, got ${JSON.stringify(afterRename.focusedItem)}`,
@@ -160,13 +179,17 @@ test('BlockMenu returns focus to block-actions-* on Escape with zero focus-lost 
     return btns.find((b) => b.objectName.startsWith('block-actions-')) ?? null;
   }, 'block-actions-* trigger on focused block');
 
+  const beforeMenuCloses = (await app.state()).layoutHealth.checks.focusReturn.closes;
   await app.click({ handle: actionBtn.handle });
   await app.waitFor({ objectName: 'block-menu' });
   await app.key('Escape');
   await app.waitFor({ objectName: 'block-menu', gone: true });
-  await new Promise((resolve) => setTimeout(resolve, 250));
 
-  const afterMenu = await app.state();
+  const afterMenu = await waitForFocusReturnSettle(
+    app,
+    beforeMenuCloses,
+    (f) => f?.objectName === actionBtn.objectName,
+  );
   assert.equal(afterMenu.focusedItem?.objectName, actionBtn.objectName);
   assert.deepEqual(
     afterMenu.layoutHealth.findings.filter((f) => f.kind === 'focus-lost'),
@@ -211,11 +234,15 @@ test('brulion.choose accepts digit shortcuts immediately on open without prior T
   assert.equal(duringChoose.objectName, 'ext-question-option-0');
 
   // Press '2' directly without pressing Tab first
+  const beforeChooseCloses = (await app.state()).layoutHealth.checks.focusReturn.closes;
   await app.key('2');
   await app.waitFor({ objectName: 'ext-question', gone: true });
-  await new Promise((resolve) => setTimeout(resolve, 250));
 
-  const afterChoose = await app.state();
+  const afterChoose = await waitForFocusReturnSettle(
+    app,
+    beforeChooseCloses,
+    (f) => f?.text === 'Wybierz ćwiczenie QA',
+  );
   assert.equal(afterChoose.focusedItem?.text, 'Wybierz ćwiczenie QA');
   assert.deepEqual(
     afterChoose.layoutHealth.findings.filter((f) => f.kind === 'focus-lost'),

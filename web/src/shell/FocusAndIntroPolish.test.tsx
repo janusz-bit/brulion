@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import { Modal } from '@/components/Modal';
 import { BrulionClient, createMockTransport } from '@/rpc';
-import { resetOverlayStackForTests } from '@/shell/overlayStack';
+import { pushOverlay, resetOverlayStackForTests } from '@/shell/overlayStack';
+import { requestJournalTodayFocus } from '@/views/JournalView';
 import { useAppStore } from '@/store/appStore';
 import { readStylesheet } from '@/test/stylesheets';
 import { BlockMenu } from './BlockMenu';
@@ -248,9 +249,31 @@ describe('Focus management & Intro polish regressions', () => {
     expect(answerSpy).toHaveBeenLastCalledWith({ choice: 'Ćwiczenie siłowe' });
     expect(opener).toHaveFocus();
 
-    // Escape closes and restores focus to opener
+    // Moving focus via Tab (or focus()) to option 2 syncs aria-selected and submits option 2 on Enter
+    // even if pointer hover moved to another option
     opener.focus();
     openChoose(3);
+    const opt0 = screen.getByTestId('ext-question-option-0');
+    const opt1 = screen.getByTestId('ext-question-option-1');
+    const opt2 = screen.getByTestId('ext-question-option-2');
+    expect(opt0).toHaveFocus();
+    act(() => {
+      opt1.focus();
+    });
+    expect(opt1).toHaveFocus();
+    expect(opt1).toHaveAttribute('aria-selected', 'true');
+    // Hovering option 3 without moving keyboard focus must not hijack Enter on focused option 2
+    fireEvent.mouseEnter(opt2);
+    fireEvent.keyDown(opt1, { key: 'Enter' });
+    await waitFor(() => {
+      expect(useAppStore.getState().extensionQuestion).toBeNull();
+    });
+    expect(answerSpy).toHaveBeenLastCalledWith({ choice: 'Ćwiczenie siłowe' });
+    expect(opener).toHaveFocus();
+
+    // Escape closes and restores focus to opener
+    opener.focus();
+    openChoose(4);
     expect(screen.getByTestId('ext-question-option-0')).toHaveFocus();
     fireEvent.keyDown(window, { key: 'Escape' });
     await waitFor(() => {
@@ -360,6 +383,21 @@ describe('Focus management & Intro polish regressions', () => {
       expect(document.activeElement).not.toBe(document.body);
       expect(todayAfterShortcut.contains(document.activeElement)).toBe(true);
     });
+
+    // When a blocking overlay (e.g. CommandPalette / modal) is active, pending journal focus must not steal focus
+    const modalBtn = document.createElement('button');
+    document.body.appendChild(modalBtn);
+    modalBtn.focus();
+    const popOverlay = pushOverlay({ id: 'test-blocking-modal', blocking: true });
+    try {
+      act(() => {
+        requestJournalTodayFocus();
+      });
+      expect(document.activeElement).toBe(modalBtn);
+    } finally {
+      popOverlay();
+      modalBtn.remove();
+    }
   });
 
   it('5b. Intro "Start writing" on desktop navigates to journal and focuses today’s journal entry control', async () => {

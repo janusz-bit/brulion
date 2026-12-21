@@ -70,11 +70,13 @@ export function ShellExtensionQuestion() {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
         const next = (activeOptionIdxRef.current + 1) % len;
+        activeOptionIdxRef.current = next;
         setActiveOptionIdx(next);
         optionRefs.current[next]?.focus();
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
         const next = (activeOptionIdxRef.current - 1 + len) % len;
+        activeOptionIdxRef.current = next;
         setActiveOptionIdx(next);
         optionRefs.current[next]?.focus();
       } else if (e.key === 'Enter') {
@@ -82,8 +84,14 @@ export function ShellExtensionQuestion() {
         if (targetEl?.closest('button:not(.m9b-choice)')) {
           return;
         }
+        const focusedChoice = targetEl?.closest<HTMLElement>('.m9b-choice');
+        const parsedIdx =
+          focusedChoice?.dataset.optionIndex !== undefined
+            ? Number.parseInt(focusedChoice.dataset.optionIndex, 10)
+            : Number.NaN;
+        const idx = Number.isNaN(parsedIdx) ? activeOptionIdxRef.current : parsedIdx;
         e.preventDefault();
-        const picked = question.options[activeOptionIdxRef.current];
+        const picked = question.options[idx];
         if (picked !== undefined) {
           submitChoiceRef.current(picked);
         }
@@ -127,7 +135,6 @@ export function ShellExtensionQuestion() {
       <div
         ref={rootRef}
         tabIndex={-1}
-        role="presentation"
         data-testid="ext-question"
         data-kind={question.kind}
       >
@@ -201,7 +208,15 @@ export function ShellExtensionQuestion() {
                     role="option"
                     aria-selected={activeOptionIdx === idx}
                     className="m9b-choice"
-                    onMouseEnter={() => setActiveOptionIdx(idx)}
+                    data-option-index={idx}
+                    onFocus={() => {
+                      activeOptionIdxRef.current = idx;
+                      setActiveOptionIdx(idx);
+                    }}
+                    onMouseEnter={() => {
+                      activeOptionIdxRef.current = idx;
+                      setActiveOptionIdx(idx);
+                    }}
                     onClick={() => submitChoice(opt)}
                     data-testid={`ext-question-option-${idx}`}
                   >

@@ -15,23 +15,33 @@ function pickReturnTarget(
     : null;
 }
 
+const FALLBACK_ROW_SELECTORS = [
+  'textarea:not([disabled])',
+  'input:not([disabled])',
+  '.task-check-btn:not([disabled])',
+  '.block-bullet-btn:not([disabled])',
+  'button:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+] as const;
+
 function restoreFocusToTarget(target: HTMLElement): void {
   target.focus();
   if (!isBlankFocus(document.activeElement)) {
     return;
   }
   // When a hover/edit-revealed opener (e.g. mobile `.block-actions-btn`) hides to `display: none`
-  // as its menu closes, fall back to a visible focusable control in the same block row.
+  // as its menu closes, fall back in selector-priority order to a visible focusable control in the
+  // same block row.
   const row = target.closest('.block-row');
   if (!row) return;
-  const candidates = row.querySelectorAll<HTMLElement>(
-    'textarea:not([disabled]), input:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])',
-  );
-  for (const el of candidates) {
-    if (el === target) continue;
-    el.focus();
-    if (!isBlankFocus(document.activeElement)) {
-      return;
+  for (const selector of FALLBACK_ROW_SELECTORS) {
+    const candidates = row.querySelectorAll<HTMLElement>(selector);
+    for (const el of candidates) {
+      if (el === target) continue;
+      el.focus();
+      if (!isBlankFocus(document.activeElement)) {
+        return;
+      }
     }
   }
 }
@@ -61,6 +71,9 @@ export function useFocusReturn(
   const preOpenActiveRef = useRef<Element | null>(null);
   const interruptedInsideRef = useRef<HTMLElement | null>(null);
 
+  // Snapshot `document.activeElement` before React commits `<input autoFocus />` children;
+  // if a concurrent render is discarded, `open === false` or the next committed `useLayoutEffect`
+  // overwrites/clears the ref cleanly.
   if (open && !committedOpenRef.current && typeof document !== 'undefined') {
     if (preOpenActiveRef.current === null) {
       preOpenActiveRef.current = document.activeElement;
