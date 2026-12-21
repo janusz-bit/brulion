@@ -38,23 +38,11 @@ Deduplicated from the 4-domain independent live QA sweep (`editor + menus`, `pla
 light). After all items below land, a full 4-domain independent QA retest runs on `origin/main`
 until 0 reproduced bugs remain.
 
-- [ ] **P1: Standalone `.base` files falsely classified as unreferenced attachments in Attachments and Cleanup**
-  - **Scope:** `rust/crates/brulion-index/src/vaultindex.rs`, `rust/crates/brulion-notebook/src/cleanup.rs`, `rust/crates/brulion-app-shell/src/workspace_tools.rs`, `rust/crates/brulion-app-shell/src/lifecycle.rs`.
-  - **Problem:** Standalone `.base` database files (e.g. `QA-Tablica.base`) are indexed into `attachment_set` (`vaultindex.rs:518-521,1955-1968`), not filtered by `list_attachments` (`workspace_tools.rs:1809-1816`), and reported by `unreferenced_files` / `scan_vault_cleanup` (`cleanup.rs:207-222`, `lifecycle.rs:402-417`) as orphaned attachments ready to be trashed in `Załączniki` and `Konserwacja → Porządki` — risking user data loss.
-  - **Acceptance criteria:** `.base` files are excluded from `attachment_set`, `attachments.list`, `unreferenced_files`, and `cleanup.scan` consistently with `.canvas` files, while truly unreferenced binary/media attachments remain detected.
-  - **Test plan:** Failing unit tests first in `brulion-index`, `brulion-notebook` (`cleanup.rs`), and `brulion-app-shell` (`workspace_tools.rs` / `lifecycle.rs`) proving an unlinked `.base` file (including Polish diacritics in path) is not listed as an attachment or cleanup orphan, while an unreferenced `.png`/`.pdf` still is.
-
 - [ ] **P1: Extension Settings dialog writes unread `.brulion/ext-settings.json` with unvalidated paths, and Approve on live extensions errors**
   - **Scope:** `rust/crates/brulion-app-shell/src/extensions_m9b.rs`, `web/src/shell/ShellExtensionSettings.tsx`, `web/src/views/ExtensionsView.tsx`, `web/src/rpc/protocol.generated.ts` (if RPC schema changes), `docs/EXTENSIONS.md`.
   - **Problem:** Clicking ⚙ (`ext-settings-btn-*`) for built-in extensions (Gym, Habits, Flashcards, AI Assistant) saves settings to `.brulion/ext-settings.json` (`extensions_m9b.rs:1273-1668`) under keys (`weightUnit`, `restSeconds`, `workoutFolder`, etc.) that no Luau/WASM plugin reads (e.g. `silownia.luau:539-546,1214` reads `brulion.setting("unit")`/`("rest")` from `LocalStore extensions/settings/<id>`), leaves 9 schema fields completely unconsumed, and accepts `../../etc/zażółć` path traversal in folder fields. Separately, clicking `Approve` on a live-loaded (`app load`) extension (`ExtensionsView.tsx:1099`) opens an empty approval dialog and errors `Extension '<id>' not found` (`extensions_m9b.rs:1108`).
   - **Acceptance criteria:** Every setting row shown in `ShellExtensionSettings` genuinely persists to the store and keys consumed by its plugin (removing dead/unconsumed fields rather than shipping fake handlers); folder path settings reject absolute paths and `..` traversal segments; live-loaded extensions do not show a broken `Approve` action (or handle review cleanly without `Extension not found`).
   - **Test plan:** Failing Rust tests first in `extensions_m9b.rs` verifying round-trip save/read into the actual plugin setting keys (e.g. Gym unit `lb` changes logged weight unit), rejection of `../` and absolute paths (including Polish diacritics), and live-extension approval state; Vitest tests for `ShellExtensionSettings` and `ExtensionsView`; desktop E2E step in `tests/desktop/`.
-
-- [ ] **P1: Vim mode discards text typed in insert mode on `Esc`**
-  - **Scope:** `web/src/shell/BlockOutliner.tsx`, `web/src/shell/BlockItem.tsx`.
-  - **Problem:** With `vimMode` enabled, entering insert mode (`i` or `A`), typing text (e.g. `ŻÓŁW `), and pressing `Esc` reverts the block to its prior text and never persists to disk. In `BlockOutliner.tsx:2637-2650`, the same-line-count branch skips persisting `draft` yet increments `draftSyncVersion`, causing `BlockItem.tsx:922-935` to overwrite `draft` with the stale `block.text` from the store.
-  - **Acceptance criteria:** Text typed in Vim insert mode survives `Esc` and persists to disk in both Journal and Page outliners (including Polish diacritics `ąćęłńóśźż`).
-  - **Test plan:** Failing Vitest regression test (Vim insert → type → `Esc` → `updateBlock` called and draft kept) and desktop E2E verification in `tests/desktop/`.
 
 - [ ] **P1: Focus Mode (`F8`) collapses text blocks to ~22 px when borderless sheet is enabled**
   - **Scope:** `web/src/styles/nocny2-clean.css`, `web/src/styles/app.css`, `tests/desktop/lib/sweep.mjs`, `tests/desktop/desktop-qa-sweep.test.mjs`.
