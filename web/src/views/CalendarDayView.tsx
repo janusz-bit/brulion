@@ -18,6 +18,7 @@ import {
 } from 'react';
 import { Badge, Button, Chip, EmptyState } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
+import type { BindItemMenu } from '@/shell/itemContextMenu';
 import type { ExternalCalendarEventDto } from '@/rpc';
 import { markdownToPreviewText } from '@/shell/plainText';
 import {
@@ -48,6 +49,8 @@ export interface CalendarDayViewProps {
   onOpenJournalDay: (date: string) => void;
   onToggleTask: (taskId: string) => void;
   onSelectEvent: (ev: ExternalCalendarEventDto) => void;
+  /** Right-click, long-press and keyboard handlers of an event's context menu. */
+  bindEventMenu?: BindItemMenu<ExternalCalendarEventDto>;
   onCreateAtSlot: (date: string, startTime?: string, allDay?: boolean) => void;
   onSwipeDay: (deltaDays: number) => void;
 }
@@ -63,6 +66,7 @@ export function CalendarDayView({
   onOpenJournalDay,
   onToggleTask,
   onSelectEvent,
+  bindEventMenu,
   onCreateAtSlot,
   onSwipeDay,
 }: CalendarDayViewProps) {
@@ -239,6 +243,7 @@ export function CalendarDayView({
                   data-testid="calendar-external-event"
                   aria-expanded={activeEventId === ev.id}
                   onClick={() => onSelectEvent(ev)}
+                  {...bindEventMenu?.(ev)}
                 >
                   <span className="calendar-day-view__row-lead">
                     <span
@@ -444,6 +449,7 @@ export function CalendarDayView({
                     data-testid="calendar-event-block"
                     aria-expanded={activeEventId === ev.id}
                     onClick={() => onSelectEvent(ev)}
+                    {...bindEventMenu?.(ev)}
                   >
                     <div className="calendar-event__line">
                       <span

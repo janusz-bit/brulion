@@ -1,10 +1,12 @@
 import { Lock, Power } from 'lucide-react';
-import { useEffect, type MouseEvent, type ReactNode } from 'react';
-import { BrulionIcon } from '@/components';
+import { useEffect, useMemo, type MouseEvent, type ReactNode } from 'react';
+import { BrulionIcon, Menu } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { isSafeExternalUrl, isTauriRuntime, openExternalUrl, type SpellMarkDto } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { resolvePageByWikilink, wikiLinkPagePart } from './fuzzy';
+import { MenuEventShield, useItemContextMenu } from './itemContextMenu';
+import { externalLinkEntries, pageOpenEntries, usePageActionDeps } from './pageActions';
 import { resolveNoteAssetPath } from './assetUrls';
 import { LinkHoverPreview } from './LinkHoverPreview';
 import { MathRenderer } from './MathRenderer';
@@ -385,6 +387,130 @@ function handleModifierWikiClick(event: MouseEvent<HTMLElement>, target: string)
     return true;
   }
   return false;
+}
+
+/** The page a `[[wiki link]]` points at, or undefined when it has none yet (or is not a page). */
+function resolveLinkedPage(
+  pages: { id: string; title: string }[],
+  rawTarget: string,
+): { id: string; title: string } | undefined {
+  const cleaned = wikiLinkPagePart(rawTarget) || rawTarget.trim();
+  if (!cleaned) return undefined;
+  return pages.find((p) => p.id === rawTarget || p.id === cleaned) ?? resolvePageByWikilink(pages, cleaned);
+}
+
+/**
+ * A `[[wiki link]]` with its context menu: the page's own actions (open, side panel, split pane,
+ * copy link). A link to a page that does not exist yet has no menu, so a right-click on it still
+ * reaches the block's menu behind it.
+ */
+function WikiLinkWithMenu({
+  target,
+  label,
+  onOpenLink,
+}: {
+  target: string;
+  label: string;
+  onOpenLink?: (title: string) => void;
+}) {
+  const { t } = useI18n();
+  const tree = useAppStore((s) => s.tree);
+  const deps = usePageActionDeps();
+  const page = useMemo(
+    () => resolveLinkedPage(tree?.folders.flatMap((folder) => folder.pages) ?? [], target),
+    [tree, target],
+  );
+  const menu = useItemContextMenu<string>(() => page !== undefined);
+  const triggers = menu.bind(target);
+  const shownPage = menu.menuState ? page : undefined;
+  return (
+    <>
+      <span
+        role="presentation"
+        className="inline-wiki-link-wrap"
+        {...triggers}
+        onClickCapture={(e) => {
+          // The release click of a long press (it opened the menu) is not a click on the link.
+          triggers.onClickCapture?.(e);
+          if (e.isPropagationStopped()) return;
+          if (!(e.target instanceof Element) || !e.target.closest('.wiki-link')) {
+            return;
+          }
+          handleModifierWikiClick(e, target);
+        }}
+      >
+        <LinkHoverPreview target={target} label={label || target} onOpenLink={onOpenLink} />
+      </span>
+      <MenuEventShield>
+        <Menu
+          open={shownPage !== undefined}
+          onClose={menu.close}
+          anchor={menu.menuState ? { x: menu.menuState.x, y: menu.menuState.y } : null}
+          returnFocusTo={menu.menuState?.returnFocusTo ?? null}
+          closeOnWindowChange
+          aria-label={t('ctxPageLinkMenuAria', { title: shownPage?.title ?? '' })}
+          entries={shownPage ? pageOpenEntries(shownPage, {}, deps) : []}
+          itemTestIdPrefix="link-ctx-"
+          testId="link-context-menu"
+          qaName="link-context-menu"
+        />
+      </MenuEventShield>
+    </>
+  );
+}
+
+function openExternalHref(href: string): void {
+  if (isTauriRuntime()) {
+    void openExternalUrl(href);
+  } else if (href.startsWith('mailto:')) {
+    window.location.href = href;
+  } else {
+    window.open(href, '_blank', 'noopener,noreferrer');
+  }
+}
+
+/** An external link (web address, `www.` or e-mail) with a menu of Open and Copy link address. */
+function ExternalLinkWithMenu({
+  href,
+  title,
+  children,
+}: {
+  href: string;
+  title?: string | undefined;
+  children: ReactNode;
+}) {
+  const { t } = useI18n();
+  const deps = usePageActionDeps();
+  const menu = useItemContextMenu<string>();
+  return (
+    <>
+      <a
+        href={href}
+        target={href.startsWith('mailto:') ? undefined : '_blank'}
+        rel={href.startsWith('mailto:') ? undefined : 'noopener noreferrer'}
+        title={title}
+        className="inline-link inline-link--external"
+        onClick={(e) => handleExternalLinkClick(e, href)}
+        {...menu.bind(href)}
+      >
+        {children}
+      </a>
+      <MenuEventShield>
+        <Menu
+          open={menu.menuState !== null}
+          onClose={menu.close}
+          anchor={menu.menuState ? { x: menu.menuState.x, y: menu.menuState.y } : null}
+          returnFocusTo={menu.menuState?.returnFocusTo ?? null}
+          closeOnWindowChange
+          aria-label={t('ctxExternalLinkMenuAria')}
+          entries={externalLinkEntries(href, deps, openExternalHref)}
+          itemTestIdPrefix="ext-link-ctx-"
+          testId="external-link-context-menu"
+          qaName="external-link-context-menu"
+        />
+      </MenuEventShield>
+    </>
+  );
 }
 
 function stripTrailingPunctuation(url: string): { cleanUrl: string; trailing: string } {
@@ -976,22 +1102,12 @@ function parseInlineNodes(
         const target = (pipe >= 0 ? raw.slice(0, pipe) : raw).replace(/\\$/, '').trim();
         const label = (pipe >= 0 ? raw.slice(pipe + 1) : raw).trim();
         nodes.push(
-          <span
+          <WikiLinkWithMenu
             key={key}
-            className="inline-wiki-link-wrap"
-            onClickCapture={(e) => {
-              if (!(e.target instanceof Element) || !e.target.closest('.wiki-link')) {
-                return;
-              }
-              handleModifierWikiClick(e, target);
-            }}
-          >
-            <LinkHoverPreview
-              target={target}
-              label={label || target}
-              onOpenLink={ctx.onOpenLink}
-            />
-          </span>,
+            target={target}
+            label={label}
+            onOpenLink={ctx.onOpenLink}
+          />,
         );
       }
     } else if (token.startsWith('!((') && token.endsWith('))')) {
@@ -1200,17 +1316,9 @@ function parseInlineNodes(
         ): ReactNode | null => {
           if (isSafeExternalUrl(href)) {
             return (
-              <a
-                key={key}
-                href={href}
-                target="_blank"
-                rel="noopener noreferrer"
-                title={linkTitle}
-                className="inline-link inline-link--external"
-                onClick={(e) => handleExternalLinkClick(e, href)}
-              >
+              <ExternalLinkWithMenu key={key} href={href} title={linkTitle}>
                 {renderLabel(label)}
-              </a>
+              </ExternalLinkWithMenu>
             );
           }
           if (isBrulionDeepLink(href)) {
@@ -1361,16 +1469,9 @@ function parseInlineNodes(
         const { cleanUrl, trailing } = stripTrailingPunctuation(token);
         if (isSafeExternalUrl(cleanUrl)) {
           nodes.push(
-            <a
-              key={key}
-              href={cleanUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-link inline-link--external"
-              onClick={(e) => handleExternalLinkClick(e, cleanUrl)}
-            >
+            <ExternalLinkWithMenu key={key} href={cleanUrl}>
               {cleanUrl}
-            </a>,
+            </ExternalLinkWithMenu>,
           );
           if (trailing) nodes.push(trailing);
         } else {
@@ -1384,16 +1485,9 @@ function parseInlineNodes(
         const { cleanUrl, trailing } = stripTrailingPunctuation(token);
         const href = `https://${cleanUrl}`;
         nodes.push(
-          <a
-            key={key}
-            href={href}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-link inline-link--external"
-            onClick={(e) => handleExternalLinkClick(e, href)}
-          >
+          <ExternalLinkWithMenu key={key} href={href}>
             {cleanUrl}
-          </a>,
+          </ExternalLinkWithMenu>,
         );
         if (trailing) nodes.push(trailing);
       }
@@ -1403,14 +1497,9 @@ function parseInlineNodes(
       } else {
         const href = `mailto:${token}`;
         nodes.push(
-          <a
-            key={key}
-            href={href}
-            className="inline-link inline-link--external"
-            onClick={(e) => handleExternalLinkClick(e, href)}
-          >
+          <ExternalLinkWithMenu key={key} href={href}>
             {token}
-          </a>,
+          </ExternalLinkWithMenu>,
         );
       }
     } else if (

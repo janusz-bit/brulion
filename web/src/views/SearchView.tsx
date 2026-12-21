@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { Badge, Button, Chip, EmptyState, SegmentedControl, Spinner } from '@/components';
+import { Badge, Button, Chip, EmptyState, Menu, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { useLatestWins } from '@/utils/latestWins';
 import {
@@ -32,6 +32,8 @@ import {
   type SemanticStatusDto,
 } from '@/rpc';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
+import { useItemContextMenu } from '@/shell/itemContextMenu';
+import { pageOpenEntries, usePageActionDeps } from '@/shell/pageActions';
 import { renderTaskTokens } from '@/shell/taskTokens';
 import { useViewport } from '@/shell/useViewport';
 import { useAppStore } from '@/store/appStore';
@@ -334,6 +336,13 @@ function formatFilterToken(key: BuilderFilterKind, value: string, negated: boole
   return `${prefix}${key}:${renderedVal}`;
 }
 
+/** The page a search result's context menu acts on, fixed when the menu opens. */
+interface SearchMenuTarget {
+  pageId: string;
+  title: string;
+  line?: number;
+}
+
 export function SearchView() {
   const { t, tp, language } = useI18n();
   const client = useAppStore((s) => s.client);
@@ -357,6 +366,8 @@ export function SearchView() {
   const setGlobalReplaceOpen = useAppStore((s) => s.setGlobalReplaceOpen);
   const { usesPill: compact, width: viewportWidth } = useViewport();
   const isMobileViewport = viewportWidth < 600;
+  const pageActionDeps = usePageActionDeps();
+  const resultMenu = useItemContextMenu<SearchMenuTarget>();
   const [mobileOptionsOpen, setMobileOptionsOpen] = useState(false);
 
   const [addFilterOpen, setAddFilterOpen] = useState(false);
@@ -410,6 +421,16 @@ export function SearchView() {
   const [reindexing, setReindexing] = useState(false);
   const [reindexMessage, setReindexMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [hybridHits, setHybridHits] = useState<SemanticHitDto[]>([]);
+  // A live search can drop the result a menu was opened on: the menu goes with it.
+  const closeResultMenu = resultMenu.close;
+  const menuPageId = resultMenu.menuState?.payload.pageId ?? null;
+  useEffect(() => {
+    if (menuPageId === null) return;
+    const listed =
+      results.some((res) => res.kind !== 'attachment' && res.pageId === menuPageId) ||
+      hybridHits.some((hit) => hit.pageId === menuPageId);
+    if (!listed) closeResultMenu();
+  }, [menuPageId, results, hybridHits, closeResultMenu]);
   const [hybridLoading, setHybridLoading] = useState(false);
   const [hybridError, setHybridError] = useState<string | null>(null);
   const [caseSensitive, setCaseSensitive] = useState(false);
@@ -1434,6 +1455,7 @@ export function SearchView() {
                   className="search-result"
                   data-testid={`semantic-hit-${hit.pageId}`}
                   onClick={() => void openPage(hit.pageId)}
+                  {...resultMenu.bind({ pageId: hit.pageId, title: hit.title })}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <Sparkles size={15} style={{ color: 'var(--brulion-accent)' }} />
@@ -1527,6 +1549,11 @@ export function SearchView() {
                 key={res.id}
                 className="search-result-card"
                 data-testid={`search-result-${res.pageId}`}
+                {...resultMenu.bind({
+                  pageId: res.pageId,
+                  title: res.pageTitle,
+                  ...(res.line !== undefined ? { line: res.line } : {}),
+                })}
               >
                 <button
                   type="button"
@@ -1612,6 +1639,29 @@ export function SearchView() {
           })}
         </div>
       )}
+
+      <Menu
+        open={resultMenu.menuState !== null}
+        onClose={resultMenu.close}
+        anchor={resultMenu.menuState ? { x: resultMenu.menuState.x, y: resultMenu.menuState.y } : null}
+        returnFocusTo={resultMenu.menuState?.returnFocusTo ?? null}
+        closeOnWindowChange
+        aria-label={t('ctxSearchResultMenuAria', { title: resultMenu.menuState?.payload.title ?? '' })}
+        entries={
+          resultMenu.menuState
+            ? pageOpenEntries(
+                { id: resultMenu.menuState.payload.pageId, title: resultMenu.menuState.payload.title },
+                resultMenu.menuState.payload.line !== undefined
+                  ? { line: resultMenu.menuState.payload.line }
+                  : {},
+                pageActionDeps,
+              )
+            : []
+        }
+        itemTestIdPrefix="search-ctx-"
+        testId="search-result-context-menu"
+        qaName="search-result-context-menu"
+      />
     </div>
   );
 }

@@ -18,6 +18,7 @@ import {
   type TouchEvent,
 } from 'react';
 import { Badge } from '@/components';
+import type { BindItemMenu } from '@/shell/itemContextMenu';
 import { useI18n } from '@/i18n/useI18n';
 import type { ExternalCalendarEventDto } from '@/rpc';
 import { markdownToPreviewText } from '@/shell/plainText';
@@ -55,6 +56,8 @@ export interface CalendarWeekGridProps {
   onOpenDayView: (date: string) => void;
   onOpenPage: (pageId: string) => void;
   onSelectEvent: (ev: ExternalCalendarEventDto) => void;
+  /** Right-click, long-press and keyboard handlers of an event's context menu. */
+  bindEventMenu?: BindItemMenu<ExternalCalendarEventDto>;
   onCreateAtSlot: (date: string, startTime?: string, allDay?: boolean) => void;
   onSwipePeriod: (deltaDays: number) => void;
   onRescheduleItem?: (item: MergedCalendarItem, targetDate: string) => void | Promise<void>;
@@ -73,6 +76,7 @@ export function CalendarWeekGrid({
   onOpenDayView,
   onOpenPage,
   onSelectEvent,
+  bindEventMenu,
   onCreateAtSlot,
   onSwipePeriod,
   onRescheduleItem,
@@ -429,6 +433,7 @@ export function CalendarWeekGrid({
                               data-testid="calendar-external-event"
                               aria-expanded={activeEventId === entry.ev.id}
                               onClick={() => onSelectEvent(entry.ev)}
+                              {...bindEventMenu?.(entry.ev)}
                             >
                               <span
                                 className="calendar-caldot"
@@ -626,6 +631,7 @@ export function CalendarWeekGrid({
                               ev.calendarName ? `, ${ev.calendarName}` : ''
                             }`}
                             onClick={() => onSelectEvent(ev)}
+                            {...bindEventMenu?.(ev)}
                           >
                             <div className="calendar-event__line">
                               <span

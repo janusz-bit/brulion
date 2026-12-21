@@ -80,12 +80,29 @@ function classifyRepeatPreset(rule: string): { preset: string; custom: string } 
   return { preset: '__custom__', custom: rule.trim() };
 }
 
+/** Whether the event can be changed or deleted: Edit and Delete exist only for such an event. */
+export function isCalendarEventWritable(ev: ExternalCalendarEventDto): boolean {
+  return Boolean(!ev.readOnly && ev.calendarId && ev.uid);
+}
+
+/**
+ * How the dialog opens: `inspect` (the default), the edit form, or the inspect view with the
+ * delete confirmation already asked for. A delete is never done without that confirmation.
+ */
+export type CalendarEventDialogMode = 'inspect' | 'edit' | 'confirm-delete';
+
 export interface CalendarEventDialogProps {
   event: ExternalCalendarEventDto | null;
+  /** Read when `event` changes; an event that cannot be written always opens as `inspect`. */
+  initialMode?: CalendarEventDialogMode;
   onClose: () => void;
 }
 
-export function CalendarEventDialog({ event, onClose }: CalendarEventDialogProps) {
+export function CalendarEventDialog({
+  event,
+  initialMode = 'inspect',
+  onClose,
+}: CalendarEventDialogProps) {
   const { t, language } = useI18n();
   const updateCaldavEvent = useAppStore((s) => s.updateCaldavEvent);
   const deleteCaldavEvent = useAppStore((s) => s.deleteCaldavEvent);
@@ -130,9 +147,13 @@ export function CalendarEventDialog({ event, onClose }: CalendarEventDialogProps
 
   const initialSnapshotRef = useRef<string>('');
 
+  const initialModeRef = useRef<CalendarEventDialogMode>(initialMode);
+  initialModeRef.current = initialMode;
+
   const hydrateFromEvent = useCallback((ev: ExternalCalendarEventDto) => {
-    setViewMode('inspect');
-    setConfirmDelete(false);
+    const mode = isCalendarEventWritable(ev) ? initialModeRef.current : 'inspect';
+    setViewMode(mode === 'edit' ? 'edit' : 'inspect');
+    setConfirmDelete(mode === 'confirm-delete');
     setDeleteScope(ev.recurring && ev.instance ? 'this' : 'series');
     setDeleting(false);
     setShowAllAttendees(false);
@@ -292,7 +313,7 @@ export function CalendarEventDialog({ event, onClose }: CalendarEventDialogProps
 
   if (!event) return null;
 
-  const isWritable = Boolean(!event.readOnly && event.calendarId && event.uid);
+  const isWritable = isCalendarEventWritable(event);
   const isSubscription = Boolean(event.calendarId?.startsWith('s-'));
   const isRecurringWithInstance = Boolean(event.recurring && event.instance);
   const canRsvp = Boolean(isWritable && event.myStatus);

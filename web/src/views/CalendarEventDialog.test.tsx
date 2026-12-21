@@ -643,3 +643,46 @@ describe('CalendarEventDialog hydration and dirty tracking', () => {
     expect(within(dialog()).getByRole('alertdialog')).toBeInTheDocument();
   });
 });
+
+describe('CalendarEventDialog initial mode (the calendar context menu)', () => {
+  it('opens as the inspect view by default', () => {
+    renderDialog(makeEvent());
+    expect(within(dialog()).getByTestId('calendar-event-edit-btn')).toBeInTheDocument();
+    expect(within(dialog()).queryByTestId('calendar-delete-confirm')).toBeNull();
+    expect(within(dialog()).queryByTestId('calendar-edit-title-input')).toBeNull();
+  });
+
+  it('opens straight in the edit form with the event’s own values', () => {
+    render(<CalendarEventDialog event={makeEvent()} initialMode="edit" onClose={vi.fn()} />);
+    const title = within(dialog()).getByTestId('calendar-edit-title-input') as HTMLInputElement;
+    expect(title.value).toBe('Spotkanie z Żółwiem — Łódź');
+  });
+
+  it('opens with the delete confirmation asked, and deletes nothing until it is confirmed', () => {
+    render(<CalendarEventDialog event={makeEvent()} initialMode="confirm-delete" onClose={vi.fn()} />);
+    expect(within(dialog()).getByTestId('calendar-delete-confirm')).toBeInTheDocument();
+    expect(rpcMocks.caldavDeleteEvent).not.toHaveBeenCalled();
+  });
+
+  it('keeps a series’ scope chooser on the confirmation of a recurring occurrence', () => {
+    render(<CalendarEventDialog event={makeEvent()} initialMode="confirm-delete" onClose={vi.fn()} />);
+    const confirm = within(dialog()).getByTestId('calendar-delete-confirm');
+    expect(within(confirm).getByText('This occurrence')).toBeInTheDocument();
+    expect(within(confirm).getByText('Entire series')).toBeInTheDocument();
+  });
+
+  it('opens a read-only event as inspect whatever the mode, as it has no Edit or Delete', () => {
+    const readOnly = makeEvent({ readOnly: true });
+    render(<CalendarEventDialog event={readOnly} initialMode="edit" onClose={vi.fn()} />);
+    expect(within(dialog()).queryByTestId('calendar-edit-title-input')).toBeNull();
+    expect(within(dialog()).queryByTestId('calendar-event-edit-btn')).toBeNull();
+  });
+
+  it('exports the predicate the menu and the dialog share', async () => {
+    const { isCalendarEventWritable } = await import('./CalendarEventDialog');
+    expect(isCalendarEventWritable(makeEvent())).toBe(true);
+    expect(isCalendarEventWritable(makeEvent({ readOnly: true }))).toBe(false);
+    expect(isCalendarEventWritable(makeEvent({ uid: undefined }))).toBe(false);
+    expect(isCalendarEventWritable(makeEvent({ calendarId: undefined }))).toBe(false);
+  });
+});

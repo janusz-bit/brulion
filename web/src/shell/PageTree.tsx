@@ -34,6 +34,7 @@ import {
   type FolderTreeNode,
   type TreeSortMode,
 } from './folderTree';
+import { copyPageLink } from './pageActions';
 
 const DESKTOP_EXPANSION_DEFAULTS: FolderExpansionDefaults = {
   defaultExpandSystemPages: true,
@@ -121,19 +122,7 @@ export function PageTree() {
     requestPageTitleFocus(page.id);
   };
 
-  const handleCopyPageLink = async (page: TreePageRef) => {
-    const link = `[[${page.title}]]`;
-    try {
-      await navigator.clipboard.writeText(link);
-      pushToast({
-        id: `tree-link-${Date.now()}`,
-        message: t('treeCtxLinkCopied', { link }),
-        tone: 'success',
-      });
-    } catch (err) {
-      pushToast({ id: `tree-link-err-${Date.now()}`, message: String(err), tone: 'danger' });
-    }
-  };
+  const handleCopyPageLink = (page: TreePageRef) => copyPageLink(page, { t, pushToast });
 
   const handleDeletePage = async (page: TreePageRef) => {
     try {

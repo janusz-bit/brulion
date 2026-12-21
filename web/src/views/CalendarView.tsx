@@ -6,9 +6,12 @@ import {
   ChevronLeft,
   ChevronRight,
   CloudOff,
+  Pencil,
   Plus,
   RefreshCw,
   Square,
+  SquareArrowOutUpRight,
+  Trash2,
 } from 'lucide-react';
 import {
   useCallback,
@@ -20,7 +23,15 @@ import {
   type ReactNode,
   type TouchEvent,
 } from 'react';
-import { Button, Chip, EmptyState, SegmentedControl, Spinner } from '@/components';
+import {
+  Button,
+  Chip,
+  EmptyState,
+  Menu,
+  SegmentedControl,
+  Spinner,
+  type MenuItemEntry,
+} from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { type LatestTicket, useLatestWins } from '@/utils/latestWins';
 import {
@@ -29,6 +40,7 @@ import {
   type CalendarViewMode,
   type ExternalCalendarEventDto,
 } from '@/rpc';
+import { useItemContextMenu } from '@/shell/itemContextMenu';
 import { markdownToPreviewText } from '@/shell/plainText';
 import { useViewport } from '@/shell/useViewport';
 import { useAppStore } from '@/store/appStore';
@@ -36,7 +48,11 @@ import { findDropTargetAtPoint, usePointerDrag } from '@/utils/pointerDnd';
 import { PointerDragGhost } from '@/utils/PointerDragGhost';
 import { CalendarAddDialog, type CalendarAddInitial } from './CalendarAddDialog';
 import { CalendarDayView } from './CalendarDayView';
-import { CalendarEventDialog } from './CalendarEventDialog';
+import {
+  CalendarEventDialog,
+  isCalendarEventWritable,
+  type CalendarEventDialogMode,
+} from './CalendarEventDialog';
 import { CalendarWeekGrid } from './CalendarWeekGrid';
 import {
   isCalendarItemReschedulable,
@@ -145,6 +161,16 @@ export function CalendarView() {
     initialCursorFromIso(selectedDate || today),
   );
   const [activeEvent, setActiveEvent] = useState<ExternalCalendarEventDto | null>(null);
+  const [activeEventMode, setActiveEventMode] = useState<CalendarEventDialogMode>('inspect');
+  const openEvent = useCallback(
+    (ev: ExternalCalendarEventDto, dialogMode: CalendarEventDialogMode = 'inspect') => {
+      setActiveEventMode(dialogMode);
+      setActiveEvent(ev);
+    },
+    [],
+  );
+  // Only an event the user can change has actions beyond opening it: the others get no menu.
+  const eventMenu = useItemContextMenu<ExternalCalendarEventDto>(isCalendarEventWritable);
   const [addInitial, setAddInitial] = useState<CalendarAddInitial | null>(null);
   const [dndLiveMsg, setDndLiveMsg] = useState('');
   const [isMobileShell, setIsMobileShell] = useState<boolean>(
@@ -673,6 +699,33 @@ export function CalendarView() {
     return null;
   };
 
+
+  const menuEvent = eventMenu.menuState?.payload ?? null;
+  const eventMenuEntries: MenuItemEntry[] = menuEvent
+    ? [
+        {
+          id: 'open',
+          label: t('ctxOpen'),
+          icon: <SquareArrowOutUpRight size={15} />,
+          run: () => openEvent(menuEvent),
+        },
+        {
+          id: 'edit',
+          label: t('calendarEventEdit'),
+          icon: <Pencil size={15} />,
+          run: () => openEvent(menuEvent, 'edit'),
+        },
+        {
+          // Opens the event's own confirmation (with its scope for a series): nothing is deleted here.
+          id: 'delete',
+          label: t('calendarEventDelete'),
+          icon: <Trash2 size={15} />,
+          danger: true,
+          run: () => openEvent(menuEvent, 'confirm-delete'),
+        },
+      ]
+    : [];
+
   return (
     <div ref={viewRef} className="view-container view-container--wide" data-testid="calendar-view">
       <div className="rbv-sr-only" aria-live="polite" data-testid="calendar-dnd-live">
@@ -1115,7 +1168,8 @@ export function CalendarView() {
                       className="sheet-row sheet-row--interactive calendar-external-row"
                       data-testid="calendar-external-event"
                       aria-expanded={activeEvent?.id === ev.id}
-                      onClick={() => setActiveEvent(ev)}
+                      onClick={() => openEvent(ev)}
+                      {...eventMenu.bind(ev)}
                     >
                       <span className="calendar-day-view__row-lead">
                         <span
@@ -1162,7 +1216,8 @@ export function CalendarView() {
             setMode('day');
           }}
           onOpenPage={(pageId) => void openPage(pageId)}
-          onSelectEvent={setActiveEvent}
+          onSelectEvent={openEvent}
+          bindEventMenu={eventMenu.bind}
           onCreateAtSlot={(dateIso, startTime, allDay) =>
             setAddInitial({
               date: dateIso,
@@ -1193,7 +1248,8 @@ export function CalendarView() {
               });
             });
           }}
-          onSelectEvent={setActiveEvent}
+          onSelectEvent={openEvent}
+          bindEventMenu={eventMenu.bind}
           onCreateAtSlot={(dateIso, startTime, allDay) =>
             setAddInitial({
               date: dateIso,
@@ -1270,7 +1326,8 @@ export function CalendarView() {
                   className="sheet-row sheet-row--interactive calendar-external-row"
                   data-testid="calendar-external-event"
                   aria-expanded={activeEvent?.id === row.event.id}
-                  onClick={() => setActiveEvent(row.event)}
+                  onClick={() => openEvent(row.event)}
+                  {...eventMenu.bind(row.event)}
                 >
                   <span className="calendar-day-view__row-lead">
                     <span
@@ -1298,7 +1355,25 @@ export function CalendarView() {
         </div>
       )}
 
-      <CalendarEventDialog event={activeEvent} onClose={() => setActiveEvent(null)} />
+      <CalendarEventDialog
+        event={activeEvent}
+        initialMode={activeEventMode}
+        onClose={() => setActiveEvent(null)}
+      />
+      <Menu
+        open={eventMenu.menuState !== null}
+        onClose={eventMenu.close}
+        anchor={eventMenu.menuState ? { x: eventMenu.menuState.x, y: eventMenu.menuState.y } : null}
+        returnFocusTo={eventMenu.menuState?.returnFocusTo ?? null}
+        closeOnWindowChange
+        aria-label={t('ctxCalendarEventMenuAria', {
+          title: eventMenu.menuState?.payload.title ?? '',
+        })}
+        entries={eventMenuEntries}
+        itemTestIdPrefix="calendar-ctx-"
+        testId="calendar-event-context-menu"
+        qaName="calendar-event-context-menu"
+      />
       <CalendarAddDialog
         initial={addInitial}
         onClose={() => setAddInitial(null)}

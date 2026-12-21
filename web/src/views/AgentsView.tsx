@@ -36,7 +36,8 @@ import {
   type FormEvent,
   type ReactNode,
 } from 'react';
-import { Badge, BrulionIcon, Button, Chip, Kbd, Spinner } from '@/components';
+import { Badge, BrulionIcon, Button, Chip, Kbd, Menu, Spinner, type MenuItemEntry } from '@/components';
+import { useItemContextMenu } from '@/shell/itemContextMenu';
 import { useI18n } from '@/i18n/useI18n';
 import {
   acpDevicesManage,
@@ -551,6 +552,8 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const [renamingThreadId, setRenamingThreadId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [confirmDeleteThreadId, setConfirmDeleteThreadId] = useState<string | null>(null);
+  // The context menu of a local thread's row: the row's own Open, Rename and Delete buttons.
+  const threadMenu = useItemContextMenu<string>();
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<AgentsPanelTab>('chat');
@@ -2859,11 +2862,14 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       );
     }
 
+    const menuProps = isRenaming ? {} : threadMenu.bind(thread.id);
+
     return (
       <div
         key={thread.id}
         role="button"
         tabIndex={0}
+        {...menuProps}
         className={`agents-thread-row t3-thread-row ${active ? 'agents-thread-row--active' : ''} ${isChild ? 't3-thread-row--child' : ''}`.trim()}
         data-testid={`agents-thread-row-${thread.id}`}
         data-state={thread.state}
@@ -2880,6 +2886,8 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         }}
         onKeyDown={(e) => {
           if (isRenaming) return;
+          menuProps.onKeyDown?.(e);
+          if (e.defaultPrevented) return;
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
             handleSelectThread(thread);
@@ -3895,6 +3903,41 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
+
+
+  const menuThread = threadMenu.menuState
+    ? (threads.find((th) => th.id === threadMenu.menuState?.payload) ?? null)
+    : null;
+  const threadMenuEntries: MenuItemEntry[] = menuThread
+    ? [
+        {
+          id: 'open',
+          label: t('ctxOpen'),
+          icon: <BrulionIcon name="message-square" size={15} />,
+          run: () => {
+            handleSelectThread(menuThread);
+            setMobileThreadsOpen(false);
+          },
+        },
+        {
+          id: 'rename',
+          label: t('aiChatThreadRename'),
+          icon: <Pencil size={15} />,
+          run: () => {
+            setRenamingThreadId(menuThread.id);
+            setRenameDraft(menuThread.title);
+          },
+        },
+        {
+          // The row's own delete button: it asks "Delete …?" in the row before anything goes.
+          id: 'delete',
+          label: t('aiChatThreadDelete'),
+          icon: <Trash2 size={15} />,
+          danger: true,
+          run: () => setConfirmDeleteThreadId(menuThread.id),
+        },
+      ]
+    : [];
 
   return (
     <div
@@ -6137,6 +6180,19 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           onSubmit={handleDelegateSubmit}
         />
       ) : null}
+
+      <Menu
+        open={menuThread !== null}
+        onClose={threadMenu.close}
+        anchor={threadMenu.menuState ? { x: threadMenu.menuState.x, y: threadMenu.menuState.y } : null}
+        returnFocusTo={threadMenu.menuState?.returnFocusTo ?? null}
+        closeOnWindowChange
+        aria-label={t('ctxThreadMenuAria', { title: menuThread?.title ?? '' })}
+        entries={threadMenuEntries}
+        itemTestIdPrefix="agents-thread-ctx-"
+        testId="agents-thread-context-menu"
+        qaName="agents-thread-context-menu"
+      />
     </div>
   );
 }
