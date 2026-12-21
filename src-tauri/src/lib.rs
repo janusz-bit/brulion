@@ -99,12 +99,22 @@ pub fn run() {
         log::set_max_level(log::LevelFilter::Debug);
     }
 
+    let cli_args: Vec<String> = std::env::args().collect();
+
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default();
 
     #[cfg(desktop)]
     {
         use tauri_plugin_window_state::StateFlags;
+        let mut window_state = tauri_plugin_window_state::Builder::new()
+            .with_state_flags(StateFlags::all().difference(StateFlags::VISIBLE));
+        if tray::should_skip_window_state_for_start(&cli_args) {
+            // `--size WxH` asks for a one-off size for this run; skip both restoring saved state
+            // (whose `maximize()` runs asynchronously on macOS and would race `--size` while the
+            // main window waits for first paint) and overwriting the saved geometry on exit.
+            window_state = window_state.with_denylist(&[tray::MAIN_WINDOW]);
+        }
         builder = builder
             // Must be registered first: a second launch forwards any `brulion://` URLs and
             // brings the running window up (unless started with `--hidden`, e.g. by autostart).
@@ -123,11 +133,7 @@ pub fn run() {
             }))
             .plugin(tauri_plugin_global_shortcut::Builder::new().build())
             // Visibility is decided at startup (`--hidden`), never restored.
-            .plugin(
-                tauri_plugin_window_state::Builder::new()
-                    .with_state_flags(StateFlags::all().difference(StateFlags::VISIBLE))
-                    .build(),
-            )
+            .plugin(window_state.build())
             .on_window_event(tray::on_window_event);
     }
 
@@ -148,7 +154,6 @@ pub fn run() {
         });
     }
 
-    let cli_args: Vec<String> = std::env::args().collect();
     let profile_env = brulion_ipc::ProcessEnvironment::from_process();
     let profile_choice = brulion_ipc::apply_profile(&cli_args, &profile_env);
     let ipc_data_dir = brulion_ipc::profile::app_data_dir(

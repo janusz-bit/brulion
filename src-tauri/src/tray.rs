@@ -354,6 +354,13 @@ pub fn start_size<S: AsRef<str>>(args: &[S]) -> Option<(f64, f64)> {
     ))
 }
 
+/// Whether `--size WxH` was passed on the command line, so `tauri-plugin-window-state` skips
+/// restoring or overwriting saved main-window geometry for this run.
+#[cfg(any(desktop, test))]
+pub fn should_skip_window_state_for_start<S: AsRef<str>>(args: &[S]) -> bool {
+    start_size(args).is_some()
+}
+
 /// Shows, un-minimises and focuses the main window.
 pub fn reveal_main_window<R: Runtime>(app: &AppHandle<R>) {
     if let Some(state) = app.try_state::<StartupWindowState>() {
@@ -956,5 +963,20 @@ mod tests {
         let window = &conf["app"]["windows"][0];
         assert_eq!(window["visible"], serde_json::json!(false));
         assert_eq!(window["backgroundColor"], serde_json::json!("#08080a"));
+    }
+
+    #[test]
+    fn explicit_start_size_skips_persisted_window_state() {
+        assert!(should_skip_window_state_for_start(&[
+            "brulion", "--size", "412x915"
+        ]));
+        assert!(should_skip_window_state_for_start(&[
+            "brulion",
+            "--size=1280x800"
+        ]));
+        assert!(!should_skip_window_state_for_start(&["brulion"]));
+        assert!(!should_skip_window_state_for_start(&[
+            "brulion", "--size", "invalid"
+        ]));
     }
 }
