@@ -446,6 +446,7 @@ export function BlockOutliner({
   const spellEnabled = useAppStore((s) => s.spellEnabled);
   const spellRevision = useAppStore((s) => s.spellRevision);
   const checkSpelling = useAppStore((s) => s.checkSpelling);
+  const suggestSpelling = useAppStore((s) => s.suggestSpelling);
   const addSpellWord = useAppStore((s) => s.addSpellWord);
   const ignoreSpellWord = useAppStore((s) => s.ignoreSpellWord);
   const openWritingDialog = useAppStore((s) => s.openWritingDialog);
@@ -4647,7 +4648,7 @@ export function BlockOutliner({
         open={Boolean(spellPopoverState)}
         anchor={spellPopoverState?.anchor ?? null}
         word={spellPopoverState?.mark.word ?? ''}
-        suggestions={spellPopoverState?.mark.suggestions ?? []}
+        loadSuggestions={suggestSpelling}
         onApplySuggestion={(rep) => runSafely(handleApplySpellSuggestion(rep))}
         onAddToDictionary={(word) => runSafely(addSpellWord(word))}
         onIgnore={(word) => runSafely(ignoreSpellWord(word))}

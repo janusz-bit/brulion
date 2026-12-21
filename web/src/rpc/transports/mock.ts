@@ -9844,7 +9844,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           ...mockSpellDict,
           ...mockSpellIgnored,
         ]);
-        const marks: Array<{ from: number; to: number; word: string; suggestions: string[] }> = [];
+        const marks: Array<{ from: number; to: number; word: string }> = [];
         if (mockSpellEnabled && p.text) {
           const re = /\b([A-Za-zÀ-ž]{3,})\b/g;
           let m: RegExpExecArray | null;
@@ -9852,8 +9852,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             const word = m[1]!;
             const lower = word.toLowerCase();
             if (!known.has(lower) && /^[a-z]+$/i.test(word)) {
-              const suggestions = lower === 'wrold' ? ['world'] : lower === 'teh' ? ['the'] : ['note', 'work'];
-              marks.push({ from: m.index, to: m.index + word.length, word, suggestions });
+              marks.push({ from: m.index, to: m.index + word.length, word });
             }
           }
         }
@@ -9863,6 +9862,21 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           marks,
           dictionaryWords: Array.from(mockSpellDict),
         });
+      }
+
+      case 'spell.suggest': {
+        const p = params as RpcParams<'spell.suggest'>;
+        const word = p.word.trim();
+        if (!word) throw new RpcCallError('Word must not be empty', 'invalid_params');
+        const lower = word.toLowerCase();
+        const suggestions = !mockSpellEnabled
+          ? []
+          : lower === 'wrold'
+            ? ['world']
+            : lower === 'teh'
+              ? ['the']
+              : ['note', 'work'];
+        return reply<'spell.suggest'>({ word, suggestions });
       }
 
       case 'spell.addWord': {

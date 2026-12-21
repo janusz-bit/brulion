@@ -695,6 +695,24 @@ impl AppBackend {
         self.active_vault_path.as_deref()
     }
 
+    /// `spell.suggest`'s first step: the answer, or the Hunspell search to run without holding
+    /// the backend ([`spell_suggest_without_holding`], [`AppShell::plan_spell_suggest`]).
+    pub fn plan_spell_suggest(
+        &mut self,
+        params: Value,
+    ) -> Result<brulion_app_shell::SpellSuggestPlan, RpcError> {
+        self.shell.plan_spell_suggest(params)
+    }
+
+    /// `spell.suggest`'s last step: the answer with the corrections the search found.
+    pub fn finish_spell_suggest(
+        &mut self,
+        job: brulion_app_shell::SpellSuggestJob,
+        suggestions: Vec<String>,
+    ) -> Result<Value, RpcError> {
+        self.shell.finish_spell_suggest(job, suggestions)
+    }
+
     /// Whether closing the main desktop window should hide it to the tray (defaults to `true`).
     pub fn close_to_tray(&self) -> bool {
         self.persisted.close_to_tray.unwrap_or(true)
@@ -1785,6 +1803,31 @@ fn external_change(event: &FsEventDto) -> ExternalChange {
             ExternalChange::new(ExternalChangeKind::Created, event.path.as_str())
         }
         _ => ExternalChange::new(kind, event.path.as_str()),
+    }
+}
+
+/// `spell.suggest` for the app's own requests: the backend is held only to plan the request
+/// and to take its answer, not while Hunspell searches for corrections (150 ms or more a word in
+/// a release build, most of a second in a debug one), so the requests the editor makes meanwhile
+/// — saving, opening a page, the remote control's — are not kept waiting.
+pub fn spell_suggest_without_holding(
+    backend: &std::sync::Mutex<AppBackend>,
+    params: Value,
+) -> Result<Value, RpcError> {
+    let plan = backend
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .plan_spell_suggest(params)?;
+    match plan {
+        brulion_app_shell::SpellSuggestPlan::Ready(result) => serde_json::to_value(result)
+            .map_err(|e| RpcError::internal(format!("Failed to encode RPC result: {e}"))),
+        brulion_app_shell::SpellSuggestPlan::Compute(job) => {
+            let suggestions = job.run();
+            backend
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .finish_spell_suggest(job, suggestions)
+        }
     }
 }
 
@@ -5329,6 +5372,70 @@ mod tests {
                 "spell: dictionaries pl pl_PL ({}) (app in Programy ąćęłńóśźż; 2 folders looked in)",
                 dirs[0].join("pl_PL.aff").display()
             )
+        );
+    }
+
+    #[test]
+    fn spell_suggest_without_holding_the_backend_answers_as_the_dispatcher_does() {
+        use brulion_app_shell::SpellSuggestResult;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let dict_dir = tmp.path().join("słowniki");
+        std::fs::create_dir_all(&dict_dir).unwrap();
+        std::fs::write(
+            dict_dir.join("pl_PL.aff"),
+            "SET UTF-8\nTRY aąbcćdeęfghijklłmnńoóprsśtuwyzźż\n",
+        )
+        .unwrap();
+        std::fs::write(dict_dir.join("pl_PL.dic"), "3\nbłąd\nzażółć\ngęślą\n").unwrap();
+        let vault_dir = tmp.path().join("Notatnik ąćęłńóśźż");
+        std::fs::create_dir_all(&vault_dir).unwrap();
+        let backend = AppBackend::with_shell_config(
+            Arc::new(StdFs::new()),
+            Arc::new(SystemHostClock::new()),
+            ShellConfig {
+                platform: PlatformKind::Linux,
+                language: UiLanguage::Pl,
+                spell_dictionary_dirs: vec![dict_dir.to_string_lossy().into_owned()],
+                ..ShellConfig::default()
+            },
+            Some(tmp.path().join("config").join("shell-state.json")),
+        );
+        let backend = std::sync::Mutex::new(backend);
+
+        // No notebook open: refused as `spell.check` is.
+        let closed = spell_suggest_without_holding(&backend, json!({ "word": "bląd" }));
+        assert_eq!(closed.unwrap_err().code, RpcError::vault_not_open().code);
+
+        backend
+            .lock()
+            .unwrap()
+            .dispatch("vault.open", json!({ "path": vault_dir.to_str().unwrap() }))
+            .unwrap();
+        for (typo, right) in [("bląd", "błąd"), ("zażułć", "zażółć")] {
+            let params = json!({ "word": typo, "languages": ["pl"] });
+            let held: SpellSuggestResult = serde_json::from_value(
+                spell_suggest_without_holding(&backend, params.clone()).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(held.word, typo);
+            assert!(held.suggestions.iter().any(|s| s == right), "{held:?}");
+            // The dispatcher (the remote control's way) gives the same answer, now remembered.
+            let dispatched: SpellSuggestResult = serde_json::from_value(
+                backend
+                    .lock()
+                    .unwrap()
+                    .dispatch("spell.suggest", params)
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(dispatched, held);
+        }
+        assert!(
+            spell_suggest_without_holding(&backend, json!({ "word": "" }))
+                .unwrap_err()
+                .message
+                .contains("empty")
         );
     }
 

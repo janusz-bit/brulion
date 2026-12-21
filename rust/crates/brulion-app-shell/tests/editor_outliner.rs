@@ -529,7 +529,9 @@ fn editor_blocks_expose_kind_and_list_marker_across_modes_and_rpcs() {
 
 #[test]
 fn spell_rpc_loads_iso8859_2_hunspell_directory_and_never_marks_without_dictionary() {
-    use brulion_app_shell::{SpellCheckResult, SpellConfigResult};
+    use brulion_app_shell::{
+        SpellCheckResult, SpellConfigResult, SpellSuggestPlan, SpellSuggestResult,
+    };
     use brulion_spell::encode_dictionary_text;
 
     // 1. Without any dictionary directory configured, spell checking defaults to disabled and
@@ -565,6 +567,16 @@ fn spell_rpc_loads_iso8859_2_hunspell_directory_and_never_marks_without_dictiona
     )
     .unwrap();
     assert!(no_dict_check.marks.is_empty());
+    let no_dict_suggest: SpellSuggestResult = serde_json::from_value(
+        shell_no_dict
+            .handle_rpc(
+                "spell.suggest",
+                json!({ "word": "bląd", "languages": ["pl"] }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(no_dict_suggest.suggestions.is_empty());
 
     // 2. With a real ISO8859-2 Polish Hunspell dictionary discovered from disk via ShellConfig,
     //    spell checking defaults to enabled, accepts inflected Polish words, and flags real typos.
@@ -651,6 +663,61 @@ zażółć
     .unwrap();
     let words: Vec<&str> = checked.marks.iter().map(|m| m.word.as_str()).collect();
     assert_eq!(words, vec!["bląd", "zażułć", "Syncthing"]);
+    // The marks carry no corrections: `spell.suggest` gives them for one word on demand.
+    let checked_json = shell
+        .handle_rpc(
+            "spell.check",
+            json!({ "text": "bląd", "languages": ["pl"] }),
+        )
+        .unwrap();
+    assert_eq!(
+        checked_json["marks"][0],
+        json!({ "from": 0, "to": 4, "word": "bląd" })
+    );
+    for (typo, right) in [("bląd", "błąd"), ("zażułć", "zażółć")] {
+        let suggested: SpellSuggestResult = serde_json::from_value(
+            shell
+                .handle_rpc(
+                    "spell.suggest",
+                    json!({ "word": typo, "languages": ["pl"] }),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(suggested.word, typo);
+        assert!(
+            suggested.suggestions.iter().any(|s| s == right),
+            "{right} for {typo}: {:?}",
+            suggested.suggestions
+        );
+        // The same answer in two steps (as the desktop app runs it, the search without the
+        // shell), then remembered.
+        let job = match shell
+            .plan_spell_suggest(json!({ "word": typo, "languages": ["pl", "en"] }))
+            .unwrap()
+        {
+            SpellSuggestPlan::Compute(job) => job,
+            SpellSuggestPlan::Ready(r) => panic!("pl+en not asked yet: {r:?}"),
+        };
+        let found = job.run();
+        let two_steps: SpellSuggestResult =
+            serde_json::from_value(shell.finish_spell_suggest(job, found).unwrap()).unwrap();
+        assert_eq!(two_steps.suggestions, suggested.suggestions);
+        assert!(matches!(
+            shell
+                .plan_spell_suggest(json!({ "word": typo, "languages": ["pl", "en"] }))
+                .unwrap(),
+            SpellSuggestPlan::Ready(_)
+        ));
+    }
+    let empty = shell
+        .handle_rpc("spell.suggest", json!({ "word": "  " }))
+        .unwrap_err();
+    assert_eq!(
+        empty.code,
+        brulion_app_shell::RpcError::invalid_params("").code
+    );
+    assert!(shell.handle_rpc("spell.suggest", json!({})).is_err());
 
     // Notebook dictionary + ignore list still work over RPC.
     let after_add: SpellConfigResult = serde_json::from_value(

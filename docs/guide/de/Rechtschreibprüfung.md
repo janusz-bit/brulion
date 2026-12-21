@@ -7,7 +7,7 @@ brulion: document
 Brulion unterstreicht die Wörter rot, die sein Wörterbuch nicht kennt — auf Deutsch, auf Englisch und auf Polnisch, auch in mehreren Sprachen zugleich. Es prüft den Block, den du gerade bearbeitest, und den Markdown-Quelltext (Ctrl+E); der Rest der Seite bleibt ohne Unterstreichungen, solange du nicht **Auf der ganzen Seite unterstreichen** einschaltest (siehe Einstellungen unten). Eine Notiz in einer anderen Sprache kann das mit der Eigenschaft `lang` sagen (z. B. `lang: es`): ohne Wörterbuch für diese Sprache unterstreicht Brulion darin nichts.
 
 ## Korrigieren
-- **Auf einem Computer** klickst du mit der rechten Maustaste auf das unterstrichene Wort. Oben im Menü stehen die Vorschläge — ein Klick setzt das korrigierte Wort ein (Ctrl+Z macht das rückgängig). Darunter:
+- **Auf einem Computer** klickst du mit der rechten Maustaste auf das unterstrichene Wort. Oben im Menü stehen die Vorschläge — ein Klick setzt das korrigierte Wort ein (Ctrl+Z macht das rückgängig). Brulion sucht sie, wenn sich das Menü öffnet (bis dahin steht dort „Vorschläge werden gesucht…“), sodass sich eine Notiz voller Namen oder Wörter in einer anderen Sprache öffnet, ohne auf sie zu warten. Darunter:
   - **„…“ zum Wörterbuch hinzufügen** — das Wort kommt in dein persönliches Wörterbuch und wird nicht mehr unterstrichen,
   - **Ignorieren** — das Wort wird nicht mehr unterstrichen, bis du Brulion schließt.
 - **Auf Telefonen und Tablets** tippst du auf das unterstrichene Wort — es erscheinen dieselben Vorschläge.

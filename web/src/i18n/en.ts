@@ -3717,6 +3717,8 @@ export const en: TranslationDict = {
   blockMenuCopiedToast: 'Copied to clipboard',
   spellPopoverAria: 'Spelling suggestions for “{word}”',
   spellNoSuggestions: 'No suggestions',
+  spellSuggestionsLoading: 'Looking for suggestions…',
+  spellSuggestionsFailed: 'Could not load suggestions',
   spellAddToDictionary: 'Add to notebook dictionary',
   spellIgnore: 'Ignore',
   spellMoreBlockActions: 'More block actions…',

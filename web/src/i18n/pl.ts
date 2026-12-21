@@ -3746,6 +3746,8 @@ export const pl = {
   blockMenuCopiedToast: 'Skopiowano do schowka',
   spellPopoverAria: 'Podpowiedzi pisowni dla „{word}”',
   spellNoSuggestions: 'Brak podpowiedzi',
+  spellSuggestionsLoading: 'Szukanie podpowiedzi…',
+  spellSuggestionsFailed: 'Nie udało się wczytać podpowiedzi',
   spellAddToDictionary: 'Dodaj do słownika notatnika',
   spellIgnore: 'Ignoruj',
   spellMoreBlockActions: 'Więcej akcji bloku…',

@@ -8,7 +8,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -16,7 +16,7 @@ use brulion_app_editor::inputrules::{InputRule, input_rule_hit, source_input_rul
 use brulion_index::VaultIndex;
 use brulion_markdown::{BlockDocument, BlockKind};
 use brulion_spell::{
-    HunspellBackend, HunspellDictionary, SpellBackend, SpellChecker, SpellDictionary,
+    HunspellBackend, HunspellDictionary, SpellBackend, SpellChecker, SpellDictionary, WordList,
     find_dictionaries, find_words, normalized_word, primary_language, resolve_languages,
 };
 use brulion_vault::{ChangeSource, Vault};
@@ -28,13 +28,21 @@ use crate::protocol::{
     EditorBlockRefDto, EditorBlocksParams, EditorBlocksResult, EditorHeadingRefDto,
     EditorHeadingsParams, EditorHeadingsResult, EditorInputRuleParams, EditorInputRuleResult,
     RpcError, SpellCheckParams, SpellCheckResult, SpellConfigResult, SpellDictionaryStatusDto,
-    SpellMarkDto, SpellSetConfigParams, UiLanguage, WritingDiffChangeDto, WritingDiffParams,
-    WritingDiffResult, WritingPresetDto, WritingPresetsResult,
+    SpellMarkDto, SpellSetConfigParams, SpellSuggestParams, SpellSuggestResult, UiLanguage,
+    WritingDiffChangeDto, WritingDiffParams, WritingDiffResult, WritingPresetDto,
+    WritingPresetsResult,
 };
 use crate::utf16::{byte_to_utf16_offset, utf16_to_byte_offset};
 
 const DICTIONARY_REL_PATH: &str = ".brulion/dictionary.txt";
 const SUPPORTED_UI_SPELL_LANGUAGES: &[&str] = &["en", "pl", "de"];
+/// Corrections `spell.suggest` gives for one word (the popover shows them as 1–5).
+const MAX_SUGGESTIONS: usize = 5;
+/// Words whose corrections are remembered (per word and languages); the oldest go first.
+const SUGGESTION_CACHE_CAPACITY: usize = 256;
+/// A longer "word" gets no corrections (Hunspell skips such words too: `brulion-spell`'s limit is
+/// 100 characters); it also bounds what one request can make the dictionaries work through.
+const MAX_SUGGEST_WORD_CHARS: usize = 100;
 
 #[derive(Debug, Clone)]
 enum DictionarySlot {
@@ -103,6 +111,105 @@ pub struct SpellState {
     dictionary: Vec<String>,
     ignored: Vec<String>,
     real_dictionaries: BTreeMap<String, DictionarySlot>,
+    /// Corrections already computed by `spell.suggest`, valid for [`Self::generation`].
+    suggestions: SuggestionCache,
+    /// Bumped whenever the dictionaries, the languages or the word lists change: a correction
+    /// computed before is not remembered after (see [`SpellSuggestJob`]).
+    generation: u64,
+    /// The personal dictionary and the notebook's titles and tags as one normalised list, for
+    /// the index state and [`Self::generation`] it was built from.
+    personal: Option<PersonalWords>,
+}
+
+/// The words `spell.check` takes as right besides the dictionaries' — the personal dictionary
+/// and the notebook's page titles and tags ([`notebook_vocabulary`]) —, normalised once per
+/// state of the index and of the word lists. `spell.check` runs once per visible block; for a
+/// notebook of 5,000 notes (50,000 words) building the list took 60 ms a call in a debug build.
+#[derive(Debug, Clone)]
+struct PersonalWords {
+    index_serial: u64,
+    index_version: i64,
+    generation: u64,
+    list: WordList,
+}
+
+/// A small least-recently-used map of `(word, languages)` → corrections.
+#[derive(Debug, Clone, Default)]
+struct SuggestionCache {
+    entries: VecDeque<(SuggestKey, Vec<String>)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SuggestKey {
+    word: String,
+    languages: Vec<String>,
+}
+
+impl SuggestionCache {
+    fn get(&mut self, key: &SuggestKey) -> Option<Vec<String>> {
+        let at = self.entries.iter().position(|(k, _)| k == key)?;
+        let entry = self.entries.remove(at)?;
+        let found = entry.1.clone();
+        self.entries.push_back(entry);
+        Some(found)
+    }
+
+    fn insert(&mut self, key: SuggestKey, suggestions: Vec<String>) {
+        if let Some(at) = self.entries.iter().position(|(k, _)| k == &key) {
+            self.entries.remove(at);
+        }
+        self.entries.push_back((key, suggestions));
+        while self.entries.len() > SUGGESTION_CACHE_CAPACITY {
+            self.entries.pop_front();
+        }
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
+
+/// What `spell.suggest` does next: answer at once (a remembered word, nothing to look up), or
+/// compute the corrections with [`SpellSuggestJob::run`] — which needs no shell state, so a host
+/// may run it without holding the shell (`src-tauri` does) — and hand them back with
+/// [`crate::AppShell::finish_spell_suggest`].
+#[derive(Debug)]
+pub enum SpellSuggestPlan {
+    Ready(SpellSuggestResult),
+    Compute(SpellSuggestJob),
+}
+
+/// The corrections of one word, to be computed: the word and the dictionaries of its languages.
+#[derive(Debug, Clone)]
+pub struct SpellSuggestJob {
+    key: SuggestKey,
+    generation: u64,
+    dictionaries: Vec<Arc<HunspellDictionary>>,
+}
+
+impl SpellSuggestJob {
+    /// The word the corrections are for.
+    pub fn word(&self) -> &str {
+        &self.key.word
+    }
+
+    /// Computes up to five corrections (Hunspell's suggestion search: the slow part, about
+    /// 150 ms a word in a release build). Touches no shell state.
+    pub fn run(&self) -> Vec<String> {
+        let backends: Vec<Box<dyn SpellBackend>> = self
+            .dictionaries
+            .iter()
+            .map(|dict| Box::new(HunspellBackend::new(Arc::clone(dict))) as Box<dyn SpellBackend>)
+            .collect();
+        let mut checker = SpellChecker::new();
+        checker.set_backends(backends);
+        checker.suggestions(&self.key.word, MAX_SUGGESTIONS)
+    }
 }
 
 impl Default for SpellState {
@@ -117,6 +224,9 @@ impl Default for SpellState {
             dictionary: Vec::new(),
             ignored: Vec::new(),
             real_dictionaries: BTreeMap::new(),
+            suggestions: SuggestionCache::default(),
+            generation: 0,
+            personal: None,
         }
     }
 }
@@ -137,6 +247,9 @@ impl SpellState {
             dictionary: Vec::new(),
             ignored: Vec::new(),
             real_dictionaries: BTreeMap::new(),
+            suggestions: SuggestionCache::default(),
+            generation: 0,
+            personal: None,
         };
 
         for dict in find_dictionaries(dictionary_dirs) {
@@ -162,6 +275,14 @@ impl SpellState {
     pub fn insert_dictionary(&mut self, dict: Arc<HunspellDictionary>) {
         self.real_dictionaries
             .insert(dict.language().to_owned(), DictionarySlot::Loaded(dict));
+        self.forget_suggestions();
+    }
+
+    /// Drops the remembered corrections: the dictionaries, the languages or the word lists
+    /// changed. A [`SpellSuggestJob`] planned before is not remembered when it finishes.
+    fn forget_suggestions(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.suggestions.clear();
     }
 
     /// Persisted explicit user toggle (`None` when the user has not explicitly overridden it).
@@ -176,6 +297,7 @@ impl SpellState {
 
     /// Restores explicit user preferences (e.g. from a persisted browser snapshot).
     pub fn restore_preferences(&mut self, enabled: Option<bool>, languages: Option<Vec<String>>) {
+        self.forget_suggestions();
         self.enabled_override = enabled;
         if let Some(langs) = languages {
             let cleaned = self.sanitize_languages(&langs);
@@ -191,6 +313,7 @@ impl SpellState {
     pub fn sync_ui_language(&mut self, ui_language: UiLanguage) {
         if !self.languages_explicit {
             self.languages = default_languages_for_ui(ui_language);
+            self.forget_suggestions();
         }
     }
 
@@ -284,6 +407,7 @@ impl SpellState {
     }
 
     pub fn load_from_vault(&mut self, vault: &mut Vault, ui_language: UiLanguage) {
+        self.forget_suggestions();
         if !self.languages_explicit {
             self.languages = default_languages_for_ui(ui_language);
         }
@@ -303,6 +427,7 @@ impl SpellState {
             return false;
         }
         self.dictionary = words;
+        self.forget_suggestions();
         true
     }
 
@@ -318,6 +443,7 @@ impl SpellState {
         // The file is the dictionary: words another program put there since it was last read (a
         // sync, a restored backup, an editor) stay, words it took out stay out.
         self.reload_dictionary(vault);
+        self.forget_suggestions();
         if !self.dictionary.iter().any(|w| w == &word) {
             self.dictionary.push(word);
             self.dictionary.sort();
@@ -343,6 +469,7 @@ impl SpellState {
         if !self.ignored.iter().any(|w| w == &word) {
             self.ignored.push(word);
         }
+        self.forget_suggestions();
         Ok(self.config_snapshot())
     }
 
@@ -351,6 +478,7 @@ impl SpellState {
         params: &SpellSetConfigParams,
         vault: Option<&mut Vault>,
     ) -> Result<SpellConfigResult, RpcError> {
+        self.forget_suggestions();
         if let Some(enabled) = params.enabled {
             self.enabled_override = Some(enabled);
         }
@@ -443,17 +571,9 @@ impl SpellState {
         }
     }
 
-    /// Check `params.text` using real Hunspell dictionaries (via `brulion_spell::SpellChecker`),
-    /// vault vocabulary, personal dictionary (`.brulion/dictionary.txt`), and ignore list.
-    ///
-    /// Never marks words as misspelled without a real dictionary loaded for at least one requested
-    /// language.
-    pub fn check_text(
-        &mut self,
-        params: &SpellCheckParams,
-        index: &VaultIndex,
-    ) -> SpellCheckResult {
-        let langs: Vec<String> = match &params.languages {
+    /// The languages a request names (cleaned, without repeats), or the spelling languages.
+    fn request_languages(&self, requested: Option<&Vec<String>>) -> Vec<String> {
+        match requested {
             Some(list) if !list.is_empty() => {
                 let mut out = Vec::new();
                 for raw in list {
@@ -466,7 +586,56 @@ impl SpellState {
                 out
             }
             _ => self.languages.clone(),
-        };
+        }
+    }
+
+    /// The compiled dictionaries of `langs` that are there, in order.
+    fn loaded_dictionaries(&mut self, langs: &[String]) -> Vec<Arc<HunspellDictionary>> {
+        langs
+            .iter()
+            .filter_map(|lang| self.ensure_loaded_dictionary(lang))
+            .collect()
+    }
+
+    /// The personal dictionary and the notebook's titles and tags as one normalised list, built
+    /// again only when the index or the word lists changed since.
+    fn personal_words(&mut self, index: &VaultIndex) -> WordList {
+        if let Some(cached) = &self.personal
+            && cached.index_serial == index.serial()
+            && cached.index_version == index.version()
+            && cached.generation == self.generation
+        {
+            return cached.list.clone();
+        }
+        let vocabulary = notebook_vocabulary(index);
+        let words: Vec<&str> = self
+            .dictionary
+            .iter()
+            .chain(&vocabulary)
+            .map(String::as_str)
+            .collect();
+        let list = WordList::new(&words);
+        self.personal = Some(PersonalWords {
+            index_serial: index.serial(),
+            index_version: index.version(),
+            generation: self.generation,
+            list: list.clone(),
+        });
+        list
+    }
+
+    /// Check `params.text` using real Hunspell dictionaries (via `brulion_spell::SpellChecker`),
+    /// vault vocabulary, personal dictionary (`.brulion/dictionary.txt`), and ignore list.
+    ///
+    /// Never marks words as misspelled without a real dictionary loaded for at least one requested
+    /// language. Only looks words up (each distinct word once); their corrections are
+    /// `spell.suggest`'s ([`Self::plan_suggest`]).
+    pub fn check_text(
+        &mut self,
+        params: &SpellCheckParams,
+        index: &VaultIndex,
+    ) -> SpellCheckResult {
+        let langs = self.request_languages(params.languages.as_ref());
 
         let enabled = self.is_enabled();
         if !enabled || params.text.trim().is_empty() {
@@ -478,12 +647,11 @@ impl SpellState {
             };
         }
 
-        let mut backends: Vec<Box<dyn SpellBackend>> = Vec::new();
-        for lang in &langs {
-            if let Some(dict) = self.ensure_loaded_dictionary(lang) {
-                backends.push(Box::new(HunspellBackend::new(dict)));
-            }
-        }
+        let backends: Vec<Box<dyn SpellBackend>> = self
+            .loaded_dictionaries(&langs)
+            .into_iter()
+            .map(|dict| Box::new(HunspellBackend::new(dict)) as Box<dyn SpellBackend>)
+            .collect();
 
         // Without any real dictionary loaded for the requested languages, report zero marks.
         if backends.is_empty() {
@@ -499,62 +667,132 @@ impl SpellState {
         checker.set_backends(backends);
 
         // Treat vault page titles and tags as known notebook vocabulary in addition to personal words.
-        let mut extra_personal: Vec<String> = self.dictionary.clone();
-        for path in index.paths().iter() {
-            let Some(note) = index.note(path.as_ref()) else {
-                continue;
-            };
-            for tok in note
-                .title
-                .split(|c: char| !c.is_alphanumeric() && c != '\'')
-            {
-                let norm = normalized_word(tok);
-                if norm.chars().count() >= 2 {
-                    extra_personal.push(norm);
-                }
-            }
-            for tag in &note.tags {
-                for seg in tag.split('/') {
-                    let norm = normalized_word(seg);
-                    if norm.chars().count() >= 2 {
-                        extra_personal.push(norm);
-                    }
-                }
-            }
-        }
-        let personal_refs: Vec<&str> = extra_personal.iter().map(String::as_str).collect();
-        checker.set_personal_words(&personal_refs);
+        checker.set_personal_list(self.personal_words(index));
         let ignored_refs: Vec<&str> = self.ignored.iter().map(String::as_str).collect();
         checker.set_ignored_words(&ignored_refs);
-
-        let mut marks = Vec::new();
-        let mut line_utf16_start = 0usize;
-        for (line_start, line_str) in line_spans(&params.text) {
-            for span in find_words(line_str, true) {
-                let word = &line_str[span.from..span.to];
-                if !checker.is_correct(word) {
-                    let suggestions = checker.suggestions(word, 5);
-                    marks.push(SpellMarkDto {
-                        from: line_utf16_start + byte_to_utf16_offset(line_str, span.from),
-                        to: line_utf16_start + byte_to_utf16_offset(line_str, span.to),
-                        word: word.to_string(),
-                        suggestions,
-                    });
-                }
-            }
-            line_utf16_start += byte_to_utf16_offset(line_str, line_str.len());
-            if line_start + line_str.len() < params.text.len() {
-                line_utf16_start += 1;
-            }
-        }
 
         SpellCheckResult {
             enabled,
             languages: langs,
-            marks,
+            marks: misspelling_marks(&params.text, &mut checker),
             dictionary_words: self.dictionary.clone(),
         }
     }
+
+    /// Plans `spell.suggest`: a remembered answer, an empty one (spell checking off, no word worth
+    /// correcting, no dictionary for the languages), or a [`SpellSuggestJob`] to run.
+    pub fn plan_suggest(
+        &mut self,
+        params: &SpellSuggestParams,
+    ) -> Result<SpellSuggestPlan, RpcError> {
+        let word = params.word.trim();
+        if word.is_empty() {
+            return Err(RpcError::invalid_params("Word must not be empty"));
+        }
+        let none = || {
+            Ok(SpellSuggestPlan::Ready(SpellSuggestResult {
+                word: word.to_owned(),
+                suggestions: Vec::new(),
+            }))
+        };
+        if !self.is_enabled() || word.chars().count() > MAX_SUGGEST_WORD_CHARS {
+            return none();
+        }
+        let languages = self.request_languages(params.languages.as_ref());
+        let key = SuggestKey {
+            word: word.to_owned(),
+            languages,
+        };
+        if let Some(suggestions) = self.suggestions.get(&key) {
+            return Ok(SpellSuggestPlan::Ready(SpellSuggestResult {
+                word: key.word,
+                suggestions,
+            }));
+        }
+        let dictionaries = self.loaded_dictionaries(&key.languages);
+        if dictionaries.is_empty() {
+            return none();
+        }
+        Ok(SpellSuggestPlan::Compute(SpellSuggestJob {
+            key,
+            generation: self.generation,
+            dictionaries,
+        }))
+    }
+
+    /// Takes the corrections a [`SpellSuggestJob`] computed: remembered unless the dictionaries,
+    /// languages or word lists changed while it ran.
+    pub fn finish_suggest(
+        &mut self,
+        job: SpellSuggestJob,
+        suggestions: Vec<String>,
+    ) -> SpellSuggestResult {
+        if job.generation == self.generation {
+            self.suggestions
+                .insert(job.key.clone(), suggestions.clone());
+        }
+        SpellSuggestResult {
+            word: job.key.word,
+            suggestions,
+        }
+    }
+}
+
+/// The misspelled words of `text` as marks (UTF-16 offsets, lines joined by `\n`): each distinct
+/// word is decided once, however often it is written, and no corrections are computed.
+fn misspelling_marks(text: &str, checker: &mut SpellChecker) -> Vec<SpellMarkDto> {
+    let mut verdicts: HashMap<&str, bool> = HashMap::new();
+    let mut marks = Vec::new();
+    let mut line_utf16_start = 0usize;
+    for (line_start, line_str) in line_spans(text) {
+        for span in find_words(line_str, true) {
+            let word = &line_str[span.from..span.to];
+            let correct = *verdicts
+                .entry(word)
+                .or_insert_with(|| checker.is_correct(word));
+            if !correct {
+                marks.push(SpellMarkDto {
+                    from: line_utf16_start + byte_to_utf16_offset(line_str, span.from),
+                    to: line_utf16_start + byte_to_utf16_offset(line_str, span.to),
+                    word: word.to_string(),
+                });
+            }
+        }
+        line_utf16_start += byte_to_utf16_offset(line_str, line_str.len());
+        if line_start + line_str.len() < text.len() {
+            line_utf16_start += 1;
+        }
+    }
+    marks
+}
+
+/// Every page title's and tag's words of two or more characters, normalised: the notebook's own
+/// names are never misspellings.
+fn notebook_vocabulary(index: &VaultIndex) -> Vec<String> {
+    let mut words = Vec::new();
+    for path in index.paths().iter() {
+        let Some(note) = index.note(path.as_ref()) else {
+            continue;
+        };
+        for tok in note
+            .title
+            .split(|c: char| !c.is_alphanumeric() && c != '\'')
+        {
+            let norm = normalized_word(tok);
+            if norm.chars().count() >= 2 {
+                words.push(norm);
+            }
+        }
+        for tag in &note.tags {
+            for seg in tag.split('/') {
+                let norm = normalized_word(seg);
+                if norm.chars().count() >= 2 {
+                    words.push(norm);
+                }
+            }
+        }
+    }
+    words
 }
 
 /// The personal dictionary as `.brulion/dictionary.txt` holds it: normalised, sorted words
@@ -877,6 +1115,303 @@ note/S
         )
     }
 
+    /// `spell.suggest` start to end, as the shell's dispatcher runs it.
+    fn suggest(spell: &mut SpellState, word: &str, languages: Option<&[&str]>) -> Vec<String> {
+        let params = SpellSuggestParams {
+            word: word.to_owned(),
+            languages: languages.map(|l| l.iter().map(|s| (*s).to_owned()).collect()),
+        };
+        match spell.plan_suggest(&params).expect("plan suggest") {
+            SpellSuggestPlan::Ready(result) => result.suggestions,
+            SpellSuggestPlan::Compute(job) => {
+                let found = job.run();
+                spell.finish_suggest(job, found).suggestions
+            }
+        }
+    }
+
+    /// A backend that counts what it is asked: the check must never ask for corrections.
+    struct CountingBackend {
+        words: HashSet<String>,
+        checks: Arc<std::sync::atomic::AtomicUsize>,
+        suggests: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl SpellBackend for CountingBackend {
+        fn language(&self) -> String {
+            "pl".to_owned()
+        }
+
+        fn check(&mut self, word: &str) -> bool {
+            self.checks
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            brulion_spell::matches_word_list(&self.words, word)
+        }
+
+        fn suggest(&mut self, _word: &str, _max: usize) -> Vec<String> {
+            self.suggests
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            vec!["błąd".to_owned()]
+        }
+    }
+
+    #[test]
+    fn marks_never_ask_for_corrections_and_check_each_distinct_word_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let checks = Arc::new(AtomicUsize::new(0));
+        let suggests = Arc::new(AtomicUsize::new(0));
+        let mut checker = SpellChecker::new();
+        checker.set_backends(vec![Box::new(CountingBackend {
+            words: ["zażółć", "gęślą", "jaźń", "w", "głąb"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            checks: Arc::clone(&checks),
+            suggests: Arc::clone(&suggests),
+        })]);
+        checker.set_personal_words(&["Syncthing"]);
+        checker.set_ignored_words(&["Nextcloud"]);
+
+        // 49 copies of one unknown word, 40 different unknown words, known words, a personal and
+        // an ignored word, over two lines (the second after a CR LF and an emoji: UTF-16 units).
+        let repeated = vec!["ąćęłńóśźż"; 49].join(" ");
+        let varied: Vec<String> = (0u8..40)
+            .map(|i| {
+                format!(
+                    "obce{}{}",
+                    char::from(b'a' + i / 26),
+                    char::from(b'a' + i % 26)
+                )
+            })
+            .collect();
+        let text = format!(
+            "zażółć {repeated} Syncthing Nextcloud\r\n🙂 gęślą {} w głąb jaźń",
+            varied.join(" ")
+        );
+        let marks = misspelling_marks(&text, &mut checker);
+
+        assert_eq!(
+            suggests.load(Ordering::Relaxed),
+            0,
+            "no corrections computed"
+        );
+        // One look-up per distinct word, however often it is written (lists decide some alone).
+        let distinct = 1 + 1 + 1 + 40 + 1 + 1 + 1;
+        assert!(
+            checks.load(Ordering::Relaxed) <= distinct,
+            "{} look-ups for {distinct} distinct words",
+            checks.load(Ordering::Relaxed)
+        );
+        assert_eq!(marks.len(), 49 + 40);
+        let utf16 = |s: &str| s.encode_utf16().count();
+        // The first copy follows "zażółć ".
+        assert_eq!(marks[0].word, "ąćęłńóśźż");
+        assert_eq!(marks[0].from, utf16("zażółć "));
+        assert_eq!(marks[0].to, utf16("zażółć ąćęłńóśźż"));
+        assert_eq!(
+            marks[48].from,
+            utf16(&format!("zażółć {}", vec!["ąćęłńóśźż"; 48].join(" "))) + 1
+        );
+        // The second line starts after the line's `\r` and the `\n` (one unit each).
+        let line_one = format!("zażółć {repeated} Syncthing Nextcloud\r");
+        let second_line_from = utf16(&line_one) + 1;
+        assert_eq!(marks[49].word, "obceaa");
+        assert_eq!(marks[49].from, second_line_from + utf16("🙂 gęślą "));
+        assert_eq!(marks[88].word, "obcebn");
+        assert!(
+            marks
+                .iter()
+                .all(|m| m.word != "Syncthing" && m.word != "Nextcloud")
+        );
+    }
+
+    #[test]
+    fn suggestions_are_computed_once_per_word_and_forgotten_when_the_setup_changes() {
+        let fs = Arc::new(MemFs::new());
+        assert!(fs.create_dir_all("/vault"));
+        let mut vault = Vault::new("/vault", "", fs, Arc::new(SystemClock));
+        vault.open().expect("open vault");
+        let mut spell = SpellState::default();
+        spell.insert_dictionary(polish_iso8859_2_hunspell());
+        spell.load_from_vault(&mut vault, UiLanguage::Pl);
+
+        let params = |word: &str| SpellSuggestParams {
+            word: word.to_owned(),
+            languages: Some(vec!["pl".to_owned()]),
+        };
+        // First time: a job to run; its answer is remembered.
+        let SpellSuggestPlan::Compute(job) = spell.plan_suggest(&params(" bląd ")).unwrap() else {
+            panic!("the first request computes");
+        };
+        assert_eq!(job.word(), "bląd");
+        let found = job.run();
+        assert_eq!(found.first().map(String::as_str), Some("błąd"));
+        let result = spell.finish_suggest(job, found.clone());
+        assert_eq!(result.word, "bląd");
+        assert_eq!(spell.suggestions.len(), 1);
+        // Second time: answered at once.
+        match spell.plan_suggest(&params("bląd")).unwrap() {
+            SpellSuggestPlan::Ready(again) => assert_eq!(again.suggestions, found),
+            SpellSuggestPlan::Compute(_) => panic!("a remembered word is not computed again"),
+        }
+        // Another language list is another question.
+        assert!(matches!(
+            spell
+                .plan_suggest(&SpellSuggestParams {
+                    word: "bląd".to_owned(),
+                    languages: Some(vec!["pl".to_owned(), "en".to_owned()]),
+                })
+                .unwrap(),
+            SpellSuggestPlan::Compute(_)
+        ));
+
+        // A job planned before the word lists changed is answered but not remembered.
+        let SpellSuggestPlan::Compute(job) = spell.plan_suggest(&params("zażułć")).unwrap()
+        else {
+            panic!("not remembered yet");
+        };
+        spell.ignore_word("Syncthing").unwrap();
+        assert_eq!(
+            spell.suggestions.len(),
+            0,
+            "a change forgets the corrections"
+        );
+        let found = job.run();
+        assert!(found.contains(&"zażółć".to_owned()), "{found:?}");
+        let late = spell.finish_suggest(job, found.clone());
+        assert_eq!(late.suggestions, found);
+        assert_eq!(spell.suggestions.len(), 0, "a stale job is not remembered");
+
+        // The cache stays bounded.
+        for i in 0..(SUGGESTION_CACHE_CAPACITY + 20) {
+            spell.suggestions.insert(
+                SuggestKey {
+                    word: format!("słowo{i}"),
+                    languages: vec!["pl".to_owned()],
+                },
+                Vec::new(),
+            );
+        }
+        assert_eq!(spell.suggestions.len(), SUGGESTION_CACHE_CAPACITY);
+    }
+
+    #[test]
+    fn suggest_edge_cases_empty_long_unknown_language_and_spelling_off() {
+        let mut spell = SpellState::default();
+        spell.insert_dictionary(polish_iso8859_2_hunspell());
+        spell.sync_ui_language(UiLanguage::Pl);
+
+        // An empty word is a malformed request.
+        for empty in ["", "   ", "\n"] {
+            let err = spell
+                .plan_suggest(&SpellSuggestParams {
+                    word: empty.to_owned(),
+                    languages: None,
+                })
+                .unwrap_err();
+            assert_eq!(err.code, RpcError::invalid_params("").code);
+        }
+        // A very long word gets no corrections and no search.
+        let long = "ż".repeat(MAX_SUGGEST_WORD_CHARS + 1);
+        match spell
+            .plan_suggest(&SpellSuggestParams {
+                word: long.clone(),
+                languages: None,
+            })
+            .unwrap()
+        {
+            SpellSuggestPlan::Ready(r) => {
+                assert_eq!(r.word, long);
+                assert!(r.suggestions.is_empty());
+            }
+            SpellSuggestPlan::Compute(_) => panic!("a 101-character word is not searched"),
+        }
+        // A language without a dictionary (or a tag that is no language) has nothing to offer.
+        for langs in [vec!["xx".to_owned()], vec!["de".to_owned()]] {
+            assert!(
+                suggest(
+                    &mut spell,
+                    "bląd",
+                    Some(&langs.iter().map(String::as_str).collect::<Vec<_>>())
+                )
+                .is_empty()
+            );
+        }
+        // The spelling languages when the request names none.
+        assert!(suggest(&mut spell, "bląd", None).contains(&"błąd".to_owned()));
+        // Spelling turned off: no corrections.
+        spell
+            .set_config(
+                &SpellSetConfigParams {
+                    enabled: Some(false),
+                    languages: None,
+                    dictionary_words: None,
+                },
+                None,
+            )
+            .unwrap();
+        assert!(suggest(&mut spell, "bląd", Some(&["pl"])).is_empty());
+    }
+
+    #[test]
+    fn notebook_vocabulary_is_built_again_only_when_the_index_changes() {
+        let mut index = VaultIndex::new(brulion_notebook::dialect_config(
+            &brulion_vault::config::VaultConfig::default(),
+        ));
+        index.update("Kwiatkowski.md", "- o nim\n");
+        let mut spell = SpellState::default();
+        spell.insert_dictionary(polish_iso8859_2_hunspell());
+        spell.sync_ui_language(UiLanguage::Pl);
+        let check = |spell: &mut SpellState, index: &VaultIndex| -> Vec<String> {
+            spell
+                .check_text(
+                    &SpellCheckParams {
+                        text: "Kwiatkowski Wiśniewski".to_owned(),
+                        languages: Some(vec!["pl".to_owned()]),
+                    },
+                    index,
+                )
+                .marks
+                .into_iter()
+                .map(|m| m.word)
+                .collect()
+        };
+        assert_eq!(check(&mut spell, &index), vec!["Wiśniewski"]);
+        let built = spell.personal.as_ref().map(|p| p.list.clone()).unwrap();
+        assert_eq!(check(&mut spell, &index), vec!["Wiśniewski"]);
+        let again = spell.personal.as_ref().map(|p| p.list.clone()).unwrap();
+        assert!(built.shares(&again), "the same list, not built again");
+        // A new page's title is known at the next check.
+        index.update("Wiśniewski.md", "- o niej\n");
+        assert_eq!(check(&mut spell, &index), Vec::<String>::new());
+        let after_page = spell.personal.as_ref().map(|p| p.list.clone()).unwrap();
+        assert!(!built.shares(&after_page));
+        // A word added to the personal dictionary is known at the next check too.
+        let fs = Arc::new(MemFs::new());
+        assert!(fs.create_dir_all("/vault"));
+        let mut vault = Vault::new("/vault", "", fs, Arc::new(SystemClock));
+        vault.open().expect("open vault");
+        spell
+            .set_config(
+                &SpellSetConfigParams {
+                    enabled: None,
+                    languages: None,
+                    dictionary_words: Some(vec!["Nowakowa".to_owned()]),
+                },
+                Some(&mut vault),
+            )
+            .unwrap();
+        let check_new = spell.check_text(
+            &SpellCheckParams {
+                text: "Nowakowa Kwiatkowski".to_owned(),
+                languages: Some(vec!["pl".to_owned()]),
+            },
+            &index,
+        );
+        assert!(check_new.marks.is_empty(), "{:?}", check_new.marks);
+    }
+
     #[test]
     fn no_marks_without_real_dictionary_even_when_explicitly_enabled() {
         let index = VaultIndex::new(brulion_notebook::dialect_config(
@@ -961,17 +1496,15 @@ note/S
         let flagged: Vec<&str> = checked.marks.iter().map(|m| m.word.as_str()).collect();
         assert_eq!(flagged, vec!["bląd", "zażułć", "Syncthing"]);
 
-        let blad = checked.marks.iter().find(|m| m.word == "bląd").unwrap();
+        let blad = suggest(&mut spell, "bląd", Some(&["pl"]));
         assert!(
-            blad.suggestions.iter().any(|s| s == "błąd"),
-            "Expected 'błąd' suggestion for 'bląd', got {:?}",
-            blad.suggestions
+            blad.iter().any(|s| s == "błąd"),
+            "Expected 'błąd' suggestion for 'bląd', got {blad:?}"
         );
-        let zazulc = checked.marks.iter().find(|m| m.word == "zażułć").unwrap();
+        let zazulc = suggest(&mut spell, "zażułć", Some(&["pl"]));
         assert!(
-            zazulc.suggestions.iter().any(|s| s == "zażółć"),
-            "Expected 'zażółć' suggestion for 'zażułć', got {:?}",
-            zazulc.suggestions
+            zazulc.iter().any(|s| s == "zażółć"),
+            "Expected 'zażółć' suggestion for 'zażułć', got {zazulc:?}"
         );
 
         // Adding Syncthing to the notebook dictionary persists `.brulion/dictionary.txt` and clears it.
@@ -1103,8 +1636,7 @@ note/S
         assert!(checked.marks.iter().any(|m| m.word == "wrold"));
         assert!(!checked.marks.iter().any(|m| m.word == "Hello"));
         assert!(!checked.marks.iter().any(|m| m.word == "Brulion"));
-        let typo = checked.marks.iter().find(|m| m.word == "wrold").unwrap();
-        assert!(typo.suggestions.iter().any(|s| s == "world"));
+        assert!(suggest(&mut spell, "wrold", Some(&["en"])).contains(&"world".to_owned()));
 
         // Persist into `.brulion/dictionary.txt` and verify it clears the mark.
         spell.add_word(&mut vault, "wrold").expect("add word");

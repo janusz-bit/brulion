@@ -3724,6 +3724,8 @@ export const de: TranslationDict = {
   blockMenuCopiedToast: 'In die Zwischenablage kopiert',
   spellPopoverAria: 'Rechtschreibvorschläge für „{word}“',
   spellNoSuggestions: 'Keine Vorschläge',
+  spellSuggestionsLoading: 'Vorschläge werden gesucht…',
+  spellSuggestionsFailed: 'Vorschläge konnten nicht geladen werden',
   spellAddToDictionary: 'Zum Notizbuch-Wörterbuch hinzufügen',
   spellIgnore: 'Ignorieren',
   spellMoreBlockActions: 'Weitere Blockaktionen…',

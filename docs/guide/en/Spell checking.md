@@ -7,7 +7,7 @@ brulion: document
 Brulion underlines in red the words its dictionary doesn't know — in English, Polish and German, also several languages at once. It checks the block you are editing and the Markdown source (Ctrl+E); the rest of the page stays clean unless you turn on **Underline in the whole page** (see Settings below). A note written in another language can say so with the property `lang` (e.g. `lang: es`): without a dictionary for that language, Brulion underlines nothing in it.
 
 ## Correcting
-- **On a computer** right-click the underlined word. At the top of the menu are the suggestions — a click inserts the corrected word (Ctrl+Z undoes it). Below them:
+- **On a computer** right-click the underlined word. At the top of the menu are the suggestions — a click inserts the corrected word (Ctrl+Z undoes it). Brulion looks them up when the menu opens (“Looking for suggestions…” stands there meanwhile), so a note full of names or words in another language opens without waiting for them. Below them:
   - **Add “…” to dictionary** — the word goes into your personal dictionary and isn't underlined any more,
   - **Ignore** — the word isn't underlined until you close Brulion.
 - **On phones and tablets** tap the underlined word — the same suggestions appear.

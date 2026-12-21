@@ -145,19 +145,20 @@ use crate::protocol::{
     RemindersSnoozeResult, ReplaceApplyParams, ReplacePreviewParams, ResolvedOpenRef, RpcError,
     SearchDeleteParams, SearchQueryParams, SearchSaveParams, SettingsSetParams, ShellEvent,
     SnippetsDeleteParams, SnippetsSaveParams, SnippetsToggleParams, SpellCheckParams,
-    SpellSetConfigParams, SpellWordParams, StatsSummaryParams, StatsSummaryResult, SyncStateKind,
-    SyncStatus, TabIdParams, TabItem, TableExportCsvParams, TableMutateParams, TableMutateResult,
-    TabsOpenParams, TabsPinParams, TabsState, TagsBlocksParams, TagsRenameParams, TagsRenameResult,
-    TasksAddParams, TasksDeleteQueryParams, TasksListParams, TasksSaveQueryParams,
-    TasksTimeSummaryParams, TasksToggleParams, TasksUpdateParams, TemplateCreatePageParams,
-    TemplateCreatePageResult, TemplateSaveFromPageParams, TemplateSaveFromPageResult,
-    TemplatesInsertParams, ThemeGetCssVariablesParams, ThemeMode, ThemeResponse, ThemesApplyParams,
-    ThemesApplyResult, ToastTone, TrashDeleteResult, TrashEmptyResult, TrashPathParams,
-    TrashRestoreResult, UiDensity, UiLanguage, UiLayoutPatch, UpcomingReminder, VaultChangeReason,
-    VaultCloseResult, VaultConfigPatch, VaultCreateParams, VaultDeleteParams, VaultDeleteResult,
-    VaultDocsResult, VaultOpenDocsParams, VaultOpenParams, VaultStatus, VimFeedParams,
-    VimResetParams, WidgetsApplyInboxParams, WidgetsSnapshotParams, WorkspacesSaveParams,
-    WritingDiffParams, normalize_background_check_minutes,
+    SpellSetConfigParams, SpellSuggestParams, SpellWordParams, StatsSummaryParams,
+    StatsSummaryResult, SyncStateKind, SyncStatus, TabIdParams, TabItem, TableExportCsvParams,
+    TableMutateParams, TableMutateResult, TabsOpenParams, TabsPinParams, TabsState,
+    TagsBlocksParams, TagsRenameParams, TagsRenameResult, TasksAddParams, TasksDeleteQueryParams,
+    TasksListParams, TasksSaveQueryParams, TasksTimeSummaryParams, TasksToggleParams,
+    TasksUpdateParams, TemplateCreatePageParams, TemplateCreatePageResult,
+    TemplateSaveFromPageParams, TemplateSaveFromPageResult, TemplatesInsertParams,
+    ThemeGetCssVariablesParams, ThemeMode, ThemeResponse, ThemesApplyParams, ThemesApplyResult,
+    ToastTone, TrashDeleteResult, TrashEmptyResult, TrashPathParams, TrashRestoreResult, UiDensity,
+    UiLanguage, UiLayoutPatch, UpcomingReminder, VaultChangeReason, VaultCloseResult,
+    VaultConfigPatch, VaultCreateParams, VaultDeleteParams, VaultDeleteResult, VaultDocsResult,
+    VaultOpenDocsParams, VaultOpenParams, VaultStatus, VimFeedParams, VimResetParams,
+    WidgetsApplyInboxParams, WidgetsSnapshotParams, WorkspacesSaveParams, WritingDiffParams,
+    normalize_background_check_minutes,
 };
 use crate::rich_blocks::{RichBlocksContext, compute_page_rich_blocks};
 use crate::security::{
@@ -2032,7 +2033,9 @@ impl AppShell {
         }
     }
 
-    fn dispatch_rpc(&mut self, method: &str, params: JsonValue) -> Result<JsonValue, RpcError> {
+    /// Refuses `method` while the app is locked (unless it is one of the few a locked app
+    /// answers) or when it belongs to a turned-off extension.
+    fn check_rpc_allowed(&self, method: &str) -> Result<(), RpcError> {
         if self.security.is_locked() && !is_rpc_allowed_while_locked(method) {
             return Err(RpcError::locked(
                 "Application is locked. Unlock before accessing vault data or changing settings.",
@@ -2044,6 +2047,42 @@ impl AppShell {
                 return Err(extension_disabled_error(ext_id, self.settings.language));
             }
         }
+        Ok(())
+    }
+
+    /// `spell.suggest` for a host that computes the corrections without holding the shell
+    /// (Hunspell's search takes 150 ms or more a word, and every other request would wait):
+    /// checks and parses the request like [`Self::handle_rpc`] and returns either the answer or a
+    /// [`crate::SpellSuggestJob`] to run anywhere, whose corrections go to
+    /// [`Self::finish_spell_suggest`].
+    pub fn plan_spell_suggest(
+        &mut self,
+        params: JsonValue,
+    ) -> Result<crate::SpellSuggestPlan, RpcError> {
+        const METHOD: &str = "spell.suggest";
+        self.check_rpc_allowed(METHOD)?;
+        let p: SpellSuggestParams = parse_params::<rpc_method::SpellSuggest>(METHOD, params)?;
+        if self.open.is_none() {
+            return Err(RpcError::vault_not_open());
+        }
+        self.spell.plan_suggest(&p)
+    }
+
+    /// The answer of a `spell.suggest` planned by [`Self::plan_spell_suggest`], with the
+    /// corrections its job computed (remembered for the word unless the spelling setup changed
+    /// meanwhile). Refused when the app was locked while the job ran.
+    pub fn finish_spell_suggest(
+        &mut self,
+        job: crate::SpellSuggestJob,
+        suggestions: Vec<String>,
+    ) -> Result<JsonValue, RpcError> {
+        const METHOD: &str = "spell.suggest";
+        self.check_rpc_allowed(METHOD)?;
+        reply::<rpc_method::SpellSuggest>(METHOD, self.spell.finish_suggest(job, suggestions))
+    }
+
+    fn dispatch_rpc(&mut self, method: &str, params: JsonValue) -> Result<JsonValue, RpcError> {
+        self.check_rpc_allowed(method)?;
         match method {
             "app.bootstrap" => reply::<rpc_method::AppBootstrap>(method, self.bootstrap()),
             "theme.getCssVariables" => {
@@ -3860,6 +3899,15 @@ impl AppShell {
                 let open = self.open.as_ref().ok_or_else(RpcError::vault_not_open)?;
                 reply::<rpc_method::SpellCheck>(method, self.spell.check_text(&p, &open.index))
             }
+            "spell.suggest" => match self.plan_spell_suggest(params)? {
+                crate::SpellSuggestPlan::Ready(result) => {
+                    reply::<rpc_method::SpellSuggest>(method, result)
+                }
+                crate::SpellSuggestPlan::Compute(job) => {
+                    let suggestions = job.run();
+                    self.finish_spell_suggest(job, suggestions)
+                }
+            },
             "spell.addWord" => {
                 let p: SpellWordParams = parse_params::<rpc_method::SpellAddWord>(method, params)?;
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
