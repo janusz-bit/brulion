@@ -44,6 +44,27 @@ pub fn normalize_dark_surface(raw: &str) -> String {
     }
 }
 
+/// Returns the sRGB `(r, g, b)` of the shell/window ground (`--brulion-bg-rail`, matching
+/// `html, body, #root, .app-shell` in `web/src/styles/app.css`) for the given appearance settings.
+///
+/// Matches [`compute_css_variables_full`]'s surface resolution directly (never remapping
+/// `"nocny2"` / `"papier2"` when `new_look == false`) so the native OS window and WebView
+/// backing store always match `--brulion-bg-rail` from the very first frame.
+pub fn shell_background_rgb(
+    dark: bool,
+    _new_look: bool,
+    light_surface: &str,
+    dark_surface: &str,
+) -> (u8, u8, u8) {
+    let surface_name = if dark {
+        normalize_dark_surface(dark_surface)
+    } else {
+        normalize_light_surface(light_surface)
+    };
+    let s = brulion_app_ui::palette::surface(&surface_name, dark);
+    (s.bg_rail.r, s.bg_rail.g, s.bg_rail.b)
+}
+
 /// Convert a single parsed [`ThemeLayer`] into its safe `--brulion-*` CSS custom property map for
 /// `dark` or light mode.
 pub fn theme_layer_css_variables(layer: &ThemeLayer, dark: bool) -> BTreeMap<String, String> {
@@ -248,5 +269,60 @@ pub fn theme_changed_event(
         ui_font: settings.ui_font.clone(),
         reading_font: settings.reading_font.clone(),
         mono_font: settings.mono_font.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shell_background_rgb_matches_compute_css_variables_full_for_every_combination() {
+        let light_surfaces = ["papier2", "paper", "white", "unknown"];
+        let dark_surfaces = ["nocny2", "graphite", "ink", "black", "slate", "unknown"];
+        for dark in [false, true] {
+            for new_look in [false, true] {
+                for light_surface in light_surfaces {
+                    for dark_surface in dark_surfaces {
+                        let (r, g, b) =
+                            shell_background_rgb(dark, new_look, light_surface, dark_surface);
+                        let actual_hex = format!("#{r:02x}{g:02x}{b:02x}");
+                        let vars = compute_css_variables_full(
+                            dark,
+                            new_look,
+                            light_surface,
+                            dark_surface,
+                            AccentName::Coral,
+                            "",
+                            None,
+                        );
+                        let expected_hex = vars
+                            .get("--brulion-bg-rail")
+                            .expect("--brulion-bg-rail must be emitted");
+                        assert_eq!(
+                            &actual_hex, expected_hex,
+                            "mismatch for dark={dark}, new_look={new_look}, light={light_surface}, dark={dark_surface}"
+                        );
+                    }
+                }
+            }
+        }
+        // Spot-check canonical Nocny 2 & Papier 2 grounds (including when new_look == false).
+        assert_eq!(
+            shell_background_rgb(true, true, "papier2", "nocny2"),
+            (0x08, 0x08, 0x0a)
+        );
+        assert_eq!(
+            shell_background_rgb(true, false, "paper", "nocny2"),
+            (0x08, 0x08, 0x0a)
+        );
+        assert_eq!(
+            shell_background_rgb(false, true, "papier2", "nocny2"),
+            (0xe9, 0xec, 0xf0)
+        );
+        assert_eq!(
+            shell_background_rgb(false, false, "papier2", "graphite"),
+            (0xe9, 0xec, 0xf0)
+        );
     }
 }

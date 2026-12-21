@@ -13,7 +13,7 @@
 
 use std::sync::Mutex;
 
-use tauri::Manager;
+use tauri::{Listener, Manager};
 
 pub mod acp_agents;
 pub mod ai;
@@ -99,12 +99,22 @@ pub fn run() {
         log::set_max_level(log::LevelFilter::Debug);
     }
 
+    let cli_args: Vec<String> = std::env::args().collect();
+
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default();
 
     #[cfg(desktop)]
     {
         use tauri_plugin_window_state::StateFlags;
+        let mut window_state = tauri_plugin_window_state::Builder::new()
+            .with_state_flags(StateFlags::all().difference(StateFlags::VISIBLE));
+        if tray::should_skip_window_state_for_start(&cli_args) {
+            // `--size WxH` asks for a one-off size for this run; skip restoring saved main-window
+            // state on startup (whose `maximize()` runs asynchronously on macOS and would race
+            // `--size` while the main window waits for first paint).
+            window_state = window_state.with_denylist(&[tray::MAIN_WINDOW]);
+        }
         builder = builder
             // Must be registered first: a second launch forwards any `brulion://` URLs and
             // brings the running window up (unless started with `--hidden`, e.g. by autostart).
@@ -123,11 +133,7 @@ pub fn run() {
             }))
             .plugin(tauri_plugin_global_shortcut::Builder::new().build())
             // Visibility is decided at startup (`--hidden`), never restored.
-            .plugin(
-                tauri_plugin_window_state::Builder::new()
-                    .with_state_flags(StateFlags::all().difference(StateFlags::VISIBLE))
-                    .build(),
-            )
+            .plugin(window_state.build())
             .on_window_event(tray::on_window_event);
     }
 
@@ -148,7 +154,6 @@ pub fn run() {
         });
     }
 
-    let cli_args: Vec<String> = std::env::args().collect();
     let profile_env = brulion_ipc::ProcessEnvironment::from_process();
     let profile_choice = brulion_ipc::apply_profile(&cli_args, &profile_env);
     let ipc_data_dir = brulion_ipc::profile::app_data_dir(
@@ -174,6 +179,7 @@ pub fn run() {
         .manage(ipc_runtime.clone())
         .manage(watch::Watchers::default())
         .manage(tray::CloseToTray::default())
+        .manage(tray::StartupWindowState::default())
         .manage(diagnostics::DiagnosticsRuntime)
         .manage(platform_desktop::DesktopRuntime::default())
         .manage(webview_recovery::WebviewRecovery::default())
@@ -198,6 +204,8 @@ pub fn run() {
                 tray::set_close_to_tray,
                 tray::quit_app,
                 tray::show_main_window,
+                tray::desktop_get_startup_theme,
+                tray::desktop_mark_first_paint,
                 sync::sync_get_config,
                 sync::sync_save_config,
                 sync::sync_test_connection,
@@ -462,7 +470,6 @@ pub fn run() {
                 webview_privacy::harden(&main);
                 webview_privacy::forget_stored_form_data(&main);
             }
-            tray::show_main_window_at_start(app.handle());
             #[cfg(target_os = "android")]
             if let Ok(data_dir) = app.path().app_data_dir() {
                 keychain::set_android_data_dir(data_dir);
@@ -479,6 +486,32 @@ pub fn run() {
                 .map(|dir| paths::vault_state_path(&dir));
             // `shell-state.json` is read and parsed once; each runtime gets its own section.
             let startup_state = paths::StartupShellState::load(state_path.as_deref());
+            // Configure the hidden main window with the persisted theme's ground colour and arm
+            // the bounded safety fallback timer so the window reveals only after first paint.
+            tray::prepare_main_window_at_start(app.handle(), startup_state.vault.settings.as_ref());
+            // Keep native window backgrounds synced whenever `ThemeChanged` is emitted from any
+            // path (RPC, remote control `brulion-cli app set`, extensions, or automation).
+            let theme_sync_handle = app.handle().clone();
+            app.listen_any(rpc::SHELL_EVENT, move |event| {
+                if let Ok(rpc::ShellEvent::ThemeChanged {
+                    dark,
+                    new_look,
+                    theme_mode,
+                    light_surface,
+                    dark_surface,
+                    ..
+                }) = serde_json::from_str::<rpc::ShellEvent>(event.payload())
+                {
+                    tray::apply_theme_background_to_app_windows(
+                        &theme_sync_handle,
+                        dark,
+                        new_look,
+                        theme_mode,
+                        &light_surface,
+                        &dark_surface,
+                    );
+                }
+            });
             let desktop_cfg = startup_state.desktop.clone();
             let log_dir = app
                 .path()

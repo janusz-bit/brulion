@@ -23,6 +23,8 @@ and the `brulion-android` plugin).
 | `set_close_to_tray` | `{ enabled }` | `null` (desktop: closing the main window hides it to the tray; ignored without a tray; no-op on mobile) |
 | `quit_app` | – | `null` (exits the app at once; the answer to `brulion://quit-requested`) |
 | `show_main_window` | – | `null` (shows, un-minimises and focuses the main window) |
+| `desktop_get_startup_theme` | – | `{ dark, themeMode, newLook, lightSurface, darkSurface, backgroundHex }`; returns the startup appearance resolved from `shell-state.json` before the notebook finishes opening (bypasses `StartupGate`) |
+| `desktop_mark_first_paint` | `{ dark? }` | `null`; called once the frontend has hydrated the startup theme and painted its first frame, updating the native window ground colour if `system` mode differed and revealing the main window (unless `--hidden`; bypasses `StartupGate`) |
 | `sync_get_config` | – | `{ provider, serverUrl, remoteFolder, username, hasPassword, localFolder }` (persisted sync config; never returns the plaintext password) |
 | `sync_save_config` | `{ config: { provider, serverUrl, remoteFolder, username, password?, clearPassword?, localFolder } }` | Updated `SyncConfigDto`; validates URL/folder, preserves saved password unless replaced or `clearPassword: true`, persists to `shell-state.json` (`0600` on Unix), and emits `sync.status` on `brulion:event` |
 | `sync_test_connection` | `{ config? }` | `{ ok, message, resolvedUrl? }`; tests Nextcloud/WebDAV connectivity (`PROPFIND Depth 0`) or local sync folder readability/writability |
@@ -701,8 +703,13 @@ notebook opens:
 1. `shell-state.json` is read and parsed once (`paths::StartupShellState`); the vault history,
    integrations, automation (with the MCP and Chat Hooks servers), Code mode and desktop sections
    each go to their runtime from that one read (it used to be read six times).
-2. The main window is shown at once (unless `--hidden`), with the frame `index.html` paints
-   before any script runs (`web/src/shell/BootFrame.tsx`).
+2. The hidden main window (`visible: false`, `backgroundColor: "#08080a"` in `tauri.conf.json`)
+   gets the active theme's ground colour (`--brulion-bg-rail`, matching `web/src/styles/app.css`)
+   applied to both the native window and WebView before reveal (`tray::prepare_main_window_at_start`),
+   and is revealed once the frontend hydrates that theme and paints its first frame
+   (`desktop_get_startup_theme` → `desktop_mark_first_paint`, both bypassing `StartupGate`), with
+   a bounded 1.5 s safety fallback timer (`FIRST_PAINT_REVEAL_FALLBACK`) so the window never stays
+   hidden if script loading fails (unless `--hidden`).
 3. Opening and indexing the notebook (`AppBackend::with_persisted_and_legacy`, the legacy Qt
    import when it is due) runs on the `brulion-startup` thread. The rest of the setup — managing
    every runtime state in the order it always had, the reminders, the webhook, MCP and hook

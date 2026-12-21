@@ -1216,6 +1216,7 @@ fn build_quick_capture_window<R: Runtime>(
     .center()
     .always_on_top(true)
     .resizable(true)
+    .background_color(crate::tray::current_window_background_color(app))
     .disable_drag_drop_handler()
     .general_autofill_enabled(false)
     .build()
@@ -1248,6 +1249,7 @@ pub fn open_tray_calendar_window<R: Runtime>(app: &AppHandle<R>) -> Result<(), S
     .always_on_top(true)
     .skip_taskbar(true)
     .resizable(true)
+    .background_color(crate::tray::current_window_background_color(app))
     .disable_drag_drop_handler()
     .general_autofill_enabled(false);
     let win = builder
@@ -1475,6 +1477,7 @@ pub fn desktop_open_page_window<R: Runtime>(
         .min_inner_size(420.0, 420.0)
         .center()
         .resizable(true)
+        .background_color(crate::tray::current_window_background_color(&app))
         .disable_drag_drop_handler()
         .general_autofill_enabled(false);
         let win = builder

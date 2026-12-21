@@ -206,6 +206,16 @@ impl Drop for StartupGuard {
     }
 }
 
+/// Commands that only read/update pre-setup window startup state and must not wait for the
+/// notebook to finish opening (so the themed first frame can paint and reveal the window while a
+/// large notebook indexes on the background thread).
+pub const PRE_GATE_COMMANDS: &[&str] = &["desktop_get_startup_theme", "desktop_mark_first_paint"];
+
+/// Whether `command` may run before `.setup(...)` has finished opening the notebook.
+pub fn is_pre_gate_command(command: &str) -> bool {
+    PRE_GATE_COMMANDS.contains(&command)
+}
+
 /// Wraps the app's invoke handler so that a command arriving before `.setup(...)` has managed
 /// every runtime state is queued on the [`StartupGate`] and run, in arrival order, on the main
 /// thread as the gate opens (or rejected with the reason when the setup failed). Once the gate is
@@ -219,6 +229,9 @@ where
 {
     let handler = Arc::new(handler);
     move |invoke| {
+        if is_pre_gate_command(invoke.message.command()) {
+            return handler(invoke);
+        }
         let gate = invoke
             .message
             .webview()
@@ -647,5 +660,14 @@ mod tests {
         let res = seen.lock().unwrap().clone().expect("queued work ran");
         assert!(res.is_err());
         assert!(!gate.is_ready());
+    }
+
+    #[test]
+    fn pre_gate_commands_only_allow_startup_window_handshakes() {
+        assert!(is_pre_gate_command("desktop_get_startup_theme"));
+        assert!(is_pre_gate_command("desktop_mark_first_paint"));
+        assert!(!is_pre_gate_command("rpc"));
+        assert!(!is_pre_gate_command("show_main_window"));
+        assert!(!is_pre_gate_command("desktop_get_settings"));
     }
 }

@@ -20,13 +20,16 @@ import './styles/views-parity-m10a.css';
 import './styles/pwa-web-m10b.css';
 
 import { initPwaRuntime, initWebRuntime, installWasmAutoBoot, isTauriRuntime } from '@/rpc';
+import { revealDesktopWindowAfterFirstPaint } from '@/shell/desktopFirstPaint';
 import { installJsErrorLog } from '@/shell/jsErrorLog';
 import { installNativeAppFeel } from '@/shell/nativeFeel';
+import { hydrateCachedStartupTheme } from '@/styles/theme';
 import { startApp } from './boot';
 
 // Capture uncaught JS errors and unhandled rejections from the earliest possible point in memory.
 installJsErrorLog();
 installNativeAppFeel();
+hydrateCachedStartupTheme();
 
 const rootEl = document.getElementById('root');
 if (!rootEl) {
@@ -43,5 +46,6 @@ if (!isTauriRuntime()) {
 
 const requireWasm = import.meta.env.VITE_ENABLE_WASM_AUTOBOOT === 'true' && !isTauriRuntime();
 
-// The boot frame paints at once; the app replaces it when the runtime is up.
+// The boot frame paints at once in the active theme; the app replaces it when the runtime is up.
 void startApp(rootEl, { initRuntime: () => initWebRuntime({ requireWasm }) });
+void revealDesktopWindowAfterFirstPaint();

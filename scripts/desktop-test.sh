@@ -114,7 +114,7 @@ trap cleanup EXIT
 
 # Xvfb picks a free display itself and writes its number to the file. 96 dpi: one pixel of the
 # page is one pixel of the window (Xvfb's own default makes WebKitGTK zoom the page by 4 %).
-Xvfb -displayfd 3 -screen 0 1280x800x24 -dpi 96 -nolisten tcp 3> "$work/display" 2> "$work/xvfb.log" &
+Xvfb -displayfd 3 -screen 0 1280x800x24 -dpi 96 -nolisten tcp -noreset 3> "$work/display" 2> "$work/xvfb.log" &
 xvfb_pid=$!
 for _ in $(seq 100); do
   [[ -s $work/display ]] && break
@@ -127,6 +127,19 @@ export DISPLAY=":$(tr -d '[:space:]' < "$work/display")"
 # What tests/desktop/lib/app.mjs checks before it starts the app on Linux.
 export BRULION_E2E_DISPLAY=$DISPLAY
 unset WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
+
+# Xvfb initializes the pointer at the display center (640, 400), which lands inside the 1200x800
+# window and can trigger spurious hover previews over controls when a painted window maps under it.
+# Park the pointer in the unused right margin before starting tests.
+node --input-type=module -e "
+  import { X11Client } from './lib/x11.mjs';
+  const x11 = await X11Client.connect();
+  try {
+    await x11.warpPointer(Math.max(0, x11.width - 1), 0);
+  } finally {
+    x11.close();
+  }
+"
 
 # (The session bus and the desktop portal it starts log every service they wake: not the tests'.)
 status=0
