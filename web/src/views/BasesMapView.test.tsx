@@ -259,9 +259,21 @@ describe('BasesMapView touch areas of pins close together', () => {
     );
   const pin = (path: string) => screen.getByTestId(`base-map-pin-${path}`);
   const hitArea = (path: string) => pin(path).querySelector('.base-map__pin-hit')!;
-  /** jsdom has no PointerEvent: a MouseEvent carries the coordinates. */
-  const point = (what: 'down' | 'move' | 'up', el: Element, clientX: number, clientY: number) =>
-    fireEvent(el, new MouseEvent(`pointer${what}`, { bubbles: true, button: 0, clientX, clientY }));
+  /** jsdom has no PointerEvent: a MouseEvent carries the coordinates and the finger. */
+  const point = (
+    what: 'down' | 'move' | 'up' | 'cancel',
+    el: Element,
+    clientX: number,
+    clientY: number,
+    pointerId = 1,
+  ) =>
+    fireEvent(
+      el,
+      Object.assign(
+        new MouseEvent(`pointer${what}`, { bubbles: true, button: 0, clientX, clientY }),
+        { pointerId },
+      ),
+    );
   const selected = () =>
     screen
       .getAllByRole('button')
@@ -309,5 +321,54 @@ describe('BasesMapView touch areas of pins close together', () => {
     point('up', area, 104, 101);
     fireEvent.click(area, { clientX: 104, clientY: 101, detail: 1 });
     expect(selected()).toEqual(['Miejsca/Łódź.md']);
+  });
+
+  it('takes the tap of a second finger on a marker while the first one drags the map', () => {
+    show();
+    const area = hitArea('Miejsca/Łódź.md');
+    point('down', area, 100, 100, 1);
+    point('move', area, 140, 120, 1);
+    const marker = pin('Miejsca/Gdańsk.md').querySelector('.base-map__pin-drop')!;
+    point('down', marker, 100, 20, 2);
+    point('up', marker, 100, 20, 2);
+    fireEvent.click(marker, { clientX: 100, clientY: 20, detail: 1 });
+    expect(selected()).toEqual(['Miejsca/Gdańsk.md']);
+  });
+
+  it('ends a drag the system takes over, and the next click selects', () => {
+    show();
+    const stage = screen.getByTestId('base-map-stage');
+    const viewBox = () => screen.getByTestId('base-map-svg').getAttribute('viewBox');
+    const area = hitArea('Miejsca/Łódź.md');
+    point('down', area, 100, 100);
+    point('move', area, 140, 120);
+    expect(stage).toHaveAttribute('data-dragging', 'true');
+    point('cancel', area, 140, 120);
+    expect(stage).not.toHaveAttribute('data-dragging');
+    const left = viewBox();
+    point('move', area, 180, 160);
+    expect(viewBox()).toBe(left);
+
+    fireEvent.click(area, { clientX: 100, clientY: 100, detail: 1 });
+    expect(selected()).toEqual(['Miejsca/Łódź.md']);
+  });
+
+  it('takes a click without a press of its own some time after a drag (a screen reader)', () => {
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1_000);
+    show();
+    const stage = screen.getByTestId('base-map-stage');
+    point('down', stage, 200, 200);
+    point('move', stage, 240, 220);
+    point('up', stage, 240, 220);
+    now.mockReturnValue(1_500);
+    fireEvent.click(hitArea('Miejsca/Łódź.md'), { clientX: 100, clientY: 100, detail: 1 });
+    expect(selected()).toEqual(['Miejsca/Łódź.md']);
+  });
+
+  it('takes a click with no place on the screen for the pin it was sent to', () => {
+    show();
+    // (0, 0) is nearest to Gdańsk's marker.
+    fireEvent.click(hitArea('Miejsca/Warszawa.md'), { clientX: 0, clientY: 0, detail: 0 });
+    expect(selected()).toEqual(['Miejsca/Warszawa.md']);
   });
 });

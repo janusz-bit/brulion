@@ -275,6 +275,9 @@ export interface BasesMapViewProps {
 /** How far a finger may move between press and release and still tap a pin. */
 const TAP_SLOP_PX = 10;
 
+/** How long after a drag ended the browser may still send that drag's own click. */
+const DRAG_CLICK_MS = 400;
+
 /**
  * The pin a click on a pin's `<g>` means. Its invisible touch area (44 px, on the phone) can lie
  * over the markers of pins next to it, so a tap there means the pin whose marker is the nearest;
@@ -282,7 +285,8 @@ const TAP_SLOP_PX = 10;
  */
 function tappedPinPath(e: ReactMouseEvent<SVGGElement>, ownPath: string): string {
   const target = e.target instanceof Element ? e.target : null;
-  if (!target?.classList.contains('base-map__pin-hit')) return ownPath;
+  // A click made by a key or a screen reader has no place on the screen.
+  if (e.detail === 0 || !target?.classList.contains('base-map__pin-hit')) return ownPath;
   const distanceTo = (pin: Element): number => {
     const box = pin.querySelector('.base-map__pin-drop')?.getBoundingClientRect();
     if (!box) return Number.POSITIVE_INFINITY;
@@ -366,9 +370,11 @@ export function BasesMapView({
     return () => ro.disconnect();
   }, []);
 
-  // A press that moved the map: the click the browser sends after it selects no pin.
-  const pannedRef = useRef(false);
+  // When a press that moved the map ended: the click the browser sends right after it selects no
+  // pin. A later click without a press of its own (a screen reader's) does.
+  const draggedAtRef = useRef<number | null>(null);
   const dragRef = useRef<{
+    pointerId: number;
     startClientX: number;
     startClientY: number;
     startCenterX: number;
@@ -426,7 +432,9 @@ export function BasesMapView({
   };
 
   const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    pannedRef.current = false;
+    draggedAtRef.current = null;
+    dragRef.current = null;
+    setDragging(false);
     const target = e.target instanceof Element ? e.target : null;
     // A pin's invisible touch area is map as well: with pins close together it covers much of it.
     if (
@@ -437,6 +445,7 @@ export function BasesMapView({
     }
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     dragRef.current = {
+      pointerId: e.pointerId,
       startClientX: e.clientX,
       startClientY: e.clientY,
       startCenterX: viewport.centerX,
@@ -448,7 +457,7 @@ export function BasesMapView({
 
   const handlePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     const active = dragRef.current;
-    if (!active) return;
+    if (!active || active.pointerId !== e.pointerId) return;
     const dxPx = e.clientX - active.startClientX;
     const dyPx = e.clientY - active.startClientY;
     if (Math.hypot(dxPx, dyPx) > TAP_SLOP_PX) {
@@ -470,8 +479,11 @@ export function BasesMapView({
     );
   };
 
-  const handlePointerUp = () => {
-    if (dragRef.current?.moved) pannedRef.current = true;
+  const handlePointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const active = dragRef.current;
+    if (!active || active.pointerId !== e.pointerId) return;
+    // No click follows a cancelled gesture.
+    if (active.moved && e.type !== 'pointercancel') draggedAtRef.current = performance.now();
     dragRef.current = null;
     setDragging(false);
   };
@@ -626,6 +638,7 @@ export function BasesMapView({
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
         onPointerLeave={handlePointerUp}
         onKeyDown={handleStageKeyDown}
       >
@@ -736,8 +749,13 @@ export function BasesMapView({
                   transform={`translate(${pin.x.toFixed(2)}, ${pin.y.toFixed(2)}) scale(${pinScale.toFixed(4)})`}
                   onClick={(e) => {
                     e.stopPropagation();
-                    if (pannedRef.current && e.detail > 0) {
-                      pannedRef.current = false;
+                    const draggedAt = draggedAtRef.current;
+                    draggedAtRef.current = null;
+                    if (
+                      e.detail > 0 &&
+                      draggedAt !== null &&
+                      performance.now() - draggedAt < DRAG_CLICK_MS
+                    ) {
                       return;
                     }
                     const path = tappedPinPath(e, pin.row.path);
