@@ -110,11 +110,11 @@
       "kind": "contrast",
       "platform": "android",
       "surface": "*",
-      "objectName": "settings-*-battery-status",
+      "objectName": "settings-*-battery-status > span",
       "max": 2,
       "theme": "light",
       "rule": "DESIGN.md Do's and Don'ts: keep text ≥ 4.5:1, large text ≥ 3:1",
-      "reason": "settings-*-battery-status reminder chip uses the amber --brulion-chip-reminder-* token (text 138 89 0 on 226 221 211, 4.41:1 < 4.5:1 at 12 px in light mode on Android Settings -> Reminders and Android, introduced by PR #947); the fix is an amber chip token change in its own PR. Shown only when battery optimisation is active in light mode, so it is exempt from the stale check.",
+      "reason": "settings-*-battery-status > span reminder chip uses the amber --brulion-chip-reminder-* token (text 138 89 0 on 226 221 211, 4.41:1 < 4.5:1 at 12 px in light mode on Android Settings -> Reminders and Android, introduced by PR #947); the fix is an amber chip token change in its own PR. Shown only when battery optimisation is active in light mode, so it is exempt from the stale check.",
       "since": "2026-12-21",
       "optional": true
     },
@@ -141,17 +141,6 @@
       "reason": "task-row-* > span.voice-meta pending alarm chip measures 4.38:1 against the 4.5:1 of DESIGN.md (text 138 89 0 on 226 220 209 at 12 px in light mode on Windows Tasks view); a first harvest of the probe on 2026-12-21, the fix is a colour token change with before and after pictures in its own PR. It shows only while an alarm is pending, so it is exempt from the stale check.",
       "since": "2026-12-21",
       "optional": true
-    },
-    {
-      "kind": "focus-lost",
-      "platform": "android",
-      "surface": "*",
-      "objectName": "allpages-bulk-tag",
-      "max": 1,
-      "theme": "any",
-      "rule": "DESIGN.md Do's and Don'ts: the focus ring visible on every control (the focus comes back)",
-      "reason": "Closing allpages-bulk-tag-popover on Escape unmounts its autoFocused input and drops focus to body instead of returning it to allpages-bulk-tag on Android; harvested on 2026-12-21, the fix belongs in migrating bulk-tag popover onto the shared Popover primitive.",
-      "since": "2026-12-21"
     },
     {
       "kind": "focus-lost",
