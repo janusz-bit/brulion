@@ -2,8 +2,10 @@
 //!
 //! On desktop Brulion keeps running in the tray so in-app reminders can fire; closing the
 //! window only hides it (configurable with `set_close_to_tray`). The main window is created
-//! invisible (tauri.conf.json) and shown in `setup` unless the app was started with
-//! `--hidden` (e.g. from autostart). On mobile none of this applies.
+//! invisible (`tauri.conf.json`) with the default Nocny 2 ground colour, updated in `setup`
+//! with the persisted theme's background colour, and revealed once the frontend paints its
+//! first themed frame (or when [`FIRST_PAINT_REVEAL_FALLBACK`] expires), unless the app was
+//! started with `--hidden` (e.g. from autostart). On mobile none of this applies.
 //!
 //! Quitting (tray "Zakończ", or closing the window while it is not hidden to the tray) never
 //! tears the webview down in the middle of a save: the window is hidden, [`QUIT_EVENT`] is
@@ -14,6 +16,11 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::Duration;
 
+use brulion_app_shell::{
+    AppSettingsSnapshot, ThemeMode, normalize_dark_surface, normalize_light_surface,
+    shell_background_rgb,
+};
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, Runtime, State};
 
 use crate::backend::AppBackend;
@@ -43,6 +50,188 @@ pub const QUIT_EVENT: &str = "brulion://quit-requested";
 /// How long a quit waits for the frontend's `quit_app` before exiting anyway.
 #[cfg_attr(mobile, allow(dead_code))]
 pub const QUIT_GRACE: Duration = Duration::from_secs(3);
+
+/// Bounded safety timeout for revealing the main desktop window if the frontend fails to signal
+/// first paint (e.g. script error or throttled hidden WebView), so Brulion never stays invisible.
+#[cfg_attr(mobile, allow(dead_code))]
+pub const FIRST_PAINT_REVEAL_FALLBACK: Duration = Duration::from_millis(1500);
+
+/// Default Nocny 2 ground colour (`--brulion-bg-rail`, matching `tauri.conf.json`).
+pub const DEFAULT_DARK_BACKGROUND_RGB: (u8, u8, u8) = (0x08, 0x08, 0x0a);
+
+/// Startup appearance snapshot shared with the frontend before `app.bootstrap` runs so the very
+/// first painted frame (`BootFrame`) matches the persisted theme and surface.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartupThemeDto {
+    pub dark: bool,
+    pub theme_mode: ThemeMode,
+    pub new_look: bool,
+    pub light_surface: String,
+    pub dark_surface: String,
+    pub background_hex: String,
+}
+
+impl Default for StartupThemeDto {
+    fn default() -> Self {
+        let (dto, _) = resolve_startup_theme(None, None);
+        dto
+    }
+}
+
+/// Resolves the startup appearance and window ground RGB (`--brulion-bg-rail`) from persisted
+/// settings and the OS theme (`system_dark`, when available).
+pub fn resolve_startup_theme(
+    settings: Option<&AppSettingsSnapshot>,
+    system_dark: Option<bool>,
+) -> (StartupThemeDto, (u8, u8, u8)) {
+    let snap = settings.cloned().unwrap_or_default();
+    let dark = match snap.theme_mode {
+        ThemeMode::Light => false,
+        ThemeMode::Dark => true,
+        ThemeMode::System => system_dark.unwrap_or(snap.dark),
+    };
+    let light_surface = normalize_light_surface(&snap.light_surface);
+    let dark_surface = normalize_dark_surface(&snap.dark_surface);
+    let rgb = shell_background_rgb(dark, snap.new_look, &light_surface, &dark_surface);
+    let dto = StartupThemeDto {
+        dark,
+        theme_mode: snap.theme_mode,
+        new_look: snap.new_look,
+        light_surface,
+        dark_surface,
+        background_hex: format!("#{:02x}{:02x}{:02x}", rgb.0, rgb.1, rgb.2),
+    };
+    (dto, rgb)
+}
+
+/// Managed startup window reveal and theme background state.
+#[derive(Debug)]
+pub struct StartupWindowState {
+    started_hidden: AtomicBool,
+    revealed: AtomicBool,
+    theme: Mutex<StartupThemeDto>,
+    bg_rgb: Mutex<(u8, u8, u8)>,
+}
+
+impl Default for StartupWindowState {
+    fn default() -> Self {
+        let (dto, rgb) = resolve_startup_theme(None, None);
+        Self {
+            started_hidden: AtomicBool::new(false),
+            revealed: AtomicBool::new(false),
+            theme: Mutex::new(dto),
+            bg_rgb: Mutex::new(rgb),
+        }
+    }
+}
+
+impl StartupWindowState {
+    pub fn configure_at_start(
+        &self,
+        started_hidden: bool,
+        theme: StartupThemeDto,
+        bg_rgb: (u8, u8, u8),
+    ) {
+        self.started_hidden.store(started_hidden, Ordering::Release);
+        *self.theme.lock().unwrap_or_else(|e| e.into_inner()) = theme;
+        *self.bg_rgb.lock().unwrap_or_else(|e| e.into_inner()) = bg_rgb;
+    }
+
+    pub fn startup_theme(&self) -> StartupThemeDto {
+        self.theme.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn background_rgb(&self) -> (u8, u8, u8) {
+        *self.bg_rgb.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[cfg_attr(mobile, allow(dead_code))]
+    pub fn background_color(&self) -> tauri::window::Color {
+        let (r, g, b) = self.background_rgb();
+        tauri::window::Color(r, g, b, 255)
+    }
+
+    /// Updates the stored appearance and returns the new native window ground colour.
+    pub fn update_theme(
+        &self,
+        dark: bool,
+        new_look: bool,
+        theme_mode: ThemeMode,
+        light_surface: &str,
+        dark_surface: &str,
+    ) -> tauri::window::Color {
+        let light_s = normalize_light_surface(light_surface);
+        let dark_s = normalize_dark_surface(dark_surface);
+        let rgb = shell_background_rgb(dark, new_look, &light_s, &dark_s);
+        let dto = StartupThemeDto {
+            dark,
+            theme_mode,
+            new_look,
+            light_surface: light_s,
+            dark_surface: dark_s,
+            background_hex: format!("#{:02x}{:02x}{:02x}", rgb.0, rgb.1, rgb.2),
+        };
+        *self.theme.lock().unwrap_or_else(|e| e.into_inner()) = dto;
+        *self.bg_rgb.lock().unwrap_or_else(|e| e.into_inner()) = rgb;
+        tauri::window::Color(rgb.0, rgb.1, rgb.2, 255)
+    }
+
+    /// Marks the main window as revealed. Returns `true` only on the first transition.
+    pub fn mark_revealed(&self) -> bool {
+        !self.revealed.swap(true, Ordering::AcqRel)
+    }
+
+    pub fn is_revealed(&self) -> bool {
+        self.revealed.load(Ordering::Acquire)
+    }
+
+    pub fn started_hidden(&self) -> bool {
+        self.started_hidden.load(Ordering::Acquire)
+    }
+}
+
+/// Active native window background colour for newly created Brulion desktop windows.
+#[cfg_attr(mobile, allow(dead_code))]
+pub fn current_window_background_color<R: Runtime>(app: &AppHandle<R>) -> tauri::window::Color {
+    app.try_state::<StartupWindowState>()
+        .map(|s| s.background_color())
+        .unwrap_or_else(|| {
+            tauri::window::Color(
+                DEFAULT_DARK_BACKGROUND_RGB.0,
+                DEFAULT_DARK_BACKGROUND_RGB.1,
+                DEFAULT_DARK_BACKGROUND_RGB.2,
+                255,
+            )
+        })
+}
+
+/// Applies the active theme ground colour to the main window and any open Brulion auxiliary
+/// windows (skipping external Code preview windows).
+pub fn apply_theme_background_to_app_windows<R: Runtime>(
+    app: &AppHandle<R>,
+    dark: bool,
+    new_look: bool,
+    theme_mode: ThemeMode,
+    light_surface: &str,
+    dark_surface: &str,
+) {
+    let color = if let Some(state) = app.try_state::<StartupWindowState>() {
+        state.update_theme(dark, new_look, theme_mode, light_surface, dark_surface)
+    } else {
+        let rgb = shell_background_rgb(dark, new_look, light_surface, dark_surface);
+        tauri::window::Color(rgb.0, rgb.1, rgb.2, 255)
+    };
+    #[cfg(desktop)]
+    for (label, window) in app.webview_windows() {
+        if crate::platform_desktop::is_code_preview_window_label(&label) {
+            continue;
+        }
+        let _ = window.set_background_color(Some(color));
+    }
+    #[cfg(not(desktop))]
+    let _ = (app, color);
+}
 
 /// What closing the main window does.
 #[cfg_attr(mobile, allow(dead_code))]
@@ -167,6 +356,9 @@ pub fn start_size<S: AsRef<str>>(args: &[S]) -> Option<(f64, f64)> {
 
 /// Shows, un-minimises and focuses the main window.
 pub fn reveal_main_window<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(state) = app.try_state::<StartupWindowState>() {
+        state.mark_revealed();
+    }
     let Some(window) = app.get_webview_window(MAIN_WINDOW) else {
         return;
     };
@@ -182,25 +374,75 @@ pub fn reveal_main_window<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// Shows the main window as the app starts (unless started with `--hidden`, e.g. by autostart),
-/// at the size `--size WxH` asks for. Called at the top of `.setup(...)`, before the notebook is
-/// opened, so the window and its loading frame appear at once instead of after the notebook is
-/// indexed.
-pub fn show_main_window_at_start<R: Runtime>(app: &AppHandle<R>) {
+/// Prepares the main window as the app starts (unless started with `--hidden`, e.g. by autostart):
+/// sets the active theme's background colour on the hidden window and WebView, applies `--size
+/// WxH` when requested, and arms a bounded safety fallback timer ([`FIRST_PAINT_REVEAL_FALLBACK`])
+/// so the window appears as soon as the frontend signals first paint (`desktop_mark_first_paint`)
+/// and can never stay permanently hidden if script loading fails.
+pub fn prepare_main_window_at_start<R: Runtime>(
+    app: &AppHandle<R>,
+    settings: Option<&AppSettingsSnapshot>,
+) {
     #[cfg(desktop)]
     {
         let args: Vec<String> = std::env::args().collect();
-        if let Some((width, height)) = start_size(&args)
-            && let Some(window) = app.get_webview_window(MAIN_WINDOW)
-        {
-            let _ = window.set_size(tauri::LogicalSize::new(width, height));
+        let hidden = start_hidden(&args);
+        let main = app.get_webview_window(MAIN_WINDOW);
+        let system_dark = main.as_ref().and_then(|win| match win.theme().ok()? {
+            tauri::Theme::Dark => Some(true),
+            tauri::Theme::Light => Some(false),
+            _ => None,
+        });
+        let (startup_theme, bg_rgb) = resolve_startup_theme(settings, system_dark);
+        if let Some(state) = app.try_state::<StartupWindowState>() {
+            state.configure_at_start(hidden, startup_theme, bg_rgb);
         }
-        if !start_hidden(&args) {
-            reveal_main_window(app);
+        if let Some(window) = main {
+            let color = tauri::window::Color(bg_rgb.0, bg_rgb.1, bg_rgb.2, 255);
+            if let Err(err) = window.set_background_color(Some(color)) {
+                log::warn!("cannot set startup background colour on main window: {err}");
+            }
+            if let Some((width, height)) = start_size(&args) {
+                let _ = window.set_size(tauri::LogicalSize::new(width, height));
+            }
+        }
+        if !hidden {
+            let handle = app.clone();
+            let spawned = std::thread::Builder::new()
+                .name("brulion-window-reveal".to_owned())
+                .spawn(move || {
+                    std::thread::sleep(FIRST_PAINT_REVEAL_FALLBACK);
+                    let already_revealed = handle
+                        .try_state::<StartupWindowState>()
+                        .is_some_and(|s| s.is_revealed());
+                    if already_revealed {
+                        return;
+                    }
+                    log::warn!(
+                        "startup: main window revealed by fallback timer after {} ms",
+                        FIRST_PAINT_REVEAL_FALLBACK.as_millis()
+                    );
+                    let main_handle = handle.clone();
+                    let _ = handle.run_on_main_thread(move || {
+                        reveal_main_window(&main_handle);
+                    });
+                });
+            if let Err(err) = spawned {
+                log::warn!(
+                    "cannot start window reveal fallback timer ({err}); showing immediately"
+                );
+                reveal_main_window(app);
+            }
         }
     }
     #[cfg(mobile)]
-    reveal_main_window(app);
+    {
+        let (startup_theme, bg_rgb) = resolve_startup_theme(settings, None);
+        if let Some(state) = app.try_state::<StartupWindowState>() {
+            state.configure_at_start(false, startup_theme, bg_rgb);
+        }
+        reveal_main_window(app);
+    }
 }
 
 /// Creates the tray (desktop) once the notebook is open. A window started with `--hidden` is
@@ -465,6 +707,48 @@ pub async fn show_main_window<R: Runtime>(app: AppHandle<R>) -> Result<(), Strin
     Ok(())
 }
 
+/// `desktop_get_startup_theme` — returns the persisted startup theme & ground colour resolved
+/// before the notebook finishes opening (bypasses `StartupGate`), so `BootFrame` paints in the
+/// active theme on its very first frame.
+#[tauri::command]
+pub fn desktop_get_startup_theme(state: State<'_, StartupWindowState>) -> StartupThemeDto {
+    state.startup_theme()
+}
+
+/// `desktop_mark_first_paint` — called by the frontend after applying the startup theme and
+/// committing its first painted frame. Updates the native window background colour if `system`
+/// theme resolution differed in the WebView, then reveals the main window once (unless started
+/// with `--hidden`). Bypasses `StartupGate`.
+#[tauri::command]
+pub fn desktop_mark_first_paint<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, StartupWindowState>,
+    dark: Option<bool>,
+) -> Result<(), String> {
+    if let Some(resolved_dark) = dark {
+        let current = state.startup_theme();
+        if resolved_dark != current.dark {
+            let color = state.update_theme(
+                resolved_dark,
+                current.new_look,
+                current.theme_mode,
+                &current.light_surface,
+                &current.dark_surface,
+            );
+            #[cfg(desktop)]
+            if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+                let _ = window.set_background_color(Some(color));
+            }
+            #[cfg(not(desktop))]
+            let _ = color;
+        }
+    }
+    if !state.started_hidden() && state.mark_revealed() {
+        reveal_main_window(&app);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -578,5 +862,95 @@ mod tests {
                 "libappindicator3.so"
             ]
         );
+    }
+
+    #[test]
+    fn resolve_startup_theme_handles_dark_light_system_and_surfaces() {
+        // Explicit dark Nocny 2.
+        let mut settings = AppSettingsSnapshot {
+            theme_mode: ThemeMode::Dark,
+            dark: false, // explicit mode overrides stale dark flag
+            new_look: true,
+            dark_surface: "nocny2".to_owned(),
+            light_surface: "papier2".to_owned(),
+            ..AppSettingsSnapshot::default()
+        };
+        let (dto, rgb) = resolve_startup_theme(Some(&settings), Some(false));
+        assert!(dto.dark);
+        assert_eq!(rgb, (0x08, 0x08, 0x0a));
+        assert_eq!(dto.background_hex, "#08080a");
+
+        // Explicit light Papier 2.
+        settings.theme_mode = ThemeMode::Light;
+        settings.dark = true;
+        let (dto, rgb) = resolve_startup_theme(Some(&settings), Some(true));
+        assert!(!dto.dark);
+        assert_eq!(rgb, (0xe9, 0xec, 0xf0));
+        assert_eq!(dto.background_hex, "#e9ecf0");
+
+        // System mode follows OS theme when available, otherwise persisted `dark`.
+        settings.theme_mode = ThemeMode::System;
+        settings.dark = true;
+        let (dto_sys_light, rgb_sys_light) = resolve_startup_theme(Some(&settings), Some(false));
+        assert!(!dto_sys_light.dark);
+        assert_eq!(rgb_sys_light, (0xe9, 0xec, 0xf0));
+
+        let (dto_sys_none, rgb_sys_none) = resolve_startup_theme(Some(&settings), None);
+        assert!(dto_sys_none.dark);
+        assert_eq!(rgb_sys_none, (0x08, 0x08, 0x0a));
+
+        // Alternate surface variant (paper).
+        settings.theme_mode = ThemeMode::Light;
+        settings.light_surface = "paper".to_owned();
+        let (dto_paper, rgb_paper) = resolve_startup_theme(Some(&settings), None);
+        assert_eq!(rgb_paper, (0xf3, 0xee, 0xe2));
+        assert_eq!(dto_paper.background_hex, "#f3eee2");
+    }
+
+    #[test]
+    fn startup_window_state_reveals_once_and_respects_hidden_and_fallback_bounds() {
+        let state = StartupWindowState::default();
+        assert!(!state.is_revealed());
+        assert!(!state.started_hidden());
+        assert_eq!(state.background_rgb(), DEFAULT_DARK_BACKGROUND_RGB);
+
+        let (dto, rgb) = resolve_startup_theme(
+            Some(&AppSettingsSnapshot {
+                theme_mode: ThemeMode::Light,
+                ..AppSettingsSnapshot::default()
+            }),
+            None,
+        );
+        state.configure_at_start(false, dto.clone(), rgb);
+        assert_eq!(state.startup_theme(), dto);
+        assert_eq!(state.background_rgb(), (0xe9, 0xec, 0xf0));
+
+        // First reveal transitions false -> true; subsequent calls are no-ops.
+        assert!(state.mark_revealed());
+        assert!(state.is_revealed());
+        assert!(!state.mark_revealed());
+
+        // Hidden start flag is preserved.
+        let hidden_state = StartupWindowState::default();
+        hidden_state.configure_at_start(true, dto, rgb);
+        assert!(hidden_state.started_hidden());
+
+        // Live theme update refreshes background colour.
+        let updated = hidden_state.update_theme(true, true, ThemeMode::Dark, "papier2", "nocny2");
+        assert_eq!(updated, tauri::window::Color(0x08, 0x08, 0x0a, 255));
+        assert_eq!(hidden_state.background_rgb(), (0x08, 0x08, 0x0a));
+
+        // Fallback timer must be bounded so a broken script never leaves the window hidden.
+        assert!(
+            (Duration::from_millis(500)..=Duration::from_secs(5))
+                .contains(&FIRST_PAINT_REVEAL_FALLBACK)
+        );
+
+        // tauri.conf.json sets the initial Nocny 2 ground colour and starts hidden.
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let window = &conf["app"]["windows"][0];
+        assert_eq!(window["visible"], serde_json::json!(false));
+        assert_eq!(window["backgroundColor"], serde_json::json!("#08080a"));
     }
 }

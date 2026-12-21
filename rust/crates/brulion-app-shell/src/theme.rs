@@ -44,6 +44,40 @@ pub fn normalize_dark_surface(raw: &str) -> String {
     }
 }
 
+/// Returns the sRGB `(r, g, b)` of the shell/window ground (`--brulion-bg-rail`, matching
+/// `html, body, #root, .app-shell` in `web/src/styles/app.css`) for the given appearance settings.
+///
+/// Single source of truth for native desktop shells (`src-tauri/`) so the OS window and WebView
+/// backing store use the active theme's ground colour from the very first frame.
+pub fn shell_background_rgb(
+    dark: bool,
+    new_look: bool,
+    light_surface: &str,
+    dark_surface: &str,
+) -> (u8, u8, u8) {
+    let surface_name = if dark {
+        let s = normalize_dark_surface(dark_surface);
+        if new_look && s == "nocny2" {
+            "nocny2".to_owned()
+        } else if s == "nocny2" {
+            "graphite".to_owned()
+        } else {
+            s
+        }
+    } else {
+        let s = normalize_light_surface(light_surface);
+        if new_look && s == "papier2" {
+            "papier2".to_owned()
+        } else if s == "papier2" {
+            "paper".to_owned()
+        } else {
+            s
+        }
+    };
+    let s = brulion_app_ui::palette::surface(&surface_name, dark);
+    (s.bg_rail.r, s.bg_rail.g, s.bg_rail.b)
+}
+
 /// Convert a single parsed [`ThemeLayer`] into its safe `--brulion-*` CSS custom property map for
 /// `dark` or light mode.
 pub fn theme_layer_css_variables(layer: &ThemeLayer, dark: bool) -> BTreeMap<String, String> {
@@ -248,5 +282,39 @@ pub fn theme_changed_event(
         ui_font: settings.ui_font.clone(),
         reading_font: settings.reading_font.clone(),
         mono_font: settings.mono_font.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shell_background_rgb_matches_nocny2_and_papier2_rail_grounds() {
+        assert_eq!(
+            shell_background_rgb(true, true, "papier2", "nocny2"),
+            (0x08, 0x08, 0x0a)
+        );
+        assert_eq!(
+            shell_background_rgb(false, true, "papier2", "nocny2"),
+            (0xe9, 0xec, 0xf0)
+        );
+        // Classic surfaces & new_look = false fallback.
+        assert_eq!(
+            shell_background_rgb(true, false, "papier2", "nocny2"),
+            (0x16, 0x17, 0x1b)
+        );
+        assert_eq!(
+            shell_background_rgb(false, false, "papier2", "nocny2"),
+            (0xf3, 0xee, 0xe2)
+        );
+        assert_eq!(
+            shell_background_rgb(true, true, "papier2", "slate"),
+            (0x17, 0x1b, 0x28)
+        );
+        assert_eq!(
+            shell_background_rgb(false, true, "white", "nocny2"),
+            (0xf4, 0xf5, 0xf7)
+        );
     }
 }

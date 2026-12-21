@@ -83,5 +83,7 @@ pub use index_cache::{INDEX_CACHE_FILE, IndexCacheConfig, IndexCacheStep, index_
 pub use paper_pdf::{PaperPdfOptions, PaperPdfRenderer, render_paper_document_to_pdf};
 pub use protocol::*;
 pub use shell::{AppShell, ShellConfig};
-pub use theme::compute_css_variables;
+pub use theme::{
+    compute_css_variables, normalize_dark_surface, normalize_light_surface, shell_background_rgb,
+};
 pub use utf16::{byte_to_utf16_offset, utf16_to_byte_offset};

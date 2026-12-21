@@ -92,6 +92,24 @@ pub async fn rpc<R: Runtime>(
         if matches!(ev, ShellEvent::VaultChanged { .. }) {
             vault_changed = true;
         }
+        if let ShellEvent::ThemeChanged {
+            dark,
+            new_look,
+            theme_mode,
+            ref light_surface,
+            ref dark_surface,
+            ..
+        } = ev
+        {
+            crate::tray::apply_theme_background_to_app_windows(
+                &app,
+                dark,
+                new_look,
+                theme_mode,
+                light_surface,
+                dark_surface,
+            );
+        }
         if let Err(e) = app.emit(SHELL_EVENT, ev) {
             log::warn!("cannot emit {SHELL_EVENT}: {e}");
         }

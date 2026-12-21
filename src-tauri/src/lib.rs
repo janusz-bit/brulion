@@ -174,6 +174,7 @@ pub fn run() {
         .manage(ipc_runtime.clone())
         .manage(watch::Watchers::default())
         .manage(tray::CloseToTray::default())
+        .manage(tray::StartupWindowState::default())
         .manage(diagnostics::DiagnosticsRuntime)
         .manage(platform_desktop::DesktopRuntime::default())
         .manage(webview_recovery::WebviewRecovery::default())
@@ -198,6 +199,8 @@ pub fn run() {
                 tray::set_close_to_tray,
                 tray::quit_app,
                 tray::show_main_window,
+                tray::desktop_get_startup_theme,
+                tray::desktop_mark_first_paint,
                 sync::sync_get_config,
                 sync::sync_save_config,
                 sync::sync_test_connection,
@@ -462,7 +465,6 @@ pub fn run() {
                 webview_privacy::harden(&main);
                 webview_privacy::forget_stored_form_data(&main);
             }
-            tray::show_main_window_at_start(app.handle());
             #[cfg(target_os = "android")]
             if let Ok(data_dir) = app.path().app_data_dir() {
                 keychain::set_android_data_dir(data_dir);
@@ -479,6 +481,9 @@ pub fn run() {
                 .map(|dir| paths::vault_state_path(&dir));
             // `shell-state.json` is read and parsed once; each runtime gets its own section.
             let startup_state = paths::StartupShellState::load(state_path.as_deref());
+            // Configure the hidden main window with the persisted theme's ground colour and arm
+            // the bounded safety fallback timer so the window reveals only after first paint.
+            tray::prepare_main_window_at_start(app.handle(), startup_state.vault.settings.as_ref());
             let desktop_cfg = startup_state.desktop.clone();
             let log_dir = app
                 .path()

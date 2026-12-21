@@ -4,6 +4,80 @@ import { setAndroidSystemBars } from '@/rpc/nativeBridge';
 const appliedKeys = new Set<string>();
 
 export const BORDERLESS_SHEET_STORAGE_KEY = 'brulion.borderlessSheet';
+export const STARTUP_THEME_STORAGE_KEY = 'brulion.startupTheme';
+
+export interface StartupThemeHint {
+  dark: boolean;
+  surface?: string;
+  backgroundHex?: string;
+}
+
+/**
+ * Applies a lightweight startup appearance hint (`data-theme`, `data-surface`, `color-scheme`,
+ * `--brulion-bg-rail`, and `<meta name="theme-color">`) before `app.bootstrap` finishes so
+ * `BootFrame` paints with the active theme's ground colour on frame 1.
+ */
+export function applyStartupThemeHint(hint: StartupThemeHint): void {
+  if (typeof document === 'undefined') {
+    return;
+  }
+  const root = document.documentElement;
+  root.dataset.theme = hint.dark ? 'dark' : 'light';
+  root.style.colorScheme = hint.dark ? 'dark' : 'light';
+  if (hint.surface) {
+    root.dataset.surface = hint.surface;
+  } else {
+    delete root.dataset.surface;
+  }
+  if (hint.backgroundHex && /^#[0-9a-f]{6}$/i.test(hint.backgroundHex)) {
+    root.style.setProperty('--brulion-bg-rail', hint.backgroundHex);
+    appliedKeys.add('--brulion-bg-rail');
+  } else if (appliedKeys.has('--brulion-bg-rail')) {
+    root.style.removeProperty('--brulion-bg-rail');
+    appliedKeys.delete('--brulion-bg-rail');
+  }
+  const themeMeta = document.querySelector('meta[name="theme-color"]');
+  if (themeMeta) {
+    const fallback = hint.dark ? '#08080a' : '#e9ecf0';
+    themeMeta.setAttribute(
+      'content',
+      hint.backgroundHex && /^#[0-9a-f]{6}$/i.test(hint.backgroundHex)
+        ? hint.backgroundHex
+        : fallback,
+    );
+  }
+}
+
+/**
+ * Synchronously hydrates the last persisted appearance hint from `localStorage` (falling back
+ * to `prefers-color-scheme`) before React renders `BootFrame`.
+ */
+export function hydrateCachedStartupTheme(): void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return;
+  }
+  try {
+    const raw = window.localStorage.getItem(STARTUP_THEME_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<StartupThemeHint>;
+      if (typeof parsed.dark === 'boolean') {
+        applyStartupThemeHint({
+          dark: parsed.dark,
+          surface: typeof parsed.surface === 'string' ? parsed.surface : undefined,
+          backgroundHex:
+            typeof parsed.backgroundHex === 'string' ? parsed.backgroundHex : undefined,
+        });
+        return;
+      }
+    }
+  } catch {
+    // Ignore storage errors in restricted environments.
+  }
+  const osDark = systemPrefersDark();
+  if (osDark !== null) {
+    applyStartupThemeHint({ dark: osDark });
+  }
+}
 
 /**
  * Queries the host OS / WebView dark-mode preference (`prefers-color-scheme: dark`).
@@ -144,6 +218,19 @@ export function applyThemeCssVars(
   const themeMeta = document.querySelector('meta[name="theme-color"]');
   if (themeMeta && cssVars['--brulion-bg']) {
     themeMeta.setAttribute('content', cssVars['--brulion-bg']);
+  }
+
+  if (typeof window !== 'undefined') {
+    try {
+      const cached: StartupThemeHint = {
+        dark: options.dark,
+        surface: options.surface,
+        backgroundHex: cssVars['--brulion-bg-rail'] || cssVars['--brulion-bg'],
+      };
+      window.localStorage.setItem(STARTUP_THEME_STORAGE_KEY, JSON.stringify(cached));
+    } catch {
+      // Ignore storage errors (private browsing / quota).
+    }
   }
 
   void setAndroidSystemBars(!options.dark, cssVars['--brulion-bg']);
