@@ -109,18 +109,20 @@ describe('Wave 13B: Unified Agents + Code Mode (T3 Code layout)', () => {
     expect(within(drawer).queryByRole('button', { name: /Projects/ })).toBeNull();
     expect(drawer.querySelector('svg[data-brulion-icon="code"]')).toBeNull();
 
-    // One bar at the bottom (DESIGN.md:850): navigating to `projects` / `agents` hides the floating pill
-    // while keeping Journal / Tasks / Search reachable via the mobile navigation drawer.
+    // The pill stays under Agents / Projects too, with the Agents tab current; the drawer then lists
+    // only the places the pill does not hold.
     await act(async () => {
       await useAppStore.getState().navigate({ destination: 'projects' });
     });
-    await waitFor(() => {
-      expect(screen.queryByTestId('mobile-pill')).toBeNull();
-    });
+    const projectsPill = await screen.findByTestId('mobile-pill');
+    expect(within(projectsPill).getByRole('button', { name: /Agents/ })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Open navigation drawer' }));
     const agentsDrawer = await screen.findByTestId('mobile-drawer');
-    expect(within(agentsDrawer).getByRole('button', { name: /Journal/ })).toBeInTheDocument();
-    expect(within(agentsDrawer).getByRole('button', { name: /Tasks/ })).toBeInTheDocument();
+    expect(agentsDrawer.querySelector('[data-destination="journal"]')).toBeNull();
+    expect(agentsDrawer.querySelector('[data-destination="tasks"]')).toBeNull();
   });
 
   it('folds the desktop rail inside Agents and navigates back via the Agents ▾ switcher popover', async () => {

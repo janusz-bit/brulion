@@ -229,8 +229,8 @@ async function settleToRootPill(app, adb, destination = 'journal') {
     await sleep(200);
   }
   await dismissSoftKeyboard(app, adb);
-  // Agents/Projects hide the bottom mobile-pill to avoid stacking two bottom bars (DESIGN.md);
-  // when absent, leave via the mobile navigation drawer where pill destinations are listed.
+  // The bottom mobile-pill is on every root screen, Agents/Projects included, and hides only while the
+  // soft keyboard is up (dismissed above); when it is absent anyway, leave via the navigation drawer.
   const hasPill = await app.evaluate(() =>
     Boolean(document.querySelector('[data-testid="mobile-pill"]')),
   );

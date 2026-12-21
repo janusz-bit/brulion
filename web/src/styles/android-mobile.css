@@ -279,6 +279,13 @@
    2. Floating Capsule Bottom Navigation (v0.38.3 ShellBottomNav.qml)
    ========================================================================== */
 
+/* The room the floating pill takes at the bottom of the phone's screen, without the safe-area inset:
+   the wrap's 14px fade + the 60px capsule + its 12px margin. Screens that end above the pill
+   (Settings, Agents, Projects) pad their bottom by this plus the inset. */
+:root[data-mobile-shell='true'] {
+  --mobile-pill-clearance: 86px;
+}
+
 .mobile-pill-wrap {
   left: 0;
   right: 0;
@@ -1544,6 +1551,11 @@ input[type='search']::-webkit-search-decoration {
 :root[data-landscape-phone='true'] .mobile-appbar {
   min-height: calc(40px + max(env(safe-area-inset-top), var(--brulion-safe-top)));
   padding-bottom: 2px;
+}
+
+/* A phone on its side: the wrap's 2px fade + the 44px capsule with its padding + the 4px margin */
+:root[data-landscape-phone='true'] {
+  --mobile-pill-clearance: 52px;
 }
 
 :root[data-landscape-phone='true'] .mobile-pill-wrap {

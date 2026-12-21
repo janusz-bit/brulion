@@ -190,7 +190,6 @@ export function MobileChrome({ title }: { title: string }) {
   const isRootPillTab = activePillDestinationSet.has(activeDestination);
   const isSettingsScreen = activeDestination === 'settings';
   const isAgentsScreen = activeDestination === 'agents' || activeDestination === 'projects';
-  const hideMobilePill = isAgentsScreen;
   const isSettingsDetail = isSettingsScreen && settingsMobileSection !== null;
   const settingsDetailTitle = isSettingsDetail
     ? t(SETTINGS_SECTION_LABEL_KEY[settingsMobileSection])
@@ -402,22 +401,10 @@ export function MobileChrome({ title }: { title: string }) {
     restrictedMode,
   });
 
-  const hiddenPillPlaces: Array<{
-    id: DestinationKind;
-    label: string;
-    icon: React.ReactNode;
-    trailingCount?: number;
-  }> = hideMobilePill
-    ? pillItems
-        .filter((entry) => entry.id !== 'agents')
-        .map((entry) => ({
-          id: entry.id,
-          label: entry.label,
-          icon: entry.icon,
-        }))
-    : [];
-
-  const leadingDrawerPlaces = [...hiddenPillPlaces, ...removedDefaultPillPlaces];
+  // The pill stays on every root screen, Agents and Projects included (their composer clears it and
+  // hides it with the soft keyboard: "one bar at the bottom"), so the drawer lists only the
+  // destinations the pill does not hold.
+  const leadingDrawerPlaces = removedDefaultPillPlaces;
 
   const drawerPlaceGroups =
     leadingDrawerPlaces.length > 0
@@ -766,33 +753,34 @@ export function MobileChrome({ title }: { title: string }) {
         </div>
       </header>
 
-      {!hideMobilePill ? (
-        <div className="mobile-pill-wrap">
-          <nav className="mobile-pill" aria-label={t('appName')} data-testid="mobile-pill">
-            {pillItems.map((item) => {
-              const active = activeDestination === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`mobile-pill__item ${active ? 'mobile-pill__item--active' : ''}`.trim()}
-                  data-destination={item.id}
-                  aria-current={active ? 'page' : undefined}
-                  onClick={() => void navigate({ destination: item.id }, { recordHistory: false })}
-                >
-                  <span className="mobile-pill__icon-wrap">
-                    {item.icon}
-                    {item.dot ? (
-                      <span className="shell-rail__dot shell-rail__dot--agent" aria-hidden="true" />
-                    ) : null}
-                  </span>
-                  <span className="mobile-pill__label">{item.label}</span>
-                </button>
-              );
-            })}
-          </nav>
-        </div>
-      ) : null}
+      <div className="mobile-pill-wrap">
+        <nav className="mobile-pill" aria-label={t('appName')} data-testid="mobile-pill">
+          {pillItems.map((item) => {
+            // One "Agents" tab holds both of its faces: the threads and the projects
+            const active =
+              activeDestination === item.id ||
+              (item.id === 'agents' && activeDestination === 'projects');
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={`mobile-pill__item ${active ? 'mobile-pill__item--active' : ''}`.trim()}
+                data-destination={item.id}
+                aria-current={active ? 'page' : undefined}
+                onClick={() => void navigate({ destination: item.id }, { recordHistory: false })}
+              >
+                <span className="mobile-pill__icon-wrap">
+                  {item.icon}
+                  {item.dot ? (
+                    <span className="shell-rail__dot shell-rail__dot--agent" aria-hidden="true" />
+                  ) : null}
+                </span>
+                <span className="mobile-pill__label">{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      </div>
 
       {mobileDrawerOpen ? (
         <div
