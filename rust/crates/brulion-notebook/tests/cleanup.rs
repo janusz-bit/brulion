@@ -225,6 +225,31 @@ fn never_listed() {
     );
 }
 
+/// A standalone Obsidian Base (`.base`, any letter case) is a database view of the notebook, not
+/// an attachment: an unlinked one is never offered for deletion, while the unlinked pictures and
+/// PDFs beside it still are.
+#[test]
+fn base_files_are_never_listed_as_attachments() {
+    let files = [
+        ("Żółć/QA-Tablica.base", "views:\n  - type: table\n"),
+        ("Duże/PROJEKTY.BASE", "views: []\n"),
+        ("Żółć/zdjęcie.png", ""),
+        ("Dokumenty/umowa.PDF", ""),
+    ];
+    let all = {
+        let mut index = VaultIndex::default();
+        for (path, content) in &files {
+            index.update(path, content);
+        }
+        unreferenced_files(&index, &VaultConfig::default())
+    };
+    assert_eq!(
+        all.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(),
+        ["Dokumenty/umowa.PDF", "Żółć/zdjęcie.png"]
+    );
+    assert!(all.iter().all(|f| f.attachment));
+}
+
 #[test]
 fn notes_first_each_sorted_with_what_deleting_would_take() {
     let mut index = VaultIndex::default();

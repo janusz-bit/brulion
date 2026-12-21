@@ -447,6 +447,9 @@ fn small_helpers() {
     assert_eq!(extension("a/.hidden"), "");
     assert_eq!(extension("a.b/c"), "");
     assert!(is_markdown("Notatka.Markdown") && !is_markdown("Notatka.txt"));
+    assert!(is_base_path("Żółć/QA-Tablica.base") && is_base_path("Duże/PROJEKTY.BASE"));
+    assert!(!is_base_path("Notatka.base.md") && !is_base_path("a/.base"));
+    assert!(!is_base_path("baza") && !is_base_path("plik.basex"));
     assert_eq!(join("", "a/../b"), "b");
     assert_eq!(join("Projekty", "./Dom.md"), "Projekty/Dom.md");
     assert_eq!(join("Projekty/", ""), "Projekty");

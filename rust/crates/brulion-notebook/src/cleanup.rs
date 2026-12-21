@@ -204,10 +204,12 @@ pub fn unreferenced_files(index: &VaultIndex, config: &VaultConfig) -> Vec<Unref
         });
     }
 
+    // The index knows a standalone Base by name among the attachments (so links resolve to it),
+    // but it is a database view of the notebook, not an attachment to clean up.
     let attachments: Vec<String> = index
         .attachments()
         .iter()
-        .filter(|p| left(p))
+        .filter(|p| left(p) && !paths::is_base_path(p))
         .map(|p| p.to_string())
         .collect();
     let named = attachments_named_in_text(index, &attachments);

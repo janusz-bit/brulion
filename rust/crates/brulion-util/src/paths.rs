@@ -126,6 +126,12 @@ pub fn is_media_path(path: &str) -> bool {
     AUDIO_EXTENSIONS.contains(&ext.as_str()) || VIDEO_EXTENSIONS.contains(&ext.as_str())
 }
 
+/// A standalone Obsidian Base (".base" in any case): a database view of the notebook, like a note
+/// or a canvas — never an attachment, even though the index knows it by name among them.
+pub fn is_base_path(path: &str) -> bool {
+    extension(path) == ".base"
+}
+
 /// "a/b/Page.md" → "a/b/Page" (".md" or ".markdown" in any case; only the last one).
 pub fn strip_markdown_extension(path: &str) -> &str {
     for ext in [".md", ".markdown"] {
