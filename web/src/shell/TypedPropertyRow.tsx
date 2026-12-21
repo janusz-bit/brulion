@@ -1,6 +1,5 @@
 import {
   Calendar,
-  Check,
   CheckSquare,
   Clock,
   Hash,
@@ -11,7 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { Button } from '@/components';
+import { Button, Menu } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { PageProperty, TagEntry, TreePageRef } from '@/rpc';
 
@@ -133,6 +132,7 @@ export function TypedPropertyRow({
   const [suggestIdx, setSuggestIdx] = useState(0);
   const [focusedChipIdx, setFocusedChipIdx] = useState<number | null>(null);
   const rowRef = useRef<HTMLDivElement>(null);
+  const typeBtnRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     setDraft(property.value);
@@ -141,16 +141,15 @@ export function TypedPropertyRow({
   }, [property.key, property.value, property.valueType]);
 
   useEffect(() => {
-    if (!typeMenuOpen && !suggestOpen) return;
+    if (!suggestOpen) return;
     const onDocDown = (ev: MouseEvent) => {
       if (rowRef.current && !rowRef.current.contains(ev.target as Node)) {
-        setTypeMenuOpen(false);
         setSuggestOpen(false);
       }
     };
     document.addEventListener('mousedown', onDocDown);
     return () => document.removeEventListener('mousedown', onDocDown);
-  }, [typeMenuOpen, suggestOpen]);
+  }, [suggestOpen]);
 
   const kindLabel = (k: TypedPropKind): string => {
     switch (k) {
@@ -349,6 +348,7 @@ export function TypedPropertyRow({
     >
       <div className="tp-row__key-cell">
         <button
+          ref={typeBtnRef}
           type="button"
           className="tp-row__type"
           data-testid={`typed-prop-type-${property.key}`}
@@ -404,36 +404,31 @@ export function TypedPropertyRow({
           </span>
         )}
 
-        {typeMenuOpen ? (
-          <div
-            className="rbv-popover eo-popover tp-type-menu"
-            role="menu"
-            data-testid="typed-prop-type-menu"
-          >
-            {TYPED_PROP_KINDS.map((option) => (
-              <button
-                key={option}
-                type="button"
-                role="menuitemradio"
-                aria-checked={option === kind}
-                className="eo-menu__item"
-                data-testid={`typed-prop-type-option-${option}`}
-                onClick={() => {
-                  setTypeMenuOpen(false);
-                  void onSave(property.key, draft, option);
-                }}
-              >
-                {renderKindIcon(option)}
-                <span>{kindLabel(option)}</span>
-                {option === kind ? (
-                  <span className="eo-menu__check">
-                    <Check size={12} aria-hidden="true" />
-                  </span>
-                ) : null}
-              </button>
-            ))}
-          </div>
-        ) : null}
+        <Menu
+          open={typeMenuOpen && !readOnly}
+          onClose={() => setTypeMenuOpen(false)}
+          anchor={{ ref: typeBtnRef }}
+          triggerRef={typeBtnRef}
+          returnFocusTo={typeBtnRef.current}
+          placement="bottom-start"
+          phone="sheet"
+          look="editor"
+          aria-label={t('typedPropChangeType', { key: property.key })}
+          testId="typed-prop-type-menu"
+          qaName="typed-property-type-menu"
+          itemTestIdPrefix="typed-prop-type-option-"
+          estimatedSize={{ width: 220, height: 320 }}
+          entries={TYPED_PROP_KINDS.map((option) => ({
+            id: option,
+            kind: 'radio' as const,
+            label: kindLabel(option),
+            checked: option === kind,
+            icon: renderKindIcon(option),
+            run: () => {
+              void onSave(property.key, draft, option);
+            },
+          }))}
+        />
       </div>
 
       <div className="tp-row__value-cell">
