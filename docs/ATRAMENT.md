@@ -1,8 +1,8 @@
 # Atrament — Brulion's own UI framework
 
 **Historical record (superseded 2026-12-07).** Atrament was superseded as Brulion's target
-interface by Tauri v2 (`docs/DECISIONS.md`). The C++ sources, tests, and golden screenshots named
-below were removed in #167; `rust/crates/atrament-*` remain in `rust/atrament/` as a record.
+interface by Tauri v2 (`docs/DECISIONS.md`). The C++ sources and tests named below were removed in
+#167 (goldens removed in #942); `rust/crates/atrament-*` remain in `rust/atrament/` as a record.
 
 Atrament ("ink") is a GPU-first, retained-state / immediate-tree UI framework in C++20, built
 after the architecture of Zed's GPUI, to replace Qt Quick and QML in Brulion. It draws every pixel
