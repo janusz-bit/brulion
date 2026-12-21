@@ -1157,9 +1157,11 @@ scripts/app-control.sh shot journal.png                # the window's own pictur
 scripts/app-control.sh down
 ```
 
-`--size <width>x<height>` is also an option of the app itself (`brulion --size 412x915`: the main
-window's size for that run, never below its minimum of 360×480), so a desktop shows the phone's
-layout. Instances are per checkout and name, so agents in different worktrees do not meet.
+`--size <width>x<height>` is also an option of the app itself (`brulion --size 412x915` for
+portrait phone or `brulion --size 844x390` for landscape phone: the main window's size for that
+run, clamped to at least 360×360 while normal runs without `--size` keep the default 360×480
+minimum), so a desktop shows the phone's layout. Instances are per checkout and name, so agents in
+different worktrees do not meet.
 `.agents/skills/app-control/SKILL.md` is the agents' recipe (finding items, waiting instead of
 sleeping, notes for the picture, before/after screenshots for a pull request). The UX benchmark
 (docs/UX-BENCHMARK.md, `scripts/ux-bench/`) starts its Brulion runs the same way, one instance per
