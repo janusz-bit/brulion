@@ -10,11 +10,11 @@ use std::fmt;
 
 use brulion_comments::{Comment, CommentStore, comment_file};
 use brulion_dates::{Now, Weekday, clock_time, format_human, iso_date, parse_natural_date};
-use brulion_drawing::drawingfile::{FileFormat, read_drawing_file};
+use brulion_drawing::drawingfile::{DrawingFile, FileFormat, read_drawing_file};
 use brulion_drawing::excalidraw::arrowhead_name;
 use brulion_drawing::geom::Rect;
 use brulion_drawing::model::{
-    Arrowhead, Background, Drawing, Element, ElementType, PaperTheme, StrokeStyle, Tool,
+    Arrowhead, Background, Drawing, Element, ElementType, PaperTheme, ReadError, StrokeStyle, Tool,
     normalize_stroke,
 };
 use brulion_drawing::palette::FALLBACK_INK;
@@ -46,7 +46,7 @@ use crate::protocol::{
     VimFeedParams, VimFeedResult, VimPositionDto, VimResetParams, VimResetResult,
 };
 use crate::theme::theme_layer_css_variables;
-use crate::unwritten::read_utf8_for_edit;
+use crate::unwritten::{on_disk, read_utf8_for_edit};
 use crate::utf16::{byte_to_utf16_offset, utf16_to_byte_offset};
 use crate::vault_ops::sync_vault_events;
 
@@ -928,20 +928,91 @@ pub fn read_drawing_scene(
     params: &DrawingReadParams,
 ) -> Result<DrawingSceneDto, RpcError> {
     let path = validate_readable_drawing_path(&params.path)?;
-    let bytes = vault
-        .read_binary(&path)
+    let parsed = read_drawing_at(vault, &path)?
         .ok_or_else(|| RpcError::not_found(format!("Drawing not found: {path}")))?;
-    if bytes.len() as u64 > MAX_DRAWING_BYTES {
-        return Err(RpcError::invalid_params("Drawing file exceeds size limit"));
-    }
-    let parsed = read_drawing_file(&bytes)
-        .map_err(|err| RpcError::io(format!("Cannot read drawing '{path}': {err:?}")))?;
     Ok(drawing_to_scene_dto(path, &parsed.drawing))
+}
+
+/// The drawing file at `path`; `None` when there is no such file. The error's code says why one
+/// that is there is not read: `io_error`, `drawing_too_large`, `not_a_drawing` (a picture
+/// or a note without a scene) or `drawing_damaged`.
+fn read_drawing_at(vault: &mut Vault, path: &str) -> Result<Option<DrawingFile>, RpcError> {
+    let too_large = || {
+        RpcError::new(
+            "drawing_too_large",
+            format!("The drawing file is over {MAX_DRAWING_BYTES} bytes: {path}"),
+        )
+    };
+    if vault
+        .stat(path)
+        .is_some_and(|s| u64::try_from(s.size).unwrap_or(0) > MAX_DRAWING_BYTES)
+    {
+        return Err(too_large());
+    }
+    let Some(bytes) = vault.read_binary(path) else {
+        return if vault.exists(path) || on_disk(vault, path) {
+            Err(RpcError::io(vault.error_string().to_string()))
+        } else {
+            Ok(None)
+        };
+    };
+    if bytes.len() as u64 > MAX_DRAWING_BYTES {
+        return Err(too_large());
+    }
+    read_drawing_file(&bytes).map(Some).map_err(|err| {
+        // A file cut off before its scene has none either.
+        let whole = if ends_with_ci(path, ".svg") {
+            bytes.windows(5).any(|w| w == b"</svg")
+        } else {
+            ends_with_ci(path, ".md")
+        };
+        if err == ReadError::NoScene && whole {
+            RpcError::new(
+                "not_a_drawing",
+                format!("The file holds no drawing: {path}"),
+            )
+        } else {
+            RpcError::new(
+                "drawing_damaged",
+                format!("The drawing file is damaged or cut off: {path}"),
+            )
+        }
+    })
+}
+
+/// The drawing a write to `path` replaces, `None` when there is none yet. A file that cannot be
+/// read as one is never written over: `drawing_unreadable`.
+fn drawing_to_replace(vault: &mut Vault, path: &str) -> Result<Option<Drawing>, RpcError> {
+    match read_drawing_at(vault, path) {
+        Ok(file) => Ok(file.map(|f| f.drawing)),
+        Err(err) => Err(RpcError::new(
+            "drawing_unreadable",
+            format!(
+                "Nothing was written, {path} is not replaced: {}",
+                err.message
+            ),
+        )),
+    }
+}
+
+/// The SVG file of `drawing`; one too large to be opened again is refused before it is written.
+fn drawing_svg(drawing: &Drawing) -> Result<Vec<u8>, RpcError> {
+    let svg = to_svg(drawing, &SvgOptions::default());
+    if svg.len() as u64 > MAX_DRAWING_BYTES {
+        return Err(RpcError::new(
+            "drawing_too_large",
+            format!(
+                "Nothing was written: the drawing would take over {MAX_DRAWING_BYTES} bytes and could not be opened again"
+            ),
+        ));
+    }
+    Ok(svg)
 }
 
 /// Save an interactive [`DrawingSaveParams`] scene to `assets/<name>.svg` using
 /// `brulion_drawing::svgwrite::to_svg` (embedding the Excalidraw scene for lossless round-trip),
-/// optionally inserting `![[assets/<name>.svg]]` into `insert_into_page_id`.
+/// optionally inserting `![[assets/<name>.svg]]` into `insert_into_page_id`. A file already there
+/// that cannot be read as a drawing is left as it is (`drawing_unreadable`).
 pub fn save_drawing_scene(
     vault: &mut Vault,
     index: &mut VaultIndex,
@@ -974,12 +1045,9 @@ pub fn save_drawing_scene(
         _ => None,
     };
 
-    let existing_drawing = vault
-        .read_binary(&target_path)
-        .and_then(|bytes| read_drawing_file(&bytes).ok())
-        .map(|parsed| parsed.drawing);
+    let existing_drawing = drawing_to_replace(vault, &target_path)?;
     let drawing = scene_dto_to_drawing(params, now_ms, existing_drawing.as_ref());
-    let svg_bytes = to_svg(&drawing, &SvgOptions::default());
+    let svg_bytes = drawing_svg(&drawing)?;
     if !vault.write_binary(&target_path, &svg_bytes, ChangeSource::User) {
         return Err(RpcError::io(vault.error_string().to_string()));
     }
@@ -1018,7 +1086,8 @@ pub fn save_drawing_scene(
 }
 
 /// Import an Obsidian `*.excalidraw.md` or `.excalidraw` file into a native Brulion `.svg`
-/// drawing inside `assets/`.
+/// drawing inside `assets/`. A file of that name that cannot be read as a drawing is left as it is
+/// (`drawing_unreadable`).
 pub fn import_excalidraw_drawing(
     vault: &mut Vault,
     index: &mut VaultIndex,
@@ -1026,20 +1095,8 @@ pub fn import_excalidraw_drawing(
     now_ms: i64,
 ) -> Result<DrawingImportExcalidrawResult, RpcError> {
     let source_path = validate_excalidraw_source_path(&params.source_path)?;
-    let bytes = vault
-        .read_binary(&source_path)
+    let parsed = read_drawing_at(vault, &source_path)?
         .ok_or_else(|| RpcError::not_found(format!("Excalidraw file not found: {source_path}")))?;
-    if bytes.len() as u64 > MAX_DRAWING_BYTES {
-        return Err(RpcError::invalid_params(
-            "Excalidraw file exceeds maximum allowed size",
-        ));
-    }
-
-    let parsed = read_drawing_file(&bytes).map_err(|err| {
-        RpcError::io(format!(
-            "Failed to parse Excalidraw file '{source_path}': {err:?}"
-        ))
-    })?;
     if !matches!(
         parsed.format,
         FileFormat::Excalidraw | FileFormat::ExcalidrawMarkdown
@@ -1058,7 +1115,8 @@ pub fn import_excalidraw_drawing(
         .unwrap_or(&default_name);
     let target_path = resolve_asset_svg_target(None, Some(requested_name), now_ms)?;
 
-    let svg_bytes = to_svg(&parsed.drawing, &SvgOptions::default());
+    drawing_to_replace(vault, &target_path)?;
+    let svg_bytes = drawing_svg(&parsed.drawing)?;
     if !vault.write_binary(&target_path, &svg_bytes, ChangeSource::User) {
         return Err(RpcError::io(vault.error_string().to_string()));
     }

@@ -124,3 +124,12 @@ export function resolveNoteAssetUrl(
 
   return `/${relPath}`;
 }
+
+/** A file of the notebook as an absolute path of this system. */
+export function joinVaultPath(vaultPath: string, relPath: string): string {
+  const vault = vaultPath.trim().replace(/[\\/]+$/, '');
+  const rel = relPath.trim().replace(/^(?:\.[\\/])+/, '').replace(/^[\\/]+/, '');
+  if (!vault) return rel;
+  const sep = vault.includes('\\') && !vault.includes('/') ? '\\' : '/';
+  return `${vault}${sep}${sep === '\\' ? rel.replaceAll('/', '\\') : rel}`;
+}

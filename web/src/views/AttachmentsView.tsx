@@ -34,6 +34,7 @@ import {
   type PdfOutlineEntryDto,
   type SpeechSegmentDto,
 } from '@/rpc';
+import { joinVaultPath } from '@/shell/assetUrls';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import {
   copyNotebookImage,
@@ -137,14 +138,6 @@ function iconNameForKind(kind: AttachmentKind, path: string): BrulionIconName {
 
 function iconForKind(kind: AttachmentKind, path: string, size = 20) {
   return <BrulionIcon name={iconNameForKind(kind, path)} size={size} strokeWidth={1.75} />;
-}
-
-function joinVaultPath(vaultPath: string, relPath: string): string {
-  const vault = vaultPath.trim().replace(/[\\/]+$/, '');
-  const rel = relPath.trim().replace(/^(?:\.[\\/])+/, '').replace(/^[\\/]+/, '');
-  if (!vault) return rel;
-  const sep = vault.includes('\\') && !vault.includes('/') ? '\\' : '/';
-  return `${vault}${sep}${sep === '\\' ? rel.replaceAll('/', '\\') : rel}`;
 }
 
 export function AttachmentsView() {

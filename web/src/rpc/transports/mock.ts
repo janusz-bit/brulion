@@ -8573,7 +8573,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         }
         const scene = mockDrawings.get(p.path);
         if (!scene) {
-          throw new Error(`Drawing not found: ${p.path}`);
+          throw new RpcCallError(`Drawing not found: ${p.path}`, 'not_found');
         }
         return reply<'drawing.read'>(cloneDrawingScene(scene));
       }

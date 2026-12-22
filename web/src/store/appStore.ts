@@ -1733,6 +1733,10 @@ export interface AppState {
   applyThemePage: (themePath?: string) => Promise<void>;
   setThemePagesModalOpen: (open: boolean) => void;
   loadDrawings: () => Promise<void>;
+  /**
+   * The drawing file at `path`; `null` when there is none. Rejects, with why in the error's
+   * `code`, when a file is there and cannot be read as a drawing.
+   */
   readDrawing: (path: string) => Promise<DrawingSceneDto | null>;
   saveDrawing: (params: DrawingSaveParams) => Promise<DrawingSaveResult | null>;
   importExcalidraw: (
@@ -9639,8 +9643,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) return null;
     try {
       return await client.call('drawing.read', { path });
-    } catch {
-      return null;
+    } catch (err) {
+      const error = normalizeRpcError(err);
+      if (error.code === 'not_found') return null;
+      throw error;
     }
   },
 

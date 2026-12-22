@@ -12,6 +12,7 @@ import { Button, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
   isTauriRuntime,
+  normalizeRpcError,
   pdfRenderPage,
   type AttachmentItem,
   type DrawingElementDto,
@@ -522,6 +523,15 @@ export function DrawingBoard() {
           tone: 'success',
         });
       }
+    } catch (err) {
+      const { code, message } = normalizeRpcError(err);
+      pushToast({
+        id: `sketch-save-err-${Date.now()}`,
+        message: t('drawingSaveFailed', {
+          error: code === 'drawing_unreadable' ? t('drawingReasonNameTaken') : message,
+        }),
+        tone: 'danger',
+      });
     } finally {
       setSaving(false);
     }
