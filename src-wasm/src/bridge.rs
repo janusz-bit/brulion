@@ -1483,4 +1483,74 @@ mod tests {
         assert!(shell.list_vault_files_json().is_err());
         assert!(shell.write_vault_file_bytes("X.md", b"x").is_err());
     }
+
+    /// The notebook's device store (`.brulion/state/store.json` in `MemFs`: favourites, saved
+    /// task queries, flashcard schedules) is written by the request that changed it, so the
+    /// browser's snapshot taken after the request holds it and a reload keeps it.
+    #[test]
+    fn device_store_changes_reach_the_snapshot_and_survive_a_reload() {
+        let dt = jiff::civil::date(2026, 12, 10).at(12, 0, 0, 0);
+        let clock = Arc::new(BrowserClock::fixed(
+            dt,
+            1_796_900_400_000,
+            jiff::tz::TimeZone::UTC,
+        ));
+        let mut shell = BrowserShell::new_demo_with_clock("pl", clock.clone());
+        let tree: serde_json::Value =
+            serde_json::from_str(&shell.rpc_json("tree.list", "{}").unwrap()).unwrap();
+        let page = tree["folders"]
+            .as_array()
+            .and_then(|folders| {
+                folders
+                    .iter()
+                    .flat_map(|f| f["pages"].as_array().into_iter().flatten())
+                    .next()
+            })
+            .and_then(|p| p["id"].as_str())
+            .expect("a page of the demo notebook")
+            .to_owned();
+
+        let before = shell.persistence_revision();
+        shell
+            .rpc_json("page.toggleFavorite", &format!(r#"{{"pageId":{page:?}}}"#))
+            .unwrap();
+        shell
+            .rpc_json(
+                "tasks.saveQuery",
+                r##"{"name":"Zażółć gęślą jaźń","queryText":"#pilne"}"##,
+            )
+            .unwrap();
+        assert!(
+            shell.persistence_revision() > before,
+            "the browser learns that there is something to save"
+        );
+        // A request that changes nothing does not ask for a snapshot.
+        let after = shell.persistence_revision();
+        shell.rpc_json("tasks.savedQueries", "{}").unwrap();
+        shell.rpc_json("tree.list", "{}").unwrap();
+        assert_eq!(shell.persistence_revision(), after);
+
+        let snapshot_json = shell.export_snapshot_json().unwrap();
+        let parsed: VaultSnapshot = serde_json::from_str(&snapshot_json).unwrap();
+        assert!(
+            parsed.files.contains_key(".brulion/state/store.json"),
+            "{:?}",
+            parsed.files.keys().collect::<Vec<_>>()
+        );
+
+        let mut reloaded = BrowserShell::new_demo_with_clock("pl", clock);
+        reloaded.import_snapshot_json(&snapshot_json).unwrap();
+        let tree: serde_json::Value =
+            serde_json::from_str(&reloaded.rpc_json("tree.list", "{}").unwrap()).unwrap();
+        let favorites: Vec<&str> = tree["favorites"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|p| p["id"].as_str())
+            .collect();
+        assert_eq!(favorites, [page.as_str()]);
+        let saved: serde_json::Value =
+            serde_json::from_str(&reloaded.rpc_json("tasks.savedQueries", "{}").unwrap()).unwrap();
+        assert_eq!(saved["queries"][0]["name"], "Zażółć gęślą jaźń");
+    }
 }

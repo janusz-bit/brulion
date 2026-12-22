@@ -154,6 +154,11 @@ without affecting desktop/Android Vite builds. `web/src/rpc/wasmLoader.ts` (`boo
 - Whenever `brulion-wasm` emits a `vault.changed` `ShellEvent` (other than `reason: "closed"`),
   `exportSnapshot()` is debounced (500 ms) and persisted automatically, with lifecycle flushes on
   `beforeunload`, `pagehide`, and `visibilitychange` (`hidden`).
+- After every request whose writes moved `persistenceRevision()` the snapshot is saved the same
+  way. The notebook's device store (`.brulion/state/store.json` in `MemFs`: flashcard schedules,
+  saved task queries, favourites) is written by the request that changed it (docs/TAURI.md
+  "Device state"), so it is in the snapshot and survives a reload; a request that changes nothing
+  moves no revision.
 - Only one tab of a browser saves; a second tab is paused until it takes over.
 
 ```ts

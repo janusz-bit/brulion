@@ -662,7 +662,7 @@ Brulion `<= v0.38.x` (C++/Qt):
 
 A notebook's **device state** is what this device alone keeps of it, no part of the notes and
 never sent by Brulion's sync: the version history (`history/`), the local store (`store.json`: trash metadata, sync
-bookkeeping, the backups' folder), the App Lock's file (`applock.json`) and the index cache
+bookkeeping, the backups' folder, flashcard schedules, saved task queries, favourites), the App Lock's file (`applock.json`) and the index cache
 (`index-cache.bin`).
 
 * **On a computer and Android: `<app data>/vaults/<id>`.** `brulion_notebook::device_state_path`, `<id>`
@@ -699,6 +699,43 @@ bookkeeping, the backups' folder), the App Lock's file (`applock.json`) and the 
   folder. Brulion's sync engine never sends `.brulion/state/`, and the Syncthing ignore template
   lists it. This host's semantic search index (`.brulion/state/semantic-index.bin`,
   `semantic-meta.json`) is read by the notebook's path and stays there on every platform.
+* **When the local store is written.** `brulion_vault::LocalStore` keeps a change in memory;
+  `brulion-app-shell` writes it (`device_store.rs`) at the end of every request that changed it
+  (`AppShell::handle_rpc`), before the request is answered, whichever module made the change:
+  flashcard schedules (`shell/flashcards/…`, `flashcards.newPerDay`, `flashcards.desiredRetention`),
+  saved task queries, favourites, the backups' settings, canvas titles, extension settings, trash
+  metadata. A request that changes nothing writes nothing. So a
+  change survives the app being quit, ended (SIGTERM, SIGKILL) a moment later, a switch of
+  notebook (the store is written before another one opens) and Android ending the app in the
+  background. The desktop and Android host also asks for a save (`AppShell::save_device_store`)
+  when the app goes to the background or to the tray and when it ends, and its index cache keeper
+  thread retries a failed save (`AppShell::retry_device_store`); the toasts of these saves outside
+  a request are sent to the window by the thread that made them. A save that fails (a read-only
+  folder, a full disk) keeps the changes, never fails the request whose Markdown was already
+  written, is shown once as a toast until a save succeeds again (not at every call; "saved again"
+  then), is logged, and is tried again at the first request 5 s later. `extensions.setSetting` and
+  `extensions.resetSettings` save at once and answer a failed save with its error instead of a
+  toast; the refused change is taken back (not saved later; the key's value is again what the
+  file says), and that answer tells no one of other unsaved changes, so their failure is still
+  shown. When the notebook is loaded again (its files changed under the app) or closed while its
+  saves fail, the unsaved changes are not lost with its store: they are kept by the store file's
+  path, given to the next store of that file (the same notebook loaded again, or opened again
+  later), and written on their own at the host's saves while no store of it is open (tried again
+  at most every 60 s); only an app that ends before the disk is writable again loses them (the
+  user was told). A notebook deleted with its files (`vault.delete` with `deleteFiles`) drops
+  them. While the notebook's folder is not there (moved away, a drive unplugged for a while)
+  nothing is read or made for it; they are written once it is back. A store file that
+  is not JSON is set aside as `store.json.corrupt` with a toast. The write is one atomic save of the whole file (about 1 MB
+  for 5000 rated cards: about 5 ms on an NVMe disk, the request holding the shell meanwhile, as a
+  note's save does). Before saving, the store reads the file again and, when another writer of the
+  file changed it — `brulion-cli` on the same notebook, the Luau VM's own vault
+  (`src-tauri/src/extensions_vm.rs`, which saves `brulion.setSetting` at once) —, applies only its
+  own pending changes on top, so both sides' keys are kept. Known limits: there is no lock
+  between two processes saving the file at the same moment (the later rename wins, as before —
+  each re-reads the file just before writing, which makes it rare), and the save, its fsync
+  included, is made while the request holds the shell. A change still pending (a failed save)
+  wins over a newer value of the same key that `brulion-cli` or the Luau VM saved meanwhile. Up to version 0.53 the store was written only when the notebook was
+  closed or the shell dropped, which a quit, killed or backgrounded app never did reliably.
 * **Upgrading.** Earlier versions kept the state in `<notebook>/.brulion/state/` (desktop up to
   version 0.48, Android before private app-data storage). Opening a notebook on either desktop or
   Android moves it (`device_state.rs` `adopt_notebook_state`), before anything is read from it: the
