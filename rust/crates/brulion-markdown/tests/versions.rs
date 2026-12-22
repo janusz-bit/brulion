@@ -413,31 +413,33 @@ fn body() -> impl Strategy<Value = String> {
 }
 
 fn note() -> impl Strategy<Value = String> {
-    (prop::option::of(header()), body(), 0..3u8, any::<bool>()).prop_map(
-        |(header, body, ends, bom)| {
-            let text = format!("{}{body}", header.unwrap_or_default());
-            let text = match ends {
-                0 => text,
-                1 => text.replace('\n', "\r\n"),
-                // Every other line ends differently.
-                _ => split_lines(&text)
-                    .iter()
-                    .enumerate()
-                    .map(|(i, l)| {
-                        let eol = if l.eol.is_none() {
-                            ""
-                        } else if i % 2 == 0 {
-                            "\n"
-                        } else {
-                            "\r\n"
-                        };
-                        format!("{}{eol}", l.text)
-                    })
-                    .collect(),
-            };
-            format!("{}{text}", if bom { "\u{feff}" } else { "" })
-        },
-    )
+    note_with(prop::option::of(header()).prop_map(Option::unwrap_or_default))
+}
+
+fn note_with(header: impl Strategy<Value = String>) -> impl Strategy<Value = String> {
+    (header, body(), 0..3u8, any::<bool>()).prop_map(|(header, body, ends, bom)| {
+        let text = format!("{header}{body}");
+        let text = match ends {
+            0 => text,
+            1 => text.replace('\n', "\r\n"),
+            // Every other line ends differently.
+            _ => split_lines(&text)
+                .iter()
+                .enumerate()
+                .map(|(i, l)| {
+                    let eol = if l.eol.is_none() {
+                        ""
+                    } else if i % 2 == 0 {
+                        "\n"
+                    } else {
+                        "\r\n"
+                    };
+                    format!("{}{eol}", l.text)
+                })
+                .collect(),
+        };
+        format!("{}{text}", if bom { "\u{feff}" } else { "" })
+    })
 }
 
 /// Pieces a frontmatter and a note are made of, in any order: mostly malformed.
@@ -473,22 +475,28 @@ proptest! {
         }
         let after_mark = out.strip_prefix('\u{feff}').unwrap_or(&out);
         prop_assert!(!after_mark.contains('\u{feff}'), "{:?}", &out);
+    }
 
-        // Both frontmatters taken apart: the delimiters of the second one are gone. What `---`
-        // lines are left are the note's own two, the texts' and one rule between them.
-        let theirs = theirs.strip_prefix('\u{feff}').unwrap_or(&theirs);
-        if header(theirs).is_some() && !out.contains(theirs) {
-            let rules = |s: &str| split_lines(s).iter().filter(|l| l.text == "---").count();
-            let text = |s: &str| {
-                let s = s.strip_prefix('\u{feff}').unwrap_or(s);
-                rules(&s[find_frontmatter(s).map_or(0, |f| f.body_start)..])
-            };
-            let after_header = &out[find_frontmatter(&out).map_or(0, |f| f.body_start)..];
-            prop_assert!(
-                rules(after_header) <= text(&ours) + text(theirs) + 1,
-                "{:?}", &out
-            );
-        }
+    /// Two frontmatters become one: the delimiters of the second are gone, and what `---` lines
+    /// are left are the note's own two, the texts' and one rule between them.
+    #[test]
+    fn two_frontmatters_become_one(
+        ours in note_with(header()),
+        theirs in note_with(header()),
+    ) {
+        let out = merge_note_versions(&ours, &theirs);
+        prop_assert_eq!(nothing_lost(&ours, &theirs, &out), Ok(()), "{:?}", out);
+        let rules_after_header = |s: &str| {
+            let fm = find_frontmatter(s).expect("a frontmatter");
+            split_lines(&s[fm.body_start..])
+                .iter()
+                .filter(|l| l.text == "---")
+                .count()
+        };
+        prop_assert!(
+            rules_after_header(&out) <= rules_after_header(&ours) + rules_after_header(&theirs) + 1,
+            "{:?}", &out
+        );
     }
 
     #[test]

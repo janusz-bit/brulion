@@ -4635,6 +4635,28 @@ notebook). Core: `notebook/replace.h`; the app: `src/app/shell/replacesession.h`
   still holding what was written, judged on the disk; others stay and are named, a deleted note is not
   brought back. A rescan running is stopped first. Replacing with the same text writes and tells nothing.
 
+**In the Tauri and browser app** (`GlobalReplaceModal.tsx`, `replaceActions.ts`; `replace.preview`,
+`replace.apply`, `replace.undo` of docs/TAURI.md over `brulion_notebook::rewrite_note` and
+`undo_replaced_file`): a window (Ctrl+Shift+H) instead of a view, a tick per note, the first five
+changed lines of each, regular expressions with `$1`.
+
+* What is typed and not saved yet in a block or a Source editor is saved before the preview, the
+  replace and the undo (`flushActiveEdits`), so that all three see the files as they are.
+* **The question** (`replace-confirm`, Cancel has the focus) names the counts and both texts as they
+  stood when "Replace all" was pressed; exactly those notes are written, each compared with the hash
+  the preview gave. "Replace all" waits for the matches of the text typed last.
+* **Left alone, and named** in a toast (three names, then "and N more"): a note whose file changed or
+  went since the preview, and one that could not be written — which no longer stops the others. The
+  ticks stay for the matches shown afterwards.
+* **Undo** stands in the toast for 30 s, also after the window was closed; a note that could not be
+  written back has "Try again" in its own toast. The texts are kept in the app's memory only, over a
+  reload of the same notebook; encrypting a note takes its text out of them.
+* **Encrypted fragments** (`%%🔐…🔐%%`) are never searched: one letter changed in the ciphertext
+  would lose what it hides.
+
+Tests: `tests/replace_undo.rs` (`brulion-app-shell`), `GlobalReplaceUndo.test.tsx`,
+`tests/desktop/conflicts-and-replace.test.mjs`.
+
 Tests: `tst_text_find`, `tst_notebook_replace`, `tst_markdown_render`, `tst_editor_controller`, `tst_editor_streamfind`,
 `tst_editor_highlighter`, `tst_shell_workspace_wiring`, `tst_shell_workspace_editor`, `--selftest-shell`
 (`checkFindAndReplace`), `tst_remote_control_qml` (the real Ctrl+F and Ctrl+H), `tst_content_qml`.
@@ -8600,6 +8622,12 @@ why — and be able to send us the log (docs/ARCHITECTURE.md "Logging").
   box says "The server has not answered for 25 s…" with what Brulion waits for; after 180 s the run is
   stopped and retried — the panel never says "syncing" forever. `Workspace.sync.statusText`
   (sidebar footer, settings) follows the phases at the same pace.
+* **A conflict copy that appears while the app runs** (Syncthing wrote it) is announced without a
+  sync of the app's own: the shell tells `sync.status` when a batch of outside changes names a
+  conflict copy or the file one belongs to, and the status bar's, the rail's and the phone drawer's
+  "1 conflict" and the notifications follow; they go with the copy. Any other changed note costs no
+  counting. The open conflict window stays on the conflict looked at, and choices made for a text
+  that changed meanwhile are dropped.
 * **Conflict copies of drawings** (`SyncConflictResolver.qml` over `ConflictResolver`, list
   entries `drawing`: the copy or the original is a drawing — an SVG with an Excalidraw scene,
   `*.excalidraw.md`, `.excalidraw` —, a pen icon in the list): never the text merge (a line merge

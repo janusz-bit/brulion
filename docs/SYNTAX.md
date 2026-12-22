@@ -1033,6 +1033,52 @@ stay as written (`[[A]]`, `#b`), any other item becomes `[[item]]` (a text `a, b
 properties go; removing one takes it out of every property holding it and removes a property
 whose list becomes empty.
 
+### Two versions of a note kept in one
+
+"Keep both" of a sync conflict (the app's conflict window, `brulion-cli conflict resolve --choice
+both`; `brulion-markdown`'s `versions`) merges the two files over their common version from the
+history when that leaves nothing open. Otherwise the note gets **one frontmatter with the
+properties of both**, then both texts, this device's first, with a `---` rule between them:
+
+````markdown
+---
+tags: [dom, remont]
+status: otwarte
+termin: 2027-01-10
+---
+
+The text of this device.
+
+---
+
+```yaml
+status: w toku
+```
+
+The text of the other device.
+````
+
+* Keys are one property in any letter case. This device's frontmatter keeps its lines, comments and
+  order; a key only the other version has is added below them with its lines and the comments right
+  above it as written.
+* **One key with two values:** this device's value stays, and the other version's lines stand in a
+  ` ```yaml ` block at the head of its text — code, so it is no property, tag or task of the note.
+  Its comments that found no place in the frontmatter stand there too. No block: nothing was set
+  aside.
+* **Lists of texts, `tags` and `aliases`** get the items of both, this device's first, in the style
+  this device's list is written in. An empty value (`key:`, `[]`) gives way to one that is not.
+* Only one version has a frontmatter: it stands at the top, over both texts. Two texts that say the
+  same are kept once.
+* Each text keeps its bytes and line endings; what is written between them ends as this device's
+  lines do. A byte order mark stands only at the start of the file.
+* A frontmatter that is no plain mapping — an unclosed quote or bracket, a key twice, an anchor or
+  tag, `a: b: c`, text between two rules — is not taken apart: both files stand whole, byte for
+  byte, with the rule between them. When this device's text starts with a `---` rule that nothing
+  closed, one empty line stands before it, so that the rule makes no frontmatter of it.
+* A file that is not a Markdown note (`.txt`, `.csv`, …) has no frontmatter: the two texts are
+  joined. A file that is not UTF-8 is not joined at all ("Keep local" and "Keep remote" take its
+  bytes as they are); canvases, drawings, the settings and agents' threads have merges of their own.
+
 ### Page icon and cover
 
 A page's icon and cover are page properties (`markdown/pagelook.h`), in the keys that Obsidian's
