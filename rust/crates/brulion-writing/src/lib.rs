@@ -54,5 +54,5 @@ pub use diff::{Change, ChangeKind, diff};
 pub use writing::{
     Action, Edit, Input, MAX_ANSWER, MAX_CONTEXT, MAX_TARGET_LANGUAGE, MAX_TEXT, action_from,
     action_name, apply, clean, compose_instruction, edit, instruction_for, preset_instruction,
-    presets, problem, request, translate_instruction,
+    presets, problem, replacement, request, translate_instruction,
 };

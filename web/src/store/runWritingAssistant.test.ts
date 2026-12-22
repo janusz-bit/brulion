@@ -26,6 +26,7 @@ const done: AiWritingResultDto = {
   ok: true,
   configured: true,
   result: 'x',
+  replacement: 'x',
   diff: [],
   model: 'm',
 };
@@ -93,7 +94,7 @@ describe('runWritingAssistant', () => {
       { action: 'summarize' as const, text: 'tekst. Drugie zdanie.' },
     ]) {
       const res = await useAppStore.getState().runWritingAssistant(payload);
-      expect(res).toMatchObject({ ok: false, result: '', diff: [], model: '' });
+      expect(res).toMatchObject({ ok: false, result: '', replacement: '', diff: [], model: '' });
       // A code, not a text: the window words it in the interface's language.
       expect(res.error).toBe('not_available');
     }

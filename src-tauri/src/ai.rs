@@ -1252,6 +1252,9 @@ pub struct AiWritingResultDto {
     pub model: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// What "Replace" writes in place of the text (`brulion_writing::replacement`).
+    #[serde(default)]
+    pub replacement: String,
     /// The model stopped at its length limit (`max_tokens`, `length`): the text may be incomplete.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cut_off: bool,
@@ -1299,6 +1302,7 @@ pub async fn ai_writing_run<R: Runtime>(
     if !validation_problem.is_empty() {
         return Ok(AiWritingResultDto {
             cut_off: false,
+            replacement: String::new(),
             ok: false,
             configured: true,
             result: String::new(),
@@ -1320,6 +1324,7 @@ pub async fn ai_writing_run<R: Runtime>(
     if cfg.provider == AiProviderKind::None {
         return Ok(AiWritingResultDto {
             cut_off: false,
+            replacement: String::new(),
             ok: false,
             configured: false,
             result: String::new(),
@@ -1334,6 +1339,7 @@ pub async fn ai_writing_run<R: Runtime>(
         Err(error) => {
             return Ok(AiWritingResultDto {
                 cut_off: false,
+                replacement: String::new(),
                 ok: false,
                 configured: false,
                 result: String::new(),
@@ -1350,6 +1356,7 @@ pub async fn ai_writing_run<R: Runtime>(
         Err(error) => {
             return Ok(AiWritingResultDto {
                 cut_off: false,
+                replacement: String::new(),
                 ok: false,
                 configured: true,
                 result: String::new(),
@@ -1367,6 +1374,7 @@ pub async fn ai_writing_run<R: Runtime>(
     if !send_res.ok {
         return Ok(AiWritingResultDto {
             cut_off: false,
+            replacement: String::new(),
             ok: false,
             configured: true,
             result: String::new(),
@@ -1393,6 +1401,7 @@ pub async fn ai_writing_run<R: Runtime>(
     Ok(AiWritingResultDto {
         ok: true,
         configured: true,
+        replacement: brulion_writing::replacement(&input.text, &cleaned, input.action),
         result: cleaned,
         diff,
         model: send_res.model,
@@ -4512,6 +4521,7 @@ mod tests {
             diff: Vec::new(),
             model: "m".into(),
             error: None,
+            replacement: String::new(),
             cut_off: true,
         })
         .unwrap();
@@ -4523,6 +4533,7 @@ mod tests {
             diff: Vec::new(),
             model: "m".into(),
             error: None,
+            replacement: String::new(),
             cut_off: false,
         })
         .unwrap();

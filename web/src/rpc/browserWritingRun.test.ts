@@ -17,6 +17,7 @@ function shell(overrides: { problem?: string; result?: string; finishProblem?: s
     }
     return {
       problem: overrides.finishProblem ?? '',
+      replacement: overrides.result ?? 'Übersetzt: Zażółć gęślą jaźń.',
       result: overrides.result ?? 'Übersetzt: Zażółć gęślą jaźń.',
       diff: [{ kind: 'added', text: overrides.result ?? 'Übersetzt: Zażółć gęślą jaźń.' }],
     };
@@ -126,14 +127,26 @@ describe('browserWritingRun (the writing help of the browser edition)', () => {
     expect(res.error).toBeTruthy();
   });
 
-  it('returns an empty answer as an error', async () => {
-    shell({ result: '   ' });
+  it('returns an answer that is empty after cleaning as it is: the window words it', async () => {
+    shell({ result: '' });
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(JSON.stringify({ choices: [{ message: { content: '' } }] }), { status: 200 }),
+      new Response(JSON.stringify({ choices: [{ message: { content: '   ' } }] }), { status: 200 }),
     );
-    const res = await browserWritingRun(ARGS);
-    expect(res).toMatchObject({ ok: false, result: '' });
-    expect(res.error).toBe('empty_answer');
+    expect(await browserWritingRun(ARGS)).toMatchObject({ ok: true, result: '', replacement: '' });
+  });
+
+  it('hands on what Rust worked out for "Replace"', async () => {
+    const call = shell();
+    call.mockImplementation(async (method: string) =>
+      method === 'writing.request'
+        ? { problem: '', system: 'S', message: 'M', maxTokens: 1000, effort: 'low' }
+        : { problem: '', result: ', który śpi.', replacement: 'Ala ma kota, który śpi.', diff: [] },
+    );
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ choices: [{ message: { content: ', który śpi.' } }] }), { status: 200 }),
+    );
+    const res = await browserWritingRun({ action: 'continue', text: 'Ala ma kota' });
+    expect(res).toMatchObject({ result: ', który śpi.', replacement: 'Ala ma kota, który śpi.' });
   });
 
   it('says it is not configured when no provider is chosen, and does not ask anything', async () => {
@@ -280,13 +293,60 @@ describe('browserWritingRun (the writing help of the browser edition)', () => {
       }
     });
 
-    it('the error codes of the browser edition are words of the interface, not English texts', async () => {
-      // No English sentence is returned for these: only codes (the window words them).
-      shell({ result: '   ' });
-      vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-        new Response(JSON.stringify({ choices: [{ message: { content: '' } }] }), { status: 200 }),
-      );
-      expect((await browserWritingRun(ARGS)).error).toBe('empty_answer');
+    it('a stop that comes between the steps ends the run before the next one', async () => {
+      // After `writing.request`: the provider is not asked.
+      const controller = new AbortController();
+      const call = shell();
+      call.mockImplementation(async (method: string) => {
+        if (method === 'writing.request') controller.abort();
+        return { problem: '', system: 'S', message: 'M', maxTokens: 1000, effort: 'low' };
+      });
+      const fetchSpy = vi.spyOn(globalThis, 'fetch');
+      expect(await browserWritingRun(ARGS, controller.signal)).toMatchObject({ ok: false, error: 'aborted' });
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(call).toHaveBeenCalledTimes(1);
+
+      // Before the first step: nothing at all is asked.
+      const already = new AbortController();
+      already.abort();
+      call.mockClear();
+      expect(await browserWritingRun(ARGS, already.signal)).toMatchObject({ error: 'aborted' });
+      expect(call).not.toHaveBeenCalled();
+    });
+
+    it('a stop after the provider answered does not go on to clean the answer', async () => {
+      const controller = new AbortController();
+      const call = shell();
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+        controller.abort();
+        return new Response(JSON.stringify({ choices: [{ message: { content: 'x' } }] }), { status: 200 });
+      });
+      expect(await browserWritingRun(ARGS, controller.signal)).toMatchObject({ ok: false, error: 'aborted', result: '' });
+      expect(call).not.toHaveBeenCalledWith('writing.finish', expect.anything());
+    });
+
+    it('a stop clears the time limit at once, and nothing fires later', async () => {
+      vi.useFakeTimers();
+      try {
+        shell();
+        const controller = new AbortController();
+        vi.spyOn(globalThis, 'fetch').mockImplementation(
+          (_url, init) =>
+            new Promise((_resolve, reject) => {
+              init?.signal?.addEventListener('abort', () =>
+                reject(new DOMException('The operation was aborted.', 'AbortError')),
+              );
+            }),
+        );
+        const pending = browserWritingRun(ARGS, controller.signal);
+        await vi.advanceTimersByTimeAsync(10);
+        expect(vi.getTimerCount()).toBe(1);
+        controller.abort();
+        expect(await pending).toMatchObject({ error: 'aborted' });
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 });

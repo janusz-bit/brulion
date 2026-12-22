@@ -7051,6 +7051,9 @@ pub struct WritingFinishResult {
     /// `brulion_writing::MAX_ANSWER`.
     pub problem: String,
     pub result: String,
+    /// What "Replace" writes in place of `text` (`brulion_writing::replacement`): the text and the
+    /// continuation joined by the rules of the note, or the result with the text's own blanks.
+    pub replacement: String,
     pub diff: Vec<WritingDiffChangeDto>,
 }
 

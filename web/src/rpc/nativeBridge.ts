@@ -7495,6 +7495,10 @@ export interface AiWritingResultDto {
   ok: boolean;
   configured: boolean;
   result: string;
+  /** What "Replace" writes in place of the text (`brulion_writing::replacement`, worked out in
+   *  Rust): the text and a continuation joined by the note's rules, or the result with the
+   *  text's own blanks. */
+  replacement: string;
   diff: AiWritingDiffChunkDto[];
   model: string;
   /** Why it failed: a code of [`WRITING_ERROR_CODES`] (the window words it in the interface's
@@ -7542,6 +7546,7 @@ export async function aiWritingRun(
       ok: false,
       configured: true,
       result: '',
+      replacement: '',
       diff: [],
       model: '',
       error: 'not_available',

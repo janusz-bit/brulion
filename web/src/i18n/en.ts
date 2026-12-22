@@ -3776,6 +3776,7 @@ export const en: TranslationDict = {
   writingErrTimeout: 'the AI provider did not answer in time',
   writingErrAborted: 'the request was stopped',
   writingCutOff: 'The answer stopped at the model\'s length limit, so it may be incomplete.',
+  writingNothingToAdd: 'The assistant had nothing to add.',
   writingErrorGeneric: 'The assistant could not finish: {message}',
   writingNotConfigured: 'No AI provider is set up yet.',
   writingOpenSettings: 'Open Settings → AI',

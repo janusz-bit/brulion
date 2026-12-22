@@ -46,6 +46,8 @@ export function WritingDialog() {
   // What made the suggestion: "Replace" and "Insert below" and the preview follow it, not the
   // action chosen since.
   const [resultMode, setResultMode] = useState<AiWritingMode>('rewrite');
+  // What "Replace" writes, worked out in Rust from the text and the result.
+  const [replacementText, setReplacementText] = useState('');
   const [cutOff, setCutOff] = useState(false);
   const [changes, setChanges] = useState<WritingDiffChangeDto[]>([]);
   const [errorMessage, setErrorMessage] = useState('');
@@ -96,6 +98,7 @@ export function WritingDialog() {
     setViewMode('diff');
     setStatus('idle');
     setResultText('');
+    setReplacementText('');
     setResultMode('rewrite');
     setCutOff(false);
     setChanges([]);
@@ -167,6 +170,11 @@ export function WritingDialog() {
         { signal: controller.signal },
       );
       if (!ticket.isCurrent()) return;
+      if (!response.ok && response.error === 'aborted') {
+        // Stopped, not failed: what was there before stays, no error.
+        setStatus(resultText ? 'done' : 'idle');
+        return;
+      }
       if (!response.ok) {
         setStatus('error');
         setErrorMessage(
@@ -180,7 +188,15 @@ export function WritingDialog() {
         );
         return;
       }
+      if (!response.result.trim() && activeMode !== 'continue') {
+        // A rewrite or a summary with nothing in it is no answer (a continuation with nothing
+        // to add is one: the window says so).
+        setStatus('error');
+        setErrorMessage(t('writingErrorGeneric', { message: errorCodeText('empty_answer') }));
+        return;
+      }
       setResultText(response.result);
+      setReplacementText(response.replacement);
       setResultMode(activeMode);
       setCutOff(Boolean(response.cutOff));
       setChanges(response.diff);
@@ -257,13 +273,8 @@ export function WritingDialog() {
   const hasResult = status !== 'streaming' && resultText.length > 0;
   const showDiffToggle = resultMode !== 'summarize' && hasResult && status === 'done';
 
-  // What a continuation is: the text kept and the fragment after it (a model that repeats the
-  // text gives it back whole: then only what follows it is the fragment).
-  const fragment =
-    resultMode === 'continue' && resultText.startsWith(sourceText)
-      ? resultText.slice(sourceText.length)
-      : resultText;
-  const continued = `${sourceText}${/\s$/.test(sourceText) || /^\s/.test(fragment) ? '' : ' '}${fragment}`;
+  // A continuation that had nothing to add: said, with nothing to press.
+  const nothingToAdd = status === 'done' && resultText.length === 0;
 
   return (
     <Modal
@@ -483,6 +494,10 @@ export function WritingDialog() {
                   </>
                 ) : status === 'idle' ? (
                   <div className="writing-dialog__hint">{t('writingIdleHint')}</div>
+                ) : nothingToAdd ? (
+                  <div className="writing-dialog__hint" data-testid="writing-nothing-to-add">
+                    {t('writingNothingToAdd')}
+                  </div>
                 ) : status === 'streaming' ? (
                   <div className="writing-dialog__preview-content">
                     <span className="writing-dialog__caret" aria-hidden="true" />
@@ -495,7 +510,7 @@ export function WritingDialog() {
                       {sourceText}
                     </span>
                     <ins className="writing-diff__add" data-testid="writing-diff-add">
-                      {continued.slice(sourceText.length)}
+                      {resultText}
                     </ins>
                   </div>
                 ) : (
@@ -589,10 +604,7 @@ export function WritingDialog() {
                     disabled={!hasResult}
                     data-testid="writing-insert-below"
                     onClick={() => {
-                      // A continuation goes in as the fragment alone, a summary and a rewrite as they are.
-                      writingDialog.onApplyInsertBelow?.(
-                        resultMode === 'continue' ? fragment.trim() : resultText,
-                      );
+                      writingDialog.onApplyInsertBelow?.(resultText);
                       closeWritingDialog();
                     }}
                   >
@@ -601,12 +613,12 @@ export function WritingDialog() {
                   <Button
                     variant="primary"
                     size="sm"
-                    // A summary is no replacement for the text it sums up: only "Insert below".
-                    disabled={!hasResult || resultMode === 'summarize'}
+                    disabled={!hasResult}
                     data-testid="writing-replace"
                     onClick={() => {
-                      // A continuation keeps the text and adds the fragment after it.
-                      writingDialog.onApplyReplace?.(resultMode === 'continue' ? continued : resultText);
+                      // Joined in Rust (the text and a continuation by the note's rules, the
+                      // blanks around a selection kept): the dialog only writes it.
+                      writingDialog.onApplyReplace?.(replacementText);
                       closeWritingDialog();
                     }}
                   >

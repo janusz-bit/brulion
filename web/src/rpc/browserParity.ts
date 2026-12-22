@@ -359,7 +359,10 @@ export async function browserSendAiMessage(
           controller.abort();
         }, timeoutMs)
       : null;
-  const onOuterAbort = () => controller.abort();
+  const onOuterAbort = () => {
+    if (timer) clearTimeout(timer);
+    controller.abort();
+  };
   if (outerSignal?.aborted) controller.abort();
   else outerSignal?.addEventListener('abort', onOuterAbort, { once: true });
   const cleanup = () => {
@@ -545,6 +548,7 @@ export async function browserWritingRun(
     ok: false,
     configured,
     result: '',
+    replacement: '',
     diff: [],
     model: cfg.effectiveModel,
     error,
@@ -554,7 +558,10 @@ export async function browserWritingRun(
   if (!client) return failure('notebook_not_open');
   const { targetLanguage, ...rest } = args;
   const run = { ...rest, targetLanguage: targetLanguage ?? '' };
+  // A stop is looked for before and after each step: nothing goes on for a request that ended.
+  if (signal?.aborted) return failure('aborted');
   const built = await client.call('writing.request', run);
+  if (signal?.aborted) return failure('aborted');
   if (built.problem) return failure(built.problem);
   const sent = await browserSendAiMessage({
     messages: [{ role: 'user', text: built.message }],
@@ -566,14 +573,18 @@ export async function browserWritingRun(
   if (!sent.ok) {
     return { ...failure(sent.error ?? 'provider_no_answer'), model: sent.model || cfg.effectiveModel };
   }
+  if (signal?.aborted) return failure('aborted');
   if (sent.finishReason === 'refused') return failure('refused');
   const done = await client.call('writing.finish', { ...run, answer: sent.text });
+  if (signal?.aborted) return failure('aborted');
   if (done.problem) return failure(done.problem);
-  if (!done.result.trim()) return failure('empty_answer');
+  // (An answer that is empty after cleaning is returned as it is: the dialog words it — "nothing
+  // to add" for a continuation, an error for the others.)
   return {
     ok: true,
     configured: true,
     result: done.result,
+    replacement: done.replacement,
     diff: done.diff.map((change) => ({
       kind: change.kind === 'added' ? 'added' : change.kind === 'removed' ? 'removed' : 'same',
       text: change.text,

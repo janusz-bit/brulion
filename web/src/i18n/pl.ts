@@ -3805,6 +3805,7 @@ export const pl = {
   writingErrTimeout: 'dostawca AI nie odpowiedział w czasie',
   writingErrAborted: 'żądanie zostało zatrzymane',
   writingCutOff: 'Odpowiedź urwała się na limicie długości modelu, więc może być niepełna.',
+  writingNothingToAdd: 'Asystent nie miał nic do dodania.',
   writingErrorGeneric: 'Asystent nie dokończył: {message}',
   writingNotConfigured: 'Dostawca AI nie jest jeszcze skonfigurowany.',
   writingOpenSettings: 'Otwórz Ustawienia → AI',

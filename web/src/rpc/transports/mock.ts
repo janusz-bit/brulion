@@ -9999,6 +9999,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         return reply<'writing.finish'>({
           problem: '',
           result,
+          replacement: result,
           diff: result ? [{ kind: 'added', text: result }] : [],
         });
       }

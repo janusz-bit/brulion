@@ -7,7 +7,7 @@ use brulion_ai::Request;
 use brulion_writing::{
     Action, Change, ChangeKind, Edit, Input, MAX_CONTEXT, MAX_TARGET_LANGUAGE, MAX_TEXT,
     action_from, action_name, apply, clean, compose_instruction, diff, edit, instruction_for,
-    preset_instruction, presets, problem, request, translate_instruction,
+    preset_instruction, presets, problem, replacement, request, translate_instruction,
 };
 
 fn user_text(r: &Request) -> String {
@@ -1454,4 +1454,77 @@ fn only_a_rewrite_takes_the_preset_and_the_language() {
         instruction_for(Action::Rewrite, "translate", "German", "x"),
         "Translate it into German. The user also asks: x"
     );
+}
+
+// ---------------------------------------------------------------------------
+// replacement: what "Replace" writes — the one table of joins, for every shell
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_continuation_is_joined_by_the_rules_of_the_note() {
+    let c = |text: &str, fragment: &str| replacement(text, fragment, Action::Continue);
+    // A list item goes on its own line, not after a blank.
+    assert_eq!(
+        c("- Buy milk", "- Buy eggs"),
+        "- Buy milk
+- Buy eggs"
+    );
+    assert_eq!(
+        c("1. mleko", "2. jajka"),
+        "1. mleko
+2. jajka"
+    );
+    // Punctuation sticks to the text; a word is separated by one blank.
+    assert_eq!(c("Ala ma kota", ", który śpi."), "Ala ma kota, który śpi.");
+    assert_eq!(c("Ala ma kota", "…i psa"), "Ala ma kota…i psa");
+    assert_eq!(c("Ala ma kota", "i psa."), "Ala ma kota i psa.");
+    assert_eq!(c("Zażółć gęślą", "jaźń."), "Zażółć gęślą jaźń.");
+    // The note's own line ending.
+    assert_eq!(c("a\r\n- b", "- c"), "a\r\n- b\r\n- c");
+    // The text ends in a blank: it stays behind the fragment (the fragment's own are cut).
+    assert_eq!(c("Ala ma ", "  kota."), "Ala ma kota. ");
+    // Nothing to add: the text as it was, no stray blank.
+    assert_eq!(c("Ala ma kota", ""), "Ala ma kota");
+    assert_eq!(c("Ala ma kota", "  \n "), "Ala ma kota");
+    assert_eq!(c("Ala ma kota ", ""), "Ala ma kota ");
+    // An empty text: the fragment alone.
+    assert_eq!(c("", "Ala"), "Ala");
+}
+
+#[test]
+fn the_trailing_blanks_of_a_selection_stay_behind_the_continuation() {
+    // The selection "foo " in "foo bar": the fragment goes after "foo", the blank after the fragment.
+    assert_eq!(replacement("foo ", "baz", Action::Continue), "foo baz ");
+    assert_eq!(
+        replacement("foo  \n", "baz", Action::Continue),
+        "foo baz  \n"
+    );
+    assert_eq!(replacement("foo ", ", baz", Action::Continue), "foo, baz ");
+    assert_eq!(
+        replacement("foo ", "- baz", Action::Continue),
+        "foo\n- baz "
+    );
+}
+
+#[test]
+fn a_rewrite_or_a_summary_keeps_the_blanks_around_the_text() {
+    for action in [Action::Rewrite, Action::Summarize] {
+        assert_eq!(replacement("foo ", "Bar", action), "Bar ", "{action:?}");
+        assert_eq!(
+            replacement("  foo", "„Bar”", action),
+            "  „Bar”",
+            "{action:?}"
+        );
+        assert_eq!(
+            replacement(" żółw \n", "  Zażółć  ", action),
+            " Zażółć \n",
+            "{action:?}"
+        );
+        assert_eq!(
+            replacement("a\r\nb", "x\ny", action),
+            "x\r\ny",
+            "{action:?}"
+        );
+        assert_eq!(replacement("   ", "x", action), "x", "{action:?}");
+    }
 }

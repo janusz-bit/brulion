@@ -22,7 +22,8 @@ use brulion_spell::{
 use brulion_vault::{ChangeSource, Vault};
 use brulion_writing::{
     ChangeKind, Input, MAX_ANSWER, MAX_CONTEXT, MAX_TEXT, action_from, clean,
-    diff as writing_word_diff, instruction_for, preset_instruction, presets, problem, request,
+    diff as writing_word_diff, instruction_for, preset_instruction, presets, problem, replacement,
+    request,
 };
 
 use crate::protocol::{
@@ -933,11 +934,13 @@ pub fn writing_finish(params: &WritingRunParams) -> WritingFinishResult {
                 "the answer or the text is too long (at most {MAX_ANSWER} characters)"
             ),
             result: String::new(),
+            replacement: String::new(),
             diff: Vec::new(),
         };
     }
     let input = writing_input(params);
     let result = clean(&params.answer, &input, false);
+    let replaced = replacement(&input.text, &result, input.action);
     let diff = compute_writing_diff(&WritingDiffParams {
         before: input.text,
         after: result.clone(),
@@ -946,6 +949,7 @@ pub fn writing_finish(params: &WritingRunParams) -> WritingFinishResult {
     WritingFinishResult {
         problem: String::new(),
         result,
+        replacement: replaced,
         diff,
     }
 }
@@ -1834,6 +1838,38 @@ note/S
     }
 
     #[test]
+    fn writing_finish_returns_the_text_replace_writes() {
+        let cont = |text: &str, answer: &str| {
+            writing_finish(&WritingRunParams {
+                action: "continue".into(),
+                text: text.into(),
+                answer: answer.into(),
+                ..WritingRunParams::default()
+            })
+        };
+        assert_eq!(
+            cont("- Buy milk", "- Buy eggs").replacement,
+            "- Buy milk\n- Buy eggs"
+        );
+        assert_eq!(
+            cont("Ala ma kota", ", który śpi.").replacement,
+            "Ala ma kota, który śpi."
+        );
+        // A selection's trailing blank stays behind the fragment.
+        assert_eq!(cont("foo ", "baz").replacement, "foo baz ");
+        // The assistant had nothing to add: no fragment, the text untouched.
+        let none = cont("Ala ma kota", "   ");
+        assert_eq!(
+            (none.result.as_str(), none.replacement.as_str()),
+            ("", "Ala ma kota")
+        );
+        let rewrite = writing_finish(&run(
+            r#"{"action":"rewrite","preset":"shorter","text":"foo ","answer":"Bar"}"#,
+        ));
+        assert_eq!(rewrite.replacement, "Bar ");
+    }
+
+    #[test]
     fn writing_finish_refuses_an_answer_or_a_text_over_the_limit() {
         let at_limit = "ż".repeat(MAX_ANSWER);
         let ok = writing_finish(&WritingRunParams {
@@ -1901,6 +1937,7 @@ note/S
         ));
         assert_eq!(done.problem, "");
         assert_eq!(done.result, "Zażółć jaźń.");
+        assert_eq!(done.replacement, "Zażółć jaźń.");
         assert!(
             done.diff
                 .iter()

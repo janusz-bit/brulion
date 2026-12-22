@@ -4831,6 +4831,11 @@ export interface WritingFinishResult {
    * `brulion_writing::MAX_ANSWER`.
    */
   problem: string;
+  /**
+   * What "Replace" writes in place of `text` (`brulion_writing::replacement`): the text and the
+   * continuation joined by the rules of the note, or the result with the text's own blanks.
+   */
+  replacement: string;
   result: string;
 }
 

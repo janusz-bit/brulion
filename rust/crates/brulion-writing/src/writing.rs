@@ -506,6 +506,25 @@ fn leading_breaks(s: &str) -> usize {
     n
 }
 
+/// The text that "Replace" writes in place of `text` — the block's, or the selection's — for the
+/// cleaned `result`, worked out by the rules of [`edit`] so that no caller joins by hand:
+/// Rewrite and Summarize — in place of the text, the whitespace around it kept; Continue — the
+/// text with the continuation after it, on a line of its own when it starts a list item, after a
+/// space as the text wants (none before `, ` or `.`), the trailing blanks of a selection behind
+/// the continuation, not between it and the text. An empty `result` changes nothing.
+pub fn replacement(text: &str, result: &str, action: Action) -> String {
+    match action {
+        Action::Continue => {
+            let body = text.trim_end();
+            let at = edit(body, body.len(), body.len(), result, Action::Continue);
+            format!("{body}{}{}", at.text, &text[body.len()..])
+        }
+        Action::Rewrite | Action::Summarize => {
+            apply(text, &edit(text, 0, text.len(), result, Action::Rewrite))
+        }
+    }
+}
+
 /// Where `result` goes in `text` whose `from..to` (byte offsets) was sent: Rewrite — in place of
 /// it, the whitespace around the selection kept; Continue — at `to`, after a space or a line
 /// break as the text there wants; Summarize — after `to` as a paragraph of its own (a blank line

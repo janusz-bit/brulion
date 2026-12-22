@@ -11,6 +11,7 @@
 //   4. a typed instruction or a suggestion not yet used is not thrown away without a question,
 //      Esc in the question goes back to the work, and a window with nothing in it closes at once.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { after, before, afterEach, test } from 'node:test';
@@ -67,7 +68,14 @@ before(async () => {
             choices: [
               {
                 index: 0,
-                message: { role: 'assistant', content: 'Zażółć gęślą jaźń — wynik próby.' },
+                message: {
+                  role: 'assistant',
+                  // A continuation answers with a fragment that starts with a comma: it must
+                  // stick to the text, with no blank before it.
+                  content: /Continue the text below/.test(requests.at(-1)?.prompt ?? '')
+                    ? ', który śpi.'
+                    : 'Zażółć gęślą jaźń — wynik próby.',
+                },
                 finish_reason: 'stop',
               },
             ],
@@ -361,6 +369,31 @@ test('work in the window is not thrown away without a question', async () => {
   await app.click({ objectName: 'writing-replace' });
   await app.waitFor({ objectName: 'writing-dialog', gone: true }, 15_000);
   await app.waitFor({ text: 'Zażółć gęślą jaźń — wynik próby.', exact: true }, 15_000);
+});
+
+test('a continuation is joined by the rules of the note: "Replace" writes the text and the fragment with no blank before a comma', async () => {
+  await (await session.app()).writeNote('Pomoc w pisaniu.md', `- ${BLOCK}\n`);
+  const app = await session.restart(['--size', '1200x800']);
+  await app.idle();
+  await setLanguage(app, 'pl');
+  await openWritingDialog(app);
+  await app.click({ objectName: 'writing-action-continue' });
+  const before = requests.length;
+  await app.click({ objectName: 'writing-generate' });
+  await waitForRequests(before + 1, 'Continue asks the model');
+  assert.match(requests.at(-1).prompt, /Continue the text below/);
+  await waitForSuggestion(app);
+  await app.click({ objectName: 'writing-replace' });
+  await app.waitFor({ objectName: 'writing-dialog', gone: true }, 15_000);
+  // The block holds the text, a comma and the fragment — not "jeziorem , który".
+  await app.waitFor({ text: `${BLOCK}, który śpi.`, exact: true }, 15_000);
+  const vault = await app.vault();
+  const note = path.join(vault, 'Pomoc w pisaniu.md');
+  await until(
+    () => (fs.readFileSync(note, 'utf8').includes(`${BLOCK}, który śpi.`) ? true : null),
+    'the note on the disk holds the joined text',
+    15_000,
+  );
 });
 
 /** The window is shorter than the dialog: its footer stays on screen and its body scrolls. */

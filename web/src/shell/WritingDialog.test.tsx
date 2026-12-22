@@ -15,11 +15,13 @@ const CONFIG = {
   systemPrompt: '',
 };
 
-function ok(result: string): AiWritingResultDto {
+/** An answer: `replacement` is what Rust worked out for "Replace" (the dialog only writes it). */
+function ok(result: string, replacement: string = result): AiWritingResultDto {
   return {
     ok: true,
     configured: true,
     result,
+    replacement,
     diff: [{ kind: 'added', text: result }],
     model: 'gpt-4o-mini',
   };
@@ -133,6 +135,7 @@ describe('WritingDialog', () => {
           ok: false,
           configured: true,
           result: '',
+          replacement: '',
           diff: [],
           model: '',
           error: 'the provider had an error (HTTP 500)',
@@ -333,6 +336,7 @@ describe('WritingDialog', () => {
           ok: false,
           configured: true,
           result: '',
+          replacement: '',
           diff: [],
           model: '',
           error: 'the provider had an error (HTTP 500)',
@@ -453,8 +457,10 @@ describe('WritingDialog', () => {
     };
     const TEXT = 'Ala ma kota';
 
-    it('"Replace" of a continuation keeps the text and adds the fragment; "Insert below" adds the fragment alone', async () => {
-      const { closeWritingDialog } = openDialog(async () => ok('i psa.'), TEXT);
+    // What Rust works out for "Replace" (`brulion_writing::replacement`, its own table of cases) is
+    // written exactly as it comes: the dialog joins nothing by hand.
+    it('"Replace" of a continuation writes what Rust joined, as it is', async () => {
+      const { closeWritingDialog } = openDialog(async () => ok('i psa.', 'Ala ma kota i psa.'), TEXT);
       capture();
       fireEvent.click(screen.getByTestId('writing-action-continue'));
       await act(async () => {
@@ -467,8 +473,23 @@ describe('WritingDialog', () => {
       expect(closeWritingDialog).toHaveBeenCalledTimes(1);
     });
 
+    it.each([
+      ['a list item on its own line', '- Buy milk', '- Buy eggs', '- Buy milk\n- Buy eggs'],
+      ['punctuation without a blank', 'Ala ma kota', ', który śpi.', 'Ala ma kota, który śpi.'],
+      ['a selection\'s trailing blank behind the fragment', 'foo ', 'baz', 'foo baz '],
+    ])('writes the join of Rust for %s, never one of its own', async (_name, text, fragment, joined) => {
+      openDialog(async () => ok(fragment, joined), text);
+      capture();
+      fireEvent.click(screen.getByTestId('writing-action-continue'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('writing-generate'));
+      });
+      fireEvent.click(screen.getByTestId('writing-replace'));
+      expect(applied.replace).toHaveBeenCalledWith(joined);
+    });
+
     it('"Insert below" of a continuation inserts the fragment alone', async () => {
-      openDialog(async () => ok(' i psa.'), TEXT);
+      openDialog(async () => ok('i psa.', 'Ala ma kota i psa.'), TEXT);
       capture();
       fireEvent.click(screen.getByTestId('writing-action-continue'));
       await act(async () => {
@@ -476,39 +497,107 @@ describe('WritingDialog', () => {
       });
       fireEvent.click(screen.getByTestId('writing-insert-below'));
       expect(applied.insert).toHaveBeenCalledWith('i psa.');
+      expect(applied.replace).not.toHaveBeenCalled();
     });
 
-    it('a model that gives the text back whole adds only what follows it', async () => {
-      openDialog(async () => ok('Ala ma kota i psa.'), TEXT);
+    it('a summary can replace the text it sums up, or be inserted', async () => {
+      for (const [button, wanted] of [
+        ['writing-replace', 'replace'],
+        ['writing-insert-below', 'insert'],
+      ] as const) {
+        openDialog(async () => ok('Krótko o Ali.'), TEXT);
+        capture();
+        fireEvent.click(screen.getByTestId('writing-action-summarize'));
+        await act(async () => {
+          fireEvent.click(screen.getByTestId('writing-generate'));
+        });
+        expect(screen.getByTestId('writing-replace')).not.toBeDisabled();
+        fireEvent.click(screen.getByTestId(button));
+        expect(applied[wanted]).toHaveBeenCalledWith('Krótko o Ali.');
+        cleanup();
+      }
+    });
+
+    it('a continuation that had nothing to add is said, with nothing to press', async () => {
+      const { closeWritingDialog } = openDialog(async () => ok('', TEXT), TEXT);
       capture();
       fireEvent.click(screen.getByTestId('writing-action-continue'));
       await act(async () => {
         fireEvent.click(screen.getByTestId('writing-generate'));
       });
-      fireEvent.click(screen.getByTestId('writing-replace'));
-      expect(applied.replace).toHaveBeenCalledWith('Ala ma kota i psa.');
-    });
-
-    it('a summary is inserted, and cannot replace the text it sums up', async () => {
-      openDialog(async () => ok('Krótko o Ali.'), TEXT);
-      capture();
-      fireEvent.click(screen.getByTestId('writing-action-summarize'));
-      await act(async () => {
-        fireEvent.click(screen.getByTestId('writing-generate'));
-      });
+      expect(screen.getByTestId('writing-nothing-to-add')).toHaveTextContent('nic do dodania');
+      expect(screen.queryByTestId('writing-error')).toBeNull();
       expect(screen.getByTestId('writing-replace')).toBeDisabled();
-      fireEvent.click(screen.getByTestId('writing-insert-below'));
-      expect(applied.insert).toHaveBeenCalledWith('Krótko o Ali.');
+      expect(screen.getByTestId('writing-insert-below')).toBeDisabled();
       expect(applied.replace).not.toHaveBeenCalled();
+      expect(closeWritingDialog).not.toHaveBeenCalled();
+      // Nothing was made: closing asks nothing about it.
+      act(() => press('Escape'));
+      expect(closeWritingDialog).toHaveBeenCalledTimes(1);
     });
 
-    it('the continuation kept beside the error of a failed rewrite is still a continuation', async () => {
+    it('a rewrite or a summary with nothing in it is an error, not "nothing to add"', async () => {
+      for (const action of ['writing-action-rewrite', 'writing-action-summarize']) {
+        openDialog(async () => ok('  ', ''), TEXT);
+        fireEvent.click(screen.getByTestId(action));
+        await act(async () => {
+          fireEvent.click(screen.getByTestId('writing-instruction'));
+          fireEvent.change(screen.getByTestId('writing-instruction'), { target: { value: 'x' } });
+          fireEvent.click(screen.getByTestId('writing-generate'));
+        });
+        expect(screen.getByTestId('writing-error')).toHaveTextContent('dostawca AI zwrócił pustą odpowiedź');
+        expect(screen.queryByTestId('writing-nothing-to-add')).toBeNull();
+        cleanup();
+      }
+    });
+
+    it('a request that was stopped on a current ticket ends quietly, not as a red error', async () => {
       const answers = [
-        Promise.resolve(ok('i psa.')),
+        Promise.resolve(ok('Pierwsza propozycja.')),
         Promise.resolve<AiWritingResultDto>({
           ok: false,
           configured: true,
           result: '',
+          replacement: '',
+          diff: [],
+          model: '',
+          error: 'aborted',
+        }),
+      ];
+      openDialog(() => answers.shift()!, TEXT);
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('writing-preset-shorter'));
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('writing-retry'));
+      });
+      expect(screen.queryByTestId('writing-error')).toBeNull();
+      // What was there before stays and can be used.
+      expect(screen.getByTestId('writing-replace')).not.toBeDisabled();
+      expect(screen.getByTestId('writing-cancel')).toHaveTextContent('Anuluj');
+    });
+
+    it('without an earlier suggestion a stopped request leaves the window as it was', async () => {
+      openDialog(
+        async () => ({ ok: false, configured: true, result: '', replacement: '', diff: [], model: '', error: 'aborted' }),
+        TEXT,
+      );
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('writing-preset-shorter'));
+      });
+      expect(screen.queryByTestId('writing-error')).toBeNull();
+      expect(screen.getByTestId('writing-replace')).toBeDisabled();
+      expect(screen.getByTestId('writing-cancel')).toHaveTextContent('Anuluj');
+    });
+
+    it('the continuation kept beside the error of a failed rewrite is still a continuation', async () => {
+      const answers = [
+        Promise.resolve(ok('i psa.', 'Ala ma kota i psa.')),
+        Promise.resolve<AiWritingResultDto>({
+          ok: false,
+          configured: true,
+          result: '',
+          replacement: '',
           diff: [],
           model: '',
           error: 'the provider had an error (HTTP 500)',
@@ -520,7 +609,6 @@ describe('WritingDialog', () => {
       await act(async () => {
         fireEvent.click(screen.getByTestId('writing-generate'));
       });
-      // Back to "Rewrite" and a style: that run fails, the fragment is what is left to use.
       fireEvent.click(screen.getByTestId('writing-action-rewrite'));
       await act(async () => {
         fireEvent.click(screen.getByTestId('writing-preset-shorter'));
@@ -529,7 +617,7 @@ describe('WritingDialog', () => {
       expect(screen.getByTestId('writing-earlier-result')).toHaveTextContent('i psa.');
       expect(screen.getByTestId('writing-replace')).not.toBeDisabled();
       fireEvent.click(screen.getByTestId('writing-replace'));
-      // The fragment is added to the text; it never takes the text's place.
+      // What Rust joined for the continuation, never the fragment in the text's place.
       expect(applied.replace).toHaveBeenCalledWith('Ala ma kota i psa.');
       expect(closeWritingDialog).toHaveBeenCalledTimes(1);
     });
@@ -541,6 +629,7 @@ describe('WritingDialog', () => {
           ok: false,
           configured: true,
           result: '',
+          replacement: '',
           diff: [],
           model: '',
           error: 'x',
@@ -646,6 +735,7 @@ describe('WritingDialog', () => {
       ok: false,
       configured: true,
       result: '',
+      replacement: '',
       diff: [],
       model: '',
       error,

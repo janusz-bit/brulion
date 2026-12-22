@@ -3783,6 +3783,7 @@ export const de: TranslationDict = {
   writingErrTimeout: 'der KI-Anbieter hat nicht rechtzeitig geantwortet',
   writingErrAborted: 'die Anfrage wurde angehalten',
   writingCutOff: 'Die Antwort endet am Längenlimit des Modells und ist möglicherweise unvollständig.',
+  writingNothingToAdd: 'Der Assistent hatte nichts hinzuzufügen.',
   writingErrorGeneric: 'Der Assistent konnte nicht abschließen: {message}',
   writingNotConfigured: 'Es ist noch kein KI-Anbieter eingerichtet.',
   writingOpenSettings: 'Einstellungen → KI öffnen',

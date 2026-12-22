@@ -5468,14 +5468,19 @@ test('writing help in the browser edition: Esc stops the request at the provider
   await page.getByTestId('writing-preset-shorter').click();
   await expect.poll(() => started).toBe(1);
   await expect(page.getByTestId('writing-cancel')).toHaveText('Zatrzymaj');
-  // Esc stops the answer that is coming and ends its request.
-  await page.keyboard.press('Escape');
-  await expect.poll(() => failed.length).toBeGreaterThan(0);
-  expect(failed[0]).toMatch(/ABORTED/i);
-  await expect(page.getByTestId('writing-cancel')).toHaveText('Anuluj');
-  release();
-  await page.waitForTimeout(300);
-  await expect(page.getByTestId('writing-replace')).toBeDisabled();
-  await expect(page.getByTestId('writing-dialog')).not.toContainText('Spóźniona odpowiedź.');
-  errors.assertClean([/Failed to load resource|ERR_ABORTED/]);
+  try {
+    // Esc stops the answer that is coming and ends its request.
+    await page.keyboard.press('Escape');
+    await expect.poll(() => failed.length).toBeGreaterThan(0);
+    expect(failed[0]).toMatch(/ABORTED/i);
+    await expect(page.getByTestId('writing-cancel')).toHaveText('Anuluj');
+    release();
+    await page.waitForTimeout(300);
+    await expect(page.getByTestId('writing-replace')).toBeDisabled();
+    await expect(page.getByTestId('writing-dialog')).not.toContainText('Spóźniona odpowiedź.');
+    errors.assertClean([/Failed to load resource|ERR_ABORTED/]);
+  } finally {
+    // The held route is let go whatever happened above, so the page can end.
+    release();
+  }
 });
