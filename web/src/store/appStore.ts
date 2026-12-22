@@ -2502,11 +2502,20 @@ function scrollToDomFragment(fragment: string): boolean {
   return false;
 }
 
+/** The latest search for a fragment that is not drawn yet; a newer one or leaving the page ends it. */
+let fragmentScroll = 0;
+
+function cancelScrollToFragment(): void {
+  fragmentScroll += 1;
+}
+
 function scheduleScrollToFragment(fragment: string): void {
   if (!fragment.trim() || typeof window === 'undefined') return;
+  cancelScrollToFragment();
+  const scroll = fragmentScroll;
   let attempts = 0;
   const tryScroll = () => {
-    if (scrollToDomFragment(fragment)) return;
+    if (scroll !== fragmentScroll || scrollToDomFragment(fragment)) return;
     attempts += 1;
     if (attempts < 6) {
       window.setTimeout(tryScroll, 80);
@@ -4102,6 +4111,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     cleanupActiveAcpThreadStream();
     resetCoreRefreshCoordination();
     clearAllToastTimers();
+    cancelScrollToFragment();
     recentToastSignatures.clear();
     unsubscribe?.();
     nativeCleanup?.();
@@ -4367,6 +4377,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     const navTicket = navGuard.begin();
+    cancelScrollToFragment();
     const recordHistory = options.recordHistory !== false;
     const prev = currentTargetFromState(state);
     const sameSpot =
@@ -4785,8 +4796,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                   b.blockId.toLowerCase() === refId.toLowerCase(),
               );
               if (hit && hit.pageId) {
-                await get().openPage(hit.pageId, options?.origin);
-                scheduleScrollToFragment(fragPart);
+                await get().openPage(hit.pageId, { ...options?.origin, heading: fragPart });
                 return;
               }
             } catch {
@@ -4855,8 +4865,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const pages = get().tree?.folders.flatMap((folder) => folder.pages) ?? [];
     const known = resolvePageByWikilink(pages, pagePart);
     if (known) {
-      await get().openPage(known.id, options?.origin);
-      if (fragPart) scheduleScrollToFragment(fragPart);
+      await get().openPage(known.id, { ...options?.origin, heading: fragPart });
       return;
     }
     const { client } = get();
@@ -4867,8 +4876,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         ...(options?.fromPageId ? { fromPageId: options.fromPageId } : {}),
       });
       if (followed.created) await get().refreshCoreData();
-      await get().openPage(followed.pageId, options?.origin);
-      if (fragPart) scheduleScrollToFragment(fragPart);
+      await get().openPage(followed.pageId, { ...options?.origin, heading: fragPart });
     } catch (err) {
       get().pushToast({
         id: `follow-link-${Date.now()}`,
