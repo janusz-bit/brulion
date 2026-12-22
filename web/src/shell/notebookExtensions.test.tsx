@@ -423,6 +423,29 @@ describe('running a command', () => {
     expect(shell.count('extensions.runCommand')).toBe(0);
   });
 
+  it('runs the command of an item its extension added in the VM too', async () => {
+    const { native, shell } = run(() => ({ ...done, toast: 'Z paska' }));
+    const button = {
+      extension: PAGE,
+      extensionTitle: 'Żółw',
+      id: 'przycisk',
+      slot: 'toolbar',
+      label: 'Zapisz',
+      icon: 'puzzle',
+      title: 'Zapisz',
+      actionKind: 'command',
+      target: 'zapisz',
+    };
+    useAppStore.setState({ extensionOverlay: overlay({ contributions: [button] }) });
+    await useAppStore.getState().activateExtensionContribution(button);
+    expect(native.calls('ext_vm_run_command')[0]?.[1]).toMatchObject({
+      extensionId: PAGE,
+      commandId: 'zapisz',
+    });
+    expect(shell.count('extensions.activateContribution')).toBe(0);
+    expect(toasts()).toEqual(['Z paska']);
+  });
+
   it('says that it is working while the model takes its time, and goes when it has ended', async () => {
     let finish: (value: unknown) => void = () => undefined;
     run(() => new Promise((resolve) => (finish = resolve)));

@@ -28,7 +28,7 @@ import {
 } from '@/rpc';
 import { isLuauOfNotebook } from '@/shell/destinations';
 import { ExtensionViewRenderer } from '@/shell/ExtensionViewRenderer';
-import { useAppStore } from '@/store/appStore';
+import { extensionToastTone, useAppStore, whileExtensionWorks } from '@/store/appStore';
 import { useLatestWins } from '@/utils/latestWins';
 import { bareVmCommandId } from './extensionCommandId';
 import '@/styles/views/ExtensionsView.css';
@@ -580,10 +580,15 @@ export function ExtensionsView() {
           await runExtensionCommand(extensionId, commandId);
           return;
         }
-        const res = await extVmRunCommand({
-          extensionId: resolvedVmId,
-          commandId: bareVmCommandId(resolvedVmId, commandId),
-        });
+        const res = await whileExtensionWorks(
+          useAppStore.getState,
+          vmById.get(resolvedVmId)?.name ?? extensionId,
+          () =>
+            extVmRunCommand({
+              extensionId: resolvedVmId,
+              commandId: bareVmCommandId(resolvedVmId, commandId),
+            }),
+        );
         if (res.mutatedPaths.length > 0) {
           void refreshCoreData();
         }
@@ -614,7 +619,7 @@ export function ExtensionsView() {
           pushToast({
             id: `ext-cmd-ok-${Date.now()}`,
             message,
-            tone: 'success',
+            tone: res.toastTone ? extensionToastTone(res.toastTone, true) : 'success',
           });
         }
         if (sectionTab === 'live' && activeExtId === resolvedVmId) {

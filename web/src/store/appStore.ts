@@ -2135,7 +2135,7 @@ const EXTENSION_WORKING_MS = 900;
  * Runs `work`, and while it takes longer than a moment (a command that waits for an AI model may
  * take minutes) shows a toast that `name` is still working, until it has ended.
  */
-async function whileExtensionWorks<T>(
+export async function whileExtensionWorks<T>(
   get: () => AppState,
   name: string,
   work: () => Promise<T>,
@@ -2168,7 +2168,7 @@ function openExtensionPage(get: () => AppState, name: string): void {
 }
 
 /** A tone as an extension writes it (docs/EXTENSIONS.md "Commands"), as a toast has it. */
-function extensionToastTone(tone: string | undefined, ok: boolean): ToastItem['tone'] {
+export function extensionToastTone(tone: string | undefined, ok: boolean): ToastItem['tone'] {
   if (!ok || tone === 'error' || tone === 'danger') return 'danger';
   if (tone === 'success' || tone === 'warning') return tone;
   return 'neutral';
@@ -7467,9 +7467,18 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   activateExtensionContribution: async (item, ctx) => {
-    const { client, pushToast, navigate } = get();
+    const { client, pushToast, navigate, extensionOverlay } = get();
     if (!client) return null;
     try {
+      // An item whose extension the app's VM runs: the shell has no engine for its command.
+      const target = item.target ?? item.id;
+      const declared = extensionOverlay?.contributions.some(
+        (known) => known.extension === item.extension && known.id === item.id,
+      );
+      if (declared && item.actionKind === 'command' && isTauriRuntime()) {
+        await get().runExtensionCommand(item.extension, target);
+        return null;
+      }
       const res = await client.call('extensions.activateContribution', {
         extension: item.extension,
         id: item.id,

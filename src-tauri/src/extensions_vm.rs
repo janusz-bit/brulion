@@ -3829,10 +3829,6 @@ impl VmSession {
                     let (alive, call_gone) = oneshot::channel();
                     let ticket = AiTicket {
                         id,
-                        notebook: VmNotebook {
-                            root: self.vault_root.clone(),
-                            device_state: self.device_state.clone(),
-                        },
                         extension: call.extension.clone(),
                         request,
                         mutated_paths: call.done.mutated_paths.clone(),
@@ -5741,21 +5737,20 @@ where
         + 'static,
 {
     let app_for_work = app.clone();
-    let (root, mut step) = tauri::async_runtime::spawn_blocking(move || {
+    let (notebook, mut step) = tauri::async_runtime::spawn_blocking(move || {
         let ctx = read_backend_context(&app_for_work, None);
         let notebook = ctx
             .notebook
             .clone()
             .ok_or_else(|| "No active vault is open.".to_owned())?;
-        let root = notebook.root.clone();
         let (tx, rx) = mpsc::channel();
         app_for_work
             .state::<ExtensionsVmRuntime>()
-            .send(command(ctx, notebook, tx))?;
+            .send(command(ctx, notebook.clone(), tx))?;
         let step = rx
             .recv()
             .map_err(|_| "Luau VM worker disconnected".to_owned())??;
-        Ok::<_, String>((root, step))
+        Ok::<_, String>((notebook, step))
     })
     .await
     .map_err(|e| format!("extension call failed: {e}"))??;
@@ -5765,11 +5760,11 @@ where
             CallStep::Done(done) => break done,
             CallStep::Model { ticket, origin } => (ticket, origin),
         };
-        refresh_backend_if_mutated(app, root.clone(), &ticket.mutated_paths).await;
-        let answered = match model_answer(app, &mut ticket, model_time).await {
+        refresh_backend_if_mutated(app, notebook.root.clone(), &ticket.mutated_paths).await;
+        let answered = match model_answer(app, &notebook, &mut ticket, model_time).await {
             Some(answer) => {
                 let app_for_work = app.clone();
-                let (id, notebook) = (ticket.id, ticket.notebook.clone());
+                let (id, notebook) = (ticket.id, notebook.clone());
                 tauri::async_runtime::spawn_blocking(move || {
                     answer_model_in_vm(&app_for_work, notebook, id, answer)
                 })
@@ -5792,7 +5787,7 @@ where
         CallDone::Action(result) => &result.mutated_paths,
         CallDone::Command(result) => &result.mutated_paths,
     };
-    refresh_backend_if_mutated(app, root, mutated).await;
+    refresh_backend_if_mutated(app, notebook.root, mutated).await;
     Ok(done)
 }
 

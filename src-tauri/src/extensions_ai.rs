@@ -41,7 +41,6 @@ const SHORTEST_KEY: usize = 6;
 pub(crate) struct AiTicket {
     /// Names the call in the session that made it, and in no other.
     pub id: u64,
-    pub notebook: VmNotebook,
     /// The extension that asks, by its id in `extensions.list` (or the one it was loaded under).
     pub extension: String,
     pub request: brulion_ai::Request,
@@ -51,15 +50,15 @@ pub(crate) struct AiTicket {
     pub call_gone: oneshot::Receiver<()>,
 }
 
-/// What the model answered to `ticket`, as `brulion.ai` takes it (`{text, …}` or `{error}`);
+/// What the model answered to `ticket` of a call made in `notebook`, as `brulion.ai` takes it (`{text, …}` or `{error}`);
 /// `None` when the call it belongs to is gone and nothing may be answered any more.
 pub(crate) async fn model_answer<R: Runtime>(
     app: &AppHandle<R>,
+    notebook: &VmNotebook,
     ticket: &mut AiTicket,
     time: Duration,
 ) -> Option<VariantMap> {
     let AiTicket {
-        notebook,
         extension,
         request,
         call_gone,
