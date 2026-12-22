@@ -53,7 +53,7 @@ const GLOBAL_APP_CTRL_KEYS = new Set(['k', 'o', 'n', 'j', '/', '\\']);
  * character typing while in Insert mode).
  */
 export function mapKeyboardEventToVimKey(
-  event: ReactKeyboardEvent<HTMLTextAreaElement>,
+  event: KeyboardEvent | ReactKeyboardEvent,
   currentMode: string,
 ): string | null {
   if (IGNORED_MODIFIER_KEYS.has(event.key)) {

@@ -356,7 +356,7 @@ export interface BlockItemProps {
    * Converted Markdown of a rich-text paste that needs the editor's block rules (several blocks,
    * a list item's marker; `editor.command` `pasteMarkdown`): `text` is the draft without the
    * pasted plain text, `from`..`to` where the Markdown goes. Resolves to the block's text as saved
-   * (the draft becomes it) and where the caret goes next, or null when nothing was saved.
+   * (the draft becomes it), or null when nothing was saved.
    */
   onPasteMarkdown?: (
     blockId: string,
@@ -366,7 +366,7 @@ export interface BlockItemProps {
     markdown: string,
     /** The clipboard's own text, not converted HTML (`pasteMarkdown`'s `plain`). */
     plain?: boolean,
-  ) => Promise<{ saved: string; focus?: { blockId: string; offset: number } } | null>;
+  ) => Promise<string | null>;
   onEncryptSelection?: (text: string) => void;
   /** "Comment on selection": the selected text and the block (its editor id) it was selected in. */
   onCommentSelection?: (text: string, blockId: string) => void;
@@ -1735,13 +1735,13 @@ export function BlockItem({
     pastingRef.current = true;
     setPasting(true);
     try {
-      const answer = await onPasteMarkdown(block.id, rest, at, at, markdown, plain);
-      if (answer === null) return false;
-      baseRef.current = answer.saved;
-      lastCommittedRef.current = answer.saved;
-      onDraftBaseRef.current?.(block.id, answer.saved);
+      const saved = await onPasteMarkdown(block.id, rest, at, at, markdown, plain);
+      if (saved === null) return false;
+      baseRef.current = saved;
+      lastCommittedRef.current = saved;
+      onDraftBaseRef.current?.(block.id, saved);
       flushSync(() => {
-        setDraft(answer.saved);
+        setDraft(saved);
       });
       return true;
     } finally {
@@ -2381,9 +2381,7 @@ export function BlockItem({
     const el = textareaRef.current;
     if (!el || el.value !== pending.expectedDraft) return;
     pendingProgrammaticSelectionRef.current = null;
-    if (pending.focus && document.activeElement !== el) {
-      el.focus();
-    }
+    if (pending.focus && document.activeElement !== el && !focusIfAllowed(el)) return;
     el.setSelectionRange(pending.start, pending.end);
     setCaret(pending.start);
     onCaretPositionChangeRef.current?.(block.id, pending.start);

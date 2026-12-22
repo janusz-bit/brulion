@@ -38,7 +38,7 @@ Skróty na komputerze — te z tabeli „Ogólne” możesz zmienić: zobacz [[#
 | Ctrl+/ | wszystkie skróty w jednym miejscu (pisanie zawęża listę; „Zmień skróty…” otwiera ustawienia) |
 | Klawisz Menu / Shift+F10 | otwórz menu kontekstowe wybranej karty, wyniku wyszukiwania, wydarzenia w kalendarzu, wątku agenta, linku albo nagłówka kolumny tabeli (to samo robi kliknięcie prawym przyciskiem, a na telefonie długie przytrzymanie) |
 
-Klawiatura nigdy nie utyka: **Ctrl+J** stawia kursor na końcu dzisiejszego dziennika (to, co wpiszesz od razu, zanim dziennik pojawi się na ekranie, zostaje zachowane — tak samo pierwsze litery po „Zacznij pisać” we wprowadzeniu), nowa strona otwiera się z kursorem w środku, a na pustej notatce **Enter** daje jej pierwszy wiersz.
+Klawiatura nigdy nie utyka: **Ctrl+J** stawia kursor na końcu dzisiejszego dziennika, nowa strona otwiera się z kursorem w środku, a na pustej notatce **Enter** daje jej pierwszy wiersz.
 
 ## Karty, podział widoku i okna
 Kilka stron może być otwartych naraz, każda w swojej karcie. Każda karta ma własną historię (wstecz / dalej) i pamięta, gdzie strona była przewinięta. Karty zapamiętują się osobno dla każdego notatnika na tym urządzeniu i wracają po ponownym uruchomieniu.

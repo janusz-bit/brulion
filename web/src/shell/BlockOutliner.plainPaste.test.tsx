@@ -4,6 +4,7 @@
 // would then read back as another list. Ordinary one-line text, code blocks and pictures stay
 // the browser's.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BrulionClient,
@@ -27,7 +28,7 @@ const QA_LIST_LF = QA_LIST;
 
 function createRecordingClient(options: { failPasteMarkdown?: string } = {}) {
   const calls: Array<{ method: string; params: unknown }> = [];
-  /** While `held` is set the answers of `pasteMarkdown` wait for `release()`. */
+  /** While `held` is set the answers to a paste wait for `release()`. */
   const gate = { held: false, waiting: [] as Array<() => void> };
   const release = () => {
     gate.held = false;
@@ -50,7 +51,9 @@ function createRecordingClient(options: { failPasteMarkdown?: string } = {}) {
       if (
         gate.held &&
         method === 'editor.command' &&
-        (params as RpcParams<'editor.command'>).command.type === 'pasteMarkdown'
+        ['pasteMarkdown', 'appendBlock'].includes(
+          (params as RpcParams<'editor.command'>).command.type,
+        )
       ) {
         await new Promise<void>((go) => gate.waiting.push(go));
       }
@@ -327,7 +330,7 @@ describe('plain-text paste with block structure', () => {
           block={{ id: 'blk-code', indent: 0, text: '```js\nlet a = 1;\n```', kind: 'code' }}
           editable
           isFocused
-          onPasteMarkdown={async () => ({ saved: 'x' })}
+          onPasteMarkdown={async () => 'x'}
         />,
       );
       const input = document.querySelector<HTMLTextAreaElement>('textarea[data-block-input]')!;
@@ -341,7 +344,7 @@ describe('plain-text paste with block structure', () => {
           block={{ id: 'blk-table', indent: 0, text: '| a | b |\n|---|---|', kind: 'table' }}
           editable
           isFocused
-          onPasteMarkdown={async () => ({ saved: 'x' })}
+          onPasteMarkdown={async () => 'x'}
         />,
       );
       const input = document.querySelector<HTMLTextAreaElement>('textarea[data-block-input]')!;
@@ -349,7 +352,7 @@ describe('plain-text paste with block structure', () => {
     });
   });
 
-  describe('the clipboard fallback of Ctrl+Shift+V (N5)', () => {
+  describe('the clipboard fallback of Ctrl+Shift+V', () => {
     const CRLF_LIST = '- Element pierwszy\r\n  - Element zagnieżdżony żółw\r\n- Element trzeci';
 
     it('goes through the block rules in a block, never "- - a"', async () => {
@@ -395,46 +398,86 @@ describe('plain-text paste with block structure', () => {
     });
   });
 
-  describe('typing while the paste is on its way (N6)', () => {
-    it('keeps what was typed: after the paste where the caret goes, never written over, never lost', async () => {
+  describe('typing while the paste is on its way', () => {
+    const settle = () => act(() => new Promise<void>((done) => setTimeout(done, 20)));
+
+    it('the field takes no key until the answer, and the caret is behind the paste then', async () => {
       const { calls, container, gate, release } = await mount(PAGE_SOURCE);
-      const { input } = edit(container, '');
+      const { input } = edit(container, 'Tekst wokół', 5);
       gate.held = true;
-      paste(input, plain(QA_LIST));
-      // The shell has not answered: the person types on.
-      act(() => {
-        for (const key of ['ż', 'ó', 'ł']) fireEvent.keyDown(input, { key });
-      });
-      expect(input.value).toBe('');
-      await act(async () => {
-        release();
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      });
-      await waitFor(() => expect(texts()).toContain('Element trzeci'));
-      // Typed into the block the caret went to, behind the pasted text.
-      await waitFor(() =>
-        expect((document.activeElement as HTMLTextAreaElement).value).toBe('Element trzeciżół'),
-      );
-      expect(commands(calls).filter((c) => c.type === 'updateBlock')).toEqual([]);
+      paste(input, plain('- raz\n- dwa'));
+      await userEvent.keyboard('żół{Backspace}{Enter}');
+      expect(input).toHaveAttribute('readonly');
+      expect(input.value).toBe('Tekst wokół');
+      // A second paste is not taken either.
+      paste(input, plain('- trzy\n- cztery'));
+      await act(async () => release());
+      await waitFor(() => expect(texts()).toContain('dwa wokół'));
+      expect(texts()).toContain('Tekstraz');
+      await waitFor(() => expect(document.activeElement).toHaveValue('dwa wokół'));
+      expect(document.activeElement).not.toHaveAttribute('readonly');
+      await userEvent.keyboard('!');
+      expect(document.activeElement).toHaveValue('dwa! wokół');
+      expect(commands(calls).map((c) => c.type)).toEqual(['pasteMarkdown']);
     });
 
-    it('one list item pasted into the same block: the typing goes behind it', async () => {
+    it('a paste that stays in the block leaves the field writable, the caret behind it', async () => {
       const { container, gate, release } = await mount(PAGE_SOURCE);
       const { input } = edit(container, '');
       gate.held = true;
       paste(input, plain('- Wiersz ze strzałką'));
-      act(() => {
-        for (const key of ['ą', 'ę']) fireEvent.keyDown(input, { key });
-      });
-      await act(async () => {
-        release();
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      });
-      await waitFor(() => expect(input.value).toBe('Wiersz ze strzałkąąę'));
+      await userEvent.keyboard('ąę');
+      await act(async () => release());
+      await waitFor(() => expect(input).not.toHaveAttribute('readonly'));
+      await userEvent.keyboard('!');
+      expect(input.value).toBe('Wiersz ze strzałką!');
+    });
+
+    it('a field left meanwhile: nothing is saved over the answer, and the caret stays where the person went', async () => {
+      const { calls, container, gate, release } = await mount(PAGE_SOURCE);
+      const { input } = edit(container, '');
+      gate.held = true;
+      paste(input, plain(QA_LIST));
+      const { input: other } = edit(container, 'Pierwszy');
+      await act(async () => release());
+      await waitFor(() => expect(texts()).toContain('Element trzeci'));
+      await settle();
+      expect(other).toHaveFocus();
+      expect(commands(calls).map((c) => c.type)).toEqual(['pasteMarkdown']);
+    });
+
+    it('a paste that fails leaves the pasted text in the field, writable', async () => {
+      const { container } = await mount(PAGE_SOURCE, { failPasteMarkdown: 'Dysk pełny' });
+      const { input } = edit(container, '');
+      paste(input, plain(QA_LIST));
+      await settle();
+      expect(input).not.toHaveAttribute('readonly');
+      await userEvent.keyboard('!');
+      expect(input.value).toBe(`${QA_LIST}!`);
+    });
+
+    it('in the add-a-block row: no key changes the row, and the paste is never saved twice', async () => {
+      const { calls, gate, release } = await mount(PAGE_SOURCE);
+      const before = shapes();
+      fireEvent.click(screen.getByTestId('outliner-append-trigger'));
+      const row = await screen.findByTestId<HTMLTextAreaElement>('outliner-append-input');
+      gate.held = true;
+      paste(row, plain('- raz\n- dwa'));
+      await userEvent.keyboard('xyz{Enter}');
+      expect(row).toHaveAttribute('readonly');
+      expect(row.value).toBe('- raz\n- dwa');
+      act(() => row.blur());
+      await act(async () => release());
+      expect(document.body).toHaveFocus();
+      await waitFor(() => expect(shapes()).toEqual([...before, 'raz', 'dwa']));
+      await settle();
+      expect(shapes()).toEqual([...before, 'raz', 'dwa']);
+      expect(commands(calls).map((c) => c.type)).toEqual(['appendBlock']);
+      expect(screen.queryByTestId('outliner-append-input')).toBeNull();
     });
   });
 
-  describe('a paste over 4 MiB (N9)', () => {
+  describe('a paste over 4 MiB', () => {
     it('is the browser’s, and the person is told', async () => {
       const { calls, container } = await mount(PAGE_SOURCE);
       const { input } = edit(container, '');

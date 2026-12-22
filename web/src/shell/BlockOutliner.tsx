@@ -217,6 +217,28 @@ interface QueuedVimKey {
   shift: boolean;
 }
 
+/** The Vim key of a `keydown` in `mode`; null when it is the field's or the app's. */
+function readVimKey(event: globalThis.KeyboardEvent, mode: string): QueuedVimKey | null {
+  const vimKey = mapKeyboardEventToVimKey(event, mode);
+  if (vimKey === null) return null;
+  const typed = classifySplitKey(event);
+  // AltGr is Control and Alt on Windows: the character it types is no chord.
+  const chord = typed?.type !== 'insert';
+  return {
+    vimKey,
+    typed,
+    ctrl: event.ctrlKey && chord,
+    alt: event.altKey && chord,
+    shift: event.shiftKey,
+  };
+}
+
+/** `:` opens the Ex command line and `/` the search in the status bar, in Normal and Visual mode. */
+function vimPromptOf({ vimKey, ctrl, alt }: QueuedVimKey): 'ex' | 'search' | null {
+  if (ctrl || alt || useAppStore.getState().vimMode.toLowerCase().includes('insert')) return null;
+  return vimKey === ':' ? 'ex' : vimKey === '/' ? 'search' : null;
+}
+
 /** A Vim key and the block, text and caret it is read with. */
 interface RunVimKeyArgs extends Omit<QueuedVimKey, 'typed'> {
   blockId: string;
@@ -224,7 +246,7 @@ interface RunVimKeyArgs extends Omit<QueuedVimKey, 'typed'> {
   caretOffset: number;
 }
 
-/** How long one Vim key may take, from the engine's answer to the caret in its block. */
+/** How long the engine and the commands of one Vim key may take, and then its caret. */
 const VIM_KEY_TIME_LIMIT_MS = 1_000;
 
 interface DragState {
@@ -405,6 +427,7 @@ export function BlockOutliner({
   const vimModeEnabled = useAppStore((s) => s.vimModeEnabled);
   const vimMode = useAppStore((s) => s.vimMode);
   const feedVimKey = useAppStore((s) => s.feedVimKey);
+  const resetVimMode = useAppStore((s) => s.resetVimMode);
   const openDrawingBoard = useAppStore((s) => s.openDrawingBoard);
   const openPage = useAppStore((s) => s.openPage);
   const navigate = useAppStore((s) => s.navigate);
@@ -962,7 +985,7 @@ export function BlockOutliner({
       to: number,
       markdown: string,
       plain?: boolean,
-    ): Promise<{ saved: string; focus?: { blockId: string; offset: number } } | null> => {
+    ): Promise<string | null> => {
       const base = draftBasesRef.current.get(blockId);
       let res: EditorStateResult | null;
       try {
@@ -987,11 +1010,12 @@ export function BlockOutliner({
         lastFlushedRef.current.set(blockId, saved);
       }
       if (res.draftKeptAs) sayDraftKeptBeside();
-      if (res.focus) {
+      // (Not when the person has gone to another field meanwhile.)
+      if (res.focus && document.activeElement?.getAttribute('data-block-input') === blockId) {
         setFocusedBlockId(res.focus.blockId);
         setPendingCaret({ blockId: res.focus.blockId, offset: res.focus.offset });
       }
-      return saved === null ? null : { saved, ...(res.focus ? { focus: res.focus } : {}) };
+      return saved;
     },
     [pageId, reportCommandError, runEditorCommand, sayDraftKeptBeside],
   );
@@ -2627,21 +2651,32 @@ export function BlockOutliner({
   // a character is typed into the field that has the keyboard then, everything else is the
   // engine's. A key is never read in a mode the engine did not confirm.
   //
-  // Anything unusual drops the keys that wait, for good: a click, a composition, the keyboard
-  // leaving the blocks, another page, the lock (`endVimRun`), or a key that takes longer than
-  // `VIM_KEY_TIME_LIMIT_MS`, gets no answer or fails (`failVimRun`).
+  // Anything unusual drops the keys that wait, for good. When the person chose another place — a
+  // click, a composition, another field, another page, the lock — the run just ends, and half a
+  // command (`d`, `2`) does not wait for its rest there (`leaveVimRun`). When a key was not carried out as pressed — no answer in
+  // `VIM_KEY_TIME_LIMIT_MS`, an error, a block with no field — the keys pressed next would be
+  // half a command, so the block also gives the keyboard up (`giveUpVimRun`).
   const vimRunRef = useRef({
     /** The run that goes on: one that was ended changes nothing more. */
     id: 0,
     busy: false,
-    /** The run whose answer of the engine is awaited (0: none): until then no mode is known. */
-    asking: 0,
+    /** The engine's answer that is awaited (null: none): until it is there no mode is known. */
+    answer: null as Promise<unknown> | null,
     queue: [] as QueuedVimKey[],
     /** The block the last key chose: the next one waits for its field to have the keyboard. */
     dest: null as string | null,
   });
   const pendingCaretRef = useRef(pendingCaret);
   pendingCaretRef.current = pendingCaret;
+
+  /** Gives the keyboard to `blockId`; `waitForVimFocus` tells when it is there. */
+  const chooseVimBlock = useCallback((blockId: string, offset: number) => {
+    vimRunRef.current.dest = blockId;
+    setFocusedBlockId(blockId);
+    // (At once, not with the next render: the block may be the one that has the keyboard.)
+    pendingCaretRef.current = { blockId, offset };
+    setPendingCaret(pendingCaretRef.current);
+  }, []);
 
   /** Ends the run: the keys that wait are dropped, what is still on its way moves nothing more. */
   const endVimRun = useCallback(() => {
@@ -2652,43 +2687,77 @@ export function BlockOutliner({
     run.dest = null;
   }, []);
 
-  /**
-   * Ends a run that failed. Nothing is known of the engine's mode, so the block gives the
-   * keyboard up (what is typed next goes nowhere, neither into a text nor to a command) and the
-   * next click starts in Normal mode. An answer that comes later is ignored.
-   */
-  const failVimRun = useCallback(() => {
+  /** The engine forgets half a command, the one an ignored answer may have begun too. */
+  const forgetVimCommand = useCallback((ignored = false) => {
+    const { vimCommandBuffer, vimMode: mode } = useAppStore.getState();
+    if (!vimCommandBuffer && !ignored) return;
+    const run = vimRunRef.current;
+    const answer = resetVimMode(mode.toLowerCase() === 'insert' ? 'insert' : 'normal').then(() => {
+      if (run.answer === answer) run.answer = null;
+    });
+    run.answer = answer;
+  }, [resetVimMode]);
+
+  /** Ends the run because the person went elsewhere. */
+  const leaveVimRun = useCallback(() => {
     endVimRun();
-    vimRunRef.current.asking = 0;
+    if (!vimRunRef.current.answer) forgetVimCommand();
+  }, [endVimRun, forgetVimCommand]);
+
+  /**
+   * Ends the run and takes the keyboard from the block: what is typed next goes nowhere, neither
+   * into a text nor to a command, until the person clicks a block.
+   */
+  const giveUpVimRun = useCallback(() => {
+    endVimRun();
     const field = document.activeElement;
     if (field instanceof HTMLElement && outlinerRootRef.current?.contains(field)) field.blur();
-    void useAppStore.getState().resetVimMode('normal');
   }, [endVimRun]);
+
+  /** Puts a key behind the ones that are on their way; false when it is not Vim's. */
+  const queueVimKey = useCallback((event: globalThis.KeyboardEvent): boolean => {
+    // Not known yet whether it is typing or a command.
+    const key = readVimKey(event, 'normal');
+    if (!key) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    vimRunRef.current.queue.push(key);
+    return true;
+  }, []);
 
   useEffect(() => {
     const onFocusIn = (event: globalThis.FocusEvent) => {
-      const own =
-        event.target instanceof Element &&
-        event.target.hasAttribute('data-block-input') &&
-        outlinerRootRef.current?.contains(event.target);
-      if (!own) endVimRun();
+      const el = event.target instanceof Element ? event.target : null;
+      const { dest } = vimRunRef.current;
+      const chosen =
+        dest !== null &&
+        el?.getAttribute('data-block-input') === dest &&
+        outlinerRootRef.current?.contains(el);
+      if (!chosen) leaveVimRun();
     };
-    window.addEventListener('pointerdown', endVimRun, true);
-    window.addEventListener('compositionstart', endVimRun, true);
+    // Between a block taken out and the next one no field has the keyboard for a moment: of
+    // `dddd` the third `d` would be lost there, and the fourth would wait for a motion.
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (vimRunRef.current.busy && event.target === document.body) queueVimKey(event);
+    };
+    window.addEventListener('pointerdown', leaveVimRun, true);
+    window.addEventListener('compositionstart', leaveVimRun, true);
     document.addEventListener('focusin', onFocusIn, true);
+    document.addEventListener('keydown', onKeyDown, true);
     const unsubscribe = useAppStore.subscribe((state) => {
-      if (state.lockStatus.locked) endVimRun();
+      if (state.lockStatus.locked) leaveVimRun();
     });
     return () => {
-      window.removeEventListener('pointerdown', endVimRun, true);
-      window.removeEventListener('compositionstart', endVimRun, true);
+      window.removeEventListener('pointerdown', leaveVimRun, true);
+      window.removeEventListener('compositionstart', leaveVimRun, true);
       document.removeEventListener('focusin', onFocusIn, true);
+      document.removeEventListener('keydown', onKeyDown, true);
       unsubscribe();
       // Another page, or none: what was asked for this one is over, its answer too.
       endVimRun();
-      vimRunRef.current.asking = 0;
+      forgetVimCommand(vimRunRef.current.answer !== null);
     };
-  }, [pageId, endVimRun]);
+  }, [pageId, endVimRun, forgetVimCommand, leaveVimRun, queueVimKey]);
 
   const runVimKey = useCallback(
     /**
@@ -2722,11 +2791,7 @@ export function BlockOutliner({
         const keep = shown.includes(blockId)
           ? blockId
           : (visibleEntries.find((e) => shown.includes(e.block.id))?.block.id ?? null);
-        if (keep) {
-          vimRunRef.current.dest = keep;
-          setFocusedBlockId(keep);
-          setPendingCaret({ blockId: keep, offset: Math.min(caretOffset, draft.length) });
-        }
+        if (keep) chooseVimBlock(keep, Math.min(caretOffset, draft.length));
         return true;
       }
 
@@ -2777,9 +2842,7 @@ export function BlockOutliner({
           const synced = saved.blocks.find((b) => b.id === target.id)?.text;
           if (synced !== undefined) draftBasesRef.current.set(target.id, synced);
           setBlockSyncVersions((prev) => ({ ...prev, [target.id]: (prev[target.id] ?? 0) + 1 }));
-          vimRunRef.current.dest = saved.draftKeptAs;
-          setFocusedBlockId(saved.draftKeptAs);
-          setPendingCaret({ blockId: saved.draftKeptAs, offset: text.length });
+          chooseVimBlock(saved.draftKeptAs, text.length);
           return false;
         };
         // What was typed in Insert mode, saved before the key's own change.
@@ -2975,18 +3038,15 @@ export function BlockOutliner({
 
         if (!isCurrent()) return false;
         const destId = createdDestBlockId ?? destBlock?.id;
-        if (destId) {
-          vimRunRef.current.dest = destId;
-          setFocusedBlockId(destId);
-          setPendingCaret({ blockId: destId, offset: res.column });
-        }
+        if (destId) chooseVimBlock(destId, res.column);
         return true;
       };
 
-      // The mode the last key left: the engine answered it before this one is read.
-      vimRunRef.current.asking = runId;
-      const isAwaited = () => vimRunRef.current.asking === runId;
-      const res = await feedVimKey(
+      // The mode the last key left: the engine answered it before this one is read. An answer
+      // nobody waits for any more (too late, another page) does not set the mode either.
+      const run = vimRunRef.current;
+      const isAwaited = () => run.answer === answer;
+      const answer: Promise<VimFeedResult | null> = feedVimKey(
         {
           text: fullText,
           line: visIdx,
@@ -2997,12 +3057,16 @@ export function BlockOutliner({
           alt: args.alt,
           shift: args.shift,
         },
-        isAwaited,
+        () => isAwaited(),
       );
+      run.answer = answer;
+      const res = await answer;
       if (!isAwaited()) return false;
       if (!res) throw new Error(t('vimKeyFailed'));
-      vimRunRef.current.asking = 0;
-      return isCurrent() ? apply(res) : false;
+      run.answer = null;
+      if (isCurrent()) return apply(res);
+      forgetVimCommand();
+      return false;
     },
     [
       vimVisualRange,
@@ -3014,6 +3078,8 @@ export function BlockOutliner({
       pageId,
       onVimCursorChange,
       sayDraftKeptBeside,
+      chooseVimBlock,
+      forgetVimCommand,
       zoomBlockId,
     ],
   );
@@ -3030,9 +3096,13 @@ export function BlockOutliner({
       : null;
   };
 
-  /** Waits until the keyboard is in the block the last key chose, its caret placed. */
+  /**
+   * Waits until the keyboard is in the block the last key chose, its caret placed. Some blocks
+   * have no text field (a table): the keys that wait are dropped then.
+   */
   const waitForVimFocus = async (runId: number): Promise<boolean> => {
-    while (vimRunRef.current.id === runId) {
+    const until = Date.now() + VIM_KEY_TIME_LIMIT_MS;
+    while (vimRunRef.current.id === runId && Date.now() < until) {
       const dest = vimRunRef.current.dest;
       const field = focusedBlockField();
       if (!dest) return field !== null;
@@ -3042,17 +3112,11 @@ export function BlockOutliner({
     return false;
   };
 
-  /** `:` opens the Ex command line and `/` the search in the status bar, in Normal and Visual mode. */
-  const vimPromptOf = (vimKey: string, ctrl: boolean, alt: boolean): 'ex' | 'search' | null => {
-    if (ctrl || alt || useAppStore.getState().vimMode.toLowerCase().includes('insert')) return null;
-    return vimKey === ':' ? 'ex' : vimKey === '/' ? 'search' : null;
-  };
-
   /** One key that waited, read in the field that has the keyboard now and in the engine's mode. */
   const runQueuedVimKey = async (item: QueuedVimKey, runId: number): Promise<boolean> => {
     const field = focusedBlockField();
     if (!field) return false;
-    const prompt = vimPromptOf(item.vimKey, item.ctrl, item.alt);
+    const prompt = vimPromptOf(item);
     if (prompt) {
       onRequestVimPrompt?.(prompt);
       return false;
@@ -3086,38 +3150,55 @@ export function BlockOutliner({
     );
   };
 
-  /** Handles `first` and then the keys that waited, one at a time (see the section's comment). */
-  const runVimKeys = async (first: RunVimKeyArgs) => {
+  /**
+   * Handles `first` and then the keys that waited, one at a time (see the section's comment).
+   * Without `first` (keys pressed after a click, say, while the answer to the key before it is
+   * still awaited) that answer is waited for: it says the mode they are read in.
+   */
+  const runVimKeys = async (first: RunVimKeyArgs | null) => {
     const run = vimRunRef.current;
     const runId = run.id;
-    let step: (() => Promise<boolean>) | null = () => runVimKeyRef.current(first, runId);
+    let step: (() => Promise<boolean>) | null = async () => {
+      if (first) return runVimKeyRef.current(first, runId);
+      while (run.answer) {
+        const { answer } = run;
+        await answer;
+        // Still awaited by the key it was for: it failed.
+        if (run.answer === answer) return false;
+      }
+      return true;
+    };
     while (step) {
       run.dest = null;
       let timer = 0;
       const tooLate = new Promise<never>((_, reject) => {
         timer = window.setTimeout(() => reject(new Error(t('vimKeyFailed'))), VIM_KEY_TIME_LIMIT_MS);
       });
+      let done = false;
       try {
-        const goOn = await Promise.race([
-          step().then((ok) => ok && waitForVimFocus(runId)),
-          tooLate,
-        ]);
-        if (run.id !== runId) return;
-        if (!goOn) {
-          endVimRun();
-          return;
-        }
+        done = await Promise.race([step(), tooLate]);
       } catch (err) {
-        if (run.id === runId || run.asking === runId) failVimRun();
         reportCommandError(err);
+        // Nothing is known of the engine's mode: the next click starts in Normal mode.
+        if (run.id === runId || run.answer) {
+          giveUpVimRun();
+          run.answer = null;
+          void resetVimMode('normal');
+        }
         return;
       } finally {
         window.clearTimeout(timer);
       }
+      done = done && (await waitForVimFocus(runId));
+      if (run.id !== runId) return;
       const item = run.queue.shift();
+      if (item && !done) {
+        giveUpVimRun();
+        return;
+      }
       step = item ? () => runQueuedVimKey(item, runId) : null;
     }
-    run.busy = false;
+    endVimRun();
   };
   const runVimKeysRef = useRef(runVimKeys);
   runVimKeysRef.current = runVimKeys;
@@ -3131,32 +3212,19 @@ export function BlockOutliner({
     ): boolean => {
       if (!vimModeEnabled) return false;
       const run = vimRunRef.current;
-      const waits = run.busy || run.asking !== 0;
-      const vimKey = mapKeyboardEventToVimKey(
-        event,
-        // While a key is on its way it is not known whether this one is typing or a command.
-        waits ? 'normal' : useAppStore.getState().vimMode.toLowerCase(),
-      );
-      if (vimKey === null) return false;
-      if (!waits && !visibleEntries.some((e) => e.block.id === blockId)) return false;
+      if (run.busy || run.answer) {
+        const queued = queueVimKey(event.nativeEvent);
+        if (queued && !run.busy) {
+          run.busy = true;
+          void runVimKeysRef.current(null);
+        }
+        return queued;
+      }
+      const key = readVimKey(event.nativeEvent, useAppStore.getState().vimMode.toLowerCase());
+      if (!key || !visibleEntries.some((e) => e.block.id === blockId)) return false;
       event.preventDefault();
       event.stopPropagation();
-      const typed = classifySplitKey(event.nativeEvent);
-      // AltGr is Control and Alt on Windows: the character it types is no chord.
-      const isCharacter = typed?.type === 'insert';
-      const key: QueuedVimKey = {
-        vimKey,
-        typed,
-        ctrl: event.ctrlKey && !isCharacter,
-        alt: event.altKey && !isCharacter,
-        shift: event.shiftKey,
-      };
-      if (waits) {
-        // (After a click, say, the run is over but the engine has not said its mode: dropped.)
-        if (run.busy) run.queue.push(key);
-        return true;
-      }
-      const prompt = vimPromptOf(vimKey, key.ctrl, key.alt);
+      const prompt = vimPromptOf(key);
       if (prompt) {
         onRequestVimPrompt?.(prompt);
         return true;
@@ -3165,7 +3233,7 @@ export function BlockOutliner({
       void runVimKeysRef.current({ ...key, blockId, draft, caretOffset });
       return true;
     },
-    [vimModeEnabled, visibleEntries, onRequestVimPrompt],
+    [vimModeEnabled, visibleEntries, onRequestVimPrompt, queueVimKey],
   );
 
   // ── Append ghost block autocomplete ────────────────────────────────────────
@@ -4235,8 +4303,10 @@ export function BlockOutliner({
         // Nothing was added: the row keeps its text.
         return;
       }
-      // The row's text is in the block now (it was read-only meanwhile): the row empties.
-      if (document.activeElement === appendTextareaRef.current) {
+      // The row's text is in the block now (it was read-only meanwhile): the row empties, and
+      // the caret goes to the block unless the person has gone to another field.
+      const stillHere = document.activeElement === appendTextareaRef.current;
+      if (stillHere) {
         skipAppendBlurCommitRef.current = true;
         appendTextareaRef.current?.blur();
       }
@@ -4244,8 +4314,10 @@ export function BlockOutliner({
       setAppendCaret(0);
       setAppendIsTask(false);
       setAppendActive(false);
-      setFocusedBlockId(focus.blockId);
-      setPendingCaret(focus);
+      if (stillHere) {
+        setFocusedBlockId(focus.blockId);
+        setPendingCaret(focus);
+      }
     } catch (err) {
       reportCommandError(err);
     } finally {
