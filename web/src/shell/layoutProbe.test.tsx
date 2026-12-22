@@ -655,3 +655,71 @@ describe('visually hidden text', () => {
     expect(ofKind(health.findings, 'contrast').map((f) => f.objectName)).toEqual(['visible']);
   });
 });
+
+describe('a control drawn small whose touch area is larger', () => {
+  /** jsdom hit-tests nothing: the areas here are what `elementFromPoint` answers, topmost first. */
+  function mockHits(areas: ReadonlyArray<readonly [string, number, number, number, number]>): void {
+    document.elementFromPoint = (x: number, y: number) => {
+      const found = areas.find(
+        ([, left, top, width, height]) => x >= left && x < left + width && y >= top && y < top + height,
+      );
+      return found ? document.querySelector(`[data-testid="${found[0]}"]`) : document.body;
+    };
+  }
+
+  function phone(html: string): void {
+    document.documentElement.setAttribute('data-mobile-shell', 'true');
+    mockViewport(360, 800);
+    mount(html);
+  }
+
+  const small = () => ofKind(collectLayoutHealth().findings, 'target-size').map((f) => f.objectName);
+
+  afterEach(() => {
+    Reflect.deleteProperty(document, 'elementFromPoint');
+  });
+
+  it('passes when a hit test finds it on the whole 44 px square', () => {
+    phone('<button data-testid="x">×</button>');
+    setRect(document.querySelector('[data-testid="x"]')!, 100, 100, 20, 20);
+    mockHits([['x', 88, 88, 44, 44]]);
+    expect(small()).toEqual([]);
+  });
+
+  it('fails when a corner of the square is not its own', () => {
+    phone('<button data-testid="x">×</button>');
+    setRect(document.querySelector('[data-testid="x"]')!, 100, 100, 20, 20);
+    mockHits([['x', 88, 92, 44, 36]]);
+    expect(small()).toEqual(['x']);
+  });
+
+  it("fails when another control's area reaches into the square", () => {
+    phone('<button data-testid="x">×</button><button data-testid="y">Żółw</button>');
+    setRect(document.querySelector('[data-testid="x"]')!, 100, 100, 20, 20);
+    setRect(document.querySelector('[data-testid="y"]')!, 125, 88, 60, 44);
+    // The small one is drawn on top of its neighbour's left edge.
+    mockHits([
+      ['x', 88, 88, 44, 44],
+      ['y', 125, 88, 60, 44],
+    ]);
+    expect(small()).toEqual(['x']);
+  });
+
+  it('does not judge a control that something covers: no finger reaches it', () => {
+    phone('<button data-testid="x">×</button><div data-testid="veil"></div>');
+    setRect(document.querySelector('[data-testid="x"]')!, 100, 100, 20, 20);
+    mockHits([['veil', 0, 0, 360, 800]]);
+    expect(small()).toEqual([]);
+  });
+
+  it('does not count a neighbour that something else covers', () => {
+    phone('<button data-testid="x">×</button><button data-testid="y">Żółw</button><div data-testid="veil"></div>');
+    setRect(document.querySelector('[data-testid="x"]')!, 100, 100, 20, 20);
+    setRect(document.querySelector('[data-testid="y"]')!, 125, 88, 60, 44);
+    mockHits([
+      ['x', 88, 88, 44, 44],
+      ['veil', 120, 0, 240, 800],
+    ]);
+    expect(small()).toEqual([]);
+  });
+});

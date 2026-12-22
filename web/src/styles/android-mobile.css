@@ -1313,6 +1313,174 @@ input[type='search']::-webkit-search-decoration {
   margin: -8px 0 -8px -10px;
 }
 
+/* ---- Controls drawn small: the finger's area grows, the control does not --------------------
+   A centred, unpainted 44 px square around the control (never smaller than the control itself).
+   Where two such squares would meet, the rules below move the controls apart: two targets never
+   share an area (the layout probe fails both ways; docs/TAURI.md "Layout-health probe"). */
+:root[data-mobile-shell='true']
+  :is(
+    .pdf-preview-zoom-chip,
+    .ext-tabs__btn,
+    .tasks-active-filters__remove,
+    .start-recent-row__remove,
+    .intro-accent-btn,
+    .ai-report__preview > summary,
+    .sq-chip__x,
+    .inspector-stack__clear,
+    .inspector-stack__tag,
+    .task-state-badge,
+    .comment-action-btn,
+    .comment-card__block
+  ) {
+  position: relative;
+}
+
+:root[data-mobile-shell='true']
+  :is(
+    .pdf-preview-zoom-chip,
+    .ext-tabs__btn,
+    .tasks-active-filters__remove,
+    .start-recent-row__remove,
+    .intro-accent-btn,
+    .ai-report__preview > summary,
+    .sq-chip__x,
+    .inspector-stack__clear,
+    .inspector-stack__tag,
+    .task-state-badge,
+    .comment-action-btn,
+    .comment-card__block
+  )::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, var(--brulion-touch-target));
+  height: max(100%, var(--brulion-touch-target));
+  transform: translate(-50%, -50%);
+}
+
+/* The PDF preview's zoom steps stand side by side: each is as wide as its area. */
+:root[data-mobile-shell='true'] .pdf-preview-zoom-chip,
+:root[data-mobile-shell='true'] .ai-model-preset,
+:root[data-mobile-shell='true'] .inspector-stack__tag {
+  min-width: var(--brulion-touch-target);
+}
+
+/* What wraps keeps its rows a target apart. */
+:root[data-mobile-shell='true'] .tasks-active-filters {
+  row-gap: var(--brulion-space-5);
+}
+
+:root[data-mobile-shell='true'] .ext-tabs {
+  row-gap: var(--brulion-space-4);
+}
+
+/* Fields are 44 px on a phone, as `.b-field` is. */
+:root[data-mobile-shell='true'] .folder-modal__input,
+:root[data-mobile-shell='true'] .ext-select {
+  min-height: var(--brulion-touch-target);
+}
+
+/* 32 px circles whose middles are 44 px apart. */
+:root[data-mobile-shell='true'] .intro-accent-circles {
+  gap: var(--brulion-space-3);
+}
+
+:root[data-mobile-shell='true'] .ai-report__checks {
+  gap: 0;
+}
+
+:root[data-mobile-shell='true'] .ai-report__checks .sp-check {
+  min-height: var(--brulion-touch-target);
+}
+
+/* A query's chips scroll sideways, whole; they are not squeezed into each other. */
+:root[data-mobile-shell='true'] .bv-query__chips {
+  gap: var(--brulion-space-2);
+}
+
+:root[data-mobile-shell='true'] .bv-query__chips > * {
+  flex-shrink: 0;
+}
+
+/* The inspector's stack: a card's head is a row of targets. */
+:root[data-mobile-shell='true'] .inspector-stack__header {
+  min-height: var(--brulion-touch-target);
+}
+
+:root[data-mobile-shell='true'] .inspector-stack__card-head {
+  gap: 0;
+  padding-block: 0;
+  padding-inline: 0 var(--brulion-space-1);
+}
+
+:root[data-mobile-shell='true'] .inspector-stack__toggle,
+:root[data-mobile-shell='true'] .inspector-stack__action {
+  width: var(--brulion-touch-target);
+  height: var(--brulion-touch-target);
+}
+
+:root[data-mobile-shell='true'] .inspector-stack__title {
+  min-height: var(--brulion-touch-target);
+}
+
+:root[data-mobile-shell='true'] .inspector-stack__tags {
+  gap: calc(var(--brulion-touch-target) - var(--brulion-space-4)) var(--brulion-space-2);
+  margin-block: var(--brulion-space-2);
+}
+
+/* The block's name is cut with an ellipsis, so it grows by its padding (which is not painted). */
+:root[data-mobile-shell='true'] .comments-panel__block-link {
+  margin-block: -13px;
+  padding-block: 13px;
+}
+
+/* A comment's actions and the block a new one is about, apart from each other and the fields. */
+:root[data-mobile-shell='true'] .comment-card__actions {
+  column-gap: var(--brulion-space-3);
+}
+
+:root[data-mobile-shell='true'] .comments-panel__target {
+  min-height: var(--brulion-touch-target);
+}
+
+:root[data-mobile-shell='true'] .ofm-lightbox__toolbar .ofm-lightbox__btn {
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+}
+
+/* A row with a state's name is tall enough for that name's area to stay inside it. */
+:root[data-mobile-shell='true'] .block-row .block-body:has(.task-state-badge) {
+  padding-block: 7px;
+}
+
+/* A one-line block is written in from anywhere nearer to it than to its neighbour: its text takes
+   the row's padding (3 px) and half the gap to the next row (3 px) without moving. */
+:root[data-mobile-shell='true'] .block-content--clickable {
+  margin-block: -6px;
+  padding-block: 6px;
+}
+
+:root[data-mobile-shell='true']
+  .block-body:has(.task-state-badge)
+  .block-content--clickable {
+  margin-block: -10px;
+  padding-block: 10px;
+}
+
+/* The report dialog's parts are a column inside the sheet, so its body scrolls and its buttons
+   stay in the window. */
+:root[data-mobile-shell='true'] .ai-report > [role='presentation'] {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+:root[data-mobile-shell='true'] .ai-report__body {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
 /* Hide bulky desktop scrollbars on phone / Android WebView */
 :root[data-mobile-shell='true'] .shell-sheet,
 :root[data-mobile-shell='true'] .mobile-drawer__scroll,

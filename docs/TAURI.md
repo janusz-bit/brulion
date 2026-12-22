@@ -1290,7 +1290,7 @@ not carry. Besides the older geometry (`overflow`, `overflowing`, `renderError`,
 | Kind | Rule | Runs |
 |---|---|---|
 | `contrast` | text ≥ 4.5:1, large text (24 px, or 18.66 px bold) ≥ 3:1; the background is resolved through transparent ancestors, a gradient/image/filter is counted as `unmeasured`, never passed | always |
-| `target-size` | an interactive target ≥ 44 px (`--brulion-touch-target` when the stylesheet defines it) | phone shell (`data-mobile-shell="true"`) |
+| `target-size` | an interactive target ≥ 44 px (`--brulion-touch-target` when the stylesheet defines it): the box it is drawn in; a smaller one passes only when a hit test finds it (padding, a `::after`) at the corners and edge middles of a 44 px square around its middle and no other control's area reaches into that square. A control that something covers whole (a dialog, a drawer) is not judged while it is covered | phone shell (`data-mobile-shell="true"`) |
 | `focus-lost` | the focus did not return when an overlay closed (a `focusin` + `MutationObserver` tracker started by the first remote-control request or the Android sweep; it hooks nothing in `overlayStack.ts`) | always, once tracking runs |
 | `hover-only` | a control a stylesheet reveals on `:hover` alone | phone shell, or where `(hover: none)` |
 | `placeholder` | visible text, `aria-label`, `title`, `placeholder` or `alt` still holding `{name}` | always |

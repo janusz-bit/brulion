@@ -11,7 +11,8 @@
  *  - `contrast`    — text ≥ 4.5:1, large text ≥ 3:1 (the background is resolved through the
  *                    transparent ancestors; what cannot be resolved is counted, never passed);
  *  - `target-size` — an interactive target under the touch-target size at phone width
- *                    (`data-mobile-shell="true"`);
+ *                    (`data-mobile-shell="true"`): the box it is drawn in, or else the area a hit
+ *                    test finds it on;
  *  - `focus-lost`  — the focus did not come back when an overlay closed (`focusReturnTracker.ts`);
  *  - `hover-only`  — a control a stylesheet shows on `:hover` alone, on a screen without hover;
  *  - `placeholder` — visible text that still holds a `{placeholder}`.
@@ -561,46 +562,127 @@ function isInlineLink(el: Element): boolean {
   return hasSurroundingText(proseHost, el);
 }
 
-/** The box a finger meets: a checkbox's label, not the box inside it. */
-function targetBox(el: Element): DOMRect {
+/** What a finger meets: a checkbox's label, not the box inside it. */
+function targetElement(el: Element): Element {
   if (el instanceof HTMLInputElement && ['checkbox', 'radio', 'file'].includes(el.type)) {
     const label = el.labels?.[0] ?? el.closest('label');
     if (label) {
       const own = el.getBoundingClientRect();
       const around = label.getBoundingClientRect();
       if (around.width * around.height > own.width * own.height) {
-        return around;
+        return label;
       }
     }
   }
-  return el.getBoundingClientRect();
+  return el;
+}
+
+interface Area {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** The box, widened around its middle to at least `px` in each direction. */
+function claimedArea(box: DOMRect, px: number): Area {
+  const x = box.left + box.width / 2;
+  const y = box.top + box.height / 2;
+  const halfWidth = Math.max(box.width, px) / 2;
+  const halfHeight = Math.max(box.height, px) / 2;
+  return { left: x - halfWidth, top: y - halfHeight, right: x + halfWidth, bottom: y + halfHeight };
+}
+
+/**
+ * Whether a finger can reach the control at all: a hit test finds it at its middle or at the middle
+ * of one of its edges. What a dialog or a drawer covers is not a target while it is open.
+ */
+function isReachable(target: Element, box: DOMRect): boolean {
+  if (!hasLayout() || typeof document.elementFromPoint !== 'function') {
+    return true;
+  }
+  const x = box.left + box.width / 2;
+  const y = box.top + box.height / 2;
+  return [
+    [x, y],
+    [box.left + 1, y],
+    [box.right - 1, y],
+    [x, box.top + 1],
+    [x, box.bottom - 1],
+  ].some(([column, row]) => {
+    const hit = document.elementFromPoint(column!, row!);
+    return hit !== null && target.contains(hit);
+  });
+}
+
+/**
+ * Whether a control drawn under `px` still gives a finger that much: a hit test at the corners and
+ * edge middles of a `px` square around its middle finds it (its `::after`, say), and no other
+ * control's area reaches into the square — two targets never share one.
+ */
+function hasHitArea(target: Element, box: DOMRect, px: number, others: readonly Element[]): boolean {
+  if (!hasLayout() || typeof document.elementFromPoint !== 'function') {
+    return false;
+  }
+  const x = box.left + box.width / 2;
+  const y = box.top + box.height / 2;
+  // Engines hit-test whole pixels: the first, the middle and the last one inside the square.
+  const along = (middle: number) => [
+    Math.ceil(middle - px / 2),
+    Math.floor(middle),
+    Math.floor(middle + px / 2) - 1,
+  ];
+  const rows = along(y);
+  const owned = along(x).every((column) =>
+    rows.every((row) => {
+      const hit = document.elementFromPoint(column, row);
+      return hit !== null && target.contains(hit);
+    }),
+  );
+  if (!owned) {
+    return false;
+  }
+  return others.every((other) => {
+    if (target.contains(other) || other.contains(target)) {
+      return true;
+    }
+    const rect = other.getBoundingClientRect();
+    const area = claimedArea(rect, px);
+    const shared =
+      Math.min(x + px / 2, area.right) - Math.max(x - px / 2, area.left) > 1 &&
+      Math.min(y + px / 2, area.bottom) - Math.max(y - px / 2, area.top) > 1;
+    return !shared || !isReachable(other, rect);
+  });
 }
 
 function checkTargets(ctx: Context): { scanned: number } {
   const { px } = touchTargetPx();
   const visuallyHidden = new Map<Element, boolean>();
-  let scanned = 0;
-  for (const el of document.querySelectorAll(INTERACTIVE_SELECTOR)) {
+  const controls = Array.from(document.querySelectorAll(INTERACTIVE_SELECTOR)).filter(
+    (el) =>
+      el.closest(NOT_ENABLED_SELECTOR) === null &&
+      isSeen(el, visuallyHidden) &&
+      onScreen(el) &&
+      window.getComputedStyle(el).pointerEvents !== 'none' &&
+      !isInlineLink(el),
+  );
+  const targets = controls.map(targetElement);
+  controls.forEach((el, index) => {
+    const target = targets[index]!;
+    const box = target.getBoundingClientRect();
     if (
-      el.closest(NOT_ENABLED_SELECTOR) !== null ||
-      !isSeen(el, visuallyHidden) ||
-      !onScreen(el) ||
-      window.getComputedStyle(el).pointerEvents === 'none' ||
-      isInlineLink(el)
+      targetTooSmall(box.width, box.height, px) &&
+      isReachable(target, box) &&
+      !hasHitArea(target, box, px, targets)
     ) {
-      continue;
-    }
-    scanned += 1;
-    const box = targetBox(el);
-    if (targetTooSmall(box.width, box.height, px)) {
       addFinding(ctx, 'target-size', el, {
         width: round(box.width, 1),
         height: round(box.height, 1),
         min: px,
       });
     }
-  }
-  return { scanned };
+  });
+  return { scanned: controls.length };
 }
 
 // ---- Hover-only controls -------------------------------------------------------------------------
