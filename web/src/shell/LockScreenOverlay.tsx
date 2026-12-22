@@ -4,6 +4,7 @@ import { Button, Chip } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { authenticateAndroidBiometric, isAndroidDeviceSecure } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { useOverlay } from './overlayStack';
 
 type BiometricState =
   | 'idle'
@@ -35,6 +36,7 @@ export function LockScreenOverlay() {
 
   const inputRef = useRef<HTMLInputElement>(null);
   const bioBtnRef = useRef<HTMLButtonElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
   const prevLockedRef = useRef<boolean>(false);
   const autoPromptedRef = useRef<boolean>(false);
   const inFlightRef = useRef<boolean>(false);
@@ -78,6 +80,42 @@ export function LockScreenOverlay() {
       setBioState('idle');
     }
   }, [lockStatus.locked, lockStatus.retryAfterMs]);
+
+  // The lock is a blocking overlay: what asks `hasBlockingOverlay()` (a field that would take the
+  // focus later, a shortcut) holds back, Esc goes nowhere behind it, and Tab stays on it.
+  useOverlay(lockStatus.locked, {
+    blocking: true,
+    onEscape: () => true,
+    onTab: (event) => {
+      const root = overlayRef.current;
+      if (!root) return;
+      const items = Array.from(
+        root.querySelectorAll<HTMLElement>('input:not([disabled]), button:not([disabled])'),
+      );
+      if (items.length === 0) return;
+      const at = items.indexOf(document.activeElement as HTMLElement);
+      const next = event.shiftKey
+        ? items[at <= 0 ? items.length - 1 : at - 1]
+        : items[at < 0 || at === items.length - 1 ? 0 : at + 1];
+      event.preventDefault();
+      next?.focus();
+    },
+  });
+
+  // Nothing behind the lock takes the keyboard, whoever asks: a field that does (a view that
+  // loaded, an answer of the shell) gives it back at once, before a key can reach it.
+  useEffect(() => {
+    if (!lockStatus.locked) return;
+    const onFocusIn = (event: FocusEvent) => {
+      const root = overlayRef.current;
+      const target = event.target;
+      if (!root || !(target instanceof Node) || root.contains(target)) return;
+      const input = inputRef.current && !inputRef.current.disabled ? inputRef.current : null;
+      (input ?? bioBtnRef.current ?? root).focus();
+    };
+    document.addEventListener('focusin', onFocusIn, true);
+    return () => document.removeEventListener('focusin', onFocusIn, true);
+  }, [lockStatus.locked]);
 
   // Initial focus: biometric button when available (prevents IME popping under system prompt), else PIN input.
   useEffect(() => {
@@ -228,6 +266,8 @@ export function LockScreenOverlay() {
 
   return (
     <div
+      ref={overlayRef}
+      tabIndex={-1}
       className="lock-overlay"
       role="dialog"
       aria-modal="true"

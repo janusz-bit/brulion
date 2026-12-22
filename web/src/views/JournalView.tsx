@@ -6,15 +6,8 @@ import { normalizeRpcError, type MarginTick } from '@/rpc';
 import { resolveNoteAssetUrl } from '@/shell/assetUrls';
 import { BlockOutliner, type BlockOutlinerImageHandle } from '@/shell/BlockOutliner';
 import { collectLightboxGallery, ImageLightbox, type LightboxImageItem } from '@/shell/OfmBlocks';
-import { hasBlockingOverlay } from '@/shell/overlayStack';
 import { markdownToPreviewText } from '@/shell/plainText';
-import {
-  armTypeAhead,
-  deliverTypeAhead,
-  disarmTypeAhead,
-  isEditableElement,
-} from '@/shell/typeAhead';
-import { keysAreSafe } from '@/shell/typeAheadSafety';
+import { mayTakeFocus } from '@/shell/focusGuard';
 import { useAppStore } from '@/store/appStore';
 import { JournalDaySource } from './JournalDaySource';
 import { useJournalRichBlocks } from './journalRichBlocks';
@@ -60,57 +53,61 @@ let pendingJournalTodayFocusUntil = 0;
 let pendingJournalTodayEditable = false;
 /** Counts requests, so that each one opens today's add-a-block field once. */
 let journalTodayFocusRequestId = 0;
+/** What had the focus when the request was made (a shortcut pressed in a search field). */
+let requestOrigin: Element | null = null;
+/** Stops listening for what ends a request (a click, Esc, the lock, another view…). */
+let stopWatchingRequest: (() => void) | null = null;
 
 function hasPendingJournalTodayFocus(): boolean {
   if (pendingJournalTodayFocusUntil === 0) return false;
   if (Date.now() > pendingJournalTodayFocusUntil) {
-    pendingJournalTodayFocusUntil = 0;
+    cancelJournalTodayFocus();
     return false;
   }
   return true;
 }
 
-/** The fields of today's day: where a request for the caret ends up. */
-const isInTodaySection = (el: Element) => el.closest('[data-testid="journal-day-today"]') !== null;
-
-/**
- * Whether the keyboard is still the waiting journal's alone, which is the only time the keys
- * typed ahead are held (`keysAreSafe`; the setup's own window does not count while it asks).
- */
-function journalKeysAreSafe(): boolean {
-  return keysAreSafe(isInTodaySection, { ownWindow: '[data-testid="intro-view"]' });
+/** Gives up a request for today's field, for good. */
+export function cancelJournalTodayFocus(): void {
+  pendingJournalTodayFocusUntil = 0;
+  requestOrigin = null;
+  stopWatchingRequest?.();
+  stopWatchingRequest = null;
 }
 
-/** Ends the wait of the keys typed ahead when the lock comes, or the view or notebook changes. */
-function watchJournalKeyboard(end: () => void): () => void {
-  let seenJournal = useAppStore.getState().activeDestination === 'journal';
+/**
+ * Ends the request when the person does something else before the journal is there: a click,
+ * Esc, the window left or hidden, the lock, another view or notebook. Nothing waits for these to
+ * pass: the request is over.
+ */
+function watchRequest(): () => void {
+  const end = () => cancelJournalTodayFocus();
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === 'Escape') end();
+  };
+  const onVisibility = () => {
+    if (document.visibilityState === 'hidden') end();
+  };
+  window.addEventListener('pointerdown', end, true);
+  window.addEventListener('keydown', onKeyDown, true);
+  window.addEventListener('blur', end);
+  document.addEventListener('visibilitychange', onVisibility);
   const startedAt = useAppStore.getState().activeDestination;
-  return useAppStore.subscribe((state, prev) => {
-    if (state.lockStatus.locked && !prev.lockStatus.locked) end();
-    else if (state.vaultPath !== prev.vaultPath) end();
+  let seenJournal = startedAt === 'journal';
+  const unsubscribe = useAppStore.subscribe((state, prev) => {
+    if (state.lockStatus.locked) end();
+    else if (state.vaultPath !== prev.vaultPath && prev.vaultPath !== null) end();
     else if (state.activeDestination !== prev.activeDestination) {
       if (state.activeDestination === 'journal') seenJournal = true;
       else if (seenJournal || state.activeDestination !== startedAt) end();
     }
   });
-}
-
-/** What had the focus when the request was made: a field it left for another is the person's choice. */
-let requestOrigin: Element | null = null;
-
-let stopWatchingUser: (() => void) | null = null;
-
-/** A click anywhere ends a request that is still waiting: the person chose a place. */
-function endRequestOnClick(): void {
-  stopWatchingUser?.();
-  const onPointerDown = () => {
-    pendingJournalTodayFocusUntil = 0;
-    stopWatchingUser?.();
-  };
-  window.addEventListener('pointerdown', onPointerDown, true);
-  stopWatchingUser = () => {
-    window.removeEventListener('pointerdown', onPointerDown, true);
-    stopWatchingUser = null;
+  return () => {
+    window.removeEventListener('pointerdown', end, true);
+    window.removeEventListener('keydown', onKeyDown, true);
+    window.removeEventListener('blur', end);
+    document.removeEventListener('visibilitychange', onVisibility);
+    unsubscribe();
   };
 }
 
@@ -119,31 +116,22 @@ function endRequestOnClick(): void {
  * journal stream is interactive. Without `editable` that is the add-a-block button (active
  * editor, append trigger, or empty-day block): no soft keyboard comes up on a phone for it.
  * With `editable` — a keyboard shortcut, so a keyboard is there — it is a field with a caret
- * (today's add-a-block field in Outline, its source in Source), and what is typed until the
- * field is there is kept and put into it.
+ * (today's add-a-block field in Outline, its source in Source). Nothing typed before the field
+ * is there is held for it: those keys are lost, as in any window that is still opening.
+ *
+ * The focus is placed only if `mayTakeFocus` allows it at that moment; a click, Esc, the lock,
+ * a window left, another view or notebook end the request for good (`watchRequest`).
  */
-export function requestJournalTodayFocus(options?: {
-  editable?: boolean;
-}): void {
+export function requestJournalTodayFocus(options?: { editable?: boolean }): void {
+  cancelJournalTodayFocus();
+  if (typeof window === 'undefined') return;
+  if (useAppStore.getState().lockStatus.locked) return;
   pendingJournalTodayFocusUntil = Date.now() + JOURNAL_TODAY_FOCUS_TTL_MS;
   pendingJournalTodayEditable = options?.editable === true;
-  requestOrigin = typeof document === 'undefined' ? null : document.activeElement;
+  requestOrigin = document.activeElement;
   journalTodayFocusRequestId += 1;
-  if (pendingJournalTodayEditable) {
-    armTypeAhead(isInTodaySection, {
-      isSafe: journalKeysAreSafe,
-      watch: watchJournalKeyboard,
-      onLanded: () => {
-        pendingJournalTodayFocusUntil = 0;
-      },
-    });
-  } else {
-    disarmTypeAhead();
-  }
-  if (typeof window !== 'undefined') {
-    endRequestOnClick();
-    window.dispatchEvent(new CustomEvent('brulion:focus-journal-today'));
-  }
+  stopWatchingRequest = watchRequest();
+  window.dispatchEvent(new CustomEvent('brulion:focus-journal-today'));
 }
 
 /**
@@ -157,13 +145,6 @@ export function journalFieldFocusWanted(): boolean {
   if (document.documentElement.dataset.mobileShell === 'true') return false;
   const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
   return !coarse;
-}
-
-/** Gives up a request for today's field: no keys are held back any more. */
-export function cancelJournalTodayFocus(): void {
-  pendingJournalTodayFocusUntil = 0;
-  stopWatchingUser?.();
-  disarmTypeAhead();
 }
 
 function splitDayHeading(heading: string): { weekday: string; dateText: string } {
@@ -262,10 +243,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
   const todayIso = days.find((d) => d.isToday)?.date;
 
   useEffect(() => {
-    const onFocusToday = () => {
-      pendingJournalTodayFocusUntil = Date.now() + JOURNAL_TODAY_FOCUS_TTL_MS;
-      setJournalFocusTick((n) => n + 1);
-    };
+    const onFocusToday = () => setJournalFocusTick((n) => n + 1);
     window.addEventListener('brulion:focus-journal-today', onFocusToday);
     return () => {
       window.removeEventListener('brulion:focus-journal-today', onFocusToday);
@@ -275,28 +253,17 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
   useEffect(() => {
     if (!hasPendingJournalTodayFocus() || introOpen || startScreenOpen) return;
     const attempt = () => {
-      if (hasBlockingOverlay()) {
-        pendingJournalTodayFocusUntil = 0;
-        disarmTypeAhead();
-        return;
-      }
-      // The person went to a field of their own meanwhile (a password, a search): not ours to take.
-      const held = document.activeElement;
-      if (
-        held &&
-        held !== requestOrigin &&
-        held !== document.body &&
-        isEditableElement(held) &&
-        !isInTodaySection(held)
-      ) {
-        pendingJournalTodayFocusUntil = 0;
-        disarmTypeAhead();
-        return;
-      }
       const stream = streamRef.current;
       if (!stream) return;
       const todaySection = stream.querySelector<HTMLElement>('[data-testid="journal-day-today"]');
       if (!todaySection) return;
+      // Asked at the moment the focus would move, not when it was requested: the lock, a window,
+      // a field the person went to meanwhile (a password, a search) or a hidden window end the
+      // request for good.
+      if (!mayTakeFocus(todaySection, { from: requestOrigin })) {
+        cancelJournalTodayFocus();
+        return;
+      }
 
       const activeInput = todaySection.querySelector<
         HTMLTextAreaElement | HTMLInputElement
@@ -313,8 +280,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
             const end = activeInput.value.length;
             activeInput.setSelectionRange(end, end);
           }
-          pendingJournalTodayFocusUntil = 0;
-          deliverTypeAhead(activeInput);
+          cancelJournalTodayFocus();
           return;
         }
       }
@@ -324,7 +290,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
       );
       if (appendTrigger && pendingJournalTodayEditable) {
         // The button is no place to type: today's outliner opens its field (once per request),
-        // and the field takes the focus and the keys held back (`typeAhead`).
+        // and the stream's change brings the next attempt, which gives it the focus.
         if (appendHandedOffRef.current !== journalTodayFocusRequestId) {
           appendHandedOffRef.current = journalTodayFocusRequestId;
           setAppendRequest(journalTodayFocusRequestId);
@@ -334,8 +300,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
       if (appendTrigger) {
         appendTrigger.focus();
         if (todaySection.contains(document.activeElement)) {
-          pendingJournalTodayFocusUntil = 0;
-          disarmTypeAhead();
+          cancelJournalTodayFocus();
           return;
         }
       }
@@ -352,7 +317,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
         const mountedInput = todaySection.querySelector<HTMLElement>('textarea.block-input');
         mountedInput?.focus();
         if (todaySection.contains(document.activeElement)) {
-          pendingJournalTodayFocusUntil = 0;
+          cancelJournalTodayFocus();
           return;
         }
       }
@@ -363,7 +328,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
       if (fallbackControl) {
         fallbackControl.focus();
         if (todaySection.contains(document.activeElement)) {
-          pendingJournalTodayFocusUntil = 0;
+          cancelJournalTodayFocus();
         }
       }
     };
@@ -537,6 +502,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
       ref={streamRef}
       className={canvasClass}
       data-testid="journal-view"
+      data-focus-scope="journal"
       onClickCapture={(e) => {
         clickedImageRef.current = e.target instanceof HTMLImageElement ? e.target : null;
       }}

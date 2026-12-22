@@ -280,9 +280,6 @@ export function IntroView() {
         return;
       }
       if (isDesktop) {
-        // From here on what is typed is for today's journal: the keys wait for its field (the
-        // notebook may still be made, the journal still loading).
-        requestJournalTodayFocus({ editable: journalFieldFocusWanted() });
         if (vaultPath) {
           const client = useAppStore.getState().client;
           if (client) {

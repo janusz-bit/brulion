@@ -2886,6 +2886,7 @@ export function PageView({
       ref={articleRef}
       className={canvasClass}
       data-testid={isSplitPane ? 'split-view-pane' : 'page-view'}
+      data-focus-scope="page"
       data-split-orientation={isSplitPane ? splitLayoutOrientation : undefined}
     >
       <input

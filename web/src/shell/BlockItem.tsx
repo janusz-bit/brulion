@@ -50,8 +50,7 @@ import type {
   VimFeedResult,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
-import { armTypeAhead, insertTextAtCaret, takeTypeAhead } from './typeAhead';
-import { keysAreSafe } from './typeAheadSafety';
+import { focusIfAllowed } from './focusGuard';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import type { DateChipKind } from './DateChipMenu';
 import {
@@ -877,6 +876,9 @@ export function BlockItem({
   const editorWrapRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const skipBlurCommitRef = useRef(false);
+  /** A block paste is on its way to the shell: the field is read-only until the answer. */
+  const pastingRef = useRef(false);
+  const [pasting, setPasting] = useState(false);
   const pendingProgrammaticSelectionRef = useRef<{
     expectedDraft: string;
     start: number;
@@ -1075,9 +1077,8 @@ export function BlockItem({
     }
     const el = textareaRef.current;
     if (!el) return;
-    if (document.activeElement !== el) {
-      el.focus();
-    }
+    // The outliner's answer may come after the lock or a window: they keep the keyboard.
+    if (document.activeElement !== el && !focusIfAllowed(el, { windowOnly: true })) return;
     // A caret the outliner asks for (keys, a split, a merge) comes before the click's.
     const clickCaret = clickCaretRef.current;
     clickCaretRef.current = null;
@@ -1712,9 +1713,9 @@ export function BlockItem({
   /**
    * Pastes `markdown` into the block with the outliner's block rules, at `at` of `rest` (the
    * draft without what the paste replaces). The block is saved with the paste, in one step: a
-   * blur meanwhile saves nothing over it. Keys typed until the answer is there are held, and go
-   * where the caret goes next (this block after its paste, or the block the paste ended in): they
-   * are neither written over by the answer nor lost. Resolves to whether the paste was saved.
+   * blur meanwhile saves nothing over it. Until the answer is there (some milliseconds) the field
+   * is read-only and takes no keys: a key typed then is lost, never put where the answer will
+   * write. Resolves to whether the paste was saved.
    */
   const pasteBlocks = async (
     rest: string,
@@ -1722,51 +1723,25 @@ export function BlockItem({
     markdown: string,
     plain = false,
   ): Promise<boolean> => {
-    if (!onPasteMarkdown) return false;
-    const own = textareaRef.current;
-    const isBlockField = (el: Element) =>
-      el instanceof HTMLTextAreaElement && el.hasAttribute('data-block-input');
-    armTypeAhead((el) => isBlockField(el) && el !== own, {
-      isSafe: () => keysAreSafe(isBlockField),
-      keepOnOtherKeys: true,
-    });
+    if (!onPasteMarkdown || pastingRef.current) return false;
     skipBlurCommitRef.current = true;
+    pastingRef.current = true;
+    setPasting(true);
     try {
       const answer = await onPasteMarkdown(block.id, rest, at, at, markdown, plain);
-      if (answer === null) {
-        // Nothing was saved: the typing goes where the caret was.
-        const held = takeTypeAhead();
-        if (held && own && textareaRef.current === own) insertTextAtCaret(own, held);
-        return false;
-      }
-      const { saved, focus } = answer;
-      baseRef.current = saved;
-      lastCommittedRef.current = saved;
-      onDraftBaseRef.current?.(block.id, saved);
-      if (focus && focus.blockId === block.id) {
-        // The caret stays here, after the paste: what was typed goes there.
-        const held = takeTypeAhead();
-        const caret = Math.min(focus.offset, saved.length);
-        const next = `${saved.slice(0, caret)}${held}${saved.slice(caret)}`;
-        flushSync(() => {
-          setDraft(held ? next : saved);
-        });
-        if (held) {
-          commitProgrammaticDraft(next, caret + held.length, caret + held.length, {
-            focus: true,
-            edit: { start: caret, removed: 0, inserted: held.length },
-          });
-        }
-      } else {
-        // The caret goes to another block (the last of the paste): its field takes the keys held
-        // when it has the focus.
-        flushSync(() => {
-          setDraft(saved);
-        });
-      }
+      if (answer === null) return false;
+      baseRef.current = answer.saved;
+      lastCommittedRef.current = answer.saved;
+      onDraftBaseRef.current?.(block.id, answer.saved);
+      flushSync(() => {
+        setDraft(answer.saved);
+      });
       return true;
     } finally {
+      // Writable again in every case, errors included.
       skipBlurCommitRef.current = false;
+      pastingRef.current = false;
+      setPasting(false);
     }
   };
 
@@ -1785,6 +1760,7 @@ export function BlockItem({
     block.kind !== 'table' &&
     !splitCapture?.isCapturing(block.id) &&
     !composingRef.current &&
+    !pastingRef.current &&
     !(vimModeEnabled && vimMode === 'normal');
 
   /** Puts `markdown` (plain text with block structure) over the selection of `el` by the block rules. */
@@ -1870,6 +1846,11 @@ export function BlockItem({
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    // A block paste is on its way: no key acts on the text the answer is about to replace.
+    if (pastingRef.current) {
+      event.preventDefault();
+      return;
+    }
     // Escape dismisses open slash sub-pickers and autocomplete popovers even if an Android IME
     // (Gboard) still reports `isComposing` on the word before the trigger.
     if (event.key === 'Escape' && slashSubPicker !== null) {
@@ -2090,10 +2071,7 @@ export function BlockItem({
             }
             requestAnimationFrame(() => {
               const el = textareaRef.current;
-              if (el) {
-                el.focus();
-                el.setSelectionRange(nextOffset, nextOffset);
-              }
+              if (el && focusIfAllowed(el)) el.setSelectionRange(nextOffset, nextOffset);
             });
           });
           return;
@@ -2841,10 +2819,16 @@ export function BlockItem({
                 }
                 data-block-input={block.id}
                 placeholder={t('emptyBlockPlaceholder')}
+                readOnly={pasting}
+                aria-busy={pasting || undefined}
                 value={draft}
                 onChange={(e) => handleDraftChange(e.target.value, e.target)}
                 onPaste={(e: ClipboardEvent<HTMLTextAreaElement>) => {
                   if (!editable) return;
+                  if (pastingRef.current) {
+                    e.preventDefault();
+                    return;
+                  }
                   // Ctrl/Cmd+Shift+V: plain text, as the engine pastes it.
                   const plain = plainPasteArm.consume();
                   const imageFiles = onPasteImageFiles
@@ -2882,11 +2866,11 @@ export function BlockItem({
                     onOpenDatePicker={() => setSlashSubPicker('date')}
                     onCloseDatePicker={() => {
                       setSlashSubPicker(null);
-                      requestAnimationFrame(() => textareaRef.current?.focus());
+                      requestAnimationFrame(() => focusIfAllowed(textareaRef.current, { windowOnly: true }));
                     }}
                     onCloseSubPicker={() => {
                       setSlashSubPicker(null);
-                      requestAnimationFrame(() => textareaRef.current?.focus());
+                      requestAnimationFrame(() => focusIfAllowed(textareaRef.current, { windowOnly: true }));
                     }}
                     onInsertDateToken={insertDateTokenFromSlash}
                     onInsertEmbedMarkdown={insertEmbedMarkdownFromSlash}
