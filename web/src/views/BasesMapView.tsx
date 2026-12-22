@@ -10,11 +10,13 @@ import {
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type WheelEvent as ReactWheelEvent,
 } from 'react';
@@ -270,6 +272,41 @@ export interface BasesMapViewProps {
   onOpenPage?: (pageId: string) => void;
 }
 
+/** How far a finger may move between press and release and still tap a pin. */
+const TAP_SLOP_PX = 10;
+
+/** How long after a drag ended the browser may still send that drag's own click. */
+const DRAG_CLICK_MS = 400;
+
+/**
+ * The pin a click on a pin's `<g>` means. Its invisible touch area (44 px, on the phone) can lie
+ * over the markers of pins next to it, so a tap there means the pin whose marker is the nearest;
+ * a tap on a marker or a label means that pin.
+ */
+function tappedPinPath(e: ReactMouseEvent<SVGGElement>, ownPath: string): string {
+  const target = e.target instanceof Element ? e.target : null;
+  // A click made by a key or a screen reader has no place on the screen.
+  if (e.detail === 0 || !target?.classList.contains('base-map__pin-hit')) return ownPath;
+  const distanceTo = (pin: Element): number => {
+    const box = pin.querySelector('.base-map__pin-drop')?.getBoundingClientRect();
+    if (!box) return Number.POSITIVE_INFINITY;
+    return Math.hypot(
+      e.clientX - (box.left + box.width / 2),
+      e.clientY - (box.top + box.height / 2),
+    );
+  };
+  let nearest = ownPath;
+  let nearestDistance = distanceTo(e.currentTarget);
+  for (const pin of e.currentTarget.parentElement?.querySelectorAll('.base-map__pin') ?? []) {
+    const distance = distanceTo(pin);
+    if (distance < nearestDistance) {
+      nearest = pin.getAttribute('data-pin-path') ?? ownPath;
+      nearestDistance = distance;
+    }
+  }
+  return nearest;
+}
+
 export function BasesMapView({
   rows,
   columns,
@@ -305,7 +342,41 @@ export function BasesMapView({
   const [dragging, setDragging] = useState(false);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const [stageSize, setStageSize] = useState<{ width: number; height: number }>(() => {
+    const winW = typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1200;
+    return {
+      width: Math.max(180, winW - 44),
+      height: winW <= 600 ? 310 : 480,
+    };
+  });
+
+  useLayoutEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setStageSize((prev) =>
+          Math.abs(prev.width - rect.width) < 0.5 && Math.abs(prev.height - rect.height) < 0.5
+            ? prev
+            : { width: rect.width, height: rect.height },
+        );
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // The pin whose touch area a drag of the map began on, and when that drag ended: the click the
+  // browser sends to it right after selects nothing. A click on another pin, or a later one without
+  // a press of its own (a screen reader's), does.
+  const draggedPinRef = useRef<{ path: string; at: number } | null>(null);
   const dragRef = useRef<{
+    pointerId: number;
+    pinPath: string | null;
     startClientX: number;
     startClientY: number;
     startCenterX: number;
@@ -363,10 +434,23 @@ export function BasesMapView({
   };
 
   const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    // A second finger does not take the map from the one that drags it.
+    if (dragRef.current && e.isPrimary === false) return;
+    draggedPinRef.current = null;
+    dragRef.current = null;
+    setDragging(false);
     const target = e.target instanceof Element ? e.target : null;
-    if (target?.closest('.base-map__popup, .base-map__pin, button')) return;
+    // A pin's invisible touch area is map as well: with pins close together it covers much of it.
+    if (
+      target?.closest('.base-map__popup, .base-map__pin, button') &&
+      !target.classList.contains('base-map__pin-hit')
+    ) {
+      return;
+    }
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     dragRef.current = {
+      pointerId: e.pointerId,
+      pinPath: target?.closest('.base-map__pin')?.getAttribute('data-pin-path') ?? null,
       startClientX: e.clientX,
       startClientY: e.clientY,
       startCenterX: viewport.centerX,
@@ -378,10 +462,10 @@ export function BasesMapView({
 
   const handlePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     const active = dragRef.current;
-    if (!active) return;
+    if (!active || active.pointerId !== e.pointerId) return;
     const dxPx = e.clientX - active.startClientX;
     const dyPx = e.clientY - active.startClientY;
-    if (Math.abs(dxPx) > 2 || Math.abs(dyPx) > 2) {
+    if (Math.hypot(dxPx, dyPx) > TAP_SLOP_PX) {
       active.moved = true;
     }
     const rect = stageRef.current?.getBoundingClientRect();
@@ -400,7 +484,13 @@ export function BasesMapView({
     );
   };
 
-  const handlePointerUp = () => {
+  const handlePointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const active = dragRef.current;
+    if (!active || active.pointerId !== e.pointerId) return;
+    // No click follows a cancelled gesture, nor a pointer that left the map.
+    if (active.moved && active.pinPath !== null && e.type === 'pointerup') {
+      draggedPinRef.current = { path: active.pinPath, at: performance.now() };
+    }
     dragRef.current = null;
     setDragging(false);
   };
@@ -555,6 +645,7 @@ export function BasesMapView({
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
         onPointerLeave={handlePointerUp}
         onKeyDown={handleStageKeyDown}
       >
@@ -630,6 +721,14 @@ export function BasesMapView({
               const isSelected = selectedPath === pin.row.path;
               const showLabel = visibleLabelPaths.has(pin.row.path);
               const pinScale = invScale * (isSelected ? 1.2 : 1);
+              const baseUnitPx = Math.max(
+                0.05,
+                Math.min(stageSize.width / MAP_WIDTH, stageSize.height / MAP_HEIGHT),
+              );
+              const hitRadius = Math.max(
+                22,
+                Math.ceil(22.5 / (baseUnitPx * (isSelected ? 1.2 : 1))),
+              );
               const coordLabel = formatCoordinates(pin.lat, pin.lon);
               const shortTitle =
                 pin.row.title.length > 18 ? `${pin.row.title.slice(0, 17)}…` : pin.row.title;
@@ -641,6 +740,7 @@ export function BasesMapView({
                   tabIndex={0}
                   className="base-map__pin"
                   data-testid={`base-map-pin-${pin.row.path}`}
+                  data-pin-path={pin.row.path}
                   data-selected={isSelected ? 'true' : 'false'}
                   data-lat={pin.lat}
                   data-lon={pin.lon}
@@ -656,7 +756,13 @@ export function BasesMapView({
                   transform={`translate(${pin.x.toFixed(2)}, ${pin.y.toFixed(2)}) scale(${pinScale.toFixed(4)})`}
                   onClick={(e) => {
                     e.stopPropagation();
-                    setSelectedPath((prev) => (prev === pin.row.path ? null : pin.row.path));
+                    const dragged = draggedPinRef.current;
+                    if (dragged?.path === pin.row.path) {
+                      draggedPinRef.current = null;
+                      if (e.detail > 0 && performance.now() - dragged.at < DRAG_CLICK_MS) return;
+                    }
+                    const path = tappedPinPath(e, pin.row.path);
+                    setSelectedPath((prev) => (prev === path ? null : path));
                   }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
@@ -666,6 +772,7 @@ export function BasesMapView({
                     }
                   }}
                 >
+                  <circle cx={0} cy={-10} r={hitRadius} className="base-map__pin-hit" />
                   <circle cx={0} cy={-10} r={14} className="base-map__pin-halo" />
                   <path
                     d="M 0 0 C -5 -7 -8 -11 -8 -15 A 8 8 0 1 1 8 -15 C 8 -11 5 -7 0 0 Z"

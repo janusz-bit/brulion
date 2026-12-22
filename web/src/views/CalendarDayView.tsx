@@ -25,6 +25,7 @@ import {
   formatDayHeading,
   getIsoWeekNumber,
   layoutTimedBlocks,
+  PHONE_TIMED_LAYOUT,
   pad2,
   parseTimeToMinutes,
   safeCalendarColor,
@@ -134,7 +135,7 @@ export function CalendarDayView({
       });
     }
     const maxLanes = expandedOverflow ? Number.POSITIVE_INFINITY : isMobileShell ? 2 : 4;
-    return layoutTimedBlocks(inputs, maxLanes);
+    return layoutTimedBlocks(inputs, maxLanes, isMobileShell ? PHONE_TIMED_LAYOUT : undefined);
   }, [dayExternal, dayItems, isMobileShell, expandedOverflow]);
 
   useEffect(() => {

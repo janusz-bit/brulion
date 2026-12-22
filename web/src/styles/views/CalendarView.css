@@ -994,19 +994,18 @@
   background: var(--brulion-agent);
 }
 :root[data-mobile-shell='true'] .calendar-grid {
-  grid-template-columns: var(--brulion-touch-target) repeat(7, minmax(var(--brulion-touch-target), 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 0;
   max-width: 100%;
-  overflow-x: auto;
+  overflow-x: hidden;
   scrollbar-width: none;
 }
 :root[data-mobile-shell='true'] .calendar-grid::-webkit-scrollbar {
   display: none;
 }
+:root[data-mobile-shell='true'] .calendar-grid > .calendar-weekday:first-child,
 :root[data-mobile-shell='true'] .calendar-weeknum {
-  min-width: var(--brulion-touch-target);
-  min-height: var(--brulion-touch-target);
-  align-items: center;
+  display: none;
 }
 :root[data-mobile-shell='true'] .calendar-cell {
   box-sizing: border-box;
@@ -1055,8 +1054,27 @@
 }
 :root[data-mobile-shell='true'] .calendar-week {
   --cal-days: 3;
-  --cal-gutter: 40px;
+  --cal-gutter: 36px;
   border-radius: var(--brulion-radius-md);
+}
+:root[data-mobile-shell='true'] .calendar-week__strip {
+  gap: 0;
+  padding: var(--brulion-space-1) 0;
+}
+:root[data-mobile-shell='true'] .calendar-week__strip-day {
+  box-sizing: border-box;
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+  padding-inline: 2px;
+}
+:root[data-mobile-shell='true'] .calendar-allday__pill,
+:root[data-mobile-shell='true'] .calendar-allday__empty-slot,
+:root[data-mobile-shell='true'] .calendar-allday__more {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
 }
 :root[data-mobile-shell='true'] .calendar-week__inner {
   min-width: 0;
@@ -1071,7 +1089,17 @@
   width: var(--brulion-touch-target);
   height: var(--brulion-touch-target);
 }
+:root[data-mobile-shell='true'] .calendar-day-view__row-link {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+}
 :root[data-mobile-shell='true'] .calendar-event {
+  box-sizing: border-box;
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
   padding: 2px 4px;
   font-size: var(--brulion-text-label);
 }
@@ -1096,7 +1124,12 @@
   flex-direction: column;
   align-items: flex-start;
   justify-content: center;
+  min-height: var(--brulion-touch-target-comfortable);
   gap: 4px;
+}
+:root[data-mobile-shell='true'] .calendar-day-view .sheet-row,
+:root[data-mobile-shell='true'] [data-testid='calendar-agenda-list'] .sheet-row {
+  min-height: var(--brulion-touch-target-comfortable);
 }
 :root[data-mobile-shell='true'] .calendar-day-panel .calendar-day-view__row-lead {
   flex: 0 0 auto;

@@ -611,14 +611,16 @@ export function TrayCalendarBody({ host, onClose }: TrayCalendarBodyProps) {
                   className={`tray-row ${isUndoing || task.done ? 'tray-row--done' : ''}`.trim()}
                   data-testid={`tray-task-${task.id}`}
                 >
-                  <input
-                    type="checkbox"
-                    className="tray-check"
-                    checked={isUndoing || task.done}
-                    aria-label={task.text}
-                    data-testid={`tray-task-toggle-${task.id}`}
-                    onChange={() => handleToggleTask(task)}
-                  />
+                  <label className="tray-check-wrap">
+                    <input
+                      type="checkbox"
+                      className="tray-check"
+                      checked={isUndoing || task.done}
+                      aria-label={task.text}
+                      data-testid={`tray-task-toggle-${task.id}`}
+                      onChange={() => handleToggleTask(task)}
+                    />
+                  </label>
                   <button
                     type="button"
                     className="tray-row__title"
