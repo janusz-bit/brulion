@@ -16,6 +16,8 @@ import type {
   AiConfigDto,
   AiSendArgs,
   AiSendResult,
+  AiWritingArgs,
+  AiWritingResultDto,
   AiTestResult,
   CalDavConfigDto,
   CalDavTestResult,
@@ -346,9 +348,32 @@ export async function browserSendAiMessage(
     };
   }
 
-  const systemParts = [cfg.systemPrompt];
+  const { signal: outerSignal, timeoutMs } = args;
+  // One signal for the caller's stop and the time limit; `timedOut` tells the two apart.
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer =
+    timeoutMs && timeoutMs > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs)
+      : null;
+  const onOuterAbort = () => {
+    if (timer) clearTimeout(timer);
+    controller.abort();
+  };
+  if (outerSignal?.aborted) controller.abort();
+  else outerSignal?.addEventListener('abort', onOuterAbort, { once: true });
+  const cleanup = () => {
+    if (timer) clearTimeout(timer);
+    outerSignal?.removeEventListener('abort', onOuterAbort);
+  };
+
+  // A request with a system text of its own (the writing help) is sent with that alone.
+  const systemParts = args.system === undefined ? [cfg.systemPrompt] : [args.system];
   const activeBrowserClient = getActiveBrowserClient();
-  if (args.activePageId && activeBrowserClient) {
+  if (args.system === undefined && args.activePageId && activeBrowserClient) {
     try {
       const detail = await activeBrowserClient.call('page.read', { pageId: args.activePageId });
       const excerpt = extractPageMarkdown(detail).slice(0, 4000);
@@ -367,6 +392,7 @@ export async function browserSendAiMessage(
       const model = args.model?.trim() || cfg.model || 'claude-sonnet-4-5';
       const res = await fetch(endpoint, {
         method: 'POST',
+        signal: controller.signal,
         headers: {
           'Content-Type': 'application/json',
           'x-api-key': apiKey,
@@ -375,7 +401,7 @@ export async function browserSendAiMessage(
         },
         body: JSON.stringify({
           model,
-          max_tokens: 1024,
+          max_tokens: args.maxTokens && args.maxTokens > 0 ? args.maxTokens : 1024,
           ...(systemPrompt ? { system: systemPrompt } : {}),
           messages: args.messages.map((m) => ({
             role: m.role === 'assistant' ? 'assistant' : 'user',
@@ -396,6 +422,7 @@ export async function browserSendAiMessage(
       const data = (await res.json()) as {
         content?: Array<{ text?: string }>;
         model?: string;
+        stop_reason?: string;
         usage?: { input_tokens?: number; output_tokens?: number };
       };
       return {
@@ -404,6 +431,7 @@ export async function browserSendAiMessage(
         model: data.model ?? model,
         inputTokens: data.usage?.input_tokens ?? 0,
         outputTokens: data.usage?.output_tokens ?? 0,
+        finishReason: finishReasonOf(data.stop_reason),
       };
     }
 
@@ -422,8 +450,13 @@ export async function browserSendAiMessage(
 
     const res = await fetch(endpoint, {
       method: 'POST',
+      signal: controller.signal,
       headers,
-      body: JSON.stringify({ model, messages }),
+      body: JSON.stringify({
+        model,
+        messages,
+        ...(args.maxTokens && args.maxTokens > 0 ? { max_tokens: args.maxTokens } : {}),
+      }),
     });
     if (!res.ok) {
       return {
@@ -436,18 +469,34 @@ export async function browserSendAiMessage(
       };
     }
     const data = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
+      choices?: Array<{
+        message?: { content?: string; refusal?: string | null };
+        finish_reason?: string;
+      }>;
       model?: string;
       usage?: { prompt_tokens?: number; completion_tokens?: number };
     };
+    const choice = data.choices?.[0];
     return {
       ok: true,
-      text: data.choices?.[0]?.message?.content ?? '',
+      text: choice?.message?.content ?? '',
       model: data.model ?? model,
       inputTokens: data.usage?.prompt_tokens ?? 0,
       outputTokens: data.usage?.completion_tokens ?? 0,
+      finishReason: choice?.message?.refusal ? 'refused' : finishReasonOf(choice?.finish_reason),
     };
   } catch (err) {
+    // The caller's stop and the time limit are not network failures: a code of their own.
+    if (controller.signal.aborted) {
+      return {
+        ok: false,
+        text: '',
+        model: cfg.model,
+        inputTokens: 0,
+        outputTokens: 0,
+        error: timedOut ? 'timeout' : 'aborted',
+      };
+    }
     return {
       ok: false,
       text: '',
@@ -456,7 +505,93 @@ export async function browserSendAiMessage(
       outputTokens: 0,
       error: formatCorsOrFetchError(err, 'AI provider'),
     };
+  } finally {
+    cleanup();
   }
+}
+
+/** A provider's stop reason (Anthropic's `stop_reason`, an OpenAI-compatible `finish_reason`). */
+function finishReasonOf(reason: string | undefined): 'stop' | 'length' | 'refused' | 'other' {
+  switch (reason) {
+    case 'end_turn':
+    case 'stop':
+    case 'stop_sequence':
+      return 'stop';
+    case 'max_tokens':
+    case 'length':
+      return 'length';
+    case 'refusal':
+    case 'content_filter':
+      return 'refused';
+    default:
+      return 'other';
+  }
+}
+
+/** How long the provider may take for the writing help (the desktop app's limit). */
+const WRITING_TIMEOUT_MS = 300_000;
+
+/**
+ * The writing help in the browser edition: Rust builds the prompt (`writing.request`), the page
+ * asks the configured provider as it does for the chat ([`browserSendAiMessage`]), and Rust cleans
+ * the answer and diffs it (`writing.finish`). Every failure — no provider, a provider error, an
+ * unreachable endpoint, a refusal, an empty answer, a stop or the time limit — comes back as an
+ * error (a code of `WRITING_ERROR_CODES` where the window words it); nothing is made up. An answer
+ * the model cut off at its length limit is returned with `cutOff`.
+ */
+export async function browserWritingRun(
+  args: AiWritingArgs,
+  signal?: AbortSignal,
+): Promise<AiWritingResultDto> {
+  const cfg = getBrowserAiConfig();
+  const failure = (error: string, configured = true): AiWritingResultDto => ({
+    ok: false,
+    configured,
+    result: '',
+    replacement: '',
+    diff: [],
+    model: cfg.effectiveModel,
+    error,
+  });
+  if (cfg.provider === 'none') return failure('not_configured', false);
+  const client = getActiveBrowserClient();
+  if (!client) return failure('notebook_not_open');
+  const { targetLanguage, ...rest } = args;
+  const run = { ...rest, targetLanguage: targetLanguage ?? '' };
+  // A stop is looked for before and after each step: nothing goes on for a request that ended.
+  if (signal?.aborted) return failure('aborted');
+  const built = await client.call('writing.request', run);
+  if (signal?.aborted) return failure('aborted');
+  if (built.problem) return failure(built.problem);
+  const sent = await browserSendAiMessage({
+    messages: [{ role: 'user', text: built.message }],
+    system: built.system,
+    maxTokens: built.maxTokens,
+    timeoutMs: WRITING_TIMEOUT_MS,
+    ...(signal ? { signal } : {}),
+  });
+  if (signal?.aborted) return failure('aborted');
+  if (!sent.ok) {
+    return { ...failure(sent.error ?? 'provider_no_answer'), model: sent.model || cfg.effectiveModel };
+  }
+  if (sent.finishReason === 'refused') return failure('refused');
+  const done = await client.call('writing.finish', { ...run, answer: sent.text });
+  if (signal?.aborted) return failure('aborted');
+  if (done.problem) return failure(done.problem);
+  // (An answer that is empty after cleaning is returned as it is: the dialog words it — "nothing
+  // to add" for a continuation, an error for the others.)
+  return {
+    ok: true,
+    configured: true,
+    result: done.result,
+    replacement: done.replacement,
+    diff: done.diff.map((change) => ({
+      kind: change.kind === 'added' ? 'added' : change.kind === 'removed' ? 'removed' : 'same',
+      text: change.text,
+    })),
+    model: sent.model,
+    ...(sent.finishReason === 'length' ? { cutOff: true } : {}),
+  };
 }
 
 export async function browserTestAiConnection(
