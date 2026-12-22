@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ToastItem } from '@/components';
 import { translate } from '@/i18n';
-import type { EditorBlock, EditorCommand, EditorStateResult } from '@/rpc';
+import type { EditorBlock, EditorCommand, EditorStateResult, RichInlineCalc } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { BlockOutliner } from './BlockOutliner';
 
@@ -21,19 +21,22 @@ describe('BlockOutliner: a correction chosen in the spelling popover', () => {
   let commands: EditorCommand[];
   let toasts: ToastItem[];
   let setText: (text: string) => void;
+  /** What the checker marks: as `brulion-spell`, not every copy (capitals, macros, comments). */
+  let misspelled: RegExp;
 
   beforeEach(() => {
     commands = [];
     toasts = [];
+    misspelled = /bląd/gi;
     useAppStore.setState({
       spellEnabled: true,
       checkSpelling: vi.fn(async (text: string) => ({
         enabled: true,
         languages: ['pl'],
         dictionaryWords: [],
-        marks: [...text.matchAll(new RegExp(TYPO, 'gi'))].map((found) => ({
+        marks: [...text.matchAll(misspelled)].map((found) => ({
           from: found.index,
-          to: found.index + TYPO.length,
+          to: found.index + found[0].length,
           word: found[0],
         })),
       })),
@@ -54,17 +57,32 @@ describe('BlockOutliner: a correction chosen in the spelling popover', () => {
     vi.restoreAllMocks();
   });
 
-  /** Opens the popover on a misspelled word (the first, or the `nth`) of a block that says `text`. */
-  async function openPopover(text: string, nth = 0) {
+  /** Right-clicks the word drawn as misspelled (the first, or the `nth`) in a block with `text`. */
+  async function rightClickWord(
+    text: string,
+    nth = 0,
+    { block, inlineCalcs }: { block?: Partial<EditorBlock>; inlineCalcs?: RichInlineCalc[] } = {},
+  ) {
+    const blockWith = (next: string): EditorBlock => ({
+      id: 'b1',
+      indent: 0,
+      text: next,
+      hasChildren: false,
+      ...block,
+    });
     function Harness() {
-      const [blocks, setBlocks] = useState<EditorBlock[]>([
-        { id: 'b1', indent: 0, text, hasChildren: false },
-      ]);
-      setText = (next) => setBlocks([{ id: 'b1', indent: 0, text: next, hasChildren: false }]);
-      return <BlockOutliner pageId="page-1" pageTitle="Notatka" blocks={blocks} />;
+      const [blocks, setBlocks] = useState<EditorBlock[]>([blockWith(text)]);
+      setText = (next) => setBlocks([blockWith(next)]);
+      return (
+        <BlockOutliner pageId="page-1" pageTitle="Notatka" blocks={blocks} inlineCalcs={inlineCalcs} />
+      );
     }
     render(<Harness />);
     fireEvent.contextMenu((await screen.findAllByTestId('spell-mark'))[nth]!);
+  }
+
+  async function openPopover(...clicked: Parameters<typeof rightClickWord>) {
+    await rightClickWord(...clicked);
     return screen.findByTestId('spell-suggestion-0');
   }
 
@@ -88,17 +106,38 @@ describe('BlockOutliner: a correction chosen in the spelling popover', () => {
       '**bląd** 🦆 w [[Zażółć gęślą jaźń|jaźni]] to błąd, nie bląd',
     ],
     [
-      'one in a task, after its dates and a calculation',
-      0,
-      '- [ ] 📅 2099-12-30 2+2= bląd #raport i bląd',
-      '- [ ] 📅 2099-12-30 2+2= błąd #raport i bląd',
+      'one in a tag longer than the way to the copy before it',
+      1,
+      'bląd <mark style="background: #ffd000">bląd</mark>',
+      'bląd <mark style="background: #ffd000">błąd</mark>',
     ],
+    ['one in triple asterisks', 1, 'bląd ***bląd*** bląd', 'bląd ***błąd*** bląd'],
     ['one in a heading', 0, '## bląd za bląd', '## błąd za bląd'],
     ['one written with another case', 0, 'Bląd to bląd', 'błąd to bląd'],
   ])('replaces the word that was clicked: %s', async (_, nth, text, expected) => {
     const suggestion = await openPopover(text, nth);
     await act(async () => fireEvent.click(suggestion));
     expect(commands).toEqual([{ type: 'updateBlock', blockId: 'b1', text: expected }]);
+  });
+
+  it('replaces the word that was clicked in a task whose date and calculation are drawn otherwise', async () => {
+    const text = '📅 2099-12-30 {=20+22} bląd #raport i bląd';
+    const suggestion = await openPopover(text, 0, {
+      block: { isTask: true, due: '2099-12-30' },
+      inlineCalcs: [{ token: '{=20+22}', expression: '20+22', result: '42', line: 0 }],
+    });
+    expect(document.querySelector('.block-text')).toHaveTextContent(/^42 bląd #raport i bląd$/);
+    await act(async () => fireEvent.click(suggestion));
+    expect(commands).toEqual([
+      { type: 'updateBlock', blockId: 'b1', text: '📅 2099-12-30 {=20+22} błąd #raport i bląd' },
+    ]);
+  });
+
+  it('opens the block menu on a copy the checker did not mark, never the popover of another copy', async () => {
+    misspelled = /bląd/g;
+    await rightClickWord('BLĄD i bląd');
+    expect(await screen.findByTestId('block-menu')).toBeInTheDocument();
+    expect(screen.queryByTestId('spell-popover')).toBeNull();
   });
 
   it('changes nothing, and says so, when the word is no longer at its place', async () => {

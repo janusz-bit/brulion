@@ -2471,24 +2471,22 @@ export function BlockItem({
     return sourceOffsetAtPoint(root, source, event.clientX, event.clientY);
   };
 
-  /** Opens the spelling popover on the mark of the word clicked, not of another copy of it. */
-  const handleSpellWordTrigger: SpellWordTrigger = (mark, anchor, element) => {
+  /**
+   * Opens the spelling popover on the mark of the very word clicked: the same word can be written
+   * several times. A copy the checker did not mark (all capitals, in a macro) is drawn like the
+   * marked one, and gets the block's menu as other text does.
+   */
+  const handleSpellWordTrigger: SpellWordTrigger = (anchor, element) => {
     const root = element.closest('[data-caret-root]');
     const source = root ? renderedSource() : null;
     const node = element.firstChild;
+    // Inside the word: a caret at its edge belongs to the formatting around it (`**word**`).
     const offset =
-      root && source && node ? sourceOffsetForCaretPoint(root, source, { node, offset: 0 }) : null;
-    const word = mark.word.toLowerCase();
-    const clicked =
-      offset === null
-        ? mark
-        : spellMarks
-            .filter((m) => m.word.toLowerCase() === word)
-            .reduce(
-              (best, m) => (Math.abs(m.from - offset) < Math.abs(best.from - offset) ? m : best),
-              mark,
-            );
-    onOpenSpellPopover?.(block.id, clicked, anchor);
+      root && source && node ? sourceOffsetForCaretPoint(root, source, { node, offset: 1 }) : null;
+    const mark =
+      offset === null ? undefined : spellMarks.find((m) => offset > m.from && offset <= m.to);
+    if (mark) onOpenSpellPopover?.(block.id, mark, anchor);
+    else if (editable) onOpenBlockMenu?.(block.id, anchor);
   };
 
   // The badge counts what still wants an answer; with every thread resolved it says so.

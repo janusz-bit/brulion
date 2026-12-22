@@ -51,15 +51,8 @@ import { parseYouTubeEmbedFallback } from './youtubeEmbedFallback';
 export type { ClozeKinds } from './clozeText';
 export type { ParsedFileLink } from './markdownLinks';
 
-/**
- * A misspelled word was right-clicked. `mark` is one mark of that word, not always the one of the
- * place clicked (a word can be misspelled several times): `element` draws the word that was.
- */
-export type SpellWordTrigger = (
-  mark: SpellMarkDto,
-  anchor: { x: number; y: number },
-  element: HTMLElement,
-) => void;
+/** A word drawn as misspelled was right-clicked; `element` draws it. */
+export type SpellWordTrigger = (anchor: { x: number; y: number }, element: HTMLElement) => void;
 
 export interface InlineMarkdownProps {
   text: string;
@@ -845,7 +838,7 @@ function decoratePlainSegment(segment: string, ctx: InlineRenderCtx, keyBase: st
             if (!ctx.onSpellWordTrigger) return;
             e.preventDefault();
             e.stopPropagation();
-            ctx.onSpellWordTrigger(mark, { x: e.clientX, y: e.clientY }, e.currentTarget);
+            ctx.onSpellWordTrigger({ x: e.clientX, y: e.clientY }, e.currentTarget);
           }}
         >
           {piece}
