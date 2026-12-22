@@ -5236,6 +5236,33 @@ test('a list that opens under a resting pointer keeps its first row selected for
   errors.assertClean();
 });
 
+test("the event log's search keeps its field when the phone's keyboard makes the window low", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'mobile', 'only a phone has an on-screen keyboard');
+  const errors = attachErrorCollectors(page);
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+
+  await page.keyboard.press('Control+k');
+  const palette = page.locator('input.palette-input');
+  await palette.fill('Otwórz dziennik zdarzeń');
+  await palette.press('Enter');
+  const search = page.getByTestId('logs-modal').locator('.logs-filters__search input');
+  await search.tap();
+  await expect(search).toBeFocused();
+
+  // `interactive-widget=resizes-content`: the keyboard takes its height from the page.
+  const { width } = page.viewportSize();
+  await page.setViewportSize({ width, height: 500 });
+  await expect(page.getByTestId('logs-filters-toggle')).toBeVisible();
+  await expect(search).toBeVisible();
+  await expect(search).toBeFocused();
+  await page.keyboard.type('zolw');
+  await expect(search).toHaveValue('zolw');
+  errors.assertClean();
+});
+
 // Intentionally omits attachErrorCollectors: this test raises a real uncaught error and unhandled
 // rejection in Chromium to verify window.__BRULION_JS_ERRORS__.snapshot() captures both.
 test('window.__BRULION_JS_ERRORS__ captures real uncaught errors and unhandled rejections', async ({

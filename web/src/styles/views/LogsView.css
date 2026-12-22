@@ -262,7 +262,8 @@ button.logs-row__main:hover {
   .logs-filters-toggle {
     display: inline-flex;
   }
-  .logs-modal[data-filters-open='false'] .logs-filters {
+  /* Not while one of them is used: a phone's keyboard makes the window low under the search field. */
+  .logs-modal[data-filters-open='false'] .logs-filters:not(:focus-within) {
     display: none;
   }
   .b-modal--logs {

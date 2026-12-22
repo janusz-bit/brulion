@@ -122,7 +122,11 @@ describe('QA UI/UX CSS & Harness Regression Suite', () => {
     expect(rulesFor(logs, '.logs-filters-toggle')).toMatch(/display:\s*none/);
     const low = logs.slice(logs.indexOf('@media (max-height: 520px)'));
     expect(low).toMatch(/\.logs-filters-toggle\s*\{\s*display:\s*inline-flex/);
-    expect(low).toMatch(/\.logs-modal\[data-filters-open='false'\] \.logs-filters\s*\{\s*display:\s*none/);
+    // Not while they are used: the search field would go from under a phone's keyboard, which makes
+    // the window this low (tests/web, "the event log's search").
+    expect(low).toMatch(
+      /\.logs-modal\[data-filters-open='false'\] \.logs-filters:not\(:focus-within\)\s*\{\s*display:\s*none/,
+    );
     expect(low).toMatch(/\.b-modal--logs\s*\{\s*height:\s*min\(94vh, 760px\)/);
     // One line per entry on a low window: four rows fit, the expanded entry holds the whole text.
     expect(low).toMatch(/\.logs-row__msg\s*\{[^}]*white-space:\s*nowrap[^}]*text-overflow:\s*ellipsis/);
