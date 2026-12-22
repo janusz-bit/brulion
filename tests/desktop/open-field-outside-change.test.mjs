@@ -113,3 +113,54 @@ test('a property and the title that are only focused write nothing over a change
   await app.idle();
   assert.ok(fs.existsSync(file) && fs.existsSync(other));
 });
+
+test('the row typed into removed on disk: it comes back at once with what was typed', async () => {
+  const app = await session.app();
+  const file = await openNote(app, 'Znikający wiersz', table('Kawa | 12', 'Ser | 5', 'Masło | 3'));
+  await openCell(app, 'itable-cell-2-1');
+  await app.key('End');
+  await app.type('8');
+
+  fs.writeFileSync(file, table('Kawa | 12', 'Ser | 5'));
+  // Nobody leaves the field: it went with its row.
+  await until(() => fs.readFileSync(file, 'utf8').includes('38'), 'the typed cell reaches the file', 20_000);
+  assert.deepEqual(rowsOf(file), ['Kawa | 12', 'Ser | 5', 'Masło | 38']);
+});
+
+test('what is typed into an encrypted note is saved before its lock and never said', async () => {
+  const app = await session.app();
+  const PASSWORD = 'Źdźbło trawy';
+  const file = await openNote(app, 'Sejf', '---\npin: 1111\n---\n- blok\n');
+  await app.click({ objectName: 'page-desktop-more-btn' });
+  await app.click({ objectName: 'page-encrypt-btn' });
+  for (const name of ['enc-modal-password-input', 'enc-modal-confirm-input']) {
+    await app.click({ objectName: name });
+    await app.type(PASSWORD);
+  }
+  await app.click({ objectName: 'enc-modal-submit-btn' });
+  await app.waitFor({ route: { view: 'page', path: 'Sejf.mdenc' } });
+  await app.waitFor({ objectName: 'encrypted-note-unlocked-banner' });
+  assert.equal(fs.existsSync(file), false);
+  if (!(await app.exists({ objectName: 'typed-prop-row-pin' }))) {
+    await app.click({ objectName: 'page-properties-toggle' });
+  }
+  await app.click({ objectName: 'typed-prop-input-pin' });
+  await until(async () => (await app.state()).focusedItem?.text === '1111', 'the value is being edited');
+  await app.key('End');
+  await app.type('9999');
+
+  await app.click({ objectName: 'page-lock-note-btn' });
+  await app.waitFor({ objectName: 'encrypted-note-lock-card' });
+  const said = (await app.state()).lastToasts.map((toast) => toast.text);
+  assert.ok(!said.some((text) => text.includes('9999')), JSON.stringify(said));
+
+  await app.click({ objectName: 'encrypted-note-unlock-input' });
+  await app.type(PASSWORD);
+  await app.click({ objectName: 'encrypted-note-unlock-btn' });
+  await app.waitFor({ objectName: 'encrypted-note-unlocked-banner' });
+  await app.waitFor({ objectName: 'typed-prop-input-pin' });
+  await until(
+    async () => (await app.find({ objectName: 'typed-prop-input-pin' }))[0]?.text === '11119999',
+    'the note holds what was typed before the lock',
+  );
+});
