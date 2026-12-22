@@ -998,15 +998,21 @@ export function BlockItem({
     }
   }, [block.id, draft, isFocused, splitCapture]);
 
-  /** Hands `text` to the shell as the block's own; after a save that failed it is a draft again. */
+  /**
+   * Hands `text` to the shell as the block's own; after a save that failed it is a draft again.
+   * Most callers do not wait for the answer: the outliner tells the user, the log keeps the reason.
+   */
   const saveDraft = (text: string): Promise<void> | undefined => {
     const commit = onCommitTextRef.current;
     if (!commit) return undefined;
     lastCommittedRef.current = text;
-    return new Promise<void>((resolve) => resolve(commit(block.id, text))).catch((err: unknown) => {
+    const saved = new Promise<void>((resolve) => resolve(commit(block.id, text)));
+    saved.catch((err: unknown) => {
       if (lastCommittedRef.current === text) lastCommittedRef.current = null;
-      throw err;
+      const reason = err instanceof Error ? err.message : String(err);
+      void diagLogEvent('app', 'warning', `a typed block could not be saved yet: ${reason}`);
     });
+    return saved;
   };
 
   // Flush dirty drafts synchronously when Tauri requests a clean shutdown.
@@ -1018,15 +1024,12 @@ export function BlockItem({
       const typed = splitCompBaseRef.current ?? draftRef.current;
       // (A draft equal to its base holds nothing typed.)
       if (typed !== baseRef.current && saving?.text !== typed) {
-        const done = saveDraft(typed)?.finally(() => {
-          if (saving?.done === done) saving = null;
-        });
+        const done = saveDraft(typed);
         if (!done) return;
-        // Not everyone who asks waits for the answer (`ErrorBoundary`). The text stays a draft.
-        done.catch((err: unknown) => {
-          const reason = err instanceof Error ? err.message : String(err);
-          void diagLogEvent('app', 'warning', `a typed block could not be saved yet: ${reason}`);
-        });
+        const settled = () => {
+          if (saving?.done === done) saving = null;
+        };
+        done.then(settled, settled);
         saving = { text: typed, done };
       }
       if (!saving) return;
