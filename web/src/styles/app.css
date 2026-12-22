@@ -803,7 +803,7 @@ input[type='radio'] {
 
 .shell-rail--tablet {
   width: 90px;
-  padding: var(--brulion-space-2) 6px;
+  padding: var(--brulion-space-2) 2px;
 }
 
 .shell-rail__group {
@@ -904,7 +904,7 @@ input[type='radio'] {
   gap: 3px;
   min-height: 54px;
   height: auto;
-  padding: 5px 4px;
+  padding: 5px 2px;
   white-space: normal;
 }
 
@@ -1008,7 +1008,7 @@ input[type='radio'] {
 
 .shell-rail--tablet .shell-rail__label {
   opacity: 1;
-  font-size: 11px;
+  font-size: 10.5px;
   color: inherit;
   max-width: 100%;
   overflow: hidden;
@@ -1020,6 +1020,8 @@ input[type='radio'] {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow-wrap: break-word;
+  -webkit-hyphens: auto;
+  hyphens: auto;
 }
 
 :root[data-input-modality='keyboard'] .shell-rail__item:focus-visible,
@@ -1045,7 +1047,7 @@ input[type='radio'] {
   gap: 4px;
   height: auto;
   min-height: 52px;
-  padding: 6px 4px;
+  padding: 6px 2px;
 }
 
 .shell-rail__brand:hover {

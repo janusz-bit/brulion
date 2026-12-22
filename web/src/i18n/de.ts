@@ -1183,6 +1183,11 @@ export const de: TranslationDict = {
   tasksCaldavSyncBtn: 'CalDAV-Aufgaben synchronisieren',
   tasksCaldavSyncedPill: 'CalDAV: {time}',
   tasksCaldavSyncSuccessToast: 'CalDAV-Aufgaben synchronisiert (↓{pulled} ↑{pushed})',
+  caldavSyncDoneEvents: 'Synchronisiert: {events}',
+  caldavSyncDoneEventsTasks: 'Synchronisiert: {events}, Aufgaben ↓{pulled} ↑{pushed}',
+  caldavSyncFailedSourcesOne: 'CalDAV-Synchronisierung beendet: {count} Quelle fehlgeschlagen',
+  caldavSyncFailedSourcesFew: 'CalDAV-Synchronisierung beendet: {count} Quellen fehlgeschlagen',
+  caldavSyncFailedSourcesMany: 'CalDAV-Synchronisierung beendet: {count} Quellen fehlgeschlagen',
 
   // Wave 11B: Scheduled AI & Webhooks
   settingsSchedulesCardTitle: 'Geplante KI-Gespräche',
@@ -3495,6 +3500,7 @@ export const de: TranslationDict = {
   logsEmpty: 'Keine Probleme aufgezeichnet',
   logsEmptyFiltered: 'Nichts entspricht diesen Filtern',
   logsClearFilters: 'Filter zurücksetzen',
+  logsFiltersToggle: 'Filter',
   logsLoadError: 'Protokoll konnte nicht gelesen werden',
   logsCountLineOne: '{shown} von {count} Eintrag',
   logsCountLineFew: '{shown} von {count} Einträgen',

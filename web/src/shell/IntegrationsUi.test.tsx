@@ -228,7 +228,7 @@ describe('Wave 11A: GitHub/GitLab/Codeberg, CalDAV & Syncthing UI', () => {
             eventsSynced: 9,
             tasksPulled: 3,
             tasksPushed: 1,
-            message: 'Synced 9 event(s), ↓3 / ↑1 task(s)',
+            message: 'Synced 9 events, tasks ↓3 ↑1',
           };
         case 'caldav_list_events':
           return { events: [] };
@@ -289,7 +289,7 @@ describe('Wave 11A: GitHub/GitLab/Codeberg, CalDAV & Syncthing UI', () => {
 
     fireEvent.click(within(caldavCard).getByTestId('caldav-sync-btn'));
     const calSyncBanner = await within(caldavCard).findByTestId('caldav-sync-banner');
-    expect(calSyncBanner).toHaveTextContent('Synced 9 event(s), ↓3 / ↑1 task(s)');
+    expect(calSyncBanner).toHaveTextContent('Zsynchronizowano: 9 wydarzeń, zadania ↓3 ↑1');
 
     // Syncthing check status + write .stignore
     const stCard = await within(syncSection).findByTestId('settings-syncthing-card');
@@ -350,7 +350,7 @@ describe('Wave 11A: GitHub/GitLab/Codeberg, CalDAV & Syncthing UI', () => {
             eventsSynced: 4,
             tasksPulled: 2,
             tasksPushed: 1,
-            message: 'Synced 4 event(s), ↓2 / ↑1 task(s)',
+            message: 'Synced 4 events, tasks ↓2 ↑1',
           };
         default:
           return undefined;

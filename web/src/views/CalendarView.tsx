@@ -32,6 +32,7 @@ import {
   Spinner,
   type MenuItemEntry,
 } from '@/components';
+import { caldavSyncResultText } from '@/i18n/caldavSyncText';
 import { useI18n } from '@/i18n/useI18n';
 import { type LatestTicket, useLatestWins } from '@/utils/latestWins';
 import {
@@ -601,7 +602,7 @@ export function CalendarView() {
       if (!res.ok) {
         pushToast({
           id: `cal-sync-err-${Date.now()}`,
-          message: res.message || t('calendarSyncFailed'),
+          message: caldavSyncResultText(res, language),
           tone: 'danger',
         });
       }
@@ -612,7 +613,7 @@ export function CalendarView() {
         tone: 'danger',
       });
     }
-  }, [caldavSyncing, syncCaldavNow, pushToast, t]);
+  }, [caldavSyncing, syncCaldavNow, pushToast, t, language]);
 
   const caldavConfigured = useMemo(() => {
     if (!isTauriRuntime()) return false;

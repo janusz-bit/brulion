@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import {
@@ -188,6 +188,51 @@ describe('Milestone 5 — Desktop Platform, Windows, Diagnostics & Onboarding', 
     await waitFor(() => {
       expect(screen.queryByTestId('start-view')).not.toBeInTheDocument();
     });
+  });
+
+  it('LogsView folds its filters behind a button that says when one is on (low windows show only the button)', async () => {
+    await diagLogEvent('sync', 'error', 'Upload failed: 507 Insufficient Storage');
+    await diagLogEvent('index', 'info', 'Indexed 120 pages');
+
+    const client = createTestClient();
+    render(<App client={client} />);
+    await screen.findByTestId('app-shell');
+    useAppStore.getState().setLogsOpen(true);
+    const modal = await screen.findByTestId('logs-modal');
+
+    const toggle = screen.getByTestId('logs-filters-toggle');
+    expect(toggle).toHaveAccessibleName('Filtry');
+    expect(toggle).toHaveAttribute('aria-controls', 'logs-filters');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle).toHaveAttribute('data-active', 'false');
+    expect(modal).toHaveAttribute('data-filters-open', 'false');
+    // The filters are in the document (a normal window shows them), folded only by CSS.
+    expect(document.getElementById('logs-filters')).toContainElement(screen.getByTestId('logs-cat-io'));
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(modal).toHaveAttribute('data-filters-open', 'true');
+
+    // A filter that is on shows on the button even when the filters are folded again.
+    fireEvent.click(screen.getByTestId('logs-cat-sync'));
+    fireEvent.click(toggle);
+    expect(modal).toHaveAttribute('data-filters-open', 'false');
+    expect(toggle).toHaveAttribute('data-active', 'true');
+    expect(toggle).toHaveAccessibleDescription(screen.getByTestId('logs-count').textContent!);
+
+    // Used in a tall window, they stay when a phone's keyboard makes it low, and one press folds them.
+    const search = modal.querySelector<HTMLInputElement>('.logs-filters__search input')!;
+    act(() => search.focus());
+    expect(modal).toHaveAttribute('data-filters-open', 'true');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(toggle);
+    expect(modal).toHaveAttribute('data-filters-open', 'false');
+    act(() => toggle.focus());
+
+    // "/" in the list goes to the search field, so it unfolds the filters first.
+    fireEvent.keyDown(screen.getByTestId('logs-list'), { key: '/' });
+    expect(modal).toHaveAttribute('data-filters-open', 'true');
+    expect(search).toHaveFocus();
   });
 
   it('filters, searches, expands and clears entries in LogsView', async () => {

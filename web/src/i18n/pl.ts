@@ -1209,6 +1209,11 @@ export const pl = {
   tasksCaldavSyncBtn: 'Synchronizuj zadania CalDAV',
   tasksCaldavSyncedPill: 'CalDAV: {time}',
   tasksCaldavSyncSuccessToast: 'Zsynchronizowano zadania CalDAV (↓{pulled} ↑{pushed})',
+  caldavSyncDoneEvents: 'Zsynchronizowano: {events}',
+  caldavSyncDoneEventsTasks: 'Zsynchronizowano: {events}, zadania ↓{pulled} ↑{pushed}',
+  caldavSyncFailedSourcesOne: 'Synchronizacja CalDAV zakończona z błędem w {count} źródle',
+  caldavSyncFailedSourcesFew: 'Synchronizacja CalDAV zakończona z błędami w {count} źródłach',
+  caldavSyncFailedSourcesMany: 'Synchronizacja CalDAV zakończona z błędami w {count} źródłach',
 
   // Wave 11B: Scheduled AI & Webhooks
   settingsSchedulesCardTitle: 'Zaplanowane rozmowy AI',
@@ -3518,6 +3523,7 @@ export const pl = {
   logsEmpty: 'Nie zapisano żadnych problemów',
   logsEmptyFiltered: 'Nic nie pasuje do tych filtrów',
   logsClearFilters: 'Wyczyść filtry',
+  logsFiltersToggle: 'Filtry',
   logsLoadError: 'Nie udało się odczytać dziennika',
   logsCountLineOne: 'Wpisy: {shown} z {count}',
   logsCountLineFew: 'Wpisy: {shown} z {count}',

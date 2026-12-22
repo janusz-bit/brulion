@@ -204,6 +204,22 @@ const SENTENCES: Array<{ key: PluralKey; params?: Record<string, string | number
     },
   },
   {
+    key: 'caldavSyncFailedSources',
+    text: {
+      pl: [
+        'Synchronizacja CalDAV zakończona z błędem w 1 źródle',
+        'Synchronizacja CalDAV zakończona z błędami w 2 źródłach',
+        'Synchronizacja CalDAV zakończona z błędami w 5 źródłach',
+        'Synchronizacja CalDAV zakończona z błędami w 22 źródłach',
+      ],
+      en: ['CalDAV sync finished with 1 failed source', 'CalDAV sync finished with 2 failed sources'],
+      de: [
+        'CalDAV-Synchronisierung beendet: 1 Quelle fehlgeschlagen',
+        'CalDAV-Synchronisierung beendet: 2 Quellen fehlgeschlagen',
+      ],
+    },
+  },
+  {
     key: 'settingsSyncProgressAria',
     params: { done: 1 },
     text: {

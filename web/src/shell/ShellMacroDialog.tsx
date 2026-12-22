@@ -153,6 +153,16 @@ export function ShellMacroDialog({
     [creatingNew, selectedId, userMacros],
   );
 
+  // A built-in macro cannot be edited, so its fields are the macro itself: they follow the list
+  // when its text changes (the engine names the built-ins in the interface language, and the list
+  // is loaded again after a change of the language).
+  useEffect(() => {
+    if (!selectedMacro?.builtIn) return;
+    setName(selectedMacro.name);
+    setDescription(selectedMacro.description);
+    setBody(selectedMacro.body);
+  }, [selectedMacro]);
+
   const isReadOnly = Boolean(selectedMacro?.builtIn);
   const computedTrigger = slugifyTrigger(name);
   const displayedTrigger = isReadOnly ? (selectedMacro?.trigger ?? '') : computedTrigger;

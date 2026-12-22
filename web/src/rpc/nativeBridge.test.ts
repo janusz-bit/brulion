@@ -1830,7 +1830,7 @@ describe('appStore native bridge lifecycle', () => {
               eventsSynced: 12,
               tasksPulled: 2,
               tasksPushed: 1,
-              message: 'Synced 12 event(s), ↓2 / ↑1 task(s)',
+              message: 'Synced 12 events, tasks ↓2 ↑1',
             };
           case 'caldav_list_events':
             return {
@@ -1958,7 +1958,16 @@ describe('appStore native bridge lifecycle', () => {
       expect(harness.invoke).toHaveBeenCalledWith('caldav_test_connection', {}, undefined);
 
       const calSync = await caldavSyncNow();
-      expect(calSync).toMatchObject({ ok: true, eventsSynced: 12, tasksPulled: 2, tasksPushed: 1 });
+      // A native side from before `tasksSynced` / `failedSources` sent the counts only: tasks moved
+      // when a count is not 0, and no source failed.
+      expect(calSync).toMatchObject({
+        ok: true,
+        eventsSynced: 12,
+        tasksPulled: 2,
+        tasksPushed: 1,
+        tasksSynced: true,
+        failedSources: 0,
+      });
       expect(harness.invoke).toHaveBeenCalledWith('caldav_sync_now', {}, undefined);
 
       const calEvents = await caldavListEvents('2026-12-01', '2026-12-31');

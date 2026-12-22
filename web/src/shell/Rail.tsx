@@ -15,6 +15,7 @@ import {
   type DestinationSpec,
 } from '@/shell/destinations';
 import { isLocalSyncProvider, useAppStore } from '@/store/appStore';
+import { tabletRailLabel } from './railLabel';
 import { ExtensionSlot } from './ShellContributionItems';
 
 export interface RailProps {
@@ -400,7 +401,9 @@ export function Rail({ tablet = false }: RailProps) {
                   <span className="shell-rail__icon">
                     <BrulionIcon name="refresh-cw" size={18} strokeWidth={1.85} />
                   </span>
-                  <span className="shell-rail__label">{syncLabel}</span>
+                  <span className="shell-rail__label">
+                    {tablet ? tabletRailLabel(syncLabel) : syncLabel}
+                  </span>
                 </button>
 
                 {hasConflicts ? (

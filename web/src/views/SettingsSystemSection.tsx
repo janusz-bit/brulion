@@ -27,7 +27,7 @@ import {
   type TrayClickAction,
 } from '@/rpc';
 import { BrowserPwaSettingsCard } from '@/shell/BrowserPwaSettingsCard';
-import { ShortcutField } from '@/shell/ShortcutField';
+import { ShortcutField, formatShortcut } from '@/shell/ShortcutField';
 import { usePwaState } from '@/shell/usePwaState';
 import { useAppStore } from '@/store/appStore';
 
@@ -345,7 +345,7 @@ export function SettingsSystemSection({
                     onChange={setShortcutDraft}
                     testId="settings-capture-shortcut-field"
                     ariaLabel={t('settingsSystemShortcutFieldAria', {
-                      shortcut: shortcutDraft || t('settingsSystemShortcutNone'),
+                      shortcut: formatShortcut(shortcutDraft) || t('settingsSystemShortcutNone'),
                     })}
                     recordingLabel={t('settingsSystemShortcutRecording')}
                     emptyLabel={t('settingsSystemShortcutNone')}

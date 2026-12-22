@@ -17,10 +17,13 @@ function isMacHost(): boolean {
   return typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent);
 }
 
-export function formatShortcutCaps(shortcut: string): string[] {
+/**
+ * The keys of a stored accelerator (`CommandOrControl+Shift+Space`) as the platform writes them:
+ * `Ctrl`, `Shift`, `Space`; on macOS `⌘`, `⇧`, `Space`. `mac` defaults to the host.
+ */
+export function formatShortcutCaps(shortcut: string, mac: boolean = isMacHost()): string[] {
   const trimmed = shortcut.trim();
   if (!trimmed) return [];
-  const mac = isMacHost();
   return trimmed
     .split('+')
     .map((part) => part.trim())
@@ -36,6 +39,11 @@ export function formatShortcutCaps(shortcut: string): string[] {
       if (lower === 'space' || part === ' ') return 'Space';
       return part.length === 1 ? part.toUpperCase() : part;
     });
+}
+
+/** One line of text for a stored accelerator: `Ctrl+Shift+Space`, on macOS `⌘⇧Space`. */
+export function formatShortcut(shortcut: string, mac: boolean = isMacHost()): string {
+  return formatShortcutCaps(shortcut, mac).join(mac ? '' : '+');
 }
 
 function normalizeRecordedKey(key: string): string | null {

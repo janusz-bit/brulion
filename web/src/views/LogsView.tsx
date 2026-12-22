@@ -8,9 +8,11 @@ import {
   FolderOpen,
   ScrollText,
   Search,
+  SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react';
+import { flushSync } from 'react-dom';
 import {
   Fragment,
   useCallback,
@@ -97,6 +99,8 @@ export function LogsView({ compact = false }: { compact?: boolean }) {
   const [expandedSeqs, setExpandedSeqs] = useState<Set<number>>(() => new Set());
   const [clearArmed, setClearArmed] = useState(false);
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
+  // Only on a low window (CSS): the filters are folded away behind the header's button.
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [pinnedBottom, setPinnedBottom] = useState(true);
   const [activeRowIdx, setActiveRowIdx] = useState<number>(0);
 
@@ -316,6 +320,8 @@ export function LogsView({ compact = false }: { compact?: boolean }) {
   const handleListKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === '/' && document.activeElement !== searchRef.current) {
       event.preventDefault();
+      // On a low window the filters are folded away, and a hidden field takes no focus.
+      flushSync(() => setFiltersOpen(true));
       searchRef.current?.focus();
       return;
     }
@@ -361,7 +367,11 @@ export function LogsView({ compact = false }: { compact?: boolean }) {
       ariaLabel={t('logsTitle')}
       className="b-modal--wide b-modal--logs"
     >
-      <div className="logs-modal" data-testid="logs-modal">
+      <div
+        className="logs-modal"
+        data-testid="logs-modal"
+        data-filters-open={filtersOpen ? 'true' : 'false'}
+      >
         <div className="modal-header">
           <div className="modal-header__title-group">
             <ScrollText size={16} aria-hidden="true" />
@@ -378,6 +388,21 @@ export function LogsView({ compact = false }: { compact?: boolean }) {
           </div>
 
           <div className="logs-header__controls">
+            <Button
+              type="button"
+              variant="icon"
+              size="sm"
+              className="logs-filters-toggle"
+              aria-label={t('logsFiltersToggle')}
+              title={t('logsFiltersToggle')}
+              aria-expanded={filtersOpen}
+              aria-controls="logs-filters"
+              aria-describedby={isFiltered ? 'logs-count' : undefined}
+              data-testid="logs-filters-toggle"
+              data-active={isFiltered ? 'true' : 'false'}
+              icon={<SlidersHorizontal size={16} />}
+              onClick={() => setFiltersOpen((v) => !v)}
+            />
             {!compact ? (
               <>
                 <span className="logs-detailed-toggle">
@@ -566,7 +591,8 @@ export function LogsView({ compact = false }: { compact?: boolean }) {
           </div>
         </div>
 
-        <div className="logs-filters">
+        {/* Used means open: a phone's keyboard makes the window low under the search field. */}
+        <div className="logs-filters" id="logs-filters" onFocus={() => setFiltersOpen(true)}>
           <div className="logs-filters__cats" role="group" aria-label={t('logsCategoryAria')}>
             {CATEGORY_IDS.map((cat) => {
               const count = categoryCounts[cat] ?? 0;
@@ -757,7 +783,7 @@ export function LogsView({ compact = false }: { compact?: boolean }) {
         ) : null}
 
         <div className="logs-footer">
-          <div role="status" aria-live="polite" data-testid="logs-count">
+          <div id="logs-count" role="status" aria-live="polite" data-testid="logs-count">
             <span className="voice-meta">
               {tp('logsCountLine', snapshot?.totalCount ?? allEntries.length, { shown: filteredEntries.length })}
             </span>

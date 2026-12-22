@@ -39,6 +39,7 @@ import {
   type TaskPriorityValue,
   type TaskStateValue,
 } from '@/shell/TaskStatusMenu';
+import { caldavSyncResultText } from '@/i18n/caldavSyncText';
 import { useI18n } from '@/i18n/useI18n';
 import {
   isTauriRuntime,
@@ -155,7 +156,7 @@ const PRIORITY_TO_MENU: Record<TaskPriority, TaskPriorityValue> = {
 };
 
 export function TasksView() {
-  const { t, tp } = useI18n();
+  const { t, tp, language } = useI18n();
   const taskFilter = useAppStore((s) => s.taskFilter);
   const taskListParams = useAppStore((s) => s.taskListParams);
   const taskSections = useAppStore((s) => s.taskSections);
@@ -589,7 +590,7 @@ export function TasksView() {
               pulled: res.tasksPulled,
               pushed: res.tasksPushed,
             })
-          : res.message,
+          : caldavSyncResultText(res, language),
         tone: res.ok ? 'success' : 'danger',
       });
     } catch (err) {
