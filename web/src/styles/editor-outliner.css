@@ -716,9 +716,26 @@
   flex-direction: column;
 }
 
+/* The wrapper between the modal and its three parts is part of the modal's flex column: the head
+   and the footer keep their height and the body scrolls, so on a short window (a phone turned
+   sideways, the keyboard open) the footer with "Replace" and the question stays on screen. */
+.writing-dialog {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.writing-dialog > .modal-header,
+.writing-dialog > .writing-dialog__footer {
+  flex: none;
+}
+
 .writing-dialog__body {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
   gap: var(--brulion-space-3);
   padding: var(--brulion-space-4);
   overflow-y: auto;
@@ -743,14 +760,14 @@
   color: var(--brulion-agent);
 }
 
+/* The six styles wrap onto as many rows as the width needs. A row that scrolled sideways put the
+   platform's scrollbar over the 27 px buttons (WebKitGTK), which took the click, and cut
+   "Przetłumacz" off in Polish and German. */
 .writing-dialog__presets {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  overflow-x: auto;
-  flex-wrap: nowrap;
-  padding-bottom: 2px;
-  mask-image: linear-gradient(to right, black 90%, transparent);
+  gap: var(--brulion-space-2);
 }
 
 .writing-dialog__lang {

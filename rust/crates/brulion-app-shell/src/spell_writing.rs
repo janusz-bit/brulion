@@ -21,7 +21,9 @@ use brulion_spell::{
 };
 use brulion_vault::{ChangeSource, Vault};
 use brulion_writing::{
-    ChangeKind, MAX_CONTEXT, MAX_TEXT, diff as writing_word_diff, preset_instruction, presets,
+    ChangeKind, Input, MAX_ANSWER, MAX_CONTEXT, MAX_TEXT, action_from, clean,
+    diff as writing_word_diff, instruction_for, preset_instruction, presets, problem, replacement,
+    request,
 };
 
 use crate::protocol::{
@@ -29,8 +31,8 @@ use crate::protocol::{
     EditorHeadingsParams, EditorHeadingsResult, EditorInputRuleParams, EditorInputRuleResult,
     RpcError, SpellCheckParams, SpellCheckResult, SpellConfigResult, SpellDictionaryStatusDto,
     SpellMarkDto, SpellSetConfigParams, SpellSuggestParams, SpellSuggestResult, UiLanguage,
-    WritingDiffChangeDto, WritingDiffParams, WritingDiffResult, WritingPresetDto,
-    WritingPresetsResult,
+    WritingDiffChangeDto, WritingDiffParams, WritingDiffResult, WritingFinishResult,
+    WritingPresetDto, WritingPresetsResult, WritingRequestResult, WritingRunParams,
 };
 use crate::utf16::{byte_to_utf16_offset, utf16_to_byte_offset};
 
@@ -864,6 +866,94 @@ pub fn get_writing_presets() -> WritingPresetsResult {
     }
 }
 
+/// The writing assistant's input for a run: for a rewrite the preset, its target language and
+/// the user's own words all told to the model (`instruction_for`, the one place that builds it);
+/// Continue and Summarize take the user's words alone.
+fn writing_input(params: &WritingRunParams) -> Input {
+    let action = action_from(&params.action);
+    Input {
+        action,
+        instruction: instruction_for(
+            action,
+            &params.preset,
+            &params.target_language,
+            &params.instruction,
+        ),
+        text: params.text.clone(),
+        before: params.before.clone(),
+        after: params.after.clone(),
+        page: params.page.clone(),
+        inline: params.inline,
+    }
+}
+
+/// `writing.request`: what the model is told for a run, for a shell that sends it itself (the
+/// browser edition; the desktop app's `ai_writing_run` does it in Rust). A request that cannot be
+/// sent says why and builds nothing.
+pub fn writing_request(params: &WritingRunParams) -> WritingRequestResult {
+    let input = writing_input(params);
+    let problem = problem(&input);
+    if !problem.is_empty() {
+        return WritingRequestResult {
+            problem,
+            system: String::new(),
+            message: String::new(),
+            max_tokens: 0,
+            effort: String::new(),
+        };
+    }
+    let built = request(&input);
+    let message = built
+        .messages
+        .first()
+        .map(|m| m.content.clone())
+        .unwrap_or_default();
+    WritingRequestResult {
+        problem,
+        system: built.system,
+        message,
+        // (1000..=16000 for a rewrite, 800 and 600 for the others: always in range.)
+        max_tokens: u32::try_from(built.max_tokens).unwrap_or(0),
+        effort: built.effort,
+    }
+}
+
+/// More than `MAX_ANSWER` UTF-16 units? (Bytes first: a text of four times as many bytes may
+/// still fit, one of fewer bytes always does.)
+fn over_answer_limit(text: &str) -> bool {
+    text.len() > MAX_ANSWER && text.encode_utf16().count() > MAX_ANSWER
+}
+
+/// `writing.finish`: the model's answer cleaned for the note, and its diff against the text. An
+/// answer or a text over `MAX_ANSWER` is refused, so that nothing a caller sends can make the
+/// cleaning or the comparison work on more than a model could have answered.
+pub fn writing_finish(params: &WritingRunParams) -> WritingFinishResult {
+    if over_answer_limit(&params.answer) || over_answer_limit(&params.text) {
+        return WritingFinishResult {
+            problem: format!(
+                "the answer or the text is too long (at most {MAX_ANSWER} characters)"
+            ),
+            result: String::new(),
+            replacement: String::new(),
+            diff: Vec::new(),
+        };
+    }
+    let input = writing_input(params);
+    let result = clean(&params.answer, &input, false);
+    let replaced = replacement(&input.text, &result, input.action);
+    let diff = compute_writing_diff(&WritingDiffParams {
+        before: input.text,
+        after: result.clone(),
+    })
+    .changes;
+    WritingFinishResult {
+        problem: String::new(),
+        result,
+        replacement: replaced,
+        diff,
+    }
+}
+
 /// Computes the word-by-word diff between `before` and `after` using `brulion-writing::diff`.
 pub fn compute_writing_diff(params: &WritingDiffParams) -> WritingDiffResult {
     let changes = writing_word_diff(&params.before, &params.after)
@@ -1662,6 +1752,196 @@ note/S
                 .read_text(DICTIONARY_REL_PATH)
                 .unwrap()
                 .contains("wrold")
+        );
+    }
+
+    fn run(json: &str) -> WritingRunParams {
+        serde_json::from_str(json).expect("the params the web app sends")
+    }
+
+    #[test]
+    fn writing_request_builds_the_prompt_from_preset_language_and_instruction() {
+        let built = writing_request(&run(
+            r#"{"action":"rewrite","preset":"translate","targetLanguage":"German",
+                "instruction":"Użyj oficjalnego rejestru","text":"Zażółć gęślą jaźń.","page":"Notatka"}"#,
+        ));
+        assert_eq!(built.problem, "");
+        assert_eq!(built.effort, "low");
+        assert!(built.max_tokens >= 1000);
+        assert!(built.system.contains("writing assistant"));
+        assert!(
+            built.message.contains("Translate it into German."),
+            "{}",
+            built.message
+        );
+        assert!(built.message.contains("Użyj oficjalnego rejestru"));
+        assert!(
+            built
+                .message
+                .contains("<text>\nZażółć gęślą jaźń.\n</text>")
+        );
+        assert!(built.message.contains("The note: Notatka"));
+    }
+
+    #[test]
+    fn continue_and_summarize_take_the_users_words_alone_once() {
+        for action in ["continue", "summarize"] {
+            let built = writing_request(&run(&format!(
+                r#"{{"action":"{action}","preset":"translate","targetLanguage":"German",
+                    "instruction":"po niemiecku","text":"Ala ma kota."}}"#
+            )));
+            assert_eq!(built.problem, "");
+            assert!(
+                !built.message.contains("Translate it into"),
+                "{action}: {}",
+                built.message
+            );
+            assert_eq!(
+                built.message.matches("The user also asks:").count(),
+                1,
+                "{action}"
+            );
+            assert!(built.message.contains("The user also asks: po niemiecku"));
+        }
+        // A preset alone, no words of the user's: nothing is asked for beyond the task.
+        let none = writing_request(&run(
+            r#"{"action":"summarize","preset":"shorter","text":"Ala ma kota."}"#,
+        ));
+        assert!(!none.message.contains("The user also asks"));
+        assert!(!none.message.contains("shorter"));
+    }
+
+    #[test]
+    fn a_request_that_cannot_be_sent_builds_no_prompt() {
+        let none = writing_request(&run(r#"{"action":"rewrite","text":"tekst"}"#));
+        assert_eq!(none.problem, "say how to rewrite it");
+        assert_eq!(
+            (
+                none.system.as_str(),
+                none.message.as_str(),
+                none.max_tokens,
+                none.effort.as_str()
+            ),
+            ("", "", 0, "")
+        );
+        let long = format!(
+            r#"{{"action":"rewrite","preset":"shorter","text":"{}"}}"#,
+            "a".repeat(MAX_TEXT + 1)
+        );
+        let too_long = writing_request(&run(&long));
+        assert!(
+            too_long.problem.starts_with("the text is too long"),
+            "{}",
+            too_long.problem
+        );
+        assert!(too_long.message.is_empty() && too_long.system.is_empty());
+    }
+
+    #[test]
+    fn writing_finish_returns_the_text_replace_writes() {
+        let cont = |text: &str, answer: &str| {
+            writing_finish(&WritingRunParams {
+                action: "continue".into(),
+                text: text.into(),
+                answer: answer.into(),
+                ..WritingRunParams::default()
+            })
+        };
+        assert_eq!(
+            cont("- Buy milk", "- Buy eggs").replacement,
+            "- Buy milk\n- Buy eggs"
+        );
+        assert_eq!(
+            cont("Ala ma kota", ", który śpi.").replacement,
+            "Ala ma kota, który śpi."
+        );
+        // A selection's trailing blank stays behind the fragment.
+        assert_eq!(cont("foo ", "baz").replacement, "foo baz ");
+        // The assistant had nothing to add: no fragment, the text untouched.
+        let none = cont("Ala ma kota", "   ");
+        assert_eq!(
+            (none.result.as_str(), none.replacement.as_str()),
+            ("", "Ala ma kota")
+        );
+        let rewrite = writing_finish(&run(
+            r#"{"action":"rewrite","preset":"shorter","text":"foo ","answer":"Bar"}"#,
+        ));
+        assert_eq!(rewrite.replacement, "Bar ");
+    }
+
+    #[test]
+    fn writing_finish_refuses_an_answer_or_a_text_over_the_limit() {
+        let at_limit = "ż".repeat(MAX_ANSWER);
+        let ok = writing_finish(&WritingRunParams {
+            action: "rewrite".into(),
+            text: "krótki".into(),
+            answer: at_limit.clone(),
+            ..WritingRunParams::default()
+        });
+        assert_eq!(ok.problem, "");
+        assert_eq!(ok.result.chars().count(), MAX_ANSWER);
+
+        for (text, answer) in [
+            ("krótki".to_string(), format!("{at_limit}ż")),
+            (format!("{at_limit}ż"), "krótki".to_string()),
+        ] {
+            let over = writing_finish(&WritingRunParams {
+                action: "rewrite".into(),
+                text,
+                answer,
+                ..WritingRunParams::default()
+            });
+            assert!(over.problem.contains("too long"), "{}", over.problem);
+            assert!(over.result.is_empty() && over.diff.is_empty());
+        }
+        // Many bytes but not many UTF-16 units is under the limit only by units: 3-byte letters.
+        let wide = "€".repeat(MAX_ANSWER);
+        assert_eq!(
+            writing_finish(&WritingRunParams {
+                action: "summarize".into(),
+                text: "x".into(),
+                answer: wide,
+                ..WritingRunParams::default()
+            })
+            .problem,
+            ""
+        );
+    }
+
+    #[test]
+    fn writing_request_names_what_cannot_be_sent() {
+        assert_eq!(
+            writing_request(&run(r#"{"action":"rewrite","text":"tekst"}"#)).problem,
+            "say how to rewrite it"
+        );
+        assert_eq!(
+            writing_request(&run(
+                r#"{"action":"rewrite","preset":"shorter","text":"  "}"#
+            ))
+            .problem,
+            "there is no text to work on"
+        );
+        // Continue and Summarize need no instruction, and take the user's words when given.
+        let cont = writing_request(&run(
+            r#"{"action":"continue","instruction":"po niemiecku","text":"Ala ma"}"#,
+        ));
+        assert_eq!(cont.problem, "");
+        assert!(cont.message.contains("The user also asks: po niemiecku"));
+    }
+
+    #[test]
+    fn writing_finish_cleans_the_answer_and_diffs_it() {
+        let done = writing_finish(&run(
+            r#"{"action":"rewrite","preset":"shorter","text":"Zażółć gęślą jaźń.",
+                "answer":"Here is the rewritten text:\n„Zażółć jaźń.”"}"#,
+        ));
+        assert_eq!(done.problem, "");
+        assert_eq!(done.result, "Zażółć jaźń.");
+        assert_eq!(done.replacement, "Zażółć jaźń.");
+        assert!(
+            done.diff
+                .iter()
+                .any(|c| c.kind == "removed" && c.text.contains("gęślą"))
         );
     }
 
