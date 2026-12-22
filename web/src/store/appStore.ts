@@ -2502,11 +2502,20 @@ function scrollToDomFragment(fragment: string): boolean {
   return false;
 }
 
+/** The latest search for a fragment that is not drawn yet; a newer one, or none, ends it. */
+let fragmentScroll = 0;
+
+function cancelScrollToFragment(): void {
+  fragmentScroll += 1;
+}
+
 function scheduleScrollToFragment(fragment: string): void {
   if (!fragment.trim() || typeof window === 'undefined') return;
+  cancelScrollToFragment();
+  const scroll = fragmentScroll;
   let attempts = 0;
   const tryScroll = () => {
-    if (scrollToDomFragment(fragment)) return;
+    if (scroll !== fragmentScroll || scrollToDomFragment(fragment)) return;
     attempts += 1;
     if (attempts < 6) {
       window.setTimeout(tryScroll, 80);
@@ -4102,6 +4111,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     cleanupActiveAcpThreadStream();
     resetCoreRefreshCoordination();
     clearAllToastTimers();
+    cancelScrollToFragment();
     recentToastSignatures.clear();
     unsubscribe?.();
     nativeCleanup?.();
