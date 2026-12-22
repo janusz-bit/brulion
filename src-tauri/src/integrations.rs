@@ -615,6 +615,10 @@ pub struct CalDavSyncResultDto {
     pub events_synced: u32,
     pub tasks_pulled: u32,
     pub tasks_pushed: u32,
+    /// How many sources failed when the run ended without a connection error (`message` is then an
+    /// English fallback; the interface words it from this count in its own language). 0 when the
+    /// run succeeded or when `message` is the error text of the connection itself.
+    pub failed_sources: u32,
     pub message: String,
 }
 
@@ -2731,6 +2735,32 @@ fn build_vault_index(vault: &mut Vault) -> VaultIndex {
     index
 }
 
+/// The English fallback text of a finished CalDAV sync (`CalDavSyncResultDto::message`). The
+/// interface words the result itself in its language from the counts; this text is for readers
+/// that only see the message (logs, scripts) and for the connection's error text, which it never
+/// replaces.
+fn caldav_sync_message(failed_sources: u32, events: u32, tasks: Option<(u32, u32)>) -> String {
+    let plural = |n: u32, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    if failed_sources > 0 {
+        let noun = if failed_sources == 1 {
+            "source"
+        } else {
+            "sources"
+        };
+        return format!("CalDAV sync finished with {failed_sources} failed {noun}");
+    }
+    match tasks {
+        Some((pulled, pushed)) => format!(
+            "Synced {}, tasks ↓{pulled} ↑{pushed}",
+            plural(events, "event", "events")
+        ),
+        None => format!(
+            "Synced {}",
+            plural(events, "calendar event", "calendar events")
+        ),
+    }
+}
+
 /// Syncs CalDAV calendars, ICS subscriptions, and (optionally) bidirectional CalDAV tasks against
 /// `vault_root` synchronously on a blocking thread.
 ///
@@ -2869,21 +2899,19 @@ pub fn run_caldav_sync_blocking(
     let vault_changed = !report.changed_notes.is_empty();
 
     let ok = report.failed.is_empty() && !report.error.is_error();
-    let message = if !ok {
-        if report.error.is_error() {
-            format_caldav_error(&report.error)
-        } else {
-            format!(
-                "CalDAV sync finished with {} failed source(s)",
-                report.failed.len()
-            )
-        }
-    } else if any_tasks_bidi {
-        format!(
-            "Synced {total_events_in_store} event(s), ↓{tasks_pulled} / ↑{tasks_pushed} task(s)"
-        )
+    let failed_sources = if !ok && !report.error.is_error() {
+        u32::try_from(report.failed.len()).unwrap_or(u32::MAX)
     } else {
-        format!("Synced {total_events_in_store} calendar event(s)")
+        0
+    };
+    let message = if !ok && report.error.is_error() {
+        format_caldav_error(&report.error)
+    } else {
+        caldav_sync_message(
+            failed_sources,
+            total_events_in_store,
+            any_tasks_bidi.then_some((tasks_pulled, tasks_pushed)),
+        )
     };
 
     Ok((
@@ -2892,6 +2920,7 @@ pub fn run_caldav_sync_blocking(
             events_synced: total_events_in_store,
             tasks_pulled,
             tasks_pushed,
+            failed_sources,
             message,
         },
         vault_changed,
@@ -4710,6 +4739,46 @@ pub async fn syncthing_write_stignore<R: Runtime>(
 
 #[cfg(test)]
 mod tests {
+    use super::caldav_sync_message;
+
+    #[test]
+    fn caldav_sync_message_has_no_bracketed_plurals() {
+        for events in [0, 1, 2, 5, 12, 22] {
+            for tasks in [None, Some((0, 0)), Some((3, 1))] {
+                for failed in [0, 1, 2, 5] {
+                    let text = caldav_sync_message(failed, events, tasks);
+                    assert!(!text.contains("(s)"), "{text}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn caldav_sync_message_pluralizes_events_and_failed_sources() {
+        assert_eq!(caldav_sync_message(0, 1, None), "Synced 1 calendar event");
+        assert_eq!(caldav_sync_message(0, 0, None), "Synced 0 calendar events");
+        assert_eq!(
+            caldav_sync_message(0, 22, None),
+            "Synced 22 calendar events"
+        );
+        assert_eq!(
+            caldav_sync_message(0, 1, Some((3, 1))),
+            "Synced 1 event, tasks ↓3 ↑1"
+        );
+        assert_eq!(
+            caldav_sync_message(0, 5, Some((0, 0))),
+            "Synced 5 events, tasks ↓0 ↑0"
+        );
+        assert_eq!(
+            caldav_sync_message(1, 9, None),
+            "CalDAV sync finished with 1 failed source"
+        );
+        assert_eq!(
+            caldav_sync_message(2, 9, Some((1, 1))),
+            "CalDAV sync finished with 2 failed sources"
+        );
+    }
+
     use brulion_github::hostaddress::parse_hosted_address;
     use brulion_sync::syncthing::{completion_percent, find_folder_for_path};
 

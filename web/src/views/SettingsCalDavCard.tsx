@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Chip, Spinner } from '@/components';
+import { caldavSyncResultText } from '@/i18n/caldavSyncText';
 import { useI18n } from '@/i18n/useI18n';
 import {
   caldavGetConfig,
@@ -184,7 +185,7 @@ function emptyNewAccount(): EditableAccount {
 }
 
 export function SettingsCalDavCard() {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const setCaldavConfigStore = useAppStore((s) => s.setCaldavConfig);
   const syncCaldavNowStore = useAppStore((s) => s.syncCaldavNow);
   const pushToast = useAppStore((s) => s.pushToast);
@@ -411,7 +412,7 @@ export function SettingsCalDavCard() {
       setCaldavConfigStore(latest);
       pushToast({
         id: `caldav-sync-${Date.now()}`,
-        message: res.message,
+        message: caldavSyncResultText(res, language),
         tone: res.ok ? 'success' : 'danger',
       });
     } catch (err) {
@@ -421,6 +422,7 @@ export function SettingsCalDavCard() {
         eventsSynced: 0,
         tasksPulled: 0,
         tasksPushed: 0,
+        failedSources: 0,
         message,
       });
       pushToast({
@@ -992,7 +994,7 @@ export function SettingsCalDavCard() {
             {syncResult.ok ? t('settingsGithubSyncOkBadge') : t('settingsGithubSyncErrorBadge')}
           </Chip>
           <div className="settings-sync-test-result__text">
-            <span>{syncResult.message}</span>
+            <span>{caldavSyncResultText(syncResult, language)}</span>
           </div>
         </div>
       ) : null}

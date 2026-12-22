@@ -36,17 +36,10 @@
 }
 .logs-filters__cats {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   flex: 1 1 260px;
   min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-  padding-right: 16px;
-  mask-image: linear-gradient(to right, black calc(100% - 16px), transparent);
-  -webkit-mask-image: linear-gradient(to right, black calc(100% - 16px), transparent);
-}
-.logs-filters__cats::-webkit-scrollbar {
-  display: none;
 }
 .logs-filters__search {
   position: relative;

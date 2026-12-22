@@ -6505,11 +6505,7 @@ impl AppShell {
         });
         let toast_id = self.next_id("toast");
         let message = if status.conflict_count > 0 {
-            match self.settings.language {
-                UiLanguage::Pl => format!("Wykryto {} plików konfliktów", status.conflict_count),
-                UiLanguage::En => format!("Detected {} conflict files", status.conflict_count),
-                UiLanguage::De => format!("{} Konfliktdateien erkannt", status.conflict_count),
-            }
+            conflicts_detected_message(self.settings.language, status.conflict_count)
         } else {
             match self.settings.language {
                 UiLanguage::Pl => {
@@ -10126,6 +10122,31 @@ fn same_target(a: &NavigateTarget, b: &NavigateTarget) -> bool {
         && a.view_id == b.view_id
 }
 
+/// The toast of a sync that found `count` conflict copies, with the plural form `language` needs:
+/// Polish has one / few / many (1 konflikt, 2–4 and 22–24 konflikty, 5–21 konfliktów), English and
+/// German one / other.
+fn conflicts_detected_message(language: UiLanguage, count: usize) -> String {
+    match language {
+        UiLanguage::Pl => {
+            let noun = brulion_dates::polish_plural(
+                i64::try_from(count).unwrap_or(i64::MAX),
+                "konflikt",
+                "konflikty",
+                "konfliktów",
+            );
+            format!("Wykryto {count} {noun}")
+        }
+        UiLanguage::En => {
+            let noun = if count == 1 { "conflict" } else { "conflicts" };
+            format!("Detected {count} {noun}")
+        }
+        UiLanguage::De => {
+            let noun = if count == 1 { "Konflikt" } else { "Konflikte" };
+            format!("{count} {noun} erkannt")
+        }
+    }
+}
+
 #[cfg(test)]
 mod agent_thread_sync_tests {
     use super::*;
@@ -10264,5 +10285,43 @@ mod encrypt_inline_range_tests {
         assert_eq!(exact_utf16_to_byte_offset(text, 8), None, "past the end");
         assert_eq!(exact_utf16_to_byte_offset("", 0), Some(0));
         assert_eq!(exact_utf16_to_byte_offset("", 1), None);
+    }
+}
+
+#[cfg(test)]
+mod conflict_toast_tests {
+    use super::*;
+
+    #[test]
+    fn polish_conflict_toast_has_one_few_and_many_forms() {
+        let expected = [
+            (1, "Wykryto 1 konflikt"),
+            (2, "Wykryto 2 konflikty"),
+            (4, "Wykryto 4 konflikty"),
+            (5, "Wykryto 5 konfliktów"),
+            (12, "Wykryto 12 konfliktów"),
+            (14, "Wykryto 14 konfliktów"),
+            (22, "Wykryto 22 konflikty"),
+            (24, "Wykryto 24 konflikty"),
+            (25, "Wykryto 25 konfliktów"),
+            (112, "Wykryto 112 konfliktów"),
+        ];
+        for (count, text) in expected {
+            assert_eq!(conflicts_detected_message(UiLanguage::Pl, count), text);
+        }
+    }
+
+    #[test]
+    fn english_and_german_conflict_toasts_have_one_and_other_forms() {
+        for (count, en, de) in [
+            (1, "Detected 1 conflict", "1 Konflikt erkannt"),
+            (2, "Detected 2 conflicts", "2 Konflikte erkannt"),
+            (5, "Detected 5 conflicts", "5 Konflikte erkannt"),
+            (12, "Detected 12 conflicts", "12 Konflikte erkannt"),
+            (22, "Detected 22 conflicts", "22 Konflikte erkannt"),
+        ] {
+            assert_eq!(conflicts_detected_message(UiLanguage::En, count), en);
+            assert_eq!(conflicts_detected_message(UiLanguage::De, count), de);
+        }
     }
 }

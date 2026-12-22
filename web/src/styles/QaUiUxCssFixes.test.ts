@@ -105,6 +105,32 @@ describe('QA UI/UX CSS & Harness Regression Suite', () => {
     expect(rulesFor(app, '.shell-rail__avatar')).toMatch(/flex-shrink:\s*0/);
   });
 
+  it('P3: wraps the log category chips instead of clipping them behind a hidden scrollbar', () => {
+    const cats = rulesFor(css('views/LogsView.css'), '.logs-filters__cats');
+    expect(cats).toMatch(/flex-wrap:\s*wrap/);
+    expect(cats).toMatch(/min-width:\s*0/);
+    // Every chip stays reachable and visible: no sideways scrolling, no fade mask, no hidden bar.
+    expect(cats).not.toMatch(/overflow(-x)?:\s*(auto|scroll|hidden)/);
+    expect(cats).not.toMatch(/mask-image/);
+    expect(cats).not.toMatch(/scrollbar-width/);
+    const sheet = stripComments(css('views/LogsView.css'));
+    expect(sheet).not.toContain('.logs-filters__cats::-webkit-scrollbar');
+  });
+
+  it('P3: tablet rail gives a label the room of the longest word and hyphenates where it can', () => {
+    const app = css('app.css');
+    // The 90 px rail stays; its labels get 82 px (rail 2 px + item 2 px on each side), which holds
+    // "Dokumentation" and "Einstellungen" on one line in the real app (tests/desktop).
+    expect(rulesFor(app, '.shell-rail--tablet')).toMatch(/padding:\s*var\(--brulion-space-2\) 2px/);
+    expect(rulesFor(app, '.shell-rail--tablet .shell-rail__item')).toMatch(/padding:\s*5px 2px/);
+    const label = rulesFor(app, '.shell-rail--tablet .shell-rail__label');
+    expect(label).toMatch(/\bhyphens:\s*auto/);
+    expect(label).toMatch(/-webkit-hyphens:\s*auto/);
+    // The last resort is a break inside the word, never `anywhere` / `break-all`.
+    expect(label).toMatch(/overflow-wrap:\s*break-word/);
+    expect(label).not.toMatch(/word-break:\s*break-all|overflow-wrap:\s*anywhere/);
+  });
+
   it('P1-2: widens PDF sidebar to 268px, uses safe center scroll with margin-inline: auto, and fades mobile toolbar', () => {
     const parity = css('views-parity-m10a.css');
     expect(rulesFor(parity, '.pdfv-body')).toMatch(/grid-template-columns:\s*268px\s+minmax\(0,\s*1fr\)/);

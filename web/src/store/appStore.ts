@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { create } from 'zustand';
 import type { ToastItem } from '@/components';
 import { normalizePolishCountdown, translate, translatePlural } from '@/i18n';
+import { caldavSyncResultText } from '@/i18n/caldavSyncText';
 import { createNewPage as createNewPageRpc } from '@/rpc/createNewPage';
 import { createLatestWins, type LatestTicket } from '@/utils/latestWins';
 import { findVaultAttachment } from '@/shell/assetUrls';
@@ -3017,6 +3018,9 @@ async function reloadVaultSecondaryData(
   }
 }
 
+/** Request counter of `loadUserMacros`: only the newest answer is applied. */
+let macrosLoadSeq = 0;
+
 async function refreshLocalizedData(
   client: BrulionClient,
   get: () => AppState,
@@ -3725,6 +3729,8 @@ export const useAppStore = create<AppState>((set, get) => ({
                   });
                 })
                 .catch(() => {});
+              // The built-in macros are named in the interface language.
+              void get().loadUserMacros();
               if (!get().isDocsVault) {
                 void refreshLocalizedData(client, get, set);
               }
@@ -5592,7 +5598,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       const updatedCfg = await caldavGetConfig();
       set({
         caldavConfig: updatedCfg,
-        caldavLastSyncError: result.ok ? '' : result.message || 'CalDAV sync failed',
+        caldavLastSyncError: result.ok
+          ? ''
+          : caldavSyncResultText(result, get().language) || 'CalDAV sync failed',
       });
       if (result.ok) {
         await relistExternalEvents(get, set);
@@ -7126,8 +7134,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   loadUserMacros: async () => {
     const { client } = get();
     if (!client) return get().userMacros;
+    // The engine names the built-in macros in the language it has when it is asked. Only the
+    // newest request may set the list: an answer sent before a language change comes back later
+    // and must not put the old names back.
+    macrosLoadSeq += 1;
+    const seq = macrosLoadSeq;
     try {
       const res = await client.call('macros.list', {});
+      if (seq !== macrosLoadSeq || get().client !== client) return get().userMacros;
       set({ userMacros: res.macros });
       return res.macros;
     } catch {
@@ -8119,6 +8133,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       recentCommandIds: cmdList.recentIds,
     }));
     const languageChanged = next.language !== prevLang;
+    // The built-in macros are named in the interface language.
+    if (languageChanged) void get().loadUserMacros();
     if (isDocsVault && languageChanged) {
       await get().openDocsVault({ language: next.language, silent: true });
     } else if (languageChanged) {

@@ -47,6 +47,7 @@ import { isDesktopTauri, type CommandEntry } from '@/rpc';
 import { getPluginDestinations, isExtensionEnabled } from '@/shell/destinations';
 import { useAppStore } from '@/store/appStore';
 import { foldText, fuzzyScore } from './fuzzy';
+import { formatShortcut } from './ShortcutField';
 import {
   executeUiPaletteAction,
   isoDayFromToday,
@@ -319,7 +320,7 @@ export function CommandPalette() {
         title: t('paletteCaptureOpen'),
         description: t('settingsSystemShortcutDesc'),
         shortcut: desktopSettings?.shortcutRegistered
-          ? desktopSettings.globalCaptureShortcut
+          ? formatShortcut(desktopSettings.globalCaptureShortcut)
           : undefined,
         group: t('paletteGroupCreate'),
         keywords: ['quick', 'capture', 'szybka', 'notatka', 'schnellnotiz', 'voice', 'inbox'],
