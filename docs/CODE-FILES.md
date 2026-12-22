@@ -295,7 +295,8 @@ block (a percent-encoded `file://` address, its name) after the text. Anything e
 text: an `@.env` that git ignores, in a pasted text or in "do not touch @.env", hands the agent no
 link, nor does a symbolic link that leads to one (`mentioned_file_blocks()` in
 `src-tauri/src/acp_agents.rs`, over `mentioned_paths()`); the text keeps the "@path" itself, which
-agents read as a path anyway. That holds for every way a message reaches a project's thread of this
+agents read as a path anyway. The quotes around a path may be typographic (`@"docs/a b.md”`,
+`@„docs/a b.md”`): macOS and some phone keyboards turn straight ones into them while one types. That holds for every way a message reaches a project's thread of this
 computer (the field, `brulion-cli app chat send`, a phone). A thread that runs on a paired computer
 gets the text alone.
 

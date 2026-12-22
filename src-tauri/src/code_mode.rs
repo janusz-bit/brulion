@@ -1923,7 +1923,12 @@ pub fn list_project_files(
 /// out, also when a symbolic link leads to it.
 pub(crate) fn mentioned_project_files(folder: &Path, message: &str, max: usize) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    let named = mentioned_paths(message);
+    let mut named = mentioned_paths(message);
+    // A Mac and some phone keyboards turn the straight quotes of `@"a b.md"` into typographic ones
+    // while one types on. The text as it stands goes first: a name may hold such quotes itself.
+    named.extend(mentioned_paths(
+        &message.replace(['„', '“', '”', '‟'], "\""),
+    ));
     if named.is_empty() {
         return out;
     }
@@ -2908,6 +2913,19 @@ mod tests {
         assert_eq!(
             names("@main.rs @\"docs/Zażółć gęślą/jaźń.md\"", 1),
             ["main.rs"]
+        );
+        // Quotes made typographic by the keyboard, one of them or both; a name with its own.
+        fs::write(folder.join("docs/spis „żółwi”.md"), "x").unwrap();
+        for text in [
+            "wyjaśnij @\"docs/Zażółć gęślą/jaźń.md” bez @.env i \"reszty\"",
+            "wyjaśnij @„docs/Zażółć gęślą/jaźń.md”, potem",
+            "explain @“docs/Zażółć gęślą/jaźń.md” now",
+        ] {
+            assert_eq!(names(text, 10), ["docs/Zażółć gęślą/jaźń.md"], "{text}");
+        }
+        assert_eq!(
+            names("@\"docs/spis „żółwi”.md\"", 10),
+            ["docs/spis „żółwi”.md"]
         );
         assert!(names("bez wzmianek", 10).is_empty());
         assert!(mentioned_project_files(&dir.path().join("brak"), "@main.rs", 10).is_empty());

@@ -121,6 +121,7 @@ function inside(inner, outer, what, margin = 0) {
 }
 
 async function openDock() {
+  await app.waitFor({ objectName: 'agents-unified-project-spizarnia' });
   await app.click({ objectName: 'agents-unified-project-spizarnia' });
   await app.idle();
   if (!(await app.exists({ objectName: 'agents-diff-panel' }))) {
@@ -220,7 +221,8 @@ test('"@" offers the project\'s files; Enter in the list writes the path, the ag
     'the agent gets the message',
     45_000,
   );
-  const sent = blocks.find((b) => b.type === 'text').text;
+  // (macOS makes the straight quotes typographic while the typing goes on.)
+  const sent = blocks.find((b) => b.type === 'text').text.replace(/[„“”]/g, '"');
   assert.ok(sent.includes(message) && sent.includes('@.env'), sent);
   const links = blocks.filter((b) => b.type === 'resource_link');
   assert.deepEqual(
