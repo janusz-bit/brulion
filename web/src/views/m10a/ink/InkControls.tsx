@@ -314,7 +314,12 @@ export function InkToolDock({
   ];
 
   return (
-    <div className={`ink-dock ${className}`.trim()} role="toolbar" aria-label={t('drawingToolsAria')}>
+    <div
+      className={`ink-dock ${className}`.trim()}
+      role="toolbar"
+      aria-label={t('drawingToolsAria')}
+      data-testid="drawing-tool-dock"
+    >
       {onToggleStylePanel ? (
         <button
           type="button"

@@ -1017,6 +1017,15 @@ fn drawing_svg(drawing: &Drawing) -> Result<Vec<u8>, RpcError> {
     Ok(svg)
 }
 
+/// The error of a write that did not happen: the vault names none for a file that kept changing.
+fn not_written(vault: &Vault, path: &str, outcome: WriteOutcome) -> RpcError {
+    RpcError::io(if outcome == WriteOutcome::Changed {
+        format!("{path} was not written: another program keeps changing it")
+    } else {
+        vault.error_string().to_string()
+    })
+}
+
 /// Save an interactive [`DrawingSaveParams`] scene to `assets/<name>.svg` using
 /// `brulion_drawing::svgwrite::to_svg` (embedding the Excalidraw scene for lossless round-trip),
 /// optionally inserting `![[assets/<name>.svg]]` into `insert_into_page_id`. A file already there
@@ -1068,7 +1077,7 @@ pub fn save_drawing_scene(
         ) {
             WriteOutcome::Written => break (drawing, svg),
             WriteOutcome::Changed if tries < DRAWING_WRITE_TRIES => {}
-            _ => return Err(RpcError::io(vault.error_string().to_string())),
+            outcome => return Err(not_written(vault, &target_path, outcome)),
         }
     };
 
@@ -1142,7 +1151,7 @@ pub fn import_excalidraw_drawing(
         match vault.write_binary_if_unchanged(&free, &svg_bytes, None, ChangeSource::User) {
             WriteOutcome::Written => break free,
             WriteOutcome::Changed if tries < DRAWING_WRITE_TRIES => {}
-            _ => return Err(RpcError::io(vault.error_string().to_string())),
+            outcome => return Err(not_written(vault, &free, outcome)),
         }
     };
 
@@ -2158,5 +2167,37 @@ mod tests {
         assert_eq!(made.path, "assets/Żółw 2.svg");
         assert_eq!(fs.file("/vault/assets/Żółw.svg").as_deref(), Some(THEIRS));
         assert!(fs.file("/vault/assets/Żółw 2.svg").is_some());
+    }
+
+    #[test]
+    fn a_file_that_never_rests_is_an_error_with_its_reason() {
+        let (fs, mut vault, mut index) = vault_written_to_meanwhile(b"");
+        let theirs = scene_dto_to_drawing(&turtle(), 1, None);
+        let (disk, count) = (fs.clone(), std::sync::Mutex::new(0));
+        vault.set_before_rename_hook(Some(Arc::new(move |path: &str| {
+            let mut n = count.lock().expect("count");
+            *n += 1;
+            let mut drawing = theirs.clone();
+            drawing.strokes[0].id = format!("ich-{n}");
+            let bytes = to_svg(&drawing, &SvgOptions::default());
+            assert!(disk.write_file(&format!("/vault/{path}"), &bytes, None));
+        })));
+        let saved = save_drawing_scene(&mut vault, &mut index, &turtle(), 1_000);
+        let imported = import_excalidraw_drawing(
+            &mut vault,
+            &mut index,
+            &DrawingImportExcalidrawParams {
+                source_path: "Żółw.excalidraw".into(),
+                target_name: None,
+            },
+            1_000,
+        );
+        for error in [saved.expect_err("save"), imported.expect_err("import")] {
+            assert_eq!(error.code, "io_error", "{error:?}");
+            assert!(error.message.contains("keeps changing it"), "{error:?}");
+        }
+        let there = fs.file("/vault/assets/Żółw.svg").expect("theirs");
+        let there = read_drawing_file(&there).expect("whole").drawing;
+        assert!(there.strokes[0].id.starts_with("ich-"));
     }
 }

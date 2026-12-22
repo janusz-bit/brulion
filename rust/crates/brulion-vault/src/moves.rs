@@ -246,7 +246,7 @@ impl Vault {
     /// no file, folder or link.
     pub fn free_path(&self, base: &str, is_dir: bool) -> VaultPath {
         util::unique_name(
-            base,
+            &paths::normalize(base),
             |candidate| self.is_taken_case_insensitive(candidate) || self.exists_on_disk(candidate),
             is_dir,
         )

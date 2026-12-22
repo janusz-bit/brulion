@@ -293,8 +293,14 @@ export class App {
   }
 
   /** Waits for a condition of `waitFor` (`{ text | objectName | route | idle, gone }`). */
-  waitFor(condition, ms = 15_000) {
-    return this.control.call('waitFor', { ...condition, ms }, ms + 10_000);
+  /** Waits for `condition`; an error names it, with `what` before it if given. */
+  async waitFor(condition, ms = 15_000, what = '') {
+    try {
+      return await this.control.call('waitFor', { ...condition, ms }, ms + 10_000);
+    } catch (err) {
+      err.message = `${what ? `${what}: ` : ''}${JSON.stringify(condition)}: ${err.message}`;
+      throw err;
+    }
   }
 
   idle(ms = 15_000) {
