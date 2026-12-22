@@ -43,6 +43,7 @@ import {
   DEFAULT_WEBHOOK_LIST,
   desktopGetSettings,
   desktopSaveSettings,
+  diagLogEvent,
   extVmAnswerQuestion,
   extVmEvalMacro,
   extVmRunCommand,
@@ -2324,8 +2325,13 @@ async function followConflicts(get: () => AppState): Promise<void> {
   try {
     await get().loadConflicts();
     if (ids() !== before) await get().loadNotifications();
-  } catch {
+  } catch (err) {
     // The next change, a sync or the opened list of conflicts reads them again.
+    void diagLogEvent(
+      'sync',
+      'warning',
+      `the conflicts could not be read after a change: ${normalizeRpcError(err).message}`,
+    );
   }
 }
 

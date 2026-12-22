@@ -41,6 +41,7 @@ function notebook() {
   const calls: string[] = [];
   let holdNext = false;
   const held: Array<() => void> = [];
+  let treeGate: Promise<void> | null = null;
   const status = () => ({
     state: conflicts.length > 0 ? ('conflict' as const) : ('local' as const),
     provider: 'Local',
@@ -58,6 +59,9 @@ function notebook() {
           return new Promise((resolve) => held.push(() => resolve(answer)));
         }
         return Promise.resolve(answer);
+      }
+      if (method === 'tree.list' && treeGate) {
+        return treeGate.then(() => base.call(method, params));
       }
       if (method === 'sync.status') return Promise.resolve(status());
       if (method === 'notifications.list') {
@@ -109,6 +113,17 @@ function notebook() {
       held[index]!();
     },
     heldLists: () => held.length,
+    /** The page tree is not read until the function given back is called. */
+    holdTree() {
+      let open = () => {};
+      treeGate = new Promise((resolve) => {
+        open = () => {
+          treeGate = null;
+          resolve();
+        };
+      });
+      return () => open();
+    },
   };
 }
 
@@ -189,12 +204,17 @@ describe('conflicts that appear while the app runs', () => {
     disk.setConflicts([conflict('Tajny plan.md')]);
     await waitFor(() => expect(disk.heldLists()).toBe(1));
 
+    // It comes while the next notebook is still being read, before its own conflicts are.
     disk.replaceConflicts([]);
-    await act(async () => {
-      await useAppStore.getState().openVault('~/Notatki prywatne');
-    });
-    expect(useAppStore.getState().vaultPath).toBe('~/Notatki prywatne');
+    const readTree = disk.holdTree();
+    const opening = useAppStore.getState().openVault('~/Notatki prywatne');
+    await waitFor(() => expect(useAppStore.getState().vaultPath).toBe('~/Notatki prywatne'));
     await act(async () => disk.release(0));
+    expect(paths()).toEqual([]);
+    await act(async () => {
+      readTree();
+      await opening;
+    });
     expect(paths()).toEqual([]);
   });
 });
