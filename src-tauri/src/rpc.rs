@@ -45,8 +45,8 @@ mod tests {
     }
 
     #[test]
-    fn rpc_methods_catalog_reexports_all_228_methods() {
-        assert_eq!(RPC_METHODS.len(), 228);
+    fn rpc_methods_catalog_reexports_all_229_methods() {
+        assert_eq!(RPC_METHODS.len(), 229);
         assert!(RPC_METHODS.contains(&"editor.pasteHtml"));
         assert!(RPC_METHODS.contains(&"spell.suggest"));
         assert!(RPC_METHODS.contains(&"reminders.snooze"));

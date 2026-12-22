@@ -23,6 +23,8 @@ import {
   canonicalExtensionId,
   isDestinationEnabled,
   isExtensionEnabled,
+  isExtensionRunnable,
+  luauExtensionsKey,
 } from '@/shell/destinations';
 import { NON_NOTE_FILE_RE, resolvePageByWikilink, wikiLinkPagePart } from '@/shell/fuzzy';
 import {
@@ -54,8 +56,10 @@ import {
   DEFAULT_WEBHOOK_LIST,
   desktopGetSettings,
   desktopSaveSettings,
+  diagLogEvent,
   extVmAnswerQuestion,
   extVmEvalMacro,
+  extVmList,
   extVmRunCommand,
   fetchAndroidCaldavAlarms,
   getAiConfig,
@@ -228,6 +232,7 @@ import {
   type QuickCaptureResult,
   type RecentVault,
   type ReplaceApplyResult,
+  type ReplaceUndoResult,
   type ReplacePreviewResult,
   type RpcParams,
   type SavedSearchDto,
@@ -1161,6 +1166,8 @@ export interface AppState {
   settings: AppSettingsSnapshot | null;
   extensions: ExtensionSummary[];
   extensionOverlay: ExtensionAppOverlayDto | null;
+  /** Goes up with every `extensions.changed`: what is known of the VM is asked for again. */
+  extensionsRevision: number;
   bypassedViewReplacements: Record<string, boolean>;
   projects: CodeProjectSummary[];
   backupsInfo: BackupsListResult | null;
@@ -1307,8 +1314,18 @@ export interface AppState {
   renamePage: (pageId: string, title: string) => Promise<void>;
   movePage: (pageId: string, folderId: string) => Promise<PageDetail | null>;
   togglePageFavorite: (pageId: string) => Promise<void>;
-  setPageProperty: (pageId: string, key: string, value: string, valueType?: string) => Promise<void>;
-  deletePageProperty: (pageId: string, key: string) => Promise<void>;
+  /**
+   * `baseValue`: the value the change was made from; another one in the note is a `conflict`.
+   * `onlyNew`: adds the property and changes none; a name the note has already is `exists`.
+   */
+  setPageProperty: (
+    pageId: string,
+    key: string,
+    value: string,
+    valueType?: string,
+    options?: { baseValue?: string; onlyNew?: boolean },
+  ) => Promise<void>;
+  deletePageProperty: (pageId: string, key: string, baseValue?: string) => Promise<void>;
   /**
    * Writes the page whole. With `options.baseContent` (the note's text `content` was made from)
    * the write is compare-and-swap: when the note no longer reads as that, nothing is written and
@@ -1519,6 +1536,14 @@ export interface AppState {
     ctx?: { pagePath?: string; line?: number },
   ) => Promise<string | null>;
   loadExtensions: () => Promise<void>;
+  /** `loadExtensions` for a caller that goes on with the list it has when that fails. */
+  refreshExtensionList: () => Promise<void>;
+  /**
+   * Has the app's Luau VM follow the notebook's extensions when it has to: the palette's commands
+   * and views, the items and the theme of a page's code are known only once the VM ran it.
+   * `changed`: something of them changed though the same ones are on.
+   */
+  followLuauExtensions: (options?: { changed?: boolean }) => void;
   toggleExtension: (id: string, enabled: boolean) => Promise<void>;
   bypassViewReplacement: (builtin: string) => void;
   runExtensionCommand: (extensionId: string, commandId: string) => Promise<void>;
@@ -1592,6 +1617,11 @@ export interface AppState {
   toggleDocsVault: () => Promise<void>;
   previewReplace: (params: RpcParams<'replace.preview'>) => Promise<ReplacePreviewResult>;
   applyReplace: (params: RpcParams<'replace.apply'>) => Promise<ReplaceApplyResult | null>;
+  /**
+   * Puts back what `replace.apply` wrote (its `undoToken`), in the pages that still hold it.
+   * Fails with `not_found` when another replace or another notebook came since.
+   */
+  undoReplace: (token: string) => Promise<ReplaceUndoResult | null>;
   loadAttachments: (kind?: AttachmentFilterKind, query?: string) => Promise<void>;
   loadLockStatus: () => Promise<void>;
   lockVault: () => Promise<void>;
@@ -1791,6 +1821,7 @@ export interface AppState {
    * when the shell cannot be asked or fails, so the editor can say it kept the plain text.
    */
   pasteHtml: (html: string, text: string) => Promise<EditorPasteHtmlResult>;
+  /** Rejects when nothing was written, with the reason. */
   mutateTable: (
     pageId: string,
     tableIndex: number,
@@ -1973,13 +2004,13 @@ function currentTargetFromState(state: AppState): NavigateTarget {
  * (built-in or the user's) may not.
  */
 function targetIsEnabled(
-  state: Pick<AppState, 'extensions' | 'platform'>,
+  state: Pick<AppState, 'extensions' | 'extensionOverlay' | 'platform'>,
   target: NavigateTarget,
 ): boolean {
   if (
     target.destination === 'extension' &&
     target.extensionId &&
-    !isExtensionEnabled(state.extensions, target.extensionId)
+    !isExtensionRunnable(state.extensions, state.extensionOverlay, target.extensionId)
   ) {
     return false;
   }
@@ -2122,6 +2153,70 @@ let coreRefreshQueuedResolve: (() => void) | null = null;
  * invalidate every ticket, so an answer for the notebook that was left never lands in the next.
  */
 const macrosGuard = createLatestWins();
+/**
+ * The list of sync conflicts' order of answers, kept as the macros' one: only the newest reading
+ * sets the list, and none for a notebook that was left.
+ */
+const conflictsGuard = createLatestWins();
+/**
+ * The same for the extensions with their overlay, and for the items they add to the interface:
+ * two lists, each with the newest request's answer, and none of a notebook that was left.
+ */
+const extensionsGuard = createLatestWins();
+const contributionsGuard = createLatestWins();
+
+/** The question of an extension whose answer is on its way: a second press answers nothing. */
+let answeringQuestionSerial: number | null = null;
+
+/** After this long without an end, a command or an answered question says that it goes on. */
+const EXTENSION_WORKING_MS = 900;
+
+/**
+ * Runs `work`, and while it takes longer than a moment (a command that waits for an AI model may
+ * take minutes) shows a toast that `name` is still working, until it has ended.
+ */
+export async function whileExtensionWorks<T>(
+  get: () => AppState,
+  name: string,
+  work: () => Promise<T>,
+  onSlow?: () => void,
+): Promise<T> {
+  const id = `ext-working-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  let shown = false;
+  const timer = setTimeout(() => {
+    shown = true;
+    onSlow?.();
+    get().pushToast({
+      id,
+      message: translate(get().language, 'extCommandWorking', { name }),
+      tone: 'neutral',
+      durationMs: 0,
+    });
+  }, EXTENSION_WORKING_MS);
+  try {
+    return await work();
+  } finally {
+    clearTimeout(timer);
+    if (shown) get().dismissToast(id);
+  }
+}
+
+/** Opens the page an extension's message names (`button = { page = … }`), by its title. */
+function openExtensionPage(get: () => AppState, name: string): void {
+  const pages = get().tree?.folders.flatMap((folder) => folder.pages) ?? [];
+  void get().openPage(resolvePageByWikilink(pages, name)?.id ?? name);
+}
+
+/** A tone as an extension writes it (docs/EXTENSIONS.md "Commands"), as a toast has it. */
+export function extensionToastTone(tone: string | undefined, ok: boolean): ToastItem['tone'] {
+  if (!ok || tone === 'error' || tone === 'danger') return 'danger';
+  if (tone === 'success' || tone === 'warning') return tone;
+  return 'neutral';
+}
+
+/** What the VM was last asked to follow (`followLuauExtensions`), and whether any Luau ran then. */
+let luauFollowed = { key: '', ran: false };
+
 const disabledTabsReconcileGuard = createLatestWins();
 let disabledTabsReconcileInFlight: Promise<void> | null = null;
 
@@ -2172,7 +2267,11 @@ async function runDisabledExtensionReconcilePass(
     const nextForward = state.historyForward.filter((entry) => targetIsEnabled(state, entry));
     const shouldCloseQuestion =
       state.extensionQuestion !== null &&
-      !isExtensionEnabled(state.extensions, state.extensionQuestion.extensionId);
+      !isExtensionRunnable(
+        state.extensions,
+        state.extensionOverlay,
+        state.extensionQuestion.extensionId,
+      );
     if (
       nextBack.length === state.historyBack.length &&
       nextForward.length === state.historyForward.length &&
@@ -2311,6 +2410,50 @@ function consumeOwnEditorVaultEvent(vaultPath: string, reason: string): boolean 
 
 async function flushActiveEditorBeforeQuit(): Promise<void> {
   await settleWithin(flushActiveEdits(), 500);
+}
+
+/**
+ * What is typed and not saved yet goes to the shell while it still has the keys. The lock waits for
+ * the answers (the shell takes its calls in no fixed order), but not for long.
+ */
+async function flushActiveEditsBeforeLock(): Promise<void> {
+  await settleWithin(flushActiveEdits(), 1000);
+}
+
+/** When the shell last heard that the user is here: its idle lock counts from then. */
+let lastLockActivityAt = 0;
+
+/**
+ * Text typed and not saved yet goes into its note first: a replace, its preview and its undo work
+ * on the files, and a file saved in between is one they leave alone.
+ */
+async function saveOpenEditors(): Promise<void> {
+  await settleWithin(flushActiveEdits(), 3000);
+}
+
+/**
+ * Reads the conflicts again, if there are or were any, and, when others are there now, the
+ * notifications that name them. A locked shell answers none of it: the unlock follows them.
+ */
+async function followConflicts(get: () => AppState): Promise<void> {
+  const { lockStatus, syncStatus, conflicts } = get();
+  if (lockStatus.locked || (syncStatus.conflictCount === 0 && conflicts.length === 0)) return;
+  const ids = () =>
+    get()
+      .conflicts.map((entry) => entry.id)
+      .join('\n');
+  const before = ids();
+  try {
+    await get().loadConflicts();
+    if (ids() !== before) await get().loadNotifications();
+  } catch (err) {
+    // The next change, a sync or the opened list of conflicts reads them again.
+    void diagLogEvent(
+      'sync',
+      'warning',
+      `the conflicts could not be read after a change: ${normalizeRpcError(err).message}`,
+    );
+  }
 }
 
 function nextWidgetRevisionPatch(state: {
@@ -2644,8 +2787,8 @@ function locksEveryEncryptedNote(_pageId: string, encrypted: boolean): boolean {
 }
 
 /**
- * Whether a drawing made for this note holds a secret: the note is encrypted, or its encrypted
- * passages are unlocked now (a passage never unlocked shows nothing secret).
+ * Whether text of this note is a secret: the note is encrypted, or its encrypted passages are
+ * unlocked now (a passage never unlocked shows nothing secret).
  */
 export function noteIsSecret(state: AppState, pageId: string): boolean {
   if (state.lockStatus.locked) return false;
@@ -2795,8 +2938,11 @@ async function showConvertedNote(
 
 /** What a notebook takes with it when the one at `nextVaultPath` (`''`: none) opens. */
 function createVaultScopedResetState(nextVaultPath: string) {
-  // The list below is emptied: an answer still on its way is for the notebook that is left.
+  // The lists below are emptied: an answer still on its way is for the notebook that is left.
   macrosGuard.invalidate();
+  extensionsGuard.invalidate();
+  contributionsGuard.invalidate();
+  luauFollowed = { key: '', ran: false };
   suspendedDrawingBoard = null;
   // The shell forgets every key when another notebook opens or this one closes, not when the same
   // one is opened again (`same_vault_refresh`). What held a secret goes with the keys, and an
@@ -2808,6 +2954,7 @@ function createVaultScopedResetState(nextVaultPath: string) {
     const { asked } = lockOrder;
     Object.assign(lockOrder, { status: asked, keys: asked, unlocked: asked, opened: asked });
   }
+  conflictsGuard.invalidate();
   return {
     ...CLOSED_DRAWING_BOARD,
     lockStatus: keysGone ? { ...lockStatus, keyringCount: 0 } : lockStatus,
@@ -2873,6 +3020,7 @@ function createVaultScopedResetState(nextVaultPath: string) {
     waitingAgentsCount: 0,
     runningAgentsCount: 0,
     extensions: [] as ExtensionSummary[],
+    extensionOverlay: null as ExtensionAppOverlayDto | null,
     extensionContributions: [] as ExtensionContributionDto[],
     backupsInfo: null as BackupsListResult | null,
     ioExportPlan: null as IoExportPlanResult | null,
@@ -2915,6 +3063,8 @@ function createVaultScopedResetState(nextVaultPath: string) {
     folderModal: null as FolderModalState,
     writingDialog: null as AppState['writingDialog'],
     userMacros: [] as UserMacroEntry[],
+    // Its matches and its question are those of the notebook that is left.
+    globalReplaceOpen: false,
   };
 }
 
@@ -2971,6 +3121,7 @@ async function hydrateBootstrapData(args: {
   const tasksTicket = tasksLoadGuard.watch();
   const attachmentsTicket = attachmentsLoadGuard.watch();
   const calendarTicket = calendarLoadGuard.watch();
+  const conflictsTicket = conflictsGuard.watch();
   const initialCalRange = currentMonthRange();
 
   // In the order the views are likely to be wanted: the shell answers one call at a time.
@@ -3094,7 +3245,9 @@ async function hydrateBootstrapData(args: {
         flashcardsReviewedToday: res.reviewedToday,
       });
     }),
-    settle(client.call('conflicts.list', {}), (res) => set({ conflicts: res.conflicts })),
+    settle(client.call('conflicts.list', {}), (res) => {
+      if (conflictsTicket.isCurrent()) set({ conflicts: res.conflicts });
+    }),
     settle(client.call('canvas.read', { canvasId: 'canvas-main' }), (res) => {
       if (canvasTicket.isCurrent()) set({ activeCanvas: res });
     }),
@@ -3125,6 +3278,7 @@ async function reloadVaultSecondaryData(
   // its way from the previous notebook; a board read or save started after this one wins.
   const canvasTicket = canvasLoadGuard.begin();
   const lockAsked = askLock();
+  const conflictsTicket = conflictsGuard.begin();
   set({ canvasRequestedId: null });
   const [
     cmdList,
@@ -3184,7 +3338,7 @@ async function reloadVaultSecondaryData(
           ),
         }
       : {}),
-    ...(conflictsRes ? { conflicts: conflictsRes.conflicts } : {}),
+    ...(conflictsRes && conflictsTicket.isCurrent() ? { conflicts: conflictsRes.conflicts } : {}),
     ...(extensionsRes
       ? {
           extensions: extensionsRes.extensions,
@@ -3586,6 +3740,7 @@ const INITIAL_DATA_STATE = {
   settings: null as AppSettingsSnapshot | null,
   extensions: [] as ExtensionSummary[],
   extensionOverlay: null as ExtensionAppOverlayDto | null,
+  extensionsRevision: 0,
   bypassedViewReplacements: {} as Record<string, boolean>,
   projects: [] as CodeProjectSummary[],
   backupsInfo: null as BackupsListResult | null,
@@ -3833,22 +3988,11 @@ export const useAppStore = create<AppState>((set, get) => ({
             break;
           }
           case 'sync.status': {
-            const normalized = normalizeSyncStatus(event.status);
-            set({ syncStatus: normalized });
-            if (normalized.conflictCount === 0 && get().conflicts.length > 0) {
-              void client
-                .call('conflicts.list', {})
-                .then((res) => {
-                  if (get().client !== client) return;
-                  set((state) => ({
-                    conflicts: res.conflicts,
-                    ...(res.conflicts.length === 0
-                      ? { syncStatus: normalizeSyncStatus(state.syncStatus, 0) }
-                      : {}),
-                  }));
-                })
-                .catch(() => {});
-            }
+            set({ syncStatus: normalizeSyncStatus(event.status) });
+            // The shell tells the status when a conflict copy or the note it is of appeared,
+            // changed or went (a sync, another program, the app itself): the banner's list and
+            // the bell follow it, and a change of any other note costs no reading of them.
+            void followConflicts(get);
             break;
           }
           case 'reminder.upcoming': {
@@ -3882,20 +4026,27 @@ export const useAppStore = create<AppState>((set, get) => ({
               if (consumeOwnEditorVaultEvent(event.vaultPath, event.reason)) {
                 break;
               }
-              void get().refreshCoreData();
+              // A locked shell answers nothing of the notebook: `unlockVault` reads it again.
+              if (!get().lockStatus.locked) void get().refreshCoreData();
             }
             break;
           }
           case 'extensions.changed': {
+            const extensionsTicket = extensionsGuard.begin();
+            const contributionsTicket = contributionsGuard.begin();
+            // (The commands and the layout belong to the notebook that is open now, too.)
+            const notebook = get().vaultPath;
+            set((state) => ({ extensionsRevision: state.extensionsRevision + 1 }));
             void Promise.all([
               client.call('extensions.list', {}).catch(() => null),
               client.call('commands.list', {}).catch(() => null),
               client.call('layout.get', {}).catch(() => null),
               client.call('extensions.contributions', {}).catch(() => null),
             ]).then(([extRes, cmdsRes, layoutRes, contribRes]) => {
-              if (get().client !== client) return;
+              if (get().client !== client || get().vaultPath !== notebook) return;
+              const newest = extensionsTicket.isCurrent();
               set((state) => ({
-                ...(extRes
+                ...(extRes && newest
                   ? {
                       extensions: extRes.extensions,
                       extensionOverlay: extRes.overlay ?? null,
@@ -3908,11 +4059,14 @@ export const useAppStore = create<AppState>((set, get) => ({
                     }
                   : {}),
                 ...(layoutRes ? { uiLayout: layoutRes } : {}),
-                ...(contribRes ? { extensionContributions: contribRes.items } : {}),
+                ...(contribRes && contributionsTicket.isCurrent()
+                  ? { extensionContributions: contribRes.items }
+                  : {}),
                 bypassedViewReplacements: state.bypassedViewReplacements,
               }));
-              if (extRes) {
+              if (extRes && newest) {
                 void reconcileDisabledExtensionState(client, get, set);
+                get().followLuauExtensions({ changed: true });
               }
             });
             break;
@@ -4361,6 +4515,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     bootstrapGuard.invalidate();
     aiConfigLoadGuard.invalidate();
     macrosGuard.invalidate();
+    conflictsGuard.invalidate();
+    extensionsGuard.invalidate();
+    contributionsGuard.invalidate();
+    luauFollowed = { key: '', ran: false };
     docsVaultTransitionInFlight = false;
     cleanupActiveAcpThreadStream();
     resetCoreRefreshCoordination();
@@ -4566,8 +4724,13 @@ export const useAppStore = create<AppState>((set, get) => ({
           if (!editorMutatedDuringSplitRead && get().splitPageId === currentSplitId) {
             set({ splitPage });
           }
-        } catch {
-          if (epoch.isCurrent() && get().splitPageId === currentSplitId) {
+        } catch (err) {
+          // (A locked shell reads no page: that one is there after the unlock.)
+          if (
+            epoch.isCurrent() &&
+            get().splitPageId === currentSplitId &&
+            normalizeRpcError(err).code !== 'locked'
+          ) {
             set({ splitPageId: null, splitPage: null });
           }
         }
@@ -4583,24 +4746,29 @@ export const useAppStore = create<AppState>((set, get) => ({
     };
 
     const runLoop = async (): Promise<void> => {
-      try {
-        await executePass();
-      } finally {
-        while (coreRefreshQueued && epoch.isCurrent()) {
-          coreRefreshQueued = false;
-          const resolveQueued = coreRefreshQueuedResolve;
-          coreRefreshQueuedPromise = null;
-          coreRefreshQueuedResolve = null;
-          try {
-            await executePass();
-          } finally {
-            resolveQueued?.();
-          }
+      // A pass that fails (a locked shell refuses it) ends neither the passes that wait behind it
+      // nor the loop's own end: left "in flight", it would make every later refresh wait for good.
+      const errors: unknown[] = [];
+      const pass = async (): Promise<void> => {
+        try {
+          await executePass();
+        } catch (err) {
+          errors.push(err);
         }
-        if (epoch.isCurrent()) {
-          coreRefreshInFlight = null;
-        }
+      };
+      await pass();
+      while (coreRefreshQueued && epoch.isCurrent()) {
+        coreRefreshQueued = false;
+        const resolveQueued = coreRefreshQueuedResolve;
+        coreRefreshQueuedPromise = null;
+        coreRefreshQueuedResolve = null;
+        await pass();
+        resolveQueued?.();
       }
+      if (epoch.isCurrent()) {
+        coreRefreshInFlight = null;
+      }
+      if (errors.length > 0) throw errors[0];
     };
 
     const loopPromise = runLoop();
@@ -5398,7 +5566,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().refreshCoreData();
   },
 
-  setPageProperty: async (pageId, key, value, valueType) => {
+  setPageProperty: async (pageId, key, value, valueType, options) => {
     const { client } = get();
     if (!client) return;
     const res = await client.call('page.setProperty', {
@@ -5406,6 +5574,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       key,
       value,
       ...(valueType ? { valueType } : {}),
+      ...options,
     });
     set((state) => ({
       activePage:
@@ -5420,10 +5589,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().refreshCoreData();
   },
 
-  deletePageProperty: async (pageId, key) => {
+  deletePageProperty: async (pageId, key, baseValue) => {
     const { client } = get();
     if (!client) return;
-    const res = await client.call('page.deleteProperty', { pageId, key });
+    const res = await client.call('page.deleteProperty', {
+      pageId,
+      key,
+      ...(baseValue !== undefined ? { baseValue } : {}),
+    });
     set((state) => ({
       activePage:
         state.activePage && state.activePage.id === pageId
@@ -7518,6 +7691,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
     if (extensionQuestionNative?.nativeVm) {
+      if (answeringQuestionSerial === extensionQuestion.serial) return;
+      answeringQuestionSerial = extensionQuestion.serial;
       const answer = payload.cancelled
         ? undefined
         : payload.choice !== undefined
@@ -7525,12 +7700,29 @@ export const useAppStore = create<AppState>((set, get) => ({
           : payload.text !== undefined
             ? payload.text
             : payload.formValues;
-      const res = await extVmAnswerQuestion({
-        callId: extensionQuestion.serial,
-        isWasm: extensionQuestionNative.isWasm,
-        cancelled: Boolean(payload.cancelled),
-        ...(answer !== undefined ? { answer } : {}),
-      });
+      const closeIfShown = () => {
+        if (get().extensionQuestion === extensionQuestion) {
+          set({ extensionQuestion: null, extensionQuestionNative: null });
+        }
+      };
+      let res: ExtCommandResultDto;
+      try {
+        res = await whileExtensionWorks(
+          get,
+          extensionQuestion.extensionTitle || extensionQuestion.extensionId,
+          () =>
+            extVmAnswerQuestion({
+              callId: extensionQuestion.serial,
+              isWasm: extensionQuestionNative.isWasm,
+              cancelled: Boolean(payload.cancelled),
+              ...(answer !== undefined ? { answer } : {}),
+            }),
+          // The command went on to something long: its question is answered and goes.
+          closeIfShown,
+        );
+      } finally {
+        answeringQuestionSerial = null;
+      }
       if (res.question) {
         set({
           extensionQuestion: res.question,
@@ -7541,13 +7733,21 @@ export const useAppStore = create<AppState>((set, get) => ({
         });
         return;
       }
-      set({ extensionQuestion: null, extensionQuestionNative: null });
+      closeIfShown();
       if (!payload.cancelled) {
         if (res.toast) {
+          const { openPage } = res;
           pushToast({
             id: `ext-q-${Date.now()}`,
             message: res.toast,
-            tone: res.ok ? 'success' : 'warning',
+            tone: res.toastTone
+              ? extensionToastTone(res.toastTone, res.ok)
+              : res.ok
+                ? 'success'
+                : 'warning',
+            ...(openPage
+              ? { actionLabel: openPage, onAction: () => openExtensionPage(get, openPage) }
+              : {}),
           });
         } else if (res.error) {
           pushToast({
@@ -7593,8 +7793,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   loadExtensionContributions: async () => {
     const { client } = get();
     if (!client) return get().extensionContributions;
+    const ticket = contributionsGuard.begin();
     try {
       const res = await client.call('extensions.contributions', {});
+      if (!ticket.isCurrent()) return get().extensionContributions;
       set({ extensionContributions: res.items });
       return res.items;
     } catch {
@@ -7603,9 +7805,18 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   activateExtensionContribution: async (item, ctx) => {
-    const { client, pushToast, navigate } = get();
+    const { client, pushToast, navigate, extensionOverlay } = get();
     if (!client) return null;
     try {
+      // An item whose extension the app's VM runs: the shell has no engine for its command.
+      const target = item.target ?? item.id;
+      const declared = extensionOverlay?.contributions.some(
+        (known) => known.extension === item.extension && known.id === item.id,
+      );
+      if (declared && item.actionKind === 'command' && isTauriRuntime()) {
+        await get().runExtensionCommand(item.extension, target);
+        return null;
+      }
       const res = await client.call('extensions.activateContribution', {
         extension: item.extension,
         id: item.id,
@@ -7650,8 +7861,38 @@ export const useAppStore = create<AppState>((set, get) => ({
   loadExtensions: async () => {
     const { client } = get();
     if (!client) return;
+    const ticket = extensionsGuard.begin();
     const res = await client.call('extensions.list', {});
+    if (!ticket.isCurrent()) return;
     set({ extensions: res.extensions, extensionOverlay: res.overlay ?? null });
+  },
+
+  refreshExtensionList: async () => {
+    try {
+      await get().loadExtensions();
+    } catch (err) {
+      // The list there is stays: running what it offers is checked again by the VM and the shell.
+      void diagLogEvent(
+        'app',
+        'warning',
+        `extensions could not be listed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  },
+
+  followLuauExtensions: (options) => {
+    const { vaultPath, language, restrictedMode, activeDestination, extensions } = get();
+    // Restricted mode offers nothing of the notebook's, so there is nothing to know.
+    if (!isTauriRuntime() || !vaultPath || restrictedMode) return;
+    const wanted = luauExtensionsKey(extensions);
+    const key = `${vaultPath}\n${language}\n${wanted}`;
+    // A notebook without Luau of its own never starts the VM, which would read all its notes.
+    if (!wanted && !luauFollowed.ran) return;
+    if (!options?.changed && key === luauFollowed.key) return;
+    luauFollowed = { key, ran: wanted !== '' };
+    // What it registers comes back in `extensions.list` after an `extensions.changed`, which the
+    // VM's answer brings when it is news. (The Extensions page asks the VM itself.)
+    if (activeDestination !== 'extensions') void extVmList(language);
   },
 
   bypassViewReplacement: (builtin) => {
@@ -7683,6 +7924,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           : {}),
       };
     });
+    const ticket = extensionsGuard.begin();
     const [extList, cmdsRes, layoutRes] = await Promise.all([
       client.call('extensions.list', {}).catch(() => null),
       client.call('commands.list', {}).catch(() => null),
@@ -7690,7 +7932,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       get().loadExtensionContributions(),
     ]);
     set((state) => ({
-      ...(extList
+      ...(extList && ticket.isCurrent()
         ? {
             extensions: extList.extensions,
             extensionOverlay: extList.overlay ?? null,
@@ -7711,48 +7953,55 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   runExtensionCommand: async (extensionId, commandId) => {
-    if (isTauriRuntime()) {
-      try {
-        const vmRes = await extVmRunCommand({ extensionId, commandId });
-        if (vmRes.question) {
-          get().openExtensionQuestion(vmRes.question, {
-            nativeVm: true,
-            isWasm: Boolean(vmRes.question.isWasm),
-            onResolved: (resolved) => {
-              if (resolved.mutatedPaths.length > 0) {
-                void get().refreshCoreData();
-              }
-            },
-          });
-          return;
-        }
-        if (vmRes.ok || vmRes.toast || vmRes.output) {
-          if (vmRes.mutatedPaths.length > 0) {
-            await get().refreshCoreData();
-          }
-          const msg = vmRes.toast || vmRes.output || vmRes.error;
-          if (msg) {
-            get().pushToast({
-              id: `ext-${extensionId}-${commandId}-${Date.now()}`,
-              message: msg,
-              tone: vmRes.ok ? 'success' : 'warning',
-            });
-          }
-          return;
-        }
-      } catch {
-        // Fall through to RPC extensions.runCommand if native VM command is unavailable.
-      }
-    }
-    const { client } = get();
-    if (!client) return;
-    const res = await client.call('extensions.runCommand', { extensionId, commandId });
-    if (res.message) {
+    const { client, activeDestination, activePage, extensions, extensionOverlay } = get();
+    // `ctx.page`: the page on screen, none in a view that is no page.
+    const page = activeDestination === 'page' ? activePage?.title : undefined;
+    const name =
+      extensions.find((ext) => ext.id === extensionId)?.name ??
+      extensionOverlay?.commands?.find((cmd) => cmd.extension === extensionId)?.extensionTitle ??
+      extensionId;
+    const say = (message: string, tone: ToastItem['tone'], openPage?: string) =>
       get().pushToast({
         id: `ext-${extensionId}-${commandId}-${Date.now()}`,
-        message: res.message,
-        tone: res.ok ? 'success' : 'warning',
+        message,
+        tone,
+        ...(openPage
+          ? { actionLabel: openPage, onAction: () => openExtensionPage(get, openPage) }
+          : {}),
       });
+
+    if (isTauriRuntime()) {
+      // The app's VM runs every extension; what it answers is the answer, an error too.
+      const res = await whileExtensionWorks(get, name, () =>
+        extVmRunCommand({ extensionId, commandId, ...(page ? { page } : {}) }),
+      );
+      if (res.mutatedPaths.length > 0) await get().refreshCoreData();
+      if (res.question) {
+        get().openExtensionQuestion(res.question, {
+          nativeVm: true,
+          isWasm: Boolean(res.question.isWasm),
+          onResolved: (resolved) => {
+            if (resolved.mutatedPaths.length > 0) void get().refreshCoreData();
+          },
+        });
+      } else if (!res.ok) {
+        say(res.error ?? translate(get().language, 'extCommandFailed', { name }), 'danger');
+      } else if (res.toast) {
+        say(res.toast, extensionToastTone(res.toastTone, true), res.openPage);
+      }
+      return;
+    }
+
+    if (!client) return;
+    const res = await client.call('extensions.runCommand', {
+      extensionId,
+      commandId,
+      ...(page ? { page } : {}),
+    });
+    if (res.question) {
+      get().openExtensionQuestion(res.question);
+    } else if (res.message) {
+      say(res.message, res.ok ? 'success' : 'warning');
     }
   },
 
@@ -8074,7 +8323,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   loadConflicts: async () => {
     const { client } = get();
     if (!client) return;
+    const ticket = conflictsGuard.begin();
     const res = await client.call('conflicts.list', {});
+    if (!ticket.isCurrent()) return;
     set((state) => ({
       conflicts: res.conflicts,
       ...(res.conflicts.length === 0
@@ -8092,14 +8343,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       choice,
       ...(mergedContent !== undefined ? { mergedContent } : {}),
     });
+    const ticket = conflictsGuard.begin();
     const [list, rawStatus] = await Promise.all([
       client.call('conflicts.list', {}),
       client.call('sync.status', {}),
     ]);
     const normalizedStatus = normalizeSyncStatus(rawStatus, list.conflicts.length);
     set((state) => ({
-      conflicts: list.conflicts,
-      syncStatus: normalizedStatus,
+      ...(ticket.isCurrent() ? { conflicts: list.conflicts, syncStatus: normalizedStatus } : {}),
       ...(state.splitPageId === conflictId ? { splitPageId: null, splitPage: null } : {}),
       stackedPages: state.stackedPages.filter((card) => card.id !== conflictId),
       historyBack: state.historyBack.filter(
@@ -8348,7 +8599,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   refreshExtensions: async () => {
     const { client } = get();
     if (!client) return;
+    const ticket = extensionsGuard.begin();
     const res = await client.call('extensions.list', {});
+    if (!ticket.isCurrent()) return;
     set({ extensions: res.extensions, extensionOverlay: res.overlay ?? null });
     await reconcileDisabledExtensionState(client, get, set);
   },
@@ -8645,18 +8898,39 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().openDocsVault({ toggle: true });
   },
 
+  // A replace, its preview and its undo are of the notebook they were asked for: the shell answers
+  // for the one that is open when the call arrives, so none is sent, and no answer is passed on,
+  // once another was opened (which can happen while the open editors are saved).
   previewReplace: async (params) => {
-    const { client } = get();
-    if (!client) return { totalMatches: 0, files: [] };
-    return client.call('replace.preview', params);
+    const { client, vaultPath: expectedVaultPath } = get();
+    const nothing = { totalMatches: 0, files: [] };
+    if (!client) return nothing;
+    await saveOpenEditors();
+    if (get().vaultPath !== expectedVaultPath) return nothing;
+    const res = await client.call('replace.preview', params);
+    return get().vaultPath === expectedVaultPath ? res : nothing;
   },
 
   applyReplace: async (params) => {
-    const { client } = get();
+    const { client, vaultPath: expectedVaultPath } = get();
     if (!client) return null;
+    await saveOpenEditors();
+    if (get().vaultPath !== expectedVaultPath) return null;
     const res = await client.call('replace.apply', params);
+    if (get().vaultPath !== expectedVaultPath) return null;
     await get().refreshCoreData();
-    return res;
+    return get().vaultPath === expectedVaultPath ? res : null;
+  },
+
+  undoReplace: async (token) => {
+    const { client, vaultPath: expectedVaultPath } = get();
+    if (!client) return null;
+    await saveOpenEditors();
+    if (get().vaultPath !== expectedVaultPath) return null;
+    const res = await client.call('replace.undo', { token });
+    if (get().vaultPath !== expectedVaultPath) return null;
+    await get().refreshCoreData();
+    return get().vaultPath === expectedVaultPath ? res : null;
   },
 
   loadAttachments: async (kind, query) => {
@@ -8697,6 +8971,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   lockVault: async () => {
     const { client } = get();
     if (!client) return;
+    await flushActiveEditsBeforeLock();
     const asked = askLock();
     const res = await client.call('lock.lock', {});
     set((state) => ({
@@ -8733,7 +9008,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       passphrase,
       ...(options?.biometricVerified ? { biometricVerified: true } : {}),
     });
-    if (res.unlocked) openedLock('unlocked', act);
+    if (res.unlocked) {
+      openedLock('unlocked', act);
+      lastLockActivityAt = Date.now();
+    }
     const asked = askLock();
     const status = await client.call('lock.status', {}).catch(() => null);
     const resume =
@@ -8750,7 +9028,19 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
     }
     // Locked since the start: nothing of the notebook has been loaded yet (`bootstrap`).
-    if (res.unlocked && !get().ready) void get().bootstrap();
+    // Else the page shows the notebook as it was when the app was locked.
+    if (res.unlocked) {
+      if (!get().ready) void get().bootstrap();
+      else {
+        get()
+          .refreshCoreData()
+          .catch((err: unknown) => {
+            const reason = normalizeRpcError(err).message;
+            void diagLogEvent('app', 'warning', `the notebook was not read after the unlock: ${reason}`);
+          });
+        void followConflicts(get);
+      }
+    }
     return res;
   },
 
@@ -8775,7 +9065,19 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return;
     try {
-      const prevLocked = get().lockStatus.locked;
+      const { locked: prevLocked, idleTimeoutMinutes, lockOnBackground } = get().lockStatus;
+      if (event === 'activity' || event === 'foreground') lastLockActivityAt = Date.now();
+      // An app that locks in the background does so before it is in front again; a tick locks it
+      // when the user has been away for the time set. (A second's grace: the two clocks are not
+      // one.)
+      const idleMs = Date.now() - lastLockActivityAt;
+      if (
+        !prevLocked &&
+        ((event === 'background' && lockOnBackground) ||
+          (event === 'tick' && idleTimeoutMinutes > 0 && idleMs >= idleTimeoutMinutes * 60_000 - 1000))
+      ) {
+        await flushActiveEditsBeforeLock();
+      }
       const asked = askLock();
       const status = await client.call('lock.activity', { event });
       set((state) => {
@@ -8849,6 +9151,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   lockEncryptedNote: async (pageId) => {
     const { client } = get();
     if (!client) return;
+    await flushActiveEditsBeforeLock();
     const asked = askLock();
     const res = await client.call('encryption.lockNote', pageId ? { pageId } : {});
     const locks = pageId
@@ -9242,6 +9545,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       // Ignore storage quota or private-mode restrictions.
     }
     set({ restrictedMode: enabled });
+    get().followLuauExtensions();
   },
   setInspectorTab: (tab) => set({ inspectorTab: tab }),
   toggleFocusMode: () => set((s) => ({ focusMode: !s.focusMode })),
@@ -10251,17 +10555,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   mutateTable: async (pageId, tableIndex, op) => {
     const { client } = get();
     if (!client) return null;
-    try {
-      const res = await client.call('table.mutate', { pageId, tableIndex, op });
-      set((s) => ({
-        activePage: s.activePage?.id === pageId ? res.page : s.activePage,
-        activePageRichBlocks: s.activePage?.id === pageId ? res.richBlocks : s.activePageRichBlocks,
-      }));
-      void get().refreshCoreData();
-      return res;
-    } catch {
-      return null;
-    }
+    const res = await client.call('table.mutate', { pageId, tableIndex, op });
+    set((s) => ({
+      activePage: s.activePage?.id === pageId ? res.page : s.activePage,
+      activePageRichBlocks: s.activePage?.id === pageId ? res.richBlocks : s.activePageRichBlocks,
+    }));
+    void get().refreshCoreData();
+    return res;
   },
 
   exportTableCsv: async (pageId, tableIndex, separator) => {
@@ -10405,15 +10705,16 @@ export const useAppStore = create<AppState>((set, get) => ({
           remaining.push(existing);
         }
       }
-      const overflow = remaining.length - (MAX_VISIBLE_TOASTS - 1);
-      if (overflow > 0) {
-        for (const evicted of remaining.slice(0, overflow)) {
-          clearToastTimer(evicted.id);
-        }
-      }
-      return {
-        toasts: [...remaining.slice(-(MAX_VISIBLE_TOASTS - 1)), toast],
-      };
+      // The oldest give way, but never one that waits to be closed (`durationMs: 0`): it holds
+      // what the user has to see, or a text that is nowhere else.
+      let overflow = remaining.length - (MAX_VISIBLE_TOASTS - 1);
+      const kept = remaining.filter((existing) => {
+        if (overflow <= 0 || existing.durationMs === 0) return true;
+        overflow -= 1;
+        clearToastTimer(existing.id);
+        return false;
+      });
+      return { toasts: [...kept, toast] };
     });
 
     const durationMs =

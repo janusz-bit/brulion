@@ -169,7 +169,8 @@ end, { label = "Przenieś zrobione zadania do archiwum" })
 `brulion.command(nazwa, function(ctx) … end, { label = "…", block = true })` dodaje do palety polecenie pod etykietą `label`.
 
 - `ctx.page` to nazwa strony na ekranie; pusty tekst, gdy żadnej nie ma.
-- Z `block = true` polecenie działa na bloku pod kursorem, `ctx.block`, a paleta pokazuje je tylko w notatce. Sprawdź, czy `ctx.block` jest.
+- Paleta (Ctrl+K) pokazuje je z nazwą rozszerzenia pod spodem, dopóki rozszerzenie jest włączone, jego kod to wersja, którą zatwierdziłeś, a **Tryb ograniczony** na stronie **Rozszerzenia** jest wyłączony. Etykieta to jeden wiersz, najwyżej 100 znaków.
+- Z `block = true` polecenie działa na bloku pod kursorem, `ctx.block`. Paleta nie ma bloku, który mogłaby mu dać, i na razie go nie pokazuje. Sprawdź, czy `ctx.block` jest.
 - Z `palette = false` paleta go nie pokazuje: uruchamia je przycisk widoku (`brulion.ui.run`) albo sama aplikacja — tak czat z AI uruchamia polecenie `chat` asystenta AI.
 - `ctx.folder`, `ctx.path` i `ctx.shared` przychodzą z elementów menu drzewa folderów i okien udostępniania (niżej, Aplikacja).
 - `ctx.selection` to to, co zaznaczyłeś w notatce przed wybraniem polecenia: tekst zaznaczony w edytowanym bloku (albo w źródle Markdown) albo zaznaczone bloki jako Markdown — to samo, na czym pracuje AI w edytorze; pusty tekst, gdy nic nie jest zaznaczone.
@@ -541,7 +542,7 @@ end, { label = "Ile otwartych zadań" })
 ```
 
 ## AI
-`brulion.ai("pytanie")` pyta model wybrany w **Ustawieniach → AI** i zwraca jego odpowiedź jako tekst; tabela dodaje `system`, `model`, `maxTokens`, `effort`, `thoughts = true` (pole `thoughts` odpowiedzi: to, co model myślał — streszczenie myślenia Claude'a, rozumowanie serwera, myśli modelu na urządzeniu), `images` (obrazki z notatnika dla modelu, który widzi: `brulion.ai({ prompt = "Co tu jest napisane?", images = { "paragon.jpg" } })`), `messages` dla rozmowy i `tools`, które model może wywołać. Strona potrzebuje uprawnienia `ai`. Więcej na stronie [[AI]].
+`brulion.ai("pytanie")` pyta model wybrany w **Ustawieniach → AI** i zwraca jego odpowiedź jako tekst; tabela dodaje `system`, `model`, `maxTokens`, `effort`, `thoughts = true` (pole `thoughts` odpowiedzi: to, co model myślał — streszczenie myślenia Claude'a, rozumowanie serwera, myśli modelu na urządzeniu), `images` (obrazki z notatnika dla modelu, który widzi: `brulion.ai({ prompt = "Co tu jest napisane?", images = { "paragon.jpg" } })`), `messages` dla rozmowy i `tools`, które model może wywołać. Strona potrzebuje uprawnienia `ai`. Gdy w ustawieniach nie ma dostawcy albo dostawca odpowie błędem, wywołanie kończy się błędem, który Twój kod może złapać przez `pcall`; odpowiedź może trwać do 5 minut, a zablokowanie aplikacji, wyłączenie rozszerzenia lub otwarcie innego notatnika kończy zapytanie. Obrazków nie da się jeszcze wysłać: zapytanie z `images` to błąd. Wersja przeglądarkowa nie pyta żadnego modelu. Więcej na stronie [[AI]].
 
 `brulion.aiModel()` mówi, który to model — `{ provider, model, name, onDevice, small, trained, … }` albo `nil`, gdy żaden nie jest ustawiony — żeby kod mógł prosić mały model na urządzeniu o mniej: `local m = brulion.aiModel(); if m and m.onDevice then … end`.
 

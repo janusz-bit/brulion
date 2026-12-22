@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BrulionClient, createMockTransport, type RpcTransport } from '@/rpc';
+import { ConflictResolverModal } from '@/shell/ConflictResolverModal';
 import { MobileChrome } from '@/shell/MobileChrome';
 import { Rail } from '@/shell/Rail';
 import { StatusBar } from '@/shell/StatusBar';
@@ -513,5 +514,87 @@ describe('Sync conflicts state cleanup (P0) & placement next to sync control (P1
           .toasts.some((toast) => toast.message === 'Nachricht für Claude Code eingereiht'),
       ).toBe(true);
     });
+  });
+});
+
+describe('ConflictResolverModal while the list changes under it', () => {
+  const entry = (path: string, localLine: string) => ({
+    id: `${path}.sync-conflict`,
+    path,
+    localUpdatedAt: '10:15',
+    remoteUpdatedAt: '10:20',
+    localPreview: localLine,
+    remotePreview: 'Wersja z telefonu',
+    localContent: `${localLine}\n`,
+    remoteContent: 'Wersja z telefonu\n',
+    hunks: [
+      { kind: 'ok' as const, lines: ['# Plan'], base: [], local: [], remote: [] },
+      {
+        kind: 'conflict' as const,
+        lines: [],
+        base: [],
+        local: [localLine],
+        remote: ['Wersja z telefonu'],
+      },
+    ],
+  });
+
+  async function openModal(first: ReturnType<typeof entry>) {
+    let conflicts = [first];
+    const resolved: unknown[] = [];
+    const base = createMockTransport();
+    const client = new BrulionClient({
+      ...base,
+      call: (async (method: string, params: unknown) => {
+        if (method === 'conflicts.list') return { conflicts };
+        if (method === 'conflicts.resolve') {
+          resolved.push(params);
+          return { resolved: true, remaining: 0 };
+        }
+        return (base.call as (m: string, p: unknown) => Promise<unknown>)(method, params);
+      }) as RpcTransport['call'],
+    });
+    await useAppStore.getState().bootstrap(client);
+    useAppStore.setState({ language: 'pl', conflictModalOpen: true });
+    render(<ConflictResolverModal />);
+    await screen.findByTestId('conflict-active-path');
+    return {
+      resolved,
+      async nowThereAre(next: ReturnType<typeof entry>[]) {
+        conflicts = next;
+        await act(async () => {
+          await useAppStore.getState().loadConflicts();
+        });
+      },
+    };
+  }
+
+  afterEach(() => {
+    act(() => useAppStore.setState({ conflictModalOpen: false, conflicts: [] }));
+    window.localStorage.removeItem('brulion.conflictResolverMode');
+  });
+
+  it('decides on the conflict looked at, not on one that was sorted before it', async () => {
+    const seen = entry('Zakupy.md', 'Wersja z komputera');
+    const modal = await openModal(seen);
+    expect(screen.getByTestId('conflict-active-path')).toHaveTextContent('Zakupy.md');
+    await modal.nowThereAre([entry('Adresy.md', 'Inna notatka'), seen]);
+    expect(screen.getByTestId('conflict-active-path')).toHaveTextContent('Zakupy.md');
+    fireEvent.click(screen.getByTestId('conflict-keep-local-btn'));
+    await waitFor(() => expect(modal.resolved).toHaveLength(1));
+    expect(modal.resolved[0]).toMatchObject({ conflictId: 'Zakupy.md.sync-conflict' });
+  });
+
+  it('drops the choices made for a text that is another one now', async () => {
+    window.localStorage.setItem('brulion.conflictResolverMode', 'merge');
+    const modal = await openModal(entry('Zakupy.md', 'Wersja z komputera'));
+    expect(screen.getByTestId('conflict-merge-remaining')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('conflict-hunk-0-local'));
+    expect(screen.queryByTestId('conflict-merge-remaining')).toBeNull();
+    // The same texts read again keep them.
+    await modal.nowThereAre([entry('Zakupy.md', 'Wersja z komputera')]);
+    expect(screen.queryByTestId('conflict-merge-remaining')).toBeNull();
+    await modal.nowThereAre([entry('Zakupy.md', 'Dopisane na komputerze')]);
+    expect(screen.getByTestId('conflict-merge-remaining')).toBeInTheDocument();
   });
 });

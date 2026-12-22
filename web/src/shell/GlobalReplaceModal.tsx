@@ -2,13 +2,100 @@ import { AlertCircle, CaseSensitive, FileText, Regex, Replace, Search, X } from 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, Kbd, Modal, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import { normalizeRpcError, type ReplacePreviewResult } from '@/rpc';
+import { normalizeRpcError, type ReplacePreviewResult, type RpcParams } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { useLatestWins } from '@/utils/latestWins';
 import '@/styles/views/GlobalReplaceModal.css';
+import { applyReplaceInNotebook } from './replaceActions';
 import { useViewport } from './useViewport';
 
 const EMPTY_PREVIEW: ReplacePreviewResult = { totalMatches: 0, files: [] };
+
+/** What the question asks about, as it stood when it was asked: exactly this is applied. */
+interface ReplaceQuestion {
+  params: RpcParams<'replace.apply'>;
+  occurrences: number;
+  pages: number;
+}
+
+/** "Replace in the notebook?" with the counts; Cancel has the focus. */
+function ReplaceQuestionDialog({
+  question,
+  applying,
+  onCancel,
+  onConfirm,
+}: {
+  question: ReplaceQuestion | null;
+  applying: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const { t, tp } = useI18n();
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const asked = question !== null;
+
+  useEffect(() => {
+    if (asked) cancelRef.current?.focus();
+  }, [asked]);
+
+  return (
+    <Modal
+      open={asked}
+      onClose={() => {
+        if (!applying) onCancel();
+      }}
+      ariaLabel={t('replaceConfirmTitle')}
+      role="alertdialog"
+    >
+      {question ? (
+        <div data-testid="replace-confirm">
+          <header className="modal-header">
+            <div className="modal-header__title-group">
+              <Replace size={18} className="modal-header__icon" aria-hidden="true" />
+              <h2 className="modal-header__title">{t('replaceConfirmTitle')}</h2>
+            </div>
+          </header>
+          <div className="replace-confirm__body">
+            <p data-testid="replace-confirm-counts">
+              {t('replaceConfirmCounts', {
+                occurrences: tp('replaceOccurrencesCount', question.occurrences),
+                pages: tp('replacePagesCount', question.pages),
+              })}
+            </p>
+            <p className="replace-confirm__texts">
+              {question.params.replace
+                ? t('replaceConfirmWith', {
+                    find: question.params.find,
+                    replace: question.params.replace,
+                  })
+                : t('replaceConfirmRemove', { find: question.params.find })}
+            </p>
+            <p className="replace-confirm__note">{t('replaceConfirmUndo')}</p>
+          </div>
+          <footer className="git-wizard__footer">
+            <Button
+              ref={cancelRef}
+              variant="secondary"
+              disabled={applying}
+              data-testid="replace-confirm-cancel"
+              onClick={onCancel}
+            >
+              {t('cancel')}
+            </Button>
+            <Button
+              variant="primary"
+              loading={applying}
+              data-testid="replace-confirm-btn"
+              onClick={onConfirm}
+            >
+              {t('replaceOneBtn')}
+            </Button>
+          </footer>
+        </div>
+      ) : null}
+    </Modal>
+  );
+}
 
 export function GlobalReplaceModal() {
   const { t, tp } = useI18n();
@@ -17,8 +104,6 @@ export function GlobalReplaceModal() {
   const open = useAppStore((s) => s.globalReplaceOpen);
   const setOpen = useAppStore((s) => s.setGlobalReplaceOpen);
   const previewReplace = useAppStore((s) => s.previewReplace);
-  const applyReplace = useAppStore((s) => s.applyReplace);
-  const pushToast = useAppStore((s) => s.pushToast);
 
   const [find, setFind] = useState('');
   const [replace, setReplace] = useState('');
@@ -28,13 +113,20 @@ export function GlobalReplaceModal() {
   const [excludedIds, setExcludedIds] = useState<Set<string>>(() => new Set());
   const [loading, setLoading] = useState(false);
   const [applying, setApplying] = useState(false);
+  // The state is known after the next drawing only: a second press can come before it.
+  const applyingRef = useRef(false);
+  const [question, setQuestion] = useState<ReplaceQuestion | null>(null);
+  const [refreshes, setRefreshes] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const findInputRef = useRef<HTMLInputElement>(null);
   const previews = useLatestWins();
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setQuestion(null);
+      return;
+    }
     setErrorMsg(null);
     const rafId = requestAnimationFrame(() => findInputRef.current?.focus());
     return () => cancelAnimationFrame(rafId);
@@ -82,7 +174,7 @@ export function GlobalReplaceModal() {
     return () => {
       window.clearTimeout(timer);
     };
-  }, [open, find, replace, caseSensitive, regex, previewReplace, previews]);
+  }, [open, find, replace, caseSensitive, regex, refreshes, previewReplace, previews]);
 
   const selectedPageIds = useMemo(
     () => preview.files.filter((f) => !excludedIds.has(f.pageId)).map((f) => f.pageId),
@@ -119,33 +211,40 @@ export function GlobalReplaceModal() {
     }
   };
 
-  const handleApply = async () => {
-    if (!find || selectedPageIds.length === 0 || applying) return;
-    setApplying(true);
-    try {
-      const result = await applyReplace({
+  const canApply =
+    find.length > 0 && selectedPageIds.length > 0 && !loading && !applying && !errorMsg;
+
+  const askToApply = () => {
+    if (!canApply) return;
+    const selected = preview.files.filter((f) => !excludedIds.has(f.pageId));
+    setQuestion({
+      params: {
         find,
         replace,
         caseSensitive,
         regex,
-        pageIds: selectedPageIds,
-      });
-      if (result) {
-        pushToast({
-          id: `replace-apply-${Date.now()}`,
-          message: t('replaceAppliedToast', {
-            occurrences: tp('replaceOccurrencesCount', result.replacedCount),
-            pages: tp('replacePagesCount', result.modifiedPages),
-          }),
-          tone: 'success',
-        });
-      }
-      const refreshed = await previewReplace({ find, replace, caseSensitive, regex });
-      setPreview(refreshed);
-      setExcludedIds(new Set());
+        pageIds: selected.map((f) => f.pageId),
+        expectedHashes: Object.fromEntries(selected.map((f) => [f.pageId, f.hash])),
+      },
+      occurrences: selectedMatchesCount,
+      pages: selected.length,
+    });
+  };
+
+  const handleApply = async () => {
+    if (!question || applyingRef.current) return;
+    applyingRef.current = true;
+    setApplying(true);
+    // The matches left, with the ticks as they are; also after an undo.
+    const showMatchesAgain = () => setRefreshes((n) => n + 1);
+    try {
+      await applyReplaceInNotebook(question.params, showMatchesAgain);
+      showMatchesAgain();
     } catch (err) {
       setErrorMsg(normalizeRpcError(err).message);
     } finally {
+      applyingRef.current = false;
+      setQuestion(null);
       setApplying(false);
     }
   };
@@ -323,10 +422,9 @@ export function GlobalReplaceModal() {
             </Button>
             <Button
               variant="primary"
-              loading={applying}
-              disabled={applying || selectedPageIds.length === 0 || find.length === 0 || Boolean(errorMsg)}
+              disabled={!canApply}
               data-testid="replace-apply-btn"
-              onClick={() => void handleApply()}
+              onClick={askToApply}
             >
               {t('replaceApplyButton')}
               {selectedMatchesCount > 0 ? ` (${selectedMatchesCount})` : ''}
@@ -334,6 +432,13 @@ export function GlobalReplaceModal() {
           </div>
         </footer>
       </div>
+
+      <ReplaceQuestionDialog
+        question={question}
+        applying={applying}
+        onCancel={() => setQuestion(null)}
+        onConfirm={() => void handleApply()}
+      />
     </Modal>
   );
 }

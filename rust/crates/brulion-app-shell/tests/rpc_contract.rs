@@ -104,8 +104,8 @@ fn new_seeded_shell() -> (AppShell, MemFs, Arc<FixedClock>) {
 }
 
 #[test]
-fn rpc_method_catalog_has_all_228_methods() {
-    assert_eq!(RPC_METHODS.len(), 228);
+fn rpc_method_catalog_has_all_229_methods() {
+    assert_eq!(RPC_METHODS.len(), 229);
     let unique: std::collections::BTreeSet<&str> = RPC_METHODS.iter().copied().collect();
     assert_eq!(unique.len(), RPC_METHODS.len(), "a method is listed twice");
     assert!(RPC_METHODS.contains(&"folder.create"));
@@ -741,7 +741,7 @@ fn exercises_all_38_core_and_11_m2_rpc_methods_end_to_end() {
         shell
             .handle_rpc(
                 "extensions.runCommand",
-                json!({ "extensionId": "silownia", "commandId": "log-workout" }),
+                json!({ "extensionId": "silownia", "commandId": "start" }),
             )
             .unwrap(),
     )

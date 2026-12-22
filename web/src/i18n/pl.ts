@@ -89,6 +89,7 @@ export const pl = {
   paletteGroupAppearance: 'Wygląd',
   paletteGroupActions: 'Akcje',
   paletteGroupPages: 'Strony',
+  paletteExtensionSource: 'Rozszerzenie: {name}',
   paletteEmpty: 'Brak pasujących poleceń',
   switcherEmpty: 'Nie znaleziono pasujących stron',
   paletteFooterNavigate: 'nawiguj',
@@ -424,6 +425,19 @@ export const pl = {
   extensionsCommandsHeading: 'Polecenia',
   extensionsCountSummary: 'Włączone: {enabled} z {total}',
   extensionsEmpty: 'Brak rozszerzeń dla wybranego filtra',
+  extensionsRestrictedHint:
+    'Tryb ograniczony jest włączony, więc paleta i menu pomijają polecenia i widoki rozszerzeń z notatnika.',
+  extensionsLiveFrom: 'Na żywo · {who}',
+  extensionsLiveDesc: 'Wczytane na czas działania aplikacji. Zniknie po jej zamknięciu.',
+  extensionsLiveRemove: 'Usuń',
+  extensionsLiveRemoveAria: 'Usuń „{name}”',
+  extensionsLiveRemoved: 'Usunięto „{name}”',
+  extLuauNotInBrowser:
+    'To kod Luau. Działa w aplikacji na komputer i Androida, nie w przeglądarce.',
+  extCommandWorking: '„{name}” wciąż pracuje…',
+  extCommandFailed: 'Nie udało się uruchomić polecenia rozszerzenia „{name}”',
+  extCommandNotOffered:
+    'Żadne rozszerzenie nie udostępnia teraz {id}. Tryb ograniczony też ukrywa polecenia rozszerzeń z notatnika.',
 
   // Projects
   projectsSubtitle: 'Zarejestrowane repozytoria Git i aktywne wątki agentów',
@@ -849,6 +863,19 @@ export const pl = {
   replaceNoMatches: 'Brak dopasowań dla „{query}”',
   replaceApplyButton: 'Zamień wszystkie',
   replaceAppliedToast: 'Zamieniono {occurrences} na {pages}',
+  replaceAppliedNoUndoToast:
+    'Zamieniono {occurrences} na {pages}. To za dużo tekstu na jedno „Cofnij”; stary tekst każdej strony jest w jej historii wersji.',
+  replaceConfirmTitle: 'Zamienić w całym brulionie?',
+  replaceConfirmCounts: 'Zamiana obejmie {occurrences} na {pages}.',
+  replaceConfirmWith: '„{find}” zmieni się w „{replace}”.',
+  replaceConfirmRemove: '„{find}” zostanie usunięte.',
+  replaceConfirmUndo: 'Potem możesz to cofnąć: przyciskiem „Cofnij” albo w historii wersji.',
+  replaceLeftChangedToast: 'Pominięto, zmienione od czasu podglądu: {names}',
+  replaceFailedToast: 'Nie udało się zmienić: {names}',
+  replaceUndoneToast: 'Cofnięto na {pages}',
+  replaceUndoLeftToast: 'Nie cofnięto, zmienione po zamianie: {names}',
+  replaceUndoGone: 'Tej zamiany nie można już cofnąć',
+  replaceNamesMore: '{names} i jeszcze {count}',
   replaceOpenFromSearch: 'Szukaj i zamień',
 
   // Attachments / Media & PDF Gallery
@@ -5549,6 +5576,7 @@ export const pl = {
   extReviewWasmHideRaw: 'Ukryj surowe dane binarne',
   extReviewLoading: 'Wczytywanie kodu…',
   extReviewFailed: 'Nie udało się uruchomić rozszerzenia: {message}',
+  extReviewDoesNotLoad: 'Włączono „{name}”, ale kod się nie wczytuje: {error}',
 
   // Extension questions
   extQuestionAskedBy: 'Pyta: {name}',
@@ -6226,6 +6254,14 @@ export const pl = {
   pasteHtmlImagesDropped: "Pominięto obrazy ze schowka: {count} (zostają tylko adresy z sieci).",
   pastePlainUnavailable: "Ten system nie wkleja zwykłego tekstu tym skrótem — użyj zwykłego wklejania.",
   draftKeptBesideToast: "Ten blok zmienił się w pliku, kiedy w nim pisano. To, co wpisano, jest w osobnym bloku pod nim.",
+  tableDraftKeptBesideToast: "Ta tabela zmieniła się w pliku, kiedy w niej pisano. To, co wpisano, jest w osobnym wierszu.",
+  tableChangeFailedToast: "Nie udało się zmienić tabeli: {error}",
+  draftNotSavedChangedToast: "„{field}” zmieniło się w pliku w czasie pisania i zostaje takie jak w pliku. Twój tekst: {text}",
+  draftNotSavedToast: "Nie udało się zapisać Twojego tekstu w „{field}” ({text}): {error}",
+  draftNotSavedSecretToast: "Twój tekst w „{field}” na stronie „{page}” nie został zapisany. Strona jest zaszyfrowana, więc nie ma go w tym komunikacie.",
+  draftCopyFailedToast: "Nie udało się skopiować tekstu: {error}",
+  propertyNameTakenToast: "Nie zmieniono nazwy „{key}”: na stronie jest już właściwość o nowej nazwie.",
+  propertyBothNamesToast: "Na stronie są teraz obie: „{key}” taka jak w pliku, a obok nowa nazwa z wartością sprzed zmiany.",
   draftKeptAfterRemovalToast: "Blok, w którym pisano, zniknął z pliku. To, co wpisano, zostało jako nowy blok.",
   sourceDraftMergedToast: "Ta notatka zmieniła się w pliku, kiedy w niej pisano. Są w niej teraz obie zmiany.",
   sourceDraftKeptBesideToast: "Wiersze, w których pisano, zmieniły się też w pliku. Zostały obie wersje: wiersze z pliku, a zaraz pod nimi to, co wpisano.",

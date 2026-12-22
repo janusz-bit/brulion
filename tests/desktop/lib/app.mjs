@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
-import { Control } from './control.mjs';
+import { Control, ControlError } from './control.mjs';
 import { assertJsErrorsShape, formatJsErrors, freshJsErrors } from './js-errors.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '../../..');
@@ -296,9 +296,20 @@ export class App {
     return this.control.call('key', { sequence, count });
   }
 
-  /** Waits for a condition of `waitFor` (`{ text | objectName | route | idle, gone }`). */
-  waitFor(condition, ms = 15_000) {
-    return this.control.call('waitFor', { ...condition, ms }, ms + 10_000);
+  /**
+   * Waits for a condition of `waitFor` (`{ text | objectName | route | idle, gone }`). A wait that
+   * fails names its condition and, being thrown here and not by the socket, the test's line.
+   */
+  async waitFor(condition, ms = 15_000) {
+    try {
+      return await this.control.call('waitFor', { ...condition, ms }, ms + 10_000);
+    } catch (err) {
+      if (!(err instanceof ControlError) || err.code !== 'timeout') {
+        throw err;
+      }
+      const message = `${JSON.stringify(condition)} did not hold within ${ms} ms`;
+      throw new ControlError('waitFor', { code: err.code, message, details: err.details });
+    }
   }
 
   idle(ms = 15_000) {

@@ -62,6 +62,7 @@ import type {
   QrPartDto,
   RecentVault,
   ReplaceFileMatch,
+  ReplacePageRef,
   RichBaseBlock,
   RichCalcBlock,
   RichCalcLine,
@@ -1084,6 +1085,15 @@ function computeMockRichBlocks(
   };
 }
 
+/** Another text, another hash: what `replace.apply` compares a page with. */
+function mockContentHash(content: string): string {
+  let hash = 0;
+  for (let i = 0; i < content.length; i += 1) {
+    hash = (hash * 31 + content.charCodeAt(i)) >>> 0;
+  }
+  return `${content.length}-${hash.toString(16)}`;
+}
+
 function compileReplaceRegex(
   find: string,
   caseSensitive: boolean,
@@ -1756,6 +1766,8 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
   const undoStacks = new Map<string, UndoSnapshot[]>();
   const redoStacks = new Map<string, UndoSnapshot[]>();
 
+  let replaceUndo: { token: string; pages: { before: PageDetail; after: string }[] } | null = null;
+
   const pushUndoSnapshot = (page: PageDetail) => {
     const stack = undoStacks.get(page.id) ?? [];
     stack.push({
@@ -2427,9 +2439,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       enabled: true,
       builtIn: true,
       trusted: true,
+      // As the plugins register them (rust/crates/brulion-wasm-plugins/builtin/commands.json).
       commands: [
-        { id: 'log-workout', title: 'Dodaj dzisiejszy trening' },
-        { id: 'weekly-summary', title: 'Podsumowanie tygodnia' },
+        { id: 'start', title: 'Siłownia: zacznij trening' },
+        { id: 'from-catalog', title: 'Siłownia: ćwiczenie z katalogu' },
+        { id: 'weight', title: 'Siłownia: zapisz masę ciała' },
       ],
     },
     {
@@ -2440,8 +2454,8 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       builtIn: true,
       trusted: true,
       commands: [
-        { id: 'check-today', title: 'Odhacz nawyki na dziś' },
-        { id: 'streak-report', title: 'Raport ciągłości' },
+        { id: 'tick', title: 'Nawyki: odhacz nawyk' },
+        { id: 'add', title: 'Nawyki: dodaj nawyk' },
       ],
     },
     {
@@ -2451,10 +2465,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       enabled: true,
       builtIn: true,
       trusted: true,
-      commands: [
-        { id: 'start-review', title: 'Rozpocznij powtórkę (12 kart)' },
-        { id: 'scan-cards', title: 'Przeskanuj notatki' },
-      ],
+      commands: [],
     },
     {
       id: 'ext-assistant',
@@ -2463,10 +2474,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       enabled: true,
       builtIn: true,
       trusted: true,
-      commands: [
-        { id: 'daily-brief', title: 'Wygeneruj skrót dnia' },
-        { id: 'extract-tasks', title: 'Wyciągnij zadania ze strony' },
-      ],
+      commands: [],
     },
     {
       id: 'ext-notebook-scripts',
@@ -4759,6 +4767,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       }
 
       case 'vault.open': {
+        replaceUndo = null;
         const p = params as RpcParams<'vault.open'>;
         if (isDocsVault && savedUserPages) {
           pages.clear();
@@ -4800,6 +4809,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       }
 
       case 'vault.create': {
+        replaceUndo = null;
         const p = params as RpcParams<'vault.create'>;
         if (isDocsVault && savedUserPages) {
           pages.clear();
@@ -4838,6 +4848,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       }
 
       case 'vault.close': {
+        replaceUndo = null;
         vaultOpen = false;
         emit({ type: 'vault.changed', vaultPath, reason: 'closed' });
         return reply<'vault.close'>({ closed: true });
@@ -4892,6 +4903,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       }
 
       case 'vault.openDocs': {
+        replaceUndo = null;
         const p = (params ?? {}) as RpcParams<'vault.openDocs'>;
         if (p.toggle && isDocsVault) {
           if (savedUserPages) {
@@ -5368,7 +5380,9 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       case 'page.outline': {
         const p = params as RpcParams<'page.outline'>;
         const page = getPageOrUnwrittenDay(p.pageId);
-        return reply<'page.outline'>({ items: extractHeadings(page) });
+        // As the shell: a locked note has no headings to show.
+        const locked = encryptedNotes.has(page.id) && !unlockedNotes.has(page.id);
+        return reply<'page.outline'>({ items: locked ? [] : extractHeadings(page) });
       }
 
       case 'page.richBlocks': {
@@ -5397,6 +5411,9 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const existingIdx = page.properties.findIndex(
           (prop) => normalizeForMatch(prop.key) === normalizeForMatch(key),
         );
+        if (p.onlyNew && existingIdx >= 0) {
+          throw new RpcCallError(`The note already has a property '${key}'`, 'exists');
+        }
         const nextProperties = [...page.properties];
         if (existingIdx >= 0) {
           nextProperties[existingIdx] = { key: nextProperties[existingIdx]!.key, value };
@@ -6805,6 +6822,18 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           overlay: {
             revision: 1,
             destinations: [],
+            commands: extensions
+              .filter((ext) => !ext.builtIn && ext.enabled && ext.trusted)
+              .flatMap((ext) =>
+                ext.commands.map((c) => ({
+                  extension: ext.id,
+                  extensionTitle: ext.name,
+                  commandId: c.id,
+                  label: c.title,
+                })),
+              ),
+            live: [],
+            replaced: [],
             contributions: [],
             themeVars: {},
             inputRules: [],
@@ -7261,6 +7290,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               pageId: page.id,
               pageTitle: page.title,
               count: pageMatches,
+              hash: mockContentHash(page.content),
               samples,
             });
           }
@@ -7273,8 +7303,16 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const p = params as RpcParams<'replace.apply'>;
         const re = compileReplaceRegex(p.find, Boolean(p.caseSensitive), Boolean(p.regex));
         if (!re) {
-          return reply<'replace.apply'>({ replacedCount: 0, modifiedPages: 0 });
+          return reply<'replace.apply'>({
+            replacedCount: 0,
+            modifiedPages: 0,
+            changed: [],
+            failed: [],
+            undoToken: null,
+          });
         }
+        const changed: ReplacePageRef[] = [];
+        const replaced: NonNullable<typeof replaceUndo>['pages'] = [];
         const allowedIds = p.pageIds !== undefined ? new Set(p.pageIds) : null;
         let replacedCount = 0;
         let modifiedPages = 0;
@@ -7294,6 +7332,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             };
           });
 
+          const expected = p.expectedHashes?.[page.id];
+          if (expected !== undefined && expected !== mockContentHash(page.content)) {
+            changed.push({ pageId: page.id, pageTitle: page.title });
+            continue;
+          }
           if (pageHits > 0) {
             pushUndoSnapshot(page);
             const normalized = recomputeBlockMeta(nextBlocks);
@@ -7304,6 +7347,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               updatedAt: 'teraz',
             };
             pages.set(page.id, updated);
+            replaced.push({ before: page, after: updated.content });
             replacedCount += pageHits;
             modifiedPages += 1;
           }
@@ -7313,7 +7357,38 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
         }
 
-        return reply<'replace.apply'>({ replacedCount, modifiedPages });
+        if (replaced.length > 0) {
+          replaceUndo = { token: nextId('replace'), pages: replaced };
+        }
+        return reply<'replace.apply'>({
+          replacedCount,
+          modifiedPages,
+          changed,
+          failed: [],
+          undoToken: replaced.length > 0 ? (replaceUndo?.token ?? null) : null,
+        });
+      }
+
+      case 'replace.undo': {
+        const p = params as RpcParams<'replace.undo'>;
+        if (!replaceUndo || replaceUndo.token !== p.token) {
+          throw new RpcCallError('This replace can no longer be undone', 'not_found');
+        }
+        const left: ReplacePageRef[] = [];
+        let restoredPages = 0;
+        for (const { before, after } of replaceUndo.pages) {
+          if (pages.get(before.id)?.content === after) {
+            pages.set(before.id, before);
+            restoredPages += 1;
+          } else {
+            left.push({ pageId: before.id, pageTitle: before.title });
+          }
+        }
+        replaceUndo = null;
+        if (restoredPages > 0) {
+          emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        }
+        return reply<'replace.undo'>({ restoredPages, changed: left, failed: [] });
       }
 
       case 'attachments.list': {
@@ -7347,6 +7422,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       }
 
       case 'lock.lock': {
+        replaceUndo = null;
         isLocked = true;
         clearMockSessionSecrets();
         return reply<'lock.lock'>({ locked: true });
@@ -10287,6 +10363,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         }
         const op = p.op;
         if (op.type === 'setCell') {
+          // (Tables of the mock change by its own calls only: `op.base` is never out of date.)
           if (op.row < 0) header[op.col] = op.value;
           else if (rows[op.row]) rows[op.row]![op.col] = op.value;
         } else if (op.type === 'addRow') {
@@ -11206,10 +11283,14 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           });
         }
         mockExtApprovals.set(p.id, { hash: liveHash, source: src });
+        extensions = extensions.map((e) =>
+          e.id === p.id ? { ...e, trusted: true, enabled: p.enable ? true : e.enabled } : e,
+        );
+        emit({ type: 'extensions.changed', revision: Date.now() });
         return reply<'extensions.approveVersion'>({
           outcome: 'ok',
           hash: liveHash,
-          state: 'running',
+          state: p.enable ? 'on' : 'approved',
           message: `Approved ${ext?.name ?? p.id}`,
         });
       }

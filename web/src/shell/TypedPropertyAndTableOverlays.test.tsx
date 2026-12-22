@@ -71,7 +71,7 @@ describe('TypedPropertyRow type menu & InteractiveTableBlock overlays and toolba
   it('portals TypedPropertyRow type menu, supports Arrow/Home/End roving focus, closes on Escape, and returns focus to trigger', () => {
     const onSave = vi.fn();
     const { container } = render(
-      <TypedPropertyRow property={POLISH_PROPERTY} onSave={onSave} onDelete={vi.fn()} />,
+      <TypedPropertyRow pageId="Żółw.md" property={POLISH_PROPERTY} onSave={onSave} onDelete={vi.fn()} />,
     );
 
     const trigger = screen.getByTestId('typed-prop-type-źródło');
@@ -112,20 +112,25 @@ describe('TypedPropertyRow type menu & InteractiveTableBlock overlays and toolba
 
   it('saves Polish property value with newly chosen type and restores focus to trigger on selection', () => {
     const onSave = vi.fn();
-    render(<TypedPropertyRow property={POLISH_PROPERTY} onSave={onSave} onDelete={vi.fn()} />);
+    render(<TypedPropertyRow pageId="Żółw.md" property={POLISH_PROPERTY} onSave={onSave} onDelete={vi.fn()} />);
 
     const trigger = screen.getByTestId('typed-prop-type-źródło');
     fireEvent.click(trigger);
 
     fireEvent.click(screen.getByTestId('typed-prop-type-option-tags'));
-    expect(onSave).toHaveBeenCalledWith('źródło', 'Zażółć gęślą jaźń — Łódź', 'tags');
+    expect(onSave).toHaveBeenCalledWith(
+      'źródło',
+      'Zażółć gęślą jaźń — Łódź',
+      'tags',
+      'Zażółć gęślą jaźń — Łódź',
+    );
     expect(screen.queryByTestId('typed-prop-type-menu')).toBeNull();
     expect(trigger).toHaveFocus();
   });
 
   it('renders TypedPropertyRow type menu as a full-width mobile bottom sheet with scrim at 412×915', () => {
     setViewport(412, 915);
-    render(<TypedPropertyRow property={POLISH_PROPERTY} onSave={vi.fn()} onDelete={vi.fn()} />);
+    render(<TypedPropertyRow pageId="Żółw.md" property={POLISH_PROPERTY} onSave={vi.fn()} onDelete={vi.fn()} />);
 
     const trigger = screen.getByTestId('typed-prop-type-źródło');
     fireEvent.click(trigger);

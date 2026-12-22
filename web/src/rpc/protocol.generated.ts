@@ -1649,10 +1649,32 @@ export interface ExtensionAnswerQuestionResult {
 }
 
 export interface ExtensionAppOverlayDto {
+  /**
+   * The commands the palette offers of the notebook's extensions that may run: switched on
+   * and approved in the version on disk, or loaded for this run (`live`). The built-ins'
+   * are in `ExtensionSummary::commands`.
+   */
+  commands: ExtensionPaletteCommandDto[];
   contributions: ExtensionContributionDto[];
   destinations: ExtensionDestinationDto[];
   inputRules: ExtensionInputRuleDto[];
+  /**
+   * The extensions loaded for this run of the app over the remote control
+   * (`brulion-cli app load`), by id: they have no page to switch on or to approve.
+   */
+  live: string[];
+  /**
+   * The built-ins in whose place other code runs: a page's with `overrides:`, or one loaded for
+   * this run. Their commands are that code's, so Restricted mode offers none of them.
+   */
+  replaced: string[];
   revision: number;
+  /**
+   * Told by the desktop and Android VM only: every extension it runs whose commands the shell
+   * cannot know (its Luau, and a WASM note in a built-in's place), by the id of
+   * `extensions.list`. Never sent to the window.
+   */
+  running?: string[];
   tagStyles: ExtensionTagStyleDto[];
   themeVarOwners?: Record<string, string>;
   themeVars: Record<string, string>;
@@ -1680,6 +1702,11 @@ export interface ExtensionApprovalReviewResult {
 }
 
 export interface ExtensionApproveVersionParams {
+  /**
+   * Also switch the extension on, when what is on disk is still the version of
+   * `expected_hash` (which must then be given).
+   */
+  enable?: boolean;
   expectedHash: string;
   id: string;
   path?: string;
@@ -1688,8 +1715,15 @@ export interface ExtensionApproveVersionParams {
 export interface ExtensionApproveVersionResult {
   hash: string;
   message: string;
-  /** `"ok" | "changed" | "not_found"` */
+  /**
+   * `"ok" | "changed" | "not_found" | "not_enabled"` (approved, but it could not be switched
+   * on: `message` says why)
+   */
   outcome: string;
+  /**
+   * `"approval"`: waits for approval; `"approved"`: approved, its switch as it was; `"on"`:
+   * approved and switched on; `"off"`: approved, but not switched on; `"unknown"`.
+   */
   state: string;
 }
 
@@ -1748,6 +1782,18 @@ export interface ExtensionInputRuleDto {
   match: string;
   replace: string;
   word: boolean;
+}
+
+/**
+ * A command of a notebook extension as the command palette offers it. The two texts are the
+ * extension's own and untrusted: one line, no control characters, cut to length
+ * (`ext_overlay::one_line_label`).
+ */
+export interface ExtensionPaletteCommandDto {
+  commandId: string;
+  extension: string;
+  extensionTitle: string;
+  label: string;
 }
 
 export interface ExtensionQuestionDto {
@@ -1866,6 +1912,10 @@ export interface ExtensionSourceResult {
 
 export interface ExtensionSummary {
   builtIn: boolean;
+  /**
+   * The commands lists offer of a built-in or a WASM plugin that may run. Of a Luau page or
+   * file only the app's VM knows them: `ExtensionAppOverlayDto::commands`.
+   */
   commands: ExtensionCommandRef[];
   customized?: boolean;
   description: string;
@@ -1905,11 +1955,18 @@ export interface ExtensionsListResult {
 export interface ExtensionsRunCommandParams {
   commandId: string;
   extensionId: string;
+  /** The name of the page on screen (`ctx.page`); none when the view on screen is no page. */
+  page?: string;
 }
 
 export interface ExtensionsRunCommandResult {
   message: string;
   ok: boolean;
+  /**
+   * The command asks something (`brulion.ask`, `choose`, `form`): `extensions.answerQuestion`
+   * with its `serial` goes on with it. Nothing is written before the command has ended.
+   */
+  question?: ExtensionQuestionDto;
 }
 
 export interface ExtensionsToggleParams {
@@ -3127,6 +3184,11 @@ export interface PageCreateUniqueParams {
 }
 
 export interface PageDeletePropertyParams {
+  /**
+   * The value the caller deletes. When the note holds another one by now, the property stays
+   * and the call fails with code `conflict`.
+   */
+  baseValue?: string;
   key: string;
   pageId: string;
 }
@@ -3322,7 +3384,17 @@ export interface PageSaveAttachmentResult {
 }
 
 export interface PageSetPropertyParams {
+  /**
+   * The property's value (`PageProperty::value`) that `value` was made from. When the note
+   * holds another one by now, nothing is written and the call fails with code `conflict`.
+   */
+  baseValue?: string;
   key: string;
+  /**
+   * Adds a property and never changes one that is there: when the note has one of this name,
+   * nothing is written and the call fails with code `exists`.
+   */
+  onlyNew?: boolean;
   pageId: string;
   value: string;
   valueType?: string;
@@ -3550,6 +3622,11 @@ export interface RemindersSnoozeResult {
 
 export interface ReplaceApplyParams {
   caseSensitive?: boolean;
+  /**
+   * `hash` of `replace.preview` by page: a page whose file holds something else by now is left
+   * alone and named in [`ReplaceApplyResult::changed`].
+   */
+  expectedHashes?: Record<string, string>;
   find: string;
   pageIds?: string[];
   regex?: boolean;
@@ -3557,15 +3634,32 @@ export interface ReplaceApplyParams {
 }
 
 export interface ReplaceApplyResult {
+  /** Left alone: changed or gone since the preview. */
+  changed: ReplacePageRef[];
+  /** Left alone: could not be read as UTF-8 text or written. */
+  failed: ReplacePageRef[];
   modifiedPages: number;
   replacedCount: number;
+  /**
+   * What `replace.undo` takes. `None` when nothing was written, and when `modified_pages` are
+   * more text than the app keeps in memory for an undo: their old versions are in the History.
+   */
+  undoToken: string | null;
 }
 
 export interface ReplaceFileMatch {
   count: number;
+  /** The file as previewed, for [`ReplaceApplyParams::expected_hashes`]. */
+  hash: string;
   pageId: string;
   pageTitle: string;
   samples: ReplaceSample[];
+}
+
+/** A page a replace, or its undo, left as it is. */
+export interface ReplacePageRef {
+  pageId: string;
+  pageTitle: string;
 }
 
 export interface ReplacePreviewParams {
@@ -3584,6 +3678,19 @@ export interface ReplaceSample {
   after: string;
   before: string;
   line: number;
+}
+
+export interface ReplaceUndoParams {
+  /** [`ReplaceApplyResult::undo_token`] of the last replace. */
+  token: string;
+}
+
+export interface ReplaceUndoResult {
+  /** Left alone: they no longer hold what the replace wrote. */
+  changed: ReplacePageRef[];
+  /** Could not be written; the same token tries these again. */
+  failed: ReplacePageRef[];
+  restoredPages: number;
 }
 
 export interface RichBaseBlock {
@@ -4045,6 +4152,12 @@ export interface TabItem {
   title: string;
 }
 
+/** A table's cells as written in the note, as [`RichTableBlock`] gave them. */
+export interface TableCells {
+  headers: string[];
+  rows: string[][];
+}
+
 export interface TableExportCsvParams {
   pageId: string;
   separator?: string;
@@ -4064,6 +4177,11 @@ export interface TableMutateParams {
 }
 
 export interface TableMutateResult {
+  /**
+   * After a `setCell` with a `base`: the cell had changed under the typing (or its row was
+   * gone), so what was typed is in a new row of its own.
+   */
+  draftKeptBeside?: boolean;
   page: PageDetail;
   richBlocks: PageRichBlocksResult;
 }
@@ -4071,6 +4189,16 @@ export interface TableMutateResult {
 export type TableOp =
   | {
       type: 'setCell';
+      /**
+       * The table as it was shown when the typing began; `row` and `col` are places in it.
+       * The value goes to that very row, wherever it is by now. A cell that reads otherwise
+       * is not written over, and a row that is gone is not guessed: what was typed goes into
+       * a row of its own (`TableMutateResult::draft_kept_beside`), or, when the table itself
+       * is no longer there (no row is as it was) or the column has another heading, the call
+       * fails with code `conflict`. Without it the value is written at `row` and `col` as
+       * they are.
+       */
+      base?: TableCells;
       col: number;
       /** `-1` edits a header cell; `0..` edits a body row cell. */
       row: number;
@@ -5048,6 +5176,7 @@ export interface RpcMethods {
   'reminders.snooze': { params: RemindersSnoozeParams; result: RemindersSnoozeResult };
   'replace.apply': { params: ReplaceApplyParams; result: ReplaceApplyResult };
   'replace.preview': { params: ReplacePreviewParams; result: ReplacePreviewResult };
+  'replace.undo': { params: ReplaceUndoParams; result: ReplaceUndoResult };
   'search.delete': { params: SearchDeleteParams; result: SearchSavedListResult };
   'search.query': { params: SearchQueryParams; result: SearchQueryResult };
   'search.save': { params: SearchSaveParams; result: SearchSavedListResult };
@@ -5280,6 +5409,7 @@ export const RPC_METHOD_NAMES = [
   'reminders.snooze',
   'replace.apply',
   'replace.preview',
+  'replace.undo',
   'search.delete',
   'search.query',
   'search.save',
