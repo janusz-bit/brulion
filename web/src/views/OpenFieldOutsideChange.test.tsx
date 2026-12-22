@@ -382,8 +382,13 @@ describe('the YAML editor of the page and of the dialog', () => {
       // A composition has an Escape of its own.
       fireEvent.keyDown(editor(), { key: 'Escape', isComposing: true, keyCode: 229 });
       expect(editor()).toHaveValue('stan: ');
+      // (The page listens on the window: an open find bar would close with it.)
+      const reached = vi.fn();
+      window.addEventListener('keydown', reached);
       const taken = fireEvent.keyDown(editor(), { key: 'Escape' });
+      window.removeEventListener('keydown', reached);
       expect(taken).toBe(false);
+      expect(reached).not.toHaveBeenCalled();
       expect(editor()).toHaveValue('stan: otwarte');
       expect(editor()).toHaveFocus();
 

@@ -935,11 +935,11 @@ export function FrontmatterEditor({
     try {
       await saving;
     } catch (err) {
+      if (lastSaveRef.current !== mine) return; // A newer text, with this one in it, is on its way.
       if (!isOpenRef.current) {
         sayNotSaved(err, { field: t('propertiesViewTabFrontmatter'), text, pageId, secret });
         return;
       }
-      if (lastSaveRef.current !== mine) return; // A newer text, with this one in it, is on its way.
       const newer = take();
       if (!newer) type(text, mine?.base ?? base);
       else type(newer.text, newer.base === mine?.next ? mine.base : newer.base);
@@ -980,6 +980,7 @@ export function FrontmatterEditor({
             e.stopPropagation();
           } else if (typed) {
             e.preventDefault();
+            e.stopPropagation();
             take();
             setStatus(null);
           }

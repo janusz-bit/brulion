@@ -657,6 +657,20 @@ describe('the front matter as YAML while it is being saved', () => {
     expect(onApplyContent).toHaveBeenCalledTimes(1);
     await answer(0, err);
     expect(onApplyContent.mock.lastCall).toEqual([note('stan: świeże\nkolor: żółty'), note(base)]);
+    await answer(1);
+    // The first text is in the newer one, which is written: nothing was lost, nothing is said.
+    expect(toasts()).toEqual([]);
+  });
+
+  it('says only the newer text of a closed editor when neither save went through', async () => {
+    const { view, answer } = openHeld();
+    type('stan: świeże');
+    apply();
+    type('stan: świeże\nkolor: żółty');
+    await act(async () => view.unmount());
+    await answer(0, new Error('disk full'));
+    await answer(1, new Error('disk full'));
+    expect(toasts()).toEqual([expect.stringMatching(/\(stan: świeże\s+kolor: żółty\): disk full$/)]);
   });
 });
 
