@@ -407,11 +407,12 @@ pub fn scan_vault_cleanup(vault: &mut Vault, index: &VaultIndex) -> CleanupScanR
         if entry.attachment {
             // Native Brulion `.svg` drawings carry an embedded Excalidraw scene; they live in the
             // Drawings list and may stand on their own without being embedded in a note. Plain
-            // `.svg` pictures without a drawing scene are still offered as attachments.
+            // `.svg` pictures without a drawing scene are still offered as attachments; an `.svg`
+            // that cannot be read is never offered for deletion.
             if paths::extension(&entry.path) == ".svg"
                 && vault
                     .read_binary(&entry.path)
-                    .is_some_and(|bytes| looks_like_drawing_file(&entry.path, &bytes))
+                    .is_none_or(|bytes| looks_like_drawing_file(&entry.path, &bytes))
             {
                 continue;
             }

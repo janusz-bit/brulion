@@ -417,6 +417,35 @@ fn cleanup_scan_never_offers_non_note_files_as_orphans_or_attachments() {
 }
 
 #[test]
+fn cleanup_scan_never_offers_an_unreadable_svg_file() {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault/assets");
+    fs.write_file(
+        "/vault/assets/zwykła-ikona.svg",
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><circle r=\"4\"/></svg>",
+        None,
+    );
+    fs.write_file(
+        "/vault/assets/nieczytelny.svg",
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><circle r=\"8\"/></svg>",
+        None,
+    );
+
+    let mut shell = new_shell(&fs, "/vault");
+
+    // Simulate an `.svg` that is indexed but cannot be read when cleanup inspects it.
+    assert!(brulion_vault::VaultFs::remove_file(
+        &fs,
+        "/vault/assets/nieczytelny.svg"
+    ));
+
+    let scan: CleanupScanResult =
+        serde_json::from_value(shell.handle_rpc("cleanup.scan", json!({})).unwrap()).unwrap();
+    let offered: Vec<&str> = scan.items.iter().map(|i| i.path.as_str()).collect();
+    assert_eq!(offered, ["assets/zwykła-ikona.svg"]);
+}
+
+#[test]
 fn periodic_weekly_and_monthly_list_and_open() {
     let fs = MemFs::new();
     fs.mkdir_p("/vault/templates");

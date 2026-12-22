@@ -4385,7 +4385,10 @@ settles; it waits for a notebook that is still being indexed, when links are not
   one of them is offered. A PDF or picture a drawing lies on is offered when no note links to it: the drawing keeps
   its raster (docs/SYNTAX.md "Backdrop") and only "Another PDF page…" needs the file.
 * **Never offered:** daily notes, the templates folder and the journal template, favourites (nobody
-  links to them on purpose), hidden files and folders (a sync client's `.sync_….db`, `.gitignore`).
+  links to them on purpose), hidden files and folders (a sync client's `.sync_….db`, `.gitignore`),
+  canvases (`.canvas`), bases (`.base`), drawings (`.excalidraw`, `*.excalidraw.md`, Markdown notes
+  with `excalidraw-plugin:` frontmatter, and native Brulion `.svg` drawings), and encrypted notes
+  (`.mdenc`).
 * **Choosing:** nothing is ticked at first. A `BSegmented` shows everything, the notes or the
   attachments; a tap on a row (or its check box) ticks it, "Select all" ticks what is shown; the row's
   button opens the file. A row says what deleting it would take away (open tasks, reminders).
