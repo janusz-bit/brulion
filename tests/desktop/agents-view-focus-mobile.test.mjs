@@ -60,12 +60,17 @@ test('desktop 1200×800: + New project thread without a project makes no pseudo-
   await assertNoProjectThread(app);
 
   // No project is registered: the click opens the system's folder dialog and makes no thread.
-  await app.click({ objectName: 'agents-new-project-thread-btn' });
+  const click = app.click({ objectName: 'agents-new-project-thread-btn' });
+  // On macOS 26 the page stands still once that dialog covers the window, at times before it has
+  // answered the click. There the answer is given 5 s and no more; an error in them fails the test.
+  await (process.platform === 'darwin'
+    ? Promise.race([click, new Promise((resolve) => setTimeout(resolve, 5_000))])
+    : click);
   await new Promise((resolve) => setTimeout(resolve, 800));
-  // (On macOS 26 the page stands still while that dialog covers the window, and answers nothing.)
   if (process.platform !== 'darwin') {
     await app.idle();
     await assertNoProjectThread(app);
+    await app.assertNoJsErrors();
   }
 
   // The dialog is the system's, nothing here can close it: it ends with the app.
