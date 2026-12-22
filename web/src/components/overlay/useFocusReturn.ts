@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react';
+import { mayTakeFocus } from '@/shell/focusGuard';
 
 /**
  * Where an overlay that opens while nothing has the focus was opened from: what the pointer pressed
@@ -82,17 +83,6 @@ function restoreFocusToTarget(target: Element, row: HTMLElement | null): boolean
     if (document.activeElement === control) return true;
   }
   return focusRow(row, target);
-}
-
-/**
- * Whether `target` may take the focus after the fact: not in a hidden window, nor behind a window
- * over the page. To be replaced by `mayTakeFocus` of `shell/focusGuard.ts` (pull request 1014),
- * which is this rule and more: whichever of the two changes goes in second does that.
- */
-function mayTakeFocusLater(target: Element): boolean {
-  if (document.visibilityState === 'hidden') return false;
-  const windows = Array.from(document.querySelectorAll('[aria-modal="true"], dialog[open]'));
-  return windows.length === 0 || windows.some((el) => el.contains(target));
 }
 
 /**
@@ -188,7 +178,7 @@ export function useFocusReturn(
           // The page may still be inert under a full-screen overlay: React takes the overlay out
           // before it changes the elements that stay.
           queueMicrotask(() => {
-            if (place && isBlankFocus(document.activeElement) && mayTakeFocusLater(place)) {
+            if (place && isBlankFocus(document.activeElement) && mayTakeFocus(place)) {
               restoreFocusToTarget(target, row);
             }
           });
