@@ -264,6 +264,31 @@ describe('click caret offset: where the drawn text is not the source', () => {
     expect(drawn.after('żółw')).toBe(source.length);
   });
 
+  it.each([
+    '<!-- żółw --> żółw żółw <!-- x -->',
+    '%% żółw %% żółw żółw ^id1',
+    '**żółw %% żółw %%** i `%% żółw %%` żółw %% x %%',
+    '%% żółw',
+  ])('takes no word of a comment for the one drawn: %s', (source) => {
+    const { root } = draw(source);
+    const comments = source.replace(/`[^`]*`/g, (code) => 'x'.repeat(code.length));
+    const hidden = [...comments.matchAll(/%%.*?%%|<!--.*?-->/g)];
+    const written = [...source.matchAll(/żółw/g)]
+      .map((found) => found.index)
+      .filter((at) => !hidden.some((c) => at >= c.index && at < c.index + c[0].length));
+    const drawn: Array<number | null> = [];
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+      for (const found of (node.nodeValue ?? '').matchAll(/żółw/g)) {
+        // After the first letter: a word's edge belongs to the formatting around it.
+        drawn.push(
+          sourceOffsetForCaretPoint(root, { text: source, base: 0 }, { node, offset: found.index + 1 }),
+        );
+      }
+    }
+    expect(drawn).toEqual(written.map((at) => at + 1));
+  });
+
   it('keeps its place around a comment, a formula, a footnote and a block id', () => {
     const source = 'Jawne %%ukryte%% słowo, wzór $x^2$ i przypis[^1] na końcu ^blk-1a';
     const drawn = draw(source);
