@@ -1065,7 +1065,14 @@ export function AppShell() {
           open,
           close,
           <Suspense
-            fallback={<LazyModalFallback holdKeys={name !== 'chat-pane'} onClose={close} />}
+            fallback={
+              // The assistant's pane is a dialog on a phone only; the lock screen, drawn over the
+              // dialog, needs the keys for its passphrase.
+              <LazyModalFallback
+                holdKeys={!isLocked && (name !== 'chat-pane' || isMobileChrome)}
+                onClose={close}
+              />
+            }
           >
             {node}
           </Suspense>,

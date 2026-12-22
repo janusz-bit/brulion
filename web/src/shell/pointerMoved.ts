@@ -5,12 +5,22 @@
  * that keep the keyboard in a text field select in `onMouseMove`, and only when the pointer moved.
  */
 
+/** Where the pointer is; null when it is not known. */
 let last: { x: number; y: number } | null = null;
 let moved = false;
 
 if (typeof window !== 'undefined') {
-  // From the start, so that a list knows where the pointer rested before it opened. Capture on
-  // `window`: before React hands the event to the rows.
+  // A key opens and changes these lists. The place known until then may be an old one (the pointer
+  // was over another window, a finger or the remote control pressed elsewhere since), so the first
+  // `mousemove` after a key only tells where the pointer is.
+  window.addEventListener(
+    'keydown',
+    () => {
+      last = null;
+    },
+    true,
+  );
+  // Capture on `window`: before React hands the event to the rows.
   window.addEventListener(
     'mousemove',
     (event) => {

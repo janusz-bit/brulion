@@ -5228,7 +5228,7 @@ test('a list that opens under a resting pointer keeps its first row selected for
     await expect(underPointer).toHaveCount(1);
     await expect(rows.first()).toHaveAttribute('aria-selected', 'true');
 
-    await page.mouse.move(box.x + box.width / 2 + 12, box.y + box.height / 2);
+    await page.mouse.move(box.x + box.width / 2 + 12, box.y + box.height / 2, { steps: 4 });
     await expect(rows.nth(2)).toHaveAttribute('aria-selected', 'true');
     await page.keyboard.press('Escape');
     await expect(rows).toHaveCount(0);

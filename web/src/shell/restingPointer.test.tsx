@@ -18,7 +18,10 @@ const PRISTINE = useAppStore.getState();
 const noop = () => {};
 
 beforeEach(() => {
-  fireEvent.mouseMove(document.body, { screenX: 400, screenY: 300 });
+  // The place known before the list opens is an old one: the pointer went over another window
+  // since, or something else pressed elsewhere. Then the key that opens the list.
+  fireEvent.mouseMove(document.body, { screenX: 10, screenY: 10 });
+  fireEvent.keyDown(document.body, { key: 'k', ctrlKey: true });
 });
 
 afterEach(() => {
@@ -125,7 +128,7 @@ describe('a list that appears under a resting pointer', () => {
 
     fireEvent.mouseMove(rows[2]!, { screenX: 401, screenY: 300 });
     expect(rows.map(selected).indexOf(true)).toBe(2);
-    // The pointer rests again and another row comes under it (typing, arrows that scroll).
+    // The pointer rests again and another row comes under it.
     appearUnderRestingPointer(rows[1]!, 401);
     expect(rows.map(selected).indexOf(true)).toBe(2);
   });
