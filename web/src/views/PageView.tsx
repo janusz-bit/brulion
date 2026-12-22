@@ -43,6 +43,7 @@ import {
   isValidElement,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -942,7 +943,15 @@ export function PageView({
   const [focusFirstBlockTick, setFocusFirstBlockTick] = useState(0);
   // Both note modes edit through the block editor (document mode draws it as a document);
   // Source and Reading are views the user switches to.
-  const [editorView, setEditorView] = useState<PageEditorView>('outline');
+  // Settings → Editor → Source mode: a note opens as its Markdown instead of as blocks. Switching
+  // to another view in the note (the mode switch, Ctrl+E) is still the user's choice for it.
+  const editorSourceMode = useAppStore((s) => Boolean(s.settings?.editorSourceMode));
+  const editorSourceModeRef = useRef(editorSourceMode);
+  editorSourceModeRef.current = editorSourceMode;
+  const [editorView, setEditorView] = useState<PageEditorView>(
+    editorSourceMode ? 'source' : 'outline',
+  );
+  const applyEditorSourceModeRef = useRef<((on: boolean) => void) | null>(null);
   const [savedFlag, setSavedFlag] = useState(false);
   const [titleFocusTick, setTitleFocusTick] = useState(0);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
@@ -1400,7 +1409,7 @@ export function PageView({
   }, [editorView, page?.id, sourceDraft, cancelSourceDebounce, persistSourceContent]);
 
   useEffect(() => {
-    setEditorView('outline');
+    setEditorView(editorSourceModeRef.current ? 'source' : 'outline');
     setAddingProp(false);
     setEditingPropKey(null);
     setPropKeyDraft('');
@@ -1445,6 +1454,56 @@ export function PageView({
     setReadingSelection('');
     setSavedFlag(false);
   }, [editorView]);
+
+  const seenEditorSourceModeRef = useRef(editorSourceMode);
+  useEffect(() => {
+    if (seenEditorSourceModeRef.current === editorSourceMode) return;
+    seenEditorSourceModeRef.current = editorSourceMode;
+    applyEditorSourceModeRef.current?.(editorSourceMode);
+  }, [editorSourceMode]);
+
+  // Keep `.source-highlight` text wrap width aligned with the textarea when a classic/custom
+  // vertical scrollbar appears or disappears (without forcing a permanent scrollbar on short notes).
+  // Note: `offsetWidth`/`clientWidth` are integer-rounded, so fractional zoom (e.g. 125%) can still
+  // differ by a subpixel on lines sitting right on the wrap edge.
+  const syncSourceScrollbarRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (editorView !== 'source') {
+      syncSourceScrollbarRef.current = null;
+      return;
+    }
+    const ta = sourceTextareaRef.current;
+    const hi = sourceHighlightRef.current;
+    if (!ta || !hi) {
+      syncSourceScrollbarRef.current = null;
+      return;
+    }
+    const cs = window.getComputedStyle(ta);
+    const borders =
+      (Number.parseFloat(cs.borderLeftWidth) || 0) +
+      (Number.parseFloat(cs.borderRightWidth) || 0);
+    const syncScrollbarGutter = () => {
+      const scrollbarWidth = Math.max(0, Math.round(ta.offsetWidth - ta.clientWidth - borders));
+      hi.style.setProperty('--source-scrollbar-w', `${scrollbarWidth}px`);
+    };
+    syncSourceScrollbarRef.current = syncScrollbarGutter;
+    syncScrollbarGutter();
+    if (typeof ResizeObserver === 'undefined') {
+      return () => {
+        syncSourceScrollbarRef.current = null;
+      };
+    }
+    const observer = new ResizeObserver(syncScrollbarGutter);
+    observer.observe(ta);
+    return () => {
+      observer.disconnect();
+      syncSourceScrollbarRef.current = null;
+    };
+  }, [editorView, page?.id]);
+  useLayoutEffect(() => {
+    if (editorView !== 'source') return;
+    syncSourceScrollbarRef.current?.();
+  }, [editorView, sourceDraft, page?.id]);
 
   useEffect(() => {
     if (!mobileActionsOpen) return;
@@ -2013,6 +2072,13 @@ export function PageView({
       }
     }
     setEditorView(next);
+  };
+
+  // The setting turned on or off while the note is open: the note follows it (leaving Source
+  // flushes its edits above); the Reading view is the user's own choice and stays.
+  applyEditorSourceModeRef.current = (on) => {
+    if (on && editorView === 'outline') void handleModeChange('source');
+    else if (!on && editorView === 'source') void handleModeChange('outline');
   };
 
   // Ctrl+E / Ctrl+Shift+E: the named mode ↔ outline (leaving Source flushes its edits above).
@@ -4560,6 +4626,7 @@ export function PageView({
               <textarea
                 ref={sourceTextareaRef}
                 className="page-source-editor source-editor--highlighted"
+                data-testid="source-editor"
                 aria-label={t('pageSourceAria')}
                 value={sourceDraft}
                 onKeyDown={handleSourceKeyDown}

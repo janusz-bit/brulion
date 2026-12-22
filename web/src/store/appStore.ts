@@ -5180,6 +5180,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       title,
       ...(options?.baseContent !== undefined ? { baseContent: options.baseContent } : {}),
     });
+    const journalDayAfterWrite = get().journalDays.find((day) => day.pageId === pageId);
     const followUps = stillMain()
       ? await Promise.all([
           client.call('page.backlinks', { pageId: updated.id }),
@@ -5215,6 +5216,11 @@ export const useAppStore = create<AppState>((set, get) => ({
               }
             : card,
         ),
+        journalDays: state.journalDays.map((day) =>
+          day.pageId === pageId && day === journalDayAfterWrite
+            ? { ...day, blocks: updated.blocks }
+            : day,
+        ),
       }));
     } else {
       set((state) => ({
@@ -5232,6 +5238,9 @@ export const useAppStore = create<AppState>((set, get) => ({
                 encrypted: updated.encrypted ?? card.encrypted,
               }
             : card,
+        ),
+        journalDays: state.journalDays.map((day) =>
+          day.pageId === pageId ? { ...day, blocks: updated.blocks } : day,
         ),
       }));
     }

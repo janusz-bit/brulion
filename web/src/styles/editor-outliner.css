@@ -1649,10 +1649,11 @@
 
 /* ── 8. Source syntax highlighting & FindBar ──────────────────────────────── */
 
+/* The wrap is exactly as tall as the textarea (the only thing in its flow), so the highlight
+   drawn behind it (`inset: 0`) can never reach past the box the user types in. */
 .source-editor-wrap {
   position: relative;
   width: 100%;
-  min-height: 420px;
 }
 
 .block-outliner--file-drag-over,
@@ -1663,23 +1664,41 @@
   background: color-mix(in srgb, var(--brulion-bg-elevated) 92%, var(--brulion-info-bg));
 }
 
-.source-highlight {
-  position: absolute;
-  inset: 0;
+.source-highlight,
+.page-source-editor.source-editor--highlighted {
+  /* One set of metrics for the backdrop and the textarea over it, so every glyph and wrap point
+     of the highlight sits under the caret and selection of the real text. */
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
   margin: 0;
-  padding: 16px 18px;
+  padding: var(--brulion-space-4) 18px;
+  border: 1px solid transparent;
+  border-radius: var(--brulion-radius-md);
   font-family: var(--brulion-font-mono);
   font-size: var(--brulion-text-body);
   line-height: 1.65;
+  letter-spacing: normal;
   white-space: pre-wrap;
   overflow-wrap: break-word;
   tab-size: 2;
+}
+
+.source-highlight {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  /* Compensate for classic/custom scrollbars measured from the textarea (`--source-scrollbar-w`),
+     so wrap widths stay pixel-identical on WebKit overlay scrollbars and WebView2 classic bars
+     alike without drawing a permanent scrollbar on short notes. */
+  padding-right: calc(18px + var(--source-scrollbar-w, 0px));
   pointer-events: none;
   overflow: hidden;
   color: var(--brulion-fg);
-  border: 1px solid transparent;
-  border-radius: var(--brulion-radius-md);
-  box-sizing: border-box;
+}
+
+.page-source-editor.source-editor--highlighted {
+  min-height: 420px;
 }
 
 .source-editor--highlighted {
