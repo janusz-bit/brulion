@@ -150,6 +150,24 @@ describe('what is typed into a block when its editor goes away without a blur', 
     expect(toastTexts()).toEqual([]);
   });
 
+  it('is saved with the text of the note as its base after two saves at once that failed', async () => {
+    const { pageView, commands, failing, texts } = await openPage();
+    failing.next = 2;
+    typeInto(pageView, TYPED, `${TYPED_TEXT} — żółw`);
+    const first = flushActiveEdits();
+    typeInto(pageView, TYPED, `${TYPED_TEXT} — żółw i jeż`);
+    const second = flushActiveEdits();
+    await act(async () => void (await Promise.allSettled([...first, ...second])));
+
+    await act(async () => {
+      await useAppStore.getState().navigate({ destination: 'tasks' });
+    });
+    await waitFor(async () => expect(await texts()).toContain(`${TYPED_TEXT} — żółw i jeż`));
+    expect(commands).toHaveLength(3);
+    expect(commands.at(-1)).toMatchObject({ baseText: TYPED_TEXT });
+    expect(toastTexts()).toEqual([]);
+  });
+
   it('is saved into its own page when the view shows another page', async () => {
     const { pageView, commands, texts } = await openPage();
     typeInto(pageView, TYPED, `${TYPED_TEXT} — przed inną stroną`);

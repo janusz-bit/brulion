@@ -1,8 +1,9 @@
 import { act, fireEvent, render } from '@testing-library/react';
-import { StrictMode, useEffect, useLayoutEffect, useState } from 'react';
+import { Component, StrictMode, useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { EditorBlock } from '@/rpc';
 import { BlockItem, type BlockItemProps } from './BlockItem';
+import { flushActiveEdits } from './draftFlush';
 
 // Another program (Syncthing, an editor) rewrites a note that is on screen, and at that very
 // moment the view is closed, the caret leaves, a key is pressed or the app quits. The old text must
@@ -22,6 +23,8 @@ type Spies = Pick<
   | 'onSplitBlock'
   | 'onFocusBlock'
   | 'onBlurBlock'
+  | 'draftSyncVersion'
+  | 'splitCapture'
 >;
 
 /**
@@ -85,6 +88,20 @@ describe('a block another program changes', () => {
     expect(onDraftOrphaned.mock.calls).toEqual([['blk-1', `${OLD} — moje`, OLD]]);
   });
 
+  it('hands over a bracket pair typed in the very moment its view is closed', () => {
+    const onDraftOrphaned = vi.fn();
+    const typeAndClose = (closeView: () => void) => {
+      fireEvent.keyDown(input(), { key: '(' });
+      closeView();
+    };
+    const props = { onDraftOrphaned, atOnce: typeAndClose, focused: true };
+    const { rerender } = render(<Harness text={OLD} {...props} />);
+    rerender(<Harness text={NEW} {...props} />);
+    expect(onDraftOrphaned).toHaveBeenCalledTimes(1);
+    expect(onDraftOrphaned.mock.calls[0]![1]).toContain('()');
+    expect(onDraftOrphaned.mock.calls[0]![1].replace('()', '')).toBe(NEW);
+  });
+
   it('hands over a letter typed in the very moment its view is closed', () => {
     const onDraftOrphaned = vi.fn();
     const typeAndClose = (closeView: () => void) => {
@@ -125,6 +142,7 @@ describe('a block another program changes', () => {
       const { rerender } = render(<Harness text={OLD} {...props} />);
       await act(async () => rerender(<Harness text={NEW} {...props} />));
       expect(shown).toBe(NEW);
+      expect(input().value).not.toContain(OLD);
       expect(given.filter((text) => text.includes(OLD))).toEqual([]);
       expect(bases.at(-1)).toBe(NEW);
     },
@@ -149,6 +167,74 @@ describe('a block another program changes', () => {
   });
 });
 
+describe('a render that is thrown away', () => {
+  /** As `ErrorBoundary`: what is typed is saved while the editors are still there. */
+  class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+    override state = { failed: false };
+    static getDerivedStateFromError() {
+      return { failed: true };
+    }
+    override componentDidCatch() {
+      flushActiveEdits();
+    }
+    override render() {
+      return this.state.failed ? null : this.props.children;
+    }
+  }
+  const Broken = ({ now }: { now: boolean }) => {
+    if (now) throw new Error('popsuty widok');
+    return null;
+  };
+
+  it('does not take what was typed with it', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const typed = `${OLD} — moje`;
+    const handed: string[] = [];
+    const props = {
+      focused: true,
+      onCommitText: (_id: string, text: string) => void handed.push(text),
+      onDraftOrphaned: (_id: string, text: string) => void handed.push(text),
+    };
+    const ui = (version: number) => (
+      <Boundary>
+        <Harness text={OLD} draftSyncVersion={version} {...props} />
+        <Broken now={version > 0} />
+      </Boundary>
+    );
+    const { rerender } = render(ui(0));
+    fireEvent.change(input(), { target: { value: typed } });
+    // The shell's text is to replace the draft, but the render that brings it fails.
+    rerender(ui(1));
+    expect(handed).toContain(typed);
+    expect(handed).not.toContain(OLD);
+    vi.restoreAllMocks();
+  });
+});
+
+describe('a composition while the block is being split', () => {
+  it('is no reason to miss the text that came meanwhile', async () => {
+    let capturing = true;
+    const splitCapture = {
+      isCapturing: () => capturing,
+      applyOp: vi.fn(),
+      setComposing: vi.fn(),
+      cancel: () => void (capturing = false),
+    } as unknown as NonNullable<BlockItemProps['splitCapture']>;
+    const onCommitText = vi.fn();
+    const props = { splitCapture, onCommitText };
+    const { rerender } = render(<Harness text={OLD} {...props} focused />);
+    fireEvent.compositionStart(input());
+    await act(async () => rerender(<Harness text={NEW} {...props} focused />));
+    // The caret leaves the block, and comes back.
+    fireEvent.blur(input());
+    await act(async () => rerender(<Harness text={NEW} {...props} />));
+    await act(async () => rerender(<Harness text={NEW} {...props} focused />));
+    expect(input()).toHaveValue(NEW);
+    fireEvent.blur(input());
+    expect(onCommitText).not.toHaveBeenCalled();
+  });
+});
+
 describe('a request to quit', () => {
   const typed = `${OLD} — moje`;
 
@@ -170,6 +256,48 @@ describe('a request to quit', () => {
     // Later the block is rewritten elsewhere: the old save is no reason to save again.
     rerender(<Harness text={NEW} {...props} beforeEffects={() => void requestQuit()} />);
     expect(onCommitText).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for a save on its way also when the text is typed back', async () => {
+    const onCommitText = vi.fn(() => new Promise<void>(() => {}));
+    const props = { onCommitText: onCommitText as BlockItemProps['onCommitText'], focused: true };
+    render(<Harness text={OLD} {...props} />);
+    fireEvent.change(input(), { target: { value: typed } });
+    const first = requestQuit();
+    fireEvent.change(input(), { target: { value: OLD } });
+    expect(requestQuit()).toEqual(first);
+    expect(onCommitText).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves no failure behind when nobody waits for the save', async () => {
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      const onCommitText = () => Promise.reject(new Error('dysk pełny'));
+      render(<Harness text={OLD} onCommitText={onCommitText} focused />);
+      fireEvent.change(input(), { target: { value: typed } });
+      window.dispatchEvent(new CustomEvent('brulion:flush-active-edit'));
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
+  });
+
+  it('keeps a text whose save failed when the block changes elsewhere', async () => {
+    const onDraftOrphaned = vi.fn();
+    const props = {
+      focused: true,
+      onDraftOrphaned,
+      onCommitText: () => Promise.reject(new Error('dysk pełny')),
+    };
+    const { rerender, unmount } = render(<Harness text={OLD} {...props} />);
+    fireEvent.change(input(), { target: { value: typed } });
+    await act(async () => void (await Promise.allSettled(requestQuit())));
+    await act(async () => rerender(<Harness text={NEW} {...props} />));
+    expect(input()).toHaveValue(typed);
+    unmount();
+    expect(onDraftOrphaned.mock.calls).toEqual([['blk-1', typed, OLD]]);
   });
 
   it('saves the text again after a save that failed', async () => {

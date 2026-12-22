@@ -842,6 +842,8 @@ export function BlockOutliner({
   // away right after a save does not save the same text again (`handleDraftOrphaned`).
   const draftBasesRef = useRef(new Map<string, string>());
   const lastFlushedRef = useRef(new Map<string, string>());
+  // What both held before the saves of a block that are on their way, for one that fails.
+  const flushesRef = useRef(new Map<string, { count: number; base?: string; flushed?: string }>());
   const handleDraftBase = useCallback((blockId: string, base: string | null) => {
     if (base === null) {
       draftBasesRef.current.delete(blockId);
@@ -875,7 +877,13 @@ export function BlockOutliner({
         ephemeralEmptyBlockIdRef.current = null;
       }
       const base = draftBasesRef.current.get(blockId);
-      const flushedBefore = lastFlushedRef.current.get(blockId);
+      const landed = flushesRef.current.get(blockId) ?? {
+        count: 0,
+        base,
+        flushed: lastFlushedRef.current.get(blockId),
+      };
+      landed.count += 1;
+      flushesRef.current.set(blockId, landed);
       // The block will read `currentText` once this lands: what is typed next is made from it.
       draftBasesRef.current.set(blockId, currentText);
       lastFlushedRef.current.set(blockId, currentText);
@@ -890,18 +898,23 @@ export function BlockOutliner({
       } catch (err) {
         // It did not land: the next try, or the clean-up of a closed view, saves it again.
         for (const [ref, before] of [
-          [draftBasesRef, base],
-          [lastFlushedRef, flushedBefore],
+          [draftBasesRef, landed.base],
+          [lastFlushedRef, landed.flushed],
         ] as const) {
           if (ref.current.get(blockId) !== currentText) continue;
           if (before === undefined) ref.current.delete(blockId);
           else ref.current.set(blockId, before);
         }
         throw err;
+      } finally {
+        landed.count -= 1;
+        if (landed.count === 0) flushesRef.current.delete(blockId);
       }
       const keptAs = res?.draftKeptAs;
       if (!keptAs) {
         const savedText = res?.blocks.find((b) => b.id === blockId)?.text ?? currentText;
+        landed.base = savedText;
+        landed.flushed = savedText;
         draftBasesRef.current.set(blockId, savedText);
         lastFlushedRef.current.set(blockId, savedText);
         if (savedText !== currentText) {

@@ -909,9 +909,12 @@ export function BlockItem({
   // over what the other program wrote.
   const baseRef = useRef(block.text);
   const blockTextRef = useRef(block.text);
-  blockTextRef.current = block.text;
   const draftRef = useRef(draft);
-  draftRef.current = draft;
+  // With the commit, not while rendering: a render thrown away leaves the draft on screen as it is.
+  useLayoutEffect(() => {
+    blockTextRef.current = block.text;
+    draftRef.current = draft;
+  });
   const lastSyncVersionRef = useRef(draftSyncVersion);
   const pendingCaretOffsetRef = useRef(pendingCaretOffset);
   pendingCaretOffsetRef.current = pendingCaretOffset;
@@ -931,11 +934,13 @@ export function BlockItem({
   const hostsSplitComposition = () =>
     splitCompBaseRef.current !== null && Boolean(splitCapture?.isCapturing(block.id));
 
+  // The text and the version the draft has taken in; what comes during a composition waits for its
+  // end.
   const [followed, setFollowed] = useState({ text: block.text, version: draftSyncVersion });
-  if (followed.text !== block.text || followed.version !== draftSyncVersion) {
+  const forced = followed.version !== draftSyncVersion;
+  if ((forced || followed.text !== block.text) && !hostsSplitComposition()) {
     setFollowed({ text: block.text, version: draftSyncVersion });
-    const untouched = draft === baseRef.current || draft === lastCommittedRef.current;
-    if (!hostsSplitComposition() && (followed.version !== draftSyncVersion || untouched)) {
+    if (forced || draft === baseRef.current || draft === lastCommittedRef.current) {
       setDraft(block.text);
     }
   }
@@ -944,13 +949,15 @@ export function BlockItem({
     if (draftRef.current !== block.text || hostsSplitComposition()) return;
     lastCommittedRef.current = null;
     baseRef.current = block.text;
+    // React forgets a state set while rendering when an older update of it was left out of that
+    // render, and would bring the old draft back over the new base. One set here is kept in order.
+    setDraft(block.text);
     onDraftBaseRef.current?.(block.id, block.text);
-  }, [block.id, block.text, draftSyncVersion, splitCapture]);
+  }, [block.id, block.text, draftSyncVersion, splitCapture, followed]);
 
   useEffect(() => {
-    const forceSync = lastSyncVersionRef.current !== draftSyncVersion;
+    if (lastSyncVersionRef.current === draftSyncVersion || hostsSplitComposition()) return;
     lastSyncVersionRef.current = draftSyncVersion;
-    if (!forceSync || hostsSplitComposition()) return;
     const requestedCaret = pendingCaretOffsetRef.current;
     if (requestedCaret !== null && requestedCaret !== undefined) {
       const clamped = Math.max(0, Math.min(block.text.length, requestedCaret));
@@ -967,7 +974,7 @@ export function BlockItem({
       pendingProgrammaticSelectionRef.current = null;
       setCaret(block.text.length);
     }
-  }, [block.id, block.text, draftSyncVersion, splitCapture]);
+  }, [block.id, block.text, draftSyncVersion, splitCapture, followed]);
 
   useEffect(() => {
     if (splitCapture?.isCapturing(block.id)) return;
@@ -978,32 +985,35 @@ export function BlockItem({
     }
   }, [block.id, draft, isFocused, splitCapture]);
 
+  /** Hands `text` to the shell as the block's own; after a save that failed it is a draft again. */
+  const saveDraft = (text: string): Promise<void> | undefined => {
+    const commit = onCommitTextRef.current;
+    if (!commit) return undefined;
+    lastCommittedRef.current = text;
+    return new Promise<void>((resolve) => resolve(commit(block.id, text))).catch((err: unknown) => {
+      if (lastCommittedRef.current === text) lastCommittedRef.current = null;
+      throw err;
+    });
+  };
+
   // Flush dirty drafts synchronously when Tauri requests a clean shutdown.
   useEffect(() => {
     if (typeof window === 'undefined') return;
     // The save an earlier request started: a second one waits for it, and sends nothing twice.
-    let saving: { text: string; done: Promise<unknown> } | null = null;
+    let saving: { text: string; done: Promise<void> } | null = null;
     const handleFlushOnQuit = (event: Event) => {
       const typed = splitCompBaseRef.current ?? draftRef.current;
-      if (saving?.text !== typed) {
-        // A draft equal to its base holds nothing typed.
-        if (typed === baseRef.current) return;
-        const settled = (failed: boolean) => {
+      // (A draft equal to its base holds nothing typed.)
+      if (typed !== baseRef.current && saving?.text !== typed) {
+        const done = saveDraft(typed)?.finally(() => {
           if (saving?.done === done) saving = null;
-          if (failed && lastCommittedRef.current === typed) lastCommittedRef.current = null;
-        };
-        lastCommittedRef.current = typed;
-        const done: Promise<unknown> = Promise.resolve(
-          onCommitTextRef.current?.(block.id, typed) as unknown,
-        ).then(
-          () => settled(false),
-          (err: unknown) => {
-            settled(true);
-            throw err;
-          },
-        );
+        });
+        if (!done) return;
+        // Not everyone who asks waits for the answer (`ErrorBoundary`).
+        done.catch(() => {});
         saving = { text: typed, done };
       }
+      if (!saving) return;
       const detail = (event as CustomEvent<{ promises?: Promise<unknown>[] }>).detail;
       detail?.promises?.push(saving.done);
     };
@@ -1268,6 +1278,7 @@ export function BlockItem({
       focus: options?.focus,
     };
     editLog.note(draftRef.current, nextText, null, options?.edit);
+    draftRef.current = nextText;
     setDraft(nextText);
     setCaret(clampedStart);
     onCaretPositionChangeRef.current?.(block.id, clampedStart);
@@ -1301,8 +1312,7 @@ export function BlockItem({
       if (!block.isTask) {
         void onToggleTask?.(block.id, cleaned);
       } else {
-        lastCommittedRef.current = cleaned;
-        void onCommitText?.(block.id, cleaned);
+        void saveDraft(cleaned);
       }
       return;
     }
@@ -1313,8 +1323,7 @@ export function BlockItem({
       commitProgrammaticDraft(cleaned, nextCaret, nextCaret);
       setDismissedTriggerKey(null);
       if (cleaned !== block.text) {
-        lastCommittedRef.current = cleaned;
-        void onCommitText?.(block.id, cleaned);
+        void saveDraft(cleaned);
       }
       onOpenAiWriting?.(block.id, cleaned, 'block');
       return;
@@ -1326,8 +1335,7 @@ export function BlockItem({
       commitProgrammaticDraft(cleaned, nextCaret, nextCaret);
       setDismissedTriggerKey(null);
       if (cleaned !== block.text) {
-        lastCommittedRef.current = cleaned;
-        void onCommitText?.(block.id, cleaned);
+        void saveDraft(cleaned);
       }
       void onRunExtensionCommand?.(option.extensionId, option.commandId);
       return;
@@ -1355,8 +1363,7 @@ export function BlockItem({
       setDismissedTriggerKey(null);
       setSlashSubPicker(null);
       if (cleaned !== block.text) {
-        lastCommittedRef.current = cleaned;
-        void onCommitText?.(block.id, cleaned);
+        void saveDraft(cleaned);
       }
       onEncryptSelection?.(cleaned);
       return;
@@ -1369,8 +1376,7 @@ export function BlockItem({
       setDismissedTriggerKey(null);
       setSlashSubPicker(null);
       if (cleaned !== block.text) {
-        lastCommittedRef.current = cleaned;
-        void onCommitText?.(block.id, cleaned);
+        void saveDraft(cleaned);
       }
       useAppStore.getState().setTemplatePickerOpen(true);
       return;
@@ -1387,8 +1393,7 @@ export function BlockItem({
       setDismissedTriggerKey(null);
       setSlashSubPicker(null);
       if (cleaned !== block.text) {
-        lastCommittedRef.current = cleaned;
-        void onCommitText?.(block.id, cleaned);
+        void saveDraft(cleaned);
       }
       onRequestInsertImage?.(block.id, nextCaret, cleaned);
       return;
@@ -1401,8 +1406,7 @@ export function BlockItem({
       setDismissedTriggerKey(null);
       setSlashSubPicker(null);
       if (cleaned !== block.text) {
-        lastCommittedRef.current = cleaned;
-        void onCommitText?.(block.id, cleaned);
+        void saveDraft(cleaned);
       }
       onOpenDrawingBoard?.();
       return;
@@ -1435,11 +1439,10 @@ export function BlockItem({
     const nextText = `${before}${insert}${after}`;
     const sel = customSelection ?? computeAutocompleteSelection(option, before.length, insert.length);
 
-    lastCommittedRef.current = nextText;
     commitProgrammaticDraft(nextText, sel.start, sel.end, { focus: true });
     setDismissedTriggerKey(null);
     setSlashSubPicker(null);
-    void onCommitText?.(block.id, nextText);
+    void saveDraft(nextText);
   };
 
   const insertDateTokenFromSlash = (token: string) => {
@@ -1449,11 +1452,10 @@ export function BlockItem({
     const spacer = after.startsWith(' ') || after.length === 0 ? '' : ' ';
     const nextText = `${before}${token}${spacer}${after}`;
     const nextCaret = before.length + token.length + spacer.length;
-    lastCommittedRef.current = nextText;
     commitProgrammaticDraft(nextText, nextCaret, nextCaret, { focus: true });
     setSlashSubPicker(null);
     setDismissedTriggerKey(null);
-    void onCommitText?.(block.id, nextText);
+    void saveDraft(nextText);
   };
 
   const insertEmbedMarkdownFromSlash = (markdown: string) => {
@@ -1462,11 +1464,10 @@ export function BlockItem({
     const after = draft.slice(activeTrigger.end);
     const nextText = `${before}${markdown}${after}`;
     const nextCaret = before.length + markdown.length;
-    lastCommittedRef.current = nextText;
     commitProgrammaticDraft(nextText, nextCaret, nextCaret, { focus: true });
     setSlashSubPicker(null);
     setDismissedTriggerKey(null);
-    void onCommitText?.(block.id, nextText);
+    void saveDraft(nextText);
   };
 
   const syncTextareaSelection = (el: HTMLTextAreaElement) => {
@@ -1495,7 +1496,7 @@ export function BlockItem({
     setDraft(nextText);
     setCaret(nextEnd);
     setSelectionRange({ start: nextStart, end: nextEnd });
-    void onCommitText?.(block.id, nextText);
+    void saveDraft(nextText);
     requestAnimationFrame(() => {
       const inputEl = textareaRef.current;
       if (inputEl) {
@@ -2002,7 +2003,7 @@ export function BlockItem({
             setDraft(nextText);
             setCaret(nextOffset);
             if (changed) {
-              void onCommitText?.(block.id, nextText);
+              void saveDraft(nextText);
             }
             requestAnimationFrame(() => {
               const el = textareaRef.current;
@@ -2239,8 +2240,7 @@ export function BlockItem({
     if (skipBlurCommitRef.current) {
       skipBlurCommitRef.current = false;
     } else if (draft !== block.text || draft !== baseRef.current) {
-      lastCommittedRef.current = draft;
-      void onCommitText?.(block.id, draft);
+      void saveDraft(draft);
     }
     onBlurBlock?.(block.id);
   };
