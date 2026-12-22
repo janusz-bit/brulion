@@ -15,13 +15,15 @@ import { BlockOutliner } from './BlockOutliner';
 
 const TYPO = 'bląd';
 const RIGHT = 'błąd';
+/** Comments and pictures, which `brulion-spell` leaves out. */
+const HIDDEN = /%%.*?%%|<!--.*?-->|!\[.*?\]\(.*?\)/g;
 
 describe('BlockOutliner: a correction chosen in the spelling popover', () => {
   const initialState = useAppStore.getState();
   let commands: EditorCommand[];
   let toasts: ToastItem[];
   let setText: (text: string) => void;
-  /** What the checker marks: as `brulion-spell`, not every copy (capitals, macros, comments). */
+  /** What the checker marks outside comments and pictures: not every copy (capitals). */
   let misspelled: RegExp;
 
   beforeEach(() => {
@@ -34,7 +36,9 @@ describe('BlockOutliner: a correction chosen in the spelling popover', () => {
         enabled: true,
         languages: ['pl'],
         dictionaryWords: [],
-        marks: [...text.matchAll(misspelled)].map((found) => ({
+        marks: [
+          ...text.replace(HIDDEN, (c) => ' '.repeat(c.length)).matchAll(misspelled),
+        ].map((found) => ({
           from: found.index,
           to: found.index + found[0].length,
           word: found[0],
@@ -131,6 +135,17 @@ describe('BlockOutliner: a correction chosen in the spelling popover', () => {
     expect(commands).toEqual([
       { type: 'updateBlock', blockId: 'b1', text: '📅 2099-12-30 {=20+22} błąd #raport i bląd' },
     ]);
+  });
+
+  it.each([
+    ['HTML comments', 1, '<!-- bląd --> bląd bląd <!-- x -->', '<!-- bląd --> bląd błąd <!-- x -->'],
+    ['Obsidian comments', 1, '%% bląd %% bląd bląd ^id1', '%% bląd %% bląd błąd ^id1'],
+    ['a picture and a block id', 0, '![bląd](x.png) bląd bląd ^id1', '![bląd](x.png) błąd bląd ^id1'],
+  ])('replaces the word that was clicked beside %s with the same word', async (_, nth, text, expected) => {
+    const suggestion = await openPopover(text, nth);
+    expect(screen.getAllByTestId('spell-mark')).toHaveLength(2);
+    await act(async () => fireEvent.click(suggestion));
+    expect(commands).toEqual([{ type: 'updateBlock', blockId: 'b1', text: expected }]);
   });
 
   it('opens the block menu on a copy the checker did not mark, never the popover of another copy', async () => {
