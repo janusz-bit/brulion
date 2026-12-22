@@ -13,7 +13,7 @@ import {
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { FLUSH_ACTIVE_EDIT_EVENT, type FlushActiveEditDetail } from './draftFlush';
-import { namedPages } from './replaceActions';
+import { applyReplaceInNotebook, namedPages, undoReplaceInNotebook } from './replaceActions';
 
 /**
  * A replace in the whole notebook asks first, with the counts, and can be taken back from the
@@ -46,7 +46,7 @@ function setup(
   answers: {
     preview: () => Preview;
     apply?: () => RpcResult<'replace.apply'> | Promise<RpcResult<'replace.apply'>>;
-    undo?: () => RpcResult<'replace.undo'>;
+    undo?: () => RpcResult<'replace.undo'> | Promise<RpcResult<'replace.undo'>>;
   },
 ) {
   const base = createMockTransport({ language });
@@ -412,6 +412,33 @@ describe('another notebook, the lock, two presses at once', () => {
       expect(await answer).toEqual(i === 0 ? { totalMatches: 0, files: [] } : null);
     }
     expect(calls).toEqual([]);
+  });
+
+  it('tells nothing in the next notebook of what was still under way in the last one', async () => {
+    let finish = () => {};
+    const later = <T,>(answer: T) =>
+      new Promise<T>((resolve) => {
+        finish = () => resolve(answer);
+      });
+    const { client, calls } = setup('pl', {
+      preview: () => previewOf([3, 2]),
+      apply: () => later(DONE),
+      undo: () => later({ restoredPages: 2, changed: [], failed: [] }),
+    });
+    await useAppStore.getState().bootstrap(client);
+    const what = { find: 'kot', replace: 'pies' };
+    const attempts = [
+      () => applyReplaceInNotebook(what),
+      () => undoReplaceInNotebook('replace-7'),
+    ];
+    for (const [i, attempt] of attempts.entries()) {
+      const told = attempt();
+      await waitFor(() => expect(calls).toHaveLength(i + 1));
+      await useAppStore.getState().openVault(`~/Inny ${i}`);
+      finish();
+      await told;
+      expect(useAppStore.getState().toasts).toEqual([]);
+    }
   });
 
   it('offers no Undo in the next notebook, nor behind the app lock', async () => {
