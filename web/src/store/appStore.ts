@@ -1004,6 +1004,7 @@ export interface AppState {
   activeExtensionViewId: string | null;
   /** The PDF viewer's file as its target names it, `#page=N` included. */
   activeFilePath: string | null;
+  attachmentOpenRequest: { path: string; seq: number } | null;
   /** The web viewer's address as its target names it. */
   activeUrl: string | null;
   splitPageId: string | null;
@@ -2649,6 +2650,7 @@ function createVaultScopedResetState() {
   return {
     activePageId: null as string | null,
     activeFilePath: null as string | null,
+    attachmentOpenRequest: null as { path: string; seq: number } | null,
     activeUrl: null as string | null,
     activePage: null as PageDetail | null,
     activePageBacklinks: {
@@ -3281,6 +3283,7 @@ const INITIAL_DATA_STATE = {
   activeExtensionId: null as string | null,
   activeExtensionViewId: null as string | null,
   activeFilePath: null as string | null,
+  attachmentOpenRequest: null as { path: string; seq: number } | null,
   activeUrl: null as string | null,
   splitPageId: null as string | null,
   splitPage: null as PageDetail | null,
@@ -4634,7 +4637,19 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
       void get().loadCanvas(target.canvasId ?? 'canvas-main');
     } else if (target.destination === 'attachments') {
-      void get().loadAttachments();
+      if (target.filePath) {
+        set((s) => ({
+          attachmentOpenRequest: {
+            path: target.filePath!,
+            seq: (s.attachmentOpenRequest?.seq ?? 0) + 1,
+          },
+          attachmentsHydrated: false,
+        }));
+        void get().loadAttachments('all', '');
+      } else {
+        set({ attachmentOpenRequest: null });
+        void get().loadAttachments();
+      }
     } else if (target.destination === 'settings') {
       void Promise.all([
         get().loadBackups(),

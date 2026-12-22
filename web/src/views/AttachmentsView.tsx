@@ -147,10 +147,10 @@ export function AttachmentsView() {
   const { t, tp } = useI18n();
   const vaultPath = useAppStore((s) => s.vaultPath);
   const activePageId = useAppStore((s) => s.activePageId);
-  const tabs = useAppStore((s) => s.tabs);
-  const activeTabId = useAppStore((s) => s.activeTabId);
   const tree = useAppStore((s) => s.tree);
   const attachments = useAppStore((s) => s.attachments);
+  const attachmentsHydrated = useAppStore((s) => s.attachmentsHydrated);
+  const attachmentOpenRequest = useAppStore((s) => s.attachmentOpenRequest);
   const totalBytes = useAppStore((s) => s.attachmentsTotalBytes);
   const activeKind = useAppStore((s) => s.attachmentsKind);
   const query = useAppStore((s) => s.attachmentsQuery);
@@ -171,23 +171,25 @@ export function AttachmentsView() {
 
   const [layout, setLayout] = useState<'grid' | 'list'>('grid');
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const requestedFilePath = useMemo(() => {
-    const activeTab = tabs.find((tb) => tb.id === activeTabId);
-    return activeTab?.target.destination === 'attachments' ? activeTab.target.filePath : undefined;
-  }, [tabs, activeTabId]);
-  const lastAutoSelectedPathRef = useRef<string | undefined>(undefined);
+  const [missingRequestedPath, setMissingRequestedPath] = useState<string | null>(null);
+  const handledRequestSeqRef = useRef<number>(0);
   useEffect(() => {
-    if (!requestedFilePath) {
-      lastAutoSelectedPathRef.current = undefined;
+    if (!attachmentOpenRequest) {
+      setMissingRequestedPath(null);
       return;
     }
-    if (lastAutoSelectedPathRef.current === requestedFilePath) return;
-    const hit = findVaultAttachment(requestedFilePath, attachments);
+    if (handledRequestSeqRef.current === attachmentOpenRequest.seq) return;
+    if (!attachmentsHydrated || activeKind !== 'all' || query !== '') return;
+    handledRequestSeqRef.current = attachmentOpenRequest.seq;
+    const hit = findVaultAttachment(attachmentOpenRequest.path, attachments);
     if (hit) {
-      lastAutoSelectedPathRef.current = requestedFilePath;
+      setMissingRequestedPath(null);
       setSelectedId(hit.id);
+    } else {
+      setSelectedId(null);
+      setMissingRequestedPath(attachmentOpenRequest.path);
     }
-  }, [requestedFilePath, attachments]);
+  }, [attachmentOpenRequest, attachments, attachmentsHydrated, activeKind, query]);
   // The drawer's picture opened in the fullscreen viewer (zoom, pan, pinch).
   const [imageViewerOpen, setImageViewerOpen] = useState(false);
   const [imageCopied, setImageCopied] = useState(false);
@@ -1252,7 +1254,10 @@ export function AttachmentsView() {
             aria-label={t('attachmentsSearchPlaceholder')}
             placeholder={t('attachmentsSearchPlaceholder')}
             value={query}
-            onChange={(e) => void loadAttachments(activeKind, e.target.value)}
+            onChange={(e) => {
+              setMissingRequestedPath(null);
+              void loadAttachments(activeKind, e.target.value);
+            }}
           />
         </div>
 
@@ -1262,13 +1267,26 @@ export function AttachmentsView() {
               key={filter.id}
               kind={activeKind === filter.id ? 'accent' : 'neutral'}
               active={activeKind === filter.id}
-              onClick={() => void loadAttachments(filter.id, query)}
+              onClick={() => {
+                setMissingRequestedPath(null);
+                void loadAttachments(filter.id, query);
+              }}
             >
               {filter.label}
             </Chip>
           ))}
         </div>
       </div>
+
+      {missingRequestedPath ? (
+        <div
+          className="attachments-tool-feedback attachments-tool-feedback--error"
+          role="alert"
+          data-testid="attachments-missing-file"
+        >
+          {t('attachmentsFileNotFound', { path: missingRequestedPath })}
+        </div>
+      ) : null}
 
       {attachments.length === 0 ? (
         <EmptyState message={t('attachmentsEmpty')} />
@@ -1293,7 +1311,10 @@ export function AttachmentsView() {
                   type="button"
                   className="attachment-card__preview"
                   aria-label={`${t('attachmentsPreviewBtn')}: ${item.name}`}
-                  onClick={() => setSelectedId(item.id)}
+                  onClick={() => {
+                    setMissingRequestedPath(null);
+                    setSelectedId(item.id);
+                  }}
                 >
                   {item.kind === 'image' && cardPreviewUrl ? (
                     <img

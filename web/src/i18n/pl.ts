@@ -876,6 +876,7 @@ export const pl = {
   attachmentsPagesCountMany: '{count} str.',
   attachmentsPreviewBtn: 'Podgląd',
   attachmentsEmpty: 'Brak załączników pasujących do filtra',
+  attachmentsFileNotFound: 'Nie znaleziono załącznika: {path}',
   attachmentsDrawerTitle: 'Podgląd załącznika',
   attachmentsPdfPageIndicator: 'Strona {current} z {total}',
   attachmentsPdfPrevPage: 'Poprzednia strona',

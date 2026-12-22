@@ -850,6 +850,7 @@ export const en: TranslationDict = {
   attachmentsPagesCountMany: '{count} pages',
   attachmentsPreviewBtn: 'Preview',
   attachmentsEmpty: 'No attachments match this filter',
+  attachmentsFileNotFound: 'Attachment not found: {path}',
   attachmentsDrawerTitle: 'Attachment preview',
   attachmentsPdfPageIndicator: 'Page {current} of {total}',
   attachmentsPdfPrevPage: 'Previous page',

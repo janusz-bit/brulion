@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BrulionClient,
@@ -295,6 +295,96 @@ describe('app open <attachment> and encrypted notes route to the right viewer', 
       expect(screen.getByTestId('attachment-preview-drawer')).toBeInTheDocument();
     });
     expect(pageReadCalls).toEqual([]);
+  });
+
+  it('drops an earlier filter/query for a requested file, reopens on repeat request, and reports a missing file', async () => {
+    const pngItem = {
+      id: 'att-zolw-png',
+      path: 'zasoby/żółw.png',
+      name: 'żółw.png',
+      kind: 'image' as const,
+      sizeBytes: 4096,
+      updatedAt: '2026-12-22 10:00',
+      referencedBy: [],
+    };
+    const origClient = useAppStore.getState().client!;
+    vi.spyOn(origClient, 'call').mockImplementation(async (method, params) => {
+      if (method === 'attachments.list') {
+        const p = params as RpcParams<'attachments.list'>;
+        const kind = p.kind ?? 'all';
+        const q = (p.query ?? '').trim().toLowerCase();
+        const items = [pngItem].filter(
+          (item) =>
+            (kind === 'all' || item.kind === kind) &&
+            (!q || item.name.toLowerCase().includes(q) || item.path.toLowerCase().includes(q)),
+        );
+        return {
+          items,
+          totalBytes: items.reduce((sum, item) => sum + item.sizeBytes, 0),
+        } as never;
+      }
+      return BrulionClient.prototype.call.call(origClient, method, params);
+    });
+
+    // Simulate an earlier visit with a restrictive filter and search query.
+    await act(async () => {
+      await useAppStore.getState().loadAttachments('pdf', 'czego-nie-ma');
+    });
+    expect(useAppStore.getState().attachments).toEqual([]);
+
+    render(
+      <>
+        <NativeEventsHost />
+        <AttachmentsView />
+      </>,
+    );
+    await waitFor(() => expect(ipcListeners.onAction).not.toBeNull());
+
+    // 1. Opening the PNG drops the stale filter/query and opens the preview drawer.
+    await act(async () => {
+      ipcListeners.onAction!({
+        action: 'open',
+        id: pngItem.path,
+        path: pngItem.path,
+        target: { destination: 'attachments', pageId: pngItem.path },
+      });
+    });
+
+    const drawer = await screen.findByTestId('attachment-preview-drawer');
+    expect(useAppStore.getState().attachmentsKind).toBe('all');
+    expect(useAppStore.getState().attachmentsQuery).toBe('');
+
+    // 2. Closing the drawer and sending the exact same `app open` again reopens it.
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Zamknij' }));
+    await waitFor(() => {
+      expect(screen.queryByTestId('attachment-preview-drawer')).toBeNull();
+    });
+
+    await act(async () => {
+      ipcListeners.onAction!({
+        action: 'open',
+        id: pngItem.path,
+        path: pngItem.path,
+        target: { destination: 'attachments', pageId: pngItem.path },
+      });
+    });
+
+    await screen.findByTestId('attachment-preview-drawer');
+
+    // 3. Requesting a missing attachment reports an error instead of staying silent.
+    await act(async () => {
+      ipcListeners.onAction!({
+        action: 'open',
+        id: 'zasoby/brak-pliku.png',
+        path: 'zasoby/brak-pliku.png',
+        target: { destination: 'attachments', pageId: 'zasoby/brak-pliku.png' },
+      });
+    });
+
+    const alert = await screen.findByTestId('attachments-missing-file');
+    expect(alert).toHaveAttribute('role', 'alert');
+    expect(alert).toHaveTextContent('zasoby/brak-pliku.png');
+    expect(screen.queryByTestId('attachment-preview-drawer')).toBeNull();
   });
 
   it('routes brulion://open for a PDF directly to the PDF viewer', async () => {
