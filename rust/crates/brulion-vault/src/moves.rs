@@ -242,7 +242,9 @@ impl Vault {
         segments.join("/")
     }
 
-    pub(crate) fn free_path(&self, base: &str, is_dir: bool) -> VaultPath {
+    /// `base`, or the first of "Name 2.ext", "Name 3.ext", … that is taken in no letter case, by
+    /// no file, folder or link.
+    pub fn free_path(&self, base: &str, is_dir: bool) -> VaultPath {
         util::unique_name(
             base,
             |candidate| self.is_taken_case_insensitive(candidate) || self.exists_on_disk(candidate),

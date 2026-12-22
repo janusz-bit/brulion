@@ -1,7 +1,7 @@
 // A drawing file that cannot be read, in the real app: a cut off SVG opened from its link in a note
 // is named with the reason, a stroke drawn over it is saved as a new drawing, and typing the file's
-// own name does not replace it. The file's bytes are the same after each step. At the phone's width,
-// in a low window, the message leaves room to draw.
+// own name does not replace it. The file's bytes are the same after each step. In low windows the
+// message leaves room to draw.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -76,16 +76,18 @@ test('a cut off drawing opened from a note is named, and neither a stroke nor it
   await app.click({ objectName: 'drawing-discard-btn' });
   await app.waitFor({ objectName: 'drawing-board-modal', gone: true });
 
-  // As low as a CI Mac's window: the message leaves room to draw.
-  app = await session.restart(['--size', '412x656']);
-  await app.waitFor({ objectName: 'mobile-pill' });
-  await openFromNote(app);
-  const health = (await app.state()).layoutHealth;
-  assert.equal(health.overflow, false, JSON.stringify(health.overflowing));
-  assert.deepEqual(health.findings.filter((f) => f.kind === 'target-size'), []);
-  await drawOne(app, 'phone width');
-  await app.key('Escape');
-  await app.click({ objectName: 'drawing-discard-btn' });
-  await app.waitFor({ objectName: 'drawing-board-modal', gone: true });
+  // Low windows, a phone's width as on a CI Mac and a wide one: the message leaves room to draw.
+  for (const [size, phone] of [['412x656', true], ['1024x420', false]]) {
+    app = await session.restart(['--size', size]);
+    if (phone) await app.waitFor({ objectName: 'mobile-pill' });
+    await openFromNote(app);
+    const health = (await app.state()).layoutHealth;
+    assert.equal(health.overflow, false, `${size}: ${JSON.stringify(health.overflowing)}`);
+    if (phone) assert.deepEqual(health.findings.filter((f) => f.kind === 'target-size'), []);
+    await drawOne(app, size);
+    await app.key('Escape');
+    await app.click({ objectName: 'drawing-discard-btn' });
+    await app.waitFor({ objectName: 'drawing-board-modal', gone: true });
+  }
   untouched('at the end');
 });

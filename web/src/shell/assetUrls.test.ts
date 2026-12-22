@@ -7,7 +7,7 @@ import {
   type AttachmentItem,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
-import { findVaultAttachment, resolveNoteAssetUrl } from './assetUrls';
+import { findVaultAttachment, joinVaultPath, resolveNoteAssetUrl } from './assetUrls';
 
 const SAMPLE_ATTACHMENTS: AttachmentItem[] = [
   {
@@ -227,5 +227,32 @@ describe('assetUrls & non-note followLink routing', () => {
     expect(useAppStore.getState().activeDrawingPath).toBe(
       'assets/Rysunek 2026-11-21 17.58.svg',
     );
+  });
+});
+
+describe('joinVaultPath', () => {
+  it.each([
+    ['/dom/Notatki', 'assets/Żółw.svg', '/dom/Notatki/assets/Żółw.svg'],
+    ['/dom/Notatki/', './assets/a..b.svg', '/dom/Notatki/assets/a..b.svg'],
+    ['C:\\Notatki', 'assets/Żółw.svg', 'C:\\Notatki\\assets\\Żółw.svg'],
+  ])('joins %s and %s', (vault, path, file) => {
+    expect(joinVaultPath(vault, path)).toBe(file);
+  });
+
+  it.each([
+    '../../outside.svg',
+    'assets/../../outside.svg',
+    'assets\\..\\..\\outside.svg',
+    './../outside.svg',
+    'assets/..',
+    'assets/a\0.svg',
+    '/etc/passwd',
+    '\\\\host\\share',
+    './/etc/passwd',
+    'C:\\Windows',
+    'c:outside.svg',
+    ' ',
+  ])('answers null for %j', (path) => {
+    expect(joinVaultPath('/dom/Notatki', path)).toBeNull();
   });
 });

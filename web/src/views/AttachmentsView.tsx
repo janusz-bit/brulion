@@ -306,9 +306,15 @@ export function AttachmentsView() {
     void navigate({ destination: 'pdf', filePath: target });
   };
 
-  const handleOpenPdfExternally = () => {
+  const handleOpenPdfExternally = async () => {
     if (!selectedItem) return;
-    void openExternalPath(joinVaultPath(vaultPath, selectedItem.path));
+    const file = joinVaultPath(vaultPath, selectedItem.path);
+    if (file && (await openExternalPath(file))) return;
+    pushToast({
+      id: `att-pdf-reveal-err-${Date.now()}`,
+      message: t('mediaImageRevealFailed'),
+      tone: 'danger',
+    });
   };
 
   const availablePages = useMemo(() => {
@@ -1596,7 +1602,7 @@ export function AttachmentsView() {
                             size="sm"
                             data-testid="pdf-open-external"
                             icon={<BrulionIcon name="external-link" size={14} />}
-                            onClick={handleOpenPdfExternally}
+                            onClick={() => void handleOpenPdfExternally()}
                           >
                             {t('pdfPreviewOpenExternal')}
                           </Button>

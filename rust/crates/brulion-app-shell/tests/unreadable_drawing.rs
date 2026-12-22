@@ -39,12 +39,11 @@ fn cut(mut bytes: Vec<u8>, keep: usize) -> Vec<u8> {
 
 fn shell_with(files: &[(&str, &[u8])]) -> (MemFs, AppShell) {
     let fs = MemFs::new();
-    fs.mkdir_p("/vault/assets");
+    fs.mkdir_p("/vault");
     for (path, bytes) in files {
-        assert!(
-            fs.write_file(&format!("/vault/{path}"), bytes, None),
-            "{path}"
-        );
+        let file = format!("/vault/{path}");
+        fs.mkdir_p(file.rsplit_once('/').expect("a folder").0);
+        assert!(fs.write_file(&file, bytes, None), "{path}");
     }
     let now = date(2026, 12, 22).at(9, 0, 0, 0);
     let utc_ms = TimeZone::UTC
@@ -252,6 +251,7 @@ fn an_import_sees_a_file_that_just_arrived_and_a_folder_in_other_letters() {
     let source = fixture("excalidraw_mixed.excalidraw");
     let (fs, mut shell) = shell_with(&[(SOURCE, &source)]);
     // Written behind the notebook's back, not listed yet.
+    fs.mkdir_p("/vault/assets");
     assert!(fs.write_file(&format!("/vault/{TARGET}"), LOGO.as_bytes(), None));
     assert_eq!(
         import(&mut shell, json!({ "sourcePath": SOURCE })),
@@ -262,12 +262,34 @@ fn an_import_sees_a_file_that_just_arrived_and_a_folder_in_other_letters() {
         Some(LOGO.as_bytes())
     );
 
-    // `Assets/` made by another app: the drawing goes where the board opens it.
-    let (fs, mut shell) = shell_with(&[(SOURCE, &source), ("Assets/Żółw.svg", LOGO.as_bytes())]);
-    import(&mut shell, json!({ "sourcePath": SOURCE }));
+    // `Assets/` made by another app, alone and beside `assets/`: the two are one folder on macOS and
+    // Windows, so the name is taken; the drawing goes where the board opens it.
+    let theirs = ("Assets/Żółw.svg", LOGO.as_bytes());
+    for files in [
+        vec![(SOURCE, &source[..]), theirs],
+        vec![
+            (SOURCE, &source[..]),
+            theirs,
+            ("assets/inny.svg", LOGO.as_bytes()),
+        ],
+    ] {
+        let (fs, mut shell) = shell_with(&files);
+        assert_eq!(
+            import(&mut shell, json!({ "sourcePath": SOURCE })),
+            "assets/Żółw 2.svg"
+        );
+        assert_eq!(
+            fs.file("/vault/Assets/Żółw.svg").as_deref(),
+            Some(LOGO.as_bytes())
+        );
+    }
+
+    // A link that leads nowhere has the name too.
+    let (fs, mut shell) = shell_with(&[(SOURCE, &source), ("assets/inny.svg", LOGO.as_bytes())]);
+    assert!(fs.symlink("/vault/nie ma.svg", &format!("/vault/{TARGET}")));
     assert_eq!(
-        fs.file("/vault/Assets/Żółw.svg").as_deref(),
-        Some(LOGO.as_bytes())
+        import(&mut shell, json!({ "sourcePath": SOURCE })),
+        "assets/Żółw 2.svg"
     );
 }
 

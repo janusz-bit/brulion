@@ -23,6 +23,8 @@ let disk: Map<string, FileOnDisk>;
 let saves: string[];
 /** Keeps `drawing.read` waiting. */
 let heldRead: Promise<void> | null;
+/** The drawing saved would take over 16 MB. */
+let tooLarge: boolean;
 
 function rect(id: string): DrawingElementDto {
   return {
@@ -63,6 +65,7 @@ function answer(method: string, params: Record<string, unknown>): unknown {
     }
     case 'drawing.save':
     case 'drawing.importExcalidraw': {
+      if (tooLarge) throw new RpcCallError('Nothing was written', 'drawing_too_large');
       const importing = method === 'drawing.importExcalidraw';
       let path = importing ? 'assets/plan.svg' : (params.path as string);
       while (importing && disk.has(path)) path = path.replace('.svg', ' 2.svg');
@@ -140,6 +143,7 @@ describe('A drawing file that cannot be read', () => {
     disk = new Map();
     saves = [];
     heldRead = null;
+    tooLarge = false;
     const client = new BrulionClient(createMockTransport({ language: 'en' }));
     const call = client.call.bind(client) as (m: string, p: unknown) => Promise<unknown>;
     vi.spyOn(client, 'call').mockImplementation((async (method: string, params: unknown) => {
@@ -163,7 +167,7 @@ describe('A drawing file that cannot be read', () => {
   it.each<[string, Broken, string]>([
     ['damaged or cut off', DAMAGED, 'The file is damaged or cut off.'],
     ['a picture', { code: 'not_a_drawing', message: 'x' }, 'It holds no drawing that can be edited.'],
-    ['too large', { code: 'drawing_too_large', message: 'x' }, 'this file is larger'],
+    ['too large', { code: 'drawing_too_large', message: 'x' }, 'this one is larger'],
     ['outside assets/', { code: 'invalid_params', message: 'x' }, 'opens SVG files from the “assets” folder'],
     ['not given by the disk', { code: 'io_error', message: 'EACCES: Żółw' }, 'could not be read: EACCES: Żółw'],
   ])('%s: says so, and a stroke is saved as a new drawing', async (_what, broken, reason) => {
@@ -321,6 +325,46 @@ describe('A drawing file that cannot be read', () => {
     } finally {
       delete tauri.__TAURI_INTERNALS__;
     }
+  });
+
+  it('a link out of the notebook offers no folder to show', async () => {
+    const invoke = vi.fn((_cmd: string, _args?: unknown) => Promise.resolve(null));
+    const tauri = window as unknown as { __TAURI_INTERNALS__?: unknown };
+    tauri.__TAURI_INTERNALS__ = { invoke };
+    try {
+      useAppStore.setState({ platform: 'linux', vaultPath: '/dom/Notatki' });
+      disk.set('../../outside.svg', { code: 'invalid_params', message: 'Drawing path cannot be empty' });
+      await act(async () => {
+        await useAppStore.getState().followLink('../../outside.svg');
+      });
+      await settle();
+      expect(fileError()).toContain('Could not open “outside.svg”.');
+      expect(screen.queryByTestId('drawing-file-reveal')).toBeNull();
+      expect(invoke.mock.calls.filter(([cmd]) => cmd.startsWith('plugin:opener'))).toEqual([]);
+    } finally {
+      delete tauri.__TAURI_INTERNALS__;
+    }
+  });
+
+  it('the message about a file picked stays when Discard loads the board’s own file again', async () => {
+    disk.set(FILE, scene(FILE, ['stary']));
+    disk.set(OTHER, DAMAGED);
+    await openBoard({ path: FILE });
+    drawStroke();
+    await click('drawing-load-svg-1');
+    await click('drawing-discard-btn');
+    expect(elementIds()).toEqual(['stary']);
+    expect(fileError()).toBe('Could not open “Ogród.svg”. The file is damaged or cut off.');
+  });
+
+  it('a drawing too large to be opened again is not saved, and the reason is in the user’s language', async () => {
+    await openBoard({ insertIntoPageId: null });
+    drawStroke();
+    tooLarge = true;
+    await click('drawing-save-btn');
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Could not save the drawing: A drawing can take up to 16 MB, and this one is larger.',
+    );
   });
 
   it('the sketch board says that it did not replace such a file', async () => {

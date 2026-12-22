@@ -29,8 +29,7 @@ use brulion_markdown::{ParsedNote, is_encrypted_note_path, parse_note};
 use brulion_notebook::dialect_config;
 use brulion_qtjson::Value as QtJsonValue;
 use brulion_util::paths;
-use brulion_vault::util::unique_name;
-use brulion_vault::{ChangeSource, Vault};
+use brulion_vault::{ChangeSource, Vault, WriteOutcome};
 use brulion_vim::{
     Buffer, Change, Engine, Key, Message, Mode, Position, Register, SelectionShape, Shared,
     TextBuffer, key as vim_key, keys_from_notation, modifier as vim_mod,
@@ -55,6 +54,8 @@ const DEFAULT_DRAWING_WIDTH: f64 = 960.0;
 const DEFAULT_DRAWING_HEIGHT: f64 = 600.0;
 const MAX_DRAWING_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_DRAWING_ELEMENTS: usize = 5_000;
+/// How often a write looks again at a file another program keeps changing.
+const DRAWING_WRITE_TRIES: usize = 5;
 
 // ---- Natural-Language Date Parser (`dates.parse`) -----------------------------------------------
 
@@ -929,15 +930,18 @@ pub fn read_drawing_scene(
     params: &DrawingReadParams,
 ) -> Result<DrawingSceneDto, RpcError> {
     let path = validate_readable_drawing_path(&params.path)?;
-    let parsed = read_drawing_at(vault, &path)?
+    let (_, parsed) = read_drawing_at(vault, &path)?
         .ok_or_else(|| RpcError::not_found(format!("Drawing not found: {path}")))?;
     Ok(drawing_to_scene_dto(path, &parsed.drawing))
 }
 
-/// The drawing file at `path`; `None` when there is no such file. The error's code says why one
-/// that is there is not read: `io_error`, `drawing_too_large`, `not_a_drawing` (a picture
-/// or a note without a scene) or `drawing_damaged`.
-fn read_drawing_at(vault: &mut Vault, path: &str) -> Result<Option<DrawingFile>, RpcError> {
+/// The drawing file at `path` and its bytes; `None` when there is no such file. The error's code
+/// says why one that is there is not read: `io_error`, `drawing_too_large`, `not_a_drawing` (a
+/// picture or a note without a scene) or `drawing_damaged`.
+fn read_drawing_at(
+    vault: &mut Vault,
+    path: &str,
+) -> Result<Option<(Vec<u8>, DrawingFile)>, RpcError> {
     let too_large = || {
         RpcError::new(
             "drawing_too_large",
@@ -960,10 +964,10 @@ fn read_drawing_at(vault: &mut Vault, path: &str) -> Result<Option<DrawingFile>,
     if bytes.len() as u64 > MAX_DRAWING_BYTES {
         return Err(too_large());
     }
-    read_drawing_file(&bytes).map(Some).map_err(|err| {
+    let file = read_drawing_file(&bytes).map_err(|err| {
         // A file cut off before its scene has none either.
         let whole = if ends_with_ci(path, ".svg") {
-            bytes.windows(5).any(|w| w == b"</svg")
+            bytes.windows(5).any(|w| w.eq_ignore_ascii_case(b"</svg"))
         } else {
             ends_with_ci(path, ".md")
         };
@@ -978,22 +982,25 @@ fn read_drawing_at(vault: &mut Vault, path: &str) -> Result<Option<DrawingFile>,
                 format!("The drawing file is damaged or cut off: {path}"),
             )
         }
-    })
+    })?;
+    Ok(Some((bytes, file)))
 }
 
-/// The drawing a write to `path` replaces, `None` when there is none yet. A file that cannot be
-/// read as one is never written over: `drawing_unreadable`.
-fn drawing_to_replace(vault: &mut Vault, path: &str) -> Result<Option<Drawing>, RpcError> {
-    match read_drawing_at(vault, path) {
-        Ok(file) => Ok(file.map(|f| f.drawing)),
-        Err(err) => Err(RpcError::new(
+/// The drawing a write to `path` replaces and its bytes, `None` when there is none yet. A file that
+/// cannot be read as one is never written over: `drawing_unreadable`.
+fn drawing_to_replace(
+    vault: &mut Vault,
+    path: &str,
+) -> Result<Option<(Vec<u8>, DrawingFile)>, RpcError> {
+    read_drawing_at(vault, path).map_err(|err| {
+        RpcError::new(
             "drawing_unreadable",
             format!(
                 "Nothing was written, {path} is not replaced: {}",
                 err.message
             ),
-        )),
-    }
+        )
+    })
 }
 
 /// The SVG file of `drawing`; one too large to be opened again is refused before it is written.
@@ -1046,12 +1053,24 @@ pub fn save_drawing_scene(
         _ => None,
     };
 
-    let existing_drawing = drawing_to_replace(vault, &target_path)?;
-    let drawing = scene_dto_to_drawing(params, now_ms, existing_drawing.as_ref());
-    let svg_bytes = drawing_svg(&drawing)?;
-    if !vault.write_binary(&target_path, &svg_bytes, ChangeSource::User) {
-        return Err(RpcError::io(vault.error_string().to_string()));
-    }
+    // Written only over what was read; a file that changed since is looked at again.
+    let mut tries = 0;
+    let (drawing, svg_bytes) = loop {
+        let (known, existing) = drawing_to_replace(vault, &target_path)?.unzip();
+        let drawing = scene_dto_to_drawing(params, now_ms, existing.as_ref().map(|f| &f.drawing));
+        let svg = drawing_svg(&drawing)?;
+        tries += 1;
+        match vault.write_binary_if_unchanged(
+            &target_path,
+            &svg,
+            known.as_deref(),
+            ChangeSource::User,
+        ) {
+            WriteOutcome::Written => break (drawing, svg),
+            WriteOutcome::Changed if tries < DRAWING_WRITE_TRIES => {}
+            _ => return Err(RpcError::io(vault.error_string().to_string())),
+        }
+    };
 
     let mut inserted_page: Option<String> = None;
     if let Some((page_id, existing)) = embed {
@@ -1096,7 +1115,7 @@ pub fn import_excalidraw_drawing(
     now_ms: i64,
 ) -> Result<DrawingImportExcalidrawResult, RpcError> {
     let source_path = validate_excalidraw_source_path(&params.source_path)?;
-    let parsed = read_drawing_at(vault, &source_path)?
+    let (_, parsed) = read_drawing_at(vault, &source_path)?
         .ok_or_else(|| RpcError::not_found(format!("Excalidraw file not found: {source_path}")))?;
     if !matches!(
         parsed.format,
@@ -1115,19 +1134,17 @@ pub fn import_excalidraw_drawing(
         .filter(|s| !s.is_empty())
         .unwrap_or(&default_name);
     let wanted = resolve_asset_svg_target(None, Some(requested_name), now_ms)?;
-    let target_path = unique_name(
-        &wanted,
-        |candidate| {
-            let known = vault.existing_case(candidate);
-            vault.exists(&known) || on_disk(vault, candidate)
-        },
-        false,
-    );
-
     let svg_bytes = drawing_svg(&parsed.drawing)?;
-    if !vault.write_binary(&target_path, &svg_bytes, ChangeSource::User) {
-        return Err(RpcError::io(vault.error_string().to_string()));
-    }
+    let mut tries = 0;
+    let target_path = loop {
+        let free = vault.free_path(&wanted, false);
+        tries += 1;
+        match vault.write_binary_if_unchanged(&free, &svg_bytes, None, ChangeSource::User) {
+            WriteOutcome::Written => break free,
+            WriteOutcome::Changed if tries < DRAWING_WRITE_TRIES => {}
+            _ => return Err(RpcError::io(vault.error_string().to_string())),
+        }
+    };
 
     sync_vault_events(vault, index);
     Ok(DrawingImportExcalidrawResult {
@@ -2073,5 +2090,73 @@ mod tests {
         assert_eq!(clamped_drawing.strokes[0].opacity, 5);
         let dto = element_to_dto(&clamped_drawing.strokes[0], 0).expect("element dto");
         assert_eq!(dto.opacity, Some(5));
+    }
+
+    /// A notebook with an Excalidraw file, where another program writes `bytes` to
+    /// `assets/Żółw.svg` just before the notebook's next write of it reaches the disk.
+    fn vault_written_to_meanwhile(bytes: &'static [u8]) -> (Arc<MemFs>, Vault, VaultIndex) {
+        let fs = Arc::new(MemFs::new());
+        fs.mkdir_p("/vault/assets");
+        assert!(fs.write_file(
+            "/vault/Żółw.excalidraw",
+            br#"{"type":"excalidraw","version":2,"elements":[],"appState":{},"files":{}}"#,
+            None
+        ));
+        let mut vault = Vault::new("/vault", "", fs.clone(), Arc::new(SystemClock));
+        vault.open().expect("open vault");
+        let index = VaultIndex::new(dialect_config(vault.config()));
+        let disk = fs.clone();
+        vault.set_before_rename_hook(Some(Arc::new(move |path: &str| {
+            if path == "assets/Żółw.svg" && disk.file("/vault/assets/Żółw.svg").is_none() {
+                assert!(disk.write_file("/vault/assets/Żółw.svg", bytes, None));
+            }
+        })));
+        (fs, vault, index)
+    }
+
+    fn turtle() -> DrawingSaveParams {
+        DrawingSaveParams {
+            path: Some("assets/Żółw.svg".into()),
+            name: None,
+            width: 200.0,
+            height: 200.0,
+            dark_backing: false,
+            elements: vec![make_rect_dto("moja", None)],
+            insert_into_page_id: None,
+            paper_pattern: None,
+            paper_spacing: None,
+            backdrop_path: None,
+            backdrop_page: None,
+            backdrop_opacity: None,
+        }
+    }
+
+    #[test]
+    fn a_save_does_not_write_over_an_unreadable_file_that_arrived_meanwhile() {
+        const CUT_OFF: &[u8] = b"<svg xmlns=\"http://www.w3.org/2000/svg\"><!-- pay";
+        let (fs, mut vault, mut index) = vault_written_to_meanwhile(CUT_OFF);
+        let error = save_drawing_scene(&mut vault, &mut index, &turtle(), 1_000)
+            .expect_err("the file is there now");
+        assert_eq!(error.code, "drawing_unreadable", "{error:?}");
+        assert_eq!(fs.file("/vault/assets/Żółw.svg").as_deref(), Some(CUT_OFF));
+    }
+
+    #[test]
+    fn an_import_takes_the_next_name_when_its_own_arrived_meanwhile() {
+        const THEIRS: &[u8] = b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>";
+        let (fs, mut vault, mut index) = vault_written_to_meanwhile(THEIRS);
+        let made = import_excalidraw_drawing(
+            &mut vault,
+            &mut index,
+            &DrawingImportExcalidrawParams {
+                source_path: "Żółw.excalidraw".into(),
+                target_name: None,
+            },
+            1_000,
+        )
+        .expect("imported");
+        assert_eq!(made.path, "assets/Żółw 2.svg");
+        assert_eq!(fs.file("/vault/assets/Żółw.svg").as_deref(), Some(THEIRS));
+        assert!(fs.file("/vault/assets/Żółw 2.svg").is_some());
     }
 }

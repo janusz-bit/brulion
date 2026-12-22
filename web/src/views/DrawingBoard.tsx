@@ -12,12 +12,12 @@ import { Button, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
   isTauriRuntime,
-  normalizeRpcError,
   pdfRenderPage,
   type AttachmentItem,
   type DrawingElementDto,
   type DrawingPointDto,
 } from '@/rpc';
+import { drawingSaveError } from '@/shell/drawingErrors';
 import { useAppStore } from '@/store/appStore';
 import { resolveTokenColorForSvg } from '@/styles/theme';
 import {
@@ -524,12 +524,9 @@ export function DrawingBoard() {
         });
       }
     } catch (err) {
-      const { code, message } = normalizeRpcError(err);
       pushToast({
         id: `sketch-save-err-${Date.now()}`,
-        message: t('drawingSaveFailed', {
-          error: code === 'drawing_unreadable' ? t('drawingReasonNameTaken') : message,
-        }),
+        message: drawingSaveError(t, err),
         tone: 'danger',
       });
     } finally {

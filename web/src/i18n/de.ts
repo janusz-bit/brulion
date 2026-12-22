@@ -5715,7 +5715,7 @@ export const de: TranslationDict = {
     drawingReadFailedOwn: 'Die Datei bleibt, wie sie ist. Was du hier zeichnest, wird als neue Zeichnung gespeichert.',
     drawingReasonDamaged: 'Die Datei ist beschädigt oder abgeschnitten.',
     drawingReasonNoDrawing: 'Sie enthält keine Zeichnung, die sich bearbeiten lässt.',
-    drawingReasonTooLarge: 'Eine Zeichnung darf bis zu 16 MB groß sein, und diese Datei ist größer.',
+    drawingReasonTooLarge: 'Eine Zeichnung darf bis zu 16 MB groß sein, und diese ist größer.',
     drawingReasonMissing: 'Die Datei ist nicht mehr im Notizbuch.',
     drawingReasonOutside: 'Das Zeichenbrett öffnet SVG-Dateien aus dem Ordner „assets“ und Excalidraw-Dateien.',
     drawingReasonOther: 'Die Datei konnte nicht gelesen werden: {error}',

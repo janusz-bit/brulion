@@ -5734,7 +5734,7 @@ export const pl = {
     drawingReadFailedOwn: 'Plik zostaje bez zmian. To, co tu narysujesz, zapisze się jako nowy rysunek.',
     drawingReasonDamaged: 'Plik jest uszkodzony albo urwany.',
     drawingReasonNoDrawing: 'Nie ma w nim rysunku, który da się edytować.',
-    drawingReasonTooLarge: 'Rysunek może mieć do 16 MB, a ten plik jest większy.',
+    drawingReasonTooLarge: 'Rysunek może mieć do 16 MB, a ten jest większy.',
     drawingReasonMissing: 'Pliku nie ma już w notatniku.',
     drawingReasonOutside: 'Tablica rysunkowa otwiera pliki SVG z folderu „assets” i pliki Excalidraw.',
     drawingReasonOther: 'Nie udało się odczytać pliku: {error}',

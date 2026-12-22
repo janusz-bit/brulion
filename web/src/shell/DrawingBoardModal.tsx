@@ -21,7 +21,6 @@ import {
   type WheelEvent as ReactWheelEvent,
 } from 'react';
 import { Badge, Button, Chip, Modal, SegmentedControl } from '@/components';
-import type { TranslationKey } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
 import {
   isTauriRuntime,
@@ -38,6 +37,7 @@ import { diagLogEvent } from '@/rpc/nativeBridge';
 import { noteIsSecret, useAppStore } from '@/store/appStore';
 import { resolveTokenColorForSvg } from '@/styles/theme';
 import { findVaultAttachment, joinVaultPath, resolveNoteAssetUrl } from './assetUrls';
+import { drawingReadReason, drawingSaveError, isDrawingFileThere } from './drawingErrors';
 import {
   allocateDrawingDraftId,
   areDrawingBaselinesEqual,
@@ -142,16 +142,6 @@ interface FileFailure {
   code: string | undefined;
   message: string;
 }
-
-/** Why, by the shell's code (`read_drawing_at` in `editor_extras.rs`); any other is shown as sent. */
-const FILE_FAILURE_REASONS: Partial<Record<string, TranslationKey>> = {
-  drawing_damaged: 'drawingReasonDamaged',
-  drawing_too_large: 'drawingReasonTooLarge',
-  not_a_drawing: 'drawingReasonNoDrawing',
-  not_found: 'drawingReasonMissing',
-  // The only thing asked for is the path, and it is not one the board opens.
-  invalid_params: 'drawingReasonOutside',
-};
 
 function fileFailure(path: string, err: unknown, how: 'own' | 'picked' | 'imported'): FileFailure {
   const { code, message } = normalizeRpcError(err);
@@ -1582,25 +1572,16 @@ export function DrawingBoardModal() {
         }
       }
     } catch (err) {
-      const { code, message } = normalizeRpcError(err);
-      setSaveError(
-        t('drawingSaveFailed', {
-          error: code === 'drawing_unreadable' ? t('drawingReasonNameTaken') : message,
-        }),
-      );
+      setSaveError(drawingSaveError(t, err));
     } finally {
       setSaving(false);
     }
   };
 
-  const fileErrorReason = fileError
-    ? t(FILE_FAILURE_REASONS[fileError.code ?? ''] ?? 'drawingReasonOther', {
-        error: fileError.message,
-      })
-    : '';
   const canRevealFile = isTauriRuntime() && platform !== 'android' && platform !== 'ios';
   const handleRevealFile = async (path: string) => {
-    if (await openExternalPath(joinVaultPath(vaultPath, path))) return;
+    const file = joinVaultPath(vaultPath, path);
+    if (file && (await openExternalPath(file))) return;
     pushToast({
       id: `drawing-reveal-err-${Date.now()}`,
       message: t('mediaImageRevealFailed'),
@@ -1941,11 +1922,11 @@ export function DrawingBoardModal() {
             <span>
               {t(fileError.importing ? 'drawingImportFailed' : 'drawingReadFailed', {
                 name: fileError.path.split('/').pop() ?? fileError.path,
-                reason: fileErrorReason,
+                reason: drawingReadReason(t, fileError.code, fileError.message),
               })}
               {fileError.own ? ` ${t('drawingReadFailedOwn')}` : ''}
             </span>
-            {canRevealFile && fileError.code !== 'not_found' ? (
+            {canRevealFile && isDrawingFileThere(fileError.code) ? (
               <div className="m10a-banner__actions">
                 <Button
                   type="button"

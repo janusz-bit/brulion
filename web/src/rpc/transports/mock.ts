@@ -8569,7 +8569,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       case 'drawing.read': {
         const p = params as RpcParams<'drawing.read'>;
         if (p.path.includes('..') || p.path.startsWith('/')) {
-          throw new Error(`Invalid path: ${p.path}`);
+          throw new RpcCallError(`Invalid path: ${p.path}`, 'invalid_params');
         }
         const scene = mockDrawings.get(p.path);
         if (!scene) {
@@ -8584,7 +8584,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         let targetPath: string;
         if (rawPath) {
           if (rawPath.includes('..') || rawPath.startsWith('/') || !rawPath.startsWith('assets/')) {
-            throw new Error(`Invalid drawing path: ${rawPath}`);
+            throw new RpcCallError(`Invalid drawing path: ${rawPath}`, 'invalid_params');
           }
           targetPath = rawPath.endsWith('.svg') ? rawPath : `${rawPath}.svg`;
         } else {
@@ -8625,11 +8625,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       case 'drawing.importExcalidraw': {
         const p = params as RpcParams<'drawing.importExcalidraw'>;
         if (p.sourcePath.includes('..') || p.sourcePath.startsWith('/')) {
-          throw new Error(`Invalid path: ${p.sourcePath}`);
+          throw new RpcCallError(`Invalid path: ${p.sourcePath}`, 'invalid_params');
         }
         const src = mockDrawings.get(p.sourcePath);
         if (!src) {
-          throw new Error(`Excalidraw file not found: ${p.sourcePath}`);
+          throw new RpcCallError(`Excalidraw file not found: ${p.sourcePath}`, 'not_found');
         }
         const baseName =
           p.targetName?.trim() ||

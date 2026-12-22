@@ -5704,7 +5704,7 @@ export const en: TranslationDict = {
     drawingReadFailedOwn: 'The file stays as it is. What you draw here is saved as a new drawing.',
     drawingReasonDamaged: 'The file is damaged or cut off.',
     drawingReasonNoDrawing: 'It holds no drawing that can be edited.',
-    drawingReasonTooLarge: 'A drawing can take up to 16 MB, and this file is larger.',
+    drawingReasonTooLarge: 'A drawing can take up to 16 MB, and this one is larger.',
     drawingReasonMissing: 'The file is no longer in the notebook.',
     drawingReasonOutside: 'The drawing board opens SVG files from the “assets” folder and Excalidraw files.',
     drawingReasonOther: 'The file could not be read: {error}',

@@ -2717,13 +2717,6 @@ input[type='search']::-webkit-search-decoration {
 
 :root[data-mobile-shell='true'] .m10a-modal--stage .drawing-board--m10a {
   gap: var(--brulion-space-2);
-  overflow-y: auto;
-}
-
-/* The tools and the zoom lie over the canvas (about 190px): in a low window, or under a message, the
-   board scrolls rather than leave no room to draw between them. */
-:root[data-mobile-shell='true'] .m10a-modal--stage .drawing-board--m10a .ink-workspace {
-  min-height: 280px;
 }
 
 :root[data-mobile-shell='true'] .drawing-board__footer {
