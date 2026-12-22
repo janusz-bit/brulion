@@ -1586,8 +1586,9 @@ fn stored_extension_settings(vault: &mut Vault, cid: &str) -> Map<String, JsonVa
     serde_json::from_str(&text).unwrap_or_default()
 }
 
-/// Stores `values` as the settings of `cid` and saves the device state now, so a plugin host
-/// opened next (a command, a view) reads them.
+/// Stores `values` as the settings of `cid` in the device store; the shell saves it at once
+/// after the request (`settings_save_error` when it cannot), so a plugin host opened next (a
+/// command, a view) reads them.
 fn store_extension_settings(
     vault: &mut Vault,
     cid: &str,
@@ -1615,24 +1616,24 @@ fn store_extension_settings(
             .map_err(|e| RpcError::internal(e.error_string().to_string()))?;
         store.set(&key, stored);
     }
-    if !store.flush() {
-        return Err(RpcError::io(settings_text(
-            lang,
-            format!(
-                "Could not save the settings of {title}: {}",
-                store.error_string()
-            ),
-            format!(
-                "Nie udało się zapisać ustawień rozszerzenia {title}: {}",
-                store.error_string()
-            ),
-            format!(
-                "Die Einstellungen von {title} konnten nicht gespeichert werden: {}",
-                store.error_string()
-            ),
-        )));
-    }
     Ok(())
+}
+
+/// The device store's key of the settings of the extension `raw_id` names (put back by the
+/// shell when their save fails).
+pub(crate) fn settings_key_of(raw_id: &str) -> String {
+    settings_store_key(canonical_ext_id(raw_id.trim()))
+}
+
+/// The answer of `extensions.setSetting` / `extensions.resetSettings` when the device store
+/// could not be saved (the shell saves it at once after them: `crate::device_store`).
+pub(crate) fn settings_save_error(title: &str, error: &str, lang: UiLanguage) -> RpcError {
+    RpcError::io(settings_text(
+        lang,
+        format!("Could not save the settings of {title}: {error}"),
+        format!("Nie udało się zapisać ustawień rozszerzenia {title}: {error}"),
+        format!("Die Einstellungen von {title} konnten nicht gespeichert werden: {error}"),
+    ))
 }
 
 fn settings_rows(
@@ -3747,6 +3748,8 @@ mod tests {
             .expect("save a declared setting");
             assert!(res.rows.iter().any(|r| r.key == key));
         }
+        // (The shell saves the device store after the request: `crate::device_store`.)
+        assert!(vault.store().flush());
 
         // Saved to the device state at once, under the key the plugin's host reads...
         let stored = vault.store_ref().get("extensions/settings/silownia");
@@ -3813,6 +3816,7 @@ mod tests {
                 .get("extensions/settings/silownia")
                 .is_undefined()
         );
+        assert!(vault.store().flush());
         let reset = plugin_reads_settings(&fs, "silownia");
         assert_eq!(reset.get("unit").map(|v| v.to_qstring()), Some("kg".into()));
     }

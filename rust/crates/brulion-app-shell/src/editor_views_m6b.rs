@@ -207,7 +207,7 @@ pub fn dismiss_journal_missed_reminders(
     vault
         .store()
         .set(JOURNAL_DISMISSED_MISSED_KEY, QtJsonValue::Object(next_obj));
-    let _ = vault.store().flush();
+    // (Saved by the shell at the end of the request: `crate::device_store`.)
     newly_dismissed
 }
 

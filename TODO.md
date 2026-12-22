@@ -41,6 +41,9 @@ next round runs on the new `origin/main` until one finds 0 bugs.
 * Round 1 (`f29d3cff0`, 2026-12-21): all items merged (#973–#1008).
 * Round 2 (`269057add`, 2026-12-22): the items below, each reproduced twice in the running app and
   its cause read in the code unless it says otherwise. Line numbers are those of `269057add`.
+  Merged so far: the per-device store (#1011). Found while they were fixed and reviewed: a note
+  rewritten by another program is overwritten with its old text (P0, #1016), and the two items
+  marked "found in review", whose cause is read in the code at `72f12dc6d`.
   Not tried in it, so round 3 begins with them: a calendar day picked while the notebook still
   loads, the toasts of sync conflicts, the context menu of a calendar event (needs CalDAV), the
   picture occlusion and annotation editors, a question asked by a notebook's own extension, and
@@ -48,12 +51,6 @@ next round runs on the new `origin/main` until one finds 0 bugs.
 * Open question to the owner, no item: #910 made Agents answer through ACP agents only, and the chat
   pane went the same way, while Settings → AI and the user guide still promise answers of the
   provider set up there.
-
-- [ ] **P0: the per-device store never reaches the disk — flashcard schedule, saved task queries and favourites are lost at every restart**
-  - **Scope:** `rust/crates/brulion-vault/src/{localstore,vault}.rs`, `rust/crates/brulion-app-shell`, `src-tauri/src`, `src-wasm/src`.
-  - **Problem:** `LocalStore` saves on a timer its host has to run (`flush_due` / `on_flush_timer`), and no host does; the save in `Drop` does not run when the Tauri app ends.
-  - **Acceptance criteria:** a change is on the disk within about a second and survives quit, SIGTERM, SIGKILL and Android ending the process; a failed save is reported and tried again; `brulion-cli` writing the same file loses nothing.
-  - **Test plan:** Rust tests over a file system that outlives the shell without `Drop`; `tests/desktop`: rate, save a query, set a favourite, quit and kill, start again.
 
 - [ ] **P1: the outliner drops typed or pasted text — Vim o/O/p/dd, plain-text Markdown lists, and the first letters after Ctrl+J**
   - **Scope:** `web/src/shell/{BlockOutliner,BlockItem}.tsx`, `web/src/shell/htmlPaste.ts`, `web/src/views/JournalView.tsx`.
@@ -72,6 +69,18 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Problem:** (1) `.writing-dialog__presets` (`editor-outliner.css:746`) is one row that scrolls: on Linux the scrollbar lies over the 27 px buttons and takes the click, "Translate" is cut in pl and de, and at 412 px the labels run over each other. (2) `appStore.ts:9922` and `ai.rs:1262` use the instruction instead of the preset, so "Translate" to German with "use a formal tone" never mentions German. (3) After an error the focus goes to the retry button while it is still disabled and is lost (`WritingDialog.tsx:107`). (4) `Esc` throws the typed instruction away without a question.
   - **Acceptance criteria:** the presets wrap and each one can be clicked at every width in en, pl and de; preset, language and instruction all reach the model; the focus is on the retry button after an error; typed work follows the rule of the item above.
   - **Test plan:** Rust and Vitest tests of the instruction sent; `tests/desktop` against a loopback OpenAI-compatible server: a click on each preset, preset with instruction, an error, `Esc`.
+
+- [ ] **P1: an open field writes its old text over a change made by another program — table cells, the Source editor, properties and the title**
+  - **Scope:** `web/src/shell/{InteractiveTableBlock,TypedPropertyRow}.tsx`, `web/src/views/{PageView,JournalDaySource}.tsx`, `TableOp` in `rust/crates/brulion-app-shell/src/{protocol,editor_views_m6b}.rs`.
+  - **Problem:** found in review of #1016, which mends the same mistake in the outliner's blocks. (1) A table cell or the formula bar that is only focused compares its draft with the live table when it is left (`InteractiveTableBlock.tsx:202`): a cell changed meanwhile by a sync is set back to the old value although nothing was typed, at any later time and without a word. A typed value goes to the row number (`TableOp::SetCell` carries no value it was made from), so after a row was added above it lands in another row. (2) The Source editor (`PageView.tsx:1374`, `JournalDaySource.tsx:174`) takes the new text as its base before the text field shows it: a key pressed in that moment saves the old text plus one letter over the new note, and the shell finds no conflict. (3) A property's value or key (`TypedPropertyRow.tsx:205,253`) and the page title (`PageView.tsx:1962`) are compared with the live value on blur, before the draft has followed it.
+  - **Acceptance criteria:** a field nothing was typed into never writes; a typed value is weighed against the value it was made from, and on a difference both are kept or the user is told; a cell edit never lands in another row.
+  - **Test plan:** Vitest per field: change from outside while focused, then blur, `Tab`, `Enter` and closing the view, in the first moment and later (see `BlockItemOutsideChange.test.tsx`); Rust tests of `SetCell` with a changed cell and a moved row; `tests/desktop`: focus a cell, rewrite the file, leave the cell, read the file.
+
+- [ ] **P1: a drawing file that cannot be read opens as an empty board, and saving it overwrites the original**
+  - **Scope:** `web/src/shell/DrawingBoardModal.tsx`, `readDrawing` in `web/src/store/appStore.ts`, `save_drawing_scene` in `rust/crates/brulion-app-shell/src/editor_extras.rs`, `web/src/i18n`. After #1012, which works in the same dialog.
+  - **Problem:** found in review of #1012. `drawing.read` answers a damaged, cut off or too large file with an error; the board swallows it (`DrawingBoardModal.tsx:534`), stays empty and keeps the file's path, so one stroke and "Save" replace the original. `save_drawing_scene` reads the old file with `.ok()` and writes over one it could not read.
+  - **Acceptance criteria:** the board says that the file cannot be read and offers no save over it (saving under another name is fine); the shell refuses to overwrite a drawing it cannot read, unless told to; the file's bytes stay.
+  - **Test plan:** Rust: save over a damaged `.svg` and `.excalidraw`, the bytes unchanged; Vitest: a failed read; `tests/desktop`: a cut off drawing opened from a note.
 
 - [ ] **P2: conflicts and replace in the whole notebook — "Keep both" puts a YAML header into the text, replace has no question and no undo, and a conflict that appears later is not announced**
   - **Scope:** `rust/crates/brulion-app-shell/src/{workspace_tools,conflict_host}.rs`, the replace payloads in `protocol.rs`, `web/src/shell/GlobalReplaceModal.tsx`, the `vault.changed` case of `web/src/store/appStore.ts`.
@@ -120,6 +129,12 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Problem:** (1) `Enter` sends in every chat composer, and a phone's keyboard has no `Shift+Enter`: no second line can be written. (2) When the edited field leaves the page (undo, another view) no `focusout` comes, so the keyboard bar stays and the navigation pill is gone (`MobileKeyboardBar.tsx:312`; the browser build, not Android). (3) The drawer opens by itself when the window becomes narrow again. (4) At 360 px the title of an agenda row runs over its badge. (5) "Select blocks" stays pressed after `Esc` (the bar keeps a state of its own). (6) "English" in the introduction lies under the footer at 844×390. (7) "Open in split view" does nothing on a phone and "in the side panel" gives no sign.
   - **Acceptance criteria:** in the phone shell `Enter` starts a new line and the button sends; the pill comes back whenever no field is edited; the rest as described.
   - **Test plan:** Vitest for each; `tests/desktop` at 412×915 for (1), (2) and (5), at 844×390 for (6).
+
+- [ ] **P2: Android — after the system makes the window anew the page lies under the status and navigation bars, and the emulator tests talk to the old page**
+  - **Scope:** `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/{BrulionAndroidPlugin,AndroidInsetsObserver}.kt`, `scripts/tauri-android-helpers.py`, `tests/android/lib/{app,cdp}.mjs`, `tests/android/brulion.e2e.test.mjs`.
+  - **Problem:** seen once, in the emulator lane of #1012 (run 51082774209), so reproduce it first. Android made `MainActivity` anew two seconds after the start (`finishDrawing of relaunch` in the log, right after an overlay change of the fresh emulator). (1) The picture taken a minute later shows the introduction without insets: its header is under the clock and "Next" half under the navigation bar; after the next start it is right. `MainActivity` handles `configChanges` 0xfb4, so not the density, the font scale or an overlay: changing the font or display size in Android's settings with the app open should do the same. The plugin may still hold the old activity and WebView, and then more than the insets is concerned (permissions, Back, the system bars' colours). (2) `connect()` takes the first page that `/json` lists and stays with it, so 11 of 13 tests waited for a page that was gone.
+  - **Acceptance criteria:** after a change of font size, display size and navigation mode with the app open, the insets, Back, the bars' colours and a permission question work as after a fresh start, and nothing typed is lost; the driver connects to the page that is attached and visible, and again when that changes.
+  - **Test plan:** `tests/android`: `settings put system font_scale 1.15` and `wm density` with the app open, then the insets of the page, Back, and a typed block; the driver's choice of a page as a unit test in `tests/android/unit`.
 
 - [ ] **P2: Code mode — the file viewer lies outside the dock, `@` offers no files, and three dialogs have no style**
   - **Scope:** `web/src/styles/views/AgentsView.css`, the composer of `web/src/views/AgentsView.tsx`, `web/src/views/m10a/code/CodeModals.tsx`.
