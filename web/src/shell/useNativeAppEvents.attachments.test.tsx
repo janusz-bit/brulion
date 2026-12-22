@@ -486,7 +486,7 @@ describe('app open <attachment> and encrypted notes route to the right viewer', 
     expect(useAppStore.getState().activeFilePath).toBe('zasoby/dane.geojson');
   });
 
-  it('asks drawing.read for .excalidraw/.excalidraw.md, guards late answers with navGuard, and routes IPC destination="drawing"', async () => {
+  it('asks drawing.read for .excalidraw/.excalidraw.md, drops late answers, and routes IPC destination="drawing"', async () => {
     render(<NativeEventsHost />);
     await waitFor(() => expect(ipcListeners.onAction).not.toBeNull());
 
@@ -534,21 +534,72 @@ describe('app open <attachment> and encrypted notes route to the right viewer', 
     expect(useAppStore.getState().activePageId).toBe(firstPage.id);
     spy.mockRestore();
 
-    // 4. IPC `open` with `target.destination === 'drawing'` opens the drawing board directly.
+    // 4. IPC `open` with `target.destination === 'drawing'` opens the drawing board directly: the
+    // shell has read the file already, so also one that `drawing.read` refuses here.
     pageReadCalls = [];
     await act(async () => {
       ipcListeners.onAction!({
         action: 'open',
-        id: 'assets/schemat.svg',
-        path: 'assets/schemat.svg',
-        target: { destination: 'drawing', pageId: 'assets/schemat.svg' },
+        id: 'assets/uszkodzony.svg',
+        path: 'assets/uszkodzony.svg',
+        target: { destination: 'drawing', pageId: 'assets/uszkodzony.svg' },
       });
     });
     await waitFor(() => {
       expect(useAppStore.getState().drawingBoardOpen).toBe(true);
-      expect(useAppStore.getState().activeDrawingPath).toBe('assets/schemat.svg');
+      expect(useAppStore.getState().activeDrawingPath).toBe('assets/uszkodzony.svg');
       expect(useAppStore.getState().drawingInsertTargetPageId).toBeNull();
     });
     expect(pageReadCalls).toEqual([]);
+  });
+
+  it('lets a page that is still loading finish when a drawing is opened, and opens the last drawing asked for', async () => {
+    const [pageA, pageB] = useAppStore.getState().tree!.folders.flatMap((f) => f.pages);
+    await act(async () => {
+      await useAppStore.getState().openPage(pageA!.id);
+    });
+
+    const client = useAppStore.getState().client!;
+    const held = new Map<string, () => void>();
+    const spy = vi.spyOn(client, 'call').mockImplementation(async (method, params) => {
+      const key =
+        method === 'page.read'
+          ? (params as RpcParams<'page.read'>).pageId
+          : method === 'drawing.read'
+            ? (params as RpcParams<'drawing.read'>).path
+            : null;
+      if (key === pageB!.id || key === 'assets/schemat.svg') {
+        await new Promise<void>((resolve) => {
+          held.set(key, resolve);
+        });
+      }
+      return BrulionClient.prototype.call.call(client, method, params) as never;
+    });
+
+    // Page B is asked for, then a drawing, before B's `page.read` has answered.
+    const openingB = useAppStore.getState().openPage(pageB!.id);
+    await waitFor(() => expect(held.has(pageB!.id)).toBe(true));
+    const openingSlow = useAppStore.getState().openPage('assets/schemat.svg');
+    await waitFor(() => expect(held.has('assets/schemat.svg')).toBe(true));
+    await act(async () => {
+      held.get(pageB!.id)!();
+      await openingB;
+    });
+    expect(useAppStore.getState().activePageId).toBe(pageB!.id);
+    expect(useAppStore.getState().activePage?.id).toBe(pageB!.id);
+
+    // A second drawing is asked for while the first is still being read: the first opens nothing.
+    await act(async () => {
+      await useAppStore.getState().openPage('zasoby/tablica.excalidraw');
+    });
+    expect(useAppStore.getState().activeDrawingPath).toBe('zasoby/tablica.excalidraw');
+    await act(async () => {
+      held.get('assets/schemat.svg')!();
+      await openingSlow;
+    });
+    expect(useAppStore.getState().drawingBoardOpen).toBe(true);
+    expect(useAppStore.getState().activeDrawingPath).toBe('zasoby/tablica.excalidraw');
+    expect(useAppStore.getState().activePage?.id).toBe(pageB!.id);
+    spy.mockRestore();
   });
 });

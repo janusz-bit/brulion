@@ -425,4 +425,57 @@ describe('TagsView snippets', () => {
       expect(screen.getByTestId('tags-blocks-count')).toHaveTextContent('Showing 120 of 164 blocks');
     });
   });
+
+  it('keeps a Show more click made while a tags refresh is still reading', async () => {
+    const pageA = useAppStore.getState().tree!.folders.flatMap((f) => f.pages)[0]!.id;
+    const allBlocks: TagBlockPreviewDto[] = Array.from({ length: 164 }, (_, i) => ({
+      pageId: pageA,
+      pageTitle: 'Strona A',
+      blockId: `blk-${i + 1}`,
+      line: i + 1,
+      text: `Blok ${i + 1} #żółw`,
+      tags: ['żółw'],
+    }));
+    let holdNext = false;
+    let resolveRefresh: (() => void) | null = null;
+    const loadTagBlocks = vi.fn(async (_tag: string, limit = 60, offset = 0) => {
+      if (holdNext) {
+        holdNext = false;
+        await new Promise<void>((resolve) => {
+          resolveRefresh = resolve;
+        });
+      }
+      return { items: allBlocks.slice(offset, offset + limit), total: allBlocks.length };
+    });
+
+    useAppStore.setState({
+      language: 'en',
+      tags: [{ name: 'żółw', count: 164, pageIds: [pageA] }],
+      activeTag: 'żółw',
+      loadTagBlocks,
+    });
+
+    render(<TagsView />);
+    await screen.findByTestId('tags-blocks-load-more');
+
+    holdNext = true;
+    act(() => {
+      useAppStore.setState({
+        tags: [{ name: 'żółw', count: 164, pageIds: [pageA] }],
+      });
+    });
+    await waitFor(() => expect(resolveRefresh).not.toBeNull());
+
+    fireEvent.click(screen.getByTestId('tags-blocks-load-more'));
+    await waitFor(() => {
+      expect(screen.getByTestId('tags-blocks-count')).toHaveTextContent('Showing 120 of 164 blocks');
+    });
+    const callsBefore = loadTagBlocks.mock.calls.length;
+    await act(async () => {
+      resolveRefresh!();
+    });
+    // The refresh goes on to the page asked for meanwhile, so nothing shown is taken away.
+    await waitFor(() => expect(loadTagBlocks.mock.calls.length).toBe(callsBefore + 1));
+    expect(screen.getByTestId('tags-blocks-count')).toHaveTextContent('Showing 120 of 164 blocks');
+  });
 });

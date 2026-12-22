@@ -239,12 +239,11 @@ export function TagsView() {
     }
     const isSameTag = loadedTagRef.current === selectedTag;
     loadedTagRef.current = selectedTag;
-    const targetCount = isSameTag
+    desiredCountRef.current = isSameTag
       ? Math.max(TAG_BLOCKS_PAGE_SIZE, desiredCountRef.current)
       : TAG_BLOCKS_PAGE_SIZE;
     const ticket = blocksGuard.begin();
     if (!isSameTag) {
-      desiredCountRef.current = TAG_BLOCKS_PAGE_SIZE;
       setTagBlocks([]);
       setTagBlocksTotal(0);
     }
@@ -257,8 +256,9 @@ export function TagsView() {
         const seen = new Set<string>();
         let total = 0;
         let offset = 0;
-        while (offset < targetCount) {
-          const pageLimit = Math.min(TAG_BLOCKS_PAGE_SIZE, targetCount - offset);
+        // Read anew for each page: "Show more" can ask for more while this one is under way.
+        while (offset < desiredCountRef.current) {
+          const pageLimit = Math.min(TAG_BLOCKS_PAGE_SIZE, desiredCountRef.current - offset);
           const res = await loadTagBlocks(selectedTag, pageLimit, offset);
           if (!ticket.isCurrent()) return;
           total = Math.max(res.total, total);

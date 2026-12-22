@@ -2053,6 +2053,8 @@ function showsTarget(state: AppState, target: NavigateTarget): boolean {
 }
 
 const navGuard = createLatestWins();
+/** A drawing asked for later replaces one whose `drawing.read` has not answered yet. */
+const drawingOpenGuard = createLatestWins();
 const calendarLoadGuard = createLatestWins();
 const derivedRefreshGuard = createLatestWins();
 const androidReminderSyncGuard = createLatestWins();
@@ -4819,7 +4821,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       const resolvedPath = hit ? hit.path : clean;
       const client = get().client;
       if (client) {
-        const ticket = navGuard.begin();
+        // The board opens over the page and replaces no navigation, so a page that is still
+        // loading goes on loading: a later navigation cancels the drawing, not the reverse.
+        const navTicket = navGuard.watch();
+        const drawingTicket = drawingOpenGuard.begin();
         let openBoard = false;
         try {
           await client.call('drawing.read', { path: resolvedPath });
@@ -4827,7 +4832,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         } catch (err) {
           openBoard = drawingErrorOpensBoard(normalizeRpcError(err).code);
         }
-        if (!ticket.isCurrent()) return;
+        if (!navTicket.isCurrent() || !drawingTicket.isCurrent()) return;
         if (openBoard) {
           get().openDrawingBoard({ path: resolvedPath, insertIntoPageId: null });
           return;
