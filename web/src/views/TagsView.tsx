@@ -13,6 +13,9 @@ import { useI18n } from '@/i18n/useI18n';
 import type { TagBlockPreviewDto, TagEntry, TagsRenameResult } from '@/rpc';
 import { markdownToPreviewText } from '@/shell/plainText';
 import { useAppStore } from '@/store/appStore';
+import { useLatestWins } from '@/utils/latestWins';
+
+const TAG_BLOCKS_PAGE_SIZE = 60;
 
 interface TagTreeNode {
   fullPath: string;
@@ -173,6 +176,9 @@ export function TagsView() {
   const [renameNested, setRenameNested] = useState(true);
   const [renamingBusy, setRenamingBusy] = useState(false);
   const [tagBlocks, setTagBlocks] = useState<TagBlockPreviewDto[]>([]);
+  const [tagBlocksTotal, setTagBlocksTotal] = useState(0);
+  const [loadingMoreBlocks, setLoadingMoreBlocks] = useState(false);
+  const blocksGuard = useLatestWins();
   const [expandedSnippetsByPage, setExpandedSnippetsByPage] = useState<Record<string, boolean>>({});
 
   const tagTree = useMemo(() => buildTagTree(tags), [tags]);
@@ -217,17 +223,45 @@ export function TagsView() {
 
   useEffect(() => {
     if (!selectedTag) {
+      blocksGuard.invalidate();
       setTagBlocks([]);
+      setTagBlocksTotal(0);
+      setLoadingMoreBlocks(false);
       return;
     }
-    let cancelled = false;
-    void loadTagBlocks(selectedTag, 60).then((items) => {
-      if (!cancelled) setTagBlocks(items);
+    const ticket = blocksGuard.begin();
+    setLoadingMoreBlocks(false);
+    void loadTagBlocks(selectedTag, TAG_BLOCKS_PAGE_SIZE, 0).then((res) => {
+      if (!ticket.isCurrent()) return;
+      setTagBlocks(res.items);
+      setTagBlocksTotal(Math.max(res.total, res.items.length));
     });
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedTag, loadTagBlocks, tags]);
+  }, [selectedTag, loadTagBlocks, tags, blocksGuard]);
+
+  const handleLoadMoreBlocks = async () => {
+    if (!selectedTag || loadingMoreBlocks || tagBlocks.length >= tagBlocksTotal) return;
+    const ticket = blocksGuard.watch();
+    setLoadingMoreBlocks(true);
+    try {
+      const res = await loadTagBlocks(selectedTag, TAG_BLOCKS_PAGE_SIZE, tagBlocks.length);
+      if (!ticket.isCurrent()) return;
+      setTagBlocks((prev) => {
+        const seen = new Set(prev.map((b) => `${b.pageId}\0${b.blockId}\0${b.line}`));
+        const next = [...prev];
+        for (const item of res.items) {
+          const key = `${item.pageId}\0${item.blockId}\0${item.line}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            next.push(item);
+          }
+        }
+        return next;
+      });
+      setTagBlocksTotal((prev) => Math.max(res.total, prev));
+    } finally {
+      if (ticket.isCurrent()) setLoadingMoreBlocks(false);
+    }
+  };
 
   const allPages = tree?.folders.flatMap((f) => f.pages) ?? [];
   const matchingEntries = useMemo(() => {
@@ -581,6 +615,23 @@ export function TagsView() {
                     );
                   })}
                 </div>
+                {tagBlocksTotal > tagBlocks.length ? (
+                  <div className="tg-blocks-more" data-testid="tags-blocks-footer">
+                    <span className="voice-meta" data-testid="tags-blocks-count">
+                      {tp('tagsBlocksShown', tagBlocksTotal, { shown: tagBlocks.length })}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      loading={loadingMoreBlocks}
+                      data-testid="tags-blocks-load-more"
+                      onClick={() => void handleLoadMoreBlocks()}
+                    >
+                      {t('tagsBlocksShowMore')}
+                    </Button>
+                  </div>
+                ) : null}
               </>
             ) : null}
           </div>

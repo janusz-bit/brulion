@@ -233,7 +233,7 @@ import {
   type TableExportCsvResult,
   type TableMutateResult,
   type TableOp,
-  type TagBlockPreviewDto,
+  type TagsBlocksResult,
   type TagEntry,
   type TagsRenameResult,
   type TaskCounts,
@@ -1788,7 +1788,7 @@ export interface AppState {
   loadPagesMeta: (query?: string) => Promise<PageMetaEntry[]>;
   runPagesBulkAction: (params: PagesBulkActionParams) => Promise<PagesBulkActionResult | null>;
   renameTag: (oldTag: string, newTag: string) => Promise<TagsRenameResult | null>;
-  loadTagBlocks: (tag: string, limit?: number) => Promise<TagBlockPreviewDto[]>;
+  loadTagBlocks: (tag: string, limit?: number, offset?: number) => Promise<TagsBlocksResult>;
   loadSavedSearches: () => Promise<SavedSearchDto[]>;
   saveSearch: (params: SearchSaveParams) => Promise<SavedSearchDto[]>;
   deleteSavedSearch: (id: string) => Promise<SavedSearchDto[]>;
@@ -10112,14 +10112,17 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  loadTagBlocks: async (tag, limit = 50) => {
+  loadTagBlocks: async (tag, limit = 50, offset = 0) => {
     const { client } = get();
-    if (!client) return [];
+    if (!client) return { items: [], total: 0 };
     try {
-      const res = await client.call('tags.blocks', { tag, limit });
-      return res.items;
+      const res = await client.call('tags.blocks', { tag, limit, offset });
+      return {
+        items: res.items,
+        total: typeof res.total === 'number' ? res.total : res.items.length,
+      };
     } catch {
-      return [];
+      return { items: [], total: 0 };
     }
   },
 

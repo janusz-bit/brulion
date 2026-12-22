@@ -4370,6 +4370,7 @@ impl AppShell {
                         &open.index,
                         &p.tag,
                         p.limit.unwrap_or(50),
+                        p.offset.unwrap_or(0),
                     ),
                 )
             }

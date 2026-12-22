@@ -1,5 +1,5 @@
-import { render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BrulionClient, createMockTransport } from '@/rpc';
 import type { TagBlockPreviewDto, TagEntry } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
@@ -130,7 +130,7 @@ describe('TagsView snippets', () => {
     useAppStore.setState({
       tags: [{ name: 'brulion/wasm', count: 5, parent: 'brulion', pageIds: [pageId] }],
       activeTag: 'brulion',
-      loadTagBlocks: async () => blocks,
+      loadTagBlocks: async () => ({ items: blocks, total: blocks.length }),
     });
 
     render(<TagsView />);
@@ -144,5 +144,61 @@ describe('TagsView snippets', () => {
     });
     expect(snippet.textContent!.startsWith('… ')).toBe(true);
     expect(snippet.textContent!.length).toBeLessThan(longText.length);
+  });
+
+  it('shows "60 of 164" and loads the rest until every block of the tag is shown', async () => {
+    const pages = useAppStore.getState().tree!.folders.flatMap((f) => f.pages);
+    const pageA = pages[0]!.id;
+    const pageB = pages[1]?.id ?? pageA;
+    const allBlocks: TagBlockPreviewDto[] = Array.from({ length: 164 }, (_, i) => ({
+      pageId: i < 100 ? pageA : pageB,
+      pageTitle: i < 100 ? 'Strona A' : 'Strona B',
+      blockId: `blk-${i + 1}`,
+      line: i + 1,
+      text: `Blok ${i + 1} o żółwiu na łące #żółw`,
+      tags: ['żółw'],
+    }));
+
+    const calls: Array<{ tag: string; limit?: number; offset?: number }> = [];
+    const loadTagBlocks = vi.fn(async (tag: string, limit = 60, offset = 0) => {
+      calls.push({ tag, limit, offset });
+      return {
+        items: allBlocks.slice(offset, offset + limit),
+        total: allBlocks.length,
+      };
+    });
+
+    useAppStore.setState({
+      language: 'en',
+      tags: [{ name: 'żółw', count: 164, pageIds: pageB === pageA ? [pageA] : [pageA, pageB] }],
+      activeTag: 'żółw',
+      loadTagBlocks,
+    });
+
+    render(<TagsView />);
+
+    const countEl = await screen.findByTestId('tags-blocks-count');
+    expect(countEl).toHaveTextContent('Showing 60 of 164 blocks');
+    const moreBtn = screen.getByTestId('tags-blocks-load-more');
+    expect(moreBtn).toHaveTextContent('Show more');
+
+    fireEvent.click(moreBtn);
+    await waitFor(() => {
+      expect(screen.getByTestId('tags-blocks-count')).toHaveTextContent('Showing 120 of 164 blocks');
+    });
+
+    fireEvent.click(screen.getByTestId('tags-blocks-load-more'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('tags-blocks-load-more')).toBeNull();
+    });
+    expect(calls).toEqual([
+      { tag: 'żółw', limit: 60, offset: 0 },
+      { tag: 'żółw', limit: 60, offset: 60 },
+      { tag: 'żółw', limit: 60, offset: 120 },
+    ]);
+    if (pageB !== pageA) {
+      // Blocks 101..164 belong to pageB; once loaded, pageB's snippets appear too.
+      expect(screen.getByTestId(`tags-snippet-${pageB}-0`)).toHaveTextContent('Blok 101');
+    }
   });
 });

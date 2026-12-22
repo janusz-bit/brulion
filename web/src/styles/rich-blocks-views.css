@@ -2035,6 +2035,15 @@
   -webkit-box-decoration-break: clone;
 }
 
+.tg-blocks-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-2);
+  margin-top: var(--brulion-space-3);
+}
+
 /* ═══════════════════════════════════════════════════════════════════════════
    7.4 Page Covers (Vault image picker tab)
    ═══════════════════════════════════════════════════════════════════════════ */

@@ -900,15 +900,22 @@ fn replace_tag_in_markdown(content: &str, old_tag: &str, new_tag: &str) -> (Stri
     (rewritten, replacements.max(1))
 }
 
-/// Returns matching blocks across the vault containing `#tag` (or a nested child `#tag/...`).
-pub fn list_tag_blocks(index: &VaultIndex, raw_tag: &str, limit: usize) -> TagsBlocksResult {
+/// Returns matching blocks across the vault containing `#tag` (or a nested child `#tag/...`),
+/// paginated by `offset` and `limit`, alongside the total count of matching blocks.
+pub fn list_tag_blocks(
+    index: &VaultIndex,
+    raw_tag: &str,
+    limit: usize,
+    offset: usize,
+) -> TagsBlocksResult {
     let wanted = raw_tag.trim().trim_start_matches('#').to_lowercase();
     let wanted_prefix = format!("{wanted}/");
     let max_items = limit.clamp(1, 200);
     let mut items = Vec::new();
+    let mut total = 0usize;
 
     if wanted.is_empty() {
-        return TagsBlocksResult { items };
+        return TagsBlocksResult { items, total: 0 };
     }
 
     for path in index.paths().iter() {
@@ -932,25 +939,25 @@ pub fn list_tag_blocks(index: &VaultIndex, raw_tag: &str, limit: usize) -> TagsB
             if !matches_tag {
                 continue;
             }
-            items.push(TagBlockPreviewDto {
-                page_id: path_str.to_owned(),
-                page_title: page_title.clone(),
-                block_id: if block.id.is_empty() {
-                    format!("line-{}-{b_idx}", block.line)
-                } else {
-                    block.id.clone()
-                },
-                line: block.line,
-                text: block.text.trim().chars().take(200).collect(),
-                tags: block.tags.clone(),
-            });
-            if items.len() >= max_items {
-                return TagsBlocksResult { items };
+            if total >= offset && items.len() < max_items {
+                items.push(TagBlockPreviewDto {
+                    page_id: path_str.to_owned(),
+                    page_title: page_title.clone(),
+                    block_id: if block.id.is_empty() {
+                        format!("line-{}-{b_idx}", block.line)
+                    } else {
+                        block.id.clone()
+                    },
+                    line: block.line,
+                    text: block.text.trim().chars().take(200).collect(),
+                    tags: block.tags.clone(),
+                });
             }
+            total += 1;
         }
     }
 
-    TagsBlocksResult { items }
+    TagsBlocksResult { items, total }
 }
 
 /// Loads persisted saved searches from `.brulion/saved_searches.json`.
@@ -1091,8 +1098,9 @@ mod tests {
         assert_eq!(ctx.day_plan.len(), 1);
         assert_eq!(ctx.missed_reminders.len(), 1);
 
-        let tag_blocks = list_tag_blocks(&index, "work", 20);
+        let tag_blocks = list_tag_blocks(&index, "work", 20, 0);
         assert_eq!(tag_blocks.items.len(), 2);
+        assert_eq!(tag_blocks.total, 2);
 
         let (updated, reps) =
             rename_vault_tag(&mut vault, &mut index, "work", "eng").expect("rename");
@@ -1117,5 +1125,45 @@ mod tests {
         assert_eq!(loaded.items[0].query, "tag:eng/rust");
         let after_del = delete_saved_search(&mut vault, &saved.items[0].id).expect("delete");
         assert!(after_del.items.is_empty());
+    }
+
+    #[test]
+    fn list_tag_blocks_paginates_and_reports_total_past_limit() {
+        let fs = Arc::new(MemFs::new());
+        assert!(fs.create_dir_all("/vault"));
+        let mut vault = Vault::new("/vault", "", fs, Arc::new(SystemClock));
+        vault.open().expect("open vault");
+
+        let mut note_body = String::from("# Źródła\n");
+        for i in 1..=210 {
+            note_body.push_str(&format!("- Wpis {i} o żółwiu na łące #żółw\n"));
+        }
+        assert!(vault.write_text("Źródła.md", &note_body, ChangeSource::User));
+
+        let mut index = VaultIndex::new(brulion_notebook::dialect_config(vault.config()));
+        index.update("Źródła.md", &note_body);
+
+        let mut seen = Vec::new();
+        let mut offset = 0;
+        loop {
+            let page = list_tag_blocks(&index, "żółw", 60, offset);
+            assert_eq!(page.total, 210);
+            if page.items.is_empty() {
+                break;
+            }
+            offset += page.items.len();
+            seen.extend(page.items.into_iter().map(|b| b.text));
+            if offset >= page.total {
+                break;
+            }
+        }
+
+        assert_eq!(seen.len(), 210);
+        assert!(seen[0].contains("Wpis 1 "));
+        assert!(seen[209].contains("Wpis 210 "));
+
+        let past_end = list_tag_blocks(&index, "żółw", 60, 210);
+        assert_eq!(past_end.total, 210);
+        assert!(past_end.items.is_empty());
     }
 }

@@ -10578,7 +10578,12 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             }
           });
         }
-        return reply<'tags.blocks'>({ items: items.slice(0, p.limit ?? 50) });
+        const offset = Math.max(0, p.offset ?? 0);
+        const limit = p.limit ?? 50;
+        return reply<'tags.blocks'>({
+          items: items.slice(offset, offset + limit),
+          total: items.length,
+        });
       }
 
       case 'search.savedList': {
