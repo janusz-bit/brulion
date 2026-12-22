@@ -47,8 +47,9 @@ use crate::agent_threads::{THREAD_FILE_LIMIT, ThreadBase, ThreadFile, merge_thre
 use crate::attachment_search::{ATTACHMENT_CACHE_FOLDER, AttachmentTextSearch};
 use crate::device_state::{
     DeviceStateConfig, adopt_notebook_state, remove_state_of_deleted_notebook,
-    resolve_device_state_dir, state_of_notebook_to_delete,
+    resolve_device_state_dir, state_of_notebook_to_delete, store_files_of_notebook,
 };
+use crate::device_store::{self, DeviceStoreSaves, ParkedStores, PersistOutcome, SaveTrigger};
 use crate::docs_vault::{
     DEFAULT_DOCS_BASE_DIR, docs_notebook_folder_for, docs_vault_path, docs_welcome_page_for,
     embedded_guide_pages, is_docs_vault_path, sync_docs_vault,
@@ -344,6 +345,8 @@ struct OpenVault {
     /// The full-text index of the notebook's attachments, made by the first search that looks
     /// at them (`crate::attachment_search`).
     attachments: Option<AttachmentTextSearch>,
+    /// The saves of the vault's device store (`crate::device_store`).
+    store_saves: DeviceStoreSaves,
 }
 
 /// Where the cache of the attachments' text of `vault` is kept: a folder of its device state
@@ -378,6 +381,8 @@ pub struct AppShell {
     previous_user_vault: Option<String>,
     settings: AppSettingsSnapshot,
     open: Option<OpenVault>,
+    /// What the stores of notebooks loaded again or closed could not write (`crate::device_store`).
+    parked_stores: ParkedStores,
     recent_vaults: Vec<RecentVault>,
     sessions: HashMap<String, PageEditorSession>,
     /// What the journal days without a note start with (`crate::unwritten`).
@@ -699,6 +704,7 @@ impl AppShell {
             previous_user_vault: None,
             settings,
             open: None,
+            parked_stores: ParkedStores::default(),
             recent_vaults: Vec::new(),
             sessions: HashMap::new(),
             unwritten: UnwrittenNotes::default(),
@@ -1032,6 +1038,12 @@ impl AppShell {
             self.previous_user_vault = None;
         }
 
+        // Where its store can be, worked out while its folder is still there (its id).
+        let store_files = if delete_files {
+            store_files_of_notebook(self.fs.as_ref(), self.device_state.as_ref(), &clean)
+        } else {
+            Vec::new()
+        };
         let mut files_deleted = false;
         if delete_files && self.fs.metadata(&clean).is_some_and(|m| m.is_dir()) {
             // The device state kept of it in the app's data goes with its files.
@@ -1046,6 +1058,13 @@ impl AppShell {
                 remove_state_of_deleted_notebook(self.fs.as_ref(), &state_dir);
             }
             files_deleted = true;
+        }
+        if delete_files {
+            // What its store could not write goes with it, before anything saves again (the
+            // next notebook's open): it must not make its state folder anew.
+            self.parked_stores.forget_notebook(|path| {
+                same_root_path(path, &clean) || store_files.iter().any(|f| same_root_path(path, f))
+            });
         }
 
         if is_active {
@@ -1171,7 +1190,12 @@ impl AppShell {
         // The notebook leaves: what its index cache has not saved yet is written now (the
         // snapshot here, the file on the host's thread when it lent one).
         let _ = self.save_index_cache();
-        if let Some(prev) = self.open.take() {
+        let _ = self.persist_device_store(SaveTrigger::Forced);
+        if let Some(mut prev) = self.open.take() {
+            // What it could not write is kept, for the notebook's next open and the host's saves.
+            let saves = std::mem::take(&mut prev.store_saves);
+            let root = prev.vault.root_path().to_string();
+            self.parked_stores.park(prev.vault.store(), saves, &root);
             let prev_path = prev.vault.root_path().to_string();
             if !is_docs_vault_path(&self.docs_base_dir, &prev_path) {
                 self.previous_user_vault = None;
@@ -1452,6 +1476,95 @@ impl AppShell {
             return IndexCacheStep::default();
         };
         cache.save_if_dirty(&mut open.vault, &mut open.index, now)
+    }
+
+    /// Writes the open notebook's device store (`<device state>/store.json`) now when it has
+    /// changes not on the disk yet — those of a save that failed, or made outside a request
+    /// ([`Self::handle_rpc`] saves what a request changed before it returns). For the host when
+    /// the app goes to the background or ends, and now and then. `Ok(true)`: a file was written;
+    /// `Ok(false)`: nothing was pending; `Err`: the save failed (reported to the user once, the
+    /// changes kept for the next try).
+    pub fn save_device_store(&mut self) -> Result<bool, String> {
+        self.persist_device_store(SaveTrigger::Forced)
+    }
+
+    /// [`Self::save_device_store`] for a host's periodic step: a save that failed is tried
+    /// again only once its retry delay has passed (`crate::device_store::RETRY_MS`).
+    pub fn retry_device_store(&mut self) -> Result<bool, String> {
+        self.persist_device_store(SaveTrigger::Request)
+    }
+
+    /// Saves the open notebook's store, and the changes kept of notebooks loaded again or
+    /// closed while their saves failed; tells the user what the outcomes call for.
+    fn persist_device_store(&mut self, trigger: SaveTrigger) -> Result<bool, String> {
+        let now = self.clock.monotonic_ms();
+        let mut outcomes = Vec::new();
+        if let Some(open) = self.open.as_mut() {
+            outcomes.push(open.store_saves.persist(open.vault.store(), now, trigger));
+        }
+        let open_outcome = outcomes.len();
+        if !self.parked_stores.is_empty() {
+            let parked_trigger = match trigger {
+                SaveTrigger::Answer => SaveTrigger::Request,
+                other => other,
+            };
+            outcomes.extend(self.parked_stores.persist(&self.fs, now, parked_trigger));
+        }
+        let mut result = Ok(false);
+        for (i, out) in outcomes.into_iter().enumerate() {
+            let outcome = self.report_device_store(out);
+            if i < open_outcome {
+                result = outcome;
+            }
+        }
+        result
+    }
+
+    /// The toasts and log lines of one store's save.
+    fn report_device_store(&mut self, out: PersistOutcome) -> Result<bool, String> {
+        let language = self.settings.language;
+        let mut toasts = Vec::new();
+        if !out.warnings.is_empty() {
+            for warning in &out.warnings {
+                log::warn!("{warning}");
+            }
+            toasts.push((device_store::warning_message(language), ToastTone::Warning));
+        }
+        if let Some(error) = &out.report_failure {
+            toasts.push((
+                device_store::failure_message(language, error),
+                ToastTone::Danger,
+            ));
+        }
+        if out.recovered {
+            log::info!("device store saved again");
+            toasts.push((
+                device_store::recovered_message(language),
+                ToastTone::Success,
+            ));
+        }
+        for (message, tone) in toasts {
+            let id = self.next_id("toast");
+            self.emit(ShellEvent::Toast {
+                id,
+                message,
+                tone: Some(tone),
+                action_label: None,
+                action_command_id: None,
+            });
+        }
+        match out.failed {
+            Some(error) => {
+                // A folder that cannot be written fails at every try: warned of once.
+                if out.report_failure.is_some() {
+                    log::warn!("device store not saved: {error}");
+                } else {
+                    log::debug!("device store still not saved: {error}");
+                }
+                Err(error)
+            }
+            None => Ok(out.saved),
+        }
     }
 
     /// Normalized root path of the currently open vault (if any).
@@ -2023,6 +2136,9 @@ impl AppShell {
         // The index cache learns that notes changed (one comparison; the write itself is the
         // host's, off this path): its save is due ten minutes after the first unsaved change.
         self.note_index_changes();
+        // Whatever the request changed in the device store is on the disk before it is answered
+        // (`crate::device_store`); a failed save is the store's, not the request's.
+        let _ = self.persist_device_store(SaveTrigger::Request);
         result
     }
 
@@ -2651,12 +2767,28 @@ impl AppShell {
                 let p: crate::protocol::ExtensionSetSettingParams =
                     parse_params::<rpc_method::ExtensionsSetSetting>(method, params)?;
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                let before = open
+                    .vault
+                    .store_ref()
+                    .key_snapshot(&crate::extensions_m9b::settings_key_of(&p.extension_id));
                 let res = crate::extensions_m9b::extensions_set_setting(
                     &mut self.ext_runtime,
                     &mut open.vault,
                     &p,
                     self.settings.language,
                 )?;
+                // Saved now, so a plugin host opened next (a command, a view) reads them; a
+                // failure is this request's answer, and the setting it refused is not saved later.
+                if let Err(error) = self.persist_device_store(SaveTrigger::Answer) {
+                    if let Some(open) = self.open.as_mut() {
+                        open.vault.store().restore_key(before);
+                    }
+                    return Err(crate::extensions_m9b::settings_save_error(
+                        &res.title,
+                        &error,
+                        self.settings.language,
+                    ));
+                }
                 // Views and commands read the setting anew (`brulion.setting`).
                 let rev = self.ext_runtime.bump_revision();
                 self.emit(ShellEvent::ExtensionsChanged { revision: rev });
@@ -2666,12 +2798,28 @@ impl AppShell {
                 let p: crate::protocol::ExtensionSettingsParams =
                     parse_params::<rpc_method::ExtensionsResetSettings>(method, params)?;
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                let before = open
+                    .vault
+                    .store_ref()
+                    .key_snapshot(&crate::extensions_m9b::settings_key_of(&p.extension_id));
                 let res = crate::extensions_m9b::extensions_reset_settings(
                     &mut self.ext_runtime,
                     &mut open.vault,
                     &p,
                     self.settings.language,
                 )?;
+                // Saved now, so a plugin host opened next (a command, a view) reads them; a
+                // failure is this request's answer, and the setting it refused is not saved later.
+                if let Err(error) = self.persist_device_store(SaveTrigger::Answer) {
+                    if let Some(open) = self.open.as_mut() {
+                        open.vault.store().restore_key(before);
+                    }
+                    return Err(crate::extensions_m9b::settings_save_error(
+                        &res.title,
+                        &error,
+                        self.settings.language,
+                    ));
+                }
                 let rev = self.ext_runtime.bump_revision();
                 self.emit(ShellEvent::ExtensionsChanged { revision: rev });
                 reply::<rpc_method::ExtensionsResetSettings>(method, res)
@@ -4460,13 +4608,11 @@ impl AppShell {
         });
         let state_dir =
             resolve_device_state_dir(self.fs.as_ref(), self.device_state.as_ref(), clean_path);
-        // The notebook open now writes its device state first: its store saves on a timer or
-        // when it is dropped, and the vault made below reads that file before the old one is
-        // dropped — the same notebook opened again (or its state dir shared) would come back
-        // without the last settings (the backups' folder, a schedule's last run, …).
-        if let Some(open) = self.open.as_mut() {
-            open.vault.store().flush();
-        }
+        // The notebook open now writes its device state first (every request saved its own
+        // changes already: this is for a save that failed, tried once more and reported): the
+        // vault made below reads that file before the old one is dropped — the same notebook
+        // opened again (or its state dir shared) would come back without the last settings.
+        let _ = self.persist_device_store(SaveTrigger::Forced);
         // The same notebook loaded again (its files changed under the app) hands the unsaved
         // state of its index cache to the new keeper; another notebook's is written now.
         let reloaded = self
@@ -4489,6 +4635,15 @@ impl AppShell {
         }
         let mut vault = Vault::new(clean_path, &state_dir, Arc::clone(&self.fs), vault_clock);
         vault.open().map_err(RpcError::io)?;
+        // What the open notebook's store could not write (its save failed above) is not lost
+        // with it: kept by its file, and given to the new store when that is the same file (the
+        // notebook loaded again, or opened again later), with the state of its saves.
+        if let Some(prev) = self.open.as_mut() {
+            let saves = std::mem::take(&mut prev.store_saves);
+            let root = prev.vault.root_path().to_string();
+            self.parked_stores.park(prev.vault.store(), saves, &root);
+        }
+        let store_saves = self.parked_stores.unpark(vault.store());
         restore_vault_prefs_on_mount(self.fs.as_ref(), &mut vault);
         if let Some(history) = vault.history() {
             history.set_policy(HistoryPolicy {
@@ -4598,6 +4753,7 @@ impl AppShell {
             index_cache,
             threads_changed: false,
             attachments,
+            store_saves,
         });
         self.security
             .on_vault_mounted(self.fs.as_ref(), &state_dir, mono_now, same_vault_refresh);
