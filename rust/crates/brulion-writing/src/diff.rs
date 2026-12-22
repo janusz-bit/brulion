@@ -65,7 +65,8 @@ pub fn diff(before: &str, after: &str) -> Vec<Change> {
     }
     let middle_a = &a[head..head + n];
     let middle_b = &b[head..head + m];
-    if n * m > MAX_WORK {
+    // (`saturating_mul`: on a 32-bit target — the browser's WASM — a product must not wrap.)
+    if n.saturating_mul(m) > MAX_WORK {
         for token in middle_a {
             add(&mut raw, ChangeKind::Removed, token);
         }

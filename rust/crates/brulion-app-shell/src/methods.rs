@@ -273,6 +273,8 @@ rpc_methods! {
     "spell.setConfig" => SpellSetConfig(SpellSetConfigParams) -> SpellConfigResult;
     "writing.presets" => WritingPresets(NoParams) -> WritingPresetsResult;
     "writing.diff" => WritingDiff(WritingDiffParams) -> WritingDiffResult;
+    "writing.request" => WritingRequest(WritingRunParams) -> WritingRequestResult;
+    "writing.finish" => WritingFinish(WritingRunParams) -> WritingFinishResult;
     "editor.blockRefs" => EditorBlockRefs(EditorBlocksParams) -> EditorBlocksResult;
     "editor.headings" => EditorHeadings(EditorHeadingsParams) -> EditorHeadingsResult;
     "editor.inputRule" => EditorInputRule(EditorInputRuleParams) -> EditorInputRuleResult;
