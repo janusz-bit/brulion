@@ -11,6 +11,7 @@ import {
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { AttachmentsView } from '@/views/AttachmentsView';
+import { isUnresolvedWikiTarget } from './LinkHoverPreview';
 import {
   dispatchBrulionDeepLinkUrl,
   forgetHandledDeepLinks,
@@ -69,17 +70,17 @@ describe('app open <attachment> and encrypted notes route to the right viewer', 
         if (method === 'page.read') {
           const pageId = (params as RpcParams<'page.read'>).pageId;
           pageReadCalls.push(pageId);
-          if (/\.(?:mdenc|encrypted)$/i.test(pageId)) {
+          if (/\.(?:mdenc|encrypted|markdown)$/i.test(pageId) || /\.excalidraw\.md$/i.test(pageId)) {
             return {
               id: pageId,
-              title: pageId.replace(/\.(?:mdenc|encrypted)$/i, ''),
+              title: pageId.replace(/\.(?:mdenc|encrypted|markdown|md)$/i, ''),
               folderId: 'folder-root',
               folderName: 'Strony',
-              content: '',
-              blocks: [],
+              content: '- Treść strony\n',
+              blocks: [{ id: 'b1', indent: 0, text: 'Treść strony' }],
               tags: [],
               updatedAt: '2026-12-22 10:00',
-              encrypted: true,
+              encrypted: /\.(?:mdenc|encrypted)$/i.test(pageId),
             } as unknown as RpcResult<M>;
           }
         }
@@ -398,6 +399,155 @@ describe('app open <attachment> and encrypted notes route to the right viewer', 
       expect(s.activeDestination).toBe('pdf');
       const activeTab = s.tabs.find((tb) => tb.id === s.activeTabId);
       expect(activeTab?.target.filePath).toBe('zasoby/Wykład żółwia.pdf#page=2');
+    });
+    expect(pageReadCalls).toEqual([]);
+  });
+
+  it('keeps .markdown notes and dotted page names as pages while routing known .geojson/.7z attachments', async () => {
+    const geojsonAtt = {
+      id: 'att-geojson',
+      path: 'zasoby/dane.geojson',
+      name: 'dane.geojson',
+      kind: 'other' as const,
+      sizeBytes: 512,
+      updatedAt: '2026-12-22 10:00',
+      referencedBy: [],
+    };
+    const archiveAtt = {
+      id: 'att-7z',
+      path: 'zasoby/kopia.7z',
+      name: 'kopia.7z',
+      kind: 'other' as const,
+      sizeBytes: 1024,
+      updatedAt: '2026-12-22 10:00',
+      referencedBy: [],
+    };
+    const client = useAppStore.getState().client!;
+    const createdJan = await client.call('page.create', { title: 'Jan.Kowalski' });
+    await act(async () => {
+      await useAppStore.getState().refreshCoreData();
+    });
+    vi.spyOn(client, 'call').mockImplementation(async (method, params) => {
+      if (method === 'attachments.list') {
+        return {
+          items: [geojsonAtt, archiveAtt],
+          totalBytes: geojsonAtt.sizeBytes + archiveAtt.sizeBytes,
+        } as never;
+      }
+      return BrulionClient.prototype.call.call(client, method, params);
+    });
+    await act(async () => {
+      await useAppStore.getState().loadAttachments('all', '');
+    });
+
+    // 1. `.markdown` note opens as a page (not Attachments).
+    await act(async () => {
+      await useAppStore.getState().openPage('Notatka.markdown');
+    });
+    expect(useAppStore.getState().activeDestination).toBe('page');
+    expect(useAppStore.getState().activePageId).toBe('Notatka.markdown');
+    expect(pageReadCalls).toContain('Notatka.markdown');
+
+    // 2. Tree/tab paths matching known attachments (`.geojson`, `.7z`) route to Attachments.
+    await act(async () => {
+      await useAppStore.getState().openPage('zasoby/dane.geojson');
+    });
+    expect(useAppStore.getState().activeDestination).toBe('attachments');
+    expect(useAppStore.getState().activeFilePath).toBe('zasoby/dane.geojson');
+
+    await act(async () => {
+      await useAppStore.getState().openPage('zasoby/kopia.7z');
+    });
+    expect(useAppStore.getState().activeDestination).toBe('attachments');
+    expect(useAppStore.getState().activeFilePath).toBe('zasoby/kopia.7z');
+
+    // 3. `[[Jan.Kowalski]]` (existing page) opens; `[[Plan.wakacje]]` (missing) is flagged unresolved and follows link.
+    const tree = useAppStore.getState().tree;
+    expect(isUnresolvedWikiTarget(tree, 'Jan.Kowalski')).toBe(false);
+    expect(isUnresolvedWikiTarget(tree, 'Plan.wakacje')).toBe(true);
+
+    await act(async () => {
+      await useAppStore.getState().followLink('Jan.Kowalski');
+    });
+    expect(useAppStore.getState().activeDestination).toBe('page');
+    expect(useAppStore.getState().activePageId).toBe(createdJan.id);
+
+    await act(async () => {
+      await useAppStore.getState().followLink('Plan.wakacje');
+    });
+    expect(useAppStore.getState().activeDestination).toBe('page');
+    expect(useAppStore.getState().activePage?.title).toBe('Plan.wakacje');
+
+    // 4. `[[dane.geojson]]` opens the existing attachment in Attachments instead of creating a page.
+    await act(async () => {
+      await useAppStore.getState().followLink('dane.geojson');
+    });
+    expect(useAppStore.getState().activeDestination).toBe('attachments');
+    expect(useAppStore.getState().activeFilePath).toBe('zasoby/dane.geojson');
+  });
+
+  it('asks drawing.read for .excalidraw/.excalidraw.md, guards late answers with navGuard, and routes IPC destination="drawing"', async () => {
+    render(<NativeEventsHost />);
+    await waitFor(() => expect(ipcListeners.onAction).not.toBeNull());
+
+    // 1. `.excalidraw.md` without a drawing scene opens as a page (text remains reachable).
+    await act(async () => {
+      await useAppStore.getState().openPage('schemat.excalidraw.md');
+    });
+    expect(useAppStore.getState().drawingBoardOpen).toBe(false);
+    expect(useAppStore.getState().activeDestination).toBe('page');
+    expect(useAppStore.getState().activePageId).toBe('schemat.excalidraw.md');
+
+    // 2. `.excalidraw` without a drawing scene goes to Attachments.
+    await act(async () => {
+      await useAppStore.getState().openPage('zasoby/pusty.excalidraw');
+    });
+    expect(useAppStore.getState().drawingBoardOpen).toBe(false);
+    expect(useAppStore.getState().activeDestination).toBe('attachments');
+    expect(useAppStore.getState().activeFilePath).toBe('zasoby/pusty.excalidraw');
+
+    // 3. Late `drawing.read` answer must not open the board over a page navigated to meanwhile.
+    const firstPage = useAppStore.getState().tree!.folders.flatMap((f) => f.pages)[0]!;
+    const origClient = useAppStore.getState().client!;
+    let resolveDeferredDrawing: (() => void) | null = null;
+    const spy = vi.spyOn(origClient, 'call').mockImplementation(async (method, params) => {
+      if (method === 'drawing.read' && (params as RpcParams<'drawing.read'>).path === 'assets/schemat.svg') {
+        await new Promise<void>((resolve) => {
+          resolveDeferredDrawing = resolve;
+        });
+        return { path: 'assets/schemat.svg', format: 'svg', paper: 'plain', theme: 'dark', strokes: [] } as never;
+      }
+      return BrulionClient.prototype.call.call(origClient, method, params);
+    });
+
+    const slowDrawingOpen = useAppStore.getState().openPage('assets/schemat.svg');
+    await waitFor(() => expect(resolveDeferredDrawing).not.toBeNull());
+    await act(async () => {
+      await useAppStore.getState().openPage(firstPage.id);
+    });
+    await act(async () => {
+      resolveDeferredDrawing!();
+      await slowDrawingOpen;
+    });
+    expect(useAppStore.getState().drawingBoardOpen).toBe(false);
+    expect(useAppStore.getState().activeDestination).toBe('page');
+    expect(useAppStore.getState().activePageId).toBe(firstPage.id);
+    spy.mockRestore();
+
+    // 4. IPC `open` with `target.destination === 'drawing'` opens the drawing board directly.
+    pageReadCalls = [];
+    await act(async () => {
+      ipcListeners.onAction!({
+        action: 'open',
+        id: 'assets/schemat.svg',
+        path: 'assets/schemat.svg',
+        target: { destination: 'drawing', pageId: 'assets/schemat.svg' },
+      });
+    });
+    await waitFor(() => {
+      expect(useAppStore.getState().drawingBoardOpen).toBe(true);
+      expect(useAppStore.getState().activeDrawingPath).toBe('assets/schemat.svg');
+      expect(useAppStore.getState().drawingInsertTargetPageId).toBeNull();
     });
     expect(pageReadCalls).toEqual([]);
   });

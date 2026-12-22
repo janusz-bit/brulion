@@ -1898,13 +1898,30 @@ impl AppShell {
             let is_drawing = (path_lower.ends_with(".svg")
                 || path_lower.ends_with(".excalidraw")
                 || path_lower.ends_with(".excalidraw.md"))
-                && read_drawing_scene(&mut open.vault, &DrawingReadParams { path: path.clone() })
-                    .is_ok();
+                && match read_drawing_scene(
+                    &mut open.vault,
+                    &DrawingReadParams { path: path.clone() },
+                ) {
+                    Ok(_) => true,
+                    Err(err) => {
+                        let code = err.code.as_str();
+                        if matches!(
+                            code,
+                            "not_a_drawing" | "drawing_too_large" | "invalid_params" | "not_found"
+                        ) {
+                            false
+                        } else {
+                            // `fix/unreadable-drawing` adds `"io_error"` here once `not_a_drawing`
+                            // is split out of it; unknown codes stay non-drawings for now.
+                            matches!(code, "drawing_damaged")
+                        }
+                    }
+                };
             let view = if path_lower.ends_with(".pdf") {
                 "pdf"
             } else if is_drawing {
                 "drawing"
-            } else if path_lower.ends_with(".md")
+            } else if paths::is_markdown(&path)
                 || is_encrypted_note_path(&path)
                 || path_lower.ends_with(".base")
                 || path_lower.ends_with(".canvas")

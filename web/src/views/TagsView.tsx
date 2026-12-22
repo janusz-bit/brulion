@@ -182,7 +182,7 @@ export function TagsView() {
   const [loadingMoreBlocks, setLoadingMoreBlocks] = useState(false);
   const blocksGuard = useLatestWins();
   const loadedTagRef = useRef<string | null>(null);
-  const shownCountRef = useRef(0);
+  const desiredCountRef = useRef(0);
   const [expandedSnippetsByPage, setExpandedSnippetsByPage] = useState<Record<string, boolean>>({});
 
   const tagTree = useMemo(() => buildTagTree(tags), [tags]);
@@ -229,7 +229,7 @@ export function TagsView() {
     if (!selectedTag) {
       blocksGuard.invalidate();
       loadedTagRef.current = null;
-      shownCountRef.current = 0;
+      desiredCountRef.current = 0;
       setTagBlocks([]);
       setTagBlocksTotal(0);
       setTagBlocksError(null);
@@ -240,11 +240,11 @@ export function TagsView() {
     const isSameTag = loadedTagRef.current === selectedTag;
     loadedTagRef.current = selectedTag;
     const targetCount = isSameTag
-      ? Math.max(TAG_BLOCKS_PAGE_SIZE, shownCountRef.current)
+      ? Math.max(TAG_BLOCKS_PAGE_SIZE, desiredCountRef.current)
       : TAG_BLOCKS_PAGE_SIZE;
     const ticket = blocksGuard.begin();
     if (!isSameTag) {
-      shownCountRef.current = 0;
+      desiredCountRef.current = TAG_BLOCKS_PAGE_SIZE;
       setTagBlocks([]);
       setTagBlocksTotal(0);
     }
@@ -273,7 +273,7 @@ export function TagsView() {
           if (res.items.length < pageLimit || offset >= total) break;
         }
         if (!ticket.isCurrent()) return;
-        shownCountRef.current = collected.length;
+        desiredCountRef.current = collected.length;
         setTagBlocks(collected);
         setTagBlocksTotal(Math.max(total, collected.length));
       } catch (err) {
@@ -292,10 +292,12 @@ export function TagsView() {
       return;
     }
     const ticket = blocksGuard.watch();
+    const prevShown = tagBlocks.length;
+    desiredCountRef.current = Math.max(desiredCountRef.current, prevShown + TAG_BLOCKS_PAGE_SIZE);
     setTagBlocksError(null);
     setLoadingMoreBlocks(true);
     try {
-      const res = await loadTagBlocks(selectedTag, TAG_BLOCKS_PAGE_SIZE, tagBlocks.length);
+      const res = await loadTagBlocks(selectedTag, TAG_BLOCKS_PAGE_SIZE, prevShown);
       if (!ticket.isCurrent()) return;
       setTagBlocks((prev) => {
         const seen = new Set(prev.map((b) => `${b.pageId}\0${b.blockId}\0${b.line}`));
@@ -307,12 +309,13 @@ export function TagsView() {
             next.push(item);
           }
         }
-        shownCountRef.current = next.length;
+        desiredCountRef.current = next.length;
         return next;
       });
       setTagBlocksTotal((prev) => Math.max(res.total, prev));
     } catch (err) {
       if (!ticket.isCurrent()) return;
+      desiredCountRef.current = prevShown;
       setTagBlocksError(normalizeRpcError(err).message);
     } finally {
       if (ticket.isCurrent()) setLoadingMoreBlocks(false);

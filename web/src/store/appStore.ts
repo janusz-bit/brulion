@@ -1911,6 +1911,41 @@ function stripPageTargetFragment(raw: string): string {
 
 const DRAWING_FILE_RE = /\.(?:svg|excalidraw|excalidraw\.md)$/i;
 
+function normalizeExactAttachmentPath(raw: string): string {
+  return raw.trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
+}
+
+function findExactAttachmentPath(
+  clean: string,
+  attachments: AttachmentItem[],
+): AttachmentItem | null {
+  const norm = normalizeExactAttachmentPath(clean);
+  if (!norm) return null;
+  const lower = norm.toLowerCase();
+  return (
+    attachments.find((a) => {
+      const p = normalizeExactAttachmentPath(a.path);
+      return p === norm || p.toLowerCase() === lower;
+    }) ?? null
+  );
+}
+
+function drawingErrorOpensBoard(code: string | undefined): boolean {
+  switch (code) {
+    case 'drawing_damaged':
+      return true;
+    case 'not_a_drawing':
+    case 'drawing_too_large':
+    case 'invalid_params':
+    case 'not_found':
+      return false;
+    default:
+      // Unknown codes (including `io_error` until `fix/unreadable-drawing` splits
+      // `not_a_drawing` out of it) fall back as non-drawings for now.
+      return false;
+  }
+}
+
 function resolveSpecialFileRoute(
   rawPath: string,
   attachments: AttachmentItem[],
@@ -1936,9 +1971,15 @@ function resolveSpecialFileRoute(
       filePath: pageMatch ? `${resolved}#page=${pageMatch[1]}` : resolved,
     };
   }
-  if (NON_NOTE_FILE_RE.test(clean) && !DRAWING_FILE_RE.test(clean)) {
-    const hit = findVaultAttachment(clean, attachments);
-    return { destination: 'attachments', filePath: hit ? hit.path : clean };
+  if (!DRAWING_FILE_RE.test(clean)) {
+    if (NON_NOTE_FILE_RE.test(clean)) {
+      const hit = findVaultAttachment(clean, attachments);
+      return { destination: 'attachments', filePath: hit ? hit.path : clean };
+    }
+    const exactHit = findExactAttachmentPath(clean, attachments);
+    if (exactHit) {
+      return { destination: 'attachments', filePath: exactHit.path };
+    }
   }
   return null;
 }
@@ -4776,18 +4817,22 @@ export const useAppStore = create<AppState>((set, get) => ({
       const hit = findVaultAttachment(clean, get().attachments);
       const resolvedPath = hit ? hit.path : clean;
       const client = get().client;
-      let readableDrawing = !/\.svg$/i.test(resolvedPath);
-      if (!readableDrawing && client) {
+      if (client) {
+        const ticket = navGuard.begin();
+        let openBoard = false;
         try {
           await client.call('drawing.read', { path: resolvedPath });
-          readableDrawing = true;
-        } catch {
-          readableDrawing = false;
+          openBoard = true;
+        } catch (err) {
+          openBoard = drawingErrorOpensBoard(normalizeRpcError(err).code);
+        }
+        if (!ticket.isCurrent()) return;
+        if (openBoard) {
+          get().openDrawingBoard({ path: resolvedPath, insertIntoPageId: null });
+          return;
         }
       }
-      if (readableDrawing) {
-        get().openDrawingBoard({ path: resolvedPath, insertIntoPageId: null });
-      } else {
+      if (!/\.excalidraw\.md$/i.test(clean)) {
         await get().navigate(
           {
             destination: 'attachments',
@@ -4797,8 +4842,8 @@ export const useAppStore = create<AppState>((set, get) => ({
           },
           { arrivedFromPage },
         );
+        return;
       }
-      return;
     }
     const special = resolveSpecialFileRoute(pageId, get().attachments);
     if (special) {
@@ -4963,6 +5008,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (known) {
       await get().openPage(known.id, { ...options?.origin, heading: fragPart });
       return;
+    }
+    if (pagePart.includes('.') && !/\.(?:md|markdown|mdenc|encrypted)$/i.test(pagePart)) {
+      const attHit = get().attachmentsHydrated
+        ? findVaultAttachment(pagePart, get().attachments)
+        : await resolveOrRefreshAttachment(pagePart);
+      if (attHit) {
+        await get().navigate({ destination: 'attachments', filePath: attHit.path });
+        return;
+      }
     }
     const { client } = get();
     if (!client || NON_NOTE_FILE_RE.test(pagePart)) return;

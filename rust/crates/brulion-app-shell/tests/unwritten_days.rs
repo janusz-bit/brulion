@@ -476,6 +476,17 @@ fn a_ref_to_a_pdf_or_attachment_resolves_to_its_viewer() {
     fs.write_file("/vault/zasoby/kopia.7z", b"7z\xbc\xaf\x27\x1c", None);
     fs.write_file("/vault/Sejf.mdenc", b"BRL1-encrypted-stub", None);
     fs.write_file("/vault/Tajne.encrypted", b"MELD-encrypted-stub", None);
+    fs.write_file(
+        "/vault/Notatka.markdown",
+        "- Zwykła notatka z rozszerzeniem .markdown: żółw\n".as_bytes(),
+        None,
+    );
+    fs.write_file(
+        "/vault/schemat.excalidraw.md",
+        "- Zwykły tekst bez sceny rysunku\n".as_bytes(),
+        None,
+    );
+    fs.write_file("/vault/zasoby/pusty.excalidraw", b"not-a-scene", None);
     shell.open_vault("/vault").unwrap();
     let _: Value = call(
         &mut shell,
@@ -531,7 +542,8 @@ fn a_ref_to_a_pdf_or_attachment_resolves_to_its_viewer() {
         "attachments"
     );
 
-    // Encrypted notes stay pages.
+    // Encrypted notes and `.markdown` notes stay pages; unreadable `.excalidraw.md` falls back to
+    // page while unreadable `.excalidraw` falls back to attachments.
     assert_eq!(
         shell
             .resolve_open_ref("Sejf.mdenc", None, None, None)
@@ -545,6 +557,27 @@ fn a_ref_to_a_pdf_or_attachment_resolves_to_its_viewer() {
             .unwrap()
             .view,
         "page"
+    );
+    assert_eq!(
+        shell
+            .resolve_open_ref("Notatka.markdown", None, None, None)
+            .unwrap()
+            .view,
+        "page"
+    );
+    assert_eq!(
+        shell
+            .resolve_open_ref("schemat.excalidraw.md", None, None, None)
+            .unwrap()
+            .view,
+        "page"
+    );
+    assert_eq!(
+        shell
+            .resolve_open_ref("pusty.excalidraw", None, None, None)
+            .unwrap()
+            .view,
+        "attachments"
     );
 }
 
