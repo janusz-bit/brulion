@@ -1,7 +1,8 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AiWritingArgs, AiWritingResultDto } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { loadLanguage } from '@/i18n';
 import { readStylesheet } from '@/test/stylesheets';
 import { WritingDialog } from './WritingDialog';
 
@@ -32,7 +33,10 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function openDialog(runWritingAssistant: (p: AiWritingArgs) => Promise<AiWritingResultDto>) {
+function openDialog(
+  runWritingAssistant: (p: AiWritingArgs, o?: { signal?: AbortSignal }) => Promise<AiWritingResultDto>,
+  sourceText = 'Zażółć gęślą jaźń',
+) {
   const closeWritingDialog = vi.fn(() => useAppStore.setState({ writingDialog: null }));
   useAppStore.setState({
     language: 'pl',
@@ -43,9 +47,10 @@ function openDialog(runWritingAssistant: (p: AiWritingArgs) => Promise<AiWriting
     closeWritingDialog,
     writingDialog: {
       open: true,
-      sourceText: 'Zażółć gęślą jaźń',
+      sourceText,
       scope: 'block',
       onApplyReplace: vi.fn(),
+      onApplyInsertBelow: vi.fn(),
     },
   });
   render(<WritingDialog />);
@@ -433,6 +438,266 @@ describe('WritingDialog', () => {
       expect(wrapper.parentElement).toHaveClass('b-modal--writing');
       expect(wrapper.querySelector(':scope > .writing-dialog__body')).not.toBeNull();
       expect(wrapper.querySelector(':scope > .writing-dialog__footer')).not.toBeNull();
+    });
+  });
+
+  describe('a suggestion belongs to the action that made it', () => {
+    // Taken while the dialog is open: it clears its state when it closes.
+    let applied = { replace: vi.fn(), insert: vi.fn() };
+    const capture = () => {
+      const dialog = useAppStore.getState().writingDialog!;
+      applied = {
+        replace: dialog.onApplyReplace as ReturnType<typeof vi.fn>,
+        insert: dialog.onApplyInsertBelow as ReturnType<typeof vi.fn>,
+      };
+    };
+    const TEXT = 'Ala ma kota';
+
+    it('"Replace" of a continuation keeps the text and adds the fragment; "Insert below" adds the fragment alone', async () => {
+      const { closeWritingDialog } = openDialog(async () => ok('i psa.'), TEXT);
+      capture();
+      fireEvent.click(screen.getByTestId('writing-action-continue'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('writing-generate'));
+      });
+      expect(screen.getByTestId('writing-diff-same')).toHaveTextContent(TEXT);
+      expect(screen.getByTestId('writing-diff-add')).toHaveTextContent('i psa.');
+      fireEvent.click(screen.getByTestId('writing-replace'));
+      expect(applied.replace).toHaveBeenCalledWith('Ala ma kota i psa.');
+      expect(closeWritingDialog).toHaveBeenCalledTimes(1);
+    });
+
+    it('"Insert below" of a continuation inserts the fragment alone', async () => {
+      openDialog(async () => ok(' i psa.'), TEXT);
+      capture();
+      fireEvent.click(screen.getByTestId('writing-action-continue'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('writing-generate'));
+      });
+      fireEvent.click(screen.getByTestId('writing-insert-below'));
+      expect(applied.insert).toHaveBeenCalledWith('i psa.');
+    });
+
+    it('a model that gives the text back whole adds only what follows it', async () => {
+      openDialog(async () => ok('Ala ma kota i psa.'), TEXT);
+      capture();
+      fireEvent.click(screen.getByTestId('writing-action-continue'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('writing-generate'));
+      });
+      fireEvent.click(screen.getByTestId('writing-replace'));
+      expect(applied.replace).toHaveBeenCalledWith('Ala ma kota i psa.');
+    });
+
+    it('a summary is inserted, and cannot replace the text it sums up', async () => {
+      openDialog(async () => ok('Krótko o Ali.'), TEXT);
+      capture();
+      fireEvent.click(screen.getByTestId('writing-action-summarize'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('writing-generate'));
+      });
+      expect(screen.getByTestId('writing-replace')).toBeDisabled();
+      fireEvent.click(screen.getByTestId('writing-insert-below'));
+      expect(applied.insert).toHaveBeenCalledWith('Krótko o Ali.');
+      expect(applied.replace).not.toHaveBeenCalled();
+    });
+
+    it('the continuation kept beside the error of a failed rewrite is still a continuation', async () => {
+      const answers = [
+        Promise.resolve(ok('i psa.')),
+        Promise.resolve<AiWritingResultDto>({
+          ok: false,
+          configured: true,
+          result: '',
+          diff: [],
+          model: '',
+          error: 'the provider had an error (HTTP 500)',
+        }),
+      ];
+      const { closeWritingDialog } = openDialog(() => answers.shift()!, TEXT);
+      capture();
+      fireEvent.click(screen.getByTestId('writing-action-continue'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('writing-generate'));
+      });
+      // Back to "Rewrite" and a style: that run fails, the fragment is what is left to use.
+      fireEvent.click(screen.getByTestId('writing-action-rewrite'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('writing-preset-shorter'));
+      });
+      expect(screen.getByTestId('writing-error')).toBeInTheDocument();
+      expect(screen.getByTestId('writing-earlier-result')).toHaveTextContent('i psa.');
+      expect(screen.getByTestId('writing-replace')).not.toBeDisabled();
+      fireEvent.click(screen.getByTestId('writing-replace'));
+      // The fragment is added to the text; it never takes the text's place.
+      expect(applied.replace).toHaveBeenCalledWith('Ala ma kota i psa.');
+      expect(closeWritingDialog).toHaveBeenCalledTimes(1);
+    });
+
+    it('a rewrite kept beside the error of a failed continuation replaces as a rewrite', async () => {
+      const answers = [
+        Promise.resolve(ok('Ala ma psa.')),
+        Promise.resolve<AiWritingResultDto>({
+          ok: false,
+          configured: true,
+          result: '',
+          diff: [],
+          model: '',
+          error: 'x',
+        }),
+      ];
+      openDialog(() => answers.shift()!, TEXT);
+      capture();
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('writing-preset-shorter'));
+      });
+      fireEvent.click(screen.getByTestId('writing-action-continue'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('writing-generate'));
+      });
+      fireEvent.click(screen.getByTestId('writing-replace'));
+      expect(applied.replace).toHaveBeenCalledWith('Ala ma psa.');
+    });
+  });
+
+  describe('another opening of the dialog starts from nothing', () => {
+    it('does not carry a suggestion, an instruction or a running answer to another block with the same text', async () => {
+      const pending = deferred<AiWritingResultDto>();
+      const answers = [Promise.resolve(ok('Pierwsza.')), pending.promise];
+      const { run } = openDialog(() => answers.shift()!);
+      fireEvent.change(screen.getByTestId('writing-instruction'), { target: { value: 'krócej' } });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('writing-generate'));
+      });
+      expect(screen.getByTestId('writing-replace')).not.toBeDisabled();
+      // A run is going when another block's dialog opens, with the very same text.
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('writing-retry'));
+      });
+      const first = run.mock.calls[1]![1]!.signal as AbortSignal;
+      expect(first.aborted).toBe(false);
+      const replaceOfOther = vi.fn();
+      await act(async () => {
+        useAppStore.setState({
+          writingDialog: {
+            open: true,
+            blockId: 'b-2',
+            sourceText: 'Zażółć gęślą jaźń',
+            scope: 'block',
+            onApplyReplace: replaceOfOther,
+          },
+        });
+      });
+      expect(first.aborted).toBe(true);
+      expect(screen.getByTestId('writing-instruction')).toHaveValue('');
+      expect(screen.getByTestId('writing-replace')).toBeDisabled();
+      expect(screen.getByTestId('writing-cancel')).toHaveTextContent('Anuluj');
+      // The answer of the first block's run arrives late: nothing of it is shown.
+      await act(async () => {
+        pending.resolve(ok('Spóźniona odpowiedź.'));
+        await pending.promise;
+      });
+      expect(screen.getByTestId('writing-replace')).toBeDisabled();
+      expect(screen.queryByText('Spóźniona odpowiedź.')).toBeNull();
+      expect(replaceOfOther).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('the request ends when the work does', () => {
+    const signalOf = (run: ReturnType<typeof vi.fn>, call = 0) =>
+      run.mock.calls[call]![1]!.signal as AbortSignal;
+
+    it('"Stop", Esc and closing abort the request in flight', async () => {
+      for (const stop of [
+        () => fireEvent.click(screen.getByTestId('writing-cancel')),
+        () => press('Escape'),
+        () => fireEvent.click(screen.getByTestId('writing-close')),
+      ]) {
+        const pending = deferred<AiWritingResultDto>();
+        const { run } = openDialog(() => pending.promise);
+        await act(async () => {
+          fireEvent.click(screen.getByTestId('writing-preset-shorter'));
+        });
+        expect(signalOf(run).aborted).toBe(false);
+        act(() => stop());
+        expect(signalOf(run).aborted).toBe(true);
+        cleanup();
+      }
+    });
+
+    it('a new run ends the one before it, and closing the dialog ends the last', async () => {
+      const answers = [Promise.resolve(ok('x')), deferred<AiWritingResultDto>().promise];
+      const { run } = openDialog(() => answers.shift()!);
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('writing-preset-shorter'));
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('writing-retry'));
+      });
+      expect(signalOf(run, 0).aborted).toBe(true);
+      expect(signalOf(run, 1).aborted).toBe(false);
+      act(() => useAppStore.setState({ writingDialog: null }));
+      expect(signalOf(run, 1).aborted).toBe(true);
+    });
+  });
+
+  describe('what the window says about a failure', () => {
+    const failing = (error: string): AiWritingResultDto => ({
+      ok: false,
+      configured: true,
+      result: '',
+      diff: [],
+      model: '',
+      error,
+    });
+
+    it.each([
+      ['pl', 'not_available', 'pomoc w pisaniu nie jest tu dostępna'],
+      ['pl', 'refused', 'model odmówił odpowiedzi'],
+      ['pl', 'timeout', 'dostawca AI nie odpowiedział w czasie'],
+      ['pl', 'empty_answer', 'dostawca AI zwrócił pustą odpowiedź'],
+      ['pl', 'notebook_not_open', 'notatnik nie jest jeszcze otwarty'],
+      ['pl', 'provider_no_answer', 'dostawca AI nie odpowiedział'],
+      ['de', 'refused', 'das Modell hat die Antwort verweigert'],
+      ['de', 'not_available', 'die Schreibhilfe ist hier nicht verfügbar'],
+      ['en', 'refused', 'the model declined to answer'],
+    ] as const)('words the code %s/%s in the interface language', async (language, code, text) => {
+      await loadLanguage(language);
+      openDialog(async () => failing(code));
+      await act(async () => {
+        useAppStore.setState({ language });
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId(`writing-preset-shorter`));
+      });
+      const message = screen.getByTestId('writing-error').textContent ?? '';
+      expect(message).toContain(text);
+      // No code and no English sentence of the code's own is shown in the other languages.
+      expect(message).not.toContain(code);
+    });
+
+    it('shows the provider\'s own message as it is', async () => {
+      openDialog(async () => failing('AI endpoint HTTP 429: za dużo zapytań'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('writing-preset-shorter'));
+      });
+      expect(screen.getByTestId('writing-error')).toHaveTextContent('AI endpoint HTTP 429: za dużo zapytań');
+    });
+
+    it('notes an answer the model cut off, and only that one', async () => {
+      const answers = [
+        Promise.resolve({ ...ok('Urwane'), cutOff: true }),
+        Promise.resolve(ok('Całe.')),
+      ];
+      openDialog(() => answers.shift()!);
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('writing-preset-shorter'));
+      });
+      expect(screen.getByTestId('writing-cut-off')).toHaveTextContent('limicie długości modelu');
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('writing-retry'));
+      });
+      expect(screen.queryByTestId('writing-cut-off')).toBeNull();
     });
   });
 });

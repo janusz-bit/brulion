@@ -1742,7 +1742,10 @@ export interface AppState {
   addSpellWord: (word: string) => Promise<SpellConfigResult | null>;
   ignoreSpellWord: (word: string) => Promise<SpellConfigResult | null>;
   loadWritingPresets: () => Promise<WritingPresetDto[]>;
-  runWritingAssistant: (payload: AiWritingArgs) => Promise<AiWritingResultDto>;
+  runWritingAssistant: (
+    payload: AiWritingArgs,
+    options?: { signal?: AbortSignal },
+  ) => Promise<AiWritingResultDto>;
   openWritingDialog: (opts: {
     blockId?: string;
     sourceText: string;
@@ -9901,11 +9904,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  runWritingAssistant: async (payload) => {
+  runWritingAssistant: async (payload, options) => {
     // The desktop app and the browser edition both ask the configured provider with the prompt
     // Rust builds from the preset, its target language and the instruction
     // (`brulion_writing::compose_instruction`); where neither runs, `aiWritingRun` says so.
-    return await aiWritingRun(payload);
+    return await aiWritingRun(payload, options);
   },
 
   openWritingDialog: (opts) => set({ writingDialog: { open: true, ...opts } }),

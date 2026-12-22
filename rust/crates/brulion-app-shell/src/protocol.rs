@@ -7031,12 +7031,14 @@ pub struct WritingRunParams {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct WritingRequestResult {
-    /// Why nothing can be sent ("" when it can): no text, a text too long, nothing to do.
+    /// Why nothing can be sent ("" when it can): no text, a text too long, nothing to do. Then the
+    /// other fields are empty: no prompt is built for a request that is not sent.
     pub problem: String,
     pub system: String,
     /// The one user message: the task, the user's own words, the note's text in its tags.
     pub message: String,
-    pub max_tokens: i64,
+    /// The answer's token budget: at most 16000 (`brulion_writing::request`).
+    pub max_tokens: u32,
     pub effort: String,
 }
 
@@ -7045,6 +7047,9 @@ pub struct WritingRequestResult {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct WritingFinishResult {
+    /// Why the answer is not taken ("" when it is): the answer or the text is longer than
+    /// `brulion_writing::MAX_ANSWER`.
+    pub problem: String,
     pub result: String,
     pub diff: Vec<WritingDiffChangeDto>,
 }

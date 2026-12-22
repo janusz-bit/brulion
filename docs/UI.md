@@ -3249,7 +3249,14 @@ changes in the note but on Replace / Insert.
   in the question goes back to the work, and a second press of the close button never gets past it);
   with nothing in the window they close at once, and while an answer is coming every one of them stops
   it first. A suggestion stays unused until it is applied or a new answer replaces it — a run that
-  fails or is stopped keeps it (shown under the error as "Earlier suggestion"). The dialog is a flex
+  fails or is stopped keeps it (shown under the error as "Earlier suggestion"), together with the
+  action that made it: **Replace** of a continuation keeps the text and adds the fragment after it,
+  **Insert below** adds the fragment alone, a summary can only be inserted (**Replace** is off), and
+  a rewrite replaces. Each opening of the dialog starts from nothing — another block with the very
+  same text included. An answer the model stopped at its length limit carries a note ("may be
+  incomplete"); a refusal is an error. Errors that are codes of the browser edition (no notebook,
+  no answer, empty answer, refused, time limit, not available) are worded in the interface's
+  language (`writingErr…`), the provider's own messages are shown as they are. The dialog is a flex
   column inside the modal: its body scrolls and the footer stays on screen on a short window (a phone
   turned sideways). **Replace** and **Insert below** use the suggestion, so they
   close without a question.

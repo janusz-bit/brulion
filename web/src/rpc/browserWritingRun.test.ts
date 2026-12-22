@@ -4,7 +4,7 @@ import { registerActiveBrowserClient } from './browserClient';
 import { browserWritingRun, saveBrowserAiConfig } from './browserParity';
 
 /** The shell's two writing methods, answered as Rust does (the prompt is built there). */
-function shell(overrides: { problem?: string; result?: string } = {}) {
+function shell(overrides: { problem?: string; result?: string; finishProblem?: string } = {}) {
   const call = vi.fn(async (method: string, params: Record<string, unknown>) => {
     if (method === 'writing.request') {
       return {
@@ -16,6 +16,7 @@ function shell(overrides: { problem?: string; result?: string } = {}) {
       };
     }
     return {
+      problem: overrides.finishProblem ?? '',
       result: overrides.result ?? 'Übersetzt: Zażółć gęślą jaźń.',
       diff: [{ kind: 'added', text: overrides.result ?? 'Übersetzt: Zażółć gęślą jaźń.' }],
     };
@@ -132,7 +133,7 @@ describe('browserWritingRun (the writing help of the browser edition)', () => {
     );
     const res = await browserWritingRun(ARGS);
     expect(res).toMatchObject({ ok: false, result: '' });
-    expect(res.error).toMatch(/empty/i);
+    expect(res.error).toBe('empty_answer');
   });
 
   it('says it is not configured when no provider is chosen, and does not ask anything', async () => {
@@ -148,7 +149,144 @@ describe('browserWritingRun (the writing help of the browser edition)', () => {
   it('is an error while the notebook is not open', async () => {
     registerActiveBrowserClient(null);
     const res = await browserWritingRun(ARGS);
-    expect(res.ok).toBe(false);
-    expect(res.result).toBe('');
+    expect(res).toMatchObject({ ok: false, result: '', error: 'notebook_not_open' });
+  });
+
+  it('refuses nothing it cannot answer: a problem Rust finds in the answer is an error', async () => {
+    shell({ finishProblem: 'the answer or the text is too long (at most 100000 characters)' });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ choices: [{ message: { content: 'x' } }] }), { status: 200 }),
+    );
+    const res = await browserWritingRun(ARGS);
+    expect(res).toMatchObject({ ok: false, result: '' });
+    expect(res.error).toMatch(/too long/);
+  });
+
+  describe('what the provider says about how it stopped', () => {
+    const answer = (body: unknown) =>
+      vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+        new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      );
+
+    it.each([
+      ['an OpenAI-compatible refusal', { choices: [{ message: { content: '', refusal: 'Nie mogę.' }, finish_reason: 'stop' }] }],
+      ['a content filter', { choices: [{ message: { content: 'urwane' }, finish_reason: 'content_filter' }] }],
+    ])('takes %s as an error, not as an answer', async (_name, body) => {
+      const call = shell();
+      answer(body);
+      const res = await browserWritingRun(ARGS);
+      expect(res).toMatchObject({ ok: false, result: '', error: 'refused' });
+      // Nothing is cleaned or diffed for it.
+      expect(call).not.toHaveBeenCalledWith('writing.finish', expect.anything());
+    });
+
+    it('takes an Anthropic refusal as an error too', async () => {
+      saveBrowserAiConfig({
+        provider: 'anthropic',
+        baseUrl: 'https://api.anthropic.com',
+        model: 'claude-sonnet-4-5',
+        apiKey: 'sk-ant-test',
+        systemPrompt: '',
+      });
+      shell();
+      answer({ content: [{ text: '' }], stop_reason: 'refusal', model: 'claude-sonnet-4-5' });
+      expect(await browserWritingRun(ARGS)).toMatchObject({ ok: false, error: 'refused' });
+    });
+
+    it.each([
+      ['an OpenAI-compatible length', { choices: [{ message: { content: 'Początek odpowie' }, finish_reason: 'length' }] }],
+    ])('shows %s as an answer that was cut off', async (_name, body) => {
+      shell({ result: 'Początek odpowie' });
+      answer(body);
+      const res = await browserWritingRun(ARGS);
+      expect(res).toMatchObject({ ok: true, result: 'Początek odpowie', cutOff: true });
+    });
+
+    it('shows Anthropic max_tokens as cut off, and a whole answer without the note', async () => {
+      saveBrowserAiConfig({
+        provider: 'anthropic',
+        baseUrl: 'https://api.anthropic.com',
+        model: 'claude-sonnet-4-5',
+        apiKey: 'sk-ant-test',
+        systemPrompt: '',
+      });
+      shell();
+      answer({ content: [{ text: 'Urwane' }], stop_reason: 'max_tokens' });
+      expect(await browserWritingRun(ARGS)).toMatchObject({ ok: true, cutOff: true });
+      answer({ content: [{ text: 'Całe' }], stop_reason: 'end_turn' });
+      const whole = await browserWritingRun(ARGS);
+      expect(whole.ok).toBe(true);
+      expect(whole.cutOff).toBeUndefined();
+    });
+  });
+
+  describe('stopping and the time limit', () => {
+    it('hands the stop to the request: an aborted fetch is the code "aborted"', async () => {
+      shell();
+      const controller = new AbortController();
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(
+        (_url, init) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () =>
+              reject(new DOMException('The operation was aborted.', 'AbortError')),
+            );
+          }),
+      );
+      const pending = browserWritingRun(ARGS, controller.signal);
+      await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+      expect((fetchSpy.mock.calls[0]![1] as RequestInit).signal?.aborted).toBe(false);
+      controller.abort();
+      expect(await pending).toMatchObject({ ok: false, result: '', error: 'aborted' });
+      expect((fetchSpy.mock.calls[0]![1] as RequestInit).signal?.aborted).toBe(true);
+    });
+
+    it('a stop before the request starts ends it at once', async () => {
+      shell();
+      const controller = new AbortController();
+      controller.abort();
+      vi.spyOn(globalThis, 'fetch').mockImplementation(
+        (_url, init) =>
+          init?.signal?.aborted
+            ? Promise.reject(new DOMException('aborted', 'AbortError'))
+            : Promise.resolve(new Response('{}')),
+      );
+      expect(await browserWritingRun(ARGS, controller.signal)).toMatchObject({ error: 'aborted' });
+    });
+
+    it('gives up after the time limit with the code "timeout", not "aborted"', async () => {
+      vi.useFakeTimers();
+      try {
+        shell();
+        vi.spyOn(globalThis, 'fetch').mockImplementation(
+          (_url, init) =>
+            new Promise((_resolve, reject) => {
+              init?.signal?.addEventListener('abort', () =>
+                reject(new DOMException('The operation was aborted.', 'AbortError')),
+              );
+            }),
+        );
+        const pending = browserWritingRun(ARGS);
+        await vi.advanceTimersByTimeAsync(299_000);
+        let settled = false;
+        void pending.then(() => {
+          settled = true;
+        });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(settled).toBe(false);
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(await pending).toMatchObject({ ok: false, error: 'timeout' });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('the error codes of the browser edition are words of the interface, not English texts', async () => {
+      // No English sentence is returned for these: only codes (the window words them).
+      shell({ result: '   ' });
+      vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+        new Response(JSON.stringify({ choices: [{ message: { content: '' } }] }), { status: 200 }),
+      );
+      expect((await browserWritingRun(ARGS)).error).toBe('empty_answer');
+    });
   });
 });

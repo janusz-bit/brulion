@@ -6,8 +6,8 @@
 use brulion_ai::Request;
 use brulion_writing::{
     Action, Change, ChangeKind, Edit, Input, MAX_CONTEXT, MAX_TARGET_LANGUAGE, MAX_TEXT,
-    action_from, action_name, apply, clean, compose_instruction, diff, edit, preset_instruction,
-    presets, problem, request, translate_instruction,
+    action_from, action_name, apply, clean, compose_instruction, diff, edit, instruction_for,
+    preset_instruction, presets, problem, request, translate_instruction,
 };
 
 fn user_text(r: &Request) -> String {
@@ -1427,4 +1427,31 @@ fn continue_and_summarize_pass_the_users_words_on_marked_as_theirs() {
             "{action:?}"
         );
     }
+}
+
+#[test]
+fn a_comparison_too_big_to_multiply_is_not_made() {
+    // 300 000 words against 300 000 others: the product of the two lengths is far over what is
+    // compared (and would wrap a 32-bit `usize`); all removed, all added, at once.
+    let before = "a ".repeat(300_000);
+    let after = "b ".repeat(300_000);
+    let d = diff(&before, &after);
+    assert_eq!(d[0].kind, ChangeKind::Removed);
+    assert_eq!(d[1].kind, ChangeKind::Added);
+    assert_eq!(d.len(), 3);
+}
+
+#[test]
+fn only_a_rewrite_takes_the_preset_and_the_language() {
+    for action in [Action::Continue, Action::Summarize] {
+        assert_eq!(
+            instruction_for(action, "translate", "German", "  po niemiecku "),
+            "po niemiecku"
+        );
+        assert_eq!(instruction_for(action, "shorter", "", ""), "");
+    }
+    assert_eq!(
+        instruction_for(Action::Rewrite, "translate", "German", "x"),
+        "Translate it into German. The user also asks: x"
+    );
 }

@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AiWritingArgs, AiWritingResultDto } from '@/rpc';
 
-const nativeRun = vi.fn<(args: AiWritingArgs) => Promise<AiWritingResultDto>>();
+const nativeRun =
+  vi.fn<(args: AiWritingArgs, options?: { signal?: AbortSignal }) => Promise<AiWritingResultDto>>();
 let tauri = true;
 let wasm = false;
 
@@ -12,7 +13,8 @@ vi.mock('@/rpc', async (importOriginal) => {
     isTauriRuntime: () => tauri,
     isWasmRuntime: () => wasm,
     // Under the desktop app the command is the native one (mocked); elsewhere the real bridge runs.
-    aiWritingRun: (args: AiWritingArgs) => (tauri ? nativeRun(args) : actual.aiWritingRun(args)),
+    aiWritingRun: (args: AiWritingArgs, options?: { signal?: AbortSignal }) =>
+      tauri ? nativeRun(args, options) : actual.aiWritingRun(args, options),
   };
 });
 
@@ -54,6 +56,14 @@ describe('runWritingAssistant', () => {
     });
   });
 
+  it('hands the signal that stops the request on to the command', async () => {
+    const controller = new AbortController();
+    await useAppStore
+      .getState()
+      .runWritingAssistant({ action: 'rewrite', text: 'tekst', preset: 'shorter' }, { signal: controller.signal });
+    expect(nativeRun.mock.calls[0]![1]?.signal).toBe(controller.signal);
+  });
+
   it('does not build an English instruction of its own for a translation', async () => {
     await useAppStore.getState().runWritingAssistant({
       action: 'rewrite',
@@ -84,7 +94,8 @@ describe('runWritingAssistant', () => {
     ]) {
       const res = await useAppStore.getState().runWritingAssistant(payload);
       expect(res).toMatchObject({ ok: false, result: '', diff: [], model: '' });
-      expect(res.error).toMatch(/not available here/i);
+      // A code, not a text: the window words it in the interface's language.
+      expect(res.error).toBe('not_available');
     }
     expect(nativeRun).not.toHaveBeenCalled();
   });

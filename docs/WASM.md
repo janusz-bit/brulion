@@ -741,5 +741,10 @@ app") asks the AI provider chosen in Settings → AI from the page (`browserWrit
 built in Rust, not written again in TypeScript: `writing.request` returns the system text, the one
 user message and the token budget for a run (preset, target language, the user's words, the text and
 its context), and `writing.finish` cleans the provider's answer for the note and diffs it. Every
-failure — no provider, a provider error, an unreachable endpoint, an empty answer — comes back as an
-error; nothing is made up.
+failure — no provider, a provider error, an unreachable endpoint, a refusal, an empty answer — comes
+back as an error; nothing is made up. The request ends with the window's "Stop", Esc, closing or
+another block (an `AbortSignal` reaches `fetch`) and has a time limit of five minutes (the desktop
+app's); an answer the provider stopped at its length limit (`max_tokens`, `length`) is returned with
+`cutOff`, which the dialog shows as a note. `writing.finish` refuses an answer or a text over
+`brulion_writing::MAX_ANSWER` (100 000 characters), and `writing.request` builds no prompt for a
+request that cannot be sent.

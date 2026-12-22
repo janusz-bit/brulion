@@ -5305,6 +5305,40 @@ test('window.__BRULION_JS_ERRORS__ captures real uncaught errors and unhandled r
   }
 });
 
+/** Settings → AI: an OpenAI-compatible provider on a host that exists only for `page.route`. */
+async function configureWritingProvider(page) {
+  await page.keyboard.press('Escape');
+  const settingsDest = CORE_DESTINATIONS.find((d) => d.id === 'settings');
+  await navigateViaChrome(page, false, settingsDest);
+  const settingsView = page.getByTestId('settings-view');
+  await settingsView.getByTestId('settings-nav-ai').click();
+  await page.getByTestId('settings-ai-provider-openai').click();
+  await page.getByTestId('ai-base-url-input').fill('https://writer.e2e.test/v1');
+  await page.getByTestId('ai-model-input').fill('writer-e2e');
+  await page.getByTestId('ai-api-key-input').fill('sk-e2e-not-a-real-key');
+  await page.getByTestId('ai-save-btn').click();
+  await expect(page.getByTestId('ai-clear-api-key-btn')).toBeVisible();
+}
+
+/** A block of the seeded journal → its menu → the writing assistant. */
+async function openWritingDialogOnJournalBlock(page) {
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+k');
+  const palette = page.locator('input.palette-input');
+  await palette.fill('Dziennik');
+  await page.locator('.palette-list [role="option"]').filter({ hasText: 'Dziennik' }).first().click();
+  const journal = page.getByTestId('journal-view');
+  await expect(journal).toBeVisible();
+  // The start of the block, away from the link at its end.
+  await journal
+    .getByText('Poranny przegląd notatnika w przeglądarce')
+    .first()
+    .click({ button: 'right', position: { x: 24, y: 8 } });
+  await page.getByTestId('block-menu-ai-writing').click();
+  await expect(page.getByTestId('writing-dialog')).toBeVisible();
+  return journal;
+}
+
 test('writing help in the browser edition asks the AI provider with the prompt Rust builds, and shows its errors instead of making an answer up', async ({
   page,
 }, testInfo) => {
@@ -5349,34 +5383,9 @@ test('writing help in the browser edition asks the AI provider with the prompt R
   await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
   await waitForWasmAppBoot(page);
 
-  // Settings → AI: an OpenAI-compatible provider and a key (kept in this browser only).
-  const settingsDest = CORE_DESTINATIONS.find((d) => d.id === 'settings');
-  await navigateViaChrome(page, false, settingsDest);
-  const settingsView = page.getByTestId('settings-view');
-  await settingsView.getByTestId('settings-nav-ai').click();
-  await page.getByTestId('settings-ai-provider-openai').click();
-  await page.getByTestId('ai-base-url-input').fill('https://writer.e2e.test/v1');
-  await page.getByTestId('ai-model-input').fill('writer-e2e');
-  await page.getByTestId('ai-api-key-input').fill('sk-e2e-not-a-real-key');
-  await page.getByTestId('ai-save-btn').click();
-  await expect(page.getByTestId('ai-clear-api-key-btn')).toBeVisible();
-
-  // A block of the seeded journal → its menu → the writing assistant.
-  await page.keyboard.press('Escape');
-  await page.keyboard.press('Control+k');
-  const palette = page.locator('input.palette-input');
-  await palette.fill('Dziennik');
-  await page.locator('.palette-list [role="option"]').filter({ hasText: 'Dziennik' }).first().click();
-  const journal = page.getByTestId('journal-view');
-  await expect(journal).toBeVisible();
-  // The start of the block, away from the link at its end.
-  await journal
-    .getByText('Poranny przegląd notatnika w przeglądarce')
-    .first()
-    .click({ button: 'right', position: { x: 24, y: 8 } });
-  await page.getByTestId('block-menu-ai-writing').click();
+  await configureWritingProvider(page);
+  const journal = await openWritingDialogOnJournalBlock(page);
   const dialog = page.getByTestId('writing-dialog');
-  await expect(dialog).toBeVisible();
 
   // Translate into German, with the user's own words: the request holds both.
   await page.getByTestId('writing-preset-translate').click();
@@ -5415,4 +5424,58 @@ test('writing help in the browser edition asks the AI provider with the prompt R
   await expect(journal).toContainText('Willkommen bei Brulion');
   // The provider's 500 is logged by the browser as a failed resource: caused on purpose.
   errors.assertClean([/Failed to load resource.*500/]);
+});
+
+test('writing help in the browser edition: Esc stops the request at the provider, and the answer that comes later is dropped', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name === 'mobile', 'the block menu is opened by right click');
+  const errors = attachErrorCollectors(page);
+  const cors = {
+    'access-control-allow-origin': '*',
+    'access-control-allow-headers': '*',
+    'access-control-allow-methods': 'POST, OPTIONS',
+  };
+  let release;
+  const held = new Promise((resolve) => {
+    release = resolve;
+  });
+  let started = 0;
+  await page.route('https://writer.e2e.test/**', async (route) => {
+    if (route.request().method() === 'OPTIONS') {
+      await route.fulfill({ status: 204, headers: cors });
+      return;
+    }
+    started += 1;
+    await held;
+    await route.fulfill({
+      status: 200,
+      headers: { ...cors, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'writer-e2e', choices: [{ message: { content: 'Spóźniona odpowiedź.' } }] }),
+    }).catch(() => {});
+  });
+  // The page's own fetch ends when the request is aborted: the browser reports it as failed.
+  const failed = [];
+  page.on('requestfailed', (request) => {
+    if (request.url().startsWith('https://writer.e2e.test/')) failed.push(request.failure()?.errorText ?? '');
+  });
+
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+  await configureWritingProvider(page);
+  await openWritingDialogOnJournalBlock(page);
+
+  await page.getByTestId('writing-preset-shorter').click();
+  await expect.poll(() => started).toBe(1);
+  await expect(page.getByTestId('writing-cancel')).toHaveText('Zatrzymaj');
+  // Esc stops the answer that is coming and ends its request.
+  await page.keyboard.press('Escape');
+  await expect.poll(() => failed.length).toBeGreaterThan(0);
+  expect(failed[0]).toMatch(/ABORTED/i);
+  await expect(page.getByTestId('writing-cancel')).toHaveText('Anuluj');
+  release();
+  await page.waitForTimeout(300);
+  await expect(page.getByTestId('writing-replace')).toBeDisabled();
+  await expect(page.getByTestId('writing-dialog')).not.toContainText('Spóźniona odpowiedź.');
+  errors.assertClean([/Failed to load resource|ERR_ABORTED/]);
 });

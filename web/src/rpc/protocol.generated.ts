@@ -4826,6 +4826,11 @@ export interface WritingDiffResult {
 /** The model's answer as it goes into the note, and what it changes in the text. */
 export interface WritingFinishResult {
   diff: WritingDiffChangeDto[];
+  /**
+   * Why the answer is not taken ("" when it is): the answer or the text is longer than
+   * `brulion_writing::MAX_ANSWER`.
+   */
+  problem: string;
   result: string;
 }
 
@@ -4843,10 +4848,14 @@ export interface WritingPresetsResult {
 /** The request for the model that a [`WritingRunParams`] makes. */
 export interface WritingRequestResult {
   effort: string;
+  /** The answer's token budget: at most 16000 (`brulion_writing::request`). */
   maxTokens: number;
   /** The one user message: the task, the user's own words, the note's text in its tags. */
   message: string;
-  /** Why nothing can be sent ("" when it can): no text, a text too long, nothing to do. */
+  /**
+   * Why nothing can be sent ("" when it can): no text, a text too long, nothing to do. Then the
+   * other fields are empty: no prompt is built for a request that is not sent.
+   */
   problem: string;
   system: string;
 }

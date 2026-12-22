@@ -9997,6 +9997,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const p = params as RpcParams<'writing.finish'>;
         const result = (p.answer ?? '').trim();
         return reply<'writing.finish'>({
+          problem: '',
           result,
           diff: result ? [{ kind: 'added', text: result }] : [],
         });

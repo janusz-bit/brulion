@@ -5,7 +5,9 @@ import { useI18n } from '@/i18n/useI18n';
 import {
   isTauriRuntime,
   isWasmRuntime,
+  isWritingErrorCode,
   type AiWritingMode,
+  type WritingErrorCode,
   type WritingDiffChangeDto,
 } from '@/rpc';
 import { isAiConfigConfigured, useAppStore } from '@/store/appStore';
@@ -41,6 +43,10 @@ export function WritingDialog() {
   const [viewMode, setViewMode] = useState<'diff' | 'result'>('diff');
   const [status, setStatus] = useState<'idle' | 'streaming' | 'done' | 'error'>('idle');
   const [resultText, setResultText] = useState('');
+  // What made the suggestion: "Replace" and "Insert below" and the preview follow it, not the
+  // action chosen since.
+  const [resultMode, setResultMode] = useState<AiWritingMode>('rewrite');
+  const [cutOff, setCutOff] = useState(false);
   const [changes, setChanges] = useState<WritingDiffChangeDto[]>([]);
   const [errorMessage, setErrorMessage] = useState('');
   const [liveAnnounce, setLiveAnnounce] = useState('');
@@ -49,6 +55,7 @@ export function WritingDialog() {
   const retryBtnRef = useRef<HTMLButtonElement | null>(null);
   const instructionRef = useRef<HTMLTextAreaElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
 
   const open = Boolean(writingDialog?.open);
@@ -66,7 +73,18 @@ export function WritingDialog() {
     void loadAiConfig().catch(() => {});
   }, [open, aiConfigHydrated, aiConfigLoading, loadAiConfig]);
 
+  // Ends the request in flight (the browser edition's) — a stop, a close, another block.
+  const abortRequest = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+  };
+  useEffect(() => abortRequest, []);
+
+  // Every opening of the dialog starts from nothing: `writingDialog` is a new object for each
+  // (another block with the very same text included), so neither a running answer nor a
+  // suggestion goes over to it.
   useEffect(() => {
+    abortRequest();
     if (!open) {
       generations.invalidate();
       return;
@@ -78,11 +96,13 @@ export function WritingDialog() {
     setViewMode('diff');
     setStatus('idle');
     setResultText('');
+    setResultMode('rewrite');
+    setCutOff(false);
     setChanges([]);
     setErrorMessage('');
     setLiveAnnounce('');
     setConfirmDiscard(false);
-  }, [generations, open, sourceText]);
+  }, [generations, open, writingDialog]);
 
   // After an error the retry button takes the focus. It is disabled while the answer streams, so
   // the focus is asked for once the error is on screen and the button is enabled again.
@@ -125,32 +145,44 @@ export function WritingDialog() {
     const activeMode = overrideMode ?? mode;
     const activePreset = overridePreset !== undefined ? overridePreset : preset;
     const ticket = generations.begin();
+    abortRequest();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setStatus('streaming');
     setConfirmDiscard(false);
     setErrorMessage('');
     setLiveAnnounce('');
 
     try {
-      const response = await runWritingAssistant({
-        action: activeMode,
-        text: sourceText,
-        page: writingDialog.pageContext,
-        preset: activeMode === 'rewrite' && activePreset ? activePreset : undefined,
-        instruction: instruction.trim() || undefined,
-        targetLanguage: activePreset === 'translate' ? targetLanguage : undefined,
-        inline: writingDialog.scope === 'selection',
-      });
+      const response = await runWritingAssistant(
+        {
+          action: activeMode,
+          text: sourceText,
+          page: writingDialog.pageContext,
+          preset: activeMode === 'rewrite' && activePreset ? activePreset : undefined,
+          instruction: instruction.trim() || undefined,
+          targetLanguage: activePreset === 'translate' ? targetLanguage : undefined,
+          inline: writingDialog.scope === 'selection',
+        },
+        { signal: controller.signal },
+      );
       if (!ticket.isCurrent()) return;
       if (!response.ok) {
         setStatus('error');
         setErrorMessage(
           !response.configured || response.error === 'not_configured'
             ? t('writingNotConfigured')
-            : t('writingErrorGeneric', { message: response.error ?? '' }),
+            : t('writingErrorGeneric', {
+                message: isWritingErrorCode(response.error)
+                  ? errorCodeText(response.error)
+                  : (response.error ?? ''),
+              }),
         );
         return;
       }
       setResultText(response.result);
+      setResultMode(activeMode);
+      setCutOff(Boolean(response.cutOff));
       setChanges(response.diff);
       setStatus('done');
       setLiveAnnounce(t('writingDoneAnnounce'));
@@ -164,6 +196,7 @@ export function WritingDialog() {
 
   const handleStop = () => {
     generations.invalidate();
+    abortRequest();
     setStatus(resultText ? 'done' : 'idle');
     // What was pressed (a style, "Generate") is disabled or gone now and the focus fell to
     // <body>: bring it back to the instruction field unless it is still inside the dialog.
@@ -173,6 +206,27 @@ export function WritingDialog() {
         instructionRef.current?.focus();
       }
     });
+  };
+
+  const errorCodeText = (code: WritingErrorCode): string => {
+    switch (code) {
+      case 'not_configured':
+        return t('writingNotConfigured');
+      case 'not_available':
+        return t('writingErrNotAvailable');
+      case 'notebook_not_open':
+        return t('writingErrNotebookNotOpen');
+      case 'provider_no_answer':
+        return t('writingErrProviderNoAnswer');
+      case 'empty_answer':
+        return t('writingErrEmptyAnswer');
+      case 'refused':
+        return t('writingErrRefused');
+      case 'timeout':
+        return t('writingErrTimeout');
+      case 'aborted':
+        return t('writingErrAborted');
+    }
   };
 
   const handleOpenAiSettings = () => {
@@ -201,7 +255,15 @@ export function WritingDialog() {
 
   // A suggestion can be used while no run is coming — also beside the error of a later run.
   const hasResult = status !== 'streaming' && resultText.length > 0;
-  const showDiffToggle = mode !== 'summarize' && hasResult && status === 'done';
+  const showDiffToggle = resultMode !== 'summarize' && hasResult && status === 'done';
+
+  // What a continuation is: the text kept and the fragment after it (a model that repeats the
+  // text gives it back whole: then only what follows it is the fragment).
+  const fragment =
+    resultMode === 'continue' && resultText.startsWith(sourceText)
+      ? resultText.slice(sourceText.length)
+      : resultText;
+  const continued = `${sourceText}${/\s$/.test(sourceText) || /^\s/.test(fragment) ? '' : ' '}${fragment}`;
 
   return (
     <Modal
@@ -425,17 +487,15 @@ export function WritingDialog() {
                   <div className="writing-dialog__preview-content">
                     <span className="writing-dialog__caret" aria-hidden="true" />
                   </div>
-                ) : mode === 'summarize' || viewMode === 'result' ? (
+                ) : resultMode === 'summarize' || viewMode === 'result' ? (
                   <div className="writing-dialog__preview-content">{resultText}</div>
-                ) : mode === 'continue' ? (
+                ) : resultMode === 'continue' ? (
                   <div className="writing-dialog__preview-content">
                     <span className="writing-diff__same writing-diff__same--muted" data-testid="writing-diff-same">
                       {sourceText}
                     </span>
                     <ins className="writing-diff__add" data-testid="writing-diff-add">
-                      {resultText.startsWith(sourceText)
-                        ? resultText.slice(sourceText.length)
-                        : ` ${resultText}`}
+                      {continued.slice(sourceText.length)}
                     </ins>
                   </div>
                 ) : (
@@ -463,6 +523,11 @@ export function WritingDialog() {
                     })}
                   </div>
                 )}
+                {status === 'done' && cutOff ? (
+                  <div className="writing-dialog__hint" data-testid="writing-cut-off">
+                    {t('writingCutOff')}
+                  </div>
+                ) : null}
               </div>
             </>
           )}
@@ -524,7 +589,10 @@ export function WritingDialog() {
                     disabled={!hasResult}
                     data-testid="writing-insert-below"
                     onClick={() => {
-                      writingDialog.onApplyInsertBelow?.(resultText);
+                      // A continuation goes in as the fragment alone, a summary and a rewrite as they are.
+                      writingDialog.onApplyInsertBelow?.(
+                        resultMode === 'continue' ? fragment.trim() : resultText,
+                      );
                       closeWritingDialog();
                     }}
                   >
@@ -533,10 +601,12 @@ export function WritingDialog() {
                   <Button
                     variant="primary"
                     size="sm"
-                    disabled={!hasResult}
+                    // A summary is no replacement for the text it sums up: only "Insert below".
+                    disabled={!hasResult || resultMode === 'summarize'}
                     data-testid="writing-replace"
                     onClick={() => {
-                      writingDialog.onApplyReplace?.(resultText);
+                      // A continuation keeps the text and adds the fragment after it.
+                      writingDialog.onApplyReplace?.(resultMode === 'continue' ? continued : resultText);
                       closeWritingDialog();
                     }}
                   >

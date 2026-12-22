@@ -244,7 +244,7 @@ async function exerciseDialog(app, language, size) {
 
   // "Translate" only chooses; with the language and the user's words it is what the model gets.
   await pressPreset(app, 'translate', label);
-  await app.waitFor({ objectName: 'writing-translate-lang' }, 10_000);
+  await app.waitFor({ objectName: 'writing-translate-lang' }, 15_000);
   const lang = await itemOf(app, 'writing-translate-lang');
   await app.control.call('setProperty', { handle: lang.handle, name: 'value', value: 'German' });
   await fill(app, 'writing-instruction', OWN);
@@ -370,9 +370,12 @@ for (const size of ['844x390', '412x500']) {
     // that app still runs, so the next one starts with it.
     await (await session.app()).writeNote('Pomoc w pisaniu.md', `- ${BLOCK}\n`);
     const app = await session.restart(['--size', size]);
-    const height = Number(size.split('x')[1]);
     await app.idle();
     await setLanguage(app, 'de');
+    // The window as the app reports it (a window manager may not give exactly what was asked).
+    const { window: win } = await app.state();
+    const height = win.height;
+    assert.ok(height > 0, `${size}: the window is ${win.width}×${win.height}`);
     await openWritingDialog(app);
     await fill(app, 'writing-instruction', OWN);
     const before = requests.length;

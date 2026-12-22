@@ -392,6 +392,10 @@ export interface AiSendArgs {
   system?: string;
   /** The browser edition only: the answer's token budget (0 or none: the provider's default). */
   maxTokens?: number;
+  /** The browser edition only: ends the request (a stopped or closed writing help). */
+  signal?: AbortSignal;
+  /** The browser edition only: how long the request may take, in ms (none: no limit). */
+  timeoutMs?: number;
 }
 
 export interface AiSendResult {
@@ -401,6 +405,9 @@ export interface AiSendResult {
   inputTokens: number;
   outputTokens: number;
   error?: string;
+  /** The browser edition only: why the provider stopped — `length` (cut off at its limit),
+   *  `refused` (declined), `stop` (whole), `other`. */
+  finishReason?: 'stop' | 'length' | 'refused' | 'other';
 }
 
 export const DEFAULT_AI_CONFIG: AiConfigDto = {
@@ -7490,15 +7497,44 @@ export interface AiWritingResultDto {
   result: string;
   diff: AiWritingDiffChunkDto[];
   model: string;
+  /** Why it failed: a code of [`WRITING_ERROR_CODES`] (the window words it in the interface's
+   *  language), or the provider's own message. */
   error?: string;
+  /** The model stopped at its length limit: the text may be incomplete. */
+  cutOff?: boolean;
 }
 
-export async function aiWritingRun(args: AiWritingArgs): Promise<AiWritingResultDto> {
+/** The errors of the writing help that are codes, not texts: the dialog words each in the
+ *  interface's language (`writingError_<code>`). */
+export const WRITING_ERROR_CODES = [
+  'not_configured',
+  'not_available',
+  'notebook_not_open',
+  'provider_no_answer',
+  'empty_answer',
+  'refused',
+  'timeout',
+  'aborted',
+] as const;
+export type WritingErrorCode = (typeof WRITING_ERROR_CODES)[number];
+
+export function isWritingErrorCode(error: string | undefined): error is WritingErrorCode {
+  return (WRITING_ERROR_CODES as readonly string[]).includes(error ?? '');
+}
+
+/**
+ * Runs the writing help. `options.signal` ends the request in the browser edition; the desktop
+ * app's command runs to its end (its stop is the window's: the answer is dropped when it comes).
+ */
+export async function aiWritingRun(
+  args: AiWritingArgs,
+  options?: { signal?: AbortSignal },
+): Promise<AiWritingResultDto> {
   if (!isTauriRuntime()) {
     if (isWasmRuntime()) {
       // The browser edition asks the provider itself, with the prompt Rust builds
       // (`writing.request`, `writing.finish`: `brulion-writing`, as the desktop app's command).
-      return (await loadBrowserParity()).browserWritingRun(args);
+      return (await loadBrowserParity()).browserWritingRun(args, options?.signal);
     }
     // Neither the desktop app nor the browser edition: nothing here can ask a model, and nothing
     // may look as if it had.
@@ -7508,7 +7544,7 @@ export async function aiWritingRun(args: AiWritingArgs): Promise<AiWritingResult
       result: '',
       diff: [],
       model: '',
-      error: 'Writing help is not available here: it needs the desktop app or the browser edition.',
+      error: 'not_available',
     };
   }
   return invoke<AiWritingResultDto>('ai_writing_run', { args });

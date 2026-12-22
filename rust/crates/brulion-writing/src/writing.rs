@@ -105,6 +105,28 @@ pub fn compose_instruction(preset: &str, target_language: &str, instruction: &st
     }
 }
 
+/// What the model is told for `action`: for a rewrite the preset, its target language and the
+/// user's words together ([`compose_instruction`]); Continue and Summarize take the user's words
+/// alone — a preset or language passed along is no part of them, and [`request`] marks the words
+/// as the user's once.
+pub fn instruction_for(
+    action: Action,
+    preset: &str,
+    target_language: &str,
+    instruction: &str,
+) -> String {
+    if action == Action::Rewrite {
+        compose_instruction(preset, target_language, instruction)
+    } else {
+        instruction.trim().to_owned()
+    }
+}
+
+/// The most characters (UTF-16 units) of a model's answer, or of the text it is compared with,
+/// that [`clean`] and [`diff`] take from a shell that sends them in (the answer's token budget
+/// is at most 16000).
+pub const MAX_ANSWER: usize = 100_000;
+
 /// The most characters (UTF-16 units) of a selection sent (a script's `brulion.ai` may send more;
 /// the editor keeps a request a model on the device can still read).
 pub const MAX_TEXT: usize = 20000;
