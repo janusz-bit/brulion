@@ -159,7 +159,7 @@ use crate::protocol::{
     VaultConfigPatch, VaultCreateParams, VaultDeleteParams, VaultDeleteResult, VaultDocsResult,
     VaultOpenDocsParams, VaultOpenParams, VaultStatus, VimFeedParams, VimResetParams,
     WidgetsApplyInboxParams, WidgetsSnapshotParams, WorkspacesSaveParams, WritingDiffParams,
-    normalize_background_check_minutes,
+    WritingRunParams, normalize_background_check_minutes,
 };
 use crate::rich_blocks::{RichBlocksContext, compute_page_rich_blocks};
 use crate::security::{
@@ -4095,6 +4095,19 @@ impl AppShell {
                     method,
                     crate::spell_writing::compute_writing_diff(&p),
                 )
+            }
+            "writing.request" => {
+                let p: WritingRunParams =
+                    parse_params::<rpc_method::WritingRequest>(method, params)?;
+                reply::<rpc_method::WritingRequest>(
+                    method,
+                    crate::spell_writing::writing_request(&p),
+                )
+            }
+            "writing.finish" => {
+                let p: WritingRunParams =
+                    parse_params::<rpc_method::WritingFinish>(method, params)?;
+                reply::<rpc_method::WritingFinish>(method, crate::spell_writing::writing_finish(&p))
             }
             "editor.blockRefs" => {
                 let p: EditorBlocksParams =
