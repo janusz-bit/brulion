@@ -57,6 +57,22 @@ export async function until(check, what, ms = 15_000) {
   }
 }
 
+/** Ends a process that does not go by itself, by force after 5 s, and lets go of its output. */
+async function endProcess(child) {
+  if (child.exitCode === null && child.signalCode === null) {
+    const gone = new Promise((resolve) => child.once('exit', resolve));
+    child.kill();
+    const left = await Promise.race([gone.then(() => true), deadline(5_000).then(() => false)]);
+    if (!left) {
+      child.kill('SIGKILL');
+      await Promise.race([gone, deadline(5_000)]);
+    }
+  }
+  // A process of its own that outlives it (the WebView's) would hold the pipes open.
+  child.stdout.destroy();
+  child.stderr.destroy();
+}
+
 function removeFolder(folder) {
   for (let attempt = 0; attempt < 5; attempt += 1) {
     try {
@@ -181,7 +197,7 @@ export class App {
    * to run outside scripts/desktop-test.sh: the window would open on the user's own screen and
    * the app would talk to their session.
    */
-  static async start(profile, args = []) {
+  static async start(profile, args = [], { answersWithin = 60_000 } = {}) {
     if (process.platform === 'linux' && process.env.BRULION_E2E_DISPLAY !== process.env.DISPLAY) {
       throw new Error('Run these tests through scripts/desktop-test.sh (a display of their own)');
     }
@@ -206,6 +222,7 @@ export class App {
     });
 
     let control;
+    let app;
     try {
       control = await until(
         async () => {
@@ -224,18 +241,20 @@ export class App {
         'the app listens for control requests',
         90_000,
       );
+      app = new App(profile, child, control, output);
+      // The page is up once `state` holds what the window shows …
+      await until(async () => (await app.state()).window, 'the window answers', answersWithin);
+      // … and acts on what it is told once it has loaded its notebook, which `idle` waits for: an
+      // `open` sent before that is answered by the shell but dropped by the page, which stays on
+      // the journal (on Windows the window can answer before the page is ready).
+      await app.idle(answersWithin);
+      return app;
     } catch (err) {
-      child.kill();
+      // Nobody else can stop this app, and with it running the test process would never end.
+      control?.close();
+      await endProcess(child);
       throw new Error(`${err.message}\n--- the app's output ---\n${output.join('')}`);
     }
-    const app = new App(profile, child, control, output);
-    // The page is up once `state` holds what the window shows …
-    await until(async () => (await app.state()).window, 'the window answers', 60_000);
-    // … and acts on what it is told once it has loaded its notebook, which `idle` waits for: an
-    // `open` sent before that is answered by the shell but dropped by the page, which stays on
-    // the journal (on Windows the window can answer before the page is ready).
-    await app.idle(60_000);
-    return app;
   }
 
   state() {
@@ -396,11 +415,7 @@ export class App {
       }
       const left = await Promise.race([gone.then(() => true), deadline(10_000).then(() => false)]);
       if (!left) {
-        this.child.kill();
-        await Promise.race([gone, deadline(5_000)]);
-        if (this.running) {
-          this.child.kill('SIGKILL');
-        }
+        await endProcess(this.child);
       }
     }
     this.control.close();
