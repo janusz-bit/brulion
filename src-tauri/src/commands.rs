@@ -36,6 +36,19 @@ pub async fn rpc<R: Runtime>(
     let app_for_work = app.clone();
     let params = params.unwrap_or(serde_json::Value::Null);
 
+    // Hunspell's search for corrections runs without holding the backend (it has no events and
+    // no host effects): see `spell_suggest_without_holding`.
+    if method == "spell.suggest" {
+        return tauri::async_runtime::spawn_blocking(move || {
+            let state = app_for_work
+                .try_state::<Mutex<AppBackend>>()
+                .ok_or_else(|| RpcError::internal("Backend state is not initialized"))?;
+            crate::backend::spell_suggest_without_holding(&state, params)
+        })
+        .await
+        .map_err(|e| RpcError::internal(format!("RPC worker task failed: {e}")))?;
+    }
+
     // Release any OS directory watch before permanently deleting a notebook folder (especially
     // important on Windows where an open watch handle can block `remove_dir_all`).
     let pre_stopped_root = if method == "vault.delete"

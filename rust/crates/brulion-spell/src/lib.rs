@@ -5,7 +5,7 @@
 //! | Module | C++ header | Holds |
 //! |---|---|---|
 //! | [`words`] | `spellwords.h` | [`find_words`] / [`word_at`] ([`WordSpan`]): the words of one line of Markdown worth checking; [`checked_text`], [`normalized_word`], [`hyphen_parts`] |
-//! | [`checker`] | `spellchecker.h` | [`SpellBackend`], [`WordListBackend`], [`SpellChecker`] (several languages at once, the personal word list and the ignored words, hyphenated words, "np."), [`matches_word_list`], [`edit_distance`] |
+//! | [`checker`] | `spellchecker.h` | [`SpellBackend`], [`WordListBackend`], [`SpellChecker`] (several languages at once, the personal word list and the ignored words, hyphenated words, "np."), [`WordList`] (a personal list normalised once), [`matches_word_list`], [`edit_distance`] |
 //! | [`languages`] | `languages.h` | [`resolve_languages`], [`primary_language`] |
 //! | [`encoding`] | `dictencoding.h` | [`encode_dictionary_text`] / [`decode_dictionary_text`] / [`is_known_dictionary_encoding`]: UTF-8, ISO8859-1, -2, -15 |
 //!
@@ -44,7 +44,9 @@ pub mod languages;
 mod qchar;
 pub mod words;
 
-pub use checker::{SpellBackend, SpellChecker, WordListBackend, edit_distance, matches_word_list};
+pub use checker::{
+    SpellBackend, SpellChecker, WordList, WordListBackend, edit_distance, matches_word_list,
+};
 pub use dictionaries::{
     BUNDLED_DICTIONARY_FOLDER, BUNDLED_ONLY_ENV, SpellDictionary, bundled_dictionary_dirs,
     dictionary_dirs, expand_libreoffice_extension_dirs, find_dictionaries, system_dictionary_dirs,

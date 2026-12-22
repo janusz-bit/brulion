@@ -1734,6 +1734,11 @@ export interface AppState {
   loadSpellConfig: () => Promise<SpellConfigResult | null>;
   setSpellConfig: (patch: SpellSetConfigParams) => Promise<SpellConfigResult | null>;
   checkSpelling: (text: string, languages?: string[]) => Promise<SpellCheckResult | null>;
+  /**
+   * Up to five corrections of `word` (`spell.suggest`, in the spelling languages), for the
+   * spelling popover; empty with spell checking off. Rejects when they could not be asked for.
+   */
+  suggestSpelling: (word: string) => Promise<string[]>;
   addSpellWord: (word: string) => Promise<SpellConfigResult | null>;
   ignoreSpellWord: (word: string) => Promise<SpellConfigResult | null>;
   loadWritingPresets: () => Promise<WritingPresetDto[]>;
@@ -9799,6 +9804,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     } catch {
       return null;
     }
+  },
+
+  suggestSpelling: async (word) => {
+    const { client, spellEnabled } = get();
+    if (!client) throw new Error('No backend to ask for spelling suggestions');
+    if (!spellEnabled || !word.trim()) return [];
+    const res = await client.call('spell.suggest', { word });
+    return res.suggestions;
   },
 
   addSpellWord: async (word) => {

@@ -201,6 +201,33 @@ fn personal_list_replaced() {
 }
 
 #[test]
+fn a_normalised_personal_list_matches_as_the_words_do_and_is_shared() {
+    // Decomposed "ż" (z + U+0307) and padding: normalised once, as `set_personal_words` does.
+    let list = WordList::new(&["  Kowalski ", "zaz\u{307}ółć", "", "Kowalski"]);
+    assert_eq!(list.len(), 2);
+    assert!(!list.is_empty());
+    assert!(WordList::default().is_empty());
+    for (word, expected) in [
+        ("Kowalski", true),
+        ("KOWALSKI", true),
+        ("kowalski", false),
+        ("Zażółć", true),
+        ("ZAŻÓŁĆ", true),
+        ("zażółć", true),
+        ("xyzzy", false),
+    ] {
+        let mut by_list = SpellChecker::new();
+        by_list.set_backends(backends(true, true));
+        by_list.set_personal_list(list.clone());
+        let mut by_words = SpellChecker::new();
+        by_words.set_backends(backends(true, true));
+        by_words.set_personal_words(&["  Kowalski ", "zaz\u{307}ółć", "", "Kowalski"]);
+        assert_eq!(by_list.is_correct(word), expected, "{word}");
+        assert_eq!(by_words.is_correct(word), expected, "{word}");
+    }
+}
+
+#[test]
 fn batches() {
     let pl = Rc::new(RefCell::new(Counts::default()));
     let en = Rc::new(RefCell::new(Counts::default()));
