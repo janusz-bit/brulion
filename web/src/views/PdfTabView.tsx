@@ -13,6 +13,7 @@ import {
   type PdfOutlineEntryDto,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { getPdfCiteDraft, setPdfCiteDraft } from '@/shell/sessionDrafts';
 import { PdfViewer } from '@/views/m10a/pdf/PdfViewer';
 
 const EMPTY_OUTLINE: PdfOutlineEntryDto[] = [];
@@ -55,10 +56,17 @@ export function PdfTabView() {
   const [pageNumber, setPageNumber] = useState<number>(initialTarget.page ?? 1);
   const [zoom, setZoom] = useState<number | 'fit-width'>(100);
   const [copiedLink, setCopiedLink] = useState(false);
-  const [citeExcerpt, setCiteExcerpt] = useState('');
+  const citeDraftKey = `${vaultPath ?? ''}\u0000${selectedPath}`;
+  const [shownCiteKey, setShownCiteKey] = useState(citeDraftKey);
+  const [citeExcerpt, setCiteExcerpt] = useState(() => getPdfCiteDraft(vaultPath, selectedPath));
   const [citing, setCiting] = useState(false);
   const [pdfInfo, setPdfInfo] = useState<PdfInspectResultDto | null>(null);
   const prevVaultPathRef = useRef<string | undefined>(vaultPath);
+
+  if (shownCiteKey !== citeDraftKey) {
+    setShownCiteKey(citeDraftKey);
+    setCiteExcerpt(getPdfCiteDraft(vaultPath, selectedPath));
+  }
 
   useEffect(() => {
     if (activeTab?.target.filePath) {
@@ -159,6 +167,7 @@ export function PdfTabView() {
         });
       }
       setCiteExcerpt('');
+      setPdfCiteDraft(vaultPath, selectedPath, '');
       pushToast({
         id: `pdf-cite-${Date.now()}`,
         message: t('pdfCitedToast'),
@@ -220,7 +229,11 @@ export function PdfTabView() {
             placeholder={t('pdfCitePlaceholder')}
             value={citeExcerpt}
             disabled={citing}
-            onChange={(e) => setCiteExcerpt(e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value;
+              setCiteExcerpt(next);
+              setPdfCiteDraft(vaultPath, selectedPath, next);
+            }}
           />
           <Button
             type="submit"

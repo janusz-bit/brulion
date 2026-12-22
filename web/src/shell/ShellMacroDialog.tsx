@@ -15,6 +15,7 @@ import { useI18n } from '@/i18n/useI18n';
 import type { UserMacroEntry } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { InlineConfirm } from '@/views/SettingsM7Primitives';
+import { DiscardConfirm, useDiscardConfirm } from './useDiscardConfirm';
 
 const TEMPLATE_VARS: Array<{ token: string; key: 'date' | 'time' | 'title' | 'arg1' | 'args' | 'selection' }> = [
   { token: '{{date}}', key: 'date' },
@@ -92,7 +93,6 @@ export function ShellMacroDialog({
   const [body, setBody] = useState('');
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [confirmDiscard, setConfirmDiscard] = useState(false);
 
   const templateRef = useRef<HTMLTextAreaElement | null>(null);
   const cancelActionRef = useRef<HTMLButtonElement | null>(null);
@@ -105,7 +105,6 @@ export function ShellMacroDialog({
     if (!dialog || dialog.mode !== 'manage') return;
     setQuery(dialog.initialQuery ?? '');
     setConfirmDelete(false);
-    setConfirmDiscard(false);
     const current = useAppStore.getState().userMacros;
     const initial =
       (dialog.initialMacroId
@@ -184,6 +183,14 @@ export function ShellMacroDialog({
     );
   }, [isReadOnly, creatingNew, selectedMacro, name, description, body]);
 
+  const discard = useDiscardConfirm({
+    dirty: isDirty,
+    open: Boolean(dialog && dialog.mode === 'manage'),
+    busy: saving,
+    fallbackFocusRef: templateRef,
+    onDiscard: closeMacroDialog,
+  });
+
   const selectMacro = (m: UserMacroEntry) => {
     setSelectedId(m.id);
     setCreatingNew(false);
@@ -191,7 +198,7 @@ export function ShellMacroDialog({
     setDescription(m.description);
     setBody(m.body);
     setConfirmDelete(false);
-    setConfirmDiscard(false);
+    discard.reset();
     setMobilePane('editor');
   };
 
@@ -202,7 +209,7 @@ export function ShellMacroDialog({
     setDescription(seed?.description ?? '');
     setBody(seed?.body ?? '');
     setConfirmDelete(false);
-    setConfirmDiscard(false);
+    discard.reset();
     setMobilePane('editor');
   };
 
@@ -270,13 +277,7 @@ export function ShellMacroDialog({
     }
   };
 
-  const requestCloseManage = () => {
-    if (isDirty && !confirmDiscard) {
-      setConfirmDiscard(true);
-      return;
-    }
-    closeMacroDialog();
-  };
+  const requestCloseManage = discard.requestClose;
 
   const handleInsert = () => {
     const trig = selectedMacro?.trigger || computedTrigger;
@@ -455,13 +456,7 @@ export function ShellMacroDialog({
     <Modal
       open
       onClose={requestCloseManage}
-      onEscape={() => {
-        if (isDirty && !confirmDiscard) {
-          setConfirmDiscard(true);
-          return true;
-        }
-        return false;
-      }}
+      onEscape={discard.handleEscape}
       ariaLabel={t('userMacroDialogTitle')}
       className="m9b-macros"
     >
@@ -681,13 +676,13 @@ export function ShellMacroDialog({
         </div>
 
         <div className="m9b-modal-foot">
-          {confirmDiscard ? (
-            <InlineConfirm
-              prompt={t('userMacroDiscard')}
-              confirmLabel={t('userMacroDiscardBtn')}
-              cancelLabel={t('userMacroKeepEditing')}
-              onConfirm={closeMacroDialog}
-              onCancel={() => setConfirmDiscard(false)}
+          {discard.confirming ? (
+            <DiscardConfirm
+              discard={discard}
+              busy={saving}
+              testId="macro-discard-confirm"
+              confirmTestId="macro-discard-btn"
+              keepTestId="macro-discard-keep"
             />
           ) : confirmDelete && selectedMacro ? (
             <InlineConfirm

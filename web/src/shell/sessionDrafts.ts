@@ -1,0 +1,572 @@
+import type { DrawingElementDto } from '@/rpc';
+import type { InkBackdrop, InkPaper } from '@/views/m10a/ink/InkControls';
+
+export interface CommentTargetDraft {
+  editorBlockId: string | null;
+  blockId: string | null;
+}
+
+export interface PageCommentDraft {
+  author: string;
+  quote: string;
+  body: string;
+  selectionTarget: CommentTargetDraft | null;
+  filterTargetDismissed: boolean;
+  replyingToId: string | null;
+  replyBody: string;
+  /**
+   * True only when decrypted secret content of this note (an unlocked encrypted note or unlocked
+   * inline encrypted spans) was present in memory while the draft existed (R5).
+   */
+  touchedUnlockedSecret?: boolean;
+}
+
+export interface PdfNoteCardDraft {
+  id?: string;
+  page: number;
+  anchor: { x: number; y: number };
+  quote?: string;
+  text: string;
+  color: 'yellow' | 'green' | 'blue' | 'pink';
+  open: boolean;
+}
+
+export interface PdfAttachmentAnnotationDraft {
+  author: string;
+  text: string;
+}
+
+export interface DrawingBaselineSnapshot {
+  width: number;
+  height: number;
+  elements: DrawingElementDto[];
+  paper: InkPaper;
+  paperSpacing: number;
+  backdropKey: string;
+  /** `null` on an unsaved blank board whose backing still follows the app theme. */
+  darkBacking: boolean | null;
+}
+
+/**
+ * A drawing board's unsaved work, kept while the app runs. The open board writes its entry on
+ * every change that leaves it unsaved and deletes it when it is clean again, so putting a board
+ * aside is no act at all; Save (once it answered) and Discard are the only two acts that end it,
+ * and a lock drops it while it holds a secret.
+ */
+export interface DrawingDraft {
+  draftId: string;
+  vaultPath: string;
+  /** When the work last changed. */
+  changedAtMs: number;
+  /** The drawing file the board was opened on (`null` for a new drawing). */
+  activeDrawingPath: string | null;
+  /** The note the board was opened for, and whether saving puts the drawing into it. */
+  insertTargetPageId: string | null;
+  insertIntoNote: boolean;
+  /** Drawn for a note whose secret was unlocked: a lock of that note drops it. */
+  secret: boolean;
+  filePath: string;
+  format: 'svg' | 'excalidraw';
+  width: number;
+  height: number;
+  darkBacking: boolean;
+  paper: InkPaper;
+  paperSpacing: number;
+  backdrop: InkBackdrop | null;
+  history: DrawingElementDto[][];
+  historyIndex: number;
+  textDraft: string;
+  zoom: number;
+  pan: { x: number; y: number };
+  /** What the work is compared with to tell whether it is unsaved. */
+  baseline: DrawingBaselineSnapshot;
+  /** The file the baseline came from or went to (`null` before any read or save), and the
+   * baseline as that file holds it, to notice a change made to it elsewhere. */
+  diskPath: string | null;
+  diskBaseline: DrawingBaselineSnapshot | null;
+}
+
+const PDF_ANCHOR_TOLERANCE = 0.03;
+
+const commentDrafts = new Map<string, PageCommentDraft>();
+const pdfNoteCardDrafts = new Map<string, PdfNoteCardDraft[]>();
+const pdfCiteDrafts = new Map<string, string>();
+const pdfAttachmentDrafts = new Map<string, PdfAttachmentAnnotationDraft>();
+/** Every drawing board's unsaved work, by draft id. */
+const drawingDrafts = new Map<string, DrawingDraft>();
+let drawingDraftSeq = 0;
+
+function scopedKey(vaultPath: string | null | undefined, targetId: string): string {
+  return `${vaultPath ?? ''}\u0000${targetId}`;
+}
+
+function splitScopedKey(fullKey: string): { vaultPath: string; targetId: string } {
+  const sep = fullKey.indexOf('\u0000');
+  if (sep < 0) return { vaultPath: '', targetId: fullKey };
+  return {
+    vaultPath: fullKey.slice(0, sep),
+    targetId: fullKey.slice(sep + 1),
+  };
+}
+
+// ---- Fast reference-first drawing scene equality (N7 & disk-change detection) -------------------
+
+export function areDrawingElementsEqual(a: DrawingElementDto, b: DrawingElementDto): boolean {
+  if (a === b) return true;
+  if (
+    a.id !== b.id ||
+    a.kind !== b.kind ||
+    a.x !== b.x ||
+    a.y !== b.y ||
+    a.width !== b.width ||
+    a.height !== b.height ||
+    (a.rotation ?? 0) !== (b.rotation ?? 0) ||
+    (a.roundness ?? 0) !== (b.roundness ?? 0) ||
+    a.strokeColor !== b.strokeColor ||
+    (a.fillColor ?? '') !== (b.fillColor ?? '') ||
+    a.strokeWidth !== b.strokeWidth ||
+    (a.strokeDash ?? 'solid') !== (b.strokeDash ?? 'solid') ||
+    (a.opacity ?? 100) !== (b.opacity ?? 100) ||
+    Boolean(a.highlighter) !== Boolean(b.highlighter) ||
+    (a.text ?? '') !== (b.text ?? '') ||
+    (a.fontSize ?? 0) !== (b.fontSize ?? 0) ||
+    (a.groupId ?? '') !== (b.groupId ?? '') ||
+    (a.fileId ?? '') !== (b.fileId ?? '') ||
+    (a.svgPath ?? '') !== (b.svgPath ?? '') ||
+    (a.startArrowhead ?? '') !== (b.startArrowhead ?? '') ||
+    (a.endArrowhead ?? '') !== (b.endArrowhead ?? '')
+  ) {
+    return false;
+  }
+  const ag = a.groupIds;
+  const bg = b.groupIds;
+  if (ag !== bg) {
+    const agLen = ag?.length ?? 0;
+    const bgLen = bg?.length ?? 0;
+    if (agLen !== bgLen) return false;
+    for (let i = 0; i < agLen; i++) {
+      if (ag![i] !== bg![i]) return false;
+    }
+  }
+  const ap = a.points;
+  const bp = b.points;
+  if (ap === bp) return true;
+  if (ap.length !== bp.length) return false;
+  for (let i = 0; i < ap.length; i++) {
+    const pa = ap[i]!;
+    const pb = bp[i]!;
+    if (pa === pb) continue;
+    if (pa.x !== pb.x || pa.y !== pb.y || (pa.pressure ?? 0.5) !== (pb.pressure ?? 0.5)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function areDrawingElementListsEqual(
+  a: readonly DrawingElementDto[],
+  b: readonly DrawingElementDto[],
+): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (!areDrawingElementsEqual(a[i]!, b[i]!)) return false;
+  }
+  return true;
+}
+
+export function areDrawingBaselinesEqual(
+  a: DrawingBaselineSnapshot,
+  b: DrawingBaselineSnapshot,
+): boolean {
+  if (a === b) return true;
+  return (
+    a.width === b.width &&
+    a.height === b.height &&
+    a.paper === b.paper &&
+    a.paperSpacing === b.paperSpacing &&
+    a.backdropKey === b.backdropKey &&
+    a.darkBacking === b.darkBacking &&
+    areDrawingElementListsEqual(a.elements, b.elements)
+  );
+}
+
+// ---- Inspector page / block comments ------------------------------------------------------------
+
+export function hasNonEmptyCommentDraft(draft: PageCommentDraft | null | undefined): boolean {
+  if (!draft) return false;
+  return (
+    draft.body.trim().length > 0 ||
+    draft.quote.trim().length > 0 ||
+    draft.replyBody.trim().length > 0
+  );
+}
+
+export function getPageCommentDraft(
+  vaultPath: string | null | undefined,
+  pageId: string | null | undefined,
+): PageCommentDraft | null {
+  if (!pageId) return null;
+  return commentDrafts.get(scopedKey(vaultPath, pageId)) ?? null;
+}
+
+export function setPageCommentDraft(
+  vaultPath: string | null | undefined,
+  pageId: string | null | undefined,
+  draft: PageCommentDraft,
+): void {
+  if (!pageId) return;
+  const key = scopedKey(vaultPath, pageId);
+  if (
+    !draft.author.trim() &&
+    !draft.quote.trim() &&
+    !draft.body.trim() &&
+    !draft.replyBody.trim() &&
+    !draft.selectionTarget
+  ) {
+    commentDrafts.delete(key);
+    return;
+  }
+  const prev = commentDrafts.get(key);
+  commentDrafts.set(key, {
+    ...draft,
+    touchedUnlockedSecret: Boolean(draft.touchedUnlockedSecret || prev?.touchedUnlockedSecret),
+  });
+}
+
+export function clearPageCommentDraft(
+  vaultPath: string | null | undefined,
+  pageId: string | null | undefined,
+): void {
+  if (!pageId) return;
+  commentDrafts.delete(scopedKey(vaultPath, pageId));
+}
+
+export function renamePageCommentDraft(
+  vaultPath: string | null | undefined,
+  fromPageId: string,
+  toPageId: string,
+): void {
+  if (!fromPageId || !toPageId || fromPageId === toPageId) return;
+  const fromKey = scopedKey(vaultPath, fromPageId);
+  const existing = commentDrafts.get(fromKey);
+  if (!existing) return;
+  commentDrafts.delete(fromKey);
+  commentDrafts.set(scopedKey(vaultPath, toPageId), existing);
+}
+
+// ---- PDF sticky-note cards (`PdfViewer`, per page + anchor) -------------------------------------
+
+function pdfAnchorsMatch(a: { x: number; y: number }, b: { x: number; y: number }): boolean {
+  return Math.hypot(a.x - b.x, a.y - b.y) <= PDF_ANCHOR_TOLERANCE;
+}
+
+export function getOpenPdfNoteCardDraft(
+  vaultPath: string | null | undefined,
+  filePath: string | null | undefined,
+): PdfNoteCardDraft | null {
+  if (!filePath) return null;
+  const list = pdfNoteCardDrafts.get(scopedKey(vaultPath, filePath));
+  if (!list) return null;
+  return list.find((d) => d.open && d.text.trim().length > 0) ?? null;
+}
+
+export function findPdfNoteCardDraftAt(
+  vaultPath: string | null | undefined,
+  filePath: string | null | undefined,
+  page: number,
+  anchor: { x: number; y: number },
+  quote?: string,
+): PdfNoteCardDraft | null {
+  if (!filePath) return null;
+  const list = pdfNoteCardDrafts.get(scopedKey(vaultPath, filePath));
+  if (!list) return null;
+  for (const draft of list) {
+    if (draft.id || draft.text.trim().length === 0) continue;
+    if (draft.page !== page || !pdfAnchorsMatch(draft.anchor, anchor)) continue;
+    // A draft tied to passage X never leaks into passage Y, nor attaches its quote unseen to a plain page click.
+    if (quote !== undefined) {
+      if ((draft.quote ?? '') !== quote) continue;
+    } else if (draft.quote) {
+      continue;
+    }
+    return draft;
+  }
+  return null;
+}
+
+export function upsertPdfNoteCardDraft(
+  vaultPath: string | null | undefined,
+  filePath: string | null | undefined,
+  draft: PdfNoteCardDraft,
+): void {
+  if (!filePath) return;
+  const key = scopedKey(vaultPath, filePath);
+  const existing = pdfNoteCardDrafts.get(key) ?? [];
+  const matchesSlot = (d: PdfNoteCardDraft) =>
+    d.page === draft.page &&
+    pdfAnchorsMatch(d.anchor, draft.anchor) &&
+    (d.quote ?? '') === (draft.quote ?? '');
+
+  if (draft.text.trim().length === 0) {
+    const filtered = existing.filter((d) => !matchesSlot(d));
+    if (filtered.length === 0) {
+      pdfNoteCardDrafts.delete(key);
+    } else {
+      pdfNoteCardDrafts.set(key, filtered);
+    }
+    return;
+  }
+
+  let replaced = false;
+  const next = existing.map((d) => {
+    if (matchesSlot(d)) {
+      replaced = true;
+      return draft;
+    }
+    return draft.open ? { ...d, open: false } : d;
+  });
+  if (!replaced) {
+    next.push(draft);
+  }
+  pdfNoteCardDrafts.set(key, next);
+}
+
+export function removePdfNoteCardDraftAt(
+  vaultPath: string | null | undefined,
+  filePath: string | null | undefined,
+  target: Pick<PdfNoteCardDraft, 'page' | 'anchor' | 'quote'>,
+): void {
+  if (!filePath) return;
+  const key = scopedKey(vaultPath, filePath);
+  const existing = pdfNoteCardDrafts.get(key);
+  if (!existing) return;
+  const filtered = existing.filter(
+    (d) =>
+      !(
+        d.page === target.page &&
+        pdfAnchorsMatch(d.anchor, target.anchor) &&
+        (d.quote ?? '') === (target.quote ?? '')
+      ),
+  );
+  if (filtered.length === 0) {
+    pdfNoteCardDrafts.delete(key);
+  } else {
+    pdfNoteCardDrafts.set(key, filtered);
+  }
+}
+
+// ---- PDF cite / note bar (`PdfTabView`) ---------------------------------------------------------
+
+export function getPdfCiteDraft(
+  vaultPath: string | null | undefined,
+  filePath: string | null | undefined,
+): string {
+  if (!filePath) return '';
+  return pdfCiteDrafts.get(scopedKey(vaultPath, filePath)) ?? '';
+}
+
+export function setPdfCiteDraft(
+  vaultPath: string | null | undefined,
+  filePath: string | null | undefined,
+  text: string,
+): void {
+  if (!filePath) return;
+  const key = scopedKey(vaultPath, filePath);
+  if (!text.trim()) {
+    pdfCiteDrafts.delete(key);
+    return;
+  }
+  pdfCiteDrafts.set(key, text);
+}
+
+// ---- PDF annotation note form (`AttachmentsView`) -----------------------------------------------
+
+export function getPdfAttachmentAnnotationDraft(
+  vaultPath: string | null | undefined,
+  filePath: string | null | undefined,
+): PdfAttachmentAnnotationDraft | null {
+  if (!filePath) return null;
+  return pdfAttachmentDrafts.get(scopedKey(vaultPath, filePath)) ?? null;
+}
+
+export function setPdfAttachmentAnnotationDraft(
+  vaultPath: string | null | undefined,
+  filePath: string | null | undefined,
+  draft: PdfAttachmentAnnotationDraft,
+): void {
+  if (!filePath) return;
+  const key = scopedKey(vaultPath, filePath);
+  if (!draft.author.trim() && !draft.text.trim()) {
+    pdfAttachmentDrafts.delete(key);
+    return;
+  }
+  pdfAttachmentDrafts.set(key, draft);
+}
+
+export function clearPdfAttachmentAnnotationDraft(
+  vaultPath: string | null | undefined,
+  filePath: string | null | undefined,
+): void {
+  if (!filePath) return;
+  pdfAttachmentDrafts.delete(scopedKey(vaultPath, filePath));
+}
+
+// ---- Drawing boards: one map of drafts by id ----------------------------------------------------
+
+export function allocateDrawingDraftId(): string {
+  drawingDraftSeq += 1;
+  return `drawing-draft-${drawingDraftSeq}`;
+}
+
+export function drawingBackdropKey(backdrop: InkBackdrop | null): string {
+  return backdrop
+    ? `${backdrop.path}\u0000${backdrop.page}\u0000${backdrop.opacity}\u0000${backdrop.visible}`
+    : '';
+}
+
+/** Whether a board's work differs from its baseline (the canvas size is not the user's to change). */
+export function isDrawingWorkDirty(
+  work: {
+    elements: readonly DrawingElementDto[];
+    textDraft: string;
+    paper: InkPaper;
+    paperSpacing: number;
+    backdrop: InkBackdrop | null;
+    darkBacking: boolean;
+  },
+  baseline: DrawingBaselineSnapshot,
+): boolean {
+  if (work.textDraft.trim().length > 0) return true;
+  if (work.paper !== baseline.paper || work.paperSpacing !== baseline.paperSpacing) return true;
+  if (drawingBackdropKey(work.backdrop) !== baseline.backdropKey) return true;
+  if (baseline.darkBacking !== null && work.darkBacking !== baseline.darkBacking) return true;
+  return !areDrawingElementListsEqual(work.elements, baseline.elements);
+}
+
+export function getDrawingDraft(draftId: string | null | undefined): DrawingDraft | null {
+  return draftId ? (drawingDrafts.get(draftId) ?? null) : null;
+}
+
+/**
+ * Writes a board's unsaved work, stamped with the time of this change. What was once drawn for a
+ * note whose secret was open stays a secret, also after "Insert into note" is unticked.
+ */
+export function putDrawingDraft(draft: Omit<DrawingDraft, 'changedAtMs'>): void {
+  const prev = drawingDrafts.get(draft.draftId);
+  drawingDrafts.set(draft.draftId, {
+    ...draft,
+    secret: draft.secret || Boolean(prev?.secret),
+    changedAtMs: Date.now(),
+  });
+}
+
+export function deleteDrawingDraft(draftId: string | null | undefined): void {
+  if (draftId) drawingDrafts.delete(draftId);
+}
+
+/** A notebook's drawing drafts, the last changed first. */
+export function listDrawingDrafts(vaultPath: string | null | undefined): DrawingDraft[] {
+  const vault = vaultPath ?? '';
+  return [...drawingDrafts.values()]
+    .filter((draft) => draft.vaultPath === vault)
+    .sort((a, b) => b.changedAtMs - a.changedAtMs);
+}
+
+/** The draft a board opened on this file, or for this note as a new drawing. */
+export function findDrawingDraftFor(
+  vaultPath: string | null | undefined,
+  path: string | null,
+  pageId: string | null,
+): DrawingDraft | null {
+  if (!path && !pageId) return null;
+  return (
+    listDrawingDrafts(vaultPath).find((draft) =>
+      path
+        ? draft.activeDrawingPath === path || draft.diskPath === path
+        : draft.activeDrawingPath === null && draft.insertTargetPageId === pageId,
+    ) ?? null
+  );
+}
+
+/**
+ * A save of `draftId` answered with what it wrote. A draft that holds just that is done; one that
+ * changed while the save ran keeps its work and takes what was saved as its baseline.
+ */
+export function settleSavedDrawingDraft(
+  draftId: string,
+  saved: { baseline: DrawingBaselineSnapshot; diskBaseline: DrawingBaselineSnapshot; diskPath: string },
+): void {
+  const draft = drawingDrafts.get(draftId);
+  if (!draft) return;
+  const next: DrawingDraft = {
+    ...draft,
+    filePath: saved.diskPath,
+    diskPath: saved.diskPath,
+    baseline: saved.baseline,
+    diskBaseline: saved.diskBaseline,
+  };
+  const elements = next.history[next.historyIndex] ?? [];
+  if (isDrawingWorkDirty({ ...next, elements }, next.baseline)) {
+    drawingDrafts.set(draftId, next);
+  } else {
+    drawingDrafts.delete(draftId);
+  }
+}
+
+export function renameDrawingDraftTarget(
+  vaultPath: string | null | undefined,
+  fromPageId: string,
+  toPageId: string,
+): void {
+  if (!fromPageId || !toPageId || fromPageId === toPageId) return;
+  for (const draft of drawingDrafts.values()) {
+    if (draft.vaultPath === (vaultPath ?? '') && draft.insertTargetPageId === fromPageId) {
+      drawingDrafts.set(draft.draftId, { ...draft, insertTargetPageId: toPageId });
+    }
+  }
+}
+
+// ---- Locks and notebooks ------------------------------------------------------------------------
+
+/**
+ * Drops the work that holds an unlocked secret: every such draft in every notebook when the
+ * session's keys are gone (`note` omitted), or one note's in its notebook. Answers the ids of the
+ * drawing drafts dropped. Plain notes and files keep theirs.
+ */
+export function forgetSecretSessionDrafts(note?: { vaultPath: string; pageId: string }): Set<string> {
+  const applies = (vaultPath: string, pageId: string | null) =>
+    !note || (note.vaultPath === vaultPath && note.pageId === pageId);
+  for (const [key, draft] of commentDrafts) {
+    const { vaultPath, targetId } = splitScopedKey(key);
+    if (draft.touchedUnlockedSecret && applies(vaultPath, targetId)) commentDrafts.delete(key);
+  }
+  const dropped = new Set<string>();
+  for (const draft of drawingDrafts.values()) {
+    if (draft.secret && applies(draft.vaultPath, draft.insertTargetPageId)) {
+      drawingDrafts.delete(draft.draftId);
+      dropped.add(draft.draftId);
+    }
+  }
+  return dropped;
+}
+
+/** Drops everything kept for a notebook that was deleted, or made anew at its path. */
+export function forgetNotebookSessionDrafts(vaultPath: string): void {
+  for (const map of [commentDrafts, pdfNoteCardDrafts, pdfCiteDrafts, pdfAttachmentDrafts]) {
+    for (const key of map.keys()) {
+      if (splitScopedKey(key).vaultPath === vaultPath) map.delete(key);
+    }
+  }
+  for (const draft of drawingDrafts.values()) {
+    if (draft.vaultPath === vaultPath) drawingDrafts.delete(draft.draftId);
+  }
+}
+
+export function clearAllSessionDrafts(): void {
+  commentDrafts.clear();
+  pdfNoteCardDrafts.clear();
+  pdfCiteDrafts.clear();
+  pdfAttachmentDrafts.clear();
+  drawingDrafts.clear();
+}

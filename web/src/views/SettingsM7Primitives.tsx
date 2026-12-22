@@ -332,6 +332,7 @@ export function InlineConfirm({
   confirmTestId,
   cancelTestId,
   busy = false,
+  className = '',
 }: {
   prompt: string;
   confirmLabel: string;
@@ -342,6 +343,7 @@ export function InlineConfirm({
   confirmTestId?: string;
   cancelTestId?: string;
   busy?: boolean;
+  className?: string;
 }) {
   const { t } = useI18n();
   const cancelRef = useRef<HTMLButtonElement | null>(null);
@@ -361,7 +363,7 @@ export function InlineConfirm({
   return (
     <div
       role="presentation"
-      className="sp-confirm"
+      className={`sp-confirm ${className}`.trim()}
       data-testid={testId}
       onKeyDown={handleKeyDown}
     >

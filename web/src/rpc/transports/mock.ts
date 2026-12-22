@@ -1419,6 +1419,21 @@ const JOURNAL_TAB_TITLE: Record<UiLanguage, string> = {
   de: 'Tagebuch',
 };
 
+/**
+ * What a locked shell answers (`is_rpc_allowed_while_locked` in the shell's `shell.rs`), besides
+ * `widgets.snapshot` when its locked form is asked for.
+ */
+const ANSWERED_WHILE_LOCKED: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>([
+  'lock.status',
+  'lock.unlock',
+  'lock.lock',
+  'lock.activity',
+  'app.bootstrap',
+  'theme.getCssVariables',
+  'settings.get',
+  'vault.status',
+]);
+
 export function createMockTransport(options: MockTransportOptions = {}): RpcTransport {
   const listeners = new Set<(event: ShellEvent) => void>();
 
@@ -4534,6 +4549,14 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     // that method's generated result type, then handed back as the generic `RpcResult<M>`.
     const reply = <K extends RpcMethodName>(value: RpcResult<K>): RpcResult<M> =>
       value as unknown as RpcResult<M>;
+    const lockedWidgets =
+      method === 'widgets.snapshot' && (params as RpcParams<'widgets.snapshot'>).locked === true;
+    if (isLocked && !lockedWidgets && !ANSWERED_WHILE_LOCKED.has(method)) {
+      throw new RpcCallError(
+        'Application is locked. Unlock before accessing vault data or changing settings.',
+        'locked',
+      );
+    }
     switch (method) {
       case 'app.bootstrap': {
         const result: RpcResult<'app.bootstrap'> = {
@@ -9980,6 +10003,32 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           if (p.after) changes.push({ kind: 'added', text: p.after });
         }
         return reply<'writing.diff'>({ changes });
+      }
+
+      case 'writing.request': {
+        // The mock has no prompt builder (it lives in Rust, `brulion-writing`): it names the
+        // one problem a request can have and hands the text on, so nothing here looks like a
+        // model's work.
+        const p = params as RpcParams<'writing.request'>;
+        return reply<'writing.request'>({
+          problem: (p.text ?? '').trim() ? '' : 'there is no text to work on',
+          system: 'mock transport: no writing prompt',
+          message: p.text ?? '',
+          maxTokens: 1000,
+          effort: 'low',
+        });
+      }
+
+      case 'writing.finish': {
+        const p = params as RpcParams<'writing.finish'>;
+        const result = (p.answer ?? '').trim();
+        const text = p.text ?? '';
+        return reply<'writing.finish'>({
+          problem: '',
+          result,
+          replacement: p.action === 'continue' && result ? `${text} ${result}` : result || text,
+          diff: result ? [{ kind: 'added', text: result }] : [],
+        });
       }
 
       case 'editor.blockRefs': {

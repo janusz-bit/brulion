@@ -56,6 +56,77 @@ pub fn preset_instruction(preset: &str) -> String {
     .to_string()
 }
 
+/// What follows the user's own words in a request, so the model can tell them from the note's text.
+const USER_ASKS: &str = "The user also asks:";
+
+/// The longest target language [`translate_instruction`] keeps, in characters.
+pub const MAX_TARGET_LANGUAGE: usize = 40;
+
+/// "Translate it into German." for a target language such as "German"; "" when `language` holds
+/// no name. The name comes from a window's list, but the command takes any text, so it is cut to
+/// one line of letters, digits, spaces and `-'().` (at most [`MAX_TARGET_LANGUAGE`] characters):
+/// a language field is not a second place for an instruction.
+pub fn translate_instruction(language: &str) -> String {
+    let kept: String = language
+        .chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '\'' | '(' | ')' | '.'))
+        .collect();
+    let name: String = brulion_qt::simplified(&kept)
+        .chars()
+        .take(MAX_TARGET_LANGUAGE)
+        .collect();
+    let name = name.trim();
+    if name.is_empty() {
+        String::new()
+    } else {
+        format!("Translate it into {name}.")
+    }
+}
+
+/// What a rewrite is told, from the three things a window collects: a preset (one of
+/// [`presets`], or `"translate"` with its `target_language`), and the user's own `instruction`.
+/// All that are given reach the model: the preset's sentence first, then the user's words
+/// marked as theirs ("The user also asks: …"); the user's words alone, as they are, when there is
+/// no preset (or an unknown one, or `"translate"` without a language); the preset alone when
+/// there are none. "" when nothing is given ([`problem`] then asks for an instruction).
+pub fn compose_instruction(preset: &str, target_language: &str, instruction: &str) -> String {
+    let preset = preset.trim();
+    let from_preset = if preset == "translate" {
+        translate_instruction(target_language)
+    } else {
+        preset_instruction(preset)
+    };
+    let own = instruction.trim();
+    match (from_preset.is_empty(), own.is_empty()) {
+        (true, _) => own.to_owned(),
+        (false, true) => from_preset,
+        (false, false) => format!("{from_preset} {USER_ASKS} {own}"),
+    }
+}
+
+/// What the model is told for `action`: for a rewrite the preset, its target language and the
+/// user's words together ([`compose_instruction`]); Continue and Summarize take the user's words
+/// alone — a preset or language passed along is no part of them, and [`request`] marks the words
+/// as the user's once.
+pub fn instruction_for(
+    action: Action,
+    preset: &str,
+    target_language: &str,
+    instruction: &str,
+) -> String {
+    if action == Action::Rewrite {
+        compose_instruction(preset, target_language, instruction)
+    } else {
+        instruction.trim().to_owned()
+    }
+}
+
+/// The most characters (UTF-16 units) of a model's answer, or of the text it is compared with,
+/// that [`clean`] and [`diff`] take from a shell that sends them in (the answer's token budget
+/// is at most 16000).
+pub const MAX_ANSWER: usize = 100_000;
+
 /// The most characters (UTF-16 units) of a selection sent (a script's `brulion.ai` may send more;
 /// the editor keeps a request a model on the device can still read).
 pub const MAX_TEXT: usize = 20000;
@@ -169,6 +240,17 @@ fn starts_block(s: &str) -> bool {
     BLOCK_START.is_match(s)
 }
 
+/// `task`, then the user's own words when there are any, marked as theirs (the dialog lets one
+/// type an instruction for Continue and Summarize too).
+fn with_user_words(task: &str, instruction: &str) -> String {
+    let own = instruction.trim();
+    if own.is_empty() {
+        task.to_owned()
+    } else {
+        format!("{task} {USER_ASKS} {own}")
+    }
+}
+
 /// The request for the model: a system text that says to give back the new text alone, keeping
 /// the note's Markdown (links, tags, tasks, dates, reminders, the list's structure) and its
 /// language; the instruction, the page's name, the context and the text in one user message.
@@ -186,17 +268,17 @@ pub fn request(input: &Input) -> Request {
             "Rewrite the text below: {}",
             input.instruction.trim()
         )),
-        Action::Continue => parts.push(
+        Action::Continue => parts.push(with_user_words(
             "Continue the text below where it ends: write what comes next — a sentence or two, or the next \
 items when it ends in a list —, in its language, tone and format. Reply with the continuation \
-alone, without repeating the text."
-                .to_string(),
-        ),
-        Action::Summarize => parts.push(
+alone, without repeating the text.",
+            &input.instruction,
+        )),
+        Action::Summarize => parts.push(with_user_words(
             "Sum the text below up in a short paragraph (at most three sentences), in its language. Reply \
-with the summary alone."
-                .to_string(),
-        ),
+with the summary alone.",
+            &input.instruction,
+        )),
     }
     if !input.page.trim().is_empty() {
         parts.push(format!("The note: {}", input.page.trim()));
@@ -424,9 +506,52 @@ fn leading_breaks(s: &str) -> usize {
     n
 }
 
+/// The text that "Replace" writes in place of `text` — the block's, or the selection's — for the
+/// cleaned `result`, worked out by the rules of [`edit`] so that no caller joins by hand:
+/// Rewrite and Summarize — in place of the text, the whitespace around it kept; Continue — the
+/// text with the continuation after it, on a line of its own when it starts a list item, after a
+/// space as the text wants (none before `, ` or `.`). The blanks a selection ends in go behind the
+/// continuation, not between it and the text; a text that ends in a line break is continued on the
+/// next line and ends in that line break again, so that what follows the selection is not drawn
+/// into it. An empty `result` changes nothing.
+pub fn replacement(text: &str, result: &str, action: Action) -> String {
+    match action {
+        Action::Continue => {
+            let body = text.trim_end().len();
+            // (Of the whole text, so that the line ending is the note's.)
+            let continued = |at: usize| apply(text, &edit(text, at, at, result, Action::Continue));
+            match text[body..].find(['\r', '\n']) {
+                _ if result.trim().is_empty() => text.to_string(),
+                Some(i) if body > 0 => continued(text.len()) + &text[body + i..],
+                None if body > 0 => continued(body),
+                _ => continued(text.len()),
+            }
+        }
+        Action::Rewrite | Action::Summarize => {
+            apply(text, &edit(text, 0, text.len(), result, Action::Rewrite))
+        }
+    }
+}
+
+/// The line breaks a text needs after the last line of `before` to be read as text: one after a
+/// line of a code fence (on that line it would undo the fence), two after a table row (the line
+/// right under a table is one more row in GFM), none after any other line.
+fn breaks_after(before: &str) -> usize {
+    let line = before.rsplit(['\n', '\r']).next().unwrap_or_default();
+    let line = line.trim();
+    let backticks = line.starts_with("```") && !line.trim_start_matches('`').contains('`');
+    if backticks || line.starts_with("~~~") {
+        1
+    } else if line.len() > 1 && line.starts_with('|') && line.ends_with('|') {
+        2
+    } else {
+        0
+    }
+}
+
 /// Where `result` goes in `text` whose `from..to` (byte offsets) was sent: Rewrite — in place of
 /// it, the whitespace around the selection kept; Continue — at `to`, after a space or a line
-/// break as the text there wants; Summarize — after `to` as a paragraph of its own (a blank line
+/// break as the text there wants ([`breaks_after`]); Summarize — after `to` as a paragraph of its own (a blank line
 /// before it, and after it when text follows). Positions are clamped to the text. The line breaks
 /// put in follow the note's own (CRLF, a lone CR or LF: [`line_ending`]), the answer's too; a
 /// position between a CRLF's `\r` and `\n` moves before the `\r`.
@@ -467,11 +592,18 @@ pub fn edit(text: &str, from: usize, to: usize, result: &str, action: Action) ->
             }
             let before = &text[..to];
             let rest = &text[to..];
+            let at_line_end = rest
+                .split(['\n', '\r'])
+                .next()
+                .is_some_and(|line| line.trim().is_empty());
+            let breaks = if at_line_end { breaks_after(before) } else { 0 };
             let mut out = String::new();
             if before.is_empty() || before.ends_with(['\n', '\r']) {
                 // (Its own line already.)
             } else if starts_block(&inserted) {
                 out.push_str(eol);
+            } else if breaks > 0 {
+                out.push_str(&eol.repeat(breaks));
             } else if before
                 .chars()
                 .next_back()
