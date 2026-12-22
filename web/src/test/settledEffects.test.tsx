@@ -1,4 +1,4 @@
-import { fireEvent, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -9,7 +9,7 @@ function setActEnvironment(on: boolean) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = on;
 }
 
-/** Listens for keys from an effect, as the calendar and the command palette do. */
+/** Listens for keys from an effect, as the calendar does. */
 function LateView() {
   const [keys, setKeys] = useState('');
   useLayoutEffect(() => {
@@ -27,6 +27,7 @@ function LateView() {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   setActEnvironment(false);
   root?.unmount();
@@ -55,4 +56,31 @@ it('a query that waits answers only when what it has found listens', async () =>
   fireEvent.keyDown(window, { key: 'ż' });
 
   expect(view).toHaveTextContent('ż');
+});
+
+it('queries that wait at the same time all answer', async () => {
+  render(
+    <>
+      <p data-testid="one">ą</p>
+      <p data-testid="two">ę</p>
+    </>,
+  );
+  const [one, two] = await Promise.all([screen.findByTestId('one'), screen.findByTestId('two')]);
+  expect([one.textContent, two.textContent]).toEqual(['ą', 'ę']);
+});
+
+it('a query inside act() answers, though React runs nothing until act() ends', async () => {
+  render(<p data-testid="one">ą</p>);
+  let found: HTMLElement | null = null;
+  await act(async () => {
+    found = await screen.findByTestId('one');
+  });
+  expect(found).toHaveTextContent('ą');
+});
+
+it('a query under fake timers answers after one turn of them', async () => {
+  vi.useFakeTimers();
+  const answer = waitFor(() => 'ż');
+  await vi.advanceTimersByTimeAsync(0);
+  await expect(answer).resolves.toBe('ż');
 });

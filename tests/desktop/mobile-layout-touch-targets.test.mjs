@@ -222,15 +222,22 @@ async function verifyPhoneGeometryAndTargets(app, expectedWidth) {
       item.objectName === 'calendar-week-overflow-chip' ||
       (/^calendar-(day|merged)-entry$/.test(item.objectName) && /\b(09:00|11:00|14:00|14:30)\b/.test(item.text)),
   );
-  // Failed once on Windows with every 09:00 entry missing (2026-12-22): the file and all that is
-  // drawn say whether the note, its index or the layout lost them.
-  const journal = path.join(await app.vault(), 'journals', `${await app.today()}.md`);
-  assert.ok(
-    timed.some((item) => item.objectName === 'calendar-week-overflow-chip') && timed.length >= 5,
-    `${expectedWidth}px Calendar Week: the seeded reminders and "+N" are drawn: ${JSON.stringify(
-      weekButtons.map((i) => [i.objectName, i.text, i.geometry]),
-    )}; the journal's file: ${fs.existsSync(journal) ? fs.readFileSync(journal, 'utf8') : 'none'}`,
-  );
+  if (
+    !timed.some((item) => item.objectName === 'calendar-week-overflow-chip') ||
+    timed.length < 5
+  ) {
+    // Failed once on Windows with every 09:00 entry missing (2026-12-22): the files and all that
+    // is drawn say whether the note, its index or the layout lost them.
+    const journals = path.join(await app.vault(), 'journals');
+    const files = fs
+      .readdirSync(journals)
+      .map((name) => [name, fs.readFileSync(path.join(journals, name), 'utf8')]);
+    assert.fail(
+      `${expectedWidth}px Calendar Week: the seeded reminders and "+N" are not all drawn: ${JSON.stringify(
+        weekButtons.map((i) => [i.objectName, i.text, i.geometry]),
+      )}; journals: ${JSON.stringify(files)}`,
+    );
+  }
   for (let i = 0; i < timed.length; i += 1) {
     for (let j = i + 1; j < timed.length; j += 1) {
       assert.equal(
