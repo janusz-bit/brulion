@@ -122,7 +122,7 @@ test('a click on a link in a block still follows the link, and beside it edits t
   // its brackets, which are not drawn — beside the space that follows it.
   const link = await boxOf(app, 'tamże', 'button');
   await app.click({ x: link.x + link.width + 2, y: link.y + Math.round(link.height / 2) });
-  assert.equal(await editedText(app), LINKED, 'the click beside the link opened the block');
+  await blockOpens(app, LINKED, 'the click beside the link opened the block');
   await app.type('X');
   const typed = await editedText(app);
   assert.match(typed, /^Zobacz \[\[Cel kursora\|tamże\]\](?:X | X)i resztę zdania$/);
