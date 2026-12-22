@@ -4,11 +4,18 @@
 // Gym view, which started in kg with 90 s, wrote "60 kg" into the journal and forgot its own unit
 // at a restart.
 import assert from 'node:assert/strict';
-import { after, afterEach, test } from 'node:test';
+import { afterEach, test } from 'node:test';
 import { App, Profile, appAfterEach, until } from './lib/app.mjs';
 
 let profile;
 let app;
+
+/** A new notebook for each test: either one also runs alone. */
+async function start() {
+  profile = new Profile();
+  app = await App.start(profile);
+  await app.finishSetup();
+}
 
 async function openFlashcardSettings() {
   await app.control.call('navigate', { route: 'flashcards' });
@@ -72,18 +79,18 @@ async function unitShown(unit) {
 }
 
 afterEach(appAfterEach(() => app));
-after(async () => {
+afterEach(async () => {
   try {
     await app?.stop();
   } finally {
     profile?.remove();
+    app = undefined;
+    profile = undefined;
   }
 });
 
 test('a click on a flashcard switch is written to the notebook and kept', async () => {
-  profile = new Profile();
-  app = await App.start(profile);
-  await app.finishSetup();
+  await start();
   await app.writeNote('Słówka.md', '#fiszki\n\nżółw :: tortuga\n');
 
   await openFlashcardSettings();
@@ -106,6 +113,7 @@ test('a click on a flashcard switch is written to the notebook and kept', async 
 });
 
 test('“Settings of Gym” and the Gym view set one unit and one rest time', async () => {
+  await start();
   await openGymSettings();
   await app.click({ objectName: 'ext-setting-unit-lb' });
   await until(

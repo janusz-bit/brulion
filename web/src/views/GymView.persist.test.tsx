@@ -175,21 +175,181 @@ describe('GymView set writes', () => {
     vi.restoreAllMocks();
   });
 
-  it('ticking a set of a line written in kg, seen in lb, keeps the line’s weight', async () => {
+  const LB_PER_KG = 2.2046226218;
+
+  /** The bench press as `line` writes it, parsed into `sets` as the shell would, in `unit`. */
+  function summaryIn(
+    unit: 'kg' | 'lb',
+    sets: Array<{ weight?: number; reps?: number }>,
+    weightWritten: 'kg' | 'lb' = 'kg',
+  ): GymSummaryResult {
+    const factor = unit === weightWritten ? 1 : unit === 'lb' ? LB_PER_KG : 1 / LB_PER_KG;
+    const out = summary();
+    out.unit = unit;
+    const bench = out.todayWorkouts[0]!.exercises[0]!;
+    bench.sets = sets.map((s) => ({
+      ...s,
+      bodyweight: false,
+      ...(s.weight !== undefined ? { weight: s.weight * factor } : {}),
+    }));
+    const last = bench.sets[bench.sets.length - 1]!;
+    bench.lastWeight = last.weight;
+    bench.lastReps = last.reps;
+    return out;
+  }
+
+  function show(next: GymSummaryResult) {
+    act(() => {
+      useAppStore.setState({ gymSummary: next, gymUnit: next.unit });
+    });
+  }
+
+  const tickSet = (n: number) => fireEvent.click(screen.getByTestId(`gym-set-check-bench-${n}`));
+
+  const THREE_BY_FIVE = [
+    { weight: 60, reps: 5 },
+    { weight: 60, reps: 5 },
+    { weight: 60, reps: 5 },
+  ];
+
+  it.each([
+    ['kg', 'lb'],
+    ['lb', 'kg'],
+  ] as const)(
+    'the unit changed from %s to %s in the middle of a workout keeps the line’s weight',
+    async (from, to) => {
+      const h = setup(`- [ ] ${BENCH} 60 kg 3×5\n`);
+      const rows = (unit: 'kg' | 'lb') => {
+        const out = summaryIn(unit, THREE_BY_FIVE);
+        out.todayWorkouts[0]!.exercises[0]!.line = 0;
+        return out;
+      };
+      show(rows(from));
+      render(<GymView />);
+      expand('bench');
+
+      tickSet(1);
+      show(rows(to));
+      tickSet(1);
+      tickSet(2);
+      tickSet(3);
+
+      await waitFor(() => expect(h.content()).toBe(`- [x] ${BENCH} 60 kg 3×5\n`), WAIT);
+      expect(h.saves).toEqual([`- [x] ${BENCH} 60 kg 3×5\n`]);
+    },
+  );
+
+  it('a one-set line ticked in kg and unticked in lb keeps its weight', async () => {
     const h = setup(note('\n'));
-    const inPounds = summary();
-    inPounds.unit = 'lb';
-    for (const ex of inPounds.todayWorkouts[0]!.exercises) {
-      for (const set of ex.sets) set.weight = (set.weight ?? 0) * 2.2046226218;
+    show(summaryIn('kg', [{ weight: 60, reps: 8 }]));
+    render(<GymView />);
+    expand('bench');
+
+    tickSet(1);
+    await waitFor(() => expect(lines(h.content())[2]).toBe(`- [x] ${BENCH} 60 kg × 8`), WAIT);
+    const inPounds = summaryIn('lb', [{ weight: 60, reps: 8 }]);
+    inPounds.todayWorkouts[0]!.exercises[0]!.done = true;
+    show(inPounds);
+    tickSet(1);
+
+    await waitFor(() => expect(h.saves.length).toBe(2), WAIT);
+    expect(h.content()).toBe(note('\n'));
+  });
+
+  it('a weight edit still waiting is saved before the unit changes', async () => {
+    const h = setup(note('\n'));
+    let contentAtSwitch = '';
+    useAppStore.setState({
+      setGymUnit: vi.fn(async (unit: 'kg' | 'lb') => {
+        contentAtSwitch = h.content();
+        show(summaryIn(unit, [{ weight: 62.5, reps: 8 }]));
+      }) as never,
+    });
+    render(<GymView />);
+    expand('bench');
+
+    fireEvent.click(screen.getByTestId('gym-set-weight-inc-bench-1'));
+    fireEvent.click(screen.getByTestId('gym-unit-lb'));
+
+    await waitFor(() => expect(contentAtSwitch).not.toBe(''), WAIT);
+    expect(lines(contentAtSwitch)[2]).toBe(`- [ ] ${BENCH} 62.5 kg × 8`);
+    await sleep(420);
+    expect(lines(h.content())[2]).toBe(`- [ ] ${BENCH} 62.5 kg × 8`);
+  });
+
+  it.each([
+    ['MC+10 3×8', [{ weight: 10, reps: 8 }, { weight: 10, reps: 8 }, { weight: 10, reps: 8 }]],
+    ['62,5 kg 5, 5, 4 @8', [{ weight: 62.5, reps: 5 }, { weight: 62.5, reps: 5 }, { weight: 62.5, reps: 4 }]],
+    ['3×60 s', [{}, {}, {}]],
+  ])('ticking the sets of “%s” changes nothing but the box', async (spec, sets) => {
+    for (const unit of ['kg', 'lb'] as const) {
+      const h = setup(`- [ ] ${BENCH} ${spec} // ławka\n`);
+      const shown = summaryIn(unit, sets);
+      shown.todayWorkouts[0]!.exercises[0]!.line = 0;
+      show(shown);
+      const view = render(<GymView />);
+      expand('bench');
+
+      tickSet(1);
+      tickSet(2);
+      tickSet(3);
+
+      await waitFor(
+        () => expect(h.content()).toBe(`- [x] ${BENCH} ${spec} // ławka\n`),
+        WAIT,
+      );
+      expect(h.saves).toEqual([`- [x] ${BENCH} ${spec} // ławka\n`]);
+      view.unmount();
     }
-    useAppStore.setState({ gymSummary: inPounds, gymUnit: 'lb' });
+  });
+
+  it('a weight edit taken back before the view reloads is written back', async () => {
+    const h = setup(note('\n'));
+    render(<GymView />);
+    expand('bench');
+    h.hold();
+
+    fireEvent.click(screen.getByTestId('gym-set-weight-inc-bench-1'));
+    await sleep(420);
+    fireEvent.click(screen.getByTestId('gym-set-weight-dec-bench-1'));
+    await sleep(420);
+    h.release();
+
+    await waitFor(() => expect(h.saves.length).toBe(2), WAIT);
+    expect(lines(h.content())[2]).toBe(`- [ ] ${BENCH} 60 kg × 8`);
+  });
+
+  it('logs sets and weigh-ins without a unit of the window’s own', async () => {
+    setup(note('\n'));
+    const logGymSet = vi.fn(async () => null);
+    const logGymWeight = vi.fn(async () => null);
+    useAppStore.setState({ logGymSet, logGymWeight });
     render(<GymView />);
 
     expand('bench');
-    fireEvent.click(screen.getByTestId('gym-set-check-bench-1'));
+    fireEvent.click(screen.getByTestId('gym-add-set-bench'));
+    await waitFor(() => expect(logGymSet).toHaveBeenCalledTimes(1));
+    expect(logGymSet.mock.calls[0]).toEqual([expect.not.objectContaining({ unit: expect.anything() })]);
 
-    await waitFor(() => expect(lines(h.content())[2]).toBe(`- [x] ${BENCH} 60 kg × 8`), WAIT);
-    expect(lines(h.content())[3]).toBe(`- [ ] ${SQUAT} 40 kg × 10`);
+    fireEvent.click(screen.getByTestId('gym-tab-weight'));
+    fireEvent.change(screen.getByTestId('gym-weighin-weight'), { target: { value: '80' } });
+    fireEvent.click(screen.getByTestId('gym-weighin-submit'));
+    await waitFor(() => expect(logGymWeight).toHaveBeenCalledTimes(1));
+    expect(logGymWeight.mock.calls[0]).toEqual([expect.not.objectContaining({ unit: expect.anything() })]);
+  });
+
+  it('loads the summary again when the notebook changes', () => {
+    setup(note('\n'));
+    useAppStore.setState({ vaultPath: '/notatnik-a' });
+    render(<GymView />);
+    const load = useAppStore.getState().loadGymSummary as unknown as ReturnType<typeof vi.fn>;
+    expect(load).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      useAppStore.setState({ vaultPath: '/notatnik-b' });
+    });
+
+    expect(load).toHaveBeenCalledTimes(2);
   });
 
   it('a rest preset is the gym’s rest time, and a ticked set rests as long as its workout', () => {

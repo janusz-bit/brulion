@@ -2704,6 +2704,7 @@ function createVaultScopedResetState() {
     flashcardsSettings: null as FlashcardsSettingsDto | null,
     habits: [] as HabitEntry[],
     gymSummary: null as GymSummaryResult | null,
+    gymUnit: 'kg' as GymUnit,
     activeCanvas: null as CanvasDocument | null,
     canvasRequestedId: null as string | null,
     activeBasePath: null as string | null,
@@ -7762,18 +7763,18 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   logGymSet: async (params) => {
-    const { client, gymUnit } = get();
+    const { client } = get();
     if (!client) return null;
-    const res = await client.call('gym.logSet', { unit: gymUnit, ...params });
-    set({ gymSummary: res.summary });
+    const res = await client.call('gym.logSet', params);
+    set({ gymSummary: res.summary, gymUnit: res.summary.unit });
     return res;
   },
 
   startGymPlan: async (params) => {
-    const { client, gymUnit } = get();
+    const { client } = get();
     if (!client) return null;
-    const res = await client.call('gym.startPlan', { unit: gymUnit, ...params });
-    set({ gymSummary: res.summary });
+    const res = await client.call('gym.startPlan', params);
+    set({ gymSummary: res.summary, gymUnit: res.summary.unit });
     return res;
   },
 
@@ -7781,15 +7782,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return null;
     const res = await client.call('gym.toggleExercise', params);
-    set({ gymSummary: res.summary });
+    set({ gymSummary: res.summary, gymUnit: res.summary.unit });
     return res;
   },
 
   logGymWeight: async (params) => {
-    const { client, gymUnit } = get();
+    const { client } = get();
     if (!client) return null;
-    const res = await client.call('gym.logWeight', { unit: gymUnit, ...params });
-    set({ gymSummary: res.summary });
+    const res = await client.call('gym.logWeight', params);
+    set({ gymSummary: res.summary, gymUnit: res.summary.unit });
     return res;
   },
 

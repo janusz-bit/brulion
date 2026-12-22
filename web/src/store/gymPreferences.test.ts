@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   BrulionClient,
   createMockTransport,
@@ -92,6 +92,33 @@ describe('gym unit and rest time', () => {
     expect(store().gymUnit).toBe('lb');
     expect(store().gymSummary?.unit).toBe('lb');
     expect(store().gymSummary?.restSeconds).toBe(45);
+  });
+
+  it('sends no unit of the window’s own: the shell’s setting decides and the answer tells', async () => {
+    const h = harness();
+    // What another notebook left behind.
+    useAppStore.setState({ client: h.client, gymUnit: 'kg' });
+    await h.write('unit', 'lb');
+    const call = vi.spyOn(h.client, 'call');
+
+    await store().logGymSet({ exercise: 'Przysiad', weight: 135, reps: 5 });
+    await store().logGymWeight({ weight: 181 });
+    await store().startGymPlan({ planPageId: 'Plany/A.md' });
+
+    for (const [method, params] of call.mock.calls) {
+      expect(params, method).not.toHaveProperty('unit');
+    }
+    expect(store().gymUnit).toBe('lb');
+  });
+
+  it('forgets the unit with the notebook it was read from', async () => {
+    const h = harness();
+    await store().bootstrap(h.client);
+    useAppStore.setState({ gymUnit: 'lb' });
+
+    await store().openVault('/inny-notatnik');
+
+    expect(store().gymUnit).toBe('kg');
   });
 
   it('reloads a shown summary when the extension’s settings change', async () => {
