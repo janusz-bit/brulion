@@ -34,9 +34,9 @@ use crate::protocol::{
     FlashcardReviewResult, FlashcardsDueResult, FlashcardsFitParams, FlashcardsFitResult,
     FlashcardsSaveOcclusionParams, FlashcardsSaveSettingsParams, FlashcardsSettingsDto,
     FlashcardsStatsResult, HabitEntry, HabitKind, HabitLogState, HabitScheduleKind,
-    HabitSchedulePeriod, HabitsCreateParams, HabitsDeleteParams, HabitsDeleteResult,
-    HabitsLogParams, HabitsSummaryResult, HabitsToggleParams, HabitsToggleResult,
-    HabitsUpdateParams, RpcError, UiLanguage,
+    HabitSchedulePeriod, HabitStreakUnit, HabitsCreateParams, HabitsDeleteParams,
+    HabitsDeleteResult, HabitsLogParams, HabitsSummaryResult, HabitsToggleParams,
+    HabitsToggleResult, HabitsUpdateParams, RpcError, UiLanguage,
 };
 use crate::unwritten::read_utf8_for_edit;
 use crate::workspace_tools::is_any_conflict_copy;
@@ -4417,6 +4417,8 @@ struct StoredHabit {
     schedule_raw: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     start_date: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    schedule_edited: bool,
     #[serde(default)]
     kind: HabitKind,
     #[serde(default)]
@@ -4433,6 +4435,10 @@ struct StoredHabit {
 
 const fn default_target_per_week() -> u32 {
     7
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 fn normalize_weekdays(days: &[u8]) -> Vec<u8> {
@@ -4557,6 +4563,7 @@ pub fn create_habit(
         schedule_times: None,
         schedule_raw: None,
         start_date: None,
+        schedule_edited: false,
         kind: params.kind,
         target_value,
         unit,
@@ -4614,49 +4621,77 @@ pub fn update_habit(
         habit.name = raw_name.to_string();
     }
 
-    if let Some(sk) = params.schedule_kind {
-        habit.schedule_kind = sk;
-        if matches!(
-            sk,
-            HabitScheduleKind::Daily
-                | HabitScheduleKind::TimesPerWeek
-                | HabitScheduleKind::Weekdays
-        ) {
-            habit.schedule_interval = None;
-            habit.month_day = None;
-            habit.schedule_period = None;
-            habit.schedule_times = None;
-            habit.schedule_raw = None;
-        }
-    }
-    if let Some(wd) = &params.weekdays {
-        habit.weekdays = normalize_weekdays(wd);
-    }
-    match habit.schedule_kind {
-        HabitScheduleKind::Daily => {
-            habit.target_per_week = 7;
-            habit.weekdays.clear();
-        }
-        HabitScheduleKind::TimesPerWeek => {
-            if let Some(tpw) = params.target_per_week {
-                habit.target_per_week = tpw.clamp(1, 7);
+    let has_schedule_change = params.schedule_kind.is_some()
+        || params.weekdays.is_some()
+        || params.target_per_week.is_some();
+    if has_schedule_change {
+        let before_schedule = (
+            habit.schedule_kind,
+            habit.target_per_week,
+            habit.weekdays.clone(),
+            habit.schedule_interval,
+            habit.month_day,
+            habit.schedule_period,
+            habit.schedule_times,
+            habit.schedule_raw.clone(),
+        );
+        if let Some(sk) = params.schedule_kind {
+            habit.schedule_kind = sk;
+            if matches!(
+                sk,
+                HabitScheduleKind::Daily
+                    | HabitScheduleKind::TimesPerWeek
+                    | HabitScheduleKind::Weekdays
+            ) {
+                habit.schedule_interval = None;
+                habit.month_day = None;
+                habit.schedule_period = None;
+                habit.schedule_times = None;
+                habit.schedule_raw = None;
             }
-            habit.weekdays.clear();
         }
-        HabitScheduleKind::Weekdays => {
-            if habit.weekdays.is_empty() {
-                habit.weekdays = vec![1, 3, 5];
+        if let Some(wd) = &params.weekdays {
+            habit.weekdays = normalize_weekdays(wd);
+        }
+        match habit.schedule_kind {
+            HabitScheduleKind::Daily => {
+                habit.target_per_week = 7;
+                habit.weekdays.clear();
             }
-            habit.target_per_week = if habit.schedule_interval.unwrap_or(1) > 1 {
-                0
-            } else {
-                u32::try_from(habit.weekdays.len()).unwrap_or(3).clamp(1, 7)
-            };
+            HabitScheduleKind::TimesPerWeek => {
+                if let Some(tpw) = params.target_per_week {
+                    habit.target_per_week = tpw.clamp(1, 7);
+                }
+                habit.weekdays.clear();
+            }
+            HabitScheduleKind::Weekdays => {
+                if habit.weekdays.is_empty() {
+                    habit.weekdays = vec![1, 3, 5];
+                }
+                habit.target_per_week = if habit.schedule_interval.unwrap_or(1) > 1 {
+                    0
+                } else {
+                    u32::try_from(habit.weekdays.len()).unwrap_or(3).clamp(1, 7)
+                };
+            }
+            HabitScheduleKind::EveryNDays
+            | HabitScheduleKind::MonthDay
+            | HabitScheduleKind::TimesPerPeriod
+            | HabitScheduleKind::Invalid => {}
         }
-        HabitScheduleKind::EveryNDays
-        | HabitScheduleKind::MonthDay
-        | HabitScheduleKind::TimesPerPeriod
-        | HabitScheduleKind::Invalid => {}
+        let after_schedule = (
+            habit.schedule_kind,
+            habit.target_per_week,
+            habit.weekdays.clone(),
+            habit.schedule_interval,
+            habit.month_day,
+            habit.schedule_period,
+            habit.schedule_times,
+            habit.schedule_raw.clone(),
+        );
+        if after_schedule != before_schedule {
+            habit.schedule_edited = true;
+        }
     }
 
     if let Some(kind) = params.kind {
@@ -5032,8 +5067,24 @@ fn save_habits_store(
             "Could not create .brulion folder: {dir}"
         )));
     }
+    // Keep `.brulion/habits.json` readable by Brulion 0.53.0, whose `HabitScheduleKind` knows
+    // only `daily`, `timesPerWeek`, and `weekdays`. Newer kinds come from the note on every load,
+    // so writing `daily` here preserves history on older synced devices without losing anything.
+    let mut compat = store.clone();
+    for h in &mut compat.habits {
+        if !matches!(
+            h.schedule_kind,
+            HabitScheduleKind::Daily
+                | HabitScheduleKind::TimesPerWeek
+                | HabitScheduleKind::Weekdays
+        ) {
+            h.schedule_kind = HabitScheduleKind::Daily;
+            h.target_per_week = default_target_per_week();
+            h.weekdays.clear();
+        }
+    }
     let path = habits_file_path(vault_root);
-    let bytes = serde_json::to_vec_pretty(store)
+    let bytes = serde_json::to_vec_pretty(&compat)
         .map_err(|e| RpcError::internal(format!("Failed to serialize habits store: {e}")))?;
     let mut writer = fs.create_truncate(&path).map_err(RpcError::io)?;
     writer
@@ -5053,11 +5104,26 @@ fn load_merged_habits(fs: &dyn VaultFs, vault: &mut Vault, index: &VaultIndex) -
         {
             continue;
         }
-        let exists = store
+        if let Some(existing) = store
             .habits
-            .iter()
-            .any(|h| h.id == candidate.id || fold_key(&h.name) == candidate_key);
-        if !exists {
+            .iter_mut()
+            .find(|h| h.id == candidate.id || fold_key(&h.name) == candidate_key)
+        {
+            // The note is the source of truth for `start::` and (unless explicitly changed in
+            // the habit form) for the schedule. Never merge journal ticks back in, so a tick
+            // cleared in the view stays cleared.
+            existing.start_date = candidate.start_date;
+            if !existing.schedule_edited {
+                existing.target_per_week = candidate.target_per_week;
+                existing.schedule_kind = candidate.schedule_kind;
+                existing.weekdays = candidate.weekdays;
+                existing.schedule_interval = candidate.schedule_interval;
+                existing.month_day = candidate.month_day;
+                existing.schedule_period = candidate.schedule_period;
+                existing.schedule_times = candidate.schedule_times;
+                existing.schedule_raw = candidate.schedule_raw;
+            }
+        } else {
             store.habits.push(candidate);
         }
     }
@@ -5171,15 +5237,11 @@ fn discover_markdown_habits(vault: &mut Vault, index: &VaultIndex) -> Vec<Stored
                 }
                 if !key.is_empty() && seen_names.insert(key.clone()) {
                     let parsed = parse_habit_schedule(schedule);
-                    let (completed_dates, skipped_dates) =
-                        if parsed.schedule_kind == HabitScheduleKind::Invalid {
-                            (BTreeSet::new(), BTreeSet::new())
-                        } else {
-                            (
-                                journal_checks.get(&key).cloned().unwrap_or_default(),
-                                journal_skips.get(&key).cloned().unwrap_or_default(),
-                            )
-                        };
+                    // Always retain journal checks/skips in the store even when the schedule is
+                    // invalid so fixing the note restores history; `project_habit_entry` hides
+                    // statistics for invalid schedules.
+                    let completed_dates = journal_checks.get(&key).cloned().unwrap_or_default();
+                    let skipped_dates = journal_skips.get(&key).cloned().unwrap_or_default();
                     out.push(StoredHabit {
                         id: format!("hab-{}", fnv1a64_hex(key.as_bytes())),
                         name,
@@ -5192,6 +5254,7 @@ fn discover_markdown_habits(vault: &mut Vault, index: &VaultIndex) -> Vec<Stored
                         schedule_times: parsed.schedule_times,
                         schedule_raw: parsed.schedule_raw,
                         start_date,
+                        schedule_edited: false,
                         kind: HabitKind::Boolean,
                         target_value: None,
                         unit: None,
@@ -5615,6 +5678,13 @@ fn parse_habit_schedule(schedule: &str) -> ParsedHabitSchedule {
     {
         return parsed;
     }
+    let without_dot = schedule.trim().trim_end_matches('.');
+    if without_dot != schedule.trim()
+        && let Some(rule) = parse_recurrence(without_dot)
+        && let Some(parsed) = habit_schedule_from_rule(&rule)
+    {
+        return parsed;
+    }
     ParsedHabitSchedule::invalid(schedule)
 }
 
@@ -5729,17 +5799,44 @@ fn period_block_of(
     (first, last)
 }
 
+fn habit_streak_unit(habit: &StoredHabit) -> HabitStreakUnit {
+    match habit.schedule_kind {
+        HabitScheduleKind::Daily | HabitScheduleKind::Invalid => HabitStreakUnit::Days,
+        HabitScheduleKind::EveryNDays
+        | HabitScheduleKind::Weekdays
+        | HabitScheduleKind::MonthDay => HabitStreakUnit::Times,
+        HabitScheduleKind::TimesPerWeek => HabitStreakUnit::Weeks,
+        HabitScheduleKind::TimesPerPeriod => {
+            match habit.schedule_period.unwrap_or(HabitSchedulePeriod::Month) {
+                HabitSchedulePeriod::Week => HabitStreakUnit::Weeks,
+                HabitSchedulePeriod::Month => HabitStreakUnit::Months,
+                HabitSchedulePeriod::Year => HabitStreakUnit::Years,
+            }
+        }
+    }
+}
+
 fn compute_times_per_period_stats(
     habit: &StoredHabit,
     anchor: Date,
     today: Date,
     week_start: Weekday,
-) -> (u32, u32, u32) {
-    let period = habit.schedule_period.unwrap_or(HabitSchedulePeriod::Month);
-    let interval = i64::from(habit.schedule_interval.unwrap_or(1).max(1));
-    let times = i64::from(habit.schedule_times.unwrap_or(1).max(1));
+) -> (u32, u32, Option<u32>) {
+    let (period, interval, times) = if habit.schedule_kind == HabitScheduleKind::TimesPerWeek {
+        (
+            HabitSchedulePeriod::Week,
+            1_i64,
+            i64::from(habit.target_per_week.clamp(1, 7)),
+        )
+    } else {
+        (
+            habit.schedule_period.unwrap_or(HabitSchedulePeriod::Month),
+            i64::from(habit.schedule_interval.unwrap_or(1).max(1)),
+            i64::from(habit.schedule_times.unwrap_or(1).max(1)),
+        )
+    };
     if anchor > today {
-        return (0, 0, 0);
+        return (0, 0, None);
     }
     let from = anchor.max(add_days(today, -3660).unwrap_or(anchor));
     let mut streak = 0u32;
@@ -5781,12 +5878,94 @@ fn compute_times_per_period_stats(
         (first, last) = period_block_of(period, interval, anchor, next_day, week_start);
     }
 
-    let rate = if expected_count > 0 {
-        ((f64::from(met_count) / f64::from(expected_count)) * 100.0).round() as u32
-    } else {
-        0
-    };
+    let rate = (expected_count > 0)
+        .then(|| ((f64::from(met_count) / f64::from(expected_count)) * 100.0).round() as u32);
     (streak, best_streak, rate)
+}
+
+fn compute_due_day_stats(
+    habit: &StoredHabit,
+    anchor: Date,
+    today: Date,
+    week_start: Weekday,
+) -> (u32, u32, Option<u32>) {
+    if anchor > today {
+        return (0, 0, None);
+    }
+    let from = anchor.max(add_days(today, -3660).unwrap_or(anchor));
+    let mut streak = 0u32;
+    let mut best_streak = 0u32;
+    let mut met_count = 0u32;
+    let mut expected_count = 0u32;
+
+    let mut cursor = from;
+    let mut guard = 0u32;
+    while cursor <= today && guard <= 3665 {
+        guard += 1;
+        if is_scheduled_day(habit, anchor, cursor, week_start) {
+            let iso = iso_date(cursor);
+            if habit.completed_dates.contains(&iso) {
+                streak = streak.saturating_add(1);
+                best_streak = best_streak.max(streak);
+                met_count = met_count.saturating_add(1);
+                expected_count = expected_count.saturating_add(1);
+            } else if habit.skipped_dates.contains(&iso) {
+                // Excused: neither breaks nor extends the streak, and not counted as missed.
+            } else if cursor < today {
+                streak = 0;
+                expected_count = expected_count.saturating_add(1);
+            }
+            // Today, not done yet: pending (does not break the streak or count as missed).
+        }
+        let Some(next) = add_days(cursor, 1) else {
+            break;
+        };
+        cursor = next;
+    }
+
+    let rate = (expected_count > 0)
+        .then(|| ((f64::from(met_count) / f64::from(expected_count)) * 100.0).round() as u32);
+    (streak, best_streak, rate)
+}
+
+fn compute_scheduled_dates(
+    habit: &StoredHabit,
+    anchor: Date,
+    today: Date,
+    week_start: Weekday,
+) -> Option<Vec<String>> {
+    if matches!(
+        habit.schedule_kind,
+        HabitScheduleKind::TimesPerWeek
+            | HabitScheduleKind::TimesPerPeriod
+            | HabitScheduleKind::Invalid
+    ) {
+        return None;
+    }
+    let end_of_month = make_date(
+        i64::from(today.year()),
+        i64::from(today.month()),
+        i64::from(today.days_in_month()),
+    )
+    .unwrap_or(today);
+    if anchor > end_of_month {
+        return Some(Vec::new());
+    }
+    let from = anchor.max(add_days(today, -400).unwrap_or(anchor));
+    let mut out = Vec::new();
+    let mut cursor = from;
+    let mut guard = 0u32;
+    while cursor <= end_of_month && guard <= 450 {
+        guard += 1;
+        if is_scheduled_day(habit, anchor, cursor, week_start) {
+            out.push(iso_date(cursor));
+        }
+        let Some(next) = add_days(cursor, 1) else {
+            break;
+        };
+        cursor = next;
+    }
+    Some(out)
 }
 
 fn project_habit_entry(
@@ -5816,7 +5995,10 @@ fn project_habit_entry(
             unit: habit.unit.clone(),
             today_value: None,
             best_streak: 0,
+            streak_unit: None,
             completion_rate_30d: 0,
+            completion_rate: None,
+            scheduled_dates: None,
             completed_dates: Vec::new(),
             skipped_dates: Vec::new(),
             values_by_date: BTreeMap::new(),
@@ -5832,67 +6014,16 @@ fn project_habit_entry(
     }
     let completed_today = last14_days.last().copied().unwrap_or(false);
 
-    let (streak, best_streak, completion_rate_30d) =
-        if habit.schedule_kind == HabitScheduleKind::TimesPerPeriod {
-            compute_times_per_period_stats(habit, anchor, today, week_start)
-        } else {
-            // Current streak: skips and non-scheduled days bridge across without breaking or adding.
-            let mut cursor = if completed_today {
-                Some(today)
-            } else {
-                add_days(today, -1)
-            };
-            let mut streak = 0u32;
-            let mut guard = 0u32;
-            while let Some(day) = cursor {
-                if guard > 3650 {
-                    break;
-                }
-                guard += 1;
-                let iso = iso_date(day);
-                if habit.completed_dates.contains(&iso) {
-                    streak = streak.saturating_add(1);
-                } else if habit.skipped_dates.contains(&iso)
-                    || !is_scheduled_day(habit, anchor, day, week_start)
-                {
-                    // Preserve streak on skipped or off-schedule days.
-                } else {
-                    break;
-                }
-                cursor = add_days(day, -1);
-            }
-
-            // Best streak & 30-day completion rate across the last 365 days.
-            let mut best_streak = streak;
-            let mut running = 0u32;
-            let mut scheduled_30 = 0u32;
-            let mut completed_30 = 0u32;
-            for days_ago in (0..365_i64).rev() {
-                let day = add_days(today, -days_ago).unwrap_or(today);
-                let iso = iso_date(day);
-                let done = habit.completed_dates.contains(&iso);
-                let skipped = habit.skipped_dates.contains(&iso);
-                let sched = is_scheduled_day(habit, anchor, day, week_start);
-                if done {
-                    running = running.saturating_add(1);
-                    best_streak = best_streak.max(running);
-                } else if !skipped && sched {
-                    running = 0;
-                }
-                if days_ago < 30 && sched && !skipped {
-                    scheduled_30 += 1;
-                    if done {
-                        completed_30 += 1;
-                    }
-                }
-            }
-            let completion_rate_30d = if scheduled_30 > 0 {
-                ((f64::from(completed_30) / f64::from(scheduled_30)) * 100.0).round() as u32
-            } else {
-                0
-            };
-            (streak, best_streak, completion_rate_30d)
-        };
+    let (streak, best_streak, completion_rate) = if matches!(
+        habit.schedule_kind,
+        HabitScheduleKind::TimesPerWeek | HabitScheduleKind::TimesPerPeriod
+    ) {
+        compute_times_per_period_stats(habit, anchor, today, week_start)
+    } else {
+        compute_due_day_stats(habit, anchor, today, week_start)
+    };
+    let scheduled_dates = compute_scheduled_dates(habit, anchor, today, week_start);
+    let streak_unit = Some(habit_streak_unit(habit));
 
     let cutoff_365 = iso_date(add_days(today, -365).unwrap_or(today));
     let completed_dates: Vec<String> = habit
@@ -5945,7 +6076,10 @@ fn project_habit_entry(
         unit: habit.unit.clone(),
         today_value,
         best_streak,
-        completion_rate_30d,
+        streak_unit,
+        completion_rate_30d: completion_rate.unwrap_or(0),
+        completion_rate,
+        scheduled_dates,
         completed_dates,
         skipped_dates,
         values_by_date,
@@ -6620,6 +6754,7 @@ mod habit_schedule_tests {
             schedule_times: None,
             schedule_raw: Some("every other Tuesday".to_string()),
             start_date: None,
+            schedule_edited: false,
             kind: HabitKind::Boolean,
             target_value: None,
             unit: None,
@@ -6660,6 +6795,7 @@ mod habit_schedule_tests {
             schedule_times: None,
             schedule_raw: None,
             start_date: Some("2026-01-31".to_string()),
+            schedule_edited: false,
             kind: HabitKind::Boolean,
             target_value: None,
             unit: None,
@@ -6694,5 +6830,461 @@ mod habit_schedule_tests {
         );
         assert_eq!(proj_pl.streak, 2);
         assert!(proj_pl.schedule_label.is_some());
+    }
+
+    #[test]
+    fn trailing_period_in_recurrence_schedule_is_accepted() {
+        assert_eq!(
+            parse_habit_schedule("Codziennie."),
+            ParsedHabitSchedule::daily()
+        );
+        assert_eq!(
+            parse_habit_schedule("every day."),
+            ParsedHabitSchedule::daily()
+        );
+        assert_eq!(
+            parse_habit_schedule("co 2 dni."),
+            ParsedHabitSchedule::every_n_days(2)
+        );
+        assert_eq!(
+            parse_habit_schedule("co miesiąc 15."),
+            ParsedHabitSchedule::month_day(15, 1)
+        );
+    }
+
+    #[test]
+    fn stats_count_from_start_ignore_off_days_and_handle_times_per_week() {
+        let make = |parsed: ParsedHabitSchedule,
+                    start: Option<&str>,
+                    done: &[&str],
+                    skipped: &[&str]| StoredHabit {
+            id: "hab-test".to_string(),
+            name: "Test".to_string(),
+            target_per_week: parsed.target_per_week,
+            schedule_kind: parsed.schedule_kind,
+            weekdays: parsed.weekdays,
+            schedule_interval: parsed.schedule_interval,
+            month_day: parsed.month_day,
+            schedule_period: parsed.schedule_period,
+            schedule_times: parsed.schedule_times,
+            schedule_raw: parsed.schedule_raw,
+            start_date: start.map(ToOwned::to_owned),
+            schedule_edited: false,
+            kind: HabitKind::Boolean,
+            target_value: None,
+            unit: None,
+            completed_dates: done.iter().map(|s| (*s).to_string()).collect(),
+            skipped_dates: skipped.iter().map(|s| (*s).to_string()).collect(),
+            values_by_date: BTreeMap::new(),
+        };
+
+        // Point 4a: `co 2 dni`, start 2026-12-18, done 18/20/22 on 2026-12-22 -> 100%, streak 3.
+        let h_2d = make(
+            parse_habit_schedule("co 2 dni"),
+            Some("2026-12-18"),
+            &["2026-12-18", "2026-12-20", "2026-12-22"],
+            &[],
+        );
+        let p_2d = project_habit_entry(
+            &h_2d,
+            jiff::civil::date(2026, 12, 22),
+            UiLanguage::Pl,
+            Weekday::Monday,
+        );
+        assert_eq!(p_2d.streak, 3);
+        assert_eq!(p_2d.best_streak, 3);
+        assert_eq!(p_2d.streak_unit, Some(HabitStreakUnit::Times));
+        assert_eq!(p_2d.completion_rate, Some(100));
+        assert_eq!(p_2d.completion_rate_30d, 100);
+        assert_eq!(
+            p_2d.scheduled_dates.as_deref(),
+            Some(
+                &[
+                    "2026-12-18".to_string(),
+                    "2026-12-20".to_string(),
+                    "2026-12-22".to_string(),
+                    "2026-12-24".to_string(),
+                    "2026-12-26".to_string(),
+                    "2026-12-28".to_string(),
+                    "2026-12-30".to_string(),
+                ][..]
+            )
+        );
+
+        // Point 4b: `co miesiąc 15.` done 13/14/15 Dec on 2026-12-22 -> streak 1 (off-days ignored).
+        let h_m15 = make(
+            parse_habit_schedule("co miesiąc 15."),
+            None,
+            &["2026-12-13", "2026-12-14", "2026-12-15"],
+            &[],
+        );
+        let p_m15 = project_habit_entry(
+            &h_m15,
+            jiff::civil::date(2026, 12, 22),
+            UiLanguage::Pl,
+            Weekday::Monday,
+        );
+        assert_eq!(p_m15.streak, 1);
+        assert_eq!(p_m15.best_streak, 1);
+        assert_eq!(p_m15.streak_unit, Some(HabitStreakUnit::Times));
+        assert_eq!(p_m15.completion_rate, Some(100));
+        assert_eq!(p_m15.completion_rate_30d, 100);
+
+        // Point 4c: `co 2 miesiące 1.` start 2026-09-01, done Sep 1 & Nov 1 on Dec 22 -> 100%, streak 2.
+        let h_2m = make(
+            parse_habit_schedule("co 2 miesiące 1."),
+            Some("2026-09-01"),
+            &["2026-09-01", "2026-11-01"],
+            &[],
+        );
+        let p_2m = project_habit_entry(
+            &h_2m,
+            jiff::civil::date(2026, 12, 22),
+            UiLanguage::Pl,
+            Weekday::Monday,
+        );
+        assert_eq!(p_2m.streak, 2);
+        assert_eq!(p_2m.best_streak, 2);
+        assert_eq!(p_2m.streak_unit, Some(HabitStreakUnit::Times));
+        assert_eq!(p_2m.completion_rate, Some(100));
+        assert_eq!(p_2m.completion_rate_30d, 100);
+        // December 2026 has NO due date for `co 2 miesiące 1.` anchored on Sep 1.
+        assert_eq!(
+            p_2m.scheduled_dates.as_deref(),
+            Some(&["2026-09-01".to_string(), "2026-11-01".to_string()][..])
+        );
+
+        // Point 4d: No due date in the window -> `completion_rate: None` (not 0%).
+        let h_no_due = make(
+            parse_habit_schedule("co miesiąc 15."),
+            Some("2026-12-16"),
+            &[],
+            &[],
+        );
+        let p_no_due = project_habit_entry(
+            &h_no_due,
+            jiff::civil::date(2026, 12, 22),
+            UiLanguage::Pl,
+            Weekday::Monday,
+        );
+        assert_eq!(p_no_due.completion_rate, None);
+        assert_eq!(p_no_due.scheduled_dates.as_deref(), Some(&[][..]));
+
+        // Point 5: `co tydzień` done 5 weeks running -> streak 5, 100%, unit = Weeks.
+        let h_wk = make(
+            parse_habit_schedule("co tydzień"),
+            Some("2026-11-23"),
+            &[
+                "2026-11-25",
+                "2026-12-02",
+                "2026-12-09",
+                "2026-12-16",
+                "2026-12-22",
+            ],
+            &[],
+        );
+        let p_wk = project_habit_entry(
+            &h_wk,
+            jiff::civil::date(2026, 12, 22),
+            UiLanguage::Pl,
+            Weekday::Monday,
+        );
+        assert_eq!(p_wk.streak, 5);
+        assert_eq!(p_wk.best_streak, 5);
+        assert_eq!(p_wk.streak_unit, Some(HabitStreakUnit::Weeks));
+        assert_eq!(p_wk.completion_rate, Some(100));
+        assert_eq!(p_wk.completion_rate_30d, 100);
+        assert_eq!(p_wk.scheduled_dates, None);
+    }
+
+    #[test]
+    fn times_per_period_stats_cover_partial_periods_skips_year_turn_and_week_start() {
+        let make = |parsed: ParsedHabitSchedule,
+                    start: Option<&str>,
+                    done: &[&str],
+                    skipped: &[&str]| StoredHabit {
+            id: "hab-tpp".to_string(),
+            name: "Period".to_string(),
+            target_per_week: parsed.target_per_week,
+            schedule_kind: parsed.schedule_kind,
+            weekdays: parsed.weekdays,
+            schedule_interval: parsed.schedule_interval,
+            month_day: parsed.month_day,
+            schedule_period: parsed.schedule_period,
+            schedule_times: parsed.schedule_times,
+            schedule_raw: parsed.schedule_raw,
+            start_date: start.map(ToOwned::to_owned),
+            schedule_edited: false,
+            kind: HabitKind::Boolean,
+            target_value: None,
+            unit: None,
+            completed_dates: done.iter().map(|s| (*s).to_string()).collect(),
+            skipped_dates: skipped.iter().map(|s| (*s).to_string()).collect(),
+            values_by_date: BTreeMap::new(),
+        };
+
+        // 1. First partial week cut by start (Wed 2026-03-04): unmet partial week is not missed;
+        //    met partial week counts toward streak and rate.
+        let h_unmet_partial = make(
+            parse_habit_schedule("2 times a week"),
+            Some("2026-03-04"),
+            &["2026-03-04", "2026-03-10", "2026-03-11"],
+            &[],
+        );
+        let p = project_habit_entry(
+            &h_unmet_partial,
+            jiff::civil::date(2026, 3, 16),
+            UiLanguage::En,
+            Weekday::Monday,
+        );
+        assert_eq!(
+            (p.streak, p.best_streak, p.completion_rate),
+            (1, 1, Some(100))
+        );
+        assert_eq!(p.streak_unit, Some(HabitStreakUnit::Weeks));
+
+        let h_met_partial = make(
+            parse_habit_schedule("2 times a week"),
+            Some("2026-03-04"),
+            &["2026-03-04", "2026-03-06", "2026-03-10", "2026-03-11"],
+            &[],
+        );
+        let p = project_habit_entry(
+            &h_met_partial,
+            jiff::civil::date(2026, 3, 16),
+            UiLanguage::En,
+            Weekday::Monday,
+        );
+        assert_eq!(
+            (p.streak, p.best_streak, p.completion_rate),
+            (2, 2, Some(100))
+        );
+
+        // 2. Skips lower the period target and excuse a period (never negative; excused keeps streak).
+        let h_skips = make(
+            parse_habit_schedule("2 razy w tygodniu"),
+            Some("2026-03-02"),
+            &["2026-03-02", "2026-03-23"],
+            &[
+                "2026-03-03", // week 1: 1 done + 1 skip -> target 1, met
+                "2026-03-09",
+                "2026-03-10", // week 2: 2 skips -> excused
+                "2026-03-16",
+                "2026-03-17",
+                "2026-03-18", // week 3: 3 skips -> excused (never negative)
+                "2026-03-30", // week 5 (current): pending
+            ],
+        );
+        // On 2026-03-22 (end of week 3): week 1 met, weeks 2 & 3 excused -> streak 1, 100%.
+        let p_w3 = project_habit_entry(
+            &h_skips,
+            jiff::civil::date(2026, 3, 22),
+            UiLanguage::Pl,
+            Weekday::Monday,
+        );
+        assert_eq!(
+            (p_w3.streak, p_w3.best_streak, p_w3.completion_rate),
+            (1, 1, Some(100))
+        );
+        // On 2026-04-01 (week 5): week 4 had 1/2 -> missed -> streak 0, best 1, rate 50% (1/2).
+        let p_w5 = project_habit_entry(
+            &h_skips,
+            jiff::civil::date(2026, 4, 1),
+            UiLanguage::Pl,
+            Weekday::Monday,
+        );
+        assert_eq!(
+            (p_w5.streak, p_w5.best_streak, p_w5.completion_rate),
+            (0, 1, Some(50))
+        );
+
+        // 3. Turn of the year & leap February (2027-12 -> 2028-01 -> 2028-02-29).
+        let h_turn = make(
+            parse_habit_schedule("once a month"),
+            Some("2027-12-10"),
+            &["2027-12-20", "2028-01-15", "2028-02-29"],
+            &[],
+        );
+        let p_leap = project_habit_entry(
+            &h_turn,
+            jiff::civil::date(2028, 3, 1),
+            UiLanguage::En,
+            Weekday::Monday,
+        );
+        assert_eq!(
+            (p_leap.streak, p_leap.best_streak, p_leap.completion_rate),
+            (3, 3, Some(100))
+        );
+        assert_eq!(p_leap.streak_unit, Some(HabitStreakUnit::Months));
+
+        // Yearly habit across year boundary.
+        let h_yr = make(
+            parse_habit_schedule("every year"),
+            Some("2024-01-01"),
+            &["2024-06-01", "2025-07-01"],
+            &[],
+        );
+        let p_yr = project_habit_entry(
+            &h_yr,
+            jiff::civil::date(2026, 12, 16),
+            UiLanguage::En,
+            Weekday::Monday,
+        );
+        assert_eq!(
+            (p_yr.streak, p_yr.best_streak, p_yr.completion_rate),
+            (2, 2, Some(100))
+        );
+        assert_eq!(p_yr.streak_unit, Some(HabitStreakUnit::Years));
+
+        // 4. Week start: Monday vs Sunday (Saturday 2026-03-07 and Sunday 2026-03-08).
+        let h_ws = make(
+            parse_habit_schedule("every week"),
+            Some("2026-03-02"),
+            &["2026-03-07", "2026-03-08"],
+            &[],
+        );
+        // Monday weeks: Sat 03-07 and Sun 03-08 are in the SAME week -> streak 1.
+        let p_mon = project_habit_entry(
+            &h_ws,
+            jiff::civil::date(2026, 3, 8),
+            UiLanguage::En,
+            Weekday::Monday,
+        );
+        assert_eq!(p_mon.streak, 1);
+        // Sunday weeks: Sun 03-08 opens a NEW week -> streak 2.
+        let p_sun = project_habit_entry(
+            &h_ws,
+            jiff::civil::date(2026, 3, 8),
+            UiLanguage::En,
+            Weekday::Sunday,
+        );
+        assert_eq!(p_sun.streak, 2);
+
+        // 5. Future start -> zero streak, no completion rate.
+        let h_future = make(
+            parse_habit_schedule("once a month"),
+            Some("2027-01-01"),
+            &["2026-12-20"],
+            &[],
+        );
+        let p_fut = project_habit_entry(
+            &h_future,
+            jiff::civil::date(2026, 12, 22),
+            UiLanguage::En,
+            Weekday::Monday,
+        );
+        assert_eq!(
+            (p_fut.streak, p_fut.best_streak, p_fut.completion_rate),
+            (0, 0, None)
+        );
+    }
+
+    #[test]
+    fn save_habits_store_writes_all_new_kinds_readable_by_0_53_0_struct() {
+        use brulion_vault::MemFs;
+
+        #[derive(Debug, Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        enum OldScheduleKind {
+            Daily,
+            TimesPerWeek,
+            Weekdays,
+        }
+
+        #[derive(Debug, Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct OldStoredHabit {
+            id: String,
+            schedule_kind: OldScheduleKind,
+        }
+
+        #[derive(Debug, Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct OldStore {
+            habits: Vec<OldStoredHabit>,
+        }
+
+        let kinds = [
+            ("daily", parse_habit_schedule("codziennie")),
+            ("everyNDays", parse_habit_schedule("co 3 dni")),
+            ("timesPerWeek", parse_habit_schedule("3 razy w tygodniu")),
+            ("weekdays", parse_habit_schedule("pn, śr, pt")),
+            (
+                "weekdays2w",
+                parse_habit_schedule("every 2 weeks on Monday"),
+            ),
+            ("monthDay", parse_habit_schedule("co miesiąc 15.")),
+            ("timesPerPeriod", parse_habit_schedule("raz w miesiącu")),
+            ("invalid", parse_habit_schedule("every other Tuesday")),
+        ];
+        let store = HabitsStoreFile {
+            habits: kinds
+                .into_iter()
+                .map(|(id, p)| StoredHabit {
+                    id: id.to_string(),
+                    name: id.to_string(),
+                    target_per_week: p.target_per_week,
+                    schedule_kind: p.schedule_kind,
+                    weekdays: p.weekdays,
+                    schedule_interval: p.schedule_interval,
+                    month_day: p.month_day,
+                    schedule_period: p.schedule_period,
+                    schedule_times: p.schedule_times,
+                    schedule_raw: p.schedule_raw,
+                    start_date: None,
+                    schedule_edited: false,
+                    kind: HabitKind::Boolean,
+                    target_value: None,
+                    unit: None,
+                    completed_dates: BTreeSet::from(["2026-12-01".to_string()]),
+                    skipped_dates: BTreeSet::new(),
+                    values_by_date: BTreeMap::new(),
+                })
+                .collect(),
+            deleted_ids: BTreeSet::new(),
+        };
+
+        let fs = MemFs::new();
+        save_habits_store(&fs, "/vault", &store).unwrap();
+        let raw = fs
+            .read("/vault/.brulion/habits.json", 1_000_000)
+            .unwrap()
+            .unwrap();
+        let parsed: OldStore = serde_json::from_slice(&raw)
+            .expect("0.53.0 3-variant enum must deserialize every saved habit");
+        assert_eq!(parsed.habits.len(), 8);
+        assert!(matches!(
+            parsed.habits[0].schedule_kind,
+            OldScheduleKind::Daily
+        ));
+        assert!(matches!(
+            parsed.habits[1].schedule_kind,
+            OldScheduleKind::Daily
+        ));
+        assert!(matches!(
+            parsed.habits[2].schedule_kind,
+            OldScheduleKind::TimesPerWeek
+        ));
+        assert!(matches!(
+            parsed.habits[3].schedule_kind,
+            OldScheduleKind::Weekdays
+        ));
+        assert!(matches!(
+            parsed.habits[4].schedule_kind,
+            OldScheduleKind::Weekdays
+        ));
+        assert!(matches!(
+            parsed.habits[5].schedule_kind,
+            OldScheduleKind::Daily
+        ));
+        assert!(matches!(
+            parsed.habits[6].schedule_kind,
+            OldScheduleKind::Daily
+        ));
+        assert!(matches!(
+            parsed.habits[7].schedule_kind,
+            OldScheduleKind::Daily
+        ));
+        assert_eq!(parsed.habits[7].id, "invalid");
     }
 }

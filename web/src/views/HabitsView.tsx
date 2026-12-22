@@ -2,7 +2,7 @@ import { AlertTriangle, Check, ChevronLeft, ChevronRight, Flame, Minus, Pencil, 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, Chip, EmptyState, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { HabitEntry, HabitLogState } from '@/rpc';
+import type { HabitEntry, HabitLogState, HabitStreakUnit } from '@/rpc';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { useAppStore } from '@/store/appStore';
 import { HabitFormModal, type HabitFormPayload } from './HabitFormModal';
@@ -61,6 +61,13 @@ function formatNum(n: number): string {
   return Number.isInteger(n) ? String(n) : Number(n.toFixed(2)).toString();
 }
 
+function resolveCompletionRate(habit: HabitEntry): number | null {
+  if (habit.completionRate !== undefined) {
+    return habit.completionRate;
+  }
+  return habit.completionRate30d;
+}
+
 function getShortWeekdays(locale: string): string[] {
   const fmt = new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone: 'UTC' });
   return Array.from({ length: 7 }, (_, i) => fmt.format(new Date(Date.UTC(2024, 0, 1 + i))));
@@ -77,7 +84,7 @@ interface ValuePopoverState {
 }
 
 export function HabitsView() {
-  const { t, language } = useI18n();
+  const { t, tp, language } = useI18n();
   const locale = language === 'pl' ? 'pl-PL' : language === 'de' ? 'de-DE' : 'en-US';
   const habits = useAppStore((s) => s.habits);
   const storeToday = useAppStore((s) => s.habitsToday);
@@ -165,6 +172,25 @@ export function HabitsView() {
 
   const weekdayShort = useMemo(() => getShortWeekdays(locale), [locale]);
   const weekdayNarrow = useMemo(() => getNarrowWeekdays(locale), [locale]);
+
+  const formatStreak = useCallback(
+    (count: number, unit?: HabitStreakUnit): string => {
+      switch (unit) {
+        case 'times':
+          return tp('habitsStreakTime', count);
+        case 'weeks':
+          return tp('habitsStreakWeek', count);
+        case 'months':
+          return tp('habitsStreakMonth', count);
+        case 'years':
+          return tp('habitsStreakYear', count);
+        case 'days':
+        default:
+          return tp('habitsStreakDay', count);
+      }
+    },
+    [tp],
+  );
 
   const formatScheduleSubtitle = useCallback(
     (habit: HabitEntry): string => {
@@ -276,25 +302,34 @@ export function HabitsView() {
   const stats = useMemo(() => {
     const validHabits = habits.filter((h) => h.scheduleKind !== 'invalid');
     const doneToday = validHabits.filter((h) => h.completedToday).length;
-    const bestStreak = validHabits.reduce(
-      (max, h) => Math.max(max, h.bestStreak ?? h.streak),
-      0,
-    );
+    let bestStreak = 0;
+    let bestStreakUnit: HabitStreakUnit = 'days';
+    for (const h of validHabits) {
+      const candidate = h.bestStreak ?? h.streak;
+      if (candidate > bestStreak) {
+        bestStreak = candidate;
+        bestStreakUnit = h.streakUnit ?? 'days';
+      }
+    }
+    const ratios: number[] = [];
+    for (const h of validHabits) {
+      if (h.targetPerWeek > 0) {
+        const last7 = h.last14Days.slice(-7).filter(Boolean).length;
+        ratios.push(Math.min(1, last7 / h.targetPerWeek));
+      } else {
+        const rate = resolveCompletionRate(h);
+        if (rate !== null) {
+          ratios.push(Math.min(1, rate / 100));
+        }
+      }
+    }
     const weeklyPct =
       validHabits.length === 0
         ? 0
-        : Math.round(
-            (validHabits.reduce((acc, h) => {
-              if (h.targetPerWeek > 0) {
-                const last7 = h.last14Days.slice(-7).filter(Boolean).length;
-                return acc + Math.min(1, last7 / h.targetPerWeek);
-              }
-              return acc + Math.min(1, (h.completionRate30d ?? 0) / 100);
-            }, 0) /
-              validHabits.length) *
-              100,
-          );
-    return { doneToday, bestStreak, weeklyPct, totalValid: validHabits.length };
+        : ratios.length === 0
+          ? null
+          : Math.round((ratios.reduce((acc, r) => acc + r, 0) / ratios.length) * 100);
+    return { doneToday, bestStreak, bestStreakUnit, weeklyPct, totalValid: validHabits.length };
   }, [habits]);
 
   const handleOpenCreate = () => {
@@ -315,9 +350,9 @@ export function HabitsView() {
         const updated = await updateHabit({
           habitId: editingHabit.id,
           name: payload.name,
-          scheduleKind: payload.scheduleKind,
-          targetPerWeek: payload.targetPerWeek,
-          weekdays: payload.weekdays,
+          ...(payload.scheduleKind !== undefined ? { scheduleKind: payload.scheduleKind } : {}),
+          ...(payload.targetPerWeek !== undefined ? { targetPerWeek: payload.targetPerWeek } : {}),
+          ...(payload.weekdays !== undefined ? { weekdays: payload.weekdays } : {}),
           kind: payload.kind,
           targetValue: payload.targetValue,
           unit: payload.unit,
@@ -329,9 +364,9 @@ export function HabitsView() {
       } else {
         const created = await createHabit({
           name: payload.name,
-          scheduleKind: payload.scheduleKind,
-          targetPerWeek: payload.targetPerWeek,
-          weekdays: payload.weekdays,
+          scheduleKind: payload.scheduleKind ?? 'daily',
+          targetPerWeek: payload.targetPerWeek ?? 7,
+          weekdays: payload.weekdays ?? [],
           kind: payload.kind,
           targetValue: payload.targetValue,
           unit: payload.unit,
@@ -569,12 +604,14 @@ export function HabitsView() {
         <div className="habits-kpi">
           <span className="habits-kpi__label">{t('habitsStatBestStreak')}</span>
           <span className="habits-kpi__value voice-meta">
-            {t('habitsStreakDays', { count: stats.bestStreak })}
+            {formatStreak(stats.bestStreak, stats.bestStreakUnit)}
           </span>
         </div>
         <div className="habits-kpi">
           <span className="habits-kpi__label">{t('habitsStatWeeklyAvg')}</span>
-          <span className="habits-kpi__value voice-meta">{stats.weeklyPct}%</span>
+          <span className="habits-kpi__value voice-meta">
+            {stats.weeklyPct === null ? '—' : `${stats.weeklyPct}%`}
+          </span>
         </div>
       </div>
 
@@ -606,9 +643,12 @@ export function HabitsView() {
             const isInvalid = habit.scheduleKind === 'invalid';
             const hasWeeklyTarget = habit.targetPerWeek > 0;
             const last7Done = habit.last14Days.slice(-7).filter(Boolean).length;
+            const rate = resolveCompletionRate(habit);
             const progressRatio = hasWeeklyTarget
               ? Math.min(100, Math.round((last7Done / habit.targetPerWeek) * 100))
-              : Math.min(100, habit.completionRate30d ?? 0);
+              : rate === null
+                ? 0
+                : Math.min(100, rate);
             const isNumeric = habit.kind === 'numeric';
             const step = niceNumericStep(habit.targetValue);
             const todayVal = habit.todayValue ?? habit.valuesByDate?.[today] ?? 0;
@@ -727,7 +767,6 @@ export function HabitsView() {
                       )}
                       <span
                         className={`habit-row__schedule ${isInvalid ? 'habit-row__schedule--error' : ''}`.trim()}
-                        role={isInvalid ? 'alert' : undefined}
                         data-testid={`habit-schedule-${habit.id}`}
                       >
                         {formatScheduleSubtitle(habit)}
@@ -797,7 +836,7 @@ export function HabitsView() {
                       <div className="habit-row__weekly">
                         <div className="habit-weekly-bar" aria-hidden="true">
                           <div
-                            className={`habit-weekly-bar__fill ${(hasWeeklyTarget ? last7Done >= habit.targetPerWeek : progressRatio >= 100) ? 'habit-weekly-bar__fill--met' : ''}`.trim()}
+                            className={`habit-weekly-bar__fill ${(hasWeeklyTarget ? last7Done >= habit.targetPerWeek : rate !== null && rate >= 100) ? 'habit-weekly-bar__fill--met' : ''}`.trim()}
                             style={{ width: `${progressRatio}%` }}
                           />
                         </div>
@@ -807,7 +846,9 @@ export function HabitsView() {
                                 done: last7Done,
                                 target: habit.targetPerWeek,
                               })
-                            : `${progressRatio}%`}
+                            : rate === null
+                              ? '—'
+                              : `${rate}%`}
                         </span>
                       </div>
 
@@ -817,7 +858,7 @@ export function HabitsView() {
                           icon={<Flame size={12} />}
                         >
                           <span className="voice-meta" data-testid={`habit-streak-${habit.id}`}>
-                            {t('habitsStreakDays', { count: habit.streak })}
+                            {formatStreak(habit.streak, habit.streakUnit)}
                           </span>
                         </Chip>
                       </div>
@@ -887,8 +928,14 @@ export function HabitsView() {
           <div className="habits-month-grid">
             {habits.map((habit) => {
               const isInvalid = habit.scheduleKind === 'invalid';
+              const isTimesHabit =
+                habit.scheduleKind === 'timesPerWeek' || habit.scheduleKind === 'timesPerPeriod';
               const doneSet = new Set(habit.completedDates ?? []);
               const skippedSet = new Set(habit.skippedDates ?? []);
+              const scheduledSet =
+                !isTimesHabit && habit.scheduledDates !== undefined
+                  ? new Set(habit.scheduledDates)
+                  : null;
               const isNumeric = habit.kind === 'numeric';
               const targetVal = habit.targetValue ?? 1;
               const daysInMonth = monthMeta.cells.filter(Boolean).length;
@@ -898,17 +945,37 @@ export function HabitsView() {
                     ? daysInMonth
                     : Math.min(habit.monthDay!, daysInMonth)
                   : null;
-              const plannedDays = monthMeta.cells.filter((c) => {
-                if (!c || c.isFuture) return false;
-                if (habit.scheduleKind === 'weekdays' && habit.weekdays?.length) {
-                  return habit.weekdays.includes(c.weekday);
-                }
-                if (monthDayTarget !== null) {
-                  return c.day === monthDayTarget;
-                }
-                return true;
-              });
+              const plannedDays = isTimesHabit
+                ? []
+                : monthMeta.cells.filter((c) => {
+                    if (!c || c.isFuture) return false;
+                    if (scheduledSet !== null) {
+                      return scheduledSet.has(c.iso);
+                    }
+                    if (habit.scheduleKind === 'weekdays' && habit.weekdays?.length) {
+                      return habit.weekdays.includes(c.weekday);
+                    }
+                    if (monthDayTarget !== null) {
+                      return c.day === monthDayTarget;
+                    }
+                    return true;
+                  });
               const doneCount = monthMeta.cells.filter((c) => c && doneSet.has(c.iso)).length;
+              const monthScoreText = isTimesHabit
+                ? habit.scheduleKind === 'timesPerPeriod' &&
+                  habit.schedulePeriod === 'month' &&
+                  (habit.scheduleInterval ?? 1) === 1 &&
+                  (habit.scheduleTimes ?? 0) > 0
+                  ? t('habitsMonthScore', { done: doneCount, planned: habit.scheduleTimes! })
+                  : tp('habitsStreakTime', doneCount)
+                : plannedDays.length === 0
+                  ? doneCount > 0
+                    ? tp('habitsStreakTime', doneCount)
+                    : '—'
+                  : t('habitsMonthScore', {
+                      done: doneCount,
+                      planned: Math.max(doneCount, plannedDays.length),
+                    });
 
               return (
                 <section
@@ -921,7 +988,6 @@ export function HabitsView() {
                       <strong>{habit.name}</strong>
                       <span
                         className={`habit-row__schedule ${isInvalid ? 'habit-row__schedule--error' : ''}`.trim()}
-                        role={isInvalid ? 'alert' : undefined}
                         data-testid={`habit-schedule-${habit.id}`}
                       >
                         {formatScheduleSubtitle(habit)}
@@ -931,11 +997,8 @@ export function HabitsView() {
                       {isInvalid ? (
                         <Badge kind="danger">{t('habitsScheduleProblemBadge')}</Badge>
                       ) : (
-                        <span className="voice-meta">
-                          {t('habitsMonthScore', {
-                            done: doneCount,
-                            planned: Math.max(doneCount, plannedDays.length),
-                          })}
+                        <span className="voice-meta" data-testid={`habit-month-score-${habit.id}`}>
+                          {monthScoreText}
                         </span>
                       )}
                       <button
@@ -972,11 +1035,14 @@ export function HabitsView() {
                         const val = habit.valuesByDate?.[cell.iso] ?? 0;
                         const isPartial = isNumeric && !isDone && val > 0;
                         const isToday = cell.iso === today;
-                        const isOffday =
-                          (habit.scheduleKind === 'weekdays' &&
-                            Boolean(habit.weekdays?.length) &&
-                            !habit.weekdays?.includes(cell.weekday)) ||
-                          (monthDayTarget !== null && cell.day !== monthDayTarget);
+                        const isOffday = isTimesHabit
+                          ? false
+                          : scheduledSet !== null
+                            ? !scheduledSet.has(cell.iso)
+                            : (habit.scheduleKind === 'weekdays' &&
+                                Boolean(habit.weekdays?.length) &&
+                                !habit.weekdays?.includes(cell.weekday)) ||
+                              (monthDayTarget !== null && cell.day !== monthDayTarget);
                         const classes = [
                           'habit-month__cell',
                           'voice-meta',
@@ -1039,7 +1105,7 @@ export function HabitsView() {
             const isNumeric = habit.kind === 'numeric';
             const targetVal = habit.targetValue ?? 1;
             const best = habit.bestStreak ?? habit.streak;
-            const rate30 = habit.completionRate30d ?? 0;
+            const rate = resolveCompletionRate(habit);
 
             return (
               <div key={habit.id}>
@@ -1053,7 +1119,6 @@ export function HabitsView() {
                       <strong>{habit.name}</strong>
                       <span
                         className={`habit-row__schedule ${isInvalid ? 'habit-row__schedule--error' : ''}`.trim()}
-                        role={isInvalid ? 'alert' : undefined}
                         data-testid={`habit-schedule-${habit.id}`}
                       >
                         {formatScheduleSubtitle(habit)}
@@ -1065,10 +1130,10 @@ export function HabitsView() {
                       ) : (
                         <>
                           <span className="voice-meta" data-testid={`habit-year-best-streak-${habit.id}`}>
-                            {t('habitsYearBestStreak')}: {t('habitsStreakDays', { count: best })}
+                            {t('habitsYearBestStreak')}: {formatStreak(best, habit.streakUnit)}
                           </span>
                           <span className="voice-meta" data-testid={`habit-year-rate30-${habit.id}`}>
-                            {t('habitsYearRate30')}: {rate30}%
+                            {t('habitsYearRate')}: {rate === null ? '—' : `${rate}%`}
                           </span>
                         </>
                       )}

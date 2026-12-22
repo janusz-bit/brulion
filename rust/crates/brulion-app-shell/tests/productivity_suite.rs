@@ -357,13 +357,253 @@ fn markdown_habits_parse_monthly_and_interval_schedules_and_flag_invalid_ones() 
         assert_eq!(bad.completion_rate_30d, 0);
         assert!(bad.last14_days.is_empty());
 
-        // Toggling an invalid habit must be refused rather than inventing statistics.
+        // Toggling or logging an invalid habit must be refused rather than inventing statistics.
         assert!(
             shell
                 .handle_rpc("habits.toggle", json!({ "habitId": bad.id }))
                 .is_err()
         );
+        assert!(
+            shell
+                .handle_rpc(
+                    "habits.log",
+                    json!({ "habitId": bad.id, "date": "2026-12-07", "state": "done" })
+                )
+                .is_err()
+        );
     }
+}
+
+#[test]
+fn habit_note_definition_wins_over_habits_json_and_preserves_compat_and_history() {
+    use serde::Deserialize;
+
+    #[derive(Debug, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    enum OldHabitScheduleKind {
+        Daily,
+        TimesPerWeek,
+        Weekdays,
+    }
+
+    #[derive(Debug, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct OldStoredHabit {
+        #[allow(dead_code)]
+        id: String,
+        #[allow(dead_code)]
+        name: String,
+        #[serde(default)]
+        schedule_kind: Option<OldHabitScheduleKind>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct OldHabitsStoreFile {
+        habits: Vec<OldStoredHabit>,
+    }
+
+    let (mut shell, fs) = make_shell_with_vault(UiLanguage::Pl);
+
+    // Seed a journal tick for a habit whose schedule starts out invalid, plus a monthly habit
+    // and a daily habit.
+    fs.mkdir_p("/vault/journals");
+    fs.write_file(
+        "/vault/journals/2026-12-01.md",
+        "- [x] Zepsuty wtorek #nawyk\n- [x] Rachunki #nawyk\n".as_bytes(),
+        None,
+    );
+    fs.write_file(
+        "/vault/Nawyki.md",
+        concat!(
+            "- Medytacja\n",
+            "  habit:: codziennie\n",
+            "- Zepsuty wtorek\n",
+            "  habit:: co drugi wtorek\n",
+            "- Rachunki\n",
+            "  habit:: co miesiąc 15.\n",
+        )
+        .as_bytes(),
+        None,
+    );
+    shell
+        .handle_rpc("vault.open", json!({ "path": "/vault" }))
+        .unwrap();
+
+    // Tick ANOTHER habit (`Medytacja`) — this writes `.brulion/habits.json`.
+    let before: HabitsSummaryResult =
+        serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
+    let med_id = before
+        .habits
+        .iter()
+        .find(|h| h.name == "Medytacja")
+        .unwrap()
+        .id
+        .clone();
+    shell
+        .handle_rpc("habits.toggle", json!({ "habitId": &med_id }))
+        .unwrap();
+
+    // Point 2: `.brulion/habits.json` must deserialize cleanly with Brulion 0.53.0's 3-variant enum.
+    let raw_store = fs
+        .read("/vault/.brulion/habits.json", 1_000_000)
+        .unwrap()
+        .expect("habits.json should exist");
+    let old_parsed: OldHabitsStoreFile = serde_json::from_slice(&raw_store)
+        .expect("habits.json must stay readable by Brulion 0.53.0 (3-variant scheduleKind)");
+    assert_eq!(old_parsed.habits.len(), 3);
+    assert!(old_parsed.habits.iter().all(|h| h.schedule_kind.is_some()));
+
+    // Point 1: Fix `Zepsuty wtorek` in the note to `co wtorek` after `habits.json` already exists.
+    fs.write_file(
+        "/vault/Nawyki.md",
+        concat!(
+            "- Medytacja\n",
+            "  habit:: codziennie\n",
+            "- Zepsuty wtorek\n",
+            "  habit:: co wtorek\n",
+            "- Rachunki\n",
+            "  habit:: co miesiąc 15.\n",
+        )
+        .as_bytes(),
+        None,
+    );
+    shell
+        .handle_rpc("vault.open", json!({ "path": "/vault" }))
+        .unwrap();
+
+    let after_fix: HabitsSummaryResult =
+        serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
+    let fixed = after_fix
+        .habits
+        .iter()
+        .find(|h| h.name == "Zepsuty wtorek")
+        .unwrap();
+    assert_eq!(
+        fixed.schedule_kind,
+        brulion_app_shell::HabitScheduleKind::Weekdays
+    );
+    assert_eq!(fixed.weekdays, vec![2]);
+    assert!(
+        fixed.completed_dates.contains(&"2026-12-01".to_string()),
+        "journal ticks from while the schedule was invalid must survive once the note is fixed"
+    );
+
+    // Point 1 (legacy habits.json): an old 0.53.0 habits.json that stored `daily` for
+    // `co miesiąc 15.` and `weekdays [2]` for `every other Tuesday` must yield to the note.
+    let legacy_json = json!({
+        "habits": [
+            {
+                "id": "hab-old-rachunki",
+                "name": "Rachunki",
+                "targetPerWeek": 7,
+                "scheduleKind": "daily",
+                "weekdays": [],
+                "completedDates": ["2026-12-01"]
+            },
+            {
+                "id": "hab-old-bad",
+                "name": "Zły harmonogram",
+                "targetPerWeek": 1,
+                "scheduleKind": "weekdays",
+                "weekdays": [2],
+                "completedDates": ["2026-12-01"]
+            }
+        ]
+    });
+    fs.write_file(
+        "/vault/.brulion/habits.json",
+        serde_json::to_vec_pretty(&legacy_json).unwrap().as_slice(),
+        None,
+    );
+    fs.write_file(
+        "/vault/Nawyki.md",
+        concat!(
+            "- Rachunki\n",
+            "  habit:: co miesiąc 15.\n",
+            "- Zły harmonogram\n",
+            "  habit:: every other Tuesday\n",
+        )
+        .as_bytes(),
+        None,
+    );
+    shell
+        .handle_rpc("vault.open", json!({ "path": "/vault" }))
+        .unwrap();
+
+    let legacy_summary: HabitsSummaryResult =
+        serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
+    let rachunki = legacy_summary
+        .habits
+        .iter()
+        .find(|h| h.name == "Rachunki")
+        .unwrap();
+    assert_eq!(
+        rachunki.schedule_kind,
+        brulion_app_shell::HabitScheduleKind::MonthDay
+    );
+    assert_eq!(rachunki.month_day, Some(15));
+    let bad = legacy_summary
+        .habits
+        .iter()
+        .find(|h| h.name == "Zły harmonogram")
+        .unwrap();
+    assert_eq!(
+        bad.schedule_kind,
+        brulion_app_shell::HabitScheduleKind::Invalid
+    );
+
+    // Point 3: Renaming a monthly habit without sending `scheduleKind` must preserve `MonthDay`
+    // and NOT mark `scheduleEdited`, whereas editing the schedule in the form wins over the note.
+    let renamed: HabitsToggleResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "habits.update",
+                json!({ "habitId": &rachunki.id, "name": "Rachunki domowe" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        renamed.habit.schedule_kind,
+        brulion_app_shell::HabitScheduleKind::MonthDay
+    );
+    assert_eq!(renamed.habit.month_day, Some(15));
+
+    // Explicitly changing schedule in the form sets `scheduleEdited: true`, so the form wins.
+    let edited: HabitsToggleResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "habits.update",
+                json!({
+                    "habitId": &rachunki.id,
+                    "name": "Rachunki",
+                    "scheduleKind": "timesPerWeek",
+                    "targetPerWeek": 2
+                }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        edited.habit.schedule_kind,
+        brulion_app_shell::HabitScheduleKind::TimesPerWeek
+    );
+    assert_eq!(edited.habit.target_per_week, 2);
+
+    // Reloading does NOT clobber the user's explicit form schedule edit.
+    let after_edit: HabitsSummaryResult =
+        serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
+    let edited_again = after_edit
+        .habits
+        .iter()
+        .find(|h| h.id == rachunki.id)
+        .unwrap();
+    assert_eq!(
+        edited_again.schedule_kind,
+        brulion_app_shell::HabitScheduleKind::TimesPerWeek
+    );
+    assert_eq!(edited_again.target_per_week, 2);
 }
 
 #[test]

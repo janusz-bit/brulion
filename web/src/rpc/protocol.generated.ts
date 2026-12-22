@@ -2525,6 +2525,7 @@ export interface HabitEntry {
   bestStreak: number;
   completedDates: string[];
   completedToday: boolean;
+  completionRate: number | null;
   completionRate30d: number;
   id: string;
   kind: HabitKind;
@@ -2537,8 +2538,10 @@ export interface HabitEntry {
   schedulePeriod?: HabitSchedulePeriod;
   scheduleRaw?: string;
   scheduleTimes?: number;
+  scheduledDates?: string[];
   skippedDates: string[];
   streak: number;
+  streakUnit?: HabitStreakUnit;
   targetPerWeek: number;
   targetValue?: number;
   todayValue?: number;
@@ -2561,6 +2564,8 @@ export type HabitScheduleKind =
   | 'invalid';
 
 export type HabitSchedulePeriod = 'week' | 'month' | 'year';
+
+export type HabitStreakUnit = 'days' | 'times' | 'weeks' | 'months' | 'years';
 
 export interface HabitsCreateParams {
   /** @default "boolean" */

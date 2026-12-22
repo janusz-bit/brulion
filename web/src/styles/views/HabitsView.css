@@ -353,7 +353,7 @@
   }
 }
 .habits-table {
-  --habits-cols: minmax(140px, 1.4fr) 261px minmax(96px, 128px) 88px 32px;
+  --habits-cols: minmax(140px, 1.4fr) 261px minmax(96px, 128px) minmax(108px, auto) 32px;
 }
 .habits-table__head.habit-row--with-edit,
 .habit-row.habit-row--with-edit {
