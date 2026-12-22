@@ -17,6 +17,7 @@ import {
   extVmList,
   extVmRenderView,
   extVmRunCommand,
+  extVmUnloadLive,
   isTauriRuntime,
   type ExerciseItemDto,
   type ExerciseMuscleGroupDto,
@@ -25,6 +26,7 @@ import {
   type ExtViewResultDto,
   type ExtVmListDto,
 } from '@/rpc';
+import { isLuauOfNotebook } from '@/shell/destinations';
 import { ExtensionViewRenderer } from '@/shell/ExtensionViewRenderer';
 import { useAppStore } from '@/store/appStore';
 import { useLatestWins } from '@/utils/latestWins';
@@ -79,6 +81,7 @@ function isGymExtension(ext: { id: string; name: string }): boolean {
 export function ExtensionsView() {
   const { t, tp } = useI18n();
   const extensions = useAppStore((s) => s.extensions);
+  const extensionsRevision = useAppStore((s) => s.extensionsRevision);
   const toggleExtension = useAppStore((s) => s.toggleExtension);
   const runExtensionCommand = useAppStore((s) => s.runExtensionCommand);
   const language = useAppStore((s) => s.language);
@@ -148,9 +151,9 @@ export function ExtensionsView() {
     };
   }, []);
 
-  // Stable fingerprint of extension list & enable/trust flags so native `extVmList` does not
-  // enter an infinite reload loop when `ext_vm_list` emits an overlay refresh event that yields
-  // an identical `extensions` snapshot with a new array reference.
+  // The native VM is asked again when an extension was switched or approved, and after every
+  // `extensions.changed` — code changed, or an extension loaded with `app load` or taken out.
+  // Its answer brings that event only when it told the shell something new, so this ends.
   const extensionsSignature = useMemo(
     () =>
       extensions
@@ -165,7 +168,9 @@ export function ExtensionsView() {
       const resolvedViews =
         ext.views && ext.views.length > 0
           ? ext.views.map((v) => ({ id: v.id, title: v.title }))
-          : [{ id: 'main', title: ext.name }];
+          : isLuauOfNotebook(ext.id)
+            ? [] // (its code does not run in the browser)
+            : [{ id: 'main', title: ext.name }];
       return {
         id: vmId,
         name: ext.name,
@@ -245,7 +250,7 @@ export function ExtensionsView() {
           setVmLoading(false);
         }
       });
-  }, [extensionsSignature, language, pushToast, vaultPath, vmRequests]);
+  }, [extensionsRevision, extensionsSignature, language, pushToast, vaultPath, vmRequests]);
 
   const vmById = useMemo(() => {
     const map = new Map<string, ExtensionRuntimeDto>();
@@ -775,9 +780,9 @@ export function ExtensionsView() {
     }
   };
 
-  // Merge RPC extensions list with any extra vault extensions discovered by the Luau VM. An
-  // extra without a notebook path was loaded for this run (`brulion-cli app load`): it runs
-  // without the notebook's approval and has nothing there to approve.
+  // Merge RPC extensions list with any extra vault extensions discovered by the Luau VM. One
+  // loaded for this run (`brulion-cli app load`) runs without the notebook's approval: it has
+  // nothing there to approve or to switch, only its own way out.
   const mergedInstalled = useMemo(() => {
     const rpcIds = new Set(extensions.map((ext) => ext.id));
     const extras = (vmList?.extensions ?? [])
@@ -785,15 +790,15 @@ export function ExtensionsView() {
       .map((vmExt) => ({
         id: vmExt.id,
         name: vmExt.name,
-        description: vmExt.description,
+        description: vmExt.live === undefined ? vmExt.description : t('extensionsLiveDesc'),
         enabled: vmExt.enabled,
         builtIn: false,
         trusted: false,
-        loadedForRun: !vmExt.path,
+        loadedForRun: vmExt.live !== undefined,
         commands: vmExt.commands.map((c) => ({ id: c.id, title: c.label })),
       }));
     return [...extensions, ...extras];
-  }, [extensions, vmList]);
+  }, [extensions, t, vmList]);
 
   const enabledCount = mergedInstalled.filter((ext) => ext.enabled).length;
   const visible = mergedInstalled.filter((ext) => {
@@ -803,6 +808,29 @@ export function ExtensionsView() {
   });
 
   const activeVmExt = vmById.get(activeExtId);
+
+  const removeLive = async (id: string, name: string) => {
+    try {
+      await extVmUnloadLive(id);
+      await refreshVmList();
+      pushToast({
+        id: `ext-live-removed-${Date.now()}`,
+        message: t('extensionsLiveRemoved', { name }),
+        tone: 'neutral',
+      });
+    } catch (err) {
+      pushToast({
+        id: `ext-live-remove-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    }
+  };
+
+  // Restricted mode keeps the commands, views and items of notebook extensions out of the palette
+  // and the menus, approved ones too: said here, or an approval would seem to do nothing.
+  const restrictedHides =
+    restrictedMode && mergedInstalled.some((ext) => !ext.builtIn && ext.enabled);
 
   const gymExtension = useMemo(
     () => mergedInstalled.find((ext) => isGymExtension(ext)) ?? null,
@@ -819,15 +847,13 @@ export function ExtensionsView() {
   const gymCanLaunchLive = Boolean(
     isNative && vmAvailable && gymVmExt && gymLiveViewId && (gymExtension?.enabled ?? gymVmExt.enabled),
   );
-  // The shell's extension list advertises commands the real plugin may not have (`log-workout`),
-  // so with the native VM the button runs the plugin's own command; the browser sandbox keeps the
-  // list's first one.
+  // The plugin's own "start a workout", as the VM or (in the browser) the shell lists it.
   const gymQuickCommand = useMemo(() => {
     if (isNative && vmAvailable && gymVmExt) {
       const vmCommand = gymVmExt.commands.find((c) => c.id === GYM_QUICK_VM_COMMAND);
       return vmCommand ? { id: vmCommand.id, title: vmCommand.label } : null;
     }
-    return gymExtension?.commands[0] ?? null;
+    return gymExtension?.commands.find((c) => c.id === GYM_QUICK_VM_COMMAND) ?? null;
   }, [gymExtension, gymVmExt, isNative, vmAvailable]);
 
   const focusGymCard = useCallback(() => {
@@ -1043,6 +1069,17 @@ export function ExtensionsView() {
             </Button>
           </div>
 
+          {restrictedHides ? (
+            <div
+              className="ext-runtime-notice"
+              role="note"
+              data-testid="extensions-restricted-hint"
+            >
+              <BrulionIcon name="circle-alert" size={15} />
+              <span>{t('extensionsRestrictedHint')}</span>
+            </div>
+          ) : null}
+
           {visible.length === 0 ? (
             <EmptyState message={t('extensionsEmpty')} />
           ) : (
@@ -1052,6 +1089,12 @@ export function ExtensionsView() {
                   vmById.get(ext.id) ?? vmById.get(BUILTIN_VM_ID_ALIASES[ext.id] ?? '');
                 const vmViews = vmExt?.views ?? [];
                 const vmErrors = vmExt?.errors ?? [];
+                const loadedForRun = 'loadedForRun' in ext && ext.loadedForRun;
+                // The commands of a page's Luau only the VM knows.
+                const commands =
+                  isLuauOfNotebook(ext.id) || (loadedForRun && vmExt)
+                    ? (vmExt?.commands ?? []).map((c) => ({ id: c.id, title: c.label }))
+                    : ext.commands;
                 return (
                   <div key={ext.id} data-extension-id={ext.id}>
                     {index > 0 ? <div className="sheet-divider" /> : null}
@@ -1068,21 +1111,32 @@ export function ExtensionsView() {
                               className="extension-row__icon"
                             />
                             <span className="extension-row__name">{ext.name}</span>
-                            <Chip kind="neutral">
-                              {ext.builtIn ? t('extensionsBuiltIn') : t('extensionsNotebook')}
-                            </Chip>
-                            <Chip
-                              kind={ext.trusted ? 'done' : 'reminder'}
-                              icon={
-                                ext.trusted ? (
-                                  <BrulionIcon name="shield-check" size={12} />
-                                ) : (
-                                  <ShieldAlert size={12} />
-                                )
-                              }
-                            >
-                              {ext.trusted ? t('extensionsTrusted') : t('extensionsUntrusted')}
-                            </Chip>
+                            {vmExt?.live !== undefined ? (
+                              <Chip kind="agent">
+                                {t('extensionsLiveFrom', { who: vmExt.live })}
+                              </Chip>
+                            ) : null}
+                            {loadedForRun ? null : (
+                              <>
+                                <Chip kind="neutral">
+                                  {ext.builtIn ? t('extensionsBuiltIn') : t('extensionsNotebook')}
+                                </Chip>
+                                <Chip
+                                  kind={ext.trusted ? 'done' : 'reminder'}
+                                  icon={
+                                    ext.trusted ? (
+                                      <BrulionIcon name="shield-check" size={12} />
+                                    ) : (
+                                      <ShieldAlert size={12} />
+                                    )
+                                  }
+                                >
+                                  {ext.trusted
+                                    ? t('extensionsTrusted')
+                                    : t('extensionsUntrusted')}
+                                </Chip>
+                              </>
+                            )}
                             {vmViews.length > 0 ? (
                               <Badge kind="neutral">
                                 {t('extensionsVmViewsCount', { count: vmViews.length })}
@@ -1090,10 +1144,15 @@ export function ExtensionsView() {
                             ) : null}
                           </div>
                           <p className="extension-row__desc">{ext.description}</p>
+                          {!isNative && isLuauOfNotebook(ext.id) ? (
+                            <p className="extension-row__desc" data-testid={`ext-not-here-${ext.id}`}>
+                              {t('extLuauNotInBrowser')}
+                            </p>
+                          ) : null}
                         </div>
 
                         <div className="extension-row__controls">
-                          {!ext.trusted && !ext.builtIn && !('loadedForRun' in ext && ext.loadedForRun) ? (
+                          {!ext.trusted && !ext.builtIn && !loadedForRun ? (
                             <button
                               type="button"
                               className="m9b-approve-btn"
@@ -1130,35 +1189,49 @@ export function ExtensionsView() {
                               <Settings2 size={15} />
                             </Button>
                           ) : null}
-                          <button
-                            type="button"
-                            role="switch"
-                            aria-checked={ext.enabled}
-                            aria-label={t('extensionsToggleAria', { name: ext.name })}
-                            className={`b-switch ${ext.enabled ? 'b-switch--on' : ''}`.trim()}
-                            onClick={() => {
-                              if (!ext.enabled && restrictedMode && !ext.builtIn && !ext.trusted) {
-                                openExtensionApproval(ext.id, vmExt?.path);
-                                return;
-                              }
-                              void toggleExtension(ext.id, !ext.enabled).catch((err) => {
-                                pushToast({
-                                  id: `ext-toggle-err-${Date.now()}`,
-                                  message: err instanceof Error ? err.message : String(err),
-                                  tone: 'danger',
+                          {vmExt?.live !== undefined ? (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              icon={<BrulionIcon name="x" size={13} />}
+                              aria-label={t('extensionsLiveRemoveAria', { name: ext.name })}
+                              data-testid={`ext-live-remove-${ext.id}`}
+                              onClick={() => void removeLive(ext.id, ext.name)}
+                            >
+                              {t('extensionsLiveRemove')}
+                            </Button>
+                          ) : null}
+                          {loadedForRun ? null : (
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={ext.enabled}
+                              aria-label={t('extensionsToggleAria', { name: ext.name })}
+                              className={`b-switch ${ext.enabled ? 'b-switch--on' : ''}`.trim()}
+                              onClick={() => {
+                                if (!ext.enabled && restrictedMode && !ext.builtIn && !ext.trusted) {
+                                  openExtensionApproval(ext.id, vmExt?.path);
+                                  return;
+                                }
+                                void toggleExtension(ext.id, !ext.enabled).catch((err) => {
+                                  pushToast({
+                                    id: `ext-toggle-err-${Date.now()}`,
+                                    message: err instanceof Error ? err.message : String(err),
+                                    tone: 'danger',
+                                  });
                                 });
-                              });
-                            }}
-                          >
-                            <span className="b-switch__track" aria-hidden="true">
-                              <span className="b-switch__thumb" />
-                            </span>
-                            <span className="b-switch__label">
-                              {ext.enabled
-                                ? t('extensionsEnabledLabel')
-                                : t('extensionsDisabledLabel')}
-                            </span>
-                          </button>
+                              }}
+                            >
+                              <span className="b-switch__track" aria-hidden="true">
+                                <span className="b-switch__thumb" />
+                              </span>
+                              <span className="b-switch__label">
+                                {ext.enabled
+                                  ? t('extensionsEnabledLabel')
+                                  : t('extensionsDisabledLabel')}
+                              </span>
+                            </button>
+                          )}
                         </div>
                       </div>
 
@@ -1173,13 +1246,13 @@ export function ExtensionsView() {
                         </div>
                       ) : null}
 
-                      {ext.commands.length > 0 ? (
+                      {commands.length > 0 ? (
                         <div className="extension-row__commands">
                           <span className="extension-row__commands-label">
                             {t('extensionsCommandsHeading')}
                           </span>
                           <div className="extension-row__command-list">
-                            {ext.commands.map((cmd) => (
+                            {commands.map((cmd) => (
                               <Button
                                 key={cmd.id}
                                 variant="secondary"

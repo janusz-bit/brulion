@@ -89,6 +89,7 @@ export const pl = {
   paletteGroupAppearance: 'Wygląd',
   paletteGroupActions: 'Akcje',
   paletteGroupPages: 'Strony',
+  paletteExtensionSource: 'Rozszerzenie: {name}',
   paletteEmpty: 'Brak pasujących poleceń',
   switcherEmpty: 'Nie znaleziono pasujących stron',
   paletteFooterNavigate: 'nawiguj',
@@ -427,6 +428,19 @@ export const pl = {
   extensionsCommandsHeading: 'Polecenia',
   extensionsCountSummary: 'Włączone: {enabled} z {total}',
   extensionsEmpty: 'Brak rozszerzeń dla wybranego filtra',
+  extensionsRestrictedHint:
+    'Tryb ograniczony jest włączony, więc paleta i menu pomijają polecenia i widoki rozszerzeń z notatnika.',
+  extensionsLiveFrom: 'Na żywo · {who}',
+  extensionsLiveDesc: 'Wczytane na czas działania aplikacji. Zniknie po jej zamknięciu.',
+  extensionsLiveRemove: 'Usuń',
+  extensionsLiveRemoveAria: 'Usuń „{name}”',
+  extensionsLiveRemoved: 'Usunięto „{name}”',
+  extLuauNotInBrowser:
+    'To kod Luau. Działa w aplikacji na komputer i Androida, nie w przeglądarce.',
+  extCommandWorking: '„{name}” wciąż pracuje…',
+  extCommandFailed: 'Nie udało się uruchomić polecenia rozszerzenia „{name}”',
+  extCommandNotOffered:
+    'Żadne rozszerzenie nie udostępnia teraz {id}. Tryb ograniczony też ukrywa polecenia rozszerzeń z notatnika.',
 
   // Projects
   projectsSubtitle: 'Zarejestrowane repozytoria Git i aktywne wątki agentów',
@@ -5539,6 +5553,7 @@ export const pl = {
   extReviewWasmHideRaw: 'Ukryj surowe dane binarne',
   extReviewLoading: 'Wczytywanie kodu…',
   extReviewFailed: 'Nie udało się uruchomić rozszerzenia: {message}',
+  extReviewDoesNotLoad: 'Włączono „{name}”, ale kod się nie wczytuje: {error}',
 
   // Extension questions
   extQuestionAskedBy: 'Pyta: {name}',

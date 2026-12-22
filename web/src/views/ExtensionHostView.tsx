@@ -39,6 +39,7 @@ export function ExtensionHostView({
   const runExtensionCommand = useAppStore((s) => s.runExtensionCommand);
   const refreshCoreData = useAppStore((s) => s.refreshCoreData);
   const pushToast = useAppStore((s) => s.pushToast);
+  const openExtensionQuestion = useAppStore((s) => s.openExtensionQuestion);
 
   const [currentViewId, setCurrentViewId] = useState(viewId);
   const [result, setResult] = useState<ExtViewResultDto | null>(null);
@@ -136,11 +137,31 @@ export function ExtensionHostView({
           if (res.mutatedPaths.length > 0) {
             void refreshCoreData();
           }
-          if (res.toast) {
+          if (res.question) {
+            openExtensionQuestion(res.question, {
+              nativeVm: true,
+              isWasm: Boolean(res.question.isWasm),
+              onResolved: (resolved) => {
+                void renderView(currentViewId);
+                if (resolved.mutatedPaths.length > 0) void refreshCoreData();
+              },
+            });
+          } else if (res.error) {
+            pushToast({
+              id: `ext-act-err-${Date.now()}`,
+              message: t('extensionsLiveActionError', { error: res.error }),
+              tone: 'danger',
+            });
+          } else if (res.toast) {
             pushToast({
               id: `ext-act-toast-${Date.now()}`,
               message: res.toast,
-              tone: 'neutral',
+              tone:
+                res.toastTone === 'success' || res.toastTone === 'warning'
+                  ? res.toastTone
+                  : res.toastTone === 'error'
+                    ? 'danger'
+                    : 'neutral',
             });
           }
         } else if (client) {
@@ -181,7 +202,18 @@ export function ExtensionHostView({
         }
       }
     },
-    [client, currentViewId, extensionId, pushToast, refreshCoreData, renders, useNativeLuauVm],
+    [
+      client,
+      currentViewId,
+      extensionId,
+      openExtensionQuestion,
+      pushToast,
+      refreshCoreData,
+      renderView,
+      renders,
+      t,
+      useNativeLuauVm,
+    ],
   );
 
   return (

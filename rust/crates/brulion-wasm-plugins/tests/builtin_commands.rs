@@ -82,7 +82,7 @@ fn commands_are_named_in_the_language_asked_for() {
     let polish = labels("pl");
     assert_eq!(
         polish.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(),
-        ["add", "tick"]
+        ["tick", "add"]
     );
     assert_ne!(polish, labels("de"));
     assert_eq!(

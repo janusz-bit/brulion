@@ -1906,6 +1906,10 @@ export interface ExtensionSourceResult {
 
 export interface ExtensionSummary {
   builtIn: boolean;
+  /**
+   * The commands lists offer of a built-in or a WASM plugin that may run. Of a Luau page or
+   * file only the app's VM knows them: `ExtensionAppOverlayDto::commands`.
+   */
   commands: ExtensionCommandRef[];
   customized?: boolean;
   description: string;

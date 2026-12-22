@@ -3332,6 +3332,8 @@ pub struct ExtensionSummary {
     pub trusted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub customized: Option<bool>,
+    /// The commands lists offer of a built-in or a WASM plugin that may run. Of a Luau page or
+    /// file only the app's VM knows them: `ExtensionAppOverlayDto::commands`.
     pub commands: Vec<ExtensionCommandRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub views: Option<Vec<ExtensionViewRef>>,

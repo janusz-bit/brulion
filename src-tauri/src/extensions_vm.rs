@@ -632,6 +632,12 @@ pub struct ExtCommandResultDto {
     pub logs: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub toast: Option<String>,
+    /// The message's `tone` ("success", "warning", "error"; else plain information).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toast_tone: Option<String>,
+    /// The page the message's button opens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_page: Option<String>,
     pub mutated_paths: Vec<String>,
     pub elapsed_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1687,6 +1693,8 @@ impl ExtCommandResultDto {
             value: JsonValue::Null,
             logs: Vec::new(),
             toast: None,
+            toast_tone: None,
+            open_page: None,
             mutated_paths: Vec::new(),
             elapsed_ms: elapsed_ms_since(started),
             question: None,
@@ -3416,7 +3424,8 @@ impl VmSession {
     fn all_commands(&self) -> Vec<brulion_extensions::CommandInfo> {
         let mut out = self.wasm_engine.commands();
         out.extend(self.engine.commands());
-        out.sort_by(|a, b| (&a.extension, &a.name).cmp(&(&b.extension, &b.name)));
+        // (Stable: each extension's stay in the order its engine gives them.)
+        out.sort_by(|a, b| a.extension.cmp(&b.extension));
         out
     }
 
@@ -3977,6 +3986,8 @@ impl VmSession {
             value,
             logs: call.done.logs,
             toast: feedback.toast,
+            toast_tone: feedback.toast_tone,
+            open_page: feedback.open_page.or(call.done.open_page),
             mutated_paths: call.done.mutated_paths,
             elapsed_ms: elapsed_ms_since(call.started),
             question,

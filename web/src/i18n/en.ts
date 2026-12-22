@@ -86,6 +86,7 @@ export const en: TranslationDict = {
   paletteGroupAppearance: 'Appearance',
   paletteGroupActions: 'Actions',
   paletteGroupPages: 'Pages',
+  paletteExtensionSource: 'Extension: {name}',
   paletteEmpty: 'No matching commands',
   switcherEmpty: 'No matching pages found',
   paletteFooterNavigate: 'navigate',
@@ -412,6 +413,19 @@ export const en: TranslationDict = {
   extensionsCommandsHeading: 'Commands',
   extensionsCountSummary: '{enabled} of {total} enabled',
   extensionsEmpty: 'No extensions match this filter',
+  extensionsRestrictedHint:
+    'Restricted mode is on, so the palette and the menus leave out the commands and views of notebook extensions.',
+  extensionsLiveFrom: 'Live · {who}',
+  extensionsLiveDesc: 'Loaded for this run of the app. It is gone when the app quits.',
+  extensionsLiveRemove: 'Remove',
+  extensionsLiveRemoveAria: 'Remove “{name}”',
+  extensionsLiveRemoved: 'Removed “{name}”',
+  extLuauNotInBrowser:
+    'This is Luau code. It runs in the desktop and Android apps, not in the browser.',
+  extCommandWorking: '“{name}” is still working…',
+  extCommandFailed: 'Could not run the command of “{name}”',
+  extCommandNotOffered:
+    'No extension offers {id} now. Restricted mode also hides the commands of notebook extensions.',
 
   projectsSubtitle: 'Registered Git repositories and active agent threads',
   projectsCountSummaryOne: '{count} project',
@@ -5509,6 +5523,7 @@ export const en: TranslationDict = {
   extReviewWasmHideRaw: 'Hide raw binary',
   extReviewLoading: 'Reading the code…',
   extReviewFailed: 'Could not start the extension: {message}',
+  extReviewDoesNotLoad: '“{name}” is on, but its code does not load: {error}',
 
   // Extension questions
   extQuestionAskedBy: 'Asked by {name}',

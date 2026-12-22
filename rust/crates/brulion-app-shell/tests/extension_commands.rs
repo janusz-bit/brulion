@@ -124,7 +124,6 @@ fn every_command_the_builtins_offer_is_registered_and_runs() {
         "---\ntags: [plan-treningowy]\n---\n- [[Przysiad ze sztangą]] 3x5 80kg\n".as_bytes(),
         None,
     );
-    fs.write_file(JOURNAL, "- [ ] Czytanie 20 min #nawyk\n".as_bytes(), None);
     let mut shell = shell_of(&fs, PlatformKind::Web, UiLanguage::Pl);
 
     let mut offered = Vec::new();
@@ -175,7 +174,11 @@ fn every_command_the_builtins_offer_is_registered_and_runs() {
             "{extension}/{command}: {message}"
         );
     }
-    // They did what they say: the workout and the habit stand in the journal.
+    // They did what they say: the workout and, ticked now that there is one, the habit stand in
+    // the journal.
+    let first = run(&mut shell, "nawyki", "tick");
+    let (ok, message) = finish(&mut shell, first);
+    assert!(ok, "{message}");
     let journal = text(&fs, JOURNAL);
     assert!(journal.contains("Przysiad ze sztangą"), "{journal}");
     assert!(
@@ -415,10 +418,7 @@ fn the_vms_commands_are_offered_while_their_extension_may_run() {
     let mut shell = shell_of(&fs, PlatformKind::Linux, UiLanguage::Pl);
     let shown = review(&mut shell, id).hash;
     assert_eq!(run_this_version(&mut shell, id, &shown).outcome, "ok");
-    assert!(
-        listed(&mut shell, id).commands.is_empty(),
-        "no VM told anything yet"
-    );
+    assert!(offered(&mut shell).is_empty(), "no VM told anything yet");
 
     let told = ExtensionAppOverlayDto {
         commands: vec![
@@ -436,9 +436,6 @@ fn the_vms_commands_are_offered_while_their_extension_may_run() {
         offered(&mut shell),
         [pair(id, "pozdrów"), pair("na-żywo", "x")]
     );
-    let page_commands = listed(&mut shell, id).commands;
-    assert_eq!(page_commands.len(), 1);
-    assert_eq!(page_commands[0].title, "Pozdrów");
     // A built-in whose edited source the VM runs offers what that source registers.
     let gym: Vec<String> = listed(&mut shell, "silownia")
         .commands
@@ -460,7 +457,6 @@ fn the_vms_commands_are_offered_while_their_extension_may_run() {
     // Changed since the approval: nothing, before the VM has followed.
     fs.write_file("/vault/Żółw.md", page("local b").as_bytes(), None);
     assert!(offered(&mut shell).is_empty());
-    assert!(listed(&mut shell, id).commands.is_empty());
     fs.write_file("/vault/Żółw.md", page("local a").as_bytes(), None);
     assert_eq!(offered(&mut shell), [pair(id, "pozdrów")]);
 
@@ -498,7 +494,7 @@ fn a_users_plugin_offers_its_palette_commands_only() {
     let commands: Vec<String> = offered(&mut shell).into_iter().map(|(_, c)| c).collect();
     assert_eq!(
         commands,
-        ["ask-note", "hello"],
+        ["hello", "ask-note"],
         "not the ones with palette = false"
     );
 }

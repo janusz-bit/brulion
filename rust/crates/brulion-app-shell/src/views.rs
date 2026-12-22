@@ -30,8 +30,7 @@ use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 
 use crate::ext_overlay::{
-    ExtensionRuntimeState, lang_code_of, palette_command_ref, summary_commands_to_refs,
-    summary_views_to_refs,
+    ExtensionRuntimeState, lang_code_of, summary_commands_to_refs, summary_views_to_refs,
 };
 use crate::ext_registry::{
     builtin_extension_title, builtin_extension_views, is_extension_enabled_for_vault,
@@ -711,16 +710,6 @@ pub fn build_extensions_list(
         language,
         dark,
     );
-    // A Luau page or file: what the desktop or Android VM registered of it. Without that VM (the
-    // browser edition) its code does not run, and it offers nothing.
-    let luau_commands = |id: &str| -> Vec<ExtensionCommandRef> {
-        overlay
-            .commands
-            .iter()
-            .filter(|c| c.extension == id)
-            .map(palette_command_ref)
-            .collect()
-    };
 
     for builtin in builtin_extensions() {
         let id = builtin.extension.id;
@@ -882,7 +871,6 @@ pub fn build_extensions_list(
             let trusted =
                 vault_root.is_some_and(|root| is_extension_approved(fs, root, rel, Some(idx)));
             extensions.push(ExtensionSummary {
-                commands: luau_commands(&id),
                 id,
                 name: note.title.clone(),
                 description: tr_lang(
@@ -895,6 +883,7 @@ pub fn build_extensions_list(
                 built_in: false,
                 trusted,
                 customized: None,
+                commands: Vec::new(),
                 views: None,
             });
         }
@@ -917,7 +906,6 @@ pub fn build_extensions_list(
                 .get(..file_name.len().saturating_sub(".luau".len()))
                 .unwrap_or(file_name);
             extensions.push(ExtensionSummary {
-                commands: luau_commands(&id),
                 id,
                 name: stem.to_owned(),
                 description: format!("Luau ({rel})"),
@@ -925,6 +913,7 @@ pub fn build_extensions_list(
                 built_in: false,
                 trusted,
                 customized: None,
+                commands: Vec::new(),
                 views: None,
             });
         }

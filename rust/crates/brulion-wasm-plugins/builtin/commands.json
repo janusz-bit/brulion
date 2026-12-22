@@ -4,30 +4,22 @@
   "nawyki": [
     {
       "labels": {
-        "de": "Gewohnheiten: Gewohnheit hinzufügen",
-        "en": "Habits: add a habit",
-        "pl": "Nawyki: dodaj nawyk"
-      },
-      "name": "add"
-    },
-    {
-      "labels": {
         "de": "Gewohnheiten: Gewohnheit abhaken",
         "en": "Habits: tick a habit",
         "pl": "Nawyki: odhacz nawyk"
       },
       "name": "tick"
+    },
+    {
+      "labels": {
+        "de": "Gewohnheiten: Gewohnheit hinzufügen",
+        "en": "Habits: add a habit",
+        "pl": "Nawyki: dodaj nawyk"
+      },
+      "name": "add"
     }
   ],
   "silownia": [
-    {
-      "labels": {
-        "de": "Training: Übung aus dem Katalog",
-        "en": "Gym: exercise from the catalog",
-        "pl": "Siłownia: ćwiczenie z katalogu"
-      },
-      "name": "from-catalog"
-    },
     {
       "labels": {
         "de": "Training: Training starten",
@@ -35,6 +27,14 @@
         "pl": "Siłownia: zacznij trening"
       },
       "name": "start"
+    },
+    {
+      "labels": {
+        "de": "Training: Übung aus dem Katalog",
+        "en": "Gym: exercise from the catalog",
+        "pl": "Siłownia: ćwiczenie z katalogu"
+      },
+      "name": "from-catalog"
     },
     {
       "labels": {

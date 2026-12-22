@@ -256,8 +256,8 @@ fn extensions_list_skips_wasmi_compilation_on_cold_start_and_compiles_lazily_on_
         let command_ids = |e: &brulion_app_shell::ExtensionSummary| -> Vec<String> {
             e.commands.iter().map(|c| c.id.clone()).collect()
         };
-        assert_eq!(command_ids(silownia), ["from-catalog", "start", "weight"]);
-        assert_eq!(command_ids(nawyki), ["add", "tick"]);
+        assert_eq!(command_ids(silownia), ["start", "from-catalog", "weight"]);
+        assert_eq!(command_ids(nawyki), ["tick", "add"]);
         assert!(fiszki.commands.is_empty());
         assert!(asystent.commands.is_empty());
     }

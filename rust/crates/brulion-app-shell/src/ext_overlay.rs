@@ -957,7 +957,7 @@ pub fn summary_commands_to_refs(summary: &WasmInspectSummary) -> Vec<ExtensionCo
         .collect()
 }
 
-pub fn palette_command_ref(command: &ExtensionPaletteCommandDto) -> ExtensionCommandRef {
+fn palette_command_ref(command: &ExtensionPaletteCommandDto) -> ExtensionCommandRef {
     ExtensionCommandRef {
         id: command.command_id.clone(),
         title: command.label.clone(),
