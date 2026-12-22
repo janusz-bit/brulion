@@ -1329,7 +1329,7 @@ export type EditorCommand =
       isTask?: boolean;
       /**
        * Markdown pasted into the new block, in the same command (one undo step): the add-a-block
-       * row's paste. The result's `focus` says where the caret goes.
+       * row's paste.
        */
       paste?: BlockPaste;
       text: string;
@@ -1561,7 +1561,11 @@ export interface EditorStateResult {
    * the new block that holds what was typed, right below the block left as it was.
    */
   draftKeptAs?: string;
-  /** After a `pasteMarkdown`: the block and caret (UTF-16 code units of its text) to edit next. */
+  /**
+   * After a `pasteMarkdown` and after a command that makes a block (`appendBlock`,
+   * `insertBlockAfter`, `insertBlockBefore`): the block and caret (UTF-16 code units of its
+   * text) to edit next.
+   */
   focus?: EditorFocus;
   mode: NoteMode;
   pageId: string;

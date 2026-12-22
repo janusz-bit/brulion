@@ -170,7 +170,7 @@ impl PageEditorSession {
                     || is_task.unwrap_or(false)
                     || anchor_is_list;
                 let placed = self.doc.insert_after(last_idx, &body, depth, list_item);
-                let focus = self.paste_into_new_block(placed.focus, paste.as_ref());
+                let focus = self.focus_new_block(placed.focus, paste.as_ref());
                 let changed = self.record_delta(&before);
                 let mut outcome = self.finish_outcome(changed);
                 outcome.focus = focus;
@@ -183,27 +183,15 @@ impl PageEditorSession {
                 is_task,
                 paste,
             } => {
-                let idx = self.resolve_block_index(after_block_id).ok_or_else(|| {
-                    RpcError::not_found(format!("Block not found: {after_block_id}"))
-                })?;
-                let before = self.doc.version();
-                let depth = indent.map_or_else(
-                    || self.doc.at(idx).depth,
-                    |d| usize::try_from(d).unwrap_or(0),
-                );
-                let raw_text = text.as_deref().unwrap_or("");
-                let body = format_new_block_body(raw_text, is_task.unwrap_or(false));
-                let anchor_is_list = self.doc.at(idx).kind == BlockKind::ListItem;
-                let list_item = mode == NoteMode::Outline
-                    || depth > 0
-                    || is_task.unwrap_or(false)
-                    || anchor_is_list;
-                let placed = self.doc.insert_after(Some(idx), &body, depth, list_item);
-                let focus = self.paste_into_new_block(placed.focus, paste.as_ref());
-                let changed = self.record_delta(&before);
-                let mut outcome = self.finish_outcome(changed);
-                outcome.focus = focus;
-                Ok(outcome)
+                let place = (after_block_id.as_str(), false);
+                self.insert_block(
+                    place,
+                    text.as_deref(),
+                    *indent,
+                    *is_task,
+                    paste.as_ref(),
+                    mode,
+                )
             }
             EditorCommand::InsertBlockBefore {
                 before_block_id,
@@ -211,29 +199,8 @@ impl PageEditorSession {
                 indent,
                 is_task,
             } => {
-                let idx = self.resolve_block_index(before_block_id).ok_or_else(|| {
-                    RpcError::not_found(format!("Block not found: {before_block_id}"))
-                })?;
-                let before = self.doc.version();
-                let depth = indent.map_or_else(
-                    || self.doc.at(idx).depth,
-                    |d| usize::try_from(d).unwrap_or(0),
-                );
-                let body =
-                    format_new_block_body(text.as_deref().unwrap_or(""), is_task.unwrap_or(false));
-                let anchor_is_list = self.doc.at(idx).kind == BlockKind::ListItem;
-                let list_item = mode == NoteMode::Outline
-                    || depth > 0
-                    || is_task.unwrap_or(false)
-                    || anchor_is_list;
-                // Below the block, then up over it: the new block lands in front of the block
-                // (and its place among the siblings), the block is not touched.
-                let placed = self.doc.insert_after(Some(idx), &body, depth, list_item);
-                if let Some(new) = placed.focus.filter(|&n| n < self.doc.count()) {
-                    self.doc.move_up(new);
-                }
-                let changed = self.record_delta(&before);
-                Ok(self.finish_outcome(changed))
+                let place = (before_block_id.as_str(), true);
+                self.insert_block(place, text.as_deref(), *indent, *is_task, None, mode)
             }
             EditorCommand::UpdateBlock {
                 block_id,
@@ -1154,22 +1121,65 @@ impl PageEditorSession {
         Ok(outcome)
     }
 
-    /// The paste of an `appendBlock` / `insertBlockAfter` into the block it just made (`row`): the
-    /// caret goes where the paste says (`pasteMarkdown`'s rules, in the same undo step).
-    fn paste_into_new_block(
+    /// `insertBlockAfter` and `insertBlockBefore`: `place` is the block and whether the new one
+    /// goes above it.
+    fn insert_block(
+        &mut self,
+        place: (&str, bool),
+        text: Option<&str>,
+        indent: Option<u32>,
+        is_task: Option<bool>,
+        paste: Option<&crate::protocol::BlockPaste>,
+        mode: NoteMode,
+    ) -> Result<CommandOutcome, RpcError> {
+        let (block_id, above) = place;
+        let idx = self
+            .resolve_block_index(block_id)
+            .ok_or_else(|| RpcError::not_found(format!("Block not found: {block_id}")))?;
+        let before = self.doc.version();
+        let depth = indent.map_or_else(
+            || self.doc.at(idx).depth,
+            |d| usize::try_from(d).unwrap_or(0),
+        );
+        let body = format_new_block_body(text.unwrap_or(""), is_task.unwrap_or(false));
+        let list_item = mode == NoteMode::Outline
+            || depth > 0
+            || is_task.unwrap_or(false)
+            || self.doc.at(idx).kind == BlockKind::ListItem;
+        let placed = self
+            .doc
+            .insert_after(Some(idx), &body, depth, list_item)
+            .focus;
+        let focus = self.focus_new_block(placed, paste);
+        if above && let Some(new) = placed.filter(|&n| n < self.doc.count()) {
+            // Up over the block (and its subtree): the block itself is not touched.
+            self.doc.move_up(new);
+        }
+        let changed = self.record_delta(&before);
+        let mut outcome = self.finish_outcome(changed);
+        outcome.focus = focus;
+        Ok(outcome)
+    }
+
+    /// Where the caret goes in the block just made (`row`): the end of its text, or where the
+    /// `paste` into it says (`pasteMarkdown`'s rules, in the same undo step).
+    fn focus_new_block(
         &mut self,
         row: Option<usize>,
         paste: Option<&crate::protocol::BlockPaste>,
     ) -> Option<EditorFocus> {
-        let paste = paste?;
         let idx = row.filter(|&r| r < self.doc.count())?;
         let (_, shown) = split_task_marker(&self.doc.at(idx).body);
-        let at = utf16_to_byte_offset(shown, paste.at);
-        let (row, caret) =
-            self.paste_into(idx, at, at, &paste.markdown, paste.plain.unwrap_or(false));
+        let (row, offset) = match paste {
+            Some(paste) => {
+                let at = utf16_to_byte_offset(shown, paste.at);
+                self.paste_into(idx, at, at, &paste.markdown, paste.plain.unwrap_or(false))
+            }
+            None => (idx, shown.encode_utf16().count()),
+        };
         Some(EditorFocus {
             block_id: format!("blk-{}", self.doc.at(row).uid),
-            offset: caret,
+            offset,
         })
     }
 

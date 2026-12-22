@@ -1430,7 +1430,7 @@ pub enum EditorCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         is_task: Option<bool>,
         /// Markdown pasted into the new block, in the same command (one undo step): the add-a-block
-        /// row's paste. The result's `focus` says where the caret goes.
+        /// row's paste.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         paste: Option<BlockPaste>,
     },
@@ -1635,7 +1635,9 @@ pub struct EditorStateResult {
     /// the new block that holds what was typed, right below the block left as it was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft_kept_as: Option<String>,
-    /// After a `pasteMarkdown`: the block and caret (UTF-16 code units of its text) to edit next.
+    /// After a `pasteMarkdown` and after a command that makes a block (`appendBlock`,
+    /// `insertBlockAfter`, `insertBlockBefore`): the block and caret (UTF-16 code units of its
+    /// text) to edit next.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub focus: Option<EditorFocus>,
 }

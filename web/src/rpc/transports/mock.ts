@@ -27,6 +27,7 @@ import type {
   DiffLineDto,
   DrawingSceneDto,
   DrawingSummaryDto,
+  BlockPaste,
   EditorBlock,
   ExtensionSummary,
   FlashcardItem,
@@ -5527,6 +5528,12 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             }
           };
 
+          const focusNewBlock = (idx: number, paste?: BlockPaste) => {
+            const { id, text: own } = blocks[idx]!;
+            pasteFocus = { blockId: id, offset: own.length };
+            if (paste) pasteIntoBlock(idx, own, paste.at, paste.at, paste.markdown, paste.plain === true);
+          };
+
           switch (cmd.type) {
             case 'appendBlock': {
               // As the shell: an empty text appends an empty block (a rich-text paste into the
@@ -5542,9 +5549,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
                   done: false,
                   ticks: [{ kind: 'edit', label: 'edytujesz', description: 'Editing this block' }],
                 });
-                if (cmd.paste) {
-                  pasteIntoBlock(blocks.length - 1, text, cmd.paste.at, cmd.paste.at, cmd.paste.markdown, cmd.paste.plain === true);
-                }
+                focusNewBlock(blocks.length - 1, cmd.paste);
                 mutated = true;
               }
               break;
@@ -5591,9 +5596,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
                 isTask: cmd.isTask ?? false,
                 done: false,
               });
-              if (cmd.paste) {
-                pasteIntoBlock(insertAt, cmd.text ?? '', cmd.paste.at, cmd.paste.at, cmd.paste.markdown, cmd.paste.plain === true);
-              }
+              focusNewBlock(insertAt, cmd.paste);
               mutated = true;
               break;
             }
@@ -5608,6 +5611,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
                 isTask: cmd.isTask ?? false,
                 done: false,
               });
+              focusNewBlock(idx);
               mutated = true;
               break;
             }

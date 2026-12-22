@@ -102,8 +102,7 @@ import {
 import { focusIfAllowed } from './focusGuard';
 import { useViewport } from './useViewport';
 import { mapKeyboardEventToVimKey } from './vimHelpers';
-import { findDeletedRows, findInsertedRows, splitRewriteAndDelete } from './vimLineDiff';
-import { pageBlocksInStore } from './pageBlocksInStore';
+import { diffVimLines } from './vimLineDiff';
 
 export interface VisibleBlockEntry {
   block: EditorBlock;
@@ -2816,218 +2815,93 @@ export function BlockOutliner({
 
       const apply = async (res: VimFeedResult): Promise<boolean> => {
         const nextLines = res.text.split('\n');
-        let createdDestBlockId: string | null = null;
-        // After a delete: the shown blocks that are still there, the lines `res.line` counts.
-        let survivors: typeof visibleEntries | null = null;
-
-        // What was typed into the focused block (Vim's insert mode edits the textarea natively,
-        // so the engine sees it as an unchanged line) must reach the store before the drafts are
-        // re-synced from it below: the re-sync replaces the draft with the stored text, and that
-        // would throw the typing away on `Esc`.
-        const focusedBlk = visibleEntries[visIdx]?.block;
-        const typedDraftPending = focusedBlk !== undefined && draft !== focusedBlk.text;
-        /**
-         * Writes `text` into the block of row `row`, with the text it was read from (`baseText`):
-         * a block that reads otherwise by now (a sync brought another text) is not written over.
-         * The shell keeps the text beside it then (`draftKeptAs`): the block shows the synced
-         * text, the caret goes to what was kept, and nothing more is done for this key. Resolves
-         * to whether the run goes on.
-         */
-        const updateRow = async (row: number, text: string): Promise<boolean> => {
-          const target = visibleEntries[row]?.block;
-          if (!target) return true;
-          const base =
-            row === visIdx && typedDraftPending
-              ? (draftBasesRef.current.get(target.id) ?? target.text)
-              : target.text;
+        const { start, inserted, deleted, ...change } = diffVimLines(
+          joinedLines,
+          nextLines,
+          nextLines.length > joinedLines.length ? res.line : visIdx,
+        );
+        const rewrites = [...change.rewrites];
+        // Insert mode edits the textarea natively, so the engine sees what was typed as an
+        // unchanged line: it has to reach the store before the drafts are re-synced from there.
+        // (A line the key rewrote or took out holds it already.)
+        if (
+          draft !== visibleEntries[visIdx]!.block.text &&
+          deleted === 0 &&
+          !rewrites.some(({ row }) => row === visIdx)
+        ) {
+          rewrites.unshift({ row: visIdx, text: joinedLines[visIdx]! });
+        }
+        for (const { row, text } of rewrites) {
+          const target = visibleEntries[row]!.block;
+          // With the text it was made from: a block that reads otherwise by now (a sync brought
+          // another text) is not written over, the text goes beside it (`draftKeptAs`). The block
+          // shows the synced text then, the caret goes to what was kept, and the key ends there.
+          const typed = row === visIdx && draft !== target.text;
+          const kept = decodeBlockLine(text);
           const saved = await runEditorCommand(pageId, {
             type: 'updateBlock',
             blockId: target.id,
-            text,
-            baseText: base,
+            text: kept,
+            baseText: (typed ? draftBasesRef.current.get(target.id) : undefined) ?? target.text,
           });
           if (!isCurrent()) return false;
-          if (!saved?.draftKeptAs) return true;
+          if (!saved?.draftKeptAs) continue;
           sayDraftKeptBeside();
-          const synced = saved.blocks.find((b) => b.id === target.id)?.text;
-          if (synced !== undefined) draftBasesRef.current.set(target.id, synced);
           setBlockSyncVersions((prev) => ({ ...prev, [target.id]: (prev[target.id] ?? 0) + 1 }));
-          chooseVimBlock(saved.draftKeptAs, text.length);
+          chooseVimBlock(saved.draftKeptAs, kept.length);
           return false;
-        };
-        // What was typed in Insert mode, saved before the key's own change.
-        const persistTypedDraft = async (): Promise<boolean> =>
-          !typedDraftPending || updateRow(visIdx, draft);
-
-        // Persist edited block line if text mutated inside current block
-        if (nextLines.length === joinedLines.length) {
-          let vimChangedText = false;
-          if (nextLines[visIdx] === joinedLines[visIdx] && !(await persistTypedDraft())) {
-            return false;
-          }
-          for (let i = 0; i < nextLines.length; i += 1) {
-            if (nextLines[i] !== joinedLines[i]) {
-              vimChangedText = true;
-              if (!(await updateRow(i, decodeBlockLine(nextLines[i]!)))) return false;
-            }
-          }
-          // A key that left every line as it was (a motion, `i`, `a`, `Esc`) has nothing to
-          // re-sync, and a forced re-sync would overwrite what is typed right after it.
-          if (vimChangedText) setDraftSyncVersion((v) => v + 1);
-        } else if (nextLines.length > joinedLines.length) {
-          // New lines inserted (`o`, `O`, `p`, `P`)
-          if (!(await persistTypedDraft())) return false;
-          const insertedCount = nextLines.length - joinedLines.length;
-          const found = findInsertedRows(joinedLines, nextLines, res.line);
-          let insertAt: number;
-          if (found) {
-            insertAt = found.start;
-          } else {
-            let prefix = 0;
-            while (
-              prefix < joinedLines.length &&
-              nextLines[prefix] === joinedLines[prefix]
-            ) {
-              prefix += 1;
-            }
-            let suffix = 0;
-            while (
-              suffix < joinedLines.length - prefix &&
-              nextLines[nextLines.length - 1 - suffix] ===
-                joinedLines[joinedLines.length - 1 - suffix]
-            ) {
-              suffix += 1;
-            }
-            insertAt = Math.min(prefix, joinedLines.length - suffix);
-          }
-          const newTexts = nextLines
-            .slice(insertAt, insertAt + insertedCount)
-            .map((line) => decodeBlockLine(line));
-          const baseIndent = visibleEntries[visIdx]?.block.indent ?? 0;
-
-          let afterId: string | null = insertAt > 0 ? (visibleEntries[insertAt - 1]?.block.id ?? null) : null;
-          // Zoomed into a block, the block is the first row shown, and a line opened on it or
-          // above it is its first child: anything else would be added outside what is shown.
-          const zoomRoot =
-            zoomBlockId && visibleEntries[0]?.block.id === zoomBlockId ? visibleEntries[0].block : null;
-          let insertIndent = baseIndent;
-          if (zoomRoot && insertAt <= 1) {
-            afterId = zoomRoot.id;
-            insertIndent = zoomRoot.indent + 1;
-            // A folded block opens first: its new child is shown, and takes the keyboard.
-            if (zoomRoot.collapsed) {
-              await runEditorCommand(pageId, { type: 'toggleBlockFold', blockId: zoomRoot.id });
-              if (!isCurrent()) return false;
-            }
-          }
-          // Every block of the page as it stood before: the store holds the heading `PageView`
-          // keeps out of `blocks`, and a command's answer lists it too, so only this list tells
-          // the block a command added from the ones that were there.
-          let knownIds = new Set(pageBlocksInStore(pageId, blocks).map((b) => b.id));
-          const insertedIds: string[] = [];
-          /** The id of the block `answer` added to `knownIds`; `knownIds` then follows the answer. */
-          const takeAdded = (answer: EditorStateResult | null): string | null => {
-            if (!answer) return null;
-            const added = answer.blocks.find((b) => !knownIds.has(b.id));
-            knownIds = new Set(answer.blocks.map((b) => b.id));
-            return added?.id ?? null;
-          };
-
-          for (let k = 0; k < newTexts.length; k += 1) {
-            if (!isCurrent()) return false;
-            const textToInsert = newTexts[k]!;
-            let createdId: string | null = null;
-            if (!afterId) {
-              // `O` on the first shown block: the new block goes right above it, in one
-              // undo step (`insertBlockBefore`); the block stays as it is.
-              const firstBlk = visibleEntries[0]?.block;
-              if (!firstBlk) break;
-              createdId = takeAdded(
-                await runEditorCommand(pageId, {
-                  type: 'insertBlockBefore',
-                  beforeBlockId: firstBlk.id,
-                  text: textToInsert,
-                  indent: firstBlk.indent,
-                  isTask: false,
-                }),
-              );
-            } else {
-              createdId = takeAdded(
-                await runEditorCommand(pageId, {
-                  type: 'insertBlockAfter',
-                  afterBlockId: afterId,
-                  text: textToInsert,
-                  indent: insertIndent,
-                  isTask: false,
-                }),
-              );
-            }
-            if (createdId) {
-              afterId = createdId;
-              insertedIds.push(createdId);
-            }
-          }
-
-          if (res.line >= insertAt && res.line < insertAt + insertedIds.length) {
-            createdDestBlockId = insertedIds[res.line - insertAt] ?? null;
-          }
-          setDraftSyncVersion((v) => v + 1);
-        } else if (nextLines.length < joinedLines.length) {
-          // Lines taken out (`dd`, `2dd`, `dk`, Visual `d`), or taken out and others rewritten
-          // (`J`). A block that goes is deleted, never emptied: the empty one would stay.
-          let answer = null as EditorStateResult | null;
-          const deleteRows = async (
-            start: number,
-            count: number,
-            wholeRange: boolean,
-          ): Promise<EditorStateResult | null> => {
-            const firstBlk = visibleEntries[start]?.block;
-            const lastBlk = visibleEntries[start + count - 1]?.block;
-            if (!firstBlk || !lastBlk) return answer;
-            // One block: `deleteBlock` takes it out and lifts its children (as `dd` takes one
-            // line); a folded block takes the children it hides. A range goes with the subtrees
-            // of its blocks, as everywhere in the outliner.
-            return count === 1 && !wholeRange
-              ? runEditorCommand(pageId, { type: 'deleteBlock', blockId: firstBlk.id })
-              : runEditorCommand(pageId, {
-                  type: 'removeRange',
-                  firstBlockId: firstBlk.id,
-                  lastBlockId: lastBlk.id,
-                });
-          };
-          if (vimVisualRange) {
-            const first = Math.max(0, Math.min(vimVisualRange.start, vimVisualRange.end));
-            const last = Math.min(
-              visibleEntries.length - 1,
-              Math.max(vimVisualRange.start, vimVisualRange.end),
-            );
-            answer = await deleteRows(first, last - first + 1, true);
-          } else {
-            const gone = findDeletedRows(joinedLines, nextLines, visIdx);
-            if (gone) {
-              answer = await deleteRows(gone.start, gone.count, false);
-            } else {
-              const mixed = splitRewriteAndDelete(joinedLines, nextLines);
-              if (mixed) {
-                for (const rewrite of mixed.rewrites) {
-                  if (!(await updateRow(rewrite.row, decodeBlockLine(rewrite.text)))) return false;
-                }
-                answer = await deleteRows(mixed.deleted.start, mixed.deleted.count, false);
-              }
-            }
-          }
-          setDraftSyncVersion((v) => v + 1);
-          if (answer) {
-            const left = new Set(answer.blocks.map((b) => b.id));
-            survivors = visibleEntries.filter((e) => left.has(e.block.id));
-          }
         }
 
-        const clampedLine = Math.max(0, Math.min(Math.max(0, nextLines.length - 1), res.line));
-        const destBlock = survivors
-          ? survivors[Math.min(survivors.length - 1, clampedLine)]?.block
-          : visibleEntries[Math.min(visibleEntries.length - 1, clampedLine)]?.block;
-        onVimCursorChange?.({ line: clampedLine, column: res.column });
+        let destId = visibleEntries[Math.min(visibleEntries.length - 1, res.line)]?.block.id;
+        if (inserted > 0) {
+          // Zoomed into a block, the block is the first row shown, and a line opened on it or
+          // above it is its first child: anything else would be added outside what is shown.
+          const root = visibleEntries[0]?.block.id === zoomBlockId ? visibleEntries[0]?.block : undefined;
+          const parent = start <= 1 ? root : undefined;
+          if (parent?.collapsed) {
+            await runEditorCommand(pageId, { type: 'toggleBlockFold', blockId: parent.id });
+          }
+          let afterId = parent?.id ?? visibleEntries[start - 1]?.block.id;
+          const row = { indent: parent ? parent.indent + 1 : visibleEntries[visIdx]!.block.indent, isTask: false };
+          for (let k = start; k < start + inserted; k += 1) {
+            if (!isCurrent()) return false;
+            const text = decodeBlockLine(nextLines[k]!);
+            // Above the first row (`O` there) in one command, so in one undo step.
+            const answer = await runEditorCommand(
+              pageId,
+              afterId
+                ? { type: 'insertBlockAfter', afterBlockId: afterId, text, ...row }
+                : { type: 'insertBlockBefore', beforeBlockId: visibleEntries[0]!.block.id, text, ...row },
+            );
+            afterId = answer?.focus?.blockId;
+            if (!afterId) throw new Error(t('vimKeyFailed'));
+            if (k === res.line) destId = afterId;
+          }
+        } else if (deleted > 0) {
+          // A block that goes is deleted, never emptied: the empty one would stay. One block goes
+          // alone and its children move up a level (as `dd` takes one line; a folded block takes
+          // the children it hides); a range goes with the subtrees of its blocks, as everywhere.
+          const range = change.rewrites.length === 0 ? vimVisualRange : null;
+          const first = visibleEntries[range?.start ?? start]?.block.id;
+          const last = visibleEntries[Math.min(visibleEntries.length - 1, range?.end ?? start + deleted - 1)]?.block.id;
+          if (!first || !last) return false;
+          const answer = await runEditorCommand(
+            pageId,
+            deleted === 1 && !range
+              ? { type: 'deleteBlock', blockId: first }
+              : { type: 'removeRange', firstBlockId: first, lastBlockId: last },
+          );
+          // `res.line` counts the rows that are left.
+          const left = new Set(answer?.blocks.map((b) => b.id));
+          const rows = visibleEntries.filter((e) => left.has(e.block.id));
+          destId = rows[Math.min(rows.length - 1, res.line)]?.block.id;
+        }
+        // A key that left every line as it was (a motion, `i`, `a`, `Esc`) has nothing to
+        // re-sync, and a forced re-sync would overwrite what is typed right after it.
+        if (change.rewrites.length + inserted + deleted > 0) setDraftSyncVersion((v) => v + 1);
+
+        const line = Math.max(0, Math.min(nextLines.length - 1, res.line));
+        onVimCursorChange?.({ line, column: res.column });
 
         if (
           res.mode.toLowerCase().includes('visual') &&
@@ -3047,7 +2921,6 @@ export function BlockOutliner({
         }
 
         if (!isCurrent()) return false;
-        const destId = createdDestBlockId ?? destBlock?.id;
         if (destId) chooseVimBlock(destId, res.column);
         return true;
       };
@@ -3081,7 +2954,6 @@ export function BlockOutliner({
     },
     [
       vimVisualRange,
-      blocks,
       visibleEntries,
       feedVimKey,
       runEditorCommand,

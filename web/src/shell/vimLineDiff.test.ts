@@ -1,65 +1,38 @@
 import { describe, expect, it } from 'vitest';
-import { findDeletedRows, findInsertedRows, splitRewriteAndDelete } from './vimLineDiff';
+import { diffVimLines } from './vimLineDiff';
 
-describe('findInsertedRows', () => {
-  it('finds the line `o` opened below the cursor line', () => {
-    expect(findInsertedRows(['A', 'B', 'C'], ['A', 'B', '', 'C'], 2)).toEqual({ start: 2, count: 1 });
+const rows = (start: number, inserted: number, deleted: number) => ({ rewrites: [], start, inserted, deleted });
+
+describe('diffVimLines', () => {
+  it.each([
+    ['`o` below the cursor line', ['A', 'B', 'C'], ['A', 'B', '', 'C'], 2, rows(2, 1, 0)],
+    ['`O` on the first line', ['A', 'B'], ['', 'A', 'B'], 0, rows(0, 1, 0)],
+    ['`o` on an empty line', ['A', '', 'B'], ['A', '', '', 'B'], 2, rows(2, 1, 0)],
+    ['`O` on an empty line', ['A', '', 'B'], ['A', '', '', 'B'], 1, rows(1, 1, 0)],
+    ['two lines pasted', ['żółw', 'gęś'], ['żółw', 'ąę', 'łń', 'gęś'], 2, rows(1, 2, 0)],
+    ['`dd` in the middle', ['A', 'B', 'C'], ['A', 'C'], 1, rows(1, 0, 1)],
+    ['`dd` on the last line', ['A', 'B', 'C'], ['A', 'B'], 2, rows(2, 0, 1)],
+    ['`2dd`', ['A', 'B', 'C', 'D'], ['A', 'D'], 1, rows(1, 0, 2)],
+    ['`dk`', ['A', 'B', 'C', 'D'], ['A', 'D'], 2, rows(1, 0, 2)],
+    ['`dd` among equal lines', ['x', 'x', 'x'], ['x', 'x'], 2, rows(2, 0, 1)],
+    ['a motion', ['A', 'B'], ['A', 'B'], 1, rows(2, 0, 0)],
+  ])('%s', (_, prev, next, cursor, expected) => {
+    expect(diffVimLines(prev, next, cursor)).toEqual(expected);
   });
 
-  it('finds the line `O` opened on the first line', () => {
-    expect(findInsertedRows(['A', 'B'], ['', 'A', 'B'], 0)).toEqual({ start: 0, count: 1 });
-  });
-
-  it('tells `o` from `O` on an empty line by where the cursor went', () => {
-    expect(findInsertedRows([''], ['', ''], 1)).toEqual({ start: 1, count: 1 });
-    expect(findInsertedRows([''], ['', ''], 0)).toEqual({ start: 0, count: 1 });
-    expect(findInsertedRows(['A', '', 'B'], ['A', '', '', 'B'], 2)).toEqual({ start: 2, count: 1 });
-    expect(findInsertedRows(['A', '', 'B'], ['A', '', '', 'B'], 1)).toEqual({ start: 1, count: 1 });
-  });
-
-  it('finds a pasted run of several lines with Polish text', () => {
-    expect(
-      findInsertedRows(['żółw', 'gęś'], ['żółw', 'ąę', 'łń', 'gęś'], 2),
-    ).toEqual({ start: 1, count: 2 });
-  });
-
-  it('is null when the lines were rewritten as well', () => {
-    expect(findInsertedRows(['A', 'B'], ['A!', '', 'B'], 1)).toBeNull();
-    expect(findInsertedRows(['A'], ['A'], 0)).toBeNull();
-  });
-});
-
-describe('findDeletedRows', () => {
-  it('finds the line `dd` took out', () => {
-    expect(findDeletedRows(['A', 'B', 'C'], ['A', 'C'], 1)).toEqual({ start: 1, count: 1 });
-    expect(findDeletedRows(['A', 'B', 'C'], ['B', 'C'], 0)).toEqual({ start: 0, count: 1 });
-    expect(findDeletedRows(['A', 'B', 'C'], ['A', 'B'], 2)).toEqual({ start: 2, count: 1 });
-  });
-
-  it('finds two lines for `2dd` and `dk`', () => {
-    expect(findDeletedRows(['A', 'B', 'C', 'D'], ['A', 'D'], 1)).toEqual({ start: 1, count: 2 });
-    expect(findDeletedRows(['A', 'B', 'C', 'D'], ['A', 'D'], 2)).toEqual({ start: 1, count: 2 });
-  });
-
-  it('takes the line the cursor stood on among equal lines', () => {
-    expect(findDeletedRows(['x', 'x', 'x'], ['x', 'x'], 2)).toEqual({ start: 2, count: 1 });
-    expect(findDeletedRows(['x', 'x', 'x'], ['x', 'x'], 0)).toEqual({ start: 0, count: 1 });
-  });
-
-  it('is null when a line was rewritten (`J`)', () => {
-    expect(findDeletedRows(['A', 'B', 'C'], ['A B', 'C'], 0)).toBeNull();
-  });
-});
-
-describe('splitRewriteAndDelete', () => {
-  it('splits `J` into the rewritten line and the line that goes', () => {
-    expect(splitRewriteAndDelete(['A', 'B', 'C'], ['A B', 'C'])).toEqual({
+  it('tells the rows rewritten from the rows that went or came', () => {
+    expect(diffVimLines(['A', 'B', 'C'], ['A B', 'C'], 0)).toEqual({
       rewrites: [{ row: 0, text: 'A B' }],
-      deleted: { start: 1, count: 1 },
+      start: 1,
+      inserted: 0,
+      deleted: 1,
     });
-  });
-
-  it('is null when no row goes', () => {
-    expect(splitRewriteAndDelete(['A'], ['B'])).toBeNull();
+    expect(diffVimLines(['A', 'B', 'C'], ['A', 'b', 'C'], 1).rewrites).toEqual([{ row: 1, text: 'b' }]);
+    expect(diffVimLines(['A', 'B'], ['A!', 'nowy', 'B'], 1)).toEqual({
+      rewrites: [{ row: 0, text: 'A!' }],
+      start: 1,
+      inserted: 1,
+      deleted: 0,
+    });
   });
 });
