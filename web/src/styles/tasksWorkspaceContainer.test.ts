@@ -63,6 +63,11 @@ describe('the Tasks list and its detail card share the centre column, not the wi
     expect(card).toMatch(/overflow-y:\s*auto;/);
   });
 
+  it('opens a date popover in the flow of the card, which scrolls in both layouts', () => {
+    expect(css).toMatch(/\n\.task-detail-card \.task-date-popover\s*\{[^}]*position:\s*static;/);
+    expect(css).toMatch(/\n\.task-detail-card \.task-detail-card__value-wrap\s*\{[^}]*flex-wrap:\s*wrap;/);
+  });
+
   it('makes the wrapper of the workspace the container the query reads', () => {
     expect(css).toMatch(
       /\.tasks-workspace-host\s*\{\s*container:\s*tasks-workspace\s*\/\s*inline-size;\s*\}/,

@@ -315,14 +315,15 @@
   :root.mobile-keyboard-open .task-detail-card {
     bottom: var(--brulion-space-2);
   }
-  /* In a card that scrolls, a date popover opens in the flow, not over what is cut off. */
-  .task-detail-card .task-date-popover {
-    position: static;
-    flex: 1 0 100%;
-  }
-  .task-detail-card .task-detail-card__value-wrap {
-    flex-wrap: wrap;
-  }
+}
+
+/* In a card that scrolls, a date popover opens in the flow, not under what is cut off. */
+.task-detail-card .task-date-popover {
+  position: static;
+  flex: 1 0 100%;
+}
+.task-detail-card .task-detail-card__value-wrap {
+  flex-wrap: wrap;
 }
 
 .task-detail-card__row--stacked {

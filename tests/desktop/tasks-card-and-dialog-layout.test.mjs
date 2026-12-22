@@ -151,6 +151,15 @@ test('844×390 (a phone on its side): the card beside the list ends above the pi
   assert.ok(pill, 'a phone on its side has the pill');
   assert.ok(card.geometry.y >= 0, JSON.stringify(card.geometry));
   await assertAbovePill(app, card, '844×390');
+  // A date popover opens where it can be seen, not under the card's lower edge.
+  await app.click({ objectName: 'task-detail-reminder-btn' });
+  await app.waitFor({ objectName: 'task-date-popover' });
+  await app.idle();
+  const [popover] = await app.find({ objectName: 'task-date-popover' });
+  const [around] = await app.find({ objectName: 'task-detail-card' });
+  assert.equal(popover?.onScreen, true, `the popover ${JSON.stringify(popover?.geometry)} is out of sight in ${JSON.stringify(around.geometry)}`);
+  await app.key('Escape');
+  await app.waitFor({ objectName: 'task-date-popover', gone: true });
   // The last button of the card is reached inside it: clicking it opens the note.
   await app.click({ objectName: 'task-detail-open-note-btn' });
   await app.waitFor({ route: 'page' });

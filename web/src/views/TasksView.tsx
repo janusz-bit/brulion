@@ -374,6 +374,14 @@ export function TasksView() {
     if (row) keepRowAboveCard(row, card);
   }, [selectedTaskId, selectedPresent]);
 
+  // The card scrolls inside itself: a date popover opened in it is brought into view.
+  useLayoutEffect(() => {
+    if (!activePopover) return;
+    workspaceRef.current
+      ?.querySelector('[data-testid="task-date-popover"]')
+      ?.scrollIntoView?.({ block: 'nearest' });
+  }, [activePopover]);
+
   useEffect(() => {
     if (selectedTaskId && !selectedTask) {
       setSelectedTaskId(null);
