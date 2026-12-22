@@ -190,6 +190,36 @@ describe('Milestone 5 — Desktop Platform, Windows, Diagnostics & Onboarding', 
     });
   });
 
+  it('LogsView folds its filters behind a button that says when one is on (low windows show only the button)', async () => {
+    await diagLogEvent('sync', 'error', 'Upload failed: 507 Insufficient Storage');
+    await diagLogEvent('index', 'info', 'Indexed 120 pages');
+
+    const client = createTestClient();
+    render(<App client={client} />);
+    await screen.findByTestId('app-shell');
+    useAppStore.getState().setLogsOpen(true);
+    const modal = await screen.findByTestId('logs-modal');
+
+    const toggle = screen.getByTestId('logs-filters-toggle');
+    expect(toggle).toHaveAccessibleName('Filtry');
+    expect(toggle).toHaveAttribute('aria-controls', 'logs-filters');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle).toHaveAttribute('data-active', 'false');
+    expect(modal).toHaveAttribute('data-filters-open', 'false');
+    // The filters are in the document (a normal window shows them), folded only by CSS.
+    expect(document.getElementById('logs-filters')).toContainElement(screen.getByTestId('logs-cat-io'));
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(modal).toHaveAttribute('data-filters-open', 'true');
+
+    // A filter that is on shows on the button even when the filters are folded again.
+    fireEvent.click(screen.getByTestId('logs-cat-sync'));
+    fireEvent.click(toggle);
+    expect(modal).toHaveAttribute('data-filters-open', 'false');
+    expect(toggle).toHaveAttribute('data-active', 'true');
+  });
+
   it('filters, searches, expands and clears entries in LogsView', async () => {
     await diagLogEvent('sync', 'error', 'Upload failed: 507 Insufficient Storage');
     await diagLogEvent('net', 'warning', 'Retrying in 30 s');

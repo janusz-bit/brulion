@@ -3494,6 +3494,7 @@ export const en: TranslationDict = {
   logsEmpty: 'No problems recorded',
   logsEmptyFiltered: 'Nothing matches these filters',
   logsClearFilters: 'Clear filters',
+  logsFiltersToggle: 'Filters',
   logsLoadError: "Couldn't read the log",
   logsCountLineOne: '{shown} of {count} entry',
   logsCountLineFew: '{shown} of {count} entries',

@@ -422,6 +422,7 @@ export function SettingsCalDavCard() {
         eventsSynced: 0,
         tasksPulled: 0,
         tasksPushed: 0,
+        tasksSynced: false,
         failedSources: 0,
         message,
       });

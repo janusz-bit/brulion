@@ -6,8 +6,12 @@
 //      middle without a hyphen or cut off — in Polish, English and German.
 //   2. The log window's category chips are all there, inside the window, at 1200×800, 820 and 412 px
 //      (they used to scroll sideways behind a hidden scrollbar, so `io`, `system` and `app` could
-//      not be found).
+//      not be found); on a low window (844×390) the filters are folded behind a button, at least
+//      four log rows stay visible, and the chips are all there once it is pressed.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { after, afterEach, test } from 'node:test';
 import { sleep, useApp } from './lib/app.mjs';
 
@@ -28,7 +32,8 @@ async function setLanguage(app, language) {
 test('tablet rail at 820 px: no one-word label is split or cut off in pl, en and de', async () => {
   const app = await session.restart(['--size', '820x900']);
   const { window: win } = await app.state();
-  assert.equal(win.width, 820, `expected an 820 px window, got ${JSON.stringify(win)}`);
+  // As first-run.test.mjs: the width asked for, give or take what a platform's frame takes.
+  assert.ok(Math.abs(win.width - 820) <= 2, `expected an 820 px window, got ${JSON.stringify(win)}`);
 
   for (const language of LANGUAGES) {
     await setLanguage(app, language);
@@ -49,24 +54,93 @@ test('tablet rail at 820 px: no one-word label is split or cut off in pl, en and
   }
 });
 
-test('log window: every category chip is inside the window at 1200×800, 820 and 412 px', async () => {
+test('tablet rail at 820 px: the sync button\'s long text breaks at a hyphen when a sync is set up', async () => {
+  const app = await session.restart(['--size', '820x900']);
+  const target = fs.mkdtempSync(path.join(os.tmpdir(), 'brl-rail-sync-'));
+  try {
+    await setLanguage(app, 'pl'); // an earlier test of this file may have left another language
+    // Settings → Sync → Folder (Polish, as the setup chose), save, sync: the rail then says
+    // "Zsynchronizowano" instead of "To urządzenie".
+    await app.control.call('navigate', { route: 'settings' });
+    await app.click({ objectName: 'settings-nav-sync' });
+    await app.click({ text: 'Folder', type: 'button', exact: true });
+    await app.waitFor({ objectName: 'sync-local-folder-input' });
+    await app.click({ objectName: 'sync-local-folder-input' });
+    await app.type(target);
+    await app.click({ text: 'Zapisz konfigurację', type: 'button', exact: true });
+    await app.idle();
+    await app.click({ text: 'Synchronizuj teraz', type: 'button', exact: true });
+    await app.idle();
+    await app.control.call('navigate', { route: 'journal' });
+    await app.waitFor({ objectName: 'rail-sync-btn' });
+    for (const [language, text] of [
+      ['pl', 'Zsynchroni\u00ADzowano'],
+      ['de', 'Synchroni\u00ADsiert'],
+      ['en', 'Synced'],
+    ]) {
+      await setLanguage(app, language);
+      const [button] = await app.find({ objectName: 'rail-sync-btn' });
+      // The soft hyphen is what the text carries; the button is at most two lines of 10.5 px text
+      // high and as wide as the rail, nothing wider.
+      assert.equal(button.text, text, `${language}: the rail's sync text`);
+      assert.ok(button.geometry.width <= RAIL_WIDTH, `${language}: ${JSON.stringify(button.geometry)}`);
+      assert.ok(button.geometry.height <= 62, `${language}: ${JSON.stringify(button.geometry)}`);
+      const st = await app.state();
+      assert.equal(st.layoutHealth.overflow, false, `${language}: ${JSON.stringify(st.layoutHealth.overflowing)}`);
+    }
+  } finally {
+    fs.rmSync(target, { recursive: true, force: true });
+  }
+});
+
+/** The CSS folds the filters behind a button in a window this low (`@media (max-height: 520px)`). */
+const LOW_WINDOW = 520;
+/** What a landscape phone's log must keep: rows you can read, with the filters folded. */
+const MIN_ROWS = 4;
+
+test('log window: every category chip is inside the window at 1200×800, 820, 412 and 844×390', async () => {
   let app = await session.app();
-  for (const size of ['1200x800', '820x900', '412x915']) {
+  // A runner's display may be smaller than the size asked for (a CI Mac's is 1024 px wide): what is
+  // measured is the window the app reports, never the number in the argument.
+  for (const size of ['1200x800', '820x900', '412x915', '844x390']) {
     app = await session.restart(['--size', size]);
+    const { window: win } = await app.state();
+    const low = win.height <= LOW_WINDOW;
     for (const language of LANGUAGES) {
       await setLanguage(app, language);
       await app.control.call('command', { id: 'logs-open' });
       await app.waitFor({ objectName: 'logs-modal' });
+      const where = `${size} (${win.width}×${win.height}) ${language}`;
       const [modal] = await app.find({ objectName: 'logs-modal' });
+
+      if (low) {
+        // Folded: the log keeps its rows, and the button says where the filters went.
+        const [list] = await app.find({ objectName: 'logs-list' });
+        const rows = (await app.find({ objectName: 'logs-row', limit: 60 })).filter(
+          (r) =>
+            r.geometry.y >= list.geometry.y - 1 &&
+            r.geometry.y + r.geometry.height <= list.geometry.y + list.geometry.height + 1,
+        );
+        assert.ok(
+          rows.length >= MIN_ROWS,
+          `${where}: only ${rows.length} log rows are visible (list ${JSON.stringify(list.geometry)})`,
+        );
+        assert.equal(await app.exists({ objectName: 'logs-cat-io' }), false, `${where}: filters are folded`);
+        await app.click({ objectName: 'logs-filters-toggle' });
+        await app.waitFor({ objectName: 'logs-cat-io' });
+      }
+
       const boxes = [];
       for (const category of CATEGORIES) {
         const [chip] = await app.find({ objectName: `logs-cat-${category}` });
-        assert.ok(chip, `${size} ${language}: chip ${category} is missing`);
+        assert.ok(chip, `${where}: chip ${category} is missing`);
         const g = chip.geometry;
         assert.ok(
           g.x >= modal.geometry.x - 1.5 &&
-            g.x + g.width <= modal.geometry.x + modal.geometry.width + 1.5,
-          `${size} ${language}: chip ${category} (${JSON.stringify(g)}) sticks out of the window (${JSON.stringify(modal.geometry)})`,
+            g.x + g.width <= modal.geometry.x + modal.geometry.width + 1.5 &&
+            g.y >= modal.geometry.y - 1.5 &&
+            g.y + g.height <= modal.geometry.y + modal.geometry.height + 1.5,
+          `${where}: chip ${category} (${JSON.stringify(g)}) sticks out of the window (${JSON.stringify(modal.geometry)})`,
         );
         boxes.push([category, g]);
       }
@@ -75,7 +149,7 @@ test('log window: every category chip is inside the window at 1200×800, 820 and
           const apart =
             ga.x + ga.width <= gb.x + 1 || gb.x + gb.width <= ga.x + 1 ||
             ga.y + ga.height <= gb.y + 1 || gb.y + gb.height <= ga.y + 1;
-          assert.ok(apart, `${size} ${language}: chips ${a} and ${b} overlap`);
+          assert.ok(apart, `${where}: chips ${a} and ${b} overlap`);
         }
       }
       await app.key('Escape');

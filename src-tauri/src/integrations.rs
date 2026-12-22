@@ -615,6 +615,9 @@ pub struct CalDavSyncResultDto {
     pub events_synced: u32,
     pub tasks_pulled: u32,
     pub tasks_pushed: u32,
+    /// Whether tasks were part of this run (bidirectional task sync on): `tasks_pulled` and
+    /// `tasks_pushed` are then real counts, even when both are 0.
+    pub tasks_synced: bool,
     /// How many sources failed when the run ended without a connection error (`message` is then an
     /// English fallback; the interface words it from this count in its own language). 0 when the
     /// run succeeded or when `message` is the error text of the connection itself.
@@ -2920,6 +2923,7 @@ pub fn run_caldav_sync_blocking(
             events_synced: total_events_in_store,
             tasks_pulled,
             tasks_pushed,
+            tasks_synced: any_tasks_bidi,
             failed_sources,
             message,
         },

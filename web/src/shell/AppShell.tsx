@@ -349,12 +349,21 @@ export function AppShell() {
     });
   }, [ready, setSyncProgress, loadSyncPendingDeletions]);
 
-  // Load user macros & extension UI slot contributions whenever the active vault changes
+  // Load extension UI slot contributions whenever the active vault changes
+  useEffect(() => {
+    if (!ready) return;
+    void loadExtensionContributions();
+  }, [ready, vaultPath, loadExtensionContributions]);
+
+  // Load user macros when the active vault changes and when the interface language does: the
+  // engine names the built-in macros in the language it has. The documentation notebook is a
+  // different folder per language, so there the change of `vaultPath` is the change of language
+  // (a second load for the language itself would only be dropped when the notebook is swapped).
+  const macrosLanguage = isDocsVault ? null : language;
   useEffect(() => {
     if (!ready) return;
     void loadUserMacros();
-    void loadExtensionContributions();
-  }, [ready, vaultPath, loadUserMacros, loadExtensionContributions]);
+  }, [ready, vaultPath, macrosLanguage, loadUserMacros]);
 
   // Subscribe to native reactive vault automation rule & background schedule events
   useEffect(() => {

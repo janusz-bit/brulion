@@ -2098,6 +2098,12 @@ let coreRefreshInFlight: Promise<void> | null = null;
 let coreRefreshQueued = false;
 let coreRefreshQueuedPromise: Promise<void> | null = null;
 let coreRefreshQueuedResolve: (() => void) | null = null;
+/**
+ * The macro list's order of answers: `loadUserMacros`, `saveUserMacro` and `deleteUserMacro` each
+ * take a ticket, and only the newest one sets the list. A change of notebook and `dispose`
+ * invalidate every ticket, so an answer for the notebook that was left never lands in the next.
+ */
+const macrosGuard = createLatestWins();
 const disabledTabsReconcileGuard = createLatestWins();
 let disabledTabsReconcileInFlight: Promise<void> | null = null;
 
@@ -2611,6 +2617,8 @@ function locksEveryEncryptedNote(_pageId: string, encrypted: boolean): boolean {
 }
 
 function createVaultScopedResetState() {
+  // The list below is emptied: an answer still on its way is for the notebook that is left.
+  macrosGuard.invalidate();
   return {
     activePageId: null as string | null,
     activeFilePath: null as string | null,
@@ -3017,9 +3025,6 @@ async function reloadVaultSecondaryData(
     }
   }
 }
-
-/** Request counter of `loadUserMacros`: only the newest answer is applied. */
-let macrosLoadSeq = 0;
 
 async function refreshLocalizedData(
   client: BrulionClient,
@@ -3729,8 +3734,6 @@ export const useAppStore = create<AppState>((set, get) => ({
                   });
                 })
                 .catch(() => {});
-              // The built-in macros are named in the interface language.
-              void get().loadUserMacros();
               if (!get().isDocsVault) {
                 void refreshLocalizedData(client, get, set);
               }
@@ -4104,6 +4107,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { unsubscribe, nativeCleanup, client } = get();
     bootstrapGuard.invalidate();
     aiConfigLoadGuard.invalidate();
+    macrosGuard.invalidate();
     docsVaultTransitionInFlight = false;
     cleanupActiveAcpThreadStream();
     resetCoreRefreshCoordination();
@@ -5607,9 +5611,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const updatedCfg = await caldavGetConfig();
       set({
         caldavConfig: updatedCfg,
-        caldavLastSyncError: result.ok
-          ? ''
-          : caldavSyncResultText(result, get().language) || 'CalDAV sync failed',
+        caldavLastSyncError: result.ok ? '' : caldavSyncResultText(result, get().language),
       });
       if (result.ok) {
         await relistExternalEvents(get, set);
@@ -7143,14 +7145,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   loadUserMacros: async () => {
     const { client } = get();
     if (!client) return get().userMacros;
-    // The engine names the built-in macros in the language it has when it is asked. Only the
-    // newest request may set the list: an answer sent before a language change comes back later
-    // and must not put the old names back.
-    macrosLoadSeq += 1;
-    const seq = macrosLoadSeq;
+    // The engine names the built-in macros in the language it has when it is asked, so an answer
+    // sent before a language change must not put the old names back (nor one for another notebook).
+    const ticket = macrosGuard.begin();
     try {
       const res = await client.call('macros.list', {});
-      if (seq !== macrosLoadSeq || get().client !== client) return get().userMacros;
+      if (!ticket.isCurrent()) return get().userMacros;
       set({ userMacros: res.macros });
       return res.macros;
     } catch {
@@ -7161,16 +7161,18 @@ export const useAppStore = create<AppState>((set, get) => ({
   saveUserMacro: async (params) => {
     const { client } = get();
     if (!client) return null;
+    const ticket = macrosGuard.begin();
     const res = await client.call('macros.save', params);
-    set({ userMacros: res.macros });
+    if (ticket.isCurrent()) set({ userMacros: res.macros });
     return res.macro;
   },
 
   deleteUserMacro: async (id) => {
     const { client } = get();
     if (!client) return false;
+    const ticket = macrosGuard.begin();
     const res = await client.call('macros.delete', { id });
-    set({ userMacros: res.macros });
+    if (ticket.isCurrent()) set({ userMacros: res.macros });
     return res.deleted;
   },
 
@@ -8142,8 +8144,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       recentCommandIds: cmdList.recentIds,
     }));
     const languageChanged = next.language !== prevLang;
-    // The built-in macros are named in the interface language.
-    if (languageChanged) void get().loadUserMacros();
     if (isDocsVault && languageChanged) {
       await get().openDocsVault({ language: next.language, silent: true });
     } else if (languageChanged) {

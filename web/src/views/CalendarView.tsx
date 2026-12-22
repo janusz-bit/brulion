@@ -602,7 +602,7 @@ export function CalendarView() {
       if (!res.ok) {
         pushToast({
           id: `cal-sync-err-${Date.now()}`,
-          message: caldavSyncResultText(res, language) || t('calendarSyncFailed'),
+          message: caldavSyncResultText(res, language),
           tone: 'danger',
         });
       }

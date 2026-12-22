@@ -238,3 +238,47 @@ button.logs-row__main:hover {
 :root[data-mobile-shell='true'] .logs-row__detail {
   margin-left: var(--brulion-space-3);
 }
+
+/*
+ * A low window (a phone in landscape, 844×390; a desktop window pulled down): the category chips,
+ * the severity control and the search together are taller than the log. They fold away behind the
+ * header's "Filters" button (a dot on it says that a filter is on), so the log keeps its rows.
+ */
+.logs-filters-toggle {
+  display: none;
+  position: relative;
+}
+.logs-filters-toggle[data-active='true']::after {
+  content: '';
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--brulion-radius-full);
+  background: var(--brulion-accent);
+}
+@media (max-height: 520px) {
+  .logs-filters-toggle {
+    display: inline-flex;
+  }
+  .logs-modal[data-filters-open='false'] .logs-filters {
+    display: none;
+  }
+  .b-modal--logs {
+    height: min(94vh, 760px);
+  }
+  /* One line per entry, so that four of them fit; the whole text is in the expanded entry. */
+  :root[data-mobile-shell='true'] .logs-row__main {
+    grid-template-columns: auto auto auto minmax(0, 1fr) 20px;
+  }
+  :root[data-mobile-shell='true'] .logs-row__msg {
+    grid-column: auto;
+  }
+  .logs-row__msg {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}

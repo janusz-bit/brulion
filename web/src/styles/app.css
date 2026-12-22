@@ -1047,7 +1047,7 @@ input[type='radio'] {
   gap: 4px;
   height: auto;
   min-height: 52px;
-  padding: 6px 4px;
+  padding: 6px 2px;
 }
 
 .shell-rail__brand:hover {

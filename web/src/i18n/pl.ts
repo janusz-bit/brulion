@@ -3523,6 +3523,7 @@ export const pl = {
   logsEmpty: 'Nie zapisano żadnych problemów',
   logsEmptyFiltered: 'Nic nie pasuje do tych filtrów',
   logsClearFilters: 'Wyczyść filtry',
+  logsFiltersToggle: 'Filtry',
   logsLoadError: 'Nie udało się odczytać dziennika',
   logsCountLineOne: 'Wpisy: {shown} z {count}',
   logsCountLineFew: 'Wpisy: {shown} z {count}',

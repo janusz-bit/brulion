@@ -10,9 +10,9 @@ import {
 import { useAppStore } from '@/store/appStore';
 
 /**
- * The built-in macros are named by the engine in the interface language. When the language
- * changes, the list the dialogs and the editor show must follow at once — not on the next opening
- * of the notebook — and an answer that left before the change must never replace the new one.
+ * The built-in macros are named by the engine in the interface language, and the list is the
+ * notebook's. The order of the answers: only the newest request (a list, a save or a delete) sets
+ * it, and an answer for the notebook that was left never lands in the next one.
  */
 
 const PRISTINE = useAppStore.getState();
@@ -20,15 +20,16 @@ const PRISTINE = useAppStore.getState();
 const NAMES = { en: 'Current date', pl: 'Bieżąca data', de: 'Aktuelles Datum' } as const;
 type Lang = keyof typeof NAMES;
 
-function macroNamed(language: Lang) {
+function macroNamed(language: Lang, name: string = NAMES[language]) {
   return [
     {
       id: 'builtin-date',
-      name: NAMES[language],
+      name,
       description: '',
       body: '{{date}}',
       trigger: 'date',
       builtIn: true,
+      updatedAtMs: 0,
     },
   ];
 }
@@ -37,19 +38,38 @@ function macroNamed(language: Lang) {
 function languageAwareTransport() {
   const base = createMockTransport({ language: 'en' });
   let engineLanguage: Lang = 'en';
-  const listeners = new Set<(event: unknown) => void>();
+  let listCalls = 0;
   const held: Array<() => void> = [];
   let holdNext = false;
   const transport: RpcTransport = {
     kind: 'mock',
     call: (method, params) => {
       if (method === 'macros.list') {
-        const answer = { macros: macroNamed(engineLanguage) } as unknown as RpcResult<'macros.list'>;
+        listCalls += 1;
+        const answer = {
+          macros: macroNamed(engineLanguage),
+        } as unknown as RpcResult<'macros.list'>;
         if (holdNext) {
           holdNext = false;
           return new Promise((resolve) => held.push(() => resolve(answer))) as never;
         }
         return Promise.resolve(answer) as never;
+      }
+      if (method === 'macros.save') {
+        const p = params as RpcParams<'macros.save'>;
+        const saved = {
+          id: 'mine',
+          name: p.name,
+          description: '',
+          body: p.body,
+          trigger: p.trigger ?? 'mine',
+          builtIn: false,
+          updatedAtMs: 1,
+        };
+        return Promise.resolve({
+          macro: saved,
+          macros: [...macroNamed(engineLanguage), saved],
+        }) as never;
       }
       if (method === 'settings.set') {
         const language = (params as { patch?: { language?: Lang } }).patch?.language;
@@ -57,30 +77,18 @@ function languageAwareTransport() {
       }
       return base.call(method, params as RpcParams<never>);
     },
-    subscribe(listener) {
-      listeners.add(listener as (event: unknown) => void);
-      const unsub = base.subscribe(listener);
-      return () => {
-        listeners.delete(listener as (event: unknown) => void);
-        unsub();
-      };
-    },
+    subscribe: (listener) => base.subscribe(listener),
   };
   return {
     client: new BrulionClient(transport),
+    get listCalls() {
+      return listCalls;
+    },
     holdNextList() {
       holdNext = true;
     },
     release(index = 0) {
       held[index]!();
-    },
-    async switchLanguage(language: Lang) {
-      engineLanguage = language;
-      const settings = { ...useAppStore.getState().settings!, language };
-      await act(async () => {
-        for (const listener of listeners) listener({ type: 'settings.changed', settings });
-        await new Promise((r) => setTimeout(r, 0));
-      });
     },
   };
 }
@@ -94,40 +102,62 @@ afterEach(() => {
   useAppStore.setState(PRISTINE, true);
 });
 
-describe('built-in macros follow the interface language', () => {
-  it('reloads the list when the language changes', async () => {
-    const engine = languageAwareTransport();
-    await useAppStore.getState().bootstrap(engine.client);
-    await useAppStore.getState().loadUserMacros();
-    expect(names()).toEqual([NAMES.en]);
-
-    await engine.switchLanguage('pl');
-    expect(names()).toEqual([NAMES.pl]);
-
-    await engine.switchLanguage('de');
-    expect(names()).toEqual([NAMES.de]);
-  });
-
-  it('reloads the list when the user switches the language in the settings', async () => {
-    const engine = languageAwareTransport();
-    await useAppStore.getState().bootstrap(engine.client);
-    await useAppStore.getState().loadUserMacros();
-    expect(names()).toEqual([NAMES.en]);
-
-    await useAppStore.getState().updateSettings({ language: 'pl' });
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 0));
-    });
-    expect(names()).toEqual([NAMES.pl]);
-  });
-
-  it('an answer that left before the change does not replace the new one', async () => {
+describe('the order of the macro list answers', () => {
+  it('an answer that left before a save does not overwrite the list the save set', async () => {
     const engine = languageAwareTransport();
     await useAppStore.getState().bootstrap(engine.client);
 
     engine.holdNextList();
     const late = useAppStore.getState().loadUserMacros();
-    await engine.switchLanguage('pl');
+    await useAppStore.getState().saveUserMacro({ name: 'Mine', body: 'x' });
+    expect(names()).toEqual([NAMES.en, 'Mine']);
+
+    await act(async () => {
+      engine.release();
+      await late;
+    });
+    expect(names()).toEqual([NAMES.en, 'Mine']);
+  });
+
+  it('an answer for the notebook that was left does not land in the next one', async () => {
+    const engine = languageAwareTransport();
+    await useAppStore.getState().bootstrap(engine.client);
+    await useAppStore.getState().loadUserMacros();
+
+    engine.holdNextList();
+    const late = useAppStore.getState().loadUserMacros();
+    await useAppStore.getState().openVault('/inny-notatnik');
+    expect(names()).toEqual([]);
+
+    await act(async () => {
+      engine.release();
+      await late;
+    });
+    expect(names()).toEqual([]);
+  });
+
+  it('an answer that arrives after dispose sets nothing', async () => {
+    const engine = languageAwareTransport();
+    await useAppStore.getState().bootstrap(engine.client);
+
+    engine.holdNextList();
+    const late = useAppStore.getState().loadUserMacros();
+    useAppStore.getState().dispose();
+    await act(async () => {
+      engine.release();
+      await late;
+    });
+    expect(names()).toEqual([]);
+  });
+
+  it('an answer sent before a change of language does not put the old names back', async () => {
+    const engine = languageAwareTransport();
+    await useAppStore.getState().bootstrap(engine.client);
+
+    engine.holdNextList();
+    const late = useAppStore.getState().loadUserMacros();
+    await useAppStore.getState().updateSettings({ language: 'pl' });
+    await useAppStore.getState().loadUserMacros();
     expect(names()).toEqual([NAMES.pl]);
 
     await act(async () => {

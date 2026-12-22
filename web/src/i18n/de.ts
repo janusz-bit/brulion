@@ -3500,6 +3500,7 @@ export const de: TranslationDict = {
   logsEmpty: 'Keine Probleme aufgezeichnet',
   logsEmptyFiltered: 'Nichts entspricht diesen Filtern',
   logsClearFilters: 'Filter zurücksetzen',
+  logsFiltersToggle: 'Filter',
   logsLoadError: 'Protokoll konnte nicht gelesen werden',
   logsCountLineOne: '{shown} von {count} Eintrag',
   logsCountLineFew: '{shown} von {count} Einträgen',

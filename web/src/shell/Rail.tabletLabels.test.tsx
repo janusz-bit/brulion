@@ -1,0 +1,62 @@
+import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import { Rail } from '@/shell/Rail';
+import { useAppStore } from '@/store/appStore';
+import { SOFT_HYPHEN } from './railLabel';
+
+/**
+ * The sync button's text is too long for the 90 px tablet rail in Polish and German. Its text
+ * there carries a soft hyphen (WebKitGTK follows one without a dictionary); the accessible name
+ * and the desktop rail keep the shared string.
+ */
+
+const PRISTINE = useAppStore.getState();
+
+function syncedIn(language: 'pl' | 'de' | 'en', state: 'synced' | 'syncing' = 'synced') {
+  useAppStore.setState({
+    language,
+    syncStatus: {
+      state,
+      provider: 'Nextcloud',
+      lastSyncedAt: '14:20',
+      conflictCount: 0,
+    },
+    conflicts: [],
+  });
+}
+
+afterEach(() => {
+  cleanup();
+  useAppStore.setState(PRISTINE, true);
+});
+
+describe('the sync button in the tablet rail', () => {
+  it.each([
+    ['pl', 'synced', `Zsynchroni${SOFT_HYPHEN}zowano`],
+    ['pl', 'syncing', `Synchroni${SOFT_HYPHEN}zacja…`],
+    ['de', 'synced', `Synchroni${SOFT_HYPHEN}siert`],
+  ] as const)('breaks its %s %s text at a syllable', (language, state, text) => {
+    syncedIn(language, state);
+    render(<Rail tablet />);
+    const button = screen.getByTestId('rail-sync-btn');
+    expect(button.querySelector('.shell-rail__label')?.textContent).toBe(text);
+    // The accessible name is the action, without any soft hyphen.
+    expect(button.getAttribute('aria-label')).not.toContain(SOFT_HYPHEN);
+  });
+
+  it('keeps the shared string on the desktop rail', () => {
+    syncedIn('pl');
+    render(<Rail />);
+    expect(screen.getByTestId('rail-sync-btn').querySelector('.shell-rail__label')?.textContent).toBe(
+      'Zsynchronizowano',
+    );
+  });
+
+  it('leaves English as it is', () => {
+    syncedIn('en');
+    render(<Rail tablet />);
+    expect(screen.getByTestId('rail-sync-btn').querySelector('.shell-rail__label')?.textContent).toBe(
+      'Synced',
+    );
+  });
+});

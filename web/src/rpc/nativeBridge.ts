@@ -587,6 +587,8 @@ export interface CalDavSyncResult {
   eventsSynced: number;
   tasksPulled: number;
   tasksPushed: number;
+  /** Tasks were part of the run (task sync on): the two counts above are real, even at 0. */
+  tasksSynced: boolean;
   /**
    * How many sources failed when the run ended without a connection error (`message` is then an
    * English fallback); 0 when it succeeded or when `message` is the error text itself.
@@ -3095,6 +3097,7 @@ export async function caldavSyncNow(): Promise<CalDavSyncResult> {
       eventsSynced: 0,
       tasksPulled: 0,
       tasksPushed: 0,
+      tasksSynced: false,
       failedSources: 0,
       message: 'CalDAV synchronization is available only in the desktop or Android app.',
     };
@@ -3105,6 +3108,11 @@ export async function caldavSyncNow(): Promise<CalDavSyncResult> {
     eventsSynced: typeof res?.eventsSynced === 'number' ? res.eventsSynced : 0,
     tasksPulled: typeof res?.tasksPulled === 'number' ? res.tasksPulled : 0,
     tasksPushed: typeof res?.tasksPushed === 'number' ? res.tasksPushed : 0,
+    // A native side from before `tasksSynced` sent the counts only: tasks moved if any count is not 0.
+    tasksSynced:
+      typeof res?.tasksSynced === 'boolean'
+        ? res.tasksSynced
+        : (res?.tasksPulled ?? 0) > 0 || (res?.tasksPushed ?? 0) > 0,
     failedSources: typeof res?.failedSources === 'number' ? res.failedSources : 0,
     message: typeof res?.message === 'string' ? res.message : '',
   };

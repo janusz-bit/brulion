@@ -117,12 +117,27 @@ describe('QA UI/UX CSS & Harness Regression Suite', () => {
     expect(sheet).not.toContain('.logs-filters__cats::-webkit-scrollbar');
   });
 
+  it('P3: a low window folds the log filters behind a button instead of leaving no room for rows', () => {
+    const logs = stripComments(css('views/LogsView.css'));
+    expect(rulesFor(logs, '.logs-filters-toggle')).toMatch(/display:\s*none/);
+    const low = logs.slice(logs.indexOf('@media (max-height: 520px)'));
+    expect(low).toMatch(/\.logs-filters-toggle\s*\{\s*display:\s*inline-flex/);
+    expect(low).toMatch(/\.logs-modal\[data-filters-open='false'\] \.logs-filters\s*\{\s*display:\s*none/);
+    expect(low).toMatch(/\.b-modal--logs\s*\{\s*height:\s*min\(94vh, 760px\)/);
+    // One line per entry on a low window: four rows fit, the expanded entry holds the whole text.
+    expect(low).toMatch(/\.logs-row__msg\s*\{[^}]*white-space:\s*nowrap[^}]*text-overflow:\s*ellipsis/);
+    // A folded filter must be visible on the button.
+    expect(rulesFor(logs, ".logs-filters-toggle[data-active='true']::after")).toMatch(/content:\s*''/);
+  });
+
   it('P3: tablet rail gives a label the room of the longest word and hyphenates where it can', () => {
     const app = css('app.css');
     // The 90 px rail stays; its labels get 82 px (rail 2 px + item 2 px on each side), which holds
     // "Dokumentation" and "Einstellungen" on one line in the real app (tests/desktop).
     expect(rulesFor(app, '.shell-rail--tablet')).toMatch(/padding:\s*var\(--brulion-space-2\) 2px/);
     expect(rulesFor(app, '.shell-rail--tablet .shell-rail__item')).toMatch(/padding:\s*5px 2px/);
+    // The notebook's name has the same room as the items' labels.
+    expect(rulesFor(app, '.shell-rail--tablet .shell-rail__brand')).toMatch(/padding:\s*6px 2px/);
     const label = rulesFor(app, '.shell-rail--tablet .shell-rail__label');
     expect(label).toMatch(/\bhyphens:\s*auto/);
     expect(label).toMatch(/-webkit-hyphens:\s*auto/);

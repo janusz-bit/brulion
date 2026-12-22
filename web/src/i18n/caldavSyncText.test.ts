@@ -19,6 +19,7 @@ function result(patch: Partial<CalDavSyncResult>): CalDavSyncResult {
     eventsSynced: 0,
     tasksPulled: 0,
     tasksPushed: 0,
+    tasksSynced: false,
     failedSources: 0,
     message: 'Synced 0 calendar event(s)',
     ...patch,
@@ -78,7 +79,10 @@ describe.each(['en', 'pl', 'de'] as UiLanguage[])('CalDAV sync result text in %s
     'says %i synced events together with the task counts',
     (n, i) => {
       expect(
-        caldavSyncResultText(result({ eventsSynced: n, tasksPulled: 3, tasksPushed: 1 }), language),
+        caldavSyncResultText(
+          result({ eventsSynced: n, tasksSynced: true, tasksPulled: 3, tasksPushed: 1 }),
+          language,
+        ),
       ).toBe(`${SYNCED[language]} ${EVENTS[language][i]}, ${TASKS[language]} ↓3 ↑1`);
     },
   );
@@ -96,6 +100,23 @@ describe.each(['en', 'pl', 'de'] as UiLanguage[])('CalDAV sync result text in %s
     },
   );
 
+  it('says that tasks were synced when there was nothing to move', () => {
+    expect(
+      caldavSyncResultText(result({ eventsSynced: 0, tasksSynced: true }), language),
+    ).toBe(`${SYNCED[language]} ${EVENTS[language][0]}, ${TASKS[language]} ↓0 ↑0`);
+  });
+
+  it('words a failure that says nothing, never an empty text', () => {
+    const failed: Record<UiLanguage, string> = {
+      en: 'Sync failed',
+      pl: 'Błąd synchronizacji',
+      de: 'Synchronisierung fehlgeschlagen',
+    };
+    for (const message of ['', '  ']) {
+      expect(caldavSyncResultText(result({ ok: false, message }), language)).toBe(failed[language]);
+    }
+  });
+
   it('keeps the error text of a failed connection, which only the server can say', () => {
     const message = 'CalDAV authentication failed (401): check username and app password';
     expect(caldavSyncResultText(result({ ok: false, message }), language)).toBe(message);
@@ -103,7 +124,7 @@ describe.each(['en', 'pl', 'de'] as UiLanguage[])('CalDAV sync result text in %s
 
   it('never leaves a (s) in the interface language', () => {
     for (const n of COUNTS) {
-      expect(caldavSyncResultText(result({ eventsSynced: n, tasksPulled: 1 }), language)).not.toMatch(
+      expect(caldavSyncResultText(result({ eventsSynced: n, tasksSynced: true, tasksPulled: 1 }), language)).not.toMatch(
         /\(s\)/,
       );
     }
