@@ -9,7 +9,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Adb, PACKAGE, sleep } from './adb.mjs';
-import { CdpSession, listTargets } from './cdp.mjs';
+import { PageSession } from './cdp.mjs';
 
 /** CSS selector of a `data-testid`. */
 export const tid = (id) => `[data-testid="${id}"]`;
@@ -96,8 +96,8 @@ export class BrulionApp {
   // --- DevTools connection -------------------------------------------------------------------
 
   /**
-   * Forwards `webview_devtools_remote_<pid>` to a local port, picks the app's page from `/json`
-   * and opens a CDP session to it.
+   * Forwards `webview_devtools_remote_<pid>` to a local port and opens a CDP session with the app's
+   * page on the screen, which follows the app to a new page when Android makes its window anew.
    */
   async connect({ timeoutMs = 60_000 } = {}) {
     await this.disconnect();
@@ -107,21 +107,12 @@ export class BrulionApp {
     });
     this.pid = pid;
     await this.adb.forward(this.port, `localabstract:webview_devtools_remote_${pid}`);
-    const target = await waitUntil(
-      async () => {
-        const targets = await listTargets(this.port).catch(() => []);
-        return targets.find(
-          (t) => t.type === 'page' && t.webSocketDebuggerUrl && /^https?:\/\/tauri\.localhost/.test(t.url),
-        );
-      },
-      { timeoutMs, message: `the app's WebView page on DevTools port ${this.port} (pid ${pid})` },
-    );
-    this.cdp = await CdpSession.connect(target.webSocketDebuggerUrl);
-    await this.cdp.send('Runtime.enable');
-    await this.cdp.send('Page.enable');
-    await this.waitFor(() => document.readyState === 'complete' && !!document.body, {
-      message: 'the page to load',
+    const session = new PageSession(this.port);
+    await waitUntil(() => session.follow(), {
+      timeoutMs,
+      message: `the app's WebView page on DevTools port ${this.port} (pid ${pid})`,
     });
+    this.cdp = session;
   }
 
   async disconnect() {
