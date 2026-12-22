@@ -85,6 +85,7 @@ function summary(): GymSummaryResult {
   return {
     today: '2026-12-15',
     unit: 'kg',
+    restSeconds: 120,
     todayWorkouts: [],
     recentWorkouts: [],
     plans: [],

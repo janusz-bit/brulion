@@ -692,6 +692,14 @@
   width: min(580px, 94vw);
 }
 
+/* The switches and fields end at the body's right edge, where an overlay scrollbar (WebKitGTK:
+   21 px that take the click) would lie over them: the body reaches into the dialog's padding and
+   keeps a wider one of its own for the scrollbar. */
+.flashcards-settings .suite-modal__body {
+  margin-inline-end: calc(-1 * var(--brulion-space-4));
+  padding-inline-end: var(--brulion-space-6);
+}
+
 .flashcards-settings__section {
   display: flex;
   flex-direction: column;

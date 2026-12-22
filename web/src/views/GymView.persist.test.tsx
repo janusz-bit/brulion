@@ -43,6 +43,7 @@ function summary(): GymSummaryResult {
   return {
     today: '2026-12-15',
     unit: 'kg',
+    restSeconds: 120,
     todayWorkouts: [
       {
         date: '2026-12-15',
@@ -115,6 +116,7 @@ function setup(initial: string): Harness {
     gymUnit: 'kg',
     extensions: [],
     loadGymSummary: vi.fn(async () => {}) as never,
+    setGymRest: vi.fn(async () => {}) as never,
     savePageContent: savePageContent as never,
     // The plugin's toggle (`gym.toggle`): ticks the line in place, as the shell does.
     toggleGymExercise: vi.fn(async (params: { line: number; done: boolean }) => {
@@ -171,6 +173,46 @@ describe('GymView set writes', () => {
     cleanup();
     useAppStore.setState(initialState, true);
     vi.restoreAllMocks();
+  });
+
+  it('ticking a set of a line written in kg, seen in lb, keeps the line’s weight', async () => {
+    const h = setup(note('\n'));
+    const inPounds = summary();
+    inPounds.unit = 'lb';
+    for (const ex of inPounds.todayWorkouts[0]!.exercises) {
+      for (const set of ex.sets) set.weight = (set.weight ?? 0) * 2.2046226218;
+    }
+    useAppStore.setState({ gymSummary: inPounds, gymUnit: 'lb' });
+    render(<GymView />);
+
+    expand('bench');
+    fireEvent.click(screen.getByTestId('gym-set-check-bench-1'));
+
+    await waitFor(() => expect(lines(h.content())[2]).toBe(`- [x] ${BENCH} 60 kg × 8`), WAIT);
+    expect(lines(h.content())[3]).toBe(`- [ ] ${SQUAT} 40 kg × 10`);
+  });
+
+  it('a rest preset is the gym’s rest time, and a ticked set rests as long as its workout', () => {
+    setup(note('\n'));
+    const withRest = summary();
+    withRest.restSeconds = 180;
+    const startGlobalTimer = vi.fn();
+    useAppStore.setState({ gymSummary: withRest, startGlobalTimer: startGlobalTimer as never });
+    render(<GymView />);
+
+    expand('bench');
+    // The workout's own `rest::` (90 s in this summary) wins over the setting.
+    fireEvent.click(screen.getByTestId('gym-set-check-bench-1'));
+    expect(startGlobalTimer).toHaveBeenLastCalledWith(
+      expect.objectContaining({ durationSeconds: 90 }),
+    );
+    expect(screen.getByTestId('gym-rest-preset-180').className).toContain('b-chip--active');
+
+    fireEvent.click(screen.getByTestId('gym-rest-preset-60'));
+    expect(useAppStore.getState().setGymRest).toHaveBeenCalledWith(60);
+    expect(startGlobalTimer).toHaveBeenLastCalledWith(
+      expect.objectContaining({ durationSeconds: 60 }),
+    );
   });
 
   it('keeps both exercises’ edits when two writes to one page overlap', async () => {

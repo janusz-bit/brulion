@@ -184,6 +184,11 @@ export function formatGymExerciseLine(
   return `${indent}${bullet}${box} ${nameToken}${spec ? ` ${spec}` : ''}${trailingMeta}`;
 }
 
+/** `line` with its task box ticked or not, everything else as written. */
+function setGymExerciseBox(line: string, done: boolean): string {
+  return line.replace(/^(\s*[-*]\s+)(?:\[[xX\s-]\]\s+)?/, `$1${done ? '[x]' : '[ ]'} `);
+}
+
 /**
  * Set writes of one page, one after another. Each write rewrites one exercise line of the whole
  * workout note (read, edit the line, save), so two overlapping writes would both start from the
@@ -233,6 +238,7 @@ export function GymView() {
   const toggleExtension = useAppStore((s) => s.toggleExtension);
   const loadGymSummary = useAppStore((s) => s.loadGymSummary);
   const setGymUnit = useAppStore((s) => s.setGymUnit);
+  const setGymRest = useAppStore((s) => s.setGymRest);
   const logGymSet = useAppStore((s) => s.logGymSet);
   const startGymPlan = useAppStore((s) => s.startGymPlan);
   const toggleGymExercise = useAppStore((s) => s.toggleGymExercise);
@@ -254,8 +260,8 @@ export function GymView() {
   const [busy, setBusy] = useState(false);
 
   // Rest timer (timestamp-based so tab sleep does not drift)
-  const [restPreset, setRestPreset] = useState<number>(90);
-  const [restDuration, setRestDuration] = useState<number>(90);
+  const restPreset = summary?.restSeconds ?? 120;
+  const [restDuration, setRestDuration] = useState<number>(0);
   const [restRemaining, setRestRemaining] = useState<number>(0);
   const [restEndAt, setRestEndAt] = useState<number | null>(null);
   const [restState, setRestState] = useState<'idle' | 'running' | 'paused' | 'done'>('idle');
@@ -310,17 +316,14 @@ export function GymView() {
   );
   const pluginDisabled = gymExtension !== null && !gymExtension.enabled;
 
-  const refresh = useCallback(
-    async (nextUnit?: GymUnit) => {
-      setErrorMsg(null);
-      try {
-        await loadGymSummary(nextUnit ?? unit, 8);
-      } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : String(err));
-      }
-    },
-    [loadGymSummary, unit],
-  );
+  const refresh = useCallback(async () => {
+    setErrorMsg(null);
+    try {
+      await loadGymSummary(8);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
+  }, [loadGymSummary]);
 
   useEffect(() => {
     void refresh();
@@ -382,7 +385,6 @@ export function GymView() {
   const startRestTimer = useCallback(
     (seconds?: number, subject?: string) => {
       const dur = seconds ?? restPreset;
-      setRestPreset(dur);
       setRestDuration(dur);
       setRestRemaining(dur);
       setRestEndAt(Date.now() + dur * 1000);
@@ -518,13 +520,18 @@ export function GymView() {
           // Read inside the queue: the content the writes before this one left.
           const page = await client.call('page.read', { pageId: ex.pageId });
           if (!page || typeof page.content !== 'string') return false;
+          // A tick alone does not convert a line written in the other unit: only its box changes.
+          const otherUnit = activeUnit === 'kg' ? /\d\s*lbs?\b/i : /\d\s*kg\b/i;
+          const tickOnly = !hasEditedSets(ex, rows);
           const next = replaceContentLine(page.content, ex.line, (line) =>
-            formatGymExerciseLine(line, ex.name, rows, activeUnit, targetDone),
+            tickOnly && otherUnit.test(line)
+              ? setGymExerciseBox(line, targetDone)
+              : formatGymExerciseLine(line, ex.name, rows, activeUnit, targetDone),
           );
           if (next === null) return false;
           if (next !== page.content) {
             await savePageContent(ex.pageId, next);
-            await loadGymSummary(activeUnit, 8);
+            await loadGymSummary(8);
           }
           return true;
         } catch (err) {
@@ -533,7 +540,7 @@ export function GymView() {
         }
       });
     },
-    [client, activeUnit, savePageContent, loadGymSummary],
+    [client, activeUnit, hasEditedSets, savePageContent, loadGymSummary],
   );
 
   // The plugin's own toggle rewrites the same page: it waits its turn behind the set writes.
@@ -691,7 +698,7 @@ export function GymView() {
         setLogExercise('');
         setShowAddExerciseForm(false);
         if (autoRest) {
-          startRestTimer();
+          startRestTimer(res.summary.todayWorkouts[0]?.restSeconds);
         }
       }
     } catch (err) {
@@ -732,7 +739,7 @@ export function GymView() {
         done: ex.done,
       });
       if (res?.ok && autoRest) {
-        startRestTimer();
+        startRestTimer(res.summary.todayWorkouts[0]?.restSeconds);
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -1084,7 +1091,13 @@ export function GymView() {
                 type="button"
                 className={`b-chip b-chip--interactive ${restPreset === sec ? 'b-chip--active' : ''}`.trim()}
                 data-testid={`gym-rest-preset-${sec}`}
-                onClick={() => startRestTimer(sec)}
+                aria-pressed={restPreset === sec}
+                onClick={() => {
+                  startRestTimer(sec);
+                  void setGymRest(sec).catch((err) => {
+                    setErrorMsg(err instanceof Error ? err.message : String(err));
+                  });
+                }}
               >
                 {t('gymRestPresetSeconds', { count: sec })}
               </button>

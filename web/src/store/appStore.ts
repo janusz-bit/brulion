@@ -1537,8 +1537,10 @@ export interface AppState {
   updateHabit: (params: HabitsUpdateParams) => Promise<HabitEntry | null>;
   deleteHabit: (habitId: string) => Promise<boolean>;
   logHabit: (params: HabitsLogParams) => Promise<HabitEntry | null>;
-  loadGymSummary: (unit?: GymUnit, weeks?: number) => Promise<void>;
+  loadGymSummary: (weeks?: number) => Promise<void>;
+  /** The unit and rest time are the extension's `unit` and `rest` settings on this device. */
   setGymUnit: (unit: GymUnit) => Promise<void>;
+  setGymRest: (seconds: number) => Promise<void>;
   logGymSet: (params: GymLogSetParams) => Promise<GymMutationResult | null>;
   startGymPlan: (params: GymStartPlanParams) => Promise<GymMutationResult | null>;
   toggleGymExercise: (params: GymToggleExerciseParams) => Promise<GymMutationResult | null>;
@@ -3064,7 +3066,6 @@ async function refreshLocalizedData(
     journalDays,
     todaySummary,
     activePageId,
-    gymUnit,
   } = get();
 
   const hasVault = expectedVaultPath.length > 0;
@@ -3131,7 +3132,7 @@ async function refreshLocalizedData(
     hasVault ? client.call('periodic.list', {}).catch(() => null) : Promise.resolve(null),
     hasVault ? client.call('habits.summary', {}).catch(() => null) : Promise.resolve(null),
     hasVault ? client.call('flashcards.due', {}).catch(() => null) : Promise.resolve(null),
-    hasVault ? client.call('gym.summary', { unit: gymUnit }).catch(() => null) : Promise.resolve(null),
+    hasVault ? client.call('gym.summary', {}).catch(() => null) : Promise.resolve(null),
     hasVault ? client.call('templates.list', {}).catch(() => null) : Promise.resolve(null),
   ]);
 
@@ -3688,6 +3689,8 @@ export const useAppStore = create<AppState>((set, get) => ({
               if (extRes) {
                 void reconcileDisabledExtensionState(client, get, set);
               }
+              // "Settings of Gym" changed the unit or the rest time the shown summary is in.
+              if (get().gymSummary) void get().loadGymSummary(8);
             });
             break;
           }
@@ -7725,15 +7728,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     return res.habit;
   },
 
-  loadGymSummary: async (unit, weeks) => {
-    const { client, gymUnit, extensions } = get();
+  loadGymSummary: async (weeks) => {
+    const { client, extensions } = get();
     if (!client || !isExtensionEnabled(extensions, 'silownia')) return;
-    const targetUnit = unit ?? gymUnit;
     try {
-      const res = await client.call('gym.summary', {
-        unit: targetUnit,
-        ...(weeks !== undefined ? { weeks } : {}),
-      });
+      const res = await client.call('gym.summary', weeks !== undefined ? { weeks } : {});
       set({ gymSummary: res, gymUnit: res.unit });
     } catch {
       // Extension disabled.
@@ -7741,8 +7740,25 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   setGymUnit: async (unit) => {
-    set({ gymUnit: unit });
-    await get().loadGymSummary(unit);
+    const { client } = get();
+    if (!client) return;
+    await client.call('extensions.setSetting', {
+      extensionId: 'silownia',
+      key: 'unit',
+      value: unit,
+    });
+    await get().loadGymSummary(8);
+  },
+
+  setGymRest: async (seconds) => {
+    const { client } = get();
+    if (!client) return;
+    await client.call('extensions.setSetting', {
+      extensionId: 'silownia',
+      key: 'rest',
+      value: seconds,
+    });
+    await get().loadGymSummary(8);
   },
 
   logGymSet: async (params) => {

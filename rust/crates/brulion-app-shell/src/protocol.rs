@@ -6469,6 +6469,9 @@ pub struct GymSummaryParams {
 pub struct GymSummaryResult {
     pub today: String,
     pub unit: GymUnit,
+    /// The gym's rest time between sets (the extension's `rest` setting): what a workout or a
+    /// plan without a `rest::` of its own rests.
+    pub rest_seconds: u32,
     pub today_workouts: Vec<GymWorkoutDto>,
     pub recent_workouts: Vec<GymWorkoutDto>,
     pub plans: Vec<GymPlanDto>,
