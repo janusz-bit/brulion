@@ -3424,8 +3424,7 @@ impl VmSession {
     fn all_commands(&self) -> Vec<brulion_extensions::CommandInfo> {
         let mut out = self.wasm_engine.commands();
         out.extend(self.engine.commands());
-        // (Stable: each extension's stay in the order its engine gives them.)
-        out.sort_by(|a, b| a.extension.cmp(&b.extension));
+        out.sort_by(|a, b| (&a.extension, &a.name).cmp(&(&b.extension, &b.name)));
         out
     }
 

@@ -3437,6 +3437,12 @@ pub fn format_commands_response(raw: &serde_json::Value) -> serde_json::Value {
 /// `ext.<extension>.<name>`, a view as `extview.<extension>.<name>` (docs/EXTENSIONS.md
 /// "Commands", "Views"). Only what may run is there: a built-in or an extension of the notebook
 /// that is switched on, and approved in the version on disk, or one loaded with `app load`.
+#[cfg(any(
+    all(unix, not(any(target_os = "android", target_os = "ios"))),
+    windows,
+    test,
+    feature = "e2e"
+))]
 fn extension_palette_entries(list: &serde_json::Value) -> Vec<serde_json::Value> {
     let text = |v: &serde_json::Value, key: &str| -> String {
         v.get(key)

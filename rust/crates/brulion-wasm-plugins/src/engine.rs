@@ -476,8 +476,6 @@ impl WasmEngine {
         }
     }
 
-    /// By extension; each one's in the order its manifest registers them (the first is the one a
-    /// place with room for one shows).
     pub fn commands(&self) -> Vec<CommandInfo> {
         let guard = self.runtime.borrow();
         let Some(rt) = guard.as_ref() else {
@@ -501,7 +499,7 @@ impl WasmEngine {
                 });
             }
         }
-        out.sort_by(|a, b| a.extension.cmp(&b.extension));
+        out.sort_by(|a, b| (&a.extension, &a.name).cmp(&(&b.extension, &b.name)));
         out
     }
 
