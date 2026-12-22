@@ -828,7 +828,7 @@ export const en: TranslationDict = {
   replaceApplyButton: 'Replace all',
   replaceAppliedToast: 'Replaced {occurrences} across {pages}',
   replaceAppliedNoUndoToast:
-    'Replaced {occurrences} across {pages}. That is too much for one “Undo”; the version history of each page has its old text.',
+    'Replaced {occurrences} across {pages}. That is too much text for one “Undo”; the version history of each page has its old text.',
   replaceConfirmTitle: 'Replace in the notebook?',
   replaceConfirmCounts: 'This replaces {occurrences} on {pages}.',
   replaceConfirmWith: '“{find}” becomes “{replace}”.',

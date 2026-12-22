@@ -830,7 +830,7 @@ export const de: TranslationDict = {
   replaceApplyButton: 'Alle ersetzen',
   replaceAppliedToast: '{occurrences} auf {pages} ersetzt',
   replaceAppliedNoUndoToast:
-    '{occurrences} auf {pages} ersetzt. Das ist zu viel für ein „Rückgängig“; der alte Text jeder Seite steht in ihrem Versionsverlauf.',
+    '{occurrences} auf {pages} ersetzt. Das ist zu viel Text für ein „Rückgängig“; der alte Text jeder Seite steht in ihrem Versionsverlauf.',
   replaceConfirmTitle: 'Im ganzen Notizbuch ersetzen?',
   replaceConfirmCounts: 'Das ersetzt {occurrences} auf {pages}.',
   replaceConfirmWith: '„{find}“ wird zu „{replace}“.',

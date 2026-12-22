@@ -463,9 +463,9 @@ describe('another notebook, the lock, two presses at once', () => {
   });
 
   it.each([
-    ['en', 'Replaced 5 occurrences across 2 pages. That is too much for one “Undo”; the version history of each page has its old text.'],
-    ['pl', 'Zamieniono 5 wystąpień na 2 stronach. To za dużo na jedno „Cofnij”; stary tekst każdej strony jest w jej historii wersji.'],
-    ['de', '5 Treffer auf 2 Seiten ersetzt. Das ist zu viel für ein „Rückgängig“; der alte Text jeder Seite steht in ihrem Versionsverlauf.'],
+    ['en', 'Replaced 5 occurrences across 2 pages. That is too much text for one “Undo”; the version history of each page has its old text.'],
+    ['pl', 'Zamieniono 5 wystąpień na 2 stronach. To za dużo tekstu na jedno „Cofnij”; stary tekst każdej strony jest w jej historii wersji.'],
+    ['de', '5 Treffer auf 2 Seiten ersetzt. Das ist zu viel Text für ein „Rückgängig“; der alte Text jeder Seite steht in ihrem Versionsverlauf.'],
   ] as const)('says where the old texts are when there is no Undo (%s)', async (language, said) => {
     const { client } = setup(language, {
       preview: () => previewOf([3, 2]),

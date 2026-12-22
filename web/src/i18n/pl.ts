@@ -853,7 +853,7 @@ export const pl = {
   replaceApplyButton: 'Zamień wszystkie',
   replaceAppliedToast: 'Zamieniono {occurrences} na {pages}',
   replaceAppliedNoUndoToast:
-    'Zamieniono {occurrences} na {pages}. To za dużo na jedno „Cofnij”; stary tekst każdej strony jest w jej historii wersji.',
+    'Zamieniono {occurrences} na {pages}. To za dużo tekstu na jedno „Cofnij”; stary tekst każdej strony jest w jej historii wersji.',
   replaceConfirmTitle: 'Zamienić w całym brulionie?',
   replaceConfirmCounts: 'Zamiana obejmie {occurrences} na {pages}.',
   replaceConfirmWith: '„{find}” zmieni się w „{replace}”.',
