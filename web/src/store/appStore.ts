@@ -2774,6 +2774,8 @@ function createVaultScopedResetState() {
     folderModal: null as FolderModalState,
     writingDialog: null as AppState['writingDialog'],
     userMacros: [] as UserMacroEntry[],
+    // Its matches and its question are those of the notebook that is left.
+    globalReplaceOpen: false,
   };
 }
 
@@ -3658,8 +3660,9 @@ export const useAppStore = create<AppState>((set, get) => ({
           case 'sync.status': {
             const normalized = normalizeSyncStatus(event.status);
             set({ syncStatus: normalized });
-            // The shell tells the status when a conflict copy appeared, changed or went (a sync
-            // wrote it while the app runs): the banner's list and the bell follow it.
+            // The shell tells the status when a conflict copy or the note it is of appeared,
+            // changed or went (a sync, another program, the app itself): the banner's list and
+            // the bell follow it, and a change of any other note costs no reading of them.
             if (normalized.conflictCount > 0 || get().conflicts.length > 0) {
               void followConflicts(get);
             }
@@ -3693,10 +3696,6 @@ export const useAppStore = create<AppState>((set, get) => ({
                 break;
               }
               void get().refreshCoreData();
-              // A new conflict copy comes with its own `sync.status`, so that a changed note
-              // costs no reading of the conflicts. The ones shown are read again: the change may
-              // be of their files.
-              if (get().conflicts.length > 0) void followConflicts(get);
             }
             break;
           }
@@ -8428,27 +8427,37 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().openDocsVault({ toggle: true });
   },
 
+  // A replace, its preview and its undo are of the notebook they were asked for: the shell answers
+  // for the one that is open when the call arrives, so none is sent, and no answer is passed on,
+  // once another was opened (which can happen while the open editors are saved).
   previewReplace: async (params) => {
-    const { client } = get();
-    if (!client) return { totalMatches: 0, files: [] };
+    const { client, vaultPath: expectedVaultPath } = get();
+    const nothing = { totalMatches: 0, files: [] };
+    if (!client) return nothing;
     await saveOpenEditors();
-    return client.call('replace.preview', params);
+    if (get().vaultPath !== expectedVaultPath) return nothing;
+    const res = await client.call('replace.preview', params);
+    return get().vaultPath === expectedVaultPath ? res : nothing;
   },
 
   applyReplace: async (params) => {
-    const { client } = get();
+    const { client, vaultPath: expectedVaultPath } = get();
     if (!client) return null;
     await saveOpenEditors();
+    if (get().vaultPath !== expectedVaultPath) return null;
     const res = await client.call('replace.apply', params);
+    if (get().vaultPath !== expectedVaultPath) return null;
     await get().refreshCoreData();
     return res;
   },
 
   undoReplace: async (token) => {
-    const { client } = get();
+    const { client, vaultPath: expectedVaultPath } = get();
     if (!client) return null;
     await saveOpenEditors();
+    if (get().vaultPath !== expectedVaultPath) return null;
     const res = await client.call('replace.undo', { token });
+    if (get().vaultPath !== expectedVaultPath) return null;
     await get().refreshCoreData();
     return res;
   },

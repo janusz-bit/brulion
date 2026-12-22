@@ -16,19 +16,33 @@ const UNDO_TOAST_MS = 30_000;
 let toastCount = 0;
 const toastId = (kind: string) => `replace-${kind}-${Date.now()}-${(toastCount += 1)}`;
 
-/** The toast whose Undo still works: only the last replace can be taken back. */
-let undoToast: string | null = null;
+/** Takes away the toast whose Undo no longer works: only the last replace can be taken back. */
+let dropUndoToast = () => {};
 
-/** A toast's one action, used once: the toast goes as it starts. */
-function actionToast(toast: ToastItem & { onAction: () => void }): void {
-  const { pushToast, dismissToast } = useAppStore.getState();
+/**
+ * A toast's one action, used once: the toast goes as it starts. What it acts on is of the notebook
+ * open now and is forgotten by the shell when another one opens or the app is locked, so the toast
+ * goes then too. Returns what takes it away.
+ */
+function actionToast(toast: ToastItem & { onAction: () => void }): () => void {
+  const { pushToast, dismissToast, vaultPath } = useAppStore.getState();
+  const drop = () => dismissToast(toast.id);
   pushToast({
     ...toast,
     onAction: () => {
-      dismissToast(toast.id);
+      drop();
       toast.onAction();
     },
   });
+  const stop = useAppStore.subscribe((state) => {
+    if (!state.toasts.some((shown) => shown.id === toast.id)) {
+      stop();
+    } else if (state.vaultPath !== vaultPath || state.lockStatus.locked) {
+      stop();
+      drop();
+    }
+  });
+  return drop;
 }
 
 /** `Żółw, Plan, Zakupy and 4 more`; a page whose title another one has too is named by its path. */
@@ -74,22 +88,31 @@ export async function applyReplaceInNotebook(
       durationMs: UNDO_TOAST_MS,
     });
   }
+  if (res.modifiedPages === 0) return;
+  dropUndoToast();
   const token = res.undoToken;
-  if (token) {
-    if (undoToast) useAppStore.getState().dismissToast(undoToast);
-    undoToast = toastId('applied');
-    actionToast({
-      id: undoToast,
-      message: translate(language, 'replaceAppliedToast', {
-        occurrences: translatePlural(language, 'replaceOccurrencesCount', res.replacedCount),
-        pages: translatePlural(language, 'replacePagesCount', res.modifiedPages),
-      }),
+  const counts = {
+    occurrences: translatePlural(language, 'replaceOccurrencesCount', res.replacedCount),
+    pages: translatePlural(language, 'replacePagesCount', res.modifiedPages),
+  };
+  if (!token) {
+    // More text than the shell keeps for one undo.
+    pushToast({
+      id: toastId('applied'),
+      message: translate(language, 'replaceAppliedNoUndoToast', counts),
       tone: 'success',
-      actionLabel: translate(language, 'commonUndo'),
-      onAction: () => void undoReplaceInNotebook(token, onUndone),
       durationMs: UNDO_TOAST_MS,
     });
+    return;
   }
+  dropUndoToast = actionToast({
+    id: toastId('applied'),
+    message: translate(language, 'replaceAppliedToast', counts),
+    tone: 'success',
+    actionLabel: translate(language, 'commonUndo'),
+    onAction: () => void undoReplaceInNotebook(token, onUndone),
+    durationMs: UNDO_TOAST_MS,
+  });
 }
 
 /** Undoes the replace `token` stands for and tells which pages it left, and why. Never rejects. */

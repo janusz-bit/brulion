@@ -13,8 +13,9 @@ import { useAppStore } from '@/store/appStore';
 /**
  * A conflict copy that a sync writes while the app runs is announced without a sync of ours: the
  * shell tells `vault.changed` and then `sync.status`, and the banner's list and the bell follow.
- * A changed note alone reads no conflicts (a notebook may hold ten thousand), and an answer for
- * the notebook that was left is never shown in the next one.
+ * A changed note alone reads no conflicts, also while one is open (a notebook may hold ten
+ * thousand notes): the shell knows which files are in conflict and says it when one of them is
+ * changed. An answer for the notebook that was left is never shown in the next one.
  */
 
 const PRISTINE = useAppStore.getState();
@@ -170,17 +171,25 @@ describe('conflicts that appear while the app runs', () => {
     expect(disk.calls).not.toContain('conflicts.list');
   });
 
-  it('reads the conflicts shown again when a note changed: it may be one of theirs', async () => {
+  it('reads the conflicts shown again only when the shell says that one of them changed', async () => {
     const disk = notebook();
     await useAppStore.getState().bootstrap(disk.client);
     disk.setConflicts([conflict('Plan.md')]);
     await waitFor(() => expect(paths()).toEqual(['Plan.md']));
+    await waitFor(() => expect(useAppStore.getState().notificationsUnreadCount).toBe(1));
 
-    disk.replaceConflicts([conflict('Plan.md', 'Dopisane: źdźbło\n')]);
+    disk.calls.length = 0;
     disk.noteChanged();
+    await act(async () => {
+      await useAppStore.getState().refreshCoreData();
+    });
+    expect(disk.calls).not.toContain('conflicts.list');
+
+    disk.setConflicts([conflict('Plan.md', 'Dopisane: źdźbło\n')]);
     await waitFor(() =>
       expect(useAppStore.getState().conflicts[0]?.localContent).toBe('Dopisane: źdźbło\n'),
     );
+    expect(disk.calls.filter((method) => method === 'conflicts.list')).toHaveLength(1);
   });
 
   it('keeps the newest of two answers that come in the wrong order', async () => {

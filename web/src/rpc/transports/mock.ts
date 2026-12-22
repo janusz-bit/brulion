@@ -4748,6 +4748,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       }
 
       case 'vault.open': {
+        replaceUndo = null;
         const p = params as RpcParams<'vault.open'>;
         if (isDocsVault && savedUserPages) {
           pages.clear();
@@ -4789,6 +4790,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       }
 
       case 'vault.create': {
+        replaceUndo = null;
         const p = params as RpcParams<'vault.create'>;
         if (isDocsVault && savedUserPages) {
           pages.clear();
@@ -4827,6 +4829,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       }
 
       case 'vault.close': {
+        replaceUndo = null;
         vaultOpen = false;
         emit({ type: 'vault.changed', vaultPath, reason: 'closed' });
         return reply<'vault.close'>({ closed: true });
@@ -4881,6 +4884,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       }
 
       case 'vault.openDocs': {
+        replaceUndo = null;
         const p = (params ?? {}) as RpcParams<'vault.openDocs'>;
         if (p.toggle && isDocsVault) {
           if (savedUserPages) {
@@ -7382,6 +7386,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       }
 
       case 'lock.lock': {
+        replaceUndo = null;
         isLocked = true;
         clearMockSessionSecrets();
         return reply<'lock.lock'>({ locked: true });

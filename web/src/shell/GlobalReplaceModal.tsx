@@ -113,6 +113,8 @@ export function GlobalReplaceModal() {
   const [excludedIds, setExcludedIds] = useState<Set<string>>(() => new Set());
   const [loading, setLoading] = useState(false);
   const [applying, setApplying] = useState(false);
+  // The state is known after the next drawing only: a second press can come before it.
+  const applyingRef = useRef(false);
   const [question, setQuestion] = useState<ReplaceQuestion | null>(null);
   const [refreshes, setRefreshes] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -230,7 +232,8 @@ export function GlobalReplaceModal() {
   };
 
   const handleApply = async () => {
-    if (!question || applying) return;
+    if (!question || applyingRef.current) return;
+    applyingRef.current = true;
     setApplying(true);
     // The matches left, with the ticks as they are; also after an undo.
     const showMatchesAgain = () => setRefreshes((n) => n + 1);
@@ -240,6 +243,7 @@ export function GlobalReplaceModal() {
     } catch (err) {
       setErrorMsg(normalizeRpcError(err).message);
     } finally {
+      applyingRef.current = false;
       setQuestion(null);
       setApplying(false);
     }

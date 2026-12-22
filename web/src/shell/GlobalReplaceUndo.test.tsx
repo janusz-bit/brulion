@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import {
@@ -344,6 +344,110 @@ describe('the toast of a replace and its Undo', () => {
     await apply(await openWith('pl', client));
     fireEvent.click(await screen.findByRole('button', { name: 'Cofnij' }));
     await screen.findByText('Tej zamiany nie można już cofnąć');
+  });
+});
+
+describe('another notebook, the lock, two presses at once', () => {
+  const OTHER = '~/Notatki prywatne';
+  const openOther = () =>
+    act(async () => {
+      await useAppStore.getState().openVault(OTHER);
+    });
+
+  it('sends one replace however often yes is pressed before the window is drawn again', async () => {
+    const apply = vi.fn(() => DONE);
+    const { client } = setup('pl', { preview: () => previewOf([3, 2]), apply });
+    const question = await ask(await openWith('pl', client));
+    const yes = within(question).getByTestId('replace-confirm-btn');
+    await act(async () => {
+      yes.click();
+      yes.click();
+    });
+    await screen.findByText('Zamieniono 5 wystąpień na 2 stronach');
+    expect(apply).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes the window and its question when another notebook opens', async () => {
+    const apply = vi.fn(() => DONE);
+    const { client } = setup('pl', { preview: () => previewOf([3, 2]), apply });
+    await ask(await openWith('pl', client));
+    await openOther();
+    expect(useAppStore.getState().vaultPath).toBe(OTHER);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.queryByTestId('global-replace-modal')).toBeNull();
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing to the notebook that was opened while the typed text was being saved', async () => {
+    const calls: RpcMethodName[] = [];
+    const base = createMockTransport();
+    const client = new BrulionClient({
+      ...base,
+      call: ((method: RpcMethodName, params: never) => {
+        if (method.startsWith('replace.')) calls.push(method);
+        return base.call(method, params);
+      }) as RpcTransport['call'],
+    });
+    await useAppStore.getState().bootstrap(client);
+    const store = useAppStore.getState();
+    const what = { find: 'Tauri', replace: 'X' };
+    const attempts = [
+      () => store.previewReplace(what),
+      () => store.applyReplace(what),
+      () => store.undoReplace('replace-7'),
+    ];
+    for (const [i, attempt] of attempts.entries()) {
+      let saved = () => {};
+      const editor = (event: Event) =>
+        (event as CustomEvent<FlushActiveEditDetail>).detail.promises.push(
+          new Promise<void>((resolve) => {
+            saved = resolve;
+          }),
+        );
+      window.addEventListener(FLUSH_ACTIVE_EDIT_EVENT, editor);
+      const answer = attempt();
+      window.removeEventListener(FLUSH_ACTIVE_EDIT_EVENT, editor);
+      await useAppStore.getState().openVault(`~/Inny ${i}`);
+      saved();
+      expect(await answer).toEqual(i === 0 ? { totalMatches: 0, files: [] } : null);
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it('offers no Undo in the next notebook, nor behind the app lock', async () => {
+    for (const leave of [
+      openOther,
+      () =>
+        act(async () => {
+          await useAppStore.getState().lockVault();
+        }),
+    ]) {
+      const { client } = setup('pl', { preview: () => previewOf([3, 2]), apply: () => DONE });
+      const modal = await openWith('pl', client);
+      fireEvent.click(within(await ask(modal)).getByTestId('replace-confirm-btn'));
+      await screen.findByText('Zamieniono 5 wystąpień na 2 stronach');
+      await leave();
+      await waitFor(() =>
+        expect(screen.queryByText('Zamieniono 5 wystąpień na 2 stronach')).toBeNull(),
+      );
+      cleanup();
+      act(() => useAppStore.getState().dispose());
+    }
+  });
+
+  it.each([
+    ['en', 'Replaced 5 occurrences across 2 pages. That is too much for one “Undo”; the version history of each page has its old text.'],
+    ['pl', 'Zamieniono 5 wystąpień na 2 stronach. To za dużo na jedno „Cofnij”; stary tekst każdej strony jest w jej historii wersji.'],
+    ['de', '5 Treffer auf 2 Seiten ersetzt. Das ist zu viel für ein „Rückgängig“; der alte Text jeder Seite steht in ihrem Versionsverlauf.'],
+  ] as const)('says where the old texts are when there is no Undo (%s)', async (language, said) => {
+    const { client } = setup(language, {
+      preview: () => previewOf([3, 2]),
+      apply: () => ({ ...DONE, undoToken: null }),
+    });
+    const question = await ask(await openWith(language, client));
+    fireEvent.click(within(question).getByTestId('replace-confirm-btn'));
+    await screen.findByText(said);
+    expect(screen.queryByRole('button', { name: WORDS[language].undo })).toBeNull();
   });
 });
 

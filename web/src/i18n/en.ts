@@ -827,11 +827,14 @@ export const en: TranslationDict = {
   replaceNoMatches: 'No matches found for “{query}”',
   replaceApplyButton: 'Replace all',
   replaceAppliedToast: 'Replaced {occurrences} across {pages}',
+  replaceAppliedNoUndoToast:
+    'Replaced {occurrences} across {pages}. That is too much for one “Undo”; the version history of each page has its old text.',
   replaceConfirmTitle: 'Replace in the notebook?',
   replaceConfirmCounts: 'This replaces {occurrences} on {pages}.',
   replaceConfirmWith: '“{find}” becomes “{replace}”.',
   replaceConfirmRemove: '“{find}” is removed.',
-  replaceConfirmUndo: 'You can take it back with “Undo” in the message that follows.',
+  replaceConfirmUndo:
+    'You can take it back with “Undo” in the message that follows; a very large replace only page by page, in the version history.',
   replaceLeftChangedToast: 'Left alone, changed since the preview: {names}',
   replaceFailedToast: 'Could not change: {names}',
   replaceUndoneToast: 'Undone on {pages}',

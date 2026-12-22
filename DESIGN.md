@@ -954,7 +954,9 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   filter chips (icon and name at Label size, outlined, filled in ink while on, a tooltip saying what
   each does) — round 5 of the UX benchmark read the 14-px icon toggles as "tiny unlabelled glyphs"
   with no visible on state.
-- **Toasts:** Layer 4 capsule with Float above the pill / status bar, one action at most.
+- **Toasts:** Layer 4 capsule with Float above the pill / status bar, one action at most. In the
+  right corner; in the left one while "Replace in the whole notebook" is open (desktop and tablet),
+  whose toasts stay for half a minute and whose buttons are on the right.
 - **Empty states:** one line of what is missing, one action; no paragraphs, no illustration tiles.
 
 ### Motion

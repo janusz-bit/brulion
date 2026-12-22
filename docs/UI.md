@@ -4650,7 +4650,16 @@ changed lines of each, regular expressions with `$1`.
   ticks stay for the matches shown afterwards.
 * **Undo** stands in the toast for 30 s, also after the window was closed; a note that could not be
   written back has "Try again" in its own toast. The texts are kept in the app's memory only, over a
-  reload of the same notebook; encrypting a note takes its text out of them.
+  reload of the same notebook; encrypting a note takes its text out of them, locking the app (by
+  hand or by itself) and opening another notebook drop them, and the toast goes too.
+* **At most 64 MiB of texts** are kept for the Undo (`MAX_REPLACE_UNDO_BYTES`, the texts before and
+  after together). A larger replace is written all the same, with no Undo offered: its toast says
+  that the version history of each page has the old text.
+* **Another notebook** closes the window with its question, and nothing asked in one notebook is
+  sent to the next: the store compares the notebook after the typed text was saved. A second press
+  on the question's button is no second replace.
+* **The toasts** stand in the left corner while the window is open (not on a phone), so that they
+  never lie on its buttons in the right one.
 * **Encrypted fragments** (`%%🔐…🔐%%`) are never searched: one letter changed in the ciphertext
   would lose what it hides.
 
@@ -8623,10 +8632,10 @@ why — and be able to send us the log (docs/ARCHITECTURE.md "Logging").
   stopped and retried — the panel never says "syncing" forever. `Workspace.sync.statusText`
   (sidebar footer, settings) follows the phases at the same pace.
 * **A conflict copy that appears while the app runs** (Syncthing wrote it) is announced without a
-  sync of the app's own: the shell tells `sync.status` when a batch of outside changes names a
-  conflict copy or the file one belongs to, and the status bar's, the rail's and the phone drawer's
-  "1 conflict" and the notifications follow; they go with the copy. Any other changed note costs no
-  counting. The open conflict window stays on the conflict looked at, and choices made for a text
+  sync of the app's own: the shell tells `sync.status` when a batch of outside changes, or a write
+  of the app's own, touches a conflict copy or the file one belongs to, and the status bar's, the
+  rail's and the phone drawer's "1 conflict" and the notifications follow; they go with the copy.
+  Any other changed note has the conflicts neither counted nor read again. The open conflict window stays on the conflict looked at, and choices made for a text
   that changed meanwhile are dropped.
 * **Conflict copies of drawings** (`SyncConflictResolver.qml` over `ConflictResolver`, list
   entries `drawing`: the copy or the original is a drawing — an SVG with an Excalidraw scene,

@@ -199,3 +199,12 @@
   min-height: var(--brulion-touch-target);
 }
 
+
+/* The window stays open after a replace and its toasts stay for half a minute. With a list as tall
+   as the window they would stand on "Close" and "Replace all" in the right corner, so they stand
+   in the left one while the window is open (the phone's stand above the buttons as they are). */
+:root:not([data-mobile-shell='true']):has(.replace-modal) .b-toast-stack {
+  right: auto;
+  left: var(--brulion-space-4);
+  max-width: calc(50vw - 2 * var(--brulion-space-4));
+}

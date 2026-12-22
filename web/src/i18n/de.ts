@@ -829,11 +829,14 @@ export const de: TranslationDict = {
   replaceNoMatches: 'Keine Treffer für „{query}“',
   replaceApplyButton: 'Alle ersetzen',
   replaceAppliedToast: '{occurrences} auf {pages} ersetzt',
+  replaceAppliedNoUndoToast:
+    '{occurrences} auf {pages} ersetzt. Das ist zu viel für ein „Rückgängig“; der alte Text jeder Seite steht in ihrem Versionsverlauf.',
   replaceConfirmTitle: 'Im ganzen Notizbuch ersetzen?',
   replaceConfirmCounts: 'Das ersetzt {occurrences} auf {pages}.',
   replaceConfirmWith: '„{find}“ wird zu „{replace}“.',
   replaceConfirmRemove: '„{find}“ wird entfernt.',
-  replaceConfirmUndo: 'Du kannst es mit „Rückgängig“ in der Meldung danach zurücknehmen.',
+  replaceConfirmUndo:
+    'Du kannst es mit „Rückgängig“ in der Meldung danach zurücknehmen, eine sehr große Ersetzung nur Seite für Seite im Versionsverlauf.',
   replaceLeftChangedToast: 'Übersprungen, seit der Vorschau geändert: {names}',
   replaceFailedToast: 'Änderung fehlgeschlagen: {names}',
   replaceUndoneToast: 'Auf {pages} rückgängig gemacht',
