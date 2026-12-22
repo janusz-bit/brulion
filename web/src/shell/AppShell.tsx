@@ -987,6 +987,7 @@ export function AppShell() {
     // The app started locked: the shell gives nothing of the notebook before the unlock.
     return (
       <div className="app-shell">
+        <AndroidPlatformBridge />
         <LockScreenOverlay />
       </div>
     );

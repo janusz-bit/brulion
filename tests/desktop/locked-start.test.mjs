@@ -15,7 +15,11 @@ const session = useApp({ after, afterEach }, { setup: true });
 
 test('an app with a PIN starts at its lock screen', async () => {
   let app = await session.app();
-  const { language } = await app.state();
+  // German: neither what a new profile has nor what the machine is likely to have.
+  await app.control.call('navigate', { route: 'settings' });
+  await app.click({ objectName: 'settings-nav-language' });
+  await app.click({ objectName: 'settings-lang-de' });
+  await until(async () => (await app.state()).language === 'de', 'the app is in German');
   await app.control.call('command', { id: 'open-applock' });
   await app.waitFor({ objectName: 'applock-modal' });
   for (const field of ['applock-new-input', 'applock-confirm-input']) {
@@ -34,6 +38,6 @@ test('an app with a PIN starts at its lock screen', async () => {
     state.openPopups.map((popup) => popup.objectName),
     ['lock-screen-overlay'],
   );
-  assert.equal(state.language, language);
+  assert.equal(state.language, 'de');
   await assert.rejects(app.find({ type: 'button' }), { code: 'locked' });
 });

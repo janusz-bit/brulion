@@ -2157,9 +2157,7 @@ impl AppShell {
     /// answers) or when it belongs to a turned-off extension.
     fn check_rpc_allowed(&self, method: &str) -> Result<(), RpcError> {
         if self.security.is_locked() && !is_rpc_allowed_while_locked(method) {
-            return Err(RpcError::locked(
-                "Application is locked. Unlock before accessing vault data or changing settings.",
-            ));
+            return Err(locked_error());
         }
         if let Some(ext_id) = required_extension_for_rpc(method) {
             let vault_root = self.open.as_ref().map(|o| o.vault.root_path());
@@ -4492,6 +4490,9 @@ impl AppShell {
                     parse_optional_params::<rpc_method::WidgetsSnapshot>(method, params)?;
                 let now = self.clock.now_local();
                 let is_locked = self.lock_status().locked;
+                if is_locked && p.locked != Some(true) {
+                    return Err(locked_error());
+                }
                 let settings = self.settings.clone();
                 let res = if let Some(open) = self.open.as_mut() {
                     build_widget_snapshot(
@@ -10164,6 +10165,8 @@ fn parse_optional_params<M: RpcMethod>(
 /// Writes the result of method `M` (its [`RpcMethod::Result`]) for the request named `method`.
 /// RPC methods allowed while App Lock is engaged (strictly lock-screen rendering, unlock, and
 /// safe read-only shell bootstrap; all vault/data/settings mutation RPCs are rejected).
+/// `widgets.snapshot` is answered only when the locked form is asked for, which holds no task, day
+/// or note: with it the widgets of the home screen stop showing the notebook.
 fn is_rpc_allowed_while_locked(method: &str) -> bool {
     matches!(
         method,
@@ -10175,6 +10178,13 @@ fn is_rpc_allowed_while_locked(method: &str) -> bool {
             | "theme.getCssVariables"
             | "settings.get"
             | "vault.status"
+            | "widgets.snapshot"
+    )
+}
+
+fn locked_error() -> RpcError {
+    RpcError::locked(
+        "Application is locked. Unlock before accessing vault data or changing settings.",
     )
 }
 

@@ -3678,6 +3678,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ unsubscribe: null, nativeCleanup: null, loading: true, error: null });
     }
 
+    let unsubscribe: (() => void) | null = null;
     try {
       const client = providedClient ?? get().client ?? (await initWebRuntime()).client;
       if (get().client !== client) {
@@ -3707,8 +3708,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       // Asked before anything else of the notebook: a locked shell refuses all of it. The start
       // ends at the lock screen then, and `unlockVault` starts again.
       const lockAsked = askLock();
-      const lockRes = await client.call('lock.status', {});
-      const { locked } = lockRes;
+      const lockRes = boot.vaultPath ? await client.call('lock.status', {}) : null;
+      const locked = lockRes?.locked === true;
 
       const initialThemeMode: ThemeMode = boot.themeMode ?? 'system';
       if (initialThemeMode === 'system') {
@@ -3748,7 +3749,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (locked) {
         const settings = await client.call('settings.get', {});
         if (!myBootstrap.isCurrent()) return;
+        const lockStatus = answeredLock(get(), lockAsked, lockRes);
         set({
+          // Another notebook was shown until now (one that is locked was restored from a file).
+          ...(pageStarts ? {} : createVaultScopedResetState(boot.vaultPath)),
+          nativeCleanup: isDesktopTauri(boot.platform)
+            ? subscribeQuitRequested(() => Promise.resolve())
+            : null,
           ready: false,
           loading: false,
           error: null,
@@ -3763,7 +3770,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           vaultPath: boot.vaultPath,
           vaultName: boot.vaultName || 'Brulion',
           settings,
-          lockStatus: answeredLock(get(), lockAsked, lockRes),
+          lockStatus,
         });
         return;
       }
@@ -4001,7 +4008,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
       };
 
-      const unsubscribe = client.onAny(handleEvent);
+      unsubscribe = client.onAny(handleEvent);
 
       const subscribeSystemColorScheme = (): (() => void) => {
         if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -4330,10 +4337,19 @@ export const useAppStore = create<AppState>((set, get) => ({
       await restoringView;
       await hydrating;
     } catch (err) {
+      unsubscribe?.();
+      if (!myBootstrap.isCurrent()) return;
+      const failure = normalizeRpcError(err);
+      if (failure.code === 'locked') {
+        // The lock was taken while the notebook was loading (the phone put away right after the
+        // unlock): the next start asks for it first and ends at the lock screen.
+        await get().bootstrap();
+        return;
+      }
       set({
         ready: false,
         loading: false,
-        error: normalizeRpcError(err).message,
+        error: failure.message,
       });
     }
   },
