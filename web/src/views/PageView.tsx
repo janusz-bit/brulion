@@ -63,6 +63,7 @@ import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import {
   desktopOpenPageWindow,
   isDesktopTauri,
+  normalizeRpcError,
   rpcConflictOf,
   type CommentListResult,
   type EditorBlock,
@@ -74,6 +75,7 @@ import {
   type PageStatsDto,
   type RichInlineCalc,
 } from '@/rpc';
+import { diagLogEvent } from '@/rpc/nativeBridge';
 import { resolveNoteAssetUrl } from '@/shell/assetUrls';
 import { isFlashcardDeckPage, ReadOnlyTaskChips, taskDisplayText } from '@/shell/BlockItem';
 import { BlockOutliner, type BlockOutlinerImageHandle } from '@/shell/BlockOutliner';
@@ -1156,11 +1158,21 @@ export function PageView({
   );
 
   // Somebody needs what is typed in its file now (`flushActiveEdits`: a replace in the whole
-  // notebook or its undo, the app quitting), before the autosave would write it.
+  // notebook or its undo, the app quitting), before the autosave would write it. The one who asks
+  // may never look at the answer, so a failure is told here; the text stays a draft.
   useEffect(() => {
     const flush = (event: Event) => {
-      const saves = (event as CustomEvent<FlushActiveEditDetail>).detail?.promises;
-      saves?.push(flushSourceSave({ markSaved: false }));
+      const session = sourceSessionRef.current;
+      if (!session.pageId || (!session.dirty && session.inFlightCount === 0)) return;
+      (event as CustomEvent<FlushActiveEditDetail>).detail?.promises?.push(
+        flushSourceSave({ markSaved: false }).catch((err: unknown) => {
+          void diagLogEvent(
+            'app',
+            'warning',
+            `the page's Markdown source could not be saved: ${normalizeRpcError(err).message}`,
+          );
+        }),
+      );
     };
     window.addEventListener(FLUSH_ACTIVE_EDIT_EVENT, flush);
     return () => window.removeEventListener(FLUSH_ACTIVE_EDIT_EVENT, flush);
