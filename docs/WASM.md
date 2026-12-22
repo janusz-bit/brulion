@@ -582,7 +582,12 @@ for features that otherwise use native Tauri commands:
   Rust, zero C/C++ dependencies), enabling live discovery and sandboxed execution of WebAssembly
   plugins stored as special-folder Markdown notes (`Plugins/`, `Wtyczki/`, `Erweiterungen/`) via
   `extensions.list` and `extensions.runCommand` directly inside the browser over `MemFs` (see
-  [docs/WASM-PLUGINS.md](WASM-PLUGINS.md)).
+  [docs/WASM-PLUGINS.md](WASM-PLUGINS.md)). The built-ins' commands run the same way. A command
+  that asks (`ask`, `choose`, `form`) comes back with its `question`; `extensions.answerQuestion`
+  runs it again with the answers so far, and only a command that has ended writes into the
+  notebook (`rust/crates/brulion-app-shell/src/ext_command.rs`). Luau of the notebook does not run
+  here: such an extension offers no commands or views, its row and its approval dialog say so, and
+  `brulion.ai` of a plugin is an error, since the browser edition asks no model for extensions.
 
 ### Local time zone
 

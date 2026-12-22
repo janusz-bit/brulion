@@ -169,7 +169,8 @@ end, { label = "Erledigte Aufgaben archivieren" })
 `brulion.command(name, function(ctx) … end, { label = "…", block = true })` stellt einen Befehl unter seinem `label` in die Befehlspalette.
 
 - `ctx.page` ist der Name der angezeigten Seite, ein leerer Text, wenn keine angezeigt wird.
-- Mit `block = true` arbeitet der Befehl mit dem Block unter dem Cursor, `ctx.block`, und die Befehlspalette bietet ihn nur in einer Notiz an. Prüfe, ob `ctx.block` da ist.
+- Die Befehlspalette (Strg+K) zeigt ihn mit dem Namen der Erweiterung darunter, solange die Erweiterung an ist, ihr Code die von dir freigegebene Version ist und der **Eingeschränkte Modus** auf der Seite **Erweiterungen** aus ist. Das Label ist eine Zeile mit höchstens 100 Zeichen.
+- Mit `block = true` arbeitet der Befehl mit dem Block unter dem Cursor, `ctx.block`. Die Befehlspalette hat keinen Block für ihn und bietet ihn noch nicht an. Prüfe, ob `ctx.block` da ist.
 - Mit `palette = false` bietet die Befehlspalette ihn nicht an: Die Schaltfläche einer Ansicht (`brulion.ui.run`) oder die App führt ihn aus — so führt der KI-Chat den `chat` des KI-Assistenten aus.
 - `ctx.folder`, `ctx.path` und `ctx.shared` kommen von Einträgen im Menü des Ordnerbaums und von den Teilen-Dialogen (unten, „Die App“).
 - `ctx.selection` ist das, was du in der Notiz ausgewählt hast, bevor du den Befehl gewählt hast: der Text, den du im bearbeiteten Block (oder im Markdown-Quelltext) ausgewählt hast, oder die ausgewählten Blöcke als Markdown — dasselbe, womit auch die KI im Editor arbeitet; ein leerer Text, wenn nichts ausgewählt ist.
@@ -541,7 +542,7 @@ end, { label = "Wie viele offene Aufgaben" })
 ```
 
 ## KI
-`brulion.ai("Frage")` fragt das Modell, das unter **Einstellungen → KI** gewählt ist, und gibt seine Antwort als Text zurück; eine Tabelle fügt `system`, `model`, `maxTokens`, `effort`, `thoughts = true` hinzu (die `thoughts` der Antwort: was das Modell gedacht hat — Claudes Zusammenfassung seines Nachdenkens, das Reasoning eines Servers, die Gedanken des Modells auf dem Gerät), `images` (Bilder des Notizbuchs für ein Modell, das sehen kann: `brulion.ai({ prompt = "Was steht da?", images = { "quittung.jpg" } })`), `messages` für eine Unterhaltung und `tools`, die das Modell aufrufen darf. Die Seite braucht die Berechtigung `ai`. Mehr unter [[KI]].
+`brulion.ai("Frage")` fragt das Modell, das unter **Einstellungen → KI** gewählt ist, und gibt seine Antwort als Text zurück; eine Tabelle fügt `system`, `model`, `maxTokens`, `effort`, `thoughts = true` hinzu (die `thoughts` der Antwort: was das Modell gedacht hat — Claudes Zusammenfassung seines Nachdenkens, das Reasoning eines Servers, die Gedanken des Modells auf dem Gerät), `images` (Bilder des Notizbuchs für ein Modell, das sehen kann: `brulion.ai({ prompt = "Was steht da?", images = { "quittung.jpg" } })`), `messages` für eine Unterhaltung und `tools`, die das Modell aufrufen darf. Die Seite braucht die Berechtigung `ai`. Ohne Anbieter in den Einstellungen oder wenn er mit einem Fehler antwortet, ist der Aufruf ein Fehler, den dein Code mit `pcall` abfangen kann; eine Antwort darf bis zu 5 Minuten dauern, und die Anfrage endet, wenn du die Erweiterung ausschaltest oder ein anderes Notizbuch öffnest. Bilder lassen sich noch nicht senden: Eine Anfrage mit `images` ist ein Fehler. Die Browser-Version fragt kein Modell. Mehr unter [[KI]].
 
 `brulion.aiModel()` sagt, welches Modell das ist — `{ provider, model, name, onDevice, small, trained, … }` oder `nil`, wenn keines eingerichtet ist —, damit dein Code ein kleines Modell auf dem Gerät um weniger bitten kann: `local m = brulion.aiModel(); if m and m.onDevice then … end`.
 

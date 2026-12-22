@@ -503,6 +503,20 @@ the extension is off. With **`palette = false`** the palette does not offer it: 
 nothing. With **`chat = true`** the command is a **chat partner** ("Chat partners" below): the AI
 chat offers it as who answers a conversation, and the palette does not (unless `palette = true`).
 
+**In the palette** the commands and the labelled views of extensions form a group of their own,
+after the app's commands and the pages, each with "Extension: <its title>" under it: the label is
+the extension's word, that line the app's. Labels and titles are one line of at most 100
+characters, without control characters or marks that turn the direction of the text around them
+(`brulion_app_shell::one_line_label`), and one extension brings at most 256 commands. Offered is
+what may run now: the extension is on and approved in the version on disk, or it was loaded for
+this run ("Live code"); **Restricted mode** (the Extensions page; on in a new installation) leaves
+only the built-ins'. A command with `block = true` is not offered yet: the palette has no block to
+give it. The app's VM is started for this only when the notebook has such an extension. The remote
+control lists the same as `ext.<extension>.<name>` and `extview.<extension>.<name>`, `<extension>`
+being the id of `extensions.list` (`page:Extensions/Word count.md`), and runs one with
+`brulion-cli app command <id>`. The browser edition runs the commands of the built-ins and of WASM
+plugins, with their questions; Luau of the notebook does not run there and offers nothing.
+
 The function gets one table, `ctx`:
 
 | Field | |
@@ -1431,6 +1445,16 @@ and older models refuse `display`, so neither gets it), a server's reasoning (`r
 and the model on the device's thoughts come without asking. The reply's `thoughts` holds them (only
 when there are some); the AI chat shows them, collapsed, while the answer is written
 (`ai::showsThinking`).
+
+In the desktop and Android apps the question goes to the provider of Settings → AI
+(`src-tauri/src/extensions_ai.rs`) without holding up the app or another extension; the toast
+"… is still working…" shows while a command waits. The request ends with the call it belongs to:
+when the extension is switched off, unloaded or changed, when another notebook is opened, or after
+5 minutes. The script gets the provider's words, never its key: a key that a server repeats in an
+answer or an error is taken out. Without a provider the error is "brulion.ai: no AI provider is set
+up (Settings → AI)". Pictures (`images`, below) are not sent by these apps yet: such a request is an
+error ("pictures cannot be sent from here"). The browser edition and `brulion-cli` ask no model;
+there the call is an error too.
 
 `brulion.ai` returns once the answer is written. The app's own AI chat shows it while it is written
 (docs/UI.md "AI chat"): its requests go out with a watcher (`ai::Client::send`'s `partial`) — a
@@ -2573,7 +2597,10 @@ Emacs `config.org`). The page's properties (docs/SYNTAX.md §13), in English or 
   version before. **Run this version** approves the hash of what was shown
   (`WorkspaceExtensions::approveVersion(path, hash)`): when the code changed while it was read (a
   sync arrived), nothing is approved, the dialog says so and shows the new version only on "Show
-  the new version". The code approved last of each extension is kept for that comparison
+  the new version". The button also switches the extension on: `extensions.approveVersion` with
+  `enable` compares the hash of what was shown with the file again at that moment, and says which
+  of the two steps failed. In the browser edition, which cannot run Luau, the dialog shows the code
+  without the button. The code approved last of each extension is kept for that comparison
   (`extensions/approvedCode/<id>`: its hash, permissions and code, up to 512 KB; longer code keeps
   its hash and shows whole the next time). Code written on this device stays approved: when
   the app's editor saves an approved page, the new code is approved too — unless it asks for more
@@ -2694,7 +2721,10 @@ result in a screenshot, and go on. It reaches the app through the remote control
 * **Visible and reversible.** Every live change — a setting, a theme, live code, a property — is in
   a journal with what was there before. While there is one, the top bar shows **Live** with the
   agents' names; its menu undoes everything (or one agent's changes), as `app revert` does.
-  Settings → Extensions shows live code as rows of their own ("Live", who sent it, Remove).
+  The Extensions page shows live code as rows of their own ("Live", who sent it, Remove instead of a
+  switch: there is nothing in the notebook to switch on or to approve) and follows `load`, `unload`
+  and `reload` while it is open; a page or built-in that live code shadows keeps its row, with the
+  same mark and button.
 
 ## The Luau console
 
@@ -2762,7 +2792,7 @@ Home:7
 | `brulion.settings` | 32 settings, a text of 4000 characters, 64 KB of values per extension (on this device) |
 | `brulion.require` | 16 pages deep; only extension pages approved and on here; a cycle is an error |
 | `ctx.selection` | 200 000 characters |
-| `brulion.ai` | 200 000 characters and 8 pictures a request, 64 tools, 5 minutes an answer; on the device also the model's context (a longer request is cut) and 2 048 tokens an answer |
+| `brulion.ai` | 200 000 characters and 8 pictures a request, 64 tools, 5 minutes an answer (8 MB at most); 64 requests of one command or action, 4 of one extension waiting at a time; on the device also the model's context (a longer request is cut) and 2 048 tokens an answer |
 | Hooks | 256 in all; three failures in a row take one off; hooks answering hooks end after four rounds; 200 `"task"` events of one burst |
 | Values crossing | 64 levels of nesting |
 | `brulion.app` | an item's label 100 characters (one line), tooltip 300, `insert` 20 000; 16 items of one extension in a slot, 64 in all (the bottom navigation 2 in all, the keyboard's toolbar and the share dialogs 4 of one extension, 8 in all); 200 theme tokens per extension; a toast's text 300 characters (cut) |

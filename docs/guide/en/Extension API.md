@@ -169,7 +169,8 @@ end, { label = "Archive the done tasks" })
 `brulion.command(name, function(ctx) … end, { label = "…", block = true })` puts a command into the palette under its `label`.
 
 - `ctx.page` is the name of the page on screen, an empty text when there is none.
-- With `block = true` the command works on the block under the cursor, `ctx.block`, and the palette offers it only in a note. Check that `ctx.block` is there.
+- The palette (Ctrl+K) shows it with the name of its extension under it, while the extension is on, its code is the version you approved, and **Restricted mode** on the **Extensions** page is off. The label is one line of at most 100 characters.
+- With `block = true` the command works on the block under the cursor, `ctx.block`. The palette has no block to give it and does not offer it yet. Check that `ctx.block` is there.
 - With `palette = false` the palette does not offer it: a view's button (`brulion.ui.run`) or the app runs it — the AI chat runs the AI assistant's `chat` this way.
 - `ctx.folder`, `ctx.path` and `ctx.shared` come from items of the folder tree's menu and of the share dialogs (below, The app).
 - `ctx.selection` is what you selected in the note before choosing the command: the text selected in the block you are editing (or in the Markdown source), or the selected blocks as Markdown — what the AI in the editor works on too; an empty text when nothing is.
@@ -541,7 +542,7 @@ end, { label = "How many open tasks" })
 ```
 
 ## AI
-`brulion.ai("question")` asks the model chosen in **Settings → AI** and returns its answer as text; a table adds `system`, `model`, `maxTokens`, `effort`, `thoughts = true` (the reply's `thoughts`: what the model thought — Claude's summary of its thinking, a server's reasoning, the model on the device's thoughts), `images` (pictures of the notebook for a model that sees: `brulion.ai({ prompt = "What does it say?", images = { "receipt.jpg" } })`), `messages` for a conversation and `tools` the model may call. The page needs the permission `ai`. More in [[AI]].
+`brulion.ai("question")` asks the model chosen in **Settings → AI** and returns its answer as text; a table adds `system`, `model`, `maxTokens`, `effort`, `thoughts = true` (the reply's `thoughts`: what the model thought — Claude's summary of its thinking, a server's reasoning, the model on the device's thoughts), `images` (pictures of the notebook for a model that sees: `brulion.ai({ prompt = "What does it say?", images = { "receipt.jpg" } })`), `messages` for a conversation and `tools` the model may call. The page needs the permission `ai`. Without a provider in the settings, or when it answers with an error, the call is an error your code can catch with `pcall`; an answer may take 5 minutes, and the request ends when you turn the extension off or open another notebook. Pictures cannot be sent yet: a request with `images` is an error. The browser edition asks no model. More in [[AI]].
 
 `brulion.aiModel()` says which model that is — `{ provider, model, name, onDevice, small, trained, … }`, or `nil` when none is set up —, so that your code can ask a small model on the device for less: `local m = brulion.aiModel(); if m and m.onDevice then … end`.
 
