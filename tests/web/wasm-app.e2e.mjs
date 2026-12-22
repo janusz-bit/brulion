@@ -3273,6 +3273,40 @@ test('Backups lists the notebook "Start fresh" set aside: download, a refused re
   expect(pageErrors, `Unexpected uncaught pageerror(s):\n${pageErrors.join('\n')}`).toEqual([]);
 });
 
+test('a notebook with a PIN opens at the lock screen after a reload, and is back after the PIN', async ({ page }) => {
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+  const note = 'Zażółć gęślą jaźń za blokadą';
+  const { todayPageId } = await wasmRpc(page, 'journal.list', { limit: 1 }).then((journal) => ({
+    todayPageId: journal.days.find((day) => day.isToday).pageId,
+  }));
+  await wasmRpc(page, 'page.write', { pageId: todayPageId, content: `- ${note}\n` });
+  await wasmRpc(page, 'settings.set', { patch: { language: 'de' } });
+  await wasmRpc(page, 'lock.configure', { newPassphrase: '4829' });
+  await expect
+    .poll(async () => JSON.stringify(await readPersistedSnapshot(page)).includes('applock.json'), {
+      timeout: 15_000,
+    })
+    .toBe(true);
+
+  await page.reload();
+  const lock = page.getByTestId('lock-screen-overlay');
+  await expect(lock).toBeVisible();
+  await expect(page.getByTestId('app-shell-error')).toHaveCount(0);
+  await expect(page.locator('html')).toHaveAttribute('lang', 'de');
+  await expect(page.getByText(note)).toHaveCount(0);
+
+  await lock.locator('input').fill('0000');
+  await lock.locator('input').press('Enter');
+  await expect(page.getByTestId('lock-error')).toBeVisible();
+
+  await lock.locator('input').fill('4829');
+  await lock.locator('input').press('Enter');
+  await expect(lock).toHaveCount(0);
+  await waitForWasmAppBoot(page);
+  await expect(page.getByTestId('journal-view').getByText(note)).toBeVisible();
+});
+
 test('two tabs: the second is paused, takes over, and both notes survive a reload', async ({
   context,
   page: tabA,

@@ -983,6 +983,15 @@ export function AppShell() {
     );
   }
 
+  if (!ready && isLocked) {
+    // The app started locked: the shell gives nothing of the notebook before the unlock.
+    return (
+      <div className="app-shell">
+        <LockScreenOverlay />
+      </div>
+    );
+  }
+
   if (!ready) {
     return (
       <div className="app-shell" style={{ alignItems: 'center', justifyContent: 'center' }}>

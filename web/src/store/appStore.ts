@@ -3704,10 +3704,16 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
       }
 
+      // Asked before anything else of the notebook: a locked shell refuses all of it. The start
+      // ends at the lock screen then, and `unlockVault` starts again.
+      const lockAsked = askLock();
+      const lockRes = await client.call('lock.status', {});
+      const { locked } = lockRes;
+
       const initialThemeMode: ThemeMode = boot.themeMode ?? 'system';
       if (initialThemeMode === 'system') {
         const osDark = systemPrefersDark();
-        if (osDark !== null && osDark !== boot.dark) {
+        if (!locked && osDark !== null && osDark !== boot.dark) {
           const synced = await client.call('theme.setAppearance', {
             themeMode: 'system',
             dark: osDark,
@@ -3737,6 +3743,29 @@ export const useAppStore = create<AppState>((set, get) => ({
       syncBorderlessSheetAttribute(borderlessSheet);
       if (typeof document !== 'undefined') {
         document.documentElement.lang = boot.language;
+      }
+
+      if (locked) {
+        const settings = await client.call('settings.get', {});
+        if (!myBootstrap.isCurrent()) return;
+        set({
+          ready: false,
+          loading: false,
+          error: null,
+          platform: boot.platform,
+          language: boot.language,
+          dark: boot.dark,
+          themeMode: boot.themeMode ?? 'system',
+          newLook: boot.newLook,
+          borderlessSheet,
+          accent: boot.accent,
+          themeCssVars: boot.themeCssVars,
+          vaultPath: boot.vaultPath,
+          vaultName: boot.vaultName || 'Brulion',
+          settings,
+          lockStatus: answeredLock(get(), lockAsked, lockRes),
+        });
+        return;
       }
 
       const handleEvent = (event: ShellEvent) => {
@@ -4066,13 +4095,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       // First phase: only what the first frame — the journal or the tab that was selected, and
       // the shell around it — is drawn from. Every call here waits behind the one before it in
       // the shell, so the rest (the data of the other views) is asked for after `ready`.
-      const lockAsked = askLock();
-      const [tree, journal, tabsRes, settingsRes, lockRes, layoutRes] = await Promise.all([
+      const [tree, journal, tabsRes, settingsRes, layoutRes] = await Promise.all([
         client.call('tree.list', {}),
         client.call('journal.list', {}),
         client.call('tabs.state', {}),
         client.call('settings.get', {}),
-        client.call('lock.status', {}),
         client.call('layout.get', {}).catch(() => null),
       ]);
       // A tab of a user extension is enabled only once the extension list is known; without it
@@ -8704,6 +8731,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         insertIntoPageId: resume.drawingInsertTargetPageId,
       });
     }
+    // Locked since the start: nothing of the notebook has been loaded yet (`bootstrap`).
+    if (res.unlocked && !get().ready) void get().bootstrap();
     return res;
   },
 

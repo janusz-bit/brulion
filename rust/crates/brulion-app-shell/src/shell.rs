@@ -1335,22 +1335,25 @@ impl AppShell {
         self.settings.clone()
     }
 
-    /// Restore a previously persisted [`AppSettingsSnapshot`] (e.g. from a browser WASM snapshot),
-    /// synchronizing derived security timeouts and default tab localization without emitting
-    /// redundant change events.
-    pub fn restore_settings_snapshot(&mut self, mut settings: AppSettingsSnapshot) {
-        settings.background_lock_minutes =
-            normalize_background_lock_minutes(settings.background_lock_minutes);
-        settings.encryption_key_timeout_minutes =
-            normalize_encryption_key_timeout_minutes(settings.encryption_key_timeout_minutes);
-        self.security
-            .set_background_lock_minutes(settings.background_lock_minutes);
-        self.security
-            .set_keyring_timeout_minutes(settings.encryption_key_timeout_minutes);
-        self.settings = settings;
-        self.sync_translator();
-        self.spell.sync_ui_language(self.settings.language);
+    /// Brings the settings a host saved back at the start (the desktop's and Android's
+    /// `shell-state.json`, a browser snapshot), with the values checked as `settings.set` checks
+    /// them and without its events. Also while the app is locked, unlike `settings.set`: these are
+    /// the device's own, and without them the lock screen has another language and look, and the
+    /// first setting changed after the unlock is saved with the defaults of all the others.
+    ///
+    /// # Errors
+    /// The snapshot does not read as a patch of `settings.set`; nothing is changed then.
+    pub fn restore_settings_snapshot(
+        &mut self,
+        settings: AppSettingsSnapshot,
+    ) -> Result<(), RpcError> {
+        let patch = serde_json::json!({ "patch": settings });
+        let params = parse_params::<rpc_method::SettingsSet>("settings.set", patch)?;
+        let before = self.events.len();
+        self.settings_set(params);
+        self.events.truncate(before);
         self.relocalize_tabs();
+        Ok(())
     }
 
     /// Reads the open notebook's personal dictionary (`.brulion/dictionary.txt`) again, after

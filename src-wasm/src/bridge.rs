@@ -587,7 +587,9 @@ impl BrowserShell {
         self.shell.set_recent_vaults(snapshot.recent_vaults);
 
         if let Some(settings) = snapshot.settings {
-            self.shell.restore_settings_snapshot(settings);
+            self.shell
+                .restore_settings_snapshot(settings)
+                .map_err(|e| format!("Failed to restore the saved settings: {e}"))?;
         }
         self.shell
             .restore_spell_preferences(snapshot.spell_enabled, snapshot.spell_languages);
