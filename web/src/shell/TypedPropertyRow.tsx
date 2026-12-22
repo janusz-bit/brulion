@@ -811,6 +811,15 @@ export function PropertiesFrontmatterToggle({
   );
 }
 
+/** One save of the front matter as YAML. */
+interface YamlSave {
+  over: string;
+  /** The note's text the YAML was typed over, and that text with the YAML in it. */
+  base: string;
+  next: string;
+  isWritten: Promise<boolean>;
+}
+
 export interface FrontmatterEditorProps {
   /** The note the text is of. */
   pageId: string;
@@ -830,8 +839,11 @@ export function FrontmatterEditor({
   onApplyContent,
 }: FrontmatterEditorProps) {
   const { t } = useI18n();
-  const initialYaml = useMemo(() => extractFrontmatterYaml(content), [content]);
   const [status, setStatus] = useState<{ error: boolean; text: string } | null>(null);
+  useEffect(() => {
+    setStatus(null);
+  }, [content]);
+
   const problemOf = (yaml: string): string | null => {
     const check = validateSimpleYaml(yaml);
     return check.valid
@@ -841,6 +853,42 @@ export function FrontmatterEditor({
           message: check.message ?? 'Syntax error',
         });
   };
+
+  // A save on its way: the note counts as written (`next`) until its answer, so what is typed
+  // meanwhile is made from that. `over` is the note shown when it was sent.
+  const [sending, setSending] = useState<YamlSave | null>(null);
+  const lastSaveRef = useRef<YamlSave | null>(null);
+  const live = sending?.over === content ? sending.next : content;
+  const initialYaml = useMemo(() => extractFrontmatterYaml(live), [live]);
+
+  /** Writes `yaml`, typed over `madeFrom`, after the save on its way. Rejects when it failed. */
+  const save = async (yaml: string, madeFrom: string): Promise<void> => {
+    const before = lastSaveRef.current;
+    const mine: YamlSave = {
+      over: content,
+      base: madeFrom,
+      next: replaceFrontmatterYaml(madeFrom, yaml),
+      isWritten: Promise.resolve(true),
+    };
+    const write = async () => {
+      // Typed over a text that did not reach the note: it was made from what that one was.
+      if (before && madeFrom === before.next && !(await before.isWritten)) mine.base = before.base;
+      await onApplyContent(replaceFrontmatterYaml(mine.base, yaml), mine.base);
+    };
+    const writing = write();
+    mine.isWritten = writing.then(
+      () => true,
+      () => false,
+    );
+    lastSaveRef.current = mine;
+    setSending(mine);
+    try {
+      await writing;
+    } finally {
+      setSending((cur) => (cur === mine ? null : cur));
+    }
+  };
+
   // What is typed stays with the note it was typed over: another program's change neither takes it
   // away nor is written over by it.
   const sayNotSaved = useSayNotSaved();
@@ -852,17 +900,23 @@ export function FrontmatterEditor({
       try {
         const problem = problemOf(text);
         if (problem) throw new Error(problem);
-        await onApplyContent(replaceFrontmatterYaml(base, text), base);
+        await save(text, base);
       } catch (err) {
         sayNotSaved(err, { field: t('propertiesViewTabFrontmatter'), text, pageId, secret });
       }
     },
   });
   const yamlDraft = typed?.text ?? initialYaml;
-
+  // For the answer of a save: what is typed by then, and whether the editor is still there.
+  const typedNowRef = useRef(typed);
+  typedNowRef.current = typed;
+  const isOpenRef = useRef(true);
   useEffect(() => {
-    setStatus(null);
-  }, [initialYaml]);
+    isOpenRef.current = true;
+    return () => {
+      isOpenRef.current = false;
+    };
+  }, []);
 
   const handleApply = async () => {
     const problem = problemOf(yamlDraft);
@@ -870,18 +924,34 @@ export function FrontmatterEditor({
       setStatus({ error: true, text: problem });
       return;
     }
-    const base = typed?.base ?? content;
+    const secret = typed?.secret ?? noteIsSecret(useAppStore.getState(), pageId);
+    const text = yamlDraft;
+    const base = typed?.base ?? live;
+    // Taken before the answer: what is typed until then is newer, and an editor that goes away
+    // meanwhile does not hand the same text over again.
+    take();
+    const saving = save(text, base);
+    const mine = lastSaveRef.current;
     try {
-      await onApplyContent(replaceFrontmatterYaml(base, yamlDraft), base);
+      await saving;
     } catch (err) {
+      if (!isOpenRef.current) {
+        sayNotSaved(err, { field: t('propertiesViewTabFrontmatter'), text, pageId, secret });
+        return;
+      }
+      if (lastSaveRef.current !== mine) return; // A newer text, with this one in it, is on its way.
+      const newer = take();
+      if (!newer) type(text, mine?.base ?? base);
+      else type(newer.text, newer.base === mine?.next ? mine.base : newer.base);
       setStatus({
         error: true,
         text: t('pageSourceSaveFailed', { error: normalizeRpcError(err).message }),
       });
       return;
     }
-    take();
-    setStatus({ error: false, text: t('propertiesFrontmatterValid') });
+    if (!typedNowRef.current) {
+      setStatus({ error: false, text: t('propertiesFrontmatterValid') });
+    }
   };
 
   return (
@@ -895,13 +965,23 @@ export function FrontmatterEditor({
         readOnly={readOnly}
         value={yamlDraft}
         onChange={(e) => {
-          type(e.target.value, content);
+          type(e.target.value, live);
           if (status) setStatus(null);
         }}
         onKeyDown={(e) => {
           if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !readOnly) {
             e.preventDefault();
             void handleApply();
+          }
+          // Escape drops what is typed, as in the other fields; the next one is the dialog's. One
+          // inside an IME composition is the composition's alone.
+          if (e.key !== 'Escape') return;
+          if (e.nativeEvent.isComposing || e.keyCode === 229) {
+            e.stopPropagation();
+          } else if (typed) {
+            e.preventDefault();
+            take();
+            setStatus(null);
           }
         }}
       />

@@ -352,6 +352,95 @@ describe('the front matter of an encrypted note', () => {
   );
 });
 
+describe('the YAML editor of the page and of the dialog', () => {
+  const state = useAppStore.getState;
+  const plain = (yaml: string) => `---\n${yaml}\n---\n- blok\n`;
+  const editor = () => screen.getByTestId('properties-frontmatter-editor');
+
+  async function openYaml(place: 'page' | 'dialog') {
+    const app = await start();
+    await app.outsideEdit(plain('stan: otwarte'));
+    if (!screen.queryByTestId('page-properties')) {
+      fireEvent.click(screen.getByTestId('page-properties-toggle'));
+    }
+    let root = screen.getByTestId('page-properties');
+    if (place === 'dialog') {
+      fireEvent.click(within(root).getByRole('button', { name: 'All properties' }));
+      root = await screen.findByTestId('properties-modal');
+    }
+    fireEvent.click(within(root).getByTestId('properties-view-tab-frontmatter'));
+    expect(editor()).toHaveValue('stan: otwarte');
+    return app;
+  }
+
+  it.each(['page', 'dialog'] as const)(
+    'drops what is typed at Escape, and only then lets go of it (%s)',
+    async (place) => {
+      const { onDisk } = await openYaml(place);
+      act(() => editor().focus());
+      fireEvent.change(editor(), { target: { value: 'stan: ' } });
+      // A composition has an Escape of its own.
+      fireEvent.keyDown(editor(), { key: 'Escape', isComposing: true, keyCode: 229 });
+      expect(editor()).toHaveValue('stan: ');
+      const taken = fireEvent.keyDown(editor(), { key: 'Escape' });
+      expect(taken).toBe(false);
+      expect(editor()).toHaveValue('stan: otwarte');
+      expect(editor()).toHaveFocus();
+
+      const passed = fireEvent.keyDown(editor(), { key: 'Escape' });
+      if (place === 'dialog') {
+        await waitFor(() => expect(screen.queryByTestId('properties-modal')).toBeNull());
+      } else {
+        expect(passed).toBe(true);
+      }
+      expect(await onDisk()).toBe(plain('stan: otwarte'));
+    },
+  );
+
+  it.each(['page', 'dialog'] as const)(
+    'saves once when its editor is closed before the answer (%s)',
+    async (place) => {
+      const { onDisk } = await openYaml(place);
+      const { client } = state();
+      const call = client!.call.bind(client);
+      const sent: unknown[] = [];
+      let release = () => {};
+      client!.call = (async (method: RpcMethodName, params: never) => {
+        if (method !== 'page.write') return call(method, params);
+        sent.push(params);
+        const answer = await call(method, params);
+        await new Promise<void>((resolve) => (release = resolve));
+        return answer;
+      }) as never;
+      fireEvent.change(editor(), { target: { value: 'stan: świeże' } });
+      fireEvent.keyDown(editor(), { key: 'Enter', ctrlKey: true });
+      await waitFor(() => expect(sent).toHaveLength(1));
+      fireEvent.click(
+        within(
+          screen.getByTestId(place === 'dialog' ? 'properties-modal' : 'page-properties'),
+        ).getByTestId('properties-view-tab-properties'),
+      );
+      expect(screen.queryByTestId('properties-frontmatter-editor')).toBeNull();
+      await act(async () => release());
+      expect(sent).toHaveLength(1);
+      expect(state().toasts).toEqual([]);
+      expect(await onDisk()).toBe(plain('stan: świeże'));
+    },
+  );
+
+  it('neither writes nor says anything when the note has the text already', async () => {
+    const { outsideEdit, onDisk, writes } = await openYaml('dialog');
+    fireEvent.change(editor(), { target: { value: 'stan: świeże' } });
+    const outside = `${plain('stan: świeże')}- z telefonu: żółw\n`;
+    await outsideEdit(outside);
+    await act(async () => fireEvent.click(screen.getByTestId('properties-frontmatter-apply')));
+    // The one that was refused.
+    expect(writes()).toHaveLength(1);
+    expect(state().toasts).toEqual([]);
+    expect(await onDisk()).toBe(outside);
+  });
+});
+
 describe('a property renamed while another program changes it', () => {
   it('says that the page has both names', async () => {
     const { outsideEdit } = await start();

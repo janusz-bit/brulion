@@ -447,7 +447,7 @@ the page, never the text (`useSayNotSaved`).
   over it.
 * **The Source editors** (a page, a journal day, the properties as YAML) send the text the draft was
   made from ("Writing a whole note") and merge an outside change into it.
-  The YAML is also saved when its editor goes away without "Apply". A locked note shows neither its
+  The YAML is also saved when its editor goes away without "Apply"; Escape and "Revert" drop it. A locked note shows neither its
   properties nor their editor.
 
 Not covered: text typed since the last blur when the app's process ends (a crash, a kill) —

@@ -34,6 +34,9 @@ export function useApplyFrontmatter(): (
       const conflict = rpcConflictOf(err);
       if (!conflict) throw err;
       const merged = mergeSourceDraft(base, next, conflict.currentContent);
+      // The note has all of it already: there is nothing to write and nothing to say.
+      const lines = (text: string) => text.replaceAll('\r\n', '\n');
+      if (lines(merged.text) === lines(conflict.currentContent)) return;
       await savePageContent(pageId, merged.text, undefined, {
         baseContent: conflict.currentContent,
       });

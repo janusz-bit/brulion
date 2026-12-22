@@ -552,6 +552,114 @@ describe('the front matter as YAML', () => {
   });
 });
 
+describe('the front matter as YAML while it is being saved', () => {
+  const note = (yaml: string) => `---\n${yaml}\n---\n- blok\n`;
+  const editor = () => screen.getByTestId('properties-frontmatter-editor');
+  const type = (value: string) => fireEvent.change(editor(), { target: { value } });
+  const apply = () => fireEvent.click(screen.getByTestId('properties-frontmatter-apply'));
+
+  /** An editor over a note whose saves are answered by the test, in turn. */
+  function openHeld() {
+    let shown = note('stan: otwarte');
+    const answers: Array<(err?: Error) => Promise<void>> = [];
+    const onApplyContent = vi.fn(
+      (next: string) =>
+        new Promise<void>((resolve, reject) => {
+          answers.push((err) =>
+            act(async () => {
+              if (err) return reject(err);
+              shown = next;
+              if (screen.queryByTestId('properties-frontmatter-editor')) view.rerender(ui());
+              resolve();
+            }),
+          );
+        }),
+    );
+    const ui = () => (
+      <FrontmatterEditor pageId="Żółw.md" content={shown} onApplyContent={onApplyContent} />
+    );
+    const view = render(ui());
+    return { view, onApplyContent, answer: (nth: number, err?: Error) => answers[nth]!(err) };
+  }
+
+  it('keeps what is typed until the answer, made from the text just sent', async () => {
+    const { onApplyContent, answer } = openHeld();
+    type('stan: świeże');
+    apply();
+    expect(editor()).toHaveValue('stan: świeże');
+    type('stan: świeże\nkolor: żółty');
+    await answer(0);
+    expect(editor()).toHaveValue('stan: świeże\nkolor: żółty');
+    // The newer text is not written yet, so nothing says so.
+    expect(screen.queryByTestId('properties-frontmatter-status')).toBeNull();
+    await act(async () => apply());
+    expect(onApplyContent.mock.lastCall).toEqual([
+      note('stan: świeże\nkolor: żółty'),
+      note('stan: świeże'),
+    ]);
+  });
+
+  it('gives the text over once when the editor goes away before the answer', async () => {
+    const { view, onApplyContent, answer } = openHeld();
+    type('stan: świeże');
+    apply();
+    view.unmount();
+    await answer(0);
+    expect(onApplyContent.mock.calls).toEqual([[note('stan: świeże'), note('stan: otwarte')]]);
+    expect(toasts()).toEqual([]);
+  });
+
+  it('says the text when the editor is gone and the save fails', async () => {
+    const { view, answer } = openHeld();
+    type('stan: świeże');
+    apply();
+    view.unmount();
+    await answer(0, new Error('disk full'));
+    expect(toasts()).toEqual([expect.stringMatching(/\(stan: świeże\): disk full$/)]);
+  });
+
+  it('gives the text back when the save fails, with the note it was typed over', async () => {
+    const { onApplyContent, answer } = openHeld();
+    type('stan: świeże');
+    apply();
+    await answer(0, new Error('disk full'));
+    expect(editor()).toHaveValue('stan: świeże');
+    expect(screen.getByRole('alert')).toHaveTextContent('disk full');
+    apply();
+    expect(onApplyContent.mock.lastCall).toEqual([note('stan: świeże'), note('stan: otwarte')]);
+    await answer(1);
+    expect(screen.getByRole('status')).toBeInTheDocument();
+  });
+
+  it('keeps the newer text when the save fails, and makes it from the note as it is', async () => {
+    const { onApplyContent, answer } = openHeld();
+    type('stan: świeże');
+    apply();
+    type('stan: świeże\nkolor: żółty');
+    await answer(0, new Error('disk full'));
+    expect(editor()).toHaveValue('stan: świeże\nkolor: żółty');
+    await act(async () => apply());
+    expect(onApplyContent.mock.lastCall).toEqual([
+      note('stan: świeże\nkolor: żółty'),
+      note('stan: otwarte'),
+    ]);
+  });
+
+  it.each([
+    ['fails', new Error('disk full'), 'stan: otwarte'],
+    ['lands', undefined, 'stan: świeże'],
+  ])('saves the newer text of a closed editor after the first save %s', async (_name, err, base) => {
+    const { view, onApplyContent, answer } = openHeld();
+    type('stan: świeże');
+    apply();
+    type('stan: świeże\nkolor: żółty');
+    await act(async () => view.unmount());
+    expect(onApplyContent).toHaveBeenCalledTimes(1);
+    await answer(0, err);
+    expect(onApplyContent.mock.lastCall).toEqual([note('stan: świeże\nkolor: żółty'), note(base)]);
+  });
+});
+
 describe('useTypedField', () => {
   it('hands over what waits from one field before another is typed into', () => {
     const handOver = vi.fn();
