@@ -6204,6 +6204,7 @@ export const de: TranslationDict = {
   draftNotSavedSecretToast: "Dein Text in „{field}“ auf der Seite „{page}“ wurde nicht gespeichert. Die Seite ist verschlüsselt, deshalb steht er nicht in dieser Meldung.",
   draftCopyFailedToast: "Der Text konnte nicht kopiert werden: {error}",
   propertyNameTakenToast: "„{key}“ wurde nicht umbenannt: Die Seite hat schon eine Eigenschaft mit dem neuen Namen.",
+  propertyBothNamesToast: "Auf der Seite stehen jetzt beide: „{key}“ wie in der Datei und daneben der neue Name mit dem Wert von vorher.",
   draftKeptAfterRemovalToast: "Der Block, in dem du geschrieben hast, ist aus der Datei verschwunden. Dein Text bleibt als neuer Block erhalten.",
   sourceDraftMergedToast: "Diese Notiz wurde in der Datei geändert, während du darin geschrieben hast. Beide Änderungen stehen jetzt darin.",
   sourceDraftKeptBesideToast: "Die Zeilen, in denen du geschrieben hast, wurden auch in der Datei geändert. Beide Fassungen bleiben erhalten: die Zeilen aus der Datei und direkt darunter deine.",

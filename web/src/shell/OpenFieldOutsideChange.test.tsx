@@ -492,7 +492,7 @@ describe('the front matter as YAML', () => {
   it('keeps what is typed when the note changes, and applies it to the note it was typed over', async () => {
     const onApplyContent = vi.fn().mockResolvedValue(undefined);
     const ui = (content: string) => (
-      <FrontmatterEditor content={content} onApplyContent={onApplyContent} />
+      <FrontmatterEditor pageId="Żółw.md" content={content} onApplyContent={onApplyContent} />
     );
     const { rerender } = render(ui(note('stan: otwarte')));
     fireEvent.change(editor(), { target: { value: 'stan: świeże' } });
@@ -504,9 +504,43 @@ describe('the front matter as YAML', () => {
     expect(editor()).toHaveValue('stan: otwarte\nkolor: żółty');
   });
 
+  it.each([
+    ['the view is closed', (close: () => void) => close()],
+    ['the app quits or locks', () => void flushActiveEdits()],
+  ])('hands over what is typed once when %s', async (_name, leave) => {
+    const onApplyContent = vi.fn().mockResolvedValue(undefined);
+    const view = render(
+      <FrontmatterEditor
+        pageId="Żółw.md"
+        content={note('stan: otwarte')}
+        onApplyContent={onApplyContent}
+      />,
+    );
+    fireEvent.change(editor(), { target: { value: 'stan: świeże' } });
+    await act(async () => leave(view.unmount));
+    view.unmount();
+    expect(onApplyContent.mock.calls).toEqual([[note('stan: świeże'), note('stan: otwarte')]]);
+  });
+
+  it('never writes text that is not YAML, and says so when the view is closed', async () => {
+    const onApplyContent = vi.fn();
+    const view = render(
+      <FrontmatterEditor
+        pageId="Żółw.md"
+        content={note('stan: otwarte')}
+        onApplyContent={onApplyContent}
+      />,
+    );
+    fireEvent.change(editor(), { target: { value: 'żółw bez klucza' } });
+    await act(async () => view.unmount());
+    expect(onApplyContent).not.toHaveBeenCalled();
+    expect(toasts()).toEqual([expect.stringContaining('(żółw bez klucza)')]);
+  });
+
   it('keeps the text and says why when it could not be written', async () => {
     render(
       <FrontmatterEditor
+        pageId="Żółw.md"
         content={note('stan: otwarte')}
         onApplyContent={vi.fn().mockRejectedValue(new Error('disk full'))}
       />,
@@ -614,7 +648,10 @@ describe('a lock', () => {
       order.push(name);
       return { ...lockStatus, locked: true, keyringCount: 0 };
     });
-    useAppStore.setState({ client: { call } as never });
+    useAppStore.setState({
+      client: { call } as never,
+      lockStatus: { ...lockStatus, lockOnBackground: true },
+    });
     try {
       const onSave = async () => {
         await new Promise((resolve) => setTimeout(resolve, 20));
@@ -641,7 +678,13 @@ describe('a lock', () => {
 
   it('that is not due yet leaves the typing alone', async () => {
     const { client, lockStatus } = useAppStore.getState();
-    const status = { ...lockStatus, locked: false, idleTimeoutMinutes: 5 };
+    const status = {
+      ...lockStatus,
+      locked: false,
+      idleTimeoutMinutes: 5,
+      lockOnBackground: false,
+      unlocked: true,
+    };
     useAppStore.setState({ client: { call: async () => status } as never, lockStatus: status });
     const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
     const onSave = vi.fn();
@@ -656,13 +699,22 @@ describe('a lock', () => {
       );
       fireEvent.click(screen.getByTestId('typed-prop-input-pin'));
       fireEvent.change(screen.getByTestId('typed-prop-input-pin'), { target: { value: '9999' } });
-      const { reportLockActivity } = useAppStore.getState();
-      await act(async () => reportLockActivity('activity'));
-      now.mockReturnValue(1_000_000 + 60_000);
-      await act(async () => reportLockActivity('tick'));
+      const { reportLockActivity, unlockVault } = useAppStore.getState();
+      const after = async (minutes: number, step: () => Promise<unknown>) => {
+        now.mockReturnValue(Date.now() + minutes * 60_000);
+        await act(async () => void (await step()));
+      };
+      await after(0, () => reportLockActivity('activity'));
+      await after(1, () => reportLockActivity('tick'));
+      // Another window in front, and no lock for that.
+      await after(1, () => reportLockActivity('background'));
+      // The user is here again after more than the idle time: it counts anew.
+      await after(9, () => reportLockActivity('foreground'));
+      await after(1, () => reportLockActivity('tick'));
+      await after(9, () => unlockVault(''));
+      await after(1, () => reportLockActivity('tick'));
       expect(onSave).not.toHaveBeenCalled();
-      now.mockReturnValue(1_000_000 + 5 * 60_000);
-      await act(async () => reportLockActivity('tick'));
+      await after(4, () => reportLockActivity('tick'));
       expect(onSave).toHaveBeenCalledTimes(1);
     } finally {
       useAppStore.setState({ client, lockStatus });

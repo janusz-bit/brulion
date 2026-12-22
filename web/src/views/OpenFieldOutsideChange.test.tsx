@@ -271,6 +271,114 @@ describe('the Source editor', () => {
   });
 });
 
+describe('the front matter of an encrypted note', () => {
+  const PASSWORD = 'Źdźbło trawy';
+  const state = useAppStore.getState;
+  const plain = (yaml: string) => `---\n${yaml}\n---\n- blok\n`;
+  const editor = () => screen.getByTestId('properties-frontmatter-editor');
+  const openYaml = (root: () => HTMLElement) => async () =>
+    fireEvent.click(within(root()).getByTestId('properties-view-tab-frontmatter'));
+  /** Whether `text` is anywhere on the page: written, or in a field. */
+  const isOnPage = (text: string) =>
+    document.body.textContent!.includes(text) ||
+    [...document.querySelectorAll('input, textarea')].some((el) =>
+      (el as HTMLInputElement).value.includes(text),
+    );
+
+  /** `PAGE`, encrypted and unlocked, with its properties open as YAML. */
+  async function startEncrypted(place: 'page' | 'dialog') {
+    const app = await start();
+    await app.outsideEdit(plain('pin: 1111'));
+    let id = '';
+    await act(async () => {
+      id = (await state().encryptNote(PAGE, PASSWORD)).pageId;
+    });
+    await open(id);
+    if (!screen.queryByTestId('page-properties')) {
+      fireEvent.click(screen.getByTestId('page-properties-toggle'));
+    }
+    if (place === 'dialog') {
+      fireEvent.click(screen.getByRole('button', { name: 'All properties' }));
+      await screen.findByTestId('properties-modal');
+      await openYaml(() => screen.getByTestId('properties-modal'))();
+    } else {
+      await openYaml(() => screen.getByTestId('page-properties'))();
+    }
+    return { ...app, id };
+  }
+  const unlockNote = (id: string) =>
+    act(async () => {
+      expect((await state().unlockEncryptedNote(id, PASSWORD)).ok).toBe(true);
+    });
+
+  it.each(['page', 'dialog'] as const)(
+    'is saved before a lock and gone from the screen after it (%s)',
+    async (place) => {
+      const { id } = await startEncrypted(place);
+
+      fireEvent.change(editor(), { target: { value: 'pin: 2222' } });
+      await act(async () => state().lockEncryptedNote(id));
+      expect(isOnPage('2222')).toBe(false);
+      expect(screen.queryByTestId('properties-frontmatter-editor')).toBeNull();
+      await unlockNote(id);
+      expect(state().activePage!.content).toBe(plain('pin: 2222'));
+      await waitFor(() => expect(editor()).toHaveValue('pin: 2222'));
+
+      fireEvent.change(editor(), { target: { value: 'pin: 3333' } });
+      await act(async () => state().lockVault());
+      expect(isOnPage('3333')).toBe(false);
+      await act(async () => void (await state().unlockVault('')));
+      expect(isOnPage('3333')).toBe(false);
+      await unlockNote(id);
+      expect(state().activePage!.content).toBe(plain('pin: 3333'));
+      await waitFor(() => expect(editor()).toHaveValue('pin: 3333'));
+    },
+  );
+
+  it.each(['page', 'dialog'] as const)(
+    'is in no message when it could not be saved before the lock (%s)',
+    async (place) => {
+      const { id } = await startEncrypted(place);
+      fireEvent.change(editor(), { target: { value: 'pin: 2222' } });
+      // The key is gone already, as when its time has run out.
+      await state().client!.call('encryption.lockNote', { pageId: id });
+      await act(async () => state().lockEncryptedNote(id));
+      expect(isOnPage('2222')).toBe(false);
+      expect(JSON.stringify(state().toasts)).not.toContain('2222');
+      expect(state().toasts.map((toast) => toast.message)).toContainEqual(
+        expect.stringMatching(/^Your text in “.+” on the page “.+” was not saved\./),
+      );
+    },
+  );
+});
+
+describe('a property renamed while another program changes it', () => {
+  it('says that the page has both names', async () => {
+    const { outsideEdit } = await start();
+    await outsideEdit('---\nstan: otwarte\n---\n- blok\n');
+    const { client } = useAppStore.getState();
+    const call = client!.call.bind(client);
+    client!.call = (async (method: RpcMethodName, params: never) => {
+      if (method === 'page.deleteProperty') throw new Error('changed');
+      return call(method, params);
+    }) as never;
+    if (!screen.queryByTestId('page-properties')) {
+      fireEvent.click(screen.getByTestId('page-properties-toggle'));
+    }
+    await act(async () => useAppStore.getState().setPageProperty(PAGE, 'stan', 'otwarte'));
+    fireEvent.doubleClick(await screen.findByTestId('typed-prop-key-stan'));
+    const field = screen.getByLabelText('Rename stan');
+    fireEvent.change(field, { target: { value: 'kolor' } });
+    await act(async () => fireEvent.blur(field));
+    expect(useAppStore.getState().toasts.map((toast) => toast.message)).toEqual([
+      'The page has both now: “stan” as it is in the file, and beside it the new name with the value from before.',
+    ]);
+    expect(useAppStore.getState().activePage!.properties.map((prop) => prop.key)).toEqual(
+      expect.arrayContaining(['stan', 'kolor']),
+    );
+  });
+});
+
 describe('a journal day in Source mode', () => {
   it.each([
     ['a key comes', true],

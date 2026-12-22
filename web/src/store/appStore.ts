@@ -2314,7 +2314,7 @@ async function flushActiveEditsBeforeLock(): Promise<void> {
   await settleWithin(flushActiveEdits(), 1000);
 }
 
-/** When the shell last heard of the user's input: its idle lock counts from then. */
+/** When the shell last heard that the user is here: its idle lock counts from then. */
 let lastLockActivityAt = 0;
 
 function nextWidgetRevisionPatch(state: {
@@ -8511,6 +8511,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       passphrase,
       ...(options?.biometricVerified ? { biometricVerified: true } : {}),
     });
+    if (res.unlocked) lastLockActivityAt = Date.now();
     const status = await client.call('lock.status', {}).catch(() => null);
     if (status) {
       set({ lockStatus: status });
@@ -8535,14 +8536,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return;
     try {
-      const { locked: prevLocked, idleTimeoutMinutes } = get().lockStatus;
-      if (event === 'activity') lastLockActivityAt = Date.now();
-      // In the background the app may lock before it is in front again; a tick locks it when the
-      // user has been away for the time set. (A second's grace: the two clocks are not one.)
+      const { locked: prevLocked, idleTimeoutMinutes, lockOnBackground } = get().lockStatus;
+      if (event === 'activity' || event === 'foreground') lastLockActivityAt = Date.now();
+      // An app that locks in the background does so before it is in front again; a tick locks it
+      // when the user has been away for the time set. (A second's grace: the two clocks are not
+      // one.)
       const idleMs = Date.now() - lastLockActivityAt;
       if (
         !prevLocked &&
-        (event === 'background' ||
+        ((event === 'background' && lockOnBackground) ||
           (event === 'tick' && idleTimeoutMinutes > 0 && idleMs >= idleTimeoutMinutes * 60_000 - 1000))
       ) {
         await flushActiveEditsBeforeLock();

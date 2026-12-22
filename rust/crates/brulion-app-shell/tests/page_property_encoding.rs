@@ -330,3 +330,53 @@ fn a_table_cell_goes_to_the_row_it_was_typed_in() {
     );
     assert_eq!(text(&fs, NOTE), "- bez tabeli\n");
 }
+
+/// The table of an encrypted note is changed while the note is unlocked, and stays encrypted.
+#[test]
+fn a_table_cell_of_an_unlocked_encrypted_note_is_written() {
+    let note = "- żółw\n\n| Rzecz | Ile |\n| --- | --- |\n| Źdźbło | 1 |\n";
+    let (fs, mut shell) = shell_with(&[(NOTE, note.as_bytes())]);
+    shell
+        .handle_rpc(
+            "encryption.encryptNote",
+            json!({ "pageId": PAGE, "password": "Zażółć gęślą" }),
+        )
+        .expect("encrypted");
+    let page = "Żółw.mdenc";
+    let mut type_in = |value: &str| {
+        shell.handle_rpc(
+            "table.mutate",
+            json!({
+                "pageId": page,
+                "tableIndex": 0,
+                "op": {
+                    "type": "setCell", "row": 0, "col": 1, "value": value,
+                    "base": { "headers": ["Rzecz", "Ile"], "rows": [["Źdźbło", "1"]] },
+                },
+            }),
+        )
+    };
+    let result = type_in("7").expect("written");
+    assert_eq!(
+        result["richBlocks"]["tables"][0]["rows"],
+        json!([["Źdźbło", "7"]])
+    );
+    assert!(!text(&fs, "/vault/Żółw.mdenc").contains("Źdźbło"));
+
+    shell
+        .handle_rpc("encryption.lockNote", json!({ "pageId": page }))
+        .expect("locked");
+    let locked = fs.file("/vault/Żółw.mdenc");
+    let error = shell
+        .handle_rpc(
+            "table.mutate",
+            json!({
+                "pageId": page,
+                "tableIndex": 0,
+                "op": { "type": "setCell", "row": 0, "col": 1, "value": "9" },
+            }),
+        )
+        .expect_err("locked");
+    assert_eq!(error.code, "note_locked");
+    assert_eq!(fs.file("/vault/Żółw.mdenc"), locked);
+}

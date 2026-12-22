@@ -6193,6 +6193,7 @@ export const en: TranslationDict = {
   draftNotSavedSecretToast: "Your text in “{field}” on the page “{page}” was not saved. The page is encrypted, so the text is not shown here.",
   draftCopyFailedToast: "Could not copy the text: {error}",
   propertyNameTakenToast: "“{key}” was not renamed: the page already has a property with the new name.",
+  propertyBothNamesToast: "The page has both now: “{key}” as it is in the file, and beside it the new name with the value from before.",
   draftKeptAfterRemovalToast: "The block you were typing in is gone from the file. What you typed is kept as a new block.",
   sourceDraftMergedToast: "This note changed in its file while you were typing. Both changes are in it now.",
   sourceDraftKeptBesideToast: "The lines you were typing in changed in the file too. Both versions are kept: the lines from the file, and yours right below them.",

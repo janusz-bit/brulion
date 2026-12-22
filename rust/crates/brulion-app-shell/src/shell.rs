@@ -4131,12 +4131,8 @@ impl AppShell {
                 let p: TableMutateParams = parse_params::<rpc_method::TableMutate>(method, params)?;
                 let locale = self.settings.language.to_dates_locale();
                 let today = Some(self.clock.now_local().date());
-                let current_content = {
-                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                    open.vault.read_text(&p.page_id).ok_or_else(|| {
-                        RpcError::not_found(format!("Page not found: {}", p.page_id))
-                    })?
-                };
+                let norm = normalize_page_id(&p.page_id)?;
+                let (current_content, _) = self.page_text_for_write(&norm)?;
                 let edit = crate::editor_views_m6b::mutate_markdown_table_with_options(
                     &current_content,
                     p.table_index,
@@ -4154,7 +4150,7 @@ impl AppShell {
                     page_id: p.page_id.clone(),
                     content: edit.content,
                     title: None,
-                    base_content: None,
+                    base_content: Some(current_content.clone()),
                 })?;
                 let rich_blocks = self.page_rich_blocks(&p.page_id)?;
                 reply::<rpc_method::TableMutate>(

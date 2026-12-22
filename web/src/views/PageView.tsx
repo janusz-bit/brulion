@@ -132,7 +132,7 @@ import { PageHistoryModal } from '@/shell/PageHistoryModal';
 import { PageQrModal } from '@/shell/PageQrModal';
 import { ShellContributionItems } from '@/shell/ShellContributionItems';
 import { ContentExportDialog } from './ContentExportDialog';
-import { PropertiesModal } from '@/shell/PropertiesModal';
+import { PropertiesModal, useApplyFrontmatter } from '@/shell/PropertiesModal';
 import {
   CalcBlockCard,
   ChartBlockCard,
@@ -880,6 +880,7 @@ export function PageView({
   const togglePageFavorite = useAppStore((s) => s.togglePageFavorite);
   const setPageProperty = useAppStore((s) => s.setPageProperty);
   const deletePageProperty = useAppStore((s) => s.deletePageProperty);
+  const applyFrontmatter = useApplyFrontmatter();
   const savePageContent = useAppStore((s) => s.savePageContent);
   const deletePage = useAppStore((s) => s.deletePage);
   const runEditorCommand = useAppStore((s) => s.runEditorCommand);
@@ -3946,7 +3947,7 @@ export function PageView({
           </div>
         ) : null}
 
-        {(compact ? mobilePropsExpanded : desktopPropsVisible) ? (
+        {(compact ? mobilePropsExpanded : desktopPropsVisible) && !isLockedEncryptedNote ? (
         <div className="page-meta-row">
           <div className="page-props" data-testid="page-properties">
             {!isReading ? (
@@ -3960,10 +3961,16 @@ export function PageView({
               <div style={{ width: '100%' }}>
                 <FrontmatterEditor
                   key={page.id}
+                  pageId={page.id}
                   content={page.content}
                   onApplyContent={async (nextContent, baseContent) => {
-                    await flushSourceSave({ markSaved: false });
-                    await applyAndSaveSource(nextContent, baseContent);
+                    // The Source draft goes first; that of a page just left is on its way.
+                    if (sourceSessionRef.current.pageId === page.id) {
+                      await flushSourceSave({ markSaved: false });
+                    } else {
+                      await saveQueueRef.current;
+                    }
+                    await applyFrontmatter(page.id, nextContent, baseContent);
                   }}
                 />
               </div>
@@ -3991,8 +3998,18 @@ export function PageView({
                             kind === 'text' ? undefined : kind,
                             { onlyNew: true },
                           );
-                          // Changed meanwhile, the old property stays beside the new one.
-                          await deletePageProperty(page.id, oldKey, val);
+                          try {
+                            await deletePageProperty(page.id, oldKey, val);
+                          } catch {
+                            // The new name is written; the old one was changed meanwhile, or could
+                            // not be taken out. (The message holds no typed text.)
+                            pushToast({
+                              id: `property-both-names-${page.id}-${oldKey}`,
+                              message: t('propertyBothNamesToast', { key: oldKey }),
+                              tone: 'warning',
+                              durationMs: 0,
+                            });
+                          }
                         }}
                         onDelete={(k) => deletePageProperty(page.id, k)}
                         onOpenLink={openLinkedTitle}

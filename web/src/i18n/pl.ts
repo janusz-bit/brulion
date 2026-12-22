@@ -6223,6 +6223,7 @@ export const pl = {
   draftNotSavedSecretToast: "Twój tekst w „{field}” na stronie „{page}” nie został zapisany. Strona jest zaszyfrowana, więc nie ma go w tym komunikacie.",
   draftCopyFailedToast: "Nie udało się skopiować tekstu: {error}",
   propertyNameTakenToast: "Nie zmieniono nazwy „{key}”: na stronie jest już właściwość o nowej nazwie.",
+  propertyBothNamesToast: "Na stronie są teraz obie: „{key}” taka jak w pliku, a obok nowa nazwa z wartością sprzed zmiany.",
   draftKeptAfterRemovalToast: "Blok, w którym pisano, zniknął z pliku. To, co wpisano, zostało jako nowy blok.",
   sourceDraftMergedToast: "Ta notatka zmieniła się w pliku, kiedy w niej pisano. Są w niej teraz obie zmiany.",
   sourceDraftKeptBesideToast: "Wiersze, w których pisano, zmieniły się też w pliku. Zostały obie wersje: wiersze z pliku, a zaraz pod nimi to, co wpisano.",

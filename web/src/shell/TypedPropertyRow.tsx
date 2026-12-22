@@ -812,42 +812,65 @@ export function PropertiesFrontmatterToggle({
 }
 
 export interface FrontmatterEditorProps {
+  /** The note the text is of. */
+  pageId: string;
   content: string;
   readOnly?: boolean;
-  /** `baseContent`: the note's text `nextContent` was made from. */
+  /**
+   * `baseContent`: the note's text `nextContent` was made from. Also called when the editor is gone
+   * already, or another note open.
+   */
   onApplyContent: (nextContent: string, baseContent: string) => void | Promise<void>;
 }
 
 export function FrontmatterEditor({
+  pageId,
   content,
   readOnly = false,
   onApplyContent,
 }: FrontmatterEditorProps) {
   const { t } = useI18n();
   const initialYaml = useMemo(() => extractFrontmatterYaml(content), [content]);
+  const [status, setStatus] = useState<{ error: boolean; text: string } | null>(null);
+  const problemOf = (yaml: string): string | null => {
+    const check = validateSimpleYaml(yaml);
+    return check.valid
+      ? null
+      : t('propertiesFrontmatterInvalid', {
+          line: check.line ?? 1,
+          message: check.message ?? 'Syntax error',
+        });
+  };
   // What is typed stays with the note it was typed over: another program's change neither takes it
   // away nor is written over by it.
-  const [typed, setTyped] = useState<{ yaml: string; content: string } | null>(null);
-  const yamlDraft = typed?.yaml ?? initialYaml;
-  const [status, setStatus] = useState<{ error: boolean; text: string } | null>(null);
+  const sayNotSaved = useSayNotSaved();
+  const { typed, type, take } = useTypedField<string>({
+    pageId,
+    shown: 'yaml',
+    handOver: async ({ text, base, secret }) => {
+      if (text === extractFrontmatterYaml(base)) return;
+      try {
+        const problem = problemOf(text);
+        if (problem) throw new Error(problem);
+        await onApplyContent(replaceFrontmatterYaml(base, text), base);
+      } catch (err) {
+        sayNotSaved(err, { field: t('propertiesViewTabFrontmatter'), text, pageId, secret });
+      }
+    },
+  });
+  const yamlDraft = typed?.text ?? initialYaml;
 
   useEffect(() => {
     setStatus(null);
   }, [initialYaml]);
 
   const handleApply = async () => {
-    const check = validateSimpleYaml(yamlDraft);
-    if (!check.valid) {
-      setStatus({
-        error: true,
-        text: t('propertiesFrontmatterInvalid', {
-          line: check.line ?? 1,
-          message: check.message ?? 'Syntax error',
-        }),
-      });
+    const problem = problemOf(yamlDraft);
+    if (problem) {
+      setStatus({ error: true, text: problem });
       return;
     }
-    const base = typed?.content ?? content;
+    const base = typed?.base ?? content;
     try {
       await onApplyContent(replaceFrontmatterYaml(base, yamlDraft), base);
     } catch (err) {
@@ -857,7 +880,7 @@ export function FrontmatterEditor({
       });
       return;
     }
-    setTyped((cur) => (cur === typed ? null : cur));
+    take();
     setStatus({ error: false, text: t('propertiesFrontmatterValid') });
   };
 
@@ -872,7 +895,7 @@ export function FrontmatterEditor({
         readOnly={readOnly}
         value={yamlDraft}
         onChange={(e) => {
-          setTyped({ yaml: e.target.value, content: typed?.content ?? content });
+          type(e.target.value, content);
           if (status) setStatus(null);
         }}
         onKeyDown={(e) => {
@@ -899,7 +922,7 @@ export function FrontmatterEditor({
             size="sm"
             data-testid="properties-frontmatter-revert"
             onClick={() => {
-              setTyped(null);
+              take();
               setStatus(null);
             }}
           >
