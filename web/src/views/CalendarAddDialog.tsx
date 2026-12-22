@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Button, Modal, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { isTauriRuntime, normalizeRpcError } from '@/rpc';
+import { DiscardConfirm, useDiscardConfirm } from '@/shell/useDiscardConfirm';
 import { useAppStore } from '@/store/appStore';
 import {
   CALENDAR_ADD_KIND_STORAGE_KEY,
@@ -99,9 +100,86 @@ export function CalendarAddDialog({ initial, onClose, onCreated }: CalendarAddDi
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
+  const [baseline, setBaseline] = useState<{
+    initial: CalendarAddInitial | null;
+    targetCalId: string;
+    allDay: boolean;
+    startDate: string;
+    endDate: string;
+    startTime: string;
+    endTime: string;
+    repeatPreset: string;
+    reminderMinutes: number;
+    vaultKind: 'task' | 'reminder' | 'alarm';
+    vaultTime: string;
+  } | null>(null);
+
+  const isDirty = useMemo(() => {
+    if (!initial || !baseline || baseline.initial !== initial) return false;
+    if (
+      title.trim().length > 0 ||
+      location.trim().length > 0 ||
+      inviteesText.trim().length > 0 ||
+      description.trim().length > 0 ||
+      customRule.trim().length > 0
+    ) {
+      return true;
+    }
+    if (kind === 'event' && hasWritableCaldav) {
+      const defaultRemForAllDay = allDay ? -1 : 15;
+      const expectedRem = allDay === baseline.allDay ? baseline.reminderMinutes : defaultRemForAllDay;
+      return (
+        targetCalId !== baseline.targetCalId ||
+        allDay !== baseline.allDay ||
+        startDate !== baseline.startDate ||
+        endDate !== baseline.endDate ||
+        (!allDay && (startTime !== baseline.startTime || endTime !== baseline.endTime)) ||
+        repeatPreset !== baseline.repeatPreset ||
+        reminderMinutes !== expectedRem
+      );
+    }
+    return (
+      vaultKind !== baseline.vaultKind ||
+      startDate !== baseline.startDate ||
+      vaultTime !== baseline.vaultTime
+    );
+  }, [
+    initial,
+    baseline,
+    title,
+    location,
+    inviteesText,
+    description,
+    customRule,
+    kind,
+    hasWritableCaldav,
+    targetCalId,
+    allDay,
+    startDate,
+    endDate,
+    startTime,
+    endTime,
+    repeatPreset,
+    reminderMinutes,
+    vaultKind,
+    vaultTime,
+  ]);
+
+  const discard = useDiscardConfirm({
+    dirty: isDirty,
+    open: Boolean(initial),
+    busy: submitting,
+    fallbackFocusRef: titleInputRef,
+    onDiscard: onClose,
+  });
+  const resetDiscard = discard.reset;
 
   useEffect(() => {
-    if (!initial) return;
+    if (!initial) {
+      setBaseline(null);
+      resetDiscard();
+      return;
+    }
     const nextStartTime = initial.startTime || '09:00';
     const nextAllDay = Boolean(initial.allDay);
     let storedKind: 'event' | 'vault' | null = null;
@@ -123,6 +201,10 @@ export function CalendarAddDialog({ initial, onClose, onCreated }: CalendarAddDi
     }
     const defaultCal =
       writableCalendars.find((c) => c.id === storedCal)?.id ?? writableCalendars[0]?.id ?? '';
+    const nextEndTime = shiftTimeString(nextStartTime, 60);
+    const nextRem = nextAllDay ? -1 : 15;
+    const nextVaultKind: 'task' | 'reminder' | 'alarm' = initial.startTime ? 'reminder' : 'task';
+    const nextVaultTime = initial.startTime || '';
 
     setKind(chosenKind);
     setTargetCalId(defaultCal);
@@ -131,20 +213,34 @@ export function CalendarAddDialog({ initial, onClose, onCreated }: CalendarAddDi
     setStartDate(initial.date);
     setEndDate(initial.date);
     setStartTime(nextStartTime);
-    setEndTime(shiftTimeString(nextStartTime, 60));
+    setEndTime(nextEndTime);
     setRepeatPreset('');
     setCustomRule('');
-    setReminderMinutes(nextAllDay ? -1 : 15);
+    setReminderMinutes(nextRem);
     setShowMore(false);
     setLocation('');
     setInviteesText('');
     setDescription('');
-    setVaultKind(initial.startTime ? 'reminder' : 'task');
-    setVaultTime(initial.startTime || '');
+    setVaultKind(nextVaultKind);
+    setVaultTime(nextVaultTime);
     setError('');
     setSubmitting(false);
+    setBaseline({
+      initial,
+      targetCalId: defaultCal,
+      allDay: nextAllDay,
+      startDate: initial.date,
+      endDate: initial.date,
+      startTime: nextStartTime,
+      endTime: nextEndTime,
+      repeatPreset: '',
+      reminderMinutes: nextRem,
+      vaultKind: nextVaultKind,
+      vaultTime: nextVaultTime,
+    });
+    resetDiscard();
     requestAnimationFrame(() => titleInputRef.current?.focus());
-  }, [initial, hasWritableCaldav, writableCalendars]);
+  }, [initial, hasWritableCaldav, writableCalendars, resetDiscard]);
 
   const groupedCalendars = useMemo(() => {
     const groups = new Map<string, typeof writableCalendars>();
@@ -251,6 +347,7 @@ export function CalendarAddDialog({ initial, onClose, onCreated }: CalendarAddDi
           tone: 'success',
         });
         onCreated?.({ kind: 'event', date: startDate, id: res.uid });
+        discard.reset();
         onClose();
       } catch (err) {
         setError(normalizeRpcError(err).message);
@@ -284,6 +381,7 @@ export function CalendarAddDialog({ initial, onClose, onCreated }: CalendarAddDi
         tone: 'success',
       });
       onCreated?.({ kind: 'vault', date: startDate });
+      discard.reset();
       onClose();
     } catch (err) {
       setError(normalizeRpcError(err).message);
@@ -299,7 +397,8 @@ export function CalendarAddDialog({ initial, onClose, onCreated }: CalendarAddDi
   return (
     <Modal
       open={Boolean(initial)}
-      onClose={onClose}
+      onClose={discard.requestClose}
+      onEscape={discard.handleEscape}
       ariaLabel={t('calendarAddDialogTitle')}
       className="b-modal--calendar-add"
     >
@@ -316,14 +415,14 @@ export function CalendarAddDialog({ initial, onClose, onCreated }: CalendarAddDi
       >
         <div className="calendar-event-dialog__header">
           <span className="calendar-event-dialog__head-title">{t('calendarAddDialogTitle')}</span>
-          <button
+          <Button
             type="button"
-            className="b-btn b-btn--icon"
+            variant="icon"
             aria-label={t('close')}
-            onClick={onClose}
-          >
-            <X size={16} />
-          </button>
+            data-testid="calendar-add-close-btn"
+            icon={<X size={16} />}
+            onClick={discard.requestClose}
+          />
         </div>
 
         <form
@@ -645,8 +744,10 @@ export function CalendarAddDialog({ initial, onClose, onCreated }: CalendarAddDi
                           type="button"
                           className="calendar-add__hint-link"
                           onClick={() => {
-                            onClose();
-                            void openSettingsSection('integrations');
+                            discard.guardAction(() => {
+                              onClose();
+                              void openSettingsSection('integrations');
+                            });
                           }}
                         >
                           {t('calendarAddNoCaldavLink')}
@@ -667,20 +768,37 @@ export function CalendarAddDialog({ initial, onClose, onCreated }: CalendarAddDi
             </div>
           ) : null}
 
-          <div className="calendar-event-dialog__footer calendar-event-dialog__footer--end">
-            <Button variant="secondary" size="sm" onClick={onClose}>
-              {t('calendarEventCancel')}
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              type="submit"
-              disabled={submitting || title.trim().length === 0}
-              data-testid="calendar-add-submit-btn"
-            >
-              {submitting ? <Spinner size={13} /> : t('calendarAdd')}
-            </Button>
-          </div>
+          {discard.confirming ? (
+            <div className="calendar-event-dialog__footer calendar-event-dialog__footer--end">
+              <DiscardConfirm
+                discard={discard}
+                busy={submitting}
+                testId="calendar-add-discard-confirm"
+                keepTestId="calendar-add-discard-keep"
+                confirmTestId="calendar-add-discard-btn"
+              />
+            </div>
+          ) : (
+            <div className="calendar-event-dialog__footer calendar-event-dialog__footer--end">
+              <Button
+                variant="secondary"
+                size="sm"
+                data-testid="calendar-add-cancel-btn"
+                onClick={discard.requestClose}
+              >
+                {t('calendarEventCancel')}
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                type="submit"
+                disabled={submitting || title.trim().length === 0}
+                data-testid="calendar-add-submit-btn"
+              >
+                {submitting ? <Spinner size={13} /> : t('calendarAdd')}
+              </Button>
+            </div>
+          )}
         </form>
       </div>
     </Modal>
