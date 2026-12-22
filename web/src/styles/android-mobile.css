@@ -1470,9 +1470,9 @@ input[type='search']::-webkit-search-decoration {
   min-height: var(--brulion-touch-target);
 }
 
-/* The room above a state's name: with half the list's gap, 44 px from the line's bottom. */
+/* The room above a state's name: with half the list's gap (3 px), 44 px from the name's bottom. */
 :root[data-mobile-shell='true'] .block-row .block-body:has(.task-state-badge) {
-  padding-top: 15px;
+  padding-top: 19px;
 }
 
 /* A one-line block is written in from anywhere nearer to it than to its neighbour: its text takes
@@ -1485,8 +1485,8 @@ input[type='search']::-webkit-search-decoration {
 :root[data-mobile-shell='true']
   .block-body:has(.task-state-badge)
   .block-content--clickable {
-  margin-block: -18px -6px;
-  padding-block: 18px 6px;
+  margin-block: -22px -6px;
+  padding-block: 22px 6px;
 }
 
 /* The report dialog's parts are a column inside the sheet, so its body scrolls and its buttons
@@ -1500,6 +1500,11 @@ input[type='search']::-webkit-search-decoration {
 :root[data-mobile-shell='true'] .ai-report__body {
   flex: 1 1 auto;
   min-height: 0;
+}
+
+/* (Its scrollbar is hidden below: the edge says that there is more under the buttons.) */
+:root[data-mobile-shell='true'] .ai-report__actions {
+  border-top: 1px solid var(--brulion-border-subtle);
 }
 
 /* Hide bulky desktop scrollbars on phone / Android WebView */

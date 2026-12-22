@@ -63,6 +63,7 @@ async function assertZeroTargetFindings(app, contextLabel) {
     false,
     `${contextLabel}: horizontal overflow (${lh.scrollWidth} > ${lh.clientWidth}): ${JSON.stringify(lh.overflowing)}`,
   );
+  assert.equal(lh.checks.targets.truncated, false, `${contextLabel}: the target check was cut`);
   const badTargets = lh.findings.filter((f) => f.kind === 'target-size');
   assert.deepEqual(
     badTargets,

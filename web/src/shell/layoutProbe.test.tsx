@@ -348,15 +348,15 @@ describe('target size', () => {
     expect(health.thresholds).toMatchObject({ touchTargetPx: 48, touchTargetSource: 'token' });
   });
 
-  /** jsdom presses and lays out nothing: the `:active` state and the layout size are given. */
-  function pill(pressed: boolean): void {
+  /** jsdom presses nothing: the `:active` state is given, and the transform as engines compute it. */
+  function pill(pressed: boolean, scale = 0.96): void {
     document.documentElement.setAttribute('data-mobile-shell', 'true');
-    mount(`<button data-testid="pill">Żółw</button>`);
+    document.documentElement.style.setProperty('--brulion-press-scale', '0.96');
+    mount(
+      `<button data-testid="pill" style="transform: matrix(${scale}, 0, 0, ${scale}, 0, 0)">Żółw</button>`,
+    );
     const el = document.querySelector<HTMLElement>('[data-testid="pill"]')!;
-    // 44 px high, drawn at 96 % of it.
-    setRect(el, 0, 0, 80, 42.24);
-    Object.defineProperty(el, 'offsetWidth', { value: 80, configurable: true });
-    Object.defineProperty(el, 'offsetHeight', { value: 44, configurable: true });
+    setRect(el, 0, 0, 100 * scale, 44 * scale);
     const matches = el.matches.bind(el);
     vi.spyOn(el, 'matches').mockImplementation((selector: string) =>
       selector === ':active' ? pressed : matches(selector),
@@ -368,10 +368,18 @@ describe('target size', () => {
     expect(ofKind(collectLayoutHealth().findings, 'target-size')).toEqual([]);
   });
 
-  it('judges a control made small by another transform by what is drawn', () => {
-    pill(false);
+  it('judges a pressed control on its way to the press scale without it', () => {
+    pill(true, 0.98);
+    expect(ofKind(collectLayoutHealth().findings, 'target-size')).toEqual([]);
+  });
+
+  it.each([
+    ['not pressed', false, 0.96, 42.2],
+    ['pressed, but smaller than a press makes it', true, 0.5, 22],
+  ])('judges a control made small by another transform by what is drawn: %s', (_, pressed, scale, height) => {
+    pill(pressed, scale);
     const found = ofKind(collectLayoutHealth().findings, 'target-size');
-    expect(found.map((f) => f.detail)).toEqual([{ width: 80, height: 42.2, min: 44 }]);
+    expect(found.map((f) => f.detail)).toEqual([{ width: 100 * scale, height, min: 44 }]);
   });
 
   it('passes 44 px exactly and 43.6 px, and fails 43.4 px', () => {

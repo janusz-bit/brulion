@@ -598,13 +598,28 @@ function claimedArea(box: DOMRect, px: number): Area {
 }
 
 /**
- * The size a control is judged by: its box, or, while it is pressed, its layout size — the press
- * draws it smaller (`--brulion-press-scale`), which is no defect.
+ * How much smaller the press draws a control now (`--brulion-press-scale`, or a step on the way to
+ * it), 1 for one that is not pressed or that any other transform changes.
  */
+function pressScale(target: Element): number {
+  if (!target.matches(':active')) {
+    return 1;
+  }
+  const least = Number.parseFloat(
+    window.getComputedStyle(document.documentElement).getPropertyValue('--brulion-press-scale'),
+  );
+  const parts = /^matrix\(([^)]+)\)$/
+    .exec(window.getComputedStyle(target).transform)?.[1]
+    ?.split(',')
+    .map(Number);
+  const [a = 1, b, c, d] = parts ?? [];
+  return b === 0 && c === 0 && a === d && a < 1 && a >= least - 0.001 ? a : 1;
+}
+
+/** The size a control is judged by: its box, without what a press takes from it. */
 function judgedSize(target: Element, box: DOMRect): { width: number; height: number } {
-  return target instanceof HTMLElement && target.matches(':active')
-    ? { width: target.offsetWidth, height: target.offsetHeight }
-    : { width: box.width, height: box.height };
+  const scale = pressScale(target);
+  return { width: box.width / scale, height: box.height / scale };
 }
 
 /** One control as a finger meets it; what is read from the page is read once. */
@@ -742,6 +757,15 @@ function hasHitArea(
   return ownedAreas(item, px).some((area) =>
     all.every((other) => {
       if (item.target.contains(other.target) || other.target.contains(item.target)) {
+        return true;
+      }
+      // (No hit test for one whose area cannot come near.)
+      if (
+        other.box.right + px < area.left ||
+        other.box.left - px > area.right ||
+        other.box.bottom + px < area.top ||
+        other.box.top - px > area.bottom
+      ) {
         return true;
       }
       const theirs = areaOf(other, px);
@@ -1250,7 +1274,7 @@ export function collectLayoutHealth(options: LayoutProbeOptions = {}): LayoutHea
   const contrast = checkContrast(ctx, startedAt, options.maxTextElements ?? 2000, options.budgetMs ?? 250);
   const { px, source } = touchTargetPx();
   const targets = isPhoneShell()
-    ? checkTargets(ctx, options.budgetMs ?? 250)
+    ? checkTargets(ctx, options.budgetMs ?? 1000)
     : { skipped: 'not the phone layout' };
   const hoverOnly = checkHoverOnly(ctx);
   const placeholders = checkPlaceholders(ctx);
