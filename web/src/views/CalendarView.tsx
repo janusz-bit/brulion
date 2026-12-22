@@ -327,10 +327,17 @@ export function CalendarView() {
       const next = new Date(cursor.year, cursor.month + delta, 1);
       const year = next.getFullYear();
       const month = next.getMonth();
-      // The range effect loads the new month.
+      const todayParts = parseIsoDateParts(today);
+      const nextSelected =
+        todayParts && todayParts.year === year && todayParts.month === month
+          ? today
+          : `${year}-${pad2(month + 1)}-01`;
+      // The range effect loads the new month; choosing a day inside it keeps the day panel
+      // in step with the loaded range (today when returning to today's month, else the 1st).
       setCursor({ year, month });
+      setSelectedDate(nextSelected);
     },
-    [cursor.year, cursor.month],
+    [cursor.year, cursor.month, today, setSelectedDate],
   );
 
   const shiftDays = useCallback(
