@@ -350,6 +350,15 @@ describe('Milestone 6A — Outliner & Editor Core Parity', () => {
         systemPrompt: '',
         effectiveModel: '',
       },
+      // Nothing here asks a model: the answer is mocked, as a test that needs one must.
+      runWritingAssistant: vi.fn(async () => ({
+        ok: true,
+        configured: true,
+        result: 'Zmieniony tekst',
+        replacement: 'Zmieniony tekst',
+        diff: [{ kind: 'same' as const, text: 'Zmieniony tekst' }],
+        model: 'mock-model',
+      })),
       writingDialog: {
         open: true,
         blockId: 'b-1',
@@ -404,6 +413,15 @@ describe('Milestone 6A — Outliner & Editor Core Parity', () => {
         effectiveModel: 'qwen2.5-3b-instruct-q4',
         localModelId: 'qwen2.5-3b-instruct-q4',
       },
+      // Nothing here asks a model: the answer is mocked, as a test that needs one must.
+      runWritingAssistant: vi.fn(async () => ({
+        ok: true,
+        configured: true,
+        result: 'Zażółć gęślą jaźń (krócej)',
+        replacement: 'Zażółć gęślą jaźń (krócej)',
+        diff: [{ kind: 'same' as const, text: 'Zażółć gęślą jaźń (krócej)' }],
+        model: 'mock-model',
+      })),
       writingDialog: {
         open: true,
         blockId: 'b-local-pl',

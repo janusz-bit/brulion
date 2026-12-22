@@ -1166,6 +1166,92 @@ describe('inspect and setProperty', () => {
   });
 });
 
+describe('setProperty on a list', () => {
+  it('chooses one of its options as a user would, so the page hears of it, and refuses one it lacks', async () => {
+    const heard: string[] = [];
+    function Language() {
+      const [value, setValue] = useState('English');
+      return (
+        <select
+          data-testid="language"
+          aria-label="Język docelowy"
+          value={value}
+          onChange={(e) => {
+            heard.push(e.target.value);
+            setValue(e.target.value);
+          }}
+        >
+          <option value="English">English</option>
+          <option value="German">Deutsch</option>
+          <option value="Polish">Polski</option>
+        </select>
+      );
+    }
+    render(<Language />);
+    const list = (await ok<{ items: UiItem[] }>('find', { objectName: 'language' })).items[0]!;
+    const chosen = await ok('setProperty', { handle: list.handle, name: 'value', value: 'German' });
+    expect(chosen).toMatchObject({ before: 'English', after: 'German' });
+    expect(heard).toEqual(['German']);
+    expect(byId<HTMLSelectElement>('language').value).toBe('German');
+
+    const refused = await ask('setProperty', { handle: list.handle, name: 'value', value: 'Klingon' });
+    expect(refused.errorCode).toBe('bad_params');
+    expect(heard).toEqual(['German']);
+    expect(byId<HTMLSelectElement>('language').value).toBe('German');
+  });
+
+  it('refuses a disabled list, a disabled option, an option of a disabled group and a list of several', async () => {
+    const heard: string[] = [];
+    render(
+      <div>
+        <select data-testid="off" disabled defaultValue="a" onChange={(e) => heard.push(e.target.value)}>
+          <option value="a">A</option>
+          <option value="b">B</option>
+        </select>
+        <fieldset disabled>
+          <select data-testid="in-fieldset" defaultValue="a" onChange={(e) => heard.push(e.target.value)}>
+            <option value="a">A</option>
+            <option value="b">B</option>
+          </select>
+        </fieldset>
+        <select data-testid="mixed" defaultValue="a" onChange={(e) => heard.push(e.target.value)}>
+          <option value="a">A</option>
+          <option value="b" disabled>
+            B
+          </option>
+          <optgroup label="Zablokowane" disabled>
+            <option value="c">C</option>
+          </optgroup>
+          <optgroup label="Dostępne">
+            <option value="d">D</option>
+          </optgroup>
+        </select>
+        <select data-testid="many" multiple>
+          <option value="a">A</option>
+          <option value="b">B</option>
+        </select>
+      </div>,
+    );
+    const handle = async (name: string) =>
+      (await ok<{ items: UiItem[] }>('find', { objectName: name, visibleOnly: false })).items[0]!.handle;
+    const set = (h: string, value: string) => ask('setProperty', { handle: h, name: 'value', value });
+
+    expect((await set(await handle('off'), 'b')).errorCode).toBe('refused');
+    expect((await set(await handle('in-fieldset'), 'b')).errorCode).toBe('refused');
+    const mixed = await handle('mixed');
+    expect((await set(mixed, 'b')).errorCode).toBe('refused');
+    expect((await set(mixed, 'c')).errorCode).toBe('refused');
+    expect((await set(await handle('many'), 'b')).errorCode).toBe('refused');
+    expect(heard).toEqual([]);
+    expect(byId<HTMLSelectElement>('off').value).toBe('a');
+    expect(byId<HTMLSelectElement>('mixed').value).toBe('a');
+
+    // An enabled option beside the disabled ones still works.
+    expect(await ok('setProperty', { handle: mixed, name: 'value', value: 'd' })).toMatchObject({ after: 'd' });
+    expect(heard).toEqual(['d']);
+  });
+});
+
 describe('what the window shows (state)', () => {
   it('names the focused item, the open popups, the toasts and the window', async () => {
     const stop = startIpcToastLog();
