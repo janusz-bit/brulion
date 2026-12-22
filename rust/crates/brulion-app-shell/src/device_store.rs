@@ -128,9 +128,12 @@ pub(crate) struct ParkedStores(HashMap<String, Parked>);
 struct Parked {
     pending: PendingChanges,
     saves: DeviceStoreSaves,
-    /// The notebook's folder: while it is not there (deleted, moved away, its drive unplugged)
-    /// nothing is read or made for it.
+    /// The notebook's folder (its clean root, `/` or `E:/` kept as they are): while it is not
+    /// there (deleted, moved away, its drive unplugged) nothing is read or made for it.
     notebook: String,
+    /// No try before this monotonic time while it is put aside ([`PARKED_RETRY_MS`] after a
+    /// failed one); its own, so the notebook open again tries after [`RETRY_MS`] as usual.
+    retry_at_ms: Option<u64>,
 }
 
 impl ParkedStores {
@@ -141,21 +144,25 @@ impl ParkedStores {
             return;
         }
         let pending = store.take_pending();
+        let retry_at_ms = saves.retry_at_ms;
         self.0.insert(
             store.file_path().to_owned(),
             Parked {
                 pending,
                 saves,
-                notebook: notebook.trim_end_matches('/').to_owned(),
+                notebook: notebook.to_owned(),
+                retry_at_ms,
             },
         );
     }
 
-    /// Drops what was kept for the notebook in `notebook` (deleted with its files): its state
-    /// must not come back, neither in the app's data nor in a folder made at that path.
-    pub(crate) fn forget_notebook(&mut self, notebook: &str) {
-        let notebook = notebook.trim_end_matches('/');
-        self.0.retain(|_, parked| parked.notebook != notebook);
+    /// Drops what was kept for a notebook deleted with its files: its state must not come back,
+    /// neither in the app's data nor in a folder made at that path. `is_it` is asked of each
+    /// entry's notebook folder and of its store file (a notebook put aside under another
+    /// spelling of its path — a link, another letter case on Windows — has the same file).
+    pub(crate) fn forget_notebook(&mut self, is_it: impl Fn(&str) -> bool) {
+        self.0
+            .retain(|store_file, parked| !is_it(&parked.notebook) && !is_it(store_file));
     }
 
     /// Gives `store` the changes kept for its file, and the state of their saves (a fresh one
@@ -190,8 +197,8 @@ impl ParkedStores {
             // A notebook whose folder is not there — moved away, or on a drive unplugged for a
             // while: nothing tells them apart — is waited for, and nothing is made for it.
             let notebook_there = fs.metadata(&parked.notebook).is_some_and(|m| m.is_dir());
-            let waiting = trigger == SaveTrigger::Request
-                && parked.saves.retry_at_ms.is_some_and(|at| now_ms < at);
+            let waiting =
+                trigger == SaveTrigger::Request && parked.retry_at_ms.is_some_and(|at| now_ms < at);
             if !notebook_there || waiting {
                 self.0.insert(path, parked);
                 continue;
@@ -203,7 +210,7 @@ impl ParkedStores {
                 .persist(&mut store, now_ms, SaveTrigger::Forced);
             if out.failed.is_some() {
                 parked.pending = store.take_pending();
-                parked.saves.retry_at_ms = Some(now_ms.saturating_add(PARKED_RETRY_MS));
+                parked.retry_at_ms = Some(now_ms.saturating_add(PARKED_RETRY_MS));
                 self.0.insert(path, parked);
             }
             outcomes.push(out);
@@ -476,6 +483,84 @@ mod tests {
         assert!(parked.is_empty());
         let text = String::from_utf8(fs.file(FILE).expect("written")).expect("UTF-8");
         assert!(text.contains("Łąka.md"), "{text}");
+    }
+
+    /// Failed, put aside, failed again there, and opened again.
+    fn parked_after_two_failures(fs: &MemFs, notebook: &str) -> (ParkedStores, LocalStore) {
+        let dynfs: Arc<dyn VaultFs> = Arc::new(fs.clone());
+        block(fs, true);
+        let mut parked = ParkedStores::default();
+        let mut s = store(fs);
+        let mut saves = DeviceStoreSaves::default();
+        s.set("shell/favorites/Łąka.md", Value::Bool(true));
+        assert!(
+            saves
+                .persist(&mut s, 0, SaveTrigger::Request)
+                .failed
+                .is_some()
+        );
+        parked.park(&mut s, saves, notebook);
+        drop(s);
+        assert!(
+            parked.persist(&dynfs, 1, SaveTrigger::Forced)[0]
+                .failed
+                .is_some()
+        );
+        (parked, store(fs))
+    }
+
+    #[test]
+    fn a_notebook_open_again_retries_after_the_usual_delay_not_the_put_aside_one() {
+        let fs = MemFs::new();
+        fs.mkdir_p("/notatki");
+        let (mut parked, mut again) = parked_after_two_failures(&fs, "/notatki");
+        let mut saves = parked.unpark(&mut again);
+        let out = saves.persist(&mut again, 1 + RETRY_MS, SaveTrigger::Request);
+        assert!(out.failed.is_some(), "tried after {RETRY_MS} ms: {out:?}");
+    }
+
+    #[test]
+    fn a_notebook_at_the_root_is_written_and_one_is_forgotten_by_its_store_file() {
+        // `/` (or `E:/`) is a folder that is there: not an empty path waited for for ever.
+        let fs = MemFs::new();
+        let dynfs: Arc<dyn VaultFs> = Arc::new(fs.clone());
+        let (mut parked, _) = parked_after_two_failures(&fs, "/");
+        block(&fs, false);
+        let done = parked.persist(&dynfs, 2, SaveTrigger::Forced);
+        assert!(done.first().is_some_and(|o| o.saved), "{done:?}");
+        assert!(parked.is_empty());
+
+        // Put aside under a link's path: forgotten by its store file all the same.
+        fs.mkdir_p("/notatki/dowiązanie");
+        let (mut parked, _) = parked_after_two_failures(&fs, "/notatki/dowiązanie");
+        parked.forget_notebook(|path| path == "/notatki/prawdziwy");
+        assert!(!parked.is_empty(), "another notebook's folder");
+        parked.forget_notebook(|path| path == FILE);
+        assert!(parked.is_empty());
+    }
+
+    /// On a real disk an empty path is no folder (`MemFs` takes it for the root): the root's
+    /// slash is kept, or a notebook at `/` (or `E:/`) would be waited for for ever.
+    #[test]
+    fn a_notebook_at_the_root_of_a_real_disk_is_written() {
+        let dir = std::env::temp_dir().join(format!(
+            "brulion-device-store-{}-korzeń",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let file = format!("{}/store.json", dir.to_string_lossy().replace('\\', "/"));
+        let fs: Arc<dyn VaultFs> = Arc::new(brulion_vault::StdFs::new());
+        let mut s = LocalStore::new(Arc::clone(&fs), &file);
+        s.set("shell/favorites/Łąka.md", Value::Bool(true));
+        let mut parked = ParkedStores::default();
+        let root = if cfg!(windows) { "C:/" } else { "/" };
+        parked.park(&mut s, DeviceStoreSaves::default(), root);
+        drop(s);
+        let done = parked.persist(&fs, 0, SaveTrigger::Forced);
+        let written = std::fs::read_to_string(&file).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(done.first().is_some_and(|o| o.saved), "{done:?}");
+        assert!(written.contains("Łąka.md"), "{written}");
     }
 
     #[test]

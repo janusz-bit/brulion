@@ -80,12 +80,12 @@ impl PendingChanges {
     }
 }
 
-/// One key of a store as it was ([`LocalStore::key_snapshot`]): its value and whether it was a
-/// change not written yet, to be put back by [`LocalStore::restore_key`].
+/// Whether one key of a store was a change not written yet, and which
+/// ([`LocalStore::key_snapshot`]), for [`LocalStore::restore_key`] to take back the changes made
+/// to it since.
 #[derive(Debug, Clone)]
 pub struct KeySnapshot {
     key: String,
-    value: Option<Value>,
     pending: Option<Option<Value>>,
 }
 
@@ -243,33 +243,43 @@ impl LocalStore {
         self.cleared || !self.pending.is_empty()
     }
 
-    /// `key` as it is now, to be put back by [`Self::restore_key`].
+    /// Whether `key` is a change not written yet now, for [`Self::restore_key`].
     pub fn key_snapshot(&self, key: &str) -> KeySnapshot {
         KeySnapshot {
             key: key.to_owned(),
-            value: self.data.get(&Key(key.to_owned())).cloned(),
             pending: self.pending.get(key).cloned(),
         }
     }
 
-    /// Puts a key back as `snapshot` saw it: its value, and a change not written yet only if it
-    /// was one then (a change made since and not wanted any more is not saved).
+    /// Takes back the changes made to a key since `snapshot`: its pending change is again what it
+    /// was then (none, or the older one), and its value is what the file last read or written
+    /// (`last_bytes`, which may hold what another process saved meanwhile) says with the pending
+    /// changes on top — never a value remembered from before, which a later save would write
+    /// over the other process's.
     pub fn restore_key(&mut self, snapshot: KeySnapshot) {
-        let key = Key(snapshot.key.clone());
-        match snapshot.value {
-            Some(value) => {
-                self.data.insert(key, value);
+        let KeySnapshot { key, pending } = snapshot;
+        match pending {
+            Some(change) => {
+                self.pending.insert(key.clone(), change);
             }
             None => {
-                self.data.remove(&key);
+                self.pending.remove(&key);
             }
         }
-        match snapshot.pending {
-            Some(change) => {
-                self.pending.insert(snapshot.key, change);
+        let value = match self.pending.get(&key) {
+            Some(change) => change.clone(),
+            None if self.cleared => None,
+            None => match brulion_qtjson::parse(&self.last_bytes) {
+                Ok(Value::Object(object)) => object.get(&key).cloned(),
+                _ => None,
+            },
+        };
+        match value {
+            Some(value) => {
+                self.data.insert(Key(key), value);
             }
             None => {
-                self.pending.remove(&snapshot.key);
+                self.data.remove(&Key(key));
             }
         }
     }

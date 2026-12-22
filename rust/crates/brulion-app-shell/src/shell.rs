@@ -47,7 +47,7 @@ use crate::agent_threads::{THREAD_FILE_LIMIT, ThreadBase, ThreadFile, merge_thre
 use crate::attachment_search::{ATTACHMENT_CACHE_FOLDER, AttachmentTextSearch};
 use crate::device_state::{
     DeviceStateConfig, adopt_notebook_state, remove_state_of_deleted_notebook,
-    resolve_device_state_dir, state_of_notebook_to_delete,
+    resolve_device_state_dir, state_of_notebook_to_delete, store_files_of_notebook,
 };
 use crate::device_store::{self, DeviceStoreSaves, ParkedStores, PersistOutcome, SaveTrigger};
 use crate::docs_vault::{
@@ -1038,6 +1038,12 @@ impl AppShell {
             self.previous_user_vault = None;
         }
 
+        // Where its store can be, worked out while its folder is still there (its id).
+        let store_files = if delete_files {
+            store_files_of_notebook(self.fs.as_ref(), self.device_state.as_ref(), &clean)
+        } else {
+            Vec::new()
+        };
         let mut files_deleted = false;
         if delete_files && self.fs.metadata(&clean).is_some_and(|m| m.is_dir()) {
             // The device state kept of it in the app's data goes with its files.
@@ -1056,7 +1062,9 @@ impl AppShell {
         if delete_files {
             // What its store could not write goes with it, before anything saves again (the
             // next notebook's open): it must not make its state folder anew.
-            self.parked_stores.forget_notebook(&clean);
+            self.parked_stores.forget_notebook(|path| {
+                same_root_path(path, &clean) || store_files.iter().any(|f| same_root_path(path, f))
+            });
         }
 
         if is_active {

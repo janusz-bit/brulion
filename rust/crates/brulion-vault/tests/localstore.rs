@@ -852,3 +852,56 @@ fn a_key_is_put_back_as_it_was_pending_or_not() {
         ["czeka", "zapisany"]
     );
 }
+
+/// A change taken back after a failed save does not put back a value remembered from before:
+/// another process saved the key meanwhile (changed, created or removed it), the failed save
+/// read that, and a later save of another key keeps the other process's version on the disk.
+#[test]
+fn a_change_taken_back_keeps_what_another_process_saved_meanwhile() {
+    let (fs, dynfs) = mem();
+    fs.mkdir_p("/stan");
+    let path = "/stan/store.json";
+    {
+        let mut first = LocalStore::new(Arc::clone(&dynfs), path);
+        first.set("zmieniony", Value::from("lb"));
+        first.set("usunięty", Value::from("stary"));
+        assert!(first.flush());
+    }
+    let mut app = LocalStore::new(Arc::clone(&dynfs), path);
+    let snapshots: Vec<_> = ["zmieniony", "nowy", "usunięty"]
+        .iter()
+        .map(|key| app.key_snapshot(key))
+        .collect();
+    app.set("zmieniony", Value::from("st"));
+    app.set("nowy", Value::from("aplikacji"));
+    app.set("usunięty", Value::from("aplikacji"));
+
+    // `brulion-cli` (or a plugin) saves the same keys meanwhile.
+    let mut cli = LocalStore::new(Arc::clone(&dynfs), path);
+    cli.set("zmieniony", Value::from("kg"));
+    cli.set("nowy", Value::from("z wiersza poleceń"));
+    cli.remove("usunięty");
+    assert!(cli.flush());
+
+    fs.refuse_replaces(Some("store.json"), u32::MAX, false, "Brak miejsca", None);
+    assert!(
+        !app.flush(),
+        "the save fails after reading the other's bytes"
+    );
+    for snapshot in snapshots {
+        app.restore_key(snapshot);
+    }
+    assert_eq!(app.get("zmieniony").as_str(), Some("kg"));
+    assert_eq!(app.get("nowy").as_str(), Some("z wiersza poleceń"));
+    assert!(!app.contains("usunięty"));
+    assert!(!app.has_pending_changes());
+
+    fs.refuse_replaces(None, 0, false, "", None);
+    app.set("inny", Value::Bool(true));
+    assert!(app.flush());
+    let disk = LocalStore::new(Arc::clone(&dynfs), path);
+    assert_eq!(disk.get("zmieniony").as_str(), Some("kg"));
+    assert_eq!(disk.get("nowy").as_str(), Some("z wiersza poleceń"));
+    assert!(!disk.contains("usunięty"));
+    assert!(disk.get("inny").to_bool());
+}

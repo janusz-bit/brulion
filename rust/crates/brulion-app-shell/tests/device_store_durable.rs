@@ -458,7 +458,27 @@ fn a_notebook_deleted_while_its_saves_fail_gets_no_state_back() {
             fs.metadata(&format!("{state}/store.json")).is_none(),
             "no state made again ({in_app_data})"
         );
+        // A new notebook made at the same path inherits none of it.
+        fs.mkdir_p(VAULT);
+        fs.write_file(
+            &format!("{VAULT}/{FAVORITE}"),
+            "- Nowa łąka ąę\n".as_bytes(),
+            None,
+        );
+        let _: Value = call(&mut app, "vault.open", json!({"path": VAULT}));
+        let _ = app.save_device_store();
+        assert_eq!(favorites(&mut app), Vec::<String>::new(), "({in_app_data})");
         std::mem::forget(app);
+        let mut again = open_app_with(
+            &fs,
+            in_app_data.then(|| DeviceStateConfig::in_app_data(APP_DATA)),
+        );
+        assert_eq!(
+            favorites(&mut again),
+            Vec::<String>::new(),
+            "({in_app_data})"
+        );
+        std::mem::forget(again);
     }
 }
 

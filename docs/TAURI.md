@@ -715,8 +715,9 @@ bookkeeping, the backups' folder, flashcard schedules, saved task queries, favou
   written, is shown once as a toast until a save succeeds again (not at every call; "saved again"
   then), is logged, and is tried again at the first request 5 s later. `extensions.setSetting` and
   `extensions.resetSettings` save at once and answer a failed save with its error instead of a
-  toast; the refused setting is put back as it was (not saved later), and that answer tells no one
-  of other unsaved changes, so their failure is still shown. When the notebook is loaded again (its files changed under the app) or closed while its
+  toast; the refused change is taken back (not saved later; the key's value is again what the
+  file says), and that answer tells no one of other unsaved changes, so their failure is still
+  shown. When the notebook is loaded again (its files changed under the app) or closed while its
   saves fail, the unsaved changes are not lost with its store: they are kept by the store file's
   path, given to the next store of that file (the same notebook loaded again, or opened again
   later), and written on their own at the host's saves while no store of it is open (tried again
