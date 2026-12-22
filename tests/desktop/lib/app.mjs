@@ -37,7 +37,13 @@ function deadline(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms).unref());
 }
 
-/** Calls `check` until it gives something truthy; that value. Fails with `what` after `ms`. */
+/** What `until` does not wait out: after this error the thing waited for cannot come any more. */
+class Gone extends Error {}
+
+/**
+ * Calls `check` until it gives something truthy; that value. Fails with `what` after `ms`, or at
+ * once when `check` throws `Gone`.
+ */
 export async function until(check, what, ms = 15_000) {
   const deadline = Date.now() + ms;
   let last;
@@ -48,6 +54,9 @@ export async function until(check, what, ms = 15_000) {
         return value;
       }
     } catch (err) {
+      if (err instanceof Gone) {
+        throw new Error(`${what}: ${err.message}`);
+      }
       last = err;
     }
     if (Date.now() >= deadline) {
@@ -227,18 +236,24 @@ export class App {
     child.stdout.on('data', (chunk) => output.push(chunk.toString()));
     child.stderr.on('data', (chunk) => output.push(chunk.toString()));
     let exited = null;
-    child.once('exit', (code, signal) => {
-      exited = { code, signal };
+    const exit = new Promise((resolve) => {
+      child.once('exit', (code, signal) => {
+        exited = { code, signal };
+        resolve();
+      });
     });
+    const checkRuns = () => {
+      if (exited) {
+        throw new Gone(`the app exited (${JSON.stringify(exited)})`);
+      }
+    };
 
     let control;
     let app;
     try {
       control = await until(
         async () => {
-          if (exited) {
-            throw new Error(`the app exited (${JSON.stringify(exited)})`);
-          }
+          checkRuns();
           if (usesPort) {
             if (!fs.existsSync(profile.portFile)) {
               return null;
@@ -253,7 +268,19 @@ export class App {
       );
       app = new App(profile, child, control, output);
       // The page is up once `state` holds what the window shows …
-      await until(async () => (await app.state()).window, 'the window answers', answersWithin);
+      await until(
+        async () => {
+          if (control.closed) {
+            // An app that ends lets go of its connection a moment before its exit code is known.
+            await Promise.race([exit, deadline(2_000)]);
+            checkRuns();
+            throw new Gone('the app closed the connection and still runs');
+          }
+          return (await app.state()).window;
+        },
+        'the window answers',
+        answersWithin,
+      );
       // … and acts on what it is told once it has loaded its notebook, which `idle` waits for: an
       // `open` sent before that is answered by the shell but dropped by the page, which stays on
       // the journal (on Windows the window can answer before the page is ready).
