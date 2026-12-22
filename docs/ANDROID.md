@@ -429,6 +429,14 @@ action **`io.github.januszbit.brulion.action.RUN`** (both as a broadcast and on
   editor, or navigation history is open (`window.__BRULION_HANDLE_ANDROID_BACK__`). On the root
   screen the callback stays disabled so native predictive-back exit animations work cleanly; if JS
   declines or throws, Back immediately yields to the system dispatcher.
+* **A window made anew (`BrulionAndroidPlugin.load`, `PageEvents.kt`):** a change `MainActivity` does
+  not list in `configChanges` (font size, display size, navigation mode, any overlay) makes Android
+  destroy it and make a new one in the same process. wry loads the page in a new WebView and Tauri
+  keeps the plugin, so the plugin asks to be loaded again (`handle.loaded = false`) and moves its
+  activity, insets, Back, the bars' colours and `FLAG_SECURE` to the new window. The old page is
+  told to save the block being typed (`brulion:flush-active-edit`) and ended 5 s later; events
+  that arrive between the two pages wait for the new one. The app comes back with the page that was
+  open, as after a start; an open dialog and an unsent message to an agent are not carried over.
 * **Camera photos (`CameraPhotos.kt`, `capture_camera_photo`):** launches the device camera via
   `BrulionFileProvider` (`${applicationId}.brulionprovider`), persisting capture state in
   `SharedPreferences` so photos survive Android process death while the camera app is in front.
@@ -872,8 +880,9 @@ builds (`Binaries:`) are configured so F-Droid verifies and redistributes the re
 `tests/android/brulion.e2e.test.mjs` drives the real Tauri v2 Android APK on an API 34 `x86_64`
 emulator via `adb` and the WebView's Chrome DevTools Protocol (`tests/android/lib/{adb,cdp,app}.mjs`),
 verifying first-run setup, journal typing with Polish diacritics, cold-start persistence, Share
-intake, System Back, `AlarmManager` scheduling, and rotation/viewport resizing. For local commands,
-agent automation snippets, and E2E build details (`BRULION_ANDROID_E2E=1`), see
+intake, System Back, `AlarmManager` scheduling, rotation/viewport resizing, and a window made anew
+by a change of font size, display size and navigation mode. For local commands, agent automation
+snippets, and E2E build details (`BRULION_ANDROID_E2E=1`), see
 [docs/TAURI.md](TAURI.md#android-end-to-end-tests).
 
 ### CI workflows

@@ -66,6 +66,11 @@ internal object AppLock {
     applyWindowFlags(activity, onResumeState())
   }
 
+  /** The app's window was made anew: it takes over the flags the last one had. */
+  fun moveTo(activity: Activity) {
+    applyWindowFlags(activity, effectiveSecure())
+  }
+
   fun paused(activity: Activity?) {
     val shouldSecure = onPauseState()
     if (!shouldSecure) return

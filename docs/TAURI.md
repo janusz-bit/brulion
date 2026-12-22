@@ -404,8 +404,8 @@ the journal for today and to the day's page for any other day.
 
 ### What is typed is never dropped
 
-A block's text is saved when the caret leaves it (`editor.command` `updateBlock`). Two things used
-to take typed text away without a word, and no longer do:
+A block's text is saved when the caret leaves it (`editor.command` `updateBlock`). Three things
+used to take typed text away without a word, and no longer do:
 
 * **The editor going away without a blur.** A shortcut to another view (Ctrl+, Ctrl+J, Ctrl+W,
   Ctrl+Tab), a tray action, a notification or a link from outside closes the view with the caret
@@ -423,6 +423,8 @@ to take typed text away without a word, and no longer do:
   goes on editing that block. A block removed under the typing (it has left the page, and no
   command of the outliner was running): what was typed is added as a new block after the
   nearest block before it that is still there, with a toast, and the typing goes on in it.
+* **Android making the window anew** (font size, display size, navigation mode) with the caret still
+  in the block: the plugin has the old page save it (docs/ANDROID.md "A window made anew").
 
 Not covered: text typed since the last blur when the app's process ends (a crash, a kill) —
 docs/TAURI.md "When the page's process ends".
@@ -1372,11 +1374,16 @@ the previous one left:
 7. **Rotation and sizes**: landscape (`cmd window user-rotation lock 1`), then `wm size 720x1600` and `1800x1400`:
    no horizontal overflow (`scrollWidth <= clientWidth`), the entry visible, a tap still opens a new
    block.
-8. **Private device state & adoption**: opening a shared-storage notebook seeded with legacy
+8. **A window made anew**: with a block being typed, `settings put system font_scale 1.15`, `wm density`
+   and another navigation mode (`cmd overlay enable-exclusive`), one after another in one process. After
+   each: the typed text is on the page and in the file, the insets, the bars' colours and Back work,
+   and the old page is gone; then a permission question is answered, the insets equal those of a
+   fresh start, and a text shared while the window is made anew opens the share sheet.
+9. **Private device state & adoption**: opening a shared-storage notebook seeded with legacy
    `<notebook>/.brulion/state` (Polish version history and `store.json`) adopts it into private
    `<app data>/vaults/<id>`, removes `.brulion/state`, keeps new history and App Lock out of the
    synced folder, and preserves both across `am force-stop` and relaunch.
-9. **Index cache on background & cold start**: seeds 220 Polish notes (above the 200-note cache
+10. **Index cache on background & cold start**: seeds 220 Polish notes (above the 200-note cache
    threshold) into a shared-storage notebook before a cold start, reads the start's `startup:
    index:` line (`cache absent`, from logcat or `diag_get_logs` through the WebView), sends the app
    to the background (`input keyevent KEYCODE_HOME`) so `WindowEvent::Suspended` saves
@@ -1387,7 +1394,7 @@ the previous one left:
    `KEYCODE_HOME` verify that `WindowEvent::Suspended` rewrites `index-cache.bin` immediately
    (without waiting for the 10-minute periodic dirty timer) and the next cold start still parses
    0 notes.
-10. **Mobile QA surface & pairwise option sweep**: seeds a kitchen-sink Polish/EN/DE QA vault
+11. **Mobile QA surface & pairwise option sweep**: seeds a kitchen-sink Polish/EN/DE QA vault
     (`tests/android/lib/qa-vault.mjs`), sweeps every reachable mobile destination, all 20 Android
     Settings sections, mobile chrome surfaces/overlays, and the 9-profile 2-way pairwise option
     matrix (`theme × language × density × borderlessSheet × editorMode × viewport`) via
@@ -1407,7 +1414,10 @@ the whole `logcat.txt`.
 - `adb.mjs` — `adb -s <serial>` for every call. The device is `BRULION_E2E_SERIAL` (or
   `ANDROID_SERIAL`), else the only running emulator; a phone is used only when named.
 - `cdp.mjs` — a small CDP client. `/json` on the forwarded port lists targets; the WebSocket opens
-  **without an `Origin` header** (Node sends none), as Chromium refuses unknown origins.
+  **without an `Origin` header** (Node sends none), as Chromium refuses unknown origins. The page is
+  the target whose `description` says `attached` and `visible`; `PageSession` looks before each
+  command and follows the app to a new page when Android made its window anew (the old WebView stays
+  listed for a while, detached but still "visible").
 - `index-cache.mjs` — parsing `startup: index:` lines from logcat (`RustStdoutStderr`, scoped by
   PID) or `diag_get_logs`, formatting/parsing cold-start diagnostics shared with `summary.mjs`, and
   inspecting private `<app data>/vaults/<id>` files (via direct root shell, `run-as`, `su`, or
@@ -1415,7 +1425,7 @@ the whole `logcat.txt`.
   (`node --test tests/android/unit/*.test.mjs`).
 - `app.mjs` — `BrulionApp`: `launch`, `forceStop`, `clearData`, `connect` (`pidof` →
   `adb forward tcp:<port> localabstract:webview_devtools_remote_<pid>` → `/json` →
-  `webSocketDebuggerUrl` of the `http://tauri.localhost` page), `evaluate`, `waitFor`,
+  `webSocketDebuggerUrl` of the `http://tauri.localhost` page on the screen), `evaluate`, `waitFor`,
   `waitForSelector`, `tap` (`Input.dispatchTouchEvent` at the element's centre), `click`
   (`Input.dispatchMouseEvent`), `insertText`, `press`, `systemBack`, `screenshot`, and `rpc(method,
   params)`, which calls the app's typed RPC from inside the page as its own frontend does:
