@@ -1053,6 +1053,11 @@ impl AppShell {
             }
             files_deleted = true;
         }
+        if delete_files {
+            // What its store could not write goes with it, before anything saves again (the
+            // next notebook's open): it must not make its state folder anew.
+            self.parked_stores.forget_notebook(&clean);
+        }
 
         if is_active {
             let next_path = self
@@ -1181,7 +1186,8 @@ impl AppShell {
         if let Some(mut prev) = self.open.take() {
             // What it could not write is kept, for the notebook's next open and the host's saves.
             let saves = std::mem::take(&mut prev.store_saves);
-            self.parked_stores.park(prev.vault.store(), saves);
+            let root = prev.vault.root_path().to_string();
+            self.parked_stores.park(prev.vault.store(), saves, &root);
             let prev_path = prev.vault.root_path().to_string();
             if !is_docs_vault_path(&self.docs_base_dir, &prev_path) {
                 self.previous_user_vault = None;
@@ -2753,6 +2759,10 @@ impl AppShell {
                 let p: crate::protocol::ExtensionSetSettingParams =
                     parse_params::<rpc_method::ExtensionsSetSetting>(method, params)?;
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                let before = open
+                    .vault
+                    .store_ref()
+                    .key_snapshot(&crate::extensions_m9b::settings_key_of(&p.extension_id));
                 let res = crate::extensions_m9b::extensions_set_setting(
                     &mut self.ext_runtime,
                     &mut open.vault,
@@ -2760,8 +2770,11 @@ impl AppShell {
                     self.settings.language,
                 )?;
                 // Saved now, so a plugin host opened next (a command, a view) reads them; a
-                // failure is this request's answer.
+                // failure is this request's answer, and the setting it refused is not saved later.
                 if let Err(error) = self.persist_device_store(SaveTrigger::Answer) {
+                    if let Some(open) = self.open.as_mut() {
+                        open.vault.store().restore_key(before);
+                    }
                     return Err(crate::extensions_m9b::settings_save_error(
                         &res.title,
                         &error,
@@ -2777,6 +2790,10 @@ impl AppShell {
                 let p: crate::protocol::ExtensionSettingsParams =
                     parse_params::<rpc_method::ExtensionsResetSettings>(method, params)?;
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                let before = open
+                    .vault
+                    .store_ref()
+                    .key_snapshot(&crate::extensions_m9b::settings_key_of(&p.extension_id));
                 let res = crate::extensions_m9b::extensions_reset_settings(
                     &mut self.ext_runtime,
                     &mut open.vault,
@@ -2784,8 +2801,11 @@ impl AppShell {
                     self.settings.language,
                 )?;
                 // Saved now, so a plugin host opened next (a command, a view) reads them; a
-                // failure is this request's answer.
+                // failure is this request's answer, and the setting it refused is not saved later.
                 if let Err(error) = self.persist_device_store(SaveTrigger::Answer) {
+                    if let Some(open) = self.open.as_mut() {
+                        open.vault.store().restore_key(before);
+                    }
                     return Err(crate::extensions_m9b::settings_save_error(
                         &res.title,
                         &error,
@@ -4599,7 +4619,8 @@ impl AppShell {
         // notebook loaded again, or opened again later), with the state of its saves.
         if let Some(prev) = self.open.as_mut() {
             let saves = std::mem::take(&mut prev.store_saves);
-            self.parked_stores.park(prev.vault.store(), saves);
+            let root = prev.vault.root_path().to_string();
+            self.parked_stores.park(prev.vault.store(), saves, &root);
         }
         let store_saves = self.parked_stores.unpark(vault.store());
         restore_vault_prefs_on_mount(self.fs.as_ref(), &mut vault);

@@ -1619,6 +1619,12 @@ fn store_extension_settings(
     Ok(())
 }
 
+/// The device store's key of the settings of the extension `raw_id` names (put back by the
+/// shell when their save fails).
+pub(crate) fn settings_key_of(raw_id: &str) -> String {
+    settings_store_key(canonical_ext_id(raw_id.trim()))
+}
+
 /// The answer of `extensions.setSetting` / `extensions.resetSettings` when the device store
 /// could not be saved (the shell saves it at once after them: `crate::device_store`).
 pub(crate) fn settings_save_error(title: &str, error: &str, lang: UiLanguage) -> RpcError {

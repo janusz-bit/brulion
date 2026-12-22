@@ -80,6 +80,15 @@ impl PendingChanges {
     }
 }
 
+/// One key of a store as it was ([`LocalStore::key_snapshot`]): its value and whether it was a
+/// change not written yet, to be put back by [`LocalStore::restore_key`].
+#[derive(Debug, Clone)]
+pub struct KeySnapshot {
+    key: String,
+    value: Option<Value>,
+    pending: Option<Option<Value>>,
+}
+
 /// The store (see the module documentation). Lives on its owner's thread.
 pub struct LocalStore {
     fs: Arc<dyn VaultFs>,
@@ -232,6 +241,37 @@ impl LocalStore {
 
     pub fn has_pending_changes(&self) -> bool {
         self.cleared || !self.pending.is_empty()
+    }
+
+    /// `key` as it is now, to be put back by [`Self::restore_key`].
+    pub fn key_snapshot(&self, key: &str) -> KeySnapshot {
+        KeySnapshot {
+            key: key.to_owned(),
+            value: self.data.get(&Key(key.to_owned())).cloned(),
+            pending: self.pending.get(key).cloned(),
+        }
+    }
+
+    /// Puts a key back as `snapshot` saw it: its value, and a change not written yet only if it
+    /// was one then (a change made since and not wanted any more is not saved).
+    pub fn restore_key(&mut self, snapshot: KeySnapshot) {
+        let key = Key(snapshot.key.clone());
+        match snapshot.value {
+            Some(value) => {
+                self.data.insert(key, value);
+            }
+            None => {
+                self.data.remove(&key);
+            }
+        }
+        match snapshot.pending {
+            Some(change) => {
+                self.pending.insert(snapshot.key, change);
+            }
+            None => {
+                self.pending.remove(&snapshot.key);
+            }
+        }
     }
 
     /// Takes the changes not written yet out of this store: they are no longer saved by it (nor

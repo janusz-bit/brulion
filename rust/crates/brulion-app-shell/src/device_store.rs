@@ -24,6 +24,10 @@ use crate::protocol::UiLanguage;
 /// How long after a failed save the next request tries again (a forced save tries at once).
 pub(crate) const RETRY_MS: u64 = 5_000;
 
+/// The same for the changes put aside for a notebook that is not open (each try reads its
+/// file): a notebook that stays unwritable is not read again every few seconds.
+pub(crate) const PARKED_RETRY_MS: u64 = 60_000;
+
 /// How a save is asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SaveTrigger {
@@ -41,8 +45,10 @@ pub(crate) enum SaveTrigger {
 pub(crate) struct DeviceStoreSaves {
     /// No try before this monotonic time (a save failed).
     retry_at_ms: Option<u64>,
-    /// A failure was reported and no save has succeeded since.
-    failing: bool,
+    /// The user was told of a failure (a toast) and no save has succeeded since. Apart from
+    /// the retry: a failure answered by its request (`SaveTrigger::Answer`) told no one of the
+    /// changes of other calls, so the next failure is still told.
+    told: bool,
 }
 
 /// What one [`DeviceStoreSaves::persist`] did.
@@ -93,11 +99,9 @@ impl DeviceStoreSaves {
                 .pop()
                 .unwrap_or_else(|| store.error_string());
             self.retry_at_ms = Some(now_ms.saturating_add(RETRY_MS));
-            if !self.failing {
-                self.failing = true;
-                if trigger != SaveTrigger::Answer {
-                    out.report_failure = Some(error.clone());
-                }
+            if !self.told && trigger != SaveTrigger::Answer {
+                self.told = true;
+                out.report_failure = Some(error.clone());
             }
             out.failed = Some(error);
         }
@@ -109,7 +113,7 @@ impl DeviceStoreSaves {
     /// A save succeeded (or nothing was left to save): whether a failure had been told.
     fn succeeded(&mut self) -> bool {
         self.retry_at_ms = None;
-        std::mem::take(&mut self.failing)
+        std::mem::take(&mut self.told)
     }
 }
 
@@ -124,17 +128,34 @@ pub(crate) struct ParkedStores(HashMap<String, Parked>);
 struct Parked {
     pending: PendingChanges,
     saves: DeviceStoreSaves,
+    /// The notebook's folder: while it is not there (deleted, moved away, its drive unplugged)
+    /// nothing is read or made for it.
+    notebook: String,
 }
 
 impl ParkedStores {
-    /// Keeps `store`'s unwritten changes (none: nothing is kept) with the state of its saves.
-    pub(crate) fn park(&mut self, store: &mut LocalStore, saves: DeviceStoreSaves) {
+    /// Keeps `store`'s unwritten changes (none: nothing is kept) with the state of its saves;
+    /// `notebook` is the folder of the notebook it belongs to.
+    pub(crate) fn park(&mut self, store: &mut LocalStore, saves: DeviceStoreSaves, notebook: &str) {
         if !store.is_persistent() || !store.has_pending_changes() {
             return;
         }
         let pending = store.take_pending();
-        self.0
-            .insert(store.file_path().to_owned(), Parked { pending, saves });
+        self.0.insert(
+            store.file_path().to_owned(),
+            Parked {
+                pending,
+                saves,
+                notebook: notebook.trim_end_matches('/').to_owned(),
+            },
+        );
+    }
+
+    /// Drops what was kept for the notebook in `notebook` (deleted with its files): its state
+    /// must not come back, neither in the app's data nor in a folder made at that path.
+    pub(crate) fn forget_notebook(&mut self, notebook: &str) {
+        let notebook = notebook.trim_end_matches('/');
+        self.0.retain(|_, parked| parked.notebook != notebook);
     }
 
     /// Gives `store` the changes kept for its file, and the state of their saves (a fresh one
@@ -166,9 +187,12 @@ impl ParkedStores {
             let Some(mut parked) = self.0.remove(&path) else {
                 continue;
             };
-            if trigger == SaveTrigger::Request
-                && parked.saves.retry_at_ms.is_some_and(|at| now_ms < at)
-            {
+            // A notebook whose folder is not there — moved away, or on a drive unplugged for a
+            // while: nothing tells them apart — is waited for, and nothing is made for it.
+            let notebook_there = fs.metadata(&parked.notebook).is_some_and(|m| m.is_dir());
+            let waiting = trigger == SaveTrigger::Request
+                && parked.saves.retry_at_ms.is_some_and(|at| now_ms < at);
+            if !notebook_there || waiting {
                 self.0.insert(path, parked);
                 continue;
             }
@@ -179,6 +203,7 @@ impl ParkedStores {
                 .persist(&mut store, now_ms, SaveTrigger::Forced);
             if out.failed.is_some() {
                 parked.pending = store.take_pending();
+                parked.saves.retry_at_ms = Some(now_ms.saturating_add(PARKED_RETRY_MS));
                 self.0.insert(path, parked);
             }
             outcomes.push(out);
@@ -369,20 +394,25 @@ mod tests {
         block(&fs, true);
         let mut s = store(&fs);
         let mut saves = DeviceStoreSaves::default();
+        let before = s.key_snapshot("extensions/settings/fiszki");
         s.set("extensions/settings/fiszki", Value::Bool(true));
         let out = saves.persist(&mut s, 0, SaveTrigger::Answer);
         assert!(out.failed.is_some());
         assert_eq!(out.report_failure, None);
-        // Nor by the end of the same request, nor by the next ones.
+        // The refused setting is put back (the shell does): the end of the same request has
+        // nothing to save and nothing to tell — no "saved again" for a failure nobody was told.
+        s.restore_key(before);
         assert_eq!(
             saves.persist(&mut s, 1, SaveTrigger::Request),
             PersistOutcome::default()
         );
-        assert_eq!(
+        // Another change failing later is told: the answer told no one of it.
+        s.set("shell/favorites/Łąka.md", Value::Bool(true));
+        assert!(
             saves
-                .persist(&mut s, RETRY_MS, SaveTrigger::Request)
-                .report_failure,
-            None
+                .persist(&mut s, 2, SaveTrigger::Request)
+                .report_failure
+                .is_some()
         );
     }
 
@@ -402,7 +432,8 @@ mod tests {
                 .failed
                 .is_some()
         );
-        parked.park(&mut s, saves);
+        fs.mkdir_p("/notatki");
+        parked.park(&mut s, saves, "/notatki");
         assert!(!s.has_pending_changes(), "taken out of the old store");
         drop(s);
 
@@ -418,7 +449,7 @@ mod tests {
         );
 
         // Closed while failing: written alone once the disk is free, at the host's save.
-        parked.park(&mut again, saves);
+        parked.park(&mut again, saves, "/notatki");
         drop(again);
         assert_eq!(
             parked.persist(&dynfs, 2, SaveTrigger::Request),
@@ -428,6 +459,17 @@ mod tests {
         let failed = parked.persist(&dynfs, 3, SaveTrigger::Forced);
         assert!(failed[0].failed.is_some());
         assert!(!parked.is_empty(), "kept");
+        // Not read again a few seconds later: put aside, it waits longer.
+        assert_eq!(
+            parked.persist(&dynfs, 3 + RETRY_MS, SaveTrigger::Request),
+            Vec::new()
+        );
+        assert_eq!(
+            parked
+                .persist(&dynfs, 3 + PARKED_RETRY_MS, SaveTrigger::Request)
+                .len(),
+            1
+        );
         block(&fs, false);
         let done = parked.persist(&dynfs, 4, SaveTrigger::Forced);
         assert!(done[0].saved && done[0].recovered, "{done:?}");

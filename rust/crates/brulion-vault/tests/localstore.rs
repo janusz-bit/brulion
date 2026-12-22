@@ -815,3 +815,40 @@ fn pending_changes_move_to_another_store_of_the_same_file() {
     quiet.adopt_pending(PendingChanges::default());
     assert!(!quiet.has_pending_changes());
 }
+
+/// A key put back as it was: its value, and a change not written yet only if it was one.
+#[test]
+fn a_key_is_put_back_as_it_was_pending_or_not() {
+    let (fs, dynfs) = mem();
+    fs.mkdir_p("/stan");
+    let path = "/stan/store.json";
+    let mut store = LocalStore::new(Arc::clone(&dynfs), path);
+    store.set("zapisany", Value::from("żółw"));
+    assert!(store.flush());
+
+    // Written before: the change made since is undone and not saved.
+    let before = store.key_snapshot("zapisany");
+    store.set("zapisany", Value::from("gęś"));
+    store.restore_key(before);
+    assert_eq!(store.get("zapisany").as_str(), Some("żółw"));
+    assert!(!store.has_pending_changes());
+
+    // Pending before: it stays a change, with its value then.
+    store.set("czeka", Value::from(1));
+    let before = store.key_snapshot("czeka");
+    store.remove("czeka");
+    store.restore_key(before);
+    assert_eq!(store.get("czeka"), Value::from(1));
+    assert!(store.has_pending_changes());
+
+    // Not there before: gone again, nothing pending for it.
+    let before = store.key_snapshot("nowy");
+    store.set("nowy", Value::Bool(true));
+    store.restore_key(before);
+    assert!(!store.contains("nowy"));
+    assert!(store.flush());
+    assert_eq!(
+        LocalStore::new(Arc::clone(&dynfs), path).keys(""),
+        ["czeka", "zapisany"]
+    );
+}

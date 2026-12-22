@@ -41,6 +41,11 @@ fn notebook() -> MemFs {
 }
 
 fn open_app(fs: &MemFs) -> AppShell {
+    open_app_with(fs, Some(DeviceStateConfig::in_app_data(APP_DATA)))
+}
+
+/// `device_state` `None`: the state in the notebook's own `.brulion/state` (the browser build).
+fn open_app_with(fs: &MemFs, device_state: Option<DeviceStateConfig>) -> AppShell {
     let clock = Arc::new(FixedClock::new(
         jiff::civil::date(2026, 12, 14).at(9, 0, 0, 0),
         NOW_MS,
@@ -53,7 +58,7 @@ fn open_app(fs: &MemFs) -> AppShell {
             language: UiLanguage::Pl,
             vault_path: Some(VAULT.to_owned()),
             time_zone: TimeZone::get("Europe/Warsaw").expect("the bundled zones"),
-            device_state: Some(DeviceStateConfig::in_app_data(APP_DATA)),
+            device_state,
             ..ShellConfig::default()
         },
     );
@@ -410,5 +415,167 @@ fn flashcards_settings_that_fail_change_nothing() {
     let after: Value = call(&mut app, "flashcards.getSettings", json!({}));
     assert_eq!(after["newPerDay"], before["newPerDay"]);
     assert_eq!(after["desiredRetention"], before["desiredRetention"]);
+    std::mem::forget(app);
+}
+
+const OTHER: &str = "/notatki/Drugi zeszyt";
+
+fn with_other_notebook(fs: &MemFs) {
+    fs.mkdir_p(OTHER);
+    fs.write_file(
+        &format!("{OTHER}/Inna.md"),
+        "- Inna notatka ąę\n".as_bytes(),
+        None,
+    );
+}
+
+/// A notebook deleted with its files while its store's changes were put aside: they go with
+/// it, and nothing of its state is made again — neither in the app's data nor, where the
+/// state lives in the notebook, a folder at its path.
+#[test]
+fn a_notebook_deleted_while_its_saves_fail_gets_no_state_back() {
+    for in_app_data in [true, false] {
+        let fs = notebook();
+        let device_state = in_app_data.then(|| DeviceStateConfig::in_app_data(APP_DATA));
+        let mut app = open_app_with(&fs, device_state);
+        let state = if in_app_data {
+            device_state_path(&fs, APP_DATA, VAULT)
+        } else {
+            format!("{VAULT}/.brulion/state")
+        };
+        refuse_store_saves(&fs);
+        let _: Value = call(&mut app, "page.toggleFavorite", json!({"pageId": FAVORITE}));
+        let _: Value = call(
+            &mut app,
+            "vault.delete",
+            json!({"path": VAULT, "deleteFiles": true}),
+        );
+        assert!(fs.metadata(VAULT).is_none(), "deleted");
+        fs.refuse_replaces(None, 0, false, "", None);
+        assert_eq!(app.save_device_store(), Ok(false));
+        assert!(fs.metadata(VAULT).is_none(), "no folder made at its path");
+        assert!(
+            fs.metadata(&format!("{state}/store.json")).is_none(),
+            "no state made again ({in_app_data})"
+        );
+        std::mem::forget(app);
+    }
+}
+
+/// The notebook's folder moved away from outside (or its drive unplugged) while its changes
+/// were put aside: nothing is made at its path; when the folder is back they are written.
+#[test]
+fn a_notebook_folder_gone_is_waited_for_and_written_when_it_is_back() {
+    let fs = notebook();
+    with_other_notebook(&fs);
+    let mut app = open_app_with(&fs, None);
+    refuse_store_saves(&fs);
+    let _: Value = call(&mut app, "page.toggleFavorite", json!({"pageId": FAVORITE}));
+    let _: Value = call(&mut app, "vault.open", json!({"path": OTHER}));
+    let _ = toasts(&mut app);
+    fs.refuse_replaces(None, 0, false, "", None);
+
+    let away = "/notatki/Przeniesiony żółw";
+    assert!(fs.rename(VAULT, away));
+    assert_eq!(app.save_device_store(), Ok(false));
+    assert!(fs.metadata(VAULT).is_none(), "nothing made at the old path");
+    assert!(
+        fs.file(&format!("{away}/.brulion/state/store.json"))
+            .is_none_or(|b| !String::from_utf8_lossy(&b).contains(FAVORITE)),
+        "nothing written while it is away"
+    );
+    assert_eq!(toasts(&mut app), Vec::new());
+
+    // Back (the drive plugged in again): written at the next save.
+    assert!(fs.rename(away, VAULT));
+    assert_eq!(
+        app.save_device_store(),
+        Ok(false),
+        "the open one had nothing"
+    );
+    let text = String::from_utf8(
+        fs.file(&format!("{VAULT}/.brulion/state/store.json"))
+            .expect("written"),
+    )
+    .expect("UTF-8");
+    assert!(
+        text.contains(&format!("shell/favorites/{FAVORITE}")),
+        "{text}"
+    );
+    let told = toasts(&mut app);
+    assert!(
+        told.iter()
+            .any(|(_, tone)| *tone == Some(ToastTone::Success)),
+        "{told:?}"
+    );
+    std::mem::forget(app);
+}
+
+fn set_unit(app: &mut AppShell, unit: &str) -> Result<Value, brulion_app_shell::RpcError> {
+    app.handle_rpc(
+        "extensions.setSetting",
+        json!({"extensionId": "silownia", "key": "unit", "value": unit}),
+    )
+}
+
+fn saved_text(fs: &MemFs) -> String {
+    String::from_utf8(fs.file(&store_file(fs)).expect("written")).expect("UTF-8")
+}
+
+/// A setting whose save failed answered its call with the error: it told no one of other
+/// changes, so the next failure is told; and it is not saved later — the value before stays.
+#[test]
+fn a_refused_setting_first_then_a_failed_favourite_is_told_and_the_setting_is_not_saved_later() {
+    let fs = notebook();
+    let mut app = open_app(&fs);
+    set_unit(&mut app, "lb").expect("saved");
+    let _ = toasts(&mut app);
+    refuse_store_saves(&fs);
+    assert!(set_unit(&mut app, "kg").is_err());
+    assert_eq!(toasts(&mut app), Vec::new(), "the answer told it");
+
+    let _: Value = call(&mut app, "page.toggleFavorite", json!({"pageId": FAVORITE}));
+    assert!(app.save_device_store().is_err());
+    let told = toasts(&mut app);
+    assert_eq!(told.len(), 1, "the favourite's failure is told: {told:?}");
+    assert_eq!(told[0].1, Some(ToastTone::Danger));
+
+    fs.refuse_replaces(None, 0, false, "", None);
+    assert_eq!(app.save_device_store(), Ok(true));
+    let text = saved_text(&fs);
+    assert!(
+        text.contains(&format!("shell/favorites/{FAVORITE}")),
+        "{text}"
+    );
+    assert!(text.contains("lb") && !text.contains("kg"), "{text}");
+    std::mem::forget(app);
+}
+
+/// The other order: the favourite's failure is told first; the refused setting adds no toast,
+/// and "saved again" follows a failure the user was told of — with the favourite, not the
+/// setting.
+#[test]
+fn a_failed_favourite_first_then_a_refused_setting_is_not_saved_later() {
+    let fs = notebook();
+    let mut app = open_app(&fs);
+    set_unit(&mut app, "lb").expect("saved");
+    let _ = toasts(&mut app);
+    refuse_store_saves(&fs);
+    let _: Value = call(&mut app, "page.toggleFavorite", json!({"pageId": FAVORITE}));
+    assert_eq!(toasts(&mut app).len(), 1);
+    assert!(set_unit(&mut app, "kg").is_err());
+    assert_eq!(toasts(&mut app), Vec::new());
+
+    fs.refuse_replaces(None, 0, false, "", None);
+    assert_eq!(app.save_device_store(), Ok(true));
+    let told = toasts(&mut app);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0].1, Some(ToastTone::Success));
+    let text = saved_text(&fs);
+    assert!(
+        text.contains(&format!("shell/favorites/{FAVORITE}")),
+        "{text}"
+    );
+    assert!(text.contains("lb") && !text.contains("kg"), "{text}");
     std::mem::forget(app);
 }
