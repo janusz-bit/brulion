@@ -1172,6 +1172,30 @@ function setProperty(params: Params): Json {
       }
       el.dispatchEvent(new Event('input', { bubbles: true }));
       el.dispatchEvent(new Event('change', { bubbles: true }));
+    } else if (kind.key === 'value' && el instanceof HTMLSelectElement) {
+      // A choice among the options it has, announced as a user's choice is (the page's own
+      // `onChange` runs). A user cannot choose in a disabled list, pick a disabled option (or one
+      // in a disabled group) or several at once, so nor does this.
+      const text = value === null || value === undefined ? '' : String(value);
+      if (el.disabled || el.matches(':disabled')) {
+        fail('refused', 'The list is disabled', { param: 'name' });
+      }
+      if (el.multiple) {
+        fail('refused', 'A list of several choices is not set by one value', { param: 'name' });
+      }
+      const option = Array.from(el.options).find((candidate) => candidate.value === text);
+      if (!option) {
+        fail('bad_params', `"${text}" is no option of the list`, { param: 'value' });
+      }
+      if (
+        option.disabled ||
+        (option.parentElement instanceof HTMLOptGroupElement && option.parentElement.disabled)
+      ) {
+        fail('refused', `The option "${text}" is disabled`, { param: 'value' });
+      }
+      el.value = text;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
     } else if (kind.key === 'checked' && el instanceof HTMLInputElement) {
       if (el.checked !== Boolean(value)) {
         el.click();

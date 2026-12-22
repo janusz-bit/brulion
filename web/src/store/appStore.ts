@@ -165,7 +165,6 @@ import {
   type SpellConfigResult,
   type SpellDictionaryStatusDto,
   type SpellSetConfigParams,
-  type WritingDiffChangeDto,
   type WritingPresetDto,
   type FlashcardDeckSummary,
   type FlashcardItem,
@@ -1744,8 +1743,10 @@ export interface AppState {
   addSpellWord: (word: string) => Promise<SpellConfigResult | null>;
   ignoreSpellWord: (word: string) => Promise<SpellConfigResult | null>;
   loadWritingPresets: () => Promise<WritingPresetDto[]>;
-  computeWritingDiff: (before: string, after: string) => Promise<WritingDiffChangeDto[]>;
-  runWritingAssistant: (payload: AiWritingArgs) => Promise<AiWritingResultDto>;
+  runWritingAssistant: (
+    payload: AiWritingArgs,
+    options?: { signal?: AbortSignal },
+  ) => Promise<AiWritingResultDto>;
   openWritingDialog: (opts: {
     blockId?: string;
     sourceText: string;
@@ -9904,77 +9905,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  computeWritingDiff: async (before, after) => {
-    const { client } = get();
-    if (!client) {
-      return [{ kind: 'added', text: after }];
-    }
-    try {
-      const res = await client.call('writing.diff', { before, after });
-      return res.changes;
-    } catch {
-      return [{ kind: 'added', text: after }];
-    }
-  },
-
-  runWritingAssistant: async (payload) => {
-    const { aiConfig } = get();
-    if (isTauriRuntime()) {
-      const instruction =
-        payload.preset === 'translate' && payload.targetLanguage && !payload.instruction?.trim()
-          ? `Translate the text into ${payload.targetLanguage}.`
-          : payload.instruction;
-      return await aiWritingRun({ ...payload, instruction });
-    }
-    const configured = isAiConfigConfigured(aiConfig);
-    if (!configured) {
-      return {
-        ok: false,
-        configured: false,
-        result: '',
-        diff: [],
-        model: '',
-        error: 'not_configured',
-      };
-    }
-    // Pure browser / test deterministic preview when native Tauri AI bridge is absent
-    const base = payload.text.trim();
-    let result = base;
-    if (payload.action === 'summarize') {
-      const firstSentence = base.split(/(?<=[.!?])\s+/)[0] ?? base;
-      result = firstSentence.length > 140 ? `${firstSentence.slice(0, 137)}…` : firstSentence;
-    } else if (payload.action === 'continue') {
-      result = `${base} — next steps are outlined below.`;
-    } else if (payload.preset === 'shorter') {
-      const words = base.split(/\s+/);
-      result = words.slice(0, Math.max(3, Math.ceil(words.length * 0.65))).join(' ');
-    } else if (payload.preset === 'formal') {
-      result = base.replace(/\bcan't\b/gi, 'cannot').replace(/\bdon't\b/gi, 'do not');
-    } else if (payload.preset === 'translate' && payload.targetLanguage) {
-      result = `[${payload.targetLanguage}] ${base}`;
-    } else if (payload.instruction?.trim()) {
-      result = `${base} (${payload.instruction.trim()})`;
-    } else {
-      result = base.charAt(0).toUpperCase() + base.slice(1);
-    }
-    // `writing.diff` writes `kind` as a string (Rust's `WritingDiffChangeDto`); the native AI
-    // result's chunks name exactly three kinds.
-    const diff = (await get().computeWritingDiff(base, result)).map((change) => ({
-      kind:
-        change.kind === 'added'
-          ? ('added' as const)
-          : change.kind === 'removed'
-            ? ('removed' as const)
-            : ('same' as const),
-      text: change.text,
-    }));
-    return {
-      ok: true,
-      configured: true,
-      result,
-      diff,
-      model: aiConfig.effectiveModel || aiConfig.localModelId || aiConfig.model || 'local',
-    };
+  runWritingAssistant: async (payload, options) => {
+    // The desktop app and the browser edition both ask the configured provider with the prompt
+    // Rust builds from the preset, its target language and the instruction
+    // (`brulion_writing::compose_instruction`); where neither runs, `aiWritingRun` says so.
+    return await aiWritingRun(payload, options);
   },
 
   openWritingDialog: (opts) => set({ writingDialog: { open: true, ...opts } }),
