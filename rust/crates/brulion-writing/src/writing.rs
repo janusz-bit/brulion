@@ -510,14 +510,22 @@ fn leading_breaks(s: &str) -> usize {
 /// cleaned `result`, worked out by the rules of [`edit`] so that no caller joins by hand:
 /// Rewrite and Summarize — in place of the text, the whitespace around it kept; Continue — the
 /// text with the continuation after it, on a line of its own when it starts a list item, after a
-/// space as the text wants (none before `, ` or `.`), the trailing blanks of a selection behind
-/// the continuation, not between it and the text. An empty `result` changes nothing.
+/// space as the text wants (none before `, ` or `.`). The blanks a selection ends in go behind the
+/// continuation, not between it and the text; a text that ends in a line break is continued on the
+/// next line and ends in that line break again, so that what follows the selection is not drawn
+/// into it. An empty `result` changes nothing.
 pub fn replacement(text: &str, result: &str, action: Action) -> String {
     match action {
         Action::Continue => {
-            let body = text.trim_end();
-            let at = edit(body, body.len(), body.len(), result, Action::Continue);
-            format!("{body}{}{}", at.text, &text[body.len()..])
+            let body = text.trim_end().len();
+            // (Of the whole text, so that the line ending is the note's.)
+            let continued = |at: usize| apply(text, &edit(text, at, at, result, Action::Continue));
+            match text[body..].find(['\r', '\n']) {
+                _ if result.trim().is_empty() => text.to_string(),
+                Some(i) if body > 0 => continued(text.len()) + &text[body + i..],
+                None if body > 0 => continued(body),
+                _ => continued(text.len()),
+            }
         }
         Action::Rewrite | Action::Summarize => {
             apply(text, &edit(text, 0, text.len(), result, Action::Rewrite))
@@ -525,9 +533,25 @@ pub fn replacement(text: &str, result: &str, action: Action) -> String {
     }
 }
 
+/// The line breaks a text needs after the last line of `before` to be read as text: one after a
+/// line of a code fence (on that line it would undo the fence), two after a table row (the line
+/// right under a table is one more row in GFM), none after any other line.
+fn breaks_after(before: &str) -> usize {
+    let line = before.rsplit(['\n', '\r']).next().unwrap_or_default();
+    let line = line.trim();
+    let backticks = line.starts_with("```") && !line.trim_start_matches('`').contains('`');
+    if backticks || line.starts_with("~~~") {
+        1
+    } else if line.len() > 1 && line.starts_with('|') && line.ends_with('|') {
+        2
+    } else {
+        0
+    }
+}
+
 /// Where `result` goes in `text` whose `from..to` (byte offsets) was sent: Rewrite — in place of
 /// it, the whitespace around the selection kept; Continue — at `to`, after a space or a line
-/// break as the text there wants; Summarize — after `to` as a paragraph of its own (a blank line
+/// break as the text there wants ([`breaks_after`]); Summarize — after `to` as a paragraph of its own (a blank line
 /// before it, and after it when text follows). Positions are clamped to the text. The line breaks
 /// put in follow the note's own (CRLF, a lone CR or LF: [`line_ending`]), the answer's too; a
 /// position between a CRLF's `\r` and `\n` moves before the `\r`.
@@ -568,11 +592,18 @@ pub fn edit(text: &str, from: usize, to: usize, result: &str, action: Action) ->
             }
             let before = &text[..to];
             let rest = &text[to..];
+            let at_line_end = rest
+                .split(['\n', '\r'])
+                .next()
+                .is_some_and(|line| line.trim().is_empty());
+            let breaks = if at_line_end { breaks_after(before) } else { 0 };
             let mut out = String::new();
             if before.is_empty() || before.ends_with(['\n', '\r']) {
                 // (Its own line already.)
             } else if starts_block(&inserted) {
                 out.push_str(eol);
+            } else if breaks > 0 {
+                out.push_str(&eol.repeat(breaks));
             } else if before
                 .chars()
                 .next_back()

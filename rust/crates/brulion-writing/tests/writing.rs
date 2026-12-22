@@ -1495,14 +1495,54 @@ fn a_continuation_is_joined_by_the_rules_of_the_note() {
 fn the_trailing_blanks_of_a_selection_stay_behind_the_continuation() {
     // The selection "foo " in "foo bar": the fragment goes after "foo", the blank after the fragment.
     assert_eq!(replacement("foo ", "baz", Action::Continue), "foo baz ");
-    assert_eq!(
-        replacement("foo  \n", "baz", Action::Continue),
-        "foo baz  \n"
-    );
     assert_eq!(replacement("foo ", ", baz", Action::Continue), "foo, baz ");
     assert_eq!(
         replacement("foo ", "- baz", Action::Continue),
         "foo\n- baz "
+    );
+}
+
+#[test]
+fn a_text_that_ends_in_a_line_break_is_continued_on_the_next_line() {
+    let c = |text: &str, fragment: &str| replacement(text, fragment, Action::Continue);
+    // The selection is a whole line: the line after it does not run into the continuation.
+    assert_eq!(c("Ala ma kota\n", "I psa."), "Ala ma kota\nI psa.\n");
+    assert_eq!(c("- mleko\n", "- jajka"), "- mleko\n- jajka\n");
+    assert_eq!(c("Akapit.\n\n", "Następny."), "Akapit.\n\nNastępny.\n\n");
+    assert_eq!(c("foo  \n", "baz"), "foo  \nbaz\n");
+    // In the note's own line ending, also when the only line break is the last one.
+    assert_eq!(c("żółw\r\n", "- jeż"), "żółw\r\n- jeż\r\n");
+    assert_eq!(c("żółw\r\n", "a\nb"), "żółw\r\na\r\nb\r\n");
+    assert_eq!(c("żółw\r", "a\nb"), "żółw\ra\rb\r");
+    // Nothing to add: byte for byte the same.
+    assert_eq!(c("żółw\r\n", " \n"), "żółw\r\n");
+    // Blanks alone keep their place before what is added.
+    assert_eq!(c("   ", "baz"), "   baz");
+    assert_eq!(c("\n", "baz"), "\nbaz");
+}
+
+#[test]
+fn a_continuation_never_goes_on_the_line_of_a_code_fence_or_a_table_row() {
+    let c = |text: &str, fragment: &str| replacement(text, fragment, Action::Continue);
+    let code = "```rust\nlet żółw = 1;\n```";
+    assert_eq!(c(code, "Dalej."), format!("{code}\nDalej."));
+    assert_eq!(c("~~~\nx\n~~~", "Dalej."), "~~~\nx\n~~~\nDalej.");
+    assert_eq!(c("```\r\nx\r\n```", "a"), "```\r\nx\r\n```\r\na");
+    let with_break = format!("{code}\n");
+    assert_eq!(c(&with_break, "Dalej."), format!("{code}\nDalej.\n"));
+    // Text right under a table is one more row of it in GFM; a row goes right under.
+    let table = "| a | b |\n|---|---|\n| 1 | 2 |";
+    assert_eq!(c(table, "Dalej."), format!("{table}\n\nDalej."));
+    assert_eq!(c(table, "| 3 | 4 |"), format!("{table}\n| 3 | 4 |"));
+    // Code in a sentence and a single bar are neither.
+    assert_eq!(c("Wpisz ```ls```", "i czekaj."), "Wpisz ```ls``` i czekaj.");
+    assert_eq!(c("```ls``` pokaże", "pliki."), "```ls``` pokaże pliki.");
+    assert_eq!(c("|", "x"), "| x");
+    // In the middle of a row or of a fence's line the caret's place decides, as before.
+    let row = "| a | b |";
+    assert_eq!(
+        apply(row, &edit(row, 5, 5, "c", Action::Continue)),
+        "| a | c b |"
     );
 }
 

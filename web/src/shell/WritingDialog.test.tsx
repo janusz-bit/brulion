@@ -476,14 +476,19 @@ describe('WritingDialog', () => {
     it.each([
       ['a list item on its own line', '- Buy milk', '- Buy eggs', '- Buy milk\n- Buy eggs'],
       ['punctuation without a blank', 'Ala ma kota', ', który śpi.', 'Ala ma kota, który śpi.'],
+      ['a word after a blank', 'Ala ma kota', 'i psa.', 'Ala ma kota i psa.'],
       ['a selection\'s trailing blank behind the fragment', 'foo ', 'baz', 'foo baz '],
-    ])('writes the join of Rust for %s, never one of its own', async (_name, text, fragment, joined) => {
+      ['a list item before a selection\'s trailing blank', 'foo ', '- baz', 'foo\n- baz '],
+    ])('shows and writes the join of Rust for %s, never one of its own', async (_name, text, fragment, joined) => {
       openDialog(async () => ok(fragment, joined), text);
       capture();
       fireEvent.click(screen.getByTestId('writing-action-continue'));
       await act(async () => {
         fireEvent.click(screen.getByTestId('writing-generate'));
       });
+      // The preview is the very text "Replace" writes, the blank or line break of the join included.
+      expect(screen.getByTestId('writing-diff-same').parentElement?.textContent).toBe(joined);
+      expect(screen.getByTestId('writing-diff-add').textContent).toContain(fragment);
       fireEvent.click(screen.getByTestId('writing-replace'));
       expect(applied.replace).toHaveBeenCalledWith(joined);
     });

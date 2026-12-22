@@ -5465,10 +5465,10 @@ test('writing help in the browser edition: Esc stops the request at the provider
   await configureWritingProvider(page);
   await openWritingDialogOnJournalBlock(page);
 
-  await page.getByTestId('writing-preset-shorter').click();
-  await expect.poll(() => started).toBe(1);
-  await expect(page.getByTestId('writing-cancel')).toHaveText('Zatrzymaj');
   try {
+    await page.getByTestId('writing-preset-shorter').click();
+    await expect.poll(() => started).toBe(1);
+    await expect(page.getByTestId('writing-cancel')).toHaveText('Zatrzymaj');
     // Esc stops the answer that is coming and ends its request.
     await page.keyboard.press('Escape');
     await expect.poll(() => failed.length).toBeGreaterThan(0);

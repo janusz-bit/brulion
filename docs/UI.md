@@ -3253,7 +3253,7 @@ changes in the note but on Replace / Insert.
   action that made it: **Replace** writes what Rust worked out (`brulion_writing::replacement`, returned by
   `writing.finish` and `ai_writing_run` as `replacement`; the dialog joins nothing by hand): for a
   continuation the text and the fragment by the rules of the note — a list item on its own line, no
-  blank before punctuation, the note's line ending, a selection's trailing blanks behind the
+  blank before punctuation, a new line after a line break, a code fence or a table, the note's line ending, a selection's trailing blanks behind the
   fragment —, for a rewrite or a summary the result with the blanks around the text kept. **Insert
   below** adds the fragment (or the summary) alone. A continuation with nothing to add says so and
   has nothing to press. Each opening of the dialog starts from nothing — another block with the very

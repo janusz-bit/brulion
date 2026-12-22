@@ -570,10 +570,10 @@ export async function browserWritingRun(
     timeoutMs: WRITING_TIMEOUT_MS,
     ...(signal ? { signal } : {}),
   });
+  if (signal?.aborted) return failure('aborted');
   if (!sent.ok) {
     return { ...failure(sent.error ?? 'provider_no_answer'), model: sent.model || cfg.effectiveModel };
   }
-  if (signal?.aborted) return failure('aborted');
   if (sent.finishReason === 'refused') return failure('refused');
   const done = await client.call('writing.finish', { ...run, answer: sent.text });
   if (signal?.aborted) return failure('aborted');

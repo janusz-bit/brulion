@@ -9996,10 +9996,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       case 'writing.finish': {
         const p = params as RpcParams<'writing.finish'>;
         const result = (p.answer ?? '').trim();
+        const text = p.text ?? '';
         return reply<'writing.finish'>({
           problem: '',
           result,
-          replacement: result,
+          replacement: p.action === 'continue' && result ? `${text} ${result}` : result || text,
           diff: result ? [{ kind: 'added', text: result }] : [],
         });
       }

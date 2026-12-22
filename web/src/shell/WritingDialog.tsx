@@ -25,6 +25,20 @@ const TARGET_LANGUAGES = [
   { code: 'Spanish', label: 'Español' },
 ];
 
+/** Where `joined`, the text with a continuation as Rust joined it, differs from `text`. */
+function addedPart(text: string, joined: string): { before: string; text: string; after: string } {
+  const most = Math.min(text.length, joined.length);
+  let start = 0;
+  while (start < most && text[start] === joined[start]) start += 1;
+  let end = 0;
+  while (end < most - start && text[text.length - 1 - end] === joined[joined.length - 1 - end]) end += 1;
+  return {
+    before: joined.slice(0, start),
+    text: joined.slice(start, joined.length - end),
+    after: joined.slice(joined.length - end),
+  };
+}
+
 export function WritingDialog() {
   const { t } = useI18n();
   const writingDialog = useAppStore((s) => s.writingDialog);
@@ -63,6 +77,8 @@ export function WritingDialog() {
   const open = Boolean(writingDialog?.open);
   const sourceText = writingDialog?.sourceText ?? '';
   const isEmptySource = sourceText.trim().length === 0;
+  // What "Replace" adds for a continuation, with the blank or the line break Rust put before it.
+  const added = useMemo(() => addedPart(sourceText, replacementText), [sourceText, replacementText]);
 
   const isAiConfigPending =
     aiConfigLoading ||
@@ -507,11 +523,12 @@ export function WritingDialog() {
                 ) : resultMode === 'continue' ? (
                   <div className="writing-dialog__preview-content">
                     <span className="writing-diff__same writing-diff__same--muted" data-testid="writing-diff-same">
-                      {sourceText}
+                      {added.before}
                     </span>
                     <ins className="writing-diff__add" data-testid="writing-diff-add">
-                      {resultText}
+                      {added.text}
                     </ins>
+                    <span className="writing-diff__same writing-diff__same--muted">{added.after}</span>
                   </div>
                 ) : (
                   <div className="writing-dialog__preview-content">
