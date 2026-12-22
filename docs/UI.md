@@ -3232,6 +3232,38 @@ changes in the note but on Replace / Insert.
   instruction and the text sent; off), who wrote it is `WritingSession.modelName()`, the place
   `writing/<action>/<preset>`; no Hide: the result is in no note until Replace / Insert —, and once
   sent the row says "Reported response" (`writingReported`) until the next answer.
+* **The dialog in the Tauri/web app** (`web/src/shell/WritingDialog.tsx`): the six styles
+  (`writing-preset-<id>`: shorter, clearer, grammar, formal, casual, translate) wrap onto as many rows
+  as the width needs — never a row that scrolls, because the platform's scrollbar would lie over the
+  buttons and take the click — and are a finger's target on the phone. **Translate** only chooses (a
+  target language list, `writing-translate-lang`, appears); the other styles run at once. What the
+  model is told is built in one place, `brulion_writing::compose_instruction`: the style's sentence
+  ("Translate it into German."), then the user's own words marked as theirs ("The user also asks:
+  …"), the note's text staying apart in its `<text>` tags; each given part reaches the model, none is
+  dropped for another (Continue and Summarize take the user's words too). The browser edition asks
+  the configured provider itself with that same prompt (`writing.request` builds it, `writing.finish`
+  cleans the answer and diffs it); where neither the desktop app nor the browser edition runs (the
+  mock transport, tests) the command answers "not available here" — nothing there makes up a result. After an error the focus is on **Try again**, and Enter asks again. Esc, the
+  scrim, the close button, Cancel and Android's Back with a typed instruction or a suggestion not yet
+  used ask first ("Discard your instruction and the suggestion?" — **Discard** / **Keep editing**; Esc
+  in the question goes back to the work, and a second press of the close button never gets past it);
+  with nothing in the window they close at once, and while an answer is coming every one of them stops
+  it first. A suggestion stays unused until it is applied or a new answer replaces it — a run that
+  fails or is stopped keeps it (shown under the error as "Earlier suggestion"), together with the
+  action that made it: **Replace** writes what Rust worked out (`brulion_writing::replacement`, returned by
+  `writing.finish` and `ai_writing_run` as `replacement`; the dialog joins nothing by hand): for a
+  continuation the text and the fragment by the rules of the note — a list item on its own line, no
+  blank before punctuation, a new line after a line break, a code fence or a table, the note's line ending, a selection's trailing blanks behind the
+  fragment —, for a rewrite or a summary the result with the blanks around the text kept. **Insert
+  below** adds the fragment (or the summary) alone. A continuation with nothing to add says so and
+  has nothing to press. Each opening of the dialog starts from nothing — another block with the very
+  same text included. An answer the model stopped at its length limit carries a note ("may be
+  incomplete"); a refusal is an error. Errors that are codes of the browser edition (no notebook,
+  no answer, empty answer, refused, time limit, not available) are worded in the interface's
+  language (`writingErr…`), the provider's own messages are shown as they are. The dialog is a flex
+  column inside the modal: its body scrolls and the footer stays on screen on a short window (a phone
+  turned sideways). **Replace** and **Insert below** use the suggestion, so they
+  close without a question.
 * `WritingSession` (`src/app/shell/writingsession.h`, QML `WritingSession { workspace: Workspace }`):
   `startInline` / `startBlocks` / `startSource` take the pieces (the text, the context around it, where
   the result goes), `rewriteWith()`, `retry()`, `stop()`, `clear()`, `state` ("" → "waiting" →

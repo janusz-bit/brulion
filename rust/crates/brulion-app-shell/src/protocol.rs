@@ -7035,6 +7035,70 @@ pub struct WritingDiffResult {
     pub changes: Vec<WritingDiffChangeDto>,
 }
 
+/// The editor's writing assistant asked for a run: what `ai_writing_run` of the desktop app takes.
+/// `writing.request` builds what the model is told from it; `writing.finish` cleans the model's
+/// `answer` for the note and diffs it against `text`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct WritingRunParams {
+    /// `"rewrite"` | `"continue"` | `"summarize"`
+    #[serde(default)]
+    pub action: String,
+    /// A preset of `writing.presets`, or `"translate"` with `targetLanguage`.
+    #[serde(default)]
+    pub preset: String,
+    #[serde(default)]
+    pub target_language: String,
+    /// The user's own words.
+    #[serde(default)]
+    pub instruction: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub before: String,
+    #[serde(default)]
+    pub after: String,
+    #[serde(default)]
+    pub page: String,
+    #[serde(default)]
+    pub inline: bool,
+    /// `writing.finish` only: the model's answer.
+    #[serde(default)]
+    pub answer: String,
+}
+
+/// The request for the model that a [`WritingRunParams`] makes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct WritingRequestResult {
+    /// Why nothing can be sent ("" when it can): no text, a text too long, nothing to do. Then the
+    /// other fields are empty: no prompt is built for a request that is not sent.
+    pub problem: String,
+    pub system: String,
+    /// The one user message: the task, the user's own words, the note's text in its tags.
+    pub message: String,
+    /// The answer's token budget: at most 16000 (`brulion_writing::request`).
+    pub max_tokens: u32,
+    pub effort: String,
+}
+
+/// The model's answer as it goes into the note, and what it changes in the text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct WritingFinishResult {
+    /// Why the answer is not taken ("" when it is): the answer or the text is longer than
+    /// `brulion_writing::MAX_ANSWER`.
+    pub problem: String,
+    pub result: String,
+    /// What "Replace" writes in place of `text` (`brulion_writing::replacement`): the text and the
+    /// continuation joined by the rules of the note, or the result with the text's own blanks.
+    pub replacement: String,
+    pub diff: Vec<WritingDiffChangeDto>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]

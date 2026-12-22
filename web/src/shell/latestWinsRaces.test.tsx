@@ -150,6 +150,7 @@ describe('latest-wins component races', () => {
         configured: true,
         model: 'gpt-4o-mini',
         result: 'Nowszy wynik: łąka',
+        replacement: 'Nowszy wynik: łąka',
         diff: [],
       });
       await Promise.resolve();
@@ -163,6 +164,7 @@ describe('latest-wins component races', () => {
         configured: true,
         model: 'gpt-4o-mini',
         result: 'Stary wynik nie może wrócić',
+        replacement: 'Stary wynik nie może wrócić',
         diff: [],
       });
       await Promise.resolve();

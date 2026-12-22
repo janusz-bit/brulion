@@ -1,7 +1,7 @@
 # Brulion Tauri v2 Shell & IPC Contract
 
 `src-tauri/` is Brulion's standalone Tauri v2 desktop (Linux, Windows, macOS) and Android shell.
-It delegates the full 227-method typed JSON-RPC and `ShellEvent` contract directly to the shared
+It delegates the full 229-method typed JSON-RPC and `ShellEvent` contract directly to the shared
 pure-Rust `brulion-app-shell` crate (`../rust/crates/brulion-app-shell`), layering native desktop
 and Android host capabilities beside it (OS filesystem `StdFs`, system clock, persisted
 `recentVaults` / `lastVault`, recursive filesystem watching, asset-protocol scoping, desktop tray,
@@ -39,7 +39,7 @@ and the `brulion-android` plugin).
 | `ai_save_config` | `{ config: { provider, baseUrl, model, apiKey?, clearApiKey?, systemPrompt } }` | Updated `AiConfigDto`; validates `baseUrl` (`https://`/`http://`), preserves saved API key unless replaced or `clearApiKey: true`, and persists to `shell-state.json` (`0600` on Unix) |
 | `ai_test_connection` | `{ config? }` | `{ ok, message, model? }`; validates config and sends a minimal ping request (`max_tokens: 16`, `"Reply with OK."`) via `brulion-ai` + `reqwest` to verify Anthropic / OpenAI-compatible / Ollama connectivity |
 | `ai_send_message` | `{ args: { messages, activePageId?, mode? }, modelOverride? }` | `{ ok, text, model, inputTokens, outputTokens, error? }`; sends conversation history plus bounded active-note context to the configured Anthropic or OpenAI-compatible provider via `brulion-ai` + `reqwest` |
-| `ai_writing_run` | `{ args: { action, preset?, instruction?, text, before?, after?, page?, inline? } }` | `{ ok, configured, result, diff, model, error? }`; runs the in-editor AI writing assistant (`brulion-writing` + `brulion-ai`), cleans the reply, and returns word-by-word diff chunks |
+| `ai_writing_run` | `{ args: { action, preset?, targetLanguage?, instruction?, text, before?, after?, page?, inline? } }` | `{ ok, configured, result, replacement, diff, model, error?, cutOff? }` (`replacement`: the text "Replace" writes, joined in Rust) (`cutOff`: the provider stopped at its length limit); runs the in-editor AI writing assistant (`brulion-writing` + `brulion-ai`), cleans the reply, and returns word-by-word diff chunks; the preset (`translate` with its `targetLanguage`) and the user's `instruction` are all told to the model (`brulion_writing::compose_instruction`: the preset's sentence, then "The user also asks: …"), none dropped for another (for Continue and Summarize only the user's `instruction`: a preset or language is ignored) |
 | `ai_local_models_status` | – | `{ runtimeAvailable, runtimePath?, serverRunning, activeModelId?, activeContextTokens, threads, modelsDir, models, customModels }`; lists curated `brulion-ai` local GGUF models (including multimodal `mmproj`), download progress, custom GGUF models, and local `llama-server` status |
 | `ai_local_model_download` | `{ modelId }` | `LocalModelProgressDto`; starts or resumes a SHA-256-verified HTTP `Range` download of a curated local LLM (weights + optional `mmproj` / `lora`), emitting `brulion://local-model-progress` |
 | `ai_local_model_pause` | `{ modelId }` | `bool`; pauses an active curated local LLM download preserving partial `.part` bytes on disk |
@@ -314,7 +314,7 @@ and the `brulion-android` plugin).
 
 ## Typed RPC Methods (`invoke('rpc', { method, params })`)
 
-All 227 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
+All 229 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
 `brulion-wasm`. Every text position exchanged over this JSON-RPC contract (offsets, cursors,
 columns, and ranges) is measured in **UTF-16 code units** (JavaScript string indices) of the string
 the web frontend holds; `brulion-app-shell` converts to and from internal UTF-8 byte offsets at the
@@ -1314,9 +1314,10 @@ and `--check-coverage` fails on new findings and on stale entries. `report.layou
 ### In CI
 
 `.github/workflows/desktop-e2e.yml` builds the app and runs the tests on `ubuntu-24.04`,
-`macos-15` and `windows-2022` (there with `--features tauri/custom-protocol,e2e`) for every pull
-request and push to `main` that touches the app, the frontend or the tests; a failed job uploads
-what the tests left as `desktop-e2e-<system>`; the Linux job also uploads the build
+`macos-26-intel` and `windows-2022` (there with `--features tauri/custom-protocol,e2e`) for every pull
+request and push to `main` that touches the app, the frontend or the tests, and on `main` on
+`macos-15` (Apple silicon, what is released) as well: GitHub has too few of those machines for pull
+requests; a failed job uploads what the tests left as `desktop-e2e-<system>`; the Linux job also uploads the build
 (`brulion-desktop-linux-x86_64`), the sweep's pictures of a green run (`desktop-qa-sweep-linux`) and
 the scenes' pictures (`desktop-scenes-linux-x86_64`), and a `linux-aarch64` job builds the same on a
 native runner, wraps it with Nix and takes the scenes' pictures with it (the proof that the build

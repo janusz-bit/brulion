@@ -594,6 +594,8 @@ fn m3_m4_rpc_methods_work_end_to_end_and_catalog_names_each_method_once() {
         "dates.parse",
         "vim.feed",
         "vim.reset",
+        "writing.request",
+        "writing.finish",
         "comments.list",
         "comments.add",
         "comments.resolve",
