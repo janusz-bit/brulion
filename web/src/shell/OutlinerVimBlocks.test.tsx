@@ -414,13 +414,13 @@ describe('Vim keys in the outliner when the title heading is hidden', () => {
       await expectNowhere(container, feeds);
     });
 
-    it('the engine never answers: the same after a second, and an answer that comes later changes nothing', async () => {
+    it('the engine never answers: the same after five seconds, and an answer that comes later changes nothing', async () => {
       const { container, feeds, release } = await heldO(letters('dd'));
-      await waitFor(() => expect(document.activeElement).toBe(document.body), { timeout: 2500 });
+      await waitFor(() => expect(document.activeElement).toBe(document.body), { timeout: 8000 });
       await release();
       expect(mode()).toBe('normal');
       await expectNowhere(container, feeds);
-    });
+    }, 15_000);
 
     it('the block cannot be opened: nothing typed for it lands in the old one', async () => {
       const { container, feeds, gate } = await mount(NOTE);

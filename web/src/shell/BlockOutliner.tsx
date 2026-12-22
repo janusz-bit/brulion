@@ -227,8 +227,14 @@ function readVimKey(event: globalThis.KeyboardEvent, mode: string): PressedVimKe
   return { key, typed, ctrl: event.ctrlKey && chord, alt: event.altKey && chord, shift: event.shiftKey };
 }
 
-/** How long the engine and the commands of one Vim key may take, and then its caret. */
-const VIM_KEY_TIME_LIMIT_MS = 1_000;
+/**
+ * How long the engine and the commands of one Vim key may take. The keys that wait are read in
+ * the right order and place however long it takes: this is for a call that hangs, and a shell
+ * busy with a large notebook or on a loaded machine can well need more than a second.
+ */
+const VIM_KEY_TIME_LIMIT_MS = 5_000;
+/** How long the caret may take to be in the block after that (some blocks have no field). */
+const VIM_CARET_TIME_LIMIT_MS = 1_000;
 
 interface DragState {
   sourceBlockId: string;
@@ -2945,7 +2951,7 @@ export function BlockOutliner({
    * have no text field (a table): the keys that wait are dropped then.
    */
   const waitForVimFocus = async (runId: number): Promise<boolean> => {
-    const until = Date.now() + VIM_KEY_TIME_LIMIT_MS;
+    const until = Date.now() + VIM_CARET_TIME_LIMIT_MS;
     while (vimRunRef.current.id === runId && Date.now() < until) {
       const dest = vimRunRef.current.dest;
       const field = focusedBlockField();
