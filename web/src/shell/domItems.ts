@@ -191,8 +191,9 @@ export function objectNameOf(el: Element): string {
   return el.getAttribute('data-testid') || el.id || '';
 }
 
+/** Text as it is read: a soft hyphen only says where a word may break, so it is left out. */
 export function collapse(text: string): string {
-  return text.normalize('NFC').replace(/\s+/g, ' ').trim();
+  return text.normalize('NFC').replace(/\u00AD/g, '').replace(/\s+/g, ' ').trim();
 }
 
 export const TEXT_TAGS = new Set([

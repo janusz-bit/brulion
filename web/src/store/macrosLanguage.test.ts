@@ -41,13 +41,16 @@ function languageAwareTransport() {
   let listCalls = 0;
   const held: Array<() => void> = [];
   let holdNext = false;
+  const saved: unknown[] = [];
+  const heldSaves: Array<() => void> = [];
+  let holdNextSave = false;
   const transport: RpcTransport = {
     kind: 'mock',
     call: (method, params) => {
       if (method === 'macros.list') {
         listCalls += 1;
         const answer = {
-          macros: macroNamed(engineLanguage),
+          macros: [...macroNamed(engineLanguage), ...saved],
         } as unknown as RpcResult<'macros.list'>;
         if (holdNext) {
           holdNext = false;
@@ -57,7 +60,7 @@ function languageAwareTransport() {
       }
       if (method === 'macros.save') {
         const p = params as RpcParams<'macros.save'>;
-        const saved = {
+        const macro = {
           id: 'mine',
           name: p.name,
           description: '',
@@ -66,10 +69,15 @@ function languageAwareTransport() {
           builtIn: false,
           updatedAtMs: 1,
         };
-        return Promise.resolve({
-          macro: saved,
-          macros: [...macroNamed(engineLanguage), saved],
-        }) as never;
+        const commit = () => {
+          saved.push(macro);
+          return { macro, macros: [...macroNamed(engineLanguage), ...saved] };
+        };
+        if (holdNextSave) {
+          holdNextSave = false;
+          return new Promise((resolve) => heldSaves.push(() => resolve(commit()))) as never;
+        }
+        return Promise.resolve(commit()) as never;
       }
       if (method === 'settings.set') {
         const language = (params as { patch?: { language?: Lang } }).patch?.language;
@@ -89,6 +97,13 @@ function languageAwareTransport() {
     },
     release(index = 0) {
       held[index]!();
+    },
+    /** The next save waits for the engine, which writes it only when it is released. */
+    holdNextSave() {
+      holdNextSave = true;
+    },
+    releaseSave() {
+      heldSaves[0]!();
     },
   };
 }
@@ -117,6 +132,35 @@ describe('the order of the macro list answers', () => {
       await late;
     });
     expect(names()).toEqual([NAMES.en, 'Mine']);
+  });
+
+  it('a list the engine read before a save, asked for after it, does not hide the saved macro', async () => {
+    const engine = languageAwareTransport();
+    await useAppStore.getState().bootstrap(engine.client);
+
+    engine.holdNextSave();
+    const saving = useAppStore.getState().saveUserMacro({ name: 'Żółw', body: 'x' });
+    await useAppStore.getState().loadUserMacros();
+    expect(names()).toEqual([NAMES.en]);
+
+    await act(async () => {
+      engine.releaseSave();
+      await saving;
+      await Promise.resolve();
+    });
+    expect(names()).toEqual([NAMES.en, 'Żółw']);
+  });
+
+  it('the same notebook opened again has its macros', async () => {
+    const engine = languageAwareTransport();
+    await useAppStore.getState().bootstrap(engine.client);
+    await useAppStore.getState().openVault('/notatnik');
+    const path = useAppStore.getState().vaultPath;
+    await useAppStore.getState().loadUserMacros();
+
+    await useAppStore.getState().openVault(path);
+    expect(useAppStore.getState().vaultPath).toBe(path);
+    expect(names()).toEqual([NAMES.en]);
   });
 
   it('an answer for the notebook that was left does not land in the next one', async () => {

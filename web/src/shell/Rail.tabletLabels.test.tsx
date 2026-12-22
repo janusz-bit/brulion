@@ -2,6 +2,7 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Rail } from '@/shell/Rail';
 import { useAppStore } from '@/store/appStore';
+import { labelsOf } from './domItems';
 import { SOFT_HYPHEN } from './railLabel';
 
 /**
@@ -42,6 +43,8 @@ describe('the sync button in the tablet rail', () => {
     expect(button.querySelector('.shell-rail__label')?.textContent).toBe(text);
     // The accessible name is the action, without any soft hyphen.
     expect(button.getAttribute('aria-label')).not.toContain(SOFT_HYPHEN);
+    // The remote control finds the button by the word as it is read.
+    expect(labelsOf(button)).toContain(text.replace(SOFT_HYPHEN, ''));
   });
 
   it('keeps the shared string on the desktop rail', () => {

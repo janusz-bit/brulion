@@ -12,6 +12,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { flushSync } from 'react-dom';
 import {
   Fragment,
   useCallback,
@@ -319,6 +320,8 @@ export function LogsView({ compact = false }: { compact?: boolean }) {
   const handleListKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === '/' && document.activeElement !== searchRef.current) {
       event.preventDefault();
+      // On a low window the filters are folded away, and a hidden field takes no focus.
+      flushSync(() => setFiltersOpen(true));
       searchRef.current?.focus();
       return;
     }

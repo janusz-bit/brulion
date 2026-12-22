@@ -3026,6 +3026,16 @@ async function reloadVaultSecondaryData(
   }
 }
 
+/**
+ * `AppShell` loads the macros and the extensions' interface items when the notebook's folder
+ * changes. The same folder opened again empties both lists and changes nothing it looks at.
+ */
+function reloadListsOfReopenedVault(prevVaultPath: string, get: () => AppState): void {
+  if (get().vaultPath !== prevVaultPath) return;
+  void get().loadUserMacros();
+  void get().loadExtensionContributions();
+}
+
 async function refreshLocalizedData(
   client: BrulionClient,
   get: () => AppState,
@@ -7164,6 +7174,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     const ticket = macrosGuard.begin();
     const res = await client.call('macros.save', params);
     if (ticket.isCurrent()) set({ userMacros: res.macros });
+    // A list asked for meanwhile may have been read before the save, or may have failed.
+    else void get().loadUserMacros();
     return res.macro;
   },
 
@@ -7173,6 +7185,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const ticket = macrosGuard.begin();
     const res = await client.call('macros.delete', { id });
     if (ticket.isCurrent()) set({ userMacros: res.macros });
+    else void get().loadUserMacros();
     return res.deleted;
   },
 
@@ -8178,6 +8191,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const needsFullHydration = get().settings === null;
     const status = await client.call('vault.open', { path });
     const dayTicket = calendarPickGuard.begin();
+    const prevVaultPath = get().vaultPath;
     set({
       ...createVaultScopedResetState(),
       vaultPath: status.path,
@@ -8188,6 +8202,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       vaultSwitcherOpen: false,
       mobileDrawerOpen: false,
     });
+    reloadListsOfReopenedVault(prevVaultPath, get);
     if (needsFullHydration) {
       await get().bootstrap(client);
     } else {
@@ -8303,6 +8318,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       resetCoreRefreshCoordination();
       const dayTicket = calendarPickGuard.begin();
+      const prevVaultPath = get().vaultPath;
       set({
         ...createVaultScopedResetState(),
         vaultPath: status.path,
@@ -8314,6 +8330,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         mobileDrawerOpen: false,
         paletteOpen: false,
       });
+      reloadListsOfReopenedVault(prevVaultPath, get);
       docsVaultTransitionInFlight = false;
 
       if (needsFullHydration) {

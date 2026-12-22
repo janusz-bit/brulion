@@ -11,9 +11,9 @@ import {
 import { useAppStore } from '@/store/appStore';
 
 /**
- * One change of the interface language loads the macro list once — in an ordinary notebook and in
- * the documentation notebook (a different folder per language) — and the built-in macros come in
- * the new language.
+ * A change of the interface language loads the macro list again, once in an ordinary notebook, and
+ * the built-in macros come in the new language; in the documentation notebook too, whether its
+ * folder changes with the language or not.
  */
 
 const PRISTINE = useAppStore.getState();
@@ -95,7 +95,7 @@ describe('the macro list and a change of the interface language', () => {
     expect(names()).toEqual([NAMES.pl]);
   });
 
-  it('is loaded once for one change in the documentation notebook too', async () => {
+  it('comes in the new language in the documentation notebook too', async () => {
     const e = engine();
     render(<App client={e.client} />);
     await screen.findByTestId('journal-view');
@@ -106,13 +106,20 @@ describe('the macro list and a change of the interface language', () => {
     expect(useAppStore.getState().isDocsVault).toBe(true);
     expect(names()).toEqual([NAMES.en]);
 
-    const before = e.listCalls;
     await act(async () => {
       await useAppStore.getState().updateSettings({ language: 'de' });
     });
     await settle();
     expect(useAppStore.getState().isDocsVault).toBe(true);
-    expect(e.listCalls - before).toBe(1);
     expect(names()).toEqual([NAMES.de]);
+
+    // Changed from outside (`brulion-cli app set language pl`): the notebook's folder stays.
+    const path = useAppStore.getState().vaultPath;
+    await act(async () => {
+      await e.client.call('settings.set', { patch: { language: 'pl' } });
+    });
+    await settle();
+    expect(useAppStore.getState().vaultPath).toBe(path);
+    expect(names()).toEqual([NAMES.pl]);
   });
 });

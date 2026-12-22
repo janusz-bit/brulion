@@ -218,6 +218,11 @@ describe('Milestone 5 — Desktop Platform, Windows, Diagnostics & Onboarding', 
     fireEvent.click(toggle);
     expect(modal).toHaveAttribute('data-filters-open', 'false');
     expect(toggle).toHaveAttribute('data-active', 'true');
+
+    // "/" in the list goes to the search field, so it unfolds the filters first.
+    fireEvent.keyDown(screen.getByTestId('logs-list'), { key: '/' });
+    expect(modal).toHaveAttribute('data-filters-open', 'true');
+    expect(modal.querySelector('.logs-filters__search input')).toHaveFocus();
   });
 
   it('filters, searches, expands and clears entries in LogsView', async () => {

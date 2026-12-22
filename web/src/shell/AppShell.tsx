@@ -354,14 +354,11 @@ export function AppShell() {
   }, [ready, vaultPath, loadExtensionContributions]);
 
   // Load user macros when the active vault changes and when the interface language does: the
-  // engine names the built-in macros in the language it has. The documentation notebook is a
-  // different folder per language, so there the change of `vaultPath` is the change of language
-  // (a second load for the language itself would only be dropped when the notebook is swapped).
-  const macrosLanguage = isDocsVault ? null : language;
+  // engine names the built-in macros in the language it has.
   useEffect(() => {
     if (!ready) return;
     void loadUserMacros();
-  }, [ready, vaultPath, macrosLanguage, loadUserMacros]);
+  }, [ready, vaultPath, language, loadUserMacros]);
 
   // Subscribe to native reactive vault automation rule & background schedule events
   useEffect(() => {
