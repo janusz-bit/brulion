@@ -424,6 +424,15 @@ fn a_version_is_approved_and_switched_on_only_as_the_file_its_id_names() {
             );
         }
     }
+    // Another way to write a path is no other id for it.
+    for id in ["page:./Good.md", "page:Plugins/../Good.md", "page:/Good.md"] {
+        let res = shell.handle_rpc(
+            "extensions.approveVersion",
+            json!({ "id": id, "expectedHash": good_hash, "enable": true }),
+        );
+        let approved = res.is_ok_and(|res| res["outcome"] == "ok");
+        assert!(!approved, "{id}");
+    }
     assert_eq!(approved_keys(&fs), Vec::<String>::new());
     for ext in list(&mut shell).extensions {
         assert!(ext.built_in || !(ext.enabled || ext.trusted), "{ext:?}");

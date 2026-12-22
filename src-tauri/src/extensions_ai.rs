@@ -208,7 +208,8 @@ fn hide_in(value: Variant, secrets: &[String]) -> Variant {
 }
 
 /// Ends once `extension` may not run any more in `notebook`: the app is locked, it was switched
-/// off, another notebook is open, or none. (An extension unloaded in the VM ends its call there, at once.)
+/// off, another notebook is open, or none. (An extension unloaded in the VM ends its call there,
+/// at once.)
 async fn until_withdrawn<R: Runtime>(app: &AppHandle<R>, notebook: &VmNotebook, extension: &str) {
     let mut tick = tokio::time::interval(CHECK_EVERY);
     loop {
