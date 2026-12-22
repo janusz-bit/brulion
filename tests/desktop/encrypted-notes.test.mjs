@@ -123,6 +123,8 @@ async function shows(app, text) {
 async function searchFor(app, query) {
   await app.control.call('navigate', { route: 'search' });
   await app.waitFor({ route: 'search' });
+  // The route is set at once; the view's code can still be on its way right after a start.
+  await app.waitFor({ objectName: 'search-view' });
   await app.click({ type: 'searchbox' });
   await app.key('Ctrl+A');
   await app.key('Backspace');

@@ -89,6 +89,8 @@ test('a right-click on a search result opens the page actions of that page', asy
   await openPage(app);
   await app.control.call('navigate', { route: 'search' });
   await app.waitFor({ route: { view: 'search' } });
+  // The route is set at once; the view's code can still be on its way right after a start.
+  await app.waitFor({ objectName: 'search-view' });
   await app.click({ type: 'searchbox' });
   await app.type('żółw');
   const hit = await until(async () => {
