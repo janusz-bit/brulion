@@ -133,6 +133,28 @@ describe('a list that appears under a resting pointer', () => {
     expect(rows.map(selected).indexOf(true)).toBe(2);
   });
 
+  it.each<[string, () => void]>([
+    ['a click', () => fireEvent.click(document.body)],
+    ['text written without a key', () => fireEvent.input(screen.getByRole('textbox'), { target: { value: 'ot' } })],
+  ])('keeps its first row after %s too, wherever the pointer was before', async (_, change) => {
+    openPalette();
+    fireEvent.mouseMove(document.body, { screenX: 10, screenY: 10 });
+    fireEvent.mouseMove(document.body, { screenX: 11, screenY: 10 });
+    change();
+    const rows = await screen.findAllByRole('option');
+    appearUnderRestingPointer(rows[2]!);
+    expect(rows.map(isSelected).indexOf(true)).toBe(0);
+  });
+
+  it('follows a pointer that moves while a key is held (Ctrl for a new tab)', async () => {
+    openSwitcher();
+    const rows = await screen.findAllByRole('option');
+    fireEvent.mouseMove(rows[1]!, { screenX: 400, screenY: 300 });
+    fireEvent.keyDown(rows[1]!, { key: 'Control', ctrlKey: true, repeat: true });
+    fireEvent.mouseMove(rows[1]!, { screenX: 401, screenY: 300 });
+    expect(rows.map(isSelected).indexOf(true)).toBe(1);
+  });
+
   it.each(['the [[ list', 'the slash menu'])('keeps its first row in %s until the pointer moves', (name) => {
     const onHighlight = vi.fn();
     render(
