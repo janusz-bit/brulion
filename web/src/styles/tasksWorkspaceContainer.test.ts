@@ -30,8 +30,19 @@ describe('the Tasks list and its detail card share the centre column, not the wi
     const [query] = queries;
     // The centre column loses width to the page tree and the inspector, so the window says nothing.
     expect(query).toMatch(/^@container tasks-workspace \(max-width: 759\.98px\)/);
-    expect(query).toMatch(/\.tasks-workspace--with-detail\s*\{\s*grid-template-columns:\s*minmax\(0, 1fr\);/);
-    expect(query).toMatch(/\.task-detail-card\s*\{\s*position:\s*static;/);
+    // One column that is no grid any more: a sticky card stays within its grid area, which is only
+    // its own row, so it could not dock to the bottom of the window.
+    expect(query).toMatch(/\.tasks-workspace--with-detail\s*\{\s*display:\s*block;/);
+  });
+
+  it('docks the stacked card to the bottom of the window, not below the whole list', () => {
+    const [query] = atBlocksWith('.tasks-workspace--with-detail');
+    const card = /\.task-detail-card\s*\{([^}]*)\}/.exec(query!)?.[1] ?? '';
+    expect(card).toMatch(/position:\s*sticky;/);
+    expect(card).toMatch(/bottom:\s*calc\(var\(--mobile-pill-clearance, 0px\)/);
+    // It scrolls inside itself instead of growing past its share of the window.
+    expect(card).toMatch(/max-height:\s*min\(46vh, 26rem\);/);
+    expect(card).toMatch(/overflow-y:\s*auto;/);
   });
 
   it('makes the wrapper of the workspace the container the query reads', () => {

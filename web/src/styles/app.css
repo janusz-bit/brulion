@@ -6878,6 +6878,13 @@ input[type='checkbox'].b-switch:focus-visible {
   flex-wrap: wrap;
 }
 
+/* The count of open tasks leads the toolbar: when the buttons of a long language (pl, de) wrap, it
+   stays beside the title's side and does not fall onto a line of its own. */
+.tasks-header-right > .b-badge {
+  order: -1;
+  flex: none;
+}
+
 /* Wave 11B: Scheduled AI & Webhooks */
 
 .automation-item__actions {

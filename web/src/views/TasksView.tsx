@@ -25,6 +25,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -45,6 +46,7 @@ import {
   isTauriRuntime,
   normalizeRpcError,
   type SavedTaskQuery,
+  type TaskDependencyRef,
   type TaskFilter,
   type TaskGroupBy,
   type TaskItem,
@@ -60,6 +62,8 @@ import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import { markdownToPreviewText } from '@/shell/plainText';
 import { useAppStore } from '@/store/appStore';
+import { keepRowAboveCard } from './keepRowAboveCard';
+import { TaskDependencyChips } from './TaskDependencyChips';
 import { TasksQueryDialog } from './TasksQueryDialog';
 import { TasksTimeDialog } from './TasksTimeDialog';
 import { useTaskDependencies } from './useTaskDependencies';
@@ -223,6 +227,7 @@ export function TasksView() {
   } | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const workspaceRef = useRef<HTMLDivElement | null>(null);
   const touchStartRef = useRef<{ taskId: string; x: number; y: number; active: boolean } | null>(
     null,
   );
@@ -325,6 +330,36 @@ export function TasksView() {
       selectedTaskId ? allDisplayedTasks.find((item) => item.id === selectedTaskId) ?? null : null,
     [selectedTaskId, allDisplayedTasks],
   );
+
+  // A `⛔` chip leads to the task it waits for: its card when the list shows it, else its note.
+  const openDependency = useCallback(
+    (dependency: TaskDependencyRef) => {
+      const target = dependency.taskId;
+      if (!target) return;
+      if (allDisplayedTasks.some((item) => item.id === target)) {
+        setSelectedTaskId(target);
+        setActivePopover(null);
+        return;
+      }
+      void openPage(target.slice(0, target.lastIndexOf('#L')));
+    },
+    [allDisplayedTasks, openPage],
+  );
+
+  // The card docked at the bottom of a narrow column lies over the lower rows: a row picked there is
+  // scrolled up just above it, so the click shows the task and the row stays in view.
+  const selectedPresent = selectedTask !== null;
+  useLayoutEffect(() => {
+    if (!selectedTaskId || !selectedPresent) return;
+    const workspace = workspaceRef.current;
+    const card = workspace?.querySelector('[data-testid="task-detail-card"]');
+    if (!workspace || !card) return;
+    const rowId = `task-row-${selectedTaskId}`;
+    const row = Array.from(workspace.querySelectorAll('[data-testid^="task-row-"]')).find(
+      (el) => el.getAttribute('data-testid') === rowId,
+    );
+    if (row) keepRowAboveCard(row, card);
+  }, [selectedTaskId, selectedPresent]);
 
   useEffect(() => {
     if (selectedTaskId && !selectedTask) {
@@ -1275,7 +1310,7 @@ export function TasksView() {
         </div>
       ) : null}
 
-      <div className="tasks-workspace-host" data-testid="tasks-workspace-host">
+      <div className="tasks-workspace-host" data-testid="tasks-workspace-host" ref={workspaceRef}>
         <div
           className={`tasks-workspace ${selectedTask ? 'tasks-workspace--with-detail' : ''}`.trim()}
         >
@@ -1501,6 +1536,8 @@ export function TasksView() {
                                     ) : null}
 
                                     {item.priority ? renderPriorityChip(item.priority) : null}
+
+                                    <TaskDependencyChips task={item} onOpenDependency={openDependency} />
 
                                     {item.tags.map((tag) => (
                                       <span role="presentation" key={tag} onClick={(e) => e.stopPropagation()}>
@@ -1914,6 +1951,35 @@ export function TasksView() {
                     </Button>
                   </div>
                 </div>
+
+                {(selectedTask.dependsOn?.length ?? 0) > 0 || selectedTask.dependencyCycle ? (
+                  <div
+                    className="task-detail-card__row task-detail-card__row--stacked"
+                    data-testid="task-detail-dependencies"
+                  >
+                    <span className="task-detail-card__key">{t('tasksDetailWaitsFor')}</span>
+                    <div className="task-detail-card__chips">
+                      <TaskDependencyChips task={selectedTask} onOpenDependency={openDependency} />
+                    </div>
+                  </div>
+                ) : null}
+
+                {selectedTask.dependencyMissing ? (
+                  <p
+                    className="task-detail-card__problem"
+                    role="status"
+                    data-testid="task-detail-dependency-missing"
+                  >
+                    {t('tasksDepMissing')}
+                  </p>
+                ) : null}
+
+                {selectedTask.blockingCount ? (
+                  <div className="task-detail-card__row" data-testid="task-detail-blocks">
+                    <span className="task-detail-card__key">{t('tasksDetailBlocks')}</span>
+                    <span className="voice-meta">{selectedTask.blockingCount}</span>
+                  </div>
+                ) : null}
 
                 <div className="task-detail-card__row">
                   <span className="task-detail-card__key">{t('tasksDetailRecurrence')}</span>

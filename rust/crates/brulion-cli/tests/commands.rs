@@ -961,6 +961,35 @@ fn views_and_bases() {
     assert_eq!(r.code, 6);
 }
 
+/// `task list` tells the dependency problems of open tasks (docs/SYNTAX.md §5): `cycle`, `missingIds`.
+#[test]
+fn task_list_flags_cycles_and_missing_ids() {
+    let mut sandbox = Sandbox::new("deps-flags");
+    let dir = sandbox.vault(&[(
+        "Zależności.md",
+        "- [ ] Kura 🆔 kura ⛔ jajko\n\
+         - [ ] Jajko 🆔 jajko ⛔ kura\n\
+         - [ ] Nieznane ⛔ brak\n\
+         - [ ] Sam 🆔 sam ⛔ sam\n",
+    )]);
+    let r = sandbox.run(&dir, &["task", "list"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    let items = r.array("items");
+    let by_text = |text: &str| {
+        items
+            .iter()
+            .find(|i| i.get("text").to_qstring().contains(text))
+            .unwrap_or_else(|| panic!("no task {text}"))
+            .clone()
+    };
+    assert!(by_text("Kura").get("cycle").to_bool());
+    assert!(by_text("Jajko").get("cycle").to_bool());
+    assert!(by_text("Sam").get("cycle").to_bool());
+    let unknown = by_text("Nieznane");
+    assert!(!unknown.get("cycle").to_bool());
+    assert_eq!(unknown.get("missingIds").at(0).to_qstring(), "brak");
+}
+
 /// Dependencies (⛔ / 🆔), the :LOGBOOK: clock (one at a time, local time) and time summaries.
 #[test]
 fn task_dependencies_and_clock() {

@@ -167,6 +167,69 @@ pub struct TaskDependencies {
     pub cycle: bool,
 }
 
+/// How a `⛔ id` of a task stands now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DependencyState {
+    /// Another task carrying the `🆔` is not done or cancelled: it blocks.
+    Open,
+    /// The tasks carrying it (if any besides the task itself) are all done or cancelled.
+    Closed,
+    /// No task carries the `🆔`.
+    Missing,
+}
+
+/// One `⛔ id` of a task in [`TaskDependencyInfo`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct DependencyLink {
+    pub id: String,
+    pub state: DependencyState,
+    /// The task shown for the id: the first other open task carrying it, else the first other
+    /// one; `None` for a missing id (or a task that only waits for itself).
+    pub task: Option<TaskRef>,
+}
+
+/// A task's dependency state as [`VaultIndex::task_dependency_overview`] works it out for the
+/// whole list (docs/SYNTAX.md §5 "Dependencies").
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TaskDependencyInfo {
+    /// Open, and waiting for a task that is not done or cancelled.
+    pub blocked: bool,
+    /// How many open tasks wait for this one (0 for a task that is done or has no `🆔`).
+    pub blocking: usize,
+    /// Open, and waiting for an id no task carries.
+    pub missing: bool,
+    /// On a cycle through tasks that are not done or cancelled (or waiting for its own `🆔`).
+    pub cycle: bool,
+    pub depends_on: Vec<DependencyLink>,
+}
+
+/// [`TaskDependencyInfo`] of every task of the notebook, found once.
+#[derive(Debug, Clone, Default)]
+pub struct DependencyOverview {
+    /// Every task's note and block, by note path then block (`VaultIndex::tasks`'s order).
+    pub(crate) keys: Vec<(SharedPath, usize)>,
+    pub(crate) infos: Vec<TaskDependencyInfo>,
+    /// The positions (in `infos`) of the tasks [`VaultIndex::tasks`] lists, in its order (a note
+    /// whose tasks are ignored is left out of the list, but its tasks still block and are waited
+    /// for).
+    pub(crate) listed: Vec<usize>,
+}
+
+impl DependencyOverview {
+    /// The state of each task [`VaultIndex::tasks`] lists, in the same order.
+    pub fn listed(&self) -> impl ExactSizeIterator<Item = &TaskDependencyInfo> {
+        self.listed.iter().map(|&at| &self.infos[at])
+    }
+
+    /// The state of the task of block `block` of `path` (also one the list leaves out).
+    pub fn get(&self, path: &str, block: usize) -> Option<&TaskDependencyInfo> {
+        self.keys
+            .binary_search_by(|(p, b)| utf16_cmp(p, path).then(b.cmp(&block)))
+            .ok()
+            .map(|at| &self.infos[at])
+    }
+}
+
 /// A reminder with its place (and the task when the block is one).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReminderRef {
@@ -833,6 +896,8 @@ pub(crate) struct IndexCaches {
     pub(crate) attachments: Option<Arc<Vec<SharedPath>>>,
     pub(crate) tags: Option<Arc<Vec<TagCount>>>,
     pub(crate) tasks: Option<Arc<Vec<TaskRef>>>,
+    /// [`VaultIndex::task_dependency_overview`]: dropped by every change of a note.
+    pub(crate) dependency_overview: Option<Arc<DependencyOverview>>,
     pub(crate) reminders: Option<Arc<Vec<ReminderRef>>>,
     pub(crate) journals: Option<Arc<Vec<JournalRef>>>,
     pub(crate) missing: Option<Arc<Vec<MissingPage>>>,
@@ -1109,6 +1174,8 @@ impl VaultIndex {
             .map(|e| self.unresolved_links_of(e))
             .unwrap_or_default();
         let c = self.cache.get_mut();
+        // The state of every task depends on the others: any change of a note may change it.
+        c.dependency_overview = None;
         if c.tags.is_some() && !same_tag_use(before, after) {
             c.tags = None;
         }
