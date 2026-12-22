@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { BrulionIcon } from '@/components';
+import { portalTarget } from '@/components/overlay/portalTarget';
+import { useAnchoredPosition } from '@/components/overlay/useAnchoredPosition';
 import { useI18n } from '@/i18n/useI18n';
 import type { PageDetail, TreeListResult } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { useLatestWins } from '@/utils/latestWins';
+import { OVERLAY_SELECTOR } from './domItems';
 import { NON_NOTE_FILE_RE, resolvePageByWikilink, wikiLinkPagePart } from './fuzzy';
+import { hasOpenPopup, onOverlayOpen } from './overlayStack';
 
 export interface LinkPreviewData {
   pageId: string;
@@ -22,6 +27,8 @@ interface CachedPreviewEntry {
 const HOVER_DELAY_MS = 250;
 const CLOSE_GRACE_MS = 120;
 const CACHE_TTL_MS = 30_000;
+/** The preview's size until it is measured (`.link-hover-preview` is 300 px wide). */
+const ESTIMATED_SIZE = { width: 300, height: 120 };
 
 const previewCache = new Map<string, CachedPreviewEntry>();
 
@@ -68,7 +75,9 @@ export interface LinkHoverPreviewProps {
 
 /**
  * Renders a clickable `[[Page]]` wiki-link button with a delayed (~250ms) hover preview popover
- * backed by an in-memory cache and `page.read` / `page.backlinks` RPC calls.
+ * backed by an in-memory cache and `page.read` / `page.backlinks` RPC calls. The preview is drawn
+ * out of the text column and inside the window, and gives way to everything else that opens: a menu or
+ * a dialog closes it, and none opens while a menu is open.
  */
 export function LinkHoverPreview({
   target,
@@ -93,6 +102,8 @@ export function LinkHoverPreview({
   const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
+  const anchorRef = useRef<HTMLSpanElement | null>(null);
+  const previewRef = useRef<HTMLSpanElement | null>(null);
   const previews = useLatestWins();
 
   const clearTimers = useCallback(() => {
@@ -120,6 +131,13 @@ export function LinkHoverPreview({
       clearTimers();
     };
   }, [clearTimers]);
+
+  const position = useAnchoredPosition(previewRef, { ref: anchorRef }, open, ESTIMATED_SIZE);
+
+  useEffect(() => {
+    if (!open) return;
+    return onOverlayOpen(closeImmediately);
+  }, [open, closeImmediately]);
 
   // Attach Escape handler synchronously on commit so Escape works immediately once visible.
   useLayoutEffect(() => {
@@ -198,6 +216,7 @@ export function LinkHoverPreview({
     if (open) return;
     openTimerRef.current = setTimeout(() => {
       openTimerRef.current = null;
+      if (hasOpenPopup() && !anchorRef.current?.closest(OVERLAY_SELECTOR)) return;
       void loadPreview();
     }, HOVER_DELAY_MS);
   };
@@ -215,11 +234,59 @@ export function LinkHoverPreview({
     }, CLOSE_GRACE_MS);
   };
 
+  const card = open ? (
+    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- the handler only keeps the click from reaching the editor line or card under it; it is not an action
+    <span
+      ref={previewRef}
+      role="tooltip"
+      className="link-hover-preview"
+      data-testid="link-hover-preview"
+      style={position ?? { left: -9999, top: -9999, visibility: 'hidden' }}
+      onClick={(e) => e.stopPropagation()}
+    >
+      {loading && !preview ? (
+        <span className="link-hover-preview__empty">{t('linkPreviewLoading')}</span>
+      ) : preview ? (
+        <>
+          <span className="link-hover-preview__head">
+            <BrulionIcon name="file-text" size={14} />
+            <span>{preview.title}</span>
+          </span>
+          <span className="link-hover-preview__meta">
+            <span className="link-hover-preview__backlinks">
+              <BrulionIcon name="link" size={12} />
+              <span>{tp('pageBacklinksCount', preview.backlinksCount)}</span>
+            </span>
+            {preview.tags.slice(0, 4).map((tag) => (
+              <span key={tag} className="link-hover-preview__tag">
+                #{tag}
+              </span>
+            ))}
+          </span>
+          {preview.lines.length > 0 ? (
+            <span className="link-hover-preview__lines">
+              {preview.lines.map((line, index) => (
+                <span key={index} className="link-hover-preview__line">
+                  {line}
+                </span>
+              ))}
+            </span>
+          ) : (
+            <span className="link-hover-preview__empty">{t('linkPreviewEmpty')}</span>
+          )}
+        </>
+      ) : null}
+    </span>
+  ) : null;
+  const host = card ? portalTarget(anchorRef.current) : null;
+
   return (
     <span
+      ref={anchorRef}
       className="inline-link-anchor"
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
+      onContextMenu={closeImmediately}
     >
       <button
         type="button"
@@ -234,48 +301,7 @@ export function LinkHoverPreview({
         {label || target}
       </button>
 
-      {open ? (
-        // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- the handler only keeps the click from reaching the editor line or card under it; it is not an action
-        <span
-          role="tooltip"
-          className="link-hover-preview"
-          data-testid="link-hover-preview"
-          onClick={(e) => e.stopPropagation()}
-        >
-          {loading && !preview ? (
-            <span className="link-hover-preview__empty">{t('linkPreviewLoading')}</span>
-          ) : preview ? (
-            <>
-              <span className="link-hover-preview__head">
-                <BrulionIcon name="file-text" size={14} />
-                <span>{preview.title}</span>
-              </span>
-              <span className="link-hover-preview__meta">
-                <span className="link-hover-preview__backlinks">
-                  <BrulionIcon name="link" size={12} />
-                  <span>{tp('pageBacklinksCount', preview.backlinksCount)}</span>
-                </span>
-                {preview.tags.slice(0, 4).map((tag) => (
-                  <span key={tag} className="link-hover-preview__tag">
-                    #{tag}
-                  </span>
-                ))}
-              </span>
-              {preview.lines.length > 0 ? (
-                <span className="link-hover-preview__lines">
-                  {preview.lines.map((line, index) => (
-                    <span key={index} className="link-hover-preview__line">
-                      {line}
-                    </span>
-                  ))}
-                </span>
-              ) : (
-                <span className="link-hover-preview__empty">{t('linkPreviewEmpty')}</span>
-              )}
-            </>
-          ) : null}
-        </span>
-      ) : null}
+      {card && host ? createPortal(card, host) : null}
     </span>
   );
 }

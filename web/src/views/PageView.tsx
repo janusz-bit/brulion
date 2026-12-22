@@ -3923,7 +3923,8 @@ export function PageView({
           </div>
         ) : null}
 
-        {(compact ? mobilePropsExpanded : desktopPropsVisible) ? (
+        {(compact ? mobilePropsExpanded : desktopPropsVisible) &&
+        (!isReading || page.properties.length > 0) ? (
         <div className="page-meta-row">
           <div className="page-props" data-testid="page-properties">
             {!isReading ? (

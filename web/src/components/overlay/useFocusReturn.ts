@@ -1,5 +1,28 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react';
 
+/**
+ * Where an overlay that opens while nothing has the focus was opened from: what the pointer pressed
+ * last (a key pressed since then forgets it), or what an overlay that has just closed could not give
+ * the focus back to (the notebook switcher opens the start screen, which makes the page under it
+ * inert before the switcher is gone).
+ */
+let openedFrom: WeakRef<Element> | null = null;
+
+if (typeof window !== 'undefined') {
+  const onPress = (event: Event) => {
+    openedFrom = event.target instanceof Element ? new WeakRef(event.target) : null;
+  };
+  window.addEventListener('pointerdown', onPress, true);
+  window.addEventListener('contextmenu', onPress, true);
+  window.addEventListener(
+    'keydown',
+    () => {
+      openedFrom = null;
+    },
+    true,
+  );
+}
+
 function isBlankFocus(el: Element | null): boolean {
   return el === null || el === document.body || el === document.documentElement;
 }
@@ -7,8 +30,8 @@ function isBlankFocus(el: Element | null): boolean {
 function pickReturnTarget(
   candidate: Element | null,
   surface: HTMLElement | null,
-): HTMLElement | null {
-  return candidate instanceof HTMLElement &&
+): Element | null {
+  return candidate?.isConnected &&
     !isBlankFocus(candidate) &&
     !surface?.contains(candidate)
     ? candidate
@@ -24,34 +47,44 @@ const FALLBACK_ROW_SELECTORS = [
   '[tabindex]:not([tabindex="-1"])',
 ] as const;
 
-function restoreFocusToTarget(target: HTMLElement): void {
-  target.focus();
-  if (!isBlankFocus(document.activeElement)) {
-    return;
-  }
-  // When a hover/edit-revealed opener (e.g. mobile `.block-actions-btn`) hides to `display: none`
-  // as its menu closes, fall back in selector-priority order to a visible focusable control in the
-  // same block row.
-  const row = target.closest('.block-row');
-  if (!row) return;
+/**
+ * Focuses the first control of the block row that can take the focus, in selector-priority order:
+ * for a target that is gone or hides as its menu closes (the row's editor, a hover-revealed
+ * `.block-actions-btn`) and for a press on the row's text, which cannot take the focus itself.
+ */
+function focusRow(row: Element | null, except: Element | null): boolean {
+  if (!row?.isConnected) return false;
   for (const selector of FALLBACK_ROW_SELECTORS) {
-    const candidates = row.querySelectorAll<HTMLElement>(selector);
-    for (const el of candidates) {
-      if (el === target) continue;
-      el.focus();
-      if (!isBlankFocus(document.activeElement)) {
-        return;
-      }
+    for (const el of row.querySelectorAll<HTMLElement>(selector)) {
+      if (el === except) continue;
+      el.focus({ preventScroll: true });
+      if (document.activeElement === el) return true;
     }
   }
+  return false;
+}
+
+const FOCUSABLE_ANCESTOR = 'button, a[href], input, textarea, select, [tabindex]';
+
+function restoreFocusToTarget(target: Element, row: Element | null): boolean {
+  if (target.isConnected && target instanceof HTMLElement) {
+    target.focus();
+    if (document.activeElement === target) return true;
+  }
+  if (focusRow(row, target)) return true;
+  const ancestor = target.isConnected ? target.closest<HTMLElement>(FOCUSABLE_ANCESTOR) : null;
+  ancestor?.focus({ preventScroll: true });
+  return ancestor !== null && document.activeElement === ancestor;
 }
 
 /**
  * Remembers where the focus was when an overlay opened and gives it back when the overlay closes
  * (or unmounts): to `returnFocusTo` when given (the right-clicked row of a context menu), else to
- * the element focused at open. The focus is given back only when that element is still in the
- * document and the focus is inside the overlay or nowhere (`body`) — a user who clicked elsewhere
- * keeps their new focus, and a trigger that was unmounted (a row scrolled away) is not refocused.
+ * the element focused at open, else (nothing had the focus, or the press took it away) to where it
+ * was opened from (`openedFrom`). A target that cannot take the focus or is gone by then (a block's
+ * editor closes as its menu takes the focus) hands it to its block row's first control. The focus is
+ * given back only while it is inside the overlay or nowhere (`body`) — a user who clicked elsewhere
+ * keeps their new focus, and a trigger that was unmounted with its row is not refocused.
  *
  * The pre-open `document.activeElement` is also snapshotted during render before React's
  * `commitMount` focuses any `<input autoFocus />` child inside the overlay.
@@ -63,7 +96,7 @@ export function useFocusReturn(
   surfaceRef: RefObject<HTMLElement | null>,
   returnFocusTo?: HTMLElement | null,
 ): void {
-  const returnRef = useRef<HTMLElement | null>(null);
+  const returnRef = useRef<Element | null>(null);
   const explicitRef = useRef<HTMLElement | null | undefined>(returnFocusTo);
   explicitRef.current = returnFocusTo;
 
@@ -97,7 +130,9 @@ export function useFocusReturn(
     returnRef.current =
       explicit ??
       pickReturnTarget(active, surface) ??
-      pickReturnTarget(preOpenActiveRef.current, surface);
+      pickReturnTarget(preOpenActiveRef.current, surface) ??
+      pickReturnTarget(openedFrom?.deref() ?? null, surface);
+    const row = returnRef.current?.closest('.block-row') ?? null;
 
     // Under React StrictMode's simulated unmount -> remount of initial effects, put focus back on
     // the autoFocused element inside `surface` that the simulated cleanup just blurred.
@@ -116,7 +151,7 @@ export function useFocusReturn(
     return () => {
       const target = returnRef.current;
       returnRef.current = null;
-      if (!target || !target.isConnected) return;
+      if (!target) return;
       const current = document.activeElement;
       const insideSurface =
         surface !== null && current instanceof HTMLElement && surface.contains(current);
@@ -129,7 +164,15 @@ export function useFocusReturn(
         insideSurface ||
         (current instanceof HTMLElement && !current.isConnected)
       ) {
-        restoreFocusToTarget(target);
+        if (!restoreFocusToTarget(target, row)) {
+          const place = target.isConnected ? target : row;
+          openedFrom = place?.isConnected ? new WeakRef(place) : null;
+          // The page may still be inert under a full-screen overlay: React takes the overlay out
+          // before it changes the elements that stay.
+          queueMicrotask(() => {
+            if (isBlankFocus(document.activeElement)) restoreFocusToTarget(target, row);
+          });
+        }
       }
     };
   }, [open, surfaceRef]);

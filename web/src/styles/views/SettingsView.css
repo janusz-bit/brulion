@@ -214,7 +214,7 @@
 .io-card select,
 .io-card textarea {
   background: var(--brulion-bg-sunken);
-  border: 1px solid var(--brulion-border-strong);
+  border: 1px solid var(--brulion-border-control);
 }
 .integration-subcard .b-field:focus,
 .integration-subcard select:focus,
@@ -471,8 +471,6 @@
   padding-right: 34px;
   min-height: 40px;
   border-radius: var(--brulion-radius-lg);
-  background: var(--brulion-bg-elevated);
-  border: 1px solid var(--brulion-border-subtle);
   font-size: var(--brulion-text-body);
 }
 .settings-search-clear {
@@ -2493,7 +2491,6 @@
   border-radius: var(--brulion-radius-md);
   background: var(--brulion-bg-sunken);
 }
-.m9b-form .b-field { background: var(--brulion-bg-elevated2); }
 .m9b-form__group { border: 0; margin: 0; padding: 0; min-width: 0; }
 .m9b-form__legend {
   padding: 0;

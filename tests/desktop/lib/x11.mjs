@@ -10,6 +10,12 @@ const OPCODE_GET_GEOMETRY = 14;
 const OPCODE_QUERY_POINTER = 38;
 const OPCODE_WARP_POINTER = 41;
 const OPCODE_GET_IMAGE = 73;
+const OPCODE_QUERY_EXTENSION = 98;
+const XTEST_FAKE_INPUT = 2;
+
+const EVENT_BUTTON_PRESS = 4;
+const EVENT_BUTTON_RELEASE = 5;
+const BUTTON_WHEEL_DOWN = 5;
 
 const EVENT_MAP_NOTIFY = 19;
 const CW_EVENT_MASK = 0x00000800;
@@ -454,6 +460,35 @@ export class X11Client {
     req.writeInt16LE(x, 20);
     req.writeInt16LE(y, 22);
     await this.#send(req, false);
+    await this.queryPointer();
+  }
+
+  /**
+   * Turns the mouse wheel down `clicks` notches where the pointer is, as a person's mouse would (the
+   * remote control's scrolling moves the content without it, and shows no overlay scrollbar).
+   */
+  async wheelDown(clicks) {
+    const name = Buffer.from('XTEST', 'ascii');
+    const query = Buffer.alloc(8 + pad4(name.length));
+    query[0] = OPCODE_QUERY_EXTENSION;
+    query.writeUInt16LE(query.length / 4, 2);
+    query.writeUInt16LE(name.length, 4);
+    name.copy(query, 8);
+    const reply = await this.#send(query, true);
+    if (reply[8] !== 1) {
+      throw new Error('The display has no XTEST extension');
+    }
+    for (let i = 0; i < clicks; i += 1) {
+      for (const event of [EVENT_BUTTON_PRESS, EVENT_BUTTON_RELEASE]) {
+        const req = Buffer.alloc(36);
+        req[0] = reply[9];
+        req[1] = XTEST_FAKE_INPUT;
+        req.writeUInt16LE(9, 2);
+        req[4] = event;
+        req[5] = BUTTON_WHEEL_DOWN;
+        this.#send(req, false);
+      }
+    }
     await this.queryPointer();
   }
 

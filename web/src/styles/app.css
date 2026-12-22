@@ -529,20 +529,25 @@ textarea,
   font-size: var(--brulion-text-body);
 }
 
-/* Fields */
+/* Fields: a sunken track whose edge is what an empty one is seen by, on the page as in a dialog or a
+   popover (DESIGN.md "Fields": 3:1 against each of them, in both themes). */
 .b-field {
   height: 34px;
   width: 100%;
   padding: 0 12px;
-  border: none;
+  border: 1px solid var(--brulion-border-control);
   border-radius: var(--brulion-radius-md);
-  background: var(--brulion-bg-elevated);
+  background: var(--brulion-bg-sunken);
   color: var(--brulion-fg);
   font-size: var(--brulion-text-body);
 }
 
 .b-field::placeholder {
   color: var(--brulion-fg-faint);
+}
+
+.b-field:focus {
+  border-color: var(--brulion-focus);
 }
 
 .b-field--capsule {
@@ -561,12 +566,28 @@ textarea,
   background: var(--brulion-scrim-modal);
 }
 
-/* WebKitGTK draws overlay scrollbars on top of fixed backdrops unless suppressed while a modal is open. */
-:root[data-modal-open='true'] .shell-sheet {
+/* WebKitGTK paints its overlay scrollbars after the whole page, over whatever lies on the scrolled
+   box, whatever the z-index or the layer. So while something is open only what is on top keeps its
+   scrollbars: a menu or a popover its own, else the dialog (the image view is one) its own. The
+   attribute stands only where the scrollbars take no room (`installNativeAppFeel`), so nothing moves.
+   A new hand-written popover class belongs in both lists; `Popover` and `Menu` are in them. */
+:root[data-overlay-scrollbars='true']:has(
+    :is([role='menu'], .b-popover, .eo-popover, .m10a-popover, .rbv-popover, .suite-popover,
+    .notif-popover, .t3-composer-popover, .t3-branch-popover, .agents-unified-model__popover,
+    .io-target__popover, .acp-target__menu, .editor-autocomplete, .link-hover-preview)
+      :not([data-placement='inline'])
+  )
+  *:not(
+    :is([role='menu'], .b-popover, .eo-popover, .m10a-popover, .rbv-popover, .suite-popover,
+    .notif-popover, .t3-composer-popover, .t3-branch-popover, .agents-unified-model__popover,
+    .io-target__popover, .acp-target__menu, .editor-autocomplete, .link-hover-preview),
+    :is([role='menu'], .b-popover, .eo-popover, .m10a-popover, .rbv-popover, .suite-popover,
+    .notif-popover, .t3-composer-popover, .t3-branch-popover, .agents-unified-model__popover,
+    .io-target__popover, .acp-target__menu, .editor-autocomplete, .link-hover-preview) *
+  ),
+:root[data-overlay-scrollbars='true']:has([aria-modal='true'])
+  *:not([aria-modal='true'], [aria-modal='true'] *) {
   scrollbar-width: none;
-}
-:root[data-modal-open='true'] .shell-sheet::-webkit-scrollbar {
-  display: none;
 }
 
 input[type='checkbox'],
@@ -586,14 +607,13 @@ input[type='radio'] {
   overflow: hidden;
 }
 
-/* Fields inside a modal: the modal's surface is the elevated one a plain field is painted with,
-   so a field there is a sunken well with a border. Kept at low specificity and early in the file,
+/* Fields inside a modal: a field without a class looks like `.b-field` there. Kept at low specificity and early in the file,
    so a dialog's own field rules still win. */
 .b-modal .b-field,
 .b-modal input:not([class]):not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not([type='file']),
 .b-modal select:not([class]),
 .b-modal textarea:not([class]) {
-  border: 1px solid var(--brulion-border-strong);
+  border: 1px solid var(--brulion-border-control);
   border-radius: var(--brulion-radius-md);
   background: var(--brulion-bg-sunken);
   color: var(--brulion-fg);
@@ -613,13 +633,6 @@ input[type='radio'] {
   padding: 8px 12px;
   line-height: 1.45;
   resize: vertical;
-}
-
-.b-modal .b-field:hover,
-.b-modal input:not([class]):hover,
-.b-modal select:not([class]):hover,
-.b-modal textarea:not([class]):hover {
-  border-color: var(--brulion-border-control);
 }
 
 .b-modal .b-field:focus,
@@ -3858,7 +3871,7 @@ input[type='checkbox'].b-switch:focus-visible {
 .io-card select,
 .io-card textarea {
   background: var(--brulion-bg-sunken);
-  border: 1px solid var(--brulion-border-strong);
+  border: 1px solid var(--brulion-border-control);
 }
 
 .settings-sync-config .b-field:focus,
@@ -5598,7 +5611,6 @@ input[type='checkbox'].b-switch:focus-visible {
 .lock-form__input {
   padding-right: 40px;
   height: 40px;
-  background: var(--brulion-bg-elevated);
 }
 
 .lock-form__input--error {
