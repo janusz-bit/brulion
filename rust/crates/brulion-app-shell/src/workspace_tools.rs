@@ -1,7 +1,8 @@
 //! Workspace tools & services for Phase 9 Milestones 3 & 4:
 //! - JSON Canvas (`canvas.read`, `canvas.save`) backed by `brulion-canvas` + `VaultFs`
 //! - Sync conflicts (`conflicts.list`, `conflicts.resolve`) over real conflict sibling files
-//! - Global search & replace (`replace.preview`, `replace.apply`) backed by `fancy-regex` + `Vault`
+//! - Global search & replace (`replace.preview`, `replace.apply`, `replace.undo`) backed by
+//!   `fancy-regex` + `Vault`
 //! - Attachments gallery (`attachments.list`) backed by `VaultIndex::attachments` & `backlinks`
 //! - Vault encryption detection & app lock helpers (`lock.*`)
 //! - Live notification center (`notifications.list`, `notifications.markAllRead`)
@@ -19,7 +20,10 @@ use brulion_index::VaultIndex;
 use brulion_markdown::{
     find_encrypted_fragments, is_encrypted_note_path, join_versions, may_contain_encrypted,
 };
-use brulion_notebook::is_replaceable_note;
+use brulion_notebook::{
+    ReplaceStatus, ReplacedFile, UndoReplaceStatus, is_replaceable_note, replaceable_text,
+    rewrite_note, undo_replaced_file,
+};
 use brulion_qtjson::{JsonString, Value as QtJsonValue};
 use brulion_reminders::{local, upcoming_notifications};
 use brulion_sync::conflicts::parse_brulion_conflict;
@@ -43,10 +47,9 @@ use crate::protocol::{
     CanvasSaveParams, CanvasSummaryDto, ConflictEntry, ConflictHunkDto, ConflictHunkKind,
     ConflictResolutionChoice, ConflictsListResult, ConflictsResolveParams, ConflictsResolveResult,
     DestinationKind, NavigateTarget, NotificationItem, NotificationKind, NotificationsListResult,
-    ReplaceApplyParams, ReplaceApplyResult, ReplaceFileMatch, ReplacePreviewParams,
-    ReplacePreviewResult, ReplaceSample, RpcError, UiLanguage,
+    ReplaceApplyParams, ReplaceApplyResult, ReplaceFileMatch, ReplacePageRef, ReplacePreviewParams,
+    ReplacePreviewResult, ReplaceSample, ReplaceUndoResult, RpcError, UiLanguage,
 };
-use crate::unwritten::read_utf8_for_edit;
 use crate::vault_ops::{ViewContext, format_updated_at, sync_vault_events};
 
 const CANVAS_TITLE_PREFIX: &str = "shell/canvas/title/";
@@ -867,13 +870,19 @@ pub fn is_any_conflict_copy(path: &str) -> bool {
     paths::is_conflict_copy(path) || parse_conflict_copy(path).is_some()
 }
 
-/// Count real conflict sibling files in `vault` (including the copies of `.brulion/comments/`,
-/// `.brulion/config.json` and `.brulion/chats/`).
-pub fn count_conflict_copies(vault: &mut Vault) -> usize {
+/// Every conflict sibling file in `vault` (including the copies of `.brulion/comments/`,
+/// `.brulion/config.json` and `.brulion/chats/`) with the file it belongs to.
+pub(crate) fn conflict_copies(vault: &mut Vault) -> Vec<(String, String)> {
     conflict_candidate_files(vault)
-        .iter()
-        .filter(|f| parse_conflict_copy(&f.path).is_some())
-        .count()
+        .into_iter()
+        .filter_map(|f| parse_conflict_copy(&f.path))
+        .map(|desc| (desc.conflict_path, desc.original_path))
+        .collect()
+}
+
+/// Count real conflict sibling files in `vault` ([`conflict_copies`]).
+pub fn count_conflict_copies(vault: &mut Vault) -> usize {
+    conflict_copies(vault).len()
 }
 
 /// List all detected sync conflict sibling files in `vault` (including the copies of
@@ -1461,7 +1470,35 @@ fn truncate_preview(text: &str) -> String {
     }
 }
 
-// ---- Global Search & Replace (`replace.preview`, `replace.apply`) -------------------------------
+// ---- Global Search & Replace (`replace.preview`, `replace.apply`, `replace.undo`) ----------------
+
+/// What the last `replace.apply` wrote, for `replace.undo`: the notes' texts before and after, in
+/// memory only — until the next replace, another notebook or the end of the app — never on the
+/// disk (each replaced text is in the pages' version history besides).
+pub(crate) struct ReplaceUndo {
+    token: String,
+    files: Vec<ReplacedFile>,
+}
+
+impl ReplaceUndo {
+    pub(crate) fn new(token: String, files: Vec<ReplacedFile>) -> Self {
+        Self { token, files }
+    }
+
+    pub(crate) fn token(&self) -> &str {
+        &self.token
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.files.is_empty()
+    }
+
+    /// Forgets the text of a note that was encrypted since.
+    pub(crate) fn forget(&mut self, path: &str) {
+        let path = paths::normalize(path.trim());
+        self.files.retain(|file| file.path != path);
+    }
+}
 
 /// Scan all replaceable Markdown notes in `vault` and return a preview of every match without
 /// modifying any file. Returns a structured `RpcError` on invalid regular expressions.
@@ -1479,56 +1516,25 @@ pub fn preview_replace(
         });
     };
 
-    let mut md_files = vault.markdown_files();
-    md_files.sort_by(|a, b| a.path.cmp(&b.path));
-
     let mut total_matches = 0usize;
     let mut files = Vec::new();
 
-    for stat in md_files {
-        let path = &stat.path;
-        if !is_replaceable_note(path) || is_any_conflict_copy(path) {
-            continue;
-        }
+    for path in replaceable_notes(vault) {
+        let read = Vault::read_detached(vault.fs().as_ref(), &path, &vault.absolute_path(&path));
         // A note that cannot be read or is not UTF-8 is passed by (it would be saved with U+FFFD
         // in place of its letters), the same in the preview as in the apply.
-        let Ok(Some(content)) = read_utf8_for_edit(vault, path) else {
+        let Some(content) = replaceable_text(&read) else {
             continue;
         };
-
-        let lines = split_lines(&content);
-        let mut file_matches = 0usize;
-        let mut samples = Vec::new();
-
-        for (idx, line) in lines.iter().enumerate() {
-            if idx + 1 == lines.len() && line.text.is_empty() && line.eol.is_none() {
-                continue;
-            }
-            let (count, after) = replace_in_line(line.text, &re, &params.replace, use_regex)?;
-            if count > 0 {
-                file_matches += count;
-                if samples.len() < MAX_REPLACE_SAMPLES_PER_FILE {
-                    samples.push(ReplaceSample {
-                        line: idx + 1,
-                        before: line.text.to_string(),
-                        after,
-                    });
-                }
-            }
-        }
-
-        if file_matches > 0 {
-            total_matches += file_matches;
-            let page_title = index
-                .note(path)
-                .map(|n| n.title.clone())
-                .filter(|t| !t.is_empty())
-                .unwrap_or_else(|| paths::page_title(path).to_string());
+        let found = replace_in_note(content, &re, &params.replace, use_regex)?;
+        if found.count > 0 {
+            total_matches += found.count;
             files.push(ReplaceFileMatch {
-                page_id: path.clone(),
-                page_title,
-                count: file_matches,
-                samples,
+                page_title: replaced_page_title(index, &path),
+                page_id: path,
+                count: found.count,
+                hash: read.hash.clone(),
+                samples: found.samples,
             });
         }
     }
@@ -1540,87 +1546,208 @@ pub fn preview_replace(
 }
 
 /// Apply search-and-replace across all replaceable Markdown pages (or only `params.page_ids`),
-/// writing changes through `vault`, syncing `VaultIndex` + full-text search, and refreshing open
-/// editor sessions.
+/// each file compare-and-swap ([`rewrite_note`]), syncing `VaultIndex` + full-text search and
+/// refreshing open editor sessions. A page that changed since the preview
+/// (`params.expected_hashes`) or cannot be written is left alone and named; the others are still
+/// replaced. Gives what was written, for [`undo_replace`].
 pub fn apply_replace(
     vault: &mut Vault,
     index: &mut VaultIndex,
     sessions: &mut HashMap<String, PageEditorSession>,
     params: &ReplaceApplyParams,
-) -> Result<ReplaceApplyResult, RpcError> {
+) -> Result<(ReplaceApplyResult, Vec<ReplacedFile>), RpcError> {
+    let mut result = ReplaceApplyResult {
+        replaced_count: 0,
+        modified_pages: 0,
+        changed: Vec::new(),
+        failed: Vec::new(),
+        undo_token: None,
+    };
+    let mut written = Vec::new();
     let case_sensitive = params.case_sensitive.unwrap_or(false);
     let use_regex = params.regex.unwrap_or(false);
     let Some(re) = compile_replace_regex(&params.find, case_sensitive, use_regex)? else {
-        return Ok(ReplaceApplyResult {
-            replaced_count: 0,
-            modified_pages: 0,
-        });
+        return Ok((result, written));
     };
 
-    let allowed: Option<HashSet<String>> = params.page_ids.as_ref().map(|ids| {
+    let hashes: HashMap<String, &str> = params
+        .expected_hashes
+        .iter()
+        .flatten()
+        .map(|(id, hash)| (paths::normalize(id.trim()), hash.as_str()))
+        .collect();
+    let chosen: Option<BTreeSet<String>> = params.page_ids.as_ref().map(|ids| {
         ids.iter()
             .map(|id| paths::normalize(id.trim()))
             .filter(|id| !id.is_empty())
             .collect()
     });
 
-    let mut md_files = vault.markdown_files();
-    md_files.sort_by(|a, b| a.path.cmp(&b.path));
-
-    let mut replaced_count = 0usize;
-    let mut modified_pages = 0usize;
-
-    for stat in md_files {
-        let path = &stat.path;
-        if !is_replaceable_note(path) || is_any_conflict_copy(path) {
-            continue;
-        }
-        if let Some(filter) = &allowed
-            && !filter.contains(path)
-        {
-            continue;
-        }
-        // A note that cannot be read or is not UTF-8 is passed by (it would be saved with U+FFFD
-        // in place of its letters), the same in the preview as in the apply.
-        let Ok(Some(content)) = read_utf8_for_edit(vault, path) else {
-            continue;
-        };
-
-        let lines = split_lines(&content);
-        let mut rebuilt = String::with_capacity(content.len());
-        let mut file_hits = 0usize;
-
-        for (idx, line) in lines.iter().enumerate() {
-            if idx + 1 == lines.len() && line.text.is_empty() && line.eol.is_none() {
-                continue;
+    let mut notes = replaceable_notes(vault);
+    if let Some(chosen) = &chosen {
+        notes.retain(|path| chosen.contains(path));
+        // A page asked for that is no longer there (or is no note the replace may touch).
+        for path in chosen {
+            if notes.binary_search(path).is_err() {
+                let page = replaced_page(index, path);
+                if hashes.contains_key(path) {
+                    result.changed.push(page);
+                } else {
+                    result.failed.push(page);
+                }
             }
-            let (count, after) = replace_in_line(line.text, &re, &params.replace, use_regex)?;
-            file_hits += count;
-            rebuilt.push_str(&after);
-            rebuilt.push_str(line.eol.as_str());
-        }
-
-        if file_hits > 0 {
-            if !vault.write_text(path, &rebuilt, ChangeSource::User) {
-                return Err(RpcError::io(vault.error_string().to_string()));
-            }
-            if let Some(session) = sessions.get_mut(path) {
-                session.sync_from_source(&rebuilt);
-            }
-            replaced_count += file_hits;
-            modified_pages += 1;
         }
     }
 
-    if modified_pages > 0 {
-        sync_vault_events(vault, index);
+    for path in notes {
+        let planned = hashes.get(&path).copied();
+        let mut wrong = None;
+        let file =
+            rewrite_note(
+                vault,
+                &path,
+                planned,
+                ChangeSource::User,
+                |text| match replace_in_note(text, &re, &params.replace, use_regex) {
+                    Ok(found) => (found.count, found.text),
+                    Err(error) => {
+                        wrong = Some(error);
+                        (0, String::new())
+                    }
+                },
+            );
+        match file.status {
+            _ if wrong.is_some() => result.failed.push(replaced_page(index, &path)),
+            ReplaceStatus::Changed => result.changed.push(replaced_page(index, &path)),
+            // One nobody asked for by name is passed by, as in the preview — unless it was a note
+            // with something to replace that could not be written.
+            ReplaceStatus::Failed if chosen.is_some() || !file.before.is_empty() => {
+                result.failed.push(replaced_page(index, &path));
+            }
+            ReplaceStatus::Failed => {}
+            ReplaceStatus::Written if file.replaced == 0 => {}
+            ReplaceStatus::Written => {
+                if let Some(session) = sessions.get_mut(&path) {
+                    session.sync_from_source(&file.after);
+                }
+                result.replaced_count += file.replaced;
+                result.modified_pages += 1;
+                written.push(file);
+            }
+        }
+    }
+
+    // Also what a refused write found out about a file is taken in.
+    sync_vault_events(vault, index);
+    if !written.is_empty() {
         index.flush_search();
     }
+    Ok((result, written))
+}
 
-    Ok(ReplaceApplyResult {
-        replaced_count,
-        modified_pages,
-    })
+/// Put back what [`apply_replace`] wrote, only in the files that still hold it. The others are
+/// left alone and named; those that could not be written stay in `undo` for another try.
+pub(crate) fn undo_replace(
+    vault: &mut Vault,
+    index: &mut VaultIndex,
+    sessions: &mut HashMap<String, PageEditorSession>,
+    undo: &mut ReplaceUndo,
+) -> ReplaceUndoResult {
+    let mut result = ReplaceUndoResult {
+        restored_pages: 0,
+        changed: Vec::new(),
+        failed: Vec::new(),
+    };
+    for file in std::mem::take(&mut undo.files) {
+        match undo_replaced_file(vault, &file, ChangeSource::User) {
+            UndoReplaceStatus::Restored => {
+                if let Some(session) = sessions.get_mut(&file.path) {
+                    session.sync_from_source(&file.before);
+                }
+                result.restored_pages += 1;
+            }
+            UndoReplaceStatus::Changed => result.changed.push(replaced_page(index, &file.path)),
+            UndoReplaceStatus::Failed => {
+                result.failed.push(replaced_page(index, &file.path));
+                undo.files.push(file);
+            }
+        }
+    }
+    sync_vault_events(vault, index);
+    if result.restored_pages > 0 {
+        index.flush_search();
+    }
+    result
+}
+
+/// The notes a replace looks through, sorted by path.
+fn replaceable_notes(vault: &Vault) -> Vec<String> {
+    let mut notes: Vec<String> = vault
+        .markdown_files()
+        .into_iter()
+        .map(|stat| stat.path)
+        .filter(|path| is_replaceable_note(path) && !is_any_conflict_copy(path))
+        .collect();
+    notes.sort();
+    notes
+}
+
+fn replaced_page_title(index: &VaultIndex, path: &str) -> String {
+    index
+        .note(path)
+        .map(|n| n.title.clone())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| paths::page_title(path).to_string())
+}
+
+fn replaced_page(index: &VaultIndex, path: &str) -> ReplacePageRef {
+    ReplacePageRef {
+        page_id: path.to_string(),
+        page_title: replaced_page_title(index, path),
+    }
+}
+
+/// A note's text with every match replaced.
+struct ReplacedNote {
+    count: usize,
+    text: String,
+    /// The first lines that change.
+    samples: Vec<ReplaceSample>,
+}
+
+/// Every match in `content` replaced, line by line. The ciphertext of an encrypted fragment
+/// (`%%🔐…🔐%%`) is no text to search: a letter changed in it would lose what it hides for good.
+fn replace_in_note(
+    content: &str,
+    re: &Regex,
+    replacement: &str,
+    use_regex: bool,
+) -> Result<ReplacedNote, RpcError> {
+    let lines = split_lines(content);
+    let mut out = ReplacedNote {
+        count: 0,
+        text: String::with_capacity(content.len()),
+        samples: Vec::new(),
+    };
+    for (idx, line) in lines.iter().enumerate() {
+        if idx + 1 == lines.len() && line.text.is_empty() && line.eol.is_none() {
+            continue;
+        }
+        let (count, after) = replace_in_line(line.text, re, replacement, use_regex)?;
+        out.text.push_str(&after);
+        out.text.push_str(line.eol.as_str());
+        if count > 0 {
+            out.count += count;
+            if out.samples.len() < MAX_REPLACE_SAMPLES_PER_FILE {
+                out.samples.push(ReplaceSample {
+                    line: idx + 1,
+                    before: line.text.to_string(),
+                    after,
+                });
+            }
+        }
+    }
+    Ok(out)
 }
 
 fn compile_replace_regex(
@@ -1657,6 +1784,7 @@ fn replace_in_line(
     let mut out = String::new();
     let mut last = 0usize;
     let mut count = 0usize;
+    let encrypted = find_encrypted_fragments(line);
 
     for caps_res in re.captures_iter(line) {
         let caps = caps_res
@@ -1665,6 +1793,12 @@ fn replace_in_line(
             continue;
         };
         if m.start() < last || (m.start() == m.end() && !expand_captures) {
+            continue;
+        }
+        if encrypted
+            .iter()
+            .any(|span| m.start() < span.to && m.end() > span.from)
+        {
             continue;
         }
         out.push_str(&line[last..m.start()]);

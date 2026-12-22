@@ -718,6 +718,57 @@ fn conflict_list_and_resolve_supports_all_choices_and_dry_run() {
     assert_eq!(r4.value("result").get("remaining").to_integer(), 0);
 }
 
+#[test]
+fn conflict_resolve_both_keeps_one_frontmatter_and_refuses_what_cannot_be_joined() {
+    let sb = Sandbox::new("conflicts-both");
+    sb.write(
+        "Remont.md",
+        "---\ntags: [dom]\nstatus: otwarte\n---\nKupić farbę.\n",
+    );
+    let copy = "Remont.sync-conflict-20261014-102000-ABCDEFG.md";
+    sb.write(
+        copy,
+        "---\ntags: [łazienka]\nstatus: w toku\ntermin: 2027-01-10\n---\nZadzwonić.\n",
+    );
+    let expected = concat!(
+        "---\ntags: [dom, łazienka]\nstatus: otwarte\ntermin: 2027-01-10\n---\nKupić farbę.\n",
+        "\n---\n\n```yaml\nstatus: w toku\n```\n\nZadzwonić.\n",
+    );
+    let (code, dry) = sb.run(&["--dry-run", "conflict", "resolve", copy, "--choice", "both"]);
+    assert_eq!(code, 0, "{dry:?}");
+    let diff = format!("{:?}", dry.value("result").get("diff"));
+    assert!(diff.contains("+termin: 2027-01-10"), "{diff}");
+    let (code, done) = sb.run(&["conflict", "resolve", copy, "--choice", "both"]);
+    assert_eq!(code, 0, "{done:?}");
+    assert_eq!(sb.read("Remont.md"), expected);
+
+    // Two canvases, or a text that is not UTF-8, are no one file: nothing is written.
+    let canvas = "{\"nodes\":[],\"edges\":[]}\n";
+    let other = "{\"nodes\":[{\"id\":\"a\",\"type\":\"text\",\"text\":\"ż\",\"x\":0,\"y\":0,\"width\":9,\"height\":9}],\"edges\":[]}\n";
+    let canvas_copy = "Tablica.sync-conflict-20261014-102000-ABCDEFG.canvas";
+    sb.write("Tablica.canvas", canvas);
+    sb.write(canvas_copy, other);
+    let (code, refused) = sb.run(&["conflict", "resolve", canvas_copy, "--choice", "both"]);
+    assert_eq!(code, 4, "{refused:?}");
+    assert_eq!(sb.read("Tablica.canvas"), canvas);
+    assert!(sb.exists(canvas_copy));
+
+    let cp1250: &[u8] = b"\xaf\xf3\xb3w\r\n";
+    let foreign = "Zoo.sync-conflict-20261014-102000-ABCDEFG.md";
+    sb.write("Zoo.md", "Żółw\n");
+    sb.write_bytes(foreign, cp1250);
+    let (code, refused) = sb.run(&["conflict", "resolve", foreign, "--choice", "both"]);
+    assert_eq!(code, 4, "{refused:?}");
+    assert_eq!(sb.read("Zoo.md"), "Żółw\n");
+    let (code, taken) = sb.run(&["conflict", "resolve", foreign, "--choice", "remote"]);
+    assert_eq!(code, 0, "{taken:?}");
+    assert_eq!(
+        fs::read(sb.vault.join("Zoo.md")).expect("Zoo.md"),
+        cp1250,
+        "the copy's own bytes"
+    );
+}
+
 // ---- 6. Templates: list & apply -----------------------------------------------------------------
 
 #[test]

@@ -4361,6 +4361,8 @@ pub struct ReplaceFileMatch {
     pub page_id: String,
     pub page_title: String,
     pub count: usize,
+    /// The file as previewed, for [`ReplaceApplyParams::expected_hashes`].
+    pub hash: String,
     pub samples: Vec<ReplaceSample>,
 }
 
@@ -4396,6 +4398,19 @@ pub struct ReplaceApplyParams {
     pub regex: Option<bool>,
     #[serde(default)]
     pub page_ids: Option<Vec<String>>,
+    /// `hash` of `replace.preview` by page: a page whose file holds something else by now is left
+    /// alone and named in [`ReplaceApplyResult::changed`].
+    #[serde(default)]
+    pub expected_hashes: Option<BTreeMap<String, String>>,
+}
+
+/// A page a replace, or its undo, left as it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ReplacePageRef {
+    pub page_id: String,
+    pub page_title: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -4404,6 +4419,32 @@ pub struct ReplaceApplyParams {
 pub struct ReplaceApplyResult {
     pub replaced_count: usize,
     pub modified_pages: usize,
+    /// Left alone: changed or gone since the preview.
+    pub changed: Vec<ReplacePageRef>,
+    /// Left alone: could not be read as UTF-8 text or written.
+    pub failed: Vec<ReplacePageRef>,
+    /// What `replace.undo` takes; `None` when nothing was written.
+    #[serde(default)]
+    pub undo_token: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ReplaceUndoParams {
+    /// [`ReplaceApplyResult::undo_token`] of the last replace.
+    pub token: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ReplaceUndoResult {
+    pub restored_pages: usize,
+    /// Left alone: they no longer hold what the replace wrote.
+    pub changed: Vec<ReplacePageRef>,
+    /// Could not be written; the same token tries these again.
+    pub failed: Vec<ReplacePageRef>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

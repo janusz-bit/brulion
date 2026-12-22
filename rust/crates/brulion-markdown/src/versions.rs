@@ -339,9 +339,8 @@ impl<'a> Merge<'a> {
                 return;
             }
         }
-        let said = my_value == value
-            || is_empty(value)
-            || self.unite(mine, my_value, value, &my_comments);
+        let said =
+            my_value == value || is_empty(value) || self.unite(mine, my_value, value, &my_comments);
         let new_comment = theirs
             .comments(entry)
             .iter()
@@ -365,12 +364,7 @@ impl<'a> Merge<'a> {
         };
         let eol = doc[entry.last - 1].eol.as_str();
         let text: String = lines.iter().map(|l| format!("{l}{eol}")).collect();
-        self.header = rebuild_lines(
-            &doc,
-            std::slice::from_ref(&entry),
-            Some(entry.first),
-            &text,
-        );
+        self.header = rebuild_lines(&doc, std::slice::from_ref(&entry), Some(entry.first), &text);
         true
     }
 
@@ -499,7 +493,10 @@ fn same_text(a: &str, b: &str) -> bool {
     let lines = |s: &str| -> Vec<String> {
         let all: Vec<String> = split_lines(s).iter().map(|l| l.text.to_owned()).collect();
         let first = all.iter().position(|l| !is_blank(l)).unwrap_or(all.len());
-        let last = all.iter().rposition(|l| !is_blank(l)).map_or(first, |i| i + 1);
+        let last = all
+            .iter()
+            .rposition(|l| !is_blank(l))
+            .map_or(first, |i| i + 1);
         all[first..last].to_vec()
     };
     lines(a) == lines(b)
@@ -631,5 +628,4 @@ mod tests {
             "`````yaml\r\na: '````'\r\n`````\r\n"
         );
     }
-
 }

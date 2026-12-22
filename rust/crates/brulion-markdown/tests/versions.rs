@@ -183,7 +183,9 @@ fn both_versions_are_kept_in_one_note() {
     for (what, ours, theirs, expected) in CASES {
         let out = merge_note_versions(ours, theirs);
         if out != *expected {
-            wrong.push(format!("{what}:\n  got      {out:?}\n  expected {expected:?}"));
+            wrong.push(format!(
+                "{what}:\n  got      {out:?}\n  expected {expected:?}"
+            ));
         }
         if let Err(lost) = nothing_lost(ours, theirs, &out) {
             wrong.push(format!("{what}: {lost}"));

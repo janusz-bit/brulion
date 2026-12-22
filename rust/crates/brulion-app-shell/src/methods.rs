@@ -183,6 +183,7 @@ rpc_methods! {
     "conflicts.resolve" => ConflictsResolve(ConflictsResolveParams) -> ConflictsResolveResult;
     "replace.preview" => ReplacePreview(ReplacePreviewParams) -> ReplacePreviewResult;
     "replace.apply" => ReplaceApply(ReplaceApplyParams) -> ReplaceApplyResult;
+    "replace.undo" => ReplaceUndo(ReplaceUndoParams) -> ReplaceUndoResult;
     "attachments.list" => AttachmentsList(AttachmentsListParams) -> AttachmentsListResult;
     "lock.status" => LockStatus(NoParams) -> LockStatus;
     "lock.unlock" => LockUnlock(LockUnlockParams) -> LockUnlockResult;

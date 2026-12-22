@@ -211,6 +211,12 @@ fn kind_of(read: &DetachedRead) -> ReadKind {
     }
 }
 
+/// The text of a file as read when it is a note the replace may write ([`ReadKind::Note`]); its
+/// bytes' hash (`DetachedRead::hash`) is what [`rewrite_note`] takes as `planned`.
+pub fn replaceable_text(read: &DetachedRead) -> Option<&str> {
+    (kind_of(read) == ReadKind::Note).then_some(&*read.text)
+}
+
 /// The hits of `text` with their contexts, the first `preview_hits` of them (pure).
 pub fn plan_file(
     path: &str,
@@ -337,6 +343,63 @@ fn with_history_reason<T>(vault: &mut Vault, f: impl FnOnce(&mut Vault) -> T) ->
     out
 }
 
+/// One note rewritten by `change`, which gives how many places of its text it changed and the new
+/// text: read from the disk, refused ([`ReplaceStatus::Changed`]) when `planned` names other bytes
+/// than it holds ([`ReplaceFile::hash`]; `None`: whatever it holds now) or when it changes before
+/// the write, written with the History reason "replace". What is no note the replace may write
+/// (not UTF-8, too large, unreadable) is [`ReplaceStatus::Failed`]. Nothing changed, or the same
+/// text, writes nothing (Written, replaced 0).
+pub fn rewrite_note(
+    vault: &mut Vault,
+    path: &str,
+    planned: Option<&str>,
+    source: ChangeSource,
+    change: impl FnOnce(&str) -> (usize, String),
+) -> ReplacedFile {
+    let mut out = ReplacedFile {
+        path: path.to_owned(),
+        ..ReplacedFile::default()
+    };
+    let absolute = vault.absolute_path(path);
+    let fs = vault.fs();
+    let read = Vault::read_detached(fs.as_ref(), path, &absolute);
+    if !read.ok || planned.is_some_and(|hash| read.hash != hash) {
+        // Unreadable but there: failed; gone or not the bytes planned: changed.
+        let there = fs.metadata(&absolute).is_some_and(|m| m.exists());
+        out.status = if !read.ok && there {
+            ReplaceStatus::Failed
+        } else {
+            ReplaceStatus::Changed
+        };
+        return out;
+    }
+    if kind_of(&read) != ReadKind::Note {
+        out.status = ReplaceStatus::Failed;
+        return out;
+    }
+    let (replaced, after) = change(&read.text);
+    out.status = ReplaceStatus::Written;
+    // The same text: nothing written, nothing to undo.
+    if replaced == 0 || *after == *read.text {
+        return out;
+    }
+    out.replaced = replaced;
+    out.before = read.text.to_string();
+    out.after = after;
+    let written = with_history_reason(vault, |v| {
+        v.write_text_if_unchanged(path, &out.after, &out.before, source)
+    });
+    if written != WriteOutcome::Written {
+        out.status = if written == WriteOutcome::Changed {
+            ReplaceStatus::Changed
+        } else {
+            ReplaceStatus::Failed
+        };
+        out.replaced = 0;
+    }
+    out
+}
+
 /// One file of a plan (see the module's comment): nothing written unless its bytes are the
 /// planned ones. An excluded hit stays as it is; nothing left to replace, or the same text,
 /// writes nothing (Written, replaced 0).
@@ -348,54 +411,17 @@ pub fn apply_to_file(
     excluded: &HashSet<usize>,
     source: ChangeSource,
 ) -> ReplacedFile {
-    let mut out = ReplacedFile {
-        path: file.path.clone(),
-        ..ReplacedFile::default()
-    };
-    let absolute = vault.absolute_path(&file.path);
-    let fs = vault.fs();
-    let read = Vault::read_detached(fs.as_ref(), &file.path, &absolute);
-    if !read.ok || read.hash != file.hash {
-        // Unreadable but there: failed; gone or not the bytes planned: changed.
-        let there = fs.metadata(&absolute).is_some_and(|m| m.exists());
-        out.status = if !read.ok && there {
-            ReplaceStatus::Failed
-        } else {
-            ReplaceStatus::Changed
-        };
-        return out;
-    }
-    let ranges = find_matches(&read.text, &plan.query, plan.options, None);
-    let chosen: Vec<Range<usize>> = ranges
-        .into_iter()
-        .enumerate()
-        .filter(|(i, _)| !excluded.contains(i))
-        .map(|(_, r)| r)
-        .collect();
-    out.status = ReplaceStatus::Written;
-    out.replaced = chosen.len();
-    if chosen.is_empty() {
-        return out;
-    }
-    let after = replace_matches(&read.text, &chosen, replacement);
-    if *after == *read.text {
-        out.replaced = 0; // the same text: nothing written, nothing to undo
-        return out;
-    }
-    out.before = read.text.to_string();
-    out.after = after;
-    let written = with_history_reason(vault, |v| {
-        v.write_text_if_unchanged(&file.path, &out.after, &out.before, source)
-    });
-    if written != WriteOutcome::Written {
-        out.status = if written == WriteOutcome::Changed {
-            ReplaceStatus::Changed
-        } else {
-            ReplaceStatus::Failed
-        };
-        out.replaced = 0;
-    }
-    out
+    rewrite_note(vault, &file.path, Some(&file.hash), source, |text| {
+        let ranges = find_matches(text, &plan.query, plan.options, None);
+        let chosen: Vec<Range<usize>> = ranges
+            .into_iter()
+            .enumerate()
+            .filter(|(i, _)| !excluded.contains(i))
+            .map(|(_, r)| r)
+            .collect();
+        let after = replace_matches(text, &chosen, replacement);
+        (chosen.len(), after)
+    })
 }
 
 /// [`apply_to_file`] for each file of `choices` that the plan has.

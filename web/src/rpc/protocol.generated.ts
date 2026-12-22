@@ -3550,6 +3550,11 @@ export interface RemindersSnoozeResult {
 
 export interface ReplaceApplyParams {
   caseSensitive?: boolean;
+  /**
+   * `hash` of `replace.preview` by page: a page whose file holds something else by now is left
+   * alone and named in [`ReplaceApplyResult::changed`].
+   */
+  expectedHashes?: Record<string, string>;
   find: string;
   pageIds?: string[];
   regex?: boolean;
@@ -3557,15 +3562,29 @@ export interface ReplaceApplyParams {
 }
 
 export interface ReplaceApplyResult {
+  /** Left alone: changed or gone since the preview. */
+  changed: ReplacePageRef[];
+  /** Left alone: could not be read as UTF-8 text or written. */
+  failed: ReplacePageRef[];
   modifiedPages: number;
   replacedCount: number;
+  /** What `replace.undo` takes; `None` when nothing was written. */
+  undoToken: string | null;
 }
 
 export interface ReplaceFileMatch {
   count: number;
+  /** The file as previewed, for [`ReplaceApplyParams::expected_hashes`]. */
+  hash: string;
   pageId: string;
   pageTitle: string;
   samples: ReplaceSample[];
+}
+
+/** A page a replace, or its undo, left as it is. */
+export interface ReplacePageRef {
+  pageId: string;
+  pageTitle: string;
 }
 
 export interface ReplacePreviewParams {
@@ -3584,6 +3603,19 @@ export interface ReplaceSample {
   after: string;
   before: string;
   line: number;
+}
+
+export interface ReplaceUndoParams {
+  /** [`ReplaceApplyResult::undo_token`] of the last replace. */
+  token: string;
+}
+
+export interface ReplaceUndoResult {
+  /** Left alone: they no longer hold what the replace wrote. */
+  changed: ReplacePageRef[];
+  /** Could not be written; the same token tries these again. */
+  failed: ReplacePageRef[];
+  restoredPages: number;
 }
 
 export interface RichBaseBlock {
@@ -4995,6 +5027,7 @@ export interface RpcMethods {
   'reminders.snooze': { params: RemindersSnoozeParams; result: RemindersSnoozeResult };
   'replace.apply': { params: ReplaceApplyParams; result: ReplaceApplyResult };
   'replace.preview': { params: ReplacePreviewParams; result: ReplacePreviewResult };
+  'replace.undo': { params: ReplaceUndoParams; result: ReplaceUndoResult };
   'search.delete': { params: SearchDeleteParams; result: SearchSavedListResult };
   'search.query': { params: SearchQueryParams; result: SearchQueryResult };
   'search.save': { params: SearchSaveParams; result: SearchSavedListResult };
@@ -5225,6 +5258,7 @@ export const RPC_METHOD_NAMES = [
   'reminders.snooze',
   'replace.apply',
   'replace.preview',
+  'replace.undo',
   'search.delete',
   'search.query',
   'search.save',
