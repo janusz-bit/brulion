@@ -51,6 +51,9 @@ import { parseYouTubeEmbedFallback } from './youtubeEmbedFallback';
 export type { ClozeKinds } from './clozeText';
 export type { ParsedFileLink } from './markdownLinks';
 
+/** A word drawn as misspelled was right-clicked; `element` draws it. */
+export type SpellWordTrigger = (anchor: { x: number; y: number }, element: HTMLElement) => void;
+
 export interface InlineMarkdownProps {
   text: string;
   onOpenLink?: (title: string) => void;
@@ -69,7 +72,7 @@ export interface InlineMarkdownProps {
   mediaTranscript?: TranscriptLine[];
   spellMarks?: SpellMarkDto[];
   activeSpellWord?: string | null;
-  onSpellWordTrigger?: (mark: SpellMarkDto, anchor: { x: number; y: number }) => void;
+  onSpellWordTrigger?: SpellWordTrigger;
   findQuery?: string;
   findOptions?: FindMatchOptions;
   /** Index of the active find match local to this InlineMarkdown render, or -1 if none. */
@@ -535,50 +538,61 @@ function stripTrailingPunctuation(url: string): { cleanUrl: string; trailing: st
 }
 
 /**
- * Strips Obsidian `%%...%%` and HTML `<!-- ... -->` comments outside inline backtick code spans.
+ * The parts of `text` left when its Obsidian `%%...%%` and HTML `<!-- ... -->` comments outside
+ * inline backtick code spans are taken out, as `[from, to)` ranges in order.
  */
-function stripCommentsOutsideCode(text: string): string {
-  if (!text.includes('%%') && !text.includes('<!--')) return text;
-  let out = '';
+export function rangesOutsideComments(text: string): Array<[number, number]> {
+  if (!text.includes('%%') && !text.includes('<!--')) return [[0, text.length]];
+  const ranges: Array<[number, number]> = [];
+  let from = 0;
   let i = 0;
+  const skipComment = (end: number) => {
+    if (i > from) ranges.push([from, i]);
+    from = end;
+    i = end;
+  };
   while (i < text.length) {
     if (text[i] === '`') {
       const end = text.indexOf('`', i + 1);
       if (end > i) {
-        out += text.slice(i, end + 1);
         i = end + 1;
         continue;
       }
     }
     if (text[i] === '\\' && i + 1 < text.length) {
-      out += text.slice(i, i + 2);
       i += 2;
       continue;
     }
     if (text.startsWith('%%', i)) {
       const end = text.indexOf('%%', i + 2);
       if (end >= i + 2) {
-        i = end + 2;
+        skipComment(end + 2);
         continue;
       }
     }
     if (text.startsWith('<!--', i)) {
       const end = text.indexOf('-->', i + 4);
       if (end >= i + 4) {
-        i = end + 3;
+        skipComment(end + 3);
         continue;
       }
     }
-    out += text[i]!;
     i += 1;
   }
-  return out;
+  if (text.length > from) ranges.push([from, text.length]);
+  return ranges;
+}
+
+function stripCommentsOutsideCode(text: string): string {
+  return rangesOutsideComments(text)
+    .map(([from, to]) => text.slice(from, to))
+    .join('');
 }
 
 /**
  * Extracts a trailing block ID (`^abc123`) when present at the end of a block outside inline code.
  */
-function extractTrailingBlockId(text: string): { body: string; blockId: string | null } {
+export function extractTrailingBlockId(text: string): { body: string; blockId: string | null } {
   const match = /(?:^|\s)(\^[A-Za-z0-9][A-Za-z0-9_-]{1,31})\s*$/.exec(text);
   if (!match || !match[1]) {
     return { body: text, blockId: null };
@@ -749,7 +763,7 @@ interface InlineRenderCtx {
   mediaTranscript?: TranscriptLine[];
   spellMap?: Map<string, SpellMarkDto>;
   activeSpellWord?: string | null;
-  onSpellWordTrigger?: (mark: SpellMarkDto, anchor: { x: number; y: number }) => void;
+  onSpellWordTrigger?: SpellWordTrigger;
   findQuery?: string;
   findOptions?: FindMatchOptions;
   activeFindLocalIndex?: number;
@@ -835,7 +849,7 @@ function decoratePlainSegment(segment: string, ctx: InlineRenderCtx, keyBase: st
             if (!ctx.onSpellWordTrigger) return;
             e.preventDefault();
             e.stopPropagation();
-            ctx.onSpellWordTrigger(mark, { x: e.clientX, y: e.clientY });
+            ctx.onSpellWordTrigger({ x: e.clientX, y: e.clientY }, e.currentTarget);
           }}
         >
           {piece}

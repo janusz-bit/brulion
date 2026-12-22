@@ -7,11 +7,12 @@
  *
  * It works in three steps, all pure:
  *
- * 1. `projectInline` reads the source with the renderer's own token grammar and answers the text
- *    the renderer is expected to draw, with the source offset of every drawn character.
+ * 1. `projectInline` reads the source without its comments and its block id, with the renderer's
+ *    own token grammar, and answers the text the renderer is expected to draw, with the source
+ *    offset of every drawn character.
  * 2. `alignRendered` lines the text actually drawn up with that projection. They are the same
  *    string for ordinary text; they differ where the renderer shows something else than the source
- *    (a calculation's result, a formula, a stripped task date, a comment), and there the alignment
+ *    (a calculation's result, a formula, a stripped task date), and there the alignment
  *    keeps every other character in its place. A difference between this module's projection and
  *    the renderer's output therefore costs precision around that token, never a wrong block-wide
  *    answer.
@@ -21,7 +22,12 @@
  * textarea's `selectionStart` all count in.
  */
 
-import { createInlineTokenRegex, INLINE_MAX_DEPTH } from './InlineMarkdown';
+import {
+  createInlineTokenRegex,
+  extractTrailingBlockId,
+  INLINE_MAX_DEPTH,
+  rangesOutsideComments,
+} from './InlineMarkdown';
 import { parseMarkdownLinkToken } from './markdownLinks';
 
 /** The text a piece of Markdown is expected to draw, with each drawn character's source offsets. */
@@ -231,8 +237,20 @@ function projectInto(out: ProjectionBuilder, text: string, base: number, depth: 
  */
 export function projectInline(source: string, base = 0): InlineProjection {
   const out: ProjectionBuilder = { chars: [], before: [], after: [] };
-  projectInto(out, source, base, 0);
-  return { text: out.chars.join(''), before: out.before, after: out.after };
+  // The renderer takes the comments and the block id out before it reads the tokens: so does this,
+  // and the offsets in what is left are turned back into the source's.
+  let left = '';
+  const sourceAt: number[] = [];
+  for (const [from, to] of rangesOutsideComments(source)) {
+    left += source.slice(from, to);
+    for (let i = from; i < to; i += 1) sourceAt.push(base + i);
+  }
+  projectInto(out, extractTrailingBlockId(left).body, 0, 0);
+  return {
+    text: out.chars.join(''),
+    before: out.before.map((at) => sourceAt[at] ?? base + source.length),
+    after: out.after.map((at) => (at === 0 ? base : sourceAt[at - 1]! + 1)),
+  };
 }
 
 /** The table of the exact alignment stays under this many cells (a few megabytes). */

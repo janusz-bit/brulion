@@ -2533,9 +2533,28 @@ button.inline-link,
   background: var(--brulion-bg-well);
   color: var(--brulion-fg);
   font-family: var(--brulion-font-mono);
-  font-size: 13px;
-  line-height: 1.6;
+  font-size: var(--brulion-text-body);
+  line-height: 1.65;
   resize: vertical;
+}
+
+/* A journal day's Markdown (Settings → Editor → Source mode): as tall as its text, no scrolling
+   inside the stream. */
+.page-source-editor.journal-day__source {
+  min-height: 0;
+  resize: none;
+  overflow: hidden;
+  margin-top: var(--brulion-space-2);
+}
+
+:root[data-mobile-shell='true'] .page-source-editor.journal-day__source {
+  min-height: 0;
+}
+
+/* The block's ⋯ button sits in the block's right edge: the text never runs under it, wrapped or
+   not. The phone has no hover and keeps its own room for it (focused row, below). */
+:root:not([data-mobile-shell='true']) .block-body {
+  padding-right: 32px;
 }
 
 /* --- Views: Tasks, Calendar, Search, AllPages, Tags, Graph, Agents, Settings ----------------- */

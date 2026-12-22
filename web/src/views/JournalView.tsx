@@ -9,6 +9,7 @@ import { collectLightboxGallery, ImageLightbox, type LightboxImageItem } from '@
 import { hasBlockingOverlay } from '@/shell/overlayStack';
 import { markdownToPreviewText } from '@/shell/plainText';
 import { useAppStore } from '@/store/appStore';
+import { JournalDaySource } from './JournalDaySource';
 import { useJournalRichBlocks } from './journalRichBlocks';
 
 function localTodayIso(): string {
@@ -140,6 +141,8 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
   const snoozeReminder = useAppStore((s) => s.snoozeReminder);
   const dismissMissedReminders = useAppStore((s) => s.dismissMissedReminders);
   const snoozeMinutes = useAppStore((s) => s.settings?.snoozeMinutes ?? 10);
+  // Settings → Editor → Source mode: each day shows the Markdown written in its file.
+  const editorSourceMode = useAppStore((s) => Boolean(s.settings?.editorSourceMode));
   const loadJournalDayContext = useAppStore((s) => s.loadJournalDayContext);
   const parseNaturalDate = useAppStore((s) => s.parseNaturalDate);
   const fetchPageRichBlocks = useAppStore((s) => s.fetchPageRichBlocks);
@@ -182,7 +185,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
     if (!todaySection) return;
 
     const activeInput = todaySection.querySelector<HTMLElement>(
-      '[data-testid="outliner-append-input"], textarea.block-input',
+      '[data-testid="outliner-append-input"], textarea.block-input, textarea.journal-day__source:not(:disabled)',
     );
     if (activeInput) {
       activeInput.focus();
@@ -605,22 +608,24 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
                       {relative}
                     </span>
                   ) : null}
-                  <Button
-                    type="button"
-                    variant="icon"
-                    size="sm"
-                    className="journal-day__open"
-                    aria-label={t('editorInsertImageBtn')}
-                    title={t('editorInsertImageBtn')}
-                    data-testid={
-                      day.isToday
-                        ? 'journal-today-insert-image-btn'
-                        : `journal-day-${day.date}-insert-image-btn`
-                    }
-                    icon={<ImagePlus size={14} />}
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => dayImageHandlesRef.current.get(day.pageId)?.openImagePicker()}
-                  />
+                  {editorSourceMode ? null : (
+                    <Button
+                      type="button"
+                      variant="icon"
+                      size="sm"
+                      className="journal-day__open"
+                      aria-label={t('editorInsertImageBtn')}
+                      title={t('editorInsertImageBtn')}
+                      data-testid={
+                        day.isToday
+                          ? 'journal-today-insert-image-btn'
+                          : `journal-day-${day.date}-insert-image-btn`
+                      }
+                      icon={<ImagePlus size={14} />}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => dayImageHandlesRef.current.get(day.pageId)?.openImagePicker()}
+                    />
+                  )}
                   <Button
                     type="button"
                     variant="ghost"
@@ -635,32 +640,40 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
               )}
             </div>
 
-            <BlockOutliner
-              pageId={day.pageId}
-              pageTitle={day.heading}
-              blocks={day.blocks}
-              richBlocks={dayRichBlocks[day.pageId] ?? null}
-              onOpenLink={(title) => openLinkedTitle(title, day.heading, day.pageId)}
-              onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
-              onOpenImage={(src, alt, imgVaultPath) =>
-                setLightbox(
-                  collectLightboxGallery(
-                    streamRef.current,
-                    { src, alt, ...(imgVaultPath ? { vaultPath: imgVaultPath } : {}) },
-                    clickedImageRef.current,
-                  ),
-                )
-              }
-              resolveAssetUrl={resolveAssetUrl}
-              onClickTick={handleTickClick}
-              onImageHandleChange={(handle) => {
-                if (handle) {
-                  dayImageHandlesRef.current.set(day.pageId, handle);
-                } else {
-                  dayImageHandlesRef.current.delete(day.pageId);
+            {editorSourceMode ? (
+              <JournalDaySource
+                pageId={day.pageId}
+                heading={day.heading}
+                revision={day.blocks.map((b) => `${b.id}:${b.text}`).join('\n')}
+              />
+            ) : (
+              <BlockOutliner
+                pageId={day.pageId}
+                pageTitle={day.heading}
+                blocks={day.blocks}
+                richBlocks={dayRichBlocks[day.pageId] ?? null}
+                onOpenLink={(title) => openLinkedTitle(title, day.heading, day.pageId)}
+                onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
+                onOpenImage={(src, alt, imgVaultPath) =>
+                  setLightbox(
+                    collectLightboxGallery(
+                      streamRef.current,
+                      { src, alt, ...(imgVaultPath ? { vaultPath: imgVaultPath } : {}) },
+                      clickedImageRef.current,
+                    ),
+                  )
                 }
-              }}
-            />
+                resolveAssetUrl={resolveAssetUrl}
+                onClickTick={handleTickClick}
+                onImageHandleChange={(handle) => {
+                  if (handle) {
+                    dayImageHandlesRef.current.set(day.pageId, handle);
+                  } else {
+                    dayImageHandlesRef.current.delete(day.pageId);
+                  }
+                }}
+              />
+            )}
           </section>
         );
       })}
