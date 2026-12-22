@@ -3752,6 +3752,7 @@ export const pl = {
   spellIgnore: 'Ignoruj',
   spellMoreBlockActions: 'Więcej akcji bloku…',
   spellReplacedAnnounce: 'Zamieniono na „{word}”',
+  spellNotReplacedChanged: 'Nie poprawiono: tekst został w międzyczasie zmieniony',
   spellAddedToast: 'Dodano „{word}” do słownika',
   spellToggle: 'Sprawdzaj pisownię',
   spellStatusOn: 'Sprawdzanie pisowni włączone — błędy: {count}',

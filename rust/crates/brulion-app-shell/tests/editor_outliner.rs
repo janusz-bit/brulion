@@ -746,6 +746,53 @@ zażółć
     let rechecked_words: Vec<&str> = rechecked.marks.iter().map(|m| m.word.as_str()).collect();
     assert_eq!(rechecked_words, vec!["zażułć"]);
 
+    // The app is locked, or the notebook closed, while a search runs without the shell: its
+    // answer is refused, and nothing of the closed notebook's words is kept.
+    let job_for = |shell: &mut AppShell, word: &str| match shell
+        .plan_spell_suggest(json!({ "word": word, "languages": ["pl"] }))
+        .unwrap()
+    {
+        SpellSuggestPlan::Compute(job) => job,
+        SpellSuggestPlan::Ready(r) => panic!("{word} not asked yet: {r:?}"),
+    };
+    let code_of =
+        |reply: Result<serde_json::Value, brulion_app_shell::RpcError>| reply.unwrap_err().code;
+    shell
+        .handle_rpc("lock.configure", json!({ "newPassphrase": "źdźbło-4829" }))
+        .unwrap();
+    let job = job_for(&mut shell, "komputrze");
+    let found = job.run();
+    shell.handle_rpc("lock.lock", json!({})).unwrap();
+    assert_eq!(
+        code_of(shell.finish_spell_suggest(job, found)),
+        brulion_app_shell::RpcError::locked("").code
+    );
+    shell
+        .handle_rpc("lock.unlock", json!({ "passphrase": "źdźbło-4829" }))
+        .unwrap();
+
+    let job = job_for(&mut shell, "pomcą");
+    let found = job.run();
+    shell.handle_rpc("vault.close", json!({})).unwrap();
+    assert_eq!(
+        code_of(shell.finish_spell_suggest(job, found)),
+        brulion_app_shell::RpcError::vault_not_open().code
+    );
+    let closed: SpellConfigResult =
+        serde_json::from_value(shell.handle_rpc("spell.getConfig", json!({})).unwrap()).unwrap();
+    assert!(closed.dictionary_words.is_empty(), "{closed:?}");
+
+    // Opened (and unlocked) again, the notebook still has its personal dictionary.
+    shell
+        .handle_rpc("vault.open", json!({ "path": "/vault" }))
+        .unwrap();
+    shell
+        .handle_rpc("lock.unlock", json!({ "passphrase": "źdźbło-4829" }))
+        .unwrap();
+    let again: SpellConfigResult =
+        serde_json::from_value(shell.handle_rpc("spell.getConfig", json!({})).unwrap()).unwrap();
+    assert_eq!(again.dictionary_words, ["Syncthing"]);
+
     let _ = std::fs::remove_dir_all(&dict_dir);
 }
 

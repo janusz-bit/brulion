@@ -3723,6 +3723,7 @@ export const en: TranslationDict = {
   spellIgnore: 'Ignore',
   spellMoreBlockActions: 'More block actions…',
   spellReplacedAnnounce: 'Replaced with “{word}”',
+  spellNotReplacedChanged: 'Not corrected: the text was changed since',
   spellAddedToast: '“{word}” added to the dictionary',
   spellToggle: 'Check spelling',
   spellStatusOn: 'Spellcheck on — misspellings: {count}',

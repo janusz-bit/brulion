@@ -3730,6 +3730,7 @@ export const de: TranslationDict = {
   spellIgnore: 'Ignorieren',
   spellMoreBlockActions: 'Weitere Blockaktionen…',
   spellReplacedAnnounce: 'Ersetzt durch „{word}“',
+  spellNotReplacedChanged: 'Nicht korrigiert: Der Text wurde inzwischen geändert',
   spellAddedToast: '„{word}“ zum Wörterbuch hinzugefügt',
   spellToggle: 'Rechtschreibung prüfen',
   spellStatusOn: 'Rechtschreibprüfung an — Fehler: {count}',

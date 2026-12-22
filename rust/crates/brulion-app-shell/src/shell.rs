@@ -1189,6 +1189,7 @@ impl AppShell {
             self.active_tab_id = default_tab.id.clone();
             self.tabs = vec![default_tab];
             self.security.on_vault_closed();
+            self.spell.on_vault_closed();
             self.active_theme_path = None;
             self.active_theme_layer = None;
             self.sync_status.conflict_count = 0;
@@ -2070,7 +2071,7 @@ impl AppShell {
 
     /// The answer of a `spell.suggest` planned by [`Self::plan_spell_suggest`], with the
     /// corrections its job computed (remembered for the word unless the spelling setup changed
-    /// meanwhile). Refused when the app was locked while the job ran.
+    /// meanwhile). Refused when the app was locked or the notebook closed while the job ran.
     pub fn finish_spell_suggest(
         &mut self,
         job: crate::SpellSuggestJob,
@@ -2078,6 +2079,9 @@ impl AppShell {
     ) -> Result<JsonValue, RpcError> {
         const METHOD: &str = "spell.suggest";
         self.check_rpc_allowed(METHOD)?;
+        if self.open.is_none() {
+            return Err(RpcError::vault_not_open());
+        }
         reply::<rpc_method::SpellSuggest>(METHOD, self.spell.finish_suggest(job, suggestions))
     }
 

@@ -2562,17 +2562,25 @@ export function BlockOutliner({
       const block = blocks.find((b) => b.id === spellPopoverState.blockId);
       if (!block) return;
       const liveText = liveDraftsRef.current.get(block.id) ?? block.text;
-      const { from, to } = spellPopoverState.mark;
-      const safeFrom = Math.max(0, Math.min(liveText.length, from));
-      const safeTo = Math.max(safeFrom, Math.min(liveText.length, to));
-      const nextText = `${liveText.slice(0, safeFrom)}${replacement}${liveText.slice(safeTo)}`;
+      const { from, to, word } = spellPopoverState.mark;
+      // The text may have changed since the mark was made (a sync, another window): the
+      // correction must not be written over other words.
+      if (liveText.slice(from, to) !== word) {
+        pushToast({
+          id: `spell-changed-${Date.now()}`,
+          message: t('spellNotReplacedChanged'),
+          tone: 'warning',
+        });
+        return;
+      }
+      const nextText = `${liveText.slice(0, from)}${replacement}${liveText.slice(to)}`;
       await runEditorCommand(pageId, { type: 'updateBlock', blockId: block.id, text: nextText });
       setDraftSyncVersion((v) => v + 1);
       setLiveMessage(t('spellReplacedAnnounce', { word: replacement }));
       setFocusedBlockId(block.id);
-      setPendingCaret({ blockId: block.id, offset: safeFrom + replacement.length });
+      setPendingCaret({ blockId: block.id, offset: from + replacement.length });
     },
-    [spellPopoverState, blocks, runEditorCommand, pageId, t],
+    [spellPopoverState, blocks, runEditorCommand, pageId, pushToast, t],
   );
 
   // ── Cross-block Vim handler ────────────────────────────────────────────────

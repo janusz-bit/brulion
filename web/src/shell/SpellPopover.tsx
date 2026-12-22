@@ -1,5 +1,6 @@
 import { BookPlus, EyeOff, MoreHorizontal } from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { useFocusReturn } from '@/components/overlay/useFocusReturn';
 import { useI18n } from '@/i18n/useI18n';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import { recordQaMenu } from './qaCoverage';
@@ -28,6 +29,8 @@ interface SuggestionsState {
   suggestions: string[];
 }
 
+const NOT_ASKED: SuggestionsState = { word: '', status: 'loading', suggestions: [] };
+
 export function SpellPopover({
   open,
   anchor,
@@ -47,11 +50,7 @@ export function SpellPopover({
   // The item the keyboard is on, by what it is rather than where: suggestions arriving above the
   // actions must not move it (`null`: the menu itself, as it opens).
   const [activeKey, setActiveKey] = useState<string | null>(null);
-  const [loaded, setLoaded] = useState<SuggestionsState>({
-    word: '',
-    status: 'loading',
-    suggestions: [],
-  });
+  const [loaded, setLoaded] = useState<SuggestionsState>(NOT_ASKED);
 
   // A state for another word (an answer that came back after the popover moved on) is never shown.
   const current: SuggestionsState =
@@ -62,15 +61,20 @@ export function SpellPopover({
 
   useAndroidBackHandler(open && isMobile, BACK_PRIORITY.MODAL, onClose);
 
+  useFocusReturn(open, menuRef);
+
   useEffect(() => {
     if (!open) return;
     recordQaMenu('spell-popover');
     setActiveKey(null);
     // The menu takes the focus, not its first item: until the suggestions are there that would
     // be "Add to notebook dictionary", one Enter away from keeping a typo.
-    window.requestAnimationFrame(() => {
-      menuRef.current?.focus();
+    const frame = window.requestAnimationFrame(() => {
+      const menu = menuRef.current;
+      // An arrow pressed before this frame has already put the focus on an item.
+      if (menu && !menu.contains(document.activeElement)) menu.focus();
     });
+    return () => window.cancelAnimationFrame(frame);
   }, [open, word]);
 
   useEffect(() => {
@@ -86,6 +90,9 @@ export function SpellPopover({
     );
     return () => {
       stale = true;
+      // Opened again on the same word it asks again: the languages may be others by then, or the
+      // failure over.
+      setLoaded(NOT_ASKED);
     };
   }, [open, word, loadSuggestions]);
 

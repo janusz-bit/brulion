@@ -415,6 +415,15 @@ impl SpellState {
         self.dictionary = read_dictionary(vault).unwrap_or_default();
     }
 
+    /// Drops the words of the notebook that was closed: its personal dictionary, the session's
+    /// ignored words, its titles and tags, and the corrections remembered so far.
+    pub fn on_vault_closed(&mut self) {
+        self.forget_suggestions();
+        self.personal = None;
+        self.ignored.clear();
+        self.dictionary.clear();
+    }
+
     /// Reads the personal dictionary (`.brulion/dictionary.txt`) of the open notebook again,
     /// keeping the languages and the session's ignored words: after a backup is restored or
     /// another program (a sync, an editor) changed the file. Returns whether the words changed.

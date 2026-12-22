@@ -90,6 +90,57 @@ describe('SpellPopover asks for the corrections of its word when it opens', () =
     expect(within(pop).getByTestId('spell-suggestion-0')).toHaveTextContent('błąd');
   });
 
+  it('asks again when it opens again on the same word, and shows nothing of the last time', async () => {
+    const onApplySuggestion = vi.fn();
+    const first = vi.fn(() => Promise.reject(new Error('backend gone')));
+    const { rerender } = render(<SpellPopover {...props({ loadSuggestions: first })} />);
+    expect(await screen.findByTestId('spell-suggestions-failed')).toBeInTheDocument();
+    rerender(<SpellPopover {...props({ open: false, loadSuggestions: first })} />);
+
+    // The failure of the last time is not shown while the new answer is on its way.
+    rerender(<SpellPopover {...props({ loadSuggestions: () => Promise.resolve(['błąd']) })} />);
+    expect(screen.getByTestId('spell-suggestions-loading')).toBeInTheDocument();
+    expect(await screen.findByTestId('spell-suggestion-0')).toHaveTextContent('błąd');
+    rerender(<SpellPopover {...props({ open: false })} />);
+
+    // Nor are its suggestions, which a digit would write into the note.
+    const slow = deferred<string[]>();
+    rerender(<SpellPopover {...props({ loadSuggestions: () => slow.promise, onApplySuggestion })} />);
+    expect(screen.getByTestId('spell-suggestions-loading')).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByTestId('spell-popover'), { key: '1' });
+    expect(onApplySuggestion).not.toHaveBeenCalled();
+    await act(async () => slow.resolve(['bład']));
+    expect(screen.getByTestId('spell-suggestion-0')).toHaveTextContent('bład');
+  });
+
+  it('gives the focus back to where it was when it closes', async () => {
+    const page = (open: boolean) => (
+      <>
+        <textarea data-testid="block" defaultValue="Napisałem bląd" />
+        <SpellPopover {...props({ open })} />
+      </>
+    );
+    const { rerender } = render(page(false));
+    const block = screen.getByTestId('block');
+    block.focus();
+    rerender(page(true));
+    await waitFor(() => expect(screen.getByTestId('spell-popover')).toHaveFocus());
+    rerender(page(false));
+    expect(block).toHaveFocus();
+  });
+
+  it('does not take the focus from an item reached before its first frame', async () => {
+    render(<SpellPopover {...props({ loadSuggestions: () => Promise.resolve([]) })} />);
+    const pop = screen.getByTestId('spell-popover');
+    fireEvent.keyDown(pop, { key: 'ArrowDown' });
+    const add = within(pop).getByTestId('spell-add-dictionary');
+    expect(add).toHaveFocus();
+    await act(async () => {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    });
+    expect(add).toHaveFocus();
+  });
+
   it('says when there are no suggestions', async () => {
     render(<SpellPopover {...props({ loadSuggestions: () => Promise.resolve([]) })} />);
     const pop = screen.getByTestId('spell-popover');
