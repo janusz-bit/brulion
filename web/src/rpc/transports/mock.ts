@@ -5492,6 +5492,15 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
                 target &&
                 cmd.baseText !== undefined &&
                 target.text !== cmd.baseText &&
+                cmd.text === cmd.baseText
+              ) {
+                // Nothing was typed over the base: the block keeps what it reads now.
+                break;
+              }
+              if (
+                target &&
+                cmd.baseText !== undefined &&
+                target.text !== cmd.baseText &&
                 target.text !== cmd.text
               ) {
                 // The block changed under the typing (it no longer reads `baseText`): it stays

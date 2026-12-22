@@ -935,6 +935,9 @@ export function BlockItem({
     if (forceSync || typed === baseRef.current || typed === block.text || wasOwnCommit) {
       lastCommittedRef.current = null;
       baseRef.current = block.text;
+      // With the base, not with the next render: a view closed in between would hand the old text
+      // over as typed over the new one, and so write it over what another program saved.
+      draftRef.current = block.text;
       onDraftBaseRef.current?.(block.id, block.text);
       setDraft(block.text);
       if (forceSync) {
@@ -970,9 +973,14 @@ export function BlockItem({
   // Flush dirty drafts synchronously when Tauri requests a clean shutdown.
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    // Handed over by an earlier request to quit: a second one waits for that save as well.
+    let handedOver: string | null = null;
     const handleFlushOnQuit = (event: Event) => {
       const typed = splitCompBaseRef.current ?? draftRef.current;
-      if (typed !== blockTextRef.current || typed !== baseRef.current) {
+      const stillSaving = typed === handedOver && typed !== blockTextRef.current;
+      // A draft equal to its base holds nothing typed, also when the block reads otherwise by now.
+      if (typed !== baseRef.current || stillSaving) {
+        handedOver = typed;
         baseRef.current = typed;
         const commitResult = onCommitTextRef.current?.(block.id, typed) as unknown;
         if (
@@ -1509,6 +1517,12 @@ export function BlockItem({
       return;
     }
 
+    if (draftRef.current !== draft) {
+      // The draft has followed a change from elsewhere that this render does not show yet: what is
+      // typed was made from the text on screen, so that is its base (the shell then keeps both).
+      baseRef.current = draft;
+      onDraftBaseRef.current?.(block.id, draft);
+    }
     skipBlurCommitRef.current = false;
     lastCommittedRef.current = null;
     pendingProgrammaticSelectionRef.current = null;
