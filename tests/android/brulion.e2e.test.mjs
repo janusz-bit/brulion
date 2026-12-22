@@ -33,7 +33,7 @@ import {
   resolvePrivateShell,
   shellQuote,
 } from './lib/index-cache.mjs';
-import { runAndroidQaSweep } from './lib/sweep.mjs';
+import { navigateMobileDestination, runAndroidQaSweep } from './lib/sweep.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const OUT = path.resolve(process.env.BRULION_E2E_OUT || path.join(ROOT, 'dist-android-e2e'));
@@ -884,6 +884,61 @@ e2e('the page goes on through a change of font and display size, and works in a 
     await app.launch();
     await app.waitForSelector(tid('journal-day-today'), { timeoutMs: 60_000 });
     assert.deepEqual(madeAnew, await insets(), 'the insets are those of a fresh start');
+
+    // A cell of a table and the title of a page are kept as well, each through a change of its own.
+    const table = await app.rpc('page.create', { title: 'Żółta tabela' });
+    await app.rpc('page.write', {
+      pageId: table.id,
+      content: '- | Rzecz | Ile |\n  | --- | --- |\n  | Kawa | 12 |\n',
+    });
+    const typeAndChange = async (field, tapped, text, overlay) => {
+      const opened = await navigateMobileDestination(
+        app,
+        { id: 'page', reach: 'drawer-page', testid: 'page-mobile-top-row' },
+        { adb, seededPageTitle: 'Żółta tabela' },
+      );
+      assert.ok(opened, 'the note with the table is open');
+      await app.waitFor((title) => document.querySelector('.page-title-input')?.value === title, {
+        args: ['Żółta tabela'],
+        message: 'the title of the note with the table',
+      });
+      await app.tap(tapped);
+      await app.waitFor((sel) => document.activeElement === document.querySelector(sel), {
+        args: [field],
+        message: `${field} to take the focus`,
+      });
+      await app.insertText(text);
+      const value = await app.evaluate((sel) => {
+        window.__brulionOldWindow = true;
+        return document.querySelector(sel).value;
+      }, field);
+      assert.ok(value.includes(text), `the field holds what was typed: ${value}`);
+      await useNavigation(overlay);
+      await app.waitFor(() => !window.__brulionOldWindow && !!window.__TAURI_INTERNALS__, {
+        timeoutMs: 30_000,
+        message: 'a new window after a change of the navigation mode',
+      });
+      return value;
+    };
+    const cellIsIn = (content, value) =>
+      content.split('\n').some((line) => /\|\s*Kawa\s*\|\s*(.*?)\s*\|/.exec(line)?.[1] === value);
+    const cell = await typeAndChange(
+      tid('itable-cell-input'),
+      tid('itable-cell-0-1'),
+      'łyżek',
+      oldNavigation,
+    );
+    await waitUntil(
+      async () => cellIsIn((await app.rpc('page.read', { pageId: table.id })).content, cell),
+      { message: `the cell typed before the change (${cell}) to be in the file` },
+    );
+    const title = await typeAndChange('.page-title-input', '.page-title-input', 'Zmiana', newNavigation);
+    const renamed = await waitUntil(
+      () => app.rpc('page.read', { pageId: table.id.replace('Żółta tabela', title) }),
+      { message: `the title typed before the change (${title}) to be the name of the file` },
+    );
+    assert.ok(cellIsIn(renamed.content, cell), `the note under its new name is whole: ${renamed.content}`);
+    await app.rpc('page.delete', { pageId: renamed.id });
 
     // Shared text meets a change: with the app in the background Android makes the window anew when
     // the share brings it back.
