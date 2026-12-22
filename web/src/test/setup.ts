@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup, configure } from '@testing-library/react';
+import { cleanup, configure, getConfig } from '@testing-library/react';
 import { afterEach } from 'vitest';
 import { registerDictionary } from '@/i18n';
 import { de } from '@/i18n/de';
@@ -7,6 +7,7 @@ import { en } from '@/i18n/en';
 import { pl } from '@/i18n/pl';
 import { stopFocusTracking } from '@/shell/focusReturnTracker';
 import { useAppStore } from '@/store/appStore';
+import { waitingForEffects } from './settledEffects';
 
 // The app loads one dictionary at a time (`loadLanguage`); tests render in every language
 // without waiting, so all three are there from the start (src/i18n/lazyLocale.test.ts tests the
@@ -21,6 +22,7 @@ registerDictionary('de', de);
 const asyncUtilTimeout = Number(process.env.BRULION_TEST_ASYNC_TIMEOUT);
 configure({
   asyncUtilTimeout: Number.isFinite(asyncUtilTimeout) && asyncUtilTimeout > 0 ? asyncUtilTimeout : 5000,
+  asyncWrapper: waitingForEffects(getConfig().asyncWrapper),
 });
 
 afterEach(() => {

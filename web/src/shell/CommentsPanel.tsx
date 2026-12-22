@@ -14,6 +14,12 @@ import { useI18n } from '@/i18n/useI18n';
 import type { EditorBlock } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { markdownToPreviewText } from './plainText';
+import {
+  clearPageCommentDraft,
+  getPageCommentDraft,
+  hasNonEmptyCommentDraft,
+  setPageCommentDraft,
+} from './sessionDrafts';
 
 /** The block a comment being written is about: by its `^id`, or by the editor's id until it has one. */
 interface CommentTarget {
@@ -73,7 +79,10 @@ function revealBlock(pageId: string, block: EditorBlock) {
 
 export function CommentsPanel() {
   const { t } = useI18n();
+  const vaultPath = useAppStore((s) => s.vaultPath);
+  const lockStatus = useAppStore((s) => s.lockStatus);
   const activePage = useAppStore((s) => s.activePage);
+  const activePageEncryption = useAppStore((s) => s.activePageEncryption);
   const commentsData = useAppStore((s) => s.activePageComments);
   const addPageComment = useAppStore((s) => s.addPageComment);
   const resolvePageComment = useAppStore((s) => s.resolvePageComment);
@@ -89,37 +98,123 @@ export function CommentsPanel() {
   const setMobileInspectorOpen = useAppStore((s) => s.setMobileInspectorOpen);
   const pushToast = useAppStore((s) => s.pushToast);
 
-  const [authorDraft, setAuthorDraft] = useState('');
-  const [quoteDraft, setQuoteDraft] = useState('');
-  const [bodyDraft, setBodyDraft] = useState('');
+  const activePageId = activePage?.id ?? null;
+  const pageDraftKey = `${vaultPath}\u0000${activePageId ?? ''}`;
+  const initialDraft = getPageCommentDraft(vaultPath, activePageId);
+
+  const [shownPageKey, setShownPageKey] = useState(pageDraftKey);
+  const [authorDraft, setAuthorDraft] = useState(() => initialDraft?.author ?? '');
+  const [quoteDraft, setQuoteDraft] = useState(() => initialDraft?.quote ?? '');
+  const [bodyDraft, setBodyDraft] = useState(() => initialDraft?.body ?? '');
   const [submitting, setSubmitting] = useState(false);
 
-  const [replyingToId, setReplyingToId] = useState<string | null>(null);
-  const [replyBodyDraft, setReplyBodyDraft] = useState('');
+  const [replyingToId, setReplyingToId] = useState<string | null>(
+    () => initialDraft?.replyingToId ?? null,
+  );
+  const [replyBodyDraft, setReplyBodyDraft] = useState(() => initialDraft?.replyBody ?? '');
   const [replySubmitting, setReplySubmitting] = useState(false);
 
   // The block the text was selected in ("Comment on selection"), until the comment is sent.
-  const [selectionTarget, setSelectionTarget] = useState<CommentTarget | null>(null);
+  const [selectionTarget, setSelectionTarget] = useState<CommentTarget | null>(
+    () => initialDraft?.selectionTarget ?? null,
+  );
   // "Comment on the whole page instead", said while one block's comments are shown.
-  const [filterTargetDismissed, setFilterTargetDismissed] = useState(false);
+  const [filterTargetDismissed, setFilterTargetDismissed] = useState(
+    () => initialDraft?.filterTargetDismissed ?? false,
+  );
+  const [draftRestored, setDraftRestored] = useState(() => hasNonEmptyCommentDraft(initialDraft));
 
-  const activePageId = activePage?.id ?? null;
   // The filter is one page's: another page shows all of its comments.
   const activeFilter =
     commentsBlockFilter && commentsBlockFilter.pageId === activePageId ? commentsBlockFilter : null;
   const filterBlockId = activeFilter?.blockId ?? null;
+  const [shownFilterBlockId, setShownFilterBlockId] = useState<string | null>(filterBlockId);
+
+  const hasEncryptedSpans = Boolean(
+    activePageId &&
+      activePageEncryption &&
+      activePageEncryption.pageId === activePageId &&
+      activePageEncryption.inlineSpans.length > 0,
+  );
+  // Decrypted secret content is present only when an encrypted note is currently unlocked or when
+  // inline encrypted spans have actually been unlocked (R5: a note with a never-unlocked passage
+  // keeps its comment draft normally; only the step from unlocked to locked drops a draft).
+  const isUnlockedSecretNow = Boolean(
+    !lockStatus.locked &&
+      ((activePage?.encrypted && activePage.unlocked !== false) ||
+        (hasEncryptedSpans &&
+          (activePageEncryption?.isUnlocked ||
+            activePageEncryption?.inlineSpans.some((s) => s.decryptedText !== undefined)))),
+  );
+  const [wasUnlockedSecret, setWasUnlockedSecret] = useState(isUnlockedSecretNow);
+  const [touchedUnlockedSecret, setTouchedUnlockedSecret] = useState(() =>
+    Boolean(initialDraft?.touchedUnlockedSecret || isUnlockedSecretNow),
+  );
+
+  if (shownPageKey !== pageDraftKey) {
+    const saved = getPageCommentDraft(vaultPath, activePageId);
+    setShownPageKey(pageDraftKey);
+    setShownFilterBlockId(filterBlockId);
+    setWasUnlockedSecret(isUnlockedSecretNow);
+    setTouchedUnlockedSecret(Boolean(saved?.touchedUnlockedSecret || isUnlockedSecretNow));
+    setAuthorDraft(saved?.author ?? '');
+    setQuoteDraft(saved?.quote ?? '');
+    setBodyDraft(saved?.body ?? '');
+    setReplyingToId(saved?.replyingToId ?? null);
+    setReplyBodyDraft(saved?.replyBody ?? '');
+    setSelectionTarget(saved?.selectionTarget ?? null);
+    setFilterTargetDismissed(saved?.filterTargetDismissed ?? false);
+    setDraftRestored(hasNonEmptyCommentDraft(saved));
+  } else {
+    if (shownFilterBlockId !== filterBlockId) {
+      setShownFilterBlockId(filterBlockId);
+      setFilterTargetDismissed(false);
+    }
+    if (isUnlockedSecretNow && !touchedUnlockedSecret) {
+      setTouchedUnlockedSecret(true);
+    }
+    if (isUnlockedSecretNow && !wasUnlockedSecret) {
+      setWasUnlockedSecret(true);
+    } else if (!isUnlockedSecretNow && wasUnlockedSecret) {
+      // Transitioned from unlocked secret content to locked: drop decrypted draft state at once.
+      setWasUnlockedSecret(false);
+      setTouchedUnlockedSecret(false);
+      setAuthorDraft('');
+      setQuoteDraft('');
+      setBodyDraft('');
+      setReplyingToId(null);
+      setReplyBodyDraft('');
+      setSelectionTarget(null);
+      setFilterTargetDismissed(false);
+      setDraftRestored(false);
+    }
+  }
 
   useEffect(() => {
-    setBodyDraft('');
-    setQuoteDraft('');
-    setReplyingToId(null);
-    setReplyBodyDraft('');
-    setSelectionTarget(null);
-  }, [activePageId]);
-
-  useEffect(() => {
-    setFilterTargetDismissed(false);
-  }, [filterBlockId]);
+    if (!activePageId) return;
+    setPageCommentDraft(vaultPath, activePageId, {
+      author: authorDraft,
+      quote: quoteDraft,
+      body: bodyDraft,
+      selectionTarget,
+      filterTargetDismissed,
+      replyingToId,
+      replyBody: replyBodyDraft,
+      touchedUnlockedSecret: Boolean(touchedUnlockedSecret || isUnlockedSecretNow),
+    });
+  }, [
+    vaultPath,
+    activePageId,
+    touchedUnlockedSecret,
+    isUnlockedSecretNow,
+    authorDraft,
+    quoteDraft,
+    bodyDraft,
+    selectionTarget,
+    filterTargetDismissed,
+    replyingToId,
+    replyBodyDraft,
+  ]);
 
   // "Comment on selection": the quote, and the block it was selected in when the outline or
   // Reading mode named one (the source view names none; the block menu's "Comment on block" names
@@ -231,6 +326,16 @@ export function CommentsPanel() {
       setBodyDraft('');
       setQuoteDraft('');
       setSelectionTarget(null);
+      setDraftRestored(false);
+      setPageCommentDraft(vaultPath, activePage.id, {
+        author: authorDraft,
+        quote: '',
+        body: '',
+        selectionTarget: null,
+        filterTargetDismissed,
+        replyingToId,
+        replyBody: replyBodyDraft,
+      });
     } catch (err) {
       pushToast({
         id: `comment-add-err-${Date.now()}`,
@@ -262,6 +367,18 @@ export function CommentsPanel() {
       });
       setReplyBodyDraft('');
       setReplyingToId(null);
+      if (!bodyDraft.trim() && !quoteDraft.trim()) {
+        setDraftRestored(false);
+      }
+      setPageCommentDraft(vaultPath, activePage.id, {
+        author: authorDraft,
+        quote: quoteDraft,
+        body: bodyDraft,
+        selectionTarget,
+        filterTargetDismissed,
+        replyingToId: null,
+        replyBody: '',
+      });
     } catch (err) {
       pushToast({
         id: `comment-reply-err-${Date.now()}`,
@@ -342,6 +459,29 @@ export function CommentsPanel() {
         data-testid="comment-add-form"
         onSubmit={(e) => void handleAddRootComment(e)}
       >
+        {draftRestored && (bodyDraft.trim() || quoteDraft.trim() || replyBodyDraft.trim()) ? (
+          <div className="capture__draft-bar" data-testid="comment-draft-restored">
+            <span>{t('captureDraftRestored')}</span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-testid="comment-draft-clear"
+              onClick={() => {
+                setAuthorDraft('');
+                setQuoteDraft('');
+                setBodyDraft('');
+                setReplyingToId(null);
+                setReplyBodyDraft('');
+                setSelectionTarget(null);
+                setDraftRestored(false);
+                clearPageCommentDraft(vaultPath, activePage.id);
+              }}
+            >
+              {t('captureDraftClear')}
+            </Button>
+          </div>
+        ) : null}
         <input
           type="text"
           className="b-field comments-panel__input"

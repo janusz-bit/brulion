@@ -3,10 +3,12 @@
 // "Data safety"): other blocks simply change around the one edited; when the very block edited
 // changed, both texts are kept — the block as it was changed and, right below, what was typed —
 // and when it was removed, what was typed is kept as a new block. Both are said in a toast.
+// Where nothing is typed, the file stays byte for byte as the other program wrote it.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import { after, afterEach, test } from 'node:test';
-import { until, useApp } from './lib/app.mjs';
+import { sleep, until, useApp } from './lib/app.mjs';
 
 const session = useApp({ after, afterEach }, { setup: true });
 
@@ -93,4 +95,43 @@ test('the block typed into removed on disk: what was typed is kept as a new bloc
   );
   const said = (await app.state()).lastToasts.map((toast) => toast.text);
   assert.ok(said.some((text) => text.includes('zniknął z pliku')), JSON.stringify(said));
+});
+
+test('a journal left the moment another program rewrites it keeps what that program wrote', async () => {
+  const app = await session.app();
+  const today = await app.today();
+  const old = (round) =>
+    ['pierwszy', 'drugi', 'trzeci', 'czwarty'].map((name) => `- ${name} stary ${round}\n`).join('');
+  const written = (round) =>
+    [
+      `- [ ] Kupić żółty ser i źdźbło trawy ${round}`,
+      '- Telefon do Łucji',
+      '- Odebrać paczkę z Łodzi',
+      '- Spotkanie zespołu',
+      '- Podlać źdźbła',
+      '- Zadzwonić do Żanety',
+      '',
+    ].join('\n');
+  // The other program writes a second page as well: it opens as soon as the app has seen both,
+  // which is when the journal is drawn anew. A matter of milliseconds, so several rounds.
+  for (let round = 0; round < 8; round += 1) {
+    await app.control.call('navigate', { route: 'journal' });
+    const file = await app.writeNote(`journals/${today}.md`, old(round));
+    await app.waitFor({ text: `czwarty stary ${round}`, exact: true }, 20_000);
+    await app.idle();
+    fs.writeFileSync(file, written(round));
+    fs.writeFileSync(path.join(await app.vault(), `Obok ${round}.md`), '- obok\n');
+    await until(async () => {
+      try {
+        await app.control.call('open', { ref: `Obok ${round}` });
+        return true;
+      } catch {
+        return false;
+      }
+    }, 'the app sees the new page');
+    await app.waitFor({ route: { view: 'page', path: `Obok ${round}.md` } });
+    await app.idle();
+    await sleep(500);
+    assert.equal(fs.readFileSync(file, 'utf8'), written(round), `round ${round}`);
+  }
 });
