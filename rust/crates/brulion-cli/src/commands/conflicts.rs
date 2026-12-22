@@ -205,12 +205,12 @@ fn conflict_kind(desc: &ConflictDescriptor) -> &'static str {
     }
 }
 
-/// Both texts of a file in one, when no 3-way merge gave one: a note under one frontmatter with
-/// the properties of both, any other text one after the other. `None` for a file two of which
-/// make none: a drawing, a canvas, an agents' thread (the app's Sync center merges those).
-fn keep_both(path: &str, local: &str, remote: &str) -> Option<String> {
+/// A file two versions of which are never put together as text, line by line or one after the
+/// other: a drawing, a canvas, an agents' thread (the app's Sync center merges those by what is
+/// in them).
+fn is_one_document(path: &str, local: &str, remote: &str) -> bool {
     let name = path.to_ascii_lowercase();
-    let one_document = [".svg", ".canvas", ".excalidraw", ".excalidraw.md"]
+    [".svg", ".canvas", ".excalidraw", ".excalidraw.md"]
         .iter()
         .any(|ext| name.ends_with(ext))
         || is_chat_data_file(path)
@@ -218,15 +218,17 @@ fn keep_both(path: &str, local: &str, remote: &str) -> Option<String> {
             parse_frontmatter(text)
                 .data
                 .contains_key("excalidraw-plugin")
-        });
-    if one_document {
-        return None;
-    }
-    Some(if paths::is_markdown(path) {
+        })
+}
+
+/// Both texts of a file in one, when no 3-way merge gave one: a note under one frontmatter with
+/// the properties of both, any other text one after the other.
+fn keep_both(path: &str, local: &str, remote: &str) -> String {
+    if paths::is_markdown(path) {
         merge_note_versions(local, remote)
     } else {
         join_versions(local, remote)
-    })
+    }
 }
 
 fn merge_comment_field(base: Option<&str>, local: &str, remote: &str) -> String {
@@ -693,29 +695,28 @@ pub(super) fn conflict_resolve(call: &mut Call<'_>) -> CommandResult {
                 Some(merged)
             }
             _ => {
-                let clean = base
-                    .as_deref()
-                    .map(|b| merge3(b, &local_text, &remote_text))
-                    .filter(|m| m.clean);
                 if local_text == remote_text {
                     None
-                } else if let Some(m) = clean {
-                    Some(m.text)
+                } else if is_one_document(&desc.original_path, &local_text, &remote_text) {
+                    return call.fail(
+                        EXIT_CONFLICT,
+                        "cannot_merge_auto",
+                        &tr!(
+                            "brulion::cli",
+                            "Two versions of %1 cannot stand in one file: choose local or remote, or merge them in the app's Sync center",
+                            desc.original_path
+                        ),
+                        Object::new(),
+                    );
                 } else {
-                    let both = keep_both(&desc.original_path, &local_text, &remote_text);
-                    if both.is_none() {
-                        return call.fail(
-                            EXIT_CONFLICT,
-                            "cannot_merge_auto",
-                            &tr!(
-                                "brulion::cli",
-                                "Two versions of %1 cannot stand in one file: choose local or remote, or merge them in the app's Sync center",
-                                desc.original_path
-                            ),
-                            Object::new(),
-                        );
-                    }
-                    both
+                    let clean = base
+                        .as_deref()
+                        .map(|b| merge3(b, &local_text, &remote_text))
+                        .filter(|m| m.clean);
+                    Some(clean.map_or_else(
+                        || keep_both(&desc.original_path, &local_text, &remote_text),
+                        |m| m.text,
+                    ))
                 }
             }
         },
@@ -820,25 +821,29 @@ mod tests {
     }
 
     #[test]
-    fn keep_both_joins_texts_and_refuses_files_that_are_one_document() {
+    fn keep_both_joins_texts_and_a_drawing_a_canvas_or_a_thread_is_one_document() {
+        let remote = "---\na: 1\n---\nZdalna\n";
         assert_eq!(
-            keep_both("Żółw.md", "Lokalna\n", "---\na: 1\n---\nZdalna\n").as_deref(),
-            Some("---\na: 1\n---\nLokalna\n\n---\n\nZdalna\n")
+            keep_both("Żółw.md", "Lokalna\n", remote),
+            "---\na: 1\n---\nLokalna\n\n---\n\nZdalna\n"
         );
         assert_eq!(
-            keep_both("lista.txt", "Lokalna\n", "---\na: 1\n---\nZdalna\n").as_deref(),
-            Some("Lokalna\n\n---\n\n---\na: 1\n---\nZdalna\n"),
+            keep_both("lista.txt", "Lokalna\n", remote),
+            "Lokalna\n\n---\n\n---\na: 1\n---\nZdalna\n",
             "a text file has no frontmatter"
         );
+        assert!(!is_one_document("Żółw.md", "Lokalna\n", remote));
+        assert!(!is_one_document("lista.txt", "Lokalna\n", remote));
         for path in [
             "Tablica.canvas",
             "Szkic.SVG",
             "Szkic.excalidraw.md",
             ".brulion/chats/t1.json",
         ] {
-            assert_eq!(keep_both(path, "{}", "{ }"), None, "{path}");
+            assert!(is_one_document(path, "{}", "{ }"), "{path}");
         }
         let drawing = "---\nexcalidraw-plugin: parsed\n---\n";
-        assert_eq!(keep_both("Szkic.md", drawing, "tekst\n"), None);
+        assert!(is_one_document("Szkic.md", drawing, "tekst\n"));
+        assert!(is_one_document("Szkic.md", "tekst\n", drawing));
     }
 }
