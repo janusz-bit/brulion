@@ -89,6 +89,8 @@ function errorText(err: unknown): string {
 /**
  * Replaces the browser's notebook with the snapshot `text` and saves it for the next reload. When
  * `text` is no snapshot, or the shell rejects it, the notebook stays as it was and this rejects.
+ * A notebook put in place, the new one or the old one again, is locked when it has a PIN: the page
+ * starts anew each time, or it would go on showing a notebook whose shell answers nothing.
  */
 async function importBrowserSnapshot(
   bridge: WasmBridge,
@@ -110,18 +112,27 @@ async function importBrowserSnapshot(
   }
   // Kept to put the vault back if the shell rejects the file half-way.
   const previous = bridge.exportSnapshot();
+  const revision = bridge.persistenceRevision?.();
   try {
     bridge.importSnapshot(text);
   } catch (err) {
-    try {
-      bridge.importSnapshot(previous);
-    } catch {
-      // The shell refused its own snapshot; nothing more to restore.
+    // The shell reads the whole file before it changes anything: mostly there is nothing to undo.
+    const untouched = revision !== undefined && bridge.persistenceRevision?.() === revision;
+    if (!untouched) {
+      try {
+        bridge.importSnapshot(previous);
+      } catch {
+        // The shell refused its own snapshot; nothing more to restore.
+      }
+      await bootstrap();
     }
     throw err;
   }
-  await persistSnapshotNow(text);
-  await bootstrap();
+  try {
+    await persistSnapshotNow(text);
+  } finally {
+    await bootstrap();
+  }
 }
 
 /**
