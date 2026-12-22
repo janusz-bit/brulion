@@ -1,13 +1,14 @@
 // A drawing file that cannot be read, in the real app: a cut off SVG opened from its link in a note
 // is named with the reason, a stroke drawn over it is saved as a new drawing, and typing the file's
-// own name does not replace it. The file's bytes are the same after each step. The link is followed
-// at the desktop size and, for the look of the message, at the phone's width.
+// own name does not replace it. The file's bytes are the same after each step. At the phone's width,
+// in a low window, the message leaves room to draw.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, afterEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { until, useApp } from './lib/app.mjs';
+import { drawStroke } from './lib/drawing.mjs';
 
 const session = useApp({ after, afterEach }, { setup: true });
 
@@ -27,14 +28,9 @@ async function openFromNote(app) {
   await app.waitFor({ objectName: 'drawing-file-error' });
 }
 
-async function drawStroke(app) {
+async function drawOne(app, label) {
   await app.click({ objectName: 'drawing-tool-freedraw' });
-  const [canvas] = await app.find({ objectName: 'drawing-svg-canvas' });
-  const { x, y, width, height } = canvas.geometry;
-  await app.control.call('drag', {
-    from: { x: Math.round(x + width * 0.25), y: Math.round(y + height * 0.35) },
-    to: { x: Math.round(x + width * 0.7), y: Math.round(y + height * 0.65) },
-  });
+  await drawStroke(app, label);
   await app.waitFor({ text: '1 elem.', exact: true });
 }
 
@@ -54,7 +50,7 @@ test('a cut off drawing opened from a note is named, and neither a stroke nor it
   assert.equal(await app.exists({ objectName: 'drawing-file-reveal' }), true);
 
   // The stroke goes into a drawing of its own, and that one into the note.
-  await drawStroke(app);
+  await drawOne(app, 'desktop');
   await app.click({ objectName: 'drawing-save-btn' });
   const embed = /!\[\[(assets\/drawing-\d+\.svg)\]\]/;
   const read = () => fs.readFileSync(path.join(vault, NOTE), 'utf8');
@@ -68,7 +64,7 @@ test('a cut off drawing opened from a note is named, and neither a stroke nor it
 
   // Its own name typed by hand: refused, and the work stays on the board.
   await openFromNote(app);
-  await drawStroke(app);
+  await drawOne(app, 'its own name');
   await app.click({ objectName: 'drawing-filename-input' });
   await app.key('Ctrl+A');
   await app.type(DRAWING);
@@ -80,13 +76,16 @@ test('a cut off drawing opened from a note is named, and neither a stroke nor it
   await app.click({ objectName: 'drawing-discard-btn' });
   await app.waitFor({ objectName: 'drawing-board-modal', gone: true });
 
-  app = await session.restart(['--size', '412x915']);
+  // As low as a CI Mac's window: the message leaves room to draw.
+  app = await session.restart(['--size', '412x656']);
   await app.waitFor({ objectName: 'mobile-pill' });
   await openFromNote(app);
   const health = (await app.state()).layoutHealth;
   assert.equal(health.overflow, false, JSON.stringify(health.overflowing));
   assert.deepEqual(health.findings.filter((f) => f.kind === 'target-size'), []);
+  await drawOne(app, 'phone width');
   await app.key('Escape');
+  await app.click({ objectName: 'drawing-discard-btn' });
   await app.waitFor({ objectName: 'drawing-board-modal', gone: true });
   untouched('at the end');
 });
