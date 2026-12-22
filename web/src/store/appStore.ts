@@ -7,6 +7,16 @@ import { createNewPage as createNewPageRpc } from '@/rpc/createNewPage';
 import { createLatestWins, type LatestTicket } from '@/utils/latestWins';
 import { findVaultAttachment } from '@/shell/assetUrls';
 import { flushActiveEdits, settleWithin } from '@/shell/draftFlush';
+import {
+  allocateDrawingDraftId,
+  clearAllSessionDrafts,
+  findDrawingDraftFor,
+  forgetNotebookSessionDrafts,
+  forgetSecretSessionDrafts,
+  getDrawingDraft,
+  renameDrawingDraftTarget,
+  renamePageCommentDraft,
+} from '@/shell/sessionDrafts';
 import { slugifyHeading } from '@/shell/OfmBlocks';
 import {
   canonicalExtensionId,
@@ -1044,6 +1054,7 @@ export interface AppState {
   appLockModalOpen: boolean;
   themePagesModalOpen: boolean;
   drawingBoardOpen: boolean;
+  drawingDraftId: string | null;
   activeDrawingPath: string | null;
   drawingInsertTargetPageId: string | null;
   scanViewOpen: boolean;
@@ -1727,7 +1738,12 @@ export interface AppState {
     sourcePath: string,
     targetName?: string,
   ) => Promise<DrawingImportExcalidrawResult | null>;
-  openDrawingBoard: (options?: { path?: string; insertIntoPageId?: string }) => void;
+  openDrawingBoard: (options?: {
+    path?: string | null;
+    insertIntoPageId?: string | null;
+    draftId?: string | null;
+    fresh?: boolean;
+  }) => void;
   closeDrawingBoard: () => void;
   openScanView: (options?: { insertIntoPageId?: string }) => void;
   closeScanView: () => void;
@@ -2626,10 +2642,174 @@ function locksEveryEncryptedNote(_pageId: string, encrypted: boolean): boolean {
   return encrypted;
 }
 
-function createVaultScopedResetState() {
+/**
+ * Whether a drawing made for this note holds a secret: the note is encrypted, or its encrypted
+ * passages are unlocked now (a passage never unlocked shows nothing secret).
+ */
+export function noteIsSecret(state: AppState, pageId: string): boolean {
+  if (state.lockStatus.locked) return false;
+  const encryption = state.activePageEncryption;
+  return (
+    (state.activePage?.id === pageId && Boolean(state.activePage.encrypted)) ||
+    (state.splitPage?.id === pageId && Boolean(state.splitPage.encrypted)) ||
+    state.pagesMeta.some((e) => e.id === pageId && e.encrypted) ||
+    Boolean(state.tree?.folders.some((f) => f.pages.some((p) => p.id === pageId && p.encrypted))) ||
+    (state.activePageId === pageId &&
+      encryption?.pageId === pageId &&
+      (encryption.isUnlocked || encryption.inlineSpans.some((s) => s.decryptedText !== undefined)))
+  );
+}
+
+const CLOSED_DRAWING_BOARD = {
+  drawingBoardOpen: false,
+  drawingDraftId: null as string | null,
+  activeDrawingPath: null as string | null,
+  drawingInsertTargetPageId: null as string | null,
+};
+
+/** The board an app lock hid, opened again on its draft by the unlock. */
+let suspendedDrawingBoard: {
+  vaultPath: string;
+  draftId: string | null;
+  activeDrawingPath: string | null;
+  drawingInsertTargetPageId: string | null;
+} | null = null;
+
+/**
+ * Keys were taken away — all of them, or one note's (`pageId`): the drafts holding such a secret
+ * go, and the drawing board of such a note leaves the screen, saved or not, and is not resumed.
+ * `before`: the state in which the secret was open, when the lock is in `state` already.
+ */
+function forgetSecretDrafts(
+  state: AppState,
+  pageId?: string,
+  before: AppState = state,
+): Partial<AppState> {
+  const dropped = forgetSecretSessionDrafts(
+    pageId === undefined ? undefined : { vaultPath: state.vaultPath, pageId },
+  );
+  const holdsSecret = (draftId: string | null, target: string | null) =>
+    (draftId !== null && dropped.has(draftId)) ||
+    (target !== null &&
+      (pageId === undefined
+        ? noteIsSecret(state, target) || noteIsSecret(before, target)
+        : target === pageId));
+  if (
+    suspendedDrawingBoard &&
+    holdsSecret(suspendedDrawingBoard.draftId, suspendedDrawingBoard.drawingInsertTargetPageId)
+  ) {
+    suspendedDrawingBoard = null;
+  }
+  return state.drawingBoardOpen &&
+    holdsSecret(state.drawingDraftId, state.drawingInsertTargetPageId)
+    ? CLOSED_DRAWING_BOARD
+    : {};
+}
+
+/** The app locks: the secrets go, and an open board without one is hidden until the unlock. */
+function lockDrawingBoard(state: AppState): Partial<AppState> {
+  const closed = forgetSecretDrafts(state);
+  if (state.drawingBoardOpen && !('drawingBoardOpen' in closed)) {
+    suspendedDrawingBoard = {
+      vaultPath: state.vaultPath,
+      draftId: state.drawingDraftId,
+      activeDrawingPath: state.activeDrawingPath,
+      drawingInsertTargetPageId: state.drawingInsertTargetPageId,
+    };
+  }
+  return CLOSED_DRAWING_BOARD;
+}
+
+/**
+ * The order of the questions about the lock: how many were asked; up to which one an answer that
+ * the app is open (`status`), or that keys are (`keys`), is too old to count; and up to which one
+ * an answer "locked" (`unlocked`) or "no keys" (`opened`) is, as the user opened them since.
+ */
+const lockOrder = { asked: 0, status: 0, keys: 0, unlocked: 0, opened: 0 };
+
+/** Numbers a question whose answer goes through `answeredLock`; called as the question is sent. */
+function askLock(): number {
+  lockOrder.asked += 1;
+  return lockOrder.asked;
+}
+
+/** What the user did with question `asked` opened the app, or a note's key: see `lockOrder`. */
+function openedLock(part: 'unlocked' | 'opened', asked: number): void {
+  lockOrder[part] = Math.max(lockOrder[part], asked);
+}
+
+/**
+ * `lockStatus` after the answer to question `asked`: a whole status, or the count of keys that the
+ * encryption calls carry. The shell takes its calls in no fixed order, and an answer can arrive
+ * long after it was given (with the slowest of the calls it was asked with). So a lock, or keys
+ * that are gone, count whatever was answered before them, unless the user opened them since the
+ * question; and from then on no answer still on its way can say that they are open. Any other
+ * answer counts if none to a later question has. The state and the keys are ordered apart: a note
+ * unlocked meanwhile does not void what the answer says of the app lock.
+ */
+function answeredLock(
+  state: AppState,
+  asked: number,
+  answer: LockStatus | { keyringCount: number } | null,
+): LockStatus {
+  let next = state.lockStatus;
+  if (!answer) return next;
+  if (
+    'locked' in answer &&
+    asked > (answer.locked ? lockOrder.unlocked : lockOrder.status)
+  ) {
+    lockOrder.status = answer.locked ? lockOrder.asked : asked;
+    next = { ...answer, keyringCount: next.keyringCount };
+  }
+  const noKeys = answer.keyringCount === 0;
+  if (asked > (noKeys ? lockOrder.opened : lockOrder.keys)) {
+    lockOrder.keys = noKeys ? lockOrder.asked : asked;
+    next = { ...next, keyringCount: answer.keyringCount };
+  }
+  return next;
+}
+
+/** Shows a note that was just encrypted, or decrypted for good, and the keys that are open now. */
+async function showConvertedNote(
+  client: BrulionClient,
+  res: EncryptionNoteTransformResult,
+  get: () => AppState,
+  set: StoreSetter,
+): Promise<void> {
+  const { page } = res;
+  if (!res.ok || !page) return;
+  const asked = askLock();
+  const [encStatus, status] = await Promise.all([
+    client.call('encryption.status', { pageId: res.pageId }).catch(() => null),
+    client.call('lock.status', {}).catch(() => null),
+  ]);
+  set((state) => ({
+    activePageId: res.pageId,
+    activePage: page,
+    activePageEncryption: encStatus,
+    lockStatus: answeredLock(state, asked, status),
+  }));
+  await get().refreshCoreData();
+}
+
+/** What a notebook takes with it when the one at `nextVaultPath` (`''`: none) opens. */
+function createVaultScopedResetState(nextVaultPath: string) {
   // The list below is emptied: an answer still on its way is for the notebook that is left.
   macrosGuard.invalidate();
+  suspendedDrawingBoard = null;
+  // The shell forgets every key when another notebook opens or this one closes, not when the same
+  // one is opened again (`same_vault_refresh`). What held a secret goes with the keys, and an
+  // answer about the lock asked for before is about the notebook that is left.
+  const { vaultPath, lockStatus } = useAppStore.getState();
+  const keysGone = nextVaultPath !== vaultPath;
+  if (keysGone) {
+    forgetSecretSessionDrafts();
+    const { asked } = lockOrder;
+    Object.assign(lockOrder, { status: asked, keys: asked, unlocked: asked, opened: asked });
+  }
   return {
+    ...CLOSED_DRAWING_BOARD,
+    lockStatus: keysGone ? { ...lockStatus, keyringCount: 0 } : lockStatus,
     activePageId: null as string | null,
     activeFilePath: null as string | null,
     activeUrl: null as string | null,
@@ -2943,6 +3123,7 @@ async function reloadVaultSecondaryData(
   // Reading `canvas-main` of the notebook just opened supersedes any board read or save still on
   // its way from the previous notebook; a board read or save started after this one wins.
   const canvasTicket = canvasLoadGuard.begin();
+  const lockAsked = askLock();
   set({ canvasRequestedId: null });
   const [
     cmdList,
@@ -3017,7 +3198,7 @@ async function reloadVaultSecondaryData(
         }
       : {}),
     attachmentsHydrated: true,
-    ...(lockRes ? { lockStatus: lockRes } : {}),
+    lockStatus: answeredLock(state, lockAsked, lockRes),
     ...(canvasRes && canvasTicket.isCurrent() ? { activeCanvas: canvasRes } : {}),
     ...(periodicRes ? { periodicNotes: periodicRes } : {}),
     ...(templatesRes ? { templates: templatesRes.templates } : {}),
@@ -3198,6 +3379,7 @@ async function refreshLocalizedData(
   }));
 
   if (hasVault && activePageId) {
+    const lockAsked = askLock();
     const [page, backlinks, outline, richBlocks, statsRes, encStatus, commentsRes] =
       await Promise.all([
         client.call('page.read', { pageId: activePageId }).catch(() => null),
@@ -3216,6 +3398,7 @@ async function refreshLocalizedData(
       ...(richBlocks ? { activePageRichBlocks: richBlocks } : {}),
       ...(statsRes ? { activePageStats: statsRes.page ?? null, vaultStats: statsRes.vault } : {}),
       ...(encStatus ? { activePageEncryption: encStatus } : {}),
+      lockStatus: answeredLock(state, lockAsked, encStatus),
       ...(commentsRes ? { activePageComments: commentsRes } : {}),
       ...(state.activePage ? {} : {}),
     }));
@@ -3302,6 +3485,7 @@ const INITIAL_DATA_STATE = {
   appLockModalOpen: false,
   themePagesModalOpen: false,
   drawingBoardOpen: false,
+  drawingDraftId: null as string | null,
   activeDrawingPath: null as string | null,
   drawingInsertTargetPageId: null as string | null,
   scanViewOpen: false,
@@ -3653,6 +3837,10 @@ export const useAppStore = create<AppState>((set, get) => ({
             break;
           }
           case 'vault.changed': {
+            if (event.reason === 'deleted' || event.reason === 'created') {
+              // A notebook deleted, or made anew at a path, starts without the drafts kept there.
+              forgetNotebookSessionDrafts(event.vaultPath);
+            }
             if (event.reason !== 'closed' && get().vaultPath) {
               if (consumeOwnEditorVaultEvent(event.vaultPath, event.reason)) {
                 break;
@@ -3830,7 +4018,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
         const todayIso = currentIsoDate();
         set({
-          ...createVaultScopedResetState(),
+          ...createVaultScopedResetState(''),
           ready: true,
           loading: false,
           error: null,
@@ -3879,6 +4067,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       // First phase: only what the first frame — the journal or the tab that was selected, and
       // the shell around it — is drawn from. Every call here waits behind the one before it in
       // the shell, so the rest (the data of the other views) is asked for after `ready`.
+      const lockAsked = askLock();
       const [tree, journal, tabsRes, settingsRes, lockRes, layoutRes] = await Promise.all([
         client.call('tree.list', {}),
         client.call('journal.list', {}),
@@ -3973,7 +4162,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           : {}),
         uiLayout: layoutRes ?? null,
         ...(layoutRes?.sidebarHidden ? { sidebarOpen: false } : {}),
-        lockStatus: lockRes,
+        lockStatus: answeredLock(get(), lockAsked, lockRes),
       });
 
       // The shell outlives the page. When the page is loaded again within one run of the app
@@ -4134,6 +4323,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     clearAllToastTimers();
     cancelScrollToFragment();
     recentToastSignatures.clear();
+    clearAllSessionDrafts();
+    suspendedDrawingBoard = null;
     unsubscribe?.();
     nativeCleanup?.();
     client?.dispose();
@@ -4284,6 +4475,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       ) {
         const pageReadEditorTicket = editorMutationGuard.watch();
         const pageReadDerivedTicket = derivedRefreshGuard.watch();
+        const lockAsked = askLock();
         try {
           const [page, backlinks, outline, richBlocks, statsRes, encStatus, commentsRes] =
             await Promise.all([
@@ -4312,6 +4504,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                 }
               : {}),
             activePageEncryption: encStatus,
+            lockStatus: answeredLock(state, lockAsked, encStatus),
             activePageComments: commentsRes,
           }));
         } catch {
@@ -4495,6 +4688,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     let tabTitle: string | undefined;
     if (target.destination === 'page' && target.pageId) {
+      const lockAsked = askLock();
       try {
         const [page, backlinks, outline, richBlocks, statsRes, encStatus, commentsRes] =
           await Promise.all([
@@ -4523,6 +4717,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           activePageStats: statsRes?.page ?? null,
           vaultStats: statsRes?.vault ?? get().vaultStats,
           activePageEncryption: encStatus,
+          lockStatus: answeredLock(get(), lockAsked, encStatus),
           activePageComments: commentsRes,
         });
       } catch (err) {
@@ -5047,6 +5242,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return;
     const updated = await client.call('page.rename', { pageId, title });
+    if (updated.id !== pageId) {
+      const vp = get().vaultPath;
+      renamePageCommentDraft(vp, pageId, updated.id);
+      renameDrawingDraftTarget(vp, pageId, updated.id);
+    }
     set((state) => ({
       // In the same update as the page's new id, so the views that show it see both at once.
       lastPageRename:
@@ -5054,6 +5254,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       activePage:
         state.activePage && state.activePage.id === pageId ? updated : state.activePage,
       activePageId: state.activePageId === pageId ? updated.id : state.activePageId,
+      drawingInsertTargetPageId:
+        state.drawingInsertTargetPageId === pageId
+          ? updated.id
+          : state.drawingInsertTargetPageId,
       splitPage:
         state.splitPage && state.splitPage.id === pageId ? updated : state.splitPage,
       splitPageId: state.splitPageId === pageId ? updated.id : state.splitPageId,
@@ -5078,12 +5282,21 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) return null;
     try {
       const updated = await client.call('page.move', { pageId, folderId });
+      if (updated.id !== pageId) {
+        const vp = get().vaultPath;
+        renamePageCommentDraft(vp, pageId, updated.id);
+        renameDrawingDraftTarget(vp, pageId, updated.id);
+      }
       set((state) => ({
         activePage:
           state.activePage && (state.activePage.id === pageId || state.activePageId === pageId)
             ? updated
             : state.activePage,
         activePageId: state.activePageId === pageId ? updated.id : state.activePageId,
+        drawingInsertTargetPageId:
+          state.drawingInsertTargetPageId === pageId
+            ? updated.id
+            : state.drawingInsertTargetPageId,
         splitPage:
           state.splitPage && (state.splitPage.id === pageId || state.splitPageId === pageId)
             ? updated
@@ -5200,6 +5413,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...(options?.baseContent !== undefined ? { baseContent: options.baseContent } : {}),
     });
     const journalDayAfterWrite = get().journalDays.find((day) => day.pageId === pageId);
+    const lockAsked = askLock();
     const followUps = stillMain()
       ? await Promise.all([
           client.call('page.backlinks', { pageId: updated.id }),
@@ -5221,6 +5435,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         activePageStats: statsRes?.page ?? state.activePageStats,
         vaultStats: statsRes?.vault ?? state.vaultStats,
         activePageEncryption: encStatus,
+        lockStatus: answeredLock(state, lockAsked, encStatus),
         splitPage:
           state.splitPage && state.splitPage.id === pageId ? updated : state.splitPage,
         stackedPages: state.stackedPages.map((card) =>
@@ -5821,7 +6036,6 @@ export const useAppStore = create<AppState>((set, get) => ({
         globalReplaceOpen: false,
         notificationsOpen: false,
         themePagesModalOpen: false,
-        drawingBoardOpen: false,
       });
       await get().lockVault();
       return;
@@ -8202,7 +8416,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const dayTicket = calendarPickGuard.begin();
     const prevVaultPath = get().vaultPath;
     set({
-      ...createVaultScopedResetState(),
+      ...createVaultScopedResetState(status.path),
       vaultPath: status.path,
       vaultName: status.name,
       recentVaults: status.recentVaults,
@@ -8230,7 +8444,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const status = await client.call('vault.create', { name, path });
     const dayTicket = calendarPickGuard.begin();
     set({
-      ...createVaultScopedResetState(),
+      ...createVaultScopedResetState(status.path),
       vaultPath: status.path,
       vaultName: status.name,
       recentVaults: status.recentVaults,
@@ -8254,10 +8468,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     const needsFullHydration = get().settings === null;
     const prevActive = get().vaultPath;
     const res = await client.call('vault.delete', { path, deleteFiles });
+    forgetNotebookSessionDrafts(res.deletedPath);
     const status = res.status;
     if (!status.open || !status.path) {
       set({
-        ...createVaultScopedResetState(),
+        ...createVaultScopedResetState(''),
         vaultPath: '',
         vaultName: 'Brulion',
         recentVaults: status.recentVaults,
@@ -8270,7 +8485,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     const activeChanged = status.path !== prevActive;
     set({
-      ...(activeChanged ? createVaultScopedResetState() : {}),
+      ...(activeChanged ? createVaultScopedResetState(status.path) : {}),
       vaultPath: status.path,
       vaultName: status.name,
       recentVaults: status.recentVaults,
@@ -8311,7 +8526,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (!status.open || !status.path) {
         resetCoreRefreshCoordination();
         set({
-          ...createVaultScopedResetState(),
+          ...createVaultScopedResetState(''),
           vaultPath: '',
           vaultName: 'Brulion',
           recentVaults: status.recentVaults,
@@ -8329,7 +8544,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const dayTicket = calendarPickGuard.begin();
       const prevVaultPath = get().vaultPath;
       set({
-        ...createVaultScopedResetState(),
+        ...createVaultScopedResetState(status.path),
         vaultPath: status.path,
         vaultName: status.name,
         recentVaults: status.recentVaults,
@@ -8430,17 +8645,24 @@ export const useAppStore = create<AppState>((set, get) => ({
   loadLockStatus: async () => {
     const { client } = get();
     if (!client) return;
+    const asked = askLock();
     const status = await client.call('lock.status', {});
-    set({ lockStatus: status });
+    set((state) => ({ lockStatus: answeredLock(state, asked, status) }));
   },
 
   lockVault: async () => {
     const { client } = get();
     if (!client) return;
+    const asked = askLock();
     const res = await client.call('lock.lock', {});
     set((state) => ({
       ...scrubLockedNotes(state, locksEveryEncryptedNote, true, 0),
-      lockStatus: { ...state.lockStatus, locked: res.locked, keyringCount: 0 },
+      ...(res.locked ? lockDrawingBoard(state) : {}),
+      lockStatus: answeredLock(state, asked, {
+        ...state.lockStatus,
+        locked: res.locked,
+        keyringCount: 0,
+      }),
       paletteOpen: false,
       switcherOpen: false,
       shortcutsOpen: false,
@@ -8462,13 +8684,26 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) {
       return { unlocked: false, retryAfterMs: 0, failedAttempts: 0 };
     }
+    const act = askLock();
     const res = await client.call('lock.unlock', {
       passphrase,
       ...(options?.biometricVerified ? { biometricVerified: true } : {}),
     });
+    if (res.unlocked) openedLock('unlocked', act);
+    const asked = askLock();
     const status = await client.call('lock.status', {}).catch(() => null);
-    if (status) {
-      set({ lockStatus: status });
+    const resume =
+      res.unlocked && suspendedDrawingBoard?.vaultPath === get().vaultPath
+        ? suspendedDrawingBoard
+        : null;
+    if (res.unlocked) suspendedDrawingBoard = null;
+    set((state) => ({ lockStatus: answeredLock(state, asked, status) }));
+    if (resume) {
+      get().openDrawingBoard({
+        draftId: resume.draftId,
+        path: resume.activeDrawingPath,
+        insertIntoPageId: resume.drawingInsertTargetPageId,
+      });
     }
     return res;
   },
@@ -8477,8 +8712,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return { ok: false, error: 'Client not ready' };
     try {
+      const asked = askLock();
+      // (No `openedLock`: the shell refuses this while it is locked, so it never opens the app.)
       const status = await client.call('lock.configure', params);
-      set({ lockStatus: status });
+      set((state) => ({ lockStatus: answeredLock(state, asked, status) }));
+      // An answer to a later question came first, and may not know of this change yet.
+      if (asked < lockOrder.status) await get().loadLockStatus();
       return { ok: true };
     } catch (err) {
       const norm = normalizeRpcError(err);
@@ -8491,16 +8730,21 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) return;
     try {
       const prevLocked = get().lockStatus.locked;
+      const asked = askLock();
       const status = await client.call('lock.activity', { event });
-      set((state) => ({
-        lockStatus: status,
-        ...(status.locked && !prevLocked
-          ? {
-              ...scrubLockedNotes(state, locksEveryEncryptedNote, true, 0),
-              appLockModalOpen: false,
-            }
-          : {}),
-      }));
+      set((state) => {
+        const lockStatus = answeredLock(state, asked, status);
+        return {
+          lockStatus,
+          ...(lockStatus.locked && !prevLocked
+            ? {
+                ...scrubLockedNotes(state, locksEveryEncryptedNote, true, 0),
+                ...lockDrawingBoard(state),
+                appLockModalOpen: false,
+              }
+            : {}),
+        };
+      });
     } catch {
       // Best-effort idle/background activity reporting; never interrupt user input.
     }
@@ -8510,11 +8754,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return;
     try {
+      const asked = askLock();
       const status = await client.call('encryption.status', { pageId });
       if (get().activePageId === pageId) {
         set((state) => ({
           activePageEncryption: status,
-          lockStatus: { ...state.lockStatus, keyringCount: status.keyringCount },
+          lockStatus: answeredLock(state, asked, status),
         }));
       }
     } catch {
@@ -8527,8 +8772,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   unlockEncryptedNote: async (pageId, password) => {
     const { client } = get();
     if (!client) return { ok: false, keyringCount: 0, error: 'Client not ready' };
+    const act = askLock();
     const res = await client.call('encryption.unlockNote', { pageId, password });
+    if (res.ok) openedLock('opened', act);
     if (res.ok && res.page) {
+      const asked = askLock();
       const [outline, richBlocks, statsRes, encStatus] = await Promise.all([
         client.call('page.outline', { pageId }).catch(() => ({ items: [] })),
         client.call('page.richBlocks', { pageId }).catch(() => null),
@@ -8546,7 +8794,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             : state.activePageStats,
         activePageEncryption:
           state.activePageId === pageId ? encStatus : state.activePageEncryption,
-        lockStatus: { ...state.lockStatus, keyringCount: res.keyringCount },
+        lockStatus: answeredLock(state, asked, encStatus ?? res),
       }));
     }
     return res;
@@ -8555,6 +8803,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   lockEncryptedNote: async (pageId) => {
     const { client } = get();
     if (!client) return;
+    const asked = askLock();
     const res = await client.call('encryption.lockNote', pageId ? { pageId } : {});
     const locks = pageId
       ? (id: string, encrypted: boolean) => encrypted && id === pageId
@@ -8570,7 +8819,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     // that cannot be read stays blank rather than keeping what it showed while unlocked.
     set((state) => ({
       ...scrubLockedNotes(state, locks, spansLocked, res.keyringCount),
-      lockStatus: { ...state.lockStatus, keyringCount: res.keyringCount },
+      ...forgetSecretDrafts(state, pageId),
+      lockStatus: answeredLock(state, asked, res),
     }));
     if (!activeReadId && !splitReadId && !(spansLocked && activeId)) return;
     const [page, encStatus, splitPage] = await Promise.all([
@@ -8597,24 +8847,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       return { ok: false, pageId, path: pageId, error: 'Client not ready' };
     }
     try {
+      const act = askLock();
       const res = await client.call('encryption.encryptNote', {
         pageId,
         password,
         ...(hint?.trim() ? { hint: hint.trim() } : {}),
       });
-      if (res.ok && res.page) {
-        const [encStatus, lockStatus] = await Promise.all([
-          client.call('encryption.status', { pageId: res.pageId }).catch(() => null),
-          client.call('lock.status', {}).catch(() => get().lockStatus),
-        ]);
-        set({
-          activePageId: res.pageId,
-          activePage: res.page,
-          activePageEncryption: encStatus,
-          lockStatus,
-        });
-        await get().refreshCoreData();
-      }
+      if (res.ok) openedLock('opened', act);
+      await showConvertedNote(client, res, get, set);
       return res;
     } catch (err) {
       const norm = normalizeRpcError(err);
@@ -8629,19 +8869,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     try {
       const res = await client.call('encryption.decryptNotePermanently', { pageId, password });
-      if (res.ok && res.page) {
-        const [encStatus, lockStatus] = await Promise.all([
-          client.call('encryption.status', { pageId: res.pageId }).catch(() => null),
-          client.call('lock.status', {}).catch(() => get().lockStatus),
-        ]);
-        set({
-          activePageId: res.pageId,
-          activePage: res.page,
-          activePageEncryption: encStatus,
-          lockStatus,
-        });
-        await get().refreshCoreData();
-      }
+      await showConvertedNote(client, res, get, set);
       return res;
     } catch (err) {
       const norm = normalizeRpcError(err);
@@ -8652,8 +8880,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   encryptInlinePassage: async (params) => {
     const { client } = get();
     if (!client) return null;
+    const act = askLock();
     const res = await client.call('encryption.encryptInline', params);
     if (res.ok) {
+      openedLock('opened', act);
+      const asked = askLock();
       const encStatus = await client
         .call('encryption.status', { pageId: params.pageId })
         .catch(() => null);
@@ -8661,9 +8892,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         activePage: state.activePageId === params.pageId ? res.page : state.activePage,
         activePageEncryption:
           state.activePageId === params.pageId ? encStatus : state.activePageEncryption,
-        lockStatus: encStatus
-          ? { ...state.lockStatus, keyringCount: encStatus.keyringCount }
-          : state.lockStatus,
+        lockStatus: answeredLock(state, asked, encStatus),
       }));
       await get().refreshCoreData();
     }
@@ -8673,8 +8902,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   decryptInlinePassage: async (params) => {
     const { client } = get();
     if (!client) return { ok: false, error: 'Client not ready' };
+    const act = askLock();
     const res = await client.call('encryption.decryptInline', params);
     if (res.ok) {
+      openedLock('opened', act);
+      const asked = askLock();
       const encStatus = await client
         .call('encryption.status', { pageId: params.pageId })
         .catch(() => null);
@@ -8682,9 +8914,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         activePage: res.page && state.activePageId === params.pageId ? res.page : state.activePage,
         activePageEncryption:
           state.activePageId === params.pageId ? encStatus : state.activePageEncryption,
-        lockStatus: encStatus
-          ? { ...state.lockStatus, keyringCount: encStatus.keyringCount }
-          : state.lockStatus,
+        lockStatus: answeredLock(state, asked, encStatus),
       }));
       if (res.page) {
         await get().refreshCoreData();
@@ -9445,32 +9675,52 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   openDrawingBoard: (options) => {
-    set((s) => ({
-      drawingBoardOpen: true,
-      activeDrawingPath: options?.path ?? null,
-      drawingInsertTargetPageId: options?.insertIntoPageId ?? s.activePageId,
-      paletteOpen: false,
-      switcherOpen: false,
-      shortcutsOpen: false,
-      componentGalleryOpen: false,
-      conflictModalOpen: false,
-      vaultSwitcherOpen: false,
-      globalReplaceOpen: false,
-      notificationsOpen: false,
-      maintenanceModalOpen: false,
-      templatePickerOpen: false,
-      appLockModalOpen: false,
-      themePagesModalOpen: false,
-    }));
+    suspendedDrawingBoard = null;
+    set((s) => {
+      const path = options?.path ?? null;
+      const pageId =
+        options && 'insertIntoPageId' in options
+          ? (options.insertIntoPageId ?? null)
+          : path
+            ? null
+            : s.activePageId;
+      const named = options?.draftId ? getDrawingDraft(options.draftId) : null;
+      // An id without a draft is a board that was clean when it was hidden (the unlock).
+      const cleanId = options?.draftId && !named ? options.draftId : null;
+      // A draft comes back whole, with its own file and note, whether it is named or found by
+      // what the board is opened for; one of another notebook is not opened.
+      const draft =
+        named?.vaultPath === s.vaultPath
+          ? named
+          : cleanId || options?.fresh
+            ? null
+            : findDrawingDraftFor(s.vaultPath, path, pageId);
+      return {
+        drawingBoardOpen: true,
+        drawingDraftId: draft?.draftId ?? cleanId ?? allocateDrawingDraftId(),
+        activeDrawingPath: draft ? draft.activeDrawingPath : path,
+        drawingInsertTargetPageId: draft ? draft.insertTargetPageId : pageId,
+        paletteOpen: false,
+        switcherOpen: false,
+        shortcutsOpen: false,
+        componentGalleryOpen: false,
+        conflictModalOpen: false,
+        vaultSwitcherOpen: false,
+        globalReplaceOpen: false,
+        notificationsOpen: false,
+        maintenanceModalOpen: false,
+        templatePickerOpen: false,
+        appLockModalOpen: false,
+        themePagesModalOpen: false,
+      };
+    });
     void get().loadDrawings();
   },
 
-  closeDrawingBoard: () =>
-    set({
-      drawingBoardOpen: false,
-      activeDrawingPath: null,
-      drawingInsertTargetPageId: null,
-    }),
+  closeDrawingBoard: () => {
+    suspendedDrawingBoard = null;
+    set(CLOSED_DRAWING_BOARD);
+  },
 
   openScanView: (options) =>
     set((s) => ({
@@ -10151,3 +10401,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
   },
 }));
+
+// The shell tells of keys that expired (`expire_keyring`) only by the keyring's count in its
+// answers: once none is left, no secret is open, and the drafts holding one go.
+useAppStore.subscribe((state, prev) => {
+  if (prev.lockStatus.keyringCount > 0 && state.lockStatus.keyringCount === 0) {
+    // The same answer may have locked the open note's passages: `prev` still knew them open.
+    const closed = forgetSecretDrafts(state, undefined, prev);
+    if ('drawingBoardOpen' in closed) useAppStore.setState(closed);
+  }
+});
