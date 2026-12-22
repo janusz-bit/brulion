@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use brulion_qtjson::{JsonFormat, Object, Value, value_eq};
-use brulion_vault::{LocalStore, MemFs, VaultFs};
+use brulion_vault::{LocalStore, MemFs, PendingChanges, VaultFs};
 use common::{all_files_in, mem};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
@@ -755,4 +755,63 @@ fn file_bytes_are_qts() {
         String::from_utf8(f.bytes(&path)).unwrap(),
         r#"{"a":{"deletedAt":1791964800000,"original":"Ćma.md"},"b":[true,null,1e+20],"ż":0.1}"#
     );
+}
+
+/// Changes a store could not write move to another store of the same file (the notebook loaded
+/// again while its saves fail) — set values, removals and a `clear()` — and are written by it;
+/// the store they were taken from writes nothing more, not even when it is dropped.
+#[test]
+fn pending_changes_move_to_another_store_of_the_same_file() {
+    let (fs, dynfs) = mem();
+    fs.mkdir_p("/stan");
+    let path = "/stan/store.json";
+    {
+        let mut first = LocalStore::new(Arc::clone(&dynfs), path);
+        first.set("zostaje", Value::from("żółw"));
+        first.set("usunięty", Value::from(1));
+        assert!(first.flush());
+    }
+    let mut old = LocalStore::new(Arc::clone(&dynfs), path);
+    old.set("nowy", Value::from("gęślą jaźń"));
+    old.remove("usunięty");
+    let pending = old.take_pending();
+    assert!(!pending.is_empty());
+    assert!(!old.has_pending_changes());
+    assert_eq!(
+        old.get("nowy").as_str(),
+        Some("gęślą jaźń"),
+        "its values stay"
+    );
+    drop(old);
+    let on_disk = LocalStore::new(Arc::clone(&dynfs), path);
+    assert!(!on_disk.contains("nowy"), "the dropped store wrote nothing");
+    assert!(on_disk.contains("usunięty"));
+    drop(on_disk);
+
+    let mut new = LocalStore::new(Arc::clone(&dynfs), path);
+    new.adopt_pending(pending);
+    assert!(new.has_pending_changes());
+    assert_eq!(new.get("nowy").as_str(), Some("gęślą jaźń"));
+    assert!(!new.contains("usunięty"));
+    assert!(new.flush());
+    let check = LocalStore::new(Arc::clone(&dynfs), path);
+    assert_eq!(check.keys(""), ["nowy", "zostaje"]);
+
+    // A clear() moves too: the other store's file keys are dropped, later changes kept.
+    let mut clearing = LocalStore::new(Arc::clone(&dynfs), path);
+    clearing.clear();
+    clearing.set("po wyczyszczeniu", Value::Bool(true));
+    let pending = clearing.take_pending();
+    let mut other = LocalStore::new(Arc::clone(&dynfs), path);
+    other.adopt_pending(pending);
+    assert_eq!(other.keys(""), ["po wyczyszczeniu"]);
+    assert!(other.flush());
+    assert_eq!(
+        LocalStore::new(Arc::clone(&dynfs), path).keys(""),
+        ["po wyczyszczeniu"]
+    );
+    // Nothing pending adopts nothing.
+    let mut quiet = LocalStore::new(Arc::clone(&dynfs), path);
+    quiet.adopt_pending(PendingChanges::default());
+    assert!(!quiet.has_pending_changes());
 }

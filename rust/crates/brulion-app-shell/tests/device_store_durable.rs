@@ -222,6 +222,9 @@ fn a_failing_disk_is_told_once_keeps_the_change_and_saves_it_later() {
     // The disk is free again: the next save writes both changes.
     fs.refuse_replaces(None, 0, false, "", None);
     assert_eq!(app.save_device_store(), Ok(true));
+    let told = toasts(&mut app);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0].1, Some(ToastTone::Success), "saved again: {told:?}");
     assert_eq!(app.save_device_store(), Ok(false), "nothing left");
     std::mem::forget(app);
     let mut again = open_app(&fs);
@@ -267,4 +270,145 @@ fn two_writers_of_one_store_keep_each_others_keys() {
         1
     );
     drop(cli);
+}
+
+fn refuse_store_saves(fs: &MemFs) {
+    fs.refuse_replaces(
+        Some("store.json"),
+        u32::MAX,
+        false,
+        "Brak miejsca na dysku",
+        None,
+    );
+}
+
+fn favorites(shell: &mut AppShell) -> Vec<String> {
+    call::<TreeListResult>(shell, "tree.list", json!({}))
+        .favorites
+        .into_iter()
+        .map(|p| p.id)
+        .collect()
+}
+
+/// The disk is full, cards are rated and a favourite set; the notebook is loaded again (its
+/// files changed under the app, as the watcher's reload does): the unsaved changes go on in the
+/// new store and reach the disk once it is free.
+#[test]
+fn a_notebook_loaded_again_while_its_saves_fail_keeps_the_unsaved_changes() {
+    let fs = notebook();
+    let mut app = open_app(&fs);
+    refuse_store_saves(&fs);
+    study_and_mark(&mut app);
+    let told = toasts(&mut app);
+    assert_eq!(told.len(), 1, "{told:?}");
+
+    app.open_vault(VAULT).expect("loaded again");
+    assert_kept(&mut app);
+    assert_eq!(toasts(&mut app), Vec::new(), "the failure was told already");
+
+    fs.refuse_replaces(None, 0, false, "", None);
+    assert_eq!(app.save_device_store(), Ok(true));
+    std::mem::forget(app);
+    let mut again = open_app(&fs);
+    assert_kept(&mut again);
+}
+
+/// While the saves fail, the user goes to another notebook and back: the changes are kept for
+/// the first one, given back to it, and written alone at the host's save once the disk is free.
+#[test]
+fn a_notebook_left_and_opened_again_while_its_saves_fail_keeps_them() {
+    const OTHER: &str = "/notatki/Drugi zeszyt";
+    let fs = notebook();
+    fs.mkdir_p(OTHER);
+    fs.write_file(
+        &format!("{OTHER}/Inna.md"),
+        "- Inna notatka ąę\n".as_bytes(),
+        None,
+    );
+    let mut app = open_app(&fs);
+    refuse_store_saves(&fs);
+    let _: Value = call(&mut app, "page.toggleFavorite", json!({"pageId": FAVORITE}));
+
+    let _: Value = call(&mut app, "vault.open", json!({"path": OTHER}));
+    assert_eq!(favorites(&mut app), Vec::<String>::new());
+    let _: Value = call(&mut app, "vault.open", json!({"path": VAULT}));
+    assert_eq!(favorites(&mut app), [FAVORITE], "given back");
+
+    // Left again; the disk is freed while the other notebook is open.
+    let _: Value = call(&mut app, "vault.open", json!({"path": OTHER}));
+    let _ = toasts(&mut app);
+    fs.refuse_replaces(None, 0, false, "", None);
+    assert_eq!(
+        app.save_device_store(),
+        Ok(false),
+        "the open one had nothing"
+    );
+    let told = toasts(&mut app);
+    assert!(
+        told.iter()
+            .any(|(_, tone)| *tone == Some(ToastTone::Success)),
+        "{told:?}"
+    );
+    std::mem::forget(app);
+    let mut again = open_app(&fs);
+    assert_eq!(favorites(&mut again), [FAVORITE]);
+}
+
+/// `extensions.setSetting` saves at once and answers a failed save with its error — once: no
+/// toast besides, and no second try at the end of the same request.
+#[test]
+fn an_extension_setting_is_saved_by_its_request_and_a_failure_is_its_answer() {
+    let fs = notebook();
+    let mut app = open_app(&fs);
+    let _ = toasts(&mut app);
+    let set = |app: &mut AppShell, unit: &str| {
+        app.handle_rpc(
+            "extensions.setSetting",
+            json!({"extensionId": "silownia", "key": "unit", "value": unit}),
+        )
+    };
+    set(&mut app, "lb").expect("saved");
+    let text = String::from_utf8(fs.file(&store_file(&fs)).expect("written")).expect("UTF-8");
+    assert!(text.contains("extensions/settings/silownia"), "{text}");
+
+    refuse_store_saves(&fs);
+    let error = set(&mut app, "kg").expect_err("the save failed");
+    assert!(
+        error.message.contains("Nie udało się zapisać ustawień")
+            && error.message.contains("Brak miejsca"),
+        "{error:?}"
+    );
+    assert_eq!(
+        fs.replace_calls(),
+        1,
+        "one try, not a second at the end of the request"
+    );
+    assert_eq!(toasts(&mut app), Vec::new(), "the answer tells it");
+    std::mem::forget(app);
+}
+
+/// Flashcards settings whose notebook part (`.brulion/config.json`) cannot be saved change
+/// nothing on this device either.
+#[test]
+fn flashcards_settings_that_fail_change_nothing() {
+    let fs = notebook();
+    let mut app = open_app(&fs);
+    let before: Value = call(&mut app, "flashcards.getSettings", json!({}));
+    fs.refuse_replaces(
+        Some("config.json"),
+        u32::MAX,
+        false,
+        "Tylko do odczytu",
+        None,
+    );
+    let answer = app.handle_rpc(
+        "flashcards.saveSettings",
+        json!({"newPerDay": 7, "desiredRetention": 85, "tags": ["#nauka"]}),
+    );
+    assert!(answer.is_err(), "{answer:?}");
+    fs.refuse_replaces(None, 0, false, "", None);
+    let after: Value = call(&mut app, "flashcards.getSettings", json!({}));
+    assert_eq!(after["newPerDay"], before["newPerDay"]);
+    assert_eq!(after["desiredRetention"], before["desiredRetention"]);
+    std::mem::forget(app);
 }

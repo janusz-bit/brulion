@@ -709,16 +709,26 @@ bookkeeping, the backups' folder, flashcard schedules, saved task queries, favou
   notebook (the store is written before another one opens) and Android ending the app in the
   background. The desktop and Android host also asks for a save (`AppShell::save_device_store`)
   when the app goes to the background or to the tray and when it ends, and its index cache keeper
-  thread retries a failed save (`AppShell::retry_device_store`). A save that fails (a read-only
+  thread retries a failed save (`AppShell::retry_device_store`); the toasts of these saves outside
+  a request are sent to the window by the thread that made them. A save that fails (a read-only
   folder, a full disk) keeps the changes, never fails the request whose Markdown was already
-  written, is shown once as a toast until a save succeeds again (not at every call), is logged, and
-  is tried again at the first request 5 s later. A store file that is not JSON is set aside as
-  `store.json.corrupt` with a toast. The write is one atomic save of the whole file (about 1 MB
-  for 5000 rated cards: about 8 ms on an NVMe disk, the request holding the shell meanwhile, as a
+  written, is shown once as a toast until a save succeeds again (not at every call; "saved again"
+  then), is logged, and is tried again at the first request 5 s later. `extensions.setSetting` and
+  `extensions.resetSettings` save at once and answer a failed save with its error instead of a
+  toast. When the notebook is loaded again (its files changed under the app) or closed while its
+  saves fail, the unsaved changes are not lost with its store: they are kept by the store file's
+  path, given to the next store of that file (the same notebook loaded again, or opened again
+  later), and written on their own at the host's saves while no store of it is open; only an app
+  that ends before the disk is writable again loses them (the user was told). A store file that
+  is not JSON is set aside as `store.json.corrupt` with a toast. The write is one atomic save of the whole file (about 1 MB
+  for 5000 rated cards: about 5 ms on an NVMe disk, the request holding the shell meanwhile, as a
   note's save does). Before saving, the store reads the file again and, when another writer of the
   file changed it — `brulion-cli` on the same notebook, the Luau VM's own vault
   (`src-tauri/src/extensions_vm.rs`, which saves `brulion.setSetting` at once) —, applies only its
-  own pending changes on top, so both sides' keys are kept. Up to version 0.53 the store was written only when the notebook was
+  own pending changes on top, so both sides' keys are kept. Known limits: there is no lock
+  between two processes saving the file at the same moment (the later rename wins, as before —
+  each re-reads the file just before writing, which makes it rare), and the save, its fsync
+  included, is made while the request holds the shell. Up to version 0.53 the store was written only when the notebook was
   closed or the shell dropped, which a quit, killed or backgrounded app never did reliably.
 * **Upgrading.** Earlier versions kept the state in `<notebook>/.brulion/state/` (desktop up to
   version 0.48, Android before private app-data storage). Opening a notebook on either desktop or

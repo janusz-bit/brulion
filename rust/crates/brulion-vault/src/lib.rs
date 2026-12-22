@@ -96,7 +96,7 @@ pub use fs::{
     VaultFs, VaultWatcher,
 };
 pub use history::{History, HistoryEntry, HistoryPolicy};
-pub use localstore::LocalStore;
+pub use localstore::{LocalStore, PendingChanges};
 pub use memfs::{MemFs, MemWatchHandle, MemWatcher, Stamps};
 #[cfg(feature = "std-fs")]
 pub use stdfs::StdFs;

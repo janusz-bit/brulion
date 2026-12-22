@@ -668,10 +668,18 @@ impl AppBackend {
         self.shell.save_device_store()
     }
 
-    /// Tries a failed save of the device store again once its delay has passed (the keeper
-    /// thread; see [`brulion_app_shell::AppShell::retry_device_store`]).
-    pub fn retry_device_store(&mut self) -> Result<bool, String> {
-        self.shell.retry_device_store()
+    /// A save of the device store outside a request — `force`: at once (the app goes to the
+    /// background or ends), else a failed save once its delay has passed (the keeper thread) —
+    /// and the events queued meanwhile (its toasts: failed, saved again), for the caller to emit
+    /// once it has let go of the backend.
+    pub fn device_store_step(&mut self, force: bool) -> Vec<ShellEvent> {
+        // A failure is the shell's to log and to tell the user of (its toast is among the events).
+        let _ = if force {
+            self.shell.save_device_store()
+        } else {
+            self.shell.retry_device_store()
+        };
+        self.drain_events()
     }
 
     /// Writes what the index cache has not saved yet (the app goes to the background or ends;
@@ -6430,5 +6438,65 @@ mod tests {
         assert!(!text.contains("shell/favorites/"), "{text}");
         assert_eq!(again.save_device_store(), Ok(false), "nothing left to save");
         std::mem::forget(again);
+    }
+
+    /// A save of the device store made outside a request (the keeper thread's retry, the save
+    /// when the app goes to the background) gives its toasts to the caller, who emits them: the
+    /// failure is told with the request that met it, "saved again" with the step that saved.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[test]
+    fn a_device_store_save_outside_a_request_gives_its_toasts_to_emit() {
+        use brulion_notebook::device_state_path;
+        use brulion_vault::StdFs;
+
+        let toasts = |events: &[ShellEvent]| -> Vec<String> {
+            events
+                .iter()
+                .filter_map(|e| match e {
+                    ShellEvent::Toast { tone, .. } => Some(format!("{tone:?}")),
+                    _ => None,
+                })
+                .collect()
+        };
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let vault = tmp.path().join("Notatnik żółwia");
+        std::fs::create_dir_all(&vault).expect("notebook folder");
+        std::fs::write(vault.join("Łąka.md"), "- Kaczeńce ąćęłńóśźż\n").expect("note");
+        let slashes = |path: &std::path::Path| path.to_string_lossy().replace('\\', "/");
+        let app_data = slashes(&tmp.path().join("dane/Brulion/Brulion"));
+        let mut backend = AppBackend::with_persisted_and_legacy(
+            Some(tmp.path().join("shell-state.json")),
+            PersistedVaultState::default(),
+            Some(vault.clone()),
+            Some(tmp.path().join("docs")),
+            None,
+            device_state_config(&app_data, None),
+        );
+        let _ = backend.drain_events();
+        let shared = device_state_path(&StdFs::new(), &app_data, &slashes(&vault));
+        let store = std::path::Path::new(&shared).join("store.json");
+        // A folder where the store's file goes: it can be neither read nor replaced.
+        std::fs::create_dir_all(store.join("zajęte")).expect("blocked");
+
+        let outcome =
+            backend.dispatch_with_effects("page.toggleFavorite", json!({ "pageId": "Łąka.md" }));
+        assert!(outcome.result.is_ok(), "{:?}", outcome.result);
+        assert_eq!(
+            toasts(&outcome.events),
+            ["Some(Danger)"],
+            "told with the request"
+        );
+        assert_eq!(
+            toasts(&backend.device_store_step(false)),
+            Vec::<String>::new()
+        );
+
+        std::fs::remove_dir_all(&store).expect("freed");
+        let events = backend.device_store_step(true);
+        assert_eq!(toasts(&events), ["Some(Success)"], "saved again, to emit");
+        let text = std::fs::read_to_string(&store).expect("written");
+        assert!(text.contains("shell/favorites/Łąka.md"), "{text}");
+        assert_eq!(backend.drain_events(), Vec::new(), "nothing left behind");
+        std::mem::forget(backend);
     }
 }

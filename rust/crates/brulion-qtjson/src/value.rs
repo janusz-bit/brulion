@@ -94,7 +94,11 @@ impl JsonString {
 
     /// `QString`'s order (UTF-16 code units): keys inserted by a program.
     pub(crate) fn utf16_order(&self, other: &Self) -> Ordering {
-        self.utf16_units().cmp(&other.utf16_units())
+        match (&self.utf16, &other.utf16) {
+            // (Without copying the units: objects of thousands of keys compare them often.)
+            (None, None) => self.text.encode_utf16().cmp(other.text.encode_utf16()),
+            _ => self.utf16_units().cmp(&other.utf16_units()),
+        }
     }
 }
 
@@ -353,6 +357,24 @@ impl Object {
         Self { entries: out }
     }
 
+    /// The object [`Object::insert`] builds from `members` inserted one by one in this order.
+    /// Members already in strictly increasing UTF-16 order (`QString`'s; a sorted map's, as
+    /// `LocalStore` saves) are taken as they are after one comparison each, without a search:
+    /// a store of thousands of keys is saved often. Any other order is inserted one by one.
+    pub fn from_members(members: Vec<(JsonString, Value)>) -> Self {
+        let in_order = members
+            .windows(2)
+            .all(|pair| pair[0].0.utf16_order(&pair[1].0) == Ordering::Less);
+        if in_order {
+            return Self { entries: members };
+        }
+        let mut out = Self::new();
+        for (key, value) in members {
+            out.insert(key, value);
+        }
+        out
+    }
+
     pub fn len(&self) -> usize {
         self.entries.len()
     }
@@ -384,16 +406,6 @@ impl Object {
     pub fn insert(&mut self, key: impl Into<JsonString>, value: impl Into<Value>) {
         let key: JsonString = key.into();
         let value = value.into();
-        // Members inserted in order (an object built from a sorted map) are appended after one
-        // comparison instead of a search: a store of thousands of keys is saved often.
-        if self
-            .entries
-            .last()
-            .is_some_and(|(last, _)| last.utf16_order(&key) == Ordering::Less)
-        {
-            self.entries.push((key, value));
-            return;
-        }
         match self.entries.binary_search_by(|(k, _)| k.utf16_order(&key)) {
             Ok(at) => self.entries[at].1 = value,
             Err(at) => self.entries.insert(at, (key, value)),

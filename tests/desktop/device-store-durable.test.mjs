@@ -1,9 +1,9 @@
 // What the app keeps of a notebook on this device only — the flashcards' schedule, the saved task
 // queries, the favourites (the notebook's device store, `store.json` in its device state folder,
 // docs/TAURI.md "Device state") — is on the disk as soon as the request that changed it is
-// answered. It used to be written only when the shell was dropped, which a quit app (its process
-// ends without dropping it), a killed one and an Android app the system ends never do: after a
-// restart the rated cards were due again ("3 do powtórki · 0 dziś") and the query was gone.
+// answered. It used to be written only when the shell was dropped, which a killed app and an
+// Android app the system ends never do, and a quit one not reliably: after a restart the rated
+// cards were due again ("3 do powtórki · 0 dziś") and the query was gone.
 import assert from 'node:assert/strict';
 import { after, afterEach, test } from 'node:test';
 import { App, Profile, appAfterEach, sleep, until } from './lib/app.mjs';
@@ -112,7 +112,9 @@ test('rated cards, a saved query and a favourite are kept after the app quits', 
   await saveQuery(QUERY);
   await favourite('Łąka');
 
-  // `app quit`: the process ends without dropping the shell.
+  // `app quit`. Whether the shell is dropped on the way out (and its `Drop` saves the store)
+  // cannot be relied on either way: it was on this harness's Linux build, it was not in a
+  // tester's run of the same build. Either way the store must already be on the disk.
   await app.stop();
   app = await App.start(profile);
 
@@ -130,10 +132,7 @@ test('they are kept when the app is killed a moment after the change', async () 
 
   // No quit, no time to save on the way out: the process is gone 1.5 s after the last answer.
   await sleep(1_500);
-  const gone = new Promise((resolve) => app.child.once('exit', resolve));
-  app.child.kill('SIGKILL');
-  await gone;
-  app.control.close();
+  await app.kill();
   app = await App.start(profile);
 
   assert.deepEqual(await summary(), { due: 0, today: 5 }, 'all five rated cards are kept');

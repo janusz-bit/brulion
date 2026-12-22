@@ -145,13 +145,14 @@ pub fn spawn_keeper<R: Runtime>(app: AppHandle<R>) {
                 let Some(state) = app.try_state::<Mutex<AppBackend>>() else {
                     return;
                 };
-                let step = {
+                let (step, events) = {
                     let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
-                    // A save of the device store that failed (the shell reported it) is tried
-                    // again here too, without waiting for the next request.
-                    let _ = backend.retry_device_store();
-                    backend.index_cache_step()
+                    // A save of the device store that failed is tried again here too, without
+                    // waiting for the next request.
+                    let events = backend.device_store_step(false);
+                    (backend.index_cache_step(), events)
                 };
+                emit_events(&app, events);
                 report(&step);
                 let wait = step.next_ms.map_or(IDLE_POLL, |ms| {
                     Duration::from_millis(ms.max(1)).min(IDLE_POLL)
@@ -172,13 +173,24 @@ pub fn save_now<R: Runtime>(app: &AppHandle<R>) {
     let Some(state) = app.try_state::<Mutex<AppBackend>>() else {
         return;
     };
-    let step = {
+    let (step, events) = {
         let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
-        // A failure is the shell's to log and to tell the user of.
-        let _ = backend.save_device_store();
-        backend.save_index_cache()
+        let events = backend.device_store_step(true);
+        (backend.save_index_cache(), events)
     };
+    emit_events(app, events);
     report(&step);
+}
+
+/// Sends the events a step outside a request queued (the device store's toasts) to the window,
+/// with the backend let go.
+fn emit_events<R: Runtime>(app: &AppHandle<R>, events: Vec<crate::rpc::ShellEvent>) {
+    use tauri::Emitter;
+    for event in events {
+        if let Err(e) = app.emit(crate::rpc::SHELL_EVENT, event) {
+            log::warn!("cannot emit {}: {e}", crate::rpc::SHELL_EVENT);
+        }
+    }
 }
 
 /// The app ends: the cache is written and the write is waited for.

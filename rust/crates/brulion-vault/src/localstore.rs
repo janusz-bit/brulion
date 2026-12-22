@@ -41,7 +41,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use brulion_qtjson::{JsonFormat, Object, Value, value_eq};
+use brulion_qtjson::{JsonFormat, JsonString, Object, Value, value_eq};
 
 use crate::fs::VaultFs;
 use crate::types::qstring_cmp;
@@ -64,6 +64,21 @@ impl PartialOrd for Key {
 }
 
 type Map = BTreeMap<Key, Value>;
+
+/// Changes of a store not on the disk yet, taken out of it ([`LocalStore::take_pending`]) to be
+/// kept on by another store of the same file ([`LocalStore::adopt_pending`]): the notebook is
+/// loaded again, or closed, while its saves fail.
+#[derive(Debug, Clone, Default)]
+pub struct PendingChanges {
+    cleared: bool,
+    changes: HashMap<String, Option<Value>>,
+}
+
+impl PendingChanges {
+    pub fn is_empty(&self) -> bool {
+        !self.cleared && self.changes.is_empty()
+    }
+}
 
 /// The store (see the module documentation). Lives on its owner's thread.
 pub struct LocalStore {
@@ -219,6 +234,41 @@ impl LocalStore {
         self.cleared || !self.pending.is_empty()
     }
 
+    /// Takes the changes not written yet out of this store: they are no longer saved by it (nor
+    /// when it is dropped), its values stay as they are.
+    pub fn take_pending(&mut self) -> PendingChanges {
+        self.scheduled = false;
+        PendingChanges {
+            cleared: std::mem::take(&mut self.cleared),
+            changes: std::mem::take(&mut self.pending),
+        }
+    }
+
+    /// Applies `pending` (taken from another store of this file) on top of this store's values,
+    /// as changes not written yet — removals and a `clear()` included.
+    pub fn adopt_pending(&mut self, pending: PendingChanges) {
+        if pending.is_empty() {
+            return;
+        }
+        if pending.cleared {
+            self.data.clear();
+            self.pending.clear();
+            self.cleared = true;
+        }
+        for (key, value) in pending.changes {
+            match &value {
+                Some(v) => {
+                    self.data.insert(Key(key.clone()), v.clone());
+                }
+                None => {
+                    self.data.remove(&Key(key.clone()));
+                }
+            }
+            self.pending.insert(key, value);
+        }
+        self.schedule_flush();
+    }
+
     /// Debounce delay for saves in ms; 0 writes at every change.
     pub fn set_flush_delay(&mut self, ms: i32) {
         self.flush_delay = ms.max(0);
@@ -278,10 +328,13 @@ impl LocalStore {
             self.data = self.with_pending_applied(disk);
             self.last_bytes = raw;
         }
-        let mut object = Object::new();
-        for (k, v) in &self.data {
-            object.insert(k.0.as_str(), v.clone());
-        }
+        // In `QString`'s order already (the map's): taken as it is, without a search per key.
+        let object = Object::from_members(
+            self.data
+                .iter()
+                .map(|(k, v)| (JsonString::from(k.0.as_str()), v.clone()))
+                .collect(),
+        );
         let bytes =
             brulion_qtjson::to_json(&Value::Object(object), JsonFormat::Compact).into_bytes();
         let saved = if self.fs.create_dir_all(&util::parent_dir(&self.path)) {
