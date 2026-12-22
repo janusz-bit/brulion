@@ -7,7 +7,11 @@
 //      keeps the element count unchanged.
 //   3. Pressing Escape in the question returns to the drawing without closing the dialog;
 //      pressing "Odrzuć" closes the dialog and discards the unsaved stroke.
+//   4. A drawing picked in the board's library goes into the note the board was opened for
+//      ("Wstaw do notatki"), and the note's file gets its embed.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { after, afterEach, test } from 'node:test';
 import { until, useApp } from './lib/app.mjs';
 
@@ -166,4 +170,49 @@ test('DrawingBoardModal asks before discarding a pointer-drawn stroke on Escape 
   app = await session.restart(['--size', '412x915']);
   await app.waitFor({ objectName: 'mobile-pill' });
   await verifyDrawingDiscardQuestion(app, 'phone 412×915', true);
+});
+
+test('a drawing picked in the library goes into the note the board was opened for', async () => {
+  // (The size of the last window is kept: back from the phone's.)
+  const app = await session.restart(['--size', '1200x800']);
+  const vault = await app.vault();
+  const read = (note) => fs.readFileSync(path.join(vault, note), 'utf8');
+  const openBoardOn = async (note) => {
+    await app.control.call('open', { ref: note.replace(/\.md$/, '') });
+    await app.waitFor({ route: { view: 'page', path: note } });
+    await app.idle();
+    await app.control.call('command', { id: 'open-drawing' });
+    await app.waitFor({ objectName: 'drawing-insert-checkbox' });
+  };
+  await app.writeNote('Szkic żółwia.md', '- Pierwsza notatka\n');
+  await app.writeNote('Ogród.md', '- Druga notatka\n');
+
+  // The first note's board makes the drawing the library then offers.
+  await openBoardOn('Szkic żółwia.md');
+  await app.click({ objectName: 'drawing-tool-freedraw' });
+  const [canvas] = await app.find({ objectName: 'drawing-svg-canvas' });
+  const { x, y, width, height } = canvas.geometry;
+  await app.control.call('drag', {
+    from: { x: Math.round(x + width * 0.25), y: Math.round(y + height * 0.35) },
+    to: { x: Math.round(x + width * 0.7), y: Math.round(y + height * 0.65) },
+  });
+  await app.waitFor({ text: '1 elem.', exact: true });
+  await app.click({ objectName: 'drawing-save-btn' });
+  const embed = /!\[\[(assets\/[^\]]+\.svg)\]\]/;
+  await until(async () => embed.test(read('Szkic żółwia.md')), 'the first note has the embed');
+  const [, drawing] = embed.exec(read('Szkic żółwia.md'));
+  await app.waitFor({ objectName: 'drawing-unsaved-badge', gone: true });
+  await app.key('Escape');
+  await app.waitFor({ objectName: 'drawing-board-modal', gone: true });
+
+  await openBoardOn('Ogród.md');
+  await app.waitFor({ text: '0 elem.', exact: true });
+  await app.click({ objectName: 'drawing-load-svg-0' });
+  await app.waitFor({ text: '1 elem.', exact: true });
+  assert.equal(await app.exists({ objectName: 'drawing-insert-checkbox' }), true);
+  await app.click({ objectName: 'drawing-save-btn' });
+  await until(async () => read('Ogród.md').includes(`![[${drawing}]]`), 'the second note has it too');
+  assert.match(read('Ogród.md'), /^- Druga notatka\n/);
+  await app.key('Escape');
+  await app.waitFor({ objectName: 'drawing-board-modal', gone: true });
 });

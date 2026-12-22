@@ -127,17 +127,14 @@ function sceneOnDisk(scene: DrawingSceneDto): {
 }
 
 /**
- * Turns the board from draft `fromId` to a drawing file, on a draft of its own: it belongs to no
- * note. Answers false, and changes nothing, once the board closed or moved on.
+ * Turns the board from draft `fromId` to a drawing file, on a draft of its own; the note it was
+ * opened for stays, so the file can go into it. Answers false, and changes nothing, once the
+ * board closed or moved on.
  */
 function showFile(fromId: string | null, path: string): boolean {
   const store = useAppStore.getState();
   if (!store.drawingBoardOpen || store.drawingDraftId !== fromId) return false;
-  useAppStore.setState({
-    drawingDraftId: allocateDrawingDraftId(),
-    activeDrawingPath: path,
-    drawingInsertTargetPageId: null,
-  });
+  useAppStore.setState({ drawingDraftId: allocateDrawingDraftId(), activeDrawingPath: path });
   return true;
 }
 
@@ -660,6 +657,12 @@ export function DrawingBoardModal() {
     }
   }, [open]);
 
+  // A board opened for a note puts its drawing into it, unless the user unticks that; the tick
+  // stays as the user left it when the board turns to another file. A draft brings its own (below).
+  useEffect(() => {
+    if (open) setInsertIntoNote(Boolean(insertTargetPageId));
+  }, [open, insertTargetPageId]);
+
   // The board shows the draft the store names: its entry when it has unsaved work, otherwise the
   // clean state of its target (the file on disk, or an empty page). A read that answers after the
   // board closed (`AppShell` unmounts it) or turned to another draft is for nobody.
@@ -732,7 +735,6 @@ export function DrawingBoardModal() {
     const path = store.activeDrawingPath;
     darkToggledByHandRef.current = false;
     setDraftRestored(false);
-    setInsertIntoNote(!path && store.drawingInsertTargetPageId !== null);
     setFilePath(path ?? defaultDrawingPath('svg'));
     setFormat(path?.toLowerCase().includes('.excalidraw') ? 'excalidraw' : 'svg');
     setWidth(CANVAS_WIDTH);

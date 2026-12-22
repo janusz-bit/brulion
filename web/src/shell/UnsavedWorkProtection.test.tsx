@@ -1592,6 +1592,11 @@ function boardElementIds(): Set<string> {
   );
 }
 
+/** Whether "Insert into note" is ticked (`null`: the board is for no note). */
+function insertTick(): boolean | null {
+  return screen.queryByTestId<HTMLInputElement>('drawing-insert-checkbox')?.checked ?? null;
+}
+
 /** Draws one stroke and answers its element id. */
 function drawNewStroke(offset = 0): string {
   const before = boardElementIds();
@@ -1617,6 +1622,8 @@ interface DrawingEnv {
   holds: Map<string, Promise<void>>;
   /** How many answers are kept back now. */
   waiting: number;
+  /** `note ← drawing`: what saves put into notes. */
+  embeds: string[];
   /** The strokes of the saves answered so far. */
   savedIds: Set<string>;
   /** The shell forgets every key, as at the first call after their time is over. */
@@ -1637,6 +1644,8 @@ interface DrawingEnv {
 const SECRET = 'Tajna.md';
 const SPAN_NOTE = 'Zdanie.md';
 const FILE = 'assets/plik.svg';
+const EXCALIDRAW = 'Szkice/plan.excalidraw';
+const IMPORTED = 'assets/plan.svg';
 
 /**
  * Keeps back the answer to the next call of `method`: the shell answers at once, the answer
@@ -1672,6 +1681,7 @@ async function startDrawingEnv(): Promise<DrawingEnv> {
     failReads: new Set(),
     holds: new Map(),
     waiting: 0,
+    embeds: [],
     savedIds: new Set(),
     expireKeys: () => forgetKeys(),
     sim: {
@@ -1778,10 +1788,10 @@ async function startDrawingEnv(): Promise<DrawingEnv> {
       }
       case 'drawing.list':
         return {
-          drawings: [...(env.disk.get(sim.vault)?.keys() ?? [])].map((path) => ({
+          drawings: [...(env.disk.get(sim.vault)?.keys() ?? []), EXCALIDRAW].map((path) => ({
             path,
             name: path.split('/').pop() ?? path,
-            isExcalidraw: false,
+            isExcalidraw: path === EXCALIDRAW,
             elementCount: 0,
             sizeBytes: 1,
           })),
@@ -1791,9 +1801,15 @@ async function startDrawingEnv(): Promise<DrawingEnv> {
         if (env.failReads.has(path)) throw new Error(`cannot read ${path}`);
         return env.disk.get(sim.vault)?.get(path) ?? null;
       }
+      case 'drawing.importExcalidraw':
+        env.disk.get(sim.vault)?.set(IMPORTED, makeScene(IMPORTED, [makeRect('z-excalidraw')]));
+        return { path: IMPORTED, elementCount: 1 };
       case 'drawing.save': {
-        const { path, elements, ...rest } = params as DrawingSceneDto;
+        const { path, elements, insertIntoPageId, ...rest } = params as DrawingSceneDto & {
+          insertIntoPageId?: string;
+        };
         env.disk.get(sim.vault)?.set(path, makeScene(path, elements, rest));
+        if (insertIntoPageId) env.embeds.push(`${insertIntoPageId} ← ${path}`);
         return { path };
       }
       case 'lock.lock':
@@ -1881,6 +1897,7 @@ describe('Drawing drafts — one map in the session', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     cleanup();
     useAppStore.getState().dispose();
     clearAllSessionDrafts();
@@ -2175,42 +2192,90 @@ describe('Drawing drafts — one map in the session', () => {
     expect(screen.queryByTestId('drawing-stash-disk-changed')).toBeNull();
   });
 
-  it('a file opened from the library belongs to no note: a lock keeps it, its chip leads nowhere else (F3)', async () => {
+  it.each([
+    ['picked in the library', 'drawing-load-svg-0', FILE],
+    ['imported from Excalidraw', 'drawing-import-excalidraw-0', IMPORTED],
+  ])('a drawing %s goes into the note the board was opened for, also from its chip (F3)', async (_how, chip, path) => {
     const env = await startDrawingEnv();
     render(<MountedBoard />);
-
-    await openBoardFor(SECRET);
-    fireEvent.click(screen.getByTestId('drawing-load-svg-0'));
-    await settle();
-    expect(screen.queryByTestId('drawing-insert-checkbox')).toBeNull();
-    const stroke = drawNewStroke(0);
-    await run(() => useAppStore.getState().lockVault());
-    await run(() => useAppStore.getState().unlockVault('1234'));
-    expect(boardElementIds()).toEqual(new Set([stroke]));
-    await run(() => useAppStore.getState().lockEncryptedNote());
-    expect(boardElementIds()).toEqual(new Set([stroke]));
-
-    // Its chip opens it where the user is, not on the note whose board it was opened from.
-    await run(() => useAppStore.getState().navigate({ destination: 'calendar' }));
-    await openBoardFor(null);
-    fireEvent.click(screen.getByTestId('drawing-stash-restore'));
-    await settle();
-    expect(boardElementIds()).toEqual(new Set([stroke]));
-    expect(useAppStore.getState().activeDestination).toBe('calendar');
-    putBoardAside();
-
-    // The same when the board itself turns to a file that was changed elsewhere.
     await openBoardFor('NoteA.md');
-    drawNewStroke(10);
+    fireEvent.click(screen.getByTestId(chip));
+    await settle();
+    expect(insertTick()).toBe(true);
     fireEvent.click(screen.getByTestId('drawing-save-btn'));
     await settle();
-    drawNewStroke(20);
-    const { value: path } = screen.getByTestId<HTMLInputElement>('drawing-filename-input');
+    expect(env.embeds).toEqual([`NoteA.md ← ${path}`]);
+
+    // Drawn on and put aside, then back from the chip on another note's board.
+    const stroke = drawNewStroke(0);
     putBoardAside();
-    env.disk.get('/vault-1')!.set(path, makeScene(path, [makeRect('z-innego-urządzenia')]));
+    await openBoardFor('NoteB.md');
+    fireEvent.click(screen.getByTestId('drawing-stash-restore'));
+    await settle();
+    expect(boardElementIds().has(stroke)).toBe(true);
+    expect(screen.getByTestId('drawing-filename-input')).toHaveValue(path);
+    expect(insertTick()).toBe(true);
+    fireEvent.click(screen.getByTestId('drawing-save-btn'));
+    await settle();
+    expect(env.embeds).toEqual([`NoteA.md ← ${path}`, `NoteA.md ← ${path}`]);
+  });
+
+  it('the tick "Insert into note" stays as the user left it over a drawing of the library, a file changed elsewhere and a restore (F3)', async () => {
+    const env = await startDrawingEnv();
+    render(<MountedBoard />);
     await openBoardFor('NoteA.md');
+    fireEvent.click(screen.getByTestId('drawing-insert-checkbox'));
+    fireEvent.click(screen.getByTestId('drawing-load-svg-0'));
+    await settle();
+    expect(insertTick()).toBe(false);
+    drawNewStroke(0);
+    putBoardAside();
+
+    // Opened by its file, from nowhere: the draft comes back whole, with its note and its tick.
+    await openFileBoard();
+    expect(insertTick()).toBe(false);
+    fireEvent.click(screen.getByTestId('drawing-insert-checkbox'));
+    putBoardAside();
+    env.disk.get('/vault-1')!.set(FILE, makeScene(FILE, [makeRect('z-innego-urządzenia')]));
+    await openFileBoard();
     expect(boardElementIds()).toEqual(new Set(['z-innego-urządzenia']));
-    expect(screen.queryByTestId('drawing-insert-checkbox')).toBeNull();
+    expect(insertTick()).toBe(true);
+    fireEvent.click(screen.getByTestId('drawing-save-btn'));
+    await settle();
+    expect(env.embeds).toEqual([`NoteA.md ← ${FILE}`]);
+  });
+
+  it('a lock takes strokes that go into the secret note, not those of a file only opened from its board (F3)', async () => {
+    await startDrawingEnv();
+    render(<MountedBoard />);
+    const drawOnFile = async (insert: boolean) => {
+      await openBoardFor(SECRET);
+      fireEvent.click(screen.getByTestId('drawing-load-svg-0'));
+      await settle();
+      expect(insertTick()).toBe(true);
+      const stroke = drawNewStroke(0);
+      // The tick decides, not when it was set: these strokes no longer go into the note.
+      if (!insert) fireEvent.click(screen.getByTestId('drawing-insert-checkbox'));
+      return stroke;
+    };
+
+    const onFile = await drawOnFile(false);
+    await run(() => useAppStore.getState().lockVault());
+    expect(draftElementIds('/vault-1')).toEqual(new Set([onFile]));
+    await run(() => useAppStore.getState().unlockVault('1234'));
+    await openBoardFor('NoteA.md');
+    fireEvent.click(screen.getByTestId('drawing-stash-restore'));
+    await settle();
+    expect(boardElementIds()).toEqual(new Set([onFile]));
+    expect(insertTick()).toBe(false);
+    fireEvent.click(screen.getByTestId('drawing-close-btn'));
+    fireEvent.click(screen.getByTestId('drawing-discard-btn'));
+
+    const intoNote = await drawOnFile(true);
+    expect(draftElementIds('/vault-1')).toEqual(new Set([intoNote]));
+    await run(() => useAppStore.getState().lockEncryptedNote(SECRET));
+    expect(draftElementIds('/vault-1')).toEqual(new Set());
+    expect(useAppStore.getState().drawingBoardOpen).toBe(false);
   });
 
   it.each([
@@ -2303,9 +2368,13 @@ describe('Drawing drafts — one map in the session', () => {
     type StrokeState = 'kept' | 'saved' | 'dropped';
     interface Stroke {
       vault: string;
-      secret: boolean;
+      /** The note its board was opened for, and whether the drawing goes into it. */
+      note: string | null;
+      ticked: boolean;
       state: StrokeState;
     }
+    /** A stroke that goes into the encrypted note. */
+    const isSecret = (s: Stroke) => s.note === SECRET && s.ticked;
 
     const OPS = [
       'openNoteA',
@@ -2325,6 +2394,7 @@ describe('Drawing drafts — one map in the session', () => {
       'draw',
       'save',
       'closeWhileSaving',
+      'tickInsert',
       'closeKeep',
       'closeDiscard',
       'overlay',
@@ -2341,6 +2411,7 @@ describe('Drawing drafts — one map in the session', () => {
       'loadFile',
     ] as const;
 
+    vi.useFakeTimers({ toFake: ['Date'] });
     for (let seed = 1; seed <= 20; seed++) {
       cleanup();
       vi.restoreAllMocks();
@@ -2355,8 +2426,8 @@ describe('Drawing drafts — one map in the session', () => {
       const view = render(<MountedBoard />);
       const strokes = new Map<string, Stroke>();
       const trace: string[] = [];
-      // What the open board is for: the user knows whether it is the encrypted note's.
-      let boardSecret = false;
+      // The note the open board is for.
+      let boardNote: string | null = null;
 
       const here = () => useAppStore.getState().vaultPath;
       const isOpen = () => useAppStore.getState().drawingBoardOpen;
@@ -2384,13 +2455,35 @@ describe('Drawing drafts — one map in the session', () => {
       };
       const strokesOnBoard = () =>
         [...boardElementIds()].map((id) => strokes.get(id)).filter((s): s is Stroke => Boolean(s));
-      // A board that came or changed by itself: its file field and its strokes tell what it is for.
+      const markSaved = () => {
+        for (const [id, s] of strokes) {
+          if (s.state === 'kept' && env.savedIds.has(id)) s.state = 'saved';
+        }
+      };
+      const newStroke = () => {
+        const id = drawNewStroke(Math.floor(rand() * 200));
+        strokes.set(id, {
+          vault: here(),
+          note: boardNote,
+          ticked: insertTick() === true,
+          state: 'kept',
+        });
+      };
+      // A board that came back or changed by itself: work that comes back brings its note and its
+      // tick; a board without any is for the note it says.
       const lookAtBoard = () => {
         if (!isOpen()) return;
-        const field = screen.getByTestId<HTMLInputElement>('drawing-filename-input');
-        const shown = strokesOnBoard();
-        if (field.value === FILE) boardSecret = false;
-        else if (shown.length > 0) boardSecret = shown[0]!.secret;
+        markSaved();
+        const work = strokesOnBoard().find((s) => s.state === 'kept');
+        if (!work) {
+          boardNote = useAppStore.getState().drawingInsertTargetPageId;
+          return;
+        }
+        boardNote = work.note;
+        expect(
+          insertTick(),
+          `seed=${seed} (${trace.join(' → ')}): the tick of the work that came back`,
+        ).toBe(work.note === null ? null : work.ticked);
       };
       const releases: Array<() => Promise<void>> = [];
       const answerAll = async () => {
@@ -2402,8 +2495,8 @@ describe('Drawing drafts — one map in the session', () => {
         const where = `seed=${seed} (${trace.join(' → ')})`;
         const onBoard = boardElementIds();
         const drafts = new Map(VAULTS.map((v) => [v, draftElementIds(v)]));
+        markSaved();
         for (const [id, s] of strokes) {
-          if (s.state === 'kept' && env.savedIds.has(id)) s.state = 'saved';
           const findable =
             (onBoard.has(id) && here() === s.vault) || Boolean(drafts.get(s.vault as never)?.has(id));
           const elsewhere =
@@ -2413,7 +2506,7 @@ describe('Drawing drafts — one map in the session', () => {
             false,
           );
           if (s.state === 'kept') {
-            expect(findable, `${where}: stroke ${id} (${s.vault}, secret=${s.secret}) was lost`).toBe(
+            expect(findable, `${where}: stroke ${id} (${s.vault}, for ${s.note}, ticked=${s.ticked}) was lost`).toBe(
               true,
             );
           } else if (s.state === 'dropped') {
@@ -2425,13 +2518,16 @@ describe('Drawing drafts — one map in the session', () => {
       for (let step = 0; step < 36; step++) {
         const op = pick(OPS);
         trace.push(op);
+        // A step takes the user a second: new drawings are named by it.
+        vi.setSystemTime(Date.now() + 1000);
         switch (op) {
           case 'openNoteA':
           case 'openNoteB':
           case 'openSecret': {
             const pageId = op === 'openNoteA' ? 'NoteA.md' : op === 'openNoteB' ? 'NoteB.md' : SECRET;
             await openBoardFor(pageId);
-            boardSecret = pageId === SECRET;
+            boardNote = pageId;
+            lookAtBoard();
             break;
           }
           case 'openFile':
@@ -2439,18 +2535,19 @@ describe('Drawing drafts — one map in the session', () => {
               useAppStore.getState().openDrawingBoard({ path: FILE });
             });
             await settle();
-            boardSecret = false;
+            boardNote = null;
+            lookAtBoard();
             break;
           case 'openLoose':
             await openBoardFor(null);
-            boardSecret = false;
+            boardNote = null;
             break;
           case 'openIpc':
             act(() => {
               executeUiPaletteAction('open-drawing', { fromIpc: true });
             });
             await settle();
-            boardSecret = useAppStore.getState().activePageId === SECRET;
+            boardNote = useAppStore.getState().activePageId;
             break;
           case 'holdRead':
             releases.push(holdNext(env, 'drawing.read'));
@@ -2470,10 +2567,10 @@ describe('Drawing drafts — one map in the session', () => {
           case 'draw': {
             if (!isOpen()) {
               await openBoardFor('NoteA.md');
-              boardSecret = false;
+              boardNote = 'NoteA.md';
+              lookAtBoard();
             }
-            const id = drawNewStroke(Math.floor(rand() * 200));
-            strokes.set(id, { vault: here(), secret: boardSecret, state: 'kept' });
+            newStroke();
             break;
           }
           case 'save': {
@@ -2486,11 +2583,15 @@ describe('Drawing drafts — one map in the session', () => {
             if (!isOpen() || !isDirty()) break;
             releases.push(holdNext(env, 'drawing.save'));
             fireEvent.click(screen.getByTestId('drawing-save-btn'));
-            const id = drawNewStroke(Math.floor(rand() * 200));
-            strokes.set(id, { vault: here(), secret: boardSecret, state: 'kept' });
+            newStroke();
             putBoardAside();
             break;
           }
+          case 'tickInsert':
+            if (!isOpen() || insertTick() === null) break;
+            fireEvent.click(screen.getByTestId('drawing-insert-checkbox'));
+            for (const s of strokesOnBoard()) s.ticked = insertTick() === true;
+            break;
           case 'closeKeep':
             if (!isOpen()) break;
             fireEvent.click(screen.getByTestId('drawing-close-btn'));
@@ -2499,18 +2600,22 @@ describe('Drawing drafts — one map in the session', () => {
               expect(isOpen()).toBe(true);
             }
             break;
-          case 'closeDiscard':
+          case 'closeDiscard': {
             if (!isOpen()) break;
+            const dirty = isDirty();
             fireEvent.click(screen.getByTestId('drawing-close-btn'));
             if (screen.queryByTestId('drawing-discard-confirm')) {
               dropOnScreen();
               fireEvent.click(screen.getByTestId('drawing-discard-btn'));
               expect(isOpen()).toBe(false);
+            } else if (isOpen()) {
+              // Only a save on its way keeps a board open without a question.
+              expect(env.waiting).toBeGreaterThan(0);
             } else {
-              // Closed at once when clean; a save on its way keeps the board open.
-              expect(isOpen()).toBe(isDirty());
+              expect(dirty).toBe(false);
             }
             break;
+          }
           case 'overlay':
             putBoardAside();
             break;
@@ -2525,7 +2630,7 @@ describe('Drawing drafts — one map in the session', () => {
               env.sim.nextActivity = 'lock';
               await run(() => useAppStore.getState().reportLockActivity('tick'));
             }
-            drop((s) => s.secret);
+            drop(isSecret);
             if (rand() < 0.5) await answerAll();
             expect(isOpen(), `seed=${seed} (${trace.join(' → ')}): a board over the lock`).toBe(false);
             check();
@@ -2536,7 +2641,7 @@ describe('Drawing drafts — one map in the session', () => {
           case 'lockNote': {
             const vault = here();
             await run(() => useAppStore.getState().lockEncryptedNote(SECRET));
-            drop((s) => s.secret && s.vault === vault);
+            drop((s) => isSecret(s) && s.vault === vault);
             break;
           }
           case 'lockAllNotes':
@@ -2544,19 +2649,19 @@ describe('Drawing drafts — one map in the session', () => {
               executeUiPaletteAction('lock-all-notes', { fromIpc: true });
             });
             await settle();
-            drop((s) => s.secret);
+            drop(isSecret);
             break;
           case 'expireKeys': {
             const hadKeys = env.sim.keyring > 0;
             env.sim.nextActivity = 'expire';
             await run(() => useAppStore.getState().reportLockActivity('tick'));
-            if (hadKeys) drop((s) => s.secret);
+            if (hadKeys) drop(isSecret);
             break;
           }
           case 'switchNotebook':
             await switchNotebook(here() === '/vault-1' ? '/vault-2' : '/vault-1');
             // Opening another notebook forgets every key.
-            drop((s) => s.secret);
+            drop(isSecret);
             break;
           case 'openSameNotebook':
             // Nothing is locked by that: nothing may go.
@@ -2583,11 +2688,13 @@ describe('Drawing drafts — one map in the session', () => {
             const chip = screen.queryByTestId('drawing-load-svg-0');
             if (!chip) break;
             if (rand() < 0.5) env.failReads.add(FILE);
+            const ticked = insertTick();
             fireEvent.click(chip);
             await answerDiscardQuestion();
             await settle();
             env.failReads.clear();
-            lookAtBoard();
+            // The board keeps its note and its tick, whatever it shows now.
+            expect(insertTick(), `seed=${seed} (${trace.join(' → ')}): the tick`).toBe(ticked);
             break;
           }
         }

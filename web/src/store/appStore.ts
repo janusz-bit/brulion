@@ -9650,27 +9650,29 @@ export const useAppStore = create<AppState>((set, get) => ({
   openDrawingBoard: (options) => {
     suspendedDrawingBoard = null;
     set((s) => {
-      // A draft named by its id opens on its own target; one of another notebook is not opened.
-      const named = options?.draftId ? getDrawingDraft(options.draftId) : null;
-      const draft = named?.vaultPath === s.vaultPath ? named : null;
-      const path = draft ? draft.activeDrawingPath : (options?.path ?? null);
-      const pageId = draft
-        ? draft.insertTargetPageId
-        : options && 'insertIntoPageId' in options
+      const path = options?.path ?? null;
+      const pageId =
+        options && 'insertIntoPageId' in options
           ? (options.insertIntoPageId ?? null)
           : path
             ? null
             : s.activePageId;
-      const draftId =
-        draft?.draftId ??
-        (options?.draftId && !named ? options.draftId : null) ??
-        (options?.fresh ? null : findDrawingDraftFor(s.vaultPath, path, pageId)?.draftId) ??
-        allocateDrawingDraftId();
+      const named = options?.draftId ? getDrawingDraft(options.draftId) : null;
+      // An id without a draft is a board that was clean when it was hidden (the unlock).
+      const cleanId = options?.draftId && !named ? options.draftId : null;
+      // A draft comes back whole, with its own file and note, whether it is named or found by
+      // what the board is opened for; one of another notebook is not opened.
+      const draft =
+        named?.vaultPath === s.vaultPath
+          ? named
+          : cleanId || options?.fresh
+            ? null
+            : findDrawingDraftFor(s.vaultPath, path, pageId);
       return {
         drawingBoardOpen: true,
-        drawingDraftId: draftId,
-        activeDrawingPath: path,
-        drawingInsertTargetPageId: pageId,
+        drawingDraftId: draft?.draftId ?? cleanId ?? allocateDrawingDraftId(),
+        activeDrawingPath: draft ? draft.activeDrawingPath : path,
+        drawingInsertTargetPageId: draft ? draft.insertTargetPageId : pageId,
         paletteOpen: false,
         switcherOpen: false,
         shortcutsOpen: false,
