@@ -41,6 +41,7 @@ export function ShellAiReportDialog() {
 
   const discard = useDiscardConfirm({
     dirty: isDirty,
+    open: Boolean(target),
     busy: submitting,
     fallbackFocusRef: commentRef,
     onDiscard: closeDialog,

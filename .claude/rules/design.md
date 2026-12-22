@@ -112,31 +112,31 @@ rule ends with the test that enforces it (`path :: test title`) or says that not
 
 ## Hover and focus
 
-- What a pointer reveals, the keyboard reveals too: put `:focus-within` (or `:focus-visible`) beside
-  `:hover`, as in `.block-row:hover .block-actions-btn, .block-row:focus-within .block-actions-btn`.
+- What a pointer reveals, the keyboard reveals too: put `:focus-within` (or `:focus-visible`) in the same
+  selector list as `:hover` (`.block-row:hover .block-actions-btn, .block-row:focus-within .block-actions-btn`).
   Not enforced yet.
-- Under `:root[data-mobile-shell='true']` (no hover) a hover-revealed control is always shown or shown for the
-  focused/expanded row (`.block-row[data-focused='true'] .block-actions-btn`), and grows to its touch target
-  there and under `@media (pointer: coarse)`.
+- A phone has no hover. Under `:root[data-mobile-shell='true']` a control that hover reveals is
+  shown always, or for the focused or expanded row (`.block-row[data-focused='true']
+  .block-actions-btn`); it is never left unreachable. A control grows to its touch target there and
+  under `@media (pointer: coarse)`.
   Not enforced yet.
-- Never draw or remove a focus ring: the app draws `outline: 2px solid var(--brulion-focus)` for keyboard use
-  (`:root[data-input-modality='keyboard'] :focus-visible`); set `outline-offset: -2px` inside clipping parents.
+- Never draw your own focus ring or remove one: the app draws `outline: 2px solid var(--brulion-focus)` for
+  keyboard use only (`:root[data-input-modality='keyboard'] :focus-visible`); inside a container that clips, set `outline-offset: -2px`.
   Enforced by: `web/src/shell/nativeFeel.test.ts :: defaults to pointer modality, switches to keyboard on Tab/Arrows, and returns to pointer on pointerdown`
 
 ## Overlays
 
-- A popover or menu is `Popover` or `Menu` (Esc closes the top one, Android's Back closes it before a dialog;
-  portalled, clear of status bar and pill, a sheet in the phone shell); custom drawers use `useOverlay` and `useAndroidBackHandler`.
+- A popover or a menu is `Popover` or `Menu`: Esc closes the top one only, Android's Back closes it
+  before a dialog; portalled out of clipping parents, off the status bar and the pill, a bottom sheet
+  in the phone's shell. A drawer of your own registers with `useOverlay` and `useAndroidBackHandler`.
   Enforced by: `web/src/components/Popover.test.tsx :: closes on Android's Back before a Modal under it, and Escape closes it alone`
 - Closing an overlay returns the focus to the control that opened it (`useFocusReturn`).
   Enforced by: `web/src/shell/deepAuditShellRegression.test.tsx :: Modal moves focus inside on open and preserves focus restoration across inline onClose re-renders`;
   `web/src/components/Popover.test.tsx :: portals out of its parent, moves the focus to its first control and gives it back to the trigger on Escape`
-- Stacking: popovers `--brulion-z-popover`; sheets/drawers `--brulion-z-overlay` (phone drawers over
-  `--brulion-scrim-drawer`); dialogs `--brulion-z-modal` over `--brulion-scrim-modal`.
+- Stacking: a popover `--brulion-z-popover`; a sheet, a drawer and their scrim `--brulion-z-overlay`; a dialog `--brulion-z-modal` over `--brulion-scrim-modal`; the phone's drawers over `--brulion-scrim-drawer`.
   Not enforced yet.
-- A dialog with typed or drawn work (`useDiscardConfirm` / `InlineConfirm`) asks on Esc, scrim, close/cancel
-  and Android's Back (safe answer focused, Esc returns to work, never stacked); clean, saved, or one-line
-  name forms close at once; a view's field (comment, PDF note) keeps an in-memory draft per note or PDF.
+- Dirty dialogs (`useDiscardConfirm` / `InlineConfirm`) ask on Esc, scrim, close/cancel and Android's Back
+  (safe answer focused, Esc returns to work, no stacking); clean/saved or one-line name forms close at once; view fields keep an in-memory draft per note or PDF.
   Enforced by: `web/src/shell/UnsavedWorkProtection.test.tsx :: Unsaved work protection — dialogs and view drafts`
 
 ## Text

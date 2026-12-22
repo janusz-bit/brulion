@@ -185,6 +185,7 @@ export function ShellMacroDialog({
 
   const discard = useDiscardConfirm({
     dirty: isDirty,
+    open: Boolean(dialog && dialog.mode === 'manage'),
     busy: saving,
     fallbackFocusRef: templateRef,
     onDiscard: closeMacroDialog,

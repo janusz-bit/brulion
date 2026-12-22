@@ -136,19 +136,27 @@ export function CommentsPanel() {
       activePageEncryption.pageId === activePageId &&
       activePageEncryption.inlineSpans.length > 0,
   );
-  const hasEncryptedContent = Boolean(activePage?.encrypted || hasEncryptedSpans);
-  const isPageOrSpansLocked = Boolean(
-    (lockStatus.locked && hasEncryptedContent) ||
-      (activePage?.encrypted && activePage.unlocked === false) ||
-      (hasEncryptedSpans && !activePageEncryption?.isUnlocked),
+  // Decrypted secret content is present only when an encrypted note is currently unlocked or when
+  // inline encrypted spans have actually been unlocked (R5: a note with a never-unlocked passage
+  // keeps its comment draft normally; only the step from unlocked to locked drops a draft).
+  const isUnlockedSecretNow = Boolean(
+    !lockStatus.locked &&
+      ((activePage?.encrypted && activePage.unlocked !== false) ||
+        (hasEncryptedSpans &&
+          (activePageEncryption?.isUnlocked ||
+            activePageEncryption?.inlineSpans.some((s) => s.decryptedText !== undefined)))),
   );
-  const [wasLocked, setWasLocked] = useState(isPageOrSpansLocked);
+  const [wasUnlockedSecret, setWasUnlockedSecret] = useState(isUnlockedSecretNow);
+  const [touchedUnlockedSecret, setTouchedUnlockedSecret] = useState(() =>
+    Boolean(initialDraft?.touchedUnlockedSecret || isUnlockedSecretNow),
+  );
 
   if (shownPageKey !== pageDraftKey) {
-    const saved = isPageOrSpansLocked ? null : getPageCommentDraft(vaultPath, activePageId);
+    const saved = getPageCommentDraft(vaultPath, activePageId);
     setShownPageKey(pageDraftKey);
     setShownFilterBlockId(filterBlockId);
-    setWasLocked(isPageOrSpansLocked);
+    setWasUnlockedSecret(isUnlockedSecretNow);
+    setTouchedUnlockedSecret(Boolean(saved?.touchedUnlockedSecret || isUnlockedSecretNow));
     setAuthorDraft(saved?.author ?? '');
     setQuoteDraft(saved?.quote ?? '');
     setBodyDraft(saved?.body ?? '');
@@ -162,8 +170,15 @@ export function CommentsPanel() {
       setShownFilterBlockId(filterBlockId);
       setFilterTargetDismissed(false);
     }
-    if (isPageOrSpansLocked && !wasLocked) {
-      setWasLocked(true);
+    if (isUnlockedSecretNow && !touchedUnlockedSecret) {
+      setTouchedUnlockedSecret(true);
+    }
+    if (isUnlockedSecretNow && !wasUnlockedSecret) {
+      setWasUnlockedSecret(true);
+    } else if (!isUnlockedSecretNow && wasUnlockedSecret) {
+      // Transitioned from unlocked secret content to locked: drop decrypted draft state at once.
+      setWasUnlockedSecret(false);
+      setTouchedUnlockedSecret(false);
       setAuthorDraft('');
       setQuoteDraft('');
       setBodyDraft('');
@@ -172,13 +187,11 @@ export function CommentsPanel() {
       setSelectionTarget(null);
       setFilterTargetDismissed(false);
       setDraftRestored(false);
-    } else if (!isPageOrSpansLocked && wasLocked) {
-      setWasLocked(false);
     }
   }
 
   useEffect(() => {
-    if (!activePageId || isPageOrSpansLocked) return;
+    if (!activePageId) return;
     setPageCommentDraft(vaultPath, activePageId, {
       author: authorDraft,
       quote: quoteDraft,
@@ -187,13 +200,13 @@ export function CommentsPanel() {
       filterTargetDismissed,
       replyingToId,
       replyBody: replyBodyDraft,
-      hasEncryptedContent,
+      touchedUnlockedSecret: Boolean(touchedUnlockedSecret || isUnlockedSecretNow),
     });
   }, [
     vaultPath,
     activePageId,
-    isPageOrSpansLocked,
-    hasEncryptedContent,
+    touchedUnlockedSecret,
+    isUnlockedSecretNow,
     authorDraft,
     quoteDraft,
     bodyDraft,

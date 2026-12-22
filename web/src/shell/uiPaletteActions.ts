@@ -176,9 +176,15 @@ export function executeUiPaletteAction(
     case 'open-drawing':
       store.openDrawingBoard({
         ...(store.activePageId ? { insertIntoPageId: store.activePageId } : {}),
-        ...(options?.fromIpc || arg === 'empty' || arg === 'new' || arg === 'fresh'
-          ? { fresh: true }
-          : {}),
+        ...(options?.fromIpc
+          ? arg && arg !== 'empty' && arg !== 'new' && arg !== 'fresh'
+            ? { draftId: arg }
+            : { fresh: true }
+          : arg === 'empty' || arg === 'new' || arg === 'fresh'
+            ? { fresh: true }
+            : arg
+              ? { draftId: arg }
+              : {}),
       });
       return true;
     case 'open-gym':

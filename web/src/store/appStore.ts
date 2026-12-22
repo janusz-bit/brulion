@@ -8,7 +8,11 @@ import { createLatestWins, type LatestTicket } from '@/utils/latestWins';
 import { findVaultAttachment } from '@/shell/assetUrls';
 import { flushActiveEdits, settleWithin } from '@/shell/draftFlush';
 import {
+  allocateDrawingDraftId,
   clearAllSessionDrafts,
+  findMatchingDrawingBoardDraft,
+  getActiveDrawingDraftSecurity,
+  getDrawingBoardDraft,
   renameDrawingBoardDraftTarget,
   renamePageCommentDraft,
   scrubLockedSessionDrafts,
@@ -1051,10 +1055,9 @@ export interface AppState {
   appLockModalOpen: boolean;
   themePagesModalOpen: boolean;
   drawingBoardOpen: boolean;
+  drawingDraftId: string | null;
   activeDrawingPath: string | null;
   drawingInsertTargetPageId: string | null;
-  drawingRequestedStashKey: string | null;
-  drawingSkipAutoRestore: boolean;
   scanViewOpen: boolean;
   scanInsertTargetPageId: string | null;
   introOpen: boolean;
@@ -1739,7 +1742,7 @@ export interface AppState {
   openDrawingBoard: (options?: {
     path?: string | null;
     insertIntoPageId?: string | null;
-    stashKey?: string | null;
+    draftId?: string | null;
     fresh?: boolean;
   }) => void;
   closeDrawingBoard: () => void;
@@ -2615,31 +2618,45 @@ function scrubLockedNotes(
   for (const card of state.stackedPages) {
     if (card.encrypted) encryptedIds.add(card.id);
   }
-  const activeHasLockedSpans = Boolean(
+  const activeHasUnlockedSpansBeingLocked = Boolean(
     spansLocked &&
       state.activePageId &&
       encryption &&
       encryption.pageId === state.activePageId &&
-      encryption.inlineSpans.length > 0,
+      encryption.inlineSpans.length > 0 &&
+      (encryption.isUnlocked ||
+        encryption.inlineSpans.some((span) => span.decryptedText !== undefined)),
   );
-  const isPageLocked = (pageId: string, recordedEncrypted: boolean): boolean => {
-    if (activeHasLockedSpans && pageId === state.activePageId) return true;
-    return locks(pageId, recordedEncrypted || encryptedIds.has(pageId));
+  const locksTargetPage = (pageId: string): boolean => {
+    if (activeHasUnlockedSpansBeingLocked && pageId === state.activePageId) return true;
+    return locks(pageId, true);
   };
   scrubLockedSessionDrafts(state.vaultPath, {
-    isPageLocked,
+    locksTargetPage,
   });
-  if (
-    suspendedDrawingBoard &&
-    suspendedDrawingBoard.vaultPath === state.vaultPath &&
-    ((suspendedDrawingBoard.drawingInsertTargetPageId !== null &&
-      isPageLocked(
-        suspendedDrawingBoard.drawingInsertTargetPageId,
-        Boolean(suspendedDrawingBoard.targetEncrypted),
-      )) ||
-      Boolean(suspendedDrawingBoard.targetEncrypted))
-  ) {
-    suspendedDrawingBoard = null;
+  if (suspendedDrawingBoard && suspendedDrawingBoard.vaultPath === state.vaultPath) {
+    const liveSec = getActiveDrawingDraftSecurity(
+      suspendedDrawingBoard.vaultPath,
+      suspendedDrawingBoard.draftId,
+    );
+    const stashed = getDrawingBoardDraft(
+      suspendedDrawingBoard.vaultPath,
+      suspendedDrawingBoard.draftId,
+    );
+    const targetEncrypted = Boolean(
+      liveSec
+        ? liveSec.targetEncrypted
+        : stashed
+          ? stashed.targetEncrypted && stashed.insertIntoNote && stashed.insertTargetPageId
+          : suspendedDrawingBoard.fallbackTargetEncrypted,
+    );
+    const targetPageId =
+      liveSec?.insertTargetPageId ??
+      stashed?.insertTargetPageId ??
+      suspendedDrawingBoard.drawingInsertTargetPageId;
+    if (targetEncrypted && targetPageId !== null && locksTargetPage(targetPageId)) {
+      suspendedDrawingBoard = null;
+    }
   }
 
   return {
@@ -2682,22 +2699,43 @@ function locksEveryEncryptedNote(_pageId: string, encrypted: boolean): boolean {
 
 let suspendedDrawingBoard: {
   vaultPath: string;
+  draftId: string | null;
   activeDrawingPath: string | null;
   drawingInsertTargetPageId: string | null;
-  targetEncrypted?: boolean;
+  fallbackTargetEncrypted?: boolean;
 } | null = null;
 
-function isDrawingTargetEncryptedInState(state: AppState, targetPageId: string | null): boolean {
-  if (!targetPageId) return false;
-  if (state.activePage?.id === targetPageId && state.activePage.encrypted) return true;
+function isDrawingTargetEncryptedInState(
+  state: AppState,
+  activeDrawingPath: string | null,
+  targetPageId: string | null,
+): boolean {
+  // An existing drawing file saves back to `assets/…` rather than inserting into a note unless the
+  // open board explicitly enabled insertion (tracked via `getActiveDrawingDraftSecurity`).
+  if (activeDrawingPath || !targetPageId) return false;
   if (
-    state.activePageId === targetPageId &&
-    state.activePageEncryption?.pageId === targetPageId &&
-    state.activePageEncryption.inlineSpans.length > 0
+    state.activePage?.id === targetPageId &&
+    state.activePage.encrypted &&
+    state.activePage.unlocked !== false
   ) {
     return true;
   }
-  if (state.splitPage?.id === targetPageId && state.splitPage.encrypted) return true;
+  if (
+    state.activePageId === targetPageId &&
+    state.activePageEncryption?.pageId === targetPageId &&
+    state.activePageEncryption.inlineSpans.length > 0 &&
+    (state.activePageEncryption.isUnlocked ||
+      state.activePageEncryption.inlineSpans.some((span) => span.decryptedText !== undefined))
+  ) {
+    return true;
+  }
+  if (
+    state.splitPage?.id === targetPageId &&
+    state.splitPage.encrypted &&
+    state.splitPage.unlocked !== false
+  ) {
+    return true;
+  }
   if (state.pagesMeta.some((e) => e.id === targetPageId && e.encrypted)) return true;
   if (state.tree?.folders.some((f) => f.pages.some((p) => p.id === targetPageId && p.encrypted))) {
     return true;
@@ -2711,10 +2749,9 @@ function createVaultScopedResetState() {
   suspendedDrawingBoard = null;
   return {
     drawingBoardOpen: false,
+    drawingDraftId: null as string | null,
     activeDrawingPath: null as string | null,
     drawingInsertTargetPageId: null as string | null,
-    drawingRequestedStashKey: null as string | null,
-    drawingSkipAutoRestore: false,
     activePageId: null as string | null,
     activeFilePath: null as string | null,
     activeUrl: null as string | null,
@@ -3387,10 +3424,9 @@ const INITIAL_DATA_STATE = {
   appLockModalOpen: false,
   themePagesModalOpen: false,
   drawingBoardOpen: false,
+  drawingDraftId: null as string | null,
   activeDrawingPath: null as string | null,
   drawingInsertTargetPageId: null as string | null,
-  drawingRequestedStashKey: null as string | null,
-  drawingSkipAutoRestore: false,
   scanViewOpen: false,
   scanInsertTargetPageId: null as string | null,
   introOpen: false,
@@ -5148,6 +5184,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       activePage:
         state.activePage && state.activePage.id === pageId ? updated : state.activePage,
       activePageId: state.activePageId === pageId ? updated.id : state.activePageId,
+      drawingInsertTargetPageId:
+        state.drawingInsertTargetPageId === pageId
+          ? updated.id
+          : state.drawingInsertTargetPageId,
       splitPage:
         state.splitPage && state.splitPage.id === pageId ? updated : state.splitPage,
       splitPageId: state.splitPageId === pageId ? updated.id : state.splitPageId,
@@ -5172,12 +5212,21 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) return null;
     try {
       const updated = await client.call('page.move', { pageId, folderId });
+      if (updated.id !== pageId) {
+        const vp = get().vaultPath;
+        renamePageCommentDraft(vp, pageId, updated.id);
+        renameDrawingBoardDraftTarget(vp, pageId, updated.id);
+      }
       set((state) => ({
         activePage:
           state.activePage && (state.activePage.id === pageId || state.activePageId === pageId)
             ? updated
             : state.activePage,
         activePageId: state.activePageId === pageId ? updated.id : state.activePageId,
+        drawingInsertTargetPageId:
+          state.drawingInsertTargetPageId === pageId
+            ? updated.id
+            : state.drawingInsertTargetPageId,
         splitPage:
           state.splitPage && (state.splitPage.id === pageId || state.splitPageId === pageId)
             ? updated
@@ -8535,9 +8584,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (res.locked && state.drawingBoardOpen && !suspendedDrawingBoard) {
         suspendedDrawingBoard = {
           vaultPath: state.vaultPath,
+          draftId: state.drawingDraftId,
           activeDrawingPath: state.activeDrawingPath,
           drawingInsertTargetPageId: state.drawingInsertTargetPageId,
-          targetEncrypted: isDrawingTargetEncryptedInState(state, state.drawingInsertTargetPageId),
+          fallbackTargetEncrypted: isDrawingTargetEncryptedInState(
+            state,
+            state.activeDrawingPath,
+            state.drawingInsertTargetPageId,
+          ),
         };
       }
       return {
@@ -8585,10 +8639,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         ...(resume
           ? {
               drawingBoardOpen: true,
+              drawingDraftId: resume.draftId ?? allocateDrawingDraftId(),
               activeDrawingPath: resume.activeDrawingPath,
               drawingInsertTargetPageId: resume.drawingInsertTargetPageId,
-              drawingRequestedStashKey: null,
-              drawingSkipAutoRestore: false,
             }
           : {}),
       });
@@ -8619,9 +8672,14 @@ export const useAppStore = create<AppState>((set, get) => ({
         if (status.locked && !prevLocked && state.drawingBoardOpen) {
           suspendedDrawingBoard = {
             vaultPath: state.vaultPath,
+            draftId: state.drawingDraftId,
             activeDrawingPath: state.activeDrawingPath,
             drawingInsertTargetPageId: state.drawingInsertTargetPageId,
-            targetEncrypted: isDrawingTargetEncryptedInState(state, state.drawingInsertTargetPageId),
+            fallbackTargetEncrypted: isDrawingTargetEncryptedInState(
+              state,
+              state.activeDrawingPath,
+              state.drawingInsertTargetPageId,
+            ),
           };
         }
         return {
@@ -9581,27 +9639,61 @@ export const useAppStore = create<AppState>((set, get) => ({
   openDrawingBoard: (options) => {
     suspendedDrawingBoard = null;
     const hasExplicitTarget = Boolean(options && 'insertIntoPageId' in options);
-    set((s) => ({
-      drawingBoardOpen: true,
-      activeDrawingPath: options?.path ?? null,
-      drawingInsertTargetPageId: hasExplicitTarget
+    set((s) => {
+      if (options?.draftId) {
+        const existing = getDrawingBoardDraft(s.vaultPath, options.draftId);
+        return {
+          drawingBoardOpen: true,
+          drawingDraftId: options.draftId,
+          activeDrawingPath: existing ? existing.activeDrawingPath : (options.path ?? null),
+          drawingInsertTargetPageId: existing
+            ? existing.insertTargetPageId
+            : hasExplicitTarget
+              ? (options.insertIntoPageId ?? null)
+              : null,
+          paletteOpen: false,
+          switcherOpen: false,
+          shortcutsOpen: false,
+          componentGalleryOpen: false,
+          conflictModalOpen: false,
+          vaultSwitcherOpen: false,
+          globalReplaceOpen: false,
+          notificationsOpen: false,
+          maintenanceModalOpen: false,
+          templatePickerOpen: false,
+          appLockModalOpen: false,
+          themePagesModalOpen: false,
+        };
+      }
+      const nextPath = options?.path ?? null;
+      const nextTargetPageId = hasExplicitTarget
         ? (options?.insertIntoPageId ?? null)
-        : s.activePageId,
-      drawingRequestedStashKey: options?.stashKey ?? null,
-      drawingSkipAutoRestore: Boolean(options?.fresh),
-      paletteOpen: false,
-      switcherOpen: false,
-      shortcutsOpen: false,
-      componentGalleryOpen: false,
-      conflictModalOpen: false,
-      vaultSwitcherOpen: false,
-      globalReplaceOpen: false,
-      notificationsOpen: false,
-      maintenanceModalOpen: false,
-      templatePickerOpen: false,
-      appLockModalOpen: false,
-      themePagesModalOpen: false,
-    }));
+        : nextPath
+          ? null
+          : s.activePageId;
+      const matched = options?.fresh
+        ? null
+        : findMatchingDrawingBoardDraft(s.vaultPath, nextPath, nextTargetPageId);
+      const nextDraftId = matched ? matched.draftId : allocateDrawingDraftId();
+      return {
+        drawingBoardOpen: true,
+        drawingDraftId: nextDraftId,
+        activeDrawingPath: nextPath,
+        drawingInsertTargetPageId: nextTargetPageId,
+        paletteOpen: false,
+        switcherOpen: false,
+        shortcutsOpen: false,
+        componentGalleryOpen: false,
+        conflictModalOpen: false,
+        vaultSwitcherOpen: false,
+        globalReplaceOpen: false,
+        notificationsOpen: false,
+        maintenanceModalOpen: false,
+        templatePickerOpen: false,
+        appLockModalOpen: false,
+        themePagesModalOpen: false,
+      };
+    });
     void get().loadDrawings();
   },
 
@@ -9609,10 +9701,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     suspendedDrawingBoard = null;
     set({
       drawingBoardOpen: false,
+      drawingDraftId: null,
       activeDrawingPath: null,
       drawingInsertTargetPageId: null,
-      drawingRequestedStashKey: null,
-      drawingSkipAutoRestore: false,
     });
   },
 

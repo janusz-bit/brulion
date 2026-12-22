@@ -167,6 +167,7 @@ export function CalendarAddDialog({ initial, onClose, onCreated }: CalendarAddDi
 
   const discard = useDiscardConfirm({
     dirty: isDirty,
+    open: Boolean(initial),
     busy: submitting,
     fallbackFocusRef: titleInputRef,
     onDiscard: onClose,

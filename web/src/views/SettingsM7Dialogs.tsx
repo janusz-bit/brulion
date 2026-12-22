@@ -579,6 +579,7 @@ export function ExtensionSourceModal({
   const dirty = source !== initialSource;
   const discard = useDiscardConfirm({
     dirty,
+    open,
     busy: saving,
     fallbackFocusRef: textareaRef,
     onDiscard: onClose,

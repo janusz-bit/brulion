@@ -14,8 +14,11 @@ export interface PageCommentDraft {
   filterTargetDismissed: boolean;
   replyingToId: string | null;
   replyBody: string;
-  /** True when the note is encrypted or had inline encrypted spans when the draft was written. */
-  hasEncryptedContent?: boolean;
+  /**
+   * True only when decrypted secret content of this note (an unlocked encrypted note or unlocked
+   * inline encrypted spans) was present in memory while the draft existed (R5).
+   */
+  touchedUnlockedSecret?: boolean;
 }
 
 export interface PdfNoteCardDraft {
@@ -45,12 +48,23 @@ export interface DrawingBaselineSnapshot {
 }
 
 export interface DrawingBoardSessionDraft {
-  stashKey: string;
+  /** Immutable unique ID assigned when the board opened (`drawingDraftId` in `appStore`). */
+  draftId: string;
   savedAtMs: number;
   vaultPath: string;
+  /** Path the board was opened for (`null` when opened as a new drawing). */
   activeDrawingPath: string | null;
+  /**
+   * Path on disk matching `baseline` (`activeDrawingPath` on open, or `res.path` once a new
+   * drawing has been saved at least once). `null` only before any disk read or save.
+   */
+  diskPath: string | null;
   insertTargetPageId: string | null;
-  targetEncrypted?: boolean;
+  /**
+   * True only when saving this draft would really put it into a note whose encrypted content was
+   * unlocked while the draft was edited (`insertIntoNote && insertTargetPageId !== null`, R4/R5).
+   */
+  targetEncrypted: boolean;
   insertIntoNote: boolean;
   filePath: string;
   format: 'svg' | 'excalidraw';
@@ -63,9 +77,16 @@ export interface DrawingBoardSessionDraft {
   history: DrawingElementDto[][];
   historyIndex: number;
   baseline: DrawingBaselineSnapshot;
+  /** Baseline normalized as written to / read from `diskPath`, for exact disk-change checks. */
+  diskBaseline: DrawingBaselineSnapshot | null;
   textDraft: string;
   zoom: number;
   pan: { x: number; y: number };
+}
+
+export interface ActiveDrawingDraftSecurity {
+  insertTargetPageId: string | null;
+  targetEncrypted: boolean;
 }
 
 const PDF_ANCHOR_TOLERANCE = 0.03;
@@ -75,7 +96,8 @@ const pdfNoteCardDrafts = new Map<string, PdfNoteCardDraft[]>();
 const pdfCiteDrafts = new Map<string, string>();
 const pdfAttachmentDrafts = new Map<string, PdfAttachmentAnnotationDraft>();
 const drawingBoardDrafts = new Map<string, DrawingBoardSessionDraft>();
-let looseStashCounter = 0;
+const activeDrawingSecurity = new Map<string, ActiveDrawingDraftSecurity>();
+let drawingDraftSeq = 0;
 
 function scopedKey(vaultPath: string | null | undefined, targetId: string): string {
   return `${vaultPath ?? ''}\u0000${targetId}`;
@@ -90,7 +112,7 @@ function splitScopedKey(fullKey: string): { vaultPath: string; targetId: string 
   };
 }
 
-// ---- Fast reference-first drawing scene equality (N7 & Later #2) --------------------------------
+// ---- Fast reference-first drawing scene equality (N7 & disk-change detection) -------------------
 
 export function areDrawingElementsEqual(a: DrawingElementDto, b: DrawingElementDto): boolean {
   if (a === b) return true;
@@ -211,7 +233,7 @@ export function setPageCommentDraft(
   const prev = commentDrafts.get(key);
   commentDrafts.set(key, {
     ...draft,
-    hasEncryptedContent: Boolean(draft.hasEncryptedContent || prev?.hasEncryptedContent),
+    touchedUnlockedSecret: Boolean(draft.touchedUnlockedSecret || prev?.touchedUnlockedSecret),
   });
 }
 
@@ -393,98 +415,105 @@ export function clearPdfAttachmentAnnotationDraft(
   pdfAttachmentDrafts.delete(scopedKey(vaultPath, filePath));
 }
 
-// ---- Drawing board involuntary-close session stashes (N1, N3, Later #2) -------------------------
+// ---- Drawing board draft-ID lifecycle (N1, N3, R1–R4, Later #1 & #2) ----------------------------
 
-export function naturalDrawingStashKey(
+export function allocateDrawingDraftId(): string {
+  drawingDraftSeq += 1;
+  return `drawing-draft-${drawingDraftSeq}`;
+}
+
+export function setActiveDrawingDraftSecurity(
+  vaultPath: string | null | undefined,
+  draftId: string | null | undefined,
+  security: ActiveDrawingDraftSecurity | null,
+): void {
+  if (!draftId) return;
+  const key = scopedKey(vaultPath, draftId);
+  if (!security) {
+    activeDrawingSecurity.delete(key);
+    return;
+  }
+  activeDrawingSecurity.set(key, security);
+}
+
+export function getActiveDrawingDraftSecurity(
+  vaultPath: string | null | undefined,
+  draftId: string | null | undefined,
+): ActiveDrawingDraftSecurity | null {
+  if (!draftId) return null;
+  return activeDrawingSecurity.get(scopedKey(vaultPath, draftId)) ?? null;
+}
+
+export function getDrawingBoardDraft(
+  vaultPath: string | null | undefined,
+  draftId: string | null | undefined,
+): DrawingBoardSessionDraft | null {
+  if (!draftId) return null;
+  return drawingBoardDrafts.get(scopedKey(vaultPath, draftId)) ?? null;
+}
+
+export function findMatchingDrawingBoardDraft(
+  vaultPath: string | null | undefined,
   activeDrawingPath: string | null | undefined,
   insertTargetPageId: string | null | undefined,
-): string | null {
-  if (activeDrawingPath && activeDrawingPath.length > 0) {
-    return `path:${activeDrawingPath}`;
-  }
-  if (insertTargetPageId && insertTargetPageId.length > 0) {
-    return `note:${insertTargetPageId}`;
+): DrawingBoardSessionDraft | null {
+  const path = activeDrawingPath && activeDrawingPath.length > 0 ? activeDrawingPath : null;
+  const targetPage =
+    insertTargetPageId && insertTargetPageId.length > 0 ? insertTargetPageId : null;
+  if (!path && !targetPage) return null;
+
+  const all = listDrawingBoardDrafts(vaultPath);
+  for (const draft of all) {
+    if (path) {
+      if (draft.activeDrawingPath === path || draft.diskPath === path) {
+        return draft;
+      }
+    } else if (draft.activeDrawingPath === null && draft.insertTargetPageId === targetPage) {
+      return draft;
+    }
   }
   return null;
 }
 
-export function allocateLooseDrawingStashKey(): string {
-  looseStashCounter += 1;
-  return `loose:${looseStashCounter}`;
-}
-
-export function getDrawingBoardDraftByKey(
-  vaultPath: string | null | undefined,
-  stashKey: string | null | undefined,
-): DrawingBoardSessionDraft | null {
-  if (!stashKey) return null;
-  return drawingBoardDrafts.get(scopedKey(vaultPath, stashKey)) ?? null;
-}
-
-export function getMatchingDrawingBoardDraft(
-  vaultPath: string | null | undefined,
-  activeDrawingPath: string | null | undefined,
-  insertTargetPageId: string | null | undefined,
-  requestedStashKey?: string | null,
-): DrawingBoardSessionDraft | null {
-  if (requestedStashKey) {
-    return getDrawingBoardDraftByKey(vaultPath, requestedStashKey);
-  }
-  const slot = naturalDrawingStashKey(activeDrawingPath, insertTargetPageId);
-  if (!slot) return null;
-  return drawingBoardDrafts.get(scopedKey(vaultPath, slot)) ?? null;
-}
-
 export function listDrawingBoardDrafts(
   vaultPath: string | null | undefined,
-  excludeStashKey?: string | null,
+  excludeDraftId?: string | null,
 ): DrawingBoardSessionDraft[] {
   const vault = vaultPath ?? '';
   const items: DrawingBoardSessionDraft[] = [];
   for (const [fullKey, draft] of drawingBoardDrafts.entries()) {
     const parsed = splitScopedKey(fullKey);
     if (parsed.vaultPath !== vault) continue;
-    if (excludeStashKey && draft.stashKey === excludeStashKey) continue;
+    if (excludeDraftId && draft.draftId === excludeDraftId) continue;
     items.push(draft);
   }
   items.sort((a, b) => b.savedAtMs - a.savedAtMs);
   return items;
 }
 
-export function saveDrawingBoardDraft(
+export function putAsideDrawingBoardDraft(
   vaultPath: string | null | undefined,
-  draft: Omit<DrawingBoardSessionDraft, 'stashKey' | 'savedAtMs'> & {
-    stashKey?: string | null;
-    savedAtMs?: number;
-  },
-): string {
+  draft: Omit<DrawingBoardSessionDraft, 'savedAtMs'> & { savedAtMs?: number },
+): void {
   const vault = vaultPath ?? '';
-  const natural = naturalDrawingStashKey(draft.activeDrawingPath, draft.insertTargetPageId);
-  let chosenKey = draft.stashKey && draft.stashKey.length > 0 ? draft.stashKey : natural;
-  if (!chosenKey) {
-    chosenKey = allocateLooseDrawingStashKey();
-  } else if (!draft.stashKey && drawingBoardDrafts.has(scopedKey(vault, chosenKey))) {
-    // Another stash already occupies this slot (e.g. a fresh board was opened on the same note):
-    // allocate a distinct key so the earlier stash is never overwritten silently.
-    looseStashCounter += 1;
-    chosenKey = `${chosenKey}#${looseStashCounter}`;
-  }
-  const stored: DrawingBoardSessionDraft = {
+  const key = scopedKey(vault, draft.draftId);
+  const prev = drawingBoardDrafts.get(key);
+  drawingBoardDrafts.set(key, {
     ...draft,
     vaultPath: vault,
-    stashKey: chosenKey,
-    savedAtMs: draft.savedAtMs ?? Date.now(),
-  };
-  drawingBoardDrafts.set(scopedKey(vault, chosenKey), stored);
-  return chosenKey;
+    targetEncrypted: Boolean(draft.targetEncrypted && draft.insertIntoNote && draft.insertTargetPageId),
+    savedAtMs: draft.savedAtMs ?? prev?.savedAtMs ?? Date.now(),
+  });
 }
 
 export function clearDrawingBoardDraft(
   vaultPath: string | null | undefined,
-  stashKey: string | null | undefined,
+  draftId: string | null | undefined,
 ): void {
-  if (!stashKey) return;
-  drawingBoardDrafts.delete(scopedKey(vaultPath, stashKey));
+  if (!draftId) return;
+  const key = scopedKey(vaultPath, draftId);
+  drawingBoardDrafts.delete(key);
+  activeDrawingSecurity.delete(key);
 }
 
 export function renameDrawingBoardDraftTarget(
@@ -494,31 +523,28 @@ export function renameDrawingBoardDraftTarget(
 ): void {
   if (!fromPageId || !toPageId || fromPageId === toPageId) return;
   const vault = vaultPath ?? '';
-  const updates: Array<[string, string, DrawingBoardSessionDraft]> = [];
   for (const [fullKey, draft] of drawingBoardDrafts.entries()) {
-    const parsed = splitScopedKey(fullKey);
-    if (parsed.vaultPath !== vault || draft.insertTargetPageId !== fromPageId) continue;
-    const nextStashKey =
-      draft.stashKey === `note:${fromPageId}` ? `note:${toPageId}` : draft.stashKey;
-    updates.push([
-      fullKey,
-      scopedKey(vault, nextStashKey),
-      { ...draft, stashKey: nextStashKey, insertTargetPageId: toPageId },
-    ]);
+    if (splitScopedKey(fullKey).vaultPath !== vault) continue;
+    if (draft.insertTargetPageId === fromPageId) {
+      drawingBoardDrafts.set(fullKey, { ...draft, insertTargetPageId: toPageId });
+    }
   }
-  for (const [oldKey, newKey, updated] of updates) {
-    drawingBoardDrafts.delete(oldKey);
-    drawingBoardDrafts.set(newKey, updated);
+  for (const [fullKey, sec] of activeDrawingSecurity.entries()) {
+    if (splitScopedKey(fullKey).vaultPath !== vault) continue;
+    if (sec.insertTargetPageId === fromPageId) {
+      activeDrawingSecurity.set(fullKey, { ...sec, insertTargetPageId: toPageId });
+    }
   }
 }
 
-// ---- Privacy scrubbing at note or vault lock (N3) -----------------------------------------------
+// ---- Privacy scrubbing at note or vault lock (N3, R4, R5) ---------------------------------------
 
 export function scrubLockedSessionDrafts(
   vaultPath: string | null | undefined,
   options: {
     entireVault?: boolean;
-    isPageLocked: (pageId: string, recordedEncrypted: boolean) => boolean;
+    /** True when `pageId` was just locked by this lock transition. */
+    locksTargetPage: (pageId: string) => boolean;
   },
 ): void {
   const vault = vaultPath ?? '';
@@ -526,7 +552,10 @@ export function scrubLockedSessionDrafts(
   for (const [fullKey, draft] of Array.from(commentDrafts.entries())) {
     const parsed = splitScopedKey(fullKey);
     if (parsed.vaultPath !== vault) continue;
-    if (options.entireVault || options.isPageLocked(parsed.targetId, Boolean(draft.hasEncryptedContent))) {
+    if (
+      options.entireVault ||
+      (Boolean(draft.touchedUnlockedSecret) && options.locksTargetPage(parsed.targetId))
+    ) {
       commentDrafts.delete(fullKey);
     }
   }
@@ -534,17 +563,18 @@ export function scrubLockedSessionDrafts(
   for (const [fullKey, draft] of Array.from(drawingBoardDrafts.entries())) {
     const parsed = splitScopedKey(fullKey);
     if (parsed.vaultPath !== vault) continue;
-    const targetLocked =
-      draft.insertTargetPageId !== null
-        ? options.isPageLocked(draft.insertTargetPageId, Boolean(draft.targetEncrypted))
-        : Boolean(draft.targetEncrypted);
-    if (options.entireVault || targetLocked) {
+    const wouldInsertIntoLockedNote =
+      Boolean(draft.targetEncrypted) &&
+      draft.insertIntoNote &&
+      draft.insertTargetPageId !== null &&
+      options.locksTargetPage(draft.insertTargetPageId);
+    if (options.entireVault || wouldInsertIntoLockedNote) {
       drawingBoardDrafts.delete(fullKey);
     }
   }
 
   if (options.entireVault) {
-    for (const map of [pdfNoteCardDrafts, pdfCiteDrafts, pdfAttachmentDrafts]) {
+    for (const map of [pdfNoteCardDrafts, pdfCiteDrafts, pdfAttachmentDrafts, activeDrawingSecurity]) {
       for (const fullKey of Array.from(map.keys())) {
         if (splitScopedKey(fullKey).vaultPath === vault) {
           map.delete(fullKey);
@@ -560,5 +590,6 @@ export function clearAllSessionDrafts(): void {
   pdfCiteDrafts.clear();
   pdfAttachmentDrafts.clear();
   drawingBoardDrafts.clear();
-  looseStashCounter = 0;
+  activeDrawingSecurity.clear();
+  drawingDraftSeq = 0;
 }

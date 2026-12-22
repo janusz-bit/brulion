@@ -11,17 +11,25 @@ import { InlineConfirm } from '@/views/SettingsM7Primitives';
 const WORK_FOCUS_SELECTOR =
   'input, textarea, select, [contenteditable="true"], .ink-stage, [data-discard-focus-work="true"]';
 
-function isWorkFocusTarget(el: Element | null): el is HTMLElement {
+function isWorkFocusTarget(el: Element | null, container: HTMLElement | null): el is HTMLElement {
   if (!(el instanceof HTMLElement)) return false;
   if (el.closest('.sp-confirm')) return false;
-  if (!el.closest('.b-modal, .as-sheet')) return false;
+  if (container) {
+    if (!container.contains(el)) return false;
+  } else if (!el.closest('.b-modal, .as-sheet')) {
+    return false;
+  }
   return el.matches(WORK_FOCUS_SELECTOR);
 }
 
 export interface UseDiscardConfirmOptions {
   dirty: boolean;
+  /** Whether the owning dialog/editor is currently open (defaults to `true`). */
+  open?: boolean;
   /** While a save/submit request runs, close triggers wait and "Discard" stays disabled. */
   busy?: boolean;
+  /** Optional explicit dialog root; otherwise resolved from `fallbackFocusRef`'s `.b-modal, .as-sheet`. */
+  scopeRef?: RefObject<HTMLElement | null>;
   /** Work surface (canvas stage or primary field) to focus after "Keep editing" when no field was last used. */
   fallbackFocusRef?: RefObject<HTMLElement | null>;
   onDiscard: () => void;
@@ -54,21 +62,23 @@ export interface DiscardConfirmController {
  * - While `busy` is true, close triggers do not open the question or close the dialog, and
  *   "Discard" cannot run mid-flight.
  * - `InlineConfirm` focuses the safe "Keep editing" answer on mount; returning via "Keep editing"
- *   or Esc restores focus to the last used work field or `fallbackFocusRef` (never leaving focus
- *   on `<body>` after the clicked Close/Cancel button was unmounted).
+ *   or Esc restores focus to the last used work field inside THIS dialog or `fallbackFocusRef`
+ *   (never leaving focus on `<body>` after the clicked Close/Cancel button was unmounted).
  * - Repeated close attempts never stack a second question or bypass the open one.
  */
 export function useDiscardConfirm({
   dirty,
+  open = true,
   busy = false,
+  scopeRef,
   fallbackFocusRef,
   onDiscard,
 }: UseDiscardConfirmOptions): DiscardConfirmController {
   const [rawConfirming, setRawConfirming] = useState(false);
-  if (rawConfirming && !dirty) {
+  if (rawConfirming && (!dirty || !open)) {
     setRawConfirming(false);
   }
-  const confirming = rawConfirming && dirty;
+  const confirming = rawConfirming && dirty && open;
 
   const onDiscardRef = useRef(onDiscard);
   onDiscardRef.current = onDiscard;
@@ -78,6 +88,8 @@ export function useDiscardConfirm({
   busyRef.current = busy;
   const confirmingRef = useRef(confirming);
   confirmingRef.current = confirming;
+  const scopeRefHolder = useRef(scopeRef);
+  scopeRefHolder.current = scopeRef;
   const fallbackRef = useRef(fallbackFocusRef);
   fallbackRef.current = fallbackFocusRef;
 
@@ -85,28 +97,45 @@ export function useDiscardConfirm({
   const pendingActionRef = useRef<(() => void) | null>(null);
   const wasConfirmingRef = useRef(false);
 
+  const resolveDialogContainer = useCallback((): HTMLElement | null => {
+    const explicit = scopeRefHolder.current?.current ?? null;
+    if (explicit) return explicit;
+    const fb = fallbackRef.current?.current ?? null;
+    return fb?.closest<HTMLElement>('.b-modal, .as-sheet') ?? null;
+  }, []);
+
   useEffect(() => {
-    if (typeof document === 'undefined') return;
+    if (!open) {
+      lastWorkFocusRef.current = null;
+      return;
+    }
+    const container = resolveDialogContainer();
+    if (!container) return;
     const onFocusIn = (event: FocusEvent) => {
       if (confirmingRef.current) return;
-      if (isWorkFocusTarget(event.target as Element | null)) {
-        lastWorkFocusRef.current = event.target as HTMLElement;
+      const target = event.target as Element | null;
+      if (isWorkFocusTarget(target, container)) {
+        lastWorkFocusRef.current = target;
       }
     };
-    document.addEventListener('focusin', onFocusIn, true);
+    container.addEventListener('focusin', onFocusIn, true);
     return () => {
-      document.removeEventListener('focusin', onFocusIn, true);
+      container.removeEventListener('focusin', onFocusIn, true);
     };
-  }, []);
+  }, [open, dirty, resolveDialogContainer]);
 
   useEffect(() => {
     const wasConfirming = wasConfirmingRef.current;
     wasConfirmingRef.current = confirming;
     if (!confirming && wasConfirming) {
+      const container = resolveDialogContainer();
       const last = lastWorkFocusRef.current;
       const fallback = fallbackRef.current?.current ?? null;
       const target =
-        last && last.isConnected && !(last as HTMLInputElement).disabled
+        last &&
+        last.isConnected &&
+        (!container || container.contains(last)) &&
+        !(last as HTMLInputElement).disabled
           ? last
           : fallback && fallback.isConnected
             ? fallback
@@ -115,7 +144,7 @@ export function useDiscardConfirm({
         target.focus();
       }
     }
-  }, [confirming]);
+  }, [confirming, resolveDialogContainer]);
 
   const noteWorkFocus = useCallback((el: HTMLElement | null) => {
     if (el) {
@@ -123,17 +152,23 @@ export function useDiscardConfirm({
     }
   }, []);
 
-  const openQuestion = useCallback((action: (() => void) | null) => {
-    if (busyRef.current) return;
-    if (confirmingRef.current) {
-      return;
-    }
-    if (typeof document !== 'undefined' && isWorkFocusTarget(document.activeElement)) {
-      lastWorkFocusRef.current = document.activeElement;
-    }
-    pendingActionRef.current = action;
-    setRawConfirming(true);
-  }, []);
+  const openQuestion = useCallback(
+    (action: (() => void) | null) => {
+      if (busyRef.current) return;
+      if (confirmingRef.current) {
+        return;
+      }
+      if (typeof document !== 'undefined') {
+        const container = resolveDialogContainer();
+        if (container && isWorkFocusTarget(document.activeElement, container)) {
+          lastWorkFocusRef.current = document.activeElement;
+        }
+      }
+      pendingActionRef.current = action;
+      setRawConfirming(true);
+    },
+    [resolveDialogContainer],
+  );
 
   const keepEditing = useCallback(() => {
     pendingActionRef.current = null;

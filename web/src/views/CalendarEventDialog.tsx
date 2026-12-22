@@ -277,6 +277,7 @@ export function CalendarEventDialog({
 
   const discard = useDiscardConfirm({
     dirty: isDirty,
+    open: Boolean(event && viewMode === 'edit'),
     busy: saving,
     fallbackFocusRef: titleInputRef,
     onDiscard: () => {

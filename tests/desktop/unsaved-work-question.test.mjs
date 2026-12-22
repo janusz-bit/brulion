@@ -115,14 +115,47 @@ async function verifyDrawingDiscardQuestion(app, label, checkMobileTargets = fal
     `${label}: DrawingBoardModal closes after confirming Discard`,
   );
 
-  // 5. Reopening starts blank with 0 elements.
+  // 5. Reopening via IPC `open-drawing` starts blank with 0 elements; stashing via palette,
+  //    restoring via `drawing-stash-restore`, drawing a 2nd stroke, and stashing again keeps both
+  //    strokes (R1).
   await app.control.call('command', { id: 'open-drawing' });
   await app.waitFor({ objectName: 'drawing-board-modal' });
   await app.waitFor({ text: '0 elem.', exact: true });
+  await app.click({ objectName: 'drawing-tool-freedraw' });
+  await app.control.call('drag', {
+    from: { x: x1, y: y1 },
+    to: { x: x2, y: y2 },
+  });
+  await app.waitFor({ text: '1 elem.', exact: true });
+  await app.key('Ctrl+K');
+  await app.waitFor({ objectName: 'drawing-board-modal', gone: true });
   await app.key('Escape');
+
+  await app.control.call('command', { id: 'open-drawing' });
+  await app.waitFor({ objectName: 'drawing-board-modal' });
+  await app.waitFor({ text: '0 elem.', exact: true });
+  await app.click({ objectName: 'drawing-stash-restore' });
+  await app.waitFor({ text: '1 elem.', exact: true });
+  await app.click({ objectName: 'drawing-tool-freedraw' });
+  await app.control.call('drag', {
+    from: { x: x1, y: y2 },
+    to: { x: x2, y: y1 },
+  });
+  await app.waitFor({ text: '2 elem.', exact: true });
+  await app.key('Ctrl+K');
+  await app.waitFor({ objectName: 'drawing-board-modal', gone: true });
+  await app.key('Escape');
+
+  await app.control.call('command', { id: 'open-drawing' });
+  await app.waitFor({ objectName: 'drawing-board-modal' });
+  await app.click({ objectName: 'drawing-stash-restore' });
+  await app.waitFor({ text: '2 elem.', exact: true });
+  await app.click({ objectName: 'drawing-close-btn' });
+  await app.waitFor({ objectName: 'drawing-discard-confirm' });
+  await app.click({ objectName: 'drawing-discard-btn' });
   await until(
     async () => (await app.state()).openPopups.length === 0,
-    `${label}: blank reopened DrawingBoardModal closes cleanly`,
+    `${label}: restored 2-stroke DrawingBoardModal closes cleanly on Discard`,
   );
 }
 

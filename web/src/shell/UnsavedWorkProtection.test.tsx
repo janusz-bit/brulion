@@ -12,6 +12,7 @@ import {
   clearAllSessionDrafts,
   getPageCommentDraft,
   listDrawingBoardDrafts,
+  type DrawingBoardSessionDraft,
 } from '@/shell/sessionDrafts';
 import { ShellAiReportDialog } from '@/shell/ShellAiReportDialog';
 import { ShellMacroDialog } from '@/shell/ShellMacroDialog';
@@ -1213,5 +1214,793 @@ describe('Unsaved work protection — dialogs and view drafts', () => {
     });
     await waitFor(() => expect(screen.getByTestId('pdf-ann-text-input')).toHaveValue(''));
     attView.unmount();
+  });
+
+  it('covers R1–R5 and Later items: same-target chip restore keeps subsequent strokes, unlock resumes exact draftId, Discard on chip switch deletes outgoing draft, plain SVG survives lock while encrypted note is active, never-unlocked inline spans keep comment drafts, saved-once new drawings check disk changes, same-note chips show distinct times, and useDiscardConfirm scopes focusin to its own dialog', async () => {
+    const savedScenes = new Map<string, DrawingSceneDto>([
+      ['assets/zwykły.svg', makeScene('assets/zwykły.svg', [makeRect('base-r1', 16)])],
+    ]);
+    const client = new BrulionClient(createMockTransport({ language: 'pl' }));
+    const origCall = client.call.bind(client);
+    let locked = false;
+    vi.spyOn(client, 'call').mockImplementation((async (method: string, params: unknown) => {
+      if (method === 'drawing.read') {
+        const p = (params as { path: string }).path;
+        return savedScenes.get(p) ?? null;
+      }
+      if (method === 'drawing.save') {
+        const p = params as {
+          path: string;
+          width: number;
+          height: number;
+          elements: DrawingElementDto[];
+          darkBacking: boolean;
+          paperPattern?: string;
+          paperSpacing?: number;
+        };
+        savedScenes.set(
+          p.path,
+          makeScene(p.path, p.elements, {
+            width: p.width,
+            height: p.height,
+            darkBacking: p.darkBacking,
+            paperPattern: p.paperPattern,
+            paperSpacing: p.paperSpacing,
+          }),
+        );
+        return { path: p.path };
+      }
+      if (method === 'lock.lock') {
+        locked = true;
+        return { locked: true };
+      }
+      if (method === 'lock.unlock') {
+        locked = false;
+        return { unlocked: true, retryAfterMs: 0, failedAttempts: 0 };
+      }
+      if (method === 'lock.status') {
+        return {
+          enabled: true,
+          locked,
+          pinConfigured: true,
+          encryptedVault: false,
+          failedAttempts: 0,
+          retryAfterMs: 0,
+          keyringCount: locked ? 0 : 1,
+        };
+      }
+      if (method === 'encryption.lockNote') {
+        return { ok: true, keyringCount: 0 };
+      }
+      return (origCall as (m: string, p: unknown) => Promise<unknown>)(method, params);
+    }) as typeof client.call);
+
+    await act(async () => {
+      await useAppStore.getState().bootstrap(client);
+    });
+
+    // ---- R1 (same-target untargeted board): restore loose draft on untargeted board, draw more, interrupt -> new stroke kept! ----
+    const boardView = render(<DrawingBoardModal />);
+    act(() => {
+      useAppStore.getState().openDrawingBoard({ insertIntoPageId: null });
+    });
+    drawStrokeOnCanvas(5);
+    expect(drawingElementCount()).toBe(1);
+    act(() => {
+      useAppStore.getState().setPaletteOpen(true);
+    });
+    expect(useAppStore.getState().drawingBoardOpen).toBe(false);
+
+    // Reopen untargeted board (starts empty, offers chip for the 1-stroke untargeted draft), restore it, draw a 2nd stroke, interrupt!
+    act(() => {
+      useAppStore.getState().openDrawingBoard({ insertIntoPageId: null });
+    });
+    expect(drawingElementCount()).toBe(0);
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('drawing-stash-restore'));
+    });
+    expect(drawingElementCount()).toBe(1);
+    drawStrokeOnCanvas(25);
+    expect(drawingElementCount()).toBe(2);
+    // R2 on untargeted board: lock and unlock brings back the 2-stroke untargeted board (not an empty board)!
+    await act(async () => {
+      await useAppStore.getState().lockVault();
+    });
+    expect(useAppStore.getState().drawingBoardOpen).toBe(false);
+    await act(async () => {
+      await useAppStore.getState().unlockVault('1234');
+    });
+    expect(useAppStore.getState().drawingBoardOpen).toBe(true);
+    expect(drawingElementCount()).toBe(2);
+    // Discard the untargeted board cleanly to move on.
+    fireEvent.click(screen.getByTestId('drawing-close-btn'));
+    fireEvent.click(screen.getByTestId('drawing-discard-btn'));
+    expect(useAppStore.getState().drawingBoardOpen).toBe(false);
+    expect(listDrawingBoardDrafts(useAppStore.getState().vaultPath)).toHaveLength(0);
+
+    // ---- R1 + R2 + R3 + Later #2 (two drafts of Note A: distinct time labels, unlock resumes newer draftId, Discard on chip switch deletes outgoing) ----
+    await act(async () => {
+      await useAppStore.getState().openPage('Notatka-A.md');
+    });
+    let nowMs = 1_766_400_000_000;
+    const dateNowSpy = vi.spyOn(Date, 'now').mockImplementation(() => nowMs);
+
+    act(() => {
+      useAppStore.getState().openDrawingBoard({ insertIntoPageId: 'Notatka-A.md' });
+    });
+    drawStrokeOnCanvas(4);
+    expect(drawingElementCount()).toBe(1);
+    act(() => {
+      useAppStore.getState().setPaletteOpen(true);
+    });
+
+    // Advance 5 minutes and open a second fresh board on Note A (`open-drawing` IPC), draw 3 strokes!
+    nowMs += 5 * 60 * 1000;
+    act(() => {
+      executeUiPaletteAction('open-drawing', { fromIpc: true });
+    });
+    expect(drawingElementCount()).toBe(0);
+    drawStrokeOnCanvas(12);
+    drawStrokeOnCanvas(24);
+    drawStrokeOnCanvas(36);
+    expect(drawingElementCount()).toBe(3);
+
+    // R2: Lock and unlock while the 3-stroke second draft is open on Note A -> unlocks back to the 3-stroke draft (NOT the older 1-stroke stash)!
+    await act(async () => {
+      await useAppStore.getState().lockVault();
+    });
+    await act(async () => {
+      await useAppStore.getState().unlockVault('1234');
+    });
+    expect(drawingElementCount()).toBe(3);
+
+    // Interrupt the 3-stroke draft too, then open a 3rd fresh board on Note A -> 2 chips for Note A must have distinct time labels!
+    act(() => {
+      useAppStore.getState().setPaletteOpen(true);
+    });
+    nowMs += 5 * 60 * 1000;
+    act(() => {
+      executeUiPaletteAction('open-drawing', { fromIpc: true });
+    });
+    const chipA0 = screen.getByTestId('drawing-stash-restore');
+    const chipA1 = screen.getByTestId('drawing-stash-restore-1');
+    expect(chipA0.textContent).not.toBe(chipA1.textContent);
+    expect(chipA0.textContent).toMatch(/\d{1,2}:\d{2}/);
+    expect(chipA1.textContent).toMatch(/\d{1,2}:\d{2}/);
+    dateNowSpy.mockRestore();
+
+    // R3: Draw 1 temporary stroke on the 3rd board, click chipA1 (the 1-stroke draft), and confirm "Discard" ->
+    // the 3rd board's temporary stroke is discarded and NEVER re-offered as a chip; only the 3-stroke draft remains as a chip!
+    drawStrokeOnCanvas(50);
+    expect(drawingElementCount()).toBe(1);
+    fireEvent.click(chipA1);
+    expect(screen.getByTestId('drawing-discard-confirm')).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('drawing-discard-btn'));
+    });
+    expect(drawingElementCount()).toBe(1);
+    expect(screen.queryByTestId('drawing-stash-restore-1')).toBeNull();
+    expect(screen.getByTestId('drawing-stash-restore')).toBeInTheDocument();
+
+    // R1 on same-note chip restore: draw another stroke on the restored 1-stroke Note A draft (now 2 elem.) and interrupt via navigate -> both strokes kept!
+    drawStrokeOnCanvas(62);
+    expect(drawingElementCount()).toBe(2);
+    await act(async () => {
+      await useAppStore.getState().navigate({ destination: 'calendar' });
+    });
+    expect(useAppStore.getState().drawingBoardOpen).toBe(false);
+    const noteADraftCounts = listDrawingBoardDrafts(useAppStore.getState().vaultPath).map(
+      (d) => d.history[d.historyIndex]?.length ?? 0,
+    );
+    expect(noteADraftCounts.sort()).toEqual([2, 3]);
+    clearAllSessionDrafts();
+
+    // ---- R4: Editing existing plain `assets/zwykły.svg` while an encrypted note is active survives lock & unlock! ----
+    const secretPage = makePage('Tajna.md', 'Tajna', 'Tajna treść', 'blk-sec', {
+      encrypted: true,
+      unlocked: true,
+    });
+    useAppStore.setState({
+      activeDestination: 'page',
+      activePageId: secretPage.id,
+      activePage: secretPage,
+      pagesMeta: [{ id: 'Tajna.md', title: 'Tajna', encrypted: true } as never],
+    });
+    act(() => {
+      useAppStore.getState().openDrawingBoard({ path: 'assets/zwykły.svg' });
+    });
+    await waitFor(() => expect(drawingElementCount()).toBe(1));
+    drawStrokeOnCanvas(18);
+    expect(drawingElementCount()).toBe(2);
+    await act(async () => {
+      await useAppStore.getState().lockVault();
+    });
+    expect(useAppStore.getState().drawingBoardOpen).toBe(false);
+    expect(listDrawingBoardDrafts(useAppStore.getState().vaultPath)).toHaveLength(1);
+    await act(async () => {
+      await useAppStore.getState().unlockVault('1234');
+    });
+    expect(useAppStore.getState().drawingBoardOpen).toBe(true);
+    await waitFor(() => expect(drawingElementCount()).toBe(2));
+    fireEvent.click(screen.getByTestId('drawing-close-btn'));
+    fireEvent.click(screen.getByTestId('drawing-discard-btn'));
+
+    // ---- Later #1: New drawing saved once (`activeDrawingPath` null, `filePath` saved) checks disk changes on restore! ----
+    useAppStore.setState({
+      activeDestination: 'page',
+      activePageId: 'Notatka-A.md',
+      activePage: makePage('Notatka-A.md', 'Notatka A', 'Jawna treść', 'blk-a'),
+      pagesMeta: [{ id: 'Notatka-A.md', title: 'Notatka A', encrypted: false } as never],
+    });
+    act(() => {
+      useAppStore.getState().openDrawingBoard({ insertIntoPageId: 'Notatka-A.md' });
+    });
+    fireEvent.change(screen.getByTestId('drawing-filename-input'), {
+      target: { value: 'assets/nowy-raz-zapisany.svg' },
+    });
+    drawStrokeOnCanvas(8);
+    fireEvent.click(screen.getByTestId('drawing-save-btn'));
+    await waitFor(() => expect(screen.queryByTestId('drawing-unsaved-badge')).toBeNull());
+    // Draw a 2nd stroke after saving and interrupt!
+    drawStrokeOnCanvas(28);
+    expect(drawingElementCount()).toBe(2);
+    act(() => {
+      useAppStore.getState().setPaletteOpen(true);
+    });
+    // Disk file changes via sync (4 elements on disk now)!
+    savedScenes.set(
+      'assets/nowy-raz-zapisany.svg',
+      makeScene('assets/nowy-raz-zapisany.svg', [
+        makeRect('s1', 10),
+        makeRect('s2', 50),
+        makeRect('s3', 90),
+        makeRect('s4', 130),
+      ]),
+    );
+    await act(async () => {
+      useAppStore.getState().openDrawingBoard({ insertIntoPageId: 'Notatka-A.md' });
+    });
+    await waitFor(() => expect(drawingElementCount()).toBe(4));
+    expect(screen.queryByTestId('drawing-unsaved-badge')).toBeNull();
+    expect(screen.getByTestId('drawing-stash-disk-changed')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('drawing-stash-disk-changed'));
+    expect(drawingElementCount()).toBe(2);
+    expect(screen.getByTestId('drawing-unsaved-badge')).toBeInTheDocument();
+
+    // ---- Later #3: `useDiscardConfirm` scopes `focusin` to its own dialog only ----
+    const reportView = render(<ShellAiReportDialog />);
+    act(() => {
+      useAppStore.getState().openAiReportDialog({
+        responseText: 'Odpowiedź',
+        promptText: 'Pytanie',
+        modelName: 'TestModel',
+        placeCode: 'chat',
+      });
+    });
+    const reportTextarea = screen.getByTestId('ai-report-comment') as HTMLTextAreaElement;
+    reportTextarea.focus();
+    expect(document.activeElement).toBe(reportTextarea);
+    act(() => {
+      useAppStore.setState({ aiReportTarget: null });
+    });
+    reportView.unmount();
+
+    fireEvent.click(screen.getByTestId('drawing-close-btn'));
+    fireEvent.click(screen.getByTestId('drawing-discard-keep'));
+    expect(document.activeElement).toBe(screen.getByTestId('drawing-ink-stage'));
+    fireEvent.click(screen.getByTestId('drawing-close-btn'));
+    fireEvent.click(screen.getByTestId('drawing-discard-btn'));
+    boardView.unmount();
+
+    // ---- R5: A note with a never-unlocked encrypted passage keeps its comment draft across remounts and locks ----
+    const neverUnlockedSpanPage = makePage(
+      'Mieszana.md',
+      'Mieszana',
+      'Jawny akapit obok zamkniętego szyfru',
+      'blk-m1',
+      { encrypted: false },
+    );
+    useAppStore.setState({
+      vaultPath: '/vault-r5',
+      activeDestination: 'page',
+      activePageId: neverUnlockedSpanPage.id,
+      activePage: neverUnlockedSpanPage,
+      activePageComments: { pageId: neverUnlockedSpanPage.id, threads: [], openCount: 0 },
+      activePageEncryption: {
+        pageId: neverUnlockedSpanPage.id,
+        isEncrypted: false,
+        isUnlocked: false,
+        keyringCount: 0,
+        inlineSpans: [{ index: 0, line: 0, hint: 'hasło', unlocked: false }] as never,
+      } as never,
+    });
+    let commentsView = render(<CommentsPanel />);
+    fireEvent.change(screen.getByTestId('comment-body-input'), {
+      target: { value: 'Komentarz do jawnej części z żółwiem' },
+    });
+    commentsView.unmount();
+
+    expect(getPageCommentDraft('/vault-r5', 'Mieszana.md')?.body).toBe(
+      'Komentarz do jawnej części z żółwiem',
+    );
+    await act(async () => {
+      await useAppStore.getState().lockVault();
+    });
+    // Never unlocked -> draft survives lock!
+    expect(getPageCommentDraft('/vault-r5', 'Mieszana.md')?.body).toBe(
+      'Komentarz do jawnej części z żółwiem',
+    );
+    await act(async () => {
+      await useAppStore.getState().unlockVault('1234');
+    });
+
+    // Remount CommentsPanel -> draft is restored; now unlock the inline span and THEN lock it -> dropped on unlocked -> locked transition!
+    commentsView = render(<CommentsPanel />);
+    expect(screen.getByTestId('comment-body-input')).toHaveValue(
+      'Komentarz do jawnej części z żółwiem',
+    );
+    act(() => {
+      useAppStore.setState({
+        activePageEncryption: {
+          pageId: neverUnlockedSpanPage.id,
+          isEncrypted: false,
+          isUnlocked: true,
+          keyringCount: 1,
+          inlineSpans: [
+            { index: 0, line: 0, hint: 'hasło', unlocked: true, decryptedText: 'sekret' },
+          ] as never,
+        } as never,
+      });
+    });
+    await act(async () => {
+      await useAppStore.getState().lockEncryptedNote('Mieszana.md');
+    });
+    expect(getPageCommentDraft('/vault-r5', 'Mieszana.md')).toBeNull();
+    expect(screen.getByTestId('comment-body-input')).toHaveValue('');
+    commentsView.unmount();
+  });
+
+  it('seeded property test: random sequences of open, draw, save, discard, overlay, navigate, lock/unlock, vault switch, and chip restore conserve every stroke in its own note and notebook', async () => {
+    function mulberry32(seed: number): () => number {
+      let a = seed >>> 0;
+      return () => {
+        a = (a + 0x6d2b79f5) >>> 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+
+    interface StrokeOrigin {
+      id: number;
+      xCoord: number;
+      vaultPath: string;
+      kind: 'note' | 'file' | 'loose';
+      targetId: string | null;
+    }
+
+    // Encode each stroke's unique ID `k` in its starting pointer `clientX = 100 + k` -> `points[0].x === 100 + k`.
+    function drawTaggedStroke(strokeId: number) {
+      fireEvent.click(screen.getByTestId('drawing-tool-freedraw'));
+      const canvas = screen.getByTestId('drawing-svg-canvas');
+      const makePtr = (type: string, x: number, y: number) => {
+        const e = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y });
+        Object.defineProperty(e, 'pointerType', { value: 'mouse' });
+        Object.defineProperty(e, 'pressure', { value: 0.5 });
+        return e;
+      };
+      const x = 100 + strokeId;
+      fireEvent(canvas, makePtr('pointerdown', x, 20));
+      fireEvent(canvas, makePtr('pointermove', x, 55));
+      fireEvent(canvas, makePtr('pointerup', x, 90));
+    }
+
+    function strokeIdsFromElements(els: readonly DrawingElementDto[]): number[] {
+      const out: number[] = [];
+      for (const el of els) {
+        if (el.kind === 'freedraw' && el.points.length > 0) {
+          const tag = Math.round(el.points[0]!.x) - 100;
+          if (tag >= 1) out.push(tag);
+        }
+      }
+      return out;
+    }
+
+    for (let seed = 1; seed <= 25; seed++) {
+      cleanup();
+      clearAllSessionDrafts();
+      resetOverlayStackForTests();
+
+      const rand = mulberry32(seed);
+      const pick = <T,>(items: readonly T[]): T => items[Math.floor(rand() * items.length)]!;
+
+      const diskByVault = new Map<string, Map<string, DrawingSceneDto>>([
+        ['/vault-1', new Map([['assets/plik.svg', makeScene('assets/plik.svg', [])]])],
+        ['/vault-2', new Map([['assets/plik.svg', makeScene('assets/plik.svg', [])]])],
+      ]);
+      const savedStrokesByVault = new Map<string, Set<number>>([
+        ['/vault-1', new Set()],
+        ['/vault-2', new Set()],
+      ]);
+      const insertedStrokesByNote = new Map<string, Set<number>>();
+      const origins = new Map<number, StrokeOrigin>();
+      const discardedOrScrubbed = new Set<number>();
+      // Track unsaved stroke IDs per `draftId` so our oracle knows exactly what Save, Discard, or Lock affects.
+      const unsavedByDraftId = new Map<
+        string,
+        {
+          vaultPath: string;
+          kind: 'note' | 'file' | 'loose';
+          targetId: string | null;
+          encryptedNote: boolean;
+          strokes: Set<number>;
+        }
+      >();
+
+      let currentVaultMock = '/vault-1';
+      let lockedMock = false;
+      const client = new BrulionClient(createMockTransport({ language: 'en' }));
+      const origCall = client.call.bind(client);
+      vi.spyOn(client, 'call').mockImplementation((async (method: string, params: unknown) => {
+        if (method === 'vault.open') {
+          const p = (params as { path: string }).path;
+          currentVaultMock = p;
+          const base = await (origCall as (m: string, q: unknown) => Promise<Record<string, unknown>>)(
+            method,
+            params,
+          );
+          return { ...base, vaultPath: p };
+        }
+        if (method === 'page.read') {
+          const pid = (params as { pageId: string }).pageId;
+          const enc = pid === 'Tajna.md';
+          return makePage(pid, pid.replace(/\.md$/, ''), `Body of ${pid}`, `blk-${pid}`, {
+            encrypted: enc,
+            unlocked: enc ? !lockedMock : true,
+          });
+        }
+        if (method === 'drawing.read') {
+          const p = (params as { path: string }).path;
+          return diskByVault.get(currentVaultMock)?.get(p) ?? null;
+        }
+        if (method === 'drawing.save') {
+          const p = params as {
+            path: string;
+            width: number;
+            height: number;
+            elements: DrawingElementDto[];
+            darkBacking: boolean;
+            paperPattern?: string;
+            paperSpacing?: number;
+            insertIntoPageId?: string;
+          };
+          let vMap = diskByVault.get(currentVaultMock);
+          if (!vMap) {
+            vMap = new Map();
+            diskByVault.set(currentVaultMock, vMap);
+          }
+          vMap.set(
+            p.path,
+            makeScene(p.path, p.elements, {
+              width: p.width,
+              height: p.height,
+              darkBacking: p.darkBacking,
+              paperPattern: p.paperPattern,
+              paperSpacing: p.paperSpacing,
+            }),
+          );
+          const ids = strokeIdsFromElements(p.elements);
+          for (const sid of ids) {
+            const origin = origins.get(sid);
+            expect(
+              origin,
+              `seed=${seed}: saved unknown stroke ${sid}`,
+            ).toBeDefined();
+            expect(
+              origin!.vaultPath,
+              `seed=${seed}: stroke ${sid} drawn in ${origin!.vaultPath} saved in ${currentVaultMock}`,
+            ).toBe(currentVaultMock);
+            if (p.insertIntoPageId) {
+              expect(
+                origin!.kind === 'note' && origin!.targetId === p.insertIntoPageId,
+                `seed=${seed}: stroke ${sid} drawn for ${origin!.kind}:${origin!.targetId} inserted into ${p.insertIntoPageId}`,
+              ).toBe(true);
+              const noteKey = `${currentVaultMock}::${p.insertIntoPageId}`;
+              if (!insertedStrokesByNote.has(noteKey)) {
+                insertedStrokesByNote.set(noteKey, new Set());
+              }
+              insertedStrokesByNote.get(noteKey)!.add(sid);
+            } else if (origin!.kind === 'file') {
+              expect(
+                p.path,
+                `seed=${seed}: file stroke ${sid} saved to wrong path ${p.path}`,
+              ).toBe(origin!.targetId);
+            }
+            savedStrokesByVault.get(currentVaultMock)!.add(sid);
+          }
+          return { path: p.path };
+        }
+        if (method === 'lock.lock') {
+          lockedMock = true;
+          return { locked: true };
+        }
+        if (method === 'lock.unlock') {
+          lockedMock = false;
+          return { unlocked: true, retryAfterMs: 0, failedAttempts: 0 };
+        }
+        if (method === 'lock.status') {
+          return {
+            enabled: true,
+            locked: lockedMock,
+            pinConfigured: true,
+            encryptedVault: false,
+            failedAttempts: 0,
+            retryAfterMs: 0,
+            keyringCount: lockedMock ? 0 : 1,
+          };
+        }
+        return (origCall as (m: string, q: unknown) => Promise<unknown>)(method, params);
+      }) as typeof client.call);
+
+      await act(async () => {
+        await useAppStore.getState().bootstrap(client);
+        await useAppStore.getState().openVault('/vault-1');
+      });
+      useAppStore.setState({
+        pagesMeta: [
+          { id: 'NoteA.md', title: 'Note A', encrypted: false } as never,
+          { id: 'NoteB.md', title: 'Note B', encrypted: false } as never,
+          { id: 'Tajna.md', title: 'Tajna', encrypted: true } as never,
+        ],
+      });
+
+      const modalView = render(<DrawingBoardModal />);
+      let nextStrokeId = 1;
+      const trace: string[] = [];
+
+      const ensureOracleEntry = () => {
+        const st = useAppStore.getState();
+        const did = st.drawingDraftId!;
+        expect(did, `seed=${seed} (${trace.join(' -> ')}): missing drawingDraftId`).toBeTruthy();
+        let entry = unsavedByDraftId.get(did);
+        if (!entry) {
+          const kind: 'note' | 'file' | 'loose' = st.activeDrawingPath
+            ? 'file'
+            : st.drawingInsertTargetPageId
+              ? 'note'
+              : 'loose';
+          const targetId = st.activeDrawingPath ?? st.drawingInsertTargetPageId ?? null;
+          entry = {
+            vaultPath: st.vaultPath,
+            kind,
+            targetId,
+            encryptedNote: kind === 'note' && targetId === 'Tajna.md',
+            strokes: new Set(),
+          };
+          unsavedByDraftId.set(did, entry);
+        }
+        return { did, entry };
+      };
+
+      for (let step = 0; step < 32; step++) {
+        const op = pick([
+          'openNoteA',
+          'openNoteB',
+          'openEncrypted',
+          'openFile',
+          'openLoose',
+          'openIpcFresh',
+          'draw',
+          'draw',
+          'save',
+          'closeKeep',
+          'closeDiscard',
+          'overlay',
+          'navigate',
+          'lockUnlock',
+          'switchVault',
+          'restoreChip',
+        ] as const);
+        trace.push(op);
+
+        if (op === 'openNoteA' || op === 'openNoteB' || op === 'openEncrypted') {
+          const pid =
+            op === 'openNoteA' ? 'NoteA.md' : op === 'openNoteB' ? 'NoteB.md' : 'Tajna.md';
+          await act(async () => {
+            await useAppStore.getState().openPage(pid);
+          });
+          act(() => {
+            useAppStore.getState().openDrawingBoard({ insertIntoPageId: pid });
+          });
+          ensureOracleEntry();
+        } else if (op === 'openFile') {
+          await act(async () => {
+            useAppStore.getState().openDrawingBoard({ path: 'assets/plik.svg' });
+          });
+          ensureOracleEntry();
+        } else if (op === 'openLoose') {
+          act(() => {
+            useAppStore.getState().openDrawingBoard({ insertIntoPageId: null });
+          });
+          ensureOracleEntry();
+        } else if (op === 'openIpcFresh') {
+          act(() => {
+            executeUiPaletteAction('open-drawing', { fromIpc: true });
+          });
+          ensureOracleEntry();
+        } else if (op === 'draw') {
+          if (!useAppStore.getState().drawingBoardOpen) {
+            act(() => {
+              useAppStore.getState().openDrawingBoard({ insertIntoPageId: 'NoteA.md' });
+            });
+          }
+          const { entry } = ensureOracleEntry();
+          const sid = nextStrokeId++;
+          origins.set(sid, {
+            id: sid,
+            xCoord: sid * 800,
+            vaultPath: entry.vaultPath,
+            kind: entry.kind,
+            targetId: entry.targetId,
+          });
+          entry.strokes.add(sid);
+          drawTaggedStroke(sid);
+        } else if (op === 'save') {
+          if (useAppStore.getState().drawingBoardOpen) {
+            const did = useAppStore.getState().drawingDraftId!;
+            await act(async () => {
+              fireEvent.click(screen.getByTestId('drawing-save-btn'));
+            });
+            await waitFor(() => expect(screen.queryByTestId('drawing-unsaved-badge')).toBeNull());
+            unsavedByDraftId.get(did)?.strokes.clear();
+          }
+        } else if (op === 'closeKeep') {
+          if (useAppStore.getState().drawingBoardOpen) {
+            const wasDirty = Boolean(screen.queryByTestId('drawing-unsaved-badge'));
+            fireEvent.click(screen.getByTestId('drawing-close-btn'));
+            if (wasDirty) {
+              expect(screen.getByTestId('drawing-discard-confirm')).toBeInTheDocument();
+              fireEvent.click(screen.getByTestId('drawing-discard-keep'));
+              expect(useAppStore.getState().drawingBoardOpen).toBe(true);
+            } else {
+              expect(useAppStore.getState().drawingBoardOpen).toBe(false);
+            }
+          }
+        } else if (op === 'closeDiscard') {
+          if (useAppStore.getState().drawingBoardOpen) {
+            const did = useAppStore.getState().drawingDraftId!;
+            const wasDirty = Boolean(screen.queryByTestId('drawing-unsaved-badge'));
+            fireEvent.click(screen.getByTestId('drawing-close-btn'));
+            if (wasDirty) {
+              fireEvent.click(screen.getByTestId('drawing-discard-btn'));
+              for (const sid of unsavedByDraftId.get(did)?.strokes ?? []) {
+                discardedOrScrubbed.add(sid);
+              }
+              unsavedByDraftId.get(did)?.strokes.clear();
+            }
+            expect(useAppStore.getState().drawingBoardOpen).toBe(false);
+          }
+        } else if (op === 'overlay') {
+          act(() => {
+            useAppStore.getState().setPaletteOpen(true);
+          });
+          expect(useAppStore.getState().drawingBoardOpen).toBe(false);
+        } else if (op === 'navigate') {
+          await act(async () => {
+            await useAppStore.getState().navigate({ destination: 'calendar' });
+          });
+          expect(useAppStore.getState().drawingBoardOpen).toBe(false);
+        } else if (op === 'lockUnlock') {
+          const vaultNow = useAppStore.getState().vaultPath;
+          await act(async () => {
+            await useAppStore.getState().lockVault();
+          });
+          for (const [, meta] of unsavedByDraftId.entries()) {
+            if (meta.vaultPath === vaultNow && meta.encryptedNote) {
+              for (const sid of meta.strokes) {
+                discardedOrScrubbed.add(sid);
+              }
+              meta.strokes.clear();
+            }
+          }
+          await act(async () => {
+            await useAppStore.getState().unlockVault('1234');
+          });
+        } else if (op === 'switchVault') {
+          const nextVault =
+            useAppStore.getState().vaultPath === '/vault-1' ? '/vault-2' : '/vault-1';
+          await act(async () => {
+            await useAppStore.getState().openVault(nextVault);
+          });
+          useAppStore.setState({
+            pagesMeta: [
+              { id: 'NoteA.md', title: 'Note A', encrypted: false } as never,
+              { id: 'NoteB.md', title: 'Note B', encrypted: false } as never,
+              { id: 'Tajna.md', title: 'Tajna', encrypted: true } as never,
+            ],
+          });
+        } else if (op === 'restoreChip') {
+          if (useAppStore.getState().drawingBoardOpen) {
+            const chip = screen.queryByTestId('drawing-stash-restore');
+            if (chip) {
+              const outgoingDid = useAppStore.getState().drawingDraftId!;
+              const wasDirty = Boolean(screen.queryByTestId('drawing-unsaved-badge'));
+              await act(async () => {
+                fireEvent.click(chip);
+              });
+              if (wasDirty) {
+                if (rand() < 0.5) {
+                  fireEvent.click(screen.getByTestId('drawing-discard-keep'));
+                } else {
+                  await act(async () => {
+                    fireEvent.click(screen.getByTestId('drawing-discard-btn'));
+                  });
+                  for (const sid of unsavedByDraftId.get(outgoingDid)?.strokes ?? []) {
+                    discardedOrScrubbed.add(sid);
+                  }
+                  unsavedByDraftId.get(outgoingDid)?.strokes.clear();
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // Close any open board via overlay so every surviving unsaved stroke sits in `listDrawingBoardDrafts`.
+      act(() => {
+        useAppStore.getState().setPaletteOpen(true);
+      });
+
+      const recoverableByVault = new Map<string, Map<number, DrawingBoardSessionDraft>>([
+        ['/vault-1', new Map()],
+        ['/vault-2', new Map()],
+      ]);
+      for (const v of ['/vault-1', '/vault-2']) {
+        for (const draft of listDrawingBoardDrafts(v)) {
+          const els = draft.history[draft.historyIndex] ?? [];
+          for (const sid of strokeIdsFromElements(els)) {
+            recoverableByVault.get(v)!.set(sid, draft);
+          }
+        }
+      }
+
+      for (const [sid, origin] of origins.entries()) {
+        const wasSaved = savedStrokesByVault.get(origin.vaultPath)!.has(sid);
+        const wasDropped = discardedOrScrubbed.has(sid);
+        const recDraft = recoverableByVault.get(origin.vaultPath)!.get(sid);
+        const otherVault = origin.vaultPath === '/vault-1' ? '/vault-2' : '/vault-1';
+        const leakedToOtherVault =
+          savedStrokesByVault.get(otherVault)!.has(sid) ||
+          recoverableByVault.get(otherVault)!.has(sid);
+
+        expect(
+          leakedToOtherVault,
+          `seed=${seed} (${trace.join(' -> ')}): stroke ${sid} leaked from ${origin.vaultPath} to ${otherVault}`,
+        ).toBe(false);
+
+        if (wasDropped) {
+          expect(
+            recDraft,
+            `seed=${seed} (${trace.join(' -> ')}): discarded/scrubbed stroke ${sid} still recoverable in draft ${recDraft?.draftId}`,
+          ).toBeUndefined();
+        } else if (!wasSaved) {
+          expect(
+            recDraft,
+            `seed=${seed} (${trace.join(' -> ')}): stroke ${sid} (${origin.kind}:${origin.targetId} in ${origin.vaultPath}) was LOST!`,
+          ).toBeDefined();
+          if (origin.kind === 'note') {
+            expect(recDraft!.insertTargetPageId).toBe(origin.targetId);
+            expect(recDraft!.activeDrawingPath).toBeNull();
+          } else if (origin.kind === 'file') {
+            expect(recDraft!.activeDrawingPath).toBe(origin.targetId);
+          } else {
+            expect(recDraft!.insertTargetPageId).toBeNull();
+            expect(recDraft!.activeDrawingPath).toBeNull();
+          }
+        }
+      }
+
+      modalView.unmount();
+    }
   });
 });
