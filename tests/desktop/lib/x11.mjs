@@ -7,23 +7,14 @@ import zlib from 'node:zlib';
 
 const OPCODE_CHANGE_WINDOW_ATTRIBUTES = 2;
 const OPCODE_GET_GEOMETRY = 14;
-const OPCODE_QUERY_TREE = 15;
-const OPCODE_SET_INPUT_FOCUS = 42;
 const OPCODE_QUERY_POINTER = 38;
 const OPCODE_WARP_POINTER = 41;
 const OPCODE_GET_IMAGE = 73;
-const OPCODE_QUERY_EXTENSION = 98;
-const OPCODE_GET_KEYBOARD_MAPPING = 101;
 
 const EVENT_MAP_NOTIFY = 19;
 const CW_EVENT_MASK = 0x00000800;
 const SUBSTRUCTURE_NOTIFY_MASK = 0x00080000;
 const Z_PIXMAP = 2;
-const XTEST_FAKE_INPUT = 2;
-const EVENT_KEY_PRESS = 2;
-const EVENT_KEY_RELEASE = 3;
-/** Names of the keys that are no character (X11 keysyms; a character's keysym is its code). */
-const KEYSYMS = { Ctrl: 0xffe3, Shift: 0xffe1, Return: 0xff0d, Escape: 0xff1b, F9: 0xffc6 };
 
 function pad4(n) {
   return (n + 3) & ~3;
@@ -463,83 +454,6 @@ export class X11Client {
     req.writeInt16LE(x, 20);
     req.writeInt16LE(y, 22);
     await this.#send(req, false);
-    await this.queryPointer();
-  }
-
-  /**
-   * Gives the keyboard to the app's window. There is no window manager on Xvfb to do it: keys
-   * would go to the window under the pointer.
-   */
-  async focusLargestWindow() {
-    const tree = Buffer.alloc(8);
-    tree[0] = OPCODE_QUERY_TREE;
-    tree.writeUInt16LE(2, 2);
-    tree.writeUInt32LE(this.root, 4);
-    const reply = await this.#send(tree, true);
-    let largest = { area: 0, id: 0 };
-    for (let i = 0; i < reply.readUInt16LE(16); i += 1) {
-      const id = reply.readUInt32LE(32 + i * 4);
-      const { width, height } = await this.getGeometry(id);
-      if (width * height > largest.area) largest = { area: width * height, id };
-    }
-    const focus = Buffer.alloc(12);
-    focus[0] = OPCODE_SET_INPUT_FOCUS;
-    focus[1] = 2; // back to the parent when the window goes
-    focus.writeUInt16LE(3, 2);
-    focus.writeUInt32LE(largest.id, 4);
-    await this.#send(focus);
-    await this.queryPointer();
-  }
-
-  /** The keycodes of the keyboard's plain characters and of `KEYSYMS`, and XTEST's opcode. */
-  async #keyboard() {
-    if (this.keyboard) return this.keyboard;
-    const query = Buffer.alloc(16);
-    query[0] = OPCODE_QUERY_EXTENSION;
-    query.writeUInt16LE(4, 2);
-    query.writeUInt16LE(5, 4);
-    query.write('XTEST', 8, 'ascii');
-    const extension = await this.#send(query, true);
-    if (extension[8] !== 1) throw new Error('the display has no XTEST extension');
-    const first = 8;
-    const count = 248;
-    const mapping = Buffer.alloc(8);
-    mapping[0] = OPCODE_GET_KEYBOARD_MAPPING;
-    mapping.writeUInt16LE(2, 2);
-    mapping[4] = first;
-    mapping[5] = count;
-    const reply = await this.#send(mapping, true);
-    const perKey = reply[1];
-    const codes = new Map();
-    for (let i = count - 1; i >= 0; i -= 1) {
-      codes.set(reply.readUInt32LE(32 + i * perKey * 4), first + i);
-    }
-    this.keyboard = { opcode: extension[9], codes };
-    return this.keyboard;
-  }
-
-  /**
-   * Presses real keys, as a keyboard does (XTEST): `['Ctrl+j', '7', 'Return']`. They go to
-   * whatever has the keyboard, with nothing of the app's asked — also while it is locked.
-   */
-  async pressKeys(keys) {
-    const { opcode, codes } = await this.#keyboard();
-    const press = (name, type) => {
-      const code = codes.get(KEYSYMS[name] ?? name.codePointAt(0));
-      if (!code) throw new Error(`no key for ${JSON.stringify(name)}`);
-      const req = Buffer.alloc(36);
-      req[0] = opcode;
-      req[1] = XTEST_FAKE_INPUT;
-      req.writeUInt16LE(9, 2);
-      req[4] = type;
-      req[5] = code;
-      return this.#send(req);
-    };
-    for (const chord of keys) {
-      const parts = chord.split('+');
-      for (const part of parts) await press(part, EVENT_KEY_PRESS);
-      for (const part of parts.reverse()) await press(part, EVENT_KEY_RELEASE);
-    }
     await this.queryPointer();
   }
 
