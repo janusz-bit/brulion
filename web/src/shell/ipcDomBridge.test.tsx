@@ -1166,6 +1166,41 @@ describe('inspect and setProperty', () => {
   });
 });
 
+describe('setProperty on a list', () => {
+  it('chooses one of its options as a user would, so the page hears of it, and refuses one it lacks', async () => {
+    const heard: string[] = [];
+    function Language() {
+      const [value, setValue] = useState('English');
+      return (
+        <select
+          data-testid="language"
+          aria-label="Język docelowy"
+          value={value}
+          onChange={(e) => {
+            heard.push(e.target.value);
+            setValue(e.target.value);
+          }}
+        >
+          <option value="English">English</option>
+          <option value="German">Deutsch</option>
+          <option value="Polish">Polski</option>
+        </select>
+      );
+    }
+    render(<Language />);
+    const list = (await ok<{ items: UiItem[] }>('find', { objectName: 'language' })).items[0]!;
+    const chosen = await ok('setProperty', { handle: list.handle, name: 'value', value: 'German' });
+    expect(chosen).toMatchObject({ before: 'English', after: 'German' });
+    expect(heard).toEqual(['German']);
+    expect(byId<HTMLSelectElement>('language').value).toBe('German');
+
+    const refused = await ask('setProperty', { handle: list.handle, name: 'value', value: 'Klingon' });
+    expect(refused.errorCode).toBe('bad_params');
+    expect(heard).toEqual(['German']);
+    expect(byId<HTMLSelectElement>('language').value).toBe('German');
+  });
+});
+
 describe('what the window shows (state)', () => {
   it('names the focused item, the open popups, the toasts and the window', async () => {
     const stop = startIpcToastLog();

@@ -9919,11 +9919,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   runWritingAssistant: async (payload) => {
     const { aiConfig } = get();
     if (isTauriRuntime()) {
-      const instruction =
-        payload.preset === 'translate' && payload.targetLanguage && !payload.instruction?.trim()
-          ? `Translate the text into ${payload.targetLanguage}.`
-          : payload.instruction;
-      return await aiWritingRun({ ...payload, instruction });
+      // The preset, its target language and the user's instruction go as they are: the Rust side
+      // (`brulion_writing::compose_instruction`) builds what the model is told, in one place.
+      return await aiWritingRun(payload);
     }
     const configured = isAiConfigConfigured(aiConfig);
     if (!configured) {
@@ -9936,25 +9934,28 @@ export const useAppStore = create<AppState>((set, get) => ({
         error: 'not_configured',
       };
     }
-    // Pure browser / test deterministic preview when native Tauri AI bridge is absent
+    // Pure browser / test deterministic preview when native Tauri AI bridge is absent: it shows
+    // what the preset does and then what the user's own words add, so none of them is dropped.
     const base = payload.text.trim();
+    const own = payload.instruction?.trim() ?? '';
     let result = base;
     if (payload.action === 'summarize') {
       const firstSentence = base.split(/(?<=[.!?])\s+/)[0] ?? base;
       result = firstSentence.length > 140 ? `${firstSentence.slice(0, 137)}…` : firstSentence;
     } else if (payload.action === 'continue') {
       result = `${base} — next steps are outlined below.`;
-    } else if (payload.preset === 'shorter') {
-      const words = base.split(/\s+/);
-      result = words.slice(0, Math.max(3, Math.ceil(words.length * 0.65))).join(' ');
-    } else if (payload.preset === 'formal') {
-      result = base.replace(/\bcan't\b/gi, 'cannot').replace(/\bdon't\b/gi, 'do not');
-    } else if (payload.preset === 'translate' && payload.targetLanguage) {
-      result = `[${payload.targetLanguage}] ${base}`;
-    } else if (payload.instruction?.trim()) {
-      result = `${base} (${payload.instruction.trim()})`;
     } else {
-      result = base.charAt(0).toUpperCase() + base.slice(1);
+      if (payload.preset === 'shorter') {
+        const words = base.split(/\s+/);
+        result = words.slice(0, Math.max(3, Math.ceil(words.length * 0.65))).join(' ');
+      } else if (payload.preset === 'formal') {
+        result = base.replace(/\bcan't\b/gi, 'cannot').replace(/\bdon't\b/gi, 'do not');
+      } else if (payload.preset === 'translate' && payload.targetLanguage) {
+        result = `[${payload.targetLanguage}] ${base}`;
+      } else if (!own) {
+        result = base.charAt(0).toUpperCase() + base.slice(1);
+      }
+      if (own) result = `${result} (${own})`;
     }
     // `writing.diff` writes `kind` as a string (Rust's `WritingDiffChangeDto`); the native AI
     // result's chunks name exactly three kinds.

@@ -56,6 +56,52 @@ pub fn preset_instruction(preset: &str) -> String {
     .to_string()
 }
 
+/// The longest target language [`translate_instruction`] keeps, in characters.
+pub const MAX_TARGET_LANGUAGE: usize = 40;
+
+/// "Translate it into German." for a target language such as "German"; "" when `language` holds
+/// no name. The name comes from a window's list, but the command takes any text, so it is cut to
+/// one line of letters, digits, spaces and `-'().` (at most [`MAX_TARGET_LANGUAGE`] characters):
+/// a language field is not a second place for an instruction.
+pub fn translate_instruction(language: &str) -> String {
+    let kept: String = language
+        .chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '\'' | '(' | ')' | '.'))
+        .collect();
+    let name: String = brulion_qt::simplified(&kept)
+        .chars()
+        .take(MAX_TARGET_LANGUAGE)
+        .collect();
+    let name = name.trim();
+    if name.is_empty() {
+        String::new()
+    } else {
+        format!("Translate it into {name}.")
+    }
+}
+
+/// What a rewrite is told, from the three things a window collects: a preset (one of
+/// [`presets`], or `"translate"` with its `target_language`), and the user's own `instruction`.
+/// All that are given reach the model: the preset's sentence first, then the user's words
+/// marked as theirs ("The user also asks: …"); the user's words alone, as they are, when there is
+/// no preset (or an unknown one, or `"translate"` without a language); the preset alone when
+/// there are none. "" when nothing is given ([`problem`] then asks for an instruction).
+pub fn compose_instruction(preset: &str, target_language: &str, instruction: &str) -> String {
+    let preset = preset.trim();
+    let from_preset = if preset == "translate" {
+        translate_instruction(target_language)
+    } else {
+        preset_instruction(preset)
+    };
+    let own = instruction.trim();
+    match (from_preset.is_empty(), own.is_empty()) {
+        (true, _) => own.to_owned(),
+        (false, true) => from_preset,
+        (false, false) => format!("{from_preset} The user also asks: {own}"),
+    }
+}
+
 /// The most characters (UTF-16 units) of a selection sent (a script's `brulion.ai` may send more;
 /// the editor keeps a request a model on the device can still read).
 pub const MAX_TEXT: usize = 20000;

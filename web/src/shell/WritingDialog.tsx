@@ -10,6 +10,7 @@ import {
 } from '@/rpc';
 import { isAiConfigConfigured, useAppStore } from '@/store/appStore';
 import { useLatestWins } from '@/utils/latestWins';
+import { InlineConfirm } from '@/views/SettingsM7Primitives';
 
 const PRESET_IDS = ['shorter', 'clearer', 'grammar', 'formal', 'casual', 'translate'] as const;
 type PresetId = (typeof PRESET_IDS)[number];
@@ -46,6 +47,8 @@ export function WritingDialog() {
 
   const generations = useLatestWins();
   const retryBtnRef = useRef<HTMLButtonElement | null>(null);
+  const instructionRef = useRef<HTMLTextAreaElement | null>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
 
   const open = Boolean(writingDialog?.open);
   const sourceText = writingDialog?.sourceText ?? '';
@@ -77,7 +80,33 @@ export function WritingDialog() {
     setChanges([]);
     setErrorMessage('');
     setLiveAnnounce('');
+    setConfirmDiscard(false);
   }, [generations, open, sourceText]);
+
+  // After an error the retry button takes the focus. It is disabled while the answer streams, so
+  // the focus is asked for once the error is on screen and the button is enabled again.
+  useEffect(() => {
+    if (status === 'error') retryBtnRef.current?.focus();
+  }, [status]);
+
+  // Work that would be lost by closing: an instruction typed, or a suggestion not yet used.
+  const hasInstruction = instruction.trim().length > 0;
+  const hasUnusedResult = status === 'done' && resultText.length > 0;
+  const hasWork = hasInstruction || hasUnusedResult;
+
+  /** Every way out except "Replace" and "Insert below": asks first when work would be lost. */
+  const requestClose = () => {
+    if (hasWork && !confirmDiscard) {
+      setConfirmDiscard(true);
+      return;
+    }
+    closeWritingDialog();
+  };
+
+  const keepWorking = () => {
+    setConfirmDiscard(false);
+    window.requestAnimationFrame(() => instructionRef.current?.focus());
+  };
 
   const handleGenerate = async (overridePreset?: PresetId | null, overrideMode?: AiWritingMode) => {
     if (!writingDialog || isEmptySource || status === 'streaming') return;
@@ -85,6 +114,7 @@ export function WritingDialog() {
     const activePreset = overridePreset !== undefined ? overridePreset : preset;
     const ticket = generations.begin();
     setStatus('streaming');
+    setConfirmDiscard(false);
     setErrorMessage('');
     setLiveAnnounce('');
 
@@ -106,7 +136,6 @@ export function WritingDialog() {
             ? t('writingNotConfigured')
             : t('writingErrorGeneric', { message: response.error ?? '' }),
         );
-        window.requestAnimationFrame(() => retryBtnRef.current?.focus());
         return;
       }
       setResultText(response.result);
@@ -118,7 +147,6 @@ export function WritingDialog() {
       const msg = err instanceof Error ? err.message : String(err);
       setStatus('error');
       setErrorMessage(t('writingErrorGeneric', { message: msg }));
-      window.requestAnimationFrame(() => retryBtnRef.current?.focus());
     }
   };
 
@@ -157,10 +185,15 @@ export function WritingDialog() {
   return (
     <Modal
       open={open}
-      onClose={closeWritingDialog}
+      onClose={requestClose}
       onEscape={() => {
+        // Esc stops an answer that is streaming first; in the question it goes back to the work.
         if (status === 'streaming') {
           handleStop();
+          return true;
+        }
+        if (confirmDiscard) {
+          keepWorking();
           return true;
         }
         return false;
@@ -187,7 +220,7 @@ export function WritingDialog() {
             size="sm"
             aria-label={t('close')}
             data-testid="writing-close"
-            onClick={closeWritingDialog}
+            onClick={requestClose}
           >
             <X size={16} />
           </Button>
@@ -246,6 +279,7 @@ export function WritingDialog() {
                   <div
                     className="writing-dialog__presets"
                     role="group"
+                    data-testid="writing-presets"
                     aria-label={t('writingPresetsAria')}
                   >
                     {PRESET_IDS.map((id) => (
@@ -303,6 +337,7 @@ export function WritingDialog() {
                   placeholder={t('writingInstructionPlaceholder')}
                   aria-label={t('writingInstructionLabel')}
                   data-testid="writing-instruction"
+                  ref={instructionRef}
                   onChange={(e) => setInstruction(e.target.value)}
                   onKeyDown={(e) => {
                     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
@@ -410,58 +445,79 @@ export function WritingDialog() {
         </div>
 
         <div className="writing-dialog__footer">
-          <div className="writing-dialog__footer-left">
-            <Button
-              variant="ghost"
-              size="sm"
-              data-testid="writing-cancel"
-              onClick={status === 'streaming' ? handleStop : closeWritingDialog}
-            >
-              {status === 'streaming' ? t('writingStop') : t('cancel')}
-            </Button>
-            {!isAiConfigPending && isAiConfigured ? (
-              <Button
-                ref={retryBtnRef}
-                variant="ghost"
-                size="sm"
-                disabled={isEmptySource || status === 'streaming'}
-                data-testid="writing-retry"
-                onClick={() => void handleGenerate()}
-              >
-                <RefreshCw size={14} aria-hidden="true" />
-                <span>{t('retry')}</span>
-              </Button>
-            ) : null}
-          </div>
+          {confirmDiscard ? (
+            <InlineConfirm
+              prompt={
+                hasInstruction && hasUnusedResult
+                  ? t('writingDiscardBoth')
+                  : hasUnusedResult
+                    ? t('writingDiscardResult')
+                    : t('writingDiscardInstruction')
+              }
+              confirmLabel={t('writingDiscardBtn')}
+              cancelLabel={t('writingKeepEditing')}
+              testId="writing-discard-confirm"
+              confirmTestId="writing-discard"
+              cancelTestId="writing-keep-editing"
+              onConfirm={closeWritingDialog}
+              onCancel={keepWorking}
+            />
+          ) : (
+            <>
+              <div className="writing-dialog__footer-left">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  data-testid="writing-cancel"
+                  onClick={status === 'streaming' ? handleStop : requestClose}
+                >
+                  {status === 'streaming' ? t('writingStop') : t('cancel')}
+                </Button>
+                {!isAiConfigPending && isAiConfigured ? (
+                  <Button
+                    ref={retryBtnRef}
+                    variant="ghost"
+                    size="sm"
+                    disabled={isEmptySource || status === 'streaming'}
+                    data-testid="writing-retry"
+                    onClick={() => void handleGenerate()}
+                  >
+                    <RefreshCw size={14} aria-hidden="true" />
+                    <span>{t('retry')}</span>
+                  </Button>
+                ) : null}
+              </div>
 
-          {!isAiConfigPending && isAiConfigured ? (
-            <div className="writing-dialog__footer-right">
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={!hasResult}
-                data-testid="writing-insert-below"
-                onClick={() => {
-                  writingDialog.onApplyInsertBelow?.(resultText);
-                  closeWritingDialog();
-                }}
-              >
-                {t('writingInsertBelow')}
-              </Button>
-              <Button
-                variant="primary"
-                size="sm"
-                disabled={!hasResult}
-                data-testid="writing-replace"
-                onClick={() => {
-                  writingDialog.onApplyReplace?.(resultText);
-                  closeWritingDialog();
-                }}
-              >
-                {t('writingReplace')}
-              </Button>
-            </div>
-          ) : null}
+              {!isAiConfigPending && isAiConfigured ? (
+                <div className="writing-dialog__footer-right">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={!hasResult}
+                    data-testid="writing-insert-below"
+                    onClick={() => {
+                      writingDialog.onApplyInsertBelow?.(resultText);
+                      closeWritingDialog();
+                    }}
+                  >
+                    {t('writingInsertBelow')}
+                  </Button>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={!hasResult}
+                    data-testid="writing-replace"
+                    onClick={() => {
+                      writingDialog.onApplyReplace?.(resultText);
+                      closeWritingDialog();
+                    }}
+                  >
+                    {t('writingReplace')}
+                  </Button>
+                </div>
+              ) : null}
+            </>
+          )}
         </div>
       </div>
     </Modal>

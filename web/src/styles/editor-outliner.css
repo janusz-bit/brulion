@@ -743,14 +743,14 @@
   color: var(--brulion-agent);
 }
 
+/* The six styles wrap onto as many rows as the width needs. A row that scrolled sideways put the
+   platform's scrollbar over the 27 px buttons (WebKitGTK), which took the click, and cut
+   "Przetłumacz" off in Polish and German. */
 .writing-dialog__presets {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  overflow-x: auto;
-  flex-wrap: nowrap;
-  padding-bottom: 2px;
-  mask-image: linear-gradient(to right, black 90%, transparent);
+  gap: var(--brulion-space-2);
 }
 
 .writing-dialog__lang {

@@ -1172,6 +1172,16 @@ function setProperty(params: Params): Json {
       }
       el.dispatchEvent(new Event('input', { bubbles: true }));
       el.dispatchEvent(new Event('change', { bubbles: true }));
+    } else if (kind.key === 'value' && el instanceof HTMLSelectElement) {
+      // A choice among the options it has, announced as a user's choice is (the page's own
+      // `onChange` runs); a value it has no option for is no choice.
+      const text = value === null || value === undefined ? '' : String(value);
+      if (!Array.from(el.options).some((option) => option.value === text)) {
+        fail('bad_params', `"${text}" is no option of the list`, { param: 'value' });
+      }
+      el.value = text;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
     } else if (kind.key === 'checked' && el instanceof HTMLInputElement) {
       if (el.checked !== Boolean(value)) {
         el.click();

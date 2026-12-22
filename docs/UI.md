@@ -3232,6 +3232,20 @@ changes in the note but on Replace / Insert.
   instruction and the text sent; off), who wrote it is `WritingSession.modelName()`, the place
   `writing/<action>/<preset>`; no Hide: the result is in no note until Replace / Insert —, and once
   sent the row says "Reported response" (`writingReported`) until the next answer.
+* **The dialog in the Tauri/web app** (`web/src/shell/WritingDialog.tsx`): the six styles
+  (`writing-preset-<id>`: shorter, clearer, grammar, formal, casual, translate) wrap onto as many rows
+  as the width needs — never a row that scrolls, because the platform's scrollbar would lie over the
+  buttons and take the click — and are a finger's target on the phone. **Translate** only chooses (a
+  target language list, `writing-translate-lang`, appears); the other styles run at once. What the
+  model is told is built in one place, `brulion_writing::compose_instruction`: the style's sentence
+  ("Translate it into German."), then the user's own words marked as theirs ("The user also asks:
+  …"), the note's text staying apart in its `<text>` tags; each given part reaches the model, none is
+  dropped for another. After an error the focus is on **Try again**, and Enter asks again. Esc, the
+  scrim, the close button, Cancel and Android's Back with a typed instruction or a suggestion not yet
+  used ask first ("Discard your instruction and the suggestion?" — **Discard** / **Keep editing**; Esc
+  in the question goes back to the work); with nothing in the window they close at once, and while an
+  answer is coming Esc stops it first. **Replace** and **Insert below** use the suggestion, so they
+  close without a question.
 * `WritingSession` (`src/app/shell/writingsession.h`, QML `WritingSession { workspace: Workspace }`):
   `startInline` / `startBlocks` / `startSource` take the pieces (the text, the context around it, where
   the result goes), `rewriteWith()`, `retry()`, `stop()`, `clear()`, `state` ("" → "waiting" →

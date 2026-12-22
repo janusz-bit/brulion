@@ -1219,6 +1219,9 @@ pub struct AiWritingArgs {
     pub preset: String,
     #[serde(default)]
     pub instruction: String,
+    /// The language a `"translate"` preset translates into (`"German"`).
+    #[serde(default)]
+    pub target_language: String,
     #[serde(default)]
     pub text: String,
     #[serde(default)]
@@ -1251,6 +1254,12 @@ pub struct AiWritingResultDto {
     pub error: Option<String>,
 }
 
+/// What the model is told to do with the text: the preset, its target language and the user's own
+/// words all go in (`brulion_writing::compose_instruction`), in the one place that builds it.
+fn writing_instruction(args: &AiWritingArgs) -> String {
+    brulion_writing::compose_instruction(&args.preset, &args.target_language, &args.instruction)
+}
+
 /// Runs the in-editor AI writing assistant (`brulion-writing`) against the configured provider
 /// (`brulion-ai`), cleans the output, and computes the word-by-word diff.
 #[tauri::command]
@@ -1259,13 +1268,7 @@ pub async fn ai_writing_run<R: Runtime>(
     args: AiWritingArgs,
 ) -> Result<AiWritingResultDto, String> {
     let action = brulion_writing::action_from(&args.action);
-    let instruction = if !args.instruction.trim().is_empty() {
-        args.instruction.trim().to_owned()
-    } else if !args.preset.trim().is_empty() {
-        brulion_writing::preset_instruction(args.preset.trim())
-    } else {
-        String::new()
-    };
+    let instruction = writing_instruction(&args);
 
     let input = brulion_writing::Input {
         action,
@@ -4439,5 +4442,37 @@ mod tests {
             assert_eq!(key_after(provider, base_url, Some("  ")), "", "{base_url}");
             assert_eq!(key_after(provider, base_url, Some("nowy")), "nowy");
         }
+    }
+
+    fn writing_args(json: &str) -> AiWritingArgs {
+        serde_json::from_str(json).expect("the arguments the web app sends")
+    }
+
+    #[test]
+    fn writing_run_tells_the_model_the_preset_the_language_and_the_instruction() {
+        // What `aiWritingRun` sends for "Translate", German and a line of the user's own.
+        let args = writing_args(
+            r#"{"action":"rewrite","preset":"translate","targetLanguage":"German",
+                "instruction":"Użyj oficjalnego rejestru","text":"Zażółć gęślą jaźń."}"#,
+        );
+        assert_eq!(args.target_language, "German");
+        assert_eq!(
+            writing_instruction(&args),
+            "Translate it into German. The user also asks: Użyj oficjalnego rejestru"
+        );
+    }
+
+    #[test]
+    fn writing_run_takes_a_preset_alone_an_instruction_alone_and_ignores_an_unknown_preset() {
+        let preset = writing_args(r#"{"preset":"shorter","text":"x"}"#);
+        assert_eq!(
+            writing_instruction(&preset),
+            brulion_writing::preset_instruction("shorter")
+        );
+        let own = writing_args(r#"{"instruction":" krócej, żółć ","text":"x"}"#);
+        assert_eq!(writing_instruction(&own), "krócej, żółć");
+        let unknown = writing_args(r#"{"preset":"żaden","instruction":"krócej","text":"x"}"#);
+        assert_eq!(writing_instruction(&unknown), "krócej");
+        assert_eq!(writing_instruction(&writing_args(r#"{"text":"x"}"#)), "");
     }
 }
