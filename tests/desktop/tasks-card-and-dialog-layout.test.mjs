@@ -92,6 +92,10 @@ async function assertAbovePill(app, card, label) {
 async function pickAndCheck(app, n, label) {
   const [row] = await app.find({ objectName: `task-row-text-${taskId(n)}`, visibleOnly: false });
   assert.ok(row, `${label}: the row of task ${n} exists`);
+  // The whole row, with what stands under its text.
+  const [rowBox] = await app.find({ objectName: `task-row-${taskId(n)}`, visibleOnly: false });
+  const below =
+    rowBox.geometry.y + rowBox.geometry.height - (row.geometry.y + row.geometry.height / 2);
   const clicked = await app.click({ handle: row.handle });
   await app.waitFor({ objectName: 'task-detail-card' });
   await app.idle();
@@ -111,11 +115,14 @@ async function pickAndCheck(app, n, label) {
     middle <= card.geometry.y + 1,
     `${label}: the row (middle ${middle}) is not under the card (top ${card.geometry.y})`,
   );
-  // A row that the card did not cover stays where it was clicked.
-  const covered = clicked.y + after.geometry.height / 2 + 8 > card.geometry.y;
-  if (!covered) {
-    assert.ok(Math.abs(middle - clicked.y) <= 8, `${label}: the row jumped from ${clicked.y} to ${middle}`);
-  }
+  // The row moves up by what the card would cover of it and a gap of 8 px, and no further: one that
+  // the card does not reach stays where it was clicked.
+  const covered = Math.max(0, clicked.y + below + 8 - card.geometry.y);
+  const moved = clicked.y - middle;
+  assert.ok(
+    moved >= -8 && moved <= covered + 8,
+    `${label}: the row went from ${clicked.y} to ${middle}, the card covered ${covered} px of it`,
+  );
   await app.click({ objectName: 'task-detail-close' });
   await app.waitFor({ objectName: 'task-detail-card', gone: true });
   return card;
