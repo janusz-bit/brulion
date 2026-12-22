@@ -235,12 +235,16 @@ test('an app that publishes sends its threads to a paired host and answers its i
   );
 
   // 4. The paired computer's card says that this device's threads are published there.
-  const status = await until(
-    async () => (await app.find({ objectName: `acp-device-publish-${APP_ID}` }))[0],
-    'the publishing status under the paired computer',
+  // (It says that they are being published first, and that they are once the host has answered.)
+  await until(
+    async () => {
+      const [status] = await app.find({ objectName: `acp-device-publish-${APP_ID}` });
+      assert.match(status?.text ?? '', /Wątki tego urządzenia są tam publikowane/);
+      return true;
+    },
+    'the paired computer says that this device\'s threads are published there',
     20_000,
   );
-  assert.match(status.text, /Wątki tego urządzenia są tam publikowane/);
 
   // 5. The phone that host relays is a device of its own in Agents → Devices, with its thread.
   const phone = `${APP_ID}~${PHONE_ID}`;
