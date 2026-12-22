@@ -86,6 +86,7 @@ export const de: TranslationDict = {
   paletteGroupAppearance: 'Aussehen',
   paletteGroupActions: 'Aktionen',
   paletteGroupPages: 'Seiten',
+  paletteExtensionSource: 'Erweiterung: {name}',
   paletteEmpty: 'Keine passenden Befehle',
   switcherEmpty: 'Keine passenden Seiten gefunden',
   paletteFooterNavigate: 'navigieren',
@@ -410,6 +411,19 @@ export const de: TranslationDict = {
   extensionsCommandsHeading: 'Befehle',
   extensionsCountSummary: '{enabled} von {total} aktiv',
   extensionsEmpty: 'Keine Erweiterungen für diesen Filter',
+  extensionsRestrictedHint:
+    'Der eingeschränkte Modus ist an. Palette und Menüs lassen deshalb Befehle und Ansichten von Notizbuch-Erweiterungen weg.',
+  extensionsLiveFrom: 'Live · {who}',
+  extensionsLiveDesc: 'Nur für diese Sitzung der App geladen. Nach dem Beenden ist sie weg.',
+  extensionsLiveRemove: 'Entfernen',
+  extensionsLiveRemoveAria: '„{name}“ entfernen',
+  extensionsLiveRemoved: '„{name}“ entfernt',
+  extLuauNotInBrowser:
+    'Das ist Luau-Code. Er läuft in der Desktop- und Android-App, nicht im Browser.',
+  extCommandWorking: '„{name}“ arbeitet noch…',
+  extCommandFailed: 'Der Befehl von „{name}“ konnte nicht ausgeführt werden',
+  extCommandNotOffered:
+    'Keine Erweiterung bietet {id} gerade an. Der eingeschränkte Modus blendet Befehle von Notizbuch-Erweiterungen ebenfalls aus.',
 
   projectsSubtitle: 'Registrierte Git-Repositories und aktive Agent-Threads',
   projectsCountSummaryOne: '{count} Projekt',
@@ -5543,6 +5557,7 @@ export const de: TranslationDict = {
   extReviewWasmHideRaw: 'Rohdaten ausblenden',
   extReviewLoading: 'Code wird gelesen…',
   extReviewFailed: 'Die Erweiterung konnte nicht gestartet werden: {message}',
+  extReviewDoesNotLoad: '„{name}“ ist an, aber der Code lädt nicht: {error}',
 
   // Extension questions
   extQuestionAskedBy: 'Gefragt von {name}',

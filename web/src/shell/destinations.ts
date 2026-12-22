@@ -3,6 +3,7 @@ import type {
   DestinationKind,
   ExtensionAppOverlayDto,
   ExtensionDestinationDto,
+  ExtensionPaletteCommandDto,
   ExtensionSummary,
   PlatformKind,
   UiLayoutSnapshot,
@@ -482,6 +483,85 @@ export function getBottomNavCandidateIds(options: {
   ).map((spec) => spec.layoutId);
 }
 
+/**
+ * Whether the extension `rawId` may run as far as the window knows: it was loaded for this run of
+ * the app (`brulion-cli app load`), or it is switched on.
+ */
+export function isExtensionRunnable(
+  extensions: readonly ExtensionSummary[],
+  overlay: ExtensionAppOverlayDto | null,
+  rawId: string,
+): boolean {
+  return Boolean(overlay?.live?.includes(rawId)) || isExtensionEnabled(extensions, rawId);
+}
+
+/** `isExtensionRunnable`, and the version on disk is the one approved on this device. */
+function mayOfferExtension(
+  extensions: readonly ExtensionSummary[],
+  overlay: ExtensionAppOverlayDto | null,
+  id: string,
+): boolean {
+  if (overlay?.live?.includes(id)) return true;
+  if (!isExtensionEnabled(extensions, id)) return false;
+  return extensions.find((ext) => ext.id === id)?.trusted !== false;
+}
+
+/**
+ * The commands the palette offers of extensions: the built-ins', then the notebook's own that may
+ * run (switched on, approved in the version on disk, or loaded for this run). Restricted mode
+ * leaves only the built-ins'.
+ */
+export function getExtensionCommands(options: {
+  overlay: ExtensionAppOverlayDto | null;
+  extensions: readonly ExtensionSummary[];
+  restrictedMode: boolean;
+}): ExtensionPaletteCommandDto[] {
+  const { overlay, extensions, restrictedMode } = options;
+  const builtIn = extensions
+    .filter((ext) => ext.builtIn && ext.enabled)
+    // (In a replaced built-in's place runs the notebook's code, or code loaded for this run.)
+    .filter((ext) => !restrictedMode || !overlay?.replaced.includes(ext.id))
+    .flatMap((ext) =>
+      ext.commands.map((cmd) => ({
+        extension: ext.id,
+        extensionTitle: ext.name,
+        commandId: cmd.id,
+        label: cmd.title,
+      })),
+    );
+  if (restrictedMode) return builtIn;
+  return [
+    ...builtIn,
+    ...(overlay?.commands ?? []).filter((cmd) =>
+      mayOfferExtension(extensions, overlay, cmd.extension),
+    ),
+  ];
+}
+
+/**
+ * The extensions whose Luau only the app's VM can run (`src-tauri/src/extensions_vm.rs`): pages
+ * and files of the notebook, and built-ins with an edited source, that are switched on and
+ * approved. '' without any: then nobody needs the VM to be told about.
+ */
+export function luauExtensionsKey(extensions: readonly ExtensionSummary[]): string {
+  return extensions
+    .filter(
+      (ext) =>
+        ext.enabled &&
+        ext.trusted &&
+        (ext.id.startsWith('page:') ||
+          ext.id.startsWith('file:') ||
+          (ext.builtIn && ext.customized === true)),
+    )
+    .map((ext) => ext.id)
+    .join('\n');
+}
+
+/** Whether the extension's code is Luau of the notebook, which the browser edition cannot run. */
+export function isLuauOfNotebook(extensionId: string): boolean {
+  return extensionId.startsWith('page:') || extensionId.startsWith('file:');
+}
+
 /** Resolve dynamic screens contributed by enabled & approved user extensions. */
 export function getPluginDestinations(options: {
   overlay: ExtensionAppOverlayDto | null;
@@ -489,8 +569,9 @@ export function getPluginDestinations(options: {
   restrictedMode: boolean;
 }): ExtensionDestinationDto[] {
   if (options.restrictedMode || !options.overlay) return [];
-  return options.overlay.destinations.filter((dest) =>
-    isExtensionEnabled(options.extensions, dest.extension),
+  const { overlay, extensions } = options;
+  return overlay.destinations.filter((dest) =>
+    mayOfferExtension(extensions, overlay, dest.extension),
   );
 }
 
@@ -512,7 +593,7 @@ export function findViewReplacement(options: {
   const match = options.overlay.viewReplacements.find(
     (rep) =>
       rep.builtin === options.destination &&
-      isExtensionEnabled(options.extensions, rep.extension),
+      isExtensionRunnable(options.extensions, options.overlay, rep.extension),
   );
   return match ?? null;
 }

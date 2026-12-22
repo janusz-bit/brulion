@@ -61,7 +61,7 @@ export const SWALLOWED_ERRORS_BASELINE: Readonly<Record<string, readonly [number
   "shell/startupTiming.ts": [0, 1],
   "shell/uiPaletteActions.ts": [0, 1],
   "shell/widgetInbox.ts": [1, 1],
-  "store/appStore.ts": [29, 121],
+  "store/appStore.ts": [28, 121],
   "utils/pointerDnd.ts": [2, 0],
   "views/AcpDevicesPanel.tsx": [2, 0],
   "views/AgentsView.tsx": [6, 5],

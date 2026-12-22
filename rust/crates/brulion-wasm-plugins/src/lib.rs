@@ -27,7 +27,10 @@ pub use abi::{
     ManifestView, PluginManifest, json_to_variant, json_to_variant_map, variant_map_to_json,
     variant_to_json,
 };
-pub use builtin::{BuiltinWasmPlugin, builtin_wasm_plugin, builtin_wasm_plugins, has_builtin_wasm};
+pub use builtin::{
+    BuiltinCommand, BuiltinWasmPlugin, builtin_plugin_commands, builtin_wasm_plugin,
+    builtin_wasm_plugins, has_builtin_wasm,
+};
 pub use engine::{
     DEFAULT_CALL_FUEL, DEFAULT_MACRO_FUEL, WasmEngine, WasmLimits, WasmPlugin, compile_module,
     new_wasmi_engine,

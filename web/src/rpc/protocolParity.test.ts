@@ -467,7 +467,7 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
     },
   },
   'extensions.runCommand': {
-    params: { extensionId: 'ext-gym', commandId: 'log-workout' },
+    params: { extensionId: 'ext-gym', commandId: 'start' },
     validate: (res) => {
       expect(res.ok).toBe(true);
       expect(res.message).toBeTruthy();

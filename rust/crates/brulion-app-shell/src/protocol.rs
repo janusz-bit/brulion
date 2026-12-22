@@ -3345,6 +3345,8 @@ pub struct ExtensionSummary {
     pub trusted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub customized: Option<bool>,
+    /// The commands lists offer of a built-in or a WASM plugin that may run. Of a Luau page or
+    /// file only the app's VM knows them: `ExtensionAppOverlayDto::commands`.
     pub commands: Vec<ExtensionCommandRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub views: Option<Vec<ExtensionViewRef>>,
@@ -3396,6 +3398,19 @@ pub struct ExtensionDestinationDto {
     pub icon: String,
 }
 
+/// A command of a notebook extension as the command palette offers it. The two texts are the
+/// extension's own and untrusted: one line, no control characters, cut to length
+/// (`ext_overlay::one_line_label`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionPaletteCommandDto {
+    pub extension: String,
+    pub extension_title: String,
+    pub command_id: String,
+    pub label: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -3415,6 +3430,24 @@ pub struct ExtensionAppOverlayDto {
     pub view_replacements: Vec<ExtensionViewReplacementDto>,
     #[serde(default)]
     pub destinations: Vec<ExtensionDestinationDto>,
+    /// The commands the palette offers of the notebook's extensions that may run: switched on
+    /// and approved in the version on disk, or loaded for this run (`live`). The built-ins'
+    /// are in `ExtensionSummary::commands`.
+    #[serde(default)]
+    pub commands: Vec<ExtensionPaletteCommandDto>,
+    /// The extensions loaded for this run of the app over the remote control
+    /// (`brulion-cli app load`), by id: they have no page to switch on or to approve.
+    #[serde(default)]
+    pub live: Vec<String>,
+    /// The built-ins in whose place other code runs: a page's with `overrides:`, or one loaded for
+    /// this run. Their commands are that code's, so Restricted mode offers none of them.
+    #[serde(default)]
+    pub replaced: Vec<String>,
+    /// Told by the desktop and Android VM only: every extension it runs whose commands the shell
+    /// cannot know (its Luau, and a WASM note in a built-in's place), by the id of
+    /// `extensions.list`. Never sent to the window.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub running: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -3447,14 +3480,21 @@ pub struct ExtensionsToggleResult {
 pub struct ExtensionsRunCommandParams {
     pub extension_id: String,
     pub command_id: String,
+    /// The name of the page on screen (`ctx.page`); none when the view on screen is no page.
+    #[serde(default)]
+    pub page: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionsRunCommandResult {
     pub ok: bool,
     pub message: String,
+    /// The command asks something (`brulion.ask`, `choose`, `form`): `extensions.answerQuestion`
+    /// with its `serial` goes on with it. Nothing is written before the command has ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<ExtensionQuestionDto>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -8092,15 +8132,22 @@ pub struct ExtensionApproveVersionParams {
     #[serde(default)]
     pub path: Option<String>,
     pub expected_hash: String,
+    /// Also switch the extension on, when what is on disk is still the version of
+    /// `expected_hash` (which must then be given).
+    #[serde(default)]
+    pub enable: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionApproveVersionResult {
-    /// `"ok" | "changed" | "not_found"`
+    /// `"ok" | "changed" | "not_found" | "not_enabled"` (approved, but it could not be switched
+    /// on: `message` says why)
     pub outcome: String,
     pub hash: String,
+    /// `"approval"`: waits for approval; `"approved"`: approved, its switch as it was; `"on"`:
+    /// approved and switched on; `"off"`: approved, but not switched on; `"unknown"`.
     pub state: String,
     pub message: String,
 }

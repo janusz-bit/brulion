@@ -351,8 +351,14 @@ pub fn inspect_wasm_compiled(
     if !loaded.ok() {
         return Err(loaded.error);
     }
+    // As the manifest registers them, not by name: the first is the one a place with room for a
+    // single command shows (the phone's keyboard bar).
+    let mut commands = engine.commands();
+    if let Some(manifest) = engine.manifest_of(id) {
+        commands.sort_by_key(|c| manifest.commands.iter().position(|m| m.name == c.name));
+    }
     Ok(WasmInspectSummary {
-        commands: engine.commands(),
+        commands,
         views: engine.views(),
         contributions: engine.contributions(""),
         themes: engine.themes(),
