@@ -150,7 +150,6 @@ const FILE_FAILURE_REASONS: Partial<Record<string, TranslationKey>> = {
   not_found: 'drawingReasonMissing',
   // The only thing asked for is the path, and it is not one the board opens.
   invalid_params: 'drawingReasonOutside',
-  drawing_unreadable: 'drawingReasonNameTaken',
 };
 
 function fileFailure(path: string, err: unknown, how: 'own' | 'picked' | 'imported'): FileFailure {

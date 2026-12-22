@@ -63,11 +63,12 @@ function answer(method: string, params: Record<string, unknown>): unknown {
     }
     case 'drawing.save':
     case 'drawing.importExcalidraw': {
-      const path =
-        method === 'drawing.save' ? (params.path as string) : 'assets/plan.svg';
+      const importing = method === 'drawing.importExcalidraw';
+      let path = importing ? 'assets/plan.svg' : (params.path as string);
+      while (importing && disk.has(path)) path = path.replace('.svg', ' 2.svg');
       const there = disk.get(path);
       if (there && 'code' in there) throw new RpcCallError('Nothing was written', 'drawing_unreadable');
-      if (method === 'drawing.importExcalidraw') {
+      if (importing) {
         const source = disk.get(params.sourcePath as string);
         if (source && 'code' in source) throw new RpcCallError(source.message, source.code);
       }
@@ -285,7 +286,7 @@ describe('A drawing file that cannot be read', () => {
     expect(fileError()).toBeNull();
   });
 
-  it('an import that is refused says why: the file is damaged, or its name is taken by one that is', async () => {
+  it('an import that fails says why, and one whose name is taken opens the drawing it made', async () => {
     disk.set(PLAN, DAMAGED);
     await openBoard({ insertIntoPageId: null });
     await click('drawing-import-excalidraw-0');
@@ -294,13 +295,10 @@ describe('A drawing file that cannot be read', () => {
     disk.set(PLAN, scene(PLAN, ['plan']));
     disk.set('assets/plan.svg', DAMAGED);
     await click('drawing-import-excalidraw-0');
-    expect(fileError()).toContain('Could not import “plan.excalidraw”. The “assets” folder already has a file');
     expect(disk.get('assets/plan.svg')).toBe(DAMAGED);
-
-    disk.delete('assets/plan.svg');
-    await click('drawing-import-excalidraw-0');
     expect(fileError()).toBeNull();
     expect(elementIds()).toEqual(['plan']);
+    expect(fileName()).toBe('assets/plan 2.svg');
   });
 
   it('on a computer the message shows the file in its folder, by its full path', async () => {

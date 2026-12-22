@@ -29,6 +29,7 @@ use brulion_markdown::{ParsedNote, is_encrypted_note_path, parse_note};
 use brulion_notebook::dialect_config;
 use brulion_qtjson::Value as QtJsonValue;
 use brulion_util::paths;
+use brulion_vault::util::unique_name;
 use brulion_vault::{ChangeSource, Vault};
 use brulion_vim::{
     Buffer, Change, Engine, Key, Message, Mode, Position, Register, SelectionShape, Shared,
@@ -1086,8 +1087,8 @@ pub fn save_drawing_scene(
 }
 
 /// Import an Obsidian `*.excalidraw.md` or `.excalidraw` file into a native Brulion `.svg`
-/// drawing inside `assets/`. A file of that name that cannot be read as a drawing is left as it is
-/// (`drawing_unreadable`).
+/// drawing inside `assets/`. It never replaces a file: a name that is taken, also in other letter
+/// case, gets a number ("plan 2.svg"), and the answer's `path` says where the drawing went.
 pub fn import_excalidraw_drawing(
     vault: &mut Vault,
     index: &mut VaultIndex,
@@ -1113,9 +1114,16 @@ pub fn import_excalidraw_drawing(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or(&default_name);
-    let target_path = resolve_asset_svg_target(None, Some(requested_name), now_ms)?;
+    let wanted = resolve_asset_svg_target(None, Some(requested_name), now_ms)?;
+    let target_path = unique_name(
+        &wanted,
+        |candidate| {
+            let known = vault.existing_case(candidate);
+            vault.exists(&known) || on_disk(vault, candidate)
+        },
+        false,
+    );
 
-    drawing_to_replace(vault, &target_path)?;
     let svg_bytes = drawing_svg(&parsed.drawing)?;
     if !vault.write_binary(&target_path, &svg_bytes, ChangeSource::User) {
         return Err(RpcError::io(vault.error_string().to_string()));

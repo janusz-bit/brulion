@@ -1,8 +1,9 @@
 //! A drawing file that cannot be read is never written over. `drawing.save` read the old file with
 //! `.ok()`, so a damaged, cut off or too large one, one the disk refuses to give, and a plain SVG
-//! picture were taken for "no drawing yet" and replaced; `drawing.importExcalidraw` never looked at
-//! its target. Both answer `drawing_unreadable` now and write nothing, and `drawing.read` says with
-//! its code which of these a file is. A missing file is still made.
+//! picture were taken for "no drawing yet" and replaced. It answers `drawing_unreadable` now and
+//! writes nothing, and `drawing.read` says with its code which of these a file is. A missing file is
+//! still made. `drawing.importExcalidraw` never looked at its target, so a second import wrote over
+//! the edits of the first: it takes the next free name now.
 
 #![forbid(unsafe_code)]
 
@@ -190,30 +191,84 @@ fn a_damaged_excalidraw_file_is_named_so_and_neither_saved_over_nor_imported() {
     }
 }
 
+fn import(shell: &mut AppShell, params: Value) -> String {
+    let answer = shell
+        .handle_rpc("drawing.importExcalidraw", params)
+        .expect("imported");
+    let path = answer["path"].as_str().expect("path").to_owned();
+    shell
+        .handle_rpc("drawing.read", json!({ "path": path }))
+        .expect("the answer's path opens");
+    path
+}
+
+#[test]
+fn an_import_never_replaces_a_drawing_the_first_import_edited_since() {
+    let source = fixture("excalidraw_mixed.excalidraw");
+    let (fs, mut shell) = shell_with(&[(SOURCE, &source), (NOTE, NOTE_TEXT.as_bytes())]);
+    assert_eq!(import(&mut shell, json!({ "sourcePath": SOURCE })), TARGET);
+    save(&mut shell, TARGET).expect("edited");
+    let edited = fs.file(&format!("/vault/{TARGET}")).expect("edited");
+
+    // Without a name and with one that is taken, also in other letters.
+    for (params, made) in [
+        (json!({ "sourcePath": SOURCE }), "assets/Żółw 2.svg"),
+        (
+            json!({ "sourcePath": SOURCE, "targetName": "Żółw" }),
+            "assets/Żółw 3.svg",
+        ),
+        (
+            json!({ "sourcePath": SOURCE, "targetName": "ŻÓŁW" }),
+            "assets/ŻÓŁW 4.svg",
+        ),
+        (
+            json!({ "sourcePath": SOURCE, "targetName": "Nowy" }),
+            "assets/Nowy.svg",
+        ),
+    ] {
+        assert_eq!(import(&mut shell, params), made);
+        assert_eq!(
+            fs.file(&format!("/vault/{TARGET}")).as_ref(),
+            Some(&edited),
+            "{made}"
+        );
+    }
+}
+
 #[test]
 fn an_import_leaves_a_file_of_its_name_it_cannot_read() {
     let source = fixture("excalidraw_mixed.excalidraw");
     let damaged = cut(fixture("excalidraw_mixed.svg"), 700);
     for bytes in [&damaged[..], LOGO.as_bytes()] {
         let (fs, mut shell) = shell_with(&[(SOURCE, &source), (TARGET, bytes)]);
-        let import = json!({ "sourcePath": SOURCE });
-
-        let error = shell
-            .handle_rpc("drawing.importExcalidraw", import)
-            .expect_err("refused");
-        assert_eq!(error.code, "drawing_unreadable", "{error:?}");
+        let made = import(&mut shell, json!({ "sourcePath": SOURCE }));
+        assert_eq!(made, "assets/Żółw 2.svg");
         assert_eq!(fs.file(&format!("/vault/{TARGET}")).as_deref(), Some(bytes));
-
-        // Under another name it goes in.
-        shell
-            .handle_rpc(
-                "drawing.importExcalidraw",
-                json!({ "sourcePath": SOURCE, "targetName": "Żółw 2" }),
-            )
-            .expect("imported");
-        let made = fs.file("/vault/assets/Żółw-2.svg").expect("made");
-        assert!(read_drawing_file(&made).is_ok());
     }
+}
+
+#[test]
+fn an_import_sees_a_file_that_just_arrived_and_a_folder_in_other_letters() {
+    let source = fixture("excalidraw_mixed.excalidraw");
+    let (fs, mut shell) = shell_with(&[(SOURCE, &source)]);
+    // Written behind the notebook's back, not listed yet.
+    assert!(fs.write_file(&format!("/vault/{TARGET}"), LOGO.as_bytes(), None));
+    assert_eq!(
+        import(&mut shell, json!({ "sourcePath": SOURCE })),
+        "assets/Żółw 2.svg"
+    );
+    assert_eq!(
+        fs.file(&format!("/vault/{TARGET}")).as_deref(),
+        Some(LOGO.as_bytes())
+    );
+
+    // `Assets/` made by another app: the drawing goes where the board opens it.
+    let (fs, mut shell) = shell_with(&[(SOURCE, &source), ("Assets/Żółw.svg", LOGO.as_bytes())]);
+    import(&mut shell, json!({ "sourcePath": SOURCE }));
+    assert_eq!(
+        fs.file("/vault/Assets/Żółw.svg").as_deref(),
+        Some(LOGO.as_bytes())
+    );
 }
 
 #[test]

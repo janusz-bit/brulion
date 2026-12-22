@@ -8638,7 +8638,10 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             '',
           );
         const slug = baseName.replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'imported';
-        const targetPath = `assets/${slug}.svg`;
+        let targetPath = `assets/${slug}.svg`;
+        for (let n = 2; mockDrawings.has(targetPath); n += 1) {
+          targetPath = `assets/${slug} ${n}.svg`;
+        }
         mockDrawings.set(targetPath, {
           ...cloneDrawingScene(src),
           path: targetPath,
