@@ -486,3 +486,22 @@ fn encrypting_a_note_takes_its_text_out_of_the_undo() {
         "the readable file stays gone"
     );
 }
+
+/// The browser puts a snapshot's files in place at the same path and locks the notebook again: what
+/// a replace before it kept for its undo is not of these files, and no locked app keeps texts.
+#[test]
+fn a_restored_notebook_forgets_the_undo() {
+    let (fs, mut shell) = animals();
+    let shown = preview(&mut shell);
+    let token = apply(&mut shell, &shown).undo_token.expect("token");
+    let after = text(&fs, "Zoo.md");
+
+    shell.open_vault(VAULT).expect("the same notebook");
+    shell.lock_restored_notebook();
+
+    let refused = shell
+        .handle_rpc("replace.undo", json!({ "token": token }))
+        .expect_err("not of these files");
+    assert_eq!(refused.code, "not_found");
+    assert_eq!(text(&fs, "Zoo.md"), after);
+}

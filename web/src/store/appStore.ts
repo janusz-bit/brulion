@@ -4608,8 +4608,13 @@ export const useAppStore = create<AppState>((set, get) => ({
           if (!editorMutatedDuringSplitRead && get().splitPageId === currentSplitId) {
             set({ splitPage });
           }
-        } catch {
-          if (epoch.isCurrent() && get().splitPageId === currentSplitId) {
+        } catch (err) {
+          // (A locked shell reads no page: that one is there after the unlock.)
+          if (
+            epoch.isCurrent() &&
+            get().splitPageId === currentSplitId &&
+            normalizeRpcError(err).code !== 'locked'
+          ) {
             set({ splitPageId: null, splitPage: null });
           }
         }
@@ -4625,24 +4630,23 @@ export const useAppStore = create<AppState>((set, get) => ({
     };
 
     const runLoop = async (): Promise<void> => {
-      try {
-        await executePass();
-      } finally {
-        while (coreRefreshQueued && epoch.isCurrent()) {
-          coreRefreshQueued = false;
-          const resolveQueued = coreRefreshQueuedResolve;
-          coreRefreshQueuedPromise = null;
-          coreRefreshQueuedResolve = null;
-          try {
-            await executePass();
-          } finally {
-            resolveQueued?.();
-          }
-        }
-        if (epoch.isCurrent()) {
-          coreRefreshInFlight = null;
-        }
+      // A pass that fails (a locked shell refuses it) ends neither the passes that wait behind it
+      // nor the loop's own end: left "in flight", it would make every later refresh wait for good.
+      const errors: unknown[] = [];
+      const pass = () => executePass().catch((err: unknown) => void errors.push(err));
+      await pass();
+      while (coreRefreshQueued && epoch.isCurrent()) {
+        coreRefreshQueued = false;
+        const resolveQueued = coreRefreshQueuedResolve;
+        coreRefreshQueuedPromise = null;
+        coreRefreshQueuedResolve = null;
+        await pass();
+        resolveQueued?.();
       }
+      if (epoch.isCurrent()) {
+        coreRefreshInFlight = null;
+      }
+      if (errors.length > 0) throw errors[0];
     };
 
     const loopPromise = runLoop();

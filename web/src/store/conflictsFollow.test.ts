@@ -43,6 +43,8 @@ function notebook() {
   let holdNext = false;
   const held: Array<() => void> = [];
   let treeGate: Promise<void> | null = null;
+  let pageGate: { id: string; open: Promise<void> } | null = null;
+  let heldPages = 0;
   const status = () => ({
     state: conflicts.length > 0 ? ('conflict' as const) : ('local' as const),
     provider: 'Local',
@@ -63,6 +65,10 @@ function notebook() {
       }
       if (method === 'tree.list' && treeGate) {
         return treeGate.then(() => base.call(method, params));
+      }
+      if (method === 'page.read' && (params as { pageId: string }).pageId === pageGate?.id) {
+        heldPages += 1;
+        return pageGate.open.then(() => base.call(method, params));
       }
       if (method === 'sync.status') return Promise.resolve(status());
       if (method === 'notifications.list') {
@@ -125,6 +131,21 @@ function notebook() {
       });
       return () => open();
     },
+    /** That note is not read until the function given back is called. */
+    holdPage(id: string) {
+      let open = () => {};
+      pageGate = {
+        id,
+        open: new Promise((resolve) => {
+          open = () => {
+            pageGate = null;
+            resolve();
+          };
+        }),
+      };
+      return () => open();
+    },
+    heldPages: () => heldPages,
   };
 }
 
@@ -233,6 +254,53 @@ describe('conflicts that appear while the app runs', () => {
     expect(disk.calls).not.toContain('tree.list');
     await act(async () => expect((await app().unlockVault('brulion')).unlocked).toBe(true));
     await waitFor(() => expect(disk.calls).toContain('tree.list'));
+  });
+
+  it('reads the notebook on after a reading that waited came to a locked shell and was refused', async () => {
+    const disk = notebook();
+    const app = useAppStore.getState;
+    await app().bootstrap(disk.client);
+    await waitFor(() => expect(disk.calls).toContain('conflicts.list'));
+
+    // One reading is on its way and a second waits for it when the app is locked.
+    const readTree = disk.holdTree();
+    const first = app().refreshCoreData().catch(() => 'refused');
+    void app().refreshCoreData();
+    await act(() => app().lockVault());
+    readTree();
+    await act(async () => expect(await first).toBe('refused'));
+
+    disk.calls.length = 0;
+    await act(async () => expect((await app().unlockVault('brulion')).unlocked).toBe(true));
+    await waitFor(() => expect(disk.calls).toContain('tree.list'));
+    // What waits for a reading gets one, as "New note" does.
+    await act(() => app().refreshCoreData());
+    disk.calls.length = 0;
+    disk.noteChanged();
+    await waitFor(() => expect(disk.calls).toContain('tree.list'));
+  });
+
+  it('keeps the note beside the page when the app is locked while the notebook is being read', async () => {
+    const disk = notebook();
+    const app = useAppStore.getState;
+    await app().bootstrap(disk.client);
+    await waitFor(() => expect(disk.calls).toContain('conflicts.list'));
+    const beside = app().tree!.folders.flatMap((f) => f.pages)[1]!.id;
+    await act(() => app().openInSplitPane(beside));
+    expect(app().splitPageId).toBe(beside);
+
+    // The lock comes after the notebook's lists were read and before that note is.
+    const readPage = disk.holdPage(beside);
+    const reading = app().refreshCoreData();
+    await waitFor(() => expect(disk.heldPages()).toBe(1));
+    await act(() => app().lockVault());
+    readPage();
+    await act(() => reading);
+    expect(app().splitPageId).toBe(beside);
+
+    await act(async () => expect((await app().unlockVault('brulion')).unlocked).toBe(true));
+    await act(() => app().refreshCoreData());
+    expect(app().splitPage?.id).toBe(beside);
   });
 
   it('keeps the newest of two answers that come in the wrong order', async () => {

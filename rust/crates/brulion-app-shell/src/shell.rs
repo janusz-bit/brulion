@@ -1393,7 +1393,7 @@ impl AppShell {
         let mono_now = self.mono_now();
         self.security
             .on_vault_mounted(self.fs.as_ref(), &state_dir, mono_now, false);
-        self.drop_encrypted_sessions();
+        self.drop_texts_behind_lock();
     }
 
     /// Reads the open notebook's personal dictionary (`.brulion/dictionary.txt`) again, after
