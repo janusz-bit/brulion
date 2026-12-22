@@ -42,6 +42,7 @@ async function startWithoutWaiting(profile) {
   const deadline = Date.now() + 90_000;
   for (;;) {
     if (exited) {
+      await endProcess(child);
       throw new Error(`the app exited (${JSON.stringify(exited)})\n${output.join('')}`);
     }
     try {
