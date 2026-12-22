@@ -61,7 +61,7 @@ Panel obok wątku ma trzy karty: **Zmiany**, **Pliki** i **Szukaj**.
 - **Edytuj** (ołówek w karcie Pliki) zmienia pokazany plik; **Zapisz** (Ctrl+S) zapisuje go z jego własnymi końcami linii. Jeśli agent zmienił plik w międzyczasie, Brulion go nie nadpisze: wczytaj go ponownie i edytuj jeszcze raz.
 - **Ctrl+F** w karcie Pliki szuka tekstu w pokazanym pliku (Enter — następny wynik, Shift+Enter — poprzedni; `Aa`, `ab` i `.*` jak niżej).
 - **Ctrl+Shift+F** szuka tekstu we wszystkich plikach projektu (bez ignorowanych); wynik otwiera plik w swoim wierszu. `Aa`, `ab` i `.*` to wielkość liter, całe słowa i wyrażenia regularne.
-- Wpisz **@** w wiadomości wątku, żeby wskazać plik albo folder projektu (`@src/main.cpp`); agent dostaje też same wskazane pliki.
+- Wpisz **@** w wiadomości wątku, żeby wskazać plik albo folder projektu (`@src/main.cpp`): wybierz go z listy strzałkami i Enterem lub Tabem albo kliknij. Litery bez ogonków też znajdują nazwy (`@zolw` znajdzie `Żółw.md`). Agent dostaje też same wskazane pliki.
 - Wpisz **#**, żeby wskazać inny wątek projektu (agent dostaje jego rozmowę), pull request po numerze (`#42`) albo wybrać model agenta.
 - Plik, do którego agent podlinkuje w odpowiedzi, otwiera się w karcie Pliki w swoim wierszu.
 

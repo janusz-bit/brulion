@@ -59,6 +59,22 @@ describe('ChatSidePane: Enter during an IME composition', () => {
     expect(sendAgentMessage).toHaveBeenCalledTimes(1);
     expect(sendAgentMessage).toHaveBeenCalledWith(expect.objectContaining({ message: POLISH }));
   });
+
+  it('starts a new line on Enter in the phone shell, where the button sends', async () => {
+    const width = window.innerWidth;
+    window.innerWidth = 412;
+    try {
+      const { input, sendAgentMessage } = renderPane();
+      expect(fireEvent.keyDown(input, { key: 'Enter' })).toBe(true);
+      expect(sendAgentMessage).not.toHaveBeenCalled();
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('chat-send'));
+      });
+      expect(sendAgentMessage).toHaveBeenCalledTimes(1);
+    } finally {
+      window.innerWidth = width;
+    }
+  });
 });
 
 describe('InteractiveTableBlock: Enter during an IME composition', () => {

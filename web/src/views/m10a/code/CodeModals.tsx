@@ -30,7 +30,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Chip, Kbd, Modal, SegmentedControl, Spinner } from '@/components';
+import { Button, Chip, Field, Kbd, Modal, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
   codeGitClone,
@@ -1156,8 +1156,8 @@ export function CodeCloneDialog({
       ariaLabel={t('codeModeCloneTitle')}
       className="m10a-modal--medium"
     >
-      <div className="cide-modal" data-testid="code-clone-dialog">
-        <div className="cide-modal__head">
+      <div className="m10a-dialog cide-dialog" data-testid="code-clone-dialog">
+        <div className="b-modal-header">
           <h2>{t('codeModeCloneTitle')}</h2>
           <SegmentedControl<'clone' | 'worktrees'>
             ariaLabel={t('codeModeCloneTitle')}
@@ -1169,27 +1169,42 @@ export function CodeCloneDialog({
               { value: 'worktrees', label: t('codeModeWorktreesTab') },
             ]}
           />
+          <Button
+            variant="icon"
+            aria-label={t('close')}
+            title={t('close')}
+            icon={<X size={16} />}
+            data-testid="code-clone-close"
+            onClick={onClose}
+          />
         </div>
 
         {tab === 'clone' ? (
-          <div className="cide-modal__body">
-            <input
-              type="url"
-              className="b-input"
-              value={cloneUrl}
-              placeholder={t('codeModeCloneUrlPlaceholder')}
-              data-testid="code-clone-url-input"
-              onChange={(e) => setCloneUrl(e.target.value)}
-            />
-            <div className="cide-row">
-              <input
-                type="text"
-                className="b-input"
-                value={cloneDest}
-                placeholder={t('codeModeCloneDestLabel')}
-                data-testid="code-clone-dest-input"
-                onChange={(e) => setCloneDest(e.target.value)}
-              />
+          <div className="m10a-dialog__body">
+            <Field label={t('codeModeCloneUrlLabel')}>
+              {(control) => (
+                <input
+                  {...control}
+                  type="url"
+                  value={cloneUrl}
+                  placeholder={t('codeModeCloneUrlPlaceholder')}
+                  data-testid="code-clone-url-input"
+                  onChange={(e) => setCloneUrl(e.target.value)}
+                />
+              )}
+            </Field>
+            <div className="cide-row cide-row--end">
+              <Field label={t('codeModeCloneDestLabel')}>
+                {(control) => (
+                  <input
+                    {...control}
+                    type="text"
+                    value={cloneDest}
+                    data-testid="code-clone-dest-input"
+                    onChange={(e) => setCloneDest(e.target.value)}
+                  />
+                )}
+              </Field>
               <Button
                 type="button"
                 variant="secondary"
@@ -1205,7 +1220,7 @@ export function CodeCloneDialog({
                 {t('codeModeCloneBrowse')}
               </Button>
             </div>
-            <label className="ink-toggle-row">
+            <label className="m10a-check">
               <input
                 type="checkbox"
                 checked={addProject}
@@ -1229,7 +1244,7 @@ export function CodeCloneDialog({
             ) : null}
             {cloneMsg ? <div className="m10a-banner">{cloneMsg}</div> : null}
             {cloneErr ? <div className="m10a-banner m10a-banner--danger">{cloneErr}</div> : null}
-            <div className="cide-modal__foot">
+            <div className="m10a-dialog__foot">
               <Button variant="ghost" size="sm" onClick={onClose}>
                 {t('close')}
               </Button>
@@ -1247,21 +1262,23 @@ export function CodeCloneDialog({
             </div>
           </div>
         ) : (
-          <div className="cide-modal__body">
+          <div className="m10a-dialog__body">
             <div className="m10a-list" data-testid="code-worktree-list">
               {worktrees.length === 0 ? (
                 <p className="voice-meta">{t('codeModeWorktreesEmpty')}</p>
               ) : (
                 worktrees.map((wt, idx) => (
-                  <div key={wt.path} className="cide-wt-row" data-testid={`code-worktree-row-${idx}`}>
-                    <div className="cide-wt-row__meta">
-                      <span className="cide-mono">
-                        {wt.branch || (wt.detached ? t('codeModeWorktreeDetached') : t('codeModeWorktreeBare'))}
+                  <div key={wt.path} className="m10a-list__row" data-testid={`code-worktree-row-${idx}`}>
+                    <div className="m10a-list__main">
+                      <span className="cide-row">
+                        <span className="m10a-list__title cide-mono">
+                          {wt.branch || (wt.detached ? t('codeModeWorktreeDetached') : t('codeModeWorktreeBare'))}
+                        </span>
+                        {wt.isMain ? <Chip kind="neutral">{t('codeModeWorktreeMain')}</Chip> : null}
                       </span>
-                      {wt.isMain ? <Chip kind="neutral">{t('codeModeWorktreeMain')}</Chip> : null}
-                      <span className="voice-meta">{wt.path}</span>
+                      <span className="m10a-list__meta">{wt.path}</span>
                     </div>
-                    <div className="cide-wt-row__actions">
+                    <div className="m10a-list__actions">
                       <Button
                         variant="secondary"
                         size="sm"
@@ -1300,8 +1317,9 @@ export function CodeCloneDialog({
               )}
             </div>
 
-            <div className="cide-wt-create">
-              <label className="ink-toggle-row">
+            <div className="cide-dialog__section">
+              <h3 className="m10a-label">{t('codeModeWorktreeNewHeading')}</h3>
+              <label className="m10a-check">
                 <input
                   type="checkbox"
                   checked={wtNewBranch}
@@ -1310,38 +1328,45 @@ export function CodeCloneDialog({
                 />
                 <span>{t('codeModeWorktreeNewBranchToggle')}</span>
               </label>
-              {wtNewBranch || branches.length === 0 ? (
-                <input
-                  type="text"
-                  className="b-input"
-                  value={wtBranch}
-                  placeholder={t('codeModeCreateBranchPlaceholder')}
-                  data-testid="code-worktree-branch-input"
-                  onChange={(e) => setWtBranch(e.target.value)}
-                />
-              ) : (
-                <select
-                  className="b-input"
-                  value={wtBranch}
-                  data-testid="code-worktree-branch-input"
-                  onChange={(e) => setWtBranch(e.target.value)}
-                >
-                  <option value="">{t('codeModeBranchLabel')}</option>
-                  {branches.map((b) => (
-                    <option key={b} value={b}>
-                      {b}
-                    </option>
-                  ))}
-                </select>
-              )}
-              <input
-                type="text"
-                className="b-input"
-                value={wtPath}
-                placeholder={t('codeModeWorktreePathLabel')}
-                data-testid="code-worktree-path-input"
-                onChange={(e) => setWtPath(e.target.value)}
-              />
+              <Field label={t('codeModeWorktreeBranchLabel')}>
+                {(control) =>
+                  wtNewBranch || branches.length === 0 ? (
+                    <input
+                      {...control}
+                      type="text"
+                      value={wtBranch}
+                      placeholder={t('codeModeCreateBranchPlaceholder')}
+                      data-testid="code-worktree-branch-input"
+                      onChange={(e) => setWtBranch(e.target.value)}
+                    />
+                  ) : (
+                    <select
+                      {...control}
+                      value={wtBranch}
+                      data-testid="code-worktree-branch-input"
+                      onChange={(e) => setWtBranch(e.target.value)}
+                    >
+                      <option value="">{t('codeModeBranchLabel')}</option>
+                      {branches.map((b) => (
+                        <option key={b} value={b}>
+                          {b}
+                        </option>
+                      ))}
+                    </select>
+                  )
+                }
+              </Field>
+              <Field label={t('codeModeWorktreePathLabel')}>
+                {(control) => (
+                  <input
+                    {...control}
+                    type="text"
+                    value={wtPath}
+                    data-testid="code-worktree-path-input"
+                    onChange={(e) => setWtPath(e.target.value)}
+                  />
+                )}
+              </Field>
               <Button
                 variant="secondary"
                 size="sm"
@@ -1480,8 +1505,8 @@ export function CodePrDialog({
 
   return (
     <Modal open={open} onClose={onClose} ariaLabel={t('codeModePrTitle')} className="m10a-modal--medium">
-      <div className="cide-modal" data-testid="code-pr-dialog">
-        <div className="cide-modal__head">
+      <div className="m10a-dialog cide-dialog" data-testid="code-pr-dialog">
+        <div className="b-modal-header">
           <h2>{t('codeModePrTitle')}</h2>
           <SegmentedControl<'new' | 'open' | 'publish'>
             ariaLabel={t('codeModePrTitle')}
@@ -1494,52 +1519,75 @@ export function CodePrDialog({
               { value: 'publish', label: t('codeModePrTabPublish') },
             ]}
           />
+          <Button
+            variant="icon"
+            aria-label={t('close')}
+            title={t('close')}
+            icon={<X size={16} />}
+            data-testid="code-pr-close"
+            onClick={onClose}
+          />
         </div>
 
         {tab === 'new' ? (
-          <div className="cide-modal__body">
+          <div className="m10a-dialog__body">
             <div className="cide-row">
-              <select
-                className="b-input"
-                value={baseBranch}
-                data-testid="code-pr-base-select"
-                onChange={(e) => setBaseBranch(e.target.value)}
-              >
-                {Array.from(new Set(['main', 'master', ...branches])).map((b) => (
-                  <option key={b} value={b}>
-                    {b}
-                  </option>
-                ))}
-              </select>
-              <select
-                className="b-input"
-                value={headBranch}
-                data-testid="code-pr-head-select"
-                onChange={(e) => setHeadBranch(e.target.value)}
-              >
-                {Array.from(new Set([currentBranch || 'main', ...branches])).map((b) => (
-                  <option key={b} value={b}>
-                    {b}
-                  </option>
-                ))}
-              </select>
+              <Field label={t('codeModePrBaseLabel')}>
+                {(control) => (
+                  <select
+                    {...control}
+                    value={baseBranch}
+                    data-testid="code-pr-base-select"
+                    onChange={(e) => setBaseBranch(e.target.value)}
+                  >
+                    {Array.from(new Set(['main', 'master', ...branches])).map((b) => (
+                      <option key={b} value={b}>
+                        {b}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </Field>
+              <Field label={t('codeModePrHeadLabel')}>
+                {(control) => (
+                  <select
+                    {...control}
+                    value={headBranch}
+                    data-testid="code-pr-head-select"
+                    onChange={(e) => setHeadBranch(e.target.value)}
+                  >
+                    {Array.from(new Set([currentBranch || 'main', ...branches])).map((b) => (
+                      <option key={b} value={b}>
+                        {b}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </Field>
             </div>
-            <input
-              type="text"
-              className="b-input"
-              value={title}
-              placeholder={t('codeModePrTitleLabel')}
-              data-testid="code-pr-title-input"
-              onChange={(e) => setTitle(e.target.value)}
-            />
-            <textarea
-              className="b-input cide-pr__body"
-              rows={5}
-              value={body}
-              placeholder={t('codeModePrBodyLabel')}
-              data-testid="code-pr-body-input"
-              onChange={(e) => setBody(e.target.value)}
-            />
+            <Field label={t('codeModePrTitleLabel')}>
+              {(control) => (
+                <input
+                  {...control}
+                  type="text"
+                  value={title}
+                  data-testid="code-pr-title-input"
+                  onChange={(e) => setTitle(e.target.value)}
+                />
+              )}
+            </Field>
+            <Field label={t('codeModePrBodyLabel')}>
+              {(control) => (
+                <textarea
+                  {...control}
+                  className={`${control.className} cide-pr__body`}
+                  rows={5}
+                  value={body}
+                  data-testid="code-pr-body-input"
+                  onChange={(e) => setBody(e.target.value)}
+                />
+              )}
+            </Field>
             <div className="cide-row">
               <Button
                 type="button"
@@ -1552,7 +1600,7 @@ export function CodePrDialog({
               >
                 {t('codeModePrAiDraft')}
               </Button>
-              <label className="ink-toggle-row">
+              <label className="m10a-check">
                 <input
                   type="checkbox"
                   checked={draft}
@@ -1563,7 +1611,7 @@ export function CodePrDialog({
               </label>
             </div>
             {feedback ? <div className="m10a-banner">{feedback}</div> : null}
-            <div className="cide-modal__foot">
+            <div className="m10a-dialog__foot">
               <Button variant="ghost" size="sm" onClick={onClose}>
                 {t('close')}
               </Button>
@@ -1580,7 +1628,7 @@ export function CodePrDialog({
             </div>
           </div>
         ) : tab === 'open' ? (
-          <div className="cide-modal__body">
+          <div className="m10a-dialog__body">
             {prsLoading ? (
               <Spinner size={16} />
             ) : prs.length === 0 ? (
@@ -1588,12 +1636,12 @@ export function CodePrDialog({
             ) : (
               <div className="m10a-list" data-testid="code-pr-list">
                 {prs.map((pr, idx) => (
-                  <div key={pr.number} className="cide-pr-row" data-testid={`code-pr-row-${idx}`}>
-                    <div>
-                      <strong>{pr.title}</strong>
-                      <div className="voice-meta cide-mono">
+                  <div key={pr.number} className="m10a-list__row" data-testid={`code-pr-row-${idx}`}>
+                    <div className="m10a-list__main">
+                      <span className="m10a-list__title">{pr.title}</span>
+                      <span className="m10a-list__meta">
                         PR {pr.number} · {pr.headRef} → {pr.baseRef}
-                      </div>
+                      </span>
                     </div>
                     <span
                       className="cide-status"
@@ -1602,7 +1650,7 @@ export function CodePrDialog({
                     >
                       {pr.isDraft ? t('codePrDraft') : pr.state}
                     </span>
-                    <div className="cide-pr-row__actions">
+                    <div className="m10a-list__actions">
                       <Button
                         variant="ghost"
                         size="sm"
@@ -1641,7 +1689,7 @@ export function CodePrDialog({
             )}
           </div>
         ) : (
-          <div className="cide-modal__body">
+          <div className="m10a-dialog__body">
             <SegmentedControl<'github' | 'gitlab' | 'forgejo'>
               ariaLabel={t('codeModePublishHostLabel')}
               testIdPrefix="code-publish-host"
@@ -1653,15 +1701,18 @@ export function CodePrDialog({
                 { value: 'forgejo', label: 'Forgejo' },
               ]}
             />
-            <input
-              type="text"
-              className="b-input"
-              value={publishName}
-              placeholder={t('codeModePublishRepoName')}
-              data-testid="code-publish-name-input"
-              onChange={(e) => setPublishName(e.target.value)}
-            />
-            <label className="ink-toggle-row">
+            <Field label={t('codeModePublishRepoName')}>
+              {(control) => (
+                <input
+                  {...control}
+                  type="text"
+                  value={publishName}
+                  data-testid="code-publish-name-input"
+                  onChange={(e) => setPublishName(e.target.value)}
+                />
+              )}
+            </Field>
+            <label className="m10a-check">
               <input
                 type="checkbox"
                 checked={publishPrivate}
@@ -1671,7 +1722,7 @@ export function CodePrDialog({
               <span>{t('codeModePublishPrivate')}</span>
             </label>
             {feedback ? <div className="m10a-banner">{feedback}</div> : null}
-            <div className="cide-modal__foot">
+            <div className="m10a-dialog__foot">
               <Button variant="ghost" size="sm" onClick={onClose}>
                 {t('close')}
               </Button>
@@ -1808,8 +1859,8 @@ export function CodeScriptsModal({
       ariaLabel={t('codeModeScriptsBtn')}
       className="m10a-modal--medium"
     >
-      <div className="cide-modal" data-testid="code-scripts-modal">
-        <div className="cide-modal__head">
+      <div className="m10a-dialog cide-dialog" data-testid="code-scripts-modal">
+        <div className="b-modal-header">
           <h2>{t('codeModeScriptsTitle')}</h2>
           <Button
             type="button"
@@ -1825,54 +1876,80 @@ export function CodeScriptsModal({
           >
             {rawMode ? t('codeModeScriptsEditList') : t('codeModeScriptsEditRaw')}
           </Button>
+          <Button
+            variant="icon"
+            aria-label={t('close')}
+            title={t('close')}
+            icon={<X size={16} />}
+            data-testid="code-scripts-close"
+            onClick={onClose}
+          />
         </div>
 
-        <div className="cide-modal__body">
+        <div className="m10a-dialog__body">
           {rawMode ? (
-            <textarea
-              className="b-input cide-scripts__raw"
-              rows={10}
-              value={rawJson}
-              data-testid="code-scripts-raw-input"
-              onChange={(e) => {
-                setRawJson(e.target.value);
-                setJsonErr('');
-              }}
-            />
+            <Field label={t('codeModeScriptsEditRaw')} labelHidden>
+              {(control) => (
+                <textarea
+                  {...control}
+                  className={`${control.className} cide-scripts__raw`}
+                  rows={10}
+                  value={rawJson}
+                  data-testid="code-scripts-raw-input"
+                  onChange={(e) => {
+                    setRawJson(e.target.value);
+                    setJsonErr('');
+                  }}
+                />
+              )}
+            </Field>
           ) : (
             <>
-              <div className="cide-scripts__section">
-                <h3 className="voice-meta">{t('codeModeScriptsFromBrulion')}</h3>
+              <div className="cide-dialog__section">
+                <h3 className="m10a-label">{t('codeModeScriptsFromBrulion')}</h3>
                 {brulionScripts.map((sc, idx) => (
                   <div key={sc.id} className="m10a-list">
                     <div
-                      className="cide-scripts__row"
+                      className="cide-scripts__row cide-scripts__row--edit"
                       data-testid={`code-script-row-custom-${idx}`}
                     >
-                      <input
-                        type="text"
-                        className="b-input"
-                        value={sc.name}
-                        placeholder={t('codeModeScriptNamePlaceholder')}
-                        data-testid={`code-script-name-${idx}`}
-                        onChange={(e) =>
-                          setScripts((prev) =>
-                            prev.map((x) => (x.id === sc.id ? { ...x, name: e.target.value } : x)),
-                          )
-                        }
-                      />
-                      <input
-                        type="text"
-                        className="b-input cide-mono"
-                        value={sc.command}
-                        placeholder={t('codeModeScriptCommandPlaceholder')}
-                        data-testid={`code-script-command-${idx}`}
-                        onChange={(e) =>
-                          setScripts((prev) =>
-                            prev.map((x) => (x.id === sc.id ? { ...x, command: e.target.value } : x)),
-                          )
-                        }
-                      />
+                      <Field label={t('codeModeScriptNamePlaceholder')} labelHidden>
+                        {(control) => (
+                          <input
+                            {...control}
+                            type="text"
+                            value={sc.name}
+                            placeholder={t('codeModeScriptNamePlaceholder')}
+                            data-testid={`code-script-name-${idx}`}
+                            onChange={(e) =>
+                              setScripts((prev) =>
+                                prev.map((x) =>
+                                  x.id === sc.id ? { ...x, name: e.target.value } : x,
+                                ),
+                              )
+                            }
+                          />
+                        )}
+                      </Field>
+                      <Field label={t('codeModeScriptCommandPlaceholder')} labelHidden>
+                        {(control) => (
+                          <input
+                            {...control}
+                            className={`${control.className} cide-mono`}
+                            type="text"
+                            value={sc.command}
+                            placeholder={t('codeModeScriptCommandPlaceholder')}
+                            data-testid={`code-script-command-${idx}`}
+                            onChange={(e) =>
+                              setScripts((prev) =>
+                                prev.map((x) =>
+                                  x.id === sc.id ? { ...x, command: e.target.value } : x,
+                                ),
+                              )
+                            }
+                          />
+                        )}
+                      </Field>
                       <div className="m10a-list__actions">
                         {(sc.previewUrl ?? '').trim().length > 0 ? (
                           <Button
@@ -1911,28 +1988,29 @@ export function CodeScriptsModal({
                         </button>
                       </div>
                     </div>
-                    <div className="cide-scripts__row">
-                      <label className="voice-meta" htmlFor={`code-script-preview-url-${idx}`}>
-                        {t('codeModeScriptPreviewUrlLabel')}
-                      </label>
-                      <input
-                        id={`code-script-preview-url-${idx}`}
-                        type="url"
-                        className="b-input cide-mono"
-                        value={sc.previewUrl ?? ''}
-                        placeholder={t('codeModeScriptPreviewUrlPlaceholder')}
-                        data-testid={`code-script-preview-url-${idx}`}
-                        onChange={(e) => {
-                          const nextVal = e.target.value;
-                          setJsonErr('');
-                          setScripts((prev) =>
-                            prev.map((x) =>
-                              x.id === sc.id ? { ...x, previewUrl: nextVal } : x,
-                            ),
-                          );
-                        }}
-                      />
-                      <label className="ink-toggle-row">
+                    <div className="cide-row cide-row--end cide-scripts__preview">
+                      <Field label={t('codeModeScriptPreviewUrlLabel')}>
+                        {(control) => (
+                          <input
+                            {...control}
+                            className={`${control.className} cide-mono`}
+                            type="url"
+                            value={sc.previewUrl ?? ''}
+                            placeholder={t('codeModeScriptPreviewUrlPlaceholder')}
+                            data-testid={`code-script-preview-url-${idx}`}
+                            onChange={(e) => {
+                              const nextVal = e.target.value;
+                              setJsonErr('');
+                              setScripts((prev) =>
+                                prev.map((x) =>
+                                  x.id === sc.id ? { ...x, previewUrl: nextVal } : x,
+                                ),
+                              );
+                            }}
+                          />
+                        )}
+                      </Field>
+                      <label className="m10a-check">
                         <input
                           type="checkbox"
                           checked={Boolean(sc.autoOpenPreview)}
@@ -1976,8 +2054,8 @@ export function CodeScriptsModal({
               </div>
 
               {detectedScripts.length > 0 ? (
-                <div className="cide-scripts__section">
-                  <h3 className="voice-meta">{t('codeModeScriptsFromPackage')}</h3>
+                <div className="cide-dialog__section">
+                  <h3 className="m10a-label">{t('codeModeScriptsFromPackage')}</h3>
                   {detectedScripts.map((sc, idx) => (
                     <div
                       key={sc.id}
@@ -2037,7 +2115,7 @@ export function CodeScriptsModal({
             </div>
           ) : null}
 
-          <div className="cide-modal__foot">
+          <div className="m10a-dialog__foot">
             <Button variant="ghost" size="sm" onClick={onClose}>
               {t('close')}
             </Button>

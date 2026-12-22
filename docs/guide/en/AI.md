@@ -83,6 +83,8 @@ The AI **searches and reads the whole notebook** by itself — pages, the journa
 
 **Who answers a new conversation.** The AI assistant, unless you choose another: **Settings → AI → New conversations answered by** — an AI agent of yours (Claude Code, Codex …) or an extension's chat partner. It also answers prompt links that name nobody and comes first for a new scheduled conversation; each conversation can still be given to another with its **Answers: …** chip. One not set up on this device: the assistant answers until it is.
 
+**Enter** sends the message and Shift+Enter starts a new line; on the phone Enter starts a new line and the button sends.
+
 **Write on while it answers.** A message you send meanwhile waits under the answer and goes by itself when the answer is written — several go one after another. **Send now** (or Ctrl+Enter) stops the answer and asks that one first; **Edit** puts it back in the field, **×** takes it away. When you stop an answer the waiting messages stay, with **Resume**. **Up** in an empty field brings back your earlier questions. Type **@** and the start of a page's name (or `[[`) to name a page: tap it among the suggestions (or press Tab) — an AI agent of your own gets the pages you name with your message.
 
 **Select a message's text** to copy a part of it: with the mouse drag over it (a double click selects a word, a triple click its paragraph) and press **Ctrl+C**; on the phone choose **Select text** in the message's menu (a long press), move the round handles at the selection's ends and press **Copy** under the message (**Done** leaves it). Links in the text still open with a click or a tap.

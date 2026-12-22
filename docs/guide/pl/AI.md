@@ -83,6 +83,8 @@ AI **samo przeszukuje i czyta cały notatnik** — strony, dziennik, zadania z t
 
 **Kto odpowiada w nowej rozmowie.** Asystent AI, chyba że wybierzesz kogoś innego: **Ustawienia → AI → W nowych rozmowach odpowiada** — Twój agent AI (Claude Code, Codex …) albo rozmówca z rozszerzenia. Odpowiada też w linkach z promptem, które nikogo nie wskazują, i jest pierwszym wyborem nowej rozmowy według harmonogramu; każdą rozmowę można nadal oddać komuś innemu chipem **Odpowiada: …**. Ktoś, kogo nie ma na tym urządzeniu: do tego czasu odpowiada asystent.
 
+**Enter** wysyła wiadomość, a Shift+Enter zaczyna nową linię; na telefonie Enter zaczyna nową linię, a wysyła przycisk.
+
 **Pisz dalej, gdy odpowiada.** Wiadomość wysłana w międzyczasie czeka pod odpowiedzią i idzie sama, gdy odpowiedź zostanie zapisana — kilka idzie po kolei. **Wyślij teraz** (albo Ctrl+Enter) przerywa odpowiedź i najpierw pyta o tę wiadomość; **Edytuj** wkłada ją z powrotem do pola, **×** ją zabiera. Gdy zatrzymasz odpowiedź, czekające wiadomości zostają, z przyciskiem **Wznów**. **Strzałka w górę** w pustym polu przywraca wcześniejsze pytania. Wpisz **@** i początek nazwy strony (albo `[[`), żeby ją wskazać: stuknij ją wśród podpowiedzi (albo naciśnij Tab) — Twój własny agent AI dostaje wskazane strony razem z wiadomością.
 
 **Zaznacz tekst wiadomości**, żeby skopiować jego część: myszą przeciągnij po nim (podwójne kliknięcie zaznacza słowo, potrójne jego akapit) i naciśnij **Ctrl+C**; na telefonie wybierz **Zaznacz tekst** w menu wiadomości (długie przytrzymanie), przesuń okrągłe uchwyty na końcach zaznaczenia i naciśnij **Kopiuj** pod wiadomością (**Gotowe** kończy). Linki w tekście dalej otwiera kliknięcie albo dotknięcie.

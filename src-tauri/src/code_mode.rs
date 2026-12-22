@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 
 use brulion_codefiles::{
     DirEntry, FileIndex, FileKind, FileStat, Kinds, ViewerFs, WalkFs, clean_relative_path,
-    language_for_path, read_for_viewer, skipped_folder,
+    language_for_path, mentioned_paths, read_for_viewer, skipped_folder,
 };
 use brulion_gitcli::{
     Change, EntryKind, FilePatch, StatusEntry, branch_format, change_letter, change_name,
@@ -276,6 +276,8 @@ pub struct CodeFileEntryDto {
     pub language: String,
     pub score: i32,
     pub size_bytes: u64,
+    /// A folder (only when folders were asked for); its `path` has no trailing "/".
+    pub is_folder: bool,
 }
 
 /// File listing and `@file` fuzzy autocomplete response returned by `code_files_list`.
@@ -1769,11 +1771,13 @@ fn build_project_file_index(canonical_root: &Path) -> FileIndex {
     FileIndex::walk(&walk_fs, MAX_WALK_INDEX_ENTRIES, None)
 }
 
-/// Indexes workspace files and ranks them via `brulion_codefiles::FileIndex` fuzzy matching.
+/// Indexes workspace files and ranks them via `brulion_codefiles::FileIndex` fuzzy matching;
+/// with `folders`, the folders that hold them too (a composer's "@", docs/CODE-FILES.md).
 pub fn list_project_files(
     canonical_root: &Path,
     query: Option<&str>,
     limit: Option<usize>,
+    folders: bool,
 ) -> CodeFilesListDto {
     let index = build_project_file_index(canonical_root);
     let effective_limit = limit
@@ -1782,22 +1786,27 @@ pub fn list_project_files(
     let raw_query = query.unwrap_or_default().trim();
     let effective_query = raw_query.strip_prefix('@').unwrap_or(raw_query).trim();
 
-    let hits = index.search(effective_query, effective_limit, Kinds::Files);
+    let kinds = if folders { Kinds::All } else { Kinds::Files };
+    let hits = index.search(effective_query, effective_limit, kinds);
     let files = hits
         .into_iter()
         .map(|hit| {
             let path = index.path(hit.entry).to_owned();
             let name = index.name(hit.entry).to_owned();
-            let language = language_for_path(&path).to_owned();
-            let size_bytes = fs::metadata(canonical_root.join(&path))
-                .map(|m| m.len())
-                .unwrap_or(0);
+            let is_folder = index.is_folder(hit.entry);
+            let (language, size_bytes) = if is_folder {
+                (String::new(), 0)
+            } else {
+                let size = fs::metadata(canonical_root.join(&path)).map_or(0, |m| m.len());
+                (language_for_path(&path).to_owned(), size)
+            };
             CodeFileEntryDto {
                 path,
                 name,
                 language,
                 score: hit.score,
                 size_bytes,
+                is_folder,
             }
         })
         .collect();
@@ -1807,6 +1816,32 @@ pub fn list_project_files(
         total_count: index.file_count(),
         truncated: index.truncated(),
     }
+}
+
+/// The files of `folder` that a message names with "@" (`@src/main.rs`, `@"docs/a b.md"`), at most
+/// `max`, each once, relative to it. What is not there, is a folder, or lies outside `folder`
+/// (also through a symbolic link) is left out.
+pub(crate) fn mentioned_project_files(folder: &Path, message: &str, max: usize) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let named = mentioned_paths(message);
+    if named.is_empty() {
+        return out;
+    }
+    let Ok(canonical_root) = fs::canonicalize(folder) else {
+        return out;
+    };
+    for path in named {
+        if out.len() >= max {
+            break;
+        }
+        let Ok((relative, target)) = resolve_contained_file_path(&canonical_root, &path) else {
+            continue;
+        };
+        if target.is_file() && !out.contains(&relative) {
+            out.push(relative);
+        }
+    }
+    out
 }
 
 /// Safely reads a UTF-8 file inside `canonical_root` (bounded to 512 KiB) via `brulion-codefiles`.
@@ -2169,6 +2204,7 @@ pub async fn code_files_list<R: Runtime>(
     project_id: String,
     query: Option<String>,
     limit: Option<usize>,
+    folders: Option<bool>,
 ) -> Result<CodeFilesListDto, String> {
     let state_arc = app.state::<CodeModeRuntime>().state_arc();
     tauri::async_runtime::spawn_blocking(move || {
@@ -2176,7 +2212,12 @@ pub async fn code_files_list<R: Runtime>(
             let guard = state_arc.lock().unwrap_or_else(|e| e.into_inner());
             guard.resolve_project_root(&project_id)?
         };
-        Ok::<_, String>(list_project_files(&root, query.as_deref(), limit))
+        Ok::<_, String>(list_project_files(
+            &root,
+            query.as_deref(),
+            limit,
+            folders.unwrap_or(false),
+        ))
     })
     .await
     .map_err(|e| format!("Code files list task failed: {e}"))?
@@ -2648,7 +2689,7 @@ mod tests {
 
         let canonical_root = fs::canonicalize(&project_dir).unwrap();
 
-        let listed = list_project_files(&canonical_root, None, Some(50));
+        let listed = list_project_files(&canonical_root, None, Some(50), false);
         assert_eq!(listed.total_count, 2);
         let paths: Vec<&str> = listed.files.iter().map(|f| f.path.as_str()).collect();
         assert!(paths.contains(&"src/main.rs"));
@@ -2657,7 +2698,7 @@ mod tests {
         assert!(!paths.iter().any(|p| p.contains("target")));
 
         // `@file` fuzzy autocomplete with Polish diacritic folding.
-        let filtered = list_project_files(&canonical_root, Some("@zolw"), Some(10));
+        let filtered = list_project_files(&canonical_root, Some("@zolw"), Some(10), false);
         assert_eq!(filtered.files.len(), 1);
         assert_eq!(filtered.files[0].path, "src/Żółw.md");
         assert_eq!(filtered.files[0].language, "markdown");
@@ -2698,6 +2739,65 @@ mod tests {
                 assert!(err.starts_with("EACCES:"), "unexpected error: {err}");
             }
         }
+    }
+
+    #[test]
+    fn code_files_list_offers_folders_only_when_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        fs::create_dir_all(root.join("Żółwie/małe")).unwrap();
+        fs::write(root.join("Żółwie/małe/żuk.md"), "x").unwrap();
+
+        let with = list_project_files(&root, Some("zolwie"), Some(8), true);
+        let folder = with
+            .files
+            .iter()
+            .find(|f| f.path == "Żółwie")
+            .expect("the folder is offered");
+        assert!(folder.is_folder);
+        assert_eq!((folder.size_bytes, folder.language.as_str()), (0, ""));
+        let file = with
+            .files
+            .iter()
+            .find(|f| f.path == "Żółwie/małe/żuk.md")
+            .expect("the file is offered");
+        assert!(!file.is_folder);
+
+        let without = list_project_files(&root, Some("zolwie"), Some(8), false);
+        assert_eq!(without.files.len(), 1);
+        assert!(!without.files[0].is_folder);
+        assert_eq!(
+            serde_json::to_value(folder).unwrap()["isFolder"],
+            serde_json::json!(true)
+        );
+    }
+
+    #[test]
+    fn a_messages_mentions_name_existing_files_of_the_folder_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("projekt");
+        fs::create_dir_all(folder.join("docs/Zażółć gęślą")).unwrap();
+        fs::write(folder.join("docs/Zażółć gęślą/jaźń.md"), "x").unwrap();
+        fs::write(folder.join("main.rs"), "x").unwrap();
+        fs::write(dir.path().join("secret.txt"), "x").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir.path().join("secret.txt"), folder.join("link.txt")).unwrap();
+
+        let names = |message: &str, max: usize| mentioned_project_files(&folder, message, max);
+        assert_eq!(
+            names(
+                "Zobacz @\"docs/Zażółć gęślą/jaźń.md\" i (@main.rs), potem @./main.rs. \
+                 Pomiń @docs/ @nie-ma.rs @../secret.txt @link.txt ala@main.rs",
+                10
+            ),
+            ["docs/Zażółć gęślą/jaźń.md", "main.rs"]
+        );
+        assert_eq!(
+            names("@main.rs @\"docs/Zażółć gęślą/jaźń.md\"", 1),
+            ["main.rs"]
+        );
+        assert!(names("bez wzmianek", 10).is_empty());
+        assert!(mentioned_project_files(&dir.path().join("brak"), "@main.rs", 10).is_empty());
     }
 
     #[test]

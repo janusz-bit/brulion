@@ -83,7 +83,9 @@ import { reportRemoteHosts, watchRemoteRuns } from '@/shell/agentActivity';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { InlineMarkdown, type ParsedFileLink } from '@/shell/InlineMarkdown';
 import { resolveProjectFileLink } from '@/shell/markdownLinks';
+import { enterSends } from '@/shell/composerEnter';
 import { hasBlockingOverlay, useOverlay } from '@/shell/overlayStack';
+import { useFileMentions } from '@/views/m10a/code/useFileMentions';
 import { useAppStore } from '@/store/appStore';
 import {
   AgentsAcpOptionsBar,
@@ -1903,6 +1905,14 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     }
   };
 
+  // A thread with nothing said in it yet that the composer's choices make into another one.
+  const willReplaceEmptyThread = Boolean(
+    activeThread &&
+      activeThread.messages.length === 0 &&
+      (composerModeOverride !== null ||
+        (activeComposerMode !== 'notes' && envMode === 'scratch')),
+  );
+
   const submitComposerMessage = async (deliveryMode: 'send' | 'queue' | 'steer' = 'send') => {
     const trimmed = draft.trim();
     if (!trimmed) return;
@@ -1931,11 +1941,6 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         ? resolvedMode
         : activeThread.mode
       : resolvedMode;
-    const isEmptyDraftReplacement = Boolean(
-      activeThread &&
-        activeThread.messages.length === 0 &&
-        (composerModeOverride !== null || resolvedEnvMode === 'scratch'),
-    );
     const fallbackProject =
       finalMode === 'notes'
         ? (activeProjectFilter ?? t('agentsUnifiedSectionNotes'))
@@ -1943,7 +1948,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           ? 'scratch'
           : (activeSidebarProject?.name ?? activeProjectFilter ?? t('agentsUnifiedSectionNotes'));
     const finalProject =
-      activeThread && !isEmptyDraftReplacement ? activeThread.project : fallbackProject;
+      activeThread && !willReplaceEmptyThread ? activeThread.project : fallbackProject;
     const finalNotesAccess = finalMode === 'notes' ? true : effectiveNotesAccess;
     const finalEnvMode: 'local' | 'worktree' | 'scratch' | 'notes' =
       finalMode === 'notes' ? 'notes' : resolvedEnvMode;
@@ -2261,6 +2266,29 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     publishStatus.enabled ? publishStatus.links.map((link) => [link.deviceId, link]) : [],
   );
   const targetDevice = sidebarDevices.find((dev) => dev.id === targetDeviceId) ?? null;
+
+  // The project whose files "@" offers in the composer: the folder the message will go to
+  // (`submitComposerMessage`). None in the notes, in a scratch folder and on another device.
+  const mentionProjectId = (() => {
+    if (!nativeTauri || activeComposerMode === 'notes') return '';
+    if (targetDeviceId || activeThread?.targetDeviceId) return '';
+    if (!activeThread || willReplaceEmptyThread) {
+      return envMode === 'scratch' ? '' : codeWs.activeProjectId;
+    }
+    if (isScratchThread(activeThread)) return '';
+    const own = codeWs.projects.find((project) =>
+      activeThreadWorktreePath
+        ? project.rootPath === activeThreadWorktreePath
+        : project.name === activeThread.project,
+    );
+    return own?.id ?? '';
+  })();
+  const fileMentions = useFileMentions({
+    projectId: mentionProjectId,
+    fieldRef: composerTextareaRef,
+    draft,
+    setDraft,
+  });
 
   const remoteProjectsList = remoteHosts.flatMap((host) =>
     host.online
@@ -3340,17 +3368,23 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               data-testid="chat-composer-input"
               placeholder={t('agentsComposerPlaceholder')}
               aria-label={t('agentsComposerPlaceholder')}
+              {...fileMentions.fieldProps}
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                fileMentions.track(e.target);
+              }}
+              onSelect={(e) => fileMentions.track(e.currentTarget)}
               onKeyDown={(e) => {
                 // A key that confirms or cancels an IME candidate is neither a send nor a stop.
                 if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                if (fileMentions.handleKeyDown(e)) return;
                 if (e.key === 'Escape' && showStreamingStop) {
                   e.preventDefault();
                   void handleCancelActiveThreadTurn();
                   return;
                 }
-                if (e.key === 'Enter' && !e.shiftKey) {
+                if (enterSends(e)) {
                   e.preventDefault();
                   if (isActiveThreadBusy && linkedThreadAcpSessionId) {
                     void submitComposerMessage(e.metaKey || e.ctrlKey ? 'steer' : 'queue');
@@ -3360,6 +3394,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                 }
               }}
             />
+            {fileMentions.list}
             <div className="agents-composer__foot t3-composer__foot">
               <div
                 ref={composerControlsRef}
