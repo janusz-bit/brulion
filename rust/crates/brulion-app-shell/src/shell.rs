@@ -1843,7 +1843,8 @@ impl AppShell {
                 let raw_file = page_name.split('#').next().unwrap_or(page_name).trim();
                 let norm = paths::normalize(raw_file);
                 let norm_lower = norm.to_ascii_lowercase();
-                if !(norm_lower.ends_with(".base") || norm_lower.ends_with(".canvas")) {
+                if norm_lower.is_empty() || norm_lower.ends_with(".md") || !norm_lower.contains('.')
+                {
                     return None;
                 }
                 let files = open.vault.files();
@@ -1880,10 +1881,24 @@ impl AppShell {
                         paths::page_title(&path).to_string()
                     }
                 });
+            let is_drawing = path_lower.ends_with(".svg")
+                || path_lower.ends_with(".excalidraw")
+                || path_lower.ends_with(".excalidraw.md");
+            let view = if path_lower.ends_with(".pdf") {
+                "pdf"
+            } else if path_lower.ends_with(".md")
+                || path_lower.ends_with(".base")
+                || path_lower.ends_with(".canvas")
+                || is_drawing
+            {
+                "page"
+            } else {
+                "attachments"
+            };
             let journal_day = journal_date_from_path(&path, &dialect);
             let (final_line, final_block) = resolve_place_for(&path, &mut open.vault);
             return Ok(ResolvedOpenRef {
-                view: "page".to_string(),
+                view: view.to_string(),
                 path,
                 title,
                 date: journal_day.map(iso_date),

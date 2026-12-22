@@ -1908,6 +1908,8 @@ function stripPageTargetFragment(raw: string): string {
   return ((withoutAlias.split('#')[0] ?? '').split('^')[0] ?? '').trim();
 }
 
+const DRAWING_FILE_RE = /\.(?:svg|excalidraw|excalidraw\.md)$/i;
+
 function resolveSpecialFileRoute(
   rawPath: string,
   attachments: AttachmentItem[],
@@ -1921,6 +1923,21 @@ function resolveSpecialFileRoute(
   if (/\.canvas$/i.test(clean)) {
     const hit = findVaultAttachment(clean, attachments);
     return { destination: 'canvas', canvasId: hit ? hit.path : clean };
+  }
+  if (/\.pdf$/i.test(clean)) {
+    const hit = findVaultAttachment(clean, attachments);
+    const resolved = hit ? hit.path : clean;
+    const hashIdx = rawPath.indexOf('#');
+    const frag = hashIdx >= 0 ? rawPath.slice(hashIdx + 1) : '';
+    const pageMatch = /page=(\d+)/i.exec(frag);
+    return {
+      destination: 'pdf',
+      filePath: pageMatch ? `${resolved}#page=${pageMatch[1]}` : resolved,
+    };
+  }
+  if (NON_NOTE_FILE_RE.test(clean) && !DRAWING_FILE_RE.test(clean)) {
+    const hit = findVaultAttachment(clean, attachments);
+    return { destination: 'attachments', filePath: hit ? hit.path : clean };
   }
   return null;
 }
@@ -4739,11 +4756,29 @@ export const useAppStore = create<AppState>((set, get) => ({
             title: options.title,
           }
         : null;
+    const clean = stripPageTargetFragment(pageId);
+    if (DRAWING_FILE_RE.test(clean)) {
+      const hit = findVaultAttachment(clean, get().attachments);
+      get().openDrawingBoard({ path: hit ? hit.path : clean });
+      return;
+    }
     const special = resolveSpecialFileRoute(pageId, get().attachments);
     if (special) {
+      let specialWithHeading = special;
+      if (
+        special.destination === 'pdf' &&
+        special.filePath &&
+        !special.filePath.includes('#page=') &&
+        options?.heading
+      ) {
+        const pageMatch = /^page=(\d+)$/i.exec(options.heading.trim());
+        if (pageMatch) {
+          specialWithHeading = { ...special, filePath: `${special.filePath}#page=${pageMatch[1]}` };
+        }
+      }
       await get().navigate(
         {
-          ...special,
+          ...specialWithHeading,
           originTitle: options?.title,
           originTarget: options?.target,
         },
@@ -9150,8 +9185,15 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   // Wave 9: Split View, Natural Dates, Vim Mode, Comments, Custom Themes & Interactive SVG Drawings
   openInSplitPane: async (pageId) => {
-    const { client } = get();
+    const { client, attachments } = get();
     if (!client) return;
+    if (
+      DRAWING_FILE_RE.test(stripPageTargetFragment(pageId)) ||
+      resolveSpecialFileRoute(pageId, attachments) !== null
+    ) {
+      await get().openPage(pageId);
+      return;
+    }
     try {
       const page = await client.call('page.read', { pageId });
       set({ splitPageId: page.id, splitPage: page });

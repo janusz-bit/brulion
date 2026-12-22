@@ -240,7 +240,7 @@ function handleIpcAction(payload: IpcActionPayload): void {
       }
     }
   } else if (payload.action === 'open') {
-    const pageId = payload.id || payload.path || payload.target?.pageId;
+    const pageId = payload.id || payload.path || payload.target?.pageId || payload.target?.filePath;
     if (pageId) {
       const line =
         typeof payload.target?.line === 'number' && Number.isFinite(payload.target.line)

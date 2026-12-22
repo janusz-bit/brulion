@@ -456,6 +456,27 @@ fn a_ref_to_a_day_leads_to_the_day() {
     assert_eq!(journal_files(&fs), before);
 }
 
+#[test]
+fn a_ref_to_a_pdf_or_attachment_resolves_to_its_viewer() {
+    let (mut shell, fs, _clock) = make_shell();
+    fs.mkdir_p("/vault/zasoby");
+    fs.write_file("/vault/zasoby/Wykład żółwia.pdf", b"%PDF-1.4\n", None);
+    fs.write_file("/vault/zasoby/zdjęcie.png", b"\x89PNG\r\n\x1a\n", None);
+    shell.open_vault("/vault").unwrap();
+
+    let pdf = shell
+        .resolve_open_ref("Wykład żółwia.pdf", None, None, None)
+        .unwrap();
+    assert_eq!(pdf.view, "pdf");
+    assert_eq!(pdf.path, "zasoby/Wykład żółwia.pdf");
+
+    let img = shell
+        .resolve_open_ref("zdjęcie.png", None, None, None)
+        .unwrap();
+    assert_eq!(img.view, "attachments");
+    assert_eq!(img.path, "zasoby/zdjęcie.png");
+}
+
 /// A day's file that is there and cannot be read is no empty day: an edit would replace it.
 #[test]
 fn a_note_that_cannot_be_read_is_not_taken_for_an_empty_day() {

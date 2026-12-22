@@ -34,6 +34,7 @@ import {
   type PdfOutlineEntryDto,
   type SpeechSegmentDto,
 } from '@/rpc';
+import { findVaultAttachment } from '@/shell/assetUrls';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import {
   copyNotebookImage,
@@ -146,6 +147,8 @@ export function AttachmentsView() {
   const { t, tp } = useI18n();
   const vaultPath = useAppStore((s) => s.vaultPath);
   const activePageId = useAppStore((s) => s.activePageId);
+  const tabs = useAppStore((s) => s.tabs);
+  const activeTabId = useAppStore((s) => s.activeTabId);
   const tree = useAppStore((s) => s.tree);
   const attachments = useAppStore((s) => s.attachments);
   const totalBytes = useAppStore((s) => s.attachmentsTotalBytes);
@@ -168,6 +171,23 @@ export function AttachmentsView() {
 
   const [layout, setLayout] = useState<'grid' | 'list'>('grid');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const requestedFilePath = useMemo(() => {
+    const activeTab = tabs.find((tb) => tb.id === activeTabId);
+    return activeTab?.target.destination === 'attachments' ? activeTab.target.filePath : undefined;
+  }, [tabs, activeTabId]);
+  const lastAutoSelectedPathRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!requestedFilePath) {
+      lastAutoSelectedPathRef.current = undefined;
+      return;
+    }
+    if (lastAutoSelectedPathRef.current === requestedFilePath) return;
+    const hit = findVaultAttachment(requestedFilePath, attachments);
+    if (hit) {
+      lastAutoSelectedPathRef.current = requestedFilePath;
+      setSelectedId(hit.id);
+    }
+  }, [requestedFilePath, attachments]);
   // The drawer's picture opened in the fullscreen viewer (zoom, pan, pinch).
   const [imageViewerOpen, setImageViewerOpen] = useState(false);
   const [imageCopied, setImageCopied] = useState(false);
