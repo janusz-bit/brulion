@@ -16,7 +16,9 @@ use brulion_canvas::{
 use brulion_comments::{Comment, parse_comment, serialize_comment};
 use brulion_dates::{clock_time, format_date_short};
 use brulion_index::VaultIndex;
-use brulion_markdown::{find_encrypted_fragments, is_encrypted_note_path, may_contain_encrypted};
+use brulion_markdown::{
+    find_encrypted_fragments, is_encrypted_note_path, join_versions, may_contain_encrypted,
+};
 use brulion_notebook::is_replaceable_note;
 use brulion_qtjson::{JsonString, Value as QtJsonValue};
 use brulion_reminders::{local, upcoming_notifications};
@@ -1186,21 +1188,6 @@ fn parse_conflict_copy(path: &str) -> Option<ConflictDescriptor> {
     None
 }
 
-pub(crate) fn merge_both_versions(local_text: &str, remote_text: &str) -> String {
-    if local_text.is_empty() {
-        return remote_text.to_string();
-    }
-    if remote_text.is_empty() {
-        return local_text.to_string();
-    }
-    let sep = if local_text.ends_with('\n') {
-        "\n"
-    } else {
-        "\n\n"
-    };
-    format!("{local_text}{sep}---\n\n{remote_text}")
-}
-
 /// Merge two versions of a `.brulion/comments/<id>.md` file cleanly without duplicating or
 /// corrupting YAML frontmatter or `reply-to` links, using a 3-way field/body merge whenever a
 /// `History` base snapshot is available.
@@ -1287,7 +1274,7 @@ fn merge_comment_versions(
         (Some(mut local_c), None) => {
             let remote_trimmed = remote.trim();
             if !remote_trimmed.is_empty() && remote_trimmed != local_c.text.trim() {
-                local_c.text = merge_both_versions(
+                local_c.text = join_versions(
                     local_c.text.trim_end_matches(['\r', '\n']),
                     remote.trim_end_matches(['\r', '\n']),
                 );
@@ -1297,14 +1284,14 @@ fn merge_comment_versions(
         (None, Some(mut remote_c)) => {
             let local_trimmed = local.trim();
             if !local_trimmed.is_empty() && local_trimmed != remote_c.text.trim() {
-                remote_c.text = merge_both_versions(
+                remote_c.text = join_versions(
                     local.trim_end_matches(['\r', '\n']),
                     remote_c.text.trim_end_matches(['\r', '\n']),
                 );
             }
             serialize_comment(&remote_c, remote)
         }
-        (None, None) => merge_both_versions(local, remote),
+        (None, None) => join_versions(local, remote),
     }
 }
 
@@ -1356,7 +1343,7 @@ fn merge_comment_body(base: Option<&str>, local: &str, remote: &str) -> String {
             return merged.text;
         }
     }
-    merge_both_versions(
+    join_versions(
         local.trim_end_matches(['\r', '\n']),
         remote.trim_end_matches(['\r', '\n']),
     )

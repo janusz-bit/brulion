@@ -220,6 +220,60 @@ fn markdown_both_without_a_base_keeps_both_versions_and_trashes_the_copy() {
 }
 
 #[test]
+fn markdown_both_gives_one_frontmatter_with_the_properties_of_both() {
+    let note = "Remont łazienki.md";
+    let copy = format!("Remont łazienki.{STAMP}.md");
+    let mine = "\u{feff}---\r\ntags: [dom]\r\nstatus: otwarte\r\n---\r\n\r\nKupić farbę.\r\n";
+    let theirs = "---\ntags: [remont]\nstatus: w toku\ntermin: 2027-01-10\n---\n\nZadzwonić do płytkarza.\n";
+    let (mut shell, fs) = open_shell(&[(note, mine.as_bytes())]);
+    add_copy(&mut shell, &fs, &copy, theirs.as_bytes());
+
+    assert!(resolve(&mut shell, &copy, "both").resolved);
+    assert_eq!(
+        read_mem_text(&fs, &abs(note)),
+        concat!(
+            "\u{feff}---\r\ntags: [dom, remont]\r\nstatus: otwarte\r\ntermin: 2027-01-10\r\n---\r\n",
+            "\r\nKupić farbę.\r\n",
+            "\r\n---\r\n\r\n```yaml\r\nstatus: w toku\r\n```\r\n",
+            "\nZadzwonić do płytkarza.\n",
+        ),
+        "one frontmatter, the other status readable, each text with its own line ends"
+    );
+    assert_copy_in_trash(&mut shell, &fs, &copy, theirs.as_bytes());
+    let page = shell
+        .handle_rpc("page.read", json!({ "pageId": note }))
+        .expect("page.read");
+    assert_eq!(page["tags"], json!(["dom", "remont"]), "{page}");
+}
+
+/// The resolver reads both files as text, with U+FFFD for what is not UTF-8.
+#[test]
+fn a_version_that_is_not_utf8_is_never_written_back_decoded() {
+    let note = "Żółw.md";
+    let copy = format!("Żółw.{STAMP}.md");
+    let cp1250: &[u8] = b"\xaf\xf3\xb3w \x9cpi.\r\n";
+    let utf8 = "Żółw śpi pod łopianem.\n".as_bytes();
+    for (mine, theirs) in [(utf8, cp1250), (cp1250, utf8)] {
+        let (mut shell, fs) = open_shell(&[(note, mine)]);
+        add_copy(&mut shell, &fs, &copy, theirs);
+
+        let refused = shell
+            .handle_rpc(
+                "conflicts.resolve",
+                json!({ "conflictId": copy, "choice": "both" }),
+            )
+            .expect_err("both");
+        assert_eq!(refused.code, "invalid_params", "{refused:?}");
+        assert_eq!(read_mem(&fs, &abs(note)).as_deref(), Some(mine));
+        assert_eq!(read_mem(&fs, &abs(&copy)).as_deref(), Some(theirs));
+
+        assert!(resolve(&mut shell, &copy, "remote").resolved);
+        assert_eq!(read_mem(&fs, &abs(note)).as_deref(), Some(theirs));
+        assert_copy_in_trash(&mut shell, &fs, &copy, theirs);
+    }
+}
+
+#[test]
 fn markdown_remote_and_merged_choices_trash_the_copy() {
     let note = "Plan ćwiczeń.md";
     let copy = format!("Plan ćwiczeń.{STAMP}.md");
