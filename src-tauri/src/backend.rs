@@ -807,6 +807,20 @@ impl AppBackend {
         self.drain_events()
     }
 
+    /// As [`Self::set_host_extension_overlay`], but the overlay told before is no news: no event.
+    pub fn update_host_extension_overlay(
+        &mut self,
+        overlay: Option<ExtensionAppOverlayDto>,
+    ) -> Vec<ShellEvent> {
+        self.shell.update_host_extension_overlay(overlay);
+        self.drain_events()
+    }
+
+    /// Whether the extension `id` of `extensions.list` is switched on for the open notebook.
+    pub fn is_extension_enabled(&self, id: &str) -> bool {
+        self.shell.is_extension_enabled(id)
+    }
+
     /// Quick-captures `text` into today's journal, recording our own-write echo and returning
     /// the [`QuickCaptureResult`] along with drained [`ShellEvent`]s.
     pub fn quick_capture(

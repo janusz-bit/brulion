@@ -778,7 +778,7 @@ fn build_ai_http_client(idle_timeout: Option<Duration>) -> Result<reqwest::Clien
         .map_err(|e| format!("Cannot initialize HTTP client: {e}"))
 }
 
-async fn execute_ai_http_call(
+pub(crate) async fn execute_ai_http_call(
     call: &brulion_ai::HttpCall,
     timeout_ms: u64,
 ) -> brulion_ai::Response {

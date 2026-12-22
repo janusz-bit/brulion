@@ -76,7 +76,9 @@ pub use docs_vault::{
     DEFAULT_DOCS_BASE_DIR, DocsSyncOutcome, EmbeddedGuidePage, docs_notebook_folder_for,
     docs_vault_path, docs_welcome_page_for, embedded_guide_pages, is_docs_vault_path,
 };
-pub use ext_overlay::{MAX_EXTENSION_LABEL_CHARS, one_line_label, palette_commands};
+pub use ext_overlay::{
+    MAX_EXTENSION_LABEL_CHARS, MAX_PALETTE_COMMANDS, one_line_label, palette_commands,
+};
 pub use extensions_m9b::{approval_fingerprint_bytes, source_fingerprint};
 pub use external_changes::{
     ExternalChange, ExternalChangeKind, ExternalChangesApplied, FullReloadReason,

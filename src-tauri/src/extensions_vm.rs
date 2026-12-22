@@ -19,6 +19,10 @@
 //! every call into it is refused. The ids are those of `extensions.list`, whose switches arrive
 //! with each request. `.brulion/` is the notebook's device-local folder: the approvals and a
 //! built-in's edited source (`.brulion/extensions/<id>.luau`) are trusted as the device's own.
+//!
+//! Calls that wait: a question (`brulion.ask`, `choose`, `form`) goes back to the window and is
+//! answered by a later request; `brulion.ai` gives the worker's thread back too and is answered
+//! by `extensions_ai.rs` over the network, so the VM serves other calls while a model writes.
 
 #![forbid(unsafe_code)]
 
@@ -29,16 +33,18 @@ use std::fmt;
 use std::fs;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use brulion_app_shell::ext_registry::builtin_extension_title;
 use brulion_app_shell::{
     ExtensionAppOverlayDto, ExtensionContributionDto, ExtensionDestinationDto,
     ExtensionInputRuleDto, ExtensionTagStyleDto, ExtensionViewReplacementDto, GymExercisesParams,
-    GymExercisesResult, ShellEvent, UiLanguage, VaultChangeReason, search_gym_exercises,
+    GymExercisesResult, MAX_PALETTE_COMMANDS, ShellEvent, UiLanguage, VaultChangeReason,
+    one_line_label, palette_commands, search_gym_exercises,
 };
 use brulion_extensions::appapi::{
     Contribution, notebook_setting, notebook_setting_rows, notebook_setting_value,
@@ -68,9 +74,13 @@ use brulion_wasm_plugins::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
+use tokio::sync::oneshot;
 
+use crate::ai::effective_model_for;
 use crate::backend::AppBackend;
-use crate::paths::{normalize_root_str, validate_root};
+use crate::extensions_ai::{AiTicket, MODEL_TIME, model_answer, refusal};
+use crate::local_ai::{ModelKind, models_dir_for, resolve_local_model};
+use crate::paths::{AiProviderKind, PersistedAiConfig, normalize_root_str, validate_root};
 use crate::rpc::SHELL_EVENT;
 
 /// Hidden sandboxed extension environment used for interactive Luau Console evaluation.
@@ -96,6 +106,17 @@ const MAX_CONSOLE_RING: usize = 2000;
 
 /// Maximum formatted output bytes returned from console or command execution.
 const MAX_OUTPUT_BYTES: usize = 64 * 1024;
+
+/// The most `brulion.ai` calls one extension may have waiting for the model at a time.
+const MAX_AI_WAITING: usize = 4;
+
+/// The most times one command or action asks the model before it ends (a chat with tools asks
+/// many times; a loop must not go on asking, and paying, for ever).
+const MAX_AI_ROUNDS: u32 = 64;
+
+/// Names each `brulion.ai` call of this run of the app: a late answer finds the call it belongs
+/// to or none, never another session's.
+static AI_CALL_SEQ: AtomicU64 = AtomicU64::new(1);
 
 type EnabledMap = HashMap<String, bool>;
 type ViewParamsCache = HashMap<(String, String), VariantMap>;
@@ -137,9 +158,15 @@ pub struct ExtensionRuntimeDto {
     pub permissions: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// The commands lists offer (`CommandInfo::is_offered`): not the ones its extension keeps for
+    /// itself.
     pub commands: Vec<ExtensionCommandRefDto>,
     pub views: Vec<ExtensionViewRefDto>,
     pub errors: Vec<String>,
+    /// Loaded for this run of the app over the remote control (`brulion-cli app load`): who sent
+    /// it. It has no switch and no approval; `ext_vm_unload_live` takes it out again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<String>,
 }
 
 /// Result of `ext_vm_list`.
@@ -1503,7 +1530,7 @@ fn resolve_view_id(ext_id: &str, requested: Option<&str>, views: &[ViewInfo]) ->
 // Per-call capture buffer wired to `NotebookHost` callbacks
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct CallCapture {
     logs: Vec<String>,
     mutated_paths: Vec<String>,
@@ -1522,6 +1549,19 @@ impl CallCapture {
         self.app_calls.clear();
     }
 
+    /// Adds what a later part of the same call did.
+    fn absorb(&mut self, later: &CallCapture) {
+        let room = MAX_CAPTURE_LOGS.saturating_sub(self.logs.len());
+        self.logs.extend(later.logs.iter().take(room).cloned());
+        for path in &later.mutated_paths {
+            self.push_mutated(path);
+        }
+        self.notices.extend(later.notices.iter().cloned());
+        if later.open_page.is_some() {
+            self.open_page.clone_from(&later.open_page);
+        }
+    }
+
     fn push_log(&mut self, ext: &str, message: &str) {
         if self.logs.len() >= MAX_CAPTURE_LOGS {
             return;
@@ -1536,6 +1576,121 @@ impl CallCapture {
     fn push_mutated(&mut self, path: &str) {
         if !path.is_empty() && !self.mutated_paths.iter().any(|p| p == path) {
             self.mutated_paths.push(path.to_owned());
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A call into an extension on its way through questions and `brulion.ai`
+// ---------------------------------------------------------------------------
+
+/// What the caller of an extension gets once its call has ended.
+#[derive(Debug, Clone)]
+enum CallOrigin {
+    /// An action of the view: the view drawn anew, with the action's message.
+    Action { view_id: String },
+    /// A command, or an answered question: its value and message.
+    Command,
+}
+
+/// The answers a caller gave along with its arguments (`choice`, `answer`, `form`), each for the
+/// first question of its kind.
+#[derive(Debug, Clone, Default)]
+struct GivenAnswers {
+    args: VariantMap,
+    choice_used: bool,
+    ask_used: bool,
+    form_used: bool,
+}
+
+/// A call into the extension `extension` that has not ended yet.
+#[derive(Debug, Clone)]
+struct OpenCall {
+    extension: String,
+    origin: CallOrigin,
+    is_wasm: bool,
+    started: Instant,
+    answers: GivenAnswers,
+    /// What it did before it last waited for the model.
+    done: CallCapture,
+    ai_rounds: u32,
+}
+
+/// A call of the session that waits for the model.
+struct AiCall {
+    /// Its number in the engine.
+    engine_call: i64,
+    call: OpenCall,
+    /// Dropped with the call: whoever asks the model for it then stops (`AiTicket::call_gone`).
+    _alive: oneshot::Sender<()>,
+}
+
+/// A call that has ended.
+#[derive(Debug)]
+enum CallDone {
+    Action(Box<ExtActionResultDto>),
+    Command(Box<ExtCommandResultDto>),
+}
+
+/// How far a call came: to its end, or to a `brulion.ai` that has to be answered first.
+#[derive(Debug)]
+enum CallStep {
+    Done(CallDone),
+    Model {
+        ticket: AiTicket,
+        origin: CallOrigin,
+    },
+}
+
+/// What a call ends with when it may not wait for the model any longer.
+const AI_CALL_ENDED: &str = "The request to the AI model ended: the extension was switched off \
+                             or changed, or another notebook was opened.";
+
+/// The result of a call whose extension is gone while it waited for the model.
+fn call_given_up(origin: &CallOrigin, extension: &str) -> CallDone {
+    match origin {
+        CallOrigin::Action { view_id } => CallDone::Action(Box::new(ExtActionResultDto {
+            ok: false,
+            view: ExtViewResultDto {
+                extension_id: extension.to_owned(),
+                view_id: view_id.clone(),
+                title: extension.to_owned(),
+                root: ExtNodeDto::Alert {
+                    title: String::new(),
+                    text: AI_CALL_ENDED.to_owned(),
+                    tone: "warning".to_owned(),
+                },
+                logs: Vec::new(),
+                elapsed_ms: 0,
+                timer: None,
+                error: Some(AI_CALL_ENDED.to_owned()),
+            },
+            toast: None,
+            toast_tone: None,
+            mutated_paths: Vec::new(),
+            open_page: None,
+            question: None,
+            error: Some(AI_CALL_ENDED.to_owned()),
+        })),
+        CallOrigin::Command => CallDone::Command(Box::new(ExtCommandResultDto::failed(
+            Instant::now(),
+            AI_CALL_ENDED.to_owned(),
+        ))),
+    }
+}
+
+impl ExtCommandResultDto {
+    fn failed(started: Instant, error: String) -> Self {
+        Self {
+            ok: false,
+            output: String::new(),
+            value: JsonValue::Null,
+            logs: Vec::new(),
+            toast: None,
+            mutated_paths: Vec::new(),
+            elapsed_ms: elapsed_ms_since(started),
+            question: None,
+            error: Some(error),
         }
     }
 }
@@ -1587,6 +1742,8 @@ struct LoadedExtensionMeta {
     state: RunState,
     /// A page that replaces a built-in runs under the built-in's id.
     runs_as: Option<String>,
+    /// Its code was loaded for this run (`app load`): the id it was loaded by and who sent it.
+    live: Option<(String, String)>,
 }
 
 /// Code ready to be loaded into one of the two engines.
@@ -1713,11 +1870,22 @@ impl LiveOverride {
     }
 }
 
+/// What the VM's sessions and the app read of each other without a request to the worker.
+#[derive(Clone, Default)]
+struct SharedVmState {
+    console_log: Arc<Mutex<ConsoleLogBuffer>>,
+    live_registry: Arc<Mutex<LiveRegistryState>>,
+    /// What `brulion.aiModel()` answers: the model of Settings → AI, as the last request found it.
+    ai_model: Arc<Mutex<VariantMap>>,
+}
+
 /// Shared snapshot of active live IPC extensions and their UI contributions.
 #[derive(Debug, Default)]
 struct LiveRegistryState {
     extensions: BTreeMap<String, LiveExtensionInfoDto>,
     contributions: Vec<ExtensionContributionDto>,
+    /// The ids they run under ([`VmSession::live_run_id`]).
+    running_ids: Vec<String>,
 }
 
 /// The notebook a request runs in: its folder and the device state folder `AppShell` keeps for
@@ -1776,8 +1944,10 @@ struct VmSession {
     /// Last successful rendered view per `(ext_id, view_id)` so a suspended WASM call can keep
     /// displaying its view without re-entering a parked `wasmi` store.
     last_rendered_views: HashMap<(String, String), ExtViewResultDto>,
-    /// Owner `(extension_id, extension_title)` for each live suspended call `(call_id, is_wasm)`.
-    suspended_meta: HashMap<(i64, bool), (String, String)>,
+    /// The extension each live suspended call `(call_id, is_wasm)` belongs to.
+    suspended_meta: HashMap<(i64, bool), String>,
+    /// The calls that wait for the model, by the id of their [`AiTicket`].
+    ai_calls: BTreeMap<u64, AiCall>,
     /// The switches of `extensions.list` (id → on), as the last request gave them.
     enabled_map: EnabledMap,
     /// What is loaded and running in the engines, by id (failed loads are never inserted here).
@@ -2094,8 +2264,7 @@ impl VmSession {
             notebook,
             locale,
             enabled_map,
-            Arc::new(Mutex::new(ConsoleLogBuffer::default())),
-            Arc::new(Mutex::new(LiveRegistryState::default())),
+            SharedVmState::default(),
             BTreeMap::new(),
         )
     }
@@ -2104,10 +2273,14 @@ impl VmSession {
         notebook: &VmNotebook,
         locale: &str,
         enabled_map: EnabledMap,
-        console_log: Arc<Mutex<ConsoleLogBuffer>>,
-        live_registry: Arc<Mutex<LiveRegistryState>>,
+        shared: SharedVmState,
         live_overrides: BTreeMap<String, LiveOverride>,
     ) -> Result<Self, String> {
+        let SharedVmState {
+            console_log,
+            live_registry,
+            ai_model,
+        } = shared;
         let root_path = validate_root(&notebook.root)?;
         let root_norm = normalize_root_str(&root_path.to_string_lossy());
         let device_state = notebook.device_state.trim();
@@ -2222,6 +2395,9 @@ impl VmSession {
                 Ok(())
             }));
         }
+        host_raw.on_ai_model = Some(Box::new(move || {
+            ai_model.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        }));
         {
             let cap = Rc::clone(&capture);
             let vault_for_app = Rc::clone(&vault);
@@ -2329,6 +2505,7 @@ impl VmSession {
             last_view_params: HashMap::new(),
             last_rendered_views: HashMap::new(),
             suspended_meta: HashMap::new(),
+            ai_calls: BTreeMap::new(),
             enabled_map,
             loaded: HashMap::new(),
             failed: HashMap::new(),
@@ -2655,6 +2832,7 @@ impl VmSession {
                     alias: wp.id,
                     state,
                     runs_as,
+                    live: None,
                 },
                 code,
                 key,
@@ -2721,6 +2899,7 @@ impl VmSession {
                     alias: page.id,
                     state,
                     runs_as,
+                    live: None,
                 },
                 code,
                 key,
@@ -2772,6 +2951,7 @@ impl VmSession {
                     alias: extension_id(stem),
                     state,
                     runs_as: None,
+                    live: None,
                 },
                 code,
                 key,
@@ -2796,6 +2976,7 @@ impl VmSession {
                 alias: String::new(),
                 state: RunState::Running,
                 runs_as: None,
+                live: None,
             };
             if !builtin_enabled(&self.enabled_map, &id) {
                 meta.state = RunState::Off;
@@ -2896,6 +3077,13 @@ impl VmSession {
             if let Some(existing) = out.iter_mut().find(|c| {
                 c.meta.id == spec.id || (!c.meta.alias.is_empty() && c.meta.alias == spec.id)
             }) {
+                // It runs under the id of what it shadows, as the lists and the calls name it.
+                let ext = Extension {
+                    id: existing.meta.id.clone(),
+                    ..ext
+                };
+                existing.meta.live = Some((spec.id.clone(), spec.who.clone()));
+                existing.meta.runs_as = None;
                 existing.meta.name = spec.title.clone();
                 existing.meta.permissions = spec.permissions.clone();
                 existing.meta.state = RunState::Running;
@@ -2915,6 +3103,7 @@ impl VmSession {
                         alias: String::new(),
                         state: RunState::Running,
                         runs_as: None,
+                        live: Some((spec.id.clone(), spec.who.clone())),
                     },
                     code: Some(ExtCode::Luau(Box::new(ext))),
                     key,
@@ -2932,7 +3121,9 @@ impl VmSession {
         self.engine.unload(id);
         self.last_view_params.retain(|(ext, _), _| ext != id);
         self.last_rendered_views.retain(|(ext, _), _| ext != id);
-        self.suspended_meta.retain(|_, (ext, _)| ext != id);
+        self.suspended_meta.retain(|_, ext| ext != id);
+        self.ai_calls
+            .retain(|_, waiting| waiting.call.extension != id);
     }
 
     /// Runs `code`'s top level in its engine.
@@ -3060,13 +3251,9 @@ impl VmSession {
             let title = ext_title(&view.extension);
             out.destinations.push(ExtensionDestinationDto {
                 extension: view.extension.clone(),
-                extension_title: title.clone(),
+                extension_title: one_line_label(&title, &view.extension),
                 view_id: view.name.clone(),
-                label: if view.label.is_empty() {
-                    title
-                } else {
-                    view.label.clone()
-                },
+                label: one_line_label(&view.label, &title),
                 icon: if view.icon.is_empty() {
                     "puzzle".to_owned()
                 } else {
@@ -3074,6 +3261,27 @@ impl VmSession {
                 },
             });
         }
+
+        // The commands of what runs in the Luau engine (the shell knows the compiled plugins'
+        // own), and which extensions those are.
+        let commands = self.engine.commands();
+        for id in self.engine.extensions() {
+            if id == CONSOLE_EXT_ID || !self.loaded.contains_key(&id) {
+                continue;
+            }
+            out.commands.extend(palette_commands(
+                &id,
+                &ext_title(&id),
+                commands.iter().filter(|c| c.extension == id),
+            ));
+            out.running.push(id);
+        }
+        out.live = self
+            .meta
+            .iter()
+            .filter(|m| m.live.is_some())
+            .map(|m| m.id.clone())
+            .collect();
 
         for c in self.engine.contributions("") {
             if c.extension == CONSOLE_EXT_ID || !self.loaded.contains_key(&c.extension) {
@@ -3093,6 +3301,8 @@ impl VmSession {
             for (k, v) in
                 brulion_app_shell::theme::theme_layer_css_variables(&theme_info.layer, dark)
             {
+                out.theme_var_owners
+                    .insert(k.clone(), theme_info.extension.clone());
                 out.theme_vars.insert(k, v);
             }
         }
@@ -3227,10 +3437,11 @@ impl VmSession {
             .map(|m| {
                 let commands: Vec<ExtensionCommandRefDto> = all_commands
                     .iter()
-                    .filter(|c| c.extension == m.id)
+                    .filter(|c| c.extension == m.id && c.is_offered())
+                    .take(MAX_PALETTE_COMMANDS)
                     .map(|c| ExtensionCommandRefDto {
                         id: c.name.clone(),
-                        label: c.label.clone(),
+                        label: one_line_label(&c.label, &c.name),
                     })
                     .collect();
 
@@ -3269,6 +3480,7 @@ impl VmSession {
                     commands,
                     views,
                     errors,
+                    live: m.live.as_ref().map(|(_, who)| one_line_label(who, "agent")),
                 }
             })
             .collect();
@@ -3328,6 +3540,10 @@ impl VmSession {
                 error: Some(format!("No view registered for extension \"{ext_id}\"")),
             };
         };
+
+        if self.is_parked_for_model(ext_id) {
+            return self.last_rendered_view(ext_id, &view_id);
+        }
 
         let mut params = VariantMap::new();
         params.insert("shown".into(), vtext("page"));
@@ -3399,37 +3615,19 @@ impl VmSession {
         dto
     }
 
-    fn dispatch_action(
+    /// Starts an action of a view; how far it came.
+    fn start_action(
         &mut self,
         extension_id: &str,
         requested_view: Option<&str>,
         action_id: &str,
         payload: Option<&JsonValue>,
         form_state: Option<&JsonValue>,
-    ) -> ExtActionResultDto {
+    ) -> CallStep {
+        let started = Instant::now();
         self.capture.borrow_mut().reset_call();
-
-        let run_id = match self.runnable_id(extension_id) {
-            Ok(id) => id,
-            Err(denied) => {
-                return ExtActionResultDto {
-                    ok: false,
-                    view: self.render_view(extension_id, requested_view, None),
-                    toast: None,
-                    toast_tone: None,
-                    mutated_paths: Vec::new(),
-                    open_page: None,
-                    question: None,
-                    error: Some(denied.message),
-                };
-            }
-        };
-        let ext_id = run_id.as_str();
-        let all_views = self.all_views();
-        let Some(view_id) = resolve_view_id(ext_id, requested_view, &all_views) else {
-            let view = self.render_view(ext_id, requested_view, None);
-            let err = format!("No view registered for extension \"{ext_id}\"");
-            return ExtActionResultDto {
+        let refused = |view: ExtViewResultDto, error: String| {
+            CallStep::Done(CallDone::Action(Box::new(ExtActionResultDto {
                 ok: false,
                 view,
                 toast: None,
@@ -3437,8 +3635,22 @@ impl VmSession {
                 mutated_paths: Vec::new(),
                 open_page: None,
                 question: None,
-                error: Some(err),
-            };
+                error: Some(error),
+            })))
+        };
+
+        let ext_id = match self.callable_id(extension_id) {
+            Ok(id) => id,
+            Err(denied) => {
+                let view = self.render_view(extension_id, requested_view, None);
+                return refused(view, denied.message);
+            }
+        };
+        let all_views = self.all_views();
+        let Some(view_id) = resolve_view_id(&ext_id, requested_view, &all_views) else {
+            let view = self.render_view(&ext_id, requested_view, None);
+            let err = format!("No view registered for extension \"{ext_id}\"");
+            return refused(view, err);
         };
 
         // Merge static default payload first, then user-entered form_state so live form inputs win.
@@ -3446,32 +3658,245 @@ impl VmSession {
         json_object_into_variant_map(payload, &mut args);
         json_object_into_variant_map(form_state, &mut args);
 
-        let is_wasm = self.wasm_engine.is_loaded(ext_id);
-        let mut result = if is_wasm {
+        let is_wasm = self.wasm_engine.is_loaded(&ext_id);
+        let result = if is_wasm {
             self.wasm_engine
-                .act(ext_id, &view_id, action_id.trim(), &args)
+                .act(&ext_id, &view_id, action_id.trim(), &args)
         } else {
-            self.engine.act(ext_id, &view_id, action_id.trim(), &args)
+            self.engine.act(&ext_id, &view_id, action_id.trim(), &args)
         };
-        result = self.resolve_or_suspend(result, &args, is_wasm);
+        self.go_on(
+            result,
+            OpenCall {
+                extension: ext_id,
+                origin: CallOrigin::Action { view_id },
+                is_wasm,
+                started,
+                answers: GivenAnswers {
+                    args,
+                    ..GivenAnswers::default()
+                },
+                done: CallCapture::default(),
+                ai_rounds: 0,
+            },
+        )
+    }
 
-        let (mut action_logs, mutated_paths, notices, captured_open_page) = {
-            let cap = self.capture.borrow();
-            (
-                cap.logs.clone(),
-                cap.mutated_paths.clone(),
-                cap.notices.clone(),
-                cap.open_page.clone(),
-            )
+    /// Starts a command; how far it came. `page`: the name of the page on screen (`ctx.page`).
+    fn start_command(
+        &mut self,
+        extension_id: &str,
+        command_id: &str,
+        args_json: Option<&JsonValue>,
+        page: Option<&str>,
+    ) -> CallStep {
+        let started = Instant::now();
+        self.capture.borrow_mut().reset_call();
+
+        let ext_id = match self.callable_id(extension_id) {
+            Ok(id) => id,
+            Err(denied) => {
+                return CallStep::Done(CallDone::Command(Box::new(ExtCommandResultDto::failed(
+                    started,
+                    denied.message,
+                ))));
+            }
         };
+        let cmd_id = command_id.trim();
 
-        let feedback = extract_action_feedback(&result, &notices);
-        let open_page = feedback.open_page.or(captured_open_page);
-        let question = if result.status == Status::Suspended {
-            self.build_suspended_question(ext_id, &result, is_wasm)
+        let mut arg_map = VariantMap::new();
+        json_object_into_variant_map(args_json, &mut arg_map);
+
+        let mut ctx = VariantMap::new();
+        ctx.insert("page".into(), vtext(page.unwrap_or_default()));
+        ctx.insert("selection".into(), vtext(""));
+        ctx.insert("args".into(), Variant::Map(arg_map.clone()));
+
+        let is_wasm = self.wasm_engine.is_loaded(&ext_id);
+        let result = if is_wasm {
+            self.wasm_engine.run_command(&ext_id, cmd_id, &ctx)
         } else {
-            None
+            self.engine.run_command(&ext_id, cmd_id, &ctx)
         };
+        self.go_on(
+            result,
+            OpenCall {
+                extension: ext_id,
+                origin: CallOrigin::Command,
+                is_wasm,
+                started,
+                answers: GivenAnswers {
+                    args: arg_map,
+                    ..GivenAnswers::default()
+                },
+                done: CallCapture::default(),
+                ai_rounds: 0,
+            },
+        )
+    }
+
+    /// The answer `answer` of the model to the call `ticket` waits with; `None` when that call is
+    /// gone.
+    fn answer_model(&mut self, ticket: u64, answer: VariantMap) -> Option<CallStep> {
+        let waiting = self.ai_calls.remove(&ticket)?;
+        self.capture.borrow_mut().reset_call();
+        let result = self.resume_engine_call(
+            waiting.call.is_wasm,
+            waiting.engine_call,
+            &Variant::Map(answer),
+        );
+        Some(self.go_on(result, waiting.call))
+    }
+
+    /// Drops a call nobody will answer any more.
+    fn give_up_model(&mut self, ticket: u64) {
+        if let Some(waiting) = self.ai_calls.remove(&ticket) {
+            self.cancel_engine_call(waiting.call.is_wasm, waiting.engine_call);
+        }
+    }
+
+    fn cancel_engine_call(&self, is_wasm: bool, call: i64) {
+        if is_wasm {
+            self.wasm_engine.cancel_call(call);
+        } else {
+            self.engine.cancel_call(call);
+        }
+    }
+
+    fn resume_engine_call(&self, is_wasm: bool, call: i64, answer: &Variant) -> CallResult {
+        if is_wasm {
+            self.wasm_engine.resume_call(call, answer)
+        } else {
+            self.engine.resume_call(call, answer)
+        }
+    }
+
+    /// The id to call `raw_id` by ([`Self::runnable_id`]), unless it is a WASM plugin whose
+    /// instance is parked in a call that waits for the model: it cannot be entered again before.
+    fn callable_id(&self, raw_id: &str) -> Result<String, Denied> {
+        let id = self.runnable_id(raw_id)?;
+        if self.is_parked_for_model(&id) {
+            return Err(Denied {
+                state: "error",
+                message: format!(
+                    "Extension \"{}\" is waiting for the AI model's answer. Try again when it has come.",
+                    self.extension_display_title(&id)
+                ),
+            });
+        }
+        Ok(id)
+    }
+
+    fn is_parked_for_model(&self, ext_id: &str) -> bool {
+        self.ai_calls
+            .values()
+            .any(|w| w.call.is_wasm && w.call.extension == ext_id)
+    }
+
+    /// Takes a call from `result` — what the engine came back with — to its end, to a question
+    /// for the user, or to a `brulion.ai` that somebody has to answer ([`Self::answer_model`]).
+    fn go_on(&mut self, mut result: CallResult, mut call: OpenCall) -> CallStep {
+        loop {
+            result = self.resolve_or_suspend(result, &mut call.answers, call.is_wasm);
+            if result.status != Status::Suspended || result.value.get("kind").to_qstring() != "ai" {
+                break;
+            }
+            call.ai_rounds = call.ai_rounds.saturating_add(1);
+            if call.ai_rounds > MAX_AI_ROUNDS {
+                // (Not an error the script could catch and go on asking after.)
+                self.cancel_engine_call(call.is_wasm, result.call);
+                result = CallResult {
+                    status: Status::Error,
+                    value: Variant::Null,
+                    error: format!("brulion.ai: asked more than {MAX_AI_ROUNDS} times in one call"),
+                    call: 0,
+                };
+                break;
+            }
+            match self.model_request(&result, &call) {
+                Ok(request) => {
+                    call.done.absorb(&self.capture.borrow());
+                    let id = AI_CALL_SEQ.fetch_add(1, Ordering::Relaxed);
+                    let (alive, call_gone) = oneshot::channel();
+                    let ticket = AiTicket {
+                        id,
+                        notebook: VmNotebook {
+                            root: self.vault_root.clone(),
+                            device_state: self.device_state.clone(),
+                        },
+                        extension: call.extension.clone(),
+                        request,
+                        mutated_paths: call.done.mutated_paths.clone(),
+                        call_gone,
+                    };
+                    let origin = call.origin.clone();
+                    self.ai_calls.insert(
+                        id,
+                        AiCall {
+                            engine_call: result.call,
+                            call,
+                            _alive: alive,
+                        },
+                    );
+                    return CallStep::Model { ticket, origin };
+                }
+                // Refused before anything is sent: the script gets the error at its line.
+                Err(why) => {
+                    result = self.resume_engine_call(
+                        call.is_wasm,
+                        result.call,
+                        &Variant::Map(refusal(&why)),
+                    );
+                }
+            }
+        }
+        call.done.absorb(&self.capture.borrow());
+        CallStep::Done(match call.origin.clone() {
+            CallOrigin::Action { view_id } => {
+                CallDone::Action(Box::new(self.finish_action(&result, call, view_id)))
+            }
+            CallOrigin::Command => CallDone::Command(Box::new(self.finish_command(result, call))),
+        })
+    }
+
+    /// The request of a call that stopped at `brulion.ai` — checked, limited, and only from an
+    /// extension that may ask a model.
+    fn model_request(
+        &self,
+        result: &CallResult,
+        call: &OpenCall,
+    ) -> Result<brulion_ai::Request, String> {
+        // (The engines refuse the call without the permission; this is the second lock.)
+        let permitted = self
+            .loaded
+            .get(&call.extension)
+            .is_some_and(|record| record.permissions.iter().any(|p| p == "ai"));
+        if !permitted {
+            return Err("permission denied: ai".to_owned());
+        }
+        let waiting = self
+            .ai_calls
+            .values()
+            .filter(|w| w.call.extension == call.extension)
+            .count();
+        if waiting >= MAX_AI_WAITING {
+            return Err(format!(
+                "{MAX_AI_WAITING} requests are already waiting for an answer"
+            ));
+        }
+        brulion_ai::request_from(&result.value.get("request").to_map(), None)
+    }
+
+    fn finish_action(
+        &mut self,
+        result: &CallResult,
+        call: OpenCall,
+        view_id: String,
+    ) -> ExtActionResultDto {
+        let ext_id = call.extension.as_str();
+        let feedback = extract_action_feedback(result, &call.done.notices);
+        let open_page = feedback.open_page.or(call.done.open_page);
+        let question = self.build_suspended_question(ext_id, result, call.is_wasm);
         let action_error = if result.ok() || question.is_some() {
             None
         } else if result.error.is_empty() {
@@ -3483,22 +3908,8 @@ impl VmSession {
         // Re-render freshly using cached params for this view so UI reflects new vault & VM state.
         // For a suspended WASM call, reuse the last rendered view rather than re-entering a
         // parked `wasmi` store while its `TypedResumableCall` is alive.
-        let mut rendered = if question.is_some() && is_wasm {
-            self.last_rendered_views
-                .get(&(ext_id.to_owned(), view_id.clone()))
-                .cloned()
-                .unwrap_or_else(|| ExtViewResultDto {
-                    extension_id: ext_id.to_owned(),
-                    view_id: view_id.clone(),
-                    title: self.extension_display_title(ext_id),
-                    root: ExtNodeDto::Stack {
-                        children: Vec::new(),
-                    },
-                    logs: Vec::new(),
-                    elapsed_ms: 0,
-                    timer: None,
-                    error: None,
-                })
+        let mut rendered = if question.is_some() && call.is_wasm {
+            self.last_rendered_view(ext_id, &view_id)
         } else {
             let cached_params = self
                 .last_view_params
@@ -3506,97 +3917,52 @@ impl VmSession {
                 .map(variant_map_to_serde_json);
             self.render_view(ext_id, Some(&view_id), cached_params.as_ref())
         };
-        action_logs.extend(rendered.logs);
-        rendered.logs = action_logs;
+        let mut logs = call.done.logs;
+        logs.append(&mut rendered.logs);
+        rendered.logs = logs;
 
         ExtActionResultDto {
             ok: action_error.is_none(),
             view: rendered,
             toast: feedback.toast,
             toast_tone: feedback.toast_tone,
-            mutated_paths,
+            mutated_paths: call.done.mutated_paths,
             open_page,
             question,
             error: action_error,
         }
     }
 
-    fn run_command(
-        &mut self,
-        extension_id: &str,
-        command_id: &str,
-        args_json: Option<&JsonValue>,
-    ) -> ExtCommandResultDto {
-        let started = Instant::now();
-        self.capture.borrow_mut().reset_call();
-
-        let run_id = match self.runnable_id(extension_id) {
-            Ok(id) => id,
-            Err(denied) => {
-                return ExtCommandResultDto {
-                    ok: false,
-                    output: String::new(),
-                    value: JsonValue::Null,
-                    logs: Vec::new(),
-                    toast: None,
-                    mutated_paths: Vec::new(),
-                    elapsed_ms: elapsed_ms_since(started),
-                    question: None,
-                    error: Some(denied.message),
-                };
-            }
-        };
-        let ext_id = run_id.as_str();
-        let cmd_id = command_id.trim();
-
-        let mut arg_map = VariantMap::new();
-        json_object_into_variant_map(args_json, &mut arg_map);
-
-        let mut ctx = VariantMap::new();
-        ctx.insert("page".into(), vtext(""));
-        ctx.insert("selection".into(), vtext(""));
-        ctx.insert("args".into(), Variant::Map(arg_map.clone()));
-
-        let is_wasm = self.wasm_engine.is_loaded(ext_id);
-        let mut result = if is_wasm {
-            self.wasm_engine.run_command(ext_id, cmd_id, &ctx)
-        } else {
-            self.engine.run_command(ext_id, cmd_id, &ctx)
-        };
-        result = self.resolve_or_suspend(result, &arg_map, is_wasm);
-
-        let (logs, mutated_paths, notices) = {
-            let cap = self.capture.borrow();
-            (
-                cap.logs.clone(),
-                cap.mutated_paths.clone(),
-                cap.notices.clone(),
-            )
-        };
-
-        let feedback = extract_action_feedback(&result, &notices);
-        if result.status == Status::Suspended
-            && let Some(question) = self.build_suspended_question(ext_id, &result, is_wasm)
-        {
-            return ExtCommandResultDto {
-                ok: true,
-                output: String::new(),
-                value: JsonValue::Null,
-                logs,
-                toast: feedback.toast,
-                mutated_paths,
-                elapsed_ms: elapsed_ms_since(started),
-                question: Some(question),
+    /// The view as it was drawn last, or an empty one.
+    fn last_rendered_view(&self, ext_id: &str, view_id: &str) -> ExtViewResultDto {
+        self.last_rendered_views
+            .get(&(ext_id.to_owned(), view_id.to_owned()))
+            .cloned()
+            .unwrap_or_else(|| ExtViewResultDto {
+                extension_id: ext_id.to_owned(),
+                view_id: view_id.to_owned(),
+                title: self.extension_display_title(ext_id),
+                root: ExtNodeDto::Stack {
+                    children: Vec::new(),
+                },
+                logs: Vec::new(),
+                elapsed_ms: 0,
+                timer: None,
                 error: None,
-            };
-        }
+            })
+    }
 
-        let ok = result.ok();
-        let value = variant_to_serde_json(&result.value);
-        let output = if ok {
-            format_variant_output(&result.value)
+    fn finish_command(&mut self, result: CallResult, call: OpenCall) -> ExtCommandResultDto {
+        let feedback = extract_action_feedback(&result, &call.done.notices);
+        let question = self.build_suspended_question(&call.extension, &result, call.is_wasm);
+        let ok = result.ok() || question.is_some();
+        let (output, value) = if result.ok() {
+            (
+                format_variant_output(&result.value),
+                variant_to_serde_json(&result.value),
+            )
         } else {
-            String::new()
+            (String::new(), JsonValue::Null)
         };
         let error = if ok {
             None
@@ -3605,16 +3971,15 @@ impl VmSession {
         } else {
             Some(result.error)
         };
-
         ExtCommandResultDto {
             ok,
             output,
             value,
-            logs,
+            logs: call.done.logs,
             toast: feedback.toast,
-            mutated_paths,
-            elapsed_ms: elapsed_ms_since(started),
-            question: None,
+            mutated_paths: call.done.mutated_paths,
+            elapsed_ms: elapsed_ms_since(call.started),
+            question,
             error,
         }
     }
@@ -3722,11 +4087,30 @@ impl VmSession {
         }
         reg.contributions.clear();
         for c in self.engine.contributions("") {
-            if let Some(spec) = self.live_overrides.get(&c.extension) {
+            if let Some(meta) = self
+                .meta
+                .iter()
+                .find(|m| m.live.is_some() && m.id == c.extension)
+            {
                 reg.contributions
-                    .push(luau_contribution_to_dto(&c.extension, &spec.title, &c));
+                    .push(luau_contribution_to_dto(&c.extension, &meta.name, &c));
             }
         }
+        reg.running_ids = self
+            .meta
+            .iter()
+            .filter(|m| m.live.is_some())
+            .map(|m| m.id.clone())
+            .collect();
+    }
+
+    /// The id the live extension loaded as `live_id` runs under: its own, or the one of the page
+    /// or built-in it shadows.
+    fn live_run_id(&self, live_id: &str) -> String {
+        self.meta
+            .iter()
+            .find(|m| m.live.as_ref().is_some_and(|(id, _)| id == live_id))
+            .map_or_else(|| live_id.to_owned(), |m| m.id.clone())
     }
 
     fn load_live_extension(&mut self, spec: LiveExtensionSnapshot, dark: bool) -> LiveLoadOutcome {
@@ -3747,6 +4131,9 @@ impl VmSession {
             .permissions(spec.permissions.clone())
             .named(effective_title.clone());
         self.capture.borrow_mut().reset_call();
+        // Loading it again drops its calls that wait.
+        self.ai_calls
+            .retain(|_, waiting| waiting.call.extension != clean_id);
         let res = self.engine.load(&ext);
 
         if !res.ok() {
@@ -3826,51 +4213,52 @@ impl VmSession {
         self.refresh_extensions(true);
         self.sync_live_registry();
 
+        let run_id = self.live_run_id(&clean_id);
         let commands: Vec<String> = self
             .engine
             .commands()
             .into_iter()
-            .filter(|c| c.extension == clean_id)
+            .filter(|c| c.extension == run_id)
             .map(|c| c.name)
             .collect();
         let views: Vec<String> = self
             .engine
             .views()
             .into_iter()
-            .filter(|v| v.extension == clean_id)
+            .filter(|v| v.extension == run_id)
             .map(|v| v.name)
             .collect();
         let hooks: Vec<String> = self
             .engine
             .hooks("")
             .into_iter()
-            .filter(|h| h.extension == clean_id)
+            .filter(|h| h.extension == run_id)
             .map(|h| h.event)
             .collect();
         let contributions = self
             .engine
             .contributions("")
             .into_iter()
-            .filter(|c| c.extension == clean_id)
+            .filter(|c| c.extension == run_id)
             .count();
-        let has_theme = self.engine.themes().iter().any(|t| t.extension == clean_id);
+        let has_theme = self.engine.themes().iter().any(|t| t.extension == run_id);
         let input_rules = self
             .engine
             .input_rules()
             .into_iter()
-            .filter(|r| r.extension == clean_id)
+            .filter(|r| r.extension == run_id)
             .count();
         let tag_styles = self
             .engine
             .tag_styles()
             .into_iter()
-            .filter(|s| s.extension == clean_id)
+            .filter(|s| s.extension == run_id)
             .count();
         let replaced_views: Vec<String> = self
             .engine
             .view_replacements()
             .into_iter()
-            .filter(|r| r.extension == clean_id)
+            .filter(|r| r.extension == run_id)
             .map(|r| r.builtin)
             .collect();
 
@@ -3903,7 +4291,16 @@ impl VmSession {
         id: &str,
         dark: bool,
     ) -> (LiveUnloadResultDto, ExtensionAppOverlayDto) {
-        let clean_id = id.trim();
+        // By the id it was loaded with, or by the one it runs under in the lists.
+        let named = id.trim();
+        let clean_id = self
+            .meta
+            .iter()
+            .filter(|m| m.id == named)
+            .find_map(|m| m.live.as_ref())
+            .filter(|_| !self.live_overrides.contains_key(named))
+            .map_or_else(|| named.to_owned(), |(live_id, _)| live_id.clone());
+        let clean_id = clean_id.as_str();
         let unloaded = self.live_overrides.remove(clean_id).is_some();
         if unloaded {
             self.unload_extension(clean_id);
@@ -3966,20 +4363,10 @@ impl VmSession {
         }
     }
 
+    /// The question a suspended call asks the user; `None` for a call that asks none.
     fn build_suspended_question(
         &mut self,
         ext_id: &str,
-        result: &CallResult,
-        is_wasm: bool,
-    ) -> Option<ExtSuspendedQuestionDto> {
-        let ext_title = self.extension_display_title(ext_id);
-        self.build_suspended_question_with_title(ext_id, &ext_title, result, is_wasm)
-    }
-
-    fn build_suspended_question_with_title(
-        &mut self,
-        ext_id: &str,
-        ext_title: &str,
         result: &CallResult,
         is_wasm: bool,
     ) -> Option<ExtSuspendedQuestionDto> {
@@ -4047,16 +4434,14 @@ impl VmSession {
             Vec::new()
         };
 
-        self.suspended_meta.insert(
-            (result.call, is_wasm),
-            (ext_id.to_owned(), ext_title.to_owned()),
-        );
+        self.suspended_meta
+            .insert((result.call, is_wasm), ext_id.to_owned());
 
         Some(ExtSuspendedQuestionDto {
             serial: result.call,
             kind,
             extension_id: ext_id.to_owned(),
-            extension_title: ext_title.to_owned(),
+            extension_title: self.extension_display_title(ext_id),
             title,
             details,
             placeholder,
@@ -4067,36 +4452,23 @@ impl VmSession {
         })
     }
 
+    /// Answers what the caller answered beforehand (`given`); comes back with the call ended, or
+    /// suspended on a question for the user or on `brulion.ai`.
     fn resolve_or_suspend(
         &self,
         mut result: CallResult,
-        args: &VariantMap,
+        given: &mut GivenAnswers,
         is_wasm: bool,
     ) -> CallResult {
-        let resume = |call: i64, ans: &Variant| -> CallResult {
-            if is_wasm {
-                self.wasm_engine.resume_call(call, ans)
-            } else {
-                self.engine.resume_call(call, ans)
-            }
-        };
-        let cancel = |call: i64| {
-            if is_wasm {
-                self.wasm_engine.cancel_call(call);
-            } else {
-                self.engine.cancel_call(call);
-            }
-        };
+        let resume = |call: i64, ans: &Variant| self.resume_engine_call(is_wasm, call, ans);
+        let args = &given.args;
         let mut steps = 0;
-        let mut used_choice = false;
-        let mut used_ask = false;
-        let mut used_form = false;
         while result.status == Status::Suspended && steps < 4 {
             steps += 1;
             let kind = result.value.get("kind").to_qstring();
             if kind == "choose" {
                 let options = result.value.get("options").to_list();
-                let explicit = (!used_choice)
+                let explicit = (!given.choice_used)
                     .then(|| {
                         args.get("choice")
                             .or_else(|| args.get("plan"))
@@ -4106,7 +4478,7 @@ impl VmSession {
                     })
                     .flatten();
                 if let Some(choice) = explicit {
-                    used_choice = true;
+                    given.choice_used = true;
                     result = resume(result.call, &vtext(choice));
                     continue;
                 }
@@ -4118,11 +4490,11 @@ impl VmSession {
                 return result;
             }
             if kind == "ask" {
-                if !used_ask
+                if !given.ask_used
                     && let Some(answer) = args.get("answer").or_else(|| args.get("value"))
                     && !answer.is_null()
                 {
-                    used_ask = true;
+                    given.ask_used = true;
                     result = resume(result.call, answer);
                     continue;
                 }
@@ -4130,15 +4502,20 @@ impl VmSession {
                 return result;
             }
             if kind == "form" {
-                if !used_form && let Some(answer @ Variant::Map(_)) = args.get("form") {
-                    used_form = true;
+                if !given.form_used
+                    && let Some(answer @ Variant::Map(_)) = args.get("form")
+                {
+                    given.form_used = true;
                     result = resume(result.call, answer);
                     continue;
                 }
                 // Keep the suspended call alive so the UI can present the form modal.
                 return result;
             }
-            cancel(result.call);
+            if kind == "ai" {
+                return result;
+            }
+            self.cancel_engine_call(is_wasm, result.call);
             let prompt = result.value.get("prompt").to_qstring();
             let title = result.value.get("title").to_qstring();
             let label = if !prompt.is_empty() { prompt } else { title };
@@ -4163,7 +4540,7 @@ impl VmSession {
         arguments: &str,
         page_path: Option<&str>,
     ) -> ExtMacroEvalResultDto {
-        let run_id = match self.runnable_id(extension_id) {
+        let run_id = match self.callable_id(extension_id) {
             Ok(id) => id,
             Err(denied) => {
                 return ExtMacroEvalResultDto {
@@ -4222,98 +4599,90 @@ impl VmSession {
         }
     }
 
-    fn answer_suspended_question(
+    /// Goes on with the call that asked question `call_id`; how far it came.
+    fn answer_question(
         &mut self,
         call_id: i64,
         is_wasm: bool,
         cancelled: bool,
         answer_json: Option<&JsonValue>,
-    ) -> ExtCommandResultDto {
+    ) -> CallStep {
         let started = Instant::now();
         self.capture.borrow_mut().reset_call();
         let owner = self.suspended_meta.remove(&(call_id, is_wasm));
         if cancelled {
-            if is_wasm {
-                self.wasm_engine.cancel_call(call_id);
-            } else {
-                self.engine.cancel_call(call_id);
-            }
-            return ExtCommandResultDto {
+            self.cancel_engine_call(is_wasm, call_id);
+            return CallStep::Done(CallDone::Command(Box::new(ExtCommandResultDto {
                 ok: true,
                 output: "Cancelled".to_owned(),
-                value: JsonValue::Null,
-                logs: Vec::new(),
-                toast: None,
-                mutated_paths: Vec::new(),
-                elapsed_ms: elapsed_ms_since(started),
-                question: None,
                 error: None,
-            };
+                ..ExtCommandResultDto::failed(started, String::new())
+            })));
         }
-        let ans_var = answer_json
+        let Some(extension) = owner else {
+            return CallStep::Done(CallDone::Command(Box::new(ExtCommandResultDto::failed(
+                started,
+                "Suspended call could not be resumed.".to_owned(),
+            ))));
+        };
+        let answer = answer_json
             .map(serde_json_to_variant)
             .unwrap_or(Variant::Null);
-        let result = if is_wasm {
-            self.wasm_engine.resume_call(call_id, &ans_var)
-        } else {
-            self.engine.resume_call(call_id, &ans_var)
-        };
-        let capture = self.capture.borrow();
-        let mutated_paths = capture.mutated_paths.clone();
-        let logs = capture.logs.clone();
-        let feedback = extract_action_feedback(&result, &capture.notices);
-        drop(capture);
-        if result.status == Status::Suspended {
-            let (ext_id, ext_title) = owner.unwrap_or_default();
-            if let Some(next_q) =
-                self.build_suspended_question_with_title(&ext_id, &ext_title, &result, is_wasm)
-            {
-                return ExtCommandResultDto {
-                    ok: true,
-                    output: String::new(),
-                    value: JsonValue::Null,
-                    logs,
-                    toast: feedback.toast,
-                    mutated_paths,
-                    elapsed_ms: elapsed_ms_since(started),
-                    question: Some(next_q),
-                    error: None,
-                };
-            }
-            if is_wasm {
-                self.wasm_engine.cancel_call(result.call);
-            } else {
-                self.engine.cancel_call(result.call);
-            }
+        let result = self.resume_engine_call(is_wasm, call_id, &answer);
+        self.go_on(
+            result,
+            OpenCall {
+                extension,
+                origin: CallOrigin::Command,
+                is_wasm,
+                started,
+                answers: GivenAnswers::default(),
+                done: CallCapture::default(),
+                ai_rounds: 0,
+            },
+        )
+    }
+}
+
+/// The calls of the tests that wait for no model.
+#[cfg(test)]
+impl VmSession {
+    fn dispatch_action(
+        &mut self,
+        extension_id: &str,
+        requested_view: Option<&str>,
+        action_id: &str,
+        payload: Option<&JsonValue>,
+        form_state: Option<&JsonValue>,
+    ) -> ExtActionResultDto {
+        match self.start_action(extension_id, requested_view, action_id, payload, form_state) {
+            CallStep::Done(CallDone::Action(result)) => *result,
+            other => panic!("the action did not end: {other:?}"),
         }
-        if result.status == Status::Ok {
-            ExtCommandResultDto {
-                ok: true,
-                output: format_variant_output(&result.value),
-                value: variant_to_serde_json(&result.value),
-                logs,
-                toast: feedback.toast,
-                mutated_paths,
-                elapsed_ms: elapsed_ms_since(started),
-                question: None,
-                error: None,
-            }
-        } else {
-            ExtCommandResultDto {
-                ok: false,
-                output: String::new(),
-                value: JsonValue::Null,
-                logs,
-                toast: feedback.toast,
-                mutated_paths,
-                elapsed_ms: elapsed_ms_since(started),
-                question: None,
-                error: Some(if result.error.is_empty() {
-                    "Suspended call could not be resumed.".to_owned()
-                } else {
-                    result.error
-                }),
-            }
+    }
+
+    fn run_command(
+        &mut self,
+        extension_id: &str,
+        command_id: &str,
+        args: Option<&JsonValue>,
+    ) -> ExtCommandResultDto {
+        match self.start_command(extension_id, command_id, args, None) {
+            CallStep::Done(CallDone::Command(result)) => *result,
+            other => panic!("the command did not end: {other:?}"),
+        }
+    }
+
+    fn answer_suspended_question(
+        &mut self,
+        call_id: i64,
+        is_wasm: bool,
+        cancelled: bool,
+        answer: Option<&JsonValue>,
+    ) -> ExtCommandResultDto {
+        match self.answer_question(call_id, is_wasm, cancelled, answer) {
+            CallStep::Done(CallDone::Command(result)) => *result,
+            other => panic!("the call did not end: {other:?}"),
         }
     }
 }
@@ -4532,7 +4901,7 @@ enum WorkerCommand {
         action_id: String,
         payload: Option<JsonValue>,
         form_state: Option<JsonValue>,
-        reply: mpsc::Sender<Result<ExtActionResultDto, String>>,
+        reply: mpsc::Sender<Result<CallStep, String>>,
     },
     RunCommand {
         notebook: VmNotebook,
@@ -4541,7 +4910,9 @@ enum WorkerCommand {
         extension_id: String,
         command_id: String,
         args: Option<JsonValue>,
-        reply: mpsc::Sender<Result<ExtCommandResultDto, String>>,
+        /// The name of the page on screen (`ctx.page`).
+        page: Option<String>,
+        reply: mpsc::Sender<Result<CallStep, String>>,
     },
     EvalConsole {
         notebook: VmNotebook,
@@ -4572,8 +4943,20 @@ enum WorkerCommand {
         is_wasm: bool,
         cancelled: bool,
         answer: Option<JsonValue>,
-        reply: mpsc::Sender<Result<ExtCommandResultDto, String>>,
+        reply: mpsc::Sender<Result<CallStep, String>>,
     },
+    /// The model's answer to the `brulion.ai` call `ticket`.
+    AnswerModel {
+        notebook: VmNotebook,
+        locale: String,
+        enabled_map: EnabledMap,
+        ticket: u64,
+        answer: VariantMap,
+        /// `None`: the call is gone.
+        reply: mpsc::Sender<Result<Option<CallStep>, String>>,
+    },
+    /// Nobody waits for the call `ticket` any longer.
+    GiveUpModel { ticket: u64 },
     LoadLive {
         notebook: VmNotebook,
         locale: Option<String>,
@@ -4608,8 +4991,7 @@ fn ensure_session<'a>(
     notebook: &VmNotebook,
     locale: Option<&str>,
     enabled_map: Option<&EnabledMap>,
-    console_log: &Arc<Mutex<ConsoleLogBuffer>>,
-    live_registry: &Arc<Mutex<LiveRegistryState>>,
+    shared: &SharedVmState,
 ) -> Result<&'a mut VmSession, String> {
     let norm_root = normalize_root_str(&notebook.root);
     let norm_locale = match (locale, slot.as_ref()) {
@@ -4653,8 +5035,7 @@ fn ensure_session<'a>(
             },
             &norm_locale,
             map,
-            Arc::clone(console_log),
-            Arc::clone(live_registry),
+            shared.clone(),
             carried_live,
         )?);
     }
@@ -4680,6 +5061,7 @@ fn list_without_vault(locale: &str, enabled_map: &EnabledMap) -> ExtVmListDto {
                 commands: Vec::new(),
                 views: Vec::new(),
                 errors: Vec::new(),
+                live: None,
                 id,
             }
         })
@@ -4692,11 +5074,7 @@ fn list_without_vault(locale: &str, enabled_map: &EnabledMap) -> ExtVmListDto {
     }
 }
 
-fn vm_worker_loop(
-    rx: mpsc::Receiver<WorkerCommand>,
-    console_log: Arc<Mutex<ConsoleLogBuffer>>,
-    live_registry: Arc<Mutex<LiveRegistryState>>,
-) {
+fn vm_worker_loop(rx: mpsc::Receiver<WorkerCommand>, shared: SharedVmState) {
     let mut session: Option<VmSession> = None;
 
     while let Ok(cmd) = rx.recv() {
@@ -4714,15 +5092,16 @@ fn vm_worker_loop(
                         &notebook,
                         Some(&locale),
                         Some(&enabled_map),
-                        &console_log,
-                        &live_registry,
+                        &shared,
                     )
                     .map(|s| (s.list_dto(), Some(s.collect_host_overlay(dark)))),
                     None => {
                         session = None;
-                        let mut reg = live_registry.lock().unwrap_or_else(|e| e.into_inner());
-                        reg.extensions.clear();
-                        reg.contributions.clear();
+                        let mut reg = shared
+                            .live_registry
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner());
+                        *reg = LiveRegistryState::default();
                         Ok((list_without_vault(&locale, &enabled_map), None))
                     }
                 };
@@ -4742,8 +5121,7 @@ fn vm_worker_loop(
                     &notebook,
                     Some(&locale),
                     Some(&enabled_map),
-                    &console_log,
-                    &live_registry,
+                    &shared,
                 )
                 .map(|s| s.render_view(&extension_id, view_id.as_deref(), params.as_ref()));
                 let _ = reply.send(res);
@@ -4764,11 +5142,10 @@ fn vm_worker_loop(
                     &notebook,
                     Some(&locale),
                     Some(&enabled_map),
-                    &console_log,
-                    &live_registry,
+                    &shared,
                 )
                 .map(|s| {
-                    s.dispatch_action(
+                    s.start_action(
                         &extension_id,
                         view_id.as_deref(),
                         &action_id,
@@ -4785,6 +5162,7 @@ fn vm_worker_loop(
                 extension_id,
                 command_id,
                 args,
+                page,
                 reply,
             } => {
                 let res = ensure_session(
@@ -4792,10 +5170,11 @@ fn vm_worker_loop(
                     &notebook,
                     Some(&locale),
                     Some(&enabled_map),
-                    &console_log,
-                    &live_registry,
+                    &shared,
                 )
-                .map(|s| s.run_command(&extension_id, &command_id, args.as_ref()));
+                .map(|s| {
+                    s.start_command(&extension_id, &command_id, args.as_ref(), page.as_deref())
+                });
                 let _ = reply.send(res);
             }
             WorkerCommand::EvalConsole {
@@ -4811,8 +5190,7 @@ fn vm_worker_loop(
                     &notebook,
                     locale.as_deref(),
                     enabled_map.as_ref(),
-                    &console_log,
-                    &live_registry,
+                    &shared,
                 )
                 .map(|s| s.eval_console(&code, extension_id.as_deref()));
                 let _ = reply.send(res);
@@ -4832,8 +5210,7 @@ fn vm_worker_loop(
                     &notebook,
                     Some(&locale),
                     Some(&enabled_map),
-                    &console_log,
-                    &live_registry,
+                    &shared,
                 )
                 .map(|s| {
                     s.eval_macro(&extension_id, &macro_name, &arguments, page_path.as_deref())
@@ -4855,11 +5232,35 @@ fn vm_worker_loop(
                     &notebook,
                     Some(&locale),
                     Some(&enabled_map),
-                    &console_log,
-                    &live_registry,
+                    &shared,
                 )
-                .map(|s| s.answer_suspended_question(call_id, is_wasm, cancelled, answer.as_ref()));
+                .map(|s| s.answer_question(call_id, is_wasm, cancelled, answer.as_ref()));
                 let _ = reply.send(res);
+            }
+            WorkerCommand::AnswerModel {
+                notebook,
+                locale,
+                enabled_map,
+                ticket,
+                answer,
+                reply,
+            } => {
+                // (Following the switches and the files first: an extension switched off or
+                // changed meanwhile is unloaded here, and its call with it.)
+                let res = ensure_session(
+                    &mut session,
+                    &notebook,
+                    Some(&locale),
+                    Some(&enabled_map),
+                    &shared,
+                )
+                .map(|s| s.answer_model(ticket, answer));
+                let _ = reply.send(res);
+            }
+            WorkerCommand::GiveUpModel { ticket } => {
+                if let Some(open) = session.as_mut() {
+                    open.give_up_model(ticket);
+                }
             }
             WorkerCommand::LoadLive {
                 notebook,
@@ -4874,8 +5275,7 @@ fn vm_worker_loop(
                     &notebook,
                     locale.as_deref(),
                     enabled_map.as_ref(),
-                    &console_log,
-                    &live_registry,
+                    &shared,
                 )
                 .map(|s| s.load_live_extension(spec, dark));
                 let _ = reply.send(res);
@@ -4893,8 +5293,7 @@ fn vm_worker_loop(
                     &notebook,
                     locale.as_deref(),
                     enabled_map.as_ref(),
-                    &console_log,
-                    &live_registry,
+                    &shared,
                 )
                 .map(|s| s.unload_live_extension(&id, dark));
                 let _ = reply.send(res);
@@ -4911,8 +5310,7 @@ fn vm_worker_loop(
                     &notebook,
                     locale.as_deref(),
                     enabled_map.as_ref(),
-                    &console_log,
-                    &live_registry,
+                    &shared,
                 )
                 .map(|s| s.reload_all(enabled_map.as_ref(), dark));
                 let _ = reply.send(res);
@@ -4928,8 +5326,7 @@ fn vm_worker_loop(
 /// Thread-safe handle to the lazily spawned sandboxed Luau VM worker thread.
 pub struct ExtensionsVmRuntime {
     sender: Mutex<Option<mpsc::Sender<WorkerCommand>>>,
-    console_log: Arc<Mutex<ConsoleLogBuffer>>,
-    live_registry: Arc<Mutex<LiveRegistryState>>,
+    shared: SharedVmState,
 }
 
 impl fmt::Debug for ExtensionsVmRuntime {
@@ -4949,9 +5346,27 @@ impl ExtensionsVmRuntime {
     pub fn new() -> Self {
         Self {
             sender: Mutex::new(None),
-            console_log: Arc::new(Mutex::new(ConsoleLogBuffer::default())),
-            live_registry: Arc::new(Mutex::new(LiveRegistryState::default())),
+            shared: SharedVmState::default(),
         }
+    }
+
+    /// Whether an extension loaded for this run (`app load`) runs under `id`.
+    pub(crate) fn is_live(&self, id: &str) -> bool {
+        self.shared
+            .live_registry
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .running_ids
+            .iter()
+            .any(|running| running == id)
+    }
+
+    fn set_ai_model(&self, model: VariantMap) {
+        *self
+            .shared
+            .ai_model
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = model;
     }
 
     fn send(&self, cmd: WorkerCommand) -> Result<(), String> {
@@ -4961,10 +5376,7 @@ impl ExtensionsVmRuntime {
                 Ok(()) => return Ok(()),
                 Err(mpsc::SendError(returned)) => {
                     *guard = None;
-                    let tx = spawn_vm_worker(
-                        Arc::clone(&self.console_log),
-                        Arc::clone(&self.live_registry),
-                    )?;
+                    let tx = spawn_vm_worker(self.shared.clone())?;
                     tx.send(returned)
                         .map_err(|_| "Luau VM worker failed to accept request".to_owned())?;
                     *guard = Some(tx);
@@ -4972,10 +5384,7 @@ impl ExtensionsVmRuntime {
                 }
             }
         }
-        let tx = spawn_vm_worker(
-            Arc::clone(&self.console_log),
-            Arc::clone(&self.live_registry),
-        )?;
+        let tx = spawn_vm_worker(self.shared.clone())?;
         tx.send(cmd)
             .map_err(|_| "Luau VM worker failed to accept request".to_owned())?;
         *guard = Some(tx);
@@ -4983,14 +5392,11 @@ impl ExtensionsVmRuntime {
     }
 }
 
-fn spawn_vm_worker(
-    console_log: Arc<Mutex<ConsoleLogBuffer>>,
-    live_registry: Arc<Mutex<LiveRegistryState>>,
-) -> Result<mpsc::Sender<WorkerCommand>, String> {
+fn spawn_vm_worker(shared: SharedVmState) -> Result<mpsc::Sender<WorkerCommand>, String> {
     let (tx, rx) = mpsc::channel();
     thread::Builder::new()
         .name("brulion-luau-vm".to_owned())
-        .spawn(move || vm_worker_loop(rx, console_log, live_registry))
+        .spawn(move || vm_worker_loop(rx, shared))
         .map_err(|e| format!("Cannot spawn Luau VM worker thread: {e}"))?;
     Ok(tx)
 }
@@ -5065,13 +5471,15 @@ fn read_backend_context<R: Runtime>(
         });
         normalize_locale(detected.as_deref())
     };
-    let dark = settings_val.as_ref().is_some_and(|v| {
-        v.get("theme")
-            .and_then(JsonValue::as_str)
-            .is_some_and(|t| matches!(t.to_ascii_lowercase().as_str(), "dark" | "nocny"))
-    });
+    // As the remote control reads it for the same overlay (`app load`): the look on screen, which
+    // for the theme "system" is not in the theme's name.
+    let dark = backend.settings_snapshot().dark;
 
     let enabled_map = enabled_map_of(&mut backend);
+    let ai_config = backend.ai_config();
+    drop(backend);
+    app.state::<ExtensionsVmRuntime>()
+        .set_ai_model(ai_model_info(app, &ai_config));
 
     BackendContextSnapshot {
         notebook,
@@ -5081,6 +5489,28 @@ fn read_backend_context<R: Runtime>(
     }
 }
 
+/// What `brulion.aiModel()` tells of the model of Settings → AI — no key, no address; empty
+/// (`nil`) without a provider.
+fn ai_model_info<R: Runtime>(app: &AppHandle<R>, config: &PersistedAiConfig) -> VariantMap {
+    if config.provider == AiProviderKind::None {
+        return VariantMap::new();
+    }
+    let model = effective_model_for(config);
+    let local = (config.provider == AiProviderKind::Local)
+        .then(|| {
+            let dir = models_dir_for(app, ModelKind::Llm).ok()?;
+            resolve_local_model(&dir, &model)
+        })
+        .flatten();
+    let settings = brulion_ai::Settings {
+        provider: config.provider.as_str().to_owned(),
+        model,
+        ..brulion_ai::Settings::default()
+    };
+    let context = i32::try_from(config.local_context_tokens).unwrap_or(i32::MAX);
+    brulion_ai::local::model_info(&settings, local.as_ref(), context)
+}
+
 fn push_host_overlay_to_backend<R: Runtime>(
     app: &AppHandle<R>,
     overlay: Option<ExtensionAppOverlayDto>,
@@ -5088,7 +5518,8 @@ fn push_host_overlay_to_backend<R: Runtime>(
     let events = {
         let state = app.state::<Mutex<AppBackend>>();
         let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
-        backend.set_host_extension_overlay(overlay)
+        // (The window asks for the list after every `extensions.changed`: only news is told.)
+        backend.update_host_extension_overlay(overlay)
     };
     for ev in events {
         let _ = app.emit(SHELL_EVENT, ev);
@@ -5215,16 +5646,9 @@ pub async fn ext_vm_dispatch_action<R: Runtime>(
     payload: Option<JsonValue>,
     form_state: Option<JsonValue>,
 ) -> Result<ExtActionResultDto, String> {
-    let app_for_work = app.clone();
-    let (vault_root, result) = tauri::async_runtime::spawn_blocking(move || {
-        let ctx = read_backend_context(&app_for_work, None);
-        let notebook = ctx
-            .notebook
-            .ok_or_else(|| "No active vault is open.".to_owned())?;
-        let runtime = app_for_work.state::<ExtensionsVmRuntime>();
-        let (tx, rx) = mpsc::channel();
-        runtime.send(WorkerCommand::DispatchAction {
-            notebook: notebook.clone(),
+    let done = call_extension(&app, MODEL_TIME, move |ctx, notebook, reply| {
+        WorkerCommand::DispatchAction {
+            notebook,
             locale: ctx.locale,
             enabled_map: ctx.enabled_map,
             extension_id,
@@ -5232,18 +5656,14 @@ pub async fn ext_vm_dispatch_action<R: Runtime>(
             action_id,
             payload,
             form_state,
-            reply: tx,
-        })?;
-        let res = rx
-            .recv()
-            .map_err(|_| "Luau VM worker disconnected".to_owned())??;
-        Ok::<_, String>((notebook.root, res))
+            reply,
+        }
     })
-    .await
-    .map_err(|e| format!("ext_vm_dispatch_action worker failed: {e}"))??;
-
-    refresh_backend_if_mutated(&app, vault_root, &result.mutated_paths).await;
-    Ok(result)
+    .await?;
+    match done {
+        CallDone::Action(result) => Ok(*result),
+        CallDone::Command(_) => Err("ext_vm_dispatch_action got a command's result".to_owned()),
+    }
 }
 
 /// Executes a named Luau extension command in the sandboxed VM and refreshes `AppBackend` when
@@ -5254,34 +5674,141 @@ pub async fn ext_vm_run_command<R: Runtime>(
     extension_id: String,
     command_id: String,
     args: Option<JsonValue>,
+    page: Option<String>,
 ) -> Result<ExtCommandResultDto, String> {
-    let app_for_work = app.clone();
-    let (vault_root, result) = tauri::async_runtime::spawn_blocking(move || {
-        let ctx = read_backend_context(&app_for_work, None);
-        let notebook = ctx
-            .notebook
-            .ok_or_else(|| "No active vault is open.".to_owned())?;
-        let runtime = app_for_work.state::<ExtensionsVmRuntime>();
-        let (tx, rx) = mpsc::channel();
-        runtime.send(WorkerCommand::RunCommand {
-            notebook: notebook.clone(),
+    run_command_within(&app, MODEL_TIME, extension_id, command_id, args, page).await
+}
+
+/// [`ext_vm_run_command`], each answer of the model within `model_time`.
+pub(crate) async fn run_command_within<R: Runtime>(
+    app: &AppHandle<R>,
+    model_time: Duration,
+    extension_id: String,
+    command_id: String,
+    args: Option<JsonValue>,
+    page: Option<String>,
+) -> Result<ExtCommandResultDto, String> {
+    let done = call_extension(app, model_time, move |ctx, notebook, reply| {
+        WorkerCommand::RunCommand {
+            notebook,
             locale: ctx.locale,
             enabled_map: ctx.enabled_map,
             extension_id,
             command_id,
             args,
-            reply: tx,
-        })?;
-        let res = rx
+            page,
+            reply,
+        }
+    })
+    .await?;
+    command_result(done)
+}
+
+fn command_result(done: CallDone) -> Result<ExtCommandResultDto, String> {
+    match done {
+        CallDone::Command(result) => Ok(*result),
+        CallDone::Action(_) => Err("a command got an action's result".to_owned()),
+    }
+}
+
+/// Starts a call into an extension on the VM's thread and sees it to its end — or to a question
+/// for the user —, answering its `brulion.ai` on the way without that thread. The notes it wrote
+/// are shown (`vault.changed`) as they come.
+async fn call_extension<R, F>(
+    app: &AppHandle<R>,
+    model_time: Duration,
+    command: F,
+) -> Result<CallDone, String>
+where
+    R: Runtime,
+    F: FnOnce(
+            BackendContextSnapshot,
+            VmNotebook,
+            mpsc::Sender<Result<CallStep, String>>,
+        ) -> WorkerCommand
+        + Send
+        + 'static,
+{
+    let app_for_work = app.clone();
+    let (root, mut step) = tauri::async_runtime::spawn_blocking(move || {
+        let ctx = read_backend_context(&app_for_work, None);
+        let notebook = ctx
+            .notebook
+            .clone()
+            .ok_or_else(|| "No active vault is open.".to_owned())?;
+        let root = notebook.root.clone();
+        let (tx, rx) = mpsc::channel();
+        app_for_work
+            .state::<ExtensionsVmRuntime>()
+            .send(command(ctx, notebook, tx))?;
+        let step = rx
             .recv()
             .map_err(|_| "Luau VM worker disconnected".to_owned())??;
-        Ok::<_, String>((notebook.root, res))
+        Ok::<_, String>((root, step))
     })
     .await
-    .map_err(|e| format!("ext_vm_run_command worker failed: {e}"))??;
+    .map_err(|e| format!("extension call failed: {e}"))??;
 
-    refresh_backend_if_mutated(&app, vault_root, &result.mutated_paths).await;
-    Ok(result)
+    let done = loop {
+        let (mut ticket, origin) = match step {
+            CallStep::Done(done) => break done,
+            CallStep::Model { ticket, origin } => (ticket, origin),
+        };
+        refresh_backend_if_mutated(app, root.clone(), &ticket.mutated_paths).await;
+        let answered = match model_answer(app, &mut ticket, model_time).await {
+            Some(answer) => {
+                let app_for_work = app.clone();
+                let (id, notebook) = (ticket.id, ticket.notebook.clone());
+                tauri::async_runtime::spawn_blocking(move || {
+                    answer_model_in_vm(&app_for_work, notebook, id, answer)
+                })
+                .await
+                .map_err(|e| format!("extension call failed: {e}"))??
+            }
+            None => None,
+        };
+        match answered {
+            Some(next) => step = next,
+            None => {
+                let _ = app
+                    .state::<ExtensionsVmRuntime>()
+                    .send(WorkerCommand::GiveUpModel { ticket: ticket.id });
+                break call_given_up(&origin, &ticket.extension);
+            }
+        }
+    };
+    let mutated = match &done {
+        CallDone::Action(result) => &result.mutated_paths,
+        CallDone::Command(result) => &result.mutated_paths,
+    };
+    refresh_backend_if_mutated(app, root, mutated).await;
+    Ok(done)
+}
+
+/// Gives the VM the model's answer to the call `ticket` of `notebook`; `None` when that call is
+/// gone: another notebook is open, or the extension was unloaded.
+fn answer_model_in_vm<R: Runtime>(
+    app: &AppHandle<R>,
+    notebook: VmNotebook,
+    ticket: u64,
+    answer: VariantMap,
+) -> Result<Option<CallStep>, String> {
+    let ctx = read_backend_context(app, None);
+    if ctx.notebook.as_ref() != Some(&notebook) {
+        return Ok(None);
+    }
+    let (tx, rx) = mpsc::channel();
+    app.state::<ExtensionsVmRuntime>()
+        .send(WorkerCommand::AnswerModel {
+            notebook,
+            locale: ctx.locale,
+            enabled_map: ctx.enabled_map,
+            ticket,
+            answer,
+            reply: tx,
+        })?;
+    rx.recv()
+        .map_err(|_| "Luau VM worker disconnected".to_owned())?
 }
 
 /// Evaluates an ad-hoc Luau snippet synchronously on the VM worker thread (used by `ipc_server`).
@@ -5353,7 +5880,8 @@ impl ExtensionsVmRuntime {
 
     /// Returns numbered Luau console lines from the bounded ring buffer (`app console`).
     pub fn console_lines(&self, since: Option<u64>, limit: usize) -> ExtConsoleHistoryDto {
-        self.console_log
+        self.shared
+            .console_log
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .query(since, limit)
@@ -5361,7 +5889,8 @@ impl ExtensionsVmRuntime {
 
     /// Appends a line directly to the bounded Luau console ring buffer.
     pub fn record_console_line(&self, kind: &str, text: &str, source: &str) -> u64 {
-        self.console_log
+        self.shared
+            .console_log
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .push(kind, text, source)
@@ -5369,7 +5898,8 @@ impl ExtensionsVmRuntime {
 
     /// Returns all currently active live IPC extensions (`app extensions` -> `live`).
     pub fn list_live_blocking(&self) -> Vec<LiveExtensionInfoDto> {
-        self.live_registry
+        self.shared
+            .live_registry
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .extensions
@@ -5381,7 +5911,11 @@ impl ExtensionsVmRuntime {
     /// Returns all UI contributions declared by currently active live IPC extensions
     /// (optionally filtered to `slot`).
     pub fn live_contributions(&self, slot: Option<&str>) -> Vec<ExtensionContributionDto> {
-        let reg = self.live_registry.lock().unwrap_or_else(|e| e.into_inner());
+        let reg = self
+            .shared
+            .live_registry
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         reg.contributions
             .iter()
             .filter(|c| slot.is_none_or(|wanted| c.slot == wanted))
@@ -5527,34 +6061,39 @@ pub async fn ext_vm_answer_question<R: Runtime>(
     cancelled: Option<bool>,
     answer: Option<JsonValue>,
 ) -> Result<ExtCommandResultDto, String> {
-    let app_for_work = app.clone();
-    let (vault_root, result) = tauri::async_runtime::spawn_blocking(move || {
-        let ctx = read_backend_context(&app_for_work, None);
-        let notebook = ctx
-            .notebook
-            .ok_or_else(|| "No active vault is open.".to_owned())?;
-        let runtime = app_for_work.state::<ExtensionsVmRuntime>();
-        let (tx, rx) = mpsc::channel();
-        runtime.send(WorkerCommand::AnswerQuestion {
-            notebook: notebook.clone(),
+    let done = call_extension(&app, MODEL_TIME, move |ctx, notebook, reply| {
+        WorkerCommand::AnswerQuestion {
+            notebook,
             locale: ctx.locale,
             enabled_map: ctx.enabled_map,
             call_id,
             is_wasm: is_wasm.unwrap_or(false),
             cancelled: cancelled.unwrap_or(false),
             answer,
-            reply: tx,
-        })?;
-        let res = rx
-            .recv()
-            .map_err(|_| "Luau VM worker disconnected".to_owned())??;
-        Ok::<_, String>((notebook.root, res))
+            reply,
+        }
+    })
+    .await?;
+    command_result(done)
+}
+
+/// Takes an extension loaded for this run (`brulion-cli app load`) out again, by the id of its
+/// row in `ext_vm_list`: the page or built-in it shadowed runs again. `false` when there is none.
+#[tauri::command]
+pub async fn ext_vm_unload_live<R: Runtime>(app: AppHandle<R>, id: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let ctx = read_backend_context(&app, None);
+        let notebook = ctx
+            .notebook
+            .ok_or_else(|| "No active vault is open.".to_owned())?;
+        let (unloaded, overlay) = app
+            .state::<ExtensionsVmRuntime>()
+            .unload_live_blocking(&notebook, ctx.dark, &id)?;
+        push_host_overlay_to_backend(&app, Some(overlay));
+        Ok(unloaded.unloaded)
     })
     .await
-    .map_err(|e| format!("ext_vm_answer_question worker failed: {e}"))??;
-
-    refresh_backend_if_mutated(&app, vault_root, &result.mutated_paths).await;
-    Ok(result)
+    .map_err(|e| format!("ext_vm_unload_live worker failed: {e}"))?
 }
 
 fn search_exercises_if_enabled(
@@ -5600,7 +6139,7 @@ pub async fn ext_vm_exercises_search<R: Runtime>(
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde_json::json;
     use tempfile::tempdir;
@@ -5651,7 +6190,7 @@ mod tests {
     }
 
     /// Records the approval `extensions.approveVersion` writes for the file as it is now.
-    fn approve(root: &Path, rel: &str) {
+    pub(crate) fn approve(root: &Path, rel: &str) {
         let text = fs::read_to_string(root.join(rel)).expect("read file to approve");
         let file = root.join(EXT_APPROVALS_REL);
         let mut doc: JsonValue = fs::read(&file)
@@ -5991,19 +6530,11 @@ mod tests {
         // Saved in the settings dialog before the VM opens the notebook.
         set_gym_setting(&mut backend, "unit", json!("lb"));
         set_gym_setting(&mut backend, "rest", json!(90));
-        let console_log = Arc::new(Mutex::new(ConsoleLogBuffer::default()));
-        let live_registry = Arc::new(Mutex::new(LiveRegistryState::default()));
+        let shared = SharedVmState::default();
         let mut slot: Option<VmSession> = None;
         let request = |slot: &mut Option<VmSession>| -> JsonValue {
-            let session = ensure_session(
-                slot,
-                &notebook,
-                Some("pl"),
-                None,
-                &console_log,
-                &live_registry,
-            )
-            .expect("session");
+            let session =
+                ensure_session(slot, &notebook, Some("pl"), None, &shared).expect("session");
             gym_weights(session)
         };
         let weights = request(&mut slot);
@@ -6044,15 +6575,8 @@ mod tests {
 
         // The next VM (the app started again) reads what the plugin saved.
         drop(slot.take());
-        let session = ensure_session(
-            &mut slot,
-            &notebook,
-            Some("pl"),
-            None,
-            &console_log,
-            &live_registry,
-        )
-        .expect("session");
+        let session =
+            ensure_session(&mut slot, &notebook, Some("pl"), None, &shared).expect("session");
         let read = session.eval_console(r#"return brulion.setting("ulubione")"#, None);
         assert!(read.ok, "{:?}", read.error);
         assert_eq!(read.value, json!("zażółć"));
@@ -6610,16 +7134,13 @@ mod tests {
         let on = switches(&[(PAGE_ID, true)]);
 
         let mut slot: Option<VmSession> = None;
-        let console_log = Arc::new(Mutex::new(ConsoleLogBuffer::default()));
-        let live_registry = Arc::new(Mutex::new(LiveRegistryState::default()));
-        let title = |slot: &mut Option<VmSession>,
-                     locale: Option<&str>,
-                     map: Option<&EnabledMap>| {
-            let session = ensure_session(slot, &root, locale, map, &console_log, &live_registry)
-                .expect("session");
-            let _ = session.list_dto();
-            session.render_view(PAGE_ID, Some("main"), None).title
-        };
+        let shared = SharedVmState::default();
+        let title =
+            |slot: &mut Option<VmSession>, locale: Option<&str>, map: Option<&EnabledMap>| {
+                let session = ensure_session(slot, &root, locale, map, &shared).expect("session");
+                let _ = session.list_dto();
+                session.render_view(PAGE_ID, Some("main"), None).title
+            };
 
         // Each request — a list, a render — finds the session as the last one left it: the
         // page's own counter goes on instead of starting over with freshly loaded code.
@@ -6639,26 +7160,11 @@ mod tests {
 
         // Switched off: unloaded with the very request that says so.
         let off = switches(&[(PAGE_ID, false)]);
-        let session = ensure_session(
-            &mut slot,
-            &root,
-            Some("pl"),
-            Some(&off),
-            &console_log,
-            &live_registry,
-        )
-        .expect("session");
+        let session =
+            ensure_session(&mut slot, &root, Some("pl"), Some(&off), &shared).expect("session");
         assert!(!is_loaded(session, PAGE_ID));
         // A new language makes a new session; the switches go with it.
-        let session = ensure_session(
-            &mut slot,
-            &root,
-            Some("en"),
-            None,
-            &console_log,
-            &live_registry,
-        )
-        .expect("session");
+        let session = ensure_session(&mut slot, &root, Some("en"), None, &shared).expect("session");
         assert_eq!(session.locale, "en");
         assert!(!is_loaded(session, PAGE_ID));
         assert_eq!(listed(&session.list_dto(), PAGE_ID).state, "off");
@@ -6836,6 +7342,200 @@ mod tests {
             !shell_overlay["themeVars"].as_object().unwrap().is_empty(),
             "AppShell overlay should include host-pushed themeVars: {shell_overlay}"
         );
+    }
+
+    /// Answers a command's questions as a user could, until it has ended.
+    fn finish_with_answers(
+        session: &mut VmSession,
+        mut result: ExtCommandResultDto,
+    ) -> ExtCommandResultDto {
+        for _ in 0..10 {
+            let Some(q) = result.question.take() else {
+                return result;
+            };
+            let answer = match q.kind.as_str() {
+                "choose" => json!(q.options[0]),
+                "ask" => json!("przysiad"),
+                _ => JsonValue::Object(
+                    q.fields
+                        .iter()
+                        .map(|f| {
+                            let value = if f.kind == "number" {
+                                json!(20.0)
+                            } else {
+                                json!("codziennie")
+                            };
+                            (f.key.clone(), value)
+                        })
+                        .collect(),
+                ),
+            };
+            result = session.answer_suspended_question(q.serial, q.is_wasm, false, Some(&answer));
+        }
+        panic!("the command asks for ever");
+    }
+
+    #[test]
+    fn every_command_the_shell_lists_of_a_builtin_runs_in_the_vm() {
+        let dir = tempdir().expect("temp vault");
+        let today = brulion_dates::iso_date(
+            jiff::tz::TimeZone::system()
+                .to_datetime(jiff::Timestamp::now())
+                .date(),
+        );
+        fs::create_dir_all(dir.path().join("journals")).expect("journals");
+        fs::write(
+            dir.path().join("Trening A.md"),
+            "---\ntags: [plan-treningowy]\n---\n- [[Przysiad ze sztangą]] 3x5 80kg\n",
+        )
+        .expect("plan");
+        fs::write(
+            dir.path().join(format!("journals/{today}.md")),
+            "- [ ] Czytanie 20 min #nawyk\n",
+        )
+        .expect("journal");
+        let mut backend = AppBackend::with_paths(None, Some(dir.path().to_path_buf()), None);
+        let listed_by_shell = backend
+            .dispatch("extensions.list", json!({}))
+            .expect("extensions.list");
+        let mut session = VmSession::open(&dir.path().to_string_lossy(), "pl").expect("session");
+        let vm = session.list_dto();
+        let mut ran = 0;
+        for ext in listed_by_shell["extensions"].as_array().expect("a list") {
+            let id = ext["id"].as_str().expect("id");
+            let offered: Vec<(String, String)> = ext["commands"]
+                .as_array()
+                .expect("commands")
+                .iter()
+                .map(|c| {
+                    let text = |k: &str| c[k].as_str().unwrap_or_default().to_owned();
+                    (text("id"), text("title"))
+                })
+                .collect();
+            let of_vm: Vec<(String, String)> = listed(&vm, id)
+                .commands
+                .iter()
+                .map(|c| (c.id.clone(), c.label.clone()))
+                .collect();
+            assert_eq!(offered, of_vm, "{id}");
+            for (command, _) in offered {
+                let first = session.run_command(id, &command, None);
+                let done = finish_with_answers(&mut session, first);
+                assert!(done.ok, "{id}/{command}: {:?}", done.error);
+                ran += 1;
+            }
+        }
+        assert!(ran >= 5, "{ran} commands");
+    }
+
+    #[test]
+    fn live_code_is_listed_offered_and_taken_out_by_its_row() {
+        let dir = tempdir().expect("temp vault");
+        let rel = "Licznik słów.md";
+        let page_id = "page:Licznik słów.md";
+        fs::write(
+            dir.path().join(rel),
+            page_source("ze strony").replace(
+                "end)\n```\n",
+                "end)\nbrulion.command('licz', function() return 'strona' end)\n```\n",
+            ),
+        )
+        .expect("page");
+        approve(dir.path(), rel);
+        let mut backend = AppBackend::with_paths(None, Some(dir.path().to_path_buf()), None);
+        backend
+            .dispatch(
+                "extensions.toggle",
+                json!({ "id": page_id, "enabled": true }),
+            )
+            .expect("toggle");
+        let mut session = VmSession::open_with(
+            &dir.path().to_string_lossy(),
+            "pl",
+            switches(&[(page_id, true)]),
+        )
+        .expect("session");
+        let mut told = |session: &VmSession| -> JsonValue {
+            backend.update_host_extension_overlay(Some(session.collect_host_overlay(false)));
+            backend
+                .dispatch("extensions.list", json!({}))
+                .expect("extensions.list")["overlay"]
+                .clone()
+        };
+        let commands = |overlay: &JsonValue| -> Vec<String> {
+            overlay["commands"]
+                .as_array()
+                .expect("commands")
+                .iter()
+                .map(|c| {
+                    format!(
+                        "{} | {} | {}",
+                        c["extension"].as_str().unwrap_or_default(),
+                        c["extensionTitle"].as_str().unwrap_or_default(),
+                        c["label"].as_str().unwrap_or_default()
+                    )
+                })
+                .collect()
+        };
+        assert_eq!(
+            commands(&told(&session)),
+            ["page:Licznik słów.md | Licznik słów | licz"]
+        );
+        assert!(listed(&session.list_dto(), page_id).live.is_none());
+
+        // New live code: a row of its own, its command and labelled view offered at once.
+        let spec = |id: &str, label: &str, says: &str| LiveExtensionSnapshot {
+            id: id.to_owned(),
+            title: "Na\nżywo".to_owned(),
+            source: format!(
+                "brulion.command('licz', function() return '{says}' end, {{ label = '{label}' }})\n\
+                 brulion.view('panel', function() return {{ brulion.ui.heading('x') }} end, {{}}, {{ label = 'Panel \\u{{202e}}na żywo' }})"
+            ),
+            permissions: vec!["write".to_owned()],
+            who: "Claude".to_owned(),
+        };
+        assert!(
+            session
+                .load_live_extension(spec("nowe", "Policz\\nto", "nowe"), false)
+                .result
+                .ok
+        );
+        let row = listed(&session.list_dto(), "nowe").clone();
+        assert_eq!(row.live.as_deref(), Some("Claude"));
+        assert!(row.path.is_none() && row.enabled);
+        let overlay = told(&session);
+        assert_eq!(overlay["live"], json!(["nowe"]));
+        assert_eq!(
+            commands(&overlay),
+            [
+                "nowe | Na żywo | Policz to",
+                "page:Licznik słów.md | Licznik słów | licz"
+            ]
+        );
+        assert!(
+            overlay["destinations"]
+                .as_array()
+                .is_some_and(|d| d.iter().any(|d| d["label"] == "Panel na żywo")),
+            "{overlay}"
+        );
+        assert!(session.unload_live_extension("nowe", false).0.unloaded);
+        assert_eq!(commands(&told(&session)).len(), 1);
+        assert!(!session.unload_live_extension("nowe", false).0.unloaded);
+
+        // Live code over the page of the same name: the page's row runs it, and gives it back.
+        let loaded = session.load_live_extension(spec("licznik-slow", "Licz", "żywe"), false);
+        assert!(loaded.result.ok && loaded.result.replaced);
+        assert_eq!(loaded.result.commands, ["licz"]);
+        assert_eq!(
+            listed(&session.list_dto(), page_id).live.as_deref(),
+            Some("Claude")
+        );
+        assert_eq!(told(&session)["live"], json!([page_id]));
+        let ran = |session: &mut VmSession| session.run_command(page_id, "licz", None).output;
+        assert_eq!(ran(&mut session), "żywe");
+        assert!(session.unload_live_extension(page_id, false).0.unloaded);
+        assert_eq!(ran(&mut session), "strona");
+        assert!(listed(&session.list_dto(), page_id).live.is_none());
     }
 
     #[test]

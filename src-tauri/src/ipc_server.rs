@@ -3433,6 +3433,70 @@ pub fn format_commands_response(raw: &serde_json::Value) -> serde_json::Value {
     })
 }
 
+/// The palette's commands and views of extensions, from `extensions.list`: a command as
+/// `ext.<extension>.<name>`, a view as `extview.<extension>.<name>` (docs/EXTENSIONS.md
+/// "Commands", "Views"). Only what may run is there: a built-in or an extension of the notebook
+/// that is switched on, and approved in the version on disk, or one loaded with `app load`.
+fn extension_palette_entries(list: &serde_json::Value) -> Vec<serde_json::Value> {
+    let text = |v: &serde_json::Value, key: &str| -> String {
+        v.get(key)
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let items = |v: &serde_json::Value, key: &str| -> Vec<serde_json::Value> {
+        v.get(key)
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let entry = |kind: &str, extension: &str, name: &str, title: &str, subtitle: &str| {
+        let target = if kind == "ext" { "commandId" } else { "viewId" };
+        serde_json::json!({
+            "id": format!("{kind}.{extension}.{name}"),
+            "title": title,
+            "subtitle": subtitle,
+            "shortcut": "",
+            "enabled": true,
+            "group": "extensions",
+            "extensionId": extension,
+            target: name,
+        })
+    };
+    let mut out = Vec::new();
+    for ext in items(list, "extensions") {
+        let flag = |key: &str| ext.get(key).and_then(serde_json::Value::as_bool) == Some(true);
+        if !flag("builtIn") || !flag("enabled") {
+            continue;
+        }
+        for command in items(&ext, "commands") {
+            out.push(entry(
+                "ext",
+                &text(&ext, "id"),
+                &text(&command, "id"),
+                &text(&command, "title"),
+                &text(&ext, "name"),
+            ));
+        }
+    }
+    let overlay = list.get("overlay").unwrap_or(&serde_json::Value::Null);
+    for (kind, key, name) in [
+        ("ext", "commands", "commandId"),
+        ("extview", "destinations", "viewId"),
+    ] {
+        for item in items(overlay, key) {
+            out.push(entry(
+                kind,
+                &text(&item, "extension"),
+                &text(&item, name),
+                &text(&item, "label"),
+                &text(&item, "extensionTitle"),
+            ));
+        }
+    }
+    out
+}
+
 /// Maps a CLI setting key (including Qt aliases and snake_case) to its canonical
 /// `AppSettingsPatch` camelCase field name.
 pub fn canonical_setting_key(raw: &str) -> Option<&'static str> {
@@ -5345,7 +5409,13 @@ fn dispatch_sync_method<R: Runtime>(
         "commands" => {
             let raw = dispatch_backend_rpc(app, "commands.list", serde_json::json!({}))
                 .map_err(MethodFailure::from)?;
-            Ok(format_commands_response(&raw))
+            let extensions = dispatch_backend_rpc(app, "extensions.list", serde_json::json!({}))
+                .map_err(MethodFailure::from)?;
+            let mut out = format_commands_response(&raw);
+            if let Some(entries) = out["commands"].as_array_mut() {
+                entries.extend(extension_palette_entries(&extensions));
+            }
+            Ok(out)
         }
 
         "command" => {
@@ -5367,6 +5437,43 @@ fn dispatch_sync_method<R: Runtime>(
                 .and_then(serde_json::Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
+
+            // A command or a view of an extension: the window runs it as its palette does, with
+            // the questions it asks (and refuses it in Restricted Mode).
+            if raw_id.starts_with("ext.") || raw_id.starts_with("extview.") {
+                let list = dispatch_backend_rpc(app, "extensions.list", serde_json::json!({}))
+                    .map_err(MethodFailure::from)?;
+                let Some(entry) = extension_palette_entries(&list)
+                    .into_iter()
+                    .find(|e| e["id"] == raw_id)
+                else {
+                    return Err(MethodFailure::new(
+                        control_error::NOT_FOUND,
+                        format!("No extension offers `{raw_id}` now (see `app commands`)"),
+                    ));
+                };
+                let _ = app.emit(
+                    IPC_ACTION_EVENT,
+                    serde_json::json!({
+                        "action": "extension",
+                        "id": raw_id,
+                        "params": {
+                            "extensionId": entry["extensionId"],
+                            "commandId": entry["commandId"],
+                            "viewId": entry["viewId"],
+                        },
+                    }),
+                );
+                return Ok(serde_json::json!({
+                    "ok": true,
+                    "id": raw_id,
+                    "commandId": raw_id,
+                    "uiOnly": true,
+                    "route": serde_json::Value::Null,
+                    "message": serde_json::Value::Null,
+                    "navigate": serde_json::Value::Null,
+                }));
+            }
 
             // PR #913 vault-jailed desktop image actions (`vault-copy-image` / `vault-reveal-image`).
             if let Some((img_cmd, rel_path_opt)) = parse_ipc_image_command(raw_id, raw_arg) {
@@ -8923,6 +9030,57 @@ done
         assert!(!bad_slot.ok);
         assert_eq!(bad_slot.code, control_error::BAD_PARAMS);
 
+        // The window's list has it (it asks after the `extensions.changed` the load emitted), the
+        // palette's commands too, and one of them goes to the window to run.
+        let overlay = {
+            let state = stage.handle.state::<Mutex<AppBackend>>();
+            let mut backend = state.lock().unwrap();
+            backend
+                .dispatch("extensions.list", serde_json::json!({}))
+                .unwrap()["overlay"]
+                .clone()
+        };
+        assert_eq!(overlay["live"], serde_json::json!(["licznik-live"]));
+        assert_eq!(overlay["commands"][0]["commandId"], "policz");
+        assert_eq!(overlay["contributions"][0]["id"], "btn-zolc");
+        let palette = stage.call("commands", serde_json::json!({}));
+        let entry = |id: &str| -> Option<serde_json::Value> {
+            palette.result["commands"]
+                .as_array()?
+                .iter()
+                .find(|c| c["id"] == id)
+                .cloned()
+        };
+        let command = entry("ext.licznik-live.policz").expect("the live command");
+        assert_eq!(command["subtitle"], "Licznik Żółć");
+        assert!(entry("extview.licznik-live.panel").is_some());
+        assert!(entry("ext.silownia.start").is_some());
+        assert!(entry("ext.silownia.log-workout").is_none());
+        let asked = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
+        let sink = Arc::clone(&asked);
+        tauri::Listener::listen_any(&stage._app, IPC_ACTION_EVENT, move |event| {
+            sink.lock()
+                .unwrap()
+                .push(serde_json::from_str(event.payload()).unwrap());
+        });
+        let ran = stage.call(
+            "command",
+            serde_json::json!({ "id": "ext.licznik-live.policz" }),
+        );
+        assert!(ran.ok, "{} {}", ran.code, ran.message);
+        assert_eq!(
+            asked.lock().unwrap()[0]["params"],
+            serde_json::json!({
+                "extensionId": "licznik-live", "commandId": "policz", "viewId": null
+            })
+        );
+        let unknown = stage.call(
+            "command",
+            serde_json::json!({ "id": "ext.licznik-live.nic" }),
+        );
+        assert!(!unknown.ok);
+        assert_eq!(unknown.code, control_error::NOT_FOUND);
+
         // 5. Loading invalid Luau returns `ok: false` with `error` & `line`, keeping previous version intact.
         let broken = stage.call(
             "load",
@@ -8956,6 +9114,12 @@ done
         let unloaded = stage.call("unload", serde_json::json!({ "id": "licznik-live" }));
         assert!(unloaded.ok, "{} {}", unloaded.code, unloaded.message);
         assert_eq!(unloaded.result["unloaded"], true);
+
+        let gone = stage.call(
+            "command",
+            serde_json::json!({ "id": "ext.licznik-live.policz" }),
+        );
+        assert_eq!(gone.code, control_error::NOT_FOUND);
 
         let missing = stage.call("unload", serde_json::json!({ "id": "licznik-live" }));
         assert!(!missing.ok);

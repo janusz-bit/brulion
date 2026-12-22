@@ -1420,6 +1420,16 @@ impl AppShell {
             .collect()
     }
 
+    /// Whether the extension `id` of `extensions.list` is switched on for the open notebook.
+    pub fn is_extension_enabled(&self, id: &str) -> bool {
+        is_extension_enabled_for_vault(
+            &self.extension_enabled,
+            self.open.as_ref().map(|o| o.vault.root_path()),
+            id,
+            self.open.as_ref().map(|o| &o.index),
+        )
+    }
+
     /// Restore persisted per-extension enabled/disabled overrides (e.g. from a browser WASM
     /// snapshot or native `shell-state.json`).
     pub fn restore_extension_enabled(&mut self, map: BTreeMap<String, bool>) {
