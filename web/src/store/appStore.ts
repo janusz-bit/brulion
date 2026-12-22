@@ -218,6 +218,7 @@ import {
   type QuickCaptureResult,
   type RecentVault,
   type ReplaceApplyResult,
+  type ReplaceUndoResult,
   type ReplacePreviewResult,
   type RpcParams,
   type SavedSearchDto,
@@ -1581,6 +1582,11 @@ export interface AppState {
   toggleDocsVault: () => Promise<void>;
   previewReplace: (params: RpcParams<'replace.preview'>) => Promise<ReplacePreviewResult>;
   applyReplace: (params: RpcParams<'replace.apply'>) => Promise<ReplaceApplyResult | null>;
+  /**
+   * Puts back what `replace.apply` wrote (its `undoToken`), in the pages that still hold it.
+   * Fails with `not_found` when another replace or another notebook came since.
+   */
+  undoReplace: (token: string) => Promise<ReplaceUndoResult | null>;
   loadAttachments: (kind?: AttachmentFilterKind, query?: string) => Promise<void>;
   loadLockStatus: () => Promise<void>;
   lockVault: () => Promise<void>;
@@ -2104,6 +2110,11 @@ let coreRefreshQueuedResolve: (() => void) | null = null;
  * invalidate every ticket, so an answer for the notebook that was left never lands in the next.
  */
 const macrosGuard = createLatestWins();
+/**
+ * The list of sync conflicts' order of answers, kept as the macros' one: only the newest reading
+ * sets the list, and none for a notebook that was left.
+ */
+const conflictsGuard = createLatestWins();
 const disabledTabsReconcileGuard = createLatestWins();
 let disabledTabsReconcileInFlight: Promise<void> | null = null;
 
@@ -2293,6 +2304,29 @@ function consumeOwnEditorVaultEvent(vaultPath: string, reason: string): boolean 
 
 async function flushActiveEditorBeforeQuit(): Promise<void> {
   await settleWithin(flushActiveEdits(), 500);
+}
+
+/**
+ * Text typed and not saved yet goes into its note first: a replace, its preview and its undo work
+ * on the files, and a file saved in between is one they leave alone.
+ */
+async function saveOpenEditors(): Promise<void> {
+  await settleWithin(flushActiveEdits(), 3000);
+}
+
+/** Reads the conflicts again and, when others are there now, the notifications that name them. */
+async function followConflicts(get: () => AppState): Promise<void> {
+  const ids = () =>
+    get()
+      .conflicts.map((entry) => entry.id)
+      .join('\n');
+  const before = ids();
+  try {
+    await get().loadConflicts();
+    if (ids() !== before) await get().loadNotifications();
+  } catch {
+    // The next change, a sync or the opened list of conflicts reads them again.
+  }
 }
 
 function nextWidgetRevisionPatch(state: {
@@ -2628,6 +2662,7 @@ function locksEveryEncryptedNote(_pageId: string, encrypted: boolean): boolean {
 function createVaultScopedResetState() {
   // The list below is emptied: an answer still on its way is for the notebook that is left.
   macrosGuard.invalidate();
+  conflictsGuard.invalidate();
   return {
     activePageId: null as string | null,
     activeFilePath: null as string | null,
@@ -2789,6 +2824,7 @@ async function hydrateBootstrapData(args: {
   const tasksTicket = tasksLoadGuard.watch();
   const attachmentsTicket = attachmentsLoadGuard.watch();
   const calendarTicket = calendarLoadGuard.watch();
+  const conflictsTicket = conflictsGuard.watch();
   const initialCalRange = currentMonthRange();
 
   // In the order the views are likely to be wanted: the shell answers one call at a time.
@@ -2912,7 +2948,9 @@ async function hydrateBootstrapData(args: {
         flashcardsReviewedToday: res.reviewedToday,
       });
     }),
-    settle(client.call('conflicts.list', {}), (res) => set({ conflicts: res.conflicts })),
+    settle(client.call('conflicts.list', {}), (res) => {
+      if (conflictsTicket.isCurrent()) set({ conflicts: res.conflicts });
+    }),
     settle(client.call('canvas.read', { canvasId: 'canvas-main' }), (res) => {
       if (canvasTicket.isCurrent()) set({ activeCanvas: res });
     }),
@@ -2942,6 +2980,7 @@ async function reloadVaultSecondaryData(
   // Reading `canvas-main` of the notebook just opened supersedes any board read or save still on
   // its way from the previous notebook; a board read or save started after this one wins.
   const canvasTicket = canvasLoadGuard.begin();
+  const conflictsTicket = conflictsGuard.begin();
   set({ canvasRequestedId: null });
   const [
     cmdList,
@@ -3001,7 +3040,7 @@ async function reloadVaultSecondaryData(
           ),
         }
       : {}),
-    ...(conflictsRes ? { conflicts: conflictsRes.conflicts } : {}),
+    ...(conflictsRes && conflictsTicket.isCurrent() ? { conflicts: conflictsRes.conflicts } : {}),
     ...(extensionsRes
       ? {
           extensions: extensionsRes.extensions,
@@ -3613,19 +3652,10 @@ export const useAppStore = create<AppState>((set, get) => ({
           case 'sync.status': {
             const normalized = normalizeSyncStatus(event.status);
             set({ syncStatus: normalized });
-            if (normalized.conflictCount === 0 && get().conflicts.length > 0) {
-              void client
-                .call('conflicts.list', {})
-                .then((res) => {
-                  if (get().client !== client) return;
-                  set((state) => ({
-                    conflicts: res.conflicts,
-                    ...(res.conflicts.length === 0
-                      ? { syncStatus: normalizeSyncStatus(state.syncStatus, 0) }
-                      : {}),
-                  }));
-                })
-                .catch(() => {});
+            // The shell tells the status when a conflict copy appeared, changed or went (a sync
+            // wrote it while the app runs): the banner's list and the bell follow it.
+            if (normalized.conflictCount > 0 || get().conflicts.length > 0) {
+              void followConflicts(get);
             }
             break;
           }
@@ -3657,6 +3687,10 @@ export const useAppStore = create<AppState>((set, get) => ({
                 break;
               }
               void get().refreshCoreData();
+              // A new conflict copy comes with its own `sync.status`, so that a changed note
+              // costs no reading of the conflicts. The ones shown are read again: the change may
+              // be of their files.
+              if (get().conflicts.length > 0) void followConflicts(get);
             }
             break;
           }
@@ -4127,6 +4161,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     bootstrapGuard.invalidate();
     aiConfigLoadGuard.invalidate();
     macrosGuard.invalidate();
+    conflictsGuard.invalidate();
     docsVaultTransitionInFlight = false;
     cleanupActiveAcpThreadStream();
     resetCoreRefreshCoordination();
@@ -7815,7 +7850,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   loadConflicts: async () => {
     const { client } = get();
     if (!client) return;
+    const ticket = conflictsGuard.begin();
     const res = await client.call('conflicts.list', {});
+    if (!ticket.isCurrent()) return;
     set((state) => ({
       conflicts: res.conflicts,
       ...(res.conflicts.length === 0
@@ -7833,14 +7870,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       choice,
       ...(mergedContent !== undefined ? { mergedContent } : {}),
     });
+    const ticket = conflictsGuard.begin();
     const [list, rawStatus] = await Promise.all([
       client.call('conflicts.list', {}),
       client.call('sync.status', {}),
     ]);
     const normalizedStatus = normalizeSyncStatus(rawStatus, list.conflicts.length);
     set((state) => ({
-      conflicts: list.conflicts,
-      syncStatus: normalizedStatus,
+      ...(ticket.isCurrent() ? { conflicts: list.conflicts, syncStatus: normalizedStatus } : {}),
       ...(state.splitPageId === conflictId ? { splitPageId: null, splitPage: null } : {}),
       stackedPages: state.stackedPages.filter((card) => card.id !== conflictId),
       historyBack: state.historyBack.filter(
@@ -8388,13 +8425,24 @@ export const useAppStore = create<AppState>((set, get) => ({
   previewReplace: async (params) => {
     const { client } = get();
     if (!client) return { totalMatches: 0, files: [] };
+    await saveOpenEditors();
     return client.call('replace.preview', params);
   },
 
   applyReplace: async (params) => {
     const { client } = get();
     if (!client) return null;
+    await saveOpenEditors();
     const res = await client.call('replace.apply', params);
+    await get().refreshCoreData();
+    return res;
+  },
+
+  undoReplace: async (token) => {
+    const { client } = get();
+    if (!client) return null;
+    await saveOpenEditors();
+    const res = await client.call('replace.undo', { token });
     await get().refreshCoreData();
     return res;
   },

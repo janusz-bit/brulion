@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { flushSync } from 'react-dom';
 import { useI18n } from '@/i18n/useI18n';
 import { normalizeRpcError, rpcConflictOf } from '@/rpc';
+import { FLUSH_ACTIVE_EDIT_EVENT, type FlushActiveEditDetail } from '@/shell/draftFlush';
 import { useAppStore } from '@/store/appStore';
 import { mergeSourceDraft } from './PageView';
 
@@ -196,6 +197,15 @@ export function JournalDaySource({ pageId, heading, revision }: JournalDaySource
       mountedRef.current = false;
       void save();
     };
+  }, [save]);
+
+  // Somebody needs what is typed in its file now (`flushActiveEdits`).
+  useEffect(() => {
+    const flush = (event: Event) => {
+      (event as CustomEvent<FlushActiveEditDetail>).detail?.promises?.push(save());
+    };
+    window.addEventListener(FLUSH_ACTIVE_EDIT_EVENT, flush);
+    return () => window.removeEventListener(FLUSH_ACTIVE_EDIT_EVENT, flush);
   }, [save]);
 
   // As tall as the text wraps to at this width (the stream scrolls, not each day's editor).

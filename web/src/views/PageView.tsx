@@ -77,6 +77,7 @@ import {
 import { resolveNoteAssetUrl } from '@/shell/assetUrls';
 import { isFlashcardDeckPage, ReadOnlyTaskChips, taskDisplayText } from '@/shell/BlockItem';
 import { BlockOutliner, type BlockOutlinerImageHandle } from '@/shell/BlockOutliner';
+import { FLUSH_ACTIVE_EDIT_EVENT, type FlushActiveEditDetail } from '@/shell/draftFlush';
 import { FindBar } from '@/shell/FindBar';
 import { foldText } from '@/shell/fuzzy';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
@@ -1153,6 +1154,17 @@ export function PageView({
     },
     [cancelSourceDebounce, persistSourceContent],
   );
+
+  // Somebody needs what is typed in its file now (`flushActiveEdits`: a replace in the whole
+  // notebook or its undo, the app quitting), before the autosave would write it.
+  useEffect(() => {
+    const flush = (event: Event) => {
+      const saves = (event as CustomEvent<FlushActiveEditDetail>).detail?.promises;
+      saves?.push(flushSourceSave({ markSaved: false }));
+    };
+    window.addEventListener(FLUSH_ACTIVE_EDIT_EVENT, flush);
+    return () => window.removeEventListener(FLUSH_ACTIVE_EDIT_EVENT, flush);
+  }, [flushSourceSave]);
 
   // Inline property editor state
   const [addingProp, setAddingProp] = useState(false);

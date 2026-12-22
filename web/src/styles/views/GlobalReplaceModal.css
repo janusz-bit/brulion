@@ -175,6 +175,25 @@
   align-items: center;
   gap: var(--brulion-space-2);
 }
+.replace-confirm__body {
+  display: grid;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-3) var(--brulion-space-4) var(--brulion-space-4);
+  max-width: 460px;
+}
+.replace-confirm__body p {
+  margin: 0;
+}
+/* The words typed can be long, or one word without a break. */
+.replace-confirm__texts {
+  max-height: 9em;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.replace-confirm__note {
+  color: var(--brulion-fg-muted);
+  font-size: var(--brulion-text-label);
+}
 
 :root[data-mobile-shell='true'] .replace-file-card__head,
 :root[data-mobile-shell='true'] .replace-file-card__left {

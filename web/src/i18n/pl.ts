@@ -852,6 +852,17 @@ export const pl = {
   replaceNoMatches: 'Brak dopasowań dla „{query}”',
   replaceApplyButton: 'Zamień wszystkie',
   replaceAppliedToast: 'Zamieniono {occurrences} na {pages}',
+  replaceConfirmTitle: 'Zamienić w całym brulionie?',
+  replaceConfirmCounts: 'Zamiana obejmie {occurrences} na {pages}.',
+  replaceConfirmWith: '„{find}” zmieni się w „{replace}”.',
+  replaceConfirmRemove: '„{find}” zostanie usunięte.',
+  replaceConfirmUndo: 'Możesz to cofnąć przyciskiem „Cofnij” w komunikacie, który się potem pojawi.',
+  replaceLeftChangedToast: 'Pominięto, zmienione od czasu podglądu: {names}',
+  replaceFailedToast: 'Nie udało się zmienić: {names}',
+  replaceUndoneToast: 'Cofnięto na {pages}',
+  replaceUndoLeftToast: 'Nie cofnięto, zmienione po zamianie: {names}',
+  replaceUndoGone: 'Tej zamiany nie można już cofnąć',
+  replaceNamesMore: '{names} i jeszcze {count}',
   replaceOpenFromSearch: 'Szukaj i zamień',
 
   // Attachments / Media & PDF Gallery

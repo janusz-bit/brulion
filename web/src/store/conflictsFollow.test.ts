@@ -1,0 +1,200 @@
+import { act, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  BrulionClient,
+  createMockTransport,
+  type ConflictEntry,
+  type RpcResult,
+  type RpcTransport,
+  type ShellEvent,
+} from '@/rpc';
+import { useAppStore } from '@/store/appStore';
+
+/**
+ * A conflict copy that a sync writes while the app runs is announced without a sync of ours: the
+ * shell tells `vault.changed` and then `sync.status`, and the banner's list and the bell follow.
+ * A changed note alone reads no conflicts (a notebook may hold ten thousand), and an answer for
+ * the notebook that was left is never shown in the next one.
+ */
+
+const PRISTINE = useAppStore.getState();
+
+function conflict(path: string, localContent = 'Wersja z komputera\n'): ConflictEntry {
+  return {
+    id: path.replace('.md', '.sync-conflict-20261222-101500-ABCDEFG.md'),
+    path,
+    localUpdatedAt: '10:15',
+    remoteUpdatedAt: '10:20',
+    localPreview: localContent,
+    remotePreview: 'Wersja z telefonu\n',
+    localContent,
+    remoteContent: 'Wersja z telefonu\n',
+    hunks: [],
+  } as unknown as ConflictEntry;
+}
+
+/** A notebook on disk beside the shell: conflicts appear in it and the shell tells it. */
+function notebook() {
+  const base = createMockTransport();
+  let conflicts: ConflictEntry[] = [];
+  const listeners = new Set<(event: ShellEvent) => void>();
+  const calls: string[] = [];
+  let holdNext = false;
+  const held: Array<() => void> = [];
+  const status = () => ({
+    state: conflicts.length > 0 ? ('conflict' as const) : ('local' as const),
+    provider: 'Local',
+    lastSyncedAt: '',
+    conflictCount: conflicts.length,
+  });
+  const transport: RpcTransport = {
+    kind: 'mock',
+    call: ((method: string, params: never) => {
+      calls.push(method);
+      if (method === 'conflicts.list') {
+        const answer = { conflicts: [...conflicts] };
+        if (holdNext) {
+          holdNext = false;
+          return new Promise((resolve) => held.push(() => resolve(answer)));
+        }
+        return Promise.resolve(answer);
+      }
+      if (method === 'sync.status') return Promise.resolve(status());
+      if (method === 'notifications.list') {
+        const items = conflicts.map((c) => ({
+          id: `notif-conflict-${c.id}`,
+          kind: 'sync',
+          title: `Konflikt synchronizacji: ${c.path}`,
+          body: c.id,
+          timestamp: '10:20',
+          read: false,
+        }));
+        return Promise.resolve({
+          items,
+          unreadCount: items.length,
+        } as unknown as RpcResult<'notifications.list'>);
+      }
+      return base.call(method as never, params);
+    }) as RpcTransport['call'],
+    subscribe: (listener) => {
+      listeners.add(listener);
+      const off = base.subscribe(listener);
+      return () => {
+        listeners.delete(listener);
+        off();
+      };
+    },
+  };
+  const emit = (event: ShellEvent) => listeners.forEach((listener) => listener(event));
+  const changed = () =>
+    emit({ type: 'vault.changed', vaultPath: useAppStore.getState().vaultPath, reason: 'pages' });
+  return {
+    client: new BrulionClient(transport),
+    calls,
+    /** Another program changed notes; the shell tells the conflicts only when they are others. */
+    noteChanged: changed,
+    setConflicts(next: ConflictEntry[]) {
+      conflicts = next;
+      changed();
+      emit({ type: 'sync.status', status: status() });
+    },
+    /** Without a word from the shell. */
+    replaceConflicts(next: ConflictEntry[]) {
+      conflicts = next;
+    },
+    holdNextList() {
+      holdNext = true;
+    },
+    release(index: number) {
+      held[index]!();
+    },
+    heldLists: () => held.length,
+  };
+}
+
+const paths = () => useAppStore.getState().conflicts.map((c) => c.path);
+
+afterEach(() => {
+  useAppStore.getState().dispose();
+  useAppStore.setState(PRISTINE, true);
+});
+
+describe('conflicts that appear while the app runs', () => {
+  it('shows a conflict copy written by another program, and takes it away when it goes', async () => {
+    const disk = notebook();
+    await useAppStore.getState().bootstrap(disk.client);
+    await waitFor(() => expect(disk.calls).toContain('conflicts.list'));
+    expect(paths()).toEqual([]);
+
+    disk.setConflicts([conflict('Remont łazienki.md')]);
+    await waitFor(() => expect(paths()).toEqual(['Remont łazienki.md']));
+    expect(useAppStore.getState().syncStatus.conflictCount).toBe(1);
+    await waitFor(() =>
+      expect(useAppStore.getState().notifications.map((n) => n.title)).toEqual([
+        'Konflikt synchronizacji: Remont łazienki.md',
+      ]),
+    );
+    expect(useAppStore.getState().notificationsUnreadCount).toBe(1);
+
+    disk.setConflicts([]);
+    await waitFor(() => expect(paths()).toEqual([]));
+    await waitFor(() => expect(useAppStore.getState().notificationsUnreadCount).toBe(0));
+    expect(useAppStore.getState().syncStatus.state).toBe('local');
+  });
+
+  it('reads no conflicts for a changed note while there are none', async () => {
+    const disk = notebook();
+    await useAppStore.getState().bootstrap(disk.client);
+    await waitFor(() => expect(disk.calls).toContain('conflicts.list'));
+    disk.calls.length = 0;
+    for (let i = 0; i < 5; i += 1) disk.noteChanged();
+    await waitFor(() => expect(disk.calls).toContain('tree.list'));
+    await act(async () => {
+      await useAppStore.getState().refreshCoreData();
+    });
+    expect(disk.calls).not.toContain('conflicts.list');
+  });
+
+  it('reads the conflicts shown again when a note changed: it may be one of theirs', async () => {
+    const disk = notebook();
+    await useAppStore.getState().bootstrap(disk.client);
+    disk.setConflicts([conflict('Plan.md')]);
+    await waitFor(() => expect(paths()).toEqual(['Plan.md']));
+
+    disk.replaceConflicts([conflict('Plan.md', 'Dopisane: źdźbło\n')]);
+    disk.noteChanged();
+    await waitFor(() =>
+      expect(useAppStore.getState().conflicts[0]?.localContent).toBe('Dopisane: źdźbło\n'),
+    );
+  });
+
+  it('keeps the newest of two answers that come in the wrong order', async () => {
+    const disk = notebook();
+    await useAppStore.getState().bootstrap(disk.client);
+    await waitFor(() => expect(disk.calls).toContain('conflicts.list'));
+    disk.holdNextList();
+    disk.setConflicts([conflict('Plan.md')]);
+    await waitFor(() => expect(disk.heldLists()).toBe(1));
+    disk.setConflicts([conflict('Plan.md'), conflict('Żółw.md')]);
+    await waitFor(() => expect(paths()).toEqual(['Plan.md', 'Żółw.md']));
+    await act(async () => disk.release(0));
+    expect(paths()).toEqual(['Plan.md', 'Żółw.md']);
+  });
+
+  it('never shows a late answer for the notebook that was left in the next one', async () => {
+    const disk = notebook();
+    await useAppStore.getState().bootstrap(disk.client);
+    await waitFor(() => expect(disk.calls).toContain('conflicts.list'));
+    disk.holdNextList();
+    disk.setConflicts([conflict('Tajny plan.md')]);
+    await waitFor(() => expect(disk.heldLists()).toBe(1));
+
+    disk.replaceConflicts([]);
+    await act(async () => {
+      await useAppStore.getState().openVault('~/Notatki prywatne');
+    });
+    expect(useAppStore.getState().vaultPath).toBe('~/Notatki prywatne');
+    await act(async () => disk.release(0));
+    expect(paths()).toEqual([]);
+  });
+});
