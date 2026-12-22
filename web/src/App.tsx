@@ -29,7 +29,8 @@ export function App({
 }: AppProps) {
   const bootstrap = useAppStore((s) => s.bootstrap);
   const language = useAppStore((s) => s.language);
-  const settled = useAppStore((s) => s.ready || s.error !== null);
+  // An app that starts locked stays at its lock screen: that is shown in its language too.
+  const settled = useAppStore((s) => s.ready || s.error !== null || s.lockStatus.locked);
   const [initialLanguageReady, setInitialLanguageReady] = useState(
     () => settled && isLanguageLoaded(language),
   );

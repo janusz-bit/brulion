@@ -1083,6 +1083,9 @@ Each file starts the app with a new profile and notebook and stops it at its end
   from the cache (`0 parsed`) and Search finds a note's text; after another program changed one
   note, added one and deleted one while the app was closed, exactly two notes are parsed and
   Search finds both.
+- `locked-start.test.mjs` — an app with a PIN (App Lock) that is started again shows its lock screen
+  in the language chosen before, and a script gets nothing but `state` and `quit`. The unlock itself
+  is tested in the browser edition (`tests/web/wasm-app.e2e.mjs`): no script can enter a PIN here.
 - `dates.test.mjs` — the app runs 14 hours from UTC (`TZ`, Linux and macOS): a reminder is on its
   day of the calendar and is the side panel's next alarm at the wall-clock time written.
 - `journal-days.test.mjs` — a day gone to and written in gets its own file and no other day one;

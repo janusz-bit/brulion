@@ -1067,6 +1067,9 @@ button.chat-fork-chip:hover { text-decoration: underline; }
   .ai-report__actions { flex-direction: column-reverse; }
   .ai-report__actions > :first-child { margin-right: 0; }
   .ai-report__actions .b-btn { width: 100%; min-height: var(--brulion-touch-target); }
+  .ai-report__actions .sp-confirm { width: 100%; }
+  .ai-report__actions .sp-confirm > span { flex: 1 1 100%; }
+  .ai-report__actions .sp-confirm .b-btn { width: auto; flex: 1; }
 
   .acp-target { display: flex; }
   .acp-target__trigger { flex: 1; max-width: none; min-height: var(--brulion-touch-target); }

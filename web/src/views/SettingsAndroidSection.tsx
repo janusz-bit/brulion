@@ -922,7 +922,7 @@ export function SettingsAndroidSection({
             {inboxFailed && confirmInboxDiscard ? (
               <InlineConfirm
                 prompt={inboxFailed.message}
-                confirmLabel={t('androidShareDiscardConfirm')}
+                confirmLabel={t('commonDiscard')}
                 testId="settings-android-widgets-inbox-discard-confirm"
                 confirmTestId="settings-android-widgets-inbox-discard-yes"
                 cancelTestId="settings-android-widgets-inbox-discard-no"
@@ -943,7 +943,7 @@ export function SettingsAndroidSection({
                   data-testid="settings-android-widgets-inbox-discard"
                   onClick={() => setConfirmInboxDiscard(true)}
                 >
-                  {t('androidShareDiscardConfirm')}
+                  {t('commonDiscard')}
                 </Button>
               </div>
             ) : null}

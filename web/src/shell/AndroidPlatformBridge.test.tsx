@@ -572,6 +572,49 @@ describe('AndroidPlatformBridge Docs vault isolation and debounced widget refres
     }
   });
 
+  it('an app that starts locked hides itself and empties the widgets, and takes a share after the unlock', async () => {
+    const taken: string[] = [];
+    const natives = setupAndroidTauriInternals({
+      pendingShare: { text: 'Udostępnione zza blokady: źdźbło', files: [] },
+      native: (command) => {
+        taken.push(command);
+        return undefined;
+      },
+    });
+    const client = createAndroidMockClient();
+    await client.call('lock.configure', { currentPassphrase: 'brulion', newPassphrase: '4829' });
+    await client.call('lock.lock', {});
+    await act(async () => {
+      await useAppStore.getState().bootstrap(client);
+    });
+    const locked = render(<AndroidPlatformBridge />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+      await flushMicrotasks();
+    });
+
+    expect(useAppStore.getState().ready).toBe(false);
+    expect(taken).toContain('plugin:brulion-android|set_secure_window');
+    expect(natives.widgetSnapshots.at(-1)?.locked).toBe(true);
+    expect(natives.widgetSnapshots.at(-1)?.tasks).toEqual([]);
+    // This component goes with the lock screen: what it took would go with it.
+    expect(taken).not.toContain('plugin:brulion-android|take_share_payload');
+    locked.unmount();
+
+    await act(async () => {
+      await useAppStore.getState().unlockVault('4829');
+      await vi.advanceTimersByTimeAsync(600);
+      await flushMicrotasks();
+    });
+    expect(useAppStore.getState().ready).toBe(true);
+    render(<AndroidPlatformBridge />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('android-share-sheet')).toHaveTextContent('źdźbło');
+  });
+
   it('coalesces rapid in-app task, page, and setting edits into one debounced publish_widget_snapshot with Polish diacritics', async () => {
     const natives = setupAndroidTauriInternals();
     const client = createAndroidMockClient();
