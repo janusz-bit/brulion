@@ -205,6 +205,9 @@ interface PictureTarget {
   vaultPath: string | null;
 }
 
+/** How long the bar waits for the focus to come back to a block that was drawn anew. */
+const FOCUS_RETURN_MS = 100;
+
 export function MobileKeyboardBar() {
   const { t } = useI18n();
   const activePage = useAppStore((s) => s.activePage);
@@ -343,18 +346,27 @@ export function MobileKeyboardBar() {
 
     // A field that leaves the page (undo, another view, a note rewritten from outside) sends no
     // `focusout` in every engine: each change of the tree is held against the focus itself.
-    // One frame later, so that a block drawn anew under another id has taken the focus back.
     let focusCheck = 0;
+    let focusReturn = 0;
+    const lostField = () => {
+      const field = editedFieldRef.current;
+      if (!field) return false;
+      const active = document.activeElement;
+      return !(field.isConnected && (active === field || barRef.current?.contains(active)));
+    };
     const followFocus = new MutationObserver(() => {
-      if (!editedFieldRef.current || focusCheck) return;
+      if (!editedFieldRef.current || focusCheck || focusReturn) return;
       focusCheck = window.requestAnimationFrame(() => {
         focusCheck = 0;
-        const field = editedFieldRef.current;
-        if (!field) return;
-        const active = document.activeElement;
-        const inBar = Boolean(barRef.current?.contains(active));
-        if (field.isConnected && (active === field || inBar)) return;
-        evaluateActiveElement(inBar ? null : active);
+        if (!lostField()) return;
+        // A block drawn anew under another id takes the focus back some frames later: the bar
+        // stays for it, and is not drawn anew under the finger.
+        focusReturn = window.setTimeout(() => {
+          focusReturn = 0;
+          if (!lostField()) return;
+          const active = document.activeElement;
+          evaluateActiveElement(barRef.current?.contains(active) ? null : active);
+        }, FOCUS_RETURN_MS);
       });
     });
 
@@ -381,6 +393,7 @@ export function MobileKeyboardBar() {
       window.removeEventListener('brulion:mobile-select-changed', readSelectMode);
       followFocus.disconnect();
       window.cancelAnimationFrame(focusCheck);
+      window.clearTimeout(focusReturn);
       vv?.removeEventListener('resize', syncViewport);
       vv?.removeEventListener('scroll', syncViewport);
     };

@@ -158,6 +158,7 @@ describe('MobileKeyboardBar', () => {
         // The marker is the line's, never the block text's (`- - Kupić` in the note).
         expect(blockInput().value).toBe('Kupić żółty ser ąę');
         await waitFor(() => expect(line()).toMatch(new RegExp(`^${expected}Kupić`)));
+        expect(bar.isConnected).toBe(true); // not drawn anew under the finger
         expect(blockInput().value).toBe('Kupić żółty ser ąę');
         expect(lastSource(calls)).not.toContain('- - ');
         expect(lastSource(calls)).not.toContain('- 1. ');
