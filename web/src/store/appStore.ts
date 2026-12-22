@@ -2720,10 +2720,11 @@ function lockDrawingBoard(state: AppState): Partial<AppState> {
 }
 
 /**
- * The order of the questions about the lock: how many were asked, and which one's answer the
- * store holds for the lock's state and for the count of the open keys.
+ * The order of the questions about the lock: how many were asked; up to which one an answer that
+ * the app is open (`status`), or that keys are (`keys`), is too old to count; and up to which one
+ * an answer "locked" (`unlocked`) or "no keys" (`opened`) is, as the user opened them since.
  */
-const lockOrder = { asked: 0, status: 0, keys: 0 };
+const lockOrder = { asked: 0, status: 0, keys: 0, unlocked: 0, opened: 0 };
 
 /** Numbers a question whose answer goes through `answeredLock`; called as the question is sent. */
 function askLock(): number {
@@ -2731,12 +2732,19 @@ function askLock(): number {
   return lockOrder.asked;
 }
 
+/** What the user did with question `asked` opened the app, or a note's key: see `lockOrder`. */
+function openedLock(part: 'unlocked' | 'opened', asked: number): void {
+  lockOrder[part] = Math.max(lockOrder[part], asked);
+}
+
 /**
  * `lockStatus` after the answer to question `asked`: a whole status, or the count of keys that the
- * encryption calls carry. An answer can arrive long after the shell gave it (with the slowest of
- * the calls it was asked with); one older than what the store holds changes nothing, so a count
- * from before a note was unlocked is never taken for keys that expired. The state and the count
- * are ordered apart: a note unlocked meanwhile does not void what the answer says of the app lock.
+ * encryption calls carry. The shell takes its calls in no fixed order, and an answer can arrive
+ * long after it was given (with the slowest of the calls it was asked with). So a lock, or keys
+ * that are gone, count whatever was answered before them, unless the user opened them since the
+ * question; and from then on no answer still on its way can say that they are open. Any other
+ * answer counts if none to a later question has. The state and the keys are ordered apart: a note
+ * unlocked meanwhile does not void what the answer says of the app lock.
  */
 function answeredLock(
   state: AppState,
@@ -2744,15 +2752,43 @@ function answeredLock(
   answer: LockStatus | { keyringCount: number } | null,
 ): LockStatus {
   let next = state.lockStatus;
-  if (answer && 'locked' in answer && asked > lockOrder.status) {
-    lockOrder.status = asked;
+  if (!answer) return next;
+  if (
+    'locked' in answer &&
+    asked > (answer.locked ? lockOrder.unlocked : lockOrder.status)
+  ) {
+    lockOrder.status = answer.locked ? lockOrder.asked : asked;
     next = { ...answer, keyringCount: next.keyringCount };
   }
-  if (answer && asked > lockOrder.keys) {
-    lockOrder.keys = asked;
+  const noKeys = answer.keyringCount === 0;
+  if (asked > (noKeys ? lockOrder.opened : lockOrder.keys)) {
+    lockOrder.keys = noKeys ? lockOrder.asked : asked;
     next = { ...next, keyringCount: answer.keyringCount };
   }
   return next;
+}
+
+/** Shows a note that was just encrypted, or decrypted for good, and the keys that are open now. */
+async function showConvertedNote(
+  client: BrulionClient,
+  res: EncryptionNoteTransformResult,
+  get: () => AppState,
+  set: StoreSetter,
+): Promise<void> {
+  const { page } = res;
+  if (!res.ok || !page) return;
+  const asked = askLock();
+  const [encStatus, status] = await Promise.all([
+    client.call('encryption.status', { pageId: res.pageId }).catch(() => null),
+    client.call('lock.status', {}).catch(() => null),
+  ]);
+  set((state) => ({
+    activePageId: res.pageId,
+    activePage: page,
+    activePageEncryption: encStatus,
+    lockStatus: answeredLock(state, asked, status),
+  }));
+  await get().refreshCoreData();
 }
 
 /** What a notebook takes with it when the one at `nextVaultPath` (`''`: none) opens. */
@@ -2767,8 +2803,8 @@ function createVaultScopedResetState(nextVaultPath: string) {
   const keysGone = nextVaultPath !== vaultPath;
   if (keysGone) {
     forgetSecretSessionDrafts();
-    lockOrder.status = lockOrder.asked;
-    lockOrder.keys = lockOrder.asked;
+    const { asked } = lockOrder;
+    Object.assign(lockOrder, { status: asked, keys: asked, unlocked: asked, opened: asked });
   }
   return {
     ...CLOSED_DRAWING_BOARD,
@@ -8647,10 +8683,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) {
       return { unlocked: false, retryAfterMs: 0, failedAttempts: 0 };
     }
+    const act = askLock();
     const res = await client.call('lock.unlock', {
       passphrase,
       ...(options?.biometricVerified ? { biometricVerified: true } : {}),
     });
+    if (res.unlocked) openedLock('unlocked', act);
     const asked = askLock();
     const status = await client.call('lock.status', {}).catch(() => null);
     const resume =
@@ -8675,7 +8713,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       const asked = askLock();
       const status = await client.call('lock.configure', params);
+      openedLock('unlocked', asked);
       set((state) => ({ lockStatus: answeredLock(state, asked, status) }));
+      // An answer to a later question came first, and may not know of this change yet.
+      if (asked < lockOrder.status) await get().loadLockStatus();
       return { ok: true };
     } catch (err) {
       const norm = normalizeRpcError(err);
@@ -8690,16 +8731,19 @@ export const useAppStore = create<AppState>((set, get) => ({
       const prevLocked = get().lockStatus.locked;
       const asked = askLock();
       const status = await client.call('lock.activity', { event });
-      set((state) => ({
-        lockStatus: answeredLock(state, asked, status),
-        ...(status.locked && !prevLocked
-          ? {
-              ...scrubLockedNotes(state, locksEveryEncryptedNote, true, 0),
-              ...lockDrawingBoard(state),
-              appLockModalOpen: false,
-            }
-          : {}),
-      }));
+      set((state) => {
+        const lockStatus = answeredLock(state, asked, status);
+        return {
+          lockStatus,
+          ...(lockStatus.locked && !prevLocked
+            ? {
+                ...scrubLockedNotes(state, locksEveryEncryptedNote, true, 0),
+                ...lockDrawingBoard(state),
+                appLockModalOpen: false,
+              }
+            : {}),
+        };
+      });
     } catch {
       // Best-effort idle/background activity reporting; never interrupt user input.
     }
@@ -8727,9 +8771,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   unlockEncryptedNote: async (pageId, password) => {
     const { client } = get();
     if (!client) return { ok: false, keyringCount: 0, error: 'Client not ready' };
-    const asked = askLock();
+    const act = askLock();
     const res = await client.call('encryption.unlockNote', { pageId, password });
+    if (res.ok) openedLock('opened', act);
     if (res.ok && res.page) {
+      const asked = askLock();
       const [outline, richBlocks, statsRes, encStatus] = await Promise.all([
         client.call('page.outline', { pageId }).catch(() => ({ items: [] })),
         client.call('page.richBlocks', { pageId }).catch(() => null),
@@ -8747,7 +8793,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             : state.activePageStats,
         activePageEncryption:
           state.activePageId === pageId ? encStatus : state.activePageEncryption,
-        lockStatus: answeredLock(state, asked, res),
+        lockStatus: answeredLock(state, asked, encStatus ?? res),
       }));
     }
     return res;
@@ -8800,25 +8846,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       return { ok: false, pageId, path: pageId, error: 'Client not ready' };
     }
     try {
+      const act = askLock();
       const res = await client.call('encryption.encryptNote', {
         pageId,
         password,
         ...(hint?.trim() ? { hint: hint.trim() } : {}),
       });
-      if (res.ok && res.page) {
-        const asked = askLock();
-        const [encStatus, status] = await Promise.all([
-          client.call('encryption.status', { pageId: res.pageId }).catch(() => null),
-          client.call('lock.status', {}).catch(() => get().lockStatus),
-        ]);
-        set((state) => ({
-          activePageId: res.pageId,
-          activePage: res.page,
-          activePageEncryption: encStatus,
-          lockStatus: answeredLock(state, asked, status),
-        }));
-        await get().refreshCoreData();
-      }
+      if (res.ok) openedLock('opened', act);
+      await showConvertedNote(client, res, get, set);
       return res;
     } catch (err) {
       const norm = normalizeRpcError(err);
@@ -8833,20 +8868,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     try {
       const res = await client.call('encryption.decryptNotePermanently', { pageId, password });
-      if (res.ok && res.page) {
-        const asked = askLock();
-        const [encStatus, status] = await Promise.all([
-          client.call('encryption.status', { pageId: res.pageId }).catch(() => null),
-          client.call('lock.status', {}).catch(() => get().lockStatus),
-        ]);
-        set((state) => ({
-          activePageId: res.pageId,
-          activePage: res.page,
-          activePageEncryption: encStatus,
-          lockStatus: answeredLock(state, asked, status),
-        }));
-        await get().refreshCoreData();
-      }
+      await showConvertedNote(client, res, get, set);
       return res;
     } catch (err) {
       const norm = normalizeRpcError(err);
@@ -8857,8 +8879,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   encryptInlinePassage: async (params) => {
     const { client } = get();
     if (!client) return null;
+    const act = askLock();
     const res = await client.call('encryption.encryptInline', params);
     if (res.ok) {
+      openedLock('opened', act);
       const asked = askLock();
       const encStatus = await client
         .call('encryption.status', { pageId: params.pageId })
@@ -8877,8 +8901,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   decryptInlinePassage: async (params) => {
     const { client } = get();
     if (!client) return { ok: false, error: 'Client not ready' };
+    const act = askLock();
     const res = await client.call('encryption.decryptInline', params);
     if (res.ok) {
+      openedLock('opened', act);
       const asked = askLock();
       const encStatus = await client
         .call('encryption.status', { pageId: params.pageId })

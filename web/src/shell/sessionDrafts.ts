@@ -449,14 +449,14 @@ export function getDrawingDraft(draftId: string | null | undefined): DrawingDraf
 }
 
 /**
- * Writes a board's unsaved work, stamped with the time of this change. A secret stays one while
- * the drawing goes into its note, also when the note's passages do not show as unlocked just now.
+ * Writes a board's unsaved work, stamped with the time of this change. What was once drawn for a
+ * note whose secret was open stays a secret, also after "Insert into note" is unticked.
  */
 export function putDrawingDraft(draft: Omit<DrawingDraft, 'changedAtMs'>): void {
   const prev = drawingDrafts.get(draft.draftId);
   drawingDrafts.set(draft.draftId, {
     ...draft,
-    secret: draft.secret || (draft.insertIntoNote && Boolean(prev?.secret)),
+    secret: draft.secret || Boolean(prev?.secret),
     changedAtMs: Date.now(),
   });
 }

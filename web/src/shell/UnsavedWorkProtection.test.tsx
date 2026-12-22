@@ -1616,10 +1616,10 @@ interface DrawingEnv {
   client: BrulionClient;
   /** Per notebook: the drawing files on disk. */
   disk: Map<string, Map<string, DrawingSceneDto>>;
-  /** Drawings and pages whose read fails. */
+  /** Drawings and pages whose read fails, and methods that fail. */
   failReads: Set<string>;
   /** Methods whose next answer is kept back (`holdNext`). */
-  holds: Map<string, Promise<void>>;
+  holds: Map<string, { until: Promise<void>; taken: 'now' | 'later' }>;
   /** How many answers are kept back now. */
   waiting: number;
   /** `note ← drawing`: what saves put into notes. */
@@ -1636,6 +1636,7 @@ interface DrawingEnv {
     /** The encrypted passage of `SPAN_NOTE` is unlocked. */
     spanUnlocked: boolean;
     nextActivity: 'none' | 'lock' | 'expire';
+    pinConfigured: boolean;
     /** Off when Settings keep no key (the keyring's time is 0): its count then stays 0. */
     rememberKeys: boolean;
   };
@@ -1648,17 +1649,20 @@ const EXCALIDRAW = 'Szkice/plan.excalidraw';
 const IMPORTED = 'assets/plan.svg';
 
 /**
- * Keeps back the answer to the next call of `method`: the shell answers at once, the answer
- * arrives when the function returned is called.
+ * Keeps back the answer to the next call of `method` until the function returned is called: the
+ * shell takes the call at once and only its answer is late, or (`'later'`) the shell itself takes
+ * it after the calls sent meanwhile, as its mutex keeps no order.
  */
-function holdNext(env: DrawingEnv, method: string): () => Promise<void> {
+function holdNext(
+  env: DrawingEnv,
+  method: string,
+  taken: 'now' | 'later' = 'now',
+): () => Promise<void> {
   let release = () => {};
-  env.holds.set(
-    method,
-    new Promise<void>((resolve) => {
-      release = resolve;
-    }),
-  );
+  const until = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  env.holds.set(method, { until, taken });
   return async () => {
     env.holds.delete(method);
     release();
@@ -1691,6 +1695,7 @@ async function startDrawingEnv(): Promise<DrawingEnv> {
       secretUnlocked: false,
       spanUnlocked: false,
       nextActivity: 'none',
+      pinConfigured: true,
       rememberKeys: true,
     },
   };
@@ -1698,7 +1703,7 @@ async function startDrawingEnv(): Promise<DrawingEnv> {
   const lockStatus = () => ({
     enabled: true,
     locked: sim.appLocked,
-    pinConfigured: true,
+    pinConfigured: sim.pinConfigured,
     encryptedVault: false,
     failedAttempts: 0,
     retryAfterMs: 0,
@@ -1751,6 +1756,8 @@ async function startDrawingEnv(): Promise<DrawingEnv> {
         return { linked: [], unlinked: [], outgoing: [], outgoingUnlinked: [] };
       case 'page.outline':
         return { items: [] };
+      case 'encryption.encryptNote':
+        return { ok: true, pageId: p.pageId, path: p.pageId, page: page(p.pageId as string) };
       case 'encryption.encryptInline':
         return { ok: true, page: page(p.pageId as string) };
       case 'encryption.decryptInline':
@@ -1820,6 +1827,10 @@ async function startDrawingEnv(): Promise<DrawingEnv> {
         sim.appLocked = false;
         return { unlocked: true, retryAfterMs: 0, failedAttempts: 0 };
       case 'lock.status':
+        if (env.failReads.has(method)) throw new Error('no answer');
+        return lockStatus();
+      case 'lock.configure':
+        sim.pinConfigured = true;
         return lockStatus();
       case 'lock.activity': {
         if (sim.nextActivity === 'lock') {
@@ -1838,14 +1849,16 @@ async function startDrawingEnv(): Promise<DrawingEnv> {
   vi.spyOn(env.client, 'call').mockImplementation((async (method: string, params: unknown) => {
     const held = env.holds.get(method);
     env.holds.delete(method);
+    const wait = async () => {
+      env.waiting += 1;
+      await held?.until;
+      env.waiting -= 1;
+    };
+    if (held?.taken === 'later') await wait();
     try {
       return await answer(method, params);
     } finally {
-      if (held) {
-        env.waiting += 1;
-        await held;
-        env.waiting -= 1;
-      }
+      if (held?.taken === 'now') await wait();
       if (method === 'drawing.save') {
         for (const el of (params as DrawingSceneDto).elements) env.savedIds.add(el.id);
       }
@@ -2132,6 +2145,144 @@ describe('Drawing drafts — one map in the session', () => {
     expect(useAppStore.getState().lockStatus).toMatchObject({ locked: true, keyringCount: 0 });
   });
 
+  // The shell takes its calls in no fixed order, and an answer waits for those it was asked with:
+  // these are the orders in which a lock, or keys that are gone, must win — and must not.
+  const lockNow = () => useAppStore.getState().lockStatus;
+
+  it('a lock taken after a status asked for later still locks, and no answer on its way opens it (P2)', async () => {
+    const env = await startDrawingEnv();
+    render(<MountedBoard />);
+    await openBoardFor(SECRET);
+    const stroke = drawNewStroke(0);
+    const takeLock = holdNext(env, 'lock.lock', 'later');
+    await run(() => useAppStore.getState().lockVault());
+    const answerLast = holdNext(env, 'lock.status');
+    await run(() => useAppStore.getState().loadLockStatus());
+    await run(() => useAppStore.getState().loadLockStatus());
+    expect(lockNow().locked).toBe(false);
+
+    await takeLock();
+    expect(lockNow()).toMatchObject({ locked: true, keyringCount: 0 });
+    expect(useAppStore.getState().drawingBoardOpen).toBe(false);
+    expect(draftElementIds('/vault-1').has(stroke)).toBe(false);
+    await answerLast();
+    expect(lockNow()).toMatchObject({ locked: true, keyringCount: 0 });
+  });
+
+  it('the idle lock is taken as the store takes its answer: a late one locks and clears, one from before the unlock does neither (P2)', async () => {
+    const env = await startDrawingEnv();
+    render(<MountedBoard />);
+    // Locked by the tick, though a status asked for after it was answered first.
+    await openBoardFor(SECRET);
+    drawNewStroke(0);
+    env.sim.nextActivity = 'lock';
+    let answerTick = holdNext(env, 'lock.activity', 'later');
+    await run(() => useAppStore.getState().reportLockActivity('tick'));
+    await run(() => useAppStore.getState().loadLockStatus());
+    expect(lockNow().locked).toBe(false);
+    await answerTick();
+    expect(lockNow()).toMatchObject({ locked: true, keyringCount: 0 });
+    expect(useAppStore.getState().activePage?.content).toBe('');
+    expect(draftElementIds('/vault-1')).toEqual(new Set());
+    await run(() => useAppStore.getState().unlockVault('1234'));
+
+    // A tick's "locked" that arrives after the unlock.
+    env.sim.nextActivity = 'lock';
+    answerTick = holdNext(env, 'lock.activity');
+    await run(() => useAppStore.getState().reportLockActivity('tick'));
+    const answerStatus = holdNext(env, 'lock.status');
+    await run(() => useAppStore.getState().loadLockStatus());
+    await run(() => useAppStore.getState().lockVault());
+    await run(() => useAppStore.getState().unlockVault('1234'));
+    await openBoardFor(SECRET);
+    const stroke = drawNewStroke(10);
+    await answerTick();
+    await answerStatus();
+    expect(lockNow()).toMatchObject({ locked: false, keyringCount: 1 });
+    expect(boardElementIds()).toEqual(new Set([stroke]));
+    expect(draftElementIds('/vault-1')).toEqual(new Set([stroke]));
+  });
+
+  it('keys that are gone stay gone, whatever was asked for since, until a note is unlocked (P2)', async () => {
+    const env = await startDrawingEnv();
+    render(<MountedBoard />);
+    await openBoardFor(SECRET);
+    const stroke = drawNewStroke(0);
+    env.sim.nextActivity = 'expire';
+    const answerTick = holdNext(env, 'lock.activity', 'later');
+    await run(() => useAppStore.getState().reportLockActivity('tick'));
+    const answerLast = holdNext(env, 'encryption.status');
+    await run(() => useAppStore.getState().loadPageEncryptionStatus(SECRET));
+    await run(() => useAppStore.getState().loadPageEncryptionStatus(SECRET));
+    expect(lockNow().keyringCount).toBe(1);
+
+    await answerTick();
+    expect(lockNow().keyringCount).toBe(0);
+    expect(draftElementIds('/vault-1').has(stroke)).toBe(false);
+    await answerLast();
+    expect(lockNow().keyringCount).toBe(0);
+
+    // An unlock taken after a count asked for later: the note is open, and its key counts.
+    await run(() => useAppStore.getState().openPage(SECRET));
+    const takeUnlock = holdNext(env, 'encryption.unlockNote', 'later');
+    await run(() => useAppStore.getState().unlockEncryptedNote(SECRET, 'hasło'));
+    await run(() => useAppStore.getState().loadPageEncryptionStatus(SECRET));
+    expect(lockNow().keyringCount).toBe(0);
+    await takeUnlock();
+    expect(lockNow().keyringCount).toBe(1);
+  });
+
+  it.each([
+    [
+      'unlockEncryptedNote',
+      () => useAppStore.getState().unlockEncryptedNote(SECRET, 'hasło'),
+    ],
+    ['encryptNote', () => useAppStore.getState().encryptNote('NoteA.md', 'hasło')],
+    [
+      'encryptInlinePassage',
+      () => useAppStore.getState().encryptInlinePassage({ pageId: SPAN_NOTE } as never),
+    ],
+    [
+      'decryptInlinePassage',
+      () => useAppStore.getState().decryptInlinePassage({ pageId: SPAN_NOTE } as never),
+    ],
+  ])('%s opens a key: "no keys" asked for before it is old (P2)', async (_name, open) => {
+    const env = await startDrawingEnv();
+    const answerLate = holdNext(env, 'lock.status');
+    await run(() => useAppStore.getState().loadLockStatus());
+    env.sim.keyring = 1;
+    await run(open);
+    expect(lockNow().keyringCount).toBe(1);
+    await answerLate();
+    expect(lockNow().keyringCount).toBe(1);
+  });
+
+  it('a question about the lock that fails is no answer: one asked for before it still counts (P3)', async () => {
+    const env = await startDrawingEnv();
+    env.sim.pinConfigured = false;
+    await run(() => useAppStore.getState().loadLockStatus());
+    env.sim.pinConfigured = true;
+    const answerLate = holdNext(env, 'lock.status');
+    await run(() => useAppStore.getState().loadLockStatus());
+    env.failReads.add('lock.status');
+    await run(() => useAppStore.getState().encryptNote('NoteA.md', 'hasło'));
+    expect(lockNow().pinConfigured).toBe(false);
+    await answerLate();
+    expect(lockNow().pinConfigured).toBe(true);
+  });
+
+  it('a PIN set after a status asked for later counts (P2)', async () => {
+    const env = await startDrawingEnv();
+    env.sim.pinConfigured = false;
+    await run(() => useAppStore.getState().loadLockStatus());
+    const takePin = holdNext(env, 'lock.configure', 'later');
+    await run(() => useAppStore.getState().configureAppLock({ newPassphrase: '1234' }));
+    await run(() => useAppStore.getState().loadLockStatus());
+    expect(lockNow().pinConfigured).toBe(false);
+    await takePin();
+    expect(lockNow().pinConfigured).toBe(true);
+  });
+
   it('opening the same notebook again keeps its keys, so its secret drafts too (F1)', async () => {
     await startDrawingEnv();
     render(<MountedBoard />);
@@ -2253,10 +2404,8 @@ describe('Drawing drafts — one map in the session', () => {
       fireEvent.click(screen.getByTestId('drawing-load-svg-0'));
       await settle();
       expect(insertTick()).toBe(true);
-      const stroke = drawNewStroke(0);
-      // The tick decides, not when it was set: these strokes no longer go into the note.
       if (!insert) fireEvent.click(screen.getByTestId('drawing-insert-checkbox'));
-      return stroke;
+      return drawNewStroke(0);
     };
 
     const onFile = await drawOnFile(false);
@@ -2276,6 +2425,27 @@ describe('Drawing drafts — one map in the session', () => {
     await run(() => useAppStore.getState().lockEncryptedNote(SECRET));
     expect(draftElementIds('/vault-1')).toEqual(new Set());
     expect(useAppStore.getState().drawingBoardOpen).toBe(false);
+  });
+
+  it.each([
+    ['a new drawing', false],
+    ['a file of the library', true],
+  ])('unticking "Insert into note" does not take the secret off strokes drawn before: %s (P1)', async (_what, fromLibrary) => {
+    await startDrawingEnv();
+    render(<MountedBoard />);
+    await openBoardFor(SECRET);
+    if (fromLibrary) {
+      fireEvent.click(screen.getByTestId('drawing-load-svg-0'));
+      await settle();
+    }
+    const drawn = drawNewStroke(0);
+    fireEvent.click(screen.getByTestId('drawing-insert-checkbox'));
+    expect(insertTick()).toBe(false);
+    // What is drawn beside them now is one work with them.
+    const beside = drawNewStroke(30);
+    expect(draftElementIds('/vault-1')).toEqual(new Set([drawn, beside]));
+    await run(() => useAppStore.getState().lockVault());
+    expect(draftElementIds('/vault-1')).toEqual(new Set());
   });
 
   it.each([
@@ -2365,16 +2535,21 @@ describe('Drawing drafts — one map in the session', () => {
       };
     }
 
-    type StrokeState = 'kept' | 'saved' | 'dropped';
+    /** `free`: a lock may have taken it or not, the user cannot tell. */
+    type StrokeState = 'kept' | 'saved' | 'dropped' | 'free';
     interface Stroke {
       vault: string;
       /** The note its board was opened for, and whether the drawing goes into it. */
       note: string | null;
       ticked: boolean;
+      /**
+       * Drawn to go into the encrypted note, or with "Insert into note" ticked over it, or beside
+       * such work not saved yet; unticking takes nothing back. `null`: beside work whose save has
+       * answered while its board still shows it as unsaved.
+       */
+      secret: boolean | null;
       state: StrokeState;
     }
-    /** A stroke that goes into the encrypted note. */
-    const isSecret = (s: Stroke) => s.note === SECRET && s.ticked;
 
     const OPS = [
       'openNoteA',
@@ -2437,6 +2612,14 @@ describe('Drawing drafts — one map in the session', () => {
           if (s.state === 'kept' && match(s)) s.state = 'dropped';
         }
       };
+      /** What a lock takes: every secret, or the notebook's `vault`. */
+      const dropSecrets = (vault?: string) => {
+        const inside = (s: Stroke) => vault === undefined || s.vault === vault;
+        drop((s) => s.secret === true && inside(s));
+        for (const s of strokes.values()) {
+          if (s.state === 'kept' && s.secret === null && inside(s)) s.state = 'free';
+        }
+      };
       const dropOnScreen = () => {
         for (const id of boardElementIds()) {
           const s = strokes.get(id);
@@ -2461,13 +2644,15 @@ describe('Drawing drafts — one map in the session', () => {
         }
       };
       const newStroke = () => {
+        markSaved();
+        const ticked = insertTick() === true;
+        const beside = isDirty() ? strokesOnBoard() : [];
+        const secret =
+          (ticked && boardNote === SECRET) ||
+          beside.some((s) => s.state === 'kept' && s.secret === true) ||
+          (beside.some((s) => s.secret !== false) ? null : false);
         const id = drawNewStroke(Math.floor(rand() * 200));
-        strokes.set(id, {
-          vault: here(),
-          note: boardNote,
-          ticked: insertTick() === true,
-          state: 'kept',
-        });
+        strokes.set(id, { vault: here(), note: boardNote, ticked, secret, state: 'kept' });
       };
       // A board that came back or changed by itself: work that comes back brings its note and its
       // tick; a board without any is for the note it says.
@@ -2496,6 +2681,8 @@ describe('Drawing drafts — one map in the session', () => {
         const onBoard = boardElementIds();
         const drafts = new Map(VAULTS.map((v) => [v, draftElementIds(v)]));
         markSaved();
+        // A clean board holds no unsaved secret: what is drawn on it next starts anew.
+        if (isOpen() && !isDirty()) for (const s of strokesOnBoard()) s.secret = false;
         for (const [id, s] of strokes) {
           const findable =
             (onBoard.has(id) && here() === s.vault) || Boolean(drafts.get(s.vault as never)?.has(id));
@@ -2506,7 +2693,7 @@ describe('Drawing drafts — one map in the session', () => {
             false,
           );
           if (s.state === 'kept') {
-            expect(findable, `${where}: stroke ${id} (${s.vault}, for ${s.note}, ticked=${s.ticked}) was lost`).toBe(
+            expect(findable, `${where}: stroke ${id} (${s.vault}, for ${s.note}, secret=${s.secret}) was lost`).toBe(
               true,
             );
           } else if (s.state === 'dropped') {
@@ -2590,7 +2777,10 @@ describe('Drawing drafts — one map in the session', () => {
           case 'tickInsert':
             if (!isOpen() || insertTick() === null) break;
             fireEvent.click(screen.getByTestId('drawing-insert-checkbox'));
-            for (const s of strokesOnBoard()) s.ticked = insertTick() === true;
+            for (const s of strokesOnBoard()) {
+              s.ticked = insertTick() === true;
+              if (s.ticked && boardNote === SECRET) s.secret = true;
+            }
             break;
           case 'closeKeep':
             if (!isOpen()) break;
@@ -2630,7 +2820,7 @@ describe('Drawing drafts — one map in the session', () => {
               env.sim.nextActivity = 'lock';
               await run(() => useAppStore.getState().reportLockActivity('tick'));
             }
-            drop(isSecret);
+            dropSecrets();
             if (rand() < 0.5) await answerAll();
             expect(isOpen(), `seed=${seed} (${trace.join(' → ')}): a board over the lock`).toBe(false);
             check();
@@ -2641,7 +2831,7 @@ describe('Drawing drafts — one map in the session', () => {
           case 'lockNote': {
             const vault = here();
             await run(() => useAppStore.getState().lockEncryptedNote(SECRET));
-            drop((s) => isSecret(s) && s.vault === vault);
+            dropSecrets(vault);
             break;
           }
           case 'lockAllNotes':
@@ -2649,19 +2839,19 @@ describe('Drawing drafts — one map in the session', () => {
               executeUiPaletteAction('lock-all-notes', { fromIpc: true });
             });
             await settle();
-            drop(isSecret);
+            dropSecrets();
             break;
           case 'expireKeys': {
             const hadKeys = env.sim.keyring > 0;
             env.sim.nextActivity = 'expire';
             await run(() => useAppStore.getState().reportLockActivity('tick'));
-            if (hadKeys) drop(isSecret);
+            if (hadKeys) dropSecrets();
             break;
           }
           case 'switchNotebook':
             await switchNotebook(here() === '/vault-1' ? '/vault-2' : '/vault-1');
             // Opening another notebook forgets every key.
-            drop(isSecret);
+            dropSecrets();
             break;
           case 'openSameNotebook':
             // Nothing is locked by that: nothing may go.
