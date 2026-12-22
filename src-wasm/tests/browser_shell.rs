@@ -559,6 +559,7 @@ fn m3_m4_rpc_methods_work_end_to_end_and_catalog_names_each_method_once() {
         "conflicts.resolve",
         "replace.preview",
         "replace.apply",
+        "replace.undo",
         "attachments.list",
         "lock.status",
         "lock.lock",
