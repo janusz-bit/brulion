@@ -741,7 +741,7 @@ fn exercises_all_38_core_and_11_m2_rpc_methods_end_to_end() {
         shell
             .handle_rpc(
                 "extensions.runCommand",
-                json!({ "extensionId": "silownia", "commandId": "log-workout" }),
+                json!({ "extensionId": "silownia", "commandId": "start" }),
             )
             .unwrap(),
     )

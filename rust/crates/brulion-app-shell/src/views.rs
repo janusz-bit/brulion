@@ -23,13 +23,16 @@ use brulion_text::fold_key;
 use brulion_util::paths;
 use brulion_vault::{Vault, VaultFs};
 use brulion_wasm_plugins::{
-    WasmPayloadSource, is_wasm_plugin_folder, is_wasm_plugin_page, read_wasm_plugin_page,
-    wasm_plugin_hash,
+    WasmPayloadSource, builtin_plugin_commands, is_wasm_plugin_folder, is_wasm_plugin_page,
+    read_wasm_plugin_page, wasm_plugin_hash,
 };
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 
-use crate::ext_overlay::{ExtensionRuntimeState, summary_commands_to_refs, summary_views_to_refs};
+use crate::ext_overlay::{
+    ExtensionRuntimeState, lang_code_of, palette_command_ref, summary_commands_to_refs,
+    summary_views_to_refs,
+};
 use crate::ext_registry::{
     builtin_extension_title, builtin_extension_views, is_extension_enabled_for_vault,
     required_extension_for_command,
@@ -699,13 +702,44 @@ pub fn build_extensions_list(
 ) -> ExtensionsListResult {
     let mut extensions = Vec::new();
     let mut seen = HashSet::new();
+    let overlay = ext_runtime.collect_overlay(
+        fs,
+        vault_root,
+        vault.as_deref_mut(),
+        index,
+        enabled_map,
+        language,
+        dark,
+    );
+    // A Luau page or file: what the desktop or Android VM registered of it. Without that VM (the
+    // browser edition) its code does not run, and it offers nothing.
+    let luau_commands = |id: &str| -> Vec<ExtensionCommandRef> {
+        overlay
+            .commands
+            .iter()
+            .filter(|c| c.extension == id)
+            .map(palette_command_ref)
+            .collect()
+    };
 
     for builtin in builtin_extensions() {
         let id = builtin.extension.id;
         seen.insert(id.clone());
         let name = builtin_extension_title(&id, language);
         let description = builtin_description(&id, language);
-        let commands = builtin_commands(&id, language);
+        // What the extension that runs registers: the host's Luau VM knows it when a page or an
+        // edited source replaces the built-in, else it is the plugin this build carries (its
+        // list is kept beside its binary, so that no start compiles the plugin for it).
+        let commands = ext_runtime.host_commands(&id).unwrap_or_else(|| {
+            builtin_plugin_commands(&id, lang_code_of(language))
+                .into_iter()
+                .map(|c| ExtensionCommandRef {
+                    id: c.name,
+                    title: c.label,
+                    description: None,
+                })
+                .collect()
+        });
         let views = builtin_extension_views(&id, language);
         let enabled = is_extension_enabled_for_vault(enabled_map, vault_root, &id, index);
         let customized = customized_builtins.contains(&id);
@@ -848,6 +882,7 @@ pub fn build_extensions_list(
             let trusted =
                 vault_root.is_some_and(|root| is_extension_approved(fs, root, rel, Some(idx)));
             extensions.push(ExtensionSummary {
+                commands: luau_commands(&id),
                 id,
                 name: note.title.clone(),
                 description: tr_lang(
@@ -860,7 +895,6 @@ pub fn build_extensions_list(
                 built_in: false,
                 trusted,
                 customized: None,
-                commands: Vec::new(),
                 views: None,
             });
         }
@@ -883,6 +917,7 @@ pub fn build_extensions_list(
                 .get(..file_name.len().saturating_sub(".luau".len()))
                 .unwrap_or(file_name);
             extensions.push(ExtensionSummary {
+                commands: luau_commands(&id),
                 id,
                 name: stem.to_owned(),
                 description: format!("Luau ({rel})"),
@@ -890,14 +925,10 @@ pub fn build_extensions_list(
                 built_in: false,
                 trusted,
                 customized: None,
-                commands: Vec::new(),
                 views: None,
             });
         }
     }
-
-    let overlay =
-        ext_runtime.collect_overlay(fs, vault_root, vault, index, enabled_map, language, dark);
 
     ExtensionsListResult {
         extensions,
@@ -1603,110 +1634,6 @@ fn builtin_description(id: &str, language: UiLanguage) -> String {
             "Built-in Brulion extension",
             "Eingebaute Brulion-Erweiterung",
         ),
-    }
-}
-
-fn builtin_commands(id: &str, language: UiLanguage) -> Vec<ExtensionCommandRef> {
-    match id {
-        "silownia" => vec![
-            ExtensionCommandRef {
-                id: "log-workout".to_string(),
-                title: tr_lang(
-                    language,
-                    "Zapisz trening",
-                    "Log workout",
-                    "Training erfassen",
-                ),
-                description: Some(tr_lang(
-                    language,
-                    "Dodaj wpis treningowy do dzisiejszego dziennika",
-                    "Append a workout entry to today's journal",
-                    "Trainingseintrag im heutigen Tagebuch hinzufügen",
-                )),
-            },
-            ExtensionCommandRef {
-                id: "records".to_string(),
-                title: tr_lang(
-                    language,
-                    "Pokaż rekordy",
-                    "Show personal records",
-                    "Bestleistungen anzeigen",
-                ),
-                description: None,
-            },
-        ],
-        "asystent" => vec![
-            ExtensionCommandRef {
-                id: "summarize-page".to_string(),
-                title: tr_lang(
-                    language,
-                    "Podsumuj stronę",
-                    "Summarize page",
-                    "Seite zusammenfassen",
-                ),
-                description: Some(tr_lang(
-                    language,
-                    "Utwórz zwięzłe podsumowanie bieżącej notatki",
-                    "Generate a concise summary of the current note",
-                    "Kurze Zusammenfassung der aktuellen Notiz erstellen",
-                )),
-            },
-            ExtensionCommandRef {
-                id: "extract-tasks".to_string(),
-                title: tr_lang(
-                    language,
-                    "Wyodrębnij zadania",
-                    "Extract tasks",
-                    "Aufgaben extrahieren",
-                ),
-                description: None,
-            },
-        ],
-        "nawyki" => vec![
-            ExtensionCommandRef {
-                id: "check-today".to_string(),
-                title: tr_lang(
-                    language,
-                    "Odhacz nawyki na dziś",
-                    "Check today's habits",
-                    "Heutige Gewohnheiten abhaken",
-                ),
-                description: None,
-            },
-            ExtensionCommandRef {
-                id: "month-overview".to_string(),
-                title: tr_lang(
-                    language,
-                    "Widok miesiąca",
-                    "Monthly overview",
-                    "Monatsübersicht",
-                ),
-                description: None,
-            },
-        ],
-        "fiszki" => vec![
-            ExtensionCommandRef {
-                id: "review-due".to_string(),
-                title: tr_lang(
-                    language,
-                    "Powtórz zaległe fiszki",
-                    "Review due cards",
-                    "Fällige Karten wiederholen",
-                ),
-                description: None,
-            },
-            ExtensionCommandRef {
-                id: "deck-stats".to_string(),
-                title: tr_lang(
-                    language,
-                    "Statystyki talii",
-                    "Deck statistics",
-                    "Stapelstatistiken",
-                ),
-                description: None,
-            },
-        ],
-        _ => Vec::new(),
     }
 }
 

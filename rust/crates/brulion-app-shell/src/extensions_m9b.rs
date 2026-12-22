@@ -1193,7 +1193,15 @@ pub fn extensions_approve_version(
     let companion_bytes =
         resolve_companion_wasm_bytes(fs, vault_root, &resolved_path, &current_src, index);
     let live_hash = approval_fingerprint_bytes(&current_src, companion_bytes.as_deref());
-    if !params.expected_hash.trim().is_empty() && params.expected_hash.trim() != live_hash {
+    let expected = params.expected_hash.trim();
+    if expected.is_empty() && params.enable == Some(true) {
+        // Code is switched on only in the version somebody was shown.
+        return Err(RpcError::new(
+            "invalid_params",
+            "Switching an extension on needs the hash of the version that was shown",
+        ));
+    }
+    if !expected.is_empty() && expected != live_hash {
         return Ok(ExtensionApproveVersionResult {
             outcome: "changed".into(),
             hash: live_hash,
@@ -1223,9 +1231,110 @@ pub fn extensions_approve_version(
     Ok(ExtensionApproveVersionResult {
         outcome: "ok".into(),
         hash: live_hash,
-        state: "running".into(),
+        state: "approved".into(),
         message,
     })
+}
+
+/// The title `extensions.approvalReview` gives the extension `id`; the id itself when it is not
+/// found.
+pub(crate) fn extension_title(
+    fs: &dyn VaultFs,
+    vault_root: &str,
+    index: Option<&VaultIndex>,
+    params: &ExtensionApproveVersionParams,
+    lang: UiLanguage,
+) -> String {
+    read_extension_source_and_meta(
+        fs,
+        Some(vault_root),
+        index,
+        &params.id,
+        params.path.as_deref(),
+        lang,
+    )
+    .map_or_else(|| params.id.clone(), |(_, _, title, _, _)| title)
+}
+
+/// Whether the extension's files on disk are, right now, the version of `expectedHash`.
+pub(crate) fn is_version_on_disk(
+    fs: &dyn VaultFs,
+    vault_root: &str,
+    index: Option<&VaultIndex>,
+    params: &ExtensionApproveVersionParams,
+    lang: UiLanguage,
+) -> bool {
+    let Some((_, path, _, source, _)) = read_extension_source_and_meta(
+        fs,
+        Some(vault_root),
+        index,
+        &params.id,
+        params.path.as_deref(),
+        lang,
+    ) else {
+        return false;
+    };
+    let companion = resolve_companion_wasm_bytes(fs, vault_root, &path, &source, index);
+    approval_fingerprint_bytes(&source, companion.as_deref()) == params.expected_hash.trim()
+}
+
+/// What `extensions.approveVersion` with `enable` answers after the version was approved:
+/// `switched` is what switching the extension on came to, `still_approved` whether the files on
+/// disk are, at that moment, still the version that was approved.
+pub(crate) fn approved_and_enabled(
+    approved: ExtensionApproveVersionResult,
+    title: &str,
+    still_approved: bool,
+    switched: Result<(), RpcError>,
+    lang: UiLanguage,
+) -> ExtensionApproveVersionResult {
+    if !still_approved {
+        return ExtensionApproveVersionResult {
+            outcome: "changed".into(),
+            hash: approved.hash,
+            state: "approval".into(),
+            message: match lang {
+                UiLanguage::Pl => format!("Kod „{title}” zmienił się przed włączeniem."),
+                UiLanguage::De => {
+                    format!("Der Code von „{title}“ hat sich vor dem Einschalten geändert.")
+                }
+                UiLanguage::En => format!("The code of “{title}” changed before it was turned on."),
+            },
+        };
+    }
+    match switched {
+        Ok(()) => ExtensionApproveVersionResult {
+            outcome: "ok".into(),
+            hash: approved.hash,
+            state: "on".into(),
+            message: match lang {
+                UiLanguage::Pl => format!("Zatwierdzono i włączono „{title}” na tym urządzeniu."),
+                UiLanguage::De => {
+                    format!("„{title}“ auf diesem Gerät freigegeben und eingeschaltet.")
+                }
+                UiLanguage::En => format!("Approved and turned on “{title}” on this device."),
+            },
+        },
+        Err(err) => ExtensionApproveVersionResult {
+            outcome: "not_enabled".into(),
+            hash: approved.hash,
+            state: "off".into(),
+            message: match lang {
+                UiLanguage::Pl => format!(
+                    "Zatwierdzono „{title}”, ale nie udało się włączyć: {}",
+                    err.message
+                ),
+                UiLanguage::De => format!(
+                    "„{title}“ ist freigegeben, konnte aber nicht eingeschaltet werden: {}",
+                    err.message
+                ),
+                UiLanguage::En => format!(
+                    "“{title}” is approved, but could not be turned on: {}",
+                    err.message
+                ),
+            },
+        },
+    }
 }
 
 // ---- 3. Extension settings (`extensions.getSettings/setSetting/resetSettings`) -----------------
@@ -4023,6 +4132,7 @@ mod tests {
             id: "page:Plugins/Sample.md".into(),
             path: Some("Plugins/Sample.md".into()),
             expected_hash: String::new(),
+            enable: None,
         };
 
         let en = extensions_approve_version(&fs, "/vault", None, &params, UiLanguage::En, 100)

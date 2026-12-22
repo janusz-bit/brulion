@@ -8,7 +8,7 @@
 //! on demand (< 1 ms from cached modules) identically on Desktop, Android, and Browser WASM.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -19,7 +19,7 @@ use brulion_extensions::viewtree::{
     self, CardPart, ChartKind, CheckState, Control, Line, LineContent, MenuItem, Target, TextSize,
     check_state_name, day_state_name, tone_name,
 };
-use brulion_extensions::{Variant, VariantMap};
+use brulion_extensions::{CommandInfo, Variant, VariantMap};
 use brulion_host::Clock;
 use brulion_index::VaultIndex;
 use brulion_notebook::build_index;
@@ -34,16 +34,111 @@ use jiff::tz::TimeZone;
 use serde_json::{Value as JsonValue, json};
 
 use crate::ext_registry::{
-    builtin_extension_title, canonical_extension_id, is_extension_enabled_for_vault,
+    builtin_extension_title, canonical_extension_id, is_builtin_extension_id,
+    is_extension_enabled_for_vault,
 };
 use crate::extensions_m9b::is_extension_approved;
 use crate::protocol::{
     ExtensionAppOverlayDto, ExtensionCommandRef, ExtensionContributionDto, ExtensionDestinationDto,
-    ExtensionInputRuleDto, ExtensionSandboxRenderViewParams, ExtensionSandboxRenderViewResult,
-    ExtensionTagStyleDto, ExtensionViewRef, ExtensionViewReplacementDto, UiLanguage,
+    ExtensionInputRuleDto, ExtensionPaletteCommandDto, ExtensionSandboxRenderViewParams,
+    ExtensionSandboxRenderViewResult, ExtensionTagStyleDto, ExtensionViewRef,
+    ExtensionViewReplacementDto, UiLanguage,
 };
 use crate::theme::theme_layer_css_variables;
 use crate::vault_ops::sync_vault_events;
+
+/// The longest label (or extension title) the palette and the navigation show of an extension, in
+/// characters: as a label of `brulion.app.contribute`.
+pub const MAX_EXTENSION_LABEL_CHARS: usize = 100;
+
+/// The most commands the palette takes of one extension.
+pub const MAX_PALETTE_COMMANDS: usize = 256;
+
+/// A text an extension names something with, as the app's own lists show it: one line, no control
+/// characters and none that is invisible or turns the direction of the text around it, at most
+/// [`MAX_EXTENSION_LABEL_CHARS`] long; `fallback`, cleaned the same way, when nothing is left.
+pub fn one_line_label(raw: &str, fallback: &str) -> String {
+    let clean = |text: &str| {
+        let mut out = String::new();
+        let mut chars = 0usize;
+        let mut gap = false;
+        for c in text.chars() {
+            if c.is_whitespace() || c.is_control() {
+                gap = !out.is_empty();
+                continue;
+            }
+            if is_invisible_format(c) {
+                continue;
+            }
+            let needed = 1 + usize::from(gap);
+            if chars + needed > MAX_EXTENSION_LABEL_CHARS {
+                if chars == MAX_EXTENSION_LABEL_CHARS {
+                    out.pop();
+                }
+                out.push('…');
+                return out;
+            }
+            if gap {
+                out.push(' ');
+                gap = false;
+            }
+            out.push(c);
+            chars += needed;
+        }
+        out
+    };
+    let label = clean(raw);
+    if label.is_empty() {
+        clean(fallback)
+    } else {
+        label
+    }
+}
+
+/// Characters that draw nothing but change how the text around them reads: direction marks,
+/// overrides and isolates, zero-width spaces, invisible operators, tag characters. The zero-width
+/// joiners stay: emoji and several scripts need them.
+fn is_invisible_format(c: char) -> bool {
+    matches!(
+        c,
+        '\u{ad}'
+            | '\u{61c}'
+            | '\u{180e}'
+            | '\u{200b}'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{feff}'
+            | '\u{fff9}'..='\u{fffb}'
+            | '\u{e0000}'..='\u{e007f}'
+    )
+}
+
+/// What the compiled module of a built-in plugin is cached by.
+pub(crate) fn builtin_module_hash(id: &str, plugin: &WasmPlugin) -> String {
+    format!("builtin:{id}:{}", plugin.bytes.len())
+}
+
+/// The offered ones of an extension's `commands` as the palette shows them.
+pub fn palette_commands<'a>(
+    extension: &str,
+    extension_title: &str,
+    commands: impl IntoIterator<Item = &'a CommandInfo>,
+) -> Vec<ExtensionPaletteCommandDto> {
+    let title = one_line_label(extension_title, extension);
+    commands
+        .into_iter()
+        .filter(|c| c.is_offered())
+        .take(MAX_PALETTE_COMMANDS)
+        .map(|c| ExtensionPaletteCommandDto {
+            extension: extension.to_owned(),
+            extension_title: title.clone(),
+            command_id: c.name.clone(),
+            label: one_line_label(&c.label, &c.name),
+        })
+        .collect()
+}
 
 /// Bridge `brulion_host::Clock` into `brulion_vault::VaultClock` for on-demand WASM host calls.
 struct OverlayVaultClock {
@@ -134,6 +229,25 @@ impl ExtensionRuntimeState {
         self.bump_revision()
     }
 
+    /// Whether `overlay` is what the host told last.
+    pub fn has_host_overlay(&self, overlay: Option<&ExtensionAppOverlayDto>) -> bool {
+        self.host_overlay.as_ref() == overlay
+    }
+
+    /// The commands `id` offers as the host's Luau VM registered them; `None` when that VM does
+    /// not run it (another engine does, or nothing).
+    pub fn host_commands(&self, id: &str) -> Option<Vec<ExtensionCommandRef>> {
+        let overlay = self.host_overlay.as_ref()?;
+        overlay.running.iter().any(|r| r == id).then(|| {
+            overlay
+                .commands
+                .iter()
+                .filter(|c| c.extension == id)
+                .map(palette_command_ref)
+                .collect()
+        })
+    }
+
     pub fn compile_or_cached(
         &mut self,
         id: &str,
@@ -191,7 +305,7 @@ impl ExtensionRuntimeState {
     ) -> Option<WasmInspectSummary> {
         let wp = builtin_wasm_plugin(builtin_id)?;
         let title = builtin_extension_title(builtin_id, lang);
-        let hash = format!("builtin:{builtin_id}:{}", wp.bytes.len());
+        let hash = builtin_module_hash(builtin_id, &wp);
         self.inspect_wasm_cached(builtin_id, &title, &hash, &wp.permissions, &wp.bytes, lang)
             .ok()
     }
@@ -309,16 +423,15 @@ impl ExtensionRuntimeState {
                     continue;
                 };
 
+                out.commands
+                    .extend(palette_commands(&ext_id, &wp.title, &summary.commands));
+
                 for view in &summary.views {
                     out.destinations.push(ExtensionDestinationDto {
                         extension: ext_id.clone(),
-                        extension_title: wp.title.clone(),
+                        extension_title: one_line_label(&wp.title, &ext_id),
                         view_id: view.name.clone(),
-                        label: if view.label.is_empty() {
-                            wp.title.clone()
-                        } else {
-                            view.label.clone()
-                        },
+                        label: one_line_label(&view.label, &wp.title),
                         icon: if view.icon.is_empty() {
                             "puzzle".to_string()
                         } else {
@@ -372,16 +485,48 @@ impl ExtensionRuntimeState {
         }
 
         if let Some(host_ov) = &self.host_overlay {
-            for c in &host_ov.contributions {
-                if is_extension_enabled_for_vault(enabled_map, vault_root, &c.extension, index) {
-                    out.contributions.push(c.clone());
-                }
-            }
+            // What the VM told may be older than the switches and the files are now: an extension
+            // switched off, or changed since it was approved, gives nothing until the VM followed.
+            let runnable: HashSet<&str> = host_ov
+                .contributions
+                .iter()
+                .map(|c| c.extension.as_str())
+                .chain(host_ov.theme_var_owners.values().map(String::as_str))
+                .chain(host_ov.input_rules.iter().map(|r| r.extension.as_str()))
+                .chain(host_ov.tag_styles.iter().map(|s| s.extension.as_str()))
+                .chain(
+                    host_ov
+                        .view_replacements
+                        .iter()
+                        .map(|r| r.extension.as_str()),
+                )
+                .chain(host_ov.destinations.iter().map(|d| d.extension.as_str()))
+                .chain(host_ov.commands.iter().map(|c| c.extension.as_str()))
+                .collect::<HashSet<&str>>()
+                .into_iter()
+                .filter(|ext| {
+                    host_ov.live.iter().any(|id| id == ext)
+                        || (is_extension_enabled_for_vault(enabled_map, vault_root, ext, index)
+                            && (is_builtin_extension_id(ext)
+                                || vault_root.is_some_and(|root| {
+                                    is_extension_approved(fs, root, ext, index)
+                                })))
+                })
+                .collect();
+            let may_run = |ext: &str| runnable.contains(ext);
+
+            out.contributions.extend(
+                host_ov
+                    .contributions
+                    .iter()
+                    .filter(|c| may_run(&c.extension))
+                    .cloned(),
+            );
             for (k, v) in &host_ov.theme_vars {
                 let allowed = if let Some(owner) = host_ov.theme_var_owners.get(k) {
-                    is_extension_enabled_for_vault(enabled_map, vault_root, owner, index)
+                    may_run(owner)
                 } else {
-                    let mut owners: Vec<&str> = host_ov
+                    let mut owners = host_ov
                         .contributions
                         .iter()
                         .map(|c| c.extension.as_str())
@@ -394,13 +539,8 @@ impl ExtensionRuntimeState {
                                 .map(|r| r.extension.as_str()),
                         )
                         .chain(host_ov.destinations.iter().map(|d| d.extension.as_str()))
-                        .collect();
-                    owners.sort_unstable();
-                    owners.dedup();
-                    !owners.is_empty()
-                        && owners.iter().all(|ext| {
-                            is_extension_enabled_for_vault(enabled_map, vault_root, ext, index)
-                        })
+                        .peekable();
+                    owners.peek().is_some() && owners.all(may_run)
                 };
                 if allowed {
                     if let Some(owner) = host_ov.theme_var_owners.get(k) {
@@ -409,35 +549,45 @@ impl ExtensionRuntimeState {
                     out.theme_vars.insert(k.clone(), v.clone());
                 }
             }
-            for r in &host_ov.input_rules {
-                if is_extension_enabled_for_vault(enabled_map, vault_root, &r.extension, index) {
-                    out.input_rules.push(r.clone());
-                }
-            }
-            for s in &host_ov.tag_styles {
-                if is_extension_enabled_for_vault(enabled_map, vault_root, &s.extension, index) {
-                    out.tag_styles.push(s.clone());
-                }
-            }
+            out.input_rules.extend(
+                host_ov
+                    .input_rules
+                    .iter()
+                    .filter(|r| may_run(&r.extension))
+                    .cloned(),
+            );
+            out.tag_styles.extend(
+                host_ov
+                    .tag_styles
+                    .iter()
+                    .filter(|s| may_run(&s.extension))
+                    .cloned(),
+            );
             for rep in &host_ov.view_replacements {
                 if !matches!(rep.builtin.as_str(), "settings" | "extensions")
-                    && is_extension_enabled_for_vault(
-                        enabled_map,
-                        vault_root,
-                        &rep.extension,
-                        index,
-                    )
+                    && may_run(&rep.extension)
                 {
                     out.view_replacements
                         .retain(|existing| existing.builtin != rep.builtin);
                     out.view_replacements.push(rep.clone());
                 }
             }
-            for d in &host_ov.destinations {
-                if is_extension_enabled_for_vault(enabled_map, vault_root, &d.extension, index) {
-                    out.destinations.push(d.clone());
-                }
-            }
+            out.destinations.extend(
+                host_ov
+                    .destinations
+                    .iter()
+                    .filter(|d| may_run(&d.extension))
+                    .cloned(),
+            );
+            // (The built-ins' own commands are in `ExtensionSummary::commands`.)
+            out.commands.extend(
+                host_ov
+                    .commands
+                    .iter()
+                    .filter(|c| !is_builtin_extension_id(&c.extension) && may_run(&c.extension))
+                    .cloned(),
+            );
+            out.live.clone_from(&host_ov.live);
         }
 
         out
@@ -473,13 +623,13 @@ impl ExtensionRuntimeState {
                 {
                     return None;
                 }
+                let h = builtin_module_hash(cid, &wp);
                 let title = builtin_extension_title(cid, lang);
                 let data = if wp.data.is_empty() {
                     builtin_extension(cid).data
                 } else {
                     wp.data
                 };
-                let h = format!("builtin:{cid}:{}", wp.bytes.len());
                 let mut perms = wp.permissions;
                 if !perms.iter().any(|p| p == "app") {
                     perms.push("app".to_string());
@@ -792,20 +942,27 @@ impl ExtensionRuntimeState {
     }
 }
 
+/// The commands of a WASM plugin the lists offer, from what the plugin registers.
 pub fn summary_commands_to_refs(summary: &WasmInspectSummary) -> Vec<ExtensionCommandRef> {
     summary
         .commands
         .iter()
+        .filter(|c| c.is_offered())
+        .take(MAX_PALETTE_COMMANDS)
         .map(|c| ExtensionCommandRef {
             id: c.name.clone(),
-            title: if c.label.is_empty() {
-                c.name.clone()
-            } else {
-                c.label.clone()
-            },
+            title: one_line_label(&c.label, &c.name),
             description: None,
         })
         .collect()
+}
+
+pub fn palette_command_ref(command: &ExtensionPaletteCommandDto) -> ExtensionCommandRef {
+    ExtensionCommandRef {
+        id: command.command_id.clone(),
+        title: command.label.clone(),
+        description: None,
+    }
 }
 
 pub fn summary_views_to_refs(summary: &WasmInspectSummary) -> Vec<ExtensionViewRef> {
@@ -824,7 +981,7 @@ pub fn summary_views_to_refs(summary: &WasmInspectSummary) -> Vec<ExtensionViewR
         .collect()
 }
 
-fn lang_code_of(lang: UiLanguage) -> &'static str {
+pub(crate) fn lang_code_of(lang: UiLanguage) -> &'static str {
     match lang {
         UiLanguage::Pl => "pl",
         UiLanguage::En => "en",

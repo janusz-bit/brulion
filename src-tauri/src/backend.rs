@@ -2934,7 +2934,7 @@ mod tests {
             call(
                 &mut backend,
                 "extensions.runCommand",
-                json!({ "extensionId": "silownia", "commandId": "log-workout" }),
+                json!({ "extensionId": "silownia", "commandId": "start" }),
             )
             .result
             .unwrap(),

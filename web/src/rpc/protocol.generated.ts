@@ -1649,10 +1649,26 @@ export interface ExtensionAnswerQuestionResult {
 }
 
 export interface ExtensionAppOverlayDto {
+  /**
+   * The commands the palette offers of the notebook's extensions that may run: switched on
+   * and approved in the version on disk, or loaded for this run (`live`). The built-ins'
+   * are in `ExtensionSummary::commands`.
+   */
+  commands: ExtensionPaletteCommandDto[];
   contributions: ExtensionContributionDto[];
   destinations: ExtensionDestinationDto[];
   inputRules: ExtensionInputRuleDto[];
+  /**
+   * The extensions loaded for this run of the app over the remote control
+   * (`brulion-cli app load`), by id: they have no page to switch on or to approve.
+   */
+  live: string[];
   revision: number;
+  /**
+   * Told by the desktop and Android VM only: every extension whose Luau it runs, by the id of
+   * `extensions.list`. Never sent to the window.
+   */
+  running?: string[];
   tagStyles: ExtensionTagStyleDto[];
   themeVarOwners?: Record<string, string>;
   themeVars: Record<string, string>;
@@ -1680,6 +1696,11 @@ export interface ExtensionApprovalReviewResult {
 }
 
 export interface ExtensionApproveVersionParams {
+  /**
+   * Also switch the extension on, when what is on disk is still the version of
+   * `expected_hash` (which must then be given).
+   */
+  enable?: boolean;
   expectedHash: string;
   id: string;
   path?: string;
@@ -1688,8 +1709,15 @@ export interface ExtensionApproveVersionParams {
 export interface ExtensionApproveVersionResult {
   hash: string;
   message: string;
-  /** `"ok" | "changed" | "not_found"` */
+  /**
+   * `"ok" | "changed" | "not_found" | "not_enabled"` (approved, but it could not be switched
+   * on: `message` says why)
+   */
   outcome: string;
+  /**
+   * `"approval"`: waits for approval; `"approved"`: approved, its switch as it was; `"on"`:
+   * approved and switched on; `"off"`: approved, but not switched on; `"unknown"`.
+   */
   state: string;
 }
 
@@ -1748,6 +1776,18 @@ export interface ExtensionInputRuleDto {
   match: string;
   replace: string;
   word: boolean;
+}
+
+/**
+ * A command of a notebook extension as the command palette offers it. The two texts are the
+ * extension's own and untrusted: one line, no control characters, cut to length
+ * (`ext_overlay::one_line_label`).
+ */
+export interface ExtensionPaletteCommandDto {
+  commandId: string;
+  extension: string;
+  extensionTitle: string;
+  label: string;
 }
 
 export interface ExtensionQuestionDto {
@@ -1905,11 +1945,18 @@ export interface ExtensionsListResult {
 export interface ExtensionsRunCommandParams {
   commandId: string;
   extensionId: string;
+  /** The name of the page on screen (`ctx.page`); none when the view on screen is no page. */
+  page?: string;
 }
 
 export interface ExtensionsRunCommandResult {
   message: string;
   ok: boolean;
+  /**
+   * The command asks something (`brulion.ask`, `choose`, `form`): `extensions.answerQuestion`
+   * with its `serial` goes on with it. Nothing is written before the command has ended.
+   */
+  question?: ExtensionQuestionDto;
 }
 
 export interface ExtensionsToggleParams {

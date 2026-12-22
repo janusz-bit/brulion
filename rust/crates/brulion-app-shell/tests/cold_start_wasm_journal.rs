@@ -250,11 +250,16 @@ fn extensions_list_skips_wasmi_compilation_on_cold_start_and_compiles_lazily_on_
             .expect("asystent built-in");
         assert!(asystent.views.is_none());
 
-        // Built-in commands are also preserved across all three languages.
-        assert!(!silownia.commands.is_empty());
-        assert!(!nawyki.commands.is_empty());
-        assert!(!fiszki.commands.is_empty());
-        assert!(!asystent.commands.is_empty());
+        // So are the commands their plugins register for lists to offer (the flashcards and the
+        // assistant register only commands of their own, `palette = false`): see
+        // `brulion-wasm-plugins/tests/builtin_commands.rs` and `tests/extension_commands.rs`.
+        let command_ids = |e: &brulion_app_shell::ExtensionSummary| -> Vec<String> {
+            e.commands.iter().map(|c| c.id.clone()).collect()
+        };
+        assert_eq!(command_ids(silownia), ["from-catalog", "start", "weight"]);
+        assert_eq!(command_ids(nawyki), ["add", "tick"]);
+        assert!(fiszki.commands.is_empty());
+        assert!(asystent.commands.is_empty());
     }
 
     // Lazy compilation on demand: once a user WASM plugin is enabled and approved, rendering its
