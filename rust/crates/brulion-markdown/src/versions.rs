@@ -25,8 +25,7 @@ use brulion_util::unicode::{nfc, to_lower};
 
 use crate::frontmatter::{
     BYTE_ORDER_MARK, FrontmatterBlock, FrontmatterEntry, find_frontmatter, frontmatter_entries,
-    parse_frontmatter, parse_yaml_with_keys, rebuild_lines, split_yaml_key_line,
-    yaml_comment_start,
+    parse_frontmatter, rebuild_lines, split_yaml_key_line, yaml_comment_start,
 };
 use crate::lines::{is_blank, trim_end};
 use crate::pageprops::{
@@ -174,7 +173,6 @@ impl<'a> Header<'a> {
     }
 
     fn texts(&self, entry: &FrontmatterEntry) -> Vec<&'a str> {
-        // Blank lines at an entry's end are not part of it already (`frontmatter_entries`).
         self.lines[entry.first..entry.last]
             .iter()
             .map(|l| l.text)
@@ -199,13 +197,15 @@ impl<'a> Header<'a> {
             return true; // a block scalar: its lines are text
         }
         if value.starts_with(['[', '{']) {
+            // It may go on over the next lines.
+            let mut whole = value.to_owned();
+            for line in &self.lines[entry.first + 1..entry.last] {
+                let text = line.text.trim_start();
+                whole.push(' ');
+                whole.push_str(&text[..yaml_comment_start(text, 0)]);
+            }
             let read = &self.data[&entry.key];
-            let closed = if value.starts_with('[') {
-                read.is_list()
-            } else {
-                read.is_map()
-            };
-            return closed && !value.contains(['&', '*']);
+            return (read.is_list() || read.is_map()) && is_plain_flow(trim_end(&whole));
         }
         if !is_plain_scalar(value) {
             return false;
@@ -261,23 +261,79 @@ impl<'a> Header<'a> {
 /// A flow list or mapping, or a scalar, on one line of a nested value.
 fn is_plain_item(value: &str) -> bool {
     match value.as_bytes().first() {
-        Some(b'[') => value.ends_with(']') && !value.contains(['&', '*']),
-        Some(b'{') => value.ends_with('}') && !value.contains(['&', '*']),
+        Some(b'[' | b'{') => is_plain_flow(value),
         _ => is_plain_scalar(value),
     }
 }
 
+/// The bracket a flow list or mapping starts with is closed by its last character — in
+/// `[[A]] i [[B]]` it is not — and no anchor or alias is in it.
+fn is_plain_flow(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    let mut open = Vec::new();
+    // A quote starts a quoted text only where a value or a key starts (not in `it's`).
+    let mut starts = true;
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        match c {
+            b'[' | b'{' => open.push(c),
+            b']' | b'}' => {
+                let opened = if c == b']' { b'[' } else { b'{' };
+                if open.pop() != Some(opened) {
+                    return false;
+                }
+                if open.is_empty() {
+                    return i + 1 == bytes.len();
+                }
+            }
+            b'"' | b'\'' if starts => {
+                let Some(end) = quote_end(value, i, c) else {
+                    return false;
+                };
+                i = end;
+            }
+            b'&' | b'*' => return false,
+            _ => {}
+        }
+        starts = matches!(c, b'[' | b'{' | b',' | b':') || (starts && c == b' ');
+        i += 1;
+    }
+    false
+}
+
 fn is_plain_scalar(value: &str) -> bool {
+    if value == "-" || value.starts_with("- ") || value.starts_with("? ") {
+        return false; // a list or a key where a scalar stands
+    }
     match value.as_bytes().first() {
         None => true,
-        Some(b'&' | b'*' | b'!' | b'%' | b'@' | b'`' | b'|' | b'>') => false,
-        Some(b'"' | b'\'') => {
-            // Read as a quoted scalar to its very end, not as text that starts with a quote.
-            let (data, _) = parse_yaml_with_keys(&format!("k: {value}"));
-            value.len() > 1 && data.get("k").is_some_and(|v| v.as_str() != Some(value))
-        }
+        // What no plain scalar starts with.
+        Some(b'&' | b'*' | b'!' | b'%' | b'@' | b'`' | b'|' | b'>' | b',' | b']' | b'}') => false,
+        Some(&quote @ (b'"' | b'\'')) => quote_closes_at_end(value, quote),
         Some(_) => !value.contains(": ") && !value.contains(":\t") && !value.ends_with(':'),
     }
+}
+
+/// The quote `value` starts with is closed by its last character: nothing stands after it.
+fn quote_closes_at_end(value: &str, quote: u8) -> bool {
+    quote_end(value, 0, quote).is_some_and(|end| end + 1 == value.len())
+}
+
+/// Where the quoted text that starts at `from` ends (its closing quote).
+fn quote_end(value: &str, from: usize, quote: u8) -> Option<usize> {
+    let bytes = value.as_bytes();
+    let mut i = from + 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' if quote == b'"' => i += 2,
+            c if c != quote => i += 1,
+            // Two single quotes inside single quotes are one of them as text.
+            _ if quote == b'\'' && bytes.get(i + 1) == Some(&quote) => i += 2,
+            _ => return Some(i),
+        }
+    }
+    None
 }
 
 fn is_empty(value: &Value) -> bool {
@@ -610,13 +666,40 @@ mod tests {
             ("\"otwarty", false),
             ("'", false),
             ("\"a\" b", false),
+            ("\"a\" \"b\"", false),
+            ("\"a \\\" b\"", true),
+            ("\"a\\\"", false),
+            ("'nie ''tu'''", true),
+            ("'a' 'b'", false),
             ("a: b", false),
             ("a:", false),
             ("&kotwica x", false),
             ("*kotwica", false),
             ("!tag x", false),
+            ("- a", false),
+            ("-5", true),
+            ("] a", false),
         ] {
             assert_eq!(is_plain_scalar(value), plain, "{value:?}");
+        }
+    }
+
+    #[test]
+    fn a_flow_collection_ends_where_its_first_bracket_closes() {
+        for (value, plain) in [
+            ("[]", true),
+            ("[dom, \"łąka, ]staw\"]", true),
+            ("[[Strona]]", true),
+            ("[it's, 'a, ]b']", true),
+            ("{a: 1, b: [2, 3]}", true),
+            ("[[A]] i [[B]]", false),
+            ("[a, b", false),
+            ("[a, b] c", false),
+            ("[a, b}", false),
+            ("[\"a]", false),
+            ("[&x a, *x]", false),
+        ] {
+            assert_eq!(is_plain_flow(value), plain, "{value:?}");
         }
     }
 

@@ -9758,6 +9758,9 @@ impl AppShell {
     fn forget_replaced_text(&mut self, page_id: &str) {
         if let Some(undo) = self.replace_undo.as_mut() {
             undo.forget(page_id);
+            if undo.is_empty() {
+                self.replace_undo = None;
+            }
         }
     }
 

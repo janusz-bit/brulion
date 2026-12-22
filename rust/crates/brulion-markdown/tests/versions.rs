@@ -66,6 +66,12 @@ const CASES: &[(&str, &str, &str, &str)] = &[
         "---\ntags: [dom, żółw, remont]\nosoby:\n  - Ewa # szefowa\n  - \"Łukasz\"\n  - Żaneta\n---\nMoja.\n\n---\n\nIch.\n",
     ),
     (
+        "a flow list over several lines, with a comment",
+        "---\nosoby: [Ewa, # szefowa\n  Łukasz]\n---\nMoja.\n",
+        "---\nmiejsca: [Łódź,\n  Gdańsk]\n---\nIch.\n",
+        "---\nosoby: [Ewa, # szefowa\n  Łukasz]\nmiejsca: [Łódź,\n  Gdańsk]\n---\nMoja.\n\n---\n\nIch.\n",
+    ),
+    (
         "a list of numbers would become one of texts: it stays, the other one is readable",
         "---\nlata: [2025, 2026]\n---\nMoja.\n",
         "---\nlata: [2026, 2027]\n---\nIch.\n",
@@ -202,7 +208,9 @@ fn a_frontmatter_that_is_no_plain_mapping_is_left_whole() {
     let mut wrong = Vec::new();
     for bad in [
         "---\ntytuł: \"nie zamknięty\nstatus: x\n---\nIch.\n",
+        "---\nstatus: \"w toku\" od piątku\n---\nIch.\n",
         "---\ntags: [dom, ogród\n---\nIch.\n",
+        "---\nlinki: [[Dom]] i [[Ogród]]\n---\nIch.\n",
         "---\ntytuł: jeden: dwa\n---\nIch.\n",
         "---\nstatus: a\nstatus: b\n---\nIch.\n",
         "---\nstatus: a\nStatus: b\n---\nIch.\n",

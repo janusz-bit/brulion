@@ -354,6 +354,25 @@ fn encrypting_a_note_takes_its_text_out_of_the_undo() {
     let undone = undo(&mut shell, &token);
     assert_eq!(undone.restored_pages, 2);
     assert!(undone.changed.is_empty(), "{undone:?}");
+
+    // The only page of a replace encrypted: there is nothing left to undo, and that is said.
+    let only: ReplaceApplyResult = rpc(
+        &mut shell,
+        "replace.apply",
+        json!({ "find": "mleko", "replace": "ser" }),
+    );
+    let _: Value = rpc(
+        &mut shell,
+        "encryption.encryptNote",
+        json!({ "pageId": "Lista.md", "password": "żółć-456" }),
+    );
+    let refused = shell
+        .handle_rpc(
+            "replace.undo",
+            json!({ "token": only.undo_token.expect("token") }),
+        )
+        .expect_err("nothing left");
+    assert_eq!(refused.code, "not_found");
     assert!(
         fs.file(&abs("Zoo.md")).is_none(),
         "the readable file stays gone"

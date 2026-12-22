@@ -160,6 +160,12 @@ describe('the question before a replace in the whole notebook', () => {
     expect(question).toHaveTextContent('„kot” zostanie usunięte.');
   });
 
+  it('shows a replacement with `$` as it was typed', async () => {
+    const { client } = setup('pl', { preview: () => previewOf([1]) });
+    const question = await ask(await openWith('pl', client, '$& i $$'));
+    expect(question).toHaveTextContent('„kot” zmieni się w „$& i $$”.');
+  });
+
   it('applies the ticked pages as they were previewed and leaves the ticks', async () => {
     const { client, calls } = setup('pl', {
       preview: () => previewOf([3, 2, 4]),
