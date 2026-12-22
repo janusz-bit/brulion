@@ -1951,20 +1951,13 @@ function findExactAttachmentPath(
   );
 }
 
+/**
+ * Whether the board opens for a drawing that was not read, to say why: a damaged one and one the
+ * disk refuses. A picture without a scene, one too large and a missing one go to the viewer. (The
+ * shell's `resolve_open_ref` has the same rule.)
+ */
 function drawingErrorOpensBoard(code: string | undefined): boolean {
-  switch (code) {
-    case 'drawing_damaged':
-      return true;
-    case 'not_a_drawing':
-    case 'drawing_too_large':
-    case 'invalid_params':
-    case 'not_found':
-      return false;
-    default:
-      // Unknown codes (including `io_error` until `fix/unreadable-drawing` splits
-      // `not_a_drawing` out of it) fall back as non-drawings for now.
-      return false;
-  }
+  return code === 'drawing_damaged' || code === 'io_error';
 }
 
 function resolveSpecialFileRoute(
