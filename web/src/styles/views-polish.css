@@ -1440,6 +1440,17 @@
   display: inline-flex;
   align-items: center;
 }
+.web-viewer-error {
+  display: flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  margin-bottom: var(--brulion-space-3);
+  padding: var(--brulion-space-2) var(--brulion-space-3);
+  border-radius: var(--brulion-radius-sm);
+  background: var(--brulion-danger-bg);
+  color: var(--brulion-danger-text);
+  font-size: var(--brulion-text-label);
+}
 .shell-tab__pin {
   border: none;
   background: transparent;
