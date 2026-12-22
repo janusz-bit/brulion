@@ -17,7 +17,9 @@ if (typeof window !== 'undefined') {
   const forget = (event: Event) => {
     if (!(event instanceof KeyboardEvent && event.repeat)) last = null;
   };
-  for (const type of ['keydown', 'click', 'input']) window.addEventListener(type, forget, true);
+  window.addEventListener('keydown', forget, true);
+  window.addEventListener('click', forget, true);
+  window.addEventListener('input', forget, true);
   // Capture on `window`: before React hands the event to the rows.
   window.addEventListener(
     'mousemove',
