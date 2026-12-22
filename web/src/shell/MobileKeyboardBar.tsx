@@ -253,24 +253,27 @@ export function MobileKeyboardBar() {
 
     let focusCheck = 0;
     let focusReturn = 0;
-    const evaluateActiveElement = (candidate: EventTarget | null) => {
-      // What was planned for the field before this one is void: this one gets its own time.
+    /** The bar follows `field` now: what was planned for the one before it is void. */
+    const follow = (field: HTMLElement | null) => {
+      editedFieldRef.current = field;
       window.cancelAnimationFrame(focusCheck);
       window.clearTimeout(focusReturn);
       focusCheck = 0;
       focusReturn = 0;
+    };
+    const evaluateActiveElement = (candidate: EventTarget | null) => {
       const mobile = getIsMobileViewport();
       setIsMobile(mobile);
       setVisualKeyboardOffset(getVisualKeyboardOffset());
       if (!mobile) {
-        editedFieldRef.current = null;
+        follow(null);
         setEditorFocused(false);
         setOtherTextareaFocused(false);
         return;
       }
       if (isNoteEditorElement(candidate)) {
         activeEditorRef.current = candidate;
-        editedFieldRef.current = candidate;
+        follow(candidate);
         readSelectMode();
         setEditorFocused(true);
         const val = candidate.value ?? '';
@@ -288,7 +291,7 @@ export function MobileKeyboardBar() {
         // Also hide the bottom pill while typing in non-note textareas (e.g. Agents composer)
         const textarea =
           candidate instanceof HTMLTextAreaElement && isAnyTextInputElement(candidate);
-        editedFieldRef.current = textarea ? candidate : null;
+        follow(textarea ? candidate : null);
         setOtherTextareaFocused(textarea);
       }
     };

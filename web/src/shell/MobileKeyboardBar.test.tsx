@@ -502,6 +502,17 @@ describe('MobileKeyboardBar', () => {
         expect(screen.queryByTestId('mobile-keyboard-bar')).not.toBeInTheDocument();
       });
 
+      it('goes all the same when a button of it takes the focus, or the window changes, meanwhile', async () => {
+        const field = renderWithField('block-input');
+        field.remove();
+        await pass(40);
+        act(() => screen.getByTestId('mkb-task').focus());
+        act(() => void window.dispatchEvent(new Event('resize')));
+        await pass(200);
+        expect(screen.queryByTestId('mobile-keyboard-bar')).not.toBeInTheDocument();
+        expect(pillHidden()).toBe(false);
+      });
+
       it('a second field drawn anew gets the whole time, not the rest of the first one’s', async () => {
         const first = renderWithField('block-input');
         const bar = screen.getByTestId('mobile-keyboard-bar');
