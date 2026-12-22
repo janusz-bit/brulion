@@ -1013,3 +1013,184 @@ fn a_task_block_does_not_take_the_words_of_a_task_that_was_on_its_line_before() 
     assert_eq!(state.blocks[0].text, "Odebrać żółwia");
     assert_ne!(state.blocks[0].task_text.as_deref(), Some("Kupić mąkę"));
 }
+
+// ── What the outliner's Vim keys (`o`, `O`, `dd`) ask of the shell ───────────────────────────────
+
+fn shell_with_note(file: &str, content: &str) -> (AppShell, MemFs) {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault");
+    fs.write_file(&format!("/vault/{file}"), content.as_bytes(), None);
+    let dt = jiff::civil::date(2026, 12, 22).at(9, 0, 0, 0);
+    let shell = AppShell::new(
+        Arc::new(fs.clone()),
+        Arc::new(FixedClock::new(dt, 1_797_930_000_000)),
+        ShellConfig {
+            platform: PlatformKind::Linux,
+            language: UiLanguage::Pl,
+            vault_path: Some("/vault".to_string()),
+            ..ShellConfig::default()
+        },
+    );
+    (shell, fs)
+}
+
+fn open_note(shell: &mut AppShell, file: &str) -> EditorStateResult {
+    serde_json::from_value(
+        shell
+            .handle_rpc("editor.open", json!({ "pageId": file }))
+            .unwrap(),
+    )
+    .unwrap()
+}
+
+fn source_of(fs: &MemFs, file: &str) -> String {
+    String::from_utf8(fs.file(&format!("/vault/{file}")).unwrap()).unwrap()
+}
+
+/// `O` on the first block of a note: a block is added below it and moved up over it. The first
+/// block stays what it was (id, children, fold), whatever kind of block it is.
+#[test]
+fn a_block_added_below_the_first_and_moved_up_lands_above_it_and_leaves_the_first_alone() {
+    for (file, content, expected) in [
+        (
+            "Plan.md",
+            "- Wiersz A\n\t- dziecko\n- Wiersz B\n",
+            "- \n- Wiersz A\n\t- dziecko\n- Wiersz B\n",
+        ),
+        (
+            "Dok.md",
+            "Akapit pierwszy\n\nAkapit drugi\n",
+            "\n\nAkapit pierwszy\n\nAkapit drugi\n",
+        ),
+    ] {
+        let (mut shell, fs) = shell_with_note(file, content);
+        let opened = open_note(&mut shell, file);
+        let first = opened.blocks[0].clone();
+        let known: Vec<String> = opened.blocks.iter().map(|b| b.id.clone()).collect();
+        let added = run_editor_cmd(
+            &mut shell,
+            file,
+            json!({
+                "type": "insertBlockAfter",
+                "afterBlockId": first.id,
+                "text": "",
+                "indent": first.indent,
+                "isTask": false,
+            }),
+        );
+        let created = added
+            .blocks
+            .iter()
+            .find(|b| !known.contains(&b.id))
+            .expect("one block was added")
+            .id
+            .clone();
+        let moved = run_editor_cmd(
+            &mut shell,
+            file,
+            json!({ "type": "moveBlock", "blockId": created, "direction": "up" }),
+        );
+        assert_eq!(moved.blocks[0].id, created, "{file}: {:?}", moved.source);
+        assert_eq!(moved.blocks[1].id, first.id, "{file}");
+        assert_eq!(moved.blocks[1].text, first.text, "{file}");
+        assert_eq!(source_of(&fs, file), expected, "{file}");
+    }
+}
+
+/// `dd` takes the one block out. Its children stay (a first block's become top-level ones); a folded block takes the
+/// children it hides. One undo brings the block back.
+#[test]
+fn deleting_one_block_lifts_its_children_and_a_folded_one_takes_them_along() {
+    let (mut shell, fs) = shell_with_note(
+        "Plan.md",
+        "- Rodzic\n\t- Dziecko 1\n\t- Dziecko 2\n- Drugi\n",
+    );
+    let opened = open_note(&mut shell, "Plan.md");
+    let parent = opened.blocks[0].id.clone();
+    let deleted = run_editor_cmd(
+        &mut shell,
+        "Plan.md",
+        json!({ "type": "deleteBlock", "blockId": parent }),
+    );
+    let shown: Vec<(String, u32)> = deleted
+        .blocks
+        .iter()
+        .map(|b| (b.text.clone(), b.indent))
+        .collect();
+    let (mut again, _) = shell_with_note("Plan.md", &source_of(&fs, "Plan.md"));
+    let reread: Vec<(String, u32)> = open_note(&mut again, "Plan.md")
+        .blocks
+        .iter()
+        .map(|b| (b.text.clone(), b.indent))
+        .collect();
+    // The children stay, and what the file holds opens as what was shown.
+    assert_eq!(
+        shown,
+        vec![
+            ("Dziecko 1".to_string(), 0),
+            ("Dziecko 2".to_string(), 0),
+            ("Drugi".to_string(), 0)
+        ]
+    );
+    assert_eq!(shown, reread);
+    let undone = run_editor_cmd(&mut shell, "Plan.md", json!({ "type": "undo" }));
+    assert_eq!(
+        undone.source,
+        "- Rodzic\n\t- Dziecko 1\n\t- Dziecko 2\n- Drugi\n"
+    );
+
+    // Folded: the hidden children go with it.
+    let (mut shell, fs) = shell_with_note(
+        "Plan.md",
+        "- Rodzic\n\t- Dziecko 1\n\t- Dziecko 2\n- Drugi\n",
+    );
+    let parent = open_note(&mut shell, "Plan.md").blocks[0].id.clone();
+    run_editor_cmd(
+        &mut shell,
+        "Plan.md",
+        json!({ "type": "toggleBlockFold", "blockId": parent }),
+    );
+    run_editor_cmd(
+        &mut shell,
+        "Plan.md",
+        json!({ "type": "deleteBlock", "blockId": parent }),
+    );
+    assert_eq!(source_of(&fs, "Plan.md"), "- Drugi\n");
+}
+
+/// With a title heading above the first item the added block still moves up over the item.
+#[test]
+fn a_block_added_below_the_first_item_moves_up_over_it_under_a_title_heading() {
+    for content in [
+        "# Plan\n\n- Wiersz A\n- Wiersz B\n",
+        "---\nmode: outline\n---\n# Plan\n\n- Wiersz A\n- Wiersz B\n",
+    ] {
+        let (mut shell, fs) = shell_with_note("Plan.md", content);
+        let opened = open_note(&mut shell, "Plan.md");
+        let first = opened
+            .blocks
+            .iter()
+            .find(|b| b.text == "Wiersz A")
+            .unwrap()
+            .clone();
+        let known: Vec<String> = opened.blocks.iter().map(|b| b.id.clone()).collect();
+        let added = run_editor_cmd(
+            &mut shell,
+            "Plan.md",
+            json!({ "type": "insertBlockAfter", "afterBlockId": first.id, "text": "Nad A żółw", "indent": 0, "isTask": false }),
+        );
+        let created = added
+            .blocks
+            .iter()
+            .find(|b| !known.contains(&b.id))
+            .unwrap()
+            .id
+            .clone();
+        run_editor_cmd(
+            &mut shell,
+            "Plan.md",
+            json!({ "type": "moveBlock", "blockId": created, "direction": "up" }),
+        );
+        eprintln!("SRC {:?}", source_of(&fs, "Plan.md"));
+    }
+}

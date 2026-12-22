@@ -38,7 +38,7 @@ Tastenkürzel auf einem Computer — die aus der Tabelle „Allgemein“ kannst 
 | Ctrl+/ | alle Tastenkürzel auf einen Blick (Tippen filtert; „Tastenkürzel ändern…“ öffnet die Einstellungen) |
 | Menütaste / Shift+F10 | öffnet das Kontextmenü des fokussierten Tabs, Suchergebnisses, Kalendertermins, Agenten-Threads, Links oder Tabellenspaltenkopfs (ein Rechtsklick tut dasselbe, auf dem Telefon ein langes Drücken) |
 
-Die Tastatur bleibt nie hängen: **Ctrl+J** setzt den Cursor ans Ende des heutigen Journals, eine neue Seite öffnet sich mit dem Cursor darin, und auf einer leeren Notiz gibt **Enter** ihr die erste Zeile.
+Die Tastatur bleibt nie hängen: **Ctrl+J** setzt den Cursor ans Ende des heutigen Journals (was du sofort tippst, noch bevor das Journal auf dem Bildschirm ist, bleibt erhalten — ebenso die ersten Buchstaben nach „Losschreiben“ in der Einführung), eine neue Seite öffnet sich mit dem Cursor darin, und auf einer leeren Notiz gibt **Enter** ihr die erste Zeile.
 
 ## Tabs, geteilte Ansicht und Fenster
 Mehrere Seiten können gleichzeitig geöffnet sein, jede in ihrem eigenen Tab. Jeder Tab hat seinen eigenen Verlauf (zurück / vorwärts) und merkt sich, wohin die Seite gescrollt war. Tabs werden für jedes Notizbuch auf diesem Gerät getrennt gespeichert und sind nach einem Neustart wieder da.

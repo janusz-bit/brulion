@@ -42,7 +42,7 @@ import {
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { useOverlay } from '@/shell/overlayStack';
 import { useAppStore } from '@/store/appStore';
-import { requestJournalTodayFocus } from './JournalView';
+import { cancelJournalTodayFocus, journalFieldFocusWanted, requestJournalTodayFocus } from './JournalView';
 
 type IntroStepId = 'language' | 'look' | 'permissions' | 'notes';
 type ThemeTileId = 'graphite' | 'black' | 'light' | 'system';
@@ -280,6 +280,9 @@ export function IntroView() {
         return;
       }
       if (isDesktop) {
+        // From here on what is typed is for today's journal: the keys wait for its field (the
+        // notebook may still be made, the journal still loading).
+        requestJournalTodayFocus({ editable: journalFieldFocusWanted(), fromIntro: true });
         if (vaultPath) {
           const client = useAppStore.getState().client;
           if (client) {
@@ -292,16 +295,16 @@ export function IntroView() {
           }
           await saveDesktopSettings({ onboardingCompleted: true });
           setIntroOpen(false);
-          requestJournalTodayFocus();
+          requestJournalTodayFocus({ editable: journalFieldFocusWanted(), fromIntro: true });
           await navigate({ destination: 'journal' });
-          requestJournalTodayFocus();
+          requestJournalTodayFocus({ editable: journalFieldFocusWanted(), fromIntro: true });
         } else {
           await openOrCreateVault(startFolder, { applyPendingStyle: true });
           await saveDesktopSettings({ onboardingCompleted: true });
           setIntroOpen(false);
-          requestJournalTodayFocus();
+          requestJournalTodayFocus({ editable: journalFieldFocusWanted(), fromIntro: true });
           await navigate({ destination: 'journal' });
-          requestJournalTodayFocus();
+          requestJournalTodayFocus({ editable: journalFieldFocusWanted(), fromIntro: true });
         }
       } else {
         await saveDesktopSettings({ onboardingCompleted: true });
@@ -309,6 +312,7 @@ export function IntroView() {
         setStartScreenOpen(true, 'after-intro');
       }
     } catch (err) {
+      cancelJournalTodayFocus();
       setActionError(err instanceof Error ? err.message : t('introNotebookError'));
     } finally {
       setBusyAction(null);

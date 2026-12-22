@@ -40,6 +40,7 @@ import { BlockItem, findWikiLinkAtCaret, type BlockCommentCount } from './BlockI
 import {
   isPlainPasteKey,
   needsBlockPaste,
+  readPlainBlockPaste,
   PlainPasteArm,
   plainEdges,
   readHtmlPaste,
@@ -92,6 +93,8 @@ import {
 } from './TaskStatusMenu';
 import { useViewport } from './useViewport';
 import { mapKeyboardEventToVimKey } from './vimHelpers';
+import { findDeletedRows, findInsertedRows, splitRewriteAndDelete } from './vimLineDiff';
+import { pageBlocksInStore } from './pageBlocksInStore';
 
 export interface VisibleBlockEntry {
   block: EditorBlock;
@@ -261,6 +264,12 @@ export interface BlockOutlinerProps {
   enableCanvasSpacer?: boolean;
   /** Incremented by PageView when pressing Enter on the title to focus the first block or append row. */
   focusFirstTrigger?: number;
+  /**
+   * Set by the journal to the id of a request (increasing, 0 for none) for the add-a-block field
+   * to open and take the keyboard, as a click on its button does; each request runs once, also
+   * when it was made before this outliner mounted.
+   */
+  activateAppendRequest?: number;
   onOpenLink?: (title: string) => void;
   onClickTag?: (tag: string) => void;
   onClickTick?: (tick: MarginTick) => void;
@@ -308,6 +317,7 @@ export function BlockOutliner({
   blocks,
   enableCanvasSpacer = false,
   focusFirstTrigger = 0,
+  activateAppendRequest = 0,
   onOpenLink,
   onClickTag,
   onClickTick,
@@ -1221,6 +1231,13 @@ export function BlockOutliner({
     },
     [clearSelection, lastVisibleEntry, maxAppendIndent, minAppendIndent],
   );
+
+  const handledAppendRequestRef = useRef(0);
+  useEffect(() => {
+    if (activateAppendRequest <= handledAppendRequestRef.current) return;
+    handledAppendRequestRef.current = activateAppendRequest;
+    activateAppendRow(minAppendIndent);
+  }, [activateAppendRequest, activateAppendRow, minAppendIndent]);
 
   const handleFocusRealBlock = useCallback(
     (blockId: string) => {
@@ -2627,6 +2644,8 @@ export function BlockOutliner({
         if (!res) return;
         const nextLines = res.text.split('\n');
         let createdDestBlockId: string | null = null;
+        // After a delete: the shown blocks that are still there, the lines `res.line` counts.
+        let survivors: typeof visibleEntries | null = null;
 
         // What was typed into the focused block (Vim's insert mode edits the textarea natively,
         // so the engine sees it as an unchanged line) must reach the store before the drafts are
@@ -2666,71 +2685,93 @@ export function BlockOutliner({
           // re-sync, and a forced re-sync would overwrite what is typed right after it.
           if (vimChangedText) setDraftSyncVersion((v) => v + 1);
         } else if (nextLines.length > joinedLines.length) {
-          // New lines inserted (e.g. `o`, `O`, `p`, `P`)
+          // New lines inserted (`o`, `O`, `p`, `P`)
           await persistTypedDraft();
           const insertedCount = nextLines.length - joinedLines.length;
-          let prefix = 0;
-          while (
-            prefix < joinedLines.length &&
-            nextLines[prefix] === joinedLines[prefix]
-          ) {
-            prefix += 1;
+          const found = findInsertedRows(joinedLines, nextLines, res.line);
+          let insertAt: number;
+          if (found) {
+            insertAt = found.start;
+          } else {
+            let prefix = 0;
+            while (
+              prefix < joinedLines.length &&
+              nextLines[prefix] === joinedLines[prefix]
+            ) {
+              prefix += 1;
+            }
+            let suffix = 0;
+            while (
+              suffix < joinedLines.length - prefix &&
+              nextLines[nextLines.length - 1 - suffix] ===
+                joinedLines[joinedLines.length - 1 - suffix]
+            ) {
+              suffix += 1;
+            }
+            insertAt = Math.min(prefix, joinedLines.length - suffix);
           }
-          let suffix = 0;
-          while (
-            suffix < joinedLines.length - prefix &&
-            nextLines[nextLines.length - 1 - suffix] ===
-              joinedLines[joinedLines.length - 1 - suffix]
-          ) {
-            suffix += 1;
-          }
-          const insertAt = Math.min(prefix, joinedLines.length - suffix);
           const newTexts = nextLines
             .slice(insertAt, insertAt + insertedCount)
             .map((line) => decodeBlockLine(line));
           const baseIndent = visibleEntries[visIdx]?.block.indent ?? 0;
 
           let afterId: string | null = insertAt > 0 ? (visibleEntries[insertAt - 1]?.block.id ?? null) : null;
-          let knownIds = new Set(blocks.map((b) => b.id));
+          // Every block of the page as it stood before: the store holds the heading `PageView`
+          // keeps out of `blocks`, and a command's answer lists it too, so only this list tells
+          // the block a command added from the ones that were there.
+          let knownIds = new Set(pageBlocksInStore(pageId, blocks).map((b) => b.id));
           const insertedIds: string[] = [];
+          /** The id of the block `answer` added to `knownIds`; `knownIds` then follows the answer. */
+          const takeAdded = (answer: EditorStateResult | null): string | null => {
+            if (!answer) return null;
+            const added = answer.blocks.find((b) => !knownIds.has(b.id));
+            knownIds = new Set(answer.blocks.map((b) => b.id));
+            return added?.id ?? null;
+          };
 
           for (let k = 0; k < newTexts.length; k += 1) {
             const textToInsert = newTexts[k]!;
+            let createdId: string | null = null;
             if (!afterId) {
+              // `O` on the first shown block: the new block goes above it. Nothing shown stands
+              // above to add it after (the title heading `blocks` leaves out does, and a block
+              // added after a heading is written without its blank line), so it is added below
+              // the first block and moved up over it: the first block stays as it is (id,
+              // children, fold, task), whatever kind of block it is.
               const firstBlk = visibleEntries[0]?.block;
-              if (firstBlk) {
-                const splitRes = await runEditorCommand(pageId, {
-                  type: 'splitBlock',
-                  blockId: firstBlk.id,
-                  offset: 0,
-                });
-                if (textToInsert.length > 0) {
+              if (!firstBlk) break;
+              createdId = takeAdded(
+                await runEditorCommand(pageId, {
+                  type: 'insertBlockAfter',
+                  afterBlockId: firstBlk.id,
+                  text: textToInsert,
+                  indent: firstBlk.indent,
+                  isTask: false,
+                }),
+              );
+              if (createdId) {
+                takeAdded(
                   await runEditorCommand(pageId, {
-                    type: 'updateBlock',
-                    blockId: firstBlk.id,
-                    text: textToInsert,
-                  });
-                }
-                if (splitRes?.blocks) {
-                  knownIds = new Set(splitRes.blocks.map((b) => b.id));
-                }
-                afterId = firstBlk.id;
-                insertedIds.push(firstBlk.id);
+                    type: 'moveBlock',
+                    blockId: createdId,
+                    direction: 'up',
+                  }),
+                );
               }
             } else {
-              const insRes = await runEditorCommand(pageId, {
-                type: 'insertBlockAfter',
-                afterBlockId: afterId,
-                text: textToInsert,
-                indent: baseIndent,
-                isTask: false,
-              });
-              const created = insRes?.blocks.find((b) => !knownIds.has(b.id));
-              if (created) {
-                knownIds.add(created.id);
-                afterId = created.id;
-                insertedIds.push(created.id);
-              }
+              createdId = takeAdded(
+                await runEditorCommand(pageId, {
+                  type: 'insertBlockAfter',
+                  afterBlockId: afterId,
+                  text: textToInsert,
+                  indent: baseIndent,
+                  isTask: false,
+                }),
+              );
+            }
+            if (createdId) {
+              afterId = createdId;
+              insertedIds.push(createdId);
             }
           }
 
@@ -2739,43 +2780,66 @@ export function BlockOutliner({
           }
           setDraftSyncVersion((v) => v + 1);
         } else if (nextLines.length < joinedLines.length) {
-          const deletedCount = joinedLines.length - nextLines.length;
-          if (deletedCount === 1 && !vimVisualRange) {
-            const targetBlk = visibleEntries[visIdx]?.block;
-            if (targetBlk) {
-              await runEditorCommand(pageId, {
-                type: 'updateBlock',
-                blockId: targetBlk.id,
-                text: '',
-              });
-              setDraftSyncVersion((v) => v + 1);
-              setFocusedBlockId(targetBlk.id);
-              setPendingCaret({ blockId: targetBlk.id, offset: 0 });
-              return;
-            }
+          // Lines taken out (`dd`, `2dd`, `dk`, Visual `d`), or taken out and others rewritten
+          // (`J`). A block that goes is deleted, never emptied: the empty one would stay.
+          let answer = null as EditorStateResult | null;
+          const deleteRows = async (
+            start: number,
+            count: number,
+            wholeRange: boolean,
+          ): Promise<EditorStateResult | null> => {
+            const firstBlk = visibleEntries[start]?.block;
+            const lastBlk = visibleEntries[start + count - 1]?.block;
+            if (!firstBlk || !lastBlk) return answer;
+            // One block: `deleteBlock` takes it out and lifts its children (as `dd` takes one
+            // line); a folded block takes the children it hides. A range goes with the subtrees
+            // of its blocks, as everywhere in the outliner.
+            return count === 1 && !wholeRange
+              ? runEditorCommand(pageId, { type: 'deleteBlock', blockId: firstBlk.id })
+              : runEditorCommand(pageId, {
+                  type: 'removeRange',
+                  firstBlockId: firstBlk.id,
+                  lastBlockId: lastBlk.id,
+                });
+          };
+          if (vimVisualRange) {
+            const first = Math.max(0, Math.min(vimVisualRange.start, vimVisualRange.end));
+            const last = Math.min(
+              visibleEntries.length - 1,
+              Math.max(vimVisualRange.start, vimVisualRange.end),
+            );
+            answer = await deleteRows(first, last - first + 1, true);
           } else {
-            // Multi-block deletion (e.g. `2dd` or upward/downward Visual Line `V` + `d`)
-            const firstDel = vimVisualRange
-              ? Math.max(0, Math.min(vimVisualRange.start, vimVisualRange.end))
-              : Math.max(0, Math.min(res.line, visIdx, visibleEntries.length - 1));
-            const lastDel = vimVisualRange
-              ? Math.min(visibleEntries.length - 1, Math.max(vimVisualRange.start, vimVisualRange.end))
-              : Math.min(visibleEntries.length - 1, firstDel + deletedCount - 1);
-            const firstBlk = visibleEntries[firstDel]?.block;
-            const lastBlk = visibleEntries[lastDel]?.block;
-            if (firstBlk && lastBlk) {
-              await runEditorCommand(pageId, {
-                type: 'removeRange',
-                firstBlockId: firstBlk.id,
-                lastBlockId: lastBlk.id,
-              });
-              setDraftSyncVersion((v) => v + 1);
+            const gone = findDeletedRows(joinedLines, nextLines, visIdx);
+            if (gone) {
+              answer = await deleteRows(gone.start, gone.count, false);
+            } else {
+              const mixed = splitRewriteAndDelete(joinedLines, nextLines);
+              if (mixed) {
+                for (const rewrite of mixed.rewrites) {
+                  const target = visibleEntries[rewrite.row]?.block;
+                  if (!target) continue;
+                  answer = await runEditorCommand(pageId, {
+                    type: 'updateBlock',
+                    blockId: target.id,
+                    text: decodeBlockLine(rewrite.text),
+                  });
+                }
+                answer = await deleteRows(mixed.deleted.start, mixed.deleted.count, false);
+              }
             }
+          }
+          setDraftSyncVersion((v) => v + 1);
+          if (answer) {
+            const left = new Set(answer.blocks.map((b) => b.id));
+            survivors = visibleEntries.filter((e) => left.has(e.block.id));
           }
         }
 
         const clampedLine = Math.max(0, Math.min(Math.max(0, nextLines.length - 1), res.line));
-        const destBlock = visibleEntries[Math.min(visibleEntries.length - 1, clampedLine)]?.block;
+        const destBlock = survivors
+          ? survivors[Math.min(survivors.length - 1, clampedLine)]?.block
+          : visibleEntries[Math.min(visibleEntries.length - 1, clampedLine)]?.block;
         onVimCursorChange?.({ line: clampedLine, column: res.column });
 
         if (
@@ -3853,7 +3917,11 @@ export function BlockOutliner({
     markdown: string,
   ) => {
     const indent = Math.max(minAppendIndent, Math.min(maxAppendIndent, appendIndent));
-    const known = new Set(shownRef.current.blocks.map((b) => b.id));
+    // Every block of the page, the title heading `blocks` leaves out included: the command's
+    // answer lists it, and it is not the block that was added.
+    const known = new Set(
+      pageBlocksInStore(pageId, shownRef.current.blocks).map((b) => b.id),
+    );
     // A blur meanwhile must not save the row's plain text as a block of its own as well.
     appendPastingRef.current = rowText;
     try {
@@ -3966,10 +4034,37 @@ export function BlockOutliner({
     });
   };
 
+  /**
+   * A paste of plain text only that needs the block rules (`readPlainBlockPaste`: a list, several
+   * lines) into the add-a-block row: the row's text and the paste become a block, as for a
+   * converted rich-text paste. Returns whether the paste was taken.
+   */
+  const pastePlainBlocksIntoAppendRow = (
+    event: ClipboardEvent<HTMLTextAreaElement>,
+    plain: boolean,
+  ): boolean => {
+    const markdown = readPlainBlockPaste(event.clipboardData, plain);
+    if (markdown === null) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    const el = event.currentTarget;
+    const current = el.value;
+    const start = el.selectionStart ?? current.length;
+    const end = Math.max(start, el.selectionEnd ?? start);
+    const rest = `${current.slice(0, start)}${current.slice(end)}`;
+    const rowText = `${current.slice(0, start)}${markdown}${current.slice(end)}`;
+    const caretAfter = start + markdown.length;
+    // The row shows the text until the block takes it (and keeps it when no block could be added).
+    commitAppendProgrammaticDraft(rowText, caretAfter, caretAfter, { focus: true });
+    runSafely(pasteMarkdownFromAppendRow(rowText, rest, start, markdown));
+    return true;
+  };
+
   const handleAppendPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     const plain = appendPlainPasteArm.consume();
     const imageFiles = extractImageFilesFromDataTransfer(event.clipboardData);
     if (imageFiles.length === 0) {
+      if (pastePlainBlocksIntoAppendRow(event, plain)) return;
       if (!plain) pasteRichTextIntoAppendRow(event);
       return;
     }

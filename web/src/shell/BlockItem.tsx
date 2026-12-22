@@ -70,6 +70,7 @@ import { InlineMarkdown, type SpellWordTrigger } from './InlineMarkdown';
 import {
   isPlainPasteKey,
   needsBlockPaste,
+  readPlainBlockPaste,
   PlainPasteArm,
   plainEdges,
   readHtmlPaste,
@@ -1691,23 +1692,72 @@ export function BlockItem({
     const current = el ? el.value : null;
     const located = current !== null ? editLog.locate(mark, span, current) : null;
     editLog.close(mark);
-    if (!el || current === null || !located || !onPasteMarkdown || composingRef.current) return;
+    if (!el || current === null || !located || composingRef.current) return;
     const rest = `${current.slice(0, located.from)}${current.slice(located.to)}`;
-    // The block is saved with the paste by the outliner: a blur meanwhile saves nothing over it.
+    void pasteBlocks(rest, located.from, markdown);
+  };
+
+  /**
+   * Pastes `markdown` into the block with the outliner's block rules, at `at` of `rest` (the
+   * draft without what the paste replaces). The block is saved with the paste, in one step: a
+   * blur meanwhile saves nothing over it. Resolves to whether the paste was saved.
+   */
+  const pasteBlocks = async (rest: string, at: number, markdown: string): Promise<boolean> => {
+    if (!onPasteMarkdown) return false;
     skipBlurCommitRef.current = true;
-    void onPasteMarkdown(block.id, rest, located.from, located.from, markdown)
-      .then((saved) => {
-        if (saved === null) return;
-        baseRef.current = saved;
-        lastCommittedRef.current = saved;
-        onDraftBaseRef.current?.(block.id, saved);
-        flushSync(() => {
-          setDraft(saved);
-        });
-      })
-      .finally(() => {
-        skipBlurCommitRef.current = false;
+    try {
+      const saved = await onPasteMarkdown(block.id, rest, at, at, markdown);
+      if (saved === null) return false;
+      baseRef.current = saved;
+      lastCommittedRef.current = saved;
+      onDraftBaseRef.current?.(block.id, saved);
+      flushSync(() => {
+        setDraft(saved);
       });
+      return true;
+    } finally {
+      skipBlurCommitRef.current = false;
+    }
+  };
+
+  /**
+   * A paste of plain text only (`readPlainBlockPaste`: a list, several lines, a line that starts
+   * a block) goes through the same block rules as converted HTML, so that a Markdown list lands
+   * as list items and not as "- - a" inside one. Not into a code, HTML or table block (their
+   * text is source), while a split is pending, during an IME composition or in Vim's normal
+   * mode: the browser's own paste goes on there. When the editor cannot place it, the text goes
+   * in as the browser would have put it. Returns whether the paste was taken.
+   */
+  const pastePlainBlocks = (event: ClipboardEvent<HTMLTextAreaElement>, plain: boolean): boolean => {
+    if (
+      !onPasteMarkdown ||
+      block.kind === 'code' ||
+      block.kind === 'html' ||
+      block.kind === 'table' ||
+      splitCapture?.isCapturing(block.id) ||
+      composingRef.current ||
+      (vimModeEnabled && vimMode === 'normal')
+    ) {
+      return false;
+    }
+    const markdown = readPlainBlockPaste(event.clipboardData, plain);
+    if (markdown === null) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    const el = event.currentTarget;
+    const current = el.value;
+    const start = el.selectionStart ?? current.length;
+    const end = Math.max(start, el.selectionEnd ?? start);
+    const rest = `${current.slice(0, start)}${current.slice(end)}`;
+    void pasteBlocks(rest, start, markdown).then((saved) => {
+      if (saved) return;
+      const caretAfter = start + markdown.length;
+      commitProgrammaticDraft(`${rest.slice(0, start)}${markdown}${rest.slice(start)}`, caretAfter, caretAfter, {
+        focus: true,
+        edit: { start, removed: end - start, inserted: markdown.length },
+      });
+    });
+    return true;
   };
 
   const handleCompositionStart = () => {
@@ -2750,6 +2800,7 @@ export function BlockItem({
                     onPasteImageFiles(block.id, imageFiles, start, end, draft);
                     return;
                   }
+                  if (pastePlainBlocks(e, plain)) return;
                   if (!plain) pasteRichText(e);
                 }}
                 onCompositionStart={handleCompositionStart}

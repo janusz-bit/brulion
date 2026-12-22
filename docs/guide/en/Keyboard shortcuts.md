@@ -38,7 +38,7 @@ Shortcuts on a computer — you can change the ones in the “General” table: 
 | Ctrl+/ | all shortcuts at a glance (type to filter; “Change shortcuts…” opens the settings) |
 | Menu key / Shift+F10 | open the context menu of the focused tab, search result, calendar event, agent thread, link or table column header (a right-click does the same, a long press on a phone) |
 
-The keyboard never leaves you stuck: **Ctrl+J** puts the caret at the end of today's journal, a new page opens with the caret in it, and on an empty note **Enter** gives it its first line.
+The keyboard never leaves you stuck: **Ctrl+J** puts the caret at the end of today's journal (what you type at once, before the journal is on the screen, is kept — so are the first letters after the introduction's “Start writing”), a new page opens with the caret in it, and on an empty note **Enter** gives it its first line.
 
 ## Tabs, split view and windows
 Several pages can be open at once, each in its own tab. Every tab has its own history (back / forward) and remembers where the page was scrolled. Tabs are remembered separately for each notebook on this device and come back after a restart.
