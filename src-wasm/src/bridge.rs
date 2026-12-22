@@ -1515,6 +1515,13 @@ mod tests {
         assert_eq!(unlocked["unlocked"], true, "{unlocked}");
         rpc(&mut page, "journal.list", "{}");
 
+        // A file that is refused changes nothing: neither the lock nor what there is to save.
+        let revision = page.persistence_revision();
+        page.import_snapshot_json(r#"{"version":999,"vaultPath":"/x","files":{}}"#)
+            .unwrap_err();
+        assert_eq!(page.persistence_revision(), revision);
+        assert_eq!(rpc(&mut page, "lock.status", "{}")["locked"], false);
+
         // Without a PIN nothing changes.
         let open = BrowserShell::new_demo("pl").export_snapshot_json().unwrap();
         page.import_snapshot_json(&open).unwrap();
