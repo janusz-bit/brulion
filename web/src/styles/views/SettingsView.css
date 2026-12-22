@@ -471,6 +471,7 @@
   padding-right: 34px;
   min-height: 40px;
   border-radius: var(--brulion-radius-lg);
+  border: 1px solid var(--brulion-border-subtle);
   font-size: var(--brulion-text-body);
 }
 .settings-search-clear {

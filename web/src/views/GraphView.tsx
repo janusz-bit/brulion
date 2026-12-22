@@ -1120,7 +1120,7 @@ export function GraphView() {
               <Search size={14} className="graph-cockpit-search__icon" aria-hidden="true" />
               <input
                 type="search"
-                className="b-field graph-cockpit-search__input"
+                className="b-field b-field--page graph-cockpit-search__input"
                 data-testid="graph-search-input"
                 placeholder={t('graphSearchPlaceholder')}
                 aria-label={t('graphSearchPlaceholder')}
@@ -1130,7 +1130,7 @@ export function GraphView() {
             </div>
 
             <select
-              className="b-field graph-cockpit-tag-select"
+              className="b-field b-field--page graph-cockpit-tag-select"
               data-testid="graph-tag-filter"
               aria-label={t('graphTagFilterAria')}
               value={selectedTag}

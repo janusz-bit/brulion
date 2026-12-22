@@ -214,7 +214,7 @@ export function PdfTabView() {
           </span>
           <input
             type="text"
-            className="b-field pdf-cite-bar__input"
+            className="b-field b-field--page pdf-cite-bar__input"
             data-testid="pdf-cite-input"
             aria-label={t('pdfCitePlaceholder')}
             placeholder={t('pdfCitePlaceholder')}

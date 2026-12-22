@@ -828,7 +828,7 @@ export function SearchView() {
             type="search"
             // The WebView keeps no history of searches (they may name encrypted notes' words).
             autoComplete="off"
-            className="b-field b-field--capsule search-bar__input"
+            className="b-field b-field--page b-field--capsule search-bar__input"
             placeholder={t('searchPlaceholder')}
             aria-label={t('searchPlaceholder')}
             value={query}

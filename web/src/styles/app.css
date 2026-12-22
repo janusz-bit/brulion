@@ -529,8 +529,8 @@ textarea,
   font-size: var(--brulion-text-body);
 }
 
-/* Fields: a sunken track whose edge is what an empty one is seen by, on the page as in a dialog or a
-   popover (DESIGN.md "Fields": 3:1 against each of them, in both themes). */
+/* Fields: a sunken track whose edge is what an empty one is seen by in a popover, a card or a dialog
+   (DESIGN.md "Fields": 3:1 against each of them, in both themes). `.b-field--page` has none. */
 .b-field {
   height: 34px;
   width: 100%;
@@ -544,6 +544,13 @@ textarea,
 
 .b-field::placeholder {
   color: var(--brulion-fg-faint);
+}
+
+/* A field that lies on the page itself (a view's toolbar, a filter, a plain settings block): the
+   surface is another one there, so its own fill marks it, without an edge until it has the focus. */
+.b-field--page {
+  border-color: transparent;
+  background: var(--brulion-bg-elevated);
 }
 
 .b-field:focus {

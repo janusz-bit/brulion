@@ -86,8 +86,8 @@ rule ends with the test that enforces it (`path :: test title`) or says that not
   in `currentColor`; never an emoji.
   Not enforced yet.
 - A menu is `Menu` (`useContextMenu`: right-click, long press), a popover `Popover`, a switch
-  `Switch`, a field `Field`, a control's name `Tooltip` (palette → Component gallery); hand-written
-  `role` menu, listbox, switch, tooltip, `title=` and `b-field` only go down.
+  `Switch`, a field `Field` (`b-field--page` where the page is under it), a name `Tooltip` (palette →
+  Component gallery); hand-written `role` menu, listbox, switch, tooltip, `title=`, `b-field` only go down.
   Enforced by: `web/src/components/usageRatchet.test.ts :: holds every file outside components at its baseline of hand-written menus`;
   `web/src/components/gallery/ComponentGallery.test.tsx :: has a section for every component web/src/components exports`
 - A class a TSX file writes must have a rule: for `m10a-banner--<modifier>` a test checks it.

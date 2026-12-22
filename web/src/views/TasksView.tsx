@@ -897,7 +897,7 @@ export function TasksView() {
         <form className="task-add-bar" onSubmit={(e) => void handleAdd(e)}>
           <input
             type="text"
-            className="b-field"
+            className="b-field b-field--page"
             placeholder={t('tasksQuickAddPlaceholder')}
             aria-label={t('tasksQuickAddPlaceholder')}
             value={newTaskText}

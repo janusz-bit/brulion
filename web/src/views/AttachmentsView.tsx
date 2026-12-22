@@ -1228,7 +1228,7 @@ export function AttachmentsView() {
           <BrulionIcon name="search" size={15} className="attachments-search-icon" />
           <input
             type="search"
-            className="b-field b-field--capsule attachments-search-input"
+            className="b-field b-field--page b-field--capsule attachments-search-input"
             aria-label={t('attachmentsSearchPlaceholder')}
             placeholder={t('attachmentsSearchPlaceholder')}
             value={query}
