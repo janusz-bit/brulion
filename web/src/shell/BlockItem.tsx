@@ -60,9 +60,13 @@ import {
   type AutocompleteOption,
   type SlashSubPicker,
 } from './EditorAutocomplete';
-import { sourceOffsetAtPoint, type RenderedSource } from './clickCaretOffset';
+import {
+  sourceOffsetAtPoint,
+  sourceOffsetForCaretPoint,
+  type RenderedSource,
+} from './clickCaretOffset';
 import { resolvePageByWikilink } from './fuzzy';
-import { InlineMarkdown } from './InlineMarkdown';
+import { InlineMarkdown, type SpellWordTrigger } from './InlineMarkdown';
 import {
   isPlainPasteKey,
   needsBlockPaste,
@@ -2467,6 +2471,26 @@ export function BlockItem({
     return sourceOffsetAtPoint(root, source, event.clientX, event.clientY);
   };
 
+  /** Opens the spelling popover on the mark of the word clicked, not of another copy of it. */
+  const handleSpellWordTrigger: SpellWordTrigger = (mark, anchor, element) => {
+    const root = element.closest('[data-caret-root]');
+    const source = root ? renderedSource() : null;
+    const node = element.firstChild;
+    const offset =
+      root && source && node ? sourceOffsetForCaretPoint(root, source, { node, offset: 0 }) : null;
+    const word = mark.word.toLowerCase();
+    const clicked =
+      offset === null
+        ? mark
+        : spellMarks
+            .filter((m) => m.word.toLowerCase() === word)
+            .reduce(
+              (best, m) => (Math.abs(m.from - offset) < Math.abs(best.from - offset) ? m : best),
+              mark,
+            );
+    onOpenSpellPopover?.(block.id, clicked, anchor);
+  };
+
   // The badge counts what still wants an answer; with every thread resolved it says so.
   const commentsOpen = commentCount?.open ?? 0;
   const commentsTotal = commentCount?.total ?? 0;
@@ -2792,7 +2816,7 @@ export function BlockItem({
                 onClickFootnote={onClickFootnote}
                 spellMarks={spellEnabled ? spellMarks : undefined}
                 activeSpellWord={activeSpellWord}
-                onSpellWordTrigger={(mark, anchor) => onOpenSpellPopover?.(block.id, mark, anchor)}
+                onSpellWordTrigger={handleSpellWordTrigger}
                 findQuery={findQuery}
                 findOptions={findOptions}
                 activeFindLocalIndex={activeFindLocalIndex}
@@ -2824,7 +2848,7 @@ export function BlockItem({
                   onClickFootnote={onClickFootnote}
                   spellMarks={spellEnabled ? spellMarks : undefined}
                   activeSpellWord={activeSpellWord}
-                  onSpellWordTrigger={(mark, anchor) => onOpenSpellPopover?.(block.id, mark, anchor)}
+                  onSpellWordTrigger={handleSpellWordTrigger}
                   findQuery={findQuery}
                   findOptions={findOptions}
                   activeFindLocalIndex={activeFindLocalIndex}
@@ -2884,7 +2908,7 @@ export function BlockItem({
                   onClickFootnote={onClickFootnote}
                   spellMarks={spellEnabled ? spellMarks : undefined}
                   activeSpellWord={activeSpellWord}
-                  onSpellWordTrigger={(mark, anchor) => onOpenSpellPopover?.(block.id, mark, anchor)}
+                  onSpellWordTrigger={handleSpellWordTrigger}
                   findQuery={findQuery}
                   findOptions={findOptions}
                   activeFindLocalIndex={activeFindLocalIndex}
@@ -2982,7 +3006,7 @@ export function BlockItem({
                     onClickFootnote={onClickFootnote}
                     spellMarks={spellEnabled ? spellMarks : undefined}
                     activeSpellWord={activeSpellWord}
-                    onSpellWordTrigger={(mark, anchor) => onOpenSpellPopover?.(block.id, mark, anchor)}
+                    onSpellWordTrigger={handleSpellWordTrigger}
                     findQuery={findQuery}
                     findOptions={findOptions}
                     activeFindLocalIndex={activeFindLocalIndex}

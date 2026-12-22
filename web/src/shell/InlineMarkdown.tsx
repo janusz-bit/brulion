@@ -51,6 +51,16 @@ import { parseYouTubeEmbedFallback } from './youtubeEmbedFallback';
 export type { ClozeKinds } from './clozeText';
 export type { ParsedFileLink } from './markdownLinks';
 
+/**
+ * A misspelled word was right-clicked. `mark` is one mark of that word, not always the one of the
+ * place clicked (a word can be misspelled several times): `element` draws the word that was.
+ */
+export type SpellWordTrigger = (
+  mark: SpellMarkDto,
+  anchor: { x: number; y: number },
+  element: HTMLElement,
+) => void;
+
 export interface InlineMarkdownProps {
   text: string;
   onOpenLink?: (title: string) => void;
@@ -69,7 +79,7 @@ export interface InlineMarkdownProps {
   mediaTranscript?: TranscriptLine[];
   spellMarks?: SpellMarkDto[];
   activeSpellWord?: string | null;
-  onSpellWordTrigger?: (mark: SpellMarkDto, anchor: { x: number; y: number }) => void;
+  onSpellWordTrigger?: SpellWordTrigger;
   findQuery?: string;
   findOptions?: FindMatchOptions;
   /** Index of the active find match local to this InlineMarkdown render, or -1 if none. */
@@ -749,7 +759,7 @@ interface InlineRenderCtx {
   mediaTranscript?: TranscriptLine[];
   spellMap?: Map<string, SpellMarkDto>;
   activeSpellWord?: string | null;
-  onSpellWordTrigger?: (mark: SpellMarkDto, anchor: { x: number; y: number }) => void;
+  onSpellWordTrigger?: SpellWordTrigger;
   findQuery?: string;
   findOptions?: FindMatchOptions;
   activeFindLocalIndex?: number;
@@ -835,7 +845,7 @@ function decoratePlainSegment(segment: string, ctx: InlineRenderCtx, keyBase: st
             if (!ctx.onSpellWordTrigger) return;
             e.preventDefault();
             e.stopPropagation();
-            ctx.onSpellWordTrigger(mark, { x: e.clientX, y: e.clientY });
+            ctx.onSpellWordTrigger(mark, { x: e.clientX, y: e.clientY }, e.currentTarget);
           }}
         >
           {piece}

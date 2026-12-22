@@ -24,7 +24,7 @@ const NOTE = [
   `- ${Array(49).fill(UNKNOWN).join(' ')}`,
   `- ${VARIED.join(' ')}`,
   '- Zażółć gęślą jaźń — pójdźże, kiń, tę chmurność w głąb flaszy.',
-  '- Wczoraj napisałem bląd w notatce.',
+  '- Wczoraj napisałem bląd w notatce, a dziś bląd w liście.',
   '',
 ].join('\n');
 
@@ -75,8 +75,8 @@ test('a note full of unknown words opens at once, and the popover corrects a wor
   assert.ok(Date.now() - asked < 5_000, `state answered after ${Date.now() - asked} ms`);
 
   // The popover of one mark asks for its corrections and offers "błąd".
-  const [typo] = (await marks(app)).filter((m) => m.text === 'bląd');
-  assert.ok(typo, 'the misspelled word is on the screen');
+  const [typo, second] = (await marks(app)).filter((m) => m.text === 'bląd');
+  assert.ok(typo && second, 'both copies of the misspelled word are on the screen');
   await app.click({ handle: typo.handle }, { button: 'right' });
   await app.waitFor({ objectName: 'spell-popover' });
   let suggestion;
@@ -97,10 +97,9 @@ test('a note full of unknown words opens at once, and the popover corrects a wor
   await app.click({ objectName: suggestion.objectName });
   await app.waitFor({ objectName: 'spell-popover', gone: true });
   await until(
-    async () => (await app.read('Literówki.md')).includes('- Wczoraj napisałem błąd w notatce.\n'),
-    'the correction is saved in the note',
+    async () => (await app.read('Literówki.md')).includes('- Wczoraj napisałem błąd w notatce, a dziś bląd w liście.\n'),
+    'the word that was clicked is corrected in the note, the other copy is not',
   );
   const saved = await app.read('Literówki.md');
-  assert.ok(!saved.includes('bląd'), saved);
   assert.ok(saved.startsWith(`- ${Array(49).fill(UNKNOWN).join(' ')}\n`), 'the other blocks stay as they were');
 });

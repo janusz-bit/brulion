@@ -31,9 +31,11 @@ describe('BlockOutliner: a correction chosen in the spelling popover', () => {
         enabled: true,
         languages: ['pl'],
         dictionaryWords: [],
-        marks: text.includes(TYPO)
-          ? [{ from: text.indexOf(TYPO), to: text.indexOf(TYPO) + TYPO.length, word: TYPO }]
-          : [],
+        marks: [...text.matchAll(new RegExp(TYPO, 'gi'))].map((found) => ({
+          from: found.index,
+          to: found.index + TYPO.length,
+          word: found[0],
+        })),
       })),
       suggestSpelling: vi.fn(async () => [RIGHT]),
       pushToast: vi.fn((toast: ToastItem) => {
@@ -52,8 +54,8 @@ describe('BlockOutliner: a correction chosen in the spelling popover', () => {
     vi.restoreAllMocks();
   });
 
-  /** Opens the popover on the misspelled word of a block that says `text`. */
-  async function openPopover(text: string) {
+  /** Opens the popover on a misspelled word (the first, or the `nth`) of a block that says `text`. */
+  async function openPopover(text: string, nth = 0) {
     function Harness() {
       const [blocks, setBlocks] = useState<EditorBlock[]>([
         { id: 'b1', indent: 0, text, hasChildren: false },
@@ -62,7 +64,7 @@ describe('BlockOutliner: a correction chosen in the spelling popover', () => {
       return <BlockOutliner pageId="page-1" pageTitle="Notatka" blocks={blocks} />;
     }
     render(<Harness />);
-    fireEvent.contextMenu(await screen.findByTestId('spell-mark'));
+    fireEvent.contextMenu((await screen.findAllByTestId('spell-mark'))[nth]!);
     return screen.findByTestId('spell-suggestion-0');
   }
 
@@ -73,6 +75,30 @@ describe('BlockOutliner: a correction chosen in the spelling popover', () => {
       { type: 'updateBlock', blockId: 'b1', text: `Wczoraj napisałem ${RIGHT} w notatce 🦆` },
     ]);
     expect(toasts).toEqual([]);
+  });
+
+  it.each([
+    ['the first of three', 0, 'bląd, bląd i bląd', 'błąd, bląd i bląd'],
+    ['the second of three', 1, 'bląd, bląd i bląd', 'bląd, błąd i bląd'],
+    ['the last of three', 2, 'bląd, bląd i bląd', 'bląd, bląd i błąd'],
+    [
+      'one after formatting, a link and an emoji',
+      1,
+      '**bląd** 🦆 w [[Zażółć gęślą jaźń|jaźni]] to bląd, nie bląd',
+      '**bląd** 🦆 w [[Zażółć gęślą jaźń|jaźni]] to błąd, nie bląd',
+    ],
+    [
+      'one in a task, after its dates and a calculation',
+      0,
+      '- [ ] 📅 2099-12-30 2+2= bląd #raport i bląd',
+      '- [ ] 📅 2099-12-30 2+2= błąd #raport i bląd',
+    ],
+    ['one in a heading', 0, '## bląd za bląd', '## błąd za bląd'],
+    ['one written with another case', 0, 'Bląd to bląd', 'błąd to bląd'],
+  ])('replaces the word that was clicked: %s', async (_, nth, text, expected) => {
+    const suggestion = await openPopover(text, nth);
+    await act(async () => fireEvent.click(suggestion));
+    expect(commands).toEqual([{ type: 'updateBlock', blockId: 'b1', text: expected }]);
   });
 
   it('changes nothing, and says so, when the word is no longer at its place', async () => {
