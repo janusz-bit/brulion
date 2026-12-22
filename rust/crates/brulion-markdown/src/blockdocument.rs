@@ -656,36 +656,38 @@ fn as_list_item(own: &str) -> String {
     out
 }
 
-/// Re-indent one line from indentation `from` to `to` (visual delta for other indentation). A line
-/// of a list item (`own`: the column its own text starts at) that moves left meets its new column
-/// exactly, also when tabs and spaces are mixed: the column decides whose it is. What stands
-/// behind that column is the text's (a tab of code) and stays as it is.
-fn reindent_line(line: &str, from: &str, to: &str, own: Option<usize>) -> String {
-    let delta = columns_of(to) as isize - columns_of(from) as isize;
-    let ws = &line[..chars_for_columns(line, own.unwrap_or(usize::MAX))];
-    let text = &line[ws.len()..];
-    let moved = ws.strip_prefix(from).map(|rest| format!("{to}{rest}"));
-    if let Some(moved) = moved.as_ref().filter(|_| delta >= 0 || own.is_none()) {
-        return format!("{moved}{text}");
+/// Re-indent one line from indentation `from` to `to` (visual delta for other indentation).
+fn reindent_line(line: &str, from: &str, to: &str) -> String {
+    if let Some(rest) = line.strip_prefix(from) {
+        return format!("{to}{rest}");
     }
+    let delta = columns_of(to) as isize - columns_of(from) as isize;
     if delta > 0 {
         return match to.strip_prefix(from) {
             Some(extra) => format!("{extra}{line}"),
             None => format!("{}{line}", " ".repeat(delta as usize)),
         };
     }
-    if delta == 0 {
-        return line.to_string();
+    if delta < 0 {
+        return line[chars_for_columns(line, delta.unsigned_abs())..].to_string();
     }
-    let col = columns_of(ws);
+    line.to_string()
+}
+
+/// One line of a list item that is lifted from indentation `from` to `to` (`own`: the column the
+/// line's own text starts at). It meets its new column exactly, also when tabs and spaces are
+/// mixed: the column decides whose it is. What stands behind that column is the text's (a tab of
+/// code) and stays as it is.
+fn lift_line(line: &str, from: &str, to: &str, own: usize) -> String {
+    let cut = columns_of(from).saturating_sub(columns_of(to));
+    let ws = &line[..chars_for_columns(line, own)];
+    let text = &line[ws.len()..];
     // (A line indented less than its item's text stays where it is, but not behind that text.)
-    let want = match own {
-        Some(own) => col.min(own.saturating_add_signed(delta)),
-        None => col.saturating_add_signed(delta),
-    };
+    let want = columns_of(ws).min(own.saturating_sub(cut));
+    let moved = ws.strip_prefix(from).map(|rest| format!("{to}{rest}"));
     // A tab can cover more columns than go: dropped whole, a tab-indented grandchild under a
     // child indented with two spaces would end up beside it.
-    let kept = &ws[chars_for_columns(ws, delta.unsigned_abs())..];
+    let kept = &ws[chars_for_columns(ws, cut)..];
     let fits = [moved.as_deref().unwrap_or(ws), ws, kept]
         .into_iter()
         .find(|s| columns_of(s) == want);
@@ -2007,14 +2009,32 @@ impl BlockDocument {
         for i in first..end {
             let own = self.items[i].own.clone();
             let mut out = String::with_capacity(own.len() + 8);
-            let marker = self.items[i].marker_col;
-            let content = marker.map(|_| columns_of(&self.at(i).prefix));
-            for (k, l) in split_lines(&own).iter().enumerate() {
+            for l in split_lines(&own) {
+                if is_blank(l.text) {
+                    out.push_str(l.text);
+                } else {
+                    out.push_str(&reindent_line(l.text, from, to));
+                }
+                out.push_str(l.eol.as_str());
+            }
+            self.set_own(i, &out);
+        }
+    }
+
+    /// Lift the list item `first` and its subtree (up to `end`) to indentation `to`.
+    fn lift_subtree(&mut self, first: usize, end: usize, to: &str) {
+        let from = self.leading_whitespace(first).to_string();
+        for i in first..end {
+            let item = &self.items[i];
+            let marker = item.marker_col.unwrap_or(0);
+            let content = columns_of(&item.entry.prefix);
+            let mut out = String::with_capacity(item.own.len() + 8);
+            for (k, l) in split_lines(&item.own).iter().enumerate() {
                 if is_blank(l.text) {
                     out.push_str(l.text);
                 } else {
                     let own = if k == 0 { marker } else { content };
-                    out.push_str(&reindent_line(l.text, from, to, own));
+                    out.push_str(&lift_line(l.text, &from, to, own));
                 }
                 out.push_str(l.eol.as_str());
             }
@@ -2668,8 +2688,7 @@ impl BlockDocument {
             let mut child = i + 1;
             while child < end {
                 let next = self.subtree_end(child);
-                let from = self.leading_whitespace(child).to_string();
-                self.shift_indent(child, next, &from, &to);
+                self.lift_subtree(child, next, &to);
                 child = next;
             }
         }
