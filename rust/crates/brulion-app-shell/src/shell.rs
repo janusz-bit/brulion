@@ -202,10 +202,10 @@ use crate::widgets_bridge::{
     normalize_android_share_mode,
 };
 use crate::workspace_tools::{
-    NotificationFeedContext, ReplaceUndo, apply_replace, build_notifications_list, conflict_copies,
-    conflict_original, detect_encrypted_vault, list_attachments, list_canvas_documents,
-    list_conflicts, preview_replace, read_canvas_document, resolve_conflict, save_canvas_document,
-    undo_replace,
+    MAX_REPLACE_UNDO_BYTES, NotificationFeedContext, ReplaceUndo, apply_replace,
+    build_notifications_list, conflict_copies, conflict_original, detect_encrypted_vault,
+    list_attachments, list_canvas_documents, list_conflicts, preview_replace, read_canvas_document,
+    resolve_conflict, save_canvas_document, undo_replace,
 };
 
 /// Host-supplied configuration for constructing an [`AppShell`].
@@ -390,6 +390,8 @@ pub struct AppShell {
     unwritten: UnwrittenNotes,
     /// What `replace.undo` puts back; kept over a reload of the same notebook.
     replace_undo: Option<ReplaceUndo>,
+    /// How many bytes of notes `replace_undo` may hold ([`MAX_REPLACE_UNDO_BYTES`]).
+    replace_undo_limit: usize,
     tabs: Vec<TabItem>,
     active_tab_id: String,
     recent_command_ids: Vec<String>,
@@ -714,6 +716,7 @@ impl AppShell {
             sessions: HashMap::new(),
             unwritten: UnwrittenNotes::default(),
             replace_undo: None,
+            replace_undo_limit: MAX_REPLACE_UNDO_BYTES,
             tabs: vec![default_tab],
             active_tab_id,
             recent_command_ids: Vec::new(),
@@ -1239,7 +1242,7 @@ impl AppShell {
             self.spell.on_vault_closed();
             self.active_theme_path = None;
             self.active_theme_layer = None;
-            self.sync_status.conflict_count = 0;
+            self.refresh_conflict_count();
             self.sync_status.state = SyncStateKind::Local;
             self.emit(ShellEvent::VaultChanged {
                 vault_path: prev_path,
@@ -2156,6 +2159,10 @@ impl AppShell {
     pub fn handle_rpc(&mut self, method: &str, params: JsonValue) -> Result<JsonValue, RpcError> {
         let result = self.dispatch_rpc(method, params);
         self.follow_changed_agent_threads();
+        // The request wrote a file in conflict, or a conflict copy: the list shown is another.
+        if self.fs_tracker.take_watched_changed() {
+            self.emit_conflicts();
+        }
         // The index cache learns that notes changed (one comparison; the write itself is the
         // host's, off this path): its save is due ten minutes after the first unsaved change.
         self.note_index_changes();
@@ -3239,19 +3246,26 @@ impl AppShell {
                     parse_params::<rpc_method::ReplaceApply>(method, params)?;
                 let (mut result, written, vault_path) = {
                     let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                    let (res, written) =
-                        apply_replace(&mut open.vault, &mut open.index, &mut self.sessions, &p)?;
-                    if !written.is_empty() {
+                    let (res, written) = apply_replace(
+                        &mut open.vault,
+                        &mut open.index,
+                        &mut self.sessions,
+                        &p,
+                        self.replace_undo_limit,
+                    )?;
+                    if res.modified_pages > 0 {
                         open.stats_cache.mark_reconcile();
                     }
                     (res, written, open.vault.root_path().to_string())
                 };
-                if !written.is_empty() {
-                    let token = self.next_unique_id("replace");
-                    result.undo_token = Some(token.clone());
-                    self.replace_undo = Some(ReplaceUndo::new(token, written));
-                }
                 if result.modified_pages > 0 {
+                    // Only the last replace is undone; without `written` it was too large.
+                    self.replace_undo = None;
+                    if !written.is_empty() {
+                        let token = self.next_unique_id("replace");
+                        result.undo_token = Some(token.clone());
+                        self.replace_undo = Some(ReplaceUndo::new(token, written));
+                    }
                     self.emit(ShellEvent::VaultChanged {
                         vault_path,
                         reason: VaultChangeReason::Pages,
@@ -8593,12 +8607,7 @@ impl AppShell {
         }
 
         if result.resolved {
-            self.sync_status.conflict_count = result.remaining;
-            self.sync_status.state = if result.remaining > 0 {
-                SyncStateKind::Conflict
-            } else {
-                SyncStateKind::Local
-            };
+            self.refresh_conflict_count();
             let status = self.sync_status.clone();
             self.emit(ShellEvent::VaultChanged {
                 vault_path,
@@ -8649,8 +8658,15 @@ impl AppShell {
 
     fn lock_now(&mut self) -> LockLockResult {
         let locked = self.security.lock_now();
-        self.drop_encrypted_sessions();
+        self.drop_texts_behind_lock();
         LockLockResult { locked }
+    }
+
+    /// What no locked app keeps readable in memory: the pages of encrypted notes, and the notes'
+    /// texts for an undo of the last replace.
+    fn drop_texts_behind_lock(&mut self) {
+        self.drop_encrypted_sessions();
+        self.replace_undo = None;
     }
 
     fn lock_unlock(&mut self, params: &LockUnlockParams) -> LockUnlockResult {
@@ -8697,7 +8713,7 @@ impl AppShell {
     fn lock_activity(&mut self, params: &LockActivityParams) -> LockStatus {
         let mono_now = self.mono_now();
         if self.security.handle_activity(params.event, mono_now) {
-            self.drop_encrypted_sessions();
+            self.drop_texts_behind_lock();
         }
         self.lock_status()
     }
@@ -9783,6 +9799,14 @@ impl AppShell {
             copies
         });
         let count = copies.len();
+        self.fs_tracker
+            .watch(self.open.as_ref().map_or_else(HashSet::new, |open| {
+                copies
+                    .iter()
+                    .flat_map(|(copy, original)| [copy, original])
+                    .map(|path| open.vault.absolute_path(path))
+                    .collect()
+            }));
         self.conflict_originals = copies.into_iter().map(|(_, original)| original).collect();
         self.sync_status.conflict_count = count;
         if count > 0 {
@@ -10559,5 +10583,85 @@ mod conflict_toast_tests {
             assert_eq!(conflicts_detected_message(UiLanguage::En, count), en);
             assert_eq!(conflicts_detected_message(UiLanguage::De, count), de);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use brulion_host::testing::FixedClock;
+    use brulion_vault::MemFs;
+    use jiff::civil::date;
+    use serde_json::json;
+
+    use super::*;
+    use crate::protocol::{HistoryListResult, ReplaceApplyResult};
+
+    /// A replace of more text than the app keeps in memory: everything is written, no Undo is
+    /// offered (nor the one of the replace before it), and the History has the old versions.
+    #[test]
+    fn a_replace_over_the_limit_offers_no_undo_and_leaves_the_old_texts_in_the_history() {
+        let fs = MemFs::new();
+        fs.mkdir_p("/v");
+        let notes = ["Pierwsza.md", "Druga.md", "Trzecia.md"];
+        for note in notes {
+            fs.write_file(&format!("/v/{note}"), "- kot: źdźbło\n".as_bytes(), None);
+        }
+        let mut shell = AppShell::new(
+            Arc::new(fs.clone()),
+            Arc::new(FixedClock::new(
+                date(2026, 12, 22).at(9, 0, 0, 0),
+                1_797_930_000_000,
+            )),
+            ShellConfig {
+                vault_path: Some("/v".to_owned()),
+                time_zone: TimeZone::UTC,
+                ..ShellConfig::default()
+            },
+        );
+        let replace = |shell: &mut AppShell, find: &str, with: &str| -> ReplaceApplyResult {
+            let answer = shell
+                .handle_rpc("replace.apply", json!({ "find": find, "replace": with }))
+                .expect("replace.apply");
+            serde_json::from_value(answer).expect("a result")
+        };
+        let texts = |a: &str, b: &str| {
+            notes.len() * (format!("- {a}: źdźbło\n").len() + format!("- {b}: źdźbło\n").len())
+        };
+        shell.replace_undo_limit = texts("kot", "jeż");
+        let fits = replace(&mut shell, "kot", "jeż");
+        assert_eq!(fits.modified_pages, 3);
+        let token = fits.undo_token.expect("an undo at the limit");
+
+        shell.replace_undo_limit = texts("jeż", "ryś") - 1;
+        let over = replace(&mut shell, "jeż", "ryś");
+        assert_eq!((over.modified_pages, over.undo_token), (3, None));
+        assert!(over.changed.is_empty() && over.failed.is_empty());
+        for note in notes {
+            let text = fs.file(&format!("/v/{note}")).expect("the note");
+            assert_eq!(text, "- ryś: źdźbło\n".as_bytes(), "{note}");
+            let answer = shell
+                .handle_rpc("history.list", json!({ "pageId": note }))
+                .expect("history.list");
+            let history: HistoryListResult = serde_json::from_value(answer).expect("a list");
+            let versions: Vec<String> = history
+                .entries
+                .iter()
+                .map(|entry| {
+                    let params = json!({ "pageId": note, "snapshotId": entry.id });
+                    let read = shell
+                        .handle_rpc("history.read", params)
+                        .expect("history.read");
+                    read["content"].as_str().expect("content").to_owned()
+                })
+                .collect();
+            assert!(
+                versions.contains(&"- jeż: źdźbło\n".to_owned()),
+                "{note}: {versions:?}"
+            );
+        }
+        let gone = shell
+            .handle_rpc("replace.undo", json!({ "token": token }))
+            .expect_err("the replace before the last one");
+        assert_eq!(gone.code, "not_found");
     }
 }

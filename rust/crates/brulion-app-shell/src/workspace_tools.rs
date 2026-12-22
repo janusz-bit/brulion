@@ -1472,9 +1472,13 @@ fn truncate_preview(text: &str) -> String {
 
 // ---- Global Search & Replace (`replace.preview`, `replace.apply`, `replace.undo`) ----------------
 
+/// How much text an undo of a replace may hold in memory: the notes before and after it. Notes of
+/// a few kilobytes fit by the ten thousand; a larger replace is taken back from the History.
+pub(crate) const MAX_REPLACE_UNDO_BYTES: usize = 64 * 1024 * 1024;
+
 /// What the last `replace.apply` wrote, for `replace.undo`: the notes' texts before and after, in
-/// memory only — until the next replace, another notebook or the end of the app — never on the
-/// disk (each replaced text is in the pages' version history besides).
+/// memory only — until the next replace, another notebook, the app lock or the end of the app —
+/// never on the disk (each replaced text is in the pages' version history besides).
 pub(crate) struct ReplaceUndo {
     token: String,
     files: Vec<ReplacedFile>,
@@ -1549,12 +1553,14 @@ pub fn preview_replace(
 /// each file compare-and-swap ([`rewrite_note`]), syncing `VaultIndex` + full-text search and
 /// refreshing open editor sessions. A page that changed since the preview
 /// (`params.expected_hashes`) or cannot be written is left alone and named; the others are still
-/// replaced. Gives what was written, for [`undo_replace`].
+/// replaced. Gives what was written, for [`undo_replace`] — nothing when it is more than
+/// `undo_limit` bytes.
 pub fn apply_replace(
     vault: &mut Vault,
     index: &mut VaultIndex,
     sessions: &mut HashMap<String, PageEditorSession>,
     params: &ReplaceApplyParams,
+    undo_limit: usize,
 ) -> Result<(ReplaceApplyResult, Vec<ReplacedFile>), RpcError> {
     let mut result = ReplaceApplyResult {
         replaced_count: 0,
@@ -1563,7 +1569,8 @@ pub fn apply_replace(
         failed: Vec::new(),
         undo_token: None,
     };
-    let mut written = Vec::new();
+    let mut written: Vec<ReplacedFile> = Vec::new();
+    let mut written_bytes = 0usize;
     let case_sensitive = params.case_sensitive.unwrap_or(false);
     let use_regex = params.regex.unwrap_or(false);
     let Some(re) = compile_replace_regex(&params.find, case_sensitive, use_regex)? else {
@@ -1632,14 +1639,20 @@ pub fn apply_replace(
                 }
                 result.replaced_count += file.replaced;
                 result.modified_pages += 1;
-                written.push(file);
+                // Over the limit the texts go at once, not after the last note.
+                written_bytes += file.before.len() + file.after.len();
+                if written_bytes <= undo_limit {
+                    written.push(file);
+                } else {
+                    written = Vec::new();
+                }
             }
         }
     }
 
     // Also what a refused write found out about a file is taken in.
     sync_vault_events(vault, index);
-    if !written.is_empty() {
+    if result.modified_pages > 0 {
         index.flush_search();
     }
     Ok((result, written))

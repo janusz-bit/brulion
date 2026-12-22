@@ -575,3 +575,56 @@ fn a_notebook_loaded_again_announces_its_conflicts() {
     shell.apply_external_changes(&[]).expect("loaded again");
     assert_eq!(announced(&mut shell), [0]);
 }
+
+/// The app's own writes: a note in conflict changed here is told once, another note never — the
+/// list of conflicts is read again only when it is another one.
+#[test]
+fn an_own_write_is_announced_only_when_it_touches_a_conflict() {
+    let note = "Projekty/Dom.md";
+    let copy = format!("Projekty/Dom.{STAMP}.md");
+    let (mut shell, fs) = open_shell(&[
+        (note, "Dach kot.\n".as_bytes()),
+        ("Inne.md", "Nic, kot.\n".as_bytes()),
+    ]);
+    let write = |shell: &mut AppShell, page: &str, content: &str| {
+        let _: Value = rpc(
+            shell,
+            "page.write",
+            json!({ "pageId": page, "content": content }),
+        );
+    };
+    write(&mut shell, note, "Dach, kot.\n");
+    assert_eq!(announced(&mut shell), [0; 0], "no conflict yet");
+    add_copy(&mut shell, &fs, &copy, "Okna, kot.\n".as_bytes());
+    assert_eq!(announced(&mut shell), [1]);
+
+    write(&mut shell, "Inne.md", "Nadal nic, kot.\n");
+    let _: Value = rpc(&mut shell, "conflicts.list", json!({}));
+    let _: Value = rpc(&mut shell, "tree.list", json!({}));
+    assert_eq!(announced(&mut shell), [0; 0], "another note, and reading");
+    write(&mut shell, note, "Dach i okna, kot.\n");
+    assert_eq!(announced(&mut shell), [1], "the note in conflict");
+    let _: Value = rpc(&mut shell, "tree.list", json!({}));
+    assert_eq!(announced(&mut shell), [0; 0], "told once");
+    let _: Value = rpc(
+        &mut shell,
+        "replace.apply",
+        json!({ "find": "kot", "replace": "pies" }),
+    );
+    assert_eq!(announced(&mut shell), [1], "a replace over both notes");
+
+    // The copy deleted as a page, and brought back from the trash.
+    let _: Value = rpc(&mut shell, "page.delete", json!({ "pageId": copy }));
+    assert_eq!(announced(&mut shell), [0], "the copy deleted here");
+    let trash: TrashListResult = rpc(&mut shell, "trash.list", json!({}));
+    let _: Value = rpc(
+        &mut shell,
+        "trash.restore",
+        json!({ "trashPath": trash.items[0].trash_path }),
+    );
+    assert_eq!(announced(&mut shell), [1], "and restored");
+
+    // A decision tells the new count itself, once.
+    assert!(resolve(&mut shell, &copy, "local").resolved);
+    assert_eq!(announced(&mut shell), [0]);
+}

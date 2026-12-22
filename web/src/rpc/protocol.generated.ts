@@ -3568,7 +3568,10 @@ export interface ReplaceApplyResult {
   failed: ReplacePageRef[];
   modifiedPages: number;
   replacedCount: number;
-  /** What `replace.undo` takes; `None` when nothing was written. */
+  /**
+   * What `replace.undo` takes. `None` when nothing was written, and when `modified_pages` are
+   * more text than the app keeps in memory for an undo: their old versions are in the History.
+   */
   undoToken: string | null;
 }
 

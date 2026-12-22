@@ -4423,7 +4423,8 @@ pub struct ReplaceApplyResult {
     pub changed: Vec<ReplacePageRef>,
     /// Left alone: could not be read as UTF-8 text or written.
     pub failed: Vec<ReplacePageRef>,
-    /// What `replace.undo` takes; `None` when nothing was written.
+    /// What `replace.undo` takes. `None` when nothing was written, and when `modified_pages` are
+    /// more text than the app keeps in memory for an undo: their old versions are in the History.
     #[serde(default)]
     pub undo_token: Option<String>,
 }

@@ -340,6 +340,102 @@ fn encrypted_text_is_never_searched_nor_changed() {
     assert!(after.starts_with("- xxx xxxxxx\n"), "{after}");
 }
 
+/// Every form Meld Encrypt writes or wrote, with a hint and without: not in the preview either, by
+/// a letter of the ciphertext, a word of the hint or an empty match.
+#[test]
+fn encrypted_fragments_of_every_form_are_no_match_in_the_preview() {
+    let payload = "kot9".repeat(24);
+    let forms: Vec<String> = [
+        "%%🔐γ ",
+        "🔐γ ",
+        "%%🔐β ",
+        "🔐β ",
+        "%%🔐α ",
+        "🔐α ",
+        "%%🔐 ",
+        "🔐 ",
+    ]
+    .iter()
+    .flat_map(|prefix| {
+        let suffix = if prefix.starts_with("%%") {
+            " 🔐%%"
+        } else {
+            " 🔐"
+        };
+        ["", "💡kot domowy💡"].map(|hint| format!("{prefix}{hint}{payload}{suffix}"))
+    })
+    .collect();
+    let files: Vec<(String, String)> = forms
+        .iter()
+        .enumerate()
+        .map(|(i, form)| (format!("Sekret {i:02}.md"), format!("- {form}\n")))
+        .collect();
+    let mut notes: Vec<(&str, &str)> = files.iter().map(|(p, t)| (&**p, &**t)).collect();
+    notes.push(("Zwykła.md", "- kot9\n"));
+    let (fs, mut shell) = notebook(&notes);
+
+    let shown = preview(&mut shell);
+    let pages: Vec<&str> = shown.files.iter().map(|f| f.page_id.as_str()).collect();
+    assert_eq!(pages, ["Zwykła.md"], "{shown:?}");
+
+    // An empty match stands between any two letters: inside a fragment none is taken.
+    let done: ReplaceApplyResult = rpc(
+        &mut shell,
+        "replace.apply",
+        json!({ "find": "(?=[a-z0-9])", "replace": "_", "regex": true }),
+    );
+    assert_eq!(done.modified_pages, 1, "{done:?}");
+    assert_eq!(text(&fs, "Zwykła.md"), "- _k_o_t_9\n");
+    for (path, before) in &files {
+        assert_eq!(&text(&fs, path), before, "{path}");
+    }
+}
+
+/// Behind the app lock no text of a note waits in memory for an undo.
+#[test]
+fn locking_the_app_drops_the_undo() {
+    let refused = |shell: &mut AppShell, token: &str| {
+        let unlocked: Value = rpc(shell, "lock.unlock", json!({ "passphrase": "4829" }));
+        assert_eq!(unlocked["unlocked"], true, "{unlocked}");
+        let error = shell
+            .handle_rpc("replace.undo", json!({ "token": token }))
+            .expect_err("the undo is gone with the lock");
+        assert_eq!(error.code, "not_found", "{error:?}");
+    };
+    let (fs, mut shell) = animals();
+    let _: Value = rpc(
+        &mut shell,
+        "lock.configure",
+        json!({ "newPassphrase": "4829", "idleTimeoutMinutes": 5, "lockOnBackground": true }),
+    );
+
+    // By hand.
+    let shown = preview(&mut shell);
+    let token = apply(&mut shell, &shown).undo_token.expect("token");
+    let _: Value = rpc(&mut shell, "lock.lock", json!({}));
+    refused(&mut shell, &token);
+    assert_eq!(text(&fs, "Lista.md"), "- pies\n- mleko\n");
+
+    // By itself, when the app goes to the background and comes back.
+    let second: ReplaceApplyResult = rpc(
+        &mut shell,
+        "replace.apply",
+        json!({ "find": "mleko", "replace": "ser" }),
+    );
+    let _: Value = rpc(
+        &mut shell,
+        "lock.activity",
+        json!({ "event": "background" }),
+    );
+    let status: Value = rpc(
+        &mut shell,
+        "lock.activity",
+        json!({ "event": "foreground" }),
+    );
+    assert_eq!(status["locked"], true, "{status}");
+    refused(&mut shell, &second.undo_token.expect("token"));
+}
+
 /// What was encrypted after the replace is not kept readable for its undo.
 #[test]
 fn encrypting_a_note_takes_its_text_out_of_the_undo() {
@@ -353,6 +449,18 @@ fn encrypting_a_note_takes_its_text_out_of_the_undo() {
     );
     let undone = undo(&mut shell, &token);
     assert_eq!(undone.restored_pages, 2);
+    assert!(undone.changed.is_empty(), "{undone:?}");
+
+    // A passage of a page encrypted: the page's old text held it too.
+    let shown = preview(&mut shell);
+    let token = apply(&mut shell, &shown).undo_token.expect("token");
+    let _: Value = rpc(
+        &mut shell,
+        "encryption.encryptInline",
+        json!({ "pageId": "Plan żółwia.md", "text": "hasło", "password": "żółć-456" }),
+    );
+    let undone = undo(&mut shell, &token);
+    assert_eq!(undone.restored_pages, 1, "{undone:?}");
     assert!(undone.changed.is_empty(), "{undone:?}");
 
     // The only page of a replace encrypted: there is nothing left to undo, and that is said.
