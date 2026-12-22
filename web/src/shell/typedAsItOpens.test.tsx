@@ -1,15 +1,17 @@
 import { act, fireEvent, waitFor } from '@testing-library/react';
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useState, type ComponentType } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { useAppStore } from '@/store/appStore';
 import { CommandPalette } from './CommandPalette';
+import { ShortcutsModal } from './ShortcutsModal';
 import { TaskDependencyDialog } from './TaskDependencyDialog';
 
 /**
- * A window with a text field opens empty, and what is typed the moment it is there stays. Both
- * windows here can appear outside an event (the palette's chunk came, the task's page was read):
- * React then runs a `useEffect` later, and a reset in it erased the text typed until then.
+ * A window with a text field opens empty with the keyboard in it, and what is typed the moment it
+ * is there stays. The windows here can appear outside an event (their chunk came, the task's page
+ * was read): React then runs a `useEffect` later, and a reset in it erased the text typed until
+ * then; a focus moved in the next frame lets the keys before it go elsewhere.
  *
  * Rendered outside `act`, which runs every effect at once and hides the difference.
  */
@@ -33,21 +35,24 @@ afterEach(() => {
   scope.IS_REACT_ACT_ENVIRONMENT = actBefore;
   act(() => {
     root.unmount();
-    useAppStore.setState({ paletteOpen: false });
+    useAppStore.setState({ paletteOpen: false, shortcutsOpen: false });
   });
   host.remove();
 });
 
 const fieldOf = (selector: string) => document.querySelector<HTMLInputElement>(selector);
 
-/** Waits for the field, types `text` into it at the moment it appears, and lets React finish. */
+/**
+ * Waits for the field, types `text` at the moment it appears — into what has the focus, as a
+ * keyboard does — and lets React finish.
+ */
 async function typeAsItAppears(selector: string, text: string, open: () => void): Promise<void> {
   let typed = false;
   const observer = new MutationObserver(() => {
-    const input = fieldOf(selector);
-    if (!input || typed) return;
+    if (!fieldOf(selector) || typed) return;
     typed = true;
-    fireEvent.input(input, { target: { value: text } });
+    const focused = document.activeElement;
+    if (focused instanceof HTMLInputElement) fireEvent.input(focused, { target: { value: text } });
   });
   observer.observe(document.body, { childList: true, subtree: true });
   try {
@@ -60,25 +65,28 @@ async function typeAsItAppears(selector: string, text: string, open: () => void)
 }
 
 describe('text typed the moment a window appears', () => {
-  it('stays in the command palette, whose chunk came after the shortcut; it opens empty again', async () => {
-    const Palette = lazy(async () => {
+  it.each<[string, ComponentType, 'paletteOpen' | 'shortcutsOpen', string]>([
+    ['the command palette', CommandPalette, 'paletteOpen', '.b-modal--palette .palette-input'],
+    ['the keyboard shortcuts', ShortcutsModal, 'shortcutsOpen', '.palette-input'],
+  ])('stays in %s, whose chunk came after the shortcut; it opens empty again', async (_, Window, flag, field) => {
+    const LazyWindow = lazy(async () => {
       await new Promise<void>((resolve) => setTimeout(resolve, 5));
-      return { default: CommandPalette };
+      return { default: Window };
     });
-    useAppStore.setState({ paletteOpen: true });
-    await typeAsItAppears('.palette-input', 'dziennik zdarzeń', () => {
+    useAppStore.setState({ [flag]: true });
+    await typeAsItAppears(field, 'dziennik zdarzeń', () => {
       root.render(
         <Suspense fallback={null}>
-          <Palette />
+          <LazyWindow />
         </Suspense>,
       );
     });
-    expect(fieldOf('.palette-input')?.value).toBe('dziennik zdarzeń');
+    expect(fieldOf(field)?.value).toBe('dziennik zdarzeń');
 
-    useAppStore.setState({ paletteOpen: false });
-    await waitFor(() => expect(fieldOf('.palette-input')).toBeNull());
-    useAppStore.setState({ paletteOpen: true });
-    await waitFor(() => expect(fieldOf('.palette-input')?.value).toBe(''));
+    useAppStore.setState({ [flag]: false });
+    await waitFor(() => expect(fieldOf(field)).toBeNull());
+    useAppStore.setState({ [flag]: true });
+    await waitFor(() => expect(fieldOf(field)?.value).toBe(''));
   });
 
   it('stays in the dependencies dialog opened after a read; it opens empty again', async () => {

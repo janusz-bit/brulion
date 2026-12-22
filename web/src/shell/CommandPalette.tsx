@@ -122,13 +122,13 @@ export function CommandPalette() {
   const listRef = useRef<HTMLDivElement>(null);
 
   // Before the palette can take a key: a reset that ran later (`useEffect`) would erase what was
-  // typed since it appeared, and Enter would run the first recent command.
+  // typed since it appeared, and Enter would run the first recent command. The focus moves now
+  // too: a key pressed before the next frame would go elsewhere.
   useLayoutEffect(() => {
     if (!open) return;
     setQuery('');
     setSelectedIndex(0);
-    const rafId = requestAnimationFrame(() => inputRef.current?.focus());
-    return () => cancelAnimationFrame(rafId);
+    inputRef.current?.focus();
   }, [open]);
 
   const groupLabel = (group: CommandEntry['group']) => {

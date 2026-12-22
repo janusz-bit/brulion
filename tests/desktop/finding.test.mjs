@@ -94,6 +94,7 @@ test('a search hit far down a page opens the page at that block', async () => {
  * text when it is first searched for: until then the query is asked again, as a user would.
  */
 async function searchUntilFound(app, query, text) {
+  await app.waitFor({ objectName: 'search-view' });
   const view = await app.handleOf('search-view');
   let asked = false;
   return until(

@@ -67,12 +67,12 @@ export function TaskDependencyDialog({
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
-  // Before the dialog can take a key, or what was typed since it appeared would be erased.
+  // Before the dialog can take a key, or what was typed since it appeared would be lost.
   useLayoutEffect(() => {
     if (!open) return;
     setQuery('');
     setActiveIndex(0);
-    window.requestAnimationFrame(() => inputRef.current?.focus());
+    inputRef.current?.focus();
   }, [open, subjectBlockId]);
 
   const currentBlockers = useMemo(() => {
