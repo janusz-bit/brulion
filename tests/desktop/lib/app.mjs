@@ -57,8 +57,17 @@ export async function until(check, what, ms = 15_000) {
   }
 }
 
-/** Ends a process that does not go by itself, by force after 5 s, and lets go of its output. */
-async function endProcess(child) {
+/**
+ * Ends a process that does not go by itself, by force after 5 s, and lets go of its output once
+ * what it wrote last has been read.
+ */
+export async function endProcess(child) {
+  const read = Promise.all(
+    [child.stdout, child.stderr].map(
+      (stream) =>
+        stream.destroyed || stream.readableEnded || new Promise((resolve) => stream.once('close', resolve)),
+    ),
+  );
   if (child.exitCode === null && child.signalCode === null) {
     const gone = new Promise((resolve) => child.once('exit', resolve));
     child.kill();
@@ -69,6 +78,7 @@ async function endProcess(child) {
     }
   }
   // A process of its own that outlives it (the WebView's) would hold the pipes open.
+  await Promise.race([read, deadline(500)]);
   child.stdout.destroy();
   child.stderr.destroy();
 }
@@ -512,14 +522,17 @@ export function useApp({ after, afterEach }, { setup = false, env = {} } = {}) {
     app: start,
     profile: () => profile,
     async restart(args = []) {
+      const before = await start();
       let stopErr = null;
       try {
-        await (await start()).stop();
+        await before.stop();
       } catch (err) {
         stopErr = err;
       }
-      app = await App.start(profile, args);
-      starting = Promise.resolve(app);
+      // Until the new one is up there is none: a start that fails is what the next test gets too.
+      app = undefined;
+      starting = App.start(profile, args);
+      app = await starting;
       if (stopErr) {
         throw stopErr;
       }

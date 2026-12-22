@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, afterEach, test } from 'node:test';
-import { App, appBinary, sleep, until, usesPort, useApp } from './lib/app.mjs';
+import { App, appBinary, endProcess, sleep, until, usesPort, useApp } from './lib/app.mjs';
 import { Control } from './lib/control.mjs';
 
 /** The apps these tests started themselves: stopped before the session removes the profile. */
@@ -56,7 +56,7 @@ async function startWithoutWaiting(profile) {
       // The socket is there but not listening yet.
     }
     if (Date.now() >= deadline) {
-      child.kill();
+      await endProcess(child);
       throw new Error(`the app did not listen for control requests\n${output.join('')}`);
     }
     await sleep(10);

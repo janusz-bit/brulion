@@ -40,4 +40,38 @@ describe('the search for the heading a page is opened at', () => {
     useAppStore.getState().dispose();
     expect(await lookedForWithin(200)).toEqual(new Set());
   });
+
+  it('ends when the page is left', async () => {
+    await useAppStore
+      .getState()
+      .bootstrap(new BrulionClient(createMockTransport({ language: 'pl' })));
+
+    await openAt('Plan zniknął');
+    await useAppStore.getState().navigate({ destination: 'journal' });
+    expect(await lookedForWithin(200)).toEqual(new Set());
+  });
+
+  it('is not ended by a link followed earlier whose page comes later', async () => {
+    const client = new BrulionClient(createMockTransport({ language: 'pl' }));
+    await useAppStore.getState().bootstrap(client);
+    const [slow, fast] = useAppStore.getState().tree!.folders.flatMap((folder) => folder.pages);
+    const call = client.call.bind(client) as (method: string, params: unknown) => Promise<unknown>;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.spyOn(client, 'call').mockImplementation((async (method: string, params: unknown) => {
+      if ((params as { pageId?: string }).pageId === slow!.id) await held;
+      return call(method, params);
+    }) as typeof client.call);
+
+    const { followLink } = useAppStore.getState();
+    const first = followLink(`${slow!.title}#Stary żółw`);
+    await followLink(`${fast!.title}#Nowa jaźń`);
+    release();
+    await first;
+
+    expect(useAppStore.getState().activePageId).toBe(fast!.id);
+    expect(await lookedForWithin(120)).toEqual(new Set(['heading-nowa-jazn']));
+  });
 });

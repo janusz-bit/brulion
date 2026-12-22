@@ -11,7 +11,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, test } from 'node:test';
-import { App, Profile, appBinary, sleep, until, usesPort } from './lib/app.mjs';
+import { App, Profile, appBinary, endProcess, sleep, until, usesPort } from './lib/app.mjs';
 import { Control } from './lib/control.mjs';
 import { X11Client, analyzeRgbaFrame, encodePng } from './lib/x11.mjs';
 
@@ -94,6 +94,7 @@ async function launchAndCaptureFirstFrames(profile, themeLabel) {
   child.once('exit', () => process.removeListener('exit', endWithTests));
   child.stdout.on('data', (chunk) => output.push(chunk.toString()));
   child.stderr.on('data', (chunk) => output.push(chunk.toString()));
+  let control = null;
   let exited = null;
   child.once('exit', (code, signal) => {
     exited = { code, signal };
@@ -146,7 +147,7 @@ async function launchAndCaptureFirstFrames(profile, themeLabel) {
       x11 = null;
     }
 
-    const control = await until(
+    control = await until(
       async () => {
         if (exited) {
           throw new Error(`the app exited (${JSON.stringify(exited)})`);
@@ -168,7 +169,8 @@ async function launchAndCaptureFirstFrames(profile, themeLabel) {
     return { app, frames };
   } catch (err) {
     x11?.close();
-    child.kill();
+    control?.close();
+    await endProcess(child);
     throw new Error(`${err.message}\n--- the app's output ---\n${output.join('')}`);
   }
 }

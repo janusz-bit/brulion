@@ -2502,7 +2502,7 @@ function scrollToDomFragment(fragment: string): boolean {
   return false;
 }
 
-/** The latest search for a fragment that is not drawn yet; a newer one, or none, ends it. */
+/** The latest search for a fragment that is not drawn yet; a newer one or leaving the page ends it. */
 let fragmentScroll = 0;
 
 function cancelScrollToFragment(): void {
@@ -4377,6 +4377,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     const navTicket = navGuard.begin();
+    cancelScrollToFragment();
     const recordHistory = options.recordHistory !== false;
     const prev = currentTargetFromState(state);
     const sameSpot =
@@ -4795,8 +4796,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                   b.blockId.toLowerCase() === refId.toLowerCase(),
               );
               if (hit && hit.pageId) {
-                await get().openPage(hit.pageId, options?.origin);
-                scheduleScrollToFragment(fragPart);
+                await get().openPage(hit.pageId, { ...options?.origin, heading: fragPart });
                 return;
               }
             } catch {
@@ -4865,8 +4865,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const pages = get().tree?.folders.flatMap((folder) => folder.pages) ?? [];
     const known = resolvePageByWikilink(pages, pagePart);
     if (known) {
-      await get().openPage(known.id, options?.origin);
-      if (fragPart) scheduleScrollToFragment(fragPart);
+      await get().openPage(known.id, { ...options?.origin, heading: fragPart });
       return;
     }
     const { client } = get();
@@ -4877,8 +4876,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         ...(options?.fromPageId ? { fromPageId: options.fromPageId } : {}),
       });
       if (followed.created) await get().refreshCoreData();
-      await get().openPage(followed.pageId, options?.origin);
-      if (fragPart) scheduleScrollToFragment(fragPart);
+      await get().openPage(followed.pageId, { ...options?.origin, heading: fragPart });
     } catch (err) {
       get().pushToast({
         id: `follow-link-${Date.now()}`,
