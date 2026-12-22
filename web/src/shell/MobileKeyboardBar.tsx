@@ -251,7 +251,14 @@ export function MobileKeyboardBar() {
       );
     };
 
+    let focusCheck = 0;
+    let focusReturn = 0;
     const evaluateActiveElement = (candidate: EventTarget | null) => {
+      // What was planned for the field before this one is void: this one gets its own time.
+      window.cancelAnimationFrame(focusCheck);
+      window.clearTimeout(focusReturn);
+      focusCheck = 0;
+      focusReturn = 0;
       const mobile = getIsMobileViewport();
       setIsMobile(mobile);
       setVisualKeyboardOffset(getVisualKeyboardOffset());
@@ -346,8 +353,6 @@ export function MobileKeyboardBar() {
 
     // A field that leaves the page (undo, another view, a note rewritten from outside) sends no
     // `focusout` in every engine: each change of the tree is held against the focus itself.
-    let focusCheck = 0;
-    let focusReturn = 0;
     const lostField = () => {
       const field = editedFieldRef.current;
       if (!field) return false;
@@ -607,7 +612,9 @@ export function MobileKeyboardBar() {
       activeEditorRef.current = document.activeElement;
       return document.activeElement;
     }
-    return activeEditorRef.current;
+    // A field that has left the page takes nothing any more, also while the bar still waits for
+    // the focus to come back.
+    return activeEditorRef.current?.isConnected ? activeEditorRef.current : null;
   };
 
   const dispatchBlockKey = (init: KeyboardEventInit): boolean => {
@@ -791,15 +798,15 @@ export function MobileKeyboardBar() {
 
   const handleOpenAi = () => {
     const field = getActiveField();
-    const start = field?.selectionStart ?? 0;
-    const end = field?.selectionEnd ?? 0;
-    const selected = field && end > start ? field.value.slice(start, end) : field?.value ?? '';
+    if (!field) return;
+    const start = field.selectionStart ?? 0;
+    const end = field.selectionEnd ?? 0;
+    const selected = end > start ? field.value.slice(start, end) : field.value;
     openWritingDialog({
       sourceText: selected,
       scope: end > start ? 'selection' : 'block',
       pageContext: activePage?.title,
       onApplyReplace: (next) => {
-        if (!field) return;
         if (end > start) {
           setNativeFieldValue(field, field.value.slice(0, start) + next + field.value.slice(end));
         } else {
@@ -807,7 +814,6 @@ export function MobileKeyboardBar() {
         }
       },
       onApplyInsertBelow: (next) => {
-        if (!field) return;
         setNativeFieldValue(field, `${field.value}\n${next}`);
       },
     });
@@ -1165,9 +1171,8 @@ export function MobileKeyboardBar() {
             slot="mobileBar"
             pagePath={activePage?.id}
             onInsertText={(snippet) => {
-              if (activeEditorRef.current) {
-                insertAtCaret(activeEditorRef.current, snippet);
-              }
+              const field = getActiveField();
+              if (field) insertAtCaret(field, snippet);
             }}
           />
 

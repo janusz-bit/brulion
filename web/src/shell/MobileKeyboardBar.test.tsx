@@ -463,6 +463,70 @@ describe('MobileKeyboardBar', () => {
       expect(pillHidden()).toBe(false);
     });
 
+    describe('while the bar waits for the focus to come back', () => {
+      beforeEach(() => {
+        vi.useFakeTimers({
+          toFake: [
+            'setTimeout',
+            'clearTimeout',
+            'requestAnimationFrame',
+            'cancelAnimationFrame',
+          ],
+        });
+      });
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+      /** Lets the observer see the last change, then `ms` pass. */
+      const pass = (ms: number) =>
+        act(async () => {
+          await Promise.resolve();
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+
+      it('its buttons do nothing with the field that is gone', async () => {
+        const openPicker = vi.spyOn(HTMLInputElement.prototype, 'click');
+        const field = renderWithField('block-input');
+        field.remove();
+        await pass(40);
+        const bar = screen.getByTestId('mobile-keyboard-bar');
+
+        fireEvent.click(within(bar).getByTestId('mkb-ai'));
+        fireEvent.click(within(bar).getByTestId('mkb-image'));
+        fireEvent.click(within(bar).getByTestId('mkb-tag'));
+
+        expect(useAppStore.getState().writingDialog).toBeNull();
+        expect(openPicker).not.toHaveBeenCalled();
+        expect(field.value).toBe('Zażółć gęślą jaźń');
+        await pass(100);
+        expect(screen.queryByTestId('mobile-keyboard-bar')).not.toBeInTheDocument();
+      });
+
+      it('a second field drawn anew gets the whole time, not the rest of the first one’s', async () => {
+        const first = renderWithField('block-input');
+        const bar = screen.getByTestId('mobile-keyboard-bar');
+        const drawAnew = (old: HTMLTextAreaElement) => {
+          const next = old.cloneNode() as HTMLTextAreaElement;
+          old.remove();
+          document.body.append(next);
+          return next;
+        };
+        const second = drawAnew(first);
+        await pass(40);
+        act(() => second.focus());
+        await pass(60);
+        const third = drawAnew(second);
+        await pass(40);
+        expect(bar.isConnected).toBe(true);
+        act(() => third.focus());
+        await pass(200);
+        expect(bar.isConnected).toBe(true);
+        third.remove();
+        await pass(200);
+        expect(bar.isConnected).toBe(false);
+      });
+    });
+
     it('brings the pill back once a composer of another view is removed', async () => {
       const field = renderWithField('agents-composer__input');
       expect(pillHidden()).toBe(true);
