@@ -249,7 +249,7 @@ describe('TasksView task dependencies', () => {
     expect(dialog).not.toHaveTextContent('dostanie identyfikator');
     expect(dialog).not.toHaveTextContent('after::');
     expect(dialog.querySelector('.task-deps__hint')?.textContent).toBe(
-      'Zapisywane w notatce: ⛔ przy tym zadaniu, 🆔 przy blokującym, który go nie ma',
+      'Zapisywane w notatce: ⛔ przy tym zadaniu, 🆔 przy blokującym zadaniu, które go nie ma',
     );
     fireEvent.click(within(dialog).getByTestId('task-deps-done'));
     await waitFor(() => expect(screen.queryByTestId('task-deps-dialog')).not.toBeInTheDocument());

@@ -36,6 +36,7 @@ export function TaskDependencyChips({ task, onOpenDependency }: TaskDependencyCh
               className="task-dep-chip"
               icon={<AlertCircle size={12} aria-hidden="true" />}
               title={t('tasksDepMissingTitle', { id: dependency.id })}
+              ariaLabel={t('tasksDepMissingTitle', { id: dependency.id })}
               data-testid={`task-dep-missing-${task.id}-${dependency.id}`}
             >
               {`${dependency.id}?`}
@@ -58,6 +59,7 @@ export function TaskDependencyChips({ task, onOpenDependency }: TaskDependencyCh
                 open ? <Lock size={12} aria-hidden="true" /> : <Check size={12} aria-hidden="true" />
               }
               title={title}
+              ariaLabel={title}
               data-testid={`task-dep-${dependency.state}-${task.id}-${dependency.id}`}
               onClick={dependency.taskId ? () => onOpenDependency(dependency) : undefined}
             >

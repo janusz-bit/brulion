@@ -3,7 +3,12 @@
 // - after a click on the first, a middle and the last of 60 tasks the detail card is in the window —
 //   1200×800 with the page tree and the inspector open (the list's column is narrower than 760 px,
 //   so the card cannot stand beside it), 820×1024 and the phone's 412×915 —, and the row that was
-//   clicked is still there, above the card, not moved further than the card needs;
+//   clicked is still there, above the card, not moved further than the card needs; on the phone the
+//   card ends above the pill;
+// - on a phone on its side (844×390) the list and the card stay beside each other and the card, taller
+//   than what is left of the window, ends above the pill and scrolls inside itself to its buttons;
+// - Esc in a date field of the card closes the popover and gives the focus back to its button, and
+//   Esc again closes the card and gives it back to the task's checkbox;
 // - the dependency dialog keeps its footer ("Done") in the window with ten blockers, at 1200×800,
 //   412×915 and 844×390;
 // - the filter chips of the Tasks view are all inside the window and the count does not wrap onto a
@@ -55,6 +60,16 @@ const rowItems = async (app) =>
     .filter((item) => item.objectName.startsWith(`task-row-text-${LIST_NOTE}.md#L`))
     .sort((a, b) => a.geometry.y - b.geometry.y);
 
+/** In the phone's shell the card ends above the pill (a window without one has nothing to clear). */
+async function assertAbovePill(app, card, label) {
+  const [pill] = await app.find({ objectName: 'mobile-pill' });
+  if (!pill) return;
+  assert.ok(
+    card.geometry.y + card.geometry.height <= pill.geometry.y + 1,
+    `${label}: the card ${JSON.stringify(card.geometry)} goes under the pill ${JSON.stringify(pill.geometry)}`,
+  );
+}
+
 /**
  * Clicks the task `n`'s row, and checks that its card is in the window and the row too, above it.
  * The row may move only as far as it takes to clear the card.
@@ -73,6 +88,7 @@ async function pickAndCheck(app, n, label) {
     card.geometry.y >= 0 && card.geometry.y + card.geometry.height <= win.height + 1,
     `${label}: the whole card is inside the window: ${JSON.stringify(card.geometry)} in ${win.width}×${win.height}`,
   );
+  await assertAbovePill(app, card, label);
   const [after] = await app.find({ objectName: `task-row-text-${taskId(n)}`, visibleOnly: false });
   assert.equal(after.onScreen, true, `${label}: the clicked row is still in the window`);
   const middle = after.geometry.y + after.geometry.height / 2;
@@ -117,6 +133,56 @@ test('1200×800 with the tree and the inspector: the card is in the window after
 test('820×1024: the card is in the window after a click on the first, a middle and the last task', async () => {
   const app = await session.restart(['--size', '820x1024']);
   await checkCardAtThreePlaces(app, '820×1024');
+});
+
+test('844×390 (a phone on its side): the card beside the list ends above the pill and scrolls to its buttons', async () => {
+  const app = await session.restart(['--size', '844x390']);
+  await openTasks(app, { note: LIST_NOTE, body: LIST_BODY }, () =>
+    app.find({ objectName: `task-row-text-${taskId(0)}`, visibleOnly: false }),
+  );
+  const [row] = await app.find({ objectName: `task-row-text-${taskId(0)}`, visibleOnly: false });
+  await app.click({ handle: row.handle });
+  await app.waitFor({ objectName: 'task-detail-card' });
+  await app.idle();
+  const [card] = await app.find({ objectName: 'task-detail-card' });
+  const [after] = await app.find({ objectName: `task-row-text-${taskId(0)}`, visibleOnly: false });
+  assert.ok(after.geometry.x + after.geometry.width <= card.geometry.x, 'the card stands beside the list');
+  const [pill] = await app.find({ objectName: 'mobile-pill' });
+  assert.ok(pill, 'a phone on its side has the pill');
+  assert.ok(card.geometry.y >= 0, JSON.stringify(card.geometry));
+  await assertAbovePill(app, card, '844×390');
+  // The last button of the card is reached inside it: clicking it opens the note.
+  await app.click({ objectName: 'task-detail-open-note-btn' });
+  await app.waitFor({ route: 'page' });
+  await app.assertNoJsErrors();
+});
+
+test('Esc in a date field of the card closes the popover, then the card, and the focus comes back each time', async () => {
+  const app = await session.restart(['--size', '1200x800']);
+  await openTasks(app, { note: LIST_NOTE, body: LIST_BODY }, () =>
+    app.find({ objectName: `task-row-text-${taskId(0)}`, visibleOnly: false }),
+  );
+  await app.state(); // starts the focus tracker
+  const [row] = await app.find({ objectName: `task-row-text-${taskId(0)}`, visibleOnly: false });
+  await app.click({ handle: row.handle });
+  await app.waitFor({ objectName: 'task-detail-card' });
+  await app.click({ objectName: 'task-detail-due-btn' });
+  await app.waitFor({ objectName: 'task-date-popover' });
+  await app.click({ objectName: 'task-date-input' });
+  await app.key('Escape');
+  await app.waitFor({ objectName: 'task-date-popover', gone: true });
+  await until(
+    async () => (await app.state()).focusedItem?.objectName === 'task-detail-due-btn',
+    'the focus is on the popover’s button',
+  );
+  assert.ok(await app.exists({ objectName: 'task-detail-card' }), 'the card stays');
+  await app.key('Escape');
+  await app.waitFor({ objectName: 'task-detail-card', gone: true });
+  await until(async () => {
+    const focused = (await app.state()).focusedItem;
+    return focused?.type === 'checkbox' && focused.text.includes('Zadanie numer 01');
+  }, 'the focus is on the task’s checkbox');
+  await app.assertNoJsErrors();
 });
 
 test('412×915 (the phone): the card is in the window above the pill after a click on the first, a middle and the last task', async () => {

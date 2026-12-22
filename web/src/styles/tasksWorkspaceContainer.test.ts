@@ -39,9 +39,27 @@ describe('the Tasks list and its detail card share the centre column, not the wi
     const [query] = atBlocksWith('.tasks-workspace--with-detail');
     const card = /\.task-detail-card\s*\{([^}]*)\}/.exec(query!)?.[1] ?? '';
     expect(card).toMatch(/position:\s*sticky;/);
-    expect(card).toMatch(/bottom:\s*calc\(var\(--mobile-pill-clearance, 0px\)/);
-    // It scrolls inside itself instead of growing past its share of the window.
-    expect(card).toMatch(/max-height:\s*min\(46vh, 26rem\);/);
+    expect(card).toMatch(/bottom:\s*calc\(\s*var\(--mobile-pill-clearance, 0px\)/);
+    // Less than the window's share (it scrolls inside itself: the card's own rule below).
+    expect(card).toMatch(/max-height:\s*min\(calc\(\(100vh - var\(--brulion-ime-bottom, 0px\)\) \* 0\.46\), 26rem\);/);
+  });
+
+  it('keeps the docked card clear of the system’s bar and, with the keyboard open, drops the pill’s room', () => {
+    const [query] = atBlocksWith('.tasks-workspace--with-detail');
+    const card = /\.task-detail-card\s*\{([^}]*)\}/.exec(query!)?.[1] ?? '';
+    // The pill's clearance leaves the safe-area inset out (android-mobile.css).
+    expect(card).toMatch(/max\(env\(safe-area-inset-bottom, 0px\), var\(--brulion-safe-bottom, 0px\)\)/);
+    // The keyboard hides the pill, and the app's shell already ends above the keyboard
+    // (`--brulion-ime-bottom` as its padding), so only the gap is left.
+    expect(query).toMatch(
+      /:root\.mobile-keyboard-open \.task-detail-card\s*\{\s*bottom:\s*var\(--brulion-space-2\);/,
+    );
+  });
+
+  it('gives the card beside the list a height of its own and a scroll, for every low window', () => {
+    const card = /\n\.task-detail-card\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(card).toMatch(/position:\s*sticky;/);
+    expect(card).toMatch(/max-height:\s*calc\(\s*100vh - var\(--mobile-pill-clearance, 0px\)/);
     expect(card).toMatch(/overflow-y:\s*auto;/);
   });
 

@@ -985,6 +985,8 @@ fn task_list_flags_cycles_and_missing_ids() {
     assert!(by_text("Kura").get("cycle").to_bool());
     assert!(by_text("Jajko").get("cycle").to_bool());
     assert!(by_text("Sam").get("cycle").to_bool());
+    // Its own id is there, so it is not missing (and it waits for no other task).
+    assert_eq!(by_text("Sam").get("missingIds").at(0).to_qstring(), "");
     let unknown = by_text("Nieznane");
     assert!(!unknown.get("cycle").to_bool());
     assert_eq!(unknown.get("missingIds").at(0).to_qstring(), "brak");

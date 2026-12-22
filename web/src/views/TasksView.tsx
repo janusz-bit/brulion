@@ -77,6 +77,17 @@ function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
 
+/** Puts the focus on the checkbox of the task's row. */
+function focusTaskCheckbox(task: TaskItem) {
+  const boxes = document.querySelectorAll<HTMLElement>('.task-check-btn[data-task-id]');
+  for (const box of boxes) {
+    if (box.dataset.taskId === task.id) {
+      box.focus();
+      return;
+    }
+  }
+}
+
 export function computeOneHourAheadSpec(nowMs: number = Date.now()): string {
   const dt = new Date(nowMs + 60 * 60 * 1000);
   const roundedMin = Math.round(dt.getMinutes() / 5) * 5;
@@ -341,13 +352,15 @@ export function TasksView() {
         setActivePopover(null);
         return;
       }
-      void openPage(target.slice(0, target.lastIndexOf('#L')));
+      const line = target.lastIndexOf('#L');
+      if (line >= 0) void openPage(target.slice(0, line));
     },
     [allDisplayedTasks, openPage],
   );
 
   // The card docked at the bottom of a narrow column lies over the lower rows: a row picked there is
-  // scrolled up just above it, so the click shows the task and the row stays in view.
+  // scrolled up just above it, so the click shows the task and the row stays in view. A card beside
+  // the list is brought into view in a window too low for it.
   const selectedPresent = selectedTask !== null;
   useLayoutEffect(() => {
     if (!selectedTaskId || !selectedPresent) return;
@@ -560,12 +573,34 @@ export function TasksView() {
     [getTasksTimeSummary],
   );
 
+  // Closing the card or one of its popovers gives the focus back to what it came from: what was
+  // focused goes with them and would leave it on <body>.
+  const closeCard = useCallback(() => {
+    setSelectedTaskId(null);
+    setActivePopover(null);
+    if (selectedTask) focusTaskCheckbox(selectedTask);
+  }, [selectedTask]);
+  const closePopover = useCallback(() => {
+    const button = workspaceRef.current?.querySelector<HTMLElement>(
+      `[data-testid="task-detail-${activePopover}-btn"]`,
+    );
+    setActivePopover(null);
+    button?.focus();
+  }, [activePopover]);
+
   // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (queryDialogOpen || timeDialogOpen) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
+      // Esc in the card, also in a date or time field of its popovers.
+      if (e.key === 'Escape' && target?.closest?.('[data-testid="task-detail-card"]')) {
+        e.preventDefault();
+        if (activePopover) closePopover();
+        else closeCard();
+        return;
+      }
       if (
         target &&
         (target.tagName === 'INPUT' ||
@@ -592,6 +627,7 @@ export function TasksView() {
         setTimeDialogOpen(true);
       } else if (e.key === 'Escape') {
         if (activePopover) setActivePopover(null);
+        else if (target === document.body) closeCard();
         else if (selectedTaskId) setSelectedTaskId(null);
       } else if (selectedTask && e.key.toLowerCase() === 't' && !e.shiftKey) {
         e.preventDefault();
@@ -612,6 +648,8 @@ export function TasksView() {
     toggleFilterPanel,
     handleMoveToTomorrow,
     handleToggleClock,
+    closeCard,
+    closePopover,
   ]);
 
   const handleSyncCaldavTasks = async () => {
@@ -806,15 +844,6 @@ export function TasksView() {
   // The status menu's "Dependencies…" edits the task's blockers in `TaskDependencyDialog`. The
   // dialog gives the focus back to where it was when it opened, and the menu that opened it is
   // gone by then, so the task's checkbox takes it first.
-  const focusTaskCheckbox = useCallback((task: TaskItem) => {
-    const boxes = document.querySelectorAll<HTMLElement>('.task-check-btn[data-task-id]');
-    for (const box of boxes) {
-      if (box.dataset.taskId === task.id) {
-        box.focus();
-        return;
-      }
-    }
-  }, []);
   const taskDependencies = useTaskDependencies(statusMenuTask, focusTaskCheckbox);
 
   useAndroidBackHandler(activePopover !== null, BACK_PRIORITY.POPOVER, () => {
@@ -1637,10 +1666,7 @@ export function TasksView() {
                   aria-label={t('close')}
                   data-testid="task-detail-close"
                   icon={<X size={15} />}
-                  onClick={() => {
-                    setSelectedTaskId(null);
-                    setActivePopover(null);
-                  }}
+                  onClick={closeCard}
                 />
               </div>
 

@@ -1509,7 +1509,8 @@ are **exercise lines**. A tagged line without children is a workout of one exerc
   for (red while it is open, green once it is done or cancelled), a link to that task: in Tasks a
   click selects it in the list, or opens its note when the list does not show it. A missing id is
   the red chip `id?`, and the task's card in Tasks says "Missing dependency"; a task on a cycle
-  carries a "Dependency cycle" chip and the card names the tasks it blocks. The state of every task
+  carries a "Dependency cycle" chip and the card shows how many open tasks it blocks. A task's own
+  id that no other task carries has no chip (the cycle flag says it). The state of every task
   is worked out once per list (`tasks.list`: linear in the tasks and their ids, no recursion, so a chain
   of thousands is one pass; `brulion-cli task list` reads the same answer for an open task), also after a change made on disk.
   Queries filter with `is:blocked` / `is:blocking` (§10).

@@ -17,11 +17,18 @@ function scrollParent(el: Element): HTMLElement | null {
  * narrow for it to stand beside the list (views-polish.css, `@container tasks-workspace`). It lies
  * over the lower part of the list, so a row picked there would be hidden by the card it opened:
  * the list scrolls by as little as it takes to bring the row above the card (never past the row's
- * own top). A card that is not docked at the bottom (beside the list, or not laid out) changes
- * nothing. Returns the distance scrolled.
+ * own top). Returns the distance scrolled for a docked card.
+ *
+ * A card beside the list starts under the view's header, so in a low window its lower part is past
+ * the window's edge (or under the phone's pill) until the list is scrolled: it is brought into view
+ * by as little as that takes. In a window high enough, nothing moves.
  */
 export function keepRowAboveCard(row: Element, card: Element): number {
-  if (window.getComputedStyle(card).top !== 'auto') return 0;
+  if (window.getComputedStyle(card).top !== 'auto') {
+    // (The phone's sheet keeps the pill's room with `scroll-padding-bottom`, android-mobile.css.)
+    card.scrollIntoView?.({ block: 'nearest' });
+    return 0;
+  }
   const parent = scrollParent(row);
   if (!parent) return 0;
   const rowBox = row.getBoundingClientRect();

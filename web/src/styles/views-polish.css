@@ -216,6 +216,17 @@
   border-radius: var(--brulion-radius-lg);
   background: var(--brulion-bg-well);
   border: 1px solid var(--brulion-border-subtle);
+  /* Beside the list the card keeps within the window too: in a low one (a phone on its side, a
+     short window) its buttons would be out of reach. What is left out is what the shell takes above
+     and below the list: the bars, the phone's pill, the system's insets and the keyboard. */
+  max-height: calc(
+    100vh - var(--mobile-pill-clearance, 0px) -
+      max(env(safe-area-inset-top, 0px), var(--brulion-safe-top, 0px)) -
+      max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom, 0px)) -
+      var(--brulion-ime-bottom, 0px) - 7rem
+  );
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .task-detail-card__head {
@@ -289,14 +300,20 @@
   .task-detail-card {
     position: sticky;
     top: auto;
-    bottom: calc(var(--mobile-pill-clearance, 0px) + var(--brulion-space-2));
+    /* The pill's clearance leaves the system's inset out. */
+    bottom: calc(
+      var(--mobile-pill-clearance, 0px) +
+        max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom, 0px)) + var(--brulion-space-2)
+    );
     z-index: var(--brulion-z-sticky);
     margin-top: var(--brulion-space-3);
-    max-height: min(46vh, 26rem);
-    overflow-y: auto;
-    overscroll-behavior: contain;
+    max-height: min(calc((100vh - var(--brulion-ime-bottom, 0px)) * 0.46), 26rem);
     background: var(--brulion-bg-elevated);
     box-shadow: var(--brulion-shadow-float);
+  }
+  /* The keyboard hides the pill, and the app's shell already ends above the keyboard. */
+  :root.mobile-keyboard-open .task-detail-card {
+    bottom: var(--brulion-space-2);
   }
   /* In a card that scrolls, a date popover opens in the flow, not over what is cut off. */
   .task-detail-card .task-date-popover {

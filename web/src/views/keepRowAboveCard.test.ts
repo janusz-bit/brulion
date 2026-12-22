@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { keepRowAboveCard } from './keepRowAboveCard';
 
 function box(top: number, height: number): DOMRect {
@@ -59,9 +59,12 @@ describe('keepRowAboveCard', () => {
     expect(row.getBoundingClientRect().top).toBe(108);
   });
 
-  it('does nothing for a card that is not docked at the bottom (beside the list)', () => {
+  it('brings a card beside the list into view by as little as it takes, and moves no row itself', () => {
     const { row, card, parent } = setup({ rowTop: 500, cardTop: 440, cardTopStyle: '16px' });
+    const into = vi.fn();
+    card.scrollIntoView = into;
     expect(keepRowAboveCard(row, card)).toBe(0);
+    expect(into).toHaveBeenCalledWith({ block: 'nearest' });
     expect(parent.scrollTop).toBe(0);
   });
 

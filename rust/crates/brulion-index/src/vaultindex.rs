@@ -184,7 +184,7 @@ pub struct DependencyLink {
     pub id: String,
     pub state: DependencyState,
     /// The task shown for the id: the first other open task carrying it, else the first other
-    /// one; `None` for a missing id (or a task that only waits for itself).
+    /// one; `None` for a missing id. (A task's own id that nothing else carries has no entry.)
     pub task: Option<TaskRef>,
 }
 

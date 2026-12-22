@@ -338,6 +338,11 @@ fn dependency_overview(tasks: &[TaskRef]) -> Vec<TaskDependencyInfo> {
                 },
                 Some(&g) => {
                     let group = &groups[g];
+                    // Its own id and no other carrier: there is no task to show, and a chip would
+                    // call an open task "finished". The cycle flag says that it waits for itself.
+                    if group.carriers == [i] {
+                        continue;
+                    }
                     if let Some(j) = IdGroup::other(&group.open, i) {
                         DependencyLink {
                             id: dep.clone(),

@@ -129,11 +129,13 @@ fn the_overview_agrees_with_the_single_task_answers_for_open_tasks() {
             index.is_task_blocking(&t.path, t.block),
             "{text}: blocking"
         );
-        assert_eq!(
-            overview[at].depends_on.len(),
-            one.depends_on.len(),
-            "{text}: ids"
-        );
+        // (The single answer keeps the entry of an own id that nothing else carries.)
+        let shown = one
+            .depends_on
+            .iter()
+            .filter(|d| !(d.tasks.is_empty() && index.has_task_id(&d.id)))
+            .count();
+        assert_eq!(overview[at].depends_on.len(), shown, "{text}: ids");
     }
 }
 
@@ -172,10 +174,12 @@ fn each_id_says_what_it_waits_for() {
     assert_eq!(waiting.depends_on[0].state, DependencyState::Open);
     assert_eq!(text_of(&waiting.depends_on[0]).as_deref(), Some("Dwa"));
 
-    // A task that waits for its own id: nothing else carries it.
+    // A task that waits for its own id, which nothing else carries: no `⛔` entry (there is no
+    // other task to show, and a "closed" one would call the open task finished); the cycle flag
+    // says it.
     let own = info_of(&index, "Sam");
-    assert_eq!(own.depends_on[0].state, DependencyState::Closed);
-    assert_eq!(own.depends_on[0].task, None);
+    assert!(own.depends_on.is_empty(), "{own:?}");
+    assert!(own.cycle);
 
     // A done task still shows its ids (the chip is red only while an open task is waited for).
     let done = info_of(&index, "Zrobione, a czeka");
@@ -407,4 +411,27 @@ fn tasks_of_a_note_the_list_leaves_out_still_block_and_are_waited_for() {
     assert!(info_of(&index, "Jawne").cycle);
     assert!(index.task_dependency_overview().get(A, 1).unwrap().cycle);
     assert!(index.task_dependencies(A, 1).cycle);
+}
+
+#[test]
+fn a_tasks_own_id_is_left_out_only_when_no_other_task_carries_it() {
+    let mut index = VaultIndex::default();
+    index.update(
+        A,
+        "- [x] Zrobiony 🆔 a ⛔ a\n\
+         - [ ] Mieszany 🆔 b ⛔ b,c\n\
+         - [x] Cel 🆔 c\n\
+         - [ ] Para 🆔 d ⛔ d\n\
+         - [x] Druga 🆔 d\n",
+    );
+    assert!(info_of(&index, "Zrobiony").depends_on.is_empty());
+    let ids = |text: &str| {
+        info_of(&index, text)
+            .depends_on
+            .iter()
+            .map(|l| (l.id.clone(), l.state))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids("Mieszany"), [("c".to_owned(), DependencyState::Closed)]);
+    assert_eq!(ids("Para"), [("d".to_owned(), DependencyState::Closed)]);
 }

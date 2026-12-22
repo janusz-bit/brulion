@@ -20,6 +20,10 @@ interface Row {
   id?: string;
   waitsFor?: string[];
   done?: boolean;
+  /** Left out of the list (as by a filter), though others still wait for it. */
+  unlisted?: boolean;
+  /** Its `taskId` in another task's `⛔` entry, when that is not the list's own form. */
+  taskId?: string;
 }
 
 /**
@@ -46,7 +50,7 @@ function createDependencyBackend(initial: Row[], language: UiLanguage = 'pl') {
         return {
           id,
           state: open ? ('open' as const) : ('closed' as const),
-          ...(shown ? { text: shown.r.text, taskId: `${PAGE_ID}#L${shown.i}` } : {}),
+          ...(shown ? { text: shown.r.text, taskId: shown.r.taskId ?? `${PAGE_ID}#L${shown.i}` } : {}),
         };
       });
       const open = !row.done;
@@ -85,7 +89,7 @@ function createDependencyBackend(initial: Row[], language: UiLanguage = 'pl') {
     async call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
       if (method === 'tasks.list') {
         listCalls.push(Date.now());
-        const items = project();
+        const items = project().filter((_, i) => !rows[i]?.unlisted);
         return {
           sections: [{ key: 'later', items }],
           counts: { all: items.length, done: 0, open: items.length, overdue: 0, reminder: 0, today: 0 },
@@ -252,5 +256,108 @@ describe('TasksView shows the dependencies of its tasks', () => {
     expect(chip(view, 2, 'brak')).toHaveAttribute('title', missingTitle);
     fireEvent.click(within(view).getByTestId(`task-row-text-${PAGE_ID}#L2`));
     expect(await screen.findByTestId('task-detail-dependency-missing')).toHaveTextContent(problem);
+  });
+
+  it('shows Markdown and HTML in a blocker’s title as text', async () => {
+    const title = '<img src=x onerror=alert(1)> <b>tłusty</b> **Pogrubione** [[Strona|alias]]';
+    const { transport } = createDependencyBackend([
+      { text: title, id: 'x' },
+      { text: 'Czeka', waitsFor: ['x'] },
+    ]);
+    const view = await openTasksView(transport);
+    const blocker = chip(view, 1, 'x');
+    expect(blocker).toHaveTextContent('<img src=x onerror=alert(1)> <b>tłusty</b> Pogrubione alias');
+    expect(blocker.querySelector('img, b, strong, a, script')).toBeNull();
+  });
+
+  it('opens the note of a blocker that the list does not show', async () => {
+    const openPage = useAppStore.getState().openPage;
+    const opened = vi.fn(async () => {});
+    useAppStore.setState({ openPage: opened });
+    try {
+      const { transport } = createDependencyBackend([
+        { text: 'Ukryty bloker', id: 'x', unlisted: true },
+        { text: 'Czeka', waitsFor: ['x'] },
+      ]);
+      const view = await openTasksView(transport);
+      fireEvent.click(chip(view, 1, 'x'));
+      expect(opened).toHaveBeenCalledWith(PAGE_ID);
+      expect(screen.queryByTestId('task-detail-card')).not.toBeInTheDocument();
+    } finally {
+      useAppStore.setState({ openPage });
+    }
+  });
+
+  it('opens nothing for a blocker id without a line (`#L`)', async () => {
+    const openPage = useAppStore.getState().openPage;
+    const opened = vi.fn(async () => {});
+    useAppStore.setState({ openPage: opened });
+    try {
+      const { transport } = createDependencyBackend([
+        { text: 'Bloker', id: 'x', taskId: PAGE_ID },
+        { text: 'Czeka', waitsFor: ['x'] },
+      ]);
+      const view = await openTasksView(transport);
+      fireEvent.click(chip(view, 1, 'x'));
+      // Not `Projekty/Żółw.m`: the last letter is not cut off an id with no `#L`.
+      expect(opened).not.toHaveBeenCalled();
+    } finally {
+      useAppStore.setState({ openPage });
+    }
+  });
+
+  it('says to a screen reader whether a blocker is waited for, finished or missing, and announces no toggle', async () => {
+    const { transport } = createDependencyBackend(DATA);
+    const view = await openTasksView(transport);
+
+    const open = within(view).getAllByRole('button', { name: 'Czeka na „Wylać fundament”' })[0]!;
+    expect(open).not.toHaveAttribute('aria-pressed');
+    expect(
+      within(view).getByRole('button', { name: 'Zakończone: „Projekt gotowy”' }),
+    ).not.toHaveAttribute('aria-pressed');
+    expect(
+      within(view).getByRole('img', {
+        name: 'Brakująca zależność: żadne zadanie nie ma identyfikatora brak',
+      }),
+    ).toHaveTextContent('brak?');
+  });
+
+  it('gives the focus back to the row when the card is closed, by its button or by Esc', async () => {
+    const { transport } = createDependencyBackend(DATA);
+    const view = await openTasksView(transport);
+    const checkbox = () => within(view).getByRole('checkbox', { name: /Dach — łódź żółwia/ });
+    const openCard = () =>
+      fireEvent.click(within(view).getByTestId(`task-row-text-${PAGE_ID}#L2`));
+
+    openCard();
+    fireEvent.click(await screen.findByTestId('task-detail-close'));
+    expect(screen.queryByTestId('task-detail-card')).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(checkbox());
+
+    openCard();
+    const inside = await screen.findByTestId('task-detail-open-note-btn');
+    inside.focus();
+    fireEvent.keyDown(inside, { key: 'Escape' });
+    expect(screen.queryByTestId('task-detail-card')).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(checkbox());
+  });
+
+  it.each([
+    ['task-detail-due-btn', 'task-date-input'],
+    ['task-detail-scheduled-btn', 'task-scheduled-date-input'],
+    ['task-detail-reminder-btn', 'task-reminder-date-input'],
+    ['task-detail-reminder-btn', 'task-time-input'],
+  ])('closes the popover of %s with Esc in %s and returns the focus to its button', async (button, field) => {
+    const { transport } = createDependencyBackend(DATA);
+    const view = await openTasksView(transport);
+    fireEvent.click(within(view).getByTestId(`task-row-text-${PAGE_ID}#L2`));
+    fireEvent.click(await screen.findByTestId(button));
+    const input = await screen.findByTestId(field);
+    input.focus();
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(screen.queryByTestId('task-date-popover')).not.toBeInTheDocument();
+    // The card stays; a second Esc closes it.
+    expect(screen.getByTestId('task-detail-card')).toBeInTheDocument();
+    expect(document.activeElement).toBe(screen.getByTestId(button));
   });
 });

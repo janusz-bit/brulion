@@ -168,6 +168,9 @@ fn the_list_says_what_each_task_waits_for() {
     for text in ["Kura", "Jajko", "Sam"] {
         assert_eq!(task(&mut shell, text)["dependencyCycle"], true, "{text}");
     }
+    // Waiting for its own id, which nothing else has: the cycle says it, no chip of a
+    // "finished" task.
+    assert!(task(&mut shell, "Sam").get("dependsOn").is_none());
     assert!(
         task(&mut shell, "Dach żółwia")
             .get("dependencyCycle")

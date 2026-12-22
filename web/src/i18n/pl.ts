@@ -3826,7 +3826,7 @@ export const pl = {
   taskDepsChipBlocked: 'Zablokowane',
   taskDepsRemoveAria: 'Usuń blokujące zadanie „{title}”',
   taskDepsCycle: 'Utworzyłoby pętlę',
-  taskDepsHint: 'Zapisywane w notatce: ⛔ przy tym zadaniu, 🆔 przy blokującym, który go nie ma',
+  taskDepsHint: 'Zapisywane w notatce: ⛔ przy tym zadaniu, 🆔 przy blokującym zadaniu, które go nie ma',
   taskDepsDone: 'Gotowe',
   taskDepsTaskMissing: 'Nie znaleziono tego zadania w jego notatce — odśwież listę i spróbuj ponownie',
   dateChipAria: '{kind}: {value}. Zmień',
