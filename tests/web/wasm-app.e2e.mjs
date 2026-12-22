@@ -5205,6 +5205,37 @@ test('rich-text paste: HTML from the clipboard becomes Markdown blocks, a javasc
   errors.assertClean();
 });
 
+test('a list that opens under a resting pointer keeps its first row selected for Enter', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name === 'mobile', 'a phone has no resting pointer');
+  const errors = attachErrorCollectors(page);
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+
+  const rows = page.locator('.palette-list [role="option"]');
+  const underPointer = page.locator('.palette-row:hover');
+  for (const shortcut of ['Control+k', 'Control+o']) {
+    // Find where the third row is drawn, close the list and let the pointer rest there.
+    await page.keyboard.press(shortcut);
+    const box = await rows.nth(2).boundingBox();
+    await page.keyboard.press('Escape');
+    await expect(rows).toHaveCount(0);
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+
+    await page.keyboard.press(shortcut);
+    // The browser has told the row under the pointer about it, and the first one stays selected.
+    await expect(underPointer).toHaveCount(1);
+    await expect(rows.first()).toHaveAttribute('aria-selected', 'true');
+
+    await page.mouse.move(box.x + box.width / 2 + 12, box.y + box.height / 2);
+    await expect(rows.nth(2)).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('Escape');
+    await expect(rows).toHaveCount(0);
+  }
+  errors.assertClean();
+});
+
 // Intentionally omits attachErrorCollectors: this test raises a real uncaught error and unhandled
 // rejection in Chromium to verify window.__BRULION_JS_ERRORS__.snapshot() captures both.
 test('window.__BRULION_JS_ERRORS__ captures real uncaught errors and unhandled rejections', async ({

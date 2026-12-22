@@ -74,6 +74,10 @@ describe('the entry chunk', () => {
     expect(graph.dynamics).toContain('views/SettingsView.tsx');
   });
 
+  it('holds the command palette, whose field takes what is typed right after its shortcut', () => {
+    expect(graph.statics).toContain('shell/CommandPalette.tsx');
+  });
+
   it('leaves out the browser-only parity layer, loaded on the WASM path', () => {
     expect(graph.statics).not.toContain('rpc/browserParity.ts');
     expect(graph.dynamics).toContain('rpc/browserParity.ts');

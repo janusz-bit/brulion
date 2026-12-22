@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { Button, Chip, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { renderTaskStateGlyph, type TaskStateValue } from './TaskStatusMenu';
+import { pointerMoved } from './pointerMoved';
 
 export interface DependencyCandidateTask {
   blockId: string;
@@ -263,7 +264,9 @@ export function TaskDependencyDialog({
                       aria-disabled={disabled || undefined}
                       data-testid={`task-deps-option-${keyId}`}
                       className={`task-deps__row task-deps__row--option${idx === activeIndex ? ' task-deps__row--active' : ''}`}
-                      onMouseEnter={() => setActiveIndex(idx)}
+                      onMouseMove={() => {
+                        if (pointerMoved()) setActiveIndex(idx);
+                      }}
                       onClick={() => toggleCandidate(candidate)}
                     >
                       {renderTaskStateGlyph(candidate.status)}

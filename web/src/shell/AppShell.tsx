@@ -29,6 +29,8 @@ import { Inspector } from './Inspector';
 import { useAndroidBackSync } from './androidBack';
 import { lazyWithPreload, scheduleIdlePreload } from './lazyShell';
 import { AndroidPlatformBridge } from './AndroidPlatformBridge';
+import { CommandPalette } from './CommandPalette';
+import { LazyModalFallback } from './LazyModalFallback';
 import { LockScreenOverlay } from './LockScreenOverlay';
 import { MobileChrome } from './MobileChrome';
 import { MobileKeyboardBar } from './MobileKeyboardBar';
@@ -77,10 +79,6 @@ const AllPagesView = lazyWithPreload(() =>
 );
 const TagsView = lazyWithPreload(() =>
   import('@/views/TagsView').then((m) => ({ default: m.TagsView })),
-);
-const CommandPalette = lazyWithPreload(
-  () => import('./CommandPalette').then((m) => ({ default: m.CommandPalette })),
-  { warm: true },
 );
 const ChatSidePane = lazyWithPreload(() =>
   import('./ChatSidePane').then((m) => ({ default: m.ChatSidePane })),
@@ -1067,11 +1065,7 @@ export function AppShell() {
           open,
           close,
           <Suspense
-            fallback={
-              <div className="shell-lazy-fallback shell-lazy-fallback--modal" role="status">
-                <Spinner size={20} label={t('loading')} />
-              </div>
-            }
+            fallback={<LazyModalFallback holdKeys={name !== 'chat-pane'} onClose={close} />}
           >
             {node}
           </Suspense>,
@@ -1436,7 +1430,10 @@ export function AppShell() {
         <ShellExtensionSettings />,
       )}
 
-      {renderLazyModal('palette', paletteOpen, () => setPaletteOpen(false), <CommandPalette />)}
+      {/* In the entry chunk: what is typed right after its shortcut has a field to go to. */}
+      {paletteOpen
+        ? overlay('palette', paletteOpen, () => setPaletteOpen(false), <CommandPalette />)
+        : null}
       {overlay('switcher', switcherOpen, () => setSwitcherOpen(false), <QuickSwitcher />)}
       {renderLazyModal(
         'vault-switcher',
