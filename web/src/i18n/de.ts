@@ -3774,6 +3774,7 @@ export const de: TranslationDict = {
   writingDiscardBoth: 'Anweisung und Vorschlag verwerfen?',
   writingDiscardBtn: 'Verwerfen',
   writingKeepEditing: 'Weiter bearbeiten',
+  writingEarlierSuggestion: 'Früherer Vorschlag',
   writingErrorGeneric: 'Der Assistent konnte nicht abschließen: {message}',
   writingNotConfigured: 'Es ist noch kein KI-Anbieter eingerichtet.',
   writingOpenSettings: 'Einstellungen → KI öffnen',

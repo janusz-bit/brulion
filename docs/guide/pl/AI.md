@@ -104,6 +104,8 @@ Z włączonym Asystentem AI sztuczna inteligencja pomaga też **pisać**. Zaznac
 
 Znajdziesz je w menu zaznaczonego tekstu (prawy przycisk), w menu bloku, w palecie (**AI: Przepisz…** — **Ctrl+Shift+A** —, **AI: Pisz dalej**, **AI: Streść**), a na telefonie pod **✨** na pasku edycji albo na pasku zaznaczonych bloków. Działa też w trybie źródła. Odpowiedź widać na żywo, a przy przepisywaniu także **co się zmienia**, słowo po słowie; nic nie jest wysyłane, dopóki nie wybierzesz, a w notatce nic się nie zmienia, dopóki nie naciśniesz **Zastąp** albo **Wstaw** — i jedno **Cofnij** to odwraca. **Spróbuj ponownie** prosi o inną odpowiedź.
 
+Styl (**Krócej**, **Przetłumacz** z **Językiem docelowym** …) i Twoje własne słowa działają razem: do modelu trafia jedno i drugie, Twoje słowa jako dodatek do stylu. **Kontynuuj** i **Streść** w oknie też biorą Twoje słowa. Jeśli zamkniesz okno z wpisaną instrukcją albo niewykorzystaną odpowiedzią, Brulion najpierw zapyta; **Esc** w pytaniu wraca do pracy. W wersji przeglądarkowej strona pyta Twojego dostawcę AI bezpośrednio (Ustawienia → AI); gdy to niemożliwe, dostajesz błąd, nigdy zmyśloną odpowiedź.
+
 ## Własny rozmówca
 W czacie z AI zamiast Asystenta AI może odpowiadać rozszerzenie: polecenie z `chat = true` dostaje rozmowę (`ctx.messages`) i zwraca swoją odpowiedź. Gdy takie jest, czat pozwala wybrać, **kto odpowiada** w rozmowie (nad jej wiadomościami albo „Odpowiada: …” przed pierwszą); strona rozmowy to zapamiętuje.
 

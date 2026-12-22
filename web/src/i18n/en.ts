@@ -3767,6 +3767,7 @@ export const en: TranslationDict = {
   writingDiscardBoth: 'Discard your instruction and the suggestion?',
   writingDiscardBtn: 'Discard',
   writingKeepEditing: 'Keep editing',
+  writingEarlierSuggestion: 'Earlier suggestion',
   writingErrorGeneric: 'The assistant could not finish: {message}',
   writingNotConfigured: 'No AI provider is set up yet.',
   writingOpenSettings: 'Open Settings → AI',

@@ -104,6 +104,8 @@ With the AI assistant on, the AI also helps you **write**. Select text (or just 
 
 You find them in the menu of the selected text (right-click), the block's menu, the palette (**AI: Rewrite…** — **Ctrl+Shift+A** —, **AI: Continue writing**, **AI: Summarize**), and on the phone behind the **✨** on the editing toolbar or on the toolbar of selected blocks. Source mode works too. You see the answer as it is written and, for a rewrite, **what changes** word by word; nothing is sent until you choose, and nothing in the note changes until you press **Replace** or **Insert** — and one **Undo** takes it back. **Try again** asks for another answer.
 
+A style (**Shorter**, **Translate** with its **Target language** …) and your own words work together: both go to the model, your words as an addition to the style. **Continue** and **Summarize** in the window take your words too. If you close the window with an instruction you typed or an answer you have not used yet, Brulion asks first; **Esc** in the question takes you back. In the browser version the page asks your AI provider directly (Settings → AI); where that is not possible you get an error, never an invented answer.
+
 ## Your own chat partner
 An extension can answer in the AI chat instead of the AI assistant: a command with `chat = true` gets the conversation (`ctx.messages`) and returns its answer. With one installed, the chat lets you choose **who answers** a conversation (above its messages, or "Answers: …" before the first one); the conversation's page remembers it.
 

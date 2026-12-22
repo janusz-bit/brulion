@@ -21,7 +21,8 @@ use brulion_spell::{
 };
 use brulion_vault::{ChangeSource, Vault};
 use brulion_writing::{
-    ChangeKind, MAX_CONTEXT, MAX_TEXT, diff as writing_word_diff, preset_instruction, presets,
+    ChangeKind, Input, MAX_CONTEXT, MAX_TEXT, action_from, clean, compose_instruction,
+    diff as writing_word_diff, preset_instruction, presets, problem, request,
 };
 
 use crate::protocol::{
@@ -29,8 +30,8 @@ use crate::protocol::{
     EditorHeadingsParams, EditorHeadingsResult, EditorInputRuleParams, EditorInputRuleResult,
     RpcError, SpellCheckParams, SpellCheckResult, SpellConfigResult, SpellDictionaryStatusDto,
     SpellMarkDto, SpellSetConfigParams, SpellSuggestParams, SpellSuggestResult, UiLanguage,
-    WritingDiffChangeDto, WritingDiffParams, WritingDiffResult, WritingPresetDto,
-    WritingPresetsResult,
+    WritingDiffChangeDto, WritingDiffParams, WritingDiffResult, WritingFinishResult,
+    WritingPresetDto, WritingPresetsResult, WritingRequestResult, WritingRunParams,
 };
 use crate::utf16::{byte_to_utf16_offset, utf16_to_byte_offset};
 
@@ -864,6 +865,56 @@ pub fn get_writing_presets() -> WritingPresetsResult {
     }
 }
 
+/// The writing assistant's input for a run: the preset, its target language and the user's own
+/// words all told to the model (`compose_instruction`, the one place that builds it).
+fn writing_input(params: &WritingRunParams) -> Input {
+    Input {
+        action: action_from(&params.action),
+        instruction: compose_instruction(
+            &params.preset,
+            &params.target_language,
+            &params.instruction,
+        ),
+        text: params.text.clone(),
+        before: params.before.clone(),
+        after: params.after.clone(),
+        page: params.page.clone(),
+        inline: params.inline,
+    }
+}
+
+/// `writing.request`: what the model is told for a run, for a shell that sends it itself (the
+/// browser edition; the desktop app's `ai_writing_run` does it in Rust).
+pub fn writing_request(params: &WritingRunParams) -> WritingRequestResult {
+    let input = writing_input(params);
+    let problem = problem(&input);
+    let built = request(&input);
+    let message = built
+        .messages
+        .first()
+        .map(|m| m.content.clone())
+        .unwrap_or_default();
+    WritingRequestResult {
+        problem,
+        system: built.system,
+        message,
+        max_tokens: built.max_tokens,
+        effort: built.effort,
+    }
+}
+
+/// `writing.finish`: the model's answer cleaned for the note, and its diff against the text.
+pub fn writing_finish(params: &WritingRunParams) -> WritingFinishResult {
+    let input = writing_input(params);
+    let result = clean(&params.answer, &input, false);
+    let diff = compute_writing_diff(&WritingDiffParams {
+        before: input.text,
+        after: result.clone(),
+    })
+    .changes;
+    WritingFinishResult { result, diff }
+}
+
 /// Computes the word-by-word diff between `before` and `after` using `brulion-writing::diff`.
 pub fn compute_writing_diff(params: &WritingDiffParams) -> WritingDiffResult {
     let changes = writing_word_diff(&params.before, &params.after)
@@ -1662,6 +1713,69 @@ note/S
                 .read_text(DICTIONARY_REL_PATH)
                 .unwrap()
                 .contains("wrold")
+        );
+    }
+
+    fn run(json: &str) -> WritingRunParams {
+        serde_json::from_str(json).expect("the params the web app sends")
+    }
+
+    #[test]
+    fn writing_request_builds_the_prompt_from_preset_language_and_instruction() {
+        let built = writing_request(&run(
+            r#"{"action":"rewrite","preset":"translate","targetLanguage":"German",
+                "instruction":"Użyj oficjalnego rejestru","text":"Zażółć gęślą jaźń.","page":"Notatka"}"#,
+        ));
+        assert_eq!(built.problem, "");
+        assert_eq!(built.effort, "low");
+        assert!(built.max_tokens >= 1000);
+        assert!(built.system.contains("writing assistant"));
+        assert!(
+            built.message.contains("Translate it into German."),
+            "{}",
+            built.message
+        );
+        assert!(built.message.contains("Użyj oficjalnego rejestru"));
+        assert!(
+            built
+                .message
+                .contains("<text>\nZażółć gęślą jaźń.\n</text>")
+        );
+        assert!(built.message.contains("The note: Notatka"));
+    }
+
+    #[test]
+    fn writing_request_names_what_cannot_be_sent() {
+        assert_eq!(
+            writing_request(&run(r#"{"action":"rewrite","text":"tekst"}"#)).problem,
+            "say how to rewrite it"
+        );
+        assert_eq!(
+            writing_request(&run(
+                r#"{"action":"rewrite","preset":"shorter","text":"  "}"#
+            ))
+            .problem,
+            "there is no text to work on"
+        );
+        // Continue and Summarize need no instruction, and take the user's words when given.
+        let cont = writing_request(&run(
+            r#"{"action":"continue","instruction":"po niemiecku","text":"Ala ma"}"#,
+        ));
+        assert_eq!(cont.problem, "");
+        assert!(cont.message.contains("The user also asks: po niemiecku"));
+    }
+
+    #[test]
+    fn writing_finish_cleans_the_answer_and_diffs_it() {
+        let done = writing_finish(&run(
+            r#"{"action":"rewrite","preset":"shorter","text":"Zażółć gęślą jaźń.",
+                "answer":"Here is the rewritten text:\n„Zażółć jaźń.”"}"#,
+        ));
+        assert_eq!(done.result, "Zażółć jaźń.");
+        assert!(
+            done.diff
+                .iter()
+                .any(|c| c.kind == "removed" && c.text.contains("gęślą"))
         );
     }
 

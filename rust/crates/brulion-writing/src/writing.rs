@@ -56,6 +56,9 @@ pub fn preset_instruction(preset: &str) -> String {
     .to_string()
 }
 
+/// What follows the user's own words in a request, so the model can tell them from the note's text.
+const USER_ASKS: &str = "The user also asks:";
+
 /// The longest target language [`translate_instruction`] keeps, in characters.
 pub const MAX_TARGET_LANGUAGE: usize = 40;
 
@@ -98,7 +101,7 @@ pub fn compose_instruction(preset: &str, target_language: &str, instruction: &st
     match (from_preset.is_empty(), own.is_empty()) {
         (true, _) => own.to_owned(),
         (false, true) => from_preset,
-        (false, false) => format!("{from_preset} The user also asks: {own}"),
+        (false, false) => format!("{from_preset} {USER_ASKS} {own}"),
     }
 }
 
@@ -215,6 +218,17 @@ fn starts_block(s: &str) -> bool {
     BLOCK_START.is_match(s)
 }
 
+/// `task`, then the user's own words when there are any, marked as theirs (the dialog lets one
+/// type an instruction for Continue and Summarize too).
+fn with_user_words(task: &str, instruction: &str) -> String {
+    let own = instruction.trim();
+    if own.is_empty() {
+        task.to_owned()
+    } else {
+        format!("{task} {USER_ASKS} {own}")
+    }
+}
+
 /// The request for the model: a system text that says to give back the new text alone, keeping
 /// the note's Markdown (links, tags, tasks, dates, reminders, the list's structure) and its
 /// language; the instruction, the page's name, the context and the text in one user message.
@@ -232,17 +246,17 @@ pub fn request(input: &Input) -> Request {
             "Rewrite the text below: {}",
             input.instruction.trim()
         )),
-        Action::Continue => parts.push(
+        Action::Continue => parts.push(with_user_words(
             "Continue the text below where it ends: write what comes next — a sentence or two, or the next \
 items when it ends in a list —, in its language, tone and format. Reply with the continuation \
-alone, without repeating the text."
-                .to_string(),
-        ),
-        Action::Summarize => parts.push(
+alone, without repeating the text.",
+            &input.instruction,
+        )),
+        Action::Summarize => parts.push(with_user_words(
             "Sum the text below up in a short paragraph (at most three sentences), in its language. Reply \
-with the summary alone."
-                .to_string(),
-        ),
+with the summary alone.",
+            &input.instruction,
+        )),
     }
     if !input.page.trim().is_empty() {
         parts.push(format!("The note: {}", input.page.trim()));

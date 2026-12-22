@@ -3240,11 +3240,18 @@ changes in the note but on Replace / Insert.
   model is told is built in one place, `brulion_writing::compose_instruction`: the style's sentence
   ("Translate it into German."), then the user's own words marked as theirs ("The user also asks:
   …"), the note's text staying apart in its `<text>` tags; each given part reaches the model, none is
-  dropped for another. After an error the focus is on **Try again**, and Enter asks again. Esc, the
+  dropped for another (Continue and Summarize take the user's words too). The browser edition asks
+  the configured provider itself with that same prompt (`writing.request` builds it, `writing.finish`
+  cleans the answer and diffs it); where neither the desktop app nor the browser edition runs (the
+  mock transport, tests) the command answers "not available here" — nothing there makes up a result. After an error the focus is on **Try again**, and Enter asks again. Esc, the
   scrim, the close button, Cancel and Android's Back with a typed instruction or a suggestion not yet
   used ask first ("Discard your instruction and the suggestion?" — **Discard** / **Keep editing**; Esc
-  in the question goes back to the work); with nothing in the window they close at once, and while an
-  answer is coming Esc stops it first. **Replace** and **Insert below** use the suggestion, so they
+  in the question goes back to the work, and a second press of the close button never gets past it);
+  with nothing in the window they close at once, and while an answer is coming every one of them stops
+  it first. A suggestion stays unused until it is applied or a new answer replaces it — a run that
+  fails or is stopped keeps it (shown under the error as "Earlier suggestion"). The dialog is a flex
+  column inside the modal: its body scrolls and the footer stays on screen on a short window (a phone
+  turned sideways). **Replace** and **Insert below** use the suggestion, so they
   close without a question.
 * `WritingSession` (`src/app/shell/writingsession.h`, QML `WritingSession { workspace: Workspace }`):
   `startInline` / `startBlocks` / `startSource` take the pieces (the text, the context around it, where

@@ -387,6 +387,11 @@ export interface AiSendArgs {
   activePageId?: string;
   mode?: string;
   model?: string;
+  /** The browser edition only: the system text of the request, in place of the configured one
+   *  and the active note (the writing help has its own). */
+  system?: string;
+  /** The browser edition only: the answer's token budget (0 or none: the provider's default). */
+  maxTokens?: number;
 }
 
 export interface AiSendResult {
@@ -7490,13 +7495,20 @@ export interface AiWritingResultDto {
 
 export async function aiWritingRun(args: AiWritingArgs): Promise<AiWritingResultDto> {
   if (!isTauriRuntime()) {
+    if (isWasmRuntime()) {
+      // The browser edition asks the provider itself, with the prompt Rust builds
+      // (`writing.request`, `writing.finish`: `brulion-writing`, as the desktop app's command).
+      return (await loadBrowserParity()).browserWritingRun(args);
+    }
+    // Neither the desktop app nor the browser edition: nothing here can ask a model, and nothing
+    // may look as if it had.
     return {
       ok: false,
-      configured: false,
+      configured: true,
       result: '',
       diff: [],
       model: '',
-      error: 'AI provider is not configured.',
+      error: 'Writing help is not available here: it needs the desktop app or the browser edition.',
     };
   }
   return invoke<AiWritingResultDto>('ai_writing_run', { args });

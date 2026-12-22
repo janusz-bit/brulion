@@ -3796,6 +3796,7 @@ export const pl = {
   writingDiscardBoth: 'Odrzucić instrukcję i propozycję?',
   writingDiscardBtn: 'Odrzuć',
   writingKeepEditing: 'Edytuj dalej',
+  writingEarlierSuggestion: 'Wcześniejsza propozycja',
   writingErrorGeneric: 'Asystent nie dokończył: {message}',
   writingNotConfigured: 'Dostawca AI nie jest jeszcze skonfigurowany.',
   writingOpenSettings: 'Otwórz Ustawienia → AI',

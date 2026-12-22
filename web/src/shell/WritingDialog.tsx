@@ -48,6 +48,7 @@ export function WritingDialog() {
   const generations = useLatestWins();
   const retryBtnRef = useRef<HTMLButtonElement | null>(null);
   const instructionRef = useRef<HTMLTextAreaElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
 
   const open = Boolean(writingDialog?.open);
@@ -91,12 +92,23 @@ export function WritingDialog() {
 
   // Work that would be lost by closing: an instruction typed, or a suggestion not yet used.
   const hasInstruction = instruction.trim().length > 0;
-  const hasUnusedResult = status === 'done' && resultText.length > 0;
+  // A result stays unused until "Replace" / "Insert below" use it or a new answer replaces it
+  // (a run that fails or is stopped keeps it), whatever the status is meanwhile.
+  const hasUnusedResult = resultText.length > 0;
   const hasWork = hasInstruction || hasUnusedResult;
 
-  /** Every way out except "Replace" and "Insert below": asks first when work would be lost. */
+  /**
+   * Every way out except "Replace" and "Insert below". An answer that is coming is stopped first;
+   * work that would be lost is asked about, and a second attempt never gets past the question
+   * (only its own buttons, and Esc back to the work, answer it).
+   */
   const requestClose = () => {
-    if (hasWork && !confirmDiscard) {
+    if (status === 'streaming') {
+      handleStop();
+      return;
+    }
+    if (confirmDiscard) return;
+    if (hasWork) {
       setConfirmDiscard(true);
       return;
     }
@@ -153,6 +165,14 @@ export function WritingDialog() {
   const handleStop = () => {
     generations.invalidate();
     setStatus(resultText ? 'done' : 'idle');
+    // What was pressed (a style, "Generate") is disabled or gone now and the focus fell to
+    // <body>: bring it back to the instruction field unless it is still inside the dialog.
+    window.requestAnimationFrame(() => {
+      const root = rootRef.current;
+      if (root && !root.contains(document.activeElement)) {
+        instructionRef.current?.focus();
+      }
+    });
   };
 
   const handleOpenAiSettings = () => {
@@ -179,8 +199,9 @@ export function WritingDialog() {
     }
   };
 
-  const hasResult = status === 'done' && resultText.length > 0;
-  const showDiffToggle = mode !== 'summarize' && hasResult;
+  // A suggestion can be used while no run is coming — also beside the error of a later run.
+  const hasResult = status !== 'streaming' && resultText.length > 0;
+  const showDiffToggle = mode !== 'summarize' && hasResult && status === 'done';
 
   return (
     <Modal
@@ -201,7 +222,7 @@ export function WritingDialog() {
       ariaLabel={t('writingTitle')}
       className="b-modal--writing"
     >
-      <div data-testid="writing-dialog">
+      <div ref={rootRef} className="writing-dialog" data-testid="writing-dialog">
         <div className="modal-header">
           <div className="writing-dialog__head-meta">
             <Sparkles size={18} className="eo-menu__icon--agent" aria-hidden="true" />
@@ -226,7 +247,7 @@ export function WritingDialog() {
           </Button>
         </div>
 
-        <div className="writing-dialog__body">
+        <div className="writing-dialog__body" data-testid="writing-body">
           {isAiConfigPending ? (
             <div
               className="shell-lazy-fallback"
@@ -386,15 +407,22 @@ export function WritingDialog() {
                 {isEmptySource ? (
                   <div className="writing-dialog__hint">{t('writingEmptySource')}</div>
                 ) : status === 'error' ? (
-                  <div className="writing-dialog__error" role="alert" data-testid="writing-error">
-                    <AlertCircle size={16} aria-hidden="true" />
-                    <span>{errorMessage}</span>
-                  </div>
+                  <>
+                    <div className="writing-dialog__error" role="alert" data-testid="writing-error">
+                      <AlertCircle size={16} aria-hidden="true" />
+                      <span>{errorMessage}</span>
+                    </div>
+                    {resultText ? (
+                      <div data-testid="writing-earlier-result">
+                        <div className="writing-dialog__hint">{t('writingEarlierSuggestion')}</div>
+                        <div className="writing-dialog__preview-content">{resultText}</div>
+                      </div>
+                    ) : null}
+                  </>
                 ) : status === 'idle' ? (
                   <div className="writing-dialog__hint">{t('writingIdleHint')}</div>
                 ) : status === 'streaming' ? (
                   <div className="writing-dialog__preview-content">
-                    {resultText}
                     <span className="writing-dialog__caret" aria-hidden="true" />
                   </div>
                 ) : mode === 'summarize' || viewMode === 'result' ? (

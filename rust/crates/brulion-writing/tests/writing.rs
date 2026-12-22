@@ -1395,3 +1395,36 @@ fn a_target_language_is_a_name_not_a_second_instruction() {
     assert_eq!(translate_instruction("  \n\t "), "");
     assert_eq!(translate_instruction("<>;:"), "");
 }
+
+// ---------------------------------------------------------------------------
+// Continue and Summarize take the user's own words too (the dialog's field is open for them)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn continue_and_summarize_pass_the_users_words_on_marked_as_theirs() {
+    for action in [Action::Continue, Action::Summarize] {
+        let with = Input {
+            action,
+            instruction: "  pisz po niemiecku, zażółć  ".into(),
+            text: "Zażółć gęślą jaźń.".into(),
+            ..Input::default()
+        };
+        let sent = user_text(&request(&with));
+        assert!(
+            sent.contains("The user also asks: pisz po niemiecku, zażółć"),
+            "{action:?}: {sent}"
+        );
+        // Before the note's text, which stays in its own tags.
+        assert!(sent.find("The user also asks").unwrap() < sent.find("<text>").unwrap());
+
+        // Without words the request is what it was.
+        let without = Input {
+            instruction: "  ".into(),
+            ..with.clone()
+        };
+        assert!(
+            !user_text(&request(&without)).contains("The user also asks"),
+            "{action:?}"
+        );
+    }
+}

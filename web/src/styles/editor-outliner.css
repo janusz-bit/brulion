@@ -716,9 +716,26 @@
   flex-direction: column;
 }
 
+/* The wrapper between the modal and its three parts is part of the modal's flex column: the head
+   and the footer keep their height and the body scrolls, so on a short window (a phone turned
+   sideways, the keyboard open) the footer with "Replace" and the question stays on screen. */
+.writing-dialog {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.writing-dialog > .modal-header,
+.writing-dialog > .writing-dialog__footer {
+  flex: none;
+}
+
 .writing-dialog__body {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
   gap: var(--brulion-space-3);
   padding: var(--brulion-space-4);
   overflow-y: auto;

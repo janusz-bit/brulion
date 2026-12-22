@@ -4823,6 +4823,12 @@ export interface WritingDiffResult {
   changes: WritingDiffChangeDto[];
 }
 
+/** The model's answer as it goes into the note, and what it changes in the text. */
+export interface WritingFinishResult {
+  diff: WritingDiffChangeDto[];
+  result: string;
+}
+
 export interface WritingPresetDto {
   id: string;
   instruction: string;
@@ -4832,6 +4838,39 @@ export interface WritingPresetsResult {
   maxContext: number;
   maxText: number;
   presets: WritingPresetDto[];
+}
+
+/** The request for the model that a [`WritingRunParams`] makes. */
+export interface WritingRequestResult {
+  effort: string;
+  maxTokens: number;
+  /** The one user message: the task, the user's own words, the note's text in its tags. */
+  message: string;
+  /** Why nothing can be sent ("" when it can): no text, a text too long, nothing to do. */
+  problem: string;
+  system: string;
+}
+
+/**
+ * The editor's writing assistant asked for a run: what `ai_writing_run` of the desktop app takes.
+ * `writing.request` builds what the model is told from it; `writing.finish` cleans the model's
+ * `answer` for the note and diffs it against `text`.
+ */
+export interface WritingRunParams {
+  /** `"rewrite"` | `"continue"` | `"summarize"` */
+  action?: string;
+  after?: string;
+  /** `writing.finish` only: the model's answer. */
+  answer?: string;
+  before?: string;
+  inline?: boolean;
+  /** The user's own words. */
+  instruction?: string;
+  page?: string;
+  /** A preset of `writing.presets`, or `"translate"` with `targetLanguage`. */
+  preset?: string;
+  targetLanguage?: string;
+  text?: string;
 }
 
 /** Every JSON-RPC method: what its params are read into and its result written from. */
@@ -5061,7 +5100,9 @@ export interface RpcMethods {
   'workspaces.list': { params: NoParams; result: WorkspacesListResult };
   'workspaces.save': { params: WorkspacesSaveParams; result: WorkspacesListResult };
   'writing.diff': { params: WritingDiffParams; result: WritingDiffResult };
+  'writing.finish': { params: WritingRunParams; result: WritingFinishResult };
   'writing.presets': { params: NoParams; result: WritingPresetsResult };
+  'writing.request': { params: WritingRunParams; result: WritingRequestResult };
 }
 
 /** Every JSON-RPC method's name, sorted. */
@@ -5291,5 +5332,7 @@ export const RPC_METHOD_NAMES = [
   'workspaces.list',
   'workspaces.save',
   'writing.diff',
+  'writing.finish',
   'writing.presets',
+  'writing.request',
 ] as const satisfies ReadonlyArray<keyof RpcMethods>;

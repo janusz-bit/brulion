@@ -85,6 +85,9 @@ before(async () => {
 });
 
 after(async () => {
+  // A keep-alive connection would hold close() forever; a `before` that failed left no server.
+  if (!server?.listening) return;
+  server.closeAllConnections?.();
   await new Promise((resolve) => server.close(resolve));
 });
 
@@ -111,11 +114,8 @@ async function configureAi(app) {
   await fill(app, 'ai-model-input', 'writer-e2e');
   await fill(app, 'ai-api-key-input', 'sk-e2e-not-a-real-key');
   await app.click({ objectName: 'ai-save-btn' });
-  await until(
-    async () => ((await app.state()).lastToasts ?? []).length > 0 || null,
-    'the AI settings are saved',
-    20_000,
-  ).catch(() => {});
+  // Saved: the key is kept now, so the field offers to clear it (it did not before).
+  await app.waitFor({ objectName: 'ai-clear-api-key-btn' }, 20_000);
   await app.idle();
 }
 
@@ -129,16 +129,14 @@ async function openWritingDialog(app) {
   await app.waitFor({ objectName: 'writing-presets' }, 15_000);
 }
 
-async function closeWritingDialog(app) {
+/** Esc; with work in the window (`work`) the question is answered with its own button. */
+async function closeWritingDialog(app, { work }) {
   await app.key('Escape');
-  const gone = await app
-    .waitFor({ objectName: 'writing-dialog', gone: true }, 3_000)
-    .then(() => true, () => false);
-  if (!gone) {
-    // work was left in it: the question's own answer
+  if (work) {
+    await app.waitFor({ objectName: 'writing-discard-confirm' }, 15_000);
     await app.click({ objectName: 'writing-discard' });
-    await app.waitFor({ objectName: 'writing-dialog', gone: true }, 10_000);
   }
+  await app.waitFor({ objectName: 'writing-dialog', gone: true }, 15_000);
 }
 
 async function itemOf(app, objectName) {
@@ -267,7 +265,7 @@ async function exerciseDialog(app, language, size) {
       path.join(process.env.BRULION_E2E_SHOTS, `writing-help-${language}-${size}.png`),
     );
   }
-  await closeWritingDialog(app);
+  await closeWritingDialog(app, { work: true });
 }
 
 test('the writing assistant is set up against a loopback server', async () => {
@@ -300,7 +298,7 @@ test('after an error the focus is on Retry and Enter tries again', async () => {
     await until(
       async () => ((await app.state()).focusedItem?.objectName === 'writing-retry' ? true : null),
       'the focus is on Retry after the error',
-      5_000,
+      15_000,
     );
     const [retry] = await app.find({ objectName: 'writing-retry' });
     assert.equal(retry.enabled, true);
@@ -313,7 +311,7 @@ test('after an error the focus is on Retry and Enter tries again', async () => {
   } finally {
     failing = false;
   }
-  await closeWritingDialog(app);
+  await closeWritingDialog(app, { work: true });
 });
 
 test('work in the window is not thrown away without a question', async () => {
@@ -323,23 +321,28 @@ test('work in the window is not thrown away without a question', async () => {
   // Nothing typed, nothing generated: Esc closes at once.
   await openWritingDialog(app);
   await app.key('Escape');
-  await app.waitFor({ objectName: 'writing-dialog', gone: true }, 5_000);
+  await app.waitFor({ objectName: 'writing-dialog', gone: true }, 15_000);
 
   // A typed instruction: Esc asks, Esc in the question goes back, the button throws it away.
   await openWritingDialog(app);
   await fill(app, 'writing-instruction', OWN);
   await app.key('Escape');
-  await app.waitFor({ objectName: 'writing-discard-confirm' }, 5_000);
+  await app.waitFor({ objectName: 'writing-discard-confirm' }, 15_000);
+  assert.equal(await app.exists({ objectName: 'writing-dialog' }), true);
+  // Pressing the close button again does not get past the question.
+  await app.click({ objectName: 'writing-close' });
+  await app.click({ objectName: 'writing-close' });
+  assert.equal(await app.exists({ objectName: 'writing-discard-confirm' }), true);
   assert.equal(await app.exists({ objectName: 'writing-dialog' }), true);
   await app.key('Escape');
-  await app.waitFor({ objectName: 'writing-discard-confirm', gone: true }, 5_000);
+  await app.waitFor({ objectName: 'writing-discard-confirm', gone: true }, 15_000);
   assert.equal(await app.exists({ objectName: 'writing-dialog' }), true);
   const [field] = await app.find({ objectName: 'writing-instruction' });
   assert.equal(field.text, OWN, 'the typed instruction is kept');
   await app.key('Escape');
-  await app.waitFor({ objectName: 'writing-discard-confirm' }, 5_000);
+  await app.waitFor({ objectName: 'writing-discard-confirm' }, 15_000);
   await app.click({ objectName: 'writing-discard' });
-  await app.waitFor({ objectName: 'writing-dialog', gone: true }, 5_000);
+  await app.waitFor({ objectName: 'writing-dialog', gone: true }, 15_000);
 
   // A suggestion not yet used: the close button asks too, and "Keep editing" keeps it.
   await openWritingDialog(app);
@@ -348,14 +351,69 @@ test('work in the window is not thrown away without a question', async () => {
   await waitForRequests(before + 1, 'the suggestion is asked for');
   await waitForSuggestion(app);
   await app.click({ objectName: 'writing-close' });
-  await app.waitFor({ objectName: 'writing-discard-confirm' }, 5_000);
+  await app.waitFor({ objectName: 'writing-discard-confirm' }, 15_000);
   await app.click({ objectName: 'writing-keep-editing' });
-  await app.waitFor({ objectName: 'writing-discard-confirm', gone: true }, 5_000);
+  await app.waitFor({ objectName: 'writing-discard-confirm', gone: true }, 15_000);
   const [replace] = await app.find({ objectName: 'writing-replace' });
   assert.equal(replace.enabled, true, 'the suggestion is still there');
 
   // Used ("Replace"), it is no work to lose: the window closes at once and the note has it.
   await app.click({ objectName: 'writing-replace' });
-  await app.waitFor({ objectName: 'writing-dialog', gone: true }, 5_000);
+  await app.waitFor({ objectName: 'writing-dialog', gone: true }, 15_000);
   await app.waitFor({ text: 'Zażółć gęślą jaźń — wynik próby.', exact: true }, 15_000);
 });
+
+/** The window is shorter than the dialog: its footer stays on screen and its body scrolls. */
+for (const size of ['844x390', '412x500']) {
+  test(`on a short window (${size}) the footer and the question stay on screen and the body scrolls`, async () => {
+    // The test before used "Replace": the note holds the model's text now. Written back while
+    // that app still runs, so the next one starts with it.
+    await (await session.app()).writeNote('Pomoc w pisaniu.md', `- ${BLOCK}\n`);
+    const app = await session.restart(['--size', size]);
+    const height = Number(size.split('x')[1]);
+    await app.idle();
+    await setLanguage(app, 'de');
+    await openWritingDialog(app);
+    await fill(app, 'writing-instruction', OWN);
+    const before = requests.length;
+    await app.click({ objectName: 'writing-generate' });
+    await waitForRequests(before + 1, `${size}: Generate asks the model`);
+    await waitForSuggestion(app);
+
+    const onScreen = async (objectName) => {
+      const item = await itemOf(app, objectName);
+      assert.ok(item.onScreen, `${size}: ${objectName} is on the screen`);
+      assert.ok(
+        item.geometry.y >= 0 && item.geometry.y + item.geometry.height <= height + 1,
+        `${size}: ${objectName} lies inside the window (${JSON.stringify(item.geometry)})`,
+      );
+      assert.notEqual(item.obscured, true, `${size}: ${objectName} is not covered`);
+    };
+    for (const name of ['writing-replace', 'writing-insert-below', 'writing-cancel', 'writing-close']) {
+      await onScreen(name);
+    }
+
+    // The body takes what is left and scrolls: it can be moved, and the footer does not move.
+    const body = await itemOf(app, 'writing-body');
+    const footerBefore = (await itemOf(app, 'writing-replace')).geometry.y;
+    const moved = await app.control.call('setProperty', {
+      handle: body.handle,
+      name: 'scrollTop',
+      value: 100000,
+    });
+    assert.ok(Number(moved.after) > 0, `${size}: the body scrolls (scrollTop ${moved.before} → ${moved.after})`);
+    assert.equal((await itemOf(app, 'writing-replace')).geometry.y, footerBefore, `${size}: the footer stays`);
+    await app.control.call('setProperty', { handle: body.handle, name: 'scrollTop', value: 0 });
+
+    // The question lies in the footer: on screen too.
+    await app.key('Escape');
+    await app.waitFor({ objectName: 'writing-discard-confirm' }, 15_000);
+    await onScreen('writing-discard');
+    await onScreen('writing-keep-editing');
+    if (process.env.BRULION_E2E_SHOTS) {
+      await app.screenshot(path.join(process.env.BRULION_E2E_SHOTS, `writing-help-short-${size}.png`));
+    }
+    await app.click({ objectName: 'writing-discard' });
+    await app.waitFor({ objectName: 'writing-dialog', gone: true }, 15_000);
+  });
+}

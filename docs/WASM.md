@@ -1,7 +1,7 @@
 # Brulion Browser WebAssembly Shell (`src-wasm/`)
 
 `src-wasm/` builds the standalone **`brulion-wasm`** crate (`cdylib` + `rlib`), wrapping Brulion's
-shared pure-Rust `brulion-app-shell` crate (all **226 typed JSON-RPC methods** and **9 `ShellEvent`
+shared pure-Rust `brulion-app-shell` crate (all **228 typed JSON-RPC methods** and **9 `ShellEvent`
 variants**, identical to `src-tauri/` and `web/src/rpc/protocol.ts`) over `wasm-bindgen` as
 Brulion's sole browser runtime (without a native Tauri host), including multi-notebook
 creation/deletion and the embedded offline **Brulion Documentation** (`docs/guide/{en,pl,de}`).
@@ -732,3 +732,14 @@ For browser release bundling (`scripts/wasm-web-pack.sh`), the GitHub Pages layo
 it (`.github/workflows/fdroid.yml`: download page, `repo/`, `app/`; `wasm-pages.yml`'s own `deploy`
 input is refused on a site that holds the F-Droid repository), and unified release orchestration,
 see [docs/RELEASE_TAURI.md](RELEASE_TAURI.md#github-pages-download-page-f-droid-repository-browser-edition).
+
+## Writing help in the browser
+
+The editor's writing help (rewrite, continue, summarize; docs/UI.md "The dialog in the Tauri/web
+app") asks the AI provider chosen in Settings → AI from the page (`browserWritingRun` in
+`web/src/rpc/browserParity.ts`, over `fetch`, with the same CORS limits as the chat). The prompt is
+built in Rust, not written again in TypeScript: `writing.request` returns the system text, the one
+user message and the token budget for a run (preset, target language, the user's words, the text and
+its context), and `writing.finish` cleans the provider's answer for the note and diffs it. Every
+failure — no provider, a provider error, an unreachable endpoint, an empty answer — comes back as an
+error; nothing is made up.

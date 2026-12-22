@@ -198,9 +198,11 @@ function attachErrorCollectors(page) {
   });
 
   return {
-    assertClean() {
+    /** `allowedConsole`: patterns of console errors a test causes on purpose (a refused request). */
+    assertClean(allowedConsole = []) {
+      const unexpected = consoleErrors.filter((text) => !allowedConsole.some((re) => re.test(text)));
       expect(pageErrors, `Unexpected uncaught pageerror(s):\n${pageErrors.join('\n')}`).toEqual([]);
-      expect(consoleErrors, `Unexpected console.error message(s):\n${consoleErrors.join('\n')}`).toEqual([]);
+      expect(unexpected, `Unexpected console.error message(s):\n${unexpected.join('\n')}`).toEqual([]);
     },
   };
 }
@@ -5301,4 +5303,116 @@ test('window.__BRULION_JS_ERRORS__ captures real uncaught errors and unhandled r
     expect(entry.source).not.toMatch(/[/\\]/);
     expect(Number.isNaN(Date.parse(entry.at))).toBe(false);
   }
+});
+
+test('writing help in the browser edition asks the AI provider with the prompt Rust builds, and shows its errors instead of making an answer up', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name === 'mobile', 'the block menu is opened by right click');
+  const errors = attachErrorCollectors(page);
+  const OWN = 'Użyj oficjalnego rejestru, zażółć';
+
+  // A provider on a host that does not exist: the page's own `fetch` reaches this route alone.
+  const requests = [];
+  let failing = false;
+  const cors = {
+    'access-control-allow-origin': '*',
+    'access-control-allow-headers': '*',
+    'access-control-allow-methods': 'POST, OPTIONS',
+  };
+  await page.route('https://writer.e2e.test/**', async (route) => {
+    const request = route.request();
+    if (request.method() === 'OPTIONS') {
+      await route.fulfill({ status: 204, headers: cors });
+      return;
+    }
+    requests.push(JSON.parse(request.postData() ?? '{}'));
+    if (failing) {
+      await route.fulfill({
+        status: 500,
+        headers: { ...cors, 'content-type': 'application/json' },
+        body: JSON.stringify({ error: { message: 'simulated outage' } }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      headers: { ...cors, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'writer-e2e',
+        choices: [{ message: { role: 'assistant', content: 'Willkommen bei Brulion — Zażółć gęślą jaźń.' } }],
+        usage: { prompt_tokens: 10, completion_tokens: 8 },
+      }),
+    });
+  });
+
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+
+  // Settings → AI: an OpenAI-compatible provider and a key (kept in this browser only).
+  const settingsDest = CORE_DESTINATIONS.find((d) => d.id === 'settings');
+  await navigateViaChrome(page, false, settingsDest);
+  const settingsView = page.getByTestId('settings-view');
+  await settingsView.getByTestId('settings-nav-ai').click();
+  await page.getByTestId('settings-ai-provider-openai').click();
+  await page.getByTestId('ai-base-url-input').fill('https://writer.e2e.test/v1');
+  await page.getByTestId('ai-model-input').fill('writer-e2e');
+  await page.getByTestId('ai-api-key-input').fill('sk-e2e-not-a-real-key');
+  await page.getByTestId('ai-save-btn').click();
+  await expect(page.getByTestId('ai-clear-api-key-btn')).toBeVisible();
+
+  // A block of the seeded journal → its menu → the writing assistant.
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+k');
+  const palette = page.locator('input.palette-input');
+  await palette.fill('Dziennik');
+  await page.locator('.palette-list [role="option"]').filter({ hasText: 'Dziennik' }).first().click();
+  const journal = page.getByTestId('journal-view');
+  await expect(journal).toBeVisible();
+  // The start of the block, away from the link at its end.
+  await journal
+    .getByText('Poranny przegląd notatnika w przeglądarce')
+    .first()
+    .click({ button: 'right', position: { x: 24, y: 8 } });
+  await page.getByTestId('block-menu-ai-writing').click();
+  const dialog = page.getByTestId('writing-dialog');
+  await expect(dialog).toBeVisible();
+
+  // Translate into German, with the user's own words: the request holds both.
+  await page.getByTestId('writing-preset-translate').click();
+  await page.getByTestId('writing-translate-lang').selectOption('German');
+  await page.getByTestId('writing-instruction').fill(OWN);
+  await page.getByTestId('writing-generate').click();
+  await expect(page.getByTestId('writing-replace')).toBeEnabled();
+  expect(requests).toHaveLength(1);
+  const sent = requests[0];
+  expect(sent.model).toBe('writer-e2e');
+  expect(sent.max_tokens).toBeGreaterThanOrEqual(1000);
+  expect(sent.messages[0]).toMatchObject({ role: 'system' });
+  expect(sent.messages[0].content).toContain('writing assistant of the notes app Brulion');
+  const prompt = sent.messages[1].content;
+  expect(prompt).toContain('Translate it into German.');
+  expect(prompt).toContain(OWN);
+  expect(prompt).toContain('<text>\nPoranny przegląd notatnika w przeglądarce');
+  expect(prompt.indexOf(OWN)).toBeLessThan(prompt.indexOf('<text>'));
+  await expect(dialog).toContainText('Willkommen bei Brulion');
+
+  // The provider fails: an error, and no suggestion is made up beside the earlier one's place.
+  failing = true;
+  await page.getByTestId('writing-retry').click();
+  await expect(page.getByTestId('writing-error')).toContainText('500');
+  expect(requests).toHaveLength(2);
+  await expect(page.getByTestId('writing-retry')).toBeFocused();
+  failing = false;
+  await page.keyboard.press('Enter');
+  await expect.poll(() => requests.length).toBe(3);
+  await expect(page.getByTestId('writing-error')).toHaveCount(0);
+  await expect(page.getByTestId('writing-replace')).toBeEnabled();
+
+  // Used: Replace writes it into the note and closes the dialog without a question.
+  await page.getByTestId('writing-replace').click();
+  await expect(dialog).toHaveCount(0);
+  await expect(journal).toContainText('Willkommen bei Brulion');
+  // The provider's 500 is logged by the browser as a failed resource: caused on purpose.
+  errors.assertClean([/Failed to load resource.*500/]);
 });

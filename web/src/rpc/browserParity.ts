@@ -16,6 +16,8 @@ import type {
   AiConfigDto,
   AiSendArgs,
   AiSendResult,
+  AiWritingArgs,
+  AiWritingResultDto,
   AiTestResult,
   CalDavConfigDto,
   CalDavTestResult,
@@ -346,9 +348,10 @@ export async function browserSendAiMessage(
     };
   }
 
-  const systemParts = [cfg.systemPrompt];
+  // A request with a system text of its own (the writing help) is sent with that alone.
+  const systemParts = args.system === undefined ? [cfg.systemPrompt] : [args.system];
   const activeBrowserClient = getActiveBrowserClient();
-  if (args.activePageId && activeBrowserClient) {
+  if (args.system === undefined && args.activePageId && activeBrowserClient) {
     try {
       const detail = await activeBrowserClient.call('page.read', { pageId: args.activePageId });
       const excerpt = extractPageMarkdown(detail).slice(0, 4000);
@@ -375,7 +378,7 @@ export async function browserSendAiMessage(
         },
         body: JSON.stringify({
           model,
-          max_tokens: 1024,
+          max_tokens: args.maxTokens && args.maxTokens > 0 ? args.maxTokens : 1024,
           ...(systemPrompt ? { system: systemPrompt } : {}),
           messages: args.messages.map((m) => ({
             role: m.role === 'assistant' ? 'assistant' : 'user',
@@ -423,7 +426,11 @@ export async function browserSendAiMessage(
     const res = await fetch(endpoint, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ model, messages }),
+      body: JSON.stringify({
+        model,
+        messages,
+        ...(args.maxTokens && args.maxTokens > 0 ? { max_tokens: args.maxTokens } : {}),
+      }),
     });
     if (!res.ok) {
       return {
@@ -457,6 +464,58 @@ export async function browserSendAiMessage(
       error: formatCorsOrFetchError(err, 'AI provider'),
     };
   }
+}
+
+/**
+ * The writing help in the browser edition: Rust builds the prompt (`writing.request`), the page
+ * asks the configured provider as it does for the chat ([`browserSendAiMessage`]), and Rust cleans
+ * the answer and diffs it (`writing.finish`). Every failure comes back as an error — nothing is
+ * made up when the provider cannot be reached.
+ */
+export async function browserWritingRun(args: AiWritingArgs): Promise<AiWritingResultDto> {
+  const cfg = getBrowserAiConfig();
+  const failure = (error: string, configured = true): AiWritingResultDto => ({
+    ok: false,
+    configured,
+    result: '',
+    diff: [],
+    model: cfg.effectiveModel,
+    error,
+  });
+  if (cfg.provider === 'none') return failure('not_configured', false);
+  const client = getActiveBrowserClient();
+  if (!client) return failure('The notebook is not open yet.');
+  const { targetLanguage, ...rest } = args;
+  const run = { ...rest, targetLanguage: targetLanguage ?? '' };
+  const built = await client.call('writing.request', run);
+  if (built.problem) return failure(built.problem);
+  const sent = await browserSendAiMessage({
+    messages: [{ role: 'user', text: built.message }],
+    system: built.system,
+    maxTokens: built.maxTokens,
+  });
+  if (!sent.ok) {
+    return {
+      ok: false,
+      configured: true,
+      result: '',
+      diff: [],
+      model: sent.model || cfg.effectiveModel,
+      error: sent.error ?? 'The AI provider did not answer.',
+    };
+  }
+  const done = await client.call('writing.finish', { ...run, answer: sent.text });
+  if (!done.result.trim()) return failure('The AI provider gave an empty answer.');
+  return {
+    ok: true,
+    configured: true,
+    result: done.result,
+    diff: done.diff.map((change) => ({
+      kind: change.kind === 'added' ? 'added' : change.kind === 'removed' ? 'removed' : 'same',
+      text: change.text,
+    })),
+    model: sent.model,
+  };
 }
 
 export async function browserTestAiConnection(
