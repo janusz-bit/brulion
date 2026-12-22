@@ -149,7 +149,7 @@
   --brulion-preview-light-rail: #e9ecf0;
   --brulion-preview-light-ink: #1f2430;
   --brulion-preview-light-accent: #b8461c;
-  --brulion-preview-light-warn: #8a5900;
+  --brulion-preview-light-warn: #7d5000;
 
   /* Typography — Three Voices */
   --brulion-font-reading: 'Brulion Literata', Literata, Georgia, serif;
@@ -261,13 +261,13 @@
   --brulion-danger-text: #c01f43;
   --brulion-danger-bg: #c01f431a;
 
-  --brulion-warning-text: #8a5900;
-  --brulion-warning-bg: #8a590024;
+  --brulion-warning-text: #7d5000;
+  --brulion-warning-bg: #7d500024;
 
-  --brulion-agent: #6a4bd6;
-  --brulion-agent-bg: #6a4bd61a;
-  --brulion-tag-fg: #6a4bd6;
-  --brulion-tag-bg: #6a4bd61a;
+  --brulion-agent: #5f3fc9;
+  --brulion-agent-bg: #5f3fc91a;
+  --brulion-tag-fg: #5f3fc9;
+  --brulion-tag-bg: #5f3fc91a;
 
   --brulion-link: #2a5fc0;
   --brulion-link-hover: #1f4ea3;
@@ -295,17 +295,17 @@
   --brulion-chip-overdue-bg: #c01f431a;
   --brulion-chip-scheduled-fg: #4c5361;
   --brulion-chip-scheduled-bg: #e3e7ec;
-  --brulion-chip-reminder-fg: #8a5900;
-  --brulion-chip-reminder-bg: #8a590024;
+  --brulion-chip-reminder-fg: #7d5000;
+  --brulion-chip-reminder-bg: #7d500024;
   --brulion-chip-recurrence-fg: #4c5361;
   --brulion-chip-recurrence-bg: #e3e7ec;
   --brulion-chip-done-fg: #5b616e;
   --brulion-chip-done-bg: #e3e7ec;
   --brulion-chip-neutral-bg: #e3e7ec;
 
-  --brulion-margin-tick-reminder: #8a5900;
+  --brulion-margin-tick-reminder: #7d5000;
   --brulion-margin-tick-overdue: #c01f43;
-  --brulion-margin-tick-agent: #6a4bd6;
+  --brulion-margin-tick-agent: #5f3fc9;
   --brulion-margin-tick-conflict: #2a5fc0;
   --brulion-margin-tick-edit: #b8461c;
 

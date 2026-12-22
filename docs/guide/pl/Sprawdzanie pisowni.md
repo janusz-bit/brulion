@@ -7,7 +7,7 @@ brulion: document
 Brulion podkreśla na czerwono słowa, których nie zna słownik — po polsku, po angielsku i po niemiecku, także w kilku językach naraz. Sprawdza blok, który właśnie edytujesz, i źródło Markdown (Ctrl+E); reszta strony zostaje czysta, dopóki nie włączysz **Podkreślaj na całej stronie** (zob. Ustawienia niżej). Notatka pisana w innym języku może to powiedzieć właściwością `lang` (np. `lang: es`): bez słownika tego języka Brulion niczego w niej nie podkreśla.
 
 ## Poprawianie
-- **Na komputerze** kliknij podkreślone słowo prawym przyciskiem myszy. Na górze menu są podpowiedzi — kliknięcie wstawia poprawione słowo (Ctrl+Z je cofa). Pod nimi:
+- **Na komputerze** kliknij podkreślone słowo prawym przyciskiem myszy. Na górze menu są podpowiedzi — kliknięcie wstawia poprawione słowo (Ctrl+Z je cofa). Brulion szuka ich, gdy menu się otwiera (do tego czasu widać „Szukanie podpowiedzi…”), więc notatka pełna nazwisk czy słów w innym języku otwiera się bez czekania na nie. Pod nimi:
   - **Dodaj „…” do słownika** — słowo trafia do słownika użytkownika i nie będzie już podkreślane,
   - **Ignoruj** — słowo przestaje być podkreślane do zamknięcia Brulionu.
 - **Na telefonie i tablecie** dotknij podkreślonego słowa — pojawią się te same podpowiedzi.

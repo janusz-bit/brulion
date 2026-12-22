@@ -57,6 +57,7 @@ mod security;
 mod settings_parity_m7;
 pub mod shell;
 mod spell_writing;
+pub use spell_writing::{SpellSuggestJob, SpellSuggestPlan};
 mod study;
 pub mod theme;
 mod tracking_fs;

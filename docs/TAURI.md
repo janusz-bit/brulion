@@ -1,7 +1,7 @@
 # Brulion Tauri v2 Shell & IPC Contract
 
 `src-tauri/` is Brulion's standalone Tauri v2 desktop (Linux, Windows, macOS) and Android shell.
-It delegates the full 225-method typed JSON-RPC and `ShellEvent` contract directly to the shared
+It delegates the full 226-method typed JSON-RPC and `ShellEvent` contract directly to the shared
 pure-Rust `brulion-app-shell` crate (`../rust/crates/brulion-app-shell`), layering native desktop
 and Android host capabilities beside it (OS filesystem `StdFs`, system clock, persisted
 `recentVaults` / `lastVault`, recursive filesystem watching, asset-protocol scoping, desktop tray,
@@ -314,7 +314,7 @@ and the `brulion-android` plugin).
 
 ## Typed RPC Methods (`invoke('rpc', { method, params })`)
 
-All 225 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
+All 226 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
 `brulion-wasm`. Every text position exchanged over this JSON-RPC contract (offsets, cursors,
 columns, and ranges) is measured in **UTF-16 code units** (JavaScript string indices) of the string
 the web frontend holds; `brulion-app-shell` converts to and from internal UTF-8 byte offsets at the
@@ -618,6 +618,19 @@ Setting `BRULION_SPELL_BUNDLED_ONLY` to `1`, `true`, or `yes` (case-insensitive)
 `BRULION_SPELL_DICTIONARY_DIRS`, XDG, and system directories. `tests/desktop/spell-dictionaries.test.mjs`
 uses it to verify that the packaged `en_US`/`pl_PL`/`de_DE` dictionaries alone underline
 misspellings (even when the binary lives in a folder containing Polish diacritics).
+
+`spell.check` only looks words up — each distinct word of the text once, against the dictionaries,
+the personal dictionary and the notebook's titles and tags (normalised once per index state,
+`SpellState::personal_words`) — and returns the marks without corrections. The corrections of one
+word come from `spell.suggest` when the spelling popover opens (Hunspell's search costs about
+150 ms a word in a release build, 0.8 s in a debug one; computing it for every mark froze the app on
+notes with many unknown words). The shell remembers the answers per word and languages (256 words,
+forgotten when the dictionaries, the languages or the word lists change). The desktop app runs the
+search without holding the backend (`spell_suggest_without_holding` in `src-tauri/src/backend.rs`,
+over `AppShell::plan_spell_suggest` / `finish_spell_suggest`), so saving and opening pages do not
+wait for it; the browser shell, the CLI and the remote control answer it in one step (`handle_rpc`).
+`tests/desktop/spell-unknown-words.test.mjs` opens a note with 49 copies of one unknown word and 40
+different ones and picks a correction from the popover.
 
 ## Upgrading from the Qt app
 
@@ -1011,6 +1024,11 @@ Each file starts the app with a new profile and notebook and stops it at its end
 - `tasks.test.mjs` — a task ticked in the journal and in the Tasks view writes `[x]` and the done
   date into its line and nothing else, a CRLF file stays CRLF, unticking gives the file back byte
   for byte.
+- `tasks-detail-dependencies.test.mjs` — at 1200×800 with the page tree and the inspector open, a
+  selected task's detail card goes below the list (a container query of the workspace) and no row's
+  text overlaps its actions; the status menu's "Dependencies…" shows the real blocker count and opens
+  `TaskDependencyDialog` in place, adding and removing a blocker is written into the task's line
+  (`🆔` / `⛔`), and closing gives the focus back to the task's checkbox.
 - `wiki-links.test.mjs` — `[[a link]]` typed into a block is a link that makes and opens an empty
   page, whose side panel lists the block; a rename in the page's title renames the file and
   rewrites the links elsewhere (aliases, headings and every other byte kept).
@@ -1157,9 +1175,11 @@ scripts/app-control.sh shot journal.png                # the window's own pictur
 scripts/app-control.sh down
 ```
 
-`--size <width>x<height>` is also an option of the app itself (`brulion --size 412x915`: the main
-window's size for that run, never below its minimum of 360×480), so a desktop shows the phone's
-layout. Instances are per checkout and name, so agents in different worktrees do not meet.
+`--size <width>x<height>` is also an option of the app itself (`brulion --size 412x915` for
+portrait phone or `brulion --size 844x390` for landscape phone: the main window's size for that
+run, clamped to at least 360×360 while normal runs without `--size` keep the default 360×480
+minimum), so a desktop shows the phone's layout. Instances are per checkout and name, so agents in
+different worktrees do not meet.
 `.agents/skills/app-control/SKILL.md` is the agents' recipe (finding items, waiting instead of
 sleeping, notes for the picture, before/after screenshots for a pull request). The UX benchmark
 (docs/UX-BENCHMARK.md, `scripts/ux-bench/`) starts its Brulion runs the same way, one instance per

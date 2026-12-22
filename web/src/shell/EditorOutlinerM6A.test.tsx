@@ -180,7 +180,7 @@ describe('Milestone 6A — Outliner & Editor Core Parity', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it('renders SpellPopover with 1-5 digit shortcut, add-to-dictionary, ignore, and more actions', () => {
+  it('renders SpellPopover with 1-5 digit shortcut, add-to-dictionary, ignore, and more actions', async () => {
     const onApply = vi.fn();
     const onAdd = vi.fn();
     const onIgnore = vi.fn();
@@ -192,7 +192,7 @@ describe('Milestone 6A — Outliner & Editor Core Parity', () => {
         open
         anchor={{ x: 80, y: 90 }}
         word="wrold"
-        suggestions={['world', 'would']}
+        loadSuggestions={() => Promise.resolve(['world', 'would'])}
         onApplySuggestion={onApply}
         onAddToDictionary={onAdd}
         onIgnore={onIgnore}
@@ -203,7 +203,7 @@ describe('Milestone 6A — Outliner & Editor Core Parity', () => {
 
     const pop = screen.getByTestId('spell-popover');
     expect(within(pop).getByTestId('spell-word')).toHaveTextContent('wrold');
-    expect(within(pop).getByTestId('spell-suggestion-0')).toHaveTextContent('world');
+    expect(await within(pop).findByTestId('spell-suggestion-0')).toHaveTextContent('world');
     fireEvent.keyDown(pop, { key: '2' });
     expect(onApply).toHaveBeenCalledWith('would');
 

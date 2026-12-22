@@ -4023,11 +4023,14 @@ export function PageView({
                     <option value="aliases">{t('propTypeAliases')}</option>
                   </select>
                   {propTypeDraft === 'checkbox' ? (
-                    <input
-                      type="checkbox"
-                      checked={propValueDraft.toLowerCase() === 'true'}
-                      onChange={(e) => setPropValueDraft(e.target.checked ? 'true' : 'false')}
-                    />
+                    <label className="prop-inline-check">
+                      <input
+                        type="checkbox"
+                        aria-label={t('propertyValuePlaceholder')}
+                        checked={propValueDraft.toLowerCase() === 'true'}
+                        onChange={(e) => setPropValueDraft(e.target.checked ? 'true' : 'false')}
+                      />
+                    </label>
                   ) : (
                     <input
                       type={

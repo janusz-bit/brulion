@@ -15,7 +15,7 @@
 //!  * without backends every word is right (nothing to check against).
 
 use std::collections::HashSet;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use crate::qchar;
 use crate::words::{hyphen_parts, normalized_word};
@@ -208,12 +208,38 @@ impl SpellBackend for WordListBackend {
     }
 }
 
+/// A word list normalised once ([`normalized_word`], empty entries left out) that checkers can
+/// share without normalising it again: a notebook's page titles and tags are thousands of words,
+/// and the editor checks one block at a time.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WordList(Arc<HashSet<String>>);
+
+impl WordList {
+    pub fn new(words: &[&str]) -> Self {
+        Self(Arc::new(normalized_set(words)))
+    }
+
+    /// The distinct words.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// True when both are the same list (a clone), not merely equal words.
+    pub fn shares(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 /// Several backends at once with the personal word list and the ignored words (see the module's
 /// rules). Not thread-safe; backends may be slow: the app runs one on a worker thread.
 #[derive(Default)]
 pub struct SpellChecker {
     backends: Vec<Box<dyn SpellBackend>>,
-    personal: HashSet<String>,
+    personal: WordList,
     ignored: HashSet<String>,
 }
 
@@ -248,7 +274,12 @@ impl SpellChecker {
 
     /// The personal word list (replaces the previous one).
     pub fn set_personal_words(&mut self, words: &[&str]) {
-        self.personal = normalized_set(words);
+        self.personal = WordList::new(words);
+    }
+
+    /// The personal word list, normalised already (replaces the previous one).
+    pub fn set_personal_list(&mut self, list: WordList) {
+        self.personal = list;
     }
 
     /// Words ignored until the app quits ("Ignore").
@@ -261,7 +292,7 @@ impl SpellChecker {
         // in the sample's journal), German's genitive with it.
         static APP_NAME: LazyLock<HashSet<String>> =
             LazyLock::new(|| ["Brulion", "Brulions"].map(str::to_owned).into());
-        if matches_word_list(&self.personal, word)
+        if matches_word_list(&self.personal.0, word)
             || matches_word_list(&self.ignored, word)
             || matches_word_list(&APP_NAME, word)
         {

@@ -352,6 +352,14 @@ export function locatorOf(el: Element): string {
 export const POPUPS =
   '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], dialog[open]';
 
+/**
+ * A static preview that opens in place (`Popover`/`Menu` with `strategy="inline"` carry
+ * `data-placement="inline"`, an inline `TooltipBubble` the class `b-tooltip--inline`, as the
+ * component gallery draws them) is part of the page's flow, not a window over it: it is no popup to
+ * clip.
+ */
+const NOT_INLINE_PREVIEW = ':not([data-placement="inline"]):not(.b-tooltip--inline)';
+
 /** The menus, popovers and tooltips whose geometry the layout probe checks. */
 export const POPUP_HEALTH_SELECTOR = [
   '[role="menu"]',
@@ -366,7 +374,9 @@ export const POPUP_HEALTH_SELECTOR = [
   '[data-testid="split-view-picker"]',
   '[data-testid="allpages-bulk-tag-popover"]',
   '.met-img[data-bar-open="true"] .met-img__bar',
-].join(', ');
+]
+  .map((selector) => `${selector}${NOT_INLINE_PREVIEW}`)
+  .join(', ');
 
 /** The controls inside a popup that a user presses. */
 export const POPUP_ACTION_SELECTOR =

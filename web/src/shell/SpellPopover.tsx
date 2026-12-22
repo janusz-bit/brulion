@@ -1,5 +1,6 @@
 import { BookPlus, EyeOff, MoreHorizontal } from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { useFocusReturn } from '@/components/overlay/useFocusReturn';
 import { useI18n } from '@/i18n/useI18n';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import { recordQaMenu } from './qaCoverage';
@@ -9,7 +10,11 @@ export interface SpellPopoverProps {
   open: boolean;
   anchor: { x: number; y: number } | null;
   word: string;
-  suggestions: string[];
+  /**
+   * The corrections of `word` (`spell.suggest`): asked for when the popover opens or its word
+   * changes, while its actions are already there. A rejection shows that they could not be loaded.
+   */
+  loadSuggestions: (word: string) => Promise<string[]>;
   onApplySuggestion: (replacement: string) => void;
   onAddToDictionary: (word: string) => void;
   onIgnore: (word: string) => void;
@@ -17,11 +22,20 @@ export interface SpellPopoverProps {
   onClose: () => void;
 }
 
+interface SuggestionsState {
+  /** The word these are for: an answer for another word is not shown. */
+  word: string;
+  status: 'loading' | 'ready' | 'failed';
+  suggestions: string[];
+}
+
+const NOT_ASKED: SuggestionsState = { word: '', status: 'loading', suggestions: [] };
+
 export function SpellPopover({
   open,
   anchor,
   word,
-  suggestions,
+  loadSuggestions,
   onApplySuggestion,
   onAddToDictionary,
   onIgnore,
@@ -33,21 +47,61 @@ export function SpellPopover({
   const isMobile = viewport.mode === 'phone';
   const menuRef = useRef<HTMLDivElement | null>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const [activeIndex, setActiveIndex] = useState(0);
+  // The item the keyboard is on, by what it is rather than where: suggestions arriving above the
+  // actions must not move it (`null`: the menu itself, as it opens).
+  const [activeKey, setActiveKey] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState<SuggestionsState>(NOT_ASKED);
 
-  const visibleSuggestions = suggestions.slice(0, 5);
-  const totalItems = visibleSuggestions.length + 3;
+  // A state for another word (an answer that came back after the popover moved on) is never shown.
+  const current: SuggestionsState =
+    loaded.word === word ? loaded : { word, status: 'loading', suggestions: [] };
+  const visibleSuggestions = current.suggestions.slice(0, 5);
+  const keys = [...visibleSuggestions.map((_, idx) => `suggestion-${idx}`), 'add', 'ignore', 'more'];
+  const activeIndex = activeKey === null ? -1 : keys.indexOf(activeKey);
 
   useAndroidBackHandler(open && isMobile, BACK_PRIORITY.MODAL, onClose);
+
+  useFocusReturn(open, menuRef);
 
   useEffect(() => {
     if (!open) return;
     recordQaMenu('spell-popover');
-    setActiveIndex(0);
-    window.requestAnimationFrame(() => {
-      itemRefs.current[0]?.focus();
+    setActiveKey(null);
+    // The menu takes the focus, not its first item: until the suggestions are there that would
+    // be "Add to notebook dictionary", one Enter away from keeping a typo.
+    const frame = window.requestAnimationFrame(() => {
+      const menu = menuRef.current;
+      // An arrow pressed before this frame has already put the focus on an item.
+      if (menu && !menu.contains(document.activeElement)) menu.focus();
     });
-  }, [open, word, visibleSuggestions.length]);
+    return () => window.cancelAnimationFrame(frame);
+  }, [open, word]);
+
+  useEffect(() => {
+    if (!open || !word) return;
+    let stale = false;
+    loadSuggestions(word).then(
+      (found) => {
+        if (!stale) setLoaded({ word, status: 'ready', suggestions: found });
+      },
+      () => {
+        if (!stale) setLoaded({ word, status: 'failed', suggestions: [] });
+      },
+    );
+    return () => {
+      stale = true;
+      // Opened again on the same word it asks again: the languages may be others by then, or the
+      // failure over.
+      setLoaded(NOT_ASKED);
+    };
+  }, [open, word, loadSuggestions]);
+
+  const moveTo = (index: number) => {
+    const key = keys[index];
+    if (key === undefined) return;
+    setActiveKey(key);
+    itemRefs.current[index]?.focus();
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -79,16 +133,12 @@ export function SpellPopover({
     }
     if (event.key === 'ArrowDown') {
       event.preventDefault();
-      const next = (activeIndex + 1) % totalItems;
-      setActiveIndex(next);
-      itemRefs.current[next]?.focus();
+      moveTo((activeIndex + 1) % keys.length);
       return;
     }
     if (event.key === 'ArrowUp') {
       event.preventDefault();
-      const prev = (activeIndex - 1 + totalItems) % totalItems;
-      setActiveIndex(prev);
-      itemRefs.current[prev]?.focus();
+      moveTo(activeIndex < 0 ? keys.length - 1 : (activeIndex - 1 + keys.length) % keys.length);
       return;
     }
     if (/^[1-5]$/.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey) {
@@ -131,7 +181,15 @@ export function SpellPopover({
         {word}
       </div>
 
-      {visibleSuggestions.length > 0 ? (
+      {current.status === 'loading' ? (
+        <div className="spell-popover__empty" role="status" data-testid="spell-suggestions-loading">
+          {t('spellSuggestionsLoading')}
+        </div>
+      ) : current.status === 'failed' ? (
+        <div className="spell-popover__empty" role="status" data-testid="spell-suggestions-failed">
+          {t('spellSuggestionsFailed')}
+        </div>
+      ) : visibleSuggestions.length > 0 ? (
         <div className="eo-menu__group" role="group">
           {visibleSuggestions.map((sug, idx) => (
             <button
@@ -144,7 +202,7 @@ export function SpellPopover({
               tabIndex={activeIndex === idx ? 0 : -1}
               data-testid={`spell-suggestion-${idx}`}
               className={`eo-menu__item spell-popover__suggestion${activeIndex === idx ? ' eo-menu__item--active' : ''}`}
-              onMouseEnter={() => setActiveIndex(idx)}
+              onMouseEnter={() => setActiveKey(keys[idx] ?? null)}
               onClick={() => {
                 onApplySuggestion(sug);
                 onClose();
@@ -156,7 +214,9 @@ export function SpellPopover({
           ))}
         </div>
       ) : (
-        <div className="spell-popover__empty">{t('spellNoSuggestions')}</div>
+        <div className="spell-popover__empty" role="status" data-testid="spell-no-suggestions">
+          {t('spellNoSuggestions')}
+        </div>
       )}
 
       <div className="eo-menu__sep" aria-hidden="true" />
@@ -171,7 +231,7 @@ export function SpellPopover({
           tabIndex={activeIndex === addIdx ? 0 : -1}
           data-testid="spell-add-dictionary"
           className={`eo-menu__item${activeIndex === addIdx ? ' eo-menu__item--active' : ''}`}
-          onMouseEnter={() => setActiveIndex(addIdx)}
+          onMouseEnter={() => setActiveKey('add')}
           onClick={() => {
             onAddToDictionary(word);
             onClose();
@@ -192,7 +252,7 @@ export function SpellPopover({
           tabIndex={activeIndex === ignoreIdx ? 0 : -1}
           data-testid="spell-ignore"
           className={`eo-menu__item${activeIndex === ignoreIdx ? ' eo-menu__item--active' : ''}`}
-          onMouseEnter={() => setActiveIndex(ignoreIdx)}
+          onMouseEnter={() => setActiveKey('ignore')}
           onClick={() => {
             onIgnore(word);
             onClose();
@@ -217,7 +277,7 @@ export function SpellPopover({
           tabIndex={activeIndex === moreIdx ? 0 : -1}
           data-testid="spell-more-actions"
           className={`eo-menu__item${activeIndex === moreIdx ? ' eo-menu__item--active' : ''}`}
-          onMouseEnter={() => setActiveIndex(moreIdx)}
+          onMouseEnter={() => setActiveKey('more')}
           onClick={() => {
             onClose();
             onMoreBlockActions();

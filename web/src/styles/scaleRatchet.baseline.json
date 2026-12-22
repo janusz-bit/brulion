@@ -63,7 +63,7 @@
     },
     "rich-blocks-views.css": {
       "fontSizePx": 1,
-      "zIndex": 13,
+      "zIndex": 12,
       "touchTargetPx": 4
     },
     "settings-parity.css": {

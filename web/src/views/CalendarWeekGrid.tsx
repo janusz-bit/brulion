@@ -28,6 +28,7 @@ import {
   formatDayHeading,
   getIsoWeekNumber,
   layoutTimedBlocks,
+  PHONE_TIMED_LAYOUT,
   pad2,
   parseIsoDateParts,
   parseTimeToMinutes,
@@ -187,7 +188,7 @@ export function CalendarWeekGrid({
         });
       }
 
-      const layout = layoutTimedBlocks(timedInputs, maxLanes);
+      const layout = layoutTimedBlocks(timedInputs, maxLanes, isMobileShell ? PHONE_TIMED_LAYOUT : undefined);
       return {
         date: dayIso,
         allDayExternal,
@@ -732,6 +733,7 @@ export function CalendarWeekGrid({
                         key={ov.id}
                         type="button"
                         className="calendar-event calendar-event--more voice-meta"
+                        data-testid="calendar-week-overflow-chip"
                         style={{
                           top: `calc(var(--cal-hour) * ${ov.startMinutes / 60})`,
                           height: '22px',

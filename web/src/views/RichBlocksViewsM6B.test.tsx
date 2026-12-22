@@ -190,17 +190,20 @@ describe('Milestone 6B — Rich Inline Blocks, Tables, Bases, Properties, Media,
       expect(container.contains(popover)).toBe(false);
       // Opening a portaled dialog must move keyboard focus inside the popover immediately
       expect(popover.contains(document.activeElement)).toBe(true);
-      // Must flip above the anchor and stay clear of the status bar at y=572
-      expect(popover).toHaveAttribute('data-placement', 'above');
-      const bottomPx = Number.parseFloat(popover.style.bottom);
-      const maxHeightPx = Number.parseFloat(popover.style.maxHeight);
-      expect(Number.isFinite(bottomPx)).toBe(true);
-      expect(Number.isFinite(maxHeightPx)).toBe(true);
-      // Viewport bottom (600) minus CSS bottom offset equals popover bottom edge, strictly above anchor (500) & status bar (572)
-      const popoverBottom = 600 - bottomPx;
+      // Shared <Popover> flips above the anchor and stays clear of the status bar at y=572
+      expect(popover).toHaveAttribute('data-placement', 'bottom-end');
+      expect(popover.style.position).toBe('fixed');
+      const topPx = Number.parseFloat(popover.style.top);
+      expect(Number.isFinite(topPx)).toBe(true);
+      expect(topPx).toBeGreaterThanOrEqual(8);
+      // In jsdom layout is 0×0, so <Popover> positions with its 340 px estimated height:
+      // top (156) + height (340) = 496 <= anchor.top (500) and strictly above status bar (572).
+      const effectiveHeight = popover.style.maxHeight
+        ? Number.parseFloat(popover.style.maxHeight)
+        : 340;
+      const popoverBottom = topPx + effectiveHeight;
       expect(popoverBottom).toBeLessThanOrEqual(500);
       expect(popoverBottom).toBeLessThanOrEqual(572);
-      expect(popoverBottom - maxHeightPx).toBeGreaterThanOrEqual(8);
 
       // Clicking inside the portaled popover keeps it open; Escape closes it and restores focus to trigger
       fireEvent.mouseDown(within(popover).getByTestId('itable-filter-input'));

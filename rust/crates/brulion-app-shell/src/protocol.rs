@@ -719,6 +719,11 @@ pub struct EditorBlock {
     pub block_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_status: Option<String>,
+    /// A task's words as the task list says them (`TaskItem::text`): `text` without the metadata,
+    /// which only the Markdown parser can tell apart. It says whether a listed task is still the
+    /// one on this line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub priority: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -6846,6 +6851,9 @@ pub struct IoExportPageResult {
 
 // ---- Milestone 6A: Spellcheck, Writing Assistant, Block Refs, Headings & Input Rules -----------
 
+/// One misspelled word of a `spell.check` text: its UTF-16 range and the word as written. Its
+/// corrections are not part of the mark (computing them costs far more than the check): the
+/// editor asks `spell.suggest` for the one word whose popover opens.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -6853,7 +6861,6 @@ pub struct SpellMarkDto {
     pub from: usize,
     pub to: usize,
     pub word: String,
-    pub suggestions: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -6880,6 +6887,28 @@ pub struct SpellCheckResult {
 #[serde(rename_all = "camelCase")]
 pub struct SpellWordParams {
     pub word: String,
+}
+
+/// `spell.suggest`: corrections of one word, in the languages of the request (the spelling
+/// languages when `languages` is left out), as `spell.check` would check it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct SpellSuggestParams {
+    pub word: String,
+    #[serde(default)]
+    pub languages: Option<Vec<String>>,
+}
+
+/// Up to five corrections of `word`, the best first; empty when no dictionary of the languages
+/// has one (or spell checking is off).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct SpellSuggestResult {
+    /// The word as the request gave it (trimmed), so an answer can be matched to its question.
+    pub word: String,
+    pub suggestions: Vec<String>,
 }
 
 /// Availability of a real Hunspell dictionary for one spelling language.

@@ -315,19 +315,27 @@
 }
 
 .itb__toolbar {
+  flex-wrap: wrap;
+  row-gap: var(--brulion-space-1);
+  min-width: 0;
+  overflow-x: visible;
   border-bottom: 1px solid var(--brulion-border-subtle);
   opacity: 0;
   transition: opacity var(--brulion-duration-fast) var(--brulion-ease-enter);
-  overflow-x: auto;
-  scrollbar-width: none;
 }
 
-.itb__toolbar::-webkit-scrollbar {
-  display: none;
+.itb__toolbar .b-segmented,
+.itb__toolbar .rbv-quiet-pill {
+  flex-shrink: 0;
+}
+
+.itb__toolbar .rbv-quiet-pill {
+  margin-left: auto;
 }
 
 .itb:hover .itb__toolbar,
-.itb:focus-within .itb__toolbar {
+.itb:focus-within .itb__toolbar,
+.itb[data-active='true'] .itb__toolbar {
   opacity: 1;
 }
 
@@ -547,13 +555,19 @@
 }
 
 .itb__col-popover {
-  position: fixed;
   display: grid;
   gap: var(--brulion-space-1);
+}
+
+.b-popover.itb__col-popover {
   min-width: 230px;
-  max-width: calc(100vw - 16px);
+  max-width: min(340px, calc(100vw - 16px));
   overflow-y: auto;
-  z-index: var(--brulion-z-popover);
+}
+
+.eo-sheet.itb__col-popover {
+  width: 100%;
+  max-width: none;
 }
 
 .itb__row--dragging {
@@ -1131,13 +1145,6 @@
   top: calc(100% + 2px);
   left: 0;
   right: 0;
-  z-index: 70;
-}
-
-.tp-type-menu {
-  position: absolute;
-  top: calc(100% + 2px);
-  left: 0;
   z-index: 70;
 }
 
@@ -2269,6 +2276,11 @@
   font-size: var(--brulion-text-meta);
 }
 
+:root[data-mobile-shell='true'] .tp-row__type {
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+}
+
 :root[data-mobile-shell='true'] .tp-input {
   height: var(--brulion-touch-target);
 }
@@ -2358,8 +2370,37 @@
       max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom))
   );
   width: auto;
-  justify-content: space-between;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  align-items: center;
+  row-gap: var(--brulion-space-2);
+  column-gap: var(--brulion-space-2);
+  border-radius: var(--brulion-radius-xl);
   z-index: var(--brulion-z-popover);
+}
+
+:root[data-mobile-shell='true'] .ap-bulk [data-testid='allpages-bulk-count'] {
+  order: 1;
+  flex: 1 1 calc(100% - var(--brulion-touch-target) - var(--brulion-space-3));
+  min-width: 0;
+}
+
+:root[data-mobile-shell='true'] .ap-bulk [data-testid='allpages-bulk-clear'] {
+  order: 2;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+:root[data-mobile-shell='true'] .ap-bulk .ap-bulk__tag-wrap,
+:root[data-mobile-shell='true'] .ap-bulk [data-testid='allpages-bulk-favorite'],
+:root[data-mobile-shell='true'] .ap-bulk [data-testid='allpages-bulk-delete'] {
+  order: 3;
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+
+:root[data-mobile-shell='true'] .ap-bulk__tag-popover {
+  max-width: calc(100vw - 2 * var(--brulion-space-4));
 }
 
 /* While the soft keyboard is open the bottom pill hides, so the bulk bar rides above the IME inset. */
@@ -2378,15 +2419,15 @@
   bottom: calc(var(--brulion-space-2) + var(--brulion-ime-bottom, 0px));
 }
 
-/* Reserve room below the page list whenever the fixed bulk bar is visible above the pill (~86px + ~62px)
-   so the last page row and its 44px checkbox can scroll completely clear of the bulk bar. */
+/* Reserve room below the page list whenever the fixed bulk bar is visible above the pill
+   so the last page row and its 44px checkbox can scroll completely clear of the wrapped bulk bar. */
 :root[data-mobile-shell='true'] [data-testid='all-pages-view']:has(.ap-bulk) .ap-list {
-  padding-bottom: calc(76px + var(--brulion-space-3));
+  padding-bottom: calc(176px + var(--brulion-space-3));
 }
 
 :root[data-mobile-shell='true'] .shell-sheet:has(.ap-bulk) {
   scroll-padding-bottom: calc(
-    var(--mobile-pill-clearance, 86px) + 76px +
+    var(--mobile-pill-clearance, 86px) + 176px +
       max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom))
   );
 }
@@ -3908,6 +3949,44 @@
     margin-left: 0;
     justify-content: flex-start;
   }
+}
+
+/* Phone touch-target rules for PageView expanded typed properties & InteractiveTableBlock inputs */
+:root[data-mobile-shell='true'] .tp-chips {
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-1) var(--brulion-space-2);
+}
+
+:root[data-mobile-shell='true'] .tp-chip {
+  box-sizing: border-box;
+  min-height: var(--brulion-touch-target);
+  padding-right: 0;
+  border-block: calc((var(--brulion-touch-target) - 32px) / 2) solid transparent;
+  background-clip: padding-box;
+}
+
+:root[data-mobile-shell='true'] .tp-chip__x {
+  box-sizing: border-box;
+  width: var(--brulion-touch-target);
+  height: var(--brulion-touch-target);
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+  /* 44 px to touch in a chip 32 px high: the rest lies over the chip's transparent border. */
+  margin-block: calc((32px - var(--brulion-touch-target)) / 2);
+  flex-shrink: 0;
+}
+
+:root[data-mobile-shell='true'] .tp-chips__input {
+  box-sizing: border-box;
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+}
+
+:root[data-mobile-shell='true'] .itb__formula-input,
+:root[data-mobile-shell='true'] .itb__cell-input {
+  box-sizing: border-box;
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
 }
 
 

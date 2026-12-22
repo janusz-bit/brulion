@@ -78,15 +78,17 @@ import { resolvePageByWikilink } from './fuzzy';
 import { findMatchesInText, type FindMatchOptions } from './sourceHighlight';
 import { SplitKeystrokeBuffer, type BlockSplitCapture } from './splitKeystrokeBuffer';
 import { SpellPopover } from './SpellPopover';
+import { TaskDependencyDialog } from './TaskDependencyDialog';
 import {
-  TaskDependencyDialog,
-  type DependencyCandidateTask,
-} from './TaskDependencyDialog';
+  addBlockerCommand,
+  buildDependencyCandidates,
+  normalizeTaskStatus,
+  removeBlockerCommand,
+} from './taskDependencies';
 import {
   TaskStatusMenu,
   type TaskMenuAnchor,
   type TaskPriorityValue,
-  type TaskStateValue,
 } from './TaskStatusMenu';
 import { useViewport } from './useViewport';
 import { mapKeyboardEventToVimKey } from './vimHelpers';
@@ -178,22 +180,6 @@ function subtreeEndIndex(blocks: EditorBlock[], startIdx: number): number {
     end += 1;
   }
   return end;
-}
-
-function normalizeTaskStatus(block: EditorBlock): TaskStateValue {
-  const raw = (block.taskStatus ?? '').toLowerCase();
-  if (
-    raw === 'todo' ||
-    raw === 'doing' ||
-    raw === 'now' ||
-    raw === 'done' ||
-    raw === 'waiting' ||
-    raw === 'later' ||
-    raw === 'cancelled'
-  ) {
-    return raw;
-  }
-  return block.done ? 'done' : 'todo';
 }
 
 function normalizePriority(block: EditorBlock): TaskPriorityValue {
@@ -446,6 +432,7 @@ export function BlockOutliner({
   const spellEnabled = useAppStore((s) => s.spellEnabled);
   const spellRevision = useAppStore((s) => s.spellRevision);
   const checkSpelling = useAppStore((s) => s.checkSpelling);
+  const suggestSpelling = useAppStore((s) => s.suggestSpelling);
   const addSpellWord = useAppStore((s) => s.addSpellWord);
   const ignoreSpellWord = useAppStore((s) => s.ignoreSpellWord);
   const openWritingDialog = useAppStore((s) => s.openWritingDialog);
@@ -2561,17 +2548,25 @@ export function BlockOutliner({
       const block = blocks.find((b) => b.id === spellPopoverState.blockId);
       if (!block) return;
       const liveText = liveDraftsRef.current.get(block.id) ?? block.text;
-      const { from, to } = spellPopoverState.mark;
-      const safeFrom = Math.max(0, Math.min(liveText.length, from));
-      const safeTo = Math.max(safeFrom, Math.min(liveText.length, to));
-      const nextText = `${liveText.slice(0, safeFrom)}${replacement}${liveText.slice(safeTo)}`;
+      const { from, to, word } = spellPopoverState.mark;
+      // The text may have changed since the mark was made (a sync, another window): the
+      // correction must not be written over other words.
+      if (liveText.slice(from, to) !== word) {
+        pushToast({
+          id: `spell-changed-${Date.now()}`,
+          message: t('spellNotReplacedChanged'),
+          tone: 'warning',
+        });
+        return;
+      }
+      const nextText = `${liveText.slice(0, from)}${replacement}${liveText.slice(to)}`;
       await runEditorCommand(pageId, { type: 'updateBlock', blockId: block.id, text: nextText });
       setDraftSyncVersion((v) => v + 1);
       setLiveMessage(t('spellReplacedAnnounce', { word: replacement }));
       setFocusedBlockId(block.id);
-      setPendingCaret({ blockId: block.id, offset: safeFrom + replacement.length });
+      setPendingCaret({ blockId: block.id, offset: from + replacement.length });
     },
-    [spellPopoverState, blocks, runEditorCommand, pageId, t],
+    [spellPopoverState, blocks, runEditorCommand, pageId, pushToast, t],
   );
 
   // ── Cross-block Vim handler ────────────────────────────────────────────────
@@ -3428,19 +3423,10 @@ export function BlockOutliner({
   );
 
   // Build dependency candidate list from task blocks on the current page
-  const dependencyCandidates = useMemo<DependencyCandidateTask[]>(() => {
-    return blocks
-      .filter((b) => b.isTask)
-      .map((b) => ({
-        blockId: b.id,
-        taskId: b.taskId ?? '',
-        title: b.text || t('emptyBlockPlaceholder'),
-        pageTitle,
-        status: normalizeTaskStatus(b),
-        dependsOn: b.dependsOn ?? [],
-        blocked: b.blocked,
-      }));
-  }, [blocks, pageTitle, t]);
+  const dependencyCandidates = useMemo(
+    () => buildDependencyCandidates(blocks, pageTitle, t('emptyBlockPlaceholder')),
+    [blocks, pageTitle, t],
+  );
 
   const activeBlockMenuBlock = blockMenuState
     ? blocks.find((b) => b.id === blockMenuState.blockId) ?? null
@@ -4647,7 +4633,7 @@ export function BlockOutliner({
         open={Boolean(spellPopoverState)}
         anchor={spellPopoverState?.anchor ?? null}
         word={spellPopoverState?.mark.word ?? ''}
-        suggestions={spellPopoverState?.mark.suggestions ?? []}
+        loadSuggestions={suggestSpelling}
         onApplySuggestion={(rep) => runSafely(handleApplySpellSuggestion(rep))}
         onAddToDictionary={(word) => runSafely(addSpellWord(word))}
         onIgnore={(word) => runSafely(ignoreSpellWord(word))}
@@ -4708,24 +4694,13 @@ export function BlockOutliner({
         onAddBlocker={(candidate) => {
           if (!activeTaskDepsBlock) return;
           runSafely(
-            runEditorCommand(pageId, {
-              type: 'setBlockDependency',
-              blockId: activeTaskDepsBlock.id,
-              action: 'add',
-              dependencyId: candidate.taskId,
-              targetBlockId: candidate.blockId,
-            }),
+            runEditorCommand(pageId, addBlockerCommand(activeTaskDepsBlock.id, candidate)),
           );
         }}
         onRemoveBlocker={(depId) => {
           if (!activeTaskDepsBlock) return;
           runSafely(
-            runEditorCommand(pageId, {
-              type: 'setBlockDependency',
-              blockId: activeTaskDepsBlock.id,
-              action: 'remove',
-              dependencyId: depId,
-            }),
+            runEditorCommand(pageId, removeBlockerCommand(activeTaskDepsBlock.id, depId)),
           );
         }}
         onClose={() => setTaskDepsBlockId(null)}

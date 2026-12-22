@@ -34,14 +34,21 @@ pub const MAIN_WINDOW: &str = "main";
 pub const HIDDEN_FLAG: &str = "--hidden";
 
 /// CLI option: the main window's size for this run, `--size 412x915` (or `--size=412x915`), in
-/// the window's own pixels — a phone's width on a desktop, for screenshots and tests
-/// (docs/CLI.md "Remote control"). Never below the smallest size the window takes.
+/// the window's own pixels — a phone's width or landscape height on a desktop, for screenshots
+/// and tests (docs/CLI.md "Remote control"). Never below [`MIN_EXPLICIT_SIZE`].
 #[cfg_attr(mobile, allow(dead_code))]
 pub const SIZE_FLAG: &str = "--size";
 
-/// The smallest size the main window takes (`minWidth` × `minHeight` in tauri.conf.json).
+/// The smallest size the main window takes by default (`minWidth` × `minHeight` in
+/// tauri.conf.json).
 #[cfg_attr(mobile, allow(dead_code))]
 pub const MIN_WINDOW_SIZE: (f64, f64) = (360.0, 480.0);
+
+/// The smallest size an explicit [`SIZE_FLAG`] run takes, allowing landscape phone heights such
+/// as `844x390` or `640x360` while keeping the normal desktop window floor at
+/// [`MIN_WINDOW_SIZE`] when `--size` is not passed.
+#[cfg_attr(mobile, allow(dead_code))]
+pub const MIN_EXPLICIT_SIZE: (f64, f64) = (360.0, 360.0);
 
 /// Emitted (no payload) when the app is about to quit: flush, then call `quit_app`.
 #[cfg_attr(mobile, allow(dead_code))]
@@ -325,7 +332,7 @@ pub fn start_hidden<S: AsRef<str>>(args: &[S]) -> bool {
 
 /// The window size the command line asks for ([`SIZE_FLAG`]): `None` without the option or when
 /// its value is no `<width>x<height>` of whole numbers; smaller values are raised to
-/// [`MIN_WINDOW_SIZE`].
+/// [`MIN_EXPLICIT_SIZE`].
 #[cfg_attr(mobile, allow(dead_code))]
 pub fn start_size<S: AsRef<str>>(args: &[S]) -> Option<(f64, f64)> {
     let mut rest = args.iter().skip(1).map(AsRef::as_ref);
@@ -349,9 +356,23 @@ pub fn start_size<S: AsRef<str>>(args: &[S]) -> Option<(f64, f64)> {
         text.parse::<u32>().ok().map(f64::from)
     };
     Some((
-        side(width)?.max(MIN_WINDOW_SIZE.0),
-        side(height)?.max(MIN_WINDOW_SIZE.1),
+        side(width)?.max(MIN_EXPLICIT_SIZE.0),
+        side(height)?.max(MIN_EXPLICIT_SIZE.1),
     ))
+}
+
+/// Effective minimum size for the main window on startup: [`MIN_WINDOW_SIZE`] by default, or
+/// lowered down to [`MIN_EXPLICIT_SIZE`] when an explicit [`SIZE_FLAG`] requests a smaller
+/// height (such as `844x390` or `640x360`).
+#[cfg_attr(mobile, allow(dead_code))]
+pub fn min_window_size_for_start(explicit_size: Option<(f64, f64)>) -> (f64, f64) {
+    match explicit_size {
+        Some((width, height)) => (
+            width.clamp(MIN_EXPLICIT_SIZE.0, MIN_WINDOW_SIZE.0),
+            height.clamp(MIN_EXPLICIT_SIZE.1, MIN_WINDOW_SIZE.1),
+        ),
+        None => MIN_WINDOW_SIZE,
+    }
 }
 
 /// Whether `--size WxH` was passed on the command line, so `tauri-plugin-window-state` skips
@@ -410,7 +431,16 @@ pub fn prepare_main_window_at_start<R: Runtime>(
                 log::warn!("cannot set startup background colour on main window: {err}");
             }
             if let Some((width, height)) = start_size(&args) {
-                let _ = window.set_size(tauri::LogicalSize::new(width, height));
+                let (min_width, min_height) = min_window_size_for_start(Some((width, height)));
+                if (min_width < MIN_WINDOW_SIZE.0 || min_height < MIN_WINDOW_SIZE.1)
+                    && let Err(err) =
+                        window.set_min_size(Some(tauri::LogicalSize::new(min_width, min_height)))
+                {
+                    log::warn!("cannot set startup min size on main window: {err}");
+                }
+                if let Err(err) = window.set_size(tauri::LogicalSize::new(width, height)) {
+                    log::warn!("cannot set startup size on main window: {err}");
+                }
             }
         }
         if !hidden {
@@ -784,14 +814,26 @@ mod tests {
             start_size(&["brulion", "--remote-control", "--size=1280X800", "--hidden"]),
             Some((1280.0, 800.0))
         );
-        // Never smaller than the window may be.
+        assert_eq!(
+            start_size(&["brulion", "--size", "844x390"]),
+            Some((844.0, 390.0))
+        );
+        assert_eq!(
+            start_size(&["brulion", "--size", "640x360"]),
+            Some((640.0, 360.0))
+        );
+        // Never smaller than the explicit --size floor (360x360).
         assert_eq!(
             start_size(&["brulion", "--size", "100x100"]),
-            Some(MIN_WINDOW_SIZE)
+            Some(MIN_EXPLICIT_SIZE)
         );
         assert_eq!(
             start_size(&["brulion", "--size", "400x200"]),
-            Some((400.0, 480.0))
+            Some((400.0, 360.0))
+        );
+        assert_eq!(
+            start_size(&["brulion", "--size", "200x500"]),
+            Some((360.0, 500.0))
         );
         for bad in [
             vec!["brulion"],
@@ -966,6 +1008,31 @@ mod tests {
     }
 
     #[test]
+    fn min_window_size_keeps_default_and_lowers_for_landscape_phone_heights() {
+        assert_eq!(min_window_size_for_start(None), MIN_WINDOW_SIZE);
+        assert_eq!(
+            min_window_size_for_start(Some((1200.0, 800.0))),
+            MIN_WINDOW_SIZE
+        );
+        assert_eq!(
+            min_window_size_for_start(Some((412.0, 915.0))),
+            MIN_WINDOW_SIZE
+        );
+        assert_eq!(
+            min_window_size_for_start(Some((844.0, 390.0))),
+            (360.0, 390.0)
+        );
+        assert_eq!(
+            min_window_size_for_start(Some((640.0, 360.0))),
+            MIN_EXPLICIT_SIZE
+        );
+        assert_eq!(
+            min_window_size_for_start(Some((400.0, 200.0))),
+            MIN_EXPLICIT_SIZE
+        );
+    }
+
+    #[test]
     fn explicit_start_size_skips_persisted_window_state() {
         assert!(should_skip_window_state_for_start(&[
             "brulion", "--size", "412x915"
@@ -973,6 +1040,13 @@ mod tests {
         assert!(should_skip_window_state_for_start(&[
             "brulion",
             "--size=1280x800"
+        ]));
+        assert!(should_skip_window_state_for_start(&[
+            "brulion", "--size", "844x390"
+        ]));
+        assert!(should_skip_window_state_for_start(&[
+            "brulion",
+            "--size=640x360"
         ]));
         assert!(!should_skip_window_state_for_start(&["brulion"]));
         assert!(!should_skip_window_state_for_start(&[

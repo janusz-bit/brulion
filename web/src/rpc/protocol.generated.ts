@@ -1271,6 +1271,12 @@ export interface EditorBlock {
   tags?: string[];
   taskId?: string;
   taskStatus?: string;
+  /**
+   * A task's words as the task list says them (`TaskItem::text`): `text` without the metadata,
+   * which only the Markdown parser can tell apart. It says whether a listed task is still the
+   * one on this line.
+   */
+  taskText?: string;
   text: string;
   ticks?: MarginTick[];
 }
@@ -3968,9 +3974,13 @@ export interface SpellDictionaryStatusDto {
   language: string;
 }
 
+/**
+ * One misspelled word of a `spell.check` text: its UTF-16 range and the word as written. Its
+ * corrections are not part of the mark (computing them costs far more than the check): the
+ * editor asks `spell.suggest` for the one word whose popover opens.
+ */
 export interface SpellMarkDto {
   from: number;
-  suggestions: string[];
   to: number;
   word: string;
 }
@@ -3979,6 +3989,25 @@ export interface SpellSetConfigParams {
   dictionaryWords?: string[];
   enabled?: boolean;
   languages?: string[];
+}
+
+/**
+ * `spell.suggest`: corrections of one word, in the languages of the request (the spelling
+ * languages when `languages` is left out), as `spell.check` would check it.
+ */
+export interface SpellSuggestParams {
+  languages?: string[];
+  word: string;
+}
+
+/**
+ * Up to five corrections of `word`, the best first; empty when no dictionary of the languages
+ * has one (or spell checking is off).
+ */
+export interface SpellSuggestResult {
+  suggestions: string[];
+  /** The word as the request gave it (trimmed), so an answer can be matched to its question. */
+  word: string;
 }
 
 export interface SpellWordParams {
@@ -4981,6 +5010,7 @@ export interface RpcMethods {
   'spell.getConfig': { params: NoParams; result: SpellConfigResult };
   'spell.ignoreWord': { params: SpellWordParams; result: SpellConfigResult };
   'spell.setConfig': { params: SpellSetConfigParams; result: SpellConfigResult };
+  'spell.suggest': { params: SpellSuggestParams; result: SpellSuggestResult };
   'stats.summary': { params: StatsSummaryParams; result: StatsSummaryResult };
   'sync.status': { params: NoParams; result: SyncStatus };
   'sync.trigger': { params: NoParams; result: SyncStatus };
@@ -5210,6 +5240,7 @@ export const RPC_METHOD_NAMES = [
   'spell.getConfig',
   'spell.ignoreWord',
   'spell.setConfig',
+  'spell.suggest',
   'stats.summary',
   'sync.status',
   'sync.trigger',

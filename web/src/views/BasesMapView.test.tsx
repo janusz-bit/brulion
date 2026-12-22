@@ -10,7 +10,7 @@ import {
   type RpcTransport,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
-import { formatCoordinates, projectLatLon } from './BasesMapView';
+import { BasesMapView, formatCoordinates, projectLatLon } from './BasesMapView';
 import { BaseBlockRenderer, BasesView } from './BasesView';
 
 function cellOf(text: string, pageId?: string) {
@@ -224,5 +224,189 @@ describe('Bases offline map view', () => {
       expect(screen.getByTestId('base-map-view')).toBeInTheDocument();
     });
     expect(screen.getByTestId('base-map-pin-Miejsca/Warszawa.md')).toBeInTheDocument();
+  });
+});
+
+describe('BasesMapView touch areas of pins close together', () => {
+  /** Warszawa's and Łódź's markers 17 px apart, as at 360 px; Gdańsk's farther away. */
+  const MARKERS: Record<string, { left: number; top: number }> = {
+    'Miejsca/Warszawa.md': { left: 117, top: 100 },
+    'Miejsca/Łódź.md': { left: 100, top: 100 },
+    'Miejsca/Gdańsk.md': { left: 100, top: 20 },
+  };
+
+  beforeEach(() => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const pin = this.closest('.base-map__pin')?.getAttribute('data-pin-path');
+      const at = pin ? MARKERS[pin] : undefined;
+      return at ? new DOMRect(at.left - 5, at.top - 5, 10, 10) : new DOMRect(0, 0, 320, 310);
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  const block = makeMapBaseBlock();
+  const show = () =>
+    render(
+      <BasesMapView
+        columns={block.columns}
+        rows={block.rows}
+        localizeColumnLabel={(column) => column.label}
+      />,
+    );
+  const pin = (path: string) => screen.getByTestId(`base-map-pin-${path}`);
+  const hitArea = (path: string) => pin(path).querySelector('.base-map__pin-hit')!;
+  /** jsdom has no PointerEvent: a MouseEvent carries the coordinates and the finger (1 is the first). */
+  const point = (
+    what: 'down' | 'move' | 'up' | 'cancel',
+    el: Element,
+    clientX: number,
+    clientY: number,
+    pointerId = 1,
+  ) =>
+    fireEvent(
+      el,
+      Object.assign(
+        new MouseEvent(`pointer${what}`, { bubbles: true, button: 0, clientX, clientY }),
+        { pointerId, isPrimary: pointerId === 1 },
+      ),
+    );
+  const selected = () =>
+    screen
+      .getAllByRole('button')
+      .filter((el) => el.classList.contains('base-map__pin') && el.dataset.selected === 'true')
+      .map((el) => el.dataset.pinPath);
+
+  it('selects the pin whose marker was tapped, though a neighbour’s touch area lies over it', () => {
+    show();
+    // Łódź is drawn after Warszawa: a finger on Warszawa's marker meets Łódź's circle.
+    fireEvent.click(hitArea('Miejsca/Łódź.md'), { clientX: 117, clientY: 100, detail: 1 });
+    expect(selected()).toEqual(['Miejsca/Warszawa.md']);
+
+    // The selected pin is drawn last; its circle does not take the neighbour's tap either.
+    fireEvent.click(hitArea('Miejsca/Warszawa.md'), { clientX: 100, clientY: 100, detail: 1 });
+    expect(selected()).toEqual(['Miejsca/Łódź.md']);
+  });
+
+  it('takes a tap on a marker itself, and a key, for that pin', () => {
+    show();
+    fireEvent.click(pin('Miejsca/Łódź.md').querySelector('.base-map__pin-drop')!, {
+      clientX: 117,
+      clientY: 100,
+      detail: 1,
+    });
+    expect(selected()).toEqual(['Miejsca/Łódź.md']);
+    fireEvent.keyDown(pin('Miejsca/Gdańsk.md'), { key: 'Enter' });
+    expect(selected()).toEqual(['Miejsca/Gdańsk.md']);
+  });
+
+  it('moves the map when a drag starts on a touch area, and selects nothing after it', () => {
+    show();
+    const viewBox = () => screen.getByTestId('base-map-svg').getAttribute('viewBox');
+    const before = viewBox();
+    const area = hitArea('Miejsca/Łódź.md');
+    point('down', area, 100, 100);
+    point('move', area, 140, 120);
+    point('up', area, 140, 120);
+    fireEvent.click(area, { clientX: 140, clientY: 120, detail: 1 });
+    expect(viewBox()).not.toBe(before);
+    expect(selected()).toEqual([]);
+
+    // The next tap counts again, a finger's small slip included.
+    point('down', area, 100, 100);
+    point('move', area, 104, 101);
+    point('up', area, 104, 101);
+    fireEvent.click(area, { clientX: 104, clientY: 101, detail: 1 });
+    expect(selected()).toEqual(['Miejsca/Łódź.md']);
+  });
+
+  it('takes the tap of a second finger on a marker, and the first one keeps dragging the map', () => {
+    show();
+    const viewBox = () => screen.getByTestId('base-map-svg').getAttribute('viewBox');
+    const area = hitArea('Miejsca/Łódź.md');
+    point('down', area, 100, 100, 1);
+    point('move', area, 140, 120, 1);
+    const marker = pin('Miejsca/Gdańsk.md').querySelector('.base-map__pin-drop')!;
+    point('down', marker, 100, 20, 2);
+    const dragged = viewBox();
+    point('move', marker, 130, 60, 2);
+    point('up', marker, 130, 60, 2);
+    expect(viewBox()).toBe(dragged);
+    fireEvent.click(marker, { clientX: 100, clientY: 20, detail: 1 });
+    expect(selected()).toEqual(['Miejsca/Gdańsk.md']);
+
+    point('move', area, 180, 160, 1);
+    expect(viewBox()).not.toBe(dragged);
+    point('up', area, 180, 160, 1);
+    fireEvent.click(area, { clientX: 180, clientY: 160, detail: 1 });
+    expect(selected()).toEqual(['Miejsca/Gdańsk.md']);
+  });
+
+  it('takes the tap of the first finger on a marker after the second one dragged the map', () => {
+    show();
+    const marker = pin('Miejsca/Gdańsk.md').querySelector('.base-map__pin-drop')!;
+    const area = hitArea('Miejsca/Łódź.md');
+    point('down', marker, 100, 20, 1);
+    point('down', area, 100, 100, 2);
+    point('move', area, 140, 120, 2);
+    point('up', area, 140, 120, 2);
+    point('up', marker, 100, 20, 1);
+    fireEvent.click(marker, { clientX: 100, clientY: 20, detail: 1 });
+    expect(selected()).toEqual(['Miejsca/Gdańsk.md']);
+  });
+
+  it('forgets a drag whose end never came when the next press begins', () => {
+    show();
+    const stage = screen.getByTestId('base-map-stage');
+    point('down', hitArea('Miejsca/Łódź.md'), 100, 100);
+    point('move', hitArea('Miejsca/Łódź.md'), 140, 120);
+    expect(stage).toHaveAttribute('data-dragging', 'true');
+
+    const marker = pin('Miejsca/Łódź.md').querySelector('.base-map__pin-drop')!;
+    point('down', marker, 100, 100);
+    expect(stage).not.toHaveAttribute('data-dragging');
+    point('up', marker, 100, 100);
+    fireEvent.click(marker, { clientX: 100, clientY: 100, detail: 1 });
+    expect(selected()).toEqual(['Miejsca/Łódź.md']);
+  });
+
+  it('ends a drag the system takes over, and the next click selects', () => {
+    show();
+    const stage = screen.getByTestId('base-map-stage');
+    const viewBox = () => screen.getByTestId('base-map-svg').getAttribute('viewBox');
+    const area = hitArea('Miejsca/Łódź.md');
+    point('down', area, 100, 100);
+    point('move', area, 140, 120);
+    expect(stage).toHaveAttribute('data-dragging', 'true');
+    point('cancel', area, 140, 120);
+    expect(stage).not.toHaveAttribute('data-dragging');
+    const left = viewBox();
+    point('move', area, 180, 160);
+    expect(viewBox()).toBe(left);
+
+    fireEvent.click(area, { clientX: 100, clientY: 100, detail: 1 });
+    expect(selected()).toEqual(['Miejsca/Łódź.md']);
+  });
+
+  it('takes a click without a press of its own some time after a drag (a screen reader)', () => {
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1_000);
+    show();
+    const area = hitArea('Miejsca/Łódź.md');
+    point('down', area, 100, 100);
+    point('move', area, 140, 120);
+    point('up', area, 140, 120);
+    now.mockReturnValue(1_500);
+    fireEvent.click(area, { clientX: 100, clientY: 100, detail: 1 });
+    expect(selected()).toEqual(['Miejsca/Łódź.md']);
+  });
+
+  it('takes a click with no place on the screen for the pin it was sent to', () => {
+    show();
+    // (0, 0) is nearest to Gdańsk's marker.
+    fireEvent.click(hitArea('Miejsca/Warszawa.md'), { clientX: 0, clientY: 0, detail: 0 });
+    expect(selected()).toEqual(['Miejsca/Warszawa.md']);
   });
 });

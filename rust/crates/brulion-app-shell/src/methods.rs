@@ -266,6 +266,7 @@ rpc_methods! {
     "io.importFiles" => IoImportFiles(IoImportFilesParams) -> IoImportFilesResult;
     "io.exportPage" => IoExportPage(IoExportPageParams) -> IoExportPageResult;
     "spell.check" => SpellCheck(SpellCheckParams) -> SpellCheckResult;
+    "spell.suggest" => SpellSuggest(SpellSuggestParams) -> SpellSuggestResult;
     "spell.addWord" => SpellAddWord(SpellWordParams) -> SpellConfigResult;
     "spell.ignoreWord" => SpellIgnoreWord(SpellWordParams) -> SpellConfigResult;
     "spell.getConfig" => SpellGetConfig(NoParams) -> SpellConfigResult;

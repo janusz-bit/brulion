@@ -529,7 +529,9 @@ fn editor_blocks_expose_kind_and_list_marker_across_modes_and_rpcs() {
 
 #[test]
 fn spell_rpc_loads_iso8859_2_hunspell_directory_and_never_marks_without_dictionary() {
-    use brulion_app_shell::{SpellCheckResult, SpellConfigResult};
+    use brulion_app_shell::{
+        SpellCheckResult, SpellConfigResult, SpellSuggestPlan, SpellSuggestResult,
+    };
     use brulion_spell::encode_dictionary_text;
 
     // 1. Without any dictionary directory configured, spell checking defaults to disabled and
@@ -565,6 +567,16 @@ fn spell_rpc_loads_iso8859_2_hunspell_directory_and_never_marks_without_dictiona
     )
     .unwrap();
     assert!(no_dict_check.marks.is_empty());
+    let no_dict_suggest: SpellSuggestResult = serde_json::from_value(
+        shell_no_dict
+            .handle_rpc(
+                "spell.suggest",
+                json!({ "word": "bląd", "languages": ["pl"] }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(no_dict_suggest.suggestions.is_empty());
 
     // 2. With a real ISO8859-2 Polish Hunspell dictionary discovered from disk via ShellConfig,
     //    spell checking defaults to enabled, accepts inflected Polish words, and flags real typos.
@@ -651,6 +663,61 @@ zażółć
     .unwrap();
     let words: Vec<&str> = checked.marks.iter().map(|m| m.word.as_str()).collect();
     assert_eq!(words, vec!["bląd", "zażułć", "Syncthing"]);
+    // The marks carry no corrections: `spell.suggest` gives them for one word on demand.
+    let checked_json = shell
+        .handle_rpc(
+            "spell.check",
+            json!({ "text": "bląd", "languages": ["pl"] }),
+        )
+        .unwrap();
+    assert_eq!(
+        checked_json["marks"][0],
+        json!({ "from": 0, "to": 4, "word": "bląd" })
+    );
+    for (typo, right) in [("bląd", "błąd"), ("zażułć", "zażółć")] {
+        let suggested: SpellSuggestResult = serde_json::from_value(
+            shell
+                .handle_rpc(
+                    "spell.suggest",
+                    json!({ "word": typo, "languages": ["pl"] }),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(suggested.word, typo);
+        assert!(
+            suggested.suggestions.iter().any(|s| s == right),
+            "{right} for {typo}: {:?}",
+            suggested.suggestions
+        );
+        // The same answer in two steps (as the desktop app runs it, the search without the
+        // shell), then remembered.
+        let job = match shell
+            .plan_spell_suggest(json!({ "word": typo, "languages": ["pl", "en"] }))
+            .unwrap()
+        {
+            SpellSuggestPlan::Compute(job) => job,
+            SpellSuggestPlan::Ready(r) => panic!("pl+en not asked yet: {r:?}"),
+        };
+        let found = job.run();
+        let two_steps: SpellSuggestResult =
+            serde_json::from_value(shell.finish_spell_suggest(job, found).unwrap()).unwrap();
+        assert_eq!(two_steps.suggestions, suggested.suggestions);
+        assert!(matches!(
+            shell
+                .plan_spell_suggest(json!({ "word": typo, "languages": ["pl", "en"] }))
+                .unwrap(),
+            SpellSuggestPlan::Ready(_)
+        ));
+    }
+    let empty = shell
+        .handle_rpc("spell.suggest", json!({ "word": "  " }))
+        .unwrap_err();
+    assert_eq!(
+        empty.code,
+        brulion_app_shell::RpcError::invalid_params("").code
+    );
+    assert!(shell.handle_rpc("spell.suggest", json!({})).is_err());
 
     // Notebook dictionary + ignore list still work over RPC.
     let after_add: SpellConfigResult = serde_json::from_value(
@@ -678,6 +745,53 @@ zażółć
     .unwrap();
     let rechecked_words: Vec<&str> = rechecked.marks.iter().map(|m| m.word.as_str()).collect();
     assert_eq!(rechecked_words, vec!["zażułć"]);
+
+    // The app is locked, or the notebook closed, while a search runs without the shell: its
+    // answer is refused, and nothing of the closed notebook's words is kept.
+    let job_for = |shell: &mut AppShell, word: &str| match shell
+        .plan_spell_suggest(json!({ "word": word, "languages": ["pl"] }))
+        .unwrap()
+    {
+        SpellSuggestPlan::Compute(job) => job,
+        SpellSuggestPlan::Ready(r) => panic!("{word} not asked yet: {r:?}"),
+    };
+    let code_of =
+        |reply: Result<serde_json::Value, brulion_app_shell::RpcError>| reply.unwrap_err().code;
+    shell
+        .handle_rpc("lock.configure", json!({ "newPassphrase": "źdźbło-4829" }))
+        .unwrap();
+    let job = job_for(&mut shell, "komputrze");
+    let found = job.run();
+    shell.handle_rpc("lock.lock", json!({})).unwrap();
+    assert_eq!(
+        code_of(shell.finish_spell_suggest(job, found)),
+        brulion_app_shell::RpcError::locked("").code
+    );
+    shell
+        .handle_rpc("lock.unlock", json!({ "passphrase": "źdźbło-4829" }))
+        .unwrap();
+
+    let job = job_for(&mut shell, "pomcą");
+    let found = job.run();
+    shell.handle_rpc("vault.close", json!({})).unwrap();
+    assert_eq!(
+        code_of(shell.finish_spell_suggest(job, found)),
+        brulion_app_shell::RpcError::vault_not_open().code
+    );
+    let closed: SpellConfigResult =
+        serde_json::from_value(shell.handle_rpc("spell.getConfig", json!({})).unwrap()).unwrap();
+    assert!(closed.dictionary_words.is_empty(), "{closed:?}");
+
+    // Opened (and unlocked) again, the notebook still has its personal dictionary.
+    shell
+        .handle_rpc("vault.open", json!({ "path": "/vault" }))
+        .unwrap();
+    shell
+        .handle_rpc("lock.unlock", json!({ "passphrase": "źdźbło-4829" }))
+        .unwrap();
+    let again: SpellConfigResult =
+        serde_json::from_value(shell.handle_rpc("spell.getConfig", json!({})).unwrap()).unwrap();
+    assert_eq!(again.dictionary_words, ["Syncthing"]);
 
     let _ = std::fs::remove_dir_all(&dict_dir);
 }
@@ -806,4 +920,96 @@ fn typing_into_the_very_block_another_program_changed_is_kept_beside_it() {
         String::from_utf8(fs.file("/vault/Plan.md").unwrap()).unwrap(),
         "- Pierwszy punkt\n- Drugi punkt z dysku: żółw i gęś\n- Drugi punkt — moje\n- Trzeci punkt\n"
     );
+}
+
+#[test]
+fn a_task_block_says_the_same_words_as_the_task_in_the_list() {
+    let (mut shell, fs) = make_shell();
+    // Metadata of every kind the parser takes out of a task's words, some of it written against a
+    // word, and text that only looks like metadata.
+    fs.write_file(
+        "/vault/Zadania.md",
+        "- [ ] Zażółcić gęślą jaźń\n\
+         - TODO Podlać kwiaty SCHEDULED: <2026-10-15 Thu>\n\
+         - TODO Oddać książki DEADLINE: <2026-10-16 Fri>\n\
+         - [ ] Napisać %%o tym w mailu%% w poniedziałek\n\
+         - [ ] Zadzwonić📅 2026-10-15\n\
+         - [ ] Zapłacić%%tajne%%\n\
+         - [ ] [#A]Wysłać paczkę do Łodzi\n\
+         - [ ] Raport — łódź 🆔 b2 ⛔ c3,d4 🔁 every week 📅 2099-12-30 #raport\n\
+         - [ ] Napisać — nowy artykuł (pilne) o **ogrodzie** w [[Cel]]\n\
+         - [ ] 📅 2026-12-24\n\
+         - zwykły punkt\n"
+            .as_bytes(),
+        None,
+    );
+    shell.open_vault("/vault").unwrap();
+
+    let state: EditorStateResult = serde_json::from_value(
+        shell
+            .handle_rpc("editor.blocks", json!({ "pageId": "Zadania.md" }))
+            .unwrap(),
+    )
+    .unwrap();
+    let list: TasksListResult = serde_json::from_value(
+        shell
+            .handle_rpc("tasks.list", json!({ "filter": "all" }))
+            .unwrap(),
+    )
+    .unwrap();
+
+    let listed: Vec<_> = list
+        .sections
+        .iter()
+        .flat_map(|section| &section.items)
+        .filter(|task| task.page_id == "Zadania.md")
+        .collect();
+    assert_eq!(listed.len(), 10);
+    for task in listed {
+        let block = state
+            .blocks
+            .iter()
+            .find(|b| {
+                b.line
+                    .is_some_and(|l| task.id == format!("Zadania.md#L{l}"))
+            })
+            .unwrap_or_else(|| panic!("no block of {}", task.id));
+        assert_eq!(block.task_text.as_deref(), Some(task.text.as_str()));
+    }
+
+    let words = |line: usize| state.blocks[line].task_text.as_deref();
+    assert_eq!(words(1), Some("Podlać kwiaty"));
+    assert_eq!(words(3), Some("Napisać w poniedziałek"));
+    assert_eq!(words(4), Some("Zadzwonić"));
+    assert_eq!(words(5), Some("Zapłacić"));
+    assert_eq!(words(6), Some("Wysłać paczkę do Łodzi"));
+    assert_eq!(state.blocks[10].text, "zwykły punkt");
+    assert_eq!(words(10), None);
+}
+
+#[test]
+fn a_task_block_does_not_take_the_words_of_a_task_that_was_on_its_line_before() {
+    let (mut shell, fs) = make_shell();
+    fs.write_file(
+        "/vault/Zadania.md",
+        "- [ ] Kupić mąkę\n- [ ] Odebrać żółwia\n".as_bytes(),
+        None,
+    );
+    shell.open_vault("/vault").unwrap();
+    // Another program removes the first task; nothing has told the index yet.
+    fs.write_file(
+        "/vault/Zadania.md",
+        "- [ ] Odebrać żółwia\n".as_bytes(),
+        None,
+    );
+
+    let state: EditorStateResult = serde_json::from_value(
+        shell
+            .handle_rpc("editor.blocks", json!({ "pageId": "Zadania.md" }))
+            .unwrap(),
+    )
+    .unwrap();
+
+    assert_eq!(state.blocks[0].text, "Odebrać żółwia");
+    assert_ne!(state.blocks[0].task_text.as_deref(), Some("Kupić mąkę"));
 }
