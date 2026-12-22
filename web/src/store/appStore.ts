@@ -3922,7 +3922,8 @@ export const useAppStore = create<AppState>((set, get) => ({
               if (consumeOwnEditorVaultEvent(event.vaultPath, event.reason)) {
                 break;
               }
-              void get().refreshCoreData();
+              // A locked shell answers nothing of the notebook: `unlockVault` reads it again.
+              if (!get().lockStatus.locked) void get().refreshCoreData();
             }
             break;
           }
@@ -8814,9 +8815,18 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
     }
     // Locked since the start: nothing of the notebook has been loaded yet (`bootstrap`).
+    // Else the page shows the notebook as it was when the app was locked.
     if (res.unlocked) {
       if (!get().ready) void get().bootstrap();
-      else void followConflicts(get);
+      else {
+        get()
+          .refreshCoreData()
+          .catch((err: unknown) => {
+            const reason = normalizeRpcError(err).message;
+            void diagLogEvent('app', 'warning', `the notebook was not read after the unlock: ${reason}`);
+          });
+        void followConflicts(get);
+      }
     }
     return res;
   },

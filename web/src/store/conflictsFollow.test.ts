@@ -220,6 +220,21 @@ describe('conflicts that appear while the app runs', () => {
     expect(disk.calls).not.toContain('conflicts.list');
   });
 
+  it('reads the notebook again after the unlock, and asks a locked shell for nothing', async () => {
+    const disk = notebook();
+    const app = useAppStore.getState;
+    await app().bootstrap(disk.client);
+    await waitFor(() => expect(disk.calls).toContain('conflicts.list'));
+    await act(() => app().lockVault());
+    disk.calls.length = 0;
+    // (Each change on the disk comes with a `vault.changed`.)
+    disk.setConflicts([]);
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 20))));
+    expect(disk.calls).not.toContain('tree.list');
+    await act(async () => expect((await app().unlockVault('brulion')).unlocked).toBe(true));
+    await waitFor(() => expect(disk.calls).toContain('tree.list'));
+  });
+
   it('keeps the newest of two answers that come in the wrong order', async () => {
     const disk = notebook();
     await useAppStore.getState().bootstrap(disk.client);
