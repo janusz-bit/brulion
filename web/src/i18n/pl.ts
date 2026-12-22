@@ -361,6 +361,8 @@ export const pl = {
   searchSemantic: 'Szukaj w znaczeniu',
   searchEmptyPrompt: 'Wpisz frazę, aby przeszukać brulion',
   searchNoResults: 'Brak wyników dla „{query}”',
+  searchInvalidRegex: 'Niepoprawne wyrażenie regularne',
+  searchInvalidRegexDetail: 'Niepoprawne wyrażenie regularne: {detail}',
   searchMoreInNote: '+{count} więcej w tej notatce',
   searchResultsCountOne: '{count} wynik',
   searchResultsCountFew: '{count} wyniki',

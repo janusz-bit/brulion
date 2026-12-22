@@ -6056,18 +6056,36 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       case 'search.query': {
         const p = params as RpcParams<'search.query'>;
         const trimmed = p.query.trim();
-        const norm = normalizeForMatch(trimmed);
+        const rawTokens = trimmed.split(/\s+/).filter(Boolean);
+        const compiledRegexes: RegExp[] = [];
+        const plainTerms: string[] = [];
+        for (const tok of rawTokens) {
+          const body = tok.startsWith('-') && tok.length > 1 ? tok.slice(1) : tok;
+          if (body.length >= 3 && body.startsWith('/') && body.endsWith('/')) {
+            compiledRegexes.push(new RegExp(body.slice(1, -1), p.caseSensitive ? 'u' : 'iu'));
+          } else if (p.regex) {
+            compiledRegexes.push(new RegExp(body, p.caseSensitive ? 'u' : 'iu'));
+          } else {
+            const folded = normalizeForMatch(tok);
+            if (folded) plainTerms.push(folded);
+          }
+        }
         const results: SearchResult[] = [];
-        const terms = norm.split(/\s+/).filter(Boolean);
+        const hasConditions = compiledRegexes.length > 0 || plainTerms.length > 0;
 
         for (const page of pages.values()) {
-          const matchingBlocks = page.blocks.filter((b) => {
-            if (terms.length === 0) return false;
-            const hay = normalizeForMatch(`${page.title} ${b.text} ${(b.tags ?? []).join(' ')}`);
-            return terms.every((term) => hay.includes(term));
-          });
-          const titleMatches =
-            terms.length > 0 && terms.every((term) => normalizeForMatch(page.title).includes(term));
+          const matchesText = (rawText: string) => {
+            if (!hasConditions) return false;
+            const hay = p.caseSensitive ? rawText : normalizeForMatch(rawText);
+            return (
+              plainTerms.every((term) => hay.includes(term)) &&
+              compiledRegexes.every((re) => re.test(rawText))
+            );
+          };
+          const matchingBlocks = page.blocks.filter((b) =>
+            matchesText(`${page.title} ${b.text} ${(b.tags ?? []).join(' ')}`),
+          );
+          const titleMatches = matchesText(page.title);
           if (titleMatches || matchingBlocks.length > 0) {
             const first = matchingBlocks[0] ?? page.blocks[0];
             results.push({
@@ -6077,7 +6095,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               folderName: page.folderName,
               kind: page.folderId === 'folder-journals' ? 'journal' : first?.isTask ? 'task' : 'page',
               snippet: first?.text || page.title,
-              matchedTerms: trimmed.split(/\s+/).filter(Boolean),
+              matchedTerms: rawTokens,
               tags: page.tags,
               extraMatches: Math.max(0, matchingBlocks.length - 1),
             });

@@ -352,6 +352,8 @@ export const de: TranslationDict = {
   searchSemantic: 'Nach Bedeutung suchen',
   searchEmptyPrompt: 'Tippen, um das Notizbuch zu durchsuchen',
   searchNoResults: 'Keine Ergebnisse für „{query}“',
+  searchInvalidRegex: 'Ungültiger regulärer Ausdruck',
+  searchInvalidRegexDetail: 'Ungültiger regulärer Ausdruck: {detail}',
   searchMoreInNote: '+{count} weitere in dieser Notiz',
   searchResultsCountOne: '{count} Ergebnis',
   searchResultsCountFew: '{count} Ergebnisse',

@@ -351,6 +351,8 @@ export const en: TranslationDict = {
   searchSemantic: 'Search by meaning',
   searchEmptyPrompt: 'Type to search across your notebook',
   searchNoResults: 'No results for “{query}”',
+  searchInvalidRegex: 'Invalid regular expression',
+  searchInvalidRegexDetail: 'Invalid regular expression: {detail}',
   searchMoreInNote: '+{count} more in this note',
   searchResultsCountOne: '{count} result',
   searchResultsCountFew: '{count} results',

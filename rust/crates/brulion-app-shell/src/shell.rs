@@ -2487,7 +2487,7 @@ impl AppShell {
                         },
                         &p,
                         language,
-                    ),
+                    )?,
                 )
             }
             "tags.list" => {

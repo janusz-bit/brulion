@@ -1348,6 +1348,7 @@ export interface AppState {
     opts?: { caseSensitive?: boolean; regex?: boolean; sort?: string },
   ) => Promise<void>;
   searchExplain: string | null;
+  searchError: string | null;
   runCommand: (commandId: string, argument?: string) => Promise<void>;
   triggerSync: () => Promise<void>;
   cancelSync: () => Promise<void>;
@@ -2679,6 +2680,7 @@ function createVaultScopedResetState() {
     searchResults: [] as SearchResult[],
     searchAttachmentsPending: 0,
     searchExplain: null as string | null,
+    searchError: null as string | null,
     tags: [] as TagEntry[],
     graph: { nodes: [], edges: [] } as GraphDataResult,
     syncStatus: DEFAULT_SYNC_STATUS,
@@ -3371,6 +3373,7 @@ const INITIAL_DATA_STATE = {
   searchResults: [] as SearchResult[],
   searchAttachmentsPending: 0,
   searchExplain: null as string | null,
+  searchError: null as string | null,
   tags: [] as TagEntry[],
   graph: { nodes: [], edges: [] } as GraphDataResult,
   commands: [] as CommandEntry[],
@@ -5690,9 +5693,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     // Every call, a cleared query included, supersedes the queries still on their way.
     const ticket = searchGuard.begin();
     const nextSemantic = semantic ?? searchSemantic;
-    set({ searchQuery: query, searchSemantic: nextSemantic });
+    set({ searchQuery: query, searchSemantic: nextSemantic, searchError: null });
     if (query.trim().length === 0) {
-      set({ searchResults: [], searchExplain: null, searchAttachmentsPending: 0 });
+      set({
+        searchResults: [],
+        searchExplain: null,
+        searchError: null,
+        searchAttachmentsPending: 0,
+      });
       return;
     }
     let res: SearchQueryResult;
@@ -5706,12 +5714,19 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
     } catch (error) {
       if (!ticket.isCurrent()) return;
+      set({
+        searchResults: [],
+        searchExplain: null,
+        searchAttachmentsPending: 0,
+        searchError: normalizeRpcError(error).message,
+      });
       throw error;
     }
     if (!ticket.isCurrent()) return;
     set({
       searchResults: res.results,
       searchExplain: res.explain ?? null,
+      searchError: null,
       searchAttachmentsPending: res.attachmentsPending ?? 0,
     });
   },
