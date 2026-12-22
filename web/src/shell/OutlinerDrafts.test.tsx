@@ -11,6 +11,7 @@ import {
   type RpcTransport,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { flushActiveEdits } from './draftFlush';
 
 // What is typed into a block is never dropped: not when the view is closed under it, not when
 // the block changes or goes away while it is typed into.
@@ -30,11 +31,17 @@ async function openPage() {
   setDesktopViewport();
   const base = createMockTransport();
   const commands: EditorCommand[] = [];
+  /** How many of the next commands fail before they reach the note. */
+  const failing = { next: 0 };
   const transport: RpcTransport = {
     kind: base.kind,
     call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
       if (method === 'editor.command') {
         commands.push((params as RpcParams<'editor.command'>).command);
+        if (failing.next > 0) {
+          failing.next -= 1;
+          return Promise.reject(new Error('dysk pełny'));
+        }
       }
       return base.call(method, params);
     },
@@ -55,7 +62,7 @@ async function openPage() {
   };
   const texts = async () =>
     (await base.call('page.read', { pageId: PAGE })).blocks.map((block) => block.text);
-  return { pageView, commands, fromOutside, texts };
+  return { pageView, commands, failing, fromOutside, texts };
 }
 
 function blockInput(container: HTMLElement, blockId: string) {
@@ -117,6 +124,30 @@ describe('what is typed into a block when its editor goes away without a blur', 
     });
     await waitFor(async () => expect(await texts()).toContain(`${TYPED_TEXT} — raz`));
     expect(commands.filter((command) => command.type === 'updateBlock')).toHaveLength(1);
+  });
+
+  it('is saved again when the view is closed after a save that failed', async () => {
+    const { pageView, commands, failing, texts } = await openPage();
+    typeInto(pageView, TYPED, `${TYPED_TEXT} — dopisane: żółw`);
+    failing.next = 1;
+    const saves = flushActiveEdits();
+    expect(saves).toHaveLength(1);
+    await act(async () => void (await Promise.allSettled(saves)));
+    expect(await texts()).toContain(TYPED_TEXT);
+
+    await act(async () => {
+      await useAppStore.getState().navigate({ destination: 'tasks' });
+    });
+    await waitFor(async () => expect(await texts()).toContain(`${TYPED_TEXT} — dopisane: żółw`));
+    // The same save twice, the second one with the text that is still in the note as its base.
+    const save = {
+      type: 'updateBlock',
+      blockId: TYPED,
+      text: `${TYPED_TEXT} — dopisane: żółw`,
+      baseText: TYPED_TEXT,
+    };
+    expect(commands).toEqual([save, save]);
+    expect(toastTexts()).toEqual([]);
   });
 
   it('is saved into its own page when the view shows another page', async () => {

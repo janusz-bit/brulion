@@ -875,15 +875,30 @@ export function BlockOutliner({
         ephemeralEmptyBlockIdRef.current = null;
       }
       const base = draftBasesRef.current.get(blockId);
+      const flushedBefore = lastFlushedRef.current.get(blockId);
       // The block will read `currentText` once this lands: what is typed next is made from it.
       draftBasesRef.current.set(blockId, currentText);
       lastFlushedRef.current.set(blockId, currentText);
-      const res = await runEditorCommand(pageId, {
-        type: 'updateBlock',
-        blockId,
-        text: currentText,
-        ...(base !== undefined ? { baseText: base } : {}),
-      });
+      let res: EditorStateResult | null;
+      try {
+        res = await runEditorCommand(pageId, {
+          type: 'updateBlock',
+          blockId,
+          text: currentText,
+          ...(base !== undefined ? { baseText: base } : {}),
+        });
+      } catch (err) {
+        // It did not land: the next try, or the clean-up of a closed view, saves it again.
+        for (const [ref, before] of [
+          [draftBasesRef, base],
+          [lastFlushedRef, flushedBefore],
+        ] as const) {
+          if (ref.current.get(blockId) !== currentText) continue;
+          if (before === undefined) ref.current.delete(blockId);
+          else ref.current.set(blockId, before);
+        }
+        throw err;
+      }
       const keptAs = res?.draftKeptAs;
       if (!keptAs) {
         const savedText = res?.blocks.find((b) => b.id === blockId)?.text ?? currentText;

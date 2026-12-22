@@ -1324,8 +1324,7 @@ export type EditorCommand =
        * The block's text as the editor showed it when the typing began. A block that reads
        * otherwise by now — changed by another program, a sync, another window — is not
        * written over: it stays as it is, `text` goes into a new block right below it, and the
-       * result names that block (`draftKeptAs`). A `text` equal to `baseText` is nothing typed:
-       * such a block only keeps what it reads now.
+       * result names that block (`draftKeptAs`).
        */
       baseText?: string;
       blockId: string;

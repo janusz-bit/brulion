@@ -902,6 +902,11 @@ export function BlockItem({
   // follows the block. Otherwise the block changed under the typing (another program, a sync):
   // the draft stays as typed, and whoever saves it weighs it against the new text (`onDraftBase`,
   // `updateBlock`'s `baseText`) instead of writing over either.
+  //
+  // The draft follows in the very render that brings the new text, and its base with the commit of
+  // that render. Were it one render later, a closed view, a blur, a key or a request to quit in
+  // between would hand over the old text with the new one as its base: saved without a conflict,
+  // over what the other program wrote.
   const baseRef = useRef(block.text);
   const blockTextRef = useRef(block.text);
   blockTextRef.current = block.text;
@@ -922,42 +927,45 @@ export function BlockItem({
   const onLiveDraftChangeRef = useRef(onLiveDraftChange);
   onLiveDraftChangeRef.current = onLiveDraftChange;
 
+  // Do not clobber an active IME composition hosted while an async split is still pending.
+  const hostsSplitComposition = () =>
+    splitCompBaseRef.current !== null && Boolean(splitCapture?.isCapturing(block.id));
+
+  const [followed, setFollowed] = useState({ text: block.text, version: draftSyncVersion });
+  if (followed.text !== block.text || followed.version !== draftSyncVersion) {
+    setFollowed({ text: block.text, version: draftSyncVersion });
+    const untouched = draft === baseRef.current || draft === lastCommittedRef.current;
+    if (!hostsSplitComposition() && (followed.version !== draftSyncVersion || untouched)) {
+      setDraft(block.text);
+    }
+  }
+
+  useLayoutEffect(() => {
+    if (draftRef.current !== block.text || hostsSplitComposition()) return;
+    lastCommittedRef.current = null;
+    baseRef.current = block.text;
+    onDraftBaseRef.current?.(block.id, block.text);
+  }, [block.id, block.text, draftSyncVersion, splitCapture]);
+
   useEffect(() => {
     const forceSync = lastSyncVersionRef.current !== draftSyncVersion;
     lastSyncVersionRef.current = draftSyncVersion;
-    // Do not clobber an active IME composition hosted while an async split is still pending.
-    if (splitCompBaseRef.current !== null && splitCapture?.isCapturing(block.id)) {
-      return;
-    }
-    const typed = draftRef.current;
-    const wasOwnCommit =
-      lastCommittedRef.current !== null && typed === lastCommittedRef.current;
-    if (forceSync || typed === baseRef.current || typed === block.text || wasOwnCommit) {
-      lastCommittedRef.current = null;
-      baseRef.current = block.text;
-      // With the base, not with the next render: a view closed in between would hand the old text
-      // over as typed over the new one, and so write it over what another program saved.
-      draftRef.current = block.text;
-      onDraftBaseRef.current?.(block.id, block.text);
-      setDraft(block.text);
-      if (forceSync) {
-        const requestedCaret = pendingCaretOffsetRef.current;
-        if (requestedCaret !== null && requestedCaret !== undefined) {
-          const clamped = Math.max(0, Math.min(block.text.length, requestedCaret));
-          pendingProgrammaticSelectionRef.current = {
-            expectedDraft: block.text,
-            start: clamped,
-            end: clamped,
-            focus: isFocusedRef.current,
-          };
-          setCaret(clamped);
-          setSelectionSyncSeq((n) => n + 1);
-          onConsumePendingCaretRef.current?.();
-        } else {
-          pendingProgrammaticSelectionRef.current = null;
-          setCaret(block.text.length);
-        }
-      }
+    if (!forceSync || hostsSplitComposition()) return;
+    const requestedCaret = pendingCaretOffsetRef.current;
+    if (requestedCaret !== null && requestedCaret !== undefined) {
+      const clamped = Math.max(0, Math.min(block.text.length, requestedCaret));
+      pendingProgrammaticSelectionRef.current = {
+        expectedDraft: block.text,
+        start: clamped,
+        end: clamped,
+        focus: isFocusedRef.current,
+      };
+      setCaret(clamped);
+      setSelectionSyncSeq((n) => n + 1);
+      onConsumePendingCaretRef.current?.();
+    } else {
+      pendingProgrammaticSelectionRef.current = null;
+      setCaret(block.text.length);
     }
   }, [block.id, block.text, draftSyncVersion, splitCapture]);
 
@@ -973,24 +981,31 @@ export function BlockItem({
   // Flush dirty drafts synchronously when Tauri requests a clean shutdown.
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    // Handed over by an earlier request to quit: a second one waits for that save as well.
-    let handedOver: string | null = null;
+    // The save an earlier request started: a second one waits for it, and sends nothing twice.
+    let saving: { text: string; done: Promise<unknown> } | null = null;
     const handleFlushOnQuit = (event: Event) => {
       const typed = splitCompBaseRef.current ?? draftRef.current;
-      const stillSaving = typed === handedOver && typed !== blockTextRef.current;
-      // A draft equal to its base holds nothing typed, also when the block reads otherwise by now.
-      if (typed !== baseRef.current || stillSaving) {
-        handedOver = typed;
-        baseRef.current = typed;
-        const commitResult = onCommitTextRef.current?.(block.id, typed) as unknown;
-        if (
-          commitResult &&
-          typeof (commitResult as PromiseLike<unknown>).then === 'function'
-        ) {
-          const detail = (event as CustomEvent<{ promises?: Promise<unknown>[] }>).detail;
-          detail?.promises?.push(Promise.resolve(commitResult));
-        }
+      if (saving?.text !== typed) {
+        // A draft equal to its base holds nothing typed.
+        if (typed === baseRef.current) return;
+        const settled = (failed: boolean) => {
+          if (saving?.done === done) saving = null;
+          if (failed && lastCommittedRef.current === typed) lastCommittedRef.current = null;
+        };
+        lastCommittedRef.current = typed;
+        const done: Promise<unknown> = Promise.resolve(
+          onCommitTextRef.current?.(block.id, typed) as unknown,
+        ).then(
+          () => settled(false),
+          (err: unknown) => {
+            settled(true);
+            throw err;
+          },
+        );
+        saving = { text: typed, done };
       }
+      const detail = (event as CustomEvent<{ promises?: Promise<unknown>[] }>).detail;
+      detail?.promises?.push(saving.done);
     };
     window.addEventListener('brulion:flush-active-edit', handleFlushOnQuit);
     return () => {
@@ -1517,17 +1532,12 @@ export function BlockItem({
       return;
     }
 
-    if (draftRef.current !== draft) {
-      // The draft has followed a change from elsewhere that this render does not show yet: what is
-      // typed was made from the text on screen, so that is its base (the shell then keeps both).
-      baseRef.current = draft;
-      onDraftBaseRef.current?.(block.id, draft);
-    }
     skipBlurCommitRef.current = false;
     lastCommittedRef.current = null;
     pendingProgrammaticSelectionRef.current = null;
     const cursor = el.selectionStart ?? val.length;
     editLog.note(draft, val, (el.selectionEnd ?? cursor) === cursor ? cursor : null);
+    draftRef.current = val;
     setDraft(val);
     syncTextareaSelection(el);
 

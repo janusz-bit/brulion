@@ -226,11 +226,6 @@ impl PageEditorSession {
                     && shown != *base
                     && shown != *text
                 {
-                    if text == base {
-                        // Nothing was typed: there is no second text to keep.
-                        let changed = self.record_delta(&before);
-                        return Ok(self.finish_outcome(changed));
-                    }
                     let entry = self.doc.at(idx);
                     let (depth, list_item) = (entry.depth, entry.kind == BlockKind::ListItem);
                     let body = format_new_block_body(text, !marker.is_empty());
@@ -2115,19 +2110,6 @@ mod tests {
             .unwrap();
         assert_eq!(again.draft_kept_as, None);
         assert!(!again.source_changed);
-
-        // The text the typing began from, unchanged: nothing was typed, so nothing is kept, and
-        // what the other program wrote stays.
-        let untouched = session
-            .apply_command(
-                &update(&second.text, Some(&second.text)),
-                NoteMode::Outline,
-                today,
-            )
-            .unwrap();
-        assert_eq!(untouched.draft_kept_as, None);
-        assert!(!untouched.source_changed);
-        assert_eq!(untouched.source, again.source);
 
         // Without the text the typing began from the update is what it always was.
         let forced = session
