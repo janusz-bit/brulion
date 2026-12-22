@@ -34,6 +34,7 @@ import {
   type DrawingPointDto,
   type DrawingSceneDto,
 } from '@/rpc';
+import { diagLogEvent } from '@/rpc/nativeBridge';
 import { noteIsSecret, useAppStore } from '@/store/appStore';
 import { resolveTokenColorForSvg } from '@/styles/theme';
 import { findVaultAttachment, joinVaultPath, resolveNoteAssetUrl } from './assetUrls';
@@ -1017,12 +1018,27 @@ export function DrawingBoardModal() {
 
   const selectionBounds = useMemo(() => combinedBounds(selectedElements), [selectedElements]);
 
+  /**
+   * The canvas hears a gesture to its end, also when it is let go over the floating tools or outside
+   * the window. Without it the stroke stayed open: drawn, but neither counted nor saved.
+   */
+  const captureGesture = (pointerId: number) => {
+    try {
+      svgRef.current?.setPointerCapture(pointerId);
+    } catch (err) {
+      // A pointer made by script (the remote control) is not active, so it cannot be captured.
+      void diagLogEvent('app', 'debug', `drawing: pointer not captured: ${String(err)}`);
+    }
+  };
+
   const handlePointerDown = (e: ReactPointerEvent<SVGSVGElement>) => {
     discard.noteWorkFocus(stageRef.current);
     if (stylus.stylusOnly && e.pointerType === 'touch') {
       return;
     }
     trackStylus(e);
+    // The eraser takes the click on an element, which a captured pointer would take away from it.
+    if (tool !== 'eraser') captureGesture(e.pointerId);
 
     if (tool === 'hand' || spaceHeld || e.button === 1) {
       setIsPanning(true);
@@ -1600,6 +1616,7 @@ export function DrawingBoardModal() {
   const startScaleHandle = (dir: HandleDir, e: ReactPointerEvent<SVGRectElement>) => {
     e.stopPropagation();
     if (!selectionBounds || !svgRef.current) return;
+    captureGesture(e.pointerId);
     const svg = svgRef.current;
     const rect = svg.getBoundingClientRect();
     const pt = {
@@ -1619,6 +1636,7 @@ export function DrawingBoardModal() {
   const startRotateHandle = (e: ReactPointerEvent<SVGCircleElement>) => {
     e.stopPropagation();
     if (!selectionBounds || !svgRef.current) return;
+    captureGesture(e.pointerId);
     const svg = svgRef.current;
     const rect = svg.getBoundingClientRect();
     const pt = {

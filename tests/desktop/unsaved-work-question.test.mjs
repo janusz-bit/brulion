@@ -17,6 +17,27 @@ import { until, useApp } from './lib/app.mjs';
 
 const session = useApp({ after, afterEach }, { setup: true });
 
+/**
+ * Draws one stroke on what is seen of the canvas, between the floating tools and the zoom. It is
+ * measured each time: a badge more in the header moves the canvas, and the window may be lower than
+ * asked for (a CI Mac's is 656 px). The remote control's pointer goes to whatever lies under it, it
+ * is not captured by the canvas as a real one is.
+ */
+async function drawStroke(app, label, { up = false } = {}) {
+  await app.idle();
+  const [canvas] = await app.find({ objectName: 'drawing-svg-canvas' });
+  const [lastTool] = await app.find({ objectName: 'drawing-tool-eraser' });
+  const [zoom] = await app.find({ objectName: 'drawing-zoom-pill' });
+  assert.ok(canvas && lastTool && zoom, `${label}: the canvas, its tools and the zoom are there`);
+  const { x, width } = canvas.geometry;
+  const top = lastTool.geometry.y + lastTool.geometry.height + 12;
+  const bottom = zoom.geometry.y - 8;
+  assert.ok(bottom - top >= 40, `${label}: room to draw between the tools and the zoom (${top}–${bottom})`);
+  const from = { x: Math.round(x + width * 0.25), y: Math.round(up ? bottom : top) };
+  const to = { x: Math.round(x + width * 0.72), y: Math.round(up ? top : bottom) };
+  await app.control.call('drag', { from, to });
+}
+
 async function verifyDrawingDiscardQuestion(app, label, checkMobileTargets = false) {
   // 1. Clean board closes immediately on Escape.
   await app.control.call('command', { id: 'open-drawing' });
@@ -36,17 +57,7 @@ async function verifyDrawingDiscardQuestion(app, label, checkMobileTargets = fal
 
   // On phone width the style panel starts folded; make sure freedraw tool is active and canvas is visible.
   await app.click({ objectName: 'drawing-tool-freedraw' });
-  const [canvas] = await app.find({ objectName: 'drawing-svg-canvas' });
-  assert.ok(canvas, `${label}: drawing-svg-canvas found`);
-  const x1 = Math.round(canvas.geometry.x + canvas.geometry.width * 0.25);
-  const y1 = Math.round(canvas.geometry.y + canvas.geometry.height * 0.35);
-  const x2 = Math.round(canvas.geometry.x + canvas.geometry.width * 0.72);
-  const y2 = Math.round(canvas.geometry.y + canvas.geometry.height * 0.65);
-
-  await app.control.call('drag', {
-    from: { x: x1, y: y1 },
-    to: { x: x2, y: y2 },
-  });
+  await drawStroke(app, label);
   await app.waitFor({ objectName: 'drawing-unsaved-badge' });
   await app.waitFor({ text: '1 elem.', exact: true });
 
@@ -126,10 +137,7 @@ async function verifyDrawingDiscardQuestion(app, label, checkMobileTargets = fal
   await app.waitFor({ objectName: 'drawing-board-modal' });
   await app.waitFor({ text: '0 elem.', exact: true });
   await app.click({ objectName: 'drawing-tool-freedraw' });
-  await app.control.call('drag', {
-    from: { x: x1, y: y1 },
-    to: { x: x2, y: y2 },
-  });
+  await drawStroke(app, label);
   await app.waitFor({ text: '1 elem.', exact: true });
   await app.key('Ctrl+K');
   await app.waitFor({ objectName: 'drawing-board-modal', gone: true });
@@ -141,10 +149,7 @@ async function verifyDrawingDiscardQuestion(app, label, checkMobileTargets = fal
   await app.click({ objectName: 'drawing-stash-restore' });
   await app.waitFor({ text: '1 elem.', exact: true });
   await app.click({ objectName: 'drawing-tool-freedraw' });
-  await app.control.call('drag', {
-    from: { x: x1, y: y2 },
-    to: { x: x2, y: y1 },
-  });
+  await drawStroke(app, label, { up: true });
   await app.waitFor({ text: '2 elem.', exact: true });
   await app.key('Ctrl+K');
   await app.waitFor({ objectName: 'drawing-board-modal', gone: true });
