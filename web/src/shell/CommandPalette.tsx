@@ -40,7 +40,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BrulionIcon, Kbd, Modal, type BrulionIconName } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { isDesktopTauri, type CommandEntry } from '@/rpc';
@@ -121,7 +121,9 @@ export function CommandPalette() {
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
+  // Before the palette can take a key: a reset that ran later (`useEffect`) would erase what was
+  // typed since it appeared, and Enter would run the first recent command.
+  useLayoutEffect(() => {
     if (!open) return;
     setQuery('');
     setSelectedIndex(0);

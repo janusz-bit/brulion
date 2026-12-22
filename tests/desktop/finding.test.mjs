@@ -72,6 +72,8 @@ test('a search hit far down a page opens the page at that block', async () => {
   await app.writeNote('Mapa skarbu.md', `${lines.join('\n')}\n`);
   await app.control.call('navigate', { route: 'search' });
   await app.waitFor({ route: 'search' });
+  // The route is set at once; the view's code can still be on its way right after a start.
+  await app.waitFor({ objectName: 'search-view' });
   await app.click({ type: 'searchbox' });
   await app.type('zakopany skarb');
   const hit = await until(
