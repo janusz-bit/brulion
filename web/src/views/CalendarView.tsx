@@ -1280,12 +1280,14 @@ export function CalendarView() {
                     if (row.item.pageId) void openPage(row.item.pageId);
                   }}
                 >
-                  <span className="calendar-day-view__row-lead">
+                  <span className="calendar-day-view__row-lead calendar-agenda__lead">
                     {renderEntryLeadingIcon(row.item)}
                     <span className="voice-meta calendar-agenda__date">
                       {row.item.date} {row.item.time ?? ''}
                     </span>
-                    <span>{markdownToPreviewText(row.item.title)}</span>
+                    <span className="calendar-agenda__title">
+                      {markdownToPreviewText(row.item.title)}
+                    </span>
                   </span>
                   <span className="calendar-entry__badges">
                     {row.item.hasTask && row.item.hasReminder ? (
@@ -1329,7 +1331,7 @@ export function CalendarView() {
                   onClick={() => openEvent(row.event)}
                   {...eventMenu.bind(row.event)}
                 >
-                  <span className="calendar-day-view__row-lead">
+                  <span className="calendar-day-view__row-lead calendar-agenda__lead">
                     <span
                       className="calendar-caldot"
                       style={
@@ -1343,7 +1345,7 @@ export function CalendarView() {
                       {row.event.date}{' '}
                       {row.event.allDay ? t('calendarAllDay') : (row.event.startTime ?? '')}
                     </span>
-                    <span>{row.event.title}</span>
+                    <span className="calendar-agenda__title">{row.event.title}</span>
                   </span>
                   <Chip kind="scheduled">
                     {row.event.calendarName || t('calendarExternalBadge')}

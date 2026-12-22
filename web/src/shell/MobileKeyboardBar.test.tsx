@@ -415,4 +415,108 @@ describe('MobileKeyboardBar', () => {
       expect(lastSource(calls).split(embed)).toHaveLength(2);
     });
   });
+
+  describe('a field that leaves the page without a focusout', () => {
+    // jsdom, like some engines, sends no `focusout` when the focused element is removed.
+    function renderWithField(className: string) {
+      setViewportWidth(390);
+      render(<MobileKeyboardBar />);
+      const field = document.createElement('textarea');
+      field.className = className;
+      field.value = 'Zażółć gęślą jaźń';
+      document.body.append(field);
+      act(() => {
+        field.focus();
+      });
+      return field;
+    }
+
+    const pillHidden = () => document.documentElement.classList.contains('mobile-keyboard-open');
+
+    it('drops the bar and brings the pill back once the block editor is removed', async () => {
+      const field = renderWithField('block-input');
+      expect(screen.getByTestId('mobile-keyboard-bar')).toBeInTheDocument();
+      expect(pillHidden()).toBe(true);
+
+      field.remove();
+
+      await waitFor(() =>
+        expect(screen.queryByTestId('mobile-keyboard-bar')).not.toBeInTheDocument(),
+      );
+      expect(pillHidden()).toBe(false);
+    });
+
+    it('does so while the focus is on a button of the bar, and while the window has lost it', async () => {
+      const field = renderWithField('block-input');
+      act(() => {
+        screen.getByTestId('mkb-task').focus();
+      });
+      expect(screen.getByTestId('mobile-keyboard-bar')).toBeInTheDocument();
+      fireEvent.blur(window);
+
+      field.remove();
+
+      await waitFor(() =>
+        expect(screen.queryByTestId('mobile-keyboard-bar')).not.toBeInTheDocument(),
+      );
+      expect(pillHidden()).toBe(false);
+    });
+
+    it('brings the pill back once a composer of another view is removed', async () => {
+      const field = renderWithField('agents-composer__input');
+      expect(pillHidden()).toBe(true);
+
+      field.remove();
+
+      await waitFor(() => expect(pillHidden()).toBe(false));
+    });
+
+    it('brings the pill back when another view replaces the edited page', async () => {
+      const calls: Recorded[] = [];
+      const { input } = await editFirstBlock('Kupić żółty ser ąę', calls);
+      expect(pillHidden()).toBe(true);
+
+      await act(async () => {
+        await useAppStore.getState().navigate({ destination: 'tasks' });
+      });
+      await screen.findByTestId('tasks-view');
+
+      expect(input.isConnected).toBe(false);
+      await waitFor(() =>
+        expect(screen.queryByTestId('mobile-keyboard-bar')).not.toBeInTheDocument(),
+      );
+      expect(pillHidden()).toBe(false);
+    });
+  });
+
+  describe('select blocks button', () => {
+    it('is pressed only while the outliner is selecting: Escape releases it', async () => {
+      const calls: Recorded[] = [];
+      const { input, bar } = await editFirstBlock('Kupić żółty ser ąę', calls);
+      const outliner = input.closest<HTMLElement>('.block-outliner')!;
+
+      fireEvent.click(within(bar).getByTestId('mkb-select'));
+      expect(outliner).toHaveClass('block-outliner--selection-mode');
+      expect(within(bar).getByTestId('mkb-select')).toHaveAttribute('aria-pressed', 'true');
+
+      // Escape in the field selects the block, a second one on the list ends the selection
+      // and puts the caret back.
+      fireEvent.keyDown(input, { key: 'Escape' });
+      const list = await waitFor(() => {
+        const el = outliner.querySelector<HTMLElement>('.block-list');
+        expect(el).toHaveFocus();
+        return el!;
+      });
+      fireEvent.keyDown(list, { key: 'Escape' });
+
+      const again = await screen.findByTestId('mobile-keyboard-bar');
+      expect(outliner).not.toHaveClass('block-outliner--selection-mode');
+      expect(within(again).getByTestId('mkb-select')).toHaveAttribute('aria-pressed', 'false');
+
+      // One press turns it on again.
+      fireEvent.click(within(again).getByTestId('mkb-select'));
+      expect(outliner).toHaveClass('block-outliner--selection-mode');
+      expect(within(again).getByTestId('mkb-select')).toHaveAttribute('aria-pressed', 'true');
+    });
+  });
 });
