@@ -3456,3 +3456,56 @@ fn split_cursor_inside_a_character() {
     assert_eq!(doc.to_string(), "- \n- żółw\n");
     assert_eq!((r.focus, r.cursor), (Some(1), Some(0)));
 }
+
+/// Removing a parent takes every block under it one level up and leaves their order and nesting
+/// alone, whatever mix of tabs and spaces the levels are written with: a tab is worth more
+/// columns than the two spaces that go, and dropping it whole made a grandchild a sibling.
+#[test]
+fn removing_a_parent_keeps_the_nesting_below_it_with_mixed_tabs_and_spaces() {
+    let mut doc = BlockDocument::new("- Rodzic\n  - Dziecko\n\t- Wnuk ąę\n\t  dalej\n- Drugi\n");
+    doc.remove_lifting_children(0);
+    assert_eq!(
+        doc.to_string(),
+        "- Dziecko\n  - Wnuk ąę\n    dalej\n- Drugi\n"
+    );
+
+    let shape = |doc: &BlockDocument| -> Vec<(String, usize)> {
+        (0..doc.count())
+            .map(|i| (doc.at(i).body.clone(), doc.at(i).depth))
+            .collect()
+    };
+    let level1 = ["  ", "    ", "\t", "   "];
+    let level2 = ["\t", "    ", "      ", "\t  ", "\t\t", "  \t", "        "];
+    let level3 = ["\t\t", "        ", "\t  ", "\t\t  ", "      ", "\t\t\t"];
+    let mut checked = 0;
+    for a in level1 {
+        for b in level2 {
+            for c in level3 {
+                let source = format!(
+                    "- Przed\n- Rodzic\n{a}- Dziecko\n{b}- Wnuk\n{c}- Prawnuk\n{a}- Drugie\n- Po\n"
+                );
+                let mut doc = BlockDocument::new(&source);
+                let mut expected = shape(&doc);
+                // Only the notes that read as four levels: the others are other trees.
+                let depths: Vec<usize> = expected.iter().map(|(_, d)| *d).collect();
+                if depths != [0, 0, 1, 2, 3, 1, 0] {
+                    continue;
+                }
+                expected.remove(1);
+                for row in &mut expected[1..=4] {
+                    row.1 -= 1;
+                }
+                doc.remove_lifting_children(1);
+                assert_eq!(shape(&doc), expected, "{source:?}");
+                let written = doc.to_string();
+                assert_eq!(
+                    shape(&BlockDocument::new(&written)),
+                    expected,
+                    "{source:?} -> {written:?}"
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 40, "{checked}");
+}

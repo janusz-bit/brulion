@@ -656,12 +656,20 @@ fn as_list_item(own: &str) -> String {
     out
 }
 
-/// Re-indent one line from indentation `from` to `to` (visual delta for other indentation).
-fn reindent_line(line: &str, from: &str, to: &str) -> String {
-    if let Some(rest) = line.strip_prefix(from) {
-        return format!("{to}{rest}");
-    }
+/// Re-indent one line from indentation `from` to `to` (visual delta for other indentation). With
+/// `marker` the line starts a list item: when it moves left, its column decides whose child it is
+/// and is met exactly, also when tabs and spaces are mixed.
+fn reindent_line(line: &str, from: &str, to: &str, marker: bool) -> String {
     let delta = columns_of(to) as isize - columns_of(from) as isize;
+    let ws = &line[..indent_of(line).chars];
+    let text = &line[ws.len()..];
+    let want = columns_of(ws).saturating_add_signed(delta);
+    if let Some(rest) = ws.strip_prefix(from) {
+        let moved = format!("{to}{rest}");
+        if delta >= 0 || !marker || columns_of(&moved) == want {
+            return format!("{moved}{text}");
+        }
+    }
     if delta > 0 {
         return match to.strip_prefix(from) {
             Some(extra) => format!("{extra}{line}"),
@@ -669,7 +677,14 @@ fn reindent_line(line: &str, from: &str, to: &str) -> String {
         };
     }
     if delta < 0 {
-        return line[chars_for_columns(line, delta.unsigned_abs())..].to_string();
+        // A tab can cover more columns than go: dropped whole, a tab-indented grandchild under a
+        // child indented with two spaces would end up beside it.
+        let kept = &ws[chars_for_columns(ws, delta.unsigned_abs())..];
+        return if columns_of(kept) == want {
+            format!("{kept}{text}")
+        } else {
+            format!("{}{text}", " ".repeat(want))
+        };
     }
     line.to_string()
 }
@@ -1986,11 +2001,12 @@ impl BlockDocument {
         for i in first..end {
             let own = self.items[i].own.clone();
             let mut out = String::with_capacity(own.len() + 8);
-            for l in split_lines(&own) {
+            let list_item = self.is_list_item(i);
+            for (k, l) in split_lines(&own).iter().enumerate() {
                 if is_blank(l.text) {
                     out.push_str(l.text);
                 } else {
-                    out.push_str(&reindent_line(l.text, from, to));
+                    out.push_str(&reindent_line(l.text, from, to, k == 0 && list_item));
                 }
                 out.push_str(l.eol.as_str());
             }
