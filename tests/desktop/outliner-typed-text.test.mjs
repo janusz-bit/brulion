@@ -84,111 +84,43 @@ async function enableVim(app) {
 test('Vim `o`, `O`, `yy` + `p` and `dd` edit the blocks, keep the focus and the typing, and the file survives a restart', async () => {
   let app = await session.app();
   const file = 'Vim bloki.md';
-  await app.writeNote(file, '# Vim bloki\n\n- Wiersz A\n- Wiersz B\n- Wiersz C\n');
+  const note = (...blocks) => `# Vim bloki\n\n${blocks.map((text) => `- ${text}\n`).join('')}`;
+  /** Presses `keys` and waits for the file to hold `blocks` and the caret to be in `focused`. */
+  const press = async (keys, blocks, focused) => {
+    for (const key of keys) await app.key(key);
+    await app.idle();
+    await fileBecomes(app, file, note(...blocks), keys.join(' '));
+    if (focused) assert.equal(await focusedText(app), focused, keys.join(' '));
+  };
+  /** Presses `key`, which opens a block, types `text` into it at once and saves it with Esc. */
+  const open = async (key, text, blocks) => {
+    await app.key('Escape');
+    await app.key(key);
+    await app.type(text);
+    await until(async () => (await focusedText(app)) === text, `${key}: the new block holds what was typed`);
+    await press(['Escape'], blocks, text);
+  };
+  await app.writeNote(file, note('Wiersz A', 'Wiersz B', 'Wiersz C'));
   await app.control.call('open', { ref: 'Vim bloki' });
   await app.waitFor({ route: { view: 'page', path: file } });
   await enableVim(app);
 
-  // `o` below B, typed at once; Esc saves it.
   await app.click({ text: 'Wiersz B', exact: true });
-  await app.key('Escape');
-  await app.key('o');
-  const typedBelow = await app.type('Nowy pod B żółw');
-  assert.equal(typedBelow.focusedItem?.type, 'textbox', JSON.stringify(typedBelow.focusedItem));
-  await until(async () => (await focusedText(app)) === 'Nowy pod B żółw', 'the new block holds what was typed');
-  await app.key('Escape');
-  await app.idle();
-  await fileBecomes(
-    app,
-    file,
-    '# Vim bloki\n\n- Wiersz A\n- Wiersz B\n- Nowy pod B żółw\n- Wiersz C\n',
-    '`o` opened a block below B and kept the typing',
-  );
-
-  // `O` on the first block: the new one is above it, under the title.
+  await open('o', 'Nowy pod B żółw', ['Wiersz A', 'Wiersz B', 'Nowy pod B żółw', 'Wiersz C']);
   await app.click({ text: 'Wiersz A', exact: true });
-  await app.key('Escape');
-  await app.key('Shift+O');
-  await app.type('Nad A ąęć');
-  await until(async () => (await focusedText(app)) === 'Nad A ąęć', 'the new block holds what was typed');
-  await app.key('Escape');
-  await app.idle();
-  await fileBecomes(
-    app,
-    file,
-    '# Vim bloki\n\n- Nad A ąęć\n- Wiersz A\n- Wiersz B\n- Nowy pod B żółw\n- Wiersz C\n',
-    '`O` on the first block opened a block above it',
-  );
-
-  // `dd` takes the block out (it does not leave an empty one), and the focus goes to the next.
-  await app.key('d');
-  await app.key('d');
-  await app.idle();
-  await fileBecomes(
-    app,
-    file,
-    '# Vim bloki\n\n- Wiersz A\n- Wiersz B\n- Nowy pod B żółw\n- Wiersz C\n',
-    '`dd` deleted the block',
-  );
-  assert.equal(await focusedText(app), 'Wiersz A');
-
-  // A second `dd` deletes the next one: nothing empty stays behind to eat it.
-  await app.key('d');
-  await app.key('d');
-  await app.idle();
-  await fileBecomes(
-    app,
-    file,
-    '# Vim bloki\n\n- Wiersz B\n- Nowy pod B żółw\n- Wiersz C\n',
-    'the second `dd` deleted the next block',
-  );
-
-  // `u` undoes that command (the block comes back as it was, not as a new one) and `dd` again.
-  await app.key('u');
-  await app.idle();
-  await fileBecomes(
-    app,
-    file,
-    '# Vim bloki\n\n- Wiersz A\n- Wiersz B\n- Nowy pod B żółw\n- Wiersz C\n',
-    '`u` undid the `dd`',
-  );
-  await app.key('k');
-  assert.equal(await focusedText(app), 'Wiersz A');
-  await app.key('d');
-  await app.key('d');
-  await app.idle();
-  await fileBecomes(
-    app,
-    file,
-    '# Vim bloki\n\n- Wiersz B\n- Nowy pod B żółw\n- Wiersz C\n',
-    'and `dd` again took it out',
-  );
-
-  // `yy` then `p`: a copy below, with the focus on it.
-  await app.key('y');
-  await app.key('y');
-  await app.key('p');
-  await app.idle();
-  await fileBecomes(
-    app,
-    file,
-    '# Vim bloki\n\n- Wiersz B\n- Wiersz B\n- Nowy pod B żółw\n- Wiersz C\n',
-    '`yy` and `p` put a copy of the block below it',
-  );
-  assert.equal(await focusedText(app), 'Wiersz B');
+  await open('Shift+O', 'Nad A ąęć', ['Nad A ąęć', 'Wiersz A', 'Wiersz B', 'Nowy pod B żółw', 'Wiersz C']);
+  await press(['d', 'd'], ['Wiersz A', 'Wiersz B', 'Nowy pod B żółw', 'Wiersz C'], 'Wiersz A');
+  await press(['d', 'd'], ['Wiersz B', 'Nowy pod B żółw', 'Wiersz C'], 'Wiersz B');
+  // `u` brings the block back as it was, not as a new one.
+  await press(['u'], ['Wiersz A', 'Wiersz B', 'Nowy pod B żółw', 'Wiersz C']);
+  await press(['k', 'd', 'd'], ['Wiersz B', 'Nowy pod B żółw', 'Wiersz C'], 'Wiersz B');
+  await press(['y', 'y', 'p'], ['Wiersz B', 'Wiersz B', 'Nowy pod B żółw', 'Wiersz C'], 'Wiersz B');
 
   // One undo takes the paste back (Vim mode off: its own keys have no undo for blocks).
   await app.key('Escape');
   await app.click({ objectName: 'statusbar-vim-btn' });
   await app.click({ text: 'Wiersz C', exact: true });
-  await app.key('Ctrl+Z');
-  await app.idle();
-  await fileBecomes(
-    app,
-    file,
-    '# Vim bloki\n\n- Wiersz B\n- Nowy pod B żółw\n- Wiersz C\n',
-    'one undo took the `p` back',
-  );
+  await press(['Ctrl+Z'], ['Wiersz B', 'Nowy pod B żółw', 'Wiersz C']);
 
   const before = await app.read(file);
   app = await session.restart();

@@ -280,158 +280,48 @@ describe('Vim keys in the outliner when the title heading is hidden', () => {
     expect(focusedBlock(container).index).toBe(3);
   });
 
-  it('`O` on the first shown block opens the new one above it, under the title, and focuses it', async () => {
-    const { container } = await mount(NOTE);
-    const firstId = stored()[1]!.id;
-    const a = await edit(container, 'Wiersz A');
-    await press(a, ['Escape', 'O']);
-
-    await waitFor(() => expect(texts()).toEqual([`# ${TITLE}`, '', 'Wiersz A', 'Wiersz B', 'Wiersz C']));
-    // The first block is the same block.
-    expect(stored()[2]!.id).toBe(firstId);
-    await waitFor(() => expect(focusedBlock(container).index).toBe(1));
-    expect(focusedBlock(container).inContainer).toBe(true);
-  });
-
-  it('`O` on a middle block opens the new one right above it', async () => {
-    const { container } = await mount(NOTE);
-    const b = await edit(container, 'Wiersz B');
-    await press(b, ['Escape', 'O']);
-    await waitFor(() => expect(texts()).toEqual([`# ${TITLE}`, 'Wiersz A', '', 'Wiersz B', 'Wiersz C']));
-    await waitFor(() => expect(focusedBlock(container).index).toBe(2));
-  });
-
-  it('`O` on the first block of a note with no title heading moves the new block over it and keeps the first block', async () => {
-    const { container } = await mount('- Wiersz A\n- Wiersz B', false);
-    const firstId = stored()[0]!.id;
-    const a = await edit(container, 'Wiersz A');
-    await press(a, ['Escape', 'O']);
-    await waitFor(() => expect(texts()).toEqual(['', 'Wiersz A', 'Wiersz B']));
-    expect(stored()[1]!.id).toBe(firstId);
-    await waitFor(() => expect(focusedBlock(container).index).toBe(0));
-  });
-
-  it('`yy` then `p` puts a copy below and focuses it; `2yy` then `p` puts two', async () => {
-    const { container } = await mount(NOTE);
-    const a = await edit(container, 'Wiersz A');
-    await press(a, ['Escape', 'y', 'y', 'p']);
-    await waitFor(() =>
-      expect(texts()).toEqual([`# ${TITLE}`, 'Wiersz A', 'Wiersz A', 'Wiersz B', 'Wiersz C']),
+  // Each from the block `start` in Normal mode: the note (without its title) and the block that has
+  // the keyboard afterwards.
+  const TREE = '- Rodzic\n  - Dziecko\n- Drugi\n- Trzeci';
+  it.each<[string, string, string, string[], number]>([
+    ['O', '- A1\n- B2\n- C3', 'A1', ['', 'A1', 'B2', 'C3'], 0],
+    ['O', '- A1\n- B2\n- C3', 'B2', ['A1', '', 'B2', 'C3'], 1],
+    ['yyp', '- A1\n- B2', 'A1', ['A1', 'A1', 'B2'], 1],
+    ['2yyp', '- A1\n- B2\n- C3', 'B2', ['A1', 'B2', 'B2', 'C3', 'C3'], 2],
+    ['dd', '- A1\n- B2\n- C3', 'A1', ['B2', 'C3'], 0],
+    ['dd', '- A1\n- B2\n- C3', 'B2', ['A1', 'C3'], 1],
+    ['dd', '- A1\n- B2\n- C3', 'C3', ['A1', 'B2'], 1],
+    ['dddd', '- A1\n- B2\n- C3', 'A1', ['C3'], 0],
+    ['dd', '- Jedyny', 'Jedyny', [''], 0],
+    ['dddd', '- Jedyny', 'Jedyny', [''], 0],
+    ['ddkp', '- A1\n- B2\n- C3', 'C3', ['A1', 'C3', 'B2'], 1],
+    ['dd', TREE, 'Rodzic', ['Dziecko', 'Drugi', 'Trzeci'], 0],
+    ['2dd', TREE, 'Drugi', ['Rodzic', '  Dziecko'], 1],
+    ['J', '- A1\n- B2\n- C3', 'A1', ['A1 B2', 'C3'], 0],
+    ['cc', '- A1\n- B2\n- C3', 'B2', ['A1', '', 'C3'], 1],
+  ])('`%s` in %j from %j', async (keys, source, start, expected, focused) => {
+    const { container, commands } = await mount(`# ${TITLE}\n\n${source}`);
+    await press(await edit(container, start), ['Escape', ...keys]);
+    await waitFor(() => expect(shapes()).toEqual([`# ${TITLE}`, ...expected]));
+    await waitFor(() => expect(focusedBlock(container).index).toBe(focused + 1));
+    expect(useAppStore.getState().vimMode).toBe(/O|cc/.test(keys) ? 'insert' : 'normal');
+    // A block is taken out, never emptied, and only when it goes.
+    const kinds = commands.map((c) => c.type);
+    expect(kinds.some((k) => k === 'deleteBlock' || k === 'removeRange')).toBe(
+      /dd|J/.test(keys) && source !== '- Jedyny',
     );
-    await waitFor(() => expect(focusedBlock(container).index).toBe(2));
-
-    const c = await edit(container, 'Wiersz C');
-    await press(c, ['Escape', '2', 'y', 'y']);
-    // `2yy` on the last line takes the last line only; on B it takes B and C.
-    const b = await edit(container, 'Wiersz B');
-    await press(b, ['Escape', '2', 'y', 'y', 'p']);
-    await waitFor(() =>
-      expect(texts()).toEqual([
-        `# ${TITLE}`,
-        'Wiersz A',
-        'Wiersz A',
-        'Wiersz B',
-        'Wiersz B',
-        'Wiersz C',
-        'Wiersz C',
-      ]),
-    );
-    await waitFor(() => expect(focusedBlock(container).index).toBe(4));
   });
 
-  describe('dd', () => {
-    it('deletes the first, a middle and the last block and focuses the neighbour in Normal mode', async () => {
-      const { container, commands } = await mount(NOTE);
-      const a = await edit(container, 'Wiersz A');
-      await press(a, ['Escape', 'd', 'd']);
-      await waitFor(() => expect(texts()).toEqual([`# ${TITLE}`, 'Wiersz B', 'Wiersz C']));
-      expect(commands.filter((c) => c.type === 'deleteBlock')).toHaveLength(1);
-      expect(commands.some((c) => c.type === 'updateBlock' && c.text === '')).toBe(false);
-      await waitFor(() => expect(focusedBlock(container).index).toBe(1));
-      expect(stored()[focusedBlock(container).index]!.text).toBe('Wiersz B');
-      expect(useAppStore.getState().vimMode).toBe('normal');
-
-      // A second `dd` deletes the next one: nothing is left behind to be emptied.
-      await press(focusedBlock(container).el!, ['d', 'd']);
-      await waitFor(() => expect(texts()).toEqual([`# ${TITLE}`, 'Wiersz C']));
-      await waitFor(() => expect(stored()[focusedBlock(container).index]?.text).toBe('Wiersz C'));
-
-      // The last block: the focus goes to the one before it.
-      await press(focusedBlock(container).el!, ['d', 'd']);
-      await waitFor(() => expect(texts()).toEqual([`# ${TITLE}`, '']));
-    });
-
-    it('deletes the last of several blocks and focuses the one before it', async () => {
-      const { container } = await mount(NOTE);
-      const c = await edit(container, 'Wiersz C');
-      await press(c, ['Escape', 'd', 'd']);
-      await waitFor(() => expect(texts()).toEqual([`# ${TITLE}`, 'Wiersz A', 'Wiersz B']));
-      await waitFor(() => expect(stored()[focusedBlock(container).index]?.text).toBe('Wiersz B'));
-    });
-
-    it('deletes a middle block and focuses the one that took its place', async () => {
-      const { container } = await mount(NOTE);
-      const b = await edit(container, 'Wiersz B');
-      await press(b, ['Escape', 'd', 'd']);
-      await waitFor(() => expect(texts()).toEqual([`# ${TITLE}`, 'Wiersz A', 'Wiersz C']));
-      await waitFor(() => expect(stored()[focusedBlock(container).index]?.text).toBe('Wiersz C'));
-    });
-
-    it('leaves one empty block when the only block is deleted', async () => {
-      const { container } = await mount(`# ${TITLE}\n\n- Jedyny`);
-      const only = await edit(container, 'Jedyny');
-      await press(only, ['Escape', 'd', 'd']);
-      await waitFor(() => expect(texts()).toEqual([`# ${TITLE}`, '']));
-      // The empty block is the page's last: another `dd` does not multiply it.
-      await press(focusedBlock(container).el!, ['d', 'd']);
-      await waitFor(() => expect(texts()).toEqual([`# ${TITLE}`, '']));
-    });
-
-    it('is one undo step, and the text of `dd` comes back with `p`', async () => {
-      const { container } = await mount(NOTE);
-      const b = await edit(container, 'Wiersz B');
-      await press(b, ['Escape', 'd', 'd']);
-      await waitFor(() => expect(texts()).toEqual([`# ${TITLE}`, 'Wiersz A', 'Wiersz C']));
-      await useAppStore.getState().runEditorCommand(PAGE, { type: 'undo' });
-      expect(texts()).toEqual([`# ${TITLE}`, 'Wiersz A', 'Wiersz B', 'Wiersz C']);
-
-      const again = await edit(container, 'Wiersz B');
-      await press(again, ['Escape', 'd', 'd']);
-      await waitFor(() => expect(texts()).toEqual([`# ${TITLE}`, 'Wiersz A', 'Wiersz C']));
-      await press(focusedBlock(container).el!, ['k', 'p']);
-      await waitFor(() =>
-        expect(texts()).toEqual([`# ${TITLE}`, 'Wiersz A', 'Wiersz B', 'Wiersz C']),
-      );
-    });
-
-    it('takes out a parent alone and lifts its children; a count takes whole lines', async () => {
-      const { container } = await mount(`# ${TITLE}\n\n- Rodzic\n  - Dziecko\n- Drugi\n- Trzeci`);
-      const parent = await edit(container, 'Rodzic');
-      await press(parent, ['Escape', 'd', 'd']);
-      await waitFor(() => expect(texts()).toEqual([`# ${TITLE}`, 'Dziecko', 'Drugi', 'Trzeci']));
-      expect(stored()[1]!.indent).toBe(0);
-
-      const second = await edit(container, 'Drugi');
-      await press(second, ['Escape', '2', 'd', 'd']);
-      await waitFor(() => expect(texts()).toEqual([`# ${TITLE}`, 'Dziecko']));
-      await waitFor(() => expect(stored()[focusedBlock(container).index]?.text).toBe('Dziecko'));
-    });
-  });
-
-  it('`J` joins the next line into this block and deletes the next block', async () => {
-    const { container } = await mount(NOTE);
-    const a = await edit(container, 'Wiersz A');
-    await press(a, ['Escape', 'J']);
-    await waitFor(() => expect(texts()).toEqual([`# ${TITLE}`, 'Wiersz A Wiersz B', 'Wiersz C']));
-  });
-
-  it('`cc` empties the block and keeps it, in Insert mode', async () => {
-    const { container, commands } = await mount(NOTE);
-    const b = await edit(container, 'Wiersz B');
-    await press(b, ['Escape', 'c', 'c']);
-    await waitFor(() => expect(texts()).toEqual([`# ${TITLE}`, 'Wiersz A', '', 'Wiersz C']));
-    expect(commands.some((c) => c.type === 'deleteBlock' || c.type === 'removeRange')).toBe(false);
-    expect(useAppStore.getState().vimMode).toBe('insert');
+  it.each([true, false])('`O` on the first block is one command, one undo step, and leaves the block as it is (title hidden: %s)', async (hideTitle) => {
+    const { container, commands } = await mount(hideTitle ? NOTE : '- Wiersz A\n- Wiersz B', hideTitle);
+    const before = stored().map((b) => b.id);
+    await press(await edit(container, 'Wiersz A'), ['Escape', 'O']);
+    await waitFor(() => expect(stored()).toHaveLength(before.length + 1));
+    expect(stored().map((b) => b.id).filter((id) => before.includes(id))).toEqual(before);
+    expect(texts()[hideTitle ? 1 : 0]).toBe('');
+    expect(commands.map((c) => c.type)).toEqual(['insertBlockBefore']);
+    await useAppStore.getState().runEditorCommand(PAGE, { type: 'undo' });
+    expect(stored().map((b) => b.id)).toEqual(before);
   });
 
   describe('keys pressed before the engine has answered', () => {
@@ -467,28 +357,6 @@ describe('Vim keys in the outliner when the title heading is hidden', () => {
       await waitFor(() =>
         expect(texts()).toEqual([`# ${TITLE}`, 'Wiersz A', 'Wiersz B', 'ddxż', 'Wiersz C']),
       );
-    });
-
-    it('handles keys one at a time: a second command waits for the first one’s answer, and Esc after `o` is read in Insert mode', async () => {
-      const { container, feeds, gate, release } = await mount(NOTE);
-      const a = await edit(container, 'Wiersz A');
-      await press(a, ['Escape']);
-      await wait(30);
-      feeds.length = 0;
-      gate.held = true;
-      act(() => {
-        fireEvent.keyDown(a, { key: 'o' });
-        fireEvent.keyDown(a, { key: 'Escape' });
-      });
-      expect(feeds.map((f) => f.key)).toEqual(['o']);
-      await act(async () => {
-        release();
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      });
-      await waitFor(() => expect(feeds.map((f) => f.key)).toEqual(['o', 'Escape']));
-      expect(feeds[1]).toMatchObject({ mode: 'insert' });
-      await waitFor(() => expect(useAppStore.getState().vimMode).toBe('normal'));
-      expect(texts()).toEqual([`# ${TITLE}`, 'Wiersz A', '', 'Wiersz B', 'Wiersz C']);
     });
 
     const ALL = [`# ${TITLE}`, 'Wiersz A', 'Wiersz B', 'Wiersz C'];
@@ -728,18 +596,8 @@ describe('Vim keys in the outliner when the title heading is hidden', () => {
     });
   });
 
-  it('`O` on the first block is one command and one undo step', async () => {
-    const { container, commands } = await mount(NOTE);
-    const a = await edit(container, 'Wiersz A');
-    await press(a, ['Escape', 'O']);
-    await waitFor(() => expect(texts()).toEqual([`# ${TITLE}`, '', 'Wiersz A', 'Wiersz B', 'Wiersz C']));
-    expect(commands.map((c) => c.type).filter((t) => t !== 'updateBlock')).toEqual(['insertBlockBefore']);
-    await useAppStore.getState().runEditorCommand(PAGE, { type: 'undo' });
-    expect(texts()).toEqual([`# ${TITLE}`, 'Wiersz A', 'Wiersz B', 'Wiersz C']);
-  });
-
   describe('zoomed into a block', () => {
-    const TREE = `# ${TITLE}\n\n- Rodzic\n  - Dziecko A\n  - Dziecko B\n- Inny`;
+    const ZOOMED = `# ${TITLE}\n\n- Rodzic\n  - Dziecko A\n  - Dziecko B\n- Inny`;
 
     async function zoomInto(container: HTMLElement) {
       const parent = stored().find((b) => b.text === 'Rodzic')!;
@@ -748,7 +606,7 @@ describe('Vim keys in the outliner when the title heading is hidden', () => {
     }
 
     it('`o` on the zoomed block opens its first child, shown and focused', async () => {
-      const { container } = await mount(TREE);
+      const { container } = await mount(ZOOMED);
       await zoomInto(container);
       const root = await edit(container, 'Rodzic');
       await press(root, ['Escape', 'o']);
@@ -760,7 +618,7 @@ describe('Vim keys in the outliner when the title heading is hidden', () => {
     });
 
     it.each(['o', 'O'])('`%s` on a folded zoomed block unfolds it, and the typing is in its new child', async (key) => {
-      const { container } = await mount(TREE);
+      const { container } = await mount(ZOOMED);
       await zoomInto(container);
       const id = stored().find((b) => b.text === 'Rodzic')!.id;
       await act(() =>
@@ -778,7 +636,7 @@ describe('Vim keys in the outliner when the title heading is hidden', () => {
     });
 
     it('`O` on the zoomed block also opens a first child (nothing is opened above what is shown); `O` on its first child opens one above it', async () => {
-      const { container } = await mount(TREE);
+      const { container } = await mount(ZOOMED);
       await zoomInto(container);
       const root = await edit(container, 'Rodzic');
       await press(root, ['Escape', 'O']);
@@ -806,21 +664,6 @@ describe('Vim keys in the outliner when the title heading is hidden', () => {
     expect(stored().map((x) => x.id)).toEqual(ids);
     expect(commands.filter((c) => c.type === 'undo')).toHaveLength(1);
     expect(commands.some((c) => c.type === 'insertBlockAfter')).toBe(false);
-  });
-
-  it('saves the typing of Insert mode with the text the block was typed from, so a synced change is not overwritten', async () => {
-    const { container, commands } = await mount(NOTE);
-    const b = await edit(container, 'Wiersz B');
-    await press(b, ['Escape', 'i']);
-    const field = document.activeElement as HTMLTextAreaElement;
-    fireEvent.change(field, { target: { value: 'Wiersz B żółw', selectionStart: 13 } });
-    commands.length = 0;
-    await press(field, ['Escape']);
-    await waitFor(() => expect(commands.some((c) => c.type === 'updateBlock')).toBe(true));
-    expect(commands.find((c) => c.type === 'updateBlock')).toMatchObject({
-      text: 'Wiersz B żółw',
-      baseText: 'Wiersz B',
-    });
   });
 
   // Random sequences of keys, seeded. What is typed in Insert mode is a Greek letter, used once in

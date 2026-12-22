@@ -1086,7 +1086,6 @@ fn insert_block_before_lands_above_the_block_in_one_undo_step() {
             .find(|b| b.text == target)
             .unwrap()
             .clone();
-        let known: Vec<String> = opened.blocks.iter().map(|b| b.id.clone()).collect();
         let added = run_editor_cmd(
             &mut shell,
             file,
@@ -1104,9 +1103,11 @@ fn insert_block_before_lands_above_the_block_in_one_undo_step() {
             added.blocks[at].text, block.text,
             "{file}: the block is untouched"
         );
-        assert!(
-            !known.contains(&added.blocks[at - 1].id) && added.blocks[at - 1].text == "Nad żółw",
-            "{file}: the new block is right above it"
+        let focus = added.focus.unwrap();
+        assert_eq!(
+            (focus.block_id, focus.offset),
+            (added.blocks[at - 1].id.clone(), 8),
+            "{file}: the caret goes to the end of the new block, right above it"
         );
         let undone = run_editor_cmd(&mut shell, file, json!({ "type": "undo" }));
         assert_eq!(undone.source, content, "{file}: one undo takes it back");
