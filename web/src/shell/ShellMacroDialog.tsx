@@ -271,7 +271,10 @@ export function ShellMacroDialog({
   };
 
   const requestCloseManage = () => {
-    if (isDirty && !confirmDiscard) {
+    if (confirmDiscard) {
+      return;
+    }
+    if (isDirty) {
       setConfirmDiscard(true);
       return;
     }
@@ -456,7 +459,11 @@ export function ShellMacroDialog({
       open
       onClose={requestCloseManage}
       onEscape={() => {
-        if (isDirty && !confirmDiscard) {
+        if (confirmDiscard) {
+          setConfirmDiscard(false);
+          return true;
+        }
+        if (isDirty) {
           setConfirmDiscard(true);
           return true;
         }

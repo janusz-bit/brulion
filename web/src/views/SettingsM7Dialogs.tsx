@@ -596,7 +596,10 @@ export function ExtensionSourceModal({
   const dirty = source !== initialSource;
 
   const requestClose = () => {
-    if (dirty && !confirmDiscard) {
+    if (confirmDiscard) {
+      return true;
+    }
+    if (dirty) {
       setConfirmDiscard(true);
       return true;
     }
@@ -619,7 +622,13 @@ export function ExtensionSourceModal({
       onClose={() => {
         void requestClose();
       }}
-      onEscape={() => requestClose()}
+      onEscape={() => {
+        if (confirmDiscard) {
+          setConfirmDiscard(false);
+          return true;
+        }
+        return requestClose();
+      }}
       ariaLabel={t('extSetSourceTitle', { name })}
       className="b-modal--wide b-modal--ext-source"
     >

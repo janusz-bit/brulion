@@ -144,6 +144,7 @@ export function CalendarEventDialog({
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const cancelDeleteBtnRef = useRef<HTMLButtonElement | null>(null);
+  const keepEditingBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const initialSnapshotRef = useRef<string>('');
 
@@ -241,6 +242,11 @@ export function CalendarEventDialog({
     });
     return () => cancelAnimationFrame(rafId);
   }, [eventId, viewMode, confirmDelete]);
+
+  useEffect(() => {
+    if (!confirmDiscard) return;
+    keepEditingBtnRef.current?.focus();
+  }, [confirmDiscard]);
 
   const isDirty = useMemo(() => {
     if (viewMode !== 'edit') return false;
@@ -1057,9 +1063,13 @@ export function CalendarEventDialog({
                 <strong>{t('calendarEventDiscardConfirm')}</strong>
                 <div className="calendar-confirm__actions">
                   <Button
+                    ref={keepEditingBtnRef}
                     variant="secondary"
                     size="sm"
-                    onClick={() => setConfirmDiscard(false)}
+                    onClick={() => {
+                      setConfirmDiscard(false);
+                      requestAnimationFrame(() => titleInputRef.current?.focus());
+                    }}
                   >
                     {t('calendarEventKeepEditing')}
                   </Button>

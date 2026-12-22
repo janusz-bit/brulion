@@ -14,6 +14,12 @@ import { useI18n } from '@/i18n/useI18n';
 import type { EditorBlock } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { markdownToPreviewText } from './plainText';
+import {
+  clearPageCommentDraft,
+  getPageCommentDraft,
+  hasNonEmptyCommentDraft,
+  setPageCommentDraft,
+} from './sessionDrafts';
 
 /** The block a comment being written is about: by its `^id`, or by the editor's id until it has one. */
 interface CommentTarget {
@@ -73,6 +79,7 @@ function revealBlock(pageId: string, block: EditorBlock) {
 
 export function CommentsPanel() {
   const { t } = useI18n();
+  const vaultPath = useAppStore((s) => s.vaultPath);
   const activePage = useAppStore((s) => s.activePage);
   const commentsData = useAppStore((s) => s.activePageComments);
   const addPageComment = useAppStore((s) => s.addPageComment);
@@ -89,33 +96,72 @@ export function CommentsPanel() {
   const setMobileInspectorOpen = useAppStore((s) => s.setMobileInspectorOpen);
   const pushToast = useAppStore((s) => s.pushToast);
 
-  const [authorDraft, setAuthorDraft] = useState('');
-  const [quoteDraft, setQuoteDraft] = useState('');
-  const [bodyDraft, setBodyDraft] = useState('');
+  const activePageId = activePage?.id ?? null;
+  const pageDraftKey = `${vaultPath}\u0000${activePageId ?? ''}`;
+  const initialDraft = getPageCommentDraft(vaultPath, activePageId);
+
+  const [shownPageKey, setShownPageKey] = useState(pageDraftKey);
+  const [authorDraft, setAuthorDraft] = useState(() => initialDraft?.author ?? '');
+  const [quoteDraft, setQuoteDraft] = useState(() => initialDraft?.quote ?? '');
+  const [bodyDraft, setBodyDraft] = useState(() => initialDraft?.body ?? '');
   const [submitting, setSubmitting] = useState(false);
 
-  const [replyingToId, setReplyingToId] = useState<string | null>(null);
-  const [replyBodyDraft, setReplyBodyDraft] = useState('');
+  const [replyingToId, setReplyingToId] = useState<string | null>(
+    () => initialDraft?.replyingToId ?? null,
+  );
+  const [replyBodyDraft, setReplyBodyDraft] = useState(() => initialDraft?.replyBody ?? '');
   const [replySubmitting, setReplySubmitting] = useState(false);
 
   // The block the text was selected in ("Comment on selection"), until the comment is sent.
-  const [selectionTarget, setSelectionTarget] = useState<CommentTarget | null>(null);
+  const [selectionTarget, setSelectionTarget] = useState<CommentTarget | null>(
+    () => initialDraft?.selectionTarget ?? null,
+  );
   // "Comment on the whole page instead", said while one block's comments are shown.
-  const [filterTargetDismissed, setFilterTargetDismissed] = useState(false);
+  const [filterTargetDismissed, setFilterTargetDismissed] = useState(
+    () => initialDraft?.filterTargetDismissed ?? false,
+  );
+  const [draftRestored, setDraftRestored] = useState(() => hasNonEmptyCommentDraft(initialDraft));
 
-  const activePageId = activePage?.id ?? null;
   // The filter is one page's: another page shows all of its comments.
   const activeFilter =
     commentsBlockFilter && commentsBlockFilter.pageId === activePageId ? commentsBlockFilter : null;
   const filterBlockId = activeFilter?.blockId ?? null;
 
+  if (shownPageKey !== pageDraftKey) {
+    const saved = getPageCommentDraft(vaultPath, activePageId);
+    setShownPageKey(pageDraftKey);
+    setAuthorDraft(saved?.author ?? '');
+    setQuoteDraft(saved?.quote ?? '');
+    setBodyDraft(saved?.body ?? '');
+    setReplyingToId(saved?.replyingToId ?? null);
+    setReplyBodyDraft(saved?.replyBody ?? '');
+    setSelectionTarget(saved?.selectionTarget ?? null);
+    setFilterTargetDismissed(saved?.filterTargetDismissed ?? false);
+    setDraftRestored(hasNonEmptyCommentDraft(saved));
+  }
+
   useEffect(() => {
-    setBodyDraft('');
-    setQuoteDraft('');
-    setReplyingToId(null);
-    setReplyBodyDraft('');
-    setSelectionTarget(null);
-  }, [activePageId]);
+    if (!activePageId) return;
+    setPageCommentDraft(vaultPath, activePageId, {
+      author: authorDraft,
+      quote: quoteDraft,
+      body: bodyDraft,
+      selectionTarget,
+      filterTargetDismissed,
+      replyingToId,
+      replyBody: replyBodyDraft,
+    });
+  }, [
+    vaultPath,
+    activePageId,
+    authorDraft,
+    quoteDraft,
+    bodyDraft,
+    selectionTarget,
+    filterTargetDismissed,
+    replyingToId,
+    replyBodyDraft,
+  ]);
 
   useEffect(() => {
     setFilterTargetDismissed(false);
@@ -231,6 +277,16 @@ export function CommentsPanel() {
       setBodyDraft('');
       setQuoteDraft('');
       setSelectionTarget(null);
+      setDraftRestored(false);
+      setPageCommentDraft(vaultPath, activePage.id, {
+        author: authorDraft,
+        quote: '',
+        body: '',
+        selectionTarget: null,
+        filterTargetDismissed,
+        replyingToId,
+        replyBody: replyBodyDraft,
+      });
     } catch (err) {
       pushToast({
         id: `comment-add-err-${Date.now()}`,
@@ -262,6 +318,18 @@ export function CommentsPanel() {
       });
       setReplyBodyDraft('');
       setReplyingToId(null);
+      if (!bodyDraft.trim() && !quoteDraft.trim()) {
+        setDraftRestored(false);
+      }
+      setPageCommentDraft(vaultPath, activePage.id, {
+        author: authorDraft,
+        quote: quoteDraft,
+        body: bodyDraft,
+        selectionTarget,
+        filterTargetDismissed,
+        replyingToId: null,
+        replyBody: '',
+      });
     } catch (err) {
       pushToast({
         id: `comment-reply-err-${Date.now()}`,
@@ -342,6 +410,29 @@ export function CommentsPanel() {
         data-testid="comment-add-form"
         onSubmit={(e) => void handleAddRootComment(e)}
       >
+        {draftRestored && (bodyDraft.trim() || quoteDraft.trim() || replyBodyDraft.trim()) ? (
+          <div className="capture__draft-bar" data-testid="comment-draft-restored">
+            <span>{t('captureDraftRestored')}</span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-testid="comment-draft-clear"
+              onClick={() => {
+                setAuthorDraft('');
+                setQuoteDraft('');
+                setBodyDraft('');
+                setReplyingToId(null);
+                setReplyBodyDraft('');
+                setSelectionTarget(null);
+                setDraftRestored(false);
+                clearPageCommentDraft(vaultPath, activePage.id);
+              }}
+            >
+              {t('captureDraftClear')}
+            </Button>
+          </div>
+        ) : null}
         <input
           type="text"
           className="b-field comments-panel__input"

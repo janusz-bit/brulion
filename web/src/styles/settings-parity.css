@@ -591,6 +591,11 @@
   width: 100%;
 }
 
+:root[data-mobile-shell='true'] .sp-confirm .b-btn,
+:root[data-mobile-shell='true'] .capture__draft-bar .b-btn {
+  min-height: var(--brulion-touch-target);
+}
+
 :root[data-mobile-shell='true'] .settings-layout--mobile .sp-conflict__actions .b-btn,
 :root[data-mobile-shell='true'] .settings-layout--mobile .sp-confirm .b-btn {
   flex: 1;

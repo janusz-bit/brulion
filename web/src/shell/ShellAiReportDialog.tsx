@@ -4,6 +4,7 @@ import { Badge, Button, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { aiBuildReport, openExternalUrl, type AiBuildReportResultDto } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { DiscardConfirm, useDiscardConfirm } from './useDiscardConfirm';
 
 const REPORT_REASONS = [
   { id: 'offensive', labelKey: 'aiReportReasonOffensive' as const },
@@ -28,6 +29,20 @@ export function ShellAiReportDialog() {
   const [preview, setPreview] = useState<AiBuildReportResultDto | null>(null);
   const firstReasonRef = useRef<HTMLInputElement | null>(null);
 
+  const defaultIncludePrompt = Boolean(target?.promptText);
+  const isDirty =
+    Boolean(target) &&
+    (comment.trim().length > 0 ||
+      reason !== '' ||
+      includePrompt !== defaultIncludePrompt ||
+      !includeMeta);
+
+  const discard = useDiscardConfirm({
+    dirty: isDirty,
+    onDiscard: closeDialog,
+  });
+  const resetDiscard = discard.reset;
+
   useEffect(() => {
     if (!target) return;
     setReason('');
@@ -36,8 +51,9 @@ export function ShellAiReportDialog() {
     setIncludeMeta(true);
     setError(null);
     setCopied(false);
+    resetDiscard();
     requestAnimationFrame(() => firstReasonRef.current?.focus());
-  }, [target]);
+  }, [target, resetDiscard]);
 
   useEffect(() => {
     if (!target) return;
@@ -75,6 +91,7 @@ export function ShellAiReportDialog() {
     if (!validateReason() || !preview) return;
     try {
       await openExternalUrl(preview.githubUrl);
+      discard.reset();
       closeDialog();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -85,6 +102,7 @@ export function ShellAiReportDialog() {
     if (!validateReason() || !preview) return;
     try {
       await openExternalUrl(preview.mailtoUrl);
+      discard.reset();
       closeDialog();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -113,7 +131,8 @@ export function ShellAiReportDialog() {
   return (
     <Modal
       open={Boolean(target)}
-      onClose={closeDialog}
+      onClose={discard.requestClose}
+      onEscape={discard.handleEscape}
       ariaLabel={t('aiReportTitle')}
       className="ai-report"
     >
@@ -138,7 +157,7 @@ export function ShellAiReportDialog() {
             aria-label={t('close')}
             data-testid="ai-report-close"
             icon={<X size={16} />}
-            onClick={closeDialog}
+            onClick={discard.requestClose}
           />
         </header>
 
@@ -239,40 +258,51 @@ export function ShellAiReportDialog() {
         </div>
 
         <footer className="ai-report__actions">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            data-testid="ai-report-copy"
-            onClick={() => void handleCopyText()}
-          >
-            {copied ? (
-              <>
-                <Check size={13} aria-hidden="true" />
-                <span>{t('aiReportCopied')}</span>
-              </>
-            ) : (
-              t('aiReportCopy')
-            )}
-          </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            data-testid="ai-report-email"
-            onClick={() => void handleSendEmail()}
-          >
-            {t('aiReportSendEmail')}
-          </Button>
-          <Button
-            type="button"
-            variant="primary"
-            size="sm"
-            data-testid="ai-report-github"
-            onClick={() => void handleOpenGithub()}
-          >
-            {t('aiReportOpenGithub')}
-          </Button>
+          {discard.confirming ? (
+            <DiscardConfirm
+              discard={discard}
+              testId="ai-report-discard-confirm"
+              keepTestId="ai-report-discard-keep"
+              confirmTestId="ai-report-discard-btn"
+            />
+          ) : (
+            <>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-testid="ai-report-copy"
+                onClick={() => void handleCopyText()}
+              >
+                {copied ? (
+                  <>
+                    <Check size={13} aria-hidden="true" />
+                    <span>{t('aiReportCopied')}</span>
+                  </>
+                ) : (
+                  t('aiReportCopy')
+                )}
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                data-testid="ai-report-email"
+                onClick={() => void handleSendEmail()}
+              >
+                {t('aiReportSendEmail')}
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                data-testid="ai-report-github"
+                onClick={() => void handleOpenGithub()}
+              >
+                {t('aiReportOpenGithub')}
+              </Button>
+            </>
+          )}
         </footer>
       </div>
     </Modal>

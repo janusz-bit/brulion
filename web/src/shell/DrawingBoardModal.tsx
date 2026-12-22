@@ -29,6 +29,14 @@ import {
 import { useAppStore } from '@/store/appStore';
 import { resolveTokenColorForSvg } from '@/styles/theme';
 import { findVaultAttachment, resolveNoteAssetUrl } from './assetUrls';
+import {
+  clearDrawingBoardDraft,
+  getDrawingBoardDraft,
+  saveDrawingBoardDraft,
+  type DrawingBaselineSnapshot,
+  type DrawingBoardSessionDraft,
+} from './sessionDrafts';
+import { DiscardConfirm, useDiscardConfirm } from './useDiscardConfirm';
 import { useViewport } from './useViewport';
 import {
   buildPressureStrokePath,
@@ -62,6 +70,28 @@ const CANVAS_WIDTH = 800;
 const CANVAS_HEIGHT = 480;
 const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 8;
+const EMPTY_DRAWING_ELEMENTS: DrawingElementDto[] = [];
+
+function serializeBackdropKey(b: InkBackdrop | null): string {
+  return b ? JSON.stringify([b.path, b.page, b.opacity, b.visible]) : '';
+}
+
+function makeDrawingBaseline(
+  els: DrawingElementDto[],
+  paper: InkPaper,
+  paperSpacing: number,
+  backdrop: InkBackdrop | null,
+  darkBacking: boolean | null,
+): DrawingBaselineSnapshot {
+  return {
+    elements: els,
+    elementsJson: JSON.stringify(els),
+    paper,
+    paperSpacing,
+    backdropKey: serializeBackdropKey(backdrop),
+    darkBacking,
+  };
+}
 
 function normalizeLoadedOpacity(opacity: number | undefined, highlighter?: boolean): number {
   if (typeof opacity !== 'number' || !Number.isFinite(opacity)) {
@@ -418,11 +448,14 @@ export function DrawingBoardModal() {
   const [textDraft, setTextDraft] = useState('');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
-  const [dirty, setDirty] = useState(false);
+  const [draftRestored, setDraftRestored] = useState(false);
   const [importingPath, setImportingPath] = useState<string | null>(null);
 
-  const [history, setHistory] = useState<DrawingElementDto[][]>([[]]);
+  const [history, setHistory] = useState<DrawingElementDto[][]>([EMPTY_DRAWING_ELEMENTS]);
   const [historyIndex, setHistoryIndex] = useState(0);
+  const [baseline, setBaseline] = useState<DrawingBaselineSnapshot>(() =>
+    makeDrawingBaseline(EMPTY_DRAWING_ELEMENTS, 'blank', 24, null, null),
+  );
   const [draftElement, setDraftElement] = useState<DrawingElementDto | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [marquee, setMarquee] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
@@ -448,13 +481,47 @@ export function DrawingBoardModal() {
     | null
   >(null);
   const svgRef = useRef<SVGSVGElement>(null);
+  const darkToggledByHandRef = useRef(false);
+  const explicitDiscardRef = useRef(false);
+  const hydratedTargetKeyRef = useRef<string | null>(null);
 
-  const elements = history[historyIndex] ?? [];
+  const elements = history[historyIndex] ?? EMPTY_DRAWING_ELEMENTS;
+  const currentBackdropKey = useMemo(() => serializeBackdropKey(backdrop), [backdrop]);
+  const dirty = useMemo(() => {
+    if (textDraft.trim().length > 0) return true;
+    if (paper !== baseline.paper || paperSpacing !== baseline.paperSpacing) return true;
+    if (currentBackdropKey !== baseline.backdropKey) return true;
+    if (baseline.darkBacking !== null && darkBacking !== baseline.darkBacking) return true;
+    if (elements === baseline.elements) return false;
+    if (elements.length !== baseline.elements.length) return true;
+    return JSON.stringify(elements) !== baseline.elementsJson;
+  }, [
+    textDraft,
+    paper,
+    paperSpacing,
+    currentBackdropKey,
+    darkBacking,
+    baseline,
+    elements,
+  ]);
+
+  const performDiscardAndClose = useCallback(() => {
+    explicitDiscardRef.current = true;
+    clearDrawingBoardDraft(vaultPath, activeDrawingPath);
+    setDraftRestored(false);
+    closeDrawingBoard();
+  }, [vaultPath, activeDrawingPath, closeDrawingBoard]);
+
+  const discard = useDiscardConfirm({
+    dirty,
+    onDiscard: performDiscardAndClose,
+  });
+  const resetDiscard = discard.reset;
 
   const pushElements = useCallback((next: DrawingElementDto[]) => {
     setHistory((prev) => [...prev.slice(0, historyIndex + 1), next].slice(-100));
     setHistoryIndex((idx) => Math.min(idx + 1, 99));
-    setDirty(true);
+    setDraftRestored(false);
     setSaveError('');
   }, [historyIndex]);
 
@@ -490,15 +557,81 @@ export function DrawingBoardModal() {
   darkRef.current = dark;
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
+  const insertTargetPageIdRef = useRef(insertTargetPageId);
+  insertTargetPageIdRef.current = insertTargetPageId;
+
+  const liveDraftSnapshotRef = useRef<{
+    dirty: boolean;
+    vaultPath: string;
+    activeDrawingPath: string | null;
+    draft: DrawingBoardSessionDraft;
+  } | null>(null);
+
+  if (open) {
+    liveDraftSnapshotRef.current = {
+      dirty,
+      vaultPath,
+      activeDrawingPath,
+      draft: {
+        vaultPath,
+        activeDrawingPath,
+        insertTargetPageId,
+        insertIntoNote,
+        filePath,
+        format,
+        width,
+        height,
+        darkBacking,
+        paper,
+        paperSpacing,
+        backdrop,
+        history,
+        historyIndex,
+        baseline,
+        textDraft,
+        zoom,
+        pan,
+      },
+    };
+  }
+
+  const currentTargetKey = `${vaultPath}\u0000${activeDrawingPath ?? ''}`;
 
   useEffect(() => {
-    if (open) setInsertIntoNote(Boolean(insertTargetPageId));
-  }, [open, insertTargetPageId]);
+    if (!open || dirty) return;
+    if (hydratedTargetKeyRef.current !== currentTargetKey) return;
+    clearDrawingBoardDraft(vaultPath, activeDrawingPath);
+  }, [open, dirty, vaultPath, activeDrawingPath, currentTargetKey]);
+
+  // Preserve dirty work in memory when the store closes the board by itself (another overlay
+  // opens, a CLI/deep-link `navigate` runs, a notebook switches, or App Lock engages).
+  useEffect(() => {
+    if (!open) return;
+    explicitDiscardRef.current = false;
+    return () => {
+      const snap = liveDraftSnapshotRef.current;
+      const live = useAppStore.getState();
+      const storeClosedOrSwitched =
+        !live.drawingBoardOpen ||
+        live.vaultPath !== snap?.vaultPath ||
+        live.activeDrawingPath !== snap?.activeDrawingPath;
+      if (!explicitDiscardRef.current && snap && snap.dirty && storeClosedOrSwitched) {
+        saveDrawingBoardDraft(snap.vaultPath, snap.activeDrawingPath, snap.draft);
+      }
+      liveDraftSnapshotRef.current = null;
+    };
+  }, [open, vaultPath, activeDrawingPath]);
+
+  useEffect(() => {
+    if (open && !getDrawingBoardDraft(vaultPath, activeDrawingPath)) {
+      setInsertIntoNote(Boolean(insertTargetPageId));
+    }
+  }, [open, insertTargetPageId, vaultPath, activeDrawingPath]);
 
   // A pristine new board follows the app theme for its backing; anything drawn, loaded or
   // toggled by hand keeps its own backing.
   useEffect(() => {
-    if (!open || activeDrawingPath || dirtyRef.current) return;
+    if (!open || activeDrawingPath || dirtyRef.current || darkToggledByHandRef.current) return;
     setDarkBacking(dark);
   }, [dark, open, activeDrawingPath]);
 
@@ -510,37 +643,75 @@ export function DrawingBoardModal() {
     }
   }, [open]);
 
-  // Runs only on an open transition or an `activeDrawingPath` change, never on a theme flip.
+  // Runs only on an open transition, a vault switch, or an `activeDrawingPath` change, never on a theme flip.
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      hydratedTargetKeyRef.current = null;
+      return;
+    }
     let cancelled = false;
+    const targetKey = `${vaultPath}\u0000${activeDrawingPath ?? ''}`;
+    resetDiscard();
     setDraftElement(null);
     setSelectedIds([]);
     setMarquee(null);
     setLassoPoints(null);
-    setZoom(1);
-    setPan({ x: 0, y: 0 });
-    setDirty(false);
     setSaveError('');
     dragStartRef.current = null;
+
+    const stashed = getDrawingBoardDraft(vaultPath, activeDrawingPath);
+    if (stashed) {
+      darkToggledByHandRef.current = true;
+      setFilePath(stashed.filePath);
+      setFormat(stashed.format);
+      setWidth(stashed.width);
+      setHeight(stashed.height);
+      setDarkBacking(stashed.darkBacking);
+      setPaper(stashed.paper);
+      setPaperSpacing(stashed.paperSpacing);
+      setBackdrop(stashed.backdrop);
+      setHistory(stashed.history);
+      setHistoryIndex(stashed.historyIndex);
+      setBaseline(stashed.baseline);
+      setTextDraft(stashed.textDraft);
+      setZoom(stashed.zoom);
+      setPan(stashed.pan);
+      setInsertIntoNote(
+        insertTargetPageIdRef.current !== null ? stashed.insertIntoNote : false,
+      );
+      setDraftRestored(true);
+      hydratedTargetKeyRef.current = targetKey;
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    darkToggledByHandRef.current = false;
+    setDraftRestored(false);
+    setTextDraft('');
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+    const emptyBaseline = makeDrawingBaseline(EMPTY_DRAWING_ELEMENTS, 'blank', 24, null, null);
+    setBaseline(emptyBaseline);
+    hydratedTargetKeyRef.current = targetKey;
 
     if (activeDrawingPath) {
       setFilePath(activeDrawingPath);
       setFormat(activeDrawingPath.toLowerCase().includes('.excalidraw') ? 'excalidraw' : 'svg');
       // Clear the previous drawing at once so a slow read never shows (or saves over) it.
       setBackdrop(null);
-      setHistory([[]]);
+      setHistory([EMPTY_DRAWING_ELEMENTS]);
       setHistoryIndex(0);
       void readDrawing(activeDrawingPath).then((scene) => {
         if (cancelled || !scene) return;
-        setWidth(scene.width || CANVAS_WIDTH);
-        setHeight(scene.height || CANVAS_HEIGHT);
-        setDarkBacking(scene.darkBacking);
-        setPaper((scene.paperPattern as InkPaper) || 'blank');
-        setPaperSpacing(scene.paperSpacing || 24);
+        const loadedWidth = scene.width || CANVAS_WIDTH;
+        const loadedHeight = scene.height || CANVAS_HEIGHT;
+        const loadedPaper = (scene.paperPattern as InkPaper) || 'blank';
+        const loadedSpacing = scene.paperSpacing || 24;
+        let loadedBackdrop: InkBackdrop | null = null;
         if (scene.backdropPath) {
           const isPdf = scene.backdropPath.toLowerCase().endsWith('.pdf');
-          setBackdrop({
+          loadedBackdrop = {
             path: scene.backdropPath,
             url: '',
             kind: isPdf ? 'pdf' : 'image',
@@ -548,13 +719,26 @@ export function DrawingBoardModal() {
             pageCount: 1,
             opacity: scene.backdropOpacity ?? 0.5,
             visible: true,
-          });
-        } else {
-          setBackdrop(null);
+          };
         }
-        setHistory([normalizeLoadedElements(scene.elements)]);
+        const loadedElements = normalizeLoadedElements(scene.elements);
+        setWidth(loadedWidth);
+        setHeight(loadedHeight);
+        setDarkBacking(scene.darkBacking);
+        setPaper(loadedPaper);
+        setPaperSpacing(loadedSpacing);
+        setBackdrop(loadedBackdrop);
+        setHistory([loadedElements]);
         setHistoryIndex(0);
-        setDirty(false);
+        setBaseline(
+          makeDrawingBaseline(
+            loadedElements,
+            loadedPaper,
+            loadedSpacing,
+            loadedBackdrop,
+            scene.darkBacking,
+          ),
+        );
       }, () => {});
     } else {
       setFormat('svg');
@@ -565,13 +749,13 @@ export function DrawingBoardModal() {
       setPaper('blank');
       setPaperSpacing(24);
       setBackdrop(null);
-      setHistory([[]]);
+      setHistory([EMPTY_DRAWING_ELEMENTS]);
       setHistoryIndex(0);
     }
     return () => {
       cancelled = true;
     };
-  }, [open, activeDrawingPath, readDrawing]);
+  }, [open, vaultPath, activeDrawingPath, readDrawing, resetDiscard]);
 
   // Resolve a saved image backdrop (stored by path only) into a displayable URL: the vault
   // attachment's preview URL (browser/WASM), or the asset protocol URL on Tauri.
@@ -873,7 +1057,6 @@ export function DrawingBoardModal() {
         replaceCurrentElements(
           tr.snapshot.map((el) => (idSet.has(el.id) ? translateElement(el, dx, dy) : el)),
         );
-        setDirty(true);
       } else if (tr.kind === 'scale') {
         const dx = pt.x - tr.start.x;
         const dy = pt.y - tr.start.y;
@@ -898,7 +1081,6 @@ export function DrawingBoardModal() {
         replaceCurrentElements(
           tr.snapshot.map((el) => (idSet.has(el.id) ? scaleElementInBounds(el, ob, nextBox) : el)),
         );
-        setDirty(true);
       } else if (tr.kind === 'rotate') {
         const curAngle = Math.atan2(pt.y - tr.center.y, pt.x - tr.center.x);
         let deg = ((curAngle - tr.startAngle) * 180) / Math.PI;
@@ -908,7 +1090,6 @@ export function DrawingBoardModal() {
             idSet.has(el.id) ? { ...el, rotation: (el.rotation ?? 0) + deg } : el,
           ),
         );
-        setDirty(true);
       }
       return;
     }
@@ -1159,17 +1340,45 @@ export function DrawingBoardModal() {
   const handleLoadExistingSvg = async (path: string) => {
     const scene = await readDrawing(path);
     if (!scene) return;
+    const loadedPaper = (scene.paperPattern as InkPaper) || 'blank';
+    const loadedSpacing = scene.paperSpacing || 24;
+    let loadedBackdrop: InkBackdrop | null = null;
+    if (scene.backdropPath) {
+      const isPdf = scene.backdropPath.toLowerCase().endsWith('.pdf');
+      loadedBackdrop = {
+        path: scene.backdropPath,
+        url: '',
+        kind: isPdf ? 'pdf' : 'image',
+        page: scene.backdropPage || 1,
+        pageCount: 1,
+        opacity: scene.backdropOpacity ?? 0.5,
+        visible: true,
+      };
+    }
+    const loadedElements = normalizeLoadedElements(scene.elements);
     setFilePath(path);
     setFormat(path.toLowerCase().includes('.excalidraw') ? 'excalidraw' : 'svg');
     setWidth(scene.width || CANVAS_WIDTH);
     setHeight(scene.height || CANVAS_HEIGHT);
     setDarkBacking(scene.darkBacking);
-    setPaper((scene.paperPattern as InkPaper) || 'blank');
-    setPaperSpacing(scene.paperSpacing || 24);
-    setHistory([normalizeLoadedElements(scene.elements)]);
+    setPaper(loadedPaper);
+    setPaperSpacing(loadedSpacing);
+    setBackdrop(loadedBackdrop);
+    setHistory([loadedElements]);
     setHistoryIndex(0);
     setSelectedIds([]);
-    setDirty(false);
+    setTextDraft('');
+    setDraftRestored(false);
+    setBaseline(
+      makeDrawingBaseline(
+        loadedElements,
+        loadedPaper,
+        loadedSpacing,
+        loadedBackdrop,
+        scene.darkBacking,
+      ),
+    );
+    clearDrawingBoardDraft(vaultPath, activeDrawingPath);
   };
 
   const handleImportExcalidraw = async (sourcePath: string) => {
@@ -1180,13 +1389,24 @@ export function DrawingBoardModal() {
       setFilePath(res.path);
       const scene = await readDrawing(res.path);
       if (!scene) return;
+      const loadedPaper = (scene.paperPattern as InkPaper) || 'blank';
+      const loadedSpacing = scene.paperSpacing || 24;
+      const loadedElements = normalizeLoadedElements(scene.elements);
       setWidth(scene.width || CANVAS_WIDTH);
       setHeight(scene.height || CANVAS_HEIGHT);
       setDarkBacking(scene.darkBacking);
-      setHistory([normalizeLoadedElements(scene.elements)]);
+      setPaper(loadedPaper);
+      setPaperSpacing(loadedSpacing);
+      setBackdrop(null);
+      setHistory([loadedElements]);
       setHistoryIndex(0);
       setSelectedIds([]);
-      setDirty(false);
+      setTextDraft('');
+      setDraftRestored(false);
+      setBaseline(
+        makeDrawingBaseline(loadedElements, loadedPaper, loadedSpacing, null, scene.darkBacking),
+      );
+      clearDrawingBoardDraft(vaultPath, activeDrawingPath);
     } finally {
       setImportingPath(null);
     }
@@ -1207,7 +1427,7 @@ export function DrawingBoardModal() {
       opacity: 0.5,
       visible: true,
     });
-    setDirty(true);
+    setDraftRestored(false);
   };
 
   const handleSave = async () => {
@@ -1241,7 +1461,11 @@ export function DrawingBoardModal() {
       });
       if (res) {
         setFilePath(res.path);
-        setDirty(false);
+        setBaseline(makeDrawingBaseline(elements, paper, paperSpacing, backdrop, darkBacking));
+        setTextDraft('');
+        setDraftRestored(false);
+        resetDiscard();
+        clearDrawingBoardDraft(vaultPath, activeDrawingPath);
       }
     } catch (err) {
       setSaveError(t('drawingSaveFailed', { error: err instanceof Error ? err.message : '' }));
@@ -1339,9 +1563,16 @@ export function DrawingBoardModal() {
       return;
     }
     if (e.key === 'Escape') {
-      if (paperDialogOpen) setPaperDialogOpen(false);
-      else if (backdropDialogOpen) setBackdropDialogOpen(false);
-      else if (selectedIds.length > 0) setSelectedIds([]);
+      if (paperDialogOpen) {
+        e.preventDefault();
+        setPaperDialogOpen(false);
+      } else if (backdropDialogOpen) {
+        e.preventDefault();
+        setBackdropDialogOpen(false);
+      } else if (selectedIds.length > 0 && !discard.confirming) {
+        e.preventDefault();
+        setSelectedIds([]);
+      }
       return;
     }
     if (selectedIds.length > 0 && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
@@ -1373,7 +1604,22 @@ export function DrawingBoardModal() {
   return (
     <Modal
       open={open}
-      onClose={closeDrawingBoard}
+      onClose={discard.requestClose}
+      onEscape={() => {
+        if (discard.confirming) {
+          discard.keepEditing();
+          return true;
+        }
+        if (paperDialogOpen) {
+          setPaperDialogOpen(false);
+          return true;
+        }
+        if (backdropDialogOpen) {
+          setBackdropDialogOpen(false);
+          return true;
+        }
+        return discard.handleEscape();
+      }}
       ariaLabel={t('drawingBoardTitle')}
       className="b-modal--wide m10a-modal--stage"
     >
@@ -1387,6 +1633,11 @@ export function DrawingBoardModal() {
             {dirty ? (
               <Chip kind="reminder">
                 <span data-testid="drawing-unsaved-badge">{t('drawingUnsavedBadge')}</span>
+              </Chip>
+            ) : null}
+            {draftRestored && dirty ? (
+              <Chip kind="neutral">
+                <span data-testid="drawing-draft-restored">{t('captureDraftRestored')}</span>
               </Chip>
             ) : null}
           </div>
@@ -1655,7 +1906,10 @@ export function DrawingBoardModal() {
                       aria-label={t('drawingDarkBacking')}
                       title={t('drawingDarkBacking')}
                       data-testid="drawing-dark-backing-toggle"
-                      onClick={() => setDarkBacking((prev) => !prev)}
+                      onClick={() => {
+                        darkToggledByHandRef.current = true;
+                        setDarkBacking((prev) => !prev);
+                      }}
                     >
                       <Moon size={14} />
                       <span className="ink-dock__label">{t('drawingDarkBacking')}</span>
@@ -1671,7 +1925,7 @@ export function DrawingBoardModal() {
                   onChange={(patch) => {
                     if (patch.paper !== undefined) setPaper(patch.paper);
                     if (patch.spacing !== undefined) setPaperSpacing(patch.spacing);
-                    setDirty(true);
+                    setDraftRestored(false);
                   }}
                   onClose={() => setPaperDialogOpen(false)}
                 />
@@ -1684,11 +1938,11 @@ export function DrawingBoardModal() {
                   onPick={handlePickBackdrop}
                   onChange={(patch) => {
                     setBackdrop((prev) => (prev ? { ...prev, ...patch } : prev));
-                    setDirty(true);
+                    setDraftRestored(false);
                   }}
                   onClear={() => {
                     setBackdrop(null);
-                    setDirty(true);
+                    setDraftRestored(false);
                   }}
                   onClose={() => setBackdropDialogOpen(false)}
                 />
@@ -1730,7 +1984,11 @@ export function DrawingBoardModal() {
                       type="button"
                       className="drawing-library-chip"
                       data-testid={`drawing-load-svg-${idx}`}
-                      onClick={() => void handleLoadExistingSvg(item.path)}
+                      onClick={() =>
+                        discard.guardAction(() => {
+                          void handleLoadExistingSvg(item.path);
+                        })
+                      }
                     >
                       <FileCode2 size={12} aria-hidden="true" />
                       <span>{item.name}</span>
@@ -1751,7 +2009,11 @@ export function DrawingBoardModal() {
                       className="drawing-library-chip drawing-library-chip--accent"
                       disabled={importingPath === item.path}
                       data-testid={`drawing-import-excalidraw-${idx}`}
-                      onClick={() => void handleImportExcalidraw(item.path)}
+                      onClick={() =>
+                        discard.guardAction(() => {
+                          void handleImportExcalidraw(item.path);
+                        })
+                      }
                     >
                       <Download size={12} aria-hidden="true" />
                       <span>{item.name}</span>
@@ -1796,22 +2058,38 @@ export function DrawingBoardModal() {
             ) : null}
           </div>
 
-          <div className="drawing-board__footer-actions">
-            <Button type="button" variant="ghost" size="sm" onClick={closeDrawingBoard}>
-              {t('close')}
-            </Button>
-            <Button
-              type="button"
-              variant="primary"
-              size="sm"
-              loading={saving}
-              icon={<Save size={14} />}
-              data-testid="drawing-save-btn"
-              onClick={() => void handleSave()}
-            >
-              {t('drawingSaveButton')}
-            </Button>
-          </div>
+          {discard.confirming ? (
+            <DiscardConfirm
+              discard={discard}
+              testId="drawing-discard-confirm"
+              keepTestId="drawing-discard-keep"
+              confirmTestId="drawing-discard-btn"
+              className="drawing-board__footer-actions"
+            />
+          ) : (
+            <div className="drawing-board__footer-actions">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-testid="drawing-close-btn"
+                onClick={discard.requestClose}
+              >
+                {t('close')}
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                loading={saving}
+                icon={<Save size={14} />}
+                data-testid="drawing-save-btn"
+                onClick={() => void handleSave()}
+              >
+                {t('drawingSaveButton')}
+              </Button>
+            </div>
+          )}
         </div>
       </div>
     </Modal>

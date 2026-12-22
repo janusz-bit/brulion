@@ -7,6 +7,11 @@ import { createNewPage as createNewPageRpc } from '@/rpc/createNewPage';
 import { createLatestWins, type LatestTicket } from '@/utils/latestWins';
 import { findVaultAttachment } from '@/shell/assetUrls';
 import { flushActiveEdits, settleWithin } from '@/shell/draftFlush';
+import {
+  clearAllSessionDrafts,
+  getLastInterruptedDrawingDraft,
+  renamePageCommentDraft,
+} from '@/shell/sessionDrafts';
 import { slugifyHeading } from '@/shell/OfmBlocks';
 import {
   canonicalExtensionId,
@@ -2625,10 +2630,20 @@ function locksEveryEncryptedNote(_pageId: string, encrypted: boolean): boolean {
   return encrypted;
 }
 
+let suspendedDrawingBoard: {
+  vaultPath: string;
+  activeDrawingPath: string | null;
+  drawingInsertTargetPageId: string | null;
+} | null = null;
+
 function createVaultScopedResetState() {
   // The list below is emptied: an answer still on its way is for the notebook that is left.
   macrosGuard.invalidate();
+  suspendedDrawingBoard = null;
   return {
+    drawingBoardOpen: false,
+    activeDrawingPath: null as string | null,
+    drawingInsertTargetPageId: null as string | null,
     activePageId: null as string | null,
     activeFilePath: null as string | null,
     activeUrl: null as string | null,
@@ -4133,6 +4148,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     clearAllToastTimers();
     cancelScrollToFragment();
     recentToastSignatures.clear();
+    clearAllSessionDrafts();
+    suspendedDrawingBoard = null;
     unsubscribe?.();
     nativeCleanup?.();
     client?.dispose();
@@ -5046,6 +5063,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return;
     const updated = await client.call('page.rename', { pageId, title });
+    if (updated.id !== pageId) {
+      renamePageCommentDraft(get().vaultPath, pageId, updated.id);
+    }
     set((state) => ({
       // In the same update as the page's new id, so the views that show it see both at once.
       lastPageRename:
@@ -5810,6 +5830,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
     if (commandId === 'lock-vault') {
+      const s = get();
+      if (s.drawingBoardOpen) {
+        suspendedDrawingBoard = {
+          vaultPath: s.vaultPath,
+          activeDrawingPath: s.activeDrawingPath,
+          drawingInsertTargetPageId: s.drawingInsertTargetPageId,
+        };
+      }
       set({
         paletteOpen: false,
         switcherOpen: false,
@@ -8437,23 +8465,34 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return;
     const res = await client.call('lock.lock', {});
-    set((state) => ({
-      ...scrubLockedNotes(state, locksEveryEncryptedNote, true, 0),
-      lockStatus: { ...state.lockStatus, locked: res.locked, keyringCount: 0 },
-      paletteOpen: false,
-      switcherOpen: false,
-      shortcutsOpen: false,
-      componentGalleryOpen: false,
-      conflictModalOpen: false,
-      vaultSwitcherOpen: false,
-      globalReplaceOpen: false,
-      notificationsOpen: false,
-      maintenanceModalOpen: false,
-      templatePickerOpen: false,
-      appLockModalOpen: false,
-      mobileDrawerOpen: false,
-      mobileInspectorOpen: false,
-    }));
+    set((state) => {
+      if (res.locked && state.drawingBoardOpen && !suspendedDrawingBoard) {
+        suspendedDrawingBoard = {
+          vaultPath: state.vaultPath,
+          activeDrawingPath: state.activeDrawingPath,
+          drawingInsertTargetPageId: state.drawingInsertTargetPageId,
+        };
+      }
+      return {
+        ...scrubLockedNotes(state, locksEveryEncryptedNote, true, 0),
+        lockStatus: { ...state.lockStatus, locked: res.locked, keyringCount: 0 },
+        paletteOpen: false,
+        switcherOpen: false,
+        shortcutsOpen: false,
+        componentGalleryOpen: false,
+        conflictModalOpen: false,
+        vaultSwitcherOpen: false,
+        globalReplaceOpen: false,
+        notificationsOpen: false,
+        maintenanceModalOpen: false,
+        templatePickerOpen: false,
+        appLockModalOpen: false,
+        themePagesModalOpen: false,
+        drawingBoardOpen: res.locked ? false : state.drawingBoardOpen,
+        mobileDrawerOpen: false,
+        mobileInspectorOpen: false,
+      };
+    });
   },
 
   unlockVault: async (passphrase, options) => {
@@ -8466,8 +8505,24 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...(options?.biometricVerified ? { biometricVerified: true } : {}),
     });
     const status = await client.call('lock.status', {}).catch(() => null);
-    if (status) {
-      set({ lockStatus: status });
+    const resume =
+      res.unlocked && suspendedDrawingBoard && suspendedDrawingBoard.vaultPath === get().vaultPath
+        ? suspendedDrawingBoard
+        : null;
+    if (res.unlocked) {
+      suspendedDrawingBoard = null;
+    }
+    if (status || resume) {
+      set((state) => ({
+        ...(status ? { lockStatus: status } : {}),
+        ...(resume
+          ? {
+              drawingBoardOpen: true,
+              activeDrawingPath: resume.activeDrawingPath,
+              drawingInsertTargetPageId: resume.drawingInsertTargetPageId ?? state.activePageId,
+            }
+          : {}),
+      }));
     }
     return res;
   },
@@ -8491,15 +8546,25 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       const prevLocked = get().lockStatus.locked;
       const status = await client.call('lock.activity', { event });
-      set((state) => ({
-        lockStatus: status,
-        ...(status.locked && !prevLocked
-          ? {
-              ...scrubLockedNotes(state, locksEveryEncryptedNote, true, 0),
-              appLockModalOpen: false,
-            }
-          : {}),
-      }));
+      set((state) => {
+        if (status.locked && !prevLocked && state.drawingBoardOpen) {
+          suspendedDrawingBoard = {
+            vaultPath: state.vaultPath,
+            activeDrawingPath: state.activeDrawingPath,
+            drawingInsertTargetPageId: state.drawingInsertTargetPageId,
+          };
+        }
+        return {
+          lockStatus: status,
+          ...(status.locked && !prevLocked
+            ? {
+                ...scrubLockedNotes(state, locksEveryEncryptedNote, true, 0),
+                appLockModalOpen: false,
+                drawingBoardOpen: false,
+              }
+            : {}),
+        };
+      });
     } catch {
       // Best-effort idle/background activity reporting; never interrupt user input.
     }
@@ -9444,10 +9509,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   openDrawingBoard: (options) => {
+    suspendedDrawingBoard = null;
+    const interrupted =
+      options?.path === undefined ? getLastInterruptedDrawingDraft(get().vaultPath) : null;
     set((s) => ({
       drawingBoardOpen: true,
-      activeDrawingPath: options?.path ?? null,
-      drawingInsertTargetPageId: options?.insertIntoPageId ?? s.activePageId,
+      activeDrawingPath: options?.path ?? interrupted?.activeDrawingPath ?? null,
+      drawingInsertTargetPageId:
+        options?.insertIntoPageId ?? interrupted?.insertTargetPageId ?? s.activePageId,
       paletteOpen: false,
       switcherOpen: false,
       shortcutsOpen: false,
@@ -9464,12 +9533,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     void get().loadDrawings();
   },
 
-  closeDrawingBoard: () =>
+  closeDrawingBoard: () => {
+    suspendedDrawingBoard = null;
     set({
       drawingBoardOpen: false,
       activeDrawingPath: null,
       drawingInsertTargetPageId: null,
-    }),
+    });
+  },
 
   openScanView: (options) =>
     set((s) => ({

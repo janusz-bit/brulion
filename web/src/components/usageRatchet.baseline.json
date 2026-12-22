@@ -792,7 +792,7 @@
       "fieldClasses": 4
     },
     "views/CalendarAddDialog.tsx": {
-      "buttons": 3,
+      "buttons": 2,
       "dialogs": 0,
       "menus": 0,
       "listboxes": 0,
