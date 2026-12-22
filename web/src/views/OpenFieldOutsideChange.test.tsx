@@ -327,7 +327,10 @@ describe('the front matter of an encrypted note', () => {
       fireEvent.change(editor(), { target: { value: 'pin: 3333' } });
       await act(async () => state().lockVault());
       expect(isOnPage('3333')).toBe(false);
-      await act(async () => void (await state().unlockVault('')));
+      await act(async () => {
+        // (The mock shell's own PIN.)
+        expect((await state().unlockVault('brulion')).unlocked).toBe(true);
+      });
       expect(isOnPage('3333')).toBe(false);
       await unlockNote(id);
       expect(state().activePage!.content).toBe(plain('pin: 3333'));
