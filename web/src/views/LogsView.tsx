@@ -397,6 +397,7 @@ export function LogsView({ compact = false }: { compact?: boolean }) {
               title={t('logsFiltersToggle')}
               aria-expanded={filtersOpen}
               aria-controls="logs-filters"
+              aria-describedby={isFiltered ? 'logs-count' : undefined}
               data-testid="logs-filters-toggle"
               data-active={isFiltered ? 'true' : 'false'}
               icon={<SlidersHorizontal size={16} />}
@@ -590,7 +591,8 @@ export function LogsView({ compact = false }: { compact?: boolean }) {
           </div>
         </div>
 
-        <div className="logs-filters" id="logs-filters">
+        {/* Used means open: a phone's keyboard makes the window low under the search field. */}
+        <div className="logs-filters" id="logs-filters" onFocus={() => setFiltersOpen(true)}>
           <div className="logs-filters__cats" role="group" aria-label={t('logsCategoryAria')}>
             {CATEGORY_IDS.map((cat) => {
               const count = categoryCounts[cat] ?? 0;
@@ -781,7 +783,7 @@ export function LogsView({ compact = false }: { compact?: boolean }) {
         ) : null}
 
         <div className="logs-footer">
-          <div role="status" aria-live="polite" data-testid="logs-count">
+          <div id="logs-count" role="status" aria-live="polite" data-testid="logs-count">
             <span className="voice-meta">
               {tp('logsCountLine', snapshot?.totalCount ?? allEntries.length, { shown: filteredEntries.length })}
             </span>

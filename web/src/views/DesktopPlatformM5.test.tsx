@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import {
@@ -218,11 +218,21 @@ describe('Milestone 5 — Desktop Platform, Windows, Diagnostics & Onboarding', 
     fireEvent.click(toggle);
     expect(modal).toHaveAttribute('data-filters-open', 'false');
     expect(toggle).toHaveAttribute('data-active', 'true');
+    expect(toggle).toHaveAccessibleDescription(screen.getByTestId('logs-count').textContent!);
+
+    // Used in a tall window, they stay when a phone's keyboard makes it low, and one press folds them.
+    const search = modal.querySelector<HTMLInputElement>('.logs-filters__search input')!;
+    act(() => search.focus());
+    expect(modal).toHaveAttribute('data-filters-open', 'true');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(toggle);
+    expect(modal).toHaveAttribute('data-filters-open', 'false');
+    act(() => toggle.focus());
 
     // "/" in the list goes to the search field, so it unfolds the filters first.
     fireEvent.keyDown(screen.getByTestId('logs-list'), { key: '/' });
     expect(modal).toHaveAttribute('data-filters-open', 'true');
-    expect(modal.querySelector('.logs-filters__search input')).toHaveFocus();
+    expect(search).toHaveFocus();
   });
 
   it('filters, searches, expands and clears entries in LogsView', async () => {

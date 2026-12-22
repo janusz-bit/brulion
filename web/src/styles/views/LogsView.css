@@ -262,11 +262,11 @@ button.logs-row__main:hover {
   .logs-filters-toggle {
     display: inline-flex;
   }
-  /* Not while one of them is used: a phone's keyboard makes the window low under the search field. */
-  .logs-modal[data-filters-open='false'] .logs-filters:not(:focus-within) {
+  .logs-modal[data-filters-open='false'] .logs-filters {
     display: none;
   }
-  .b-modal--logs {
+  /* Only the phone's shell: a desktop dialog starts 10vh down. */
+  :root[data-mobile-shell='true'] .b-modal--logs {
     height: min(94vh, 760px);
   }
   /* One line per entry, so that four of them fit; the whole text is in the expanded entry. */

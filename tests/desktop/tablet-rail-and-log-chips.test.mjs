@@ -68,7 +68,7 @@ test('tablet rail at 820 px: the sync button\'s long text breaks at a hyphen whe
     await app.click({ objectName: 'sync-local-folder-input' });
     await app.type(target);
     await app.click({ text: 'Zapisz konfigurację', type: 'button', exact: true });
-    await app.idle();
+    await app.waitFor({ text: 'Zapisano konfigurację synchronizacji' });
     await app.click({ text: 'Synchronizuj teraz', type: 'button', exact: true });
     await app.idle();
     await app.control.call('navigate', { route: 'journal' });
@@ -98,11 +98,11 @@ const LOW_WINDOW = 520;
 /** What a landscape phone's log must keep: rows you can read, with the filters folded. */
 const MIN_ROWS = 4;
 
-test('log window: every category chip is inside the window at 1200×800, 820, 412 and 844×390', async () => {
+test('log window: every category chip is inside the window at 1200×800, 820, 412, 844×390 and 1200×480', async () => {
   let app = await session.app();
   // A runner's display may be smaller than the size asked for (a CI Mac's is 1024 px wide): what is
   // measured is the window the app reports, never the number in the argument.
-  for (const size of ['1200x800', '820x900', '412x915', '844x390']) {
+  for (const size of ['1200x800', '820x900', '412x915', '844x390', '1200x480']) {
     app = await session.restart(['--size', size]);
     const { window: win } = await app.state();
     const low = win.height <= LOW_WINDOW;
@@ -112,9 +112,15 @@ test('log window: every category chip is inside the window at 1200×800, 820, 41
       await app.waitFor({ objectName: 'logs-modal' });
       const where = `${size} (${win.width}×${win.height}) ${language}`;
       const [modal] = await app.find({ objectName: 'logs-modal' });
+      assert.ok(
+        modal.geometry.y >= 0 && modal.geometry.y + modal.geometry.height <= win.height,
+        `${where}: the log (${JSON.stringify(modal.geometry)}) goes past the window`,
+      );
 
       if (low) {
         // Folded: the log keeps its rows, and the button says where the filters went.
+        await app.waitFor({ objectName: 'logs-row' });
+        await app.idle();
         const [list] = await app.find({ objectName: 'logs-list' });
         const rows = (await app.find({ objectName: 'logs-row', limit: 60 })).filter(
           (r) =>
