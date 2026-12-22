@@ -148,6 +148,8 @@ function createClient() {
     held: false,
     waiting: [] as Array<() => void>,
     before: null as null | ((method: string, command?: string) => Promise<void> | void),
+    /** Calls that are not answered yet. */
+    inFlight: 0,
   };
   const release = () => {
     gate.held = false;
@@ -155,23 +157,32 @@ function createClient() {
   };
   const base = createMockTransport({ language: 'pl' });
   const vim = createFakeVim();
+  const answerTo = async <M extends RpcMethodName>(
+    method: M,
+    params: RpcParams<M>,
+  ): Promise<RpcResult<M>> => {
+    if (method === 'vim.feed') {
+      feeds.push(params as VimFeedParams);
+      const answer = vim.feed(params as VimFeedParams) as RpcResult<M>;
+      await gate.before?.(method);
+      if (gate.held) await new Promise<void>((go) => gate.waiting.push(go));
+      return answer;
+    }
+    if (method === 'vim.reset') vim.reset((params as RpcParams<'vim.reset'>).mode);
+    if (method === 'editor.command') {
+      const { command } = params as RpcParams<'editor.command'>;
+      commands.push(command as Record<string, unknown>);
+      await gate.before?.(method, command.type);
+    }
+    return base.call(method, params);
+  };
   const transport: RpcTransport = {
     kind: 'mock',
-    async call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
-      if (method === 'vim.feed') {
-        feeds.push(params as VimFeedParams);
-        const answer = vim.feed(params as VimFeedParams) as RpcResult<M>;
-        await gate.before?.(method);
-        if (gate.held) await new Promise<void>((go) => gate.waiting.push(go));
-        return answer;
-      }
-      if (method === 'vim.reset') vim.reset((params as RpcParams<'vim.reset'>).mode);
-      if (method === 'editor.command') {
-        const { command } = params as RpcParams<'editor.command'>;
-        commands.push(command as Record<string, unknown>);
-        await gate.before?.(method, command.type);
-      }
-      return base.call(method, params);
+    call(method, params) {
+      gate.inFlight += 1;
+      return answerTo(method, params).finally(() => {
+        gate.inFlight -= 1;
+      });
     },
     subscribe: (listener) => base.subscribe(listener),
   };
@@ -188,6 +199,19 @@ function TitledOutliner({ hideTitle }: { hideTitle: boolean }) {
       pageId={page?.id ?? PAGE}
       pageTitle={TITLE}
       blocks={blocks}
+      resolveAssetUrl={(target) => `/${target}`}
+    />
+  );
+}
+
+/** The page of the split pane, in an outliner of its own. */
+function SplitOutliner() {
+  const page = useAppStore((s) => s.splitPage)!;
+  return (
+    <BlockOutliner
+      pageId={page.id}
+      pageTitle={page.title}
+      blocks={page.blocks}
       resolveAssetUrl={(target) => `/${target}`}
     />
   );
@@ -217,7 +241,9 @@ describe('Vim keys in the outliner when the title heading is hidden', () => {
     useAppStore.setState({ vimModeEnabled: true, vimMode: 'normal' });
     const view = render(<TitledOutliner hideTitle={hideTitle} />);
     commands.length = 0;
-    return { container: view.container, commands, feeds, gate, release };
+    /** Everything asked so far is answered. */
+    const answered = () => waitFor(() => expect(gate.inFlight).toBe(0));
+    return { container: view.container, commands, feeds, gate, release, answered };
   }
 
   const field = (container: HTMLElement, blockId: string) =>
@@ -249,9 +275,6 @@ describe('Vim keys in the outliner when the title heading is hidden', () => {
     const id = el?.getAttribute('data-block-input') ?? null;
     return { id, el, index: stored().findIndex((b) => b.id === id), inContainer: !!el && container.contains(el) };
   }
-
-  /** Time for the last key to be done (its answer, the caret in its block). */
-  const wait = (ms: number) => act(() => new Promise<void>((done) => setTimeout(done, ms)));
 
   const NOTE = `# ${TITLE}\n\n- Wiersz A\n- Wiersz B\n- Wiersz C`;
 
@@ -326,10 +349,10 @@ describe('Vim keys in the outliner when the title heading is hidden', () => {
 
   describe('keys pressed before the engine has answered', () => {
     it('read with the mode `o` left, never the mode before it: what is typed at once goes into the new block', async () => {
-      const { container, feeds, gate, release, commands } = await mount(NOTE);
+      const { container, feeds, gate, release, commands, answered } = await mount(NOTE);
       const b = await edit(container, 'Wiersz B');
       await press(b, ['Escape']);
-      await wait(30);
+      await answered();
       feeds.length = 0;
       gate.held = true;
       // `o` is on its way; the person types on: `dd` and `x` would be commands in Normal mode.
@@ -337,7 +360,7 @@ describe('Vim keys in the outliner when the title heading is hidden', () => {
         fireEvent.keyDown(b, { key: 'o' });
         for (const key of ['d', 'd', 'x', 'ż']) fireEvent.keyDown(b, { key });
       });
-      expect(feeds.map((f) => f.key)).toEqual(['o']);
+      await waitFor(() => expect(feeds.map((f) => f.key)).toEqual(['o']));
       // Nothing was typed into the old block either.
       expect(b.value).toBe('Wiersz B');
       await act(async () => {
@@ -367,7 +390,7 @@ describe('Vim keys in the outliner when the title heading is hidden', () => {
       const mounted = await mount(NOTE);
       const b = await edit(mounted.container, 'Wiersz B');
       await press(b, ['Escape']);
-      await wait(30);
+      await mounted.answered();
       mounted.feeds.length = 0;
       mounted.commands.length = 0;
       mounted.gate.held = true;
@@ -375,9 +398,10 @@ describe('Vim keys in the outliner when the title heading is hidden', () => {
         fireEvent.keyDown(b, { key: 'o' });
         for (const key of keys) fireEvent.keyDown(b, key);
       });
+      await waitFor(() => expect(mounted.feeds.map((f) => f.key)).toEqual(['o']));
       const release = async () => {
         await act(async () => mounted.release());
-        await wait(30);
+        await mounted.answered();
       };
       return { ...mounted, b, release };
     }
@@ -398,10 +422,10 @@ describe('Vim keys in the outliner when the title heading is hidden', () => {
     }
 
     it('the engine fails: the keys after it are dropped, and the block gives the keyboard up', async () => {
-      const { container, feeds, gate } = await mount(NOTE);
+      const { container, feeds, gate, answered } = await mount(NOTE);
       const b = await edit(container, 'Wiersz B');
       await press(b, ['Escape']);
-      await wait(30);
+      await answered();
       feeds.length = 0;
       gate.before = async (method) => {
         if (method === 'vim.feed') throw new Error('zerwane połączenie');
@@ -409,24 +433,41 @@ describe('Vim keys in the outliner when the title heading is hidden', () => {
       act(() => {
         for (const key of ['o', 'd', 'd']) fireEvent.keyDown(b, { key });
       });
-      await wait(30);
+      await waitFor(() => expect(document.activeElement).toBe(document.body));
       gate.before = null;
       await expectNowhere(container, feeds);
     });
 
     it('the engine never answers: the same after five seconds, and an answer that comes later changes nothing', async () => {
-      const { container, feeds, release } = await heldO(letters('dd'));
-      await waitFor(() => expect(document.activeElement).toBe(document.body), { timeout: 8000 });
-      await release();
+      const { container, feeds, gate, release, answered } = await mount(NOTE);
+      const b = await edit(container, 'Wiersz B');
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        fireEvent.keyDown(b, { key: 'Escape' });
+        await act(() => vi.advanceTimersByTimeAsync(100));
+        feeds.length = 0;
+        gate.held = true;
+        act(() => {
+          for (const key of ['o', 'd', 'd']) fireEvent.keyDown(b, { key });
+        });
+        await act(() => vi.advanceTimersByTimeAsync(4_900));
+        expect(b).toHaveFocus();
+        await act(() => vi.advanceTimersByTimeAsync(200));
+        expect(document.body).toHaveFocus();
+      } finally {
+        vi.useRealTimers();
+      }
+      await act(async () => release());
+      await answered();
       expect(mode()).toBe('normal');
       await expectNowhere(container, feeds);
-    }, 15_000);
+    });
 
     it('the block cannot be opened: nothing typed for it lands in the old one', async () => {
-      const { container, feeds, gate } = await mount(NOTE);
+      const { container, feeds, gate, answered } = await mount(NOTE);
       const b = await edit(container, 'Wiersz B');
       await press(b, ['Escape']);
-      await wait(30);
+      await answered();
       feeds.length = 0;
       gate.before = async (_, command) => {
         if (command === 'insertBlockAfter') throw new Error('dysk pełny');
@@ -434,7 +475,7 @@ describe('Vim keys in the outliner when the title heading is hidden', () => {
       act(() => {
         for (const key of ['o', 'd', 'd']) fireEvent.keyDown(b, { key });
       });
-      await wait(30);
+      await waitFor(() => expect(document.activeElement).toBe(document.body));
       gate.before = null;
       expect(useAppStore.getState().toasts.map((t) => t.message)).toContain('dysk pełny');
       await expectNowhere(container, feeds);
@@ -451,9 +492,9 @@ describe('Vim keys in the outliner when the title heading is hidden', () => {
       await userEvent.keyboard('dd');
       expect(c).toHaveValue('Wiersz C');
       await release();
+      await waitFor(() => expect(c).toHaveValue('Wiersz Cdd'));
       expect(mode()).toBe('insert');
       expect(c).toHaveFocus();
-      expect(c).toHaveValue('Wiersz Cdd');
       await userEvent.keyboard('x');
       expect(c).toHaveValue('Wiersz Cddx');
       expect(feeds.map((f) => f.key)).toEqual(['o']);
@@ -462,10 +503,11 @@ describe('Vim keys in the outliner when the title heading is hidden', () => {
     });
 
     it('typing that cannot be saved when the block gives the keyboard up is said', async () => {
-      const { container, gate } = await mount(NOTE);
+      const { container, gate, answered } = await mount(NOTE);
       const b = await edit(container, 'Wiersz B');
       await press(b, ['Escape', 'i']);
-      await wait(30);
+      await waitFor(() => expect(mode()).toBe('insert'));
+      await answered();
       fireEvent.change(b, { target: { value: 'Wiersz B i dalej', selectionStart: 16 } });
       gate.before = async (_, command) => {
         if (command === 'updateBlock') throw new Error('dysk pełny');
@@ -480,20 +522,48 @@ describe('Vim keys in the outliner when the title heading is hidden', () => {
       const { container, feeds } = await mount(NOTE);
       const b = await edit(container, 'Wiersz B');
       await press(b, ['Escape', 'd']);
-      await wait(30);
-      expect(useAppStore.getState().vimCommandBuffer).toBe('d');
+      await waitFor(() => expect(useAppStore.getState().vimCommandBuffer).toBe('d'));
       const row = container.querySelector<HTMLElement>(`[data-block-id="${stored()[3]!.id}"]`)!;
       await userEvent.click(row.querySelector<HTMLElement>('.block-content')!);
       await press(document.activeElement as HTMLElement, ['d']);
-      await wait(30);
-      expect(feeds.at(-1)).toMatchObject({ key: 'd', line: 2 });
+      await waitFor(() => expect(feeds.at(-1)).toMatchObject({ key: 'd', line: 2 }));
+      await waitFor(() => expect(useAppStore.getState().vimCommandBuffer).toBe('d'));
       expect(texts()).toEqual(ALL);
       await press(document.activeElement as HTMLElement, ['d']);
       await waitFor(() => expect(texts()).toEqual(ALL.slice(0, 3)));
     });
 
+    it('another outliner asks the same engine: `d` in one, a click, `d` in the other deletes nothing', async () => {
+      const { gate, feeds, release, answered } = await mount(NOTE);
+      await act(() => useAppStore.getState().openInSplitPane('page-tauri'));
+      const split = render(<SplitOutliner />).container;
+      const first = split.querySelector<HTMLElement>('[data-block-id]')!;
+      const blocks = () => useAppStore.getState().splitPage!.blocks.map((block) => block.id);
+      const before = blocks();
+      gate.held = true;
+      const b = await edit(document.body, 'Wiersz B');
+      act(() => {
+        fireEvent.keyDown(b, { key: 'd' });
+      });
+      await userEvent.click(first.querySelector<HTMLElement>('.block-content')!);
+      const other = field(split, first.dataset.blockId!)!;
+      await waitFor(() => expect(other).toHaveFocus());
+      act(() => {
+        fireEvent.keyDown(other, { key: 'd' });
+      });
+      // The answer to the first `d` is awaited, whoever asked for it.
+      expect(feeds.map((f) => f.key)).toEqual(['d']);
+      await act(async () => release());
+      await waitFor(() => expect(feeds.map((f) => f.key)).toEqual(['d', 'd']));
+      await answered();
+      expect(useAppStore.getState().vimCommandBuffer).toBe('d');
+      expect(blocks()).toEqual(before);
+      expect(texts()).toEqual(ALL);
+    });
+
     it.each<[string, () => Promise<unknown> | void]>([
       ['another page', () => act(() => useAppStore.getState().openPage('page-tauri'))],
+      ['another notebook with a page of the same id', () => act(() => useAppStore.setState({ vaultPath: '/inny' }))],
       [
         'the lock',
         () =>
@@ -569,10 +639,11 @@ describe('Vim keys in the outliner when the title heading is hidden', () => {
       ['Esc after typing', ['Escape']],
       ['`x` with typing not saved yet', ['x']],
     ])('%s: the block shows the synced text, the typing is beside it, the caret goes there', async (_, keys) => {
-      const { container, commands } = await mount(NOTE);
+      const { container, commands, answered } = await mount(NOTE);
       const b = await edit(container, 'Wiersz B');
       await press(b, ['Escape', 'i']);
-      await wait(30);
+      await waitFor(() => expect(useAppStore.getState().vimMode).toBe('insert'));
+      await answered();
       fireEvent.change(b, { target: { value: 'Moje pisanie', selectionStart: 12 } });
       const id = stored()[2]!.id;
       await act(() => sync(id, 'Z synchronizacji'));
@@ -725,10 +796,10 @@ describe('Vim keys in the outliner when the title heading is hidden', () => {
       return keys;
     }
 
-    /** Until nothing is on its way: no call in twelve turns (React draws at the end of each). */
-    async function settled(gate: { before: unknown }, calls: () => number) {
+    /** Until nothing is on its way: no call in some turns (React draws at the end of each). */
+    async function settled(gate: { before: unknown }, calls: () => number, turns = 12) {
       gate.before = null;
-      for (let quiet = 0, seen = calls(); quiet < 12; quiet += 1) {
+      for (let quiet = 0, seen = calls(); quiet < turns; quiet += 1) {
         await turn(10);
         if (seen !== calls()) quiet = 0;
         seen = calls();
@@ -746,7 +817,7 @@ describe('Vim keys in the outliner when the title heading is hidden', () => {
         if (fast) gate.before = () => new Promise((done) => setTimeout(done, next() * 12));
         for (const key of keys) {
           await strike(key);
-          if (!fast) await turn(20);
+          if (!fast) await settled(gate, () => feeds.length + commands.length, 3);
         }
         await settled(gate, () => feeds.length + commands.length);
         const result = { note: shapes(), mode: useAppStore.getState().vimMode };

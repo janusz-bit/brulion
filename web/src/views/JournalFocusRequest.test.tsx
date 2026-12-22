@@ -5,9 +5,10 @@
 // has the focus (or of none), as a browser does.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import { BrulionClient, createMockTransport } from '@/rpc';
+import { mayTakeFocus } from '@/shell/focusGuard';
 import { pushOverlay, resetOverlayStackForTests } from '@/shell/overlayStack';
 import { useAppStore } from '@/store/appStore';
 
@@ -70,6 +71,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   cleanup();
   extra.forEach((el) => el.remove());
   extra = [];
@@ -100,6 +102,19 @@ describe('Ctrl+J', () => {
     await user.keyboard('wpis');
     expect(search).toHaveValue('szukam');
     expect(appendField()).toHaveValue('wpis');
+  });
+
+  it('from an open block of another day: it reaches today, though a late focus of today would not take the keyboard from there', async () => {
+    render(<App client={new BrulionClient(createMockTransport())} />);
+    const today = await screen.findByTestId('journal-day-today');
+    const other = document.querySelector<HTMLElement>('.journal-day:not(.journal-day--today) .block-content')!;
+    await user.click(other);
+    await waitFor(() => expect(document.activeElement?.tagName).toBe('TEXTAREA'));
+    expect(today.contains(document.activeElement)).toBe(false);
+    expect(mayTakeFocus(today)).toBe(false);
+    await ctrlJ();
+    await waitFor(() => expect(appendField()).toHaveFocus());
+    expect(today.contains(appendField())).toBe(true);
   });
 
   it('twice: the second one keeps the field, its text and its caret', async () => {
@@ -218,6 +233,21 @@ describe('the lock screen has the keyboard for itself', () => {
     // The request did not wait for the lock to go.
     expect(document.body).toHaveFocus();
     expect(journalTexts()).not.toMatch(/tajne|7391/);
+  });
+
+  it('Tab and Shift+Tab go round inside it', async () => {
+    // jsdom has no layout: every attached element counts as shown.
+    vi.spyOn(HTMLElement.prototype, 'offsetParent', 'get').mockReturnValue(document.body);
+    await startOn(onTasks);
+    await setPin();
+    await lock();
+    await waitFor(() => expect(pinField()).toHaveFocus());
+    const overlay = screen.getByTestId('lock-screen-overlay');
+    const last = Array.from(overlay.querySelectorAll('button')).at(-1);
+    await user.tab({ shift: true });
+    expect(last).toHaveFocus();
+    await user.tab();
+    expect(pinField()).toHaveFocus();
   });
 
   it('takes the keyboard back from whatever takes it behind its back', async () => {

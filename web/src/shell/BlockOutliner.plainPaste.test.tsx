@@ -398,9 +398,21 @@ describe('plain-text paste with block structure', () => {
     });
   });
 
-  describe('typing while the paste is on its way', () => {
-    const settle = () => act(() => new Promise<void>((done) => setTimeout(done, 20)));
+  it('Ctrl+Shift+V from the clipboard API: more than 4 MiB goes in as plain text, and the person is told', async () => {
+    const huge = `- ${'żółw '.repeat(1024 * 1024)}\n- b`;
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { readText: async () => huge } });
+    const { calls, container } = await mount(PAGE_SOURCE);
+    const { input } = edit(container, '');
+    fireEvent.keyDown(input, { key: 'V', code: 'KeyV', ctrlKey: true, shiftKey: true });
+    await waitFor(() =>
+      expect(useAppStore.getState().toasts.map((t) => t.message)).toContain(
+        'Schowek jest za duży do przekształcenia (ponad 4 MB) — wklejono zwykły tekst.',
+      ),
+    );
+    expect(commands(calls)).toEqual([]);
+  });
 
+  describe('typing while the paste is on its way', () => {
     it('the field takes no key until the answer, and the caret is behind the paste then', async () => {
       const { calls, container, gate, release } = await mount(PAGE_SOURCE);
       const { input } = edit(container, 'Tekst wokół', 5);
@@ -441,7 +453,7 @@ describe('plain-text paste with block structure', () => {
       const { input: other } = edit(container, 'Pierwszy');
       await act(async () => release());
       await waitFor(() => expect(texts()).toContain('Element trzeci'));
-      await settle();
+      await waitFor(() => expect(container.querySelector('[aria-busy]')).toBeNull());
       expect(other).toHaveFocus();
       expect(commands(calls).map((c) => c.type)).toEqual(['pasteMarkdown']);
     });
@@ -450,7 +462,7 @@ describe('plain-text paste with block structure', () => {
       const { container } = await mount(PAGE_SOURCE, { failPasteMarkdown: 'Dysk pełny' });
       const { input } = edit(container, '');
       paste(input, plain(QA_LIST));
-      await settle();
+      await waitFor(() => expect(input.value).toBe(QA_LIST));
       expect(input).not.toHaveAttribute('readonly');
       await userEvent.keyboard('!');
       expect(input.value).toBe(`${QA_LIST}!`);
@@ -470,10 +482,9 @@ describe('plain-text paste with block structure', () => {
       await act(async () => release());
       expect(document.body).toHaveFocus();
       await waitFor(() => expect(shapes()).toEqual([...before, 'raz', 'dwa']));
-      await settle();
+      await waitFor(() => expect(screen.queryByTestId('outliner-append-input')).toBeNull());
       expect(shapes()).toEqual([...before, 'raz', 'dwa']);
       expect(commands(calls).map((c) => c.type)).toEqual(['appendBlock']);
-      expect(screen.queryByTestId('outliner-append-input')).toBeNull();
     });
   });
 
