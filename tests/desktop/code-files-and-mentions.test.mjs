@@ -220,7 +220,8 @@ test('"@" offers the project\'s files; Enter in the list writes the path, the ag
     'the agent gets the message',
     45_000,
   );
-  assert.ok(blocks.some((b) => b.type === 'text' && b.text.includes(message)));
+  const sent = blocks.find((b) => b.type === 'text').text;
+  assert.ok(sent.includes(message) && sent.includes('@.env'), sent);
   const links = blocks.filter((b) => b.type === 'resource_link');
   assert.deepEqual(
     links.map((b) => b.name),
