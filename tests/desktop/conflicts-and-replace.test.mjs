@@ -40,12 +40,25 @@ async function openReplace(app, find, replacement, summary) {
   await app.idle();
 }
 
+/** Presses a button by its name; fails when something else (a toast) lies on it. */
+async function press(app, objectName) {
+  const { pressGrabbedBy } = await app.click({ objectName });
+  // (Empty when the press took the button away, as an answer to a question does.)
+  if (pressGrabbedBy.handle) {
+    assert.equal(
+      pressGrabbedBy.objectName,
+      objectName,
+      `the press on ${objectName} went to ${JSON.stringify(pressGrabbedBy)}`,
+    );
+  }
+}
+
 /** "Replace all" and yes to its question; what the question said. */
 async function replaceAll(app) {
-  await app.click({ objectName: 'replace-apply-btn' });
+  await press(app, 'replace-apply-btn');
   await app.waitFor({ objectName: 'replace-confirm-btn' });
   const [counts] = await app.find({ objectName: 'replace-confirm-counts' });
-  await app.click({ objectName: 'replace-confirm-btn' });
+  await press(app, 'replace-confirm-btn');
   await app.waitFor({ objectName: 'replace-confirm-btn', gone: true });
   return counts.text;
 }
@@ -107,7 +120,9 @@ test('a conflict copy written while the app runs is announced, and "Keep both" l
 });
 
 test('a replace asks, names what it left alone, and its Undo puts the files back', async () => {
-  const app = await session.app();
+  // The window CI's Windows has: the list of matches makes the replace's window as tall as it gets.
+  const app = await session.restart(['--size', '1028x749']);
+  await app.idle();
   const before = {
     'Plan żółwia.md': '---\r\ntytuł: borsuk\r\n---\r\n- borsuk ąćęłńóśźż\r\n',
     'Zakupy borsuka.md': '- karma: borsuk, 2 kg\n- mleko',
@@ -120,9 +135,9 @@ test('a replace asks, names what it left alone, and its Undo puts the files back
   await openReplace(app, 'borsuk', 'wydra', '4 trafienia na 3 stronach');
 
   // The question: nothing is written before the answer, nor after a no.
-  await app.click({ objectName: 'replace-apply-btn' });
+  await press(app, 'replace-apply-btn');
   await app.waitFor({ objectName: 'replace-confirm-cancel' });
-  await app.click({ objectName: 'replace-confirm-cancel' });
+  await press(app, 'replace-confirm-cancel');
   await app.waitFor({ objectName: 'replace-confirm-cancel', gone: true });
   await sleep(500);
   for (const [name, text] of Object.entries(before)) {
@@ -142,6 +157,17 @@ test('a replace asks, names what it left alone, and its Undo puts the files back
   );
   assert.equal(fs.readFileSync(files['Zakupy borsuka.md'], 'utf8'), '- karma: wydra, 2 kg\n- mleko');
   assert.equal(fs.readFileSync(files['Zoo.md'], 'utf8'), changed);
+
+  // Both toasts stay for a while, and none of them lies on the buttons of the open window, however
+  // many matches it lists.
+  const many = await app.writeNote('Nora.md', '- borsuk\n'.repeat(12));
+  await openReplace(app, 'borsuk', 'kuna', '13 trafień na 2 stronach');
+  assert.equal((await app.find({ type: 'status', text: 'Zamieniono' })).length, 1);
+  await press(app, 'replace-apply-btn');
+  await app.waitFor({ objectName: 'replace-confirm-cancel' });
+  await press(app, 'replace-confirm-cancel');
+  await app.waitFor({ objectName: 'replace-confirm-cancel', gone: true });
+  assert.equal(fs.readFileSync(many, 'utf8'), '- borsuk\n'.repeat(12));
 
   // The Undo works from the toast after the window was closed.
   await closeReplace(app);
