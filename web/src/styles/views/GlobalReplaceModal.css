@@ -179,7 +179,6 @@
   display: grid;
   gap: var(--brulion-space-2);
   padding: var(--brulion-space-3) var(--brulion-space-4) var(--brulion-space-4);
-  max-width: 460px;
 }
 .replace-confirm__body p {
   margin: 0;
