@@ -31,15 +31,11 @@ orchestrator runs.
 
 ## Backlog
 
-### Post-UI Independent Live QA — Round 1 (`f29d3cff0`, 2026-12-21)
+### Post-UI Independent Live QA
 
-Deduplicated from the 4-domain independent live QA sweep (`editor + menus`, `planning + knowledge`,
-`settings + ai-extensions + desktop-native`, `mobile` at `412×915`/`360×800`/`844×390`, dark &
-light). After all items below land, a full 4-domain independent QA retest runs on `origin/main`
-until 0 reproduced bugs remain.
+Independent testers go through the running app in four domains (`editor + menus`,
+`planning + knowledge`, `settings + ai-extensions + desktop-native`, `mobile` at
+`412×915`/`360×800`/`844×390`, dark & light); what they reproduce comes here, is fixed, and the
+next round runs on the new `origin/main` until one finds 0 bugs.
 
-- [ ] **P3: UI polish & i18n parity — `CommandPalette` shortcut display, `LogsView` chip overflow, `Macros` language refresh, 820 px tablet rail labels, and CalDAV / conflict toast pluralization**
-  - **Scope:** `web/src/shell/CommandPalette.tsx`, `web/src/shell/ShortcutField.tsx`, `web/src/styles/views/LogsView.css`, `web/src/store/appStore.ts`, `web/src/shell/AppShell.tsx`, `web/src/styles/app.css`, `web/src/views/SettingsCalDavCard.tsx`, `web/src/views/CalendarView.tsx`, `web/src/views/TasksView.tsx`, `web/src/i18n/{en,pl,de}.ts`, `rust/crates/brulion-app-shell/src/shell.rs`, `src-tauri/src/integrations.rs`.
-  - **Problem:** (1) `CommandPalette.tsx:319-321` displays raw Tauri accelerator `CommandOrControl+Shift+Space` instead of `Ctrl+Shift+Space` / `⌘⇧Space`, truncating the description. (2) `LogsView.css:37-47` clips category chips (`io`/`system`/`app` unreachable) with a hidden scrollbar. (3) `Macros` dialog (`appStore.ts:7167-7168`, `AppShell.tsx:355`) shows built-in macros in the previous UI language on first open after switching language. (4) Tablet rail at `820 px` (`app.css:1009-1022`) breaks words mid-word (`Dokumentac/ja`, `Gewohnheit/en`). (5) Conflict toast (`shell.rs:6465-6468`) lacks plural forms (`Detected 1 conflict files` / `Wykryto 1 plików konfliktów`), and CalDAV sync toast (`integrations.rs:2876-2887`, `SettingsCalDavCard.tsx:412`, `CalendarView.tsx:600`, `TasksView.tsx:582`) shows untranslated English `Synced 1 calendar event(s)` in PL/DE interfaces.
-  - **Acceptance criteria:** `CommandPalette` formats platform shortcuts cleanly; all `LogsView` category chips are reachable without hidden clipping; built-in macros refresh immediately on language change; tablet 820 px rail labels do not split words mid-word awkwardly; conflict and CalDAV sync toasts use proper `en`/`pl`/`de` pluralization with zero `(s)` strings (`docs/UI-COPY.md`).
-  - **Test plan:** Failing unit tests (Vitest for `CommandPalette`, `Macros` language switch, `CalDav` pluralized toasts across `en`/`pl`/`de`; Rust test for conflict toast singular/plural) + desktop/820 px verification.
+* Round 1 (`f29d3cff0`, 2026-12-21): all items merged (#973–#1008). Round 2 comes next.

@@ -239,6 +239,11 @@ third-party accounts. Delete an entry once verified by hand.
   in Nocny 2 (dark) and Papier 2 (light) themes (PR #948); confirm the window appears without an
   unpainted white WebView2 flash in dark mode or a dark flash in light mode, and still appears
   within ~1.5 s via the safety fallback if WebView script loading is delayed.
+* **Shortcut notation on macOS** — on a real Mac (PR #1008), confirm the command palette's quick
+  capture row and the shortcut field in Settings → System show `⌘⇧Space`.
+* **Tablet rail labels on Android and Windows** — at a window or screen width of about 820 px on
+  Android (WebView) and Windows (WebView2) (PR #1008), confirm in English, Polish and German that
+  the rail's long labels are not clipped and break only at a hyphen.
 * **iOS / iPadOS / macOS native apps** — product scope (alarms, folder access, Syncthing on iOS).
 * **More interface languages** — beyond English, Polish, and German (`CLAUDE.md`, `web/src/i18n/`).
 * **Real-hardware performance measurements** — indexing, list refresh, undo, no-change sync,
