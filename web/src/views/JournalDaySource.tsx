@@ -255,6 +255,11 @@ export function JournalDaySource({ pageId, heading, revision }: JournalDaySource
       disabled={!loaded}
       spellCheck={false}
       onChange={(e) => {
+        // The first key after the field was read again may come before it shows the new text: what
+        // is typed is made from the text shown.
+        if (inFlightRef.current === 0 && draftRef.current === savedRef.current) {
+          savedRef.current = draft;
+        }
         draftRef.current = e.target.value;
         setDraft(e.target.value);
         clearTimer();
