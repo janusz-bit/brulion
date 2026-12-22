@@ -9,6 +9,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use brulion_dates::{Date, Now, UiLocale, Weekday, add_days, days_to, iso_date, parse_iso_date};
+use brulion_drawing::drawingfile::looks_like_drawing_file;
 use brulion_index::{VaultIndex, content_key, is_indexable};
 use brulion_markdown::templates::{TemplateVars, apply_template};
 use brulion_markdown::{TaskStatus, find_frontmatter, is_encrypted_note_path};
@@ -404,6 +405,16 @@ pub fn scan_vault_cleanup(vault: &mut Vault, index: &VaultIndex) -> CleanupScanR
             continue;
         }
         if entry.attachment {
+            // Native Brulion `.svg` drawings carry an embedded Excalidraw scene; they live in the
+            // Drawings list and may stand on their own without being embedded in a note. Plain
+            // `.svg` pictures without a drawing scene are still offered as attachments.
+            if paths::extension(&entry.path) == ".svg"
+                && vault
+                    .read_binary(&entry.path)
+                    .is_some_and(|bytes| looks_like_drawing_file(&entry.path, &bytes))
+            {
+                continue;
+            }
             let size_bytes = vault
                 .stat(&entry.path)
                 .map_or(0, |s| u64::try_from(s.size).unwrap_or(0));
@@ -416,11 +427,14 @@ pub fn scan_vault_cleanup(vault: &mut Vault, index: &VaultIndex) -> CleanupScanR
             });
         } else {
             // `unreferenced_files` already verifies 0 incoming references and excludes journals,
-            // periodic notes, hidden files, and configured templates. Also enforce:
+            // periodic notes, hidden files, configured templates, canvases, and Excalidraw
+            // drawings. Also enforce:
+            // - only Markdown notes become orphan pages
             // - not the settings note
             // - not inside `templates/` under any letter case
             // - 0 outgoing links to other pages
-            if (!settings_note.is_empty() && entry.path == settings_note)
+            if !paths::is_markdown(&entry.path)
+                || (!settings_note.is_empty() && entry.path == settings_note)
                 || is_in_templates_folder(&entry.path, &config)
             {
                 continue;
