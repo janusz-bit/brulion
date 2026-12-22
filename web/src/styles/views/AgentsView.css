@@ -3475,7 +3475,8 @@
 .cide-dialog .m10a-list__row { flex-wrap: wrap; }
 .cide-dialog .m10a-list__row > .m10a-list__main { flex: 1 1 220px; }
 .cide-scripts__preview { padding: 2px var(--brulion-space-2); }
-.agents-file-mentions { width: min(420px, calc(100vw - 2 * var(--brulion-space-4))); }
+/* (No entrance: the list is made anew at every key.) */
+.agents-file-mentions { width: min(420px, calc(100vw - 2 * var(--brulion-space-4))); animation: none; }
 :root[data-mobile-shell='true'] .agents-file-mentions .cide-picker__row { min-height: var(--brulion-touch-target); }
 .cide-scripts__raw { min-height: 220px; width: 100%; padding: var(--brulion-space-3); border: 0; border-radius: var(--brulion-radius-md); background: var(--brulion-bg-sunken); color: var(--brulion-fg); font: 400 var(--brulion-text-margin) / 1.5 var(--brulion-font-mono); resize: vertical; }
 .cide-scripts__raw:focus-visible { outline: 2px solid var(--brulion-focus-ring); outline-offset: 1px; }

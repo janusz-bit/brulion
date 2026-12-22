@@ -19,16 +19,16 @@ import { fileMentionAt, insertFileMention, type FileMentionAt } from './fileMent
 
 /** How many files and folders the list offers. */
 const MENTION_LIMIT = 8;
-/** Wait after a key before the project is asked, so that a word typed at once asks once. */
-const MENTION_DELAY_MS = 60;
 
 export interface FileMentions {
   /** The list, to be drawn beside the field. */
   list: ReactNode;
   /** The caret or the text changed in the field (`onChange`, `onSelect`). */
   track: (field: HTMLTextAreaElement) => void;
-  /** A key pressed in the field; true when the open list took it. */
+  /** A key pressed in the field; true when the list, open or on its way, took it. */
   handleKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean;
+  /** The focus left the field (`onBlur`): a list still on its way does not open. */
+  handleBlur: (field: HTMLTextAreaElement) => void;
   fieldProps: {
     'aria-autocomplete'?: 'list';
     'aria-haspopup'?: 'listbox';
@@ -58,7 +58,11 @@ export function useFileMentions({
   const pushToast = useAppStore((s) => s.pushToast);
   const listId = useId();
   const [at, setAt] = useState<FileMentionAt | null>(null);
-  const [found, setFound] = useState<{ projectId: string; rows: CodeFileEntryDto[] } | null>(null);
+  const [found, setFound] = useState<{
+    projectId: string;
+    query: string;
+    rows: CodeFileEntryDto[];
+  } | null>(null);
   const [selected, setSelected] = useState(0);
   const dismissedAtRef = useRef<number | null>(null);
   const caretRef = useRef<number | null>(null);
@@ -67,7 +71,9 @@ export function useFileMentions({
   // A draft written by someone else (sent, dictated into, put back) no longer holds the mention.
   const live = projectId && at && draft.startsWith(`@${at.query}`, at.start) ? at : null;
   const query = live ? live.query : null;
-  const rows = live && found?.projectId === projectId ? found.rows : [];
+  // The rows of an earlier query are none of this one: Enter must not write what it did not find.
+  const answer = live && found?.projectId === projectId && found.query === query ? found : null;
+  const rows = answer?.rows ?? [];
   const open = rows.length > 0;
 
   useEffect(() => {
@@ -77,28 +83,29 @@ export function useFileMentions({
       return;
     }
     const ticket = searches.begin();
-    const timer = setTimeout(() => {
-      codeFilesList(projectId, { query, limit: MENTION_LIMIT, folders: true })
-        .then((res) => {
-          if (!ticket.isCurrent()) return;
-          setFound({ projectId, rows: res.files });
-          setSelected(0);
-        })
-        .catch((err: unknown) => {
-          if (!ticket.isCurrent()) return;
-          setFound(null);
-          pushToast({
-            id: 'agents-file-mentions-err',
-            message: err instanceof Error ? err.message : String(err),
-            tone: 'danger',
-          });
+    codeFilesList(projectId, { query, limit: MENTION_LIMIT, folders: true })
+      .then((res) => {
+        if (!ticket.isCurrent()) return;
+        setFound({ projectId, query, rows: res.files });
+        setSelected(0);
+      })
+      .catch((err: unknown) => {
+        if (!ticket.isCurrent()) return;
+        setFound({ projectId, query, rows: [] });
+        pushToast({
+          id: 'agents-file-mentions-err',
+          message: err instanceof Error ? err.message : String(err),
+          tone: 'danger',
         });
-    }, MENTION_DELAY_MS);
-    return () => clearTimeout(timer);
+      });
   }, [projectId, query, searches, pushToast]);
 
-  // The caret goes after the path once the field holds it.
   useLayoutEffect(() => {
+    // The "@" whose list was closed is gone (the message was sent): the next one is another.
+    if (dismissedAtRef.current !== null && draft[dismissedAtRef.current] !== '@') {
+      dismissedAtRef.current = null;
+    }
+    // The caret goes after the path once the field holds it.
     const caret = caretRef.current;
     if (caret === null) return;
     caretRef.current = null;
@@ -138,7 +145,9 @@ export function useFileMentions({
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
-    if (!open || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return false;
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return false;
+    // Escape closes a list that is still on its way too, instead of stopping the agent's turn.
+    if (!open && !(event.key === 'Escape' && live && !answer)) return false;
     switch (event.key) {
       case 'ArrowDown':
         setSelected((i) => (i + 1) % rows.length);
@@ -159,6 +168,11 @@ export function useFileMentions({
     event.preventDefault();
     event.stopPropagation();
     return true;
+  };
+
+  const handleBlur = (field: HTMLTextAreaElement) => {
+    // (The window losing the focus leaves it on the field.)
+    if (live && !answer && field.ownerDocument.activeElement !== field) dismiss();
   };
 
   const list = (
@@ -212,6 +226,7 @@ export function useFileMentions({
     list,
     track,
     handleKeyDown,
+    handleBlur,
     fieldProps: projectId
       ? {
           'aria-autocomplete': 'list',

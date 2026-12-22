@@ -3375,6 +3375,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                 fileMentions.track(e.target);
               }}
               onSelect={(e) => fileMentions.track(e.currentTarget)}
+              onBlur={(e) => fileMentions.handleBlur(e.currentTarget)}
               onKeyDown={(e) => {
                 // A key that confirms or cancels an IME candidate is neither a send nor a stop.
                 if (e.nativeEvent.isComposing || e.keyCode === 229) return;

@@ -77,6 +77,12 @@ const MAX_FILES_LIMIT: usize = 2_000;
 /// Hard upper bound on entries walked into a `brulion_codefiles::FileIndex`.
 const MAX_WALK_INDEX_ENTRIES: usize = 20_000;
 
+/// Most bytes read of `git ls-files`.
+const MAX_FILE_LIST_BYTES: usize = 2 * 1024 * 1024;
+
+/// How long a project's file index answers the searches after the one it was built for.
+const INDEX_KEPT_FOR: Duration = Duration::from_secs(5);
+
 /// Default virtual terminal width fed into `brulion_term::Terminal`.
 const DEFAULT_TERM_COLS: u16 = 120;
 
@@ -1690,6 +1696,9 @@ impl WalkFs for OsWalkFs {
             };
             let is_symlink = ft.is_symlink();
             let is_dir = !is_symlink && ft.is_dir();
+            if !is_dir && is_secret_file_name(&name) {
+                continue;
+            }
             out.push(DirEntry {
                 name,
                 is_dir,
@@ -1739,8 +1748,64 @@ fn path_has_skipped_dir(rel_path: &str) -> bool {
     false
 }
 
-fn build_project_file_index(canonical_root: &Path) -> FileIndex {
-    if is_git_worktree(canonical_root)
+/// A file whose name says that it holds secrets. Git knows from `.gitignore` what to leave out; in
+/// a folder without git the walk leaves these out.
+fn is_secret_file_name(name: &str) -> bool {
+    const NAMES: [&str; 9] = [
+        "id_rsa",
+        "id_dsa",
+        "id_ecdsa",
+        "id_ed25519",
+        ".netrc",
+        ".npmrc",
+        ".pypirc",
+        ".pgpass",
+        ".git-credentials",
+    ];
+    const ENDINGS: [&str; 8] = [
+        ".pem",
+        ".key",
+        ".p12",
+        ".pfx",
+        ".jks",
+        ".keystore",
+        ".kdbx",
+        ".ppk",
+    ];
+    let name = name.to_lowercase();
+    name.starts_with(".env")
+        || NAMES.contains(&name.as_str())
+        || ENDINGS.iter().any(|ending| name.ends_with(ending))
+}
+
+/// The paths of `git ls-files -z`; of an output cut at its limit the last, incomplete one is
+/// dropped.
+fn listed_paths(stdout: &[u8], cut: bool) -> Vec<String> {
+    let whole = if cut {
+        let end = stdout.iter().rposition(|&b| b == 0).unwrap_or(0);
+        &stdout[..end]
+    } else {
+        stdout
+    };
+    whole
+        .split(|&b| b == 0)
+        .filter(|p| !p.is_empty())
+        .map(|p| clean_relative_path(&String::from_utf8_lossy(p)))
+        .filter(|p| !p.is_empty() && !path_has_skipped_dir(p))
+        .collect()
+}
+
+/// A project's files and folders as Brulion offers them: what git tracks or would track, else a
+/// walk of the folder. The one list for the Files tab, a composer's "@" and the files a message
+/// hands to an agent, so that nothing goes to an agent that was never offered.
+struct ProjectFileIndex {
+    files: FileIndex,
+    /// A very large project is not in it whole.
+    truncated: bool,
+}
+
+fn build_project_file_index(canonical_root: &Path) -> ProjectFileIndex {
+    let (files, cut) = if is_git_worktree(canonical_root)
         && let Ok(out) = run_git_raw(
             canonical_root,
             &[
@@ -1751,24 +1816,56 @@ fn build_project_file_index(canonical_root: &Path) -> FileIndex {
                 "-z",
             ],
             true,
-            2 * 1024 * 1024,
+            MAX_FILE_LIST_BYTES,
         )
         && out.exit_code == 0
     {
-        let paths: Vec<String> = out
-            .stdout
-            .split(|&b| b == 0)
-            .filter(|p| !p.is_empty())
-            .map(|p| clean_relative_path(&String::from_utf8_lossy(p)))
-            .filter(|p| !p.is_empty() && !path_has_skipped_dir(p))
-            .collect();
-        return FileIndex::from_paths(&paths, MAX_WALK_INDEX_ENTRIES);
-    }
-
-    let walk_fs = OsWalkFs {
-        root: canonical_root.to_path_buf(),
+        let paths = listed_paths(&out.stdout, out.stdout_truncated);
+        (
+            FileIndex::from_paths(&paths, MAX_WALK_INDEX_ENTRIES),
+            out.stdout_truncated,
+        )
+    } else {
+        let walk_fs = OsWalkFs {
+            root: canonical_root.to_path_buf(),
+        };
+        (
+            FileIndex::walk(&walk_fs, MAX_WALK_INDEX_ENTRIES, None),
+            false,
+        )
     };
-    FileIndex::walk(&walk_fs, MAX_WALK_INDEX_ENTRIES, None)
+    ProjectFileIndex {
+        truncated: cut || files.truncated(),
+        files,
+    }
+}
+
+/// The index of the project asked for last, kept for [`INDEX_KEPT_FOR`]: a search asks at every
+/// key, and each index costs two git processes.
+struct RecentIndex(Mutex<Option<(PathBuf, Instant, Arc<ProjectFileIndex>)>>);
+
+static RECENT_INDEX: RecentIndex = RecentIndex(Mutex::new(None));
+
+impl RecentIndex {
+    /// The index of `canonical_root`; `anew`: built now whatever is kept. The lock is held while it
+    /// is built, so that keys typed meanwhile wait for the one index instead of building theirs.
+    fn get(&self, canonical_root: &Path, anew: bool) -> Arc<ProjectFileIndex> {
+        let mut kept = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if !anew
+            && let Some((root, built, index)) = kept.as_ref()
+            && root == canonical_root
+            && built.elapsed() < INDEX_KEPT_FOR
+        {
+            return Arc::clone(index);
+        }
+        let index = Arc::new(build_project_file_index(canonical_root));
+        *kept = Some((
+            canonical_root.to_path_buf(),
+            Instant::now(),
+            Arc::clone(&index),
+        ));
+        index
+    }
 }
 
 /// Indexes workspace files and ranks them via `brulion_codefiles::FileIndex` fuzzy matching;
@@ -1779,12 +1876,14 @@ pub fn list_project_files(
     limit: Option<usize>,
     folders: bool,
 ) -> CodeFilesListDto {
-    let index = build_project_file_index(canonical_root);
     let effective_limit = limit
         .unwrap_or(DEFAULT_FILES_LIMIT)
         .clamp(1, MAX_FILES_LIMIT);
     let raw_query = query.unwrap_or_default().trim();
     let effective_query = raw_query.strip_prefix('@').unwrap_or(raw_query).trim();
+    // An empty query opens a list (the Files tab, a new "@"): it shows what is there now.
+    let recent = RECENT_INDEX.get(canonical_root, effective_query.is_empty());
+    let index = &recent.files;
 
     let kinds = if folders { Kinds::All } else { Kinds::Files };
     let hits = index.search(effective_query, effective_limit, kinds);
@@ -1814,13 +1913,14 @@ pub fn list_project_files(
     CodeFilesListDto {
         files,
         total_count: index.file_count(),
-        truncated: index.truncated(),
+        truncated: recent.truncated,
     }
 }
 
 /// The files of `folder` that a message names with "@" (`@src/main.rs`, `@"docs/a b.md"`), at most
-/// `max`, each once, relative to it. What is not there, is a folder, or lies outside `folder`
-/// (also through a symbolic link) is left out.
+/// `max`, each once, relative to it. Only what the project's index has (built now, as "@" offers
+/// it): a file git ignores, a secret, a folder, something not there or outside `folder` is left
+/// out, also when a symbolic link leads to it.
 pub(crate) fn mentioned_project_files(folder: &Path, message: &str, max: usize) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let named = mentioned_paths(message);
@@ -1830,6 +1930,7 @@ pub(crate) fn mentioned_project_files(folder: &Path, message: &str, max: usize) 
     let Ok(canonical_root) = fs::canonicalize(folder) else {
         return out;
     };
+    let mut index = None;
     for path in named {
         if out.len() >= max {
             break;
@@ -1837,7 +1938,19 @@ pub(crate) fn mentioned_project_files(folder: &Path, message: &str, max: usize) 
         let Ok((relative, target)) = resolve_contained_file_path(&canonical_root, &path) else {
             continue;
         };
-        if target.is_file() && !out.contains(&relative) {
+        if !target.is_file() || out.contains(&relative) {
+            continue;
+        }
+        let Some(real) = target
+            .strip_prefix(&canonical_root)
+            .ok()
+            .and_then(Path::to_str)
+            .map(|p| p.replace('\\', "/"))
+        else {
+            continue;
+        };
+        let index = index.get_or_insert_with(|| build_project_file_index(&canonical_root));
+        if index.files.contains(&relative) && index.files.contains(&real) {
             out.push(relative);
         }
     }
@@ -2798,6 +2911,111 @@ mod tests {
         );
         assert!(names("bez wzmianek", 10).is_empty());
         assert!(mentioned_project_files(&dir.path().join("brak"), "@main.rs", 10).is_empty());
+    }
+
+    /// What "@" offers of `root` (files only), sorted.
+    fn offered(root: &Path) -> Vec<String> {
+        let mut paths: Vec<String> = list_project_files(root, None, Some(100), true)
+            .files
+            .into_iter()
+            .filter(|f| !f.is_folder)
+            .map(|f| f.path)
+            .collect();
+        paths.sort();
+        paths
+    }
+
+    #[test]
+    fn a_message_never_links_what_git_ignores() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        run_git_ok(&root, &["init"]);
+        fs::create_dir_all(root.join("sekrety")).unwrap();
+        fs::create_dir_all(root.join("źródła")).unwrap();
+        fs::write(root.join(".gitignore"), ".env\nsekrety/\n").unwrap();
+        fs::write(root.join(".env"), "KLUCZ=1").unwrap();
+        fs::write(root.join("sekrety/hasło.txt"), "x").unwrap();
+        fs::write(root.join("źródła/żółw.rs"), "x").unwrap();
+        fs::write(root.join("nowy.md"), "x").unwrap();
+        run_git_ok(&root, &["add", "źródła/żółw.rs", ".gitignore"]);
+
+        let message = "Nie ruszaj @.env ani @sekrety/hasło.txt; popraw @źródła/żółw.rs, \
+                       @źródła i @nowy.md";
+        assert_eq!(
+            mentioned_project_files(&root, message, 10),
+            ["źródła/żółw.rs", "nowy.md"]
+        );
+        assert_eq!(offered(&root), [".gitignore", "nowy.md", "źródła/żółw.rs"]);
+
+        // A listed link to an ignored file is a way to it.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join(".env"), root.join("ustawienia")).unwrap();
+            assert!(offered(&root).contains(&"ustawienia".to_owned()));
+            assert!(mentioned_project_files(&root, "@ustawienia", 10).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_folder_without_git_offers_and_links_no_secrets() {
+        // A scratch thread's folder: nothing says there what to leave out.
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        fs::create_dir_all(root.join("node_modules")).unwrap();
+        for name in [
+            ".env",
+            ".env.local",
+            "Klucz.PEM",
+            "id_ed25519",
+            "sklep.keystore",
+            "node_modules/a.js",
+            "id_ed25519.pub",
+            "klucze.md",
+            "plan.md",
+        ] {
+            fs::write(root.join(name), "x").unwrap();
+        }
+        let expected = ["id_ed25519.pub", "klucze.md", "plan.md"];
+        assert_eq!(offered(&root), expected);
+        assert_eq!(
+            mentioned_project_files(
+                &root,
+                "@.env @.env.local @Klucz.PEM @id_ed25519 @sklep.keystore @node_modules/a.js \
+                 @id_ed25519.pub @klucze.md @plan.md",
+                10
+            ),
+            expected
+        );
+    }
+
+    #[test]
+    fn a_cut_file_list_drops_its_last_path() {
+        let listing = "a.rs\0źródła/żółw.rs\0źródła/żó".as_bytes();
+        assert_eq!(listed_paths(listing, true), ["a.rs", "źródła/żółw.rs"]);
+        assert_eq!(listed_paths(b"a.rs\0b.rs\0", true), ["a.rs", "b.rs"]);
+        assert_eq!(listed_paths(b"a.rs\0b.rs", false), ["a.rs", "b.rs"]);
+        assert!(listed_paths(b"half a pa", true).is_empty());
+    }
+
+    #[test]
+    fn a_projects_index_is_kept_for_the_next_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.md"), "x").unwrap();
+        let recent = RecentIndex(Mutex::new(None));
+        let first = recent.get(dir.path(), false);
+        fs::write(dir.path().join("b.md"), "x").unwrap();
+        assert!(Arc::ptr_eq(&first, &recent.get(dir.path(), false)));
+        // Asked for anew, for another project, or later: built again.
+        let anew = recent.get(dir.path(), true);
+        assert!(anew.files.contains("b.md"));
+        assert_eq!(recent.get(other.path(), false).files.file_count(), 0);
+        assert!(!Arc::ptr_eq(&anew, &recent.get(dir.path(), false)));
+        if let Some((_, built, _)) = recent.0.lock().unwrap().as_mut() {
+            *built = built.checked_sub(INDEX_KEPT_FOR).unwrap();
+        }
+        fs::write(dir.path().join("c.md"), "x").unwrap();
+        assert!(recent.get(dir.path(), false).files.contains("c.md"));
     }
 
     #[test]

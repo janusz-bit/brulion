@@ -303,11 +303,15 @@ describe('AgentsView composer: "@" and the files of the project', () => {
 
   async function openProjectComposer(
     threadOverrides: Partial<AgentThread> = {},
-    listFiles: () => unknown = () => ({ files: FILES, totalCount: 2, truncated: false }),
+    listFiles: (query: unknown) => unknown = () => ({
+      files: FILES,
+      totalCount: 2,
+      truncated: false,
+    }),
   ) {
-    const calls = installTauri((cmd) => {
+    const calls = installTauri((cmd, args) => {
       if (cmd === 'code_projects_list') return [PROJECT];
-      if (cmd === 'code_files_list') return listFiles();
+      if (cmd === 'code_files_list') return listFiles(args.query);
       return nativeStub(cmd);
     });
     const thread = makeThread({ project: PROJECT.name, mode: 'build', ...threadOverrides });
@@ -403,6 +407,80 @@ describe('AgentsView composer: "@" and the files of the project', () => {
         'Folder projektu zniknął',
       ),
     );
+  });
+
+  it('never writes a row that an earlier query found', async () => {
+    const late = deferred<unknown>();
+    const { input, send, type } = await openProjectComposer({}, (query) =>
+      query === 'nie-ma' ? late.promise : { files: FILES, totalCount: 2, truncated: false },
+    );
+    type('@d');
+    await screen.findByTestId('agents-file-mentions');
+    type('@nie-ma');
+    expect(screen.queryByTestId('agents-file-mentions')).toBeNull();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ message: '@nie-ma' }));
+
+    // The next message's "@" stands where this one's did, and gets its list.
+    type('@');
+    expect(await screen.findByTestId('agents-file-mentions')).toBeInTheDocument();
+  });
+
+  it('closes with Escape a list still on its way, and leaves the running turn alone', async () => {
+    const answers: Array<ReturnType<typeof deferred<unknown>>> = [];
+    const { input, type } = await openProjectComposer({ state: 'working' }, (query) => {
+      if (!query) return { files: [], totalCount: 0, truncated: false };
+      const answer = deferred<unknown>();
+      answers.push(answer);
+      return answer.promise;
+    });
+    const stop = vi.fn(async () => {});
+    act(() =>
+      useAppStore.setState({
+        cancelActiveAiStream: stop,
+        activeAiStream: {
+          streamId: 's1',
+          threadId: 'thread-notes-1',
+          messageId: 'm2',
+          status: 'streaming',
+          text: 'Piszę…',
+          thinking: '',
+          toolSteps: [],
+          proposedChanges: [],
+          drawings: [],
+          startedAtMs: 0,
+        },
+      }),
+    );
+    type('@src');
+    fireEvent.keyDown(input, { key: 'Escape' });
+    await act(async () => {
+      for (const answer of answers) answer.resolve({ files: FILES, totalCount: 2, truncated: false });
+    });
+    expect(answers).toHaveLength(1);
+    expect(screen.queryByTestId('agents-file-mentions')).toBeNull();
+    expect(stop).not.toHaveBeenCalled();
+    // With no list to close Escape is the composer's again.
+    fireEvent.keyDown(input, { key: 'Escape' });
+    await waitFor(() => expect(stop).toHaveBeenCalledTimes(1));
+  });
+
+  it('opens no list once the focus has left the field', async () => {
+    const answer = deferred<unknown>();
+    const { input, type, mentionCalls } = await openProjectComposer({}, (query) =>
+      query ? answer.promise : { files: [], totalCount: 0, truncated: false },
+    );
+    type('@src');
+    expect(mentionCalls()).toHaveLength(1);
+    // Tab is the browser's while there is no list: the focus goes on.
+    expect(fireEvent.keyDown(input, { key: 'Tab' })).toBe(true);
+    act(() => screen.getByTestId('chat-send').focus());
+    await act(async () => {
+      answer.resolve({ files: FILES, totalCount: 2, truncated: false });
+    });
+    expect(screen.queryByTestId('agents-file-mentions')).toBeNull();
+    expect(input).toHaveValue('@src');
   });
 
   it.each([

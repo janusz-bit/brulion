@@ -50,6 +50,8 @@ function configDir() {
 function makeRepo() {
   const files = {
     'README.md': '# Spiżarnia\n',
+    '.gitignore': '.env\n',
+    '.env': 'KLUCZ=1\n',
     [POLISH_FILE]: '# Jaźń\n',
     'src/main.py': Array.from({ length: 60 }, (_, i) => `print(${i})`).join('\n'),
   };
@@ -200,6 +202,10 @@ test('"@" offers the project\'s files; Enter in the list writes the path, the ag
   const message = `explain @docs/ i @"${POLISH_FILE}"`;
   assert.equal(await fieldText(), message, 'the path is in the field and nothing was sent');
 
+  // A file git ignores is not offered, and naming it hands the agent nothing.
+  await app.type('bez @.env');
+  await app.idle();
+  assert.equal(await app.exists({ objectName: 'agents-file-mentions' }), false);
   await app.key('Return');
   const blocks = await until(
     () =>
@@ -219,7 +225,7 @@ test('"@" offers the project\'s files; Enter in the list writes the path, the ag
   assert.deepEqual(
     links.map((b) => b.name),
     [path.posix.basename(POLISH_FILE)],
-    'the file goes along, the folder does not',
+    'the file goes along, the folder and the ignored file do not',
   );
   assert.equal(
     fs.realpathSync(fileURLToPath(links[0].uri)),

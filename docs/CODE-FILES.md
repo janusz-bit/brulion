@@ -276,19 +276,28 @@ the start or after a space, "(" or "[" and the characters of a path (letters, di
 `folders`, 8 of them, folders with a "/"). The project is the folder the message will go to: the
 thread's worktree or project, for a new thread the project chosen. Nothing is offered in the notes,
 in a scratch folder, or for another device, whose files are not here. The list stands above the
-field, which keeps the focus: ↑/↓ choose; Tab, Enter or a click writes `@src/app/main.cpp ` (a
-folder `@src/app/ `; a path with a space, or another character that would end it, quoted:
-`@"docs/a b.md" `), and the rest of a word the caret was in is replaced too. An Enter in the list
-never sends; Esc closes it until another "@" is begun. With nothing found there is no list, and
-Enter sends.
+field, which keeps the focus, and has only what the text typed so far finds: ↑/↓ choose; Tab, Enter
+or a click writes `@src/app/main.cpp ` (a folder `@src/app/ `; a path with a space, or another
+character that would end it, quoted: `@"docs/a b.md" `), and the rest of a word the caret was in is
+replaced too. An Enter in the list never sends; Esc closes it, also while it is still on its way,
+until another "@" is begun. With nothing found there is no list, and Enter sends.
 
-In the message as sent, each **existing file** of the thread's folder it names with "@" (at most 10;
-not folders, not paths outside the folder — also through a symbolic link — or not there) also goes to
-the agent as an ACP `resource_link` block (a percent-encoded `file://` address, its name) after the
-text (`mentioned_file_blocks()` in `src-tauri/src/acp_agents.rs`, over `mentioned_paths()`); the text
-keeps the "@path" itself, which agents read as a path anyway. That holds for every way a message
-reaches a project's thread of this computer (the field, `brulion-cli app chat send`, a phone). A
-thread that runs on a paired computer gets the text alone.
+The list and the links below come from one index of the project (`build_project_file_index()` in
+`src-tauri/src/code_mode.rs`): what git tracks, and new files it does not ignore; in a folder
+without git (a scratch thread's) a walk that leaves out hidden and build folders and files named
+like secrets (`.env*`, `*.pem`, `*.key`, `id_ed25519` …). It is kept for 5 s for the next keys and
+made anew when an "@" is begun. A very large project (over 20 000 files and folders, or 2 MiB of
+paths) is not offered whole.
+
+In the message as sent, each **existing file** the index has that it names with "@" (at most 10; not
+folders, nothing outside the folder or missing) also goes to the agent as an ACP `resource_link`
+block (a percent-encoded `file://` address, its name) after the text. Anything else stays plain
+text: an `@.env` that git ignores, in a pasted text or in "do not touch @.env", hands the agent no
+link, nor does a symbolic link that leads to one (`mentioned_file_blocks()` in
+`src-tauri/src/acp_agents.rs`, over `mentioned_paths()`); the text keeps the "@path" itself, which
+agents read as a path anyway. That holds for every way a message reaches a project's thread of this
+computer (the field, `brulion-cli app chat send`, a phone). A thread that runs on a paired computer
+gets the text alone.
 
 ## Links in answers
 
