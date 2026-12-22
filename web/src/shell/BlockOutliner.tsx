@@ -33,13 +33,18 @@ import type {
   PageRichBlocksResult,
   RichInlineCalc,
   SpellMarkDto,
+  VimFeedResult,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import { BlockItem, findWikiLinkAtCaret, type BlockCommentCount } from './BlockItem';
 import {
   isPlainPasteKey,
+  MAX_PASTE_HTML_BYTES,
   needsBlockPaste,
+  readPlainBlockPaste,
+  plainBlockMarkdown,
+  isTooLargePlainBlockPaste,
   PlainPasteArm,
   plainEdges,
   readHtmlPaste,
@@ -76,7 +81,12 @@ import {
 import { SlashMenu } from './SlashMenu';
 import { resolvePageByWikilink } from './fuzzy';
 import { findMatchesInText, type FindMatchOptions } from './sourceHighlight';
-import { SplitKeystrokeBuffer, type BlockSplitCapture } from './splitKeystrokeBuffer';
+import {
+  classifySplitKey,
+  SplitKeystrokeBuffer,
+  type BlockSplitCapture,
+  type SplitBufferOp,
+} from './splitKeystrokeBuffer';
 import { SpellPopover } from './SpellPopover';
 import { TaskDependencyDialog } from './TaskDependencyDialog';
 import {
@@ -90,8 +100,10 @@ import {
   type TaskMenuAnchor,
   type TaskPriorityValue,
 } from './TaskStatusMenu';
+import { focusIfAllowed } from './focusGuard';
 import { useViewport } from './useViewport';
 import { mapKeyboardEventToVimKey } from './vimHelpers';
+import { diffVimLines } from './vimLineDiff';
 
 export interface VisibleBlockEntry {
   block: EditorBlock;
@@ -193,6 +205,47 @@ const TOUCH_LONG_PRESS_MS = 500;
 function isTouchLikePointer(pointerType: string | undefined): boolean {
   return pointerType === 'touch' || pointerType === 'pen';
 }
+
+/** A Vim key as it was pressed. */
+interface PressedVimKey {
+  /** The key as `vim.feed` takes it. */
+  key: string;
+  /** What it does in a text field, where it types something (`classifySplitKey`). */
+  typed: SplitBufferOp | null;
+  ctrl: boolean;
+  alt: boolean;
+  shift: boolean;
+}
+
+/** The Vim key of a `keydown` in `mode`; null when it is the field's or the app's. */
+function readVimKey(event: globalThis.KeyboardEvent, mode: string): PressedVimKey | null {
+  const key = mapKeyboardEventToVimKey(event, mode);
+  if (key === null) return null;
+  const typed = classifySplitKey(event);
+  // AltGr is Control and Alt on Windows: the character it types is no chord.
+  const chord = typed?.type !== 'insert';
+  if (event.ctrlKey && key === '[' && chord) return { key: 'Escape', typed: null, ctrl: false, alt: false, shift: false };
+  return { key, typed, ctrl: event.ctrlKey && chord, alt: event.altKey && chord, shift: event.shiftKey };
+}
+
+/**
+ * How long the engine and the commands of one Vim key may take. The keys that wait are read in
+ * the right order and place however long it takes: this is for a call that hangs, and a shell
+ * busy with a large notebook or on a loaded machine can well need more than a second.
+ */
+const VIM_KEY_TIME_LIMIT_MS = 5_000;
+/** How long the caret may take to be in the block after that (some blocks have no field). */
+const VIM_CARET_TIME_LIMIT_MS = 1_000;
+
+/** The one Vim engine of the app: every outliner (a journal day, a split pane) asks the same. */
+const vimEngine = {
+  /** Its answer that is awaited (null: none): until it is there no mode is known. */
+  answer: null as Promise<unknown> | null,
+  /** The last answer left half a command (`d`, `2`) waiting for its rest. */
+  half: false,
+  /** The outliner (its run) that asked last. */
+  askedBy: null as object | null,
+};
 
 interface DragState {
   sourceBlockId: string;
@@ -365,6 +418,8 @@ export function BlockOutliner({
   const vimModeEnabled = useAppStore((s) => s.vimModeEnabled);
   const vimMode = useAppStore((s) => s.vimMode);
   const feedVimKey = useAppStore((s) => s.feedVimKey);
+  const resetVimMode = useAppStore((s) => s.resetVimMode);
+  const vaultPath = useAppStore((s) => s.vaultPath);
   const openDrawingBoard = useAppStore((s) => s.openDrawingBoard);
   const openPage = useAppStore((s) => s.openPage);
   const navigate = useAppStore((s) => s.navigate);
@@ -508,6 +563,8 @@ export function BlockOutliner({
   const skipAppendBlurCommitRef = useRef(false);
   // The row's text while a rich-text paste turns it into blocks (`pasteMarkdownFromAppendRow`).
   const appendPastingRef = useRef<string | null>(null);
+  /** The row's paste is on its way: the row is read-only until the answer (`pasteMarkdownFromAppendRow`). */
+  const [appendPasting, setAppendPasting] = useState(false);
   // A caret/selection the append row's textarea must take once React has written the matching
   // draft (autocomplete completion, date token), applied in a layout effect. While it is pending,
   // `keyup`/`select` events still carry the old DOM caret and must not overwrite `appendCaret`
@@ -806,8 +863,7 @@ export function BlockOutliner({
       return;
     }
     const el = appendTextareaRef.current;
-    if (el && document.activeElement !== el) {
-      el.focus();
+    if (el && document.activeElement !== el && focusIfAllowed(el)) {
       const len = el.value.length;
       el.setSelectionRange(len, len);
       setAppendCaret(len);
@@ -948,6 +1004,7 @@ export function BlockOutliner({
       from: number,
       to: number,
       markdown: string,
+      plain?: boolean,
     ): Promise<string | null> => {
       const base = draftBasesRef.current.get(blockId);
       let res: EditorStateResult | null;
@@ -959,6 +1016,7 @@ export function BlockOutliner({
           from,
           to,
           markdown,
+          ...(plain ? { plain: true } : {}),
           ...(base !== undefined ? { baseText: base } : {}),
         });
       } catch (err) {
@@ -972,7 +1030,8 @@ export function BlockOutliner({
         lastFlushedRef.current.set(blockId, saved);
       }
       if (res.draftKeptAs) sayDraftKeptBeside();
-      if (res.focus) {
+      // (Not when the person has gone to another field meanwhile.)
+      if (res.focus && document.activeElement?.getAttribute('data-block-input') === blockId) {
         setFocusedBlockId(res.focus.blockId);
         setPendingCaret({ blockId: res.focus.blockId, offset: res.focus.offset });
       }
@@ -1239,8 +1298,7 @@ export function BlockOutliner({
       setAppendActive(true);
       requestAnimationFrame(() => {
         const el = appendTextareaRef.current;
-        if (el) {
-          el.focus();
+        if (el && focusIfAllowed(el)) {
           const len = el.value.length;
           el.setSelectionRange(len, len);
           setAppendCaret(len);
@@ -1283,10 +1341,13 @@ export function BlockOutliner({
   );
 
   const handleCommitText = useCallback(
-    async (blockId: string, text: string) => {
-      await flushTextIfDirty(blockId, text, true);
+    (blockId: string, text: string) => {
+      const saved = flushTextIfDirty(blockId, text, true).then(() => undefined);
+      // `BlockItem` does not wait on it (a blur): a text that could not be saved is said here.
+      runSafely(saved);
+      return saved;
     },
-    [flushTextIfDirty],
+    [flushTextIfDirty, runSafely],
   );
 
   const completeSplitHandoff = useCallback(
@@ -2598,40 +2659,163 @@ export function BlockOutliner({
   );
 
   // ── Cross-block Vim handler ────────────────────────────────────────────────
-  const handleCrossBlockVimKey = useCallback(
-    (
-      blockId: string,
-      event: KeyboardEvent<HTMLTextAreaElement>,
-      draft: string,
-      caretOffset: number,
-    ): boolean => {
-      if (!vimModeEnabled) return false;
-      const lowerMode = vimMode.toLowerCase();
+  //
+  // The engine answers a key after a few frames, and what the answer does to the blocks (a block
+  // opened by `o`, one taken out by `dd`) lands a few frames after that. A key pressed meanwhile
+  // waits (`queue`, nothing is typed into the old block) and is read when the keys before it are
+  // done and the keyboard is where they left it, in the mode the engine answered: in Insert mode
+  // a character is typed into the field that has the keyboard then, everything else is the
+  // engine's. A key is never read in a mode the engine did not confirm.
+  //
+  // Anything unusual drops the keys that wait, for good. When the person chose another place — a
+  // click, a composition, another field, another page, the lock — the run just ends, and half a
+  // command (`d`, `2`) does not wait for its rest there (`leaveVimRun`). When a key was not
+  // carried out as pressed — no answer in `VIM_KEY_TIME_LIMIT_MS`, an error, a block with no
+  // field — the keys pressed next would be half a command, so the block also gives the keyboard
+  // up (`giveUpVimRun`).
+  const vimRunRef = useRef({
+    /** The run that goes on: one that was ended changes nothing more. */
+    id: 0,
+    busy: false,
+    queue: [] as PressedVimKey[],
+    /** The block the last key chose: the next one waits for its field to have the keyboard. */
+    dest: null as string | null,
+  });
+  const pendingCaretRef = useRef(pendingCaret);
+  pendingCaretRef.current = pendingCaret;
 
-      // `:` opens Ex command input and `/` opens Search input in VimStatusBar when in NORMAL/VISUAL
-      if (!lowerMode.includes('insert') && !event.ctrlKey && !event.metaKey && !event.altKey) {
-        if (event.key === ':') {
-          event.preventDefault();
-          event.stopPropagation();
-          onRequestVimPrompt?.('ex');
-          return true;
-        }
-        if (event.key === '/') {
-          event.preventDefault();
-          event.stopPropagation();
-          onRequestVimPrompt?.('search');
-          return true;
-        }
-      }
+  /** Gives the keyboard to `blockId`; `waitForVimFocus` tells when it is there. */
+  const chooseVimBlock = useCallback((blockId: string, offset: number) => {
+    vimRunRef.current.dest = blockId;
+    setFocusedBlockId(blockId);
+    // (At once, not with the next render: the block may be the one that has the keyboard.)
+    pendingCaretRef.current = { blockId, offset };
+    setPendingCaret(pendingCaretRef.current);
+  }, []);
 
-      const vimKey = mapKeyboardEventToVimKey(event, vimMode);
-      if (vimKey === null) return false;
+  /** Ends the run: the keys that wait are dropped, what is still on its way moves nothing more. */
+  const endVimRun = useCallback(() => {
+    const run = vimRunRef.current;
+    run.id += 1;
+    run.busy = false;
+    run.queue = [];
+    run.dest = null;
+  }, []);
 
+  /** The engine forgets half a command. */
+  const forgetVimCommand = useCallback(() => {
+    if (!vimEngine.half) return;
+    vimEngine.half = false;
+    const insert = useAppStore.getState().vimMode.toLowerCase() === 'insert';
+    const answer = resetVimMode(insert ? 'insert' : 'normal').then(() => {
+      if (vimEngine.answer === answer) vimEngine.answer = null;
+    });
+    vimEngine.answer = answer;
+  }, [resetVimMode]);
+
+  /** Ends the run because the person went elsewhere. */
+  const leaveVimRun = useCallback(() => {
+    endVimRun();
+    // (With an answer still awaited, when it is there: `runVimKey`.)
+    if (!vimEngine.answer) forgetVimCommand();
+  }, [endVimRun, forgetVimCommand]);
+
+  /**
+   * Ends the run and takes the keyboard from the block: what is typed next goes nowhere, neither
+   * into a text nor to a command, until the person clicks a block.
+   */
+  const giveUpVimRun = useCallback(() => {
+    endVimRun();
+    const field = document.activeElement;
+    if (field instanceof HTMLElement && outlinerRootRef.current?.contains(field)) field.blur();
+  }, [endVimRun]);
+
+  /** Puts a key behind the ones that are on their way, if any; false when it is not Vim's. */
+  const pressVimKey = useCallback((event: globalThis.KeyboardEvent): boolean => {
+    const run = vimRunRef.current;
+    // With a key on its way it is not known whether this one is typing or a command.
+    const waits = run.busy || vimEngine.answer !== null;
+    const key = readVimKey(event, waits ? 'normal' : useAppStore.getState().vimMode.toLowerCase());
+    if (!key) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    run.queue.push(key);
+    if (!run.busy) {
+      run.busy = true;
+      void readVimKeysRef.current();
+    }
+    return true;
+  }, []);
+
+  useEffect(() => {
+    const onFocusIn = (event: globalThis.FocusEvent) => {
+      const el = event.target instanceof Element ? event.target : null;
+      const { dest } = vimRunRef.current;
+      const chosen =
+        dest !== null &&
+        el?.getAttribute('data-block-input') === dest &&
+        outlinerRootRef.current?.contains(el);
+      if (!chosen) leaveVimRun();
+    };
+    // Between a block taken out and the next one no field has the keyboard for a moment: of
+    // `dddd` the third `d` would be lost there, and the fourth would wait for a motion.
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (vimRunRef.current.busy && event.target === document.body) pressVimKey(event);
+    };
+    const watch = new AbortController();
+    const options = { capture: true, signal: watch.signal };
+    document.addEventListener('pointerdown', leaveVimRun, options);
+    document.addEventListener('compositionstart', leaveVimRun, options);
+    document.addEventListener('focusin', onFocusIn, options);
+    document.addEventListener('keydown', onKeyDown, options);
+    const unsubscribe = useAppStore.subscribe((state) => {
+      if (state.lockStatus.locked) leaveVimRun();
+    });
+    return () => {
+      watch.abort();
+      unsubscribe();
+      // Another page or notebook, or none: what was asked for this one is over, its answer too,
+      // which may have begun a command.
+      endVimRun();
+      if (vimEngine.askedBy !== vimRunRef.current) return;
+      if (vimEngine.answer) vimEngine.half = true;
+      forgetVimCommand();
+    };
+  }, [pageId, vaultPath, endVimRun, forgetVimCommand, leaveVimRun, pressVimKey]);
+
+  const runVimKey = useCallback(
+    /**
+     * Feeds one key to the engine, pressed in `field`, and does what it answers. Resolves to
+     * whether the keys that wait may follow; throws when there is no answer or a command fails.
+     */
+    async (pressed: PressedVimKey, field: HTMLTextAreaElement, runId: number): Promise<boolean> => {
+      const { key, ctrl, alt, shift } = pressed;
+      const blockId = field.getAttribute('data-block-input');
+      const draft = field.value;
+      const isCurrent = () => vimRunRef.current.id === runId;
       const visIdx = visibleEntries.findIndex((e) => e.block.id === blockId);
       if (visIdx < 0) return false;
 
-      event.preventDefault();
-      event.stopPropagation();
+      // `u` and Ctrl+R in Normal mode undo and redo the editor's last command, not the engine's
+      // text history: after `dd` the engine would bring the line back as text, and the outliner
+      // would make a new block of it (a new id, no task state, no children) instead of undoing.
+      const { vimMode: mode, vimCommandBuffer } = useAppStore.getState();
+      if (
+        mode.toLowerCase() === 'normal' &&
+        !vimCommandBuffer &&
+        !alt &&
+        !shift &&
+        ((key === 'u' && !ctrl) || (key === 'r' && ctrl))
+      ) {
+        const answer = await runEditorCommand(pageId, { type: key === 'u' ? 'undo' : 'redo' });
+        if (!answer) throw new Error(t('vimKeyFailed'));
+        if (!isCurrent()) return false;
+        setDraftSyncVersion((v) => v + 1);
+        const left = new Set(answer.blocks.map((b) => b.id));
+        const keep = [visibleEntries[visIdx]!, ...visibleEntries].find((e) => left.has(e.block.id));
+        if (keep) chooseVimBlock(keep.block.id, Math.min(field.selectionStart, draft.length));
+        return true;
+      }
 
       const VIM_NL_SENTINEL = '\uE000';
       const encodeBlockLine = (text: string) => text.replace(/\n/g, VIM_NL_SENTINEL);
@@ -2640,171 +2824,96 @@ export function BlockOutliner({
       const joinedLines = visibleEntries.map((e, i) =>
         i === visIdx ? encodeBlockLine(draft) : encodeBlockLine(e.block.text),
       );
-      const fullText = joinedLines.join('\n');
 
-      void feedVimKey({
-        text: fullText,
-        line: visIdx,
-        column: caretOffset,
-        mode: vimMode,
-        key: vimKey,
-        ctrl: event.ctrlKey,
-        alt: event.altKey,
-        shift: event.shiftKey,
-      }).then(async (res) => {
-        if (!res) return;
+      const apply = async (res: VimFeedResult): Promise<boolean> => {
         const nextLines = res.text.split('\n');
-        let createdDestBlockId: string | null = null;
-
-        // What was typed into the focused block (Vim's insert mode edits the textarea natively,
-        // so the engine sees it as an unchanged line) must reach the store before the drafts are
-        // re-synced from it below: the re-sync replaces the draft with the stored text, and that
-        // would throw the typing away on `Esc`.
-        const focusedBlk = visibleEntries[visIdx]?.block;
-        const typedDraftPending = focusedBlk !== undefined && draft !== focusedBlk.text;
-        const persistTypedDraft = async () => {
-          if (!focusedBlk || !typedDraftPending) return;
-          await runEditorCommand(pageId, {
+        const { start, inserted, deleted, ...change } = diffVimLines(
+          joinedLines,
+          nextLines,
+          nextLines.length > joinedLines.length ? res.line : visIdx,
+        );
+        const rewrites = [...change.rewrites];
+        // Insert mode edits the textarea natively, so the engine sees what was typed as an
+        // unchanged line: it has to reach the store before the drafts are re-synced from there.
+        // (A line the key rewrote or took out holds it already.)
+        if (
+          draft !== visibleEntries[visIdx]!.block.text &&
+          deleted === 0 &&
+          !rewrites.some(({ row }) => row === visIdx)
+        ) {
+          rewrites.unshift({ row: visIdx, text: joinedLines[visIdx]! });
+        }
+        for (const { row, text } of rewrites) {
+          const target = visibleEntries[row]!.block;
+          // With the text it was made from: a block that reads otherwise by now (a sync brought
+          // another text) is not written over, the text goes beside it (`draftKeptAs`). The block
+          // shows the synced text then, the caret goes to what was kept, and the key ends there.
+          const typed = row === visIdx && draft !== target.text;
+          const kept = decodeBlockLine(text);
+          const saved = await runEditorCommand(pageId, {
             type: 'updateBlock',
-            blockId: focusedBlk.id,
-            text: draft,
+            blockId: target.id,
+            text: kept,
+            baseText: (typed ? draftBasesRef.current.get(target.id) : undefined) ?? target.text,
           });
-        };
-
-        // Persist edited block line if text mutated inside current block
-        if (nextLines.length === joinedLines.length) {
-          let vimChangedText = false;
-          if (nextLines[visIdx] === joinedLines[visIdx]) {
-            await persistTypedDraft();
-          }
-          for (let i = 0; i < nextLines.length; i += 1) {
-            if (nextLines[i] !== joinedLines[i]) {
-              vimChangedText = true;
-              const targetBlk = visibleEntries[i]?.block;
-              if (targetBlk) {
-                await runEditorCommand(pageId, {
-                  type: 'updateBlock',
-                  blockId: targetBlk.id,
-                  text: decodeBlockLine(nextLines[i]!),
-                });
-              }
-            }
-          }
-          // A key that left every line as it was (a motion, `i`, `a`, `Esc`) has nothing to
-          // re-sync, and a forced re-sync would overwrite what is typed right after it.
-          if (vimChangedText) setDraftSyncVersion((v) => v + 1);
-        } else if (nextLines.length > joinedLines.length) {
-          // New lines inserted (e.g. `o`, `O`, `p`, `P`)
-          await persistTypedDraft();
-          const insertedCount = nextLines.length - joinedLines.length;
-          let prefix = 0;
-          while (
-            prefix < joinedLines.length &&
-            nextLines[prefix] === joinedLines[prefix]
-          ) {
-            prefix += 1;
-          }
-          let suffix = 0;
-          while (
-            suffix < joinedLines.length - prefix &&
-            nextLines[nextLines.length - 1 - suffix] ===
-              joinedLines[joinedLines.length - 1 - suffix]
-          ) {
-            suffix += 1;
-          }
-          const insertAt = Math.min(prefix, joinedLines.length - suffix);
-          const newTexts = nextLines
-            .slice(insertAt, insertAt + insertedCount)
-            .map((line) => decodeBlockLine(line));
-          const baseIndent = visibleEntries[visIdx]?.block.indent ?? 0;
-
-          let afterId: string | null = insertAt > 0 ? (visibleEntries[insertAt - 1]?.block.id ?? null) : null;
-          let knownIds = new Set(blocks.map((b) => b.id));
-          const insertedIds: string[] = [];
-
-          for (let k = 0; k < newTexts.length; k += 1) {
-            const textToInsert = newTexts[k]!;
-            if (!afterId) {
-              const firstBlk = visibleEntries[0]?.block;
-              if (firstBlk) {
-                const splitRes = await runEditorCommand(pageId, {
-                  type: 'splitBlock',
-                  blockId: firstBlk.id,
-                  offset: 0,
-                });
-                if (textToInsert.length > 0) {
-                  await runEditorCommand(pageId, {
-                    type: 'updateBlock',
-                    blockId: firstBlk.id,
-                    text: textToInsert,
-                  });
-                }
-                if (splitRes?.blocks) {
-                  knownIds = new Set(splitRes.blocks.map((b) => b.id));
-                }
-                afterId = firstBlk.id;
-                insertedIds.push(firstBlk.id);
-              }
-            } else {
-              const insRes = await runEditorCommand(pageId, {
-                type: 'insertBlockAfter',
-                afterBlockId: afterId,
-                text: textToInsert,
-                indent: baseIndent,
-                isTask: false,
-              });
-              const created = insRes?.blocks.find((b) => !knownIds.has(b.id));
-              if (created) {
-                knownIds.add(created.id);
-                afterId = created.id;
-                insertedIds.push(created.id);
-              }
-            }
-          }
-
-          if (res.line >= insertAt && res.line < insertAt + insertedIds.length) {
-            createdDestBlockId = insertedIds[res.line - insertAt] ?? null;
-          }
-          setDraftSyncVersion((v) => v + 1);
-        } else if (nextLines.length < joinedLines.length) {
-          const deletedCount = joinedLines.length - nextLines.length;
-          if (deletedCount === 1 && !vimVisualRange) {
-            const targetBlk = visibleEntries[visIdx]?.block;
-            if (targetBlk) {
-              await runEditorCommand(pageId, {
-                type: 'updateBlock',
-                blockId: targetBlk.id,
-                text: '',
-              });
-              setDraftSyncVersion((v) => v + 1);
-              setFocusedBlockId(targetBlk.id);
-              setPendingCaret({ blockId: targetBlk.id, offset: 0 });
-              return;
-            }
-          } else {
-            // Multi-block deletion (e.g. `2dd` or upward/downward Visual Line `V` + `d`)
-            const firstDel = vimVisualRange
-              ? Math.max(0, Math.min(vimVisualRange.start, vimVisualRange.end))
-              : Math.max(0, Math.min(res.line, visIdx, visibleEntries.length - 1));
-            const lastDel = vimVisualRange
-              ? Math.min(visibleEntries.length - 1, Math.max(vimVisualRange.start, vimVisualRange.end))
-              : Math.min(visibleEntries.length - 1, firstDel + deletedCount - 1);
-            const firstBlk = visibleEntries[firstDel]?.block;
-            const lastBlk = visibleEntries[lastDel]?.block;
-            if (firstBlk && lastBlk) {
-              await runEditorCommand(pageId, {
-                type: 'removeRange',
-                firstBlockId: firstBlk.id,
-                lastBlockId: lastBlk.id,
-              });
-              setDraftSyncVersion((v) => v + 1);
-            }
-          }
+          if (!isCurrent()) return false;
+          if (!saved?.draftKeptAs) continue;
+          sayDraftKeptBeside();
+          setBlockSyncVersions((prev) => ({ ...prev, [target.id]: (prev[target.id] ?? 0) + 1 }));
+          chooseVimBlock(saved.draftKeptAs, kept.length);
+          return false;
         }
 
-        const clampedLine = Math.max(0, Math.min(Math.max(0, nextLines.length - 1), res.line));
-        const destBlock = visibleEntries[Math.min(visibleEntries.length - 1, clampedLine)]?.block;
-        onVimCursorChange?.({ line: clampedLine, column: res.column });
+        let destId = visibleEntries[Math.min(visibleEntries.length - 1, res.line)]?.block.id;
+        if (inserted > 0) {
+          // Zoomed into a block, the block is the first row shown, and a line opened on it or
+          // above it is its first child: anything else would be added outside what is shown.
+          const root = visibleEntries[0]?.block.id === zoomBlockId ? visibleEntries[0]?.block : undefined;
+          const parent = start <= 1 ? root : undefined;
+          if (parent?.collapsed) {
+            await runEditorCommand(pageId, { type: 'toggleBlockFold', blockId: parent.id });
+          }
+          let afterId = parent?.id ?? visibleEntries[start - 1]?.block.id;
+          const row = { indent: parent ? parent.indent + 1 : visibleEntries[visIdx]!.block.indent, isTask: false };
+          for (let k = start; k < start + inserted; k += 1) {
+            if (!isCurrent()) return false;
+            const text = decodeBlockLine(nextLines[k]!);
+            // Above the first row (`O` there) in one command, so in one undo step.
+            const answer = await runEditorCommand(
+              pageId,
+              afterId
+                ? { type: 'insertBlockAfter', afterBlockId: afterId, text, ...row }
+                : { type: 'insertBlockBefore', beforeBlockId: visibleEntries[0]!.block.id, text, ...row },
+            );
+            afterId = answer?.focus?.blockId;
+            if (!afterId) throw new Error(t('vimKeyFailed'));
+            if (k === res.line) destId = afterId;
+          }
+        } else if (deleted > 0) {
+          // A block that goes is deleted, never emptied: the empty one would stay. One block goes
+          // alone and its children move up a level (as `dd` takes one line; a folded block takes
+          // the children it hides); a range goes with the subtrees of its blocks, as everywhere.
+          const range = change.rewrites.length === 0 ? vimVisualRange : null;
+          const first = visibleEntries[range?.start ?? start]?.block.id;
+          const last = visibleEntries[Math.min(visibleEntries.length - 1, range?.end ?? start + deleted - 1)]?.block.id;
+          if (!first || !last) return false;
+          const answer = await runEditorCommand(
+            pageId,
+            deleted === 1 && !range
+              ? { type: 'deleteBlock', blockId: first }
+              : { type: 'removeRange', firstBlockId: first, lastBlockId: last },
+          );
+          // `res.line` counts the rows that are left.
+          const left = new Set(answer?.blocks.map((b) => b.id));
+          const rows = visibleEntries.filter((e) => left.has(e.block.id));
+          destId = rows[Math.min(rows.length - 1, res.line)]?.block.id;
+        }
+        // A key that left every line as it was (a motion, `i`, `a`, `Esc`) has nothing to
+        // re-sync, and a forced re-sync would overwrite what is typed right after it.
+        if (change.rewrites.length + inserted + deleted > 0) setDraftSyncVersion((v) => v + 1);
+
+        const line = Math.max(0, Math.min(nextLines.length - 1, res.line));
+        onVimCursorChange?.({ line, column: res.column });
 
         if (
           res.mode.toLowerCase().includes('visual') &&
@@ -2823,28 +2932,147 @@ export function BlockOutliner({
           setVimVisualRange(null);
         }
 
-        const destId = createdDestBlockId ?? destBlock?.id;
-        if (destId) {
-          setFocusedBlockId(destId);
-          setPendingCaret({ blockId: destId, offset: res.column });
-        }
-      }).catch(reportCommandError);
+        if (!isCurrent()) return false;
+        if (destId) chooseVimBlock(destId, res.column);
+        return true;
+      };
 
-      return true;
+      // The mode the last key left: the engine answered it before this one is read. An answer
+      // nobody waits for any more (too late, another page) does not set the mode either.
+      const isAwaited = () => vimEngine.answer === answer;
+      const answer: Promise<VimFeedResult | null> = feedVimKey(
+        { text: joinedLines.join('\n'), line: visIdx, column: field.selectionStart, mode, key, ctrl, alt, shift },
+        () => isAwaited(),
+      );
+      vimEngine.answer = answer;
+      vimEngine.askedBy = vimRunRef.current;
+      const res = await answer;
+      if (!isAwaited()) return false;
+      if (!res) throw new Error(t('vimKeyFailed'));
+      vimEngine.answer = null;
+      vimEngine.half = res.commandBuffer !== '';
+      if (isCurrent()) return apply(res);
+      forgetVimCommand();
+      return false;
     },
     [
-      vimModeEnabled,
-      vimMode,
       vimVisualRange,
-      blocks,
       visibleEntries,
       feedVimKey,
       runEditorCommand,
-      reportCommandError,
+      t,
       pageId,
       onVimCursorChange,
-      onRequestVimPrompt,
+      sayDraftKeptBeside,
+      chooseVimBlock,
+      forgetVimCommand,
+      zoomBlockId,
     ],
+  );
+  const runVimKeyRef = useRef(runVimKey);
+  runVimKeyRef.current = runVimKey;
+
+  /** The textarea of one of this outliner's blocks that has the keyboard now, or null. */
+  const focusedBlockField = () => {
+    const el = document.activeElement;
+    return el instanceof HTMLTextAreaElement &&
+      el.hasAttribute('data-block-input') &&
+      outlinerRootRef.current?.contains(el)
+      ? el
+      : null;
+  };
+
+  /**
+   * Waits until the keyboard is in the block the last key chose, its caret placed. Some blocks
+   * have no text field (a table): the keys that wait are dropped then.
+   */
+  const waitForVimFocus = async (runId: number): Promise<boolean> => {
+    const until = Date.now() + VIM_CARET_TIME_LIMIT_MS;
+    while (vimRunRef.current.id === runId && Date.now() < until) {
+      const dest = vimRunRef.current.dest;
+      const field = focusedBlockField();
+      if (!dest) return field !== null;
+      if (field?.getAttribute('data-block-input') === dest && pendingCaretRef.current === null) return true;
+      await new Promise((resolve) => window.setTimeout(resolve, 16));
+    }
+    return false;
+  };
+
+  /** One key, read in the field that has the keyboard now and in the engine's mode. */
+  const readPressedVimKey = async (pressed: PressedVimKey, runId: number): Promise<boolean> => {
+    while (vimEngine.answer) {
+      // (Pressed after a click, say, with the answer to the key before it on its way.)
+      const { answer } = vimEngine;
+      await answer;
+      if (vimEngine.answer === answer) throw new Error(t('vimKeyFailed'));
+    }
+    const field = focusedBlockField();
+    if (!field) return false;
+    const { key, typed } = pressed;
+    if (!useAppStore.getState().vimMode.toLowerCase().includes('insert')) {
+      // The Ex command line and the search of the status bar.
+      if ((key === ':' || key === '/') && !pressed.ctrl && !pressed.alt) {
+        onRequestVimPrompt?.(key === ':' ? 'ex' : 'search');
+        return false;
+      }
+    } else if (key !== 'Escape') {
+      const start = field.selectionStart;
+      let text = '';
+      let from = start;
+      if (typed?.type === 'insert') text = typed.text;
+      else if (typed?.type !== 'backspace' || typed.word) return false;
+      else if (start === field.selectionEnd) from -= Array.from(field.value.slice(0, start)).at(-1)?.length ?? 0;
+      // Past the setter React puts on the node, so that the field's own `input` handler sees it.
+      const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+      setValue?.call(field, `${field.value.slice(0, from)}${text}${field.value.slice(field.selectionEnd)}`);
+      field.setSelectionRange(from + text.length, from + text.length);
+      field.dispatchEvent(new InputEvent('input', { bubbles: true }));
+      return true;
+    }
+    return runVimKeyRef.current(pressed, field, runId);
+  };
+
+  /** Reads the keys pressed, one at a time, until none waits (see the section's comment). */
+  const readVimKeys = async () => {
+    const run = vimRunRef.current;
+    const runId = run.id;
+    for (let key = run.queue.shift(); key; key = run.queue.shift()) {
+      run.dest = null;
+      let done = false;
+      try {
+        const tooLate = new Promise<never>((_, reject) => {
+          window.setTimeout(() => reject(new Error(t('vimKeyFailed'))), VIM_KEY_TIME_LIMIT_MS);
+        });
+        done = await Promise.race([readPressedVimKey(key, runId), tooLate]);
+      } catch (err) {
+        reportCommandError(err);
+        // Nothing is known of the engine's mode: the next click starts in Normal mode.
+        if (run.id === runId || vimEngine.answer) {
+          giveUpVimRun();
+          vimEngine.answer = null;
+          vimEngine.half = false;
+          void resetVimMode('normal');
+        }
+        return;
+      }
+      done = done && (await waitForVimFocus(runId));
+      if (run.id !== runId) return;
+      if (!done && run.queue.length > 0) {
+        giveUpVimRun();
+        return;
+      }
+    }
+    endVimRun();
+  };
+  const readVimKeysRef = useRef(readVimKeys);
+  readVimKeysRef.current = readVimKeys;
+
+  const handleCrossBlockVimKey = useCallback(
+    (blockId: string, event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
+      if (!vimModeEnabled || !visibleEntries.some((e) => e.block.id === blockId)) return false;
+      return pressVimKey(event.nativeEvent);
+    },
+    [vimModeEnabled, visibleEntries, pressVimKey],
   );
 
   // ── Append ghost block autocomplete ────────────────────────────────────────
@@ -3130,6 +3358,11 @@ export function BlockOutliner({
   };
 
   const handleAppendKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    // The row's paste is on its way: no key acts on the text the answer takes away.
+    if (appendPastingRef.current !== null) {
+      event.preventDefault();
+      return;
+    }
     // Keys of an IME composition belong to it (Enter confirms the composed word).
     if (event.nativeEvent.isComposing) return;
     const mod = event.ctrlKey || event.metaKey;
@@ -3163,6 +3396,15 @@ export function BlockOutliner({
           .then((raw) => {
             if (appendTextareaRef.current !== el || !raw) return;
             const text = raw.replace(/\r\n?/g, '\n');
+            // The same rules as a paste event's: a list is blocks, never "- - a" in one block.
+            const blocks = plainBlockMarkdown(text);
+            if (blocks !== null) {
+              placePlainBlocksIntoAppendRow(el, blocks);
+              return;
+            }
+            if (text.length > MAX_PASTE_HTML_BYTES && needsBlockPaste(text)) {
+              pushToast({ id: 'paste-html-tooLarge', message: t('pasteHtmlTooLarge'), tone: 'warning' });
+            }
             const current = el.value;
             const start = el.selectionStart ?? current.length;
             const end = Math.max(start, el.selectionEnd ?? start);
@@ -3293,10 +3535,7 @@ export function BlockOutliner({
           commitAppendDraft(text, indent, isTask).then(() => {
             requestAnimationFrame(() => {
               const el = appendTextareaRef.current;
-              if (el) {
-                el.focus();
-                el.setSelectionRange(0, 0);
-              }
+              if (el && focusIfAllowed(el)) el.setSelectionRange(0, 0);
             });
           }),
         );
@@ -3868,22 +4107,25 @@ export function BlockOutliner({
   };
 
   /**
-   * Converted Markdown with blocks pasted into the add-a-block row: the row's text becomes a block
-   * (`appendBlock`, or after the zoomed block's last child) and the Markdown is pasted into it
-   * (`pasteMarkdown`); the row empties and the caret goes where the shell says. Until then the row
-   * keeps its plain text: when no block could be added it stays there, and when the paste into the
-   * block fails the plain text goes into the block instead (and the failure is said).
+   * Markdown with blocks pasted into the add-a-block row (a converted rich-text paste, or plain
+   * text with block structure): the row's text becomes a block (`appendBlock`, or after the
+   * zoomed block's last child) with the paste in it — one command, so one undo step, which also
+   * says where the caret goes — and the row empties. Until then the row keeps its text: when no
+   * block could be added (or the shell refuses) it stays there, and the failure is said.
    */
   const pasteMarkdownFromAppendRow = async (
     rowText: string,
     rest: string,
     at: number,
     markdown: string,
+    plain = false,
   ) => {
     const indent = Math.max(minAppendIndent, Math.min(maxAppendIndent, appendIndent));
-    const known = new Set(shownRef.current.blocks.map((b) => b.id));
-    // A blur meanwhile must not save the row's plain text as a block of its own as well.
+    const paste = { markdown, at, ...(plain ? { plain: true } : {}) };
+    // A blur meanwhile must not save the row's plain text as a block of its own as well, and the
+    // row is read-only until the answer: what it holds is what the answer takes away.
     appendPastingRef.current = rowText;
+    setAppendPasting(true);
     try {
       const created = await runEditorCommand(
         pageId,
@@ -3894,45 +4136,35 @@ export function BlockOutliner({
               text: rest,
               indent,
               isTask: appendIsTask,
+              paste,
             }
-          : { type: 'appendBlock', text: rest, indent, isTask: appendIsTask },
+          : { type: 'appendBlock', text: rest, indent, isTask: appendIsTask, paste },
       );
-      const block = created?.blocks.find((b) => !known.has(b.id));
-      if (!block) {
-        // Nothing was added: the row keeps its plain text.
+      const focus = created?.focus;
+      if (!focus) {
+        // Nothing was added: the row keeps its text.
         return;
       }
-      let focus = { blockId: block.id, offset: block.text.length };
-      try {
-        const res = await runEditorCommand(pageId, {
-          type: 'pasteMarkdown',
-          blockId: block.id,
-          text: block.text,
-          from: Math.min(at, block.text.length),
-          to: Math.min(at, block.text.length),
-          markdown,
-        });
-        if (res?.focus) focus = res.focus;
-      } catch (err) {
-        // The block holds the row's text without the paste: the plain text goes in instead.
-        await runEditorCommand(pageId, { type: 'updateBlock', blockId: block.id, text: rowText });
-        focus = { blockId: block.id, offset: rowText.length };
-        reportCommandError(err);
+      // The row's text is in the block now (it was read-only meanwhile): the row empties, and
+      // the caret goes to the block unless the person has gone to another field.
+      const stillHere = document.activeElement === appendTextareaRef.current;
+      if (stillHere) {
+        skipAppendBlurCommitRef.current = true;
+        appendTextareaRef.current?.blur();
       }
-      if (appendDraftRef.current === rowText || !appendActiveRef.current) {
-        if (document.activeElement === appendTextareaRef.current) {
-          skipAppendBlurCommitRef.current = true;
-          appendTextareaRef.current?.blur();
-        }
-        setAppendDraft('');
-        setAppendCaret(0);
-        setAppendIsTask(false);
-        setAppendActive(false);
+      setAppendDraft('');
+      setAppendCaret(0);
+      setAppendIsTask(false);
+      setAppendActive(false);
+      if (stillHere) {
+        setFocusedBlockId(focus.blockId);
+        setPendingCaret(focus);
       }
-      setFocusedBlockId(focus.blockId);
-      setPendingCaret(focus);
+    } catch (err) {
+      reportCommandError(err);
     } finally {
       appendPastingRef.current = null;
+      setAppendPasting(false);
     }
   };
 
@@ -3994,10 +4226,52 @@ export function BlockOutliner({
     });
   };
 
+  /**
+   * Puts `markdown` (plain text with block structure) over the selection of the add-a-block row's
+   * field `el`: the row's text and the paste become a block, as for a converted rich-text paste.
+   */
+  const placePlainBlocksIntoAppendRow = (el: HTMLTextAreaElement, markdown: string) => {
+    const current = el.value;
+    const start = el.selectionStart ?? current.length;
+    const end = Math.max(start, el.selectionEnd ?? start);
+    const rest = `${current.slice(0, start)}${current.slice(end)}`;
+    const rowText = `${current.slice(0, start)}${markdown}${current.slice(end)}`;
+    const caretAfter = start + markdown.length;
+    // The row shows the text until the block takes it (and keeps it when no block could be added).
+    commitAppendProgrammaticDraft(rowText, caretAfter, caretAfter, { focus: true });
+    runSafely(pasteMarkdownFromAppendRow(rowText, rest, start, markdown, true));
+  };
+
+  /**
+   * A paste of plain text only that needs the block rules (`readPlainBlockPaste`: a list, several
+   * lines) into the add-a-block row. Returns whether the paste was taken.
+   */
+  const pastePlainBlocksIntoAppendRow = (
+    event: ClipboardEvent<HTMLTextAreaElement>,
+    plain: boolean,
+  ): boolean => {
+    const markdown = readPlainBlockPaste(event.clipboardData, plain);
+    if (markdown === null) {
+      if (isTooLargePlainBlockPaste(event.clipboardData, plain)) {
+        pushToast({ id: 'paste-html-tooLarge', message: t('pasteHtmlTooLarge'), tone: 'warning' });
+      }
+      return false;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    placePlainBlocksIntoAppendRow(event.currentTarget, markdown);
+    return true;
+  };
+
   const handleAppendPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (appendPastingRef.current !== null) {
+      event.preventDefault();
+      return;
+    }
     const plain = appendPlainPasteArm.consume();
     const imageFiles = extractImageFilesFromDataTransfer(event.clipboardData);
     if (imageFiles.length === 0) {
+      if (pastePlainBlocksIntoAppendRow(event, plain)) return;
       if (!plain) pasteRichTextIntoAppendRow(event);
       return;
     }
@@ -4134,6 +4408,7 @@ export function BlockOutliner({
   return (
     <div
       ref={outlinerRootRef}
+      data-focus-scope="outliner"
       className={[
         'block-outliner',
         documentMode ? 'block-outliner--document' : '',
@@ -4446,6 +4721,8 @@ export function BlockOutliner({
                           : t('outlinerAddBlockHint')
                       }
                       value={appendDraft}
+                      readOnly={appendPasting}
+                      aria-busy={appendPasting || undefined}
                       onChange={(e) => {
                         appendPendingSelectionRef.current = null;
                         setAppendDraft(e.target.value);
@@ -4470,11 +4747,15 @@ export function BlockOutliner({
                           onOpenDatePicker={() => setAppendSlashSubPicker('date')}
                           onCloseDatePicker={() => {
                             setAppendSlashSubPicker(null);
-                            requestAnimationFrame(() => appendTextareaRef.current?.focus());
+                            requestAnimationFrame(() =>
+                              focusIfAllowed(appendTextareaRef.current),
+                            );
                           }}
                           onCloseSubPicker={() => {
                             setAppendSlashSubPicker(null);
-                            requestAnimationFrame(() => appendTextareaRef.current?.focus());
+                            requestAnimationFrame(() =>
+                              focusIfAllowed(appendTextareaRef.current),
+                            );
                           }}
                           onInsertDateToken={insertAppendDateToken}
                           onInsertEmbedMarkdown={insertAppendEmbedMarkdown}

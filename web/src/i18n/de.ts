@@ -3876,6 +3876,7 @@ export const de: TranslationDict = {
   vimMsgWritten: 'Gespeichert',
   vimMsgSubstituted: 'Ersetzt: {count}',
   vimMsgPatternNotFound: 'Muster nicht gefunden: {pattern}',
+  vimKeyFailed: 'Vim hat nicht geantwortet. Die letzten Tasten wurden verworfen: Klicke auf einen Block, um weiterzuschreiben.',
   vimMsgUnknownCommand: 'Kein Befehl: {command}',
   findPrevious: 'Vorheriger Treffer (Umschalt+Eingabe)',
   findNext: 'Nächster Treffer (Eingabe)',

@@ -1722,7 +1722,11 @@ export interface AppState {
   clearSidebarStack: () => void;
   parseNaturalDate: (phrase: string, locale?: UiLanguage) => Promise<DatesParseResult | null>;
   toggleVimMode: (enabled?: boolean) => Promise<void>;
-  feedVimKey: (params: VimFeedParams) => Promise<VimFeedResult | null>;
+  /** `isAwaited`: an answer that nobody waits for any more is ignored (it would set the mode). */
+  feedVimKey: (
+    params: VimFeedParams,
+    isAwaited?: () => boolean,
+  ) => Promise<VimFeedResult | null>;
   resetVimMode: (mode?: string) => Promise<void>;
   loadPageComments: (pageId: string) => Promise<void>;
   addPageComment: (params: CommentsAddParams) => Promise<void>;
@@ -9558,11 +9562,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  feedVimKey: async (params) => {
+  feedVimKey: async (params, isAwaited) => {
     const { client } = get();
     if (!client) return null;
     try {
       const res = await client.call('vim.feed', params);
+      if (isAwaited && !isAwaited()) return null;
       set({
         vimMode: res.mode,
         vimStatusText: res.statusText,

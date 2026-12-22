@@ -25,6 +25,31 @@ export interface ModalProps {
   className?: string;
 }
 
+/** Keeps Tab and Shift+Tab inside `currentDialog` (`useOverlay`'s `onTab`). */
+export function trapTab(event: KeyboardEvent, currentDialog: HTMLElement | null): void {
+  if (!currentDialog) return;
+  const focusables = Array.from(
+    currentDialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+  ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+  if (focusables.length === 0) {
+    event.preventDefault();
+    currentDialog.focus();
+    return;
+  }
+  const first = focusables[0]!;
+  const last = focusables[focusables.length - 1]!;
+  const current = document.activeElement as HTMLElement | null;
+  if (event.shiftKey) {
+    if (!current || current === first || !currentDialog.contains(current)) {
+      event.preventDefault();
+      last.focus();
+    }
+  } else if (!current || current === last || !currentDialog.contains(current)) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
 export function Modal({
   open,
   onClose,
@@ -47,30 +72,7 @@ export function Modal({
     onCloseRef.current();
   }, []);
 
-  const handleTabTrap = useCallback((event: KeyboardEvent) => {
-    const currentDialog = dialogRef.current;
-    if (!currentDialog) return;
-    const focusables = Array.from(
-      currentDialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
-    ).filter((el) => el.offsetParent !== null || el === document.activeElement);
-    if (focusables.length === 0) {
-      event.preventDefault();
-      currentDialog.focus();
-      return;
-    }
-    const first = focusables[0]!;
-    const last = focusables[focusables.length - 1]!;
-    const current = document.activeElement as HTMLElement | null;
-    if (event.shiftKey) {
-      if (!current || current === first || !currentDialog.contains(current)) {
-        event.preventDefault();
-        last.focus();
-      }
-    } else if (!current || current === last || !currentDialog.contains(current)) {
-      event.preventDefault();
-      first.focus();
-    }
-  }, []);
+  const handleTabTrap = useCallback((event: KeyboardEvent) => trapTab(event, dialogRef.current), []);
 
   useAndroidBackHandler(open, BACK_PRIORITY.MODAL, handleEscapeOrBack);
   useOverlay(open, {

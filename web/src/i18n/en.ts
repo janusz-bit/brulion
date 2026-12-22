@@ -3869,6 +3869,7 @@ export const en: TranslationDict = {
   vimMsgWritten: 'Saved',
   vimMsgSubstituted: 'Replaced: {count}',
   vimMsgPatternNotFound: 'Pattern not found: {pattern}',
+  vimKeyFailed: 'Vim did not answer. The last keys were dropped: click a block to go on.',
   vimMsgUnknownCommand: 'Not a command: {command}',
   findPrevious: 'Previous match (Shift+Enter)',
   findNext: 'Next match (Enter)',

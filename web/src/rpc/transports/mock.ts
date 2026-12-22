@@ -27,6 +27,7 @@ import type {
   DiffLineDto,
   DrawingSceneDto,
   DrawingSummaryDto,
+  BlockPaste,
   EditorBlock,
   ExtensionSummary,
   FlashcardItem,
@@ -5489,6 +5490,73 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           const isUndoable = cmd.type !== 'toggleBlockFold' && cmd.type !== 'setMode';
           let mutated = false;
 
+          // Mock only: the common shapes of Rust's `PasteMarkdown` (`editor.rs`). Lines of the
+          // Markdown are blocks ("- " / "  - " list markers dropped, relative depth kept); one
+          // line goes in as text (behind other text a plain paste keeps its dash); the first
+          // joins the text before the caret, the text after it goes to the end of the last.
+          const pasteIntoBlock = (
+            idx: number,
+            textNow: string,
+            fromAt: number,
+            toAt: number,
+            markdown: string,
+            plain: boolean,
+          ) => {
+            const anchor = blocks[idx]!;
+            const from = Math.max(0, Math.min(textNow.length, fromAt));
+            const to = Math.max(from, Math.min(textNow.length, toAt));
+            const marker = /^(\s*)(?:[-*+]|\d{1,9}[.)])\s+(.*)$/;
+            // As the shell reads it: blank lines part paragraphs; lines with list markers are
+            // items; lines with none, with no blank line between them, are one text block.
+            const items: Array<{ depth: number; text: string; marked: boolean }> = [];
+            for (const chunk of markdown.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split(/\n[ \t]*\n/)) {
+              const lines = chunk.split('\n').filter((line) => line.trim().length > 0);
+              if (lines.length === 0) continue;
+              if (!lines.some((line) => marker.test(line))) {
+                items.push({ depth: 0, text: lines.join('\n'), marked: false });
+                continue;
+              }
+              for (const line of lines) {
+                const m = marker.exec(line);
+                items.push(
+                  m
+                    ? { depth: Math.floor(m[1]!.replace(/\t/g, '  ').length / 2), text: m[2]!, marked: true }
+                    : { depth: 0, text: line, marked: false },
+                );
+              }
+            }
+            const before = textNow.slice(0, from);
+            const after = textNow.slice(to);
+            if (items.length <= 1) {
+              const one = items[0];
+              const inserted = one ? (plain && one.marked && from > 0 ? markdown : one.text) : '';
+              blocks[idx] = { ...anchor, text: `${before}${inserted}${after}` };
+              pasteFocus = { blockId: anchor.id, offset: before.length + inserted.length };
+            } else {
+              blocks[idx] = { ...anchor, text: `${before}${items[0]!.text}` };
+              let at = idx;
+              for (const item of items.slice(1)) {
+                at += 1;
+                blocks.splice(at, 0, {
+                  id: nextId('blk'),
+                  indent: Math.min(6, anchor.indent + item.depth - items[0]!.depth),
+                  text: item.text,
+                  isTask: false,
+                  done: false,
+                });
+              }
+              const last = blocks[at]!;
+              pasteFocus = { blockId: last.id, offset: last.text.length };
+              blocks[at] = { ...last, text: `${last.text}${after}` };
+            }
+          };
+
+          const focusNewBlock = (idx: number, paste?: BlockPaste) => {
+            const { id, text: own } = blocks[idx]!;
+            pasteFocus = { blockId: id, offset: own.length };
+            if (paste) pasteIntoBlock(idx, own, paste.at, paste.at, paste.markdown, paste.plain === true);
+          };
+
           switch (cmd.type) {
             case 'appendBlock': {
               // As the shell: an empty text appends an empty block (a rich-text paste into the
@@ -5504,6 +5572,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
                   done: false,
                   ticks: [{ kind: 'edit', label: 'edytujesz', description: 'Editing this block' }],
                 });
+                focusNewBlock(blocks.length - 1, cmd.paste);
                 mutated = true;
               }
               break;
@@ -5550,6 +5619,22 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
                 isTask: cmd.isTask ?? false,
                 done: false,
               });
+              focusNewBlock(insertAt, cmd.paste);
+              mutated = true;
+              break;
+            }
+            case 'insertBlockBefore': {
+              const idx = blocks.findIndex((b) => b.id === cmd.beforeBlockId);
+              if (idx < 0) throw new Error(`Block not found: ${cmd.beforeBlockId}`);
+              pushUndoSnapshot(page);
+              blocks.splice(idx, 0, {
+                id: nextId('blk'),
+                indent: Math.max(0, Math.min(6, cmd.indent ?? blocks[idx]!.indent)),
+                text: cmd.text ?? '',
+                isTask: cmd.isTask ?? false,
+                done: false,
+              });
+              focusNewBlock(idx);
               mutated = true;
               break;
             }
@@ -5873,49 +5958,10 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               break;
             }
             case 'pasteMarkdown': {
-              // Mock only: the common shapes of Rust's `PasteMarkdown` (`editor.rs`). Lines of
-              // the Markdown are blocks ("- " / "  - " list markers dropped, relative depth
-              // kept); one line goes in as text; the first joins the text before the caret, the
-              // text after it goes to the end of the last.
               const idx = blocks.findIndex((b) => b.id === cmd.blockId);
               if (idx < 0) throw new Error(`Block not found: ${cmd.blockId}`);
               pushUndoSnapshot(page);
-              const anchor = blocks[idx]!;
-              const from = Math.max(0, Math.min(cmd.text.length, cmd.from));
-              const to = Math.max(from, Math.min(cmd.text.length, cmd.to));
-              const items = cmd.markdown
-                .replace(/\r\n?/g, '\n')
-                .split('\n')
-                .filter((line) => line.trim().length > 0)
-                .map((line) => {
-                  const m = /^(\s*)(?:[-*+]|\d{1,9}[.)])\s+(.*)$/.exec(line);
-                  return m
-                    ? { depth: Math.floor(m[1]!.replace(/\t/g, '  ').length / 2), text: m[2]! }
-                    : { depth: 0, text: line };
-                });
-              const before = cmd.text.slice(0, from);
-              const after = cmd.text.slice(to);
-              if (items.length <= 1) {
-                const inserted = items[0]?.text ?? '';
-                blocks[idx] = { ...anchor, text: `${before}${inserted}${after}` };
-                pasteFocus = { blockId: anchor.id, offset: before.length + inserted.length };
-              } else {
-                blocks[idx] = { ...anchor, text: `${before}${items[0]!.text}` };
-                let at = idx;
-                for (const item of items.slice(1)) {
-                  at += 1;
-                  blocks.splice(at, 0, {
-                    id: nextId('blk'),
-                    indent: Math.min(6, anchor.indent + item.depth - items[0]!.depth),
-                    text: item.text,
-                    isTask: false,
-                    done: false,
-                  });
-                }
-                const last = blocks[at]!;
-                pasteFocus = { blockId: last.id, offset: last.text.length };
-                blocks[at] = { ...last, text: `${last.text}${after}` };
-              }
+              pasteIntoBlock(idx, cmd.text, cmd.from, cmd.to, cmd.markdown, cmd.plain === true);
               mutated = true;
               break;
             }

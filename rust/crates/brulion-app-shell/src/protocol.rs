@@ -1429,6 +1429,10 @@ pub enum EditorCommand {
         indent: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         is_task: Option<bool>,
+        /// Markdown pasted into the new block, in the same command (one undo step): the add-a-block
+        /// row's paste.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        paste: Option<BlockPaste>,
     },
     #[serde(rename_all = "camelCase")]
     UpdateBlock {
@@ -1466,6 +1470,22 @@ pub enum EditorCommand {
         indent: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         is_task: Option<bool>,
+        /// As `appendBlock`'s `paste`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        paste: Option<BlockPaste>,
+    },
+    /// A new block right above `beforeBlockId` (at its depth unless `indent` says another), in one
+    /// undo step: `insertBlockAfter` and a move up over the block, as Vim's `O` needs. The block
+    /// itself stays as it is (id, children, fold).
+    #[serde(rename_all = "camelCase")]
+    InsertBlockBefore {
+        before_block_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        indent: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        is_task: Option<bool>,
     },
     /// Markdown pasted into a block being edited (a converted `text/html` paste): `text` is the
     /// block's text as the editor holds it (its draft, as for `updateBlock`) and `markdown` goes
@@ -1484,6 +1504,11 @@ pub enum EditorCommand {
         from: usize,
         to: usize,
         markdown: String,
+        /// The clipboard's own text, not the Markdown of converted HTML: a single list item
+        /// behind other text keeps its dash (`Temp: - 5 degrees`), as it is only a marker where
+        /// the block starts.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plain: Option<bool>,
     },
     #[serde(rename_all = "camelCase")]
     SplitBlock {
@@ -1610,9 +1635,24 @@ pub struct EditorStateResult {
     /// the new block that holds what was typed, right below the block left as it was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft_kept_as: Option<String>,
-    /// After a `pasteMarkdown`: the block and caret (UTF-16 code units of its text) to edit next.
+    /// After a `pasteMarkdown` and after a command that makes a block (`appendBlock`,
+    /// `insertBlockAfter`, `insertBlockBefore`): the block and caret (UTF-16 code units of its
+    /// text) to edit next.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub focus: Option<EditorFocus>,
+}
+
+/// Markdown to paste into a block just made (`appendBlock`, `insertBlockAfter`): the rules of
+/// `pasteMarkdown`, over the empty point `at` (UTF-16 code units of the block's `text`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct BlockPaste {
+    pub markdown: String,
+    pub at: usize,
+    /// As `pasteMarkdown`'s `plain`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plain: Option<bool>,
 }
 
 /// A caret in a block's text as the editor shows it (after any task marker).
