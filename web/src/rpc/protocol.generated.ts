@@ -2529,8 +2529,14 @@ export interface HabitEntry {
   id: string;
   kind: HabitKind;
   last14Days: boolean[];
+  monthDay?: number;
   name: string;
+  scheduleInterval?: number;
   scheduleKind: HabitScheduleKind;
+  scheduleLabel?: string;
+  schedulePeriod?: HabitSchedulePeriod;
+  scheduleRaw?: string;
+  scheduleTimes?: number;
   skippedDates: string[];
   streak: number;
   targetPerWeek: number;
@@ -2545,7 +2551,16 @@ export type HabitKind = 'boolean' | 'numeric';
 
 export type HabitLogState = 'done' | 'skipped' | 'clear';
 
-export type HabitScheduleKind = 'daily' | 'timesPerWeek' | 'weekdays';
+export type HabitScheduleKind =
+  | 'daily'
+  | 'everyNDays'
+  | 'timesPerWeek'
+  | 'weekdays'
+  | 'monthDay'
+  | 'timesPerPeriod'
+  | 'invalid';
+
+export type HabitSchedulePeriod = 'week' | 'month' | 'year';
 
 export interface HabitsCreateParams {
   /** @default "boolean" */

@@ -3005,22 +3005,37 @@ impl AppShell {
             }
             "habits.summary" => {
                 let today = self.clock.now_local().date();
+                let language = self.settings.language;
                 let fs = Arc::clone(&self.fs);
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 reply::<rpc_method::HabitsSummary>(
                     method,
-                    build_habits_summary(fs.as_ref(), &mut open.vault, &open.index, today),
+                    build_habits_summary(
+                        fs.as_ref(),
+                        &mut open.vault,
+                        &open.index,
+                        today,
+                        language,
+                    ),
                 )
             }
             "habits.toggle" => {
                 let p: HabitsToggleParams =
                     parse_params::<rpc_method::HabitsToggle>(method, params)?;
                 let today = self.clock.now_local().date();
+                let language = self.settings.language;
                 let fs = Arc::clone(&self.fs);
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 reply::<rpc_method::HabitsToggle>(
                     method,
-                    toggle_habit(fs.as_ref(), &mut open.vault, &open.index, &p, today)?,
+                    toggle_habit(
+                        fs.as_ref(),
+                        &mut open.vault,
+                        &open.index,
+                        &p,
+                        today,
+                        language,
+                    )?,
                 )
             }
             "habits.create" => {
@@ -3047,11 +3062,19 @@ impl AppShell {
                 let p: HabitsUpdateParams =
                     parse_params::<rpc_method::HabitsUpdate>(method, params)?;
                 let today = self.clock.now_local().date();
+                let language = self.settings.language;
                 let fs = Arc::clone(&self.fs);
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 reply::<rpc_method::HabitsUpdate>(
                     method,
-                    update_habit(fs.as_ref(), &mut open.vault, &open.index, &p, today)?,
+                    update_habit(
+                        fs.as_ref(),
+                        &mut open.vault,
+                        &open.index,
+                        &p,
+                        today,
+                        language,
+                    )?,
                 )
             }
             "habits.delete" => {
@@ -3067,11 +3090,19 @@ impl AppShell {
             "habits.log" => {
                 let p: HabitsLogParams = parse_params::<rpc_method::HabitsLog>(method, params)?;
                 let today = self.clock.now_local().date();
+                let language = self.settings.language;
                 let fs = Arc::clone(&self.fs);
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 reply::<rpc_method::HabitsLog>(
                     method,
-                    log_habit(fs.as_ref(), &mut open.vault, &open.index, &p, today)?,
+                    log_habit(
+                        fs.as_ref(),
+                        &mut open.vault,
+                        &open.index,
+                        &p,
+                        today,
+                        language,
+                    )?,
                 )
             }
             "gym.summary" => {

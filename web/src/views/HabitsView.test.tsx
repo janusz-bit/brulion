@@ -701,3 +701,105 @@ describe('HabitsView — malformed today', () => {
     expect(heatmapDates().at(-1)).toBe('2028-02-29');
   });
 });
+
+describe('HabitsView — invalid and monthly schedules', () => {
+  it.each([
+    ['en', 'Schedule not understood: “every other Tuesday”'],
+    ['pl', 'Niezrozumiały harmonogram: „every other Tuesday”'],
+    ['de', 'Zeitplan nicht verstanden: „every other Tuesday“'],
+  ] as const)(
+    'shows an invalid schedule as a problem in %s without statistics across all views',
+    async (lang, expectedMessage) => {
+      const actualStore = (
+        await vi.importActual<typeof import('@/store/appStore')>('@/store/appStore')
+      ).useAppStore;
+      const prevLang = actualStore.getState().language;
+      actualStore.setState({ language: lang });
+      try {
+        const invalidHabit = habit({
+          id: 'h-bad',
+          name: 'Wtorek co dwa tygodnie',
+          scheduleKind: 'invalid',
+          scheduleRaw: 'every other Tuesday',
+          targetPerWeek: 0,
+          last14Days: [],
+          completedToday: false,
+          streak: 0,
+          bestStreak: 0,
+          completionRate30d: 0,
+        });
+        const validDone = habit({
+          id: 'h-ok',
+          name: 'Medytacja',
+          completedToday: true,
+          streak: 4,
+          bestStreak: 4,
+          last14Days: [...Array.from({ length: 13 }, () => false), true],
+        });
+
+        renderView({
+          language: lang,
+          habitsToday: '2026-12-31',
+          habits: [validDone, invalidHabit],
+        });
+
+        // Header summary and KPI strip count only the valid habit (1/1, never 1/2).
+        expect(screen.getByTestId('habits-today-summary').textContent).toContain('1');
+        expect(screen.getByTestId('habits-today-summary').textContent).not.toContain('2');
+        expect(screen.getByTestId('habits-kpi-strip').textContent).toContain('1/1');
+
+        // 14-day view: problem shown with no checkbox, heatmap, or streak.
+        expect(screen.getByTestId('habit-problem-h-bad')).toBeTruthy();
+        expect(screen.getByTestId('habit-schedule-h-bad').textContent).toBe(expectedMessage);
+        expect(screen.queryByRole('checkbox', { name: 'Wtorek co dwa tygodnie' })).toBeNull();
+        expect(screen.queryByTestId('habit-heatmap-h-bad')).toBeNull();
+        expect(screen.queryByTestId('habit-streak-h-bad')).toBeNull();
+
+        // Month view: problem card has no calendar grid.
+        fireEvent.click(screen.getByTestId('habits-mode-month'));
+        expect(screen.getByTestId('habit-problem-h-bad')).toBeTruthy();
+        expect(screen.getByTestId('habit-schedule-h-bad').textContent).toBe(expectedMessage);
+        expect(screen.queryByTestId('habit-month-cell-h-bad-2026-12-31')).toBeNull();
+
+        // Year view: problem row has no year grid or streak/rate stats.
+        fireEvent.click(screen.getByTestId('habits-mode-year'));
+        expect(screen.getByTestId('habit-problem-h-bad')).toBeTruthy();
+        expect(screen.getByTestId('habit-schedule-h-bad').textContent).toBe(expectedMessage);
+        expect(screen.queryByTestId('habit-year-best-streak-h-bad')).toBeNull();
+        expect(screen.queryByTestId('habit-year-rate30-h-bad')).toBeNull();
+        expect(screen.queryByTestId('habit-year-cell-h-bad-2026-12-31')).toBeNull();
+      } finally {
+        cleanup();
+        actualStore.setState({ language: prevLang });
+      }
+    },
+  );
+
+  it('displays server-formatted monthly schedule labels and marks non-target days as offdays', () => {
+    const monthly = habit({
+      id: 'h-month',
+      name: 'Opłaty',
+      scheduleKind: 'monthDay',
+      monthDay: 15,
+      targetPerWeek: 0,
+      scheduleLabel: 'co miesiąc 15.',
+      completionRate30d: 100,
+      completedDates: ['2026-12-15'],
+    });
+    renderView({
+      language: 'pl',
+      habitsToday: '2026-12-31',
+      habits: [monthly],
+    });
+    expect(screen.getByTestId('habit-schedule-h-month').textContent).toBe('co miesiąc 15.');
+    fireEvent.click(screen.getByTestId('habits-mode-month'));
+    const card = screen.getByTestId('habit-month-card-h-month');
+    expect(within(card).getByText('1/1')).toBeTruthy();
+    expect(screen.getByTestId('habit-month-cell-h-month-2026-12-15').className).not.toContain(
+      'habit-month__cell--offday',
+    );
+    expect(screen.getByTestId('habit-month-cell-h-month-2026-12-14').className).toContain(
+      'habit-month__cell--offday',
+    );
+  });
+});

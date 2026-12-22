@@ -2527,6 +2527,8 @@ export const pl = {
   habitsScheduleDaily: 'Codziennie',
   habitsSchedulePerWeek: '{count}×/tydz.',
   habitsSchedulePerDay: '{target} {unit} dziennie',
+  habitsScheduleNotUnderstood: 'Niezrozumiały harmonogram: „{schedule}”',
+  habitsScheduleProblemBadge: 'Problem',
   habitsEditAria: 'Edytuj: {name}',
   habitsStatusSkipped: 'Pominięto',
   habitsNumericDecAria: 'Zmniejsz: {name}',

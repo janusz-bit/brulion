@@ -2502,6 +2502,8 @@ export const de: TranslationDict = {
   habitsScheduleDaily: 'Täglich',
   habitsSchedulePerWeek: '{count}×/Wo.',
   habitsSchedulePerDay: '{target} {unit}/Tag',
+  habitsScheduleNotUnderstood: 'Zeitplan nicht verstanden: „{schedule}“',
+  habitsScheduleProblemBadge: 'Problem',
   habitsEditAria: '{name} bearbeiten',
   habitsStatusSkipped: 'Übersprungen',
   habitsNumericDecAria: '{name} verringern',

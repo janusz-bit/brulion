@@ -2499,6 +2499,8 @@ export const en: TranslationDict = {
   habitsScheduleDaily: 'Daily',
   habitsSchedulePerWeek: '{count}×/wk',
   habitsSchedulePerDay: '{target} {unit}/day',
+  habitsScheduleNotUnderstood: 'Schedule not understood: “{schedule}”',
+  habitsScheduleProblemBadge: 'Problem',
   habitsEditAria: 'Edit {name}',
   habitsStatusSkipped: 'Skipped',
   habitsNumericDecAria: 'Decrease {name}',

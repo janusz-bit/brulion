@@ -275,6 +275,98 @@ fn habits_crud_flexible_schedules_numeric_values_and_skip_streaks() {
 }
 
 #[test]
+fn markdown_habits_parse_monthly_and_interval_schedules_and_flag_invalid_ones() {
+    let (mut shell, _fs) = make_shell_with_vault(UiLanguage::Pl);
+
+    let created = shell
+        .handle_rpc("page.create", json!({ "title": "Nawyki testowe" }))
+        .unwrap();
+    let page_id = created["id"].as_str().unwrap().to_owned();
+    shell
+        .handle_rpc(
+            "page.write",
+            json!({
+                "pageId": &page_id,
+                "content": concat!(
+                    "- Płatności\n",
+                    "  habit:: co miesiąc 15.\n",
+                    "- Podsumowanie\n",
+                    "  habit:: co miesiąc ostatniego\n",
+                    "- Książka żółwia\n",
+                    "  habit:: 5 razy na 2 tygodnie\n",
+                    "- Zepsuty wtorek\n",
+                    "  habit:: every other Tuesday\n",
+                    "- Za dużo w tygodniu\n",
+                    "  habit:: 8 razy w tygodniu\n",
+                )
+            }),
+        )
+        .unwrap();
+
+    let summary: HabitsSummaryResult =
+        serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
+
+    let by_name = |name: &str| {
+        summary
+            .habits
+            .iter()
+            .find(|h| h.name == name)
+            .unwrap_or_else(|| panic!("missing habit {name:?}: {:?}", summary.habits))
+    };
+
+    let pay = by_name("Płatności");
+    assert_eq!(
+        pay.schedule_kind,
+        brulion_app_shell::HabitScheduleKind::MonthDay
+    );
+    assert_eq!(pay.month_day, Some(15));
+    assert!(pay.schedule_label.is_some());
+
+    let eom = by_name("Podsumowanie");
+    assert_eq!(
+        eom.schedule_kind,
+        brulion_app_shell::HabitScheduleKind::MonthDay
+    );
+    assert_eq!(eom.month_day, Some(0));
+
+    let book = by_name("Książka żółwia");
+    assert_eq!(
+        book.schedule_kind,
+        brulion_app_shell::HabitScheduleKind::TimesPerPeriod
+    );
+    assert_eq!(book.schedule_times, Some(5));
+    assert_eq!(book.schedule_interval, Some(2));
+    assert_eq!(
+        book.schedule_period,
+        Some(brulion_app_shell::HabitSchedulePeriod::Week)
+    );
+
+    for (name, raw) in [
+        ("Zepsuty wtorek", "every other Tuesday"),
+        ("Za dużo w tygodniu", "8 razy w tygodniu"),
+    ] {
+        let bad = by_name(name);
+        assert_eq!(
+            bad.schedule_kind,
+            brulion_app_shell::HabitScheduleKind::Invalid
+        );
+        assert_eq!(bad.schedule_raw.as_deref(), Some(raw));
+        assert_eq!(bad.target_per_week, 0);
+        assert_eq!(bad.streak, 0);
+        assert_eq!(bad.best_streak, 0);
+        assert_eq!(bad.completion_rate_30d, 0);
+        assert!(bad.last14_days.is_empty());
+
+        // Toggling an invalid habit must be refused rather than inventing statistics.
+        assert!(
+            shell
+                .handle_rpc("habits.toggle", json!({ "habitId": bad.id }))
+                .is_err()
+        );
+    }
+}
+
+#[test]
 fn flashcards_settings_review_log_stats_and_fsrs_fit() {
     let (mut shell, _fs) = make_shell_with_vault(UiLanguage::En);
 

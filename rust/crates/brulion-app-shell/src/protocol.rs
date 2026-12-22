@@ -3938,8 +3938,21 @@ pub struct FlashcardsFitResult {
 pub enum HabitScheduleKind {
     #[default]
     Daily,
+    EveryNDays,
     TimesPerWeek,
     Weekdays,
+    MonthDay,
+    TimesPerPeriod,
+    Invalid,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum HabitSchedulePeriod {
+    Week,
+    Month,
+    Year,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -3975,6 +3988,18 @@ pub struct HabitEntry {
     pub schedule_kind: HabitScheduleKind,
     #[serde(default)]
     pub weekdays: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule_interval: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub month_day: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule_period: Option<HabitSchedulePeriod>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule_times: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule_raw: Option<String>,
     #[serde(default)]
     pub kind: HabitKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
