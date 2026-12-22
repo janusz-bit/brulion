@@ -64,7 +64,8 @@ export function installCoveredScrollbars(): () => void {
     for (const box of boxes) {
       if (!box.isConnected) {
         scrolled.delete(box);
-        marked.delete(box);
+        // (It may be put back when nothing is open any more.)
+        if (marked.delete(box)) box.removeAttribute(COVERED_ATTR);
       } else if (covered(box)) {
         box.setAttribute(COVERED_ATTR, '');
         marked.add(box);
@@ -76,26 +77,34 @@ export function installCoveredScrollbars(): () => void {
 
   const observer = new MutationObserver((records) => {
     let changed = false;
-    for (const { addedNodes } of records) {
+    const look = (el: Element): void => {
+      if (el.isConnected && el.matches(OVERLAYS) && !open.has(el)) {
+        open.add(el);
+        changed = true;
+      }
+    };
+    for (const { type, target, addedNodes } of records) {
+      if (type === 'attributes') look(target as Element);
       for (const node of addedNodes) {
         if (!(node instanceof Element)) continue;
-        for (const el of [node, ...node.querySelectorAll(OVERLAYS)]) {
-          if (el.isConnected && el.matches(OVERLAYS) && !open.has(el)) {
-            open.add(el);
-            changed = true;
-          }
-        }
+        look(node);
+        node.querySelectorAll(OVERLAYS).forEach(look);
       }
     }
     for (const overlay of open) {
-      if (!overlay.isConnected) {
+      if (!overlay.isConnected || !overlay.matches(OVERLAYS)) {
         open.delete(overlay);
         changed = true;
       }
     }
     if (changed) update();
   });
-  observer.observe(document.body, { childList: true, subtree: true });
+  observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    // A pane that is a dialog in a narrow window only (`ChatSidePane`) stays where it is.
+    attributeFilter: ['aria-modal'],
+  });
 
   const onScroll = (event: Event): void => {
     if (!(event.target instanceof Element) || scrolled.has(event.target)) return;

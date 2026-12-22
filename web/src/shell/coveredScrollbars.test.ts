@@ -88,6 +88,33 @@ describe('the scrollbars under what is open', () => {
     expect(covered()).toEqual([]);
   });
 
+  it('come back on a box that is taken out of the page while covered and put back later', async () => {
+    const page = box('page');
+    scroll(page);
+    const menu = overlay({ role: 'menu' });
+    await observed();
+    page.remove();
+    menu.remove();
+    await observed();
+    document.body.append(page);
+    await observed();
+    expect(covered()).toEqual([]);
+  });
+
+  it('follow a pane that turns into a dialog in a narrow window and back in a wide one', async () => {
+    const page = box('page');
+    const pane = overlay({ role: 'complementary' });
+    scroll(page);
+    await observed();
+    expect(covered()).toEqual([]);
+    pane.setAttribute('aria-modal', 'true');
+    await observed();
+    expect(covered()).toEqual(['page']);
+    pane.removeAttribute('aria-modal');
+    await observed();
+    expect(covered()).toEqual([]);
+  });
+
   const under: Record<string, Record<string, string>> = {
     'an overlay without elements in it': { class: 'm10a-popover' },
     'a sheet of a narrow window': { class: 'eo-sheet b-popover-sheet', role: 'dialog' },
