@@ -600,8 +600,9 @@ impl BrowserShell {
         self.last_user_vault_path = target_root.clone();
         self.shell
             .open_vault(&target_root)
-            .map(|_| ())
-            .map_err(|err| err.to_string())
+            .map_err(|err| err.to_string())?;
+        self.shell.lock_restored_notebook();
+        Ok(())
     }
 }
 
@@ -1484,6 +1485,40 @@ mod tests {
             .unwrap();
         assert!(shell.list_vault_files_json().is_err());
         assert!(shell.write_vault_file_bytes("X.md", b"x").is_err());
+    }
+
+    /// Loading the page again must not get past the PIN: the new page's demo notebook has the same
+    /// path as the stored one that then replaces it.
+    #[test]
+    fn a_restored_notebook_with_a_pin_is_locked() {
+        let rpc = |shell: &mut BrowserShell, method: &str, params: &str| -> serde_json::Value {
+            serde_json::from_str(&shell.rpc_json(method, params).unwrap()).unwrap()
+        };
+        let mut before = BrowserShell::new_demo("pl");
+        rpc(&mut before, "lock.configure", r#"{"newPassphrase":"4829"}"#);
+        rpc(
+            &mut before,
+            "settings.set",
+            r#"{"patch":{"language":"de"}}"#,
+        );
+        let stored = before.export_snapshot_json().unwrap();
+
+        let mut page = BrowserShell::new_demo("pl");
+        page.import_snapshot_json(&stored).unwrap();
+        let status = rpc(&mut page, "lock.status", "{}");
+        assert_eq!(status["locked"], true, "{status}");
+        assert_eq!(rpc(&mut page, "settings.get", "{}")["language"], "de");
+        let refused = page.rpc_json("journal.list", "{}").unwrap_err();
+        assert!(refused.contains("locked"), "{refused}");
+
+        let unlocked = rpc(&mut page, "lock.unlock", r#"{"passphrase":"4829"}"#);
+        assert_eq!(unlocked["unlocked"], true, "{unlocked}");
+        rpc(&mut page, "journal.list", "{}");
+
+        // Without a PIN nothing changes.
+        let open = BrowserShell::new_demo("pl").export_snapshot_json().unwrap();
+        page.import_snapshot_json(&open).unwrap();
+        assert_eq!(rpc(&mut page, "lock.status", "{}")["locked"], false);
     }
 
     /// The notebook's device store (`.brulion/state/store.json` in `MemFs`: favourites, saved

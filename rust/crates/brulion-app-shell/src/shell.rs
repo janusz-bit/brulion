@@ -1356,6 +1356,20 @@ impl AppShell {
         Ok(())
     }
 
+    /// Locks the open notebook as a start of the app does, when it has a PIN. For a host that put
+    /// the notebook's files in place of others at the same path and opened it (the browser's
+    /// snapshot after each load of the page): `open_vault` takes that for a refresh, which leaves
+    /// the lock as it was — open —, and loading the page again would get past the PIN.
+    pub fn lock_restored_notebook(&mut self) {
+        let Some(state_dir) = self.device_state_dir().map(str::to_owned) else {
+            return;
+        };
+        let mono_now = self.mono_now();
+        self.security
+            .on_vault_mounted(self.fs.as_ref(), &state_dir, mono_now, false);
+        self.drop_encrypted_sessions();
+    }
+
     /// Reads the open notebook's personal dictionary (`.brulion/dictionary.txt`) again, after
     /// something other than `spell.*` replaced it in place (a restored backup); a refresh of the
     /// whole notebook (`open_vault` after a sync or an external change) reads it anyway. Returns
