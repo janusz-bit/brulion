@@ -594,8 +594,13 @@ end)"#;
         let stage = Stage::new(&[("Pytacz", "ai, write", ASKS)], Some(&server));
         let asking = stage.start("Pytacz", "pytaj", LONG);
         wait_until("the server is asked", || server.asked() == 1);
+        let withdrawn = Instant::now();
         stage.switch("Pytacz", false);
         ended(&asking.join().unwrap());
+        assert!(
+            withdrawn.elapsed() < LONG / 4,
+            "it ends at once, not with the time limit"
+        );
         wait_until("the connection is closed", || {
             server.left.load(Ordering::SeqCst)
         });
@@ -626,8 +631,10 @@ end)"#;
         wait_until("the server is asked", || server.asked() == 4);
         let other = stage.dir.path().join("Inny");
         fs::create_dir_all(&other).unwrap();
+        let withdrawn = Instant::now();
         stage.rpc("vault.open", json!({ "path": other }));
         ended(&asking.join().unwrap());
+        assert!(withdrawn.elapsed() < LONG / 4);
         assert!(!notes_of(&stage) && !other.join("Odpowiedź.md").exists());
     }
 
