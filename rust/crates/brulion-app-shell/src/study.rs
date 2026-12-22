@@ -4417,8 +4417,6 @@ struct StoredHabit {
     schedule_raw: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     start_date: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    first_check_date: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     schedule_edited: bool,
     #[serde(default)]
@@ -4565,7 +4563,6 @@ pub fn create_habit(
         schedule_times: None,
         schedule_raw: None,
         start_date: None,
-        first_check_date: None,
         schedule_edited: false,
         kind: params.kind,
         target_value,
@@ -4574,12 +4571,6 @@ pub fn create_habit(
         skipped_dates: BTreeSet::new(),
         values_by_date: BTreeMap::new(),
     };
-
-    // Clear tombstones for this id and name so a re-created habit follows its note again.
-    store.deleted_ids.remove(&id);
-    if !key.is_empty() {
-        store.deleted_ids.remove(&format!("name:{key}"));
-    }
 
     let projected = project_habit_entry(&new_habit, today, language, week_start);
     store.habits.push(new_habit.clone());
@@ -5142,7 +5133,7 @@ fn save_habits_store(
 
 fn load_merged_habits(fs: &dyn VaultFs, vault: &mut Vault, index: &VaultIndex) -> HabitsStoreFile {
     let mut store = load_habits_file(fs, vault.root_path());
-    let (discovered, journal_first_check) = discover_markdown_habits(vault, index);
+    let discovered = discover_markdown_habits(vault, index);
     let initial_len = store.habits.len();
     let mut matched = vec![false; initial_len];
 
@@ -5166,7 +5157,6 @@ fn load_merged_habits(fs: &dyn VaultFs, vault: &mut Vault, index: &VaultIndex) -
             // the habit form) for the schedule. Never merge journal ticks back in, so a tick
             // cleared in the view stays cleared.
             existing.start_date = candidate.start_date;
-            existing.first_check_date = candidate.first_check_date;
             if !existing.schedule_edited {
                 existing.target_per_week = candidate.target_per_week;
                 existing.schedule_kind = candidate.schedule_kind;
@@ -5189,10 +5179,6 @@ fn load_merged_habits(fs: &dyn VaultFs, vault: &mut Vault, index: &VaultIndex) -
     for (idx, habit) in store.habits.iter_mut().enumerate() {
         if idx >= initial_len || matched[idx] {
             continue;
-        }
-        let key = fold_key(&habit.name);
-        if let Some(first) = journal_first_check.get(&key) {
-            habit.first_check_date = Some(first.clone());
         }
         if habit.schedule_kind == HabitScheduleKind::Daily
             && !habit.schedule_edited
@@ -5223,16 +5209,12 @@ fn load_merged_habits(fs: &dyn VaultFs, vault: &mut Vault, index: &VaultIndex) -
     store
 }
 
-fn discover_markdown_habits(
-    vault: &mut Vault,
-    index: &VaultIndex,
-) -> (Vec<StoredHabit>, HashMap<String, String>) {
+fn discover_markdown_habits(vault: &mut Vault, index: &VaultIndex) -> Vec<StoredHabit> {
     let mut files = vault.markdown_files();
     files.sort_by(|a, b| a.path.cmp(&b.path));
 
     let mut journal_checks: HashMap<String, BTreeSet<String>> = HashMap::new();
     let mut journal_skips: HashMap<String, BTreeSet<String>> = HashMap::new();
-    let mut journal_first_check: HashMap<String, String> = HashMap::new();
     for j in index.journals().iter() {
         let date_str = iso_date(j.date);
         let Some(note) = index.note(&j.path) else {
@@ -5253,14 +5235,6 @@ fn discover_markdown_habits(
             if name_key.is_empty() {
                 continue;
             }
-            journal_first_check
-                .entry(name_key.clone())
-                .and_modify(|prev| {
-                    if date_str < *prev {
-                        *prev = date_str.clone();
-                    }
-                })
-                .or_insert_with(|| date_str.clone());
             match task.status {
                 TaskStatus::Done => {
                     journal_checks
@@ -5319,7 +5293,8 @@ fn discover_markdown_habits(
             }
 
             if let Some((prefix, schedule)) = extract_habit_property(trimmed) {
-                let raw_name = if !prefix.is_empty() {
+                let has_own_name = !prefix.is_empty();
+                let raw_name = if has_own_name {
                     prefix
                 } else if let Some(prev) = &prev_label {
                     prev.clone()
@@ -5329,9 +5304,11 @@ fn discover_markdown_habits(
                 let name = raw_name.trim().to_string();
                 let key = fold_key(&name);
                 // Check contiguous property lines of this block both before and after `habit::`
-                // for `start::` / `od::` (property order has no meaning in `docs/SYNTAX.md`).
+                // for `start::` / `od::` (property order has no meaning in `docs/SYNTAX.md`). A
+                // `habit::` in the block's own first line has nothing of the block before it.
                 let mut start_date: Option<String> = None;
-                let mut back = i;
+                let begins_block = has_own_name || strip_bullet_prefix(trimmed) != trimmed;
+                let mut back = if begins_block { fm_end } else { i };
                 while back > fm_end {
                     back -= 1;
                     let prev_trimmed = lines[back].trim();
@@ -5384,7 +5361,6 @@ fn discover_markdown_habits(
                     // statistics for invalid schedules.
                     let completed_dates = journal_checks.get(&key).cloned().unwrap_or_default();
                     let skipped_dates = journal_skips.get(&key).cloned().unwrap_or_default();
-                    let first_check_date = journal_first_check.get(&key).cloned();
                     out.push(StoredHabit {
                         id: format!("hab-{}", fnv1a64_hex(key.as_bytes())),
                         name,
@@ -5397,7 +5373,6 @@ fn discover_markdown_habits(
                         schedule_times: parsed.schedule_times,
                         schedule_raw,
                         start_date,
-                        first_check_date,
                         schedule_edited: false,
                         kind: HabitKind::Boolean,
                         target_value: None,
@@ -5418,7 +5393,7 @@ fn discover_markdown_habits(
         }
     }
 
-    (out, journal_first_check)
+    out
 }
 
 fn extract_habit_property(trimmed: &str) -> Option<(String, &str)> {
@@ -5852,7 +5827,6 @@ fn habit_effective_start(habit: &StoredHabit, today: Date) -> Date {
             .first()
             .and_then(|s| parse_iso_date(s)),
         habit.skipped_dates.first().and_then(|s| parse_iso_date(s)),
-        habit.first_check_date.as_deref().and_then(parse_iso_date),
     ]
     .into_iter()
     .flatten()
@@ -6900,7 +6874,6 @@ mod habit_schedule_tests {
             schedule_times: None,
             schedule_raw: Some("every other Tuesday".to_string()),
             start_date: None,
-            first_check_date: None,
             schedule_edited: false,
             kind: HabitKind::Boolean,
             target_value: None,
@@ -6942,7 +6915,6 @@ mod habit_schedule_tests {
             schedule_times: None,
             schedule_raw: None,
             start_date: Some("2026-01-31".to_string()),
-            first_check_date: None,
             schedule_edited: false,
             kind: HabitKind::Boolean,
             target_value: None,
@@ -7017,7 +6989,6 @@ mod habit_schedule_tests {
             schedule_times: parsed.schedule_times,
             schedule_raw: parsed.schedule_raw,
             start_date: start.map(ToOwned::to_owned),
-            first_check_date: None,
             schedule_edited: false,
             kind: HabitKind::Boolean,
             target_value: None,
@@ -7163,7 +7134,6 @@ mod habit_schedule_tests {
             schedule_times: parsed.schedule_times,
             schedule_raw: parsed.schedule_raw,
             start_date: start.map(ToOwned::to_owned),
-            first_check_date: None,
             schedule_edited: false,
             kind: HabitKind::Boolean,
             target_value: None,
@@ -7382,7 +7352,6 @@ mod habit_schedule_tests {
                     schedule_times: p.schedule_times,
                     schedule_raw: p.schedule_raw,
                     start_date: None,
-                    first_check_date: None,
                     schedule_edited: false,
                     kind: HabitKind::Boolean,
                     target_value: None,

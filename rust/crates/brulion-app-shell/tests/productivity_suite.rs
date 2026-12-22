@@ -943,90 +943,99 @@ fn habit_reads_start_property_before_habit_property() {
 }
 
 #[test]
-fn create_habit_clears_tombstones_so_recreated_habit_follows_note() {
+fn a_habit_added_again_keeps_the_schedule_chosen_in_the_form() {
     let (mut shell, fs) = make_shell_with_vault(UiLanguage::Pl);
-
     fs.write_file(
         "/vault/Nawyki.md",
-        b"- Rachunki\n  habit:: co miesi\xc4\x85c 15.\n",
+        "- Bieg żółwia\n  habit:: codziennie\n".as_bytes(),
         None,
     );
     shell
         .handle_rpc("vault.open", json!({ "path": "/vault" }))
         .unwrap();
+    let habit = |shell: &mut AppShell| {
+        let summary: HabitsSummaryResult =
+            serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
+        summary.habits.into_iter().next()
+    };
 
-    let before: HabitsSummaryResult =
-        serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
-    let rachunki_id = before
-        .habits
-        .iter()
-        .find(|h| h.name == "Rachunki")
-        .unwrap()
-        .id
-        .clone();
-
+    let id = habit(&mut shell).unwrap().id;
     shell
-        .handle_rpc("habits.delete", json!({ "habitId": &rachunki_id }))
+        .handle_rpc("habits.delete", json!({ "habitId": id }))
         .unwrap();
-    let after_del: HabitsSummaryResult =
-        serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
-    assert!(after_del.habits.is_empty());
+    assert!(habit(&mut shell).is_none());
 
-    // Re-create the habit with the same name; tombstones must be cleared so the note applies again.
+    // Its old definition is still in the note, before the one the form adds.
     shell
         .handle_rpc(
             "habits.create",
-            json!({ "name": "Rachunki", "scheduleKind": "daily" }),
+            json!({ "name": "Bieg żółwia", "scheduleKind": "weekdays", "weekdays": [1, 3] }),
         )
         .unwrap();
-    let after_recreate: HabitsSummaryResult =
-        serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
-    let rachunki = after_recreate
-        .habits
-        .iter()
-        .find(|h| h.name == "Rachunki")
-        .unwrap();
+    let again = habit(&mut shell).unwrap();
     assert_eq!(
-        rachunki.schedule_kind,
-        brulion_app_shell::HabitScheduleKind::MonthDay
+        again.schedule_kind,
+        brulion_app_shell::HabitScheduleKind::Weekdays
     );
-    assert_eq!(rachunki.month_day, Some(15));
+    assert_eq!(again.weekdays, vec![1, 3]);
 }
 
 #[test]
-fn open_journal_check_sets_first_recorded_day_as_effective_start() {
-    let (mut shell, fs) = make_shell_with_vault_on(UiLanguage::Pl, date(2026, 12, 22));
-
-    fs.write_file(
-        "/vault/Nawyki.md",
-        b"- Medytacja\n  habit:: codziennie\n",
-        None,
-    );
-    fs.write_file(
-        "/vault/journals/2026-12-18.md",
-        b"- [ ] Medytacja #nawyk\n",
-        None,
-    );
+fn a_journal_check_the_view_does_not_know_moves_no_start() {
+    let (mut shell, fs) = make_shell_with_vault_on(UiLanguage::Pl, date(2026, 12, 9));
+    shell
+        .handle_rpc("vault.open", json!({ "path": "/vault" }))
+        .unwrap();
+    let made: HabitsToggleResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "habits.create",
+                json!({ "name": "Joga", "scheduleKind": "daily" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    for day in 7..=9 {
+        shell
+            .handle_rpc(
+                "habits.log",
+                json!({ "habitId": made.habit.id, "date": format!("2026-12-0{day}"), "state": "done" }),
+            )
+            .unwrap();
+    }
+    for day in 1..=6 {
+        fs.write_file(
+            &format!("/vault/journals/2026-12-0{day}.md"),
+            b"- [x] Joga #nawyk\n",
+            None,
+        );
+    }
     shell
         .handle_rpc("vault.open", json!({ "path": "/vault" }))
         .unwrap();
 
     let summary: HabitsSummaryResult =
         serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
-    let med = summary
-        .habits
-        .iter()
-        .find(|h| h.name == "Medytacja")
-        .unwrap();
-    assert!(med.completed_dates.is_empty());
-    assert_eq!(med.completion_rate, Some(0));
-    assert_eq!(
-        med.scheduled_dates
-            .as_deref()
-            .and_then(|d| d.first())
-            .map(String::as_str),
-        Some("2026-12-18")
+    assert_eq!(summary.habits[0].streak, 3);
+    assert_eq!(summary.habits[0].completion_rate, Some(100));
+}
+
+#[test]
+fn a_habit_in_the_first_line_of_its_block_takes_no_start_from_the_block_above() {
+    let (mut shell, fs) = make_shell_with_vault_on(UiLanguage::Pl, date(2026, 12, 22));
+    fs.write_file(
+        "/vault/Nawyki.md",
+        "- Projekt\n  start:: 2026-01-01\n- Bieg habit:: codziennie\n".as_bytes(),
+        None,
     );
+    shell
+        .handle_rpc("vault.open", json!({ "path": "/vault" }))
+        .unwrap();
+    let summary: HabitsSummaryResult =
+        serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
+    let run = summary.habits.iter().find(|h| h.name == "Bieg").unwrap();
+    // Nothing recorded and no `start::`: it starts today, so there is no rate yet.
+    assert_eq!(run.completion_rate, None);
 }
 
 #[test]
