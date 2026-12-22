@@ -1219,6 +1219,9 @@ pub struct AiWritingArgs {
     pub preset: String,
     #[serde(default)]
     pub instruction: String,
+    /// The language a `"translate"` preset translates into (`"German"`).
+    #[serde(default)]
+    pub target_language: String,
     #[serde(default)]
     pub text: String,
     #[serde(default)]
@@ -1249,6 +1252,30 @@ pub struct AiWritingResultDto {
     pub model: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// What "Replace" writes in place of the text (`brulion_writing::replacement`).
+    #[serde(default)]
+    pub replacement: String,
+    /// The model stopped at its length limit (`max_tokens`, `length`): the text may be incomplete.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut_off: bool,
+}
+
+/// Did the provider stop the answer at its length limit (`stop_reason` of `brulion_ai::Reply`:
+/// Anthropic's `max_tokens`, an OpenAI-compatible `length`)?
+fn writing_cut_off(stop_reason: &str) -> bool {
+    matches!(stop_reason.trim(), "max_tokens" | "length")
+}
+
+/// What the model is told to do with the text: for a rewrite the preset, its target language and
+/// the user's own words all go in (`brulion_writing::instruction_for`, the one place that builds
+/// it); Continue and Summarize take the user's words alone.
+fn writing_instruction(args: &AiWritingArgs) -> String {
+    brulion_writing::instruction_for(
+        brulion_writing::action_from(&args.action),
+        &args.preset,
+        &args.target_language,
+        &args.instruction,
+    )
 }
 
 /// Runs the in-editor AI writing assistant (`brulion-writing`) against the configured provider
@@ -1259,13 +1286,7 @@ pub async fn ai_writing_run<R: Runtime>(
     args: AiWritingArgs,
 ) -> Result<AiWritingResultDto, String> {
     let action = brulion_writing::action_from(&args.action);
-    let instruction = if !args.instruction.trim().is_empty() {
-        args.instruction.trim().to_owned()
-    } else if !args.preset.trim().is_empty() {
-        brulion_writing::preset_instruction(args.preset.trim())
-    } else {
-        String::new()
-    };
+    let instruction = writing_instruction(&args);
 
     let input = brulion_writing::Input {
         action,
@@ -1280,6 +1301,8 @@ pub async fn ai_writing_run<R: Runtime>(
     let validation_problem = brulion_writing::problem(&input);
     if !validation_problem.is_empty() {
         return Ok(AiWritingResultDto {
+            cut_off: false,
+            replacement: String::new(),
             ok: false,
             configured: true,
             result: String::new(),
@@ -1300,6 +1323,8 @@ pub async fn ai_writing_run<R: Runtime>(
     let fallback_model = effective_model_for(&cfg);
     if cfg.provider == AiProviderKind::None {
         return Ok(AiWritingResultDto {
+            cut_off: false,
+            replacement: String::new(),
             ok: false,
             configured: false,
             result: String::new(),
@@ -1313,6 +1338,8 @@ pub async fn ai_writing_run<R: Runtime>(
         Ok(s) => s,
         Err(error) => {
             return Ok(AiWritingResultDto {
+                cut_off: false,
+                replacement: String::new(),
                 ok: false,
                 configured: false,
                 result: String::new(),
@@ -1328,6 +1355,8 @@ pub async fn ai_writing_run<R: Runtime>(
         Ok(c) => c,
         Err(error) => {
             return Ok(AiWritingResultDto {
+                cut_off: false,
+                replacement: String::new(),
                 ok: false,
                 configured: true,
                 result: String::new(),
@@ -1344,6 +1373,8 @@ pub async fn ai_writing_run<R: Runtime>(
     let send_res = reply_to_send_result(&reply, &fallback_model);
     if !send_res.ok {
         return Ok(AiWritingResultDto {
+            cut_off: false,
+            replacement: String::new(),
             ok: false,
             configured: true,
             result: String::new(),
@@ -1370,10 +1401,12 @@ pub async fn ai_writing_run<R: Runtime>(
     Ok(AiWritingResultDto {
         ok: true,
         configured: true,
+        replacement: brulion_writing::replacement(&input.text, &cleaned, input.action),
         result: cleaned,
         diff,
         model: send_res.model,
         error: None,
+        cut_off: writing_cut_off(&reply.stop_reason),
     })
 }
 
@@ -4439,5 +4472,81 @@ mod tests {
             assert_eq!(key_after(provider, base_url, Some("  ")), "", "{base_url}");
             assert_eq!(key_after(provider, base_url, Some("nowy")), "nowy");
         }
+    }
+
+    fn writing_args(json: &str) -> AiWritingArgs {
+        serde_json::from_str(json).expect("the arguments the web app sends")
+    }
+
+    #[test]
+    fn writing_run_tells_the_model_the_preset_the_language_and_the_instruction() {
+        // What `aiWritingRun` sends for "Translate", German and a line of the user's own.
+        let args = writing_args(
+            r#"{"action":"rewrite","preset":"translate","targetLanguage":"German",
+                "instruction":"Użyj oficjalnego rejestru","text":"Zażółć gęślą jaźń."}"#,
+        );
+        assert_eq!(args.target_language, "German");
+        assert_eq!(
+            writing_instruction(&args),
+            "Translate it into German. The user also asks: Użyj oficjalnego rejestru"
+        );
+    }
+
+    #[test]
+    fn writing_run_takes_a_preset_alone_an_instruction_alone_and_ignores_an_unknown_preset() {
+        let preset = writing_args(r#"{"preset":"shorter","text":"x"}"#);
+        assert_eq!(
+            writing_instruction(&preset),
+            brulion_writing::preset_instruction("shorter")
+        );
+        let own = writing_args(r#"{"instruction":" krócej, żółć ","text":"x"}"#);
+        assert_eq!(writing_instruction(&own), "krócej, żółć");
+        let unknown = writing_args(r#"{"preset":"żaden","instruction":"krócej","text":"x"}"#);
+        assert_eq!(writing_instruction(&unknown), "krócej");
+        assert_eq!(writing_instruction(&writing_args(r#"{"text":"x"}"#)), "");
+    }
+
+    #[test]
+    fn writing_run_notes_an_answer_the_model_cut_off() {
+        for cut in ["max_tokens", "length", " length "] {
+            assert!(writing_cut_off(cut), "{cut}");
+        }
+        for whole in ["end_turn", "stop", "stop_sequence", ""] {
+            assert!(!writing_cut_off(whole), "{whole}");
+        }
+        let json = serde_json::to_string(&AiWritingResultDto {
+            ok: true,
+            configured: true,
+            result: "x".into(),
+            diff: Vec::new(),
+            model: "m".into(),
+            error: None,
+            replacement: String::new(),
+            cut_off: true,
+        })
+        .unwrap();
+        assert!(json.contains("\"cutOff\":true"), "{json}");
+        let whole = serde_json::to_string(&AiWritingResultDto {
+            ok: true,
+            configured: true,
+            result: "x".into(),
+            diff: Vec::new(),
+            model: "m".into(),
+            error: None,
+            replacement: String::new(),
+            cut_off: false,
+        })
+        .unwrap();
+        assert!(!whole.contains("cutOff"), "{whole}");
+    }
+
+    #[test]
+    fn writing_run_ignores_a_preset_and_language_for_continue_and_summarize() {
+        let args = writing_args(
+            r#"{"action":"continue","preset":"translate","targetLanguage":"German","instruction":"kropka","text":"x"}"#,
+        );
+        assert_eq!(writing_instruction(&args), "kropka");
+        let args = writing_args(r#"{"action":"summarize","preset":"shorter","text":"x"}"#);
+        assert_eq!(writing_instruction(&args), "");
     }
 }
