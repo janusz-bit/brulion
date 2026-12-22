@@ -142,7 +142,7 @@ jobs:
   e2e:
     name: Desktop E2E (${{ matrix.name }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 75
+    timeout-minutes: 130
     needs: plan
     strategy:
       fail-fast: false
@@ -283,8 +283,9 @@ jobs:
       - name: Run the desktop tests
         id: tests
         shell: bash
-        # 56+ sequential desktop E2E test files take ~35+ min on macOS (job timeout is 75 min).
-        timeout-minutes: 55
+        # 56+ sequential desktop E2E test files take ~37 min on macos-15, and longer on Intel (the
+        # job's limit leaves 40 min for a cold build and its cache).
+        timeout-minutes: 90
         run: scripts/desktop-test.sh --artifacts e2e-artifacts
 
       - name: Upload what the failed tests left
