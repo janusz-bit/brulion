@@ -145,10 +145,14 @@ pub fn spawn_keeper<R: Runtime>(app: AppHandle<R>) {
                 let Some(state) = app.try_state::<Mutex<AppBackend>>() else {
                     return;
                 };
-                let step = state
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .index_cache_step();
+                let (step, events) = {
+                    let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+                    // A save of the device store that failed is tried again here too, without
+                    // waiting for the next request.
+                    let events = backend.device_store_step(false);
+                    (backend.index_cache_step(), events)
+                };
+                emit_events(&app, events);
                 report(&step);
                 let wait = step.next_ms.map_or(IDLE_POLL, |ms| {
                     Duration::from_millis(ms.max(1)).min(IDLE_POLL)
@@ -162,16 +166,31 @@ pub fn spawn_keeper<R: Runtime>(app: AppHandle<R>) {
 }
 
 /// Writes what the cache has not saved yet, now: the app goes to the background. Only the
-/// snapshot of the index is taken here; the file follows on the writer thread.
+/// snapshot of the index is taken here; the file follows on the writer thread. The notebook's
+/// device store is written first, at once (every request saved its own changes already: this
+/// is for a save that failed).
 pub fn save_now<R: Runtime>(app: &AppHandle<R>) {
     let Some(state) = app.try_state::<Mutex<AppBackend>>() else {
         return;
     };
-    let step = state
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .save_index_cache();
+    let (step, events) = {
+        let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        let events = backend.device_store_step(true);
+        (backend.save_index_cache(), events)
+    };
+    emit_events(app, events);
     report(&step);
+}
+
+/// Sends the events a step outside a request queued (the device store's toasts) to the window,
+/// with the backend let go.
+fn emit_events<R: Runtime>(app: &AppHandle<R>, events: Vec<crate::rpc::ShellEvent>) {
+    use tauri::Emitter;
+    for event in events {
+        if let Err(e) = app.emit(crate::rpc::SHELL_EVENT, event) {
+            log::warn!("cannot emit {}: {e}", crate::rpc::SHELL_EVENT);
+        }
+    }
 }
 
 /// The app ends: the cache is written and the write is waited for.

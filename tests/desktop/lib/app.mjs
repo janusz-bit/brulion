@@ -408,6 +408,24 @@ export class App {
     }
   }
 
+  /**
+   * Ends the app at once, as a crash or the system would (SIGKILL; Windows: TerminateProcess):
+   * no quit, nothing done on the way out. Then lets go of what it leaves behind — its output, the
+   * control connection, and the socket or port file a new start must not try first.
+   */
+  async kill() {
+    if (this.running) {
+      const gone = new Promise((resolve) => this.child.once('exit', resolve));
+      this.child.kill('SIGKILL');
+      await gone;
+    }
+    await endProcess(this.child);
+    this.control.close();
+    for (const file of [this.profile.socket, this.profile.portFile]) {
+      fs.rmSync(file, { force: true });
+    }
+  }
+
   /** Asks the app to quit and waits until its process is gone (ending it if it stays). */
   async stop() {
     let jsError = null;
