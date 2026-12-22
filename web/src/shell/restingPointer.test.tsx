@@ -136,6 +136,8 @@ describe('a list that appears under a resting pointer', () => {
   it.each<[string, () => void]>([
     ['a click', () => fireEvent.click(document.body)],
     ['text written without a key', () => fireEvent.input(screen.getByRole('textbox'), { target: { value: 'ot' } })],
+    ['leaving the window', () => fireEvent.blur(window)],
+    ['coming back to the window', () => fireEvent.focus(window)],
   ])('keeps its first row after %s too, wherever the pointer was before', async (_, change) => {
     openPalette();
     fireEvent.mouseMove(document.body, { screenX: 10, screenY: 10 });
