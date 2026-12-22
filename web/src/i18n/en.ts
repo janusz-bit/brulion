@@ -833,8 +833,7 @@ export const en: TranslationDict = {
   replaceConfirmCounts: 'This replaces {occurrences} on {pages}.',
   replaceConfirmWith: '“{find}” becomes “{replace}”.',
   replaceConfirmRemove: '“{find}” is removed.',
-  replaceConfirmUndo:
-    'You can take it back with “Undo” in the message that follows; a very large replace only page by page, in the version history.',
+  replaceConfirmUndo: 'You can take it back afterwards: with “Undo” or in the version history.',
   replaceLeftChangedToast: 'Left alone, changed since the preview: {names}',
   replaceFailedToast: 'Could not change: {names}',
   replaceUndoneToast: 'Undone on {pages}',

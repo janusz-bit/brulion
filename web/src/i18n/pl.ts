@@ -858,8 +858,7 @@ export const pl = {
   replaceConfirmCounts: 'Zamiana obejmie {occurrences} na {pages}.',
   replaceConfirmWith: '„{find}” zmieni się w „{replace}”.',
   replaceConfirmRemove: '„{find}” zostanie usunięte.',
-  replaceConfirmUndo:
-    'Możesz to cofnąć przyciskiem „Cofnij” w komunikacie, który się potem pojawi; bardzo dużą zamianę tylko strona po stronie, w historii wersji.',
+  replaceConfirmUndo: 'Potem możesz to cofnąć: przyciskiem „Cofnij” albo w historii wersji.',
   replaceLeftChangedToast: 'Pominięto, zmienione od czasu podglądu: {names}',
   replaceFailedToast: 'Nie udało się zmienić: {names}',
   replaceUndoneToast: 'Cofnięto na {pages}',

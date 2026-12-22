@@ -835,8 +835,7 @@ export const de: TranslationDict = {
   replaceConfirmCounts: 'Das ersetzt {occurrences} auf {pages}.',
   replaceConfirmWith: '„{find}“ wird zu „{replace}“.',
   replaceConfirmRemove: '„{find}“ wird entfernt.',
-  replaceConfirmUndo:
-    'Du kannst es mit „Rückgängig“ in der Meldung danach zurücknehmen, eine sehr große Ersetzung nur Seite für Seite im Versionsverlauf.',
+  replaceConfirmUndo: 'Danach kannst du es zurücknehmen: mit „Rückgängig“ oder im Versionsverlauf.',
   replaceLeftChangedToast: 'Übersprungen, seit der Vorschau geändert: {names}',
   replaceFailedToast: 'Änderung fehlgeschlagen: {names}',
   replaceUndoneToast: 'Auf {pages} rückgängig gemacht',
