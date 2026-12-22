@@ -5766,7 +5766,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     // Every call, a cleared query included, supersedes the queries still on their way.
     const ticket = searchGuard.begin();
     const nextSemantic = semantic ?? searchSemantic;
-    set({ searchQuery: query, searchSemantic: nextSemantic, searchError: null });
+    set({ searchQuery: query, searchSemantic: nextSemantic });
     if (query.trim().length === 0) {
       set({
         searchResults: [],
@@ -5787,12 +5787,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
     } catch (error) {
       if (!ticket.isCurrent()) return;
+      const rpcErr = normalizeRpcError(error);
       set({
         searchResults: [],
         searchExplain: null,
         searchAttachmentsPending: 0,
-        searchError: normalizeRpcError(error).message,
+        searchError: rpcErr.message,
       });
+      if (rpcErr.code === 'invalid_params') return;
       throw error;
     }
     if (!ticket.isCurrent()) return;
@@ -10200,15 +10202,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   loadTagBlocks: async (tag, limit = 50, offset = 0) => {
     const { client } = get();
     if (!client) return { items: [], total: 0 };
-    try {
-      const res = await client.call('tags.blocks', { tag, limit, offset });
-      return {
-        items: res.items,
-        total: typeof res.total === 'number' ? res.total : res.items.length,
-      };
-    } catch {
-      return { items: [], total: 0 };
-    }
+    const res = await client.call('tags.blocks', { tag, limit, offset });
+    return {
+      items: res.items,
+      total: typeof res.total === 'number' ? res.total : res.items.length,
+    };
   },
 
   loadSavedSearches: async () => {

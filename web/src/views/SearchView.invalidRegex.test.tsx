@@ -1,7 +1,16 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { translate } from '@/i18n';
-import { BrulionClient, createMockTransport, type UiLanguage } from '@/rpc';
+import {
+  BrulionClient,
+  createMockTransport,
+  RpcCallError,
+  type RpcMethodName,
+  type RpcParams,
+  type RpcResult,
+  type RpcTransport,
+  type UiLanguage,
+} from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { SearchView } from './SearchView';
 
@@ -84,5 +93,51 @@ describe('SearchView — broken regular expression shows an error, never "No res
     await waitFor(() => {
       expect(screen.queryByTestId('search-error')).toBeNull();
     });
+  });
+
+  it('keeps searchError visible between keystrokes of a broken pattern and does not reject runSearch', async () => {
+    const base = createMockTransport({ language: 'en' });
+    let resolveSecond: (() => void) | null = null;
+    const transport: RpcTransport = {
+      kind: base.kind,
+      subscribe: (l) => base.subscribe(l),
+      async call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
+        if (method === 'search.query') {
+          const p = params as RpcParams<'search.query'>;
+          if (p.query === '[ab') {
+            await new Promise<void>((resolve) => {
+              resolveSecond = resolve;
+            });
+            throw new RpcCallError('Invalid regular expression: unclosed character class', 'invalid_params');
+          }
+        }
+        return base.call(method, params);
+      },
+    };
+    const client = new BrulionClient(transport);
+    await act(async () => {
+      await useAppStore.getState().bootstrap(client);
+    });
+
+    // Calling runSearch directly with a broken pattern resolves (no unhandled rejection) and sets searchError.
+    await expect(useAppStore.getState().runSearch('/[broken/')).resolves.toBeUndefined();
+    expect(useAppStore.getState().searchError).toContain('Invalid regular expression');
+
+    render(<SearchView />);
+    const input = screen.getByPlaceholderText(translate('en', 'searchPlaceholder'));
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(translate('en', 'searchRegex')) }));
+
+    fireEvent.change(input, { target: { value: '[a' } });
+    await screen.findByTestId('search-error');
+
+    // Typing `[ab` starts an in-flight search; `searchError` stays up instead of flashing "No results".
+    fireEvent.change(input, { target: { value: '[ab' } });
+    expect(screen.getByTestId('search-error')).toBeInTheDocument();
+    expect(screen.queryByText(translate('en', 'searchNoResults', { query: '[ab' }))).toBeNull();
+
+    await act(async () => {
+      resolveSecond?.();
+    });
+    await screen.findByTestId('search-error');
   });
 });

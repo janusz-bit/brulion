@@ -6059,12 +6059,20 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const rawTokens = trimmed.split(/\s+/).filter(Boolean);
         const compiledRegexes: RegExp[] = [];
         const plainTerms: string[] = [];
+        const compileMockRegex = (pattern: string) => {
+          try {
+            return new RegExp(pattern, p.caseSensitive ? 'u' : 'iu');
+          } catch (err) {
+            const detail = err instanceof Error ? err.message : String(err);
+            throw new RpcCallError(`Invalid regular expression: ${detail}`, 'invalid_params');
+          }
+        };
         for (const tok of rawTokens) {
           const body = tok.startsWith('-') && tok.length > 1 ? tok.slice(1) : tok;
           if (body.length >= 3 && body.startsWith('/') && body.endsWith('/')) {
-            compiledRegexes.push(new RegExp(body.slice(1, -1), p.caseSensitive ? 'u' : 'iu'));
+            compiledRegexes.push(compileMockRegex(body.slice(1, -1)));
           } else if (p.regex) {
-            compiledRegexes.push(new RegExp(body, p.caseSensitive ? 'u' : 'iu'));
+            compiledRegexes.push(compileMockRegex(body));
           } else {
             const folded = normalizeForMatch(tok);
             if (folded) plainTerms.push(folded);

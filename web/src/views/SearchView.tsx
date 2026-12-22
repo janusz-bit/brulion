@@ -22,6 +22,7 @@ import { useI18n } from '@/i18n/useI18n';
 import { useLatestWins } from '@/utils/latestWins';
 import {
   DEFAULT_SEMANTIC_STATUS,
+  diagLogEvent,
   isTauriRuntime,
   normalizeRpcError,
   semanticReindex,
@@ -570,13 +571,17 @@ export function SearchView() {
     };
   }, [isNative, mode, query]);
 
+  const logSearchFailure = (err: unknown) => {
+    void diagLogEvent('search', 'warning', `search.query failed: ${normalizeRpcError(err).message}`);
+  };
+
   // Attachments are read while the search is asked: as long as some are left, the same query
   // is asked again, and the files found meanwhile join the list (each answer restarts the wait).
   useEffect(() => {
     if (attachmentsPending <= 0 || query.trim().length === 0) return;
     const timer = window.setTimeout(() => {
       void runSearch(query, semantic, { caseSensitive, regex: regexMode, sort: sortOrder }).catch(
-        () => {},
+        logSearchFailure,
       );
     }, ATTACHMENTS_POLL_MS);
     return () => window.clearTimeout(timer);
@@ -600,13 +605,13 @@ export function SearchView() {
   const handleModeChange = (nextMode: 'fulltext' | 'hybrid') => {
     const nextSemantic = nextMode === 'hybrid';
     void runSearch(query, nextSemantic, { caseSensitive, regex: regexMode, sort: sortOrder }).catch(
-      () => {},
+      logSearchFailure,
     );
   };
 
   const handleQueryChange = (nextQuery: string) => {
     void runSearch(nextQuery, semantic, { caseSensitive, regex: regexMode, sort: sortOrder }).catch(
-      () => {},
+      logSearchFailure,
     );
   };
 
@@ -623,7 +628,7 @@ export function SearchView() {
         caseSensitive: nextCase,
         regex: nextRegex,
         sort: nextSort,
-      }).catch(() => {});
+      }).catch(logSearchFailure);
     }
   };
 
@@ -1196,7 +1201,7 @@ export function SearchView() {
                     caseSensitive,
                     regex: regexMode,
                     sort: sortOrder,
-                  }).catch(() => {})
+                  }).catch(logSearchFailure)
                 }
               >
                 <Bookmark size={11} aria-hidden="true" />

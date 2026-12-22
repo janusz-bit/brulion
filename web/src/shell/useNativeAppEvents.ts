@@ -1,9 +1,11 @@
 import { useEffect, useRef } from 'react';
 import {
   desktopTakePendingDeepLinks,
+  diagLogEvent,
   ipcTakePendingActions,
   isDesktopTauri,
   isTauriRuntime,
+  normalizeRpcError,
   subscribeDeepLink,
   subscribeIpcAction,
   subscribeIpcUiRequest,
@@ -233,7 +235,11 @@ function handleIpcAction(payload: IpcActionPayload): void {
           ...(t?.viewId ? { viewId: t.viewId } : {}),
         });
         if (dest === 'search' && query) {
-          void navPromise.then(() => useAppStore.getState().runSearch(query));
+          void navPromise.then(() =>
+            useAppStore.getState().runSearch(query).catch((err) => {
+              void diagLogEvent('search', 'warning', `search.query failed: ${normalizeRpcError(err).message}`);
+            }),
+          );
         } else {
           void navPromise;
         }

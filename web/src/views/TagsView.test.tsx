@@ -1,7 +1,7 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BrulionClient, createMockTransport } from '@/rpc';
-import type { TagBlockPreviewDto, TagEntry } from '@/rpc';
+import type { RpcMethodName, RpcParams, RpcResult, RpcTransport, TagBlockPreviewDto, TagEntry } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { buildTagTree, findTagMatch, formatTagSnippet, TagsView } from './TagsView';
 
@@ -112,12 +112,16 @@ describe('formatTagSnippet', () => {
 });
 
 describe('TagsView snippets', () => {
+  const realLoadTagBlocks = useAppStore.getState().loadTagBlocks;
+
   beforeEach(async () => {
     window.localStorage.clear();
+    useAppStore.setState({ loadTagBlocks: realLoadTagBlocks });
     await useAppStore.getState().bootstrap(new BrulionClient(createMockTransport()));
   });
 
   afterEach(() => {
+    useAppStore.setState({ loadTagBlocks: realLoadTagBlocks });
     useAppStore.getState().dispose();
   });
 
@@ -200,5 +204,172 @@ describe('TagsView snippets', () => {
       // Blocks 101..164 belong to pageB; once loaded, pageB's snippets appear too.
       expect(screen.getByTestId(`tags-snippet-${pageB}-0`)).toHaveTextContent('Blok 101');
     }
+  });
+
+  it('empties blocks on tag switch so Show more never skips blocks 60..119', async () => {
+    const pageA = useAppStore.getState().tree!.folders.flatMap((f) => f.pages)[0]!.id;
+    const makeBlocks = (tag: string, count: number): TagBlockPreviewDto[] =>
+      Array.from({ length: count }, (_, i) => ({
+        pageId: pageA,
+        pageTitle: 'Strona A',
+        blockId: `${tag}-${i + 1}`,
+        line: i + 1,
+        text: `Blok ${i + 1} #${tag}`,
+        tags: [tag],
+      }));
+
+    const alphaBlocks = makeBlocks('alfa', 164);
+    const betaBlocks = makeBlocks('beta', 164);
+    let resolveBetaPage0: ((value: { items: TagBlockPreviewDto[]; total: number }) => void) | null =
+      null;
+    const betaOffsets: number[] = [];
+
+    const loadTagBlocks = vi.fn(async (tag: string, limit = 60, offset = 0) => {
+      if (tag === 'alfa') {
+        return { items: alphaBlocks.slice(offset, offset + limit), total: alphaBlocks.length };
+      }
+      betaOffsets.push(offset);
+      if (offset === 0) {
+        return await new Promise<{ items: TagBlockPreviewDto[]; total: number }>((resolve) => {
+          resolveBetaPage0 = resolve;
+        });
+      }
+      return { items: betaBlocks.slice(offset, offset + limit), total: betaBlocks.length };
+    });
+
+    useAppStore.setState({
+      language: 'en',
+      tags: [
+        { name: 'alfa', count: 164, pageIds: [pageA] },
+        { name: 'beta', count: 164, pageIds: [pageA] },
+      ],
+      activeTag: 'alfa',
+      loadTagBlocks,
+    });
+
+    render(<TagsView />);
+    await screen.findByTestId('tags-blocks-load-more');
+    fireEvent.click(screen.getByTestId('tags-blocks-load-more'));
+    await waitFor(() => {
+      expect(screen.getByTestId('tags-blocks-count')).toHaveTextContent('Showing 120 of 164 blocks');
+    });
+
+    // Switch to `beta` while its page 0 is still in flight: old blocks and Show more disappear.
+    fireEvent.click(screen.getByTestId('tags-node-beta').querySelector('.tg-node__row')!);
+    await waitFor(() => {
+      expect(screen.queryByTestId('tags-blocks-load-more')).toBeNull();
+      expect(screen.queryByTestId(`tags-snippet-${pageA}-0`)).toBeNull();
+    });
+
+    // Resolve page 0 of `beta`: Show more appears and asks for offset 60 (never 120).
+    await act(async () => {
+      resolveBetaPage0!({ items: betaBlocks.slice(0, 60), total: betaBlocks.length });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('tags-blocks-count')).toHaveTextContent('Showing 60 of 164 blocks');
+    });
+    fireEvent.click(screen.getByTestId('tags-blocks-load-more'));
+    await waitFor(() => {
+      expect(screen.getByTestId('tags-blocks-count')).toHaveTextContent('Showing 120 of 164 blocks');
+    });
+    expect(betaOffsets).toEqual([0, 60]);
+  });
+
+  it('keeps the loaded count across tags refreshes by reloading in pages <= 200', async () => {
+    const pageA = useAppStore.getState().tree!.folders.flatMap((f) => f.pages)[0]!.id;
+    const allBlocks: TagBlockPreviewDto[] = Array.from({ length: 164 }, (_, i) => ({
+      pageId: pageA,
+      pageTitle: 'Strona A',
+      blockId: `blk-${i + 1}`,
+      line: i + 1,
+      text: `Blok ${i + 1} #żółw`,
+      tags: ['żółw'],
+    }));
+    const calls: Array<{ limit: number; offset: number }> = [];
+    const loadTagBlocks = vi.fn(async (_tag: string, limit = 60, offset = 0) => {
+      calls.push({ limit, offset });
+      return { items: allBlocks.slice(offset, offset + limit), total: allBlocks.length };
+    });
+
+    useAppStore.setState({
+      language: 'en',
+      tags: [{ name: 'żółw', count: 164, pageIds: [pageA] }],
+      activeTag: 'żółw',
+      loadTagBlocks,
+    });
+
+    render(<TagsView />);
+    await screen.findByTestId('tags-blocks-load-more');
+    fireEvent.click(screen.getByTestId('tags-blocks-load-more'));
+    await waitFor(() => {
+      expect(screen.getByTestId('tags-blocks-count')).toHaveTextContent('Showing 120 of 164 blocks');
+    });
+
+    calls.length = 0;
+    // Simulate a background refresh of `tags` while the user is reading 120 blocks.
+    act(() => {
+      useAppStore.setState({
+        tags: [{ name: 'żółw', count: 164, pageIds: [pageA] }],
+      });
+    });
+
+    await waitFor(() => {
+      expect(calls.length).toBeGreaterThanOrEqual(2);
+    });
+    expect(calls.every((c) => c.limit <= 200)).toBe(true);
+    expect(calls).toEqual([
+      { limit: 60, offset: 0 },
+      { limit: 60, offset: 60 },
+    ]);
+    expect(screen.getByTestId('tags-blocks-count')).toHaveTextContent('Showing 120 of 164 blocks');
+  });
+
+  it('propagates tags.blocks errors and shows an alert without dropping loaded blocks', async () => {
+    const base = createMockTransport();
+    const failingTransport: RpcTransport = {
+      kind: base.kind,
+      subscribe: (l) => base.subscribe(l),
+      async call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
+        if (method === 'tags.blocks') {
+          throw new Error('Tag index unavailable');
+        }
+        return base.call(method, params);
+      },
+    };
+    await useAppStore.getState().bootstrap(new BrulionClient(failingTransport));
+    await expect(useAppStore.getState().loadTagBlocks('żółw', 60, 0)).rejects.toThrow(
+      'Tag index unavailable',
+    );
+
+    const pageA = useAppStore.getState().tree!.folders.flatMap((f) => f.pages)[0]!.id;
+    const firstPage: TagBlockPreviewDto[] = Array.from({ length: 60 }, (_, i) => ({
+      pageId: pageA,
+      pageTitle: 'Strona A',
+      blockId: `blk-${i + 1}`,
+      line: i + 1,
+      text: `Blok ${i + 1} #żółw`,
+      tags: ['żółw'],
+    }));
+    const loadTagBlocks = vi.fn(async (_tag: string, _limit = 60, offset = 0) => {
+      if (offset === 0) return { items: firstPage, total: 120 };
+      throw new Error('Disk read failed');
+    });
+
+    useAppStore.setState({
+      language: 'en',
+      tags: [{ name: 'żółw', count: 120, pageIds: [pageA] }],
+      activeTag: 'żółw',
+      loadTagBlocks,
+    });
+
+    render(<TagsView />);
+    await screen.findByTestId('tags-blocks-load-more');
+    fireEvent.click(screen.getByTestId('tags-blocks-load-more'));
+
+    const alert = await screen.findByTestId('tags-blocks-error');
+    expect(alert).toHaveAttribute('role', 'alert');
+    expect(alert).toHaveTextContent('Disk read failed');
+    // Already-loaded blocks stay visible.
+    expect(screen.getByTestId('tags-blocks-count')).toHaveTextContent('Showing 60 of 120 blocks');
   });
 });

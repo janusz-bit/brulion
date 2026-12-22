@@ -10,7 +10,7 @@ import {
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Badge, Button, EmptyState, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { TagBlockPreviewDto, TagEntry, TagsRenameResult } from '@/rpc';
+import { normalizeRpcError, type TagBlockPreviewDto, type TagEntry, type TagsRenameResult } from '@/rpc';
 import { markdownToPreviewText } from '@/shell/plainText';
 import { useAppStore } from '@/store/appStore';
 import { useLatestWins } from '@/utils/latestWins';
@@ -177,8 +177,12 @@ export function TagsView() {
   const [renamingBusy, setRenamingBusy] = useState(false);
   const [tagBlocks, setTagBlocks] = useState<TagBlockPreviewDto[]>([]);
   const [tagBlocksTotal, setTagBlocksTotal] = useState(0);
+  const [tagBlocksError, setTagBlocksError] = useState<string | null>(null);
+  const [loadingInitialBlocks, setLoadingInitialBlocks] = useState(false);
   const [loadingMoreBlocks, setLoadingMoreBlocks] = useState(false);
   const blocksGuard = useLatestWins();
+  const loadedTagRef = useRef<string | null>(null);
+  const shownCountRef = useRef(0);
   const [expandedSnippetsByPage, setExpandedSnippetsByPage] = useState<Record<string, boolean>>({});
 
   const tagTree = useMemo(() => buildTagTree(tags), [tags]);
@@ -224,23 +228,71 @@ export function TagsView() {
   useEffect(() => {
     if (!selectedTag) {
       blocksGuard.invalidate();
+      loadedTagRef.current = null;
+      shownCountRef.current = 0;
       setTagBlocks([]);
       setTagBlocksTotal(0);
+      setTagBlocksError(null);
+      setLoadingInitialBlocks(false);
       setLoadingMoreBlocks(false);
       return;
     }
+    const isSameTag = loadedTagRef.current === selectedTag;
+    loadedTagRef.current = selectedTag;
+    const targetCount = isSameTag
+      ? Math.max(TAG_BLOCKS_PAGE_SIZE, shownCountRef.current)
+      : TAG_BLOCKS_PAGE_SIZE;
     const ticket = blocksGuard.begin();
+    if (!isSameTag) {
+      shownCountRef.current = 0;
+      setTagBlocks([]);
+      setTagBlocksTotal(0);
+    }
+    setTagBlocksError(null);
+    setLoadingInitialBlocks(!isSameTag);
     setLoadingMoreBlocks(false);
-    void loadTagBlocks(selectedTag, TAG_BLOCKS_PAGE_SIZE, 0).then((res) => {
-      if (!ticket.isCurrent()) return;
-      setTagBlocks(res.items);
-      setTagBlocksTotal(Math.max(res.total, res.items.length));
-    });
+    void (async () => {
+      try {
+        const collected: TagBlockPreviewDto[] = [];
+        const seen = new Set<string>();
+        let total = 0;
+        let offset = 0;
+        while (offset < targetCount) {
+          const pageLimit = Math.min(TAG_BLOCKS_PAGE_SIZE, targetCount - offset);
+          const res = await loadTagBlocks(selectedTag, pageLimit, offset);
+          if (!ticket.isCurrent()) return;
+          total = Math.max(res.total, total);
+          for (const item of res.items) {
+            const key = `${item.pageId}\0${item.blockId}\0${item.line}`;
+            if (!seen.has(key)) {
+              seen.add(key);
+              collected.push(item);
+            }
+          }
+          offset += res.items.length;
+          if (res.items.length < pageLimit || offset >= total) break;
+        }
+        if (!ticket.isCurrent()) return;
+        shownCountRef.current = collected.length;
+        setTagBlocks(collected);
+        setTagBlocksTotal(Math.max(total, collected.length));
+      } catch (err) {
+        if (!ticket.isCurrent()) return;
+        setTagBlocksError(normalizeRpcError(err).message);
+      } finally {
+        if (ticket.isCurrent()) {
+          setLoadingInitialBlocks(false);
+        }
+      }
+    })();
   }, [selectedTag, loadTagBlocks, tags, blocksGuard]);
 
   const handleLoadMoreBlocks = async () => {
-    if (!selectedTag || loadingMoreBlocks || tagBlocks.length >= tagBlocksTotal) return;
+    if (!selectedTag || loadingInitialBlocks || loadingMoreBlocks || tagBlocks.length >= tagBlocksTotal) {
+      return;
+    }
     const ticket = blocksGuard.watch();
+    setTagBlocksError(null);
     setLoadingMoreBlocks(true);
     try {
       const res = await loadTagBlocks(selectedTag, TAG_BLOCKS_PAGE_SIZE, tagBlocks.length);
@@ -255,9 +307,13 @@ export function TagsView() {
             next.push(item);
           }
         }
+        shownCountRef.current = next.length;
         return next;
       });
       setTagBlocksTotal((prev) => Math.max(res.total, prev));
+    } catch (err) {
+      if (!ticket.isCurrent()) return;
+      setTagBlocksError(normalizeRpcError(err).message);
     } finally {
       if (ticket.isCurrent()) setLoadingMoreBlocks(false);
     }
@@ -615,7 +671,16 @@ export function TagsView() {
                     );
                   })}
                 </div>
-                {tagBlocksTotal > tagBlocks.length ? (
+                {tagBlocksError ? (
+                  <div
+                    className="attachments-tool-feedback attachments-tool-feedback--error"
+                    role="alert"
+                    data-testid="tags-blocks-error"
+                  >
+                    {tagBlocksError}
+                  </div>
+                ) : null}
+                {!loadingInitialBlocks && tagBlocksTotal > tagBlocks.length ? (
                   <div className="tg-blocks-more" data-testid="tags-blocks-footer">
                     <span className="voice-meta" data-testid="tags-blocks-count">
                       {tp('tagsBlocksShown', tagBlocksTotal, { shown: tagBlocks.length })}
@@ -624,6 +689,7 @@ export function TagsView() {
                       type="button"
                       variant="secondary"
                       size="sm"
+                      disabled={loadingInitialBlocks || loadingMoreBlocks}
                       loading={loadingMoreBlocks}
                       data-testid="tags-blocks-load-more"
                       onClick={() => void handleLoadMoreBlocks()}
