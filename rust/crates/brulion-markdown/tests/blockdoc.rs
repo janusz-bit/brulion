@@ -3469,6 +3469,30 @@ fn removing_a_parent_keeps_the_nesting_below_it_with_mixed_tabs_and_spaces() {
         "- Dziecko\n  - Wnuk ąę\n    dalej\n- Drugi\n"
     );
 
+    // A second paragraph stays in its item, code keeps its own tabs, and each child goes by its own
+    // indentation.
+    for (parent, source, expected) in [
+        (
+            1,
+            "- A\n  - Rodzic\n    - Dziecko\n    \t- Wnuk\n\n    \t  drugi akapit\n",
+            "- A\n  - Dziecko\n      - Wnuk\n\n        drugi akapit\n",
+        ),
+        (
+            0,
+            "- Rodzic\n  - Kod\n    ```go\n    \tif x {\n    ```\n",
+            "- Kod\n  ```go\n  \tif x {\n  ```\n",
+        ),
+        (
+            0,
+            "- Rodzic\n\t- Dziecko 1\n  - Dziecko 2\n\t- Wnuk 2\n",
+            "- Dziecko 1\n- Dziecko 2\n  - Wnuk 2\n",
+        ),
+    ] {
+        let mut doc = BlockDocument::new(source);
+        doc.remove_lifting_children(parent);
+        assert_eq!(doc.to_string(), expected, "{source:?}");
+    }
+
     let shape = |doc: &BlockDocument| -> Vec<(String, usize)> {
         (0..doc.count())
             .map(|i| (doc.at(i).body.clone(), doc.at(i).depth))

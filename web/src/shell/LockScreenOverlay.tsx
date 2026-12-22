@@ -1,6 +1,7 @@
 import { AlertCircle, Clock, Eye, EyeOff, Fingerprint, Lock, ShieldCheck, Unlock } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Button, Chip } from '@/components';
+import { trapTab } from '@/components/Modal';
 import { useI18n } from '@/i18n/useI18n';
 import { authenticateAndroidBiometric, isAndroidDeviceSecure } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
@@ -83,12 +84,19 @@ export function LockScreenOverlay() {
 
   // A blocking overlay like any other: what asks `hasBlockingOverlay()` holds back. Esc does
   // nothing here and nothing behind.
-  useOverlay(lockStatus.locked, { blocking: true, onEscape: () => true });
+  useOverlay(lockStatus.locked, {
+    blocking: true,
+    onEscape: () => true,
+    onTab: (event) => trapTab(event, overlayRef.current),
+  });
 
-  // Biometric button when available (prevents IME popping under system prompt), else PIN input.
-  // While that one is disabled (a prompt is up, a cooldown) the focus only stays on the overlay.
+  // Biometric button when available (prevents IME popping under system prompt), else PIN input,
+  // also once the prompt was cancelled or failed. While that one is disabled (a prompt is up, a
+  // cooldown) the focus only stays on the overlay.
+  const promptAheadRef = useRef(true);
+  promptAheadRef.current = bioState === 'idle' || bioState === 'prompting';
   const placeFocus = () => {
-    const field = bioBtnRef.current ?? inputRef.current;
+    const field = (promptAheadRef.current ? bioBtnRef.current : null) ?? inputRef.current;
     if (field && !field.disabled) field.focus();
     else if (!overlayRef.current?.contains(document.activeElement)) overlayRef.current?.focus();
   };

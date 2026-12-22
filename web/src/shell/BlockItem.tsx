@@ -70,6 +70,7 @@ import { resolvePageByWikilink } from './fuzzy';
 import { InlineMarkdown, type SpellWordTrigger } from './InlineMarkdown';
 import {
   isPlainPasteKey,
+  MAX_PASTE_HTML_BYTES,
   needsBlockPaste,
   readPlainBlockPaste,
   plainBlockMarkdown,
@@ -1620,6 +1621,9 @@ export function BlockItem({
         if (blocks !== null) {
           placePlainBlocks(el, blocks);
           return;
+        }
+        if (text.length > MAX_PASTE_HTML_BYTES && needsBlockPaste(text)) {
+          pushToast({ id: 'paste-html-tooLarge', message: t('pasteHtmlTooLarge'), tone: 'warning' });
         }
         const current = el.value;
         const start = el.selectionStart ?? current.length;

@@ -439,7 +439,6 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
       ref={streamRef}
       className={canvasClass}
       data-testid="journal-view"
-      data-focus-scope="journal"
       onClickCapture={(e) => {
         clickedImageRef.current = e.target instanceof HTMLImageElement ? e.target : null;
       }}
@@ -620,6 +619,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
             className={`journal-day${day.isToday ? ' journal-day--today' : ''}`}
             aria-label={day.heading}
             data-testid={day.isToday ? 'journal-day-today' : `journal-day-${day.date}`}
+            data-focus-scope="day"
           >
             <div className="journal-day__head">
               {compact ? (

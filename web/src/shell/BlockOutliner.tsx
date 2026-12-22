@@ -40,6 +40,7 @@ import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import { BlockItem, findWikiLinkAtCaret, type BlockCommentCount } from './BlockItem';
 import {
   isPlainPasteKey,
+  MAX_PASTE_HTML_BYTES,
   needsBlockPaste,
   readPlainBlockPaste,
   plainBlockMarkdown,
@@ -236,6 +237,16 @@ const VIM_KEY_TIME_LIMIT_MS = 5_000;
 /** How long the caret may take to be in the block after that (some blocks have no field). */
 const VIM_CARET_TIME_LIMIT_MS = 1_000;
 
+/** The one Vim engine of the app: every outliner (a journal day, a split pane) asks the same. */
+const vimEngine = {
+  /** Its answer that is awaited (null: none): until it is there no mode is known. */
+  answer: null as Promise<unknown> | null,
+  /** The last answer left half a command (`d`, `2`) waiting for its rest. */
+  half: false,
+  /** The outliner (its run) that asked last. */
+  askedBy: null as object | null,
+};
+
 interface DragState {
   sourceBlockId: string;
   dragIds: Set<string>;
@@ -408,6 +419,7 @@ export function BlockOutliner({
   const vimMode = useAppStore((s) => s.vimMode);
   const feedVimKey = useAppStore((s) => s.feedVimKey);
   const resetVimMode = useAppStore((s) => s.resetVimMode);
+  const vaultPath = useAppStore((s) => s.vaultPath);
   const openDrawingBoard = useAppStore((s) => s.openDrawingBoard);
   const openPage = useAppStore((s) => s.openPage);
   const navigate = useAppStore((s) => s.navigate);
@@ -2637,10 +2649,6 @@ export function BlockOutliner({
     /** The run that goes on: one that was ended changes nothing more. */
     id: 0,
     busy: false,
-    /** The engine's answer that is awaited (null: none): until it is there no mode is known. */
-    answer: null as Promise<unknown> | null,
-    /** The last answer left half a command waiting for its rest, begun in this outliner. */
-    half: false,
     queue: [] as PressedVimKey[],
     /** The block the last key chose: the next one waits for its field to have the keyboard. */
     dest: null as string | null,
@@ -2666,23 +2674,22 @@ export function BlockOutliner({
     run.dest = null;
   }, []);
 
-  /** The engine forgets half a command begun here. */
+  /** The engine forgets half a command. */
   const forgetVimCommand = useCallback(() => {
-    const run = vimRunRef.current;
-    if (!run.half) return;
-    run.half = false;
+    if (!vimEngine.half) return;
+    vimEngine.half = false;
     const insert = useAppStore.getState().vimMode.toLowerCase() === 'insert';
     const answer = resetVimMode(insert ? 'insert' : 'normal').then(() => {
-      if (run.answer === answer) run.answer = null;
+      if (vimEngine.answer === answer) vimEngine.answer = null;
     });
-    run.answer = answer;
+    vimEngine.answer = answer;
   }, [resetVimMode]);
 
   /** Ends the run because the person went elsewhere. */
   const leaveVimRun = useCallback(() => {
     endVimRun();
     // (With an answer still awaited, when it is there: `runVimKey`.)
-    if (!vimRunRef.current.answer) forgetVimCommand();
+    if (!vimEngine.answer) forgetVimCommand();
   }, [endVimRun, forgetVimCommand]);
 
   /**
@@ -2699,7 +2706,7 @@ export function BlockOutliner({
   const pressVimKey = useCallback((event: globalThis.KeyboardEvent): boolean => {
     const run = vimRunRef.current;
     // With a key on its way it is not known whether this one is typing or a command.
-    const waits = run.busy || run.answer !== null;
+    const waits = run.busy || vimEngine.answer !== null;
     const key = readVimKey(event, waits ? 'normal' : useAppStore.getState().vimMode.toLowerCase());
     if (!key) return false;
     event.preventDefault();
@@ -2739,13 +2746,14 @@ export function BlockOutliner({
     return () => {
       watch.abort();
       unsubscribe();
-      // Another page, or none: what was asked for this one is over, its answer too, which may
-      // have begun a command.
+      // Another page or notebook, or none: what was asked for this one is over, its answer too,
+      // which may have begun a command.
       endVimRun();
-      if (vimRunRef.current.answer) vimRunRef.current.half = true;
+      if (vimEngine.askedBy !== vimRunRef.current) return;
+      if (vimEngine.answer) vimEngine.half = true;
       forgetVimCommand();
     };
-  }, [pageId, endVimRun, forgetVimCommand, leaveVimRun, pressVimKey]);
+  }, [pageId, vaultPath, endVimRun, forgetVimCommand, leaveVimRun, pressVimKey]);
 
   const runVimKey = useCallback(
     /**
@@ -2903,18 +2911,18 @@ export function BlockOutliner({
 
       // The mode the last key left: the engine answered it before this one is read. An answer
       // nobody waits for any more (too late, another page) does not set the mode either.
-      const run = vimRunRef.current;
-      const isAwaited = () => run.answer === answer;
+      const isAwaited = () => vimEngine.answer === answer;
       const answer: Promise<VimFeedResult | null> = feedVimKey(
         { text: joinedLines.join('\n'), line: visIdx, column: field.selectionStart, mode, key, ctrl, alt, shift },
         () => isAwaited(),
       );
-      run.answer = answer;
+      vimEngine.answer = answer;
+      vimEngine.askedBy = vimRunRef.current;
       const res = await answer;
       if (!isAwaited()) return false;
       if (!res) throw new Error(t('vimKeyFailed'));
-      run.answer = null;
-      run.half = res.commandBuffer !== '';
+      vimEngine.answer = null;
+      vimEngine.half = res.commandBuffer !== '';
       if (isCurrent()) return apply(res);
       forgetVimCommand();
       return false;
@@ -2964,12 +2972,11 @@ export function BlockOutliner({
 
   /** One key, read in the field that has the keyboard now and in the engine's mode. */
   const readPressedVimKey = async (pressed: PressedVimKey, runId: number): Promise<boolean> => {
-    const run = vimRunRef.current;
-    while (run.answer) {
+    while (vimEngine.answer) {
       // (Pressed after a click, say, with the answer to the key before it on its way.)
-      const { answer } = run;
+      const { answer } = vimEngine;
       await answer;
-      if (run.answer === answer) return false; // It failed.
+      if (vimEngine.answer === answer) throw new Error(t('vimKeyFailed'));
     }
     const field = focusedBlockField();
     if (!field) return false;
@@ -3012,10 +3019,10 @@ export function BlockOutliner({
       } catch (err) {
         reportCommandError(err);
         // Nothing is known of the engine's mode: the next click starts in Normal mode.
-        if (run.id === runId || run.answer) {
+        if (run.id === runId || vimEngine.answer) {
           giveUpVimRun();
-          run.answer = null;
-          run.half = false;
+          vimEngine.answer = null;
+          vimEngine.half = false;
           void resetVimMode('normal');
         }
         return;
@@ -3366,6 +3373,9 @@ export function BlockOutliner({
             if (blocks !== null) {
               placePlainBlocksIntoAppendRow(el, blocks);
               return;
+            }
+            if (text.length > MAX_PASTE_HTML_BYTES && needsBlockPaste(text)) {
+              pushToast({ id: 'paste-html-tooLarge', message: t('pasteHtmlTooLarge'), tone: 'warning' });
             }
             const current = el.value;
             const start = el.selectionStart ?? current.length;

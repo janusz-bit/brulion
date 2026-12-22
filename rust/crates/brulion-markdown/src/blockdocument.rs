@@ -656,19 +656,17 @@ fn as_list_item(own: &str) -> String {
     out
 }
 
-/// Re-indent one line from indentation `from` to `to` (visual delta for other indentation). With
-/// `marker` the line starts a list item: when it moves left, its column decides whose child it is
-/// and is met exactly, also when tabs and spaces are mixed.
-fn reindent_line(line: &str, from: &str, to: &str, marker: bool) -> String {
+/// Re-indent one line from indentation `from` to `to` (visual delta for other indentation). A line
+/// of a list item (`own`: the column its own text starts at) that moves left meets its new column
+/// exactly, also when tabs and spaces are mixed: the column decides whose it is. What stands
+/// behind that column is the text's (a tab of code) and stays as it is.
+fn reindent_line(line: &str, from: &str, to: &str, own: Option<usize>) -> String {
     let delta = columns_of(to) as isize - columns_of(from) as isize;
-    let ws = &line[..indent_of(line).chars];
+    let ws = &line[..chars_for_columns(line, own.unwrap_or(usize::MAX))];
     let text = &line[ws.len()..];
-    let want = columns_of(ws).saturating_add_signed(delta);
-    if let Some(rest) = ws.strip_prefix(from) {
-        let moved = format!("{to}{rest}");
-        if delta >= 0 || !marker || columns_of(&moved) == want {
-            return format!("{moved}{text}");
-        }
+    let moved = ws.strip_prefix(from).map(|rest| format!("{to}{rest}"));
+    if let Some(moved) = moved.as_ref().filter(|_| delta >= 0 || own.is_none()) {
+        return format!("{moved}{text}");
     }
     if delta > 0 {
         return match to.strip_prefix(from) {
@@ -676,17 +674,25 @@ fn reindent_line(line: &str, from: &str, to: &str, marker: bool) -> String {
             None => format!("{}{line}", " ".repeat(delta as usize)),
         };
     }
-    if delta < 0 {
-        // A tab can cover more columns than go: dropped whole, a tab-indented grandchild under a
-        // child indented with two spaces would end up beside it.
-        let kept = &ws[chars_for_columns(ws, delta.unsigned_abs())..];
-        return if columns_of(kept) == want {
-            format!("{kept}{text}")
-        } else {
-            format!("{}{text}", " ".repeat(want))
-        };
+    if delta == 0 {
+        return line.to_string();
     }
-    line.to_string()
+    let col = columns_of(ws);
+    // (A line indented less than its item's text stays where it is, but not behind that text.)
+    let want = match own {
+        Some(own) => col.min(own.saturating_add_signed(delta)),
+        None => col.saturating_add_signed(delta),
+    };
+    // A tab can cover more columns than go: dropped whole, a tab-indented grandchild under a
+    // child indented with two spaces would end up beside it.
+    let kept = &ws[chars_for_columns(ws, delta.unsigned_abs())..];
+    let fits = [moved.as_deref().unwrap_or(ws), ws, kept]
+        .into_iter()
+        .find(|s| columns_of(s) == want);
+    match fits {
+        Some(ws) => format!("{ws}{text}"),
+        None => format!("{}{text}", " ".repeat(want)),
+    }
 }
 
 /// Does a block of kind `b` directly after a block of kind `a` need a blank line between them to
@@ -2001,12 +2007,14 @@ impl BlockDocument {
         for i in first..end {
             let own = self.items[i].own.clone();
             let mut out = String::with_capacity(own.len() + 8);
-            let list_item = self.is_list_item(i);
+            let marker = self.items[i].marker_col;
+            let content = marker.map(|_| columns_of(&self.at(i).prefix));
             for (k, l) in split_lines(&own).iter().enumerate() {
                 if is_blank(l.text) {
                     out.push_str(l.text);
                 } else {
-                    out.push_str(&reindent_line(l.text, from, to, k == 0 && list_item));
+                    let own = if k == 0 { marker } else { content };
+                    out.push_str(&reindent_line(l.text, from, to, own));
                 }
                 out.push_str(l.eol.as_str());
             }
@@ -2655,9 +2663,15 @@ impl BlockDocument {
         let before = self.snapshot();
         if lift_children && !with_children && self.is_list_item(i) && self.has_children(i) {
             let end = self.subtree_end(i);
-            let from = self.leading_whitespace(i + 1).to_string();
             let to = self.leading_whitespace(i).to_string();
-            self.shift_indent(i + 1, end, &from, &to);
+            // Each child by its own indentation: siblings need not be indented alike.
+            let mut child = i + 1;
+            while child < end {
+                let next = self.subtree_end(child);
+                let from = self.leading_whitespace(child).to_string();
+                self.shift_indent(child, next, &from, &to);
+                child = next;
+            }
         }
         let parent_uid = self.at(i).parent.map_or(0, |p| self.at(p).uid);
         let end = if with_children {

@@ -87,6 +87,30 @@ fn note() -> impl Strategy<Value = String> {
     ]
 }
 
+/// A nested list (nothing but items) whose levels are written with tabs, spaces and both, with
+/// more paragraphs and code (its own tabs) in the items.
+fn mixed_list() -> impl Strategy<Value = String> {
+    let ws = || {
+        proptest::sample::select(
+            &[
+                "", "  ", "    ", "\t", "   ", "  \t", "    \t", "\t  ", "      ", "\t\t", "\t\t  ",
+            ][..],
+        )
+    };
+    let more = prop_oneof![
+        3 => Just(String::new()),
+        1 => ws().prop_map(|w| format!("\n{w}  dalej ąę\n")),
+        1 => ws().prop_map(|w| format!("{w}  ```\n{w}  \tkod\n{w}  ```\n")),
+    ];
+    proptest::collection::vec((ws(), 0..1000, more), 2..9).prop_map(|items| {
+        items
+            .into_iter()
+            .enumerate()
+            .map(|(k, (w, n, more))| format!("{}- punkt {n}\n{more}", if k == 0 { "" } else { w }))
+            .collect()
+    })
+}
+
 fn uids(doc: &BlockDocument) -> Vec<u64> {
     (0..doc.count()).map(|i| doc.at(i).uid).collect()
 }
@@ -251,6 +275,34 @@ proptest! {
             let (x, y) = (doc.at(i), again.at(i));
             prop_assert!(x.kind == y.kind && x.prefix == y.prefix && x.body == y.body && x.depth == y.depth);
         }
+    }
+
+    /// A block taken out alone: what is under it moves one level up and reads as before, also
+    /// from the file, and every line outside its subtree stays byte for byte.
+    #[test]
+    fn a_removed_block_lifts_its_children_and_touches_nothing_else(text in mixed_list(), pick in 0usize..9) {
+        let mut doc = BlockDocument::new(&text);
+        let i = pick % doc.count();
+        prop_assert!((0..doc.count()).all(|k| doc.at(k).kind == BlockKind::ListItem), "{:?}", text);
+        let shown = |doc: &BlockDocument| -> Vec<(BlockKind, String, usize)> {
+            (0..doc.count()).map(|k| (doc.at(k).kind, doc.at(k).body.clone(), doc.at(k).depth)).collect()
+        };
+        let mut expected = shown(&doc);
+        let depth = expected[i].2;
+        let end = (i + 1..doc.count()).find(|&k| expected[k].2 <= depth).unwrap_or(doc.count());
+        for row in &mut expected[i + 1..end] {
+            row.2 -= 1;
+        }
+        expected.remove(i);
+        let line = |k: usize| if k < doc.count() { doc.at(k).line } else { text.lines().count() };
+        let (first, after) = (line(i), line(end));
+        let lines: Vec<&str> = text.lines().collect();
+        doc.remove_lifting_children(i);
+        let written = doc.to_string();
+        prop_assert_eq!(shown(&doc), expected.clone(), "{:?} -> {:?}", text, written);
+        prop_assert_eq!(shown(&BlockDocument::new(&written)), expected, "{:?} -> {:?}", text, written);
+        let left: Vec<&str> = written.lines().collect();
+        prop_assert!(left.starts_with(&lines[..first]) && left.ends_with(&lines[after..]), "{:?} -> {:?}", text, written);
     }
 
     #[test]
