@@ -1,7 +1,7 @@
 import { act, fireEvent, render } from '@testing-library/react';
 import { Component, StrictMode, useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import type { EditorBlock } from '@/rpc';
+import { diagGetLogs, type EditorBlock } from '@/rpc';
 import { BlockItem, type BlockItemProps } from './BlockItem';
 import { flushActiveEdits } from './draftFlush';
 
@@ -269,7 +269,7 @@ describe('a request to quit', () => {
     expect(onCommitText).toHaveBeenCalledTimes(1);
   });
 
-  it('leaves no failure behind when nobody waits for the save', async () => {
+  it('says a failed save in the log when nobody waits for it', async () => {
     const unhandled = vi.fn();
     process.on('unhandledRejection', unhandled);
     try {
@@ -279,6 +279,8 @@ describe('a request to quit', () => {
       window.dispatchEvent(new CustomEvent('brulion:flush-active-edit'));
       await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
       expect(unhandled).not.toHaveBeenCalled();
+      const messages = (await diagGetLogs()).entries.map((entry) => entry.message);
+      expect(messages).toContain('a typed block could not be saved yet: dysk pełny');
     } finally {
       process.off('unhandledRejection', unhandled);
     }

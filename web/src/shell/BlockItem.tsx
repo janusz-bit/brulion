@@ -49,6 +49,7 @@ import type {
   VimFeedParams,
   VimFeedResult,
 } from '@/rpc';
+import { diagLogEvent } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import type { DateChipKind } from './DateChipMenu';
@@ -1009,8 +1010,11 @@ export function BlockItem({
           if (saving?.done === done) saving = null;
         });
         if (!done) return;
-        // Not everyone who asks waits for the answer (`ErrorBoundary`).
-        done.catch(() => {});
+        // Not everyone who asks waits for the answer (`ErrorBoundary`). The text stays a draft.
+        done.catch((err: unknown) => {
+          const reason = err instanceof Error ? err.message : String(err);
+          void diagLogEvent('app', 'warning', `a typed block could not be saved yet: ${reason}`);
+        });
         saving = { text: typed, done };
       }
       if (!saving) return;
