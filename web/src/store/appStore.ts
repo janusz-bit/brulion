@@ -8712,8 +8712,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) return { ok: false, error: 'Client not ready' };
     try {
       const asked = askLock();
+      // (No `openedLock`: the shell refuses this while it is locked, so it never opens the app.)
       const status = await client.call('lock.configure', params);
-      openedLock('unlocked', asked);
       set((state) => ({ lockStatus: answeredLock(state, asked, status) }));
       // An answer to a later question came first, and may not know of this change yet.
       if (asked < lockOrder.status) await get().loadLockStatus();

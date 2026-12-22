@@ -2283,6 +2283,22 @@ describe('Drawing drafts — one map in the session', () => {
     expect(lockNow().pinConfigured).toBe(true);
   });
 
+  it('a change of the lock\'s settings opens nothing: a lock asked for before it and taken after it locks (P2)', async () => {
+    const env = await startDrawingEnv();
+    render(<MountedBoard />);
+    await openBoardFor(SECRET);
+    drawNewStroke(0);
+    env.sim.nextActivity = 'lock';
+    const takeLock = holdNext(env, 'lock.activity', 'later');
+    await run(() => useAppStore.getState().reportLockActivity('tick'));
+    await run(() => useAppStore.getState().configureAppLock({ newPassphrase: '1234' }));
+    expect(lockNow().locked).toBe(false);
+    await takeLock();
+    expect(lockNow()).toMatchObject({ locked: true, keyringCount: 0 });
+    expect(useAppStore.getState().activePage?.content).toBe('');
+    expect(draftElementIds('/vault-1')).toEqual(new Set());
+  });
+
   it('opening the same notebook again keeps its keys, so its secret drafts too (F1)', async () => {
     await startDrawingEnv();
     render(<MountedBoard />);
