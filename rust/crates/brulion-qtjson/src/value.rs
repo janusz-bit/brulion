@@ -384,6 +384,16 @@ impl Object {
     pub fn insert(&mut self, key: impl Into<JsonString>, value: impl Into<Value>) {
         let key: JsonString = key.into();
         let value = value.into();
+        // Members inserted in order (an object built from a sorted map) are appended after one
+        // comparison instead of a search: a store of thousands of keys is saved often.
+        if self
+            .entries
+            .last()
+            .is_some_and(|(last, _)| last.utf16_order(&key) == Ordering::Less)
+        {
+            self.entries.push((key, value));
+            return;
+        }
         match self.entries.binary_search_by(|(k, _)| k.utf16_order(&key)) {
             Ok(at) => self.entries[at].1 = value,
             Err(at) => self.entries.insert(at, (key, value)),

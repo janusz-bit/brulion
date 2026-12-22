@@ -661,6 +661,19 @@ impl AppBackend {
         self.shell.device_state_dir()
     }
 
+    /// Writes the open notebook's device store when it has changes not on the disk yet (the app
+    /// goes to the background or ends; see
+    /// [`brulion_app_shell::AppShell::save_device_store`]). Every request already saved its own.
+    pub fn save_device_store(&mut self) -> Result<bool, String> {
+        self.shell.save_device_store()
+    }
+
+    /// Tries a failed save of the device store again once its delay has passed (the keeper
+    /// thread; see [`brulion_app_shell::AppShell::retry_device_store`]).
+    pub fn retry_device_store(&mut self) -> Result<bool, String> {
+        self.shell.retry_device_store()
+    }
+
     /// Writes what the index cache has not saved yet (the app goes to the background or ends;
     /// see [`brulion_app_shell::AppShell::save_index_cache`]).
     pub fn save_index_cache(&mut self) -> IndexCacheStep {
@@ -6321,5 +6334,101 @@ mod tests {
             summary(reload),
             summary(follow)
         );
+    }
+
+    /// The notebook's device store (`<app data>/vaults/<id>/store.json`) is on the disk when a
+    /// request that changed it is answered: an app that is killed, or quit without its backend
+    /// being dropped, keeps the favourite and the saved query; and `brulion-cli` writing the same
+    /// file meanwhile keeps its key and the app's.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[test]
+    fn the_device_store_is_written_by_each_request_and_shared_with_the_command_line() {
+        use brulion_app_shell::{TasksSavedQueriesResult, TreeListResult};
+        use brulion_notebook::{Notebook, NotebookOptions, device_state_path};
+        use brulion_vault::{StdFs, SystemClock};
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let vault = tmp.path().join("Notatnik zażółć");
+        std::fs::create_dir_all(&vault).expect("notebook folder");
+        std::fs::write(vault.join("Łąka.md"), "- TODO Kaczeńce ąćęłńóśźż #pilne\n").expect("note");
+        let slashes = |path: &std::path::Path| path.to_string_lossy().replace('\\', "/");
+        let vault_str = slashes(&vault);
+        let app_data = slashes(&tmp.path().join("dane aplikacji/Brulion/Brulion"));
+        let state = tmp.path().join("shell-state.json");
+        let docs = tmp.path().join("docs");
+        let open_app = || {
+            AppBackend::with_persisted_and_legacy(
+                Some(state.clone()),
+                crate::paths::load_vault_state(&state),
+                Some(vault.clone()),
+                Some(docs.clone()),
+                None,
+                device_state_config(&app_data, None),
+            )
+        };
+        let shared = device_state_path(&StdFs::new(), &app_data, &vault_str);
+        let store = std::path::Path::new(&shared).join("store.json");
+        let favorites = |backend: &mut AppBackend| -> Vec<String> {
+            let tree: TreeListResult =
+                serde_json::from_value(backend.dispatch("tree.list", json!({})).expect("tree"))
+                    .expect("tree");
+            tree.favorites.into_iter().map(|p| p.id).collect()
+        };
+        let queries = |backend: &mut AppBackend| -> Vec<String> {
+            let saved: TasksSavedQueriesResult = serde_json::from_value(
+                backend
+                    .dispatch("tasks.savedQueries", json!({}))
+                    .expect("queries"),
+            )
+            .expect("queries");
+            saved.queries.into_iter().map(|q| q.name).collect()
+        };
+
+        let mut app = open_app();
+        app.dispatch("page.toggleFavorite", json!({ "pageId": "Łąka.md" }))
+            .expect("favourite");
+        app.dispatch(
+            "tasks.saveQuery",
+            json!({ "name": "Zażółć gęślą jaźń", "queryText": "#pilne" }),
+        )
+        .expect("query");
+        let text = std::fs::read_to_string(&store).expect("store.json written by the requests");
+        assert!(text.contains("Zażółć gęślą jaźń"), "{text}");
+        // Killed: nothing of the backend is dropped.
+        std::mem::forget(app);
+
+        // `brulion-cli` on the same notebook writes a key of its own (saved when it closes).
+        {
+            let mut notebook = Notebook::open(
+                &vault_str,
+                NotebookOptions {
+                    state_dir: shared.clone(),
+                    app_version: env!("CARGO_PKG_VERSION").to_owned(),
+                    ..NotebookOptions::default()
+                },
+                Arc::new(StdFs::new()),
+                Arc::new(SystemClock),
+            )
+            .map_err(|(_, error)| error)
+            .expect("the notebook opens");
+            notebook
+                .vault()
+                .store()
+                .set("cli/ostatnie", brulion_qtjson::Value::from("żółw"));
+        }
+
+        let mut again = open_app();
+        assert_eq!(favorites(&mut again), ["Łąka.md"]);
+        assert_eq!(queries(&mut again), ["Zażółć gęślą jaźń"]);
+        // The app saves again: the command line's key stays beside the app's.
+        again
+            .dispatch("page.toggleFavorite", json!({ "pageId": "Łąka.md" }))
+            .expect("not a favourite any more");
+        let text = std::fs::read_to_string(&store).expect("store.json");
+        assert!(text.contains("cli/ostatnie"), "{text}");
+        assert!(text.contains("Zażółć gęślą jaźń"), "{text}");
+        assert!(!text.contains("shell/favorites/"), "{text}");
+        assert_eq!(again.save_device_store(), Ok(false), "nothing left to save");
+        std::mem::forget(again);
     }
 }

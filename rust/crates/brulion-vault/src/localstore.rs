@@ -14,6 +14,9 @@
 //! save per burst of changes) atomically, so the file is always the old or the new version. The
 //! timer is the host's (R7): while a save is scheduled, [`LocalStore::flush_due`] gives the delay;
 //! the host then calls [`LocalStore::on_flush_timer`]. A delay of 0 writes at every change.
+//! Nothing writes the pending changes but these calls, [`LocalStore::flush`] and `Drop` — which a
+//! process that is ended never runs: the app's shell (`brulion-app-shell`'s `device_store.rs`)
+//! therefore flushes its notebook's store at the end of every request that changed it.
 //!
 //! Robust against concurrent writers of the same file (a second app instance): before saving,
 //! the store reads the file again and, when somebody else changed it, applies only its own pending

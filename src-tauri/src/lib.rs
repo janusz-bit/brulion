@@ -146,7 +146,7 @@ pub fn run() {
     #[cfg(mobile)]
     {
         // The activity pauses (the app goes to the background, where the system may end it at
-        // any time): the index cache is written now.
+        // any time): the device store and the index cache are written now.
         builder = builder.on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Suspended) {
                 index_cache::save_now(window.app_handle());

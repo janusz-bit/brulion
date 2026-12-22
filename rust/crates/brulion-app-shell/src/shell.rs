@@ -49,6 +49,7 @@ use crate::device_state::{
     DeviceStateConfig, adopt_notebook_state, remove_state_of_deleted_notebook,
     resolve_device_state_dir, state_of_notebook_to_delete,
 };
+use crate::device_store::{self, DeviceStoreSaves};
 use crate::docs_vault::{
     DEFAULT_DOCS_BASE_DIR, docs_notebook_folder_for, docs_vault_path, docs_welcome_page_for,
     embedded_guide_pages, is_docs_vault_path, sync_docs_vault,
@@ -344,6 +345,8 @@ struct OpenVault {
     /// The full-text index of the notebook's attachments, made by the first search that looks
     /// at them (`crate::attachment_search`).
     attachments: Option<AttachmentTextSearch>,
+    /// The saves of the vault's device store (`crate::device_store`).
+    store_saves: DeviceStoreSaves,
 }
 
 /// Where the cache of the attachments' text of `vault` is kept: a folder of its device state
@@ -1171,6 +1174,7 @@ impl AppShell {
         // The notebook leaves: what its index cache has not saved yet is written now (the
         // snapshot here, the file on the host's thread when it lent one).
         let _ = self.save_index_cache();
+        let _ = self.persist_device_store(true);
         if let Some(prev) = self.open.take() {
             let prev_path = prev.vault.root_path().to_string();
             if !is_docs_vault_path(&self.docs_base_dir, &prev_path) {
@@ -1452,6 +1456,67 @@ impl AppShell {
             return IndexCacheStep::default();
         };
         cache.save_if_dirty(&mut open.vault, &mut open.index, now)
+    }
+
+    /// Writes the open notebook's device store (`<device state>/store.json`) now when it has
+    /// changes not on the disk yet — those of a save that failed, or made outside a request
+    /// ([`Self::handle_rpc`] saves what a request changed before it returns). For the host when
+    /// the app goes to the background or ends, and now and then. `Ok(true)`: a file was written;
+    /// `Ok(false)`: nothing was pending; `Err`: the save failed (reported to the user once, the
+    /// changes kept for the next try).
+    pub fn save_device_store(&mut self) -> Result<bool, String> {
+        self.persist_device_store(true)
+    }
+
+    /// [`Self::save_device_store`] for a host's periodic step: a save that failed is tried
+    /// again only once its retry delay has passed (`crate::device_store::RETRY_MS`).
+    pub fn retry_device_store(&mut self) -> Result<bool, String> {
+        self.persist_device_store(false)
+    }
+
+    fn persist_device_store(&mut self, force: bool) -> Result<bool, String> {
+        let now = self.clock.monotonic_ms();
+        let Some(open) = self.open.as_mut() else {
+            return Ok(false);
+        };
+        let out = open.store_saves.persist(open.vault.store(), now, force);
+        if !out.warnings.is_empty() {
+            for warning in &out.warnings {
+                log::warn!("{warning}");
+            }
+            let id = self.next_id("toast");
+            let message = device_store::warning_message(self.settings.language);
+            self.emit(ShellEvent::Toast {
+                id,
+                message,
+                tone: Some(ToastTone::Warning),
+                action_label: None,
+                action_command_id: None,
+            });
+        }
+        if let Some(error) = &out.report_failure {
+            let id = self.next_id("toast");
+            let message = device_store::failure_message(self.settings.language, error);
+            self.emit(ShellEvent::Toast {
+                id,
+                message,
+                tone: Some(ToastTone::Danger),
+                action_label: None,
+                action_command_id: None,
+            });
+        }
+        match out.failed {
+            Some(error) => {
+                // A folder that cannot be written fails at every try: warned of once.
+                if out.report_failure.is_some() {
+                    log::warn!("device store not saved: {error}");
+                } else {
+                    log::debug!("device store still not saved: {error}");
+                }
+                Err(error)
+            }
+            None => Ok(out.saved),
+        }
     }
 
     /// Normalized root path of the currently open vault (if any).
@@ -2023,6 +2088,9 @@ impl AppShell {
         // The index cache learns that notes changed (one comparison; the write itself is the
         // host's, off this path): its save is due ten minutes after the first unsaved change.
         self.note_index_changes();
+        // Whatever the request changed in the device store is on the disk before it is answered
+        // (`crate::device_store`); a failed save is the store's, not the request's.
+        let _ = self.persist_device_store(false);
         result
     }
 
@@ -4447,13 +4515,11 @@ impl AppShell {
         });
         let state_dir =
             resolve_device_state_dir(self.fs.as_ref(), self.device_state.as_ref(), clean_path);
-        // The notebook open now writes its device state first: its store saves on a timer or
-        // when it is dropped, and the vault made below reads that file before the old one is
-        // dropped — the same notebook opened again (or its state dir shared) would come back
-        // without the last settings (the backups' folder, a schedule's last run, …).
-        if let Some(open) = self.open.as_mut() {
-            open.vault.store().flush();
-        }
+        // The notebook open now writes its device state first (every request saved its own
+        // changes already: this is for a save that failed, tried once more and reported): the
+        // vault made below reads that file before the old one is dropped — the same notebook
+        // opened again (or its state dir shared) would come back without the last settings.
+        let _ = self.persist_device_store(true);
         // The same notebook loaded again (its files changed under the app) hands the unsaved
         // state of its index cache to the new keeper; another notebook's is written now.
         let reloaded = self
@@ -4585,6 +4651,7 @@ impl AppShell {
             index_cache,
             threads_changed: false,
             attachments,
+            store_saves: DeviceStoreSaves::default(),
         });
         self.security
             .on_vault_mounted(self.fs.as_ref(), &state_dir, mono_now, same_vault_refresh);

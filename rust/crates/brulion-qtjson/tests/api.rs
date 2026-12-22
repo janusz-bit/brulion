@@ -62,6 +62,35 @@ fn keys_in_qt_s_order() {
 }
 
 #[test]
+fn insert_in_order_appends_and_keeps_qstring_order_and_last_value() {
+    // In QString's order (the emoji's surrogates before U+FF01), as a sorted store gives them,
+    // then out of order, then again: each order gives the same object.
+    let sorted = ["Z", "a", "z", "ż", "😀", "\u{ff01}"];
+    let mut in_order = Object::new();
+    for (i, k) in sorted.iter().enumerate() {
+        in_order.insert(*k, i as i64);
+    }
+    let mut reversed = Object::new();
+    for (i, k) in sorted.iter().enumerate().rev() {
+        reversed.insert(*k, i as i64);
+    }
+    assert_eq!(in_order, reversed);
+    assert_eq!(in_order.keys().collect::<Vec<_>>(), sorted);
+    // The last key again replaces its value (no second member).
+    in_order.insert("\u{ff01}", "żółw");
+    in_order.insert("Z", "zażółć");
+    assert_eq!(in_order.len(), sorted.len());
+    assert_eq!(in_order.value("\u{ff01}").as_str(), Some("żółw"));
+    assert_eq!(in_order.value("Z").as_str(), Some("zażółć"));
+    // A key that sorts before the last one goes in its place, not at the end.
+    in_order.insert("b", true);
+    assert_eq!(
+        in_order.keys().collect::<Vec<_>>(),
+        ["Z", "a", "b", "z", "ż", "😀", "\u{ff01}"]
+    );
+}
+
+#[test]
 fn a_key_with_a_byte_order_mark() {
     // Qt keeps it in the key (which sorts and is found by it) but its text lacks it.
     let doc = parse("{\"\u{feff}klucz\":1,\"b\":2}".as_bytes()).unwrap();
