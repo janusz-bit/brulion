@@ -17,11 +17,14 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # rustup's release (bump the three SHA-256 together: https://static.rust-lang.org/rustup/archive/
 # <version>/<triple>/rustup-init.sha256).
 RUSTUP_VERSION=1.29.3
-declare -A RUSTUP_SHA256=(
-  [x86_64-unknown-linux-gnu]=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
-  [aarch64-unknown-linux-gnu]=9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282
-  [x86_64-pc-windows-msvc]=38027d51d69a5d05493627a0634dbea52d6cd793c8f072d2373d3f4163eec7db
-)
+# (No associative array: macOS has bash 3.2 and no other one on every CI image.)
+rustup_sha256() {
+  case "$1" in
+    x86_64-unknown-linux-gnu) echo b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55 ;;
+    aarch64-unknown-linux-gnu) echo 9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282 ;;
+    x86_64-pc-windows-msvc) echo 38027d51d69a5d05493627a0634dbea52d6cd793c8f072d2373d3f4163eec7db ;;
+  esac
+}
 
 toolchain_file=$root/rust/rust-toolchain.toml
 channel=$(sed -nE 's/^channel *= *"([^"]+)".*/\1/p' "$toolchain_file")
@@ -52,7 +55,7 @@ if ! command -v rustup >/dev/null; then
   echo "rust-setup: rustup $RUSTUP_VERSION for $host"
   curl --proto '=https' --tlsv1.2 -fsSL -o "$dir/$exe" \
     "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/$host/$exe"
-  echo "${RUSTUP_SHA256[$host]}  $dir/$exe" | sha256sum -c - >/dev/null || {
+  echo "$(rustup_sha256 "$host")  $dir/$exe" | sha256sum -c - >/dev/null || {
     echo "rust-setup: rustup-init's SHA-256 is not the pinned one" >&2
     exit 1
   }

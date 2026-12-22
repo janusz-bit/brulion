@@ -167,20 +167,7 @@ jobs:
 
       - name: Set up Rust
         shell: bash
-        run: |
-          # scripts/rust-setup.sh uses bash 4+ associative arrays; macOS /bin/bash is 3.2.
-          if (( BASH_VERSINFO[0] < 4 )); then
-            if [[ -x /opt/homebrew/bin/bash ]]; then
-              /opt/homebrew/bin/bash scripts/rust-setup.sh
-            elif [[ -x /usr/local/bin/bash ]]; then
-              /usr/local/bin/bash scripts/rust-setup.sh
-            else
-              brew install bash
-              "$(brew --prefix)/bin/bash" scripts/rust-setup.sh
-            fi
-          else
-            scripts/rust-setup.sh
-          fi
+        run: scripts/rust-setup.sh
 
       - name: Restore Cargo cache
         id: restore

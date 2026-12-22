@@ -4,7 +4,10 @@
 # found in their files, files changed by other programs, the control protocol itself, and on
 # Linux and macOS `brulion-cli app …` against it.
 #   - Linux (ubuntu-24.04): WebKitGTK on Xvfb with a session bus of its own; the app's socket
-#   - macOS (macos-15):     WKWebView; the app's socket
+#   - macOS (macos-26-intel): WKWebView; the app's socket. An Intel machine, because GitHub has too
+#     few Apple silicon ones: a job for macos-15 waits a quarter of an hour and is then dropped
+#     ("not acquired by Runner"), which left pull requests without a macOS result for hours.
+#   - macOS arm64 (macos-15): the same on Apple silicon, what is released, on `main` and by hand
 #   - Windows (windows-2022): WebView2; the app serves general remote control on its Windows named
 #     pipe (`WindowsPipeControl`, exercised by `brulion-cli app …` in `cli.test.mjs` and unit tests)
 #     while the Node harness (`tests/desktop/lib/app.mjs`) reaches the `e2e` loopback port
@@ -91,26 +94,59 @@ env:
   CARGO_PROFILE_DEV_DEBUG: "0"
 
 jobs:
+  plan:
+    name: Choose the systems
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - name: Select the systems
+        id: select
+        shell: bash
+        run: |
+          set -euo pipefail
+          # `cache` names the Cargo cache: the two macOS machines cannot use each other's.
+          matrix=$(jq -cn --arg event "$GITHUB_EVENT_NAME" '
+            [
+              {
+                "name": "Linux",
+                "runner": "ubuntu-24.04",
+                "cache": "Linux",
+                "features": "tauri/custom-protocol"
+              },
+              {
+                "name": "macOS",
+                "runner": "macos-26-intel",
+                "cache": "macintel",
+                "features": "tauri/custom-protocol"
+              },
+              {
+                "name": "macOS arm64",
+                "runner": "macos-15",
+                "cache": "macOS",
+                "features": "tauri/custom-protocol"
+              },
+              {
+                "name": "Windows",
+                "runner": "windows-2022",
+                "cache": "Windows",
+                "features": "tauri/custom-protocol,e2e"
+              }
+            ]
+            | if $event == "pull_request" then map(select(.name != "macOS arm64")) else . end
+            | {include: .}
+          ')
+          echo "$matrix"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
   e2e:
     name: Desktop E2E (${{ matrix.name }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 75
+    needs: plan
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - name: Linux
-            runner: ubuntu-24.04
-            features: tauri/custom-protocol
-            cli: true
-          - name: macOS
-            runner: macos-15
-            features: tauri/custom-protocol
-            cli: true
-          - name: Windows
-            runner: windows-2022
-            features: tauri/custom-protocol,e2e
-            cli: true
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       - name: Keep LF line endings on Windows
         if: runner.os == 'Windows'
@@ -162,20 +198,7 @@ jobs:
 
       - name: Set up Rust
         shell: bash
-        run: |
-          # scripts/rust-setup.sh uses bash 4+ associative arrays; macOS /bin/bash is 3.2.
-          if (( BASH_VERSINFO[0] < 4 )); then
-            if [[ -x /opt/homebrew/bin/bash ]]; then
-              /opt/homebrew/bin/bash scripts/rust-setup.sh
-            elif [[ -x /usr/local/bin/bash ]]; then
-              /usr/local/bin/bash scripts/rust-setup.sh
-            else
-              brew install bash
-              "$(brew --prefix)/bin/bash" scripts/rust-setup.sh
-            fi
-          else
-            scripts/rust-setup.sh
-          fi
+        run: scripts/rust-setup.sh
 
       - name: Restore Cargo cache
         id: restore
@@ -186,8 +209,8 @@ jobs:
             ~/.cargo/git
             src-tauri/target
             rust/target
-          key: desktop-e2e-${{ matrix.name }}-${{ hashFiles('src-tauri/Cargo.lock', 'rust/Cargo.lock', 'src-tauri/rust-toolchain.toml') }}
-          restore-keys: desktop-e2e-${{ matrix.name }}-
+          key: desktop-e2e-${{ matrix.cache }}-${{ hashFiles('src-tauri/Cargo.lock', 'rust/Cargo.lock', 'src-tauri/rust-toolchain.toml') }}
+          restore-keys: desktop-e2e-${{ matrix.cache }}-
 
       - name: Cargo.lock up to date
         id: lock
@@ -216,7 +239,6 @@ jobs:
         run: cargo build --locked --bin brulion --features "${{ matrix.features }}"
 
       - name: Build brulion-cli
-        if: matrix.cli
         shell: bash
         working-directory: rust
         run: cargo build --locked -p brulion-cli
@@ -261,7 +283,7 @@ jobs:
       - name: Run the desktop tests
         id: tests
         shell: bash
-        # 56+ sequential desktop E2E test files take ~35+ min on macos-15 (job timeout is 75 min).
+        # 56+ sequential desktop E2E test files take ~35+ min on macOS (job timeout is 75 min).
         timeout-minutes: 55
         run: scripts/desktop-test.sh --artifacts e2e-artifacts
 
@@ -269,7 +291,7 @@ jobs:
         if: ${{ failure() && steps.tests.outcome == 'failure' }}
         uses: actions/upload-artifact@v7
         with:
-          name: desktop-e2e-${{ matrix.name }}
+          name: desktop-e2e-${{ matrix.cache }}
           path: e2e-artifacts/
           if-no-files-found: ignore
           retention-days: 7
@@ -330,7 +352,7 @@ jobs:
             ~/.cargo/git
             src-tauri/target
             rust/target
-          key: desktop-e2e-${{ matrix.name }}-${{ hashFiles('src-tauri/Cargo.lock', 'rust/Cargo.lock', 'src-tauri/rust-toolchain.toml') }}
+          key: desktop-e2e-${{ matrix.cache }}-${{ hashFiles('src-tauri/Cargo.lock', 'rust/Cargo.lock', 'src-tauri/rust-toolchain.toml') }}
 
   # The same build for aarch64 (a Raspberry Pi 4 with 3.7 GB cannot compile it), made on a native
   # runner and proved the way the Pi runs it: wrapped with Nix (nix/packages/ci-app.nix: every
