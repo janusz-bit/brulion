@@ -2721,18 +2721,17 @@ export function BlockOutliner({
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (vimRunRef.current.busy && event.target === document.body) pressVimKey(event);
     };
-    window.addEventListener('pointerdown', leaveVimRun, true);
-    window.addEventListener('compositionstart', leaveVimRun, true);
-    document.addEventListener('focusin', onFocusIn, true);
-    document.addEventListener('keydown', onKeyDown, true);
+    const watch = new AbortController();
+    const options = { capture: true, signal: watch.signal };
+    document.addEventListener('pointerdown', leaveVimRun, options);
+    document.addEventListener('compositionstart', leaveVimRun, options);
+    document.addEventListener('focusin', onFocusIn, options);
+    document.addEventListener('keydown', onKeyDown, options);
     const unsubscribe = useAppStore.subscribe((state) => {
       if (state.lockStatus.locked) leaveVimRun();
     });
     return () => {
-      window.removeEventListener('pointerdown', leaveVimRun, true);
-      window.removeEventListener('compositionstart', leaveVimRun, true);
-      document.removeEventListener('focusin', onFocusIn, true);
-      document.removeEventListener('keydown', onKeyDown, true);
+      watch.abort();
       unsubscribe();
       // Another page, or none: what was asked for this one is over, its answer too, which may
       // have begun a command.

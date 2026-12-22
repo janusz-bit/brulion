@@ -403,7 +403,15 @@ describe('Focus management & Intro polish regressions', () => {
     }
   });
 
-  it('5b. Intro "Start writing" on desktop navigates to journal and focuses today’s journal entry control', async () => {
+  it.each([
+    ['a field, ready to type in', false, 'TEXTAREA'],
+    ['the add-a-block button on a touch screen: no soft keyboard comes up', true, 'BUTTON'],
+  ])('5b. Intro "Start writing" on desktop navigates to today’s journal and focuses %s', async (_, coarse, tag) => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: coarse && query.includes('coarse'),
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
     let onboardingCompleted = false;
     window.__TAURI_INTERNALS__ = {
       invoke: vi.fn(async (...args: unknown[]) => {
@@ -449,79 +457,10 @@ describe('Focus management & Intro polish regressions', () => {
     });
     const todayAfterIntro = await screen.findByTestId('journal-day-today');
     await waitFor(() => {
-      expect(document.activeElement).not.toBe(document.body);
+      expect(document.activeElement?.tagName).toBe(tag);
       expect(todayAfterIntro.contains(document.activeElement)).toBe(true);
     });
-  });
-
-  it('5c. After the intro the caret is in a field of today; on a phone the button gets the focus, no soft keyboard comes up', async () => {
-    for (const phone of [false, true]) {
-      cleanup();
-      useAppStore.getState().dispose();
-      // A touch screen: its pointer is coarse (the phone's shell attribute is the app's to set).
-      Object.defineProperty(window, 'matchMedia', {
-        configurable: true,
-        writable: true,
-        value: (query: string) => ({
-          matches: phone && query.includes('coarse'),
-          media: query,
-          addEventListener: () => {},
-          removeEventListener: () => {},
-          addListener: () => {},
-          removeListener: () => {},
-          dispatchEvent: () => false,
-          onchange: null,
-        }),
-      });
-      let onboardingCompleted = false;
-      window.__TAURI_INTERNALS__ = {
-        invoke: vi.fn(async (...args: unknown[]) => {
-          const cmd = args[0];
-          if (cmd === 'desktop_get_settings') {
-            return { onboardingCompleted, closeToTray: true, startAtLogin: false };
-          }
-          if (cmd === 'desktop_save_settings') {
-            onboardingCompleted = true;
-            return { onboardingCompleted: true, closeToTray: true, startAtLogin: false };
-          }
-          return undefined;
-        }),
-        transformCallback: vi.fn(() => 0),
-      };
-      try {
-        const client = new BrulionClient(createMockTransport());
-        render(<App client={client} />);
-        await screen.findByTestId('app-shell');
-        act(() => {
-          useAppStore.setState({ platform: 'linux', defaultVaultPath: '/home/demo/Brulion' });
-          useAppStore.getState().setIntroOpen(true, false);
-        });
-        await screen.findByTestId('intro-view');
-        for (let step = 0; step < 4; step += 1) {
-          fireEvent.click(screen.getByTestId('intro-next-btn'));
-          if (step < 3) {
-            const expectedStep = ['look', 'permissions', 'notes'][step];
-            await waitFor(() => {
-              expect(screen.getByTestId('intro-view')).toHaveAttribute('data-step', expectedStep);
-            });
-          }
-        }
-        const today = await screen.findByTestId('journal-day-today');
-        if (phone) {
-          await waitFor(() => {
-            expect(today.contains(document.activeElement)).toBe(true);
-            expect((document.activeElement as HTMLElement).tagName).toBe('BUTTON');
-          });
-        } else {
-          await waitFor(() => {
-            expect((document.activeElement as HTMLElement | null)?.tagName).toBe('TEXTAREA');
-            expect(today.contains(document.activeElement)).toBe(true);
-          });
-        }
-      } finally {
-        Reflect.deleteProperty(window, 'matchMedia');
-      }
-    }
+    vi.unstubAllGlobals();
   });
 
   it('6. gives .intro-primary-kbd higher specificity than light-theme .b-kbd and >= 4.5:1 WCAG AA contrast in both dark and light themes', () => {
