@@ -10,6 +10,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -25,21 +26,23 @@ import {
   type AttachmentItem,
   type DrawingElementDto,
   type DrawingPointDto,
+  type DrawingSceneDto,
 } from '@/rpc';
-import { useAppStore } from '@/store/appStore';
+import { noteIsSecret, useAppStore } from '@/store/appStore';
 import { resolveTokenColorForSvg } from '@/styles/theme';
 import { findVaultAttachment, resolveNoteAssetUrl } from './assetUrls';
 import {
   allocateDrawingDraftId,
   areDrawingBaselinesEqual,
-  areDrawingElementListsEqual,
-  clearDrawingBoardDraft,
-  getDrawingBoardDraft,
-  listDrawingBoardDrafts,
-  putAsideDrawingBoardDraft,
-  setActiveDrawingDraftSecurity,
+  deleteDrawingDraft,
+  drawingBackdropKey,
+  getDrawingDraft,
+  isDrawingWorkDirty,
+  listDrawingDrafts,
+  putDrawingDraft,
+  settleSavedDrawingDraft,
   type DrawingBaselineSnapshot,
-  type DrawingBoardSessionDraft,
+  type DrawingDraft,
 } from './sessionDrafts';
 import { DiscardConfirm, useDiscardConfirm } from './useDiscardConfirm';
 import { useViewport } from './useViewport';
@@ -77,28 +80,50 @@ const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 8;
 const EMPTY_DRAWING_ELEMENTS: DrawingElementDto[] = [];
 
-function serializeBackdropKey(b: InkBackdrop | null): string {
-  return b ? JSON.stringify([b.path, b.page, b.opacity, b.visible]) : '';
-}
-
 function makeDrawingBaseline(
   width: number,
   height: number,
-  els: DrawingElementDto[],
+  elements: DrawingElementDto[],
   paper: InkPaper,
   paperSpacing: number,
   backdrop: InkBackdrop | null,
   darkBacking: boolean | null,
 ): DrawingBaselineSnapshot {
-  return {
-    width,
-    height,
-    elements: els,
-    paper,
-    paperSpacing,
-    backdropKey: serializeBackdropKey(backdrop),
-    darkBacking,
-  };
+  const backdropKey = drawingBackdropKey(backdrop);
+  return { width, height, elements, paper, paperSpacing, backdropKey, darkBacking };
+}
+
+/** A new, empty board: its backing follows the app theme until something is drawn or saved. */
+function blankBaseline(): DrawingBaselineSnapshot {
+  return makeDrawingBaseline(CANVAS_WIDTH, CANVAS_HEIGHT, EMPTY_DRAWING_ELEMENTS, 'blank', 24, null, null);
+}
+
+/** A drawing file as the board shows it: its backdrop, and the baseline it gives. */
+function sceneOnDisk(scene: DrawingSceneDto): {
+  baseline: DrawingBaselineSnapshot;
+  backdrop: InkBackdrop | null;
+} {
+  const backdrop: InkBackdrop | null = scene.backdropPath
+    ? {
+        path: scene.backdropPath,
+        url: '',
+        kind: scene.backdropPath.toLowerCase().endsWith('.pdf') ? 'pdf' : 'image',
+        page: scene.backdropPage || 1,
+        pageCount: 1,
+        opacity: scene.backdropOpacity ?? 0.5,
+        visible: true,
+      }
+    : null;
+  const baseline = makeDrawingBaseline(
+    scene.width || CANVAS_WIDTH,
+    scene.height || CANVAS_HEIGHT,
+    normalizeLoadedElements(scene.elements),
+    (scene.paperPattern as InkPaper) || 'blank',
+    scene.paperSpacing || 24,
+    backdrop,
+    scene.darkBacking,
+  );
+  return { baseline, backdrop };
 }
 
 function normalizeLoadedOpacity(opacity: number | undefined, highlighter?: boolean): number {
@@ -415,9 +440,6 @@ export function DrawingBoardModal() {
   const activeDestination = useAppStore((s) => s.activeDestination);
   const activePageId = useAppStore((s) => s.activePageId);
   const activePage = useAppStore((s) => s.activePage);
-  const activePageEncryption = useAppStore((s) => s.activePageEncryption);
-  const splitPage = useAppStore((s) => s.splitPage);
-  const lockStatus = useAppStore((s) => s.lockStatus);
   const pagesMeta = useAppStore((s) => s.pagesMeta);
   const tree = useAppStore((s) => s.tree);
   const activeDrawingPath = useAppStore((s) => s.activeDrawingPath);
@@ -463,23 +485,24 @@ export function DrawingBoardModal() {
 
   const [format, setFormat] = useState<DrawingFormat>('svg');
   const [filePath, setFilePath] = useState(() => defaultDrawingPath('svg'));
-  const [diskPath, setDiskPath] = useState<string | null>(activeDrawingPath);
-  const [insertIntoNote, setInsertIntoNote] = useState(
-    Boolean(!activeDrawingPath && insertTargetPageId),
-  );
+  const [insertIntoNote, setInsertIntoNote] = useState(false);
   const [textDraft, setTextDraft] = useState('');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
-  const [draftRestored, setDraftRestored] = useState(false);
-  const [conflictingStash, setConflictingStash] = useState<DrawingBoardSessionDraft | null>(null);
   const [importingPath, setImportingPath] = useState<string | null>(null);
 
   const [history, setHistory] = useState<DrawingElementDto[][]>([EMPTY_DRAWING_ELEMENTS]);
   const [historyIndex, setHistoryIndex] = useState(0);
-  const [baseline, setBaseline] = useState<DrawingBaselineSnapshot>(() =>
-    makeDrawingBaseline(CANVAS_WIDTH, CANVAS_HEIGHT, EMPTY_DRAWING_ELEMENTS, 'blank', 24, null, null),
-  );
+  // The draft the work on the board belongs to, and the file it was started on; the store's
+  // `drawingDraftId` and `activeDrawingPath` name the ones to show.
+  const [boardId, setBoardId] = useState<string | null>(null);
+  const [boardPath, setBoardPath] = useState<string | null>(null);
+  const [baseline, setBaseline] = useState<DrawingBaselineSnapshot>(blankBaseline);
+  const [diskPath, setDiskPath] = useState<string | null>(null);
   const [diskBaseline, setDiskBaseline] = useState<DrawingBaselineSnapshot | null>(null);
+  const [draftRestored, setDraftRestored] = useState(false);
+  // A draft whose file was changed elsewhere since: the board shows the file, a chip brings it back.
+  const [staleDraftId, setStaleDraftId] = useState<string | null>(null);
   const [draftElement, setDraftElement] = useState<DrawingElementDto | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [marquee, setMarquee] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
@@ -507,77 +530,57 @@ export function DrawingBoardModal() {
   const svgRef = useRef<SVGSVGElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const darkToggledByHandRef = useRef(false);
-  const endedOutcomeByDraftIdRef = useRef<Map<string, 'discarded'>>(new Map());
-  const hydratedReadyDraftIdRef = useRef<string | null>(null);
-  const skipHydrateForDraftIdRef = useRef<string | null>(null);
-  const conflictingStashRef = useRef<DrawingBoardSessionDraft | null>(null);
-  conflictingStashRef.current = conflictingStash;
-
-  // Legacy tests that call `useAppStore.setState({ drawingBoardOpen: true })` directly without
-  // `openDrawingBoard()` still get a stable per-target `draftId`.
-  const fallbackDraftRef = useRef<{ targetKey: string; draftId: string } | null>(null);
-  const fallbackTargetKey = `${vaultPath}\u0000${activeDrawingPath ?? ''}\u0000${insertTargetPageId ?? ''}`;
-  if (!open || storeDraftId) {
-    fallbackDraftRef.current = null;
-  } else if (!fallbackDraftRef.current || fallbackDraftRef.current.targetKey !== fallbackTargetKey) {
-    fallbackDraftRef.current = {
-      targetKey: fallbackTargetKey,
-      draftId: allocateDrawingDraftId(),
-    };
-  }
-  const currentDraftId = open ? (storeDraftId ?? fallbackDraftRef.current?.draftId ?? null) : null;
+  const boardIdRef = useRef(boardId);
+  boardIdRef.current = boardId;
+  const boardPathRef = useRef(boardPath);
+  boardPathRef.current = boardPath;
+  const openRef = useRef(open);
+  openRef.current = open;
 
   const elements = history[historyIndex] ?? EMPTY_DRAWING_ELEMENTS;
-  const currentBackdropKey = useMemo(() => serializeBackdropKey(backdrop), [backdrop]);
-  const dirty = useMemo(() => {
-    if (textDraft.trim().length > 0) return true;
-    if (paper !== baseline.paper || paperSpacing !== baseline.paperSpacing) return true;
-    if (currentBackdropKey !== baseline.backdropKey) return true;
-    if (baseline.darkBacking !== null && darkBacking !== baseline.darkBacking) return true;
-    return !areDrawingElementListsEqual(elements, baseline.elements);
-  }, [
-    textDraft,
-    paper,
-    paperSpacing,
-    currentBackdropKey,
-    darkBacking,
-    baseline,
-    elements,
-  ]);
+  const dirty = useMemo(
+    () =>
+      isDrawingWorkDirty(
+        { elements, textDraft, paper, paperSpacing, backdrop, darkBacking },
+        baseline,
+      ),
+    [elements, textDraft, paper, paperSpacing, backdrop, darkBacking, baseline],
+  );
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+  // Strokes that go into a note whose secret is open: a lock of that note takes them.
+  const secret = useAppStore(
+    (s) => insertIntoNote && insertTargetPageId !== null && noteIsSecret(s, insertTargetPageId),
+  );
 
-  const markCurrentDraftDiscarded = useCallback(() => {
-    if (currentDraftId) {
-      endedOutcomeByDraftIdRef.current.set(currentDraftId, 'discarded');
-      clearDrawingBoardDraft(vaultPath, currentDraftId);
-    }
-  }, [vaultPath, currentDraftId]);
+  // Discard is one act: the draft goes and the board starts over on a new id, before any await.
+  const discardWork = useCallback(() => {
+    deleteDrawingDraft(boardIdRef.current);
+    useAppStore.setState({ drawingDraftId: allocateDrawingDraftId() });
+  }, []);
 
-  const performDiscardAndClose = useCallback(() => {
-    markCurrentDraftDiscarded();
-    setConflictingStash(null);
-    setDraftRestored(false);
+  const discardAndClose = useCallback(() => {
+    deleteDrawingDraft(boardIdRef.current);
     closeDrawingBoard();
-  }, [markCurrentDraftDiscarded, closeDrawingBoard]);
+  }, [closeDrawingBoard]);
 
   const discard = useDiscardConfirm({
     dirty,
     open,
     busy: saving,
     fallbackFocusRef: stageRef,
-    onDiscard: performDiscardAndClose,
+    onDiscard: discardAndClose,
   });
   const resetDiscard = discard.reset;
 
   const guardDiscardAndRun = useCallback(
     (action: () => void) => {
       discard.guardAction(() => {
-        if (dirtyRef.current) {
-          markCurrentDraftDiscarded();
-        }
+        if (dirtyRef.current) discardWork();
         action();
       });
     },
-    [discard, markCurrentDraftDiscarded],
+    [discard, discardWork],
   );
 
   const pushElements = useCallback((next: DrawingElementDto[]) => {
@@ -613,131 +616,10 @@ export function DrawingBoardModal() {
     };
   }, [open, client]);
 
-  // The board's theme at the moment of an open/path transition. Read through a ref so a theme
-  // flip while open never re-runs the load/reset effect below (it would wipe unsaved strokes).
+  // The board's theme at the moment a board starts. Read through a ref so a theme flip while
+  // open never starts the board over (it would wipe unsaved strokes).
   const darkRef = useRef(dark);
   darkRef.current = dark;
-  const dirtyRef = useRef(dirty);
-  dirtyRef.current = dirty;
-  const insertTargetPageIdRef = useRef(insertTargetPageId);
-  insertTargetPageIdRef.current = insertTargetPageId;
-
-  // A drawing counts as encrypted only when saving it would actually insert into a note whose
-  // encrypted content was unlocked while the board was open (R4, R5).
-  const targetNoteHasUnlockedSecret = useMemo(() => {
-    if (!insertIntoNote || !insertTargetPageId || lockStatus.locked) return false;
-    if (
-      activePage?.id === insertTargetPageId &&
-      activePage.encrypted &&
-      activePage.unlocked !== false
-    ) {
-      return true;
-    }
-    if (
-      splitPage?.id === insertTargetPageId &&
-      splitPage.encrypted &&
-      splitPage.unlocked !== false
-    ) {
-      return true;
-    }
-    if (
-      activePageId === insertTargetPageId &&
-      activePageEncryption?.pageId === insertTargetPageId &&
-      activePageEncryption.inlineSpans.length > 0 &&
-      (activePageEncryption.isUnlocked ||
-        activePageEncryption.inlineSpans.some((span) => span.decryptedText !== undefined))
-    ) {
-      return true;
-    }
-    if (pagesMeta.some((e) => e.id === insertTargetPageId && e.encrypted)) return true;
-    if (tree?.folders.some((f) => f.pages.some((p) => p.id === insertTargetPageId && p.encrypted))) {
-      return true;
-    }
-    return false;
-  }, [
-    insertIntoNote,
-    insertTargetPageId,
-    lockStatus.locked,
-    activePage,
-    splitPage,
-    activePageId,
-    activePageEncryption,
-    pagesMeta,
-    tree,
-  ]);
-
-  const touchedEncryptedByDraftRef = useRef<Map<string, boolean>>(new Map());
-  if (currentDraftId && targetNoteHasUnlockedSecret) {
-    touchedEncryptedByDraftRef.current.set(currentDraftId, true);
-  }
-  const targetEncrypted = Boolean(
-    insertIntoNote &&
-      insertTargetPageId &&
-      (targetNoteHasUnlockedSecret ||
-        (currentDraftId ? touchedEncryptedByDraftRef.current.get(currentDraftId) : false)),
-  );
-
-  useEffect(() => {
-    if (!open || !currentDraftId) return;
-    setActiveDrawingDraftSecurity(vaultPath, currentDraftId, {
-      insertTargetPageId: insertIntoNote ? insertTargetPageId : null,
-      targetEncrypted,
-    });
-    return () => {
-      setActiveDrawingDraftSecurity(vaultPath, currentDraftId, null);
-    };
-  }, [open, vaultPath, currentDraftId, insertIntoNote, insertTargetPageId, targetEncrypted]);
-
-  const snapshotsByDraftIdRef = useRef<
-    Map<
-      string,
-      {
-        dirty: boolean;
-        vaultPath: string;
-        draft: Omit<DrawingBoardSessionDraft, 'savedAtMs'>;
-      }
-    >
-  >(new Map());
-
-  // Only record a live snapshot for `currentDraftId` after local React state has hydrated for that
-  // exact `draftId`, never overwriting the outgoing draft's snapshot during a target transition.
-  if (open && currentDraftId && hydratedReadyDraftIdRef.current === currentDraftId) {
-    snapshotsByDraftIdRef.current.set(currentDraftId, {
-      dirty,
-      vaultPath,
-      draft: {
-        draftId: currentDraftId,
-        vaultPath,
-        activeDrawingPath,
-        diskPath,
-        insertTargetPageId,
-        targetEncrypted,
-        insertIntoNote,
-        filePath,
-        format,
-        width,
-        height,
-        darkBacking,
-        paper,
-        paperSpacing,
-        backdrop,
-        history,
-        historyIndex,
-        baseline,
-        diskBaseline,
-        textDraft,
-        zoom,
-        pan,
-      },
-    });
-  }
-
-  useEffect(() => {
-    if (!open || dirty || !currentDraftId) return;
-    if (hydratedReadyDraftIdRef.current !== currentDraftId) return;
-    if (conflictingStashRef.current?.draftId === currentDraftId) return;
-    clearDrawingBoardDraft(vaultPath, currentDraftId);
-  }, [open, dirty, vaultPath, currentDraftId]);
 
   // A pristine new board follows the app theme for its backing; anything drawn, saved, loaded or
   // toggled by hand keeps its own backing.
@@ -763,353 +645,176 @@ export function DrawingBoardModal() {
     }
   }, [open]);
 
-  const applyStashedDraft = useCallback(
-    (
-      stashed: DrawingBoardSessionDraft,
-      nextBaseline?: DrawingBaselineSnapshot,
-      nextDiskBaseline?: DrawingBaselineSnapshot | null,
-    ) => {
-      const resolvedBaseline = nextBaseline ?? stashed.baseline;
-      const resolvedDiskBaseline =
-        nextDiskBaseline !== undefined ? nextDiskBaseline : stashed.diskBaseline;
-      const resolvedInsertIntoNote =
-        stashed.insertTargetPageId !== null ? stashed.insertIntoNote : false;
-      darkToggledByHandRef.current = true;
-      setFilePath(stashed.filePath);
-      setDiskPath(stashed.diskPath);
-      setFormat(stashed.format);
-      setWidth(stashed.width);
-      setHeight(stashed.height);
-      setDarkBacking(stashed.darkBacking);
-      setPaper(stashed.paper);
-      setPaperSpacing(stashed.paperSpacing);
-      setBackdrop(stashed.backdrop);
-      setHistory(stashed.history);
-      setHistoryIndex(stashed.historyIndex);
-      setBaseline(resolvedBaseline);
-      setDiskBaseline(resolvedDiskBaseline);
-      setTextDraft(stashed.textDraft);
-      setZoom(stashed.zoom);
-      setPan(stashed.pan);
-      setInsertIntoNote(resolvedInsertIntoNote);
-      setConflictingStash(null);
-      setDraftRestored(true);
-      if (stashed.targetEncrypted) {
-        touchedEncryptedByDraftRef.current.set(stashed.draftId, true);
-      }
-      const restoredElements = stashed.history[stashed.historyIndex] ?? EMPTY_DRAWING_ELEMENTS;
-      const restoredBackdropKey = serializeBackdropKey(stashed.backdrop);
-      const restoredDirty =
-        stashed.textDraft.trim().length > 0 ||
-        stashed.paper !== resolvedBaseline.paper ||
-        stashed.paperSpacing !== resolvedBaseline.paperSpacing ||
-        restoredBackdropKey !== resolvedBaseline.backdropKey ||
-        (resolvedBaseline.darkBacking !== null &&
-          stashed.darkBacking !== resolvedBaseline.darkBacking) ||
-        !areDrawingElementListsEqual(restoredElements, resolvedBaseline.elements);
-      hydratedReadyDraftIdRef.current = stashed.draftId;
-      snapshotsByDraftIdRef.current.set(stashed.draftId, {
-        dirty: restoredDirty,
-        vaultPath: stashed.vaultPath,
-        draft: {
-          ...stashed,
-          insertIntoNote: resolvedInsertIntoNote,
-          baseline: resolvedBaseline,
-          diskBaseline: resolvedDiskBaseline,
-        },
-      });
-    },
-    [],
-  );
-
-  // Unified draft-ID lifecycle: every open board session is bound to `(vaultPath, currentDraftId)`.
-  // Every ending is one of three explicit acts on `myDraftId`: saved (clears stash, updates
-  // baseline), discarded (`endedOutcomeByDraftIdRef` marks `myDraftId` and deletes stash), or put
-  // aside (the default whenever `myDraftId` ends dirty and its target note did not just lock).
+  // The board shows the draft the store names: its entry when it has unsaved work, otherwise the
+  // clean state of its target (the file on disk, or an empty page).
+  const loadTokenRef = useRef<object | null>(null);
   useEffect(() => {
-    if (!open || !currentDraftId) {
-      hydratedReadyDraftIdRef.current = null;
+    if (!open) {
+      loadTokenRef.current = null;
+      setBoardId(null);
+      setStaleDraftId(null);
       return;
     }
-    const myDraftId = currentDraftId;
-    const myVaultPath = vaultPath;
-    endedOutcomeByDraftIdRef.current.delete(myDraftId);
-
-    const finalizeOnExit = () => {
-      const wasHydrated = hydratedReadyDraftIdRef.current === myDraftId;
-      if (wasHydrated) {
-        hydratedReadyDraftIdRef.current = null;
-      }
-      const outcome = endedOutcomeByDraftIdRef.current.get(myDraftId);
-      const snap = snapshotsByDraftIdRef.current.get(myDraftId);
-      snapshotsByDraftIdRef.current.delete(myDraftId);
-      if (outcome === 'discarded') {
-        clearDrawingBoardDraft(myVaultPath, myDraftId);
-        touchedEncryptedByDraftRef.current.delete(myDraftId);
-        return;
-      }
-      if (!wasHydrated) {
-        return;
-      }
-      if (snap && snap.dirty) {
-        const live = useAppStore.getState();
-        const targetPage = snap.draft.insertIntoNote ? snap.draft.insertTargetPageId : null;
-        const lockedNow =
-          Boolean(snap.draft.targetEncrypted && targetPage !== null) &&
-          (live.lockStatus.locked ||
-            live.lockStatus.keyringCount === 0 ||
-            (live.activePage?.id === targetPage &&
-              live.activePage.encrypted &&
-              live.activePage.unlocked === false) ||
-            (live.splitPage?.id === targetPage &&
-              live.splitPage.encrypted &&
-              live.splitPage.unlocked === false) ||
-            (live.activePageId === targetPage &&
-              live.activePageEncryption?.pageId === targetPage &&
-              live.activePageEncryption.inlineSpans.length > 0 &&
-              !live.activePageEncryption.isUnlocked &&
-              !live.activePageEncryption.inlineSpans.some((s) => s.decryptedText !== undefined)));
-        if (lockedNow) {
-          clearDrawingBoardDraft(myVaultPath, myDraftId);
-          touchedEncryptedByDraftRef.current.delete(myDraftId);
-          return;
-        }
-        putAsideDrawingBoardDraft(myVaultPath, snap.draft);
-      } else if (conflictingStashRef.current?.draftId !== myDraftId) {
-        clearDrawingBoardDraft(myVaultPath, myDraftId);
-      }
-    };
-
-    if (skipHydrateForDraftIdRef.current === myDraftId) {
-      skipHydrateForDraftIdRef.current = null;
-      hydratedReadyDraftIdRef.current = myDraftId;
-      return finalizeOnExit;
+    // A board without a draft id, or whose file changed under its id, starts a draft of its own.
+    if (
+      !storeDraftId ||
+      (storeDraftId === boardIdRef.current && activeDrawingPath !== boardPathRef.current)
+    ) {
+      useAppStore.setState({ drawingDraftId: allocateDrawingDraftId() });
+      return;
     }
+    if (storeDraftId === boardIdRef.current) return;
+    const token = {};
+    loadTokenRef.current = token;
+    const stillShown = () => loadTokenRef.current === token;
+    const store = useAppStore.getState();
+    const named = getDrawingDraft(storeDraftId);
+    const draft = named?.vaultPath === store.vaultPath ? named : null;
 
-    let cancelled = false;
-    hydratedReadyDraftIdRef.current = null;
     resetDiscard();
     setDraftElement(null);
     setSelectedIds([]);
     setMarquee(null);
     setLassoPoints(null);
     setSaveError('');
-    setConflictingStash(null);
     dragStartRef.current = null;
+    setBoardId(storeDraftId);
+    setBoardPath(store.activeDrawingPath);
 
-    const stashed = getDrawingBoardDraft(myVaultPath, myDraftId);
-    const pathToReadFromDisk = stashed ? stashed.diskPath : activeDrawingPath;
-
-    if (stashed) {
-      // Hydrate the stashed draft immediately on frame 0 so there is no empty-canvas flash and any
-      // stroke drawn or interruption before an async disk check finishes is never lost.
-      applyStashedDraft(stashed);
-      if (!pathToReadFromDisk) {
-        return () => {
-          cancelled = true;
-          finalizeOnExit();
-        };
+    if (draft) {
+      darkToggledByHandRef.current = true;
+      setDraftRestored(true);
+      setInsertIntoNote(draft.insertTargetPageId !== null && draft.insertIntoNote);
+      setFilePath(draft.filePath);
+      setFormat(draft.format);
+      setWidth(draft.width);
+      setHeight(draft.height);
+      setDarkBacking(draft.darkBacking);
+      setPaper(draft.paper);
+      setPaperSpacing(draft.paperSpacing);
+      setBackdrop(draft.backdrop);
+      setHistory(draft.history);
+      setHistoryIndex(draft.historyIndex);
+      setTextDraft(draft.textDraft);
+      setZoom(draft.zoom);
+      setPan(draft.pan);
+      setBaseline(draft.baseline);
+      setDiskPath(draft.diskPath);
+      setDiskBaseline(draft.diskBaseline);
+      const path = draft.diskPath;
+      if (path) {
+        void readDrawing(path).then((scene) => {
+          if (!stillShown()) return;
+          const onDisk = scene ? sceneOnDisk(scene).baseline : null;
+          if (onDisk && areDrawingBaselinesEqual(onDisk, draft.diskBaseline ?? draft.baseline)) return;
+          // The file was changed elsewhere since: the draft stays as it is, the board shows the file.
+          setStaleDraftId(draft.draftId);
+          useAppStore.setState({ drawingDraftId: allocateDrawingDraftId(), activeDrawingPath: path });
+        }, () => {});
       }
-      void readDrawing(pathToReadFromDisk).then(
-        (scene) => {
-          if (cancelled) return;
-          const latestDraft =
-            snapshotsByDraftIdRef.current.get(myDraftId)?.draft
-              ? {
-                  ...stashed,
-                  ...snapshotsByDraftIdRef.current.get(myDraftId)!.draft,
-                  savedAtMs: stashed.savedAtMs,
-                }
-              : stashed;
-          if (!scene) {
-            putAsideDrawingBoardDraft(myVaultPath, latestDraft);
-            const diskDraftId = allocateDrawingDraftId();
-            const emptySnap = makeDrawingBaseline(
-              CANVAS_WIDTH,
-              CANVAS_HEIGHT,
-              EMPTY_DRAWING_ELEMENTS,
-              'blank',
-              24,
-              null,
-              null,
-            );
-            setConflictingStash(latestDraft);
-            setDraftRestored(false);
-            setHistory([EMPTY_DRAWING_ELEMENTS]);
-            setHistoryIndex(0);
-            setBaseline(emptySnap);
-            setDiskBaseline(null);
-            snapshotsByDraftIdRef.current.delete(myDraftId);
-            hydratedReadyDraftIdRef.current = diskDraftId;
-            skipHydrateForDraftIdRef.current = diskDraftId;
-            useAppStore.setState({ drawingDraftId: diskDraftId });
-            return;
-          }
-          const loadedWidth = scene.width || CANVAS_WIDTH;
-          const loadedHeight = scene.height || CANVAS_HEIGHT;
-          const loadedPaper = (scene.paperPattern as InkPaper) || 'blank';
-          const loadedSpacing = scene.paperSpacing || 24;
-          let loadedBackdrop: InkBackdrop | null = null;
-          if (scene.backdropPath) {
-            const isPdf = scene.backdropPath.toLowerCase().endsWith('.pdf');
-            loadedBackdrop = {
-              path: scene.backdropPath,
-              url: '',
-              kind: isPdf ? 'pdf' : 'image',
-              page: scene.backdropPage || 1,
-              pageCount: 1,
-              opacity: scene.backdropOpacity ?? 0.5,
-              visible: true,
-            };
-          }
-          const loadedElements = normalizeLoadedElements(scene.elements);
-          const currentDiskBaseline = makeDrawingBaseline(
-            loadedWidth,
-            loadedHeight,
-            loadedElements,
-            loadedPaper,
-            loadedSpacing,
-            loadedBackdrop,
-            scene.darkBacking,
-          );
-          const expectedDiskBaseline = stashed.diskBaseline ?? stashed.baseline;
-          if (areDrawingBaselinesEqual(currentDiskBaseline, expectedDiskBaseline)) {
-            setDiskBaseline(currentDiskBaseline);
-            return;
-          }
-          // The file changed on disk since the stash was taken (sync, another device): preserve
-          // `latestDraft` (including any strokes added before `readDrawing` resolved) under its
-          // own `draftId`, switch the clean disk view onto a fresh `draftId`, and offer the chip.
-          putAsideDrawingBoardDraft(myVaultPath, latestDraft);
-          const diskDraftId = allocateDrawingDraftId();
-          setConflictingStash(latestDraft);
-          setDraftRestored(false);
-          setWidth(loadedWidth);
-          setHeight(loadedHeight);
-          setDarkBacking(scene.darkBacking);
-          setPaper(loadedPaper);
-          setPaperSpacing(loadedSpacing);
-          setBackdrop(loadedBackdrop);
-          setHistory([loadedElements]);
-          setHistoryIndex(0);
-          setBaseline(currentDiskBaseline);
-          setDiskBaseline(currentDiskBaseline);
-          setInsertIntoNote(false);
-          snapshotsByDraftIdRef.current.delete(myDraftId);
-          hydratedReadyDraftIdRef.current = diskDraftId;
-          skipHydrateForDraftIdRef.current = diskDraftId;
-          useAppStore.setState({ drawingDraftId: diskDraftId });
-        },
-        () => {},
-      );
-      return () => {
-        cancelled = true;
-        finalizeOnExit();
-      };
+      return;
     }
 
+    const path = store.activeDrawingPath;
     darkToggledByHandRef.current = false;
     setDraftRestored(false);
+    setInsertIntoNote(!path && store.drawingInsertTargetPageId !== null);
+    setFilePath(path ?? defaultDrawingPath('svg'));
+    setFormat(path?.toLowerCase().includes('.excalidraw') ? 'excalidraw' : 'svg');
+    setWidth(CANVAS_WIDTH);
+    setHeight(CANVAS_HEIGHT);
+    setDarkBacking(darkRef.current);
+    setPaper('blank');
+    setPaperSpacing(24);
+    setBackdrop(null);
+    setHistory([EMPTY_DRAWING_ELEMENTS]);
+    setHistoryIndex(0);
     setTextDraft('');
     setZoom(1);
     setPan({ x: 0, y: 0 });
-    setInsertIntoNote(Boolean(!activeDrawingPath && insertTargetPageId));
-    const emptyBaseline = makeDrawingBaseline(
-      CANVAS_WIDTH,
-      CANVAS_HEIGHT,
-      EMPTY_DRAWING_ELEMENTS,
-      'blank',
-      24,
-      null,
-      null,
-    );
-    setBaseline(emptyBaseline);
+    setBaseline(blankBaseline());
+    setDiskPath(path);
     setDiskBaseline(null);
-    hydratedReadyDraftIdRef.current = myDraftId;
-
-    if (pathToReadFromDisk) {
-      setFilePath(pathToReadFromDisk);
-      setDiskPath(pathToReadFromDisk);
-      setFormat(
-        pathToReadFromDisk.toLowerCase().includes('.excalidraw') ? 'excalidraw' : 'svg',
+    if (!path) return;
+    void readDrawing(path).then((scene) => {
+      if (!stillShown() || !scene) return;
+      const { baseline: loaded, backdrop: loadedBackdrop } = sceneOnDisk(scene);
+      setWidth(loaded.width);
+      setHeight(loaded.height);
+      setDarkBacking(scene.darkBacking);
+      setPaper(loaded.paper);
+      setPaperSpacing(loaded.paperSpacing);
+      setBackdrop(loadedBackdrop);
+      // Strokes drawn while the file was read go on top of it.
+      setHistory((prev) =>
+        prev.length <= 1 && (prev[0]?.length ?? 0) === 0
+          ? [loaded.elements]
+          : [loaded.elements, ...prev.slice(1).map((step) => [...loaded.elements, ...step])],
       );
-      // Clear the previous drawing at once so a slow read never shows (or saves over) it.
-      setBackdrop(null);
-      setHistory([EMPTY_DRAWING_ELEMENTS]);
-      setHistoryIndex(0);
-      void readDrawing(pathToReadFromDisk).then(
-        (scene) => {
-          if (cancelled || !scene) return;
-          const loadedWidth = scene.width || CANVAS_WIDTH;
-          const loadedHeight = scene.height || CANVAS_HEIGHT;
-          const loadedPaper = (scene.paperPattern as InkPaper) || 'blank';
-          const loadedSpacing = scene.paperSpacing || 24;
-          let loadedBackdrop: InkBackdrop | null = null;
-          if (scene.backdropPath) {
-            const isPdf = scene.backdropPath.toLowerCase().endsWith('.pdf');
-            loadedBackdrop = {
-              path: scene.backdropPath,
-              url: '',
-              kind: isPdf ? 'pdf' : 'image',
-              page: scene.backdropPage || 1,
-              pageCount: 1,
-              opacity: scene.backdropOpacity ?? 0.5,
-              visible: true,
-            };
-          }
-          const loadedElements = normalizeLoadedElements(scene.elements);
-          const currentDiskBaseline = makeDrawingBaseline(
-            loadedWidth,
-            loadedHeight,
-            loadedElements,
-            loadedPaper,
-            loadedSpacing,
-            loadedBackdrop,
-            scene.darkBacking,
-          );
+      setBaseline(loaded);
+      setDiskBaseline(loaded);
+    }, () => {});
+  }, [open, storeDraftId, activeDrawingPath, readDrawing, resetDiscard]);
 
-          setWidth(loadedWidth);
-          setHeight(loadedHeight);
-          setDarkBacking(scene.darkBacking);
-          setPaper(loadedPaper);
-          setPaperSpacing(loadedSpacing);
-          setBackdrop(loadedBackdrop);
-          setHistory((prev) =>
-            prev.length <= 1 && (prev[0]?.length ?? 0) === 0
-              ? [loadedElements]
-              : [loadedElements, ...prev.slice(1).map((stepEls) => [...loadedElements, ...stepEls])],
-          );
-          setBaseline(currentDiskBaseline);
-          setDiskBaseline(currentDiskBaseline);
-        },
-        () => {},
-      );
-    } else {
-      setFormat('svg');
-      setFilePath(defaultDrawingPath('svg'));
-      setDiskPath(null);
-      setWidth(CANVAS_WIDTH);
-      setHeight(CANVAS_HEIGHT);
-      setDarkBacking(darkRef.current);
-      setPaper('blank');
-      setPaperSpacing(24);
-      setBackdrop(null);
-      setHistory([EMPTY_DRAWING_ELEMENTS]);
-      setHistoryIndex(0);
+  // The board's entry in the session's drafts: written on every change that leaves the work
+  // unsaved, gone once it is clean. Before paint, so a lock or a close right after sees it.
+  useLayoutEffect(() => {
+    if (!open || !boardId || boardId !== storeDraftId || boardPath !== activeDrawingPath) return;
+    if (!dirty) {
+      deleteDrawingDraft(boardId);
+      return;
     }
-    return () => {
-      cancelled = true;
-      finalizeOnExit();
-    };
+    putDrawingDraft({
+      draftId: boardId,
+      vaultPath,
+      activeDrawingPath,
+      insertTargetPageId,
+      insertIntoNote,
+      secret,
+      filePath,
+      format,
+      width,
+      height,
+      darkBacking,
+      paper,
+      paperSpacing,
+      backdrop,
+      history,
+      historyIndex,
+      textDraft,
+      zoom,
+      pan,
+      baseline,
+      diskPath,
+      diskBaseline,
+    });
   }, [
     open,
+    boardId,
+    boardPath,
+    storeDraftId,
+    dirty,
     vaultPath,
-    currentDraftId,
     activeDrawingPath,
     insertTargetPageId,
-    readDrawing,
-    resetDiscard,
-    applyStashedDraft,
+    insertIntoNote,
+    secret,
+    filePath,
+    format,
+    width,
+    height,
+    darkBacking,
+    paper,
+    paperSpacing,
+    backdrop,
+    history,
+    historyIndex,
+    textDraft,
+    zoom,
+    pan,
+    baseline,
+    diskPath,
+    diskBaseline,
   ]);
 
   // Resolve a saved image backdrop (stored by path only) into a displayable URL: the vault
@@ -1693,98 +1398,25 @@ export function DrawingBoardModal() {
     }
   };
 
+  // A file read or imported by the board opens on a new draft of its own, unless the board moved
+  // on while it was read.
+  const showFile = (fromId: string | null, path: string) => {
+    const store = useAppStore.getState();
+    if (!store.drawingBoardOpen || store.drawingDraftId !== fromId) return;
+    useAppStore.setState({ drawingDraftId: allocateDrawingDraftId(), activeDrawingPath: path });
+  };
+
   const handleLoadExistingSvg = async (path: string) => {
-    const scene = await readDrawing(path);
-    if (!scene) return;
-    const loadedPaper = (scene.paperPattern as InkPaper) || 'blank';
-    const loadedSpacing = scene.paperSpacing || 24;
-    let loadedBackdrop: InkBackdrop | null = null;
-    if (scene.backdropPath) {
-      const isPdf = scene.backdropPath.toLowerCase().endsWith('.pdf');
-      loadedBackdrop = {
-        path: scene.backdropPath,
-        url: '',
-        kind: isPdf ? 'pdf' : 'image',
-        page: scene.backdropPage || 1,
-        pageCount: 1,
-        opacity: scene.backdropOpacity ?? 0.5,
-        visible: true,
-      };
-    }
-    const loadedElements = normalizeLoadedElements(scene.elements);
-    const loadedWidth = scene.width || CANVAS_WIDTH;
-    const loadedHeight = scene.height || CANVAS_HEIGHT;
-    const loadedBaseline = makeDrawingBaseline(
-      loadedWidth,
-      loadedHeight,
-      loadedElements,
-      loadedPaper,
-      loadedSpacing,
-      loadedBackdrop,
-      scene.darkBacking,
-    );
-    const nextDraftId = allocateDrawingDraftId();
-    setFilePath(path);
-    setDiskPath(path);
-    setFormat(path.toLowerCase().includes('.excalidraw') ? 'excalidraw' : 'svg');
-    setWidth(loadedWidth);
-    setHeight(loadedHeight);
-    setDarkBacking(scene.darkBacking);
-    setPaper(loadedPaper);
-    setPaperSpacing(loadedSpacing);
-    setBackdrop(loadedBackdrop);
-    setHistory([loadedElements]);
-    setHistoryIndex(0);
-    setSelectedIds([]);
-    setTextDraft('');
-    setDraftRestored(false);
-    setConflictingStash(null);
-    setBaseline(loadedBaseline);
-    setDiskBaseline(loadedBaseline);
-    skipHydrateForDraftIdRef.current = nextDraftId;
-    useAppStore.setState({ drawingDraftId: nextDraftId, activeDrawingPath: path });
+    const fromId = useAppStore.getState().drawingDraftId;
+    if (await readDrawing(path)) showFile(fromId, path);
   };
 
   const handleImportExcalidraw = async (sourcePath: string) => {
+    const fromId = useAppStore.getState().drawingDraftId;
     setImportingPath(sourcePath);
     try {
       const res = await importExcalidraw(sourcePath);
-      if (!res) return;
-      setFilePath(res.path);
-      const scene = await readDrawing(res.path);
-      if (!scene) return;
-      const loadedPaper = (scene.paperPattern as InkPaper) || 'blank';
-      const loadedSpacing = scene.paperSpacing || 24;
-      const loadedElements = normalizeLoadedElements(scene.elements);
-      const loadedWidth = scene.width || CANVAS_WIDTH;
-      const loadedHeight = scene.height || CANVAS_HEIGHT;
-      const loadedBaseline = makeDrawingBaseline(
-        loadedWidth,
-        loadedHeight,
-        loadedElements,
-        loadedPaper,
-        loadedSpacing,
-        null,
-        scene.darkBacking,
-      );
-      const nextDraftId = allocateDrawingDraftId();
-      setDiskPath(res.path);
-      setWidth(loadedWidth);
-      setHeight(loadedHeight);
-      setDarkBacking(scene.darkBacking);
-      setPaper(loadedPaper);
-      setPaperSpacing(loadedSpacing);
-      setBackdrop(null);
-      setHistory([loadedElements]);
-      setHistoryIndex(0);
-      setSelectedIds([]);
-      setTextDraft('');
-      setDraftRestored(false);
-      setConflictingStash(null);
-      setBaseline(loadedBaseline);
-      setDiskBaseline(loadedBaseline);
-      skipHydrateForDraftIdRef.current = nextDraftId;
-      useAppStore.setState({ drawingDraftId: nextDraftId, activeDrawingPath: res.path });
+      if (res) showFile(fromId, res.path);
     } finally {
       setImportingPath(null);
     }
@@ -1809,7 +1441,8 @@ export function DrawingBoardModal() {
   };
 
   const handleSave = async () => {
-    if (saving) return;
+    if (saving || !boardId) return;
+    const savedId = boardId;
     const normalizedPath = filePath.trim() || defaultDrawingPath(format);
     const safePath = normalizedPath.startsWith('assets/')
       ? normalizedPath
@@ -1838,26 +1471,30 @@ export function DrawingBoardModal() {
           : {}),
       });
       if (res) {
-        const savedDiskSnap = makeDrawingBaseline(
-          width,
-          height,
-          normalizeLoadedElements(portableElements),
-          paper,
-          paperSpacing,
-          backdrop ? { ...backdrop, visible: true } : null,
-          darkBacking,
-        );
-        setFilePath(res.path);
-        setDiskPath(res.path);
-        setBaseline(
-          makeDrawingBaseline(width, height, elements, paper, paperSpacing, backdrop, darkBacking),
-        );
-        setDiskBaseline(savedDiskSnap);
-        setTextDraft('');
-        setDraftRestored(false);
-        setConflictingStash(null);
-        resetDiscard();
-        clearDrawingBoardDraft(vaultPath, currentDraftId);
+        // What was saved is what the board held when Save was pressed; strokes drawn since stay
+        // unsaved, on the board or in its draft if the board was closed meanwhile.
+        const saved = {
+          baseline: makeDrawingBaseline(width, height, elements, paper, paperSpacing, backdrop, darkBacking),
+          diskBaseline: makeDrawingBaseline(
+            width,
+            height,
+            normalizeLoadedElements(portableElements),
+            paper,
+            paperSpacing,
+            backdrop ? { ...backdrop, visible: true } : null,
+            darkBacking,
+          ),
+          diskPath: res.path,
+        };
+        settleSavedDrawingDraft(savedId, saved);
+        if (openRef.current && boardIdRef.current === savedId) {
+          setFilePath(res.path);
+          setDiskPath(res.path);
+          setBaseline(saved.baseline);
+          setDiskBaseline(saved.diskBaseline);
+          setDraftRestored(false);
+          resetDiscard();
+        }
       }
     } catch (err) {
       setSaveError(t('drawingSaveFailed', { error: err instanceof Error ? err.message : '' }));
@@ -1993,97 +1630,57 @@ export function DrawingBoardModal() {
     }
   };
 
-  const otherStashes = open
-    ? listDrawingBoardDrafts(vaultPath, currentDraftId).filter(
-        (d) => !conflictingStash || d.draftId !== conflictingStash.draftId,
+  const otherDrafts = open
+    ? listDrawingDrafts(vaultPath).filter(
+        (d) => d.draftId !== boardId && d.draftId !== staleDraftId,
       )
     : [];
+  const staleDraft = staleDraftId && staleDraftId !== boardId ? getDrawingDraft(staleDraftId) : null;
 
-  const formatStashBaseTargetLabel = (stash: DrawingBoardSessionDraft): string | null => {
-    const pathLabel = stash.activeDrawingPath ?? stash.diskPath;
+  const draftTargetLabel = (draft: DrawingDraft): string | null => {
+    const pathLabel = draft.activeDrawingPath ?? draft.diskPath;
     if (pathLabel) {
       const parts = pathLabel.split(/[\\/]/);
       return parts[parts.length - 1] || pathLabel;
     }
-    if (stash.insertTargetPageId) {
-      const pid = stash.insertTargetPageId;
-      if (activePage?.id === pid && activePage.title) return activePage.title;
-      const meta = pagesMeta.find((p) => p.id === pid);
-      if (meta?.title) return meta.title;
-      for (const folder of tree?.folders ?? []) {
-        const hit = folder.pages.find((p) => p.id === pid);
-        if (hit?.title) return hit.title;
-      }
-      return pid.replace(/\.md$/i, '');
-    }
-    return null;
+    const pid = draft.insertTargetPageId;
+    if (!pid) return null;
+    if (activePage?.id === pid && activePage.title) return activePage.title;
+    const title =
+      pagesMeta.find((p) => p.id === pid)?.title ??
+      tree?.folders.flatMap((f) => f.pages).find((p) => p.id === pid)?.title;
+    return title || pid.replace(/\.md$/i, '');
   };
 
-  const otherStashLabels = useMemo(() => {
-    if (otherStashes.length === 0) return [];
-    const baseLabels = otherStashes.map((s) => formatStashBaseTargetLabel(s));
-    const countsByBase = new Map<string, number>();
-    for (const base of baseLabels) {
-      const key = base ?? '';
-      countsByBase.set(key, (countsByBase.get(key) ?? 0) + 1);
-    }
-    const hmFormatter = new Intl.DateTimeFormat(language, {
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-    const hmsFormatter = new Intl.DateTimeFormat(language, {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    });
+  // Chips of one target tell their drafts apart by the time of the last change, and by a number
+  // when two changed within the same second.
+  const timeFormat = new Intl.DateTimeFormat(language, {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+  const baseLabels = otherDrafts.map(draftTargetLabel);
+  const timedLabels = otherDrafts.map((draft, i) => {
+    const base = baseLabels[i] ?? null;
+    if (baseLabels.filter((other) => other === base).length < 2) return base;
+    const at = timeFormat.format(new Date(draft.changedAtMs));
+    return base ? `${base}, ${at}` : at;
+  });
+  const otherDraftLabels = timedLabels.map((label, i) =>
+    label && timedLabels.indexOf(label) !== timedLabels.lastIndexOf(label)
+      ? `${label} #${timedLabels.slice(0, i + 1).filter((other) => other === label).length}`
+      : label,
+  );
 
-    const hmLabels = otherStashes.map((s) => hmFormatter.format(new Date(s.savedAtMs)));
-    const hmCollisionKeys = new Set<string>();
-    const seenHm = new Set<string>();
-    otherStashes.forEach((_, i) => {
-      const base = baseLabels[i] ?? '';
-      if ((countsByBase.get(base) ?? 0) < 2) return;
-      const composite = `${base}\u0000${hmLabels[i]}`;
-      if (seenHm.has(composite)) hmCollisionKeys.add(base);
-      seenHm.add(composite);
-    });
-
-    const candidateTargets = otherStashes.map((s, i) => {
-      const base = baseLabels[i];
-      const baseKey = base ?? '';
-      if ((countsByBase.get(baseKey) ?? 0) < 2) {
-        return base;
-      }
-      const timeStr = hmCollisionKeys.has(baseKey)
-        ? hmsFormatter.format(new Date(s.savedAtMs))
-        : hmLabels[i]!;
-      return base ? `${base}, ${timeStr}` : timeStr;
-    });
-
-    // If two stashes share the exact same second (e.g. rapid scripted stashes), disambiguate them.
-    const targetCounts = new Map<string, number>();
-    for (const cand of candidateTargets) {
-      if (cand) targetCounts.set(cand, (targetCounts.get(cand) ?? 0) + 1);
-    }
-    const seenSeq = new Map<string, number>();
-    return candidateTargets.map((cand) => {
-      if (!cand || (targetCounts.get(cand) ?? 0) < 2) return cand;
-      const seq = (seenSeq.get(cand) ?? 0) + 1;
-      seenSeq.set(cand, seq);
-      return `${cand} #${seq}`;
-    });
-  }, [otherStashes, language, activePage, pagesMeta, tree]);
-
-  const handleRestoreStash = async (stash: DrawingBoardSessionDraft) => {
+  // Restoring is opening the board on a draft's id, on its own note.
+  const handleRestoreDraft = async (draft: DrawingDraft) => {
     if (
-      stash.insertTargetPageId &&
-      (activeDestination !== 'page' || activePageId !== stash.insertTargetPageId)
+      draft.insertTargetPageId &&
+      (activeDestination !== 'page' || activePageId !== draft.insertTargetPageId)
     ) {
-      await openPage(stash.insertTargetPageId);
+      await openPage(draft.insertTargetPageId);
     }
-    openDrawingBoard({
-      draftId: stash.draftId,
-    });
+    openDrawingBoard({ draftId: draft.draftId });
   };
 
   return (
@@ -2128,32 +1725,32 @@ export function DrawingBoardModal() {
                 <span data-testid="drawing-draft-restored">{t('captureDraftRestored')}</span>
               </Chip>
             ) : null}
-            {conflictingStash ? (
+            {staleDraft ? (
               <Chip
                 kind="overdue"
                 data-testid="drawing-stash-disk-changed"
                 onClick={() =>
                   guardDiscardAndRun(() => {
-                    endedOutcomeByDraftIdRef.current.delete(conflictingStash.draftId);
-                    skipHydrateForDraftIdRef.current = conflictingStash.draftId;
-                    useAppStore.setState({ drawingDraftId: conflictingStash.draftId });
-                    applyStashedDraft(conflictingStash, baseline, diskBaseline);
+                    // Brought back over the file as it is now: saving it writes over that change.
+                    putDrawingDraft({ ...staleDraft, baseline, diskBaseline: diskBaseline ?? baseline });
+                    setStaleDraftId(null);
+                    openDrawingBoard({ draftId: staleDraft.draftId });
                   })
                 }
               >
                 {t('drawingStashDiskChanged')}
               </Chip>
             ) : null}
-            {otherStashes.map((stash, idx) => {
-              const label = otherStashLabels[idx] ?? null;
+            {otherDrafts.map((draft, idx) => {
+              const label = otherDraftLabels[idx] ?? null;
               return (
                 <Chip
-                  key={stash.draftId}
+                  key={draft.draftId}
                   kind="reminder"
                   data-testid={idx === 0 ? 'drawing-stash-restore' : `drawing-stash-restore-${idx}`}
                   onClick={() =>
                     guardDiscardAndRun(() => {
-                      void handleRestoreStash(stash);
+                      void handleRestoreDraft(draft);
                     })
                   }
                 >

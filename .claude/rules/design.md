@@ -13,7 +13,6 @@ app is for, `docs/REDESIGN.md` for screens and flows. This file says which carri
 rule ends with the test that enforces it (`path :: test title`) or says that nothing does yet.
 
 ## Where values live
-
 - A design value (colour, type size, radius, spacing step, layout metric, duration, stacking level,
   touch target) is stated in `DESIGN.md` and declared once in `web/src/styles/tokens.css`. Change
   both in one commit, and a colour also in `rust/crates/brulion-app-ui/src/palette.rs`, whose
@@ -29,7 +28,6 @@ rule ends with the test that enforces it (`path :: test title`) or says that not
   `web/src/styles/tokenHygiene.test.ts :: keeps dark (Nocny 2) and light (Papier 2) color token coverage 100% symmetric across tokens.css and mock CSS vars`
 
 ## Tokens: which family for what
-
 - Surfaces part by shade, not by lines: `--brulion-bg` (the note), `--brulion-bg-rail`,
   `--brulion-bg-pane`, `--brulion-bg-sunken` (wells, fields' tracks), `--brulion-bg-elevated`
   (cards, menus, dialogs), `--brulion-bg-elevated2`; fills `--brulion-bg-hover`,
@@ -58,7 +56,6 @@ rule ends with the test that enforces it (`path :: test title`) or says that not
   Enforced by: `web/src/styles/scaleRatchet.test.ts :: holds every stylesheet at its baseline of hard-coded 44 px and 48 px sizes`
 
 ## Components: which one for what
-
 - A button is `Button` (`web/src/components/Button.tsx`): `primary` once per view, `secondary`,
   `ghost`, `danger` (with its word and an icon), `icon` (with `aria-label` and `title`), `loading`
   while it works. A raw `<button>` is for what `Button` does not draw (a row, a tab, a cell), and
@@ -94,7 +91,6 @@ rule ends with the test that enforces it (`path :: test title`) or says that not
   Enforced by: `web/src/styles/m10aBanner.test.ts :: gives every m10a-banner modifier used in TSX a CSS rule`
 
 ## Layout: three bands
-
 - The only breakpoints are the bands of `DESIGN.md`: phone `@media (max-width: 599px)`, tablet
   `@media (min-width: 600px) and (max-width: 899px)`, desktop `@media (min-width: 900px)`; in
   TypeScript `useViewport().mode` (`web/src/shell/useViewport.ts`). No other width in a media
@@ -111,21 +107,21 @@ rule ends with the test that enforces it (`path :: test title`) or says that not
   Enforced by: `web/src/shell/AndroidMobileUi.test.tsx :: defines rem-based typography scale and --brulion-font-scale / horizontal safe-area tokens`
 
 ## Hover and focus
-
-- What a pointer reveals, the keyboard reveals too: put `:focus-within` (or `:focus-visible`) in the same
-  selector list as `:hover` (`.block-row:hover .block-actions-btn, .block-row:focus-within .block-actions-btn`).
+- What a pointer reveals, the keyboard reveals too: the `:focus-within` (or `:focus-visible`) twin
+  stands in the same selector list as `:hover`, as in `.block-row:hover .block-actions-btn,
+  .block-row:focus-within .block-actions-btn`.
   Not enforced yet.
 - A phone has no hover. Under `:root[data-mobile-shell='true']` a control that hover reveals is
   shown always, or for the focused or expanded row (`.block-row[data-focused='true']
   .block-actions-btn`); it is never left unreachable. A control grows to its touch target there and
   under `@media (pointer: coarse)`.
   Not enforced yet.
-- Never draw your own focus ring or remove one: the app draws `outline: 2px solid var(--brulion-focus)` for
-  keyboard use only (`:root[data-input-modality='keyboard'] :focus-visible`); inside a container that clips, set `outline-offset: -2px`.
+- Do not draw a focus ring of your own and do not remove one: the app draws `outline: 2px solid
+  var(--brulion-focus)` for keyboard use only (`:root[data-input-modality='keyboard']
+  :focus-visible`). Inside a container that clips, set `outline-offset: -2px`.
   Enforced by: `web/src/shell/nativeFeel.test.ts :: defaults to pointer modality, switches to keyboard on Tab/Arrows, and returns to pointer on pointerdown`
 
 ## Overlays
-
 - A popover or a menu is `Popover` or `Menu`: Esc closes the top one only, Android's Back closes it
   before a dialog; portalled out of clipping parents, off the status bar and the pill, a bottom sheet
   in the phone's shell. A drawer of your own registers with `useOverlay` and `useAndroidBackHandler`.
@@ -133,14 +129,15 @@ rule ends with the test that enforces it (`path :: test title`) or says that not
 - Closing an overlay returns the focus to the control that opened it (`useFocusReturn`).
   Enforced by: `web/src/shell/deepAuditShellRegression.test.tsx :: Modal moves focus inside on open and preserves focus restoration across inline onClose re-renders`;
   `web/src/components/Popover.test.tsx :: portals out of its parent, moves the focus to its first control and gives it back to the trigger on Escape`
-- Stacking: a popover `--brulion-z-popover`; a sheet, a drawer and their scrim `--brulion-z-overlay`; a dialog `--brulion-z-modal` over `--brulion-scrim-modal`; the phone's drawers over `--brulion-scrim-drawer`.
+- A popover stacks at `--brulion-z-popover`; a sheet, a drawer and their scrim at `--brulion-z-overlay`;
+  a dialog at `--brulion-z-modal` over `--brulion-scrim-modal`; the phone's drawers over `--brulion-scrim-drawer`.
   Not enforced yet.
-- Dirty dialogs (`useDiscardConfirm` / `InlineConfirm`) ask on Esc, scrim, close/cancel and Android's Back
-  (safe answer focused, Esc returns to work, no stacking); clean/saved or one-line name forms close at once; view fields keep an in-memory draft per note or PDF.
+- A dialog with typed or drawn work asks before it throws the work away, whichever way it is closed
+  (`useDiscardConfirm`, `InlineConfirm`), the safe answer focused; a clean one or a one-line name
+  closes at once. A field that is part of a view keeps its draft per note or PDF while the app runs.
   Enforced by: `web/src/shell/UnsavedWorkProtection.test.tsx :: Unsaved work protection — dialogs and view drafts`
 
 ## Text
-
 - Every string a user reads or hears (text, `aria-label`, `title`, a placeholder) comes from
   `const { t } = useI18n()` with its key in `web/src/i18n/en.ts`, `pl.ts` and `de.ts`; counts use
   `tp` and the plural forms of each language. Polish keeps its diacritics.

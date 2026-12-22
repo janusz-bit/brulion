@@ -47,25 +47,24 @@ export interface DrawingBaselineSnapshot {
   darkBacking: boolean | null;
 }
 
-export interface DrawingBoardSessionDraft {
-  /** Immutable unique ID assigned when the board opened (`drawingDraftId` in `appStore`). */
+/**
+ * A drawing board's unsaved work, kept while the app runs. The open board writes its entry on
+ * every change that leaves it unsaved and deletes it when it is clean again, so putting a board
+ * aside is no act at all; Save (once it answered) and Discard are the only two acts that end it,
+ * and a lock drops it while it holds a secret.
+ */
+export interface DrawingDraft {
   draftId: string;
-  savedAtMs: number;
   vaultPath: string;
-  /** Path the board was opened for (`null` when opened as a new drawing). */
+  /** When the work last changed. */
+  changedAtMs: number;
+  /** The drawing file the board was opened on (`null` for a new drawing). */
   activeDrawingPath: string | null;
-  /**
-   * Path on disk matching `baseline` (`activeDrawingPath` on open, or `res.path` once a new
-   * drawing has been saved at least once). `null` only before any disk read or save.
-   */
-  diskPath: string | null;
+  /** The note the board was opened for, and whether saving puts the drawing into it. */
   insertTargetPageId: string | null;
-  /**
-   * True only when saving this draft would really put it into a note whose encrypted content was
-   * unlocked while the draft was edited (`insertIntoNote && insertTargetPageId !== null`, R4/R5).
-   */
-  targetEncrypted: boolean;
   insertIntoNote: boolean;
+  /** Drawn for a note whose secret was unlocked: a lock of that note drops it. */
+  secret: boolean;
   filePath: string;
   format: 'svg' | 'excalidraw';
   width: number;
@@ -76,17 +75,15 @@ export interface DrawingBoardSessionDraft {
   backdrop: InkBackdrop | null;
   history: DrawingElementDto[][];
   historyIndex: number;
-  baseline: DrawingBaselineSnapshot;
-  /** Baseline normalized as written to / read from `diskPath`, for exact disk-change checks. */
-  diskBaseline: DrawingBaselineSnapshot | null;
   textDraft: string;
   zoom: number;
   pan: { x: number; y: number };
-}
-
-export interface ActiveDrawingDraftSecurity {
-  insertTargetPageId: string | null;
-  targetEncrypted: boolean;
+  /** What the work is compared with to tell whether it is unsaved. */
+  baseline: DrawingBaselineSnapshot;
+  /** The file the baseline came from or went to (`null` before any read or save), and the
+   * baseline as that file holds it, to notice a change made to it elsewhere. */
+  diskPath: string | null;
+  diskBaseline: DrawingBaselineSnapshot | null;
 }
 
 const PDF_ANCHOR_TOLERANCE = 0.03;
@@ -95,8 +92,8 @@ const commentDrafts = new Map<string, PageCommentDraft>();
 const pdfNoteCardDrafts = new Map<string, PdfNoteCardDraft[]>();
 const pdfCiteDrafts = new Map<string, string>();
 const pdfAttachmentDrafts = new Map<string, PdfAttachmentAnnotationDraft>();
-const drawingBoardDrafts = new Map<string, DrawingBoardSessionDraft>();
-const activeDrawingSecurity = new Map<string, ActiveDrawingDraftSecurity>();
+/** Every drawing board's unsaved work, by draft id. */
+const drawingDrafts = new Map<string, DrawingDraft>();
 let drawingDraftSeq = 0;
 
 function scopedKey(vaultPath: string | null | undefined, targetId: string): string {
@@ -415,172 +412,151 @@ export function clearPdfAttachmentAnnotationDraft(
   pdfAttachmentDrafts.delete(scopedKey(vaultPath, filePath));
 }
 
-// ---- Drawing board draft-ID lifecycle (N1, N3, R1–R4, Later #1 & #2) ----------------------------
+// ---- Drawing boards: one map of drafts by id ----------------------------------------------------
 
 export function allocateDrawingDraftId(): string {
   drawingDraftSeq += 1;
   return `drawing-draft-${drawingDraftSeq}`;
 }
 
-export function setActiveDrawingDraftSecurity(
-  vaultPath: string | null | undefined,
-  draftId: string | null | undefined,
-  security: ActiveDrawingDraftSecurity | null,
-): void {
-  if (!draftId) return;
-  const key = scopedKey(vaultPath, draftId);
-  if (!security) {
-    activeDrawingSecurity.delete(key);
-    return;
-  }
-  activeDrawingSecurity.set(key, security);
+export function drawingBackdropKey(backdrop: InkBackdrop | null): string {
+  return backdrop
+    ? `${backdrop.path}\u0000${backdrop.page}\u0000${backdrop.opacity}\u0000${backdrop.visible}`
+    : '';
 }
 
-export function getActiveDrawingDraftSecurity(
-  vaultPath: string | null | undefined,
-  draftId: string | null | undefined,
-): ActiveDrawingDraftSecurity | null {
-  if (!draftId) return null;
-  return activeDrawingSecurity.get(scopedKey(vaultPath, draftId)) ?? null;
+/** Whether a board's work differs from its baseline (the canvas size is not the user's to change). */
+export function isDrawingWorkDirty(
+  work: {
+    elements: readonly DrawingElementDto[];
+    textDraft: string;
+    paper: InkPaper;
+    paperSpacing: number;
+    backdrop: InkBackdrop | null;
+    darkBacking: boolean;
+  },
+  baseline: DrawingBaselineSnapshot,
+): boolean {
+  if (work.textDraft.trim().length > 0) return true;
+  if (work.paper !== baseline.paper || work.paperSpacing !== baseline.paperSpacing) return true;
+  if (drawingBackdropKey(work.backdrop) !== baseline.backdropKey) return true;
+  if (baseline.darkBacking !== null && work.darkBacking !== baseline.darkBacking) return true;
+  return !areDrawingElementListsEqual(work.elements, baseline.elements);
 }
 
-export function getDrawingBoardDraft(
-  vaultPath: string | null | undefined,
-  draftId: string | null | undefined,
-): DrawingBoardSessionDraft | null {
-  if (!draftId) return null;
-  return drawingBoardDrafts.get(scopedKey(vaultPath, draftId)) ?? null;
+export function getDrawingDraft(draftId: string | null | undefined): DrawingDraft | null {
+  return draftId ? (drawingDrafts.get(draftId) ?? null) : null;
 }
 
-export function findMatchingDrawingBoardDraft(
-  vaultPath: string | null | undefined,
-  activeDrawingPath: string | null | undefined,
-  insertTargetPageId: string | null | undefined,
-): DrawingBoardSessionDraft | null {
-  const path = activeDrawingPath && activeDrawingPath.length > 0 ? activeDrawingPath : null;
-  const targetPage =
-    insertTargetPageId && insertTargetPageId.length > 0 ? insertTargetPageId : null;
-  if (!path && !targetPage) return null;
-
-  const all = listDrawingBoardDrafts(vaultPath);
-  for (const draft of all) {
-    if (path) {
-      if (draft.activeDrawingPath === path || draft.diskPath === path) {
-        return draft;
-      }
-    } else if (draft.activeDrawingPath === null && draft.insertTargetPageId === targetPage) {
-      return draft;
-    }
-  }
-  return null;
-}
-
-export function listDrawingBoardDrafts(
-  vaultPath: string | null | undefined,
-  excludeDraftId?: string | null,
-): DrawingBoardSessionDraft[] {
-  const vault = vaultPath ?? '';
-  const items: DrawingBoardSessionDraft[] = [];
-  for (const [fullKey, draft] of drawingBoardDrafts.entries()) {
-    const parsed = splitScopedKey(fullKey);
-    if (parsed.vaultPath !== vault) continue;
-    if (excludeDraftId && draft.draftId === excludeDraftId) continue;
-    items.push(draft);
-  }
-  items.sort((a, b) => b.savedAtMs - a.savedAtMs);
-  return items;
-}
-
-export function putAsideDrawingBoardDraft(
-  vaultPath: string | null | undefined,
-  draft: Omit<DrawingBoardSessionDraft, 'savedAtMs'> & { savedAtMs?: number },
-): void {
-  const vault = vaultPath ?? '';
-  const key = scopedKey(vault, draft.draftId);
-  const prev = drawingBoardDrafts.get(key);
-  drawingBoardDrafts.set(key, {
+/** Writes a board's unsaved work, stamped with the time of this change; a secret stays one. */
+export function putDrawingDraft(draft: Omit<DrawingDraft, 'changedAtMs'>): void {
+  const prev = drawingDrafts.get(draft.draftId);
+  drawingDrafts.set(draft.draftId, {
     ...draft,
-    vaultPath: vault,
-    targetEncrypted: Boolean(draft.targetEncrypted && draft.insertIntoNote && draft.insertTargetPageId),
-    savedAtMs: draft.savedAtMs ?? prev?.savedAtMs ?? Date.now(),
+    secret: draft.secret || Boolean(prev?.secret),
+    changedAtMs: Date.now(),
   });
 }
 
-export function clearDrawingBoardDraft(
-  vaultPath: string | null | undefined,
-  draftId: string | null | undefined,
-): void {
-  if (!draftId) return;
-  const key = scopedKey(vaultPath, draftId);
-  drawingBoardDrafts.delete(key);
-  activeDrawingSecurity.delete(key);
+export function deleteDrawingDraft(draftId: string | null | undefined): void {
+  if (draftId) drawingDrafts.delete(draftId);
 }
 
-export function renameDrawingBoardDraftTarget(
+/** A notebook's drawing drafts, the last changed first. */
+export function listDrawingDrafts(vaultPath: string | null | undefined): DrawingDraft[] {
+  const vault = vaultPath ?? '';
+  return [...drawingDrafts.values()]
+    .filter((draft) => draft.vaultPath === vault)
+    .sort((a, b) => b.changedAtMs - a.changedAtMs);
+}
+
+/** The draft a board opened on this file, or for this note as a new drawing. */
+export function findDrawingDraftFor(
+  vaultPath: string | null | undefined,
+  path: string | null,
+  pageId: string | null,
+): DrawingDraft | null {
+  if (!path && !pageId) return null;
+  return (
+    listDrawingDrafts(vaultPath).find((draft) =>
+      path
+        ? draft.activeDrawingPath === path || draft.diskPath === path
+        : draft.activeDrawingPath === null && draft.insertTargetPageId === pageId,
+    ) ?? null
+  );
+}
+
+/**
+ * A save of `draftId` answered with what it wrote. A draft that holds just that is done; one that
+ * changed while the save ran keeps its work and takes what was saved as its baseline.
+ */
+export function settleSavedDrawingDraft(
+  draftId: string,
+  saved: { baseline: DrawingBaselineSnapshot; diskBaseline: DrawingBaselineSnapshot; diskPath: string },
+): void {
+  const draft = drawingDrafts.get(draftId);
+  if (!draft) return;
+  const next: DrawingDraft = {
+    ...draft,
+    filePath: saved.diskPath,
+    diskPath: saved.diskPath,
+    baseline: saved.baseline,
+    diskBaseline: saved.diskBaseline,
+  };
+  const elements = next.history[next.historyIndex] ?? [];
+  if (isDrawingWorkDirty({ ...next, elements }, next.baseline)) {
+    drawingDrafts.set(draftId, next);
+  } else {
+    drawingDrafts.delete(draftId);
+  }
+}
+
+export function renameDrawingDraftTarget(
   vaultPath: string | null | undefined,
   fromPageId: string,
   toPageId: string,
 ): void {
   if (!fromPageId || !toPageId || fromPageId === toPageId) return;
-  const vault = vaultPath ?? '';
-  for (const [fullKey, draft] of drawingBoardDrafts.entries()) {
-    if (splitScopedKey(fullKey).vaultPath !== vault) continue;
-    if (draft.insertTargetPageId === fromPageId) {
-      drawingBoardDrafts.set(fullKey, { ...draft, insertTargetPageId: toPageId });
-    }
-  }
-  for (const [fullKey, sec] of activeDrawingSecurity.entries()) {
-    if (splitScopedKey(fullKey).vaultPath !== vault) continue;
-    if (sec.insertTargetPageId === fromPageId) {
-      activeDrawingSecurity.set(fullKey, { ...sec, insertTargetPageId: toPageId });
+  for (const draft of drawingDrafts.values()) {
+    if (draft.vaultPath === (vaultPath ?? '') && draft.insertTargetPageId === fromPageId) {
+      drawingDrafts.set(draft.draftId, { ...draft, insertTargetPageId: toPageId });
     }
   }
 }
 
-// ---- Privacy scrubbing at note or vault lock (N3, R4, R5) ---------------------------------------
+// ---- Locks and notebooks ------------------------------------------------------------------------
 
-export function scrubLockedSessionDrafts(
-  vaultPath: string | null | undefined,
-  options: {
-    entireVault?: boolean;
-    /** True when `pageId` was just locked by this lock transition. */
-    locksTargetPage: (pageId: string) => boolean;
-  },
-): void {
-  const vault = vaultPath ?? '';
-
-  for (const [fullKey, draft] of Array.from(commentDrafts.entries())) {
-    const parsed = splitScopedKey(fullKey);
-    if (parsed.vaultPath !== vault) continue;
-    if (
-      options.entireVault ||
-      (Boolean(draft.touchedUnlockedSecret) && options.locksTargetPage(parsed.targetId))
-    ) {
-      commentDrafts.delete(fullKey);
+/**
+ * Drops the work that holds an unlocked secret: every such draft in every notebook when the
+ * session's keys are gone (`note` omitted), or one note's in its notebook. Answers the ids of the
+ * drawing drafts dropped. Plain notes and files keep theirs.
+ */
+export function forgetSecretSessionDrafts(note?: { vaultPath: string; pageId: string }): Set<string> {
+  const applies = (vaultPath: string, pageId: string | null) =>
+    !note || (note.vaultPath === vaultPath && note.pageId === pageId);
+  for (const [key, draft] of commentDrafts) {
+    const { vaultPath, targetId } = splitScopedKey(key);
+    if (draft.touchedUnlockedSecret && applies(vaultPath, targetId)) commentDrafts.delete(key);
+  }
+  const dropped = new Set<string>();
+  for (const draft of drawingDrafts.values()) {
+    if (draft.secret && applies(draft.vaultPath, draft.insertTargetPageId)) {
+      drawingDrafts.delete(draft.draftId);
+      dropped.add(draft.draftId);
     }
   }
+  return dropped;
+}
 
-  for (const [fullKey, draft] of Array.from(drawingBoardDrafts.entries())) {
-    const parsed = splitScopedKey(fullKey);
-    if (parsed.vaultPath !== vault) continue;
-    const wouldInsertIntoLockedNote =
-      Boolean(draft.targetEncrypted) &&
-      draft.insertIntoNote &&
-      draft.insertTargetPageId !== null &&
-      options.locksTargetPage(draft.insertTargetPageId);
-    if (options.entireVault || wouldInsertIntoLockedNote) {
-      drawingBoardDrafts.delete(fullKey);
+/** Drops everything kept for a notebook that was deleted, or made anew at its path. */
+export function forgetNotebookSessionDrafts(vaultPath: string): void {
+  for (const map of [commentDrafts, pdfNoteCardDrafts, pdfCiteDrafts, pdfAttachmentDrafts]) {
+    for (const key of map.keys()) {
+      if (splitScopedKey(key).vaultPath === vaultPath) map.delete(key);
     }
   }
-
-  if (options.entireVault) {
-    for (const map of [pdfNoteCardDrafts, pdfCiteDrafts, pdfAttachmentDrafts, activeDrawingSecurity]) {
-      for (const fullKey of Array.from(map.keys())) {
-        if (splitScopedKey(fullKey).vaultPath === vault) {
-          map.delete(fullKey);
-        }
-      }
-    }
+  for (const draft of drawingDrafts.values()) {
+    if (draft.vaultPath === vaultPath) drawingDrafts.delete(draft.draftId);
   }
 }
 
@@ -589,7 +565,5 @@ export function clearAllSessionDrafts(): void {
   pdfNoteCardDrafts.clear();
   pdfCiteDrafts.clear();
   pdfAttachmentDrafts.clear();
-  drawingBoardDrafts.clear();
-  activeDrawingSecurity.clear();
-  drawingDraftSeq = 0;
+  drawingDrafts.clear();
 }

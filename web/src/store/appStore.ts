@@ -10,12 +10,12 @@ import { flushActiveEdits, settleWithin } from '@/shell/draftFlush';
 import {
   allocateDrawingDraftId,
   clearAllSessionDrafts,
-  findMatchingDrawingBoardDraft,
-  getActiveDrawingDraftSecurity,
-  getDrawingBoardDraft,
-  renameDrawingBoardDraftTarget,
+  findDrawingDraftFor,
+  forgetNotebookSessionDrafts,
+  forgetSecretSessionDrafts,
+  getDrawingDraft,
+  renameDrawingDraftTarget,
   renamePageCommentDraft,
-  scrubLockedSessionDrafts,
 } from '@/shell/sessionDrafts';
 import { slugifyHeading } from '@/shell/OfmBlocks';
 import {
@@ -2603,62 +2603,6 @@ function scrubLockedNotes(
   const split = state.splitPage;
   const splitLocked = !!split && locks(split.id, !!split.encrypted);
   const encryption = state.activePageEncryption;
-
-  const encryptedIds = new Set<string>();
-  for (const entry of state.pagesMeta) {
-    if (entry.encrypted) encryptedIds.add(entry.id);
-  }
-  for (const folder of state.tree?.folders ?? []) {
-    for (const p of folder.pages) {
-      if (p.encrypted) encryptedIds.add(p.id);
-    }
-  }
-  if (active?.encrypted) encryptedIds.add(active.id);
-  if (split?.encrypted) encryptedIds.add(split.id);
-  for (const card of state.stackedPages) {
-    if (card.encrypted) encryptedIds.add(card.id);
-  }
-  const activeHasUnlockedSpansBeingLocked = Boolean(
-    spansLocked &&
-      state.activePageId &&
-      encryption &&
-      encryption.pageId === state.activePageId &&
-      encryption.inlineSpans.length > 0 &&
-      (encryption.isUnlocked ||
-        encryption.inlineSpans.some((span) => span.decryptedText !== undefined)),
-  );
-  const locksTargetPage = (pageId: string): boolean => {
-    if (activeHasUnlockedSpansBeingLocked && pageId === state.activePageId) return true;
-    return locks(pageId, true);
-  };
-  scrubLockedSessionDrafts(state.vaultPath, {
-    locksTargetPage,
-  });
-  if (suspendedDrawingBoard && suspendedDrawingBoard.vaultPath === state.vaultPath) {
-    const liveSec = getActiveDrawingDraftSecurity(
-      suspendedDrawingBoard.vaultPath,
-      suspendedDrawingBoard.draftId,
-    );
-    const stashed = getDrawingBoardDraft(
-      suspendedDrawingBoard.vaultPath,
-      suspendedDrawingBoard.draftId,
-    );
-    const targetEncrypted = Boolean(
-      liveSec
-        ? liveSec.targetEncrypted
-        : stashed
-          ? stashed.targetEncrypted && stashed.insertIntoNote && stashed.insertTargetPageId
-          : suspendedDrawingBoard.fallbackTargetEncrypted,
-    );
-    const targetPageId =
-      liveSec?.insertTargetPageId ??
-      stashed?.insertTargetPageId ??
-      suspendedDrawingBoard.drawingInsertTargetPageId;
-    if (targetEncrypted && targetPageId !== null && locksTargetPage(targetPageId)) {
-      suspendedDrawingBoard = null;
-    }
-  }
-
   return {
     ...(activeLocked && active
       ? {
@@ -2697,61 +2641,84 @@ function locksEveryEncryptedNote(_pageId: string, encrypted: boolean): boolean {
   return encrypted;
 }
 
+/**
+ * Whether a drawing made for this note holds a secret: the note is encrypted, or its encrypted
+ * passages are unlocked now (a passage never unlocked shows nothing secret).
+ */
+export function noteIsSecret(state: AppState, pageId: string): boolean {
+  if (state.lockStatus.locked) return false;
+  const encryption = state.activePageEncryption;
+  return (
+    (state.activePage?.id === pageId && Boolean(state.activePage.encrypted)) ||
+    (state.splitPage?.id === pageId && Boolean(state.splitPage.encrypted)) ||
+    state.pagesMeta.some((e) => e.id === pageId && e.encrypted) ||
+    Boolean(state.tree?.folders.some((f) => f.pages.some((p) => p.id === pageId && p.encrypted))) ||
+    (state.activePageId === pageId &&
+      encryption?.pageId === pageId &&
+      (encryption.isUnlocked || encryption.inlineSpans.some((s) => s.decryptedText !== undefined)))
+  );
+}
+
+const CLOSED_DRAWING_BOARD = {
+  drawingBoardOpen: false,
+  drawingDraftId: null as string | null,
+  activeDrawingPath: null as string | null,
+  drawingInsertTargetPageId: null as string | null,
+};
+
+/** The board an app lock hid, opened again on its draft by the unlock. */
 let suspendedDrawingBoard: {
   vaultPath: string;
   draftId: string | null;
   activeDrawingPath: string | null;
   drawingInsertTargetPageId: string | null;
-  fallbackTargetEncrypted?: boolean;
 } | null = null;
 
-function isDrawingTargetEncryptedInState(
-  state: AppState,
-  activeDrawingPath: string | null,
-  targetPageId: string | null,
-): boolean {
-  // An existing drawing file saves back to `assets/…` rather than inserting into a note unless the
-  // open board explicitly enabled insertion (tracked via `getActiveDrawingDraftSecurity`).
-  if (activeDrawingPath || !targetPageId) return false;
+/**
+ * Keys were taken away — all of them, or one note's (`pageId`): the drafts holding such a secret
+ * go, and the drawing board of such a note leaves the screen, saved or not, and is not resumed.
+ */
+function forgetSecretDrafts(state: AppState, pageId?: string): Partial<AppState> {
+  const dropped = forgetSecretSessionDrafts(
+    pageId === undefined ? undefined : { vaultPath: state.vaultPath, pageId },
+  );
+  const holdsSecret = (draftId: string | null, target: string | null) =>
+    (draftId !== null && dropped.has(draftId)) ||
+    (target !== null && (pageId === undefined ? noteIsSecret(state, target) : target === pageId));
   if (
-    state.activePage?.id === targetPageId &&
-    state.activePage.encrypted &&
-    state.activePage.unlocked !== false
+    suspendedDrawingBoard &&
+    holdsSecret(suspendedDrawingBoard.draftId, suspendedDrawingBoard.drawingInsertTargetPageId)
   ) {
-    return true;
+    suspendedDrawingBoard = null;
   }
-  if (
-    state.activePageId === targetPageId &&
-    state.activePageEncryption?.pageId === targetPageId &&
-    state.activePageEncryption.inlineSpans.length > 0 &&
-    (state.activePageEncryption.isUnlocked ||
-      state.activePageEncryption.inlineSpans.some((span) => span.decryptedText !== undefined))
-  ) {
-    return true;
+  return state.drawingBoardOpen &&
+    holdsSecret(state.drawingDraftId, state.drawingInsertTargetPageId)
+    ? CLOSED_DRAWING_BOARD
+    : {};
+}
+
+/** The app locks: the secrets go, and an open board without one is hidden until the unlock. */
+function lockDrawingBoard(state: AppState): Partial<AppState> {
+  const closed = forgetSecretDrafts(state);
+  if (state.drawingBoardOpen && !('drawingBoardOpen' in closed)) {
+    suspendedDrawingBoard = {
+      vaultPath: state.vaultPath,
+      draftId: state.drawingDraftId,
+      activeDrawingPath: state.activeDrawingPath,
+      drawingInsertTargetPageId: state.drawingInsertTargetPageId,
+    };
   }
-  if (
-    state.splitPage?.id === targetPageId &&
-    state.splitPage.encrypted &&
-    state.splitPage.unlocked !== false
-  ) {
-    return true;
-  }
-  if (state.pagesMeta.some((e) => e.id === targetPageId && e.encrypted)) return true;
-  if (state.tree?.folders.some((f) => f.pages.some((p) => p.id === targetPageId && p.encrypted))) {
-    return true;
-  }
-  return false;
+  return CLOSED_DRAWING_BOARD;
 }
 
 function createVaultScopedResetState() {
   // The list below is emptied: an answer still on its way is for the notebook that is left.
   macrosGuard.invalidate();
+  // Closing a notebook forgets every key (`on_vault_closed`): what held a secret goes with them.
+  forgetSecretSessionDrafts();
   suspendedDrawingBoard = null;
   return {
-    drawingBoardOpen: false,
-    drawingDraftId: null as string | null,
-    activeDrawingPath: null as string | null,
-    drawingInsertTargetPageId: null as string | null,
+    ...CLOSED_DRAWING_BOARD,
     activePageId: null as string | null,
     activeFilePath: null as string | null,
     activeUrl: null as string | null,
@@ -3776,6 +3743,10 @@ export const useAppStore = create<AppState>((set, get) => ({
             break;
           }
           case 'vault.changed': {
+            if (event.reason === 'deleted' || event.reason === 'created') {
+              // A notebook deleted, or made anew at a path, starts without the drafts kept there.
+              forgetNotebookSessionDrafts(event.vaultPath);
+            }
             if (event.reason !== 'closed' && get().vaultPath) {
               if (consumeOwnEditorVaultEvent(event.vaultPath, event.reason)) {
                 break;
@@ -5175,7 +5146,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (updated.id !== pageId) {
       const vp = get().vaultPath;
       renamePageCommentDraft(vp, pageId, updated.id);
-      renameDrawingBoardDraftTarget(vp, pageId, updated.id);
+      renameDrawingDraftTarget(vp, pageId, updated.id);
     }
     set((state) => ({
       // In the same update as the page's new id, so the views that show it see both at once.
@@ -5215,7 +5186,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (updated.id !== pageId) {
         const vp = get().vaultPath;
         renamePageCommentDraft(vp, pageId, updated.id);
-        renameDrawingBoardDraftTarget(vp, pageId, updated.id);
+        renameDrawingDraftTarget(vp, pageId, updated.id);
       }
       set((state) => ({
         activePage:
@@ -8396,6 +8367,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const needsFullHydration = get().settings === null;
     const prevActive = get().vaultPath;
     const res = await client.call('vault.delete', { path, deleteFiles });
+    forgetNotebookSessionDrafts(res.deletedPath);
     const status = res.status;
     if (!status.open || !status.path) {
       set({
@@ -8580,40 +8552,24 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return;
     const res = await client.call('lock.lock', {});
-    set((state) => {
-      if (res.locked && state.drawingBoardOpen && !suspendedDrawingBoard) {
-        suspendedDrawingBoard = {
-          vaultPath: state.vaultPath,
-          draftId: state.drawingDraftId,
-          activeDrawingPath: state.activeDrawingPath,
-          drawingInsertTargetPageId: state.drawingInsertTargetPageId,
-          fallbackTargetEncrypted: isDrawingTargetEncryptedInState(
-            state,
-            state.activeDrawingPath,
-            state.drawingInsertTargetPageId,
-          ),
-        };
-      }
-      return {
-        ...scrubLockedNotes(state, locksEveryEncryptedNote, true, 0),
-        lockStatus: { ...state.lockStatus, locked: res.locked, keyringCount: 0 },
-        paletteOpen: false,
-        switcherOpen: false,
-        shortcutsOpen: false,
-        componentGalleryOpen: false,
-        conflictModalOpen: false,
-        vaultSwitcherOpen: false,
-        globalReplaceOpen: false,
-        notificationsOpen: false,
-        maintenanceModalOpen: false,
-        templatePickerOpen: false,
-        appLockModalOpen: false,
-        themePagesModalOpen: false,
-        drawingBoardOpen: res.locked ? false : state.drawingBoardOpen,
-        mobileDrawerOpen: false,
-        mobileInspectorOpen: false,
-      };
-    });
+    set((state) => ({
+      ...scrubLockedNotes(state, locksEveryEncryptedNote, true, 0),
+      ...(res.locked ? lockDrawingBoard(state) : {}),
+      lockStatus: { ...state.lockStatus, locked: res.locked, keyringCount: 0 },
+      paletteOpen: false,
+      switcherOpen: false,
+      shortcutsOpen: false,
+      componentGalleryOpen: false,
+      conflictModalOpen: false,
+      vaultSwitcherOpen: false,
+      globalReplaceOpen: false,
+      notificationsOpen: false,
+      maintenanceModalOpen: false,
+      templatePickerOpen: false,
+      appLockModalOpen: false,
+      mobileDrawerOpen: false,
+      mobileInspectorOpen: false,
+    }));
   },
 
   unlockVault: async (passphrase, options) => {
@@ -8627,23 +8583,18 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
     const status = await client.call('lock.status', {}).catch(() => null);
     const resume =
-      res.unlocked && suspendedDrawingBoard && suspendedDrawingBoard.vaultPath === get().vaultPath
+      res.unlocked && suspendedDrawingBoard?.vaultPath === get().vaultPath
         ? suspendedDrawingBoard
         : null;
-    if (res.unlocked) {
-      suspendedDrawingBoard = null;
+    if (res.unlocked) suspendedDrawingBoard = null;
+    if (status) {
+      set({ lockStatus: status });
     }
-    if (status || resume) {
-      set({
-        ...(status ? { lockStatus: status } : {}),
-        ...(resume
-          ? {
-              drawingBoardOpen: true,
-              drawingDraftId: resume.draftId ?? allocateDrawingDraftId(),
-              activeDrawingPath: resume.activeDrawingPath,
-              drawingInsertTargetPageId: resume.drawingInsertTargetPageId,
-            }
-          : {}),
+    if (resume) {
+      get().openDrawingBoard({
+        draftId: resume.draftId,
+        path: resume.activeDrawingPath,
+        insertIntoPageId: resume.drawingInsertTargetPageId,
       });
     }
     return res;
@@ -8668,31 +8619,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       const prevLocked = get().lockStatus.locked;
       const status = await client.call('lock.activity', { event });
-      set((state) => {
-        if (status.locked && !prevLocked && state.drawingBoardOpen) {
-          suspendedDrawingBoard = {
-            vaultPath: state.vaultPath,
-            draftId: state.drawingDraftId,
-            activeDrawingPath: state.activeDrawingPath,
-            drawingInsertTargetPageId: state.drawingInsertTargetPageId,
-            fallbackTargetEncrypted: isDrawingTargetEncryptedInState(
-              state,
-              state.activeDrawingPath,
-              state.drawingInsertTargetPageId,
-            ),
-          };
-        }
-        return {
-          lockStatus: status,
-          ...(status.locked && !prevLocked
-            ? {
-                ...scrubLockedNotes(state, locksEveryEncryptedNote, true, 0),
-                appLockModalOpen: false,
-                drawingBoardOpen: false,
-              }
-            : {}),
-        };
-      });
+      set((state) => ({
+        lockStatus: status,
+        ...(status.locked && !prevLocked
+          ? {
+              ...scrubLockedNotes(state, locksEveryEncryptedNote, true, 0),
+              ...lockDrawingBoard(state),
+              appLockModalOpen: false,
+            }
+          : {}),
+      }));
     } catch {
       // Best-effort idle/background activity reporting; never interrupt user input.
     }
@@ -8762,6 +8698,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     // that cannot be read stays blank rather than keeping what it showed while unlocked.
     set((state) => ({
       ...scrubLockedNotes(state, locks, spansLocked, res.keyringCount),
+      ...forgetSecretDrafts(state, pageId),
       lockStatus: { ...state.lockStatus, keyringCount: res.keyringCount },
     }));
     if (!activeReadId && !splitReadId && !(spansLocked && activeId)) return;
@@ -9638,48 +9575,28 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   openDrawingBoard: (options) => {
     suspendedDrawingBoard = null;
-    const hasExplicitTarget = Boolean(options && 'insertIntoPageId' in options);
     set((s) => {
-      if (options?.draftId) {
-        const existing = getDrawingBoardDraft(s.vaultPath, options.draftId);
-        return {
-          drawingBoardOpen: true,
-          drawingDraftId: options.draftId,
-          activeDrawingPath: existing ? existing.activeDrawingPath : (options.path ?? null),
-          drawingInsertTargetPageId: existing
-            ? existing.insertTargetPageId
-            : hasExplicitTarget
-              ? (options.insertIntoPageId ?? null)
-              : null,
-          paletteOpen: false,
-          switcherOpen: false,
-          shortcutsOpen: false,
-          componentGalleryOpen: false,
-          conflictModalOpen: false,
-          vaultSwitcherOpen: false,
-          globalReplaceOpen: false,
-          notificationsOpen: false,
-          maintenanceModalOpen: false,
-          templatePickerOpen: false,
-          appLockModalOpen: false,
-          themePagesModalOpen: false,
-        };
-      }
-      const nextPath = options?.path ?? null;
-      const nextTargetPageId = hasExplicitTarget
-        ? (options?.insertIntoPageId ?? null)
-        : nextPath
-          ? null
-          : s.activePageId;
-      const matched = options?.fresh
-        ? null
-        : findMatchingDrawingBoardDraft(s.vaultPath, nextPath, nextTargetPageId);
-      const nextDraftId = matched ? matched.draftId : allocateDrawingDraftId();
+      // A draft named by its id opens on its own target; one of another notebook is not opened.
+      const named = options?.draftId ? getDrawingDraft(options.draftId) : null;
+      const draft = named?.vaultPath === s.vaultPath ? named : null;
+      const path = draft ? draft.activeDrawingPath : (options?.path ?? null);
+      const pageId = draft
+        ? draft.insertTargetPageId
+        : options && 'insertIntoPageId' in options
+          ? (options.insertIntoPageId ?? null)
+          : path
+            ? null
+            : s.activePageId;
+      const draftId =
+        draft?.draftId ??
+        (options?.draftId && !named ? options.draftId : null) ??
+        (options?.fresh ? null : findDrawingDraftFor(s.vaultPath, path, pageId)?.draftId) ??
+        allocateDrawingDraftId();
       return {
         drawingBoardOpen: true,
-        drawingDraftId: nextDraftId,
-        activeDrawingPath: nextPath,
-        drawingInsertTargetPageId: nextTargetPageId,
+        drawingDraftId: draftId,
+        activeDrawingPath: path,
+        drawingInsertTargetPageId: pageId,
         paletteOpen: false,
         switcherOpen: false,
         shortcutsOpen: false,
@@ -9699,12 +9616,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   closeDrawingBoard: () => {
     suspendedDrawingBoard = null;
-    set({
-      drawingBoardOpen: false,
-      drawingDraftId: null,
-      activeDrawingPath: null,
-      drawingInsertTargetPageId: null,
-    });
+    set(CLOSED_DRAWING_BOARD);
   },
 
   openScanView: (options) =>
@@ -10452,3 +10364,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
   },
 }));
+
+// The shell tells of keys that expired (`expire_keyring`) only by the keyring's count in its
+// answers: once none is left, no secret is open, and the drafts holding one go.
+useAppStore.subscribe((state, prev) => {
+  if (prev.lockStatus.keyringCount > 0 && state.lockStatus.keyringCount === 0) {
+    const closed = forgetSecretDrafts(state);
+    if ('drawingBoardOpen' in closed) useAppStore.setState(closed);
+  }
+});

@@ -11,8 +11,7 @@ import {
   areDrawingElementListsEqual,
   clearAllSessionDrafts,
   getPageCommentDraft,
-  listDrawingBoardDrafts,
-  type DrawingBoardSessionDraft,
+  listDrawingDrafts,
 } from '@/shell/sessionDrafts';
 import { ShellAiReportDialog } from '@/shell/ShellAiReportDialog';
 import { ShellMacroDialog } from '@/shell/ShellMacroDialog';
@@ -632,7 +631,7 @@ describe('Unsaved work protection — dialogs and view drafts', () => {
       useAppStore.getState().setPaletteOpen(true);
     });
     view.unmount();
-    expect(listDrawingBoardDrafts(useAppStore.getState().vaultPath)).toHaveLength(3);
+    expect(listDrawingDrafts(useAppStore.getState().vaultPath)).toHaveLength(3);
 
     // `app command open-drawing` (IPC) opens an EMPTY board even when activePageId ('Notatka-B.md') has a stash!
     act(() => {
@@ -703,14 +702,14 @@ describe('Unsaved work protection — dialogs and view drafts', () => {
     });
     expect(useAppStore.getState().vaultPath).toBe('/vault-other');
     expect(useAppStore.getState().drawingBoardOpen).toBe(false);
-    expect(listDrawingBoardDrafts('/vault-other')).toHaveLength(0);
+    expect(listDrawingDrafts('/vault-other')).toHaveLength(0);
 
     await act(async () => {
       await useAppStore.getState().openVault(vaultAPath);
     });
     // Note B's 2-stroke stash in vaultAPath is still intact!
     expect(
-      listDrawingBoardDrafts(vaultAPath).some((d) => d.insertTargetPageId === 'Notatka-B.md'),
+      listDrawingDrafts(vaultAPath).some((d) => d.insertTargetPageId === 'Notatka-B.md'),
     ).toBe(true);
   });
 
@@ -952,7 +951,7 @@ describe('Unsaved work protection — dialogs and view drafts', () => {
     expect(getPageCommentDraft('/vault-sec', 'Tajna.md')).toBeNull();
     expect(getPageCommentDraft('/vault-sec', 'Ze-spanem.md')).toBeNull();
     expect(getPageCommentDraft('/vault-sec', 'Zwykła.md')?.body).toBe('Jawny komentarz zostaje');
-    expect(listDrawingBoardDrafts('/vault-sec')).toHaveLength(0);
+    expect(listDrawingDrafts('/vault-sec')).toHaveLength(0);
 
     // Unlocking App Lock PIN does NOT resurrect the scrubbed encrypted-note drawing board!
     await act(async () => {
@@ -1316,7 +1315,7 @@ describe('Unsaved work protection — dialogs and view drafts', () => {
     fireEvent.click(screen.getByTestId('drawing-close-btn'));
     fireEvent.click(screen.getByTestId('drawing-discard-btn'));
     expect(useAppStore.getState().drawingBoardOpen).toBe(false);
-    expect(listDrawingBoardDrafts(useAppStore.getState().vaultPath)).toHaveLength(0);
+    expect(listDrawingDrafts(useAppStore.getState().vaultPath)).toHaveLength(0);
 
     // ---- R1 + R2 + R3 + Later #2 (two drafts of Note A: distinct time labels, unlock resumes newer draftId, Discard on chip switch deletes outgoing) ----
     await act(async () => {
@@ -1389,7 +1388,7 @@ describe('Unsaved work protection — dialogs and view drafts', () => {
       await useAppStore.getState().navigate({ destination: 'calendar' });
     });
     expect(useAppStore.getState().drawingBoardOpen).toBe(false);
-    const noteADraftCounts = listDrawingBoardDrafts(useAppStore.getState().vaultPath).map(
+    const noteADraftCounts = listDrawingDrafts(useAppStore.getState().vaultPath).map(
       (d) => d.history[d.historyIndex]?.length ?? 0,
     );
     expect(noteADraftCounts.sort()).toEqual([2, 3]);
@@ -1416,7 +1415,7 @@ describe('Unsaved work protection — dialogs and view drafts', () => {
       await useAppStore.getState().lockVault();
     });
     expect(useAppStore.getState().drawingBoardOpen).toBe(false);
-    expect(listDrawingBoardDrafts(useAppStore.getState().vaultPath)).toHaveLength(1);
+    expect(listDrawingDrafts(useAppStore.getState().vaultPath)).toHaveLength(1);
     await act(async () => {
       await useAppStore.getState().unlockVault('1234');
     });
@@ -1560,7 +1559,428 @@ describe('Unsaved work protection — dialogs and view drafts', () => {
     commentsView.unmount();
   });
 
-  it('seeded property test: random sequences of open, draw, save, discard, overlay, navigate, lock/unlock, vault switch, and chip restore conserve every stroke in its own note and notebook', async () => {
+});
+
+// ---- Drawing drafts: one map in the session (round 3: S1–S4) --------------------------------------
+
+const VAULTS = ['/vault-1', '/vault-2'] as const;
+
+/** The ids of the elements a notebook's drafts hold (what its restore chips bring back). */
+function draftElementIds(vault: string): Set<string> {
+  const out = new Set<string>();
+  for (const draft of listDrawingDrafts(vault)) {
+    for (const el of draft.history[draft.historyIndex] ?? []) out.add(el.id);
+  }
+  return out;
+}
+
+/** The ids of the elements on the open board. */
+function boardElementIds(): Set<string> {
+  if (!useAppStore.getState().drawingBoardOpen) return new Set();
+  const canvas = screen.queryByTestId('drawing-svg-canvas');
+  if (!canvas) return new Set();
+  return new Set(
+    Array.from(canvas.querySelectorAll('[data-element-id]')).map(
+      (el) => el.getAttribute('data-element-id') ?? '',
+    ),
+  );
+}
+
+/** Draws one stroke and answers its element id. */
+function drawNewStroke(offset = 0): string {
+  const before = boardElementIds();
+  drawStrokeOnCanvas(offset);
+  const added = [...boardElementIds()].filter((id) => !before.has(id));
+  expect(added).toHaveLength(1);
+  return added[0]!;
+}
+
+async function settle() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+interface DrawingEnv {
+  client: BrulionClient;
+  /** Per notebook: the drawing files on disk. */
+  disk: Map<string, Map<string, DrawingSceneDto>>;
+  /** Paths whose read fails. */
+  failReads: Set<string>;
+  /** While set, `drawing.save` waits until its resolver is called. */
+  heldSaves: Array<() => void> | null;
+  sim: {
+    vault: string;
+    appLocked: boolean;
+    keyring: number;
+    secretUnlocked: boolean;
+    nextActivity: 'none' | 'lock' | 'expire';
+    /** Off when Settings keep no key (the keyring's time is 0): its count then stays 0. */
+    rememberKeys: boolean;
+  };
+}
+
+const SECRET = 'Tajna.md';
+
+function setNotebookPages() {
+  useAppStore.setState({
+    pagesMeta: [
+      { id: 'NoteA.md', title: 'Note A', encrypted: false } as never,
+      { id: 'NoteB.md', title: 'Note B', encrypted: false } as never,
+      { id: SECRET, title: 'Tajna', encrypted: true } as never,
+    ],
+  });
+}
+
+async function startDrawingEnv(): Promise<DrawingEnv> {
+  const env: DrawingEnv = {
+    client: new BrulionClient(createMockTransport({ language: 'en' })),
+    disk: new Map(VAULTS.map((v) => [v, new Map([['assets/plik.svg', makeScene('assets/plik.svg', [])]])])),
+    failReads: new Set(),
+    heldSaves: null,
+    sim: {
+      vault: '',
+      appLocked: false,
+      keyring: 0,
+      secretUnlocked: false,
+      nextActivity: 'none',
+      rememberKeys: true,
+    },
+  };
+  const { sim } = env;
+  const lockStatus = () => ({
+    enabled: true,
+    locked: sim.appLocked,
+    pinConfigured: true,
+    encryptedVault: false,
+    failedAttempts: 0,
+    retryAfterMs: 0,
+    keyringCount: sim.keyring,
+  });
+  const forgetKeys = () => {
+    sim.keyring = 0;
+    sim.secretUnlocked = false;
+  };
+  const page = (pageId: string) =>
+    makePage(
+      pageId,
+      pageId.replace(/\.md$/, ''),
+      `Body of ${pageId}`,
+      `blk-${pageId}`,
+      pageId === SECRET ? { encrypted: true, unlocked: sim.secretUnlocked && !sim.appLocked } : {},
+    );
+  const origCall = env.client.call.bind(env.client) as (m: string, p: unknown) => Promise<unknown>;
+  vi.spyOn(env.client, 'call').mockImplementation((async (method: string, params: unknown) => {
+    const p = (params ?? {}) as Record<string, unknown>;
+    switch (method) {
+      case 'vault.open':
+      case 'vault.create': {
+        // The shell forgets every key when a notebook closes (`on_vault_closed`).
+        forgetKeys();
+        const res = (await origCall(method, params)) as { path: string };
+        sim.vault = res.path;
+        if (!env.disk.has(res.path)) env.disk.set(res.path, new Map());
+        return res;
+      }
+      case 'page.read':
+        return page(p.pageId as string);
+      case 'encryption.unlockNote':
+        sim.secretUnlocked = true;
+        sim.keyring = sim.rememberKeys ? 1 : 0;
+        return { ok: true, keyringCount: sim.keyring, page: page(p.pageId as string) };
+      case 'encryption.lockNote':
+        forgetKeys();
+        return { ok: true, keyringCount: 0 };
+      case 'encryption.status': {
+        const pageId = p.pageId as string;
+        return {
+          pageId,
+          path: pageId,
+          hint: '',
+          isEncryptedNote: pageId === SECRET,
+          isUnlocked: pageId === SECRET && sim.secretUnlocked,
+          keyringCount: sim.keyring,
+          inlineSpans: [],
+        };
+      }
+      case 'drawing.list':
+        return {
+          drawings: [...(env.disk.get(sim.vault)?.keys() ?? [])].map((path) => ({
+            path,
+            name: path.split('/').pop() ?? path,
+            isExcalidraw: false,
+            elementCount: 0,
+            sizeBytes: 1,
+          })),
+        };
+      case 'drawing.read': {
+        const path = p.path as string;
+        if (env.failReads.has(path)) throw new Error(`cannot read ${path}`);
+        return env.disk.get(sim.vault)?.get(path) ?? null;
+      }
+      case 'drawing.save': {
+        const vault = sim.vault;
+        const { path, elements, ...rest } = params as DrawingSceneDto;
+        if (env.heldSaves) {
+          const held = env.heldSaves;
+          await new Promise<void>((resolve) => held.push(resolve));
+        }
+        env.disk.get(vault)?.set(path, makeScene(path, elements, rest));
+        return { path };
+      }
+      case 'lock.lock':
+        sim.appLocked = true;
+        forgetKeys();
+        return { locked: true };
+      case 'lock.unlock':
+        sim.appLocked = false;
+        return { unlocked: true, retryAfterMs: 0, failedAttempts: 0 };
+      case 'lock.status':
+        return lockStatus();
+      case 'lock.activity': {
+        if (sim.nextActivity === 'lock') {
+          sim.appLocked = true;
+          forgetKeys();
+        } else if (sim.nextActivity === 'expire') {
+          forgetKeys();
+        }
+        sim.nextActivity = 'none';
+        return lockStatus();
+      }
+      default:
+        return origCall(method, params);
+    }
+  }) as typeof env.client.call);
+
+  await act(async () => {
+    await useAppStore.getState().bootstrap(env.client);
+    await useAppStore.getState().openVault('/vault-1');
+  });
+  setNotebookPages();
+  return env;
+}
+
+async function openBoardFor(pageId: string | null) {
+  if (pageId) {
+    await act(async () => {
+      await useAppStore.getState().openPage(pageId);
+    });
+    if (pageId === SECRET) {
+      await act(async () => {
+        await useAppStore.getState().unlockEncryptedNote(SECRET, 'hasło');
+      });
+    }
+  }
+  act(() => {
+    useAppStore.getState().openDrawingBoard({ insertIntoPageId: pageId });
+  });
+  await settle();
+}
+
+function putBoardAside() {
+  act(() => {
+    useAppStore.getState().setPaletteOpen(true);
+  });
+  act(() => {
+    useAppStore.getState().setPaletteOpen(false);
+  });
+}
+
+async function switchNotebook(path: string) {
+  await act(async () => {
+    await useAppStore.getState().openVault(path);
+  });
+  setNotebookPages();
+}
+
+describe('Drawing drafts — one map in the session', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    clearAllSessionDrafts();
+    resetOverlayStackForTests();
+  });
+
+  afterEach(() => {
+    cleanup();
+    useAppStore.getState().dispose();
+    clearAllSessionDrafts();
+    resetOverlayStackForTests();
+    vi.restoreAllMocks();
+  });
+
+  it('a lock drops what holds an unlocked secret in every notebook, closes its board, and keeps plain work (S1)', async () => {
+    const env = await startDrawingEnv();
+    render(<DrawingBoardModal />);
+
+    await openBoardFor('NoteA.md');
+    const plain = drawNewStroke(0);
+    putBoardAside();
+
+    await openBoardFor(SECRET);
+    const secret = drawNewStroke(10);
+    putBoardAside();
+    // A comment quoting the decrypted text.
+    useAppStore.setState({
+      activePageComments: { pageId: SECRET, threads: [], openCount: 0 } as never,
+    });
+    const comments = render(<CommentsPanel />);
+    fireEvent.change(screen.getByTestId('comment-quote-input'), {
+      target: { value: 'odszyfrowany cytat o żółwiu' },
+    });
+    comments.unmount();
+    expect(getPageCommentDraft('/vault-1', SECRET)?.quote).toBe('odszyfrowany cytat o żółwiu');
+
+    // Another notebook, a lock there, and back: the keys of notebook 1 are gone, so is its secret.
+    await switchNotebook('/vault-2');
+    await act(async () => {
+      await useAppStore.getState().lockVault();
+    });
+    await act(async () => {
+      await useAppStore.getState().unlockVault('1234');
+    });
+    await switchNotebook('/vault-1');
+    expect(draftElementIds('/vault-1').has(secret)).toBe(false);
+    expect(getPageCommentDraft('/vault-1', SECRET)).toBeNull();
+    expect(draftElementIds('/vault-1').has(plain)).toBe(true);
+
+    // "Lock all notes" from the remote control with the secret's board open: nothing stays on screen.
+    await openBoardFor(SECRET);
+    const second = drawNewStroke(20);
+    await act(async () => {
+      executeUiPaletteAction('lock-all-notes', { fromIpc: true });
+    });
+    await settle();
+    expect(useAppStore.getState().drawingBoardOpen).toBe(false);
+    expect(screen.queryByTestId('drawing-svg-canvas')).toBeNull();
+    expect(draftElementIds('/vault-1').has(second)).toBe(false);
+
+    // One note's lock with its board open and saved (clean): the drawing leaves the screen too.
+    await openBoardFor(SECRET);
+    drawNewStroke(30);
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('drawing-save-btn'));
+    });
+    await settle();
+    expect(screen.queryByTestId('drawing-unsaved-badge')).toBeNull();
+    await act(async () => {
+      await useAppStore.getState().lockEncryptedNote(SECRET);
+    });
+    expect(useAppStore.getState().drawingBoardOpen).toBe(false);
+    expect(screen.queryByTestId('drawing-svg-canvas')).toBeNull();
+
+    // The keys expire: the shell says so only through the keyring count.
+    await openBoardFor(SECRET);
+    const third = drawNewStroke(40);
+    putBoardAside();
+    expect(draftElementIds('/vault-1').has(third)).toBe(true);
+    env.sim.nextActivity = 'expire';
+    await act(async () => {
+      await useAppStore.getState().reportLockActivity('tick');
+    });
+    expect(draftElementIds('/vault-1').has(third)).toBe(false);
+    expect(draftElementIds('/vault-1').has(plain)).toBe(true);
+
+    // One note's lock while Settings keep no key (no count to fall): the lock itself drops it.
+    env.sim.rememberKeys = false;
+    await openBoardFor(SECRET);
+    const fourth = drawNewStroke(50);
+    putBoardAside();
+    expect(draftElementIds('/vault-1').has(fourth)).toBe(true);
+    await act(async () => {
+      await useAppStore.getState().lockEncryptedNote(SECRET);
+    });
+    expect(draftElementIds('/vault-1').has(fourth)).toBe(false);
+    expect(draftElementIds('/vault-1').has(plain)).toBe(true);
+  });
+
+  it('deleting a notebook drops its drafts; a notebook made later at its path starts without them (S1)', async () => {
+    await startDrawingEnv();
+    render(<DrawingBoardModal />);
+    await switchNotebook('/vault-2');
+    await openBoardFor('NoteA.md');
+    const stroke = drawNewStroke(0);
+    useAppStore.setState({
+      activePageComments: { pageId: 'NoteA.md', threads: [], openCount: 0 } as never,
+    });
+    const comments = render(<CommentsPanel />);
+    fireEvent.change(screen.getByTestId('comment-body-input'), {
+      target: { value: 'komentarz w notatniku 2' },
+    });
+    comments.unmount();
+    await switchNotebook('/vault-1');
+    expect(draftElementIds('/vault-2').has(stroke)).toBe(true);
+
+    await act(async () => {
+      await useAppStore.getState().deleteVault('/vault-2');
+    });
+    await act(async () => {
+      await useAppStore.getState().createVault('vault-2', '/vault-2');
+    });
+    expect(draftElementIds('/vault-2').size).toBe(0);
+    expect(getPageCommentDraft('/vault-2', 'NoteA.md')).toBeNull();
+  });
+
+  it('Discard before a load that fails leaves a clean board whose next strokes are kept (S2)', async () => {
+    const env = await startDrawingEnv();
+    render(<DrawingBoardModal />);
+    await openBoardFor('NoteA.md');
+    const old = drawNewStroke(0);
+    env.failReads.add('assets/plik.svg');
+
+    fireEvent.click(await screen.findByTestId('drawing-load-svg-0'));
+    expect(screen.getByTestId('drawing-discard-confirm')).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('drawing-discard-btn'));
+    });
+    await settle();
+    expect(boardElementIds().has(old)).toBe(false);
+    expect(draftElementIds('/vault-1').has(old)).toBe(false);
+
+    const next = drawNewStroke(30);
+    putBoardAside();
+    expect(draftElementIds('/vault-1').has(next)).toBe(true);
+    expect(draftElementIds('/vault-1').has(old)).toBe(false);
+  });
+
+  it('a save that answers after the board closed keeps what was drawn while it ran (S3)', async () => {
+    const env = await startDrawingEnv();
+    render(<DrawingBoardModal />);
+
+    await openBoardFor('NoteA.md');
+    const saved = drawNewStroke(0);
+    env.heldSaves = [];
+    fireEvent.click(screen.getByTestId('drawing-save-btn'));
+    const during = drawNewStroke(30);
+    putBoardAside();
+    await act(async () => {
+      for (const resolve of env.heldSaves!) resolve();
+    });
+    await settle();
+    env.heldSaves = null;
+    expect(draftElementIds('/vault-1').has(during)).toBe(true);
+
+    // Back on its note: the stroke drawn during the save is the only change.
+    await openBoardFor('NoteA.md');
+    expect(boardElementIds()).toEqual(new Set([saved, during]));
+    expect(screen.getByTestId('drawing-unsaved-badge')).toBeInTheDocument();
+    putBoardAside();
+
+    // A save that held everything removes the draft once it answers.
+    await openBoardFor('NoteB.md');
+    const only = drawNewStroke(0);
+    env.heldSaves = [];
+    fireEvent.click(screen.getByTestId('drawing-save-btn'));
+    putBoardAside();
+    expect(draftElementIds('/vault-1').has(only)).toBe(true);
+    await act(async () => {
+      for (const resolve of env.heldSaves!) resolve();
+    });
+    await settle();
+    env.heldSaves = null;
+    expect(draftElementIds('/vault-1').has(only)).toBe(false);
+  });
+
+  it('random walk: a stroke disappears only after Discard, a Save that held it, or a lock of its unlocked note — in every notebook (S4)', async () => {
     function mulberry32(seed: number): () => number {
       let a = seed >>> 0;
       return () => {
@@ -1571,436 +1991,287 @@ describe('Unsaved work protection — dialogs and view drafts', () => {
       };
     }
 
-    interface StrokeOrigin {
-      id: number;
-      xCoord: number;
-      vaultPath: string;
-      kind: 'note' | 'file' | 'loose';
-      targetId: string | null;
+    type StrokeState = 'kept' | 'saved' | 'dropped';
+    interface Stroke {
+      vault: string;
+      secret: boolean;
+      state: StrokeState;
     }
 
-    // Encode each stroke's unique ID `k` in its starting pointer `clientX = 100 + k` -> `points[0].x === 100 + k`.
-    function drawTaggedStroke(strokeId: number) {
-      fireEvent.click(screen.getByTestId('drawing-tool-freedraw'));
-      const canvas = screen.getByTestId('drawing-svg-canvas');
-      const makePtr = (type: string, x: number, y: number) => {
-        const e = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y });
-        Object.defineProperty(e, 'pointerType', { value: 'mouse' });
-        Object.defineProperty(e, 'pressure', { value: 0.5 });
-        return e;
-      };
-      const x = 100 + strokeId;
-      fireEvent(canvas, makePtr('pointerdown', x, 20));
-      fireEvent(canvas, makePtr('pointermove', x, 55));
-      fireEvent(canvas, makePtr('pointerup', x, 90));
-    }
+    const OPS = [
+      'openNoteA',
+      'openNoteB',
+      'openSecret',
+      'openFile',
+      'openLoose',
+      'openIpc',
+      'draw',
+      'draw',
+      'draw',
+      'save',
+      'closeWhileSaving',
+      'closeKeep',
+      'closeDiscard',
+      'overlay',
+      'navigate',
+      'lockApp',
+      'autoLock',
+      'lockNote',
+      'lockAllNotes',
+      'expireKeys',
+      'switchNotebook',
+      'deleteOtherNotebook',
+      'restoreChip',
+      'loadFile',
+    ] as const;
 
-    function strokeIdsFromElements(els: readonly DrawingElementDto[]): number[] {
-      const out: number[] = [];
-      for (const el of els) {
-        if (el.kind === 'freedraw' && el.points.length > 0) {
-          const tag = Math.round(el.points[0]!.x) - 100;
-          if (tag >= 1) out.push(tag);
-        }
-      }
-      return out;
-    }
-
-    for (let seed = 1; seed <= 25; seed++) {
+    for (let seed = 1; seed <= 20; seed++) {
       cleanup();
+      vi.restoreAllMocks();
+      useAppStore.getState().dispose();
       clearAllSessionDrafts();
       resetOverlayStackForTests();
 
       const rand = mulberry32(seed);
       const pick = <T,>(items: readonly T[]): T => items[Math.floor(rand() * items.length)]!;
-
-      const diskByVault = new Map<string, Map<string, DrawingSceneDto>>([
-        ['/vault-1', new Map([['assets/plik.svg', makeScene('assets/plik.svg', [])]])],
-        ['/vault-2', new Map([['assets/plik.svg', makeScene('assets/plik.svg', [])]])],
-      ]);
-      const savedStrokesByVault = new Map<string, Set<number>>([
-        ['/vault-1', new Set()],
-        ['/vault-2', new Set()],
-      ]);
-      const insertedStrokesByNote = new Map<string, Set<number>>();
-      const origins = new Map<number, StrokeOrigin>();
-      const discardedOrScrubbed = new Set<number>();
-      // Track unsaved stroke IDs per `draftId` so our oracle knows exactly what Save, Discard, or Lock affects.
-      const unsavedByDraftId = new Map<
-        string,
-        {
-          vaultPath: string;
-          kind: 'note' | 'file' | 'loose';
-          targetId: string | null;
-          encryptedNote: boolean;
-          strokes: Set<number>;
-        }
-      >();
-
-      let currentVaultMock = '/vault-1';
-      let lockedMock = false;
-      const client = new BrulionClient(createMockTransport({ language: 'en' }));
-      const origCall = client.call.bind(client);
-      vi.spyOn(client, 'call').mockImplementation((async (method: string, params: unknown) => {
-        if (method === 'vault.open') {
-          const p = (params as { path: string }).path;
-          currentVaultMock = p;
-          const base = await (origCall as (m: string, q: unknown) => Promise<Record<string, unknown>>)(
-            method,
-            params,
-          );
-          return { ...base, vaultPath: p };
-        }
-        if (method === 'page.read') {
-          const pid = (params as { pageId: string }).pageId;
-          const enc = pid === 'Tajna.md';
-          return makePage(pid, pid.replace(/\.md$/, ''), `Body of ${pid}`, `blk-${pid}`, {
-            encrypted: enc,
-            unlocked: enc ? !lockedMock : true,
-          });
-        }
-        if (method === 'drawing.read') {
-          const p = (params as { path: string }).path;
-          return diskByVault.get(currentVaultMock)?.get(p) ?? null;
-        }
-        if (method === 'drawing.save') {
-          const p = params as {
-            path: string;
-            width: number;
-            height: number;
-            elements: DrawingElementDto[];
-            darkBacking: boolean;
-            paperPattern?: string;
-            paperSpacing?: number;
-            insertIntoPageId?: string;
-          };
-          let vMap = diskByVault.get(currentVaultMock);
-          if (!vMap) {
-            vMap = new Map();
-            diskByVault.set(currentVaultMock, vMap);
-          }
-          vMap.set(
-            p.path,
-            makeScene(p.path, p.elements, {
-              width: p.width,
-              height: p.height,
-              darkBacking: p.darkBacking,
-              paperPattern: p.paperPattern,
-              paperSpacing: p.paperSpacing,
-            }),
-          );
-          const ids = strokeIdsFromElements(p.elements);
-          for (const sid of ids) {
-            const origin = origins.get(sid);
-            expect(
-              origin,
-              `seed=${seed}: saved unknown stroke ${sid}`,
-            ).toBeDefined();
-            expect(
-              origin!.vaultPath,
-              `seed=${seed}: stroke ${sid} drawn in ${origin!.vaultPath} saved in ${currentVaultMock}`,
-            ).toBe(currentVaultMock);
-            if (p.insertIntoPageId) {
-              expect(
-                origin!.kind === 'note' && origin!.targetId === p.insertIntoPageId,
-                `seed=${seed}: stroke ${sid} drawn for ${origin!.kind}:${origin!.targetId} inserted into ${p.insertIntoPageId}`,
-              ).toBe(true);
-              const noteKey = `${currentVaultMock}::${p.insertIntoPageId}`;
-              if (!insertedStrokesByNote.has(noteKey)) {
-                insertedStrokesByNote.set(noteKey, new Set());
-              }
-              insertedStrokesByNote.get(noteKey)!.add(sid);
-            } else if (origin!.kind === 'file') {
-              expect(
-                p.path,
-                `seed=${seed}: file stroke ${sid} saved to wrong path ${p.path}`,
-              ).toBe(origin!.targetId);
-            }
-            savedStrokesByVault.get(currentVaultMock)!.add(sid);
-          }
-          return { path: p.path };
-        }
-        if (method === 'lock.lock') {
-          lockedMock = true;
-          return { locked: true };
-        }
-        if (method === 'lock.unlock') {
-          lockedMock = false;
-          return { unlocked: true, retryAfterMs: 0, failedAttempts: 0 };
-        }
-        if (method === 'lock.status') {
-          return {
-            enabled: true,
-            locked: lockedMock,
-            pinConfigured: true,
-            encryptedVault: false,
-            failedAttempts: 0,
-            retryAfterMs: 0,
-            keyringCount: lockedMock ? 0 : 1,
-          };
-        }
-        return (origCall as (m: string, q: unknown) => Promise<unknown>)(method, params);
-      }) as typeof client.call);
-
-      await act(async () => {
-        await useAppStore.getState().bootstrap(client);
-        await useAppStore.getState().openVault('/vault-1');
-      });
-      useAppStore.setState({
-        pagesMeta: [
-          { id: 'NoteA.md', title: 'Note A', encrypted: false } as never,
-          { id: 'NoteB.md', title: 'Note B', encrypted: false } as never,
-          { id: 'Tajna.md', title: 'Tajna', encrypted: true } as never,
-        ],
-      });
-
-      const modalView = render(<DrawingBoardModal />);
-      let nextStrokeId = 1;
+      const env = await startDrawingEnv();
+      env.sim.rememberKeys = seed % 2 === 0;
+      const view = render(<DrawingBoardModal />);
+      const strokes = new Map<string, Stroke>();
       const trace: string[] = [];
+      // What the open board is for: the user knows whether it is the encrypted note's.
+      let boardSecret = false;
 
-      const ensureOracleEntry = () => {
-        const st = useAppStore.getState();
-        const did = st.drawingDraftId!;
-        expect(did, `seed=${seed} (${trace.join(' -> ')}): missing drawingDraftId`).toBeTruthy();
-        let entry = unsavedByDraftId.get(did);
-        if (!entry) {
-          const kind: 'note' | 'file' | 'loose' = st.activeDrawingPath
-            ? 'file'
-            : st.drawingInsertTargetPageId
-              ? 'note'
-              : 'loose';
-          const targetId = st.activeDrawingPath ?? st.drawingInsertTargetPageId ?? null;
-          entry = {
-            vaultPath: st.vaultPath,
-            kind,
-            targetId,
-            encryptedNote: kind === 'note' && targetId === 'Tajna.md',
-            strokes: new Set(),
-          };
-          unsavedByDraftId.set(did, entry);
+      const here = () => useAppStore.getState().vaultPath;
+      const isOpen = () => useAppStore.getState().drawingBoardOpen;
+      const isDirty = () => Boolean(screen.queryByTestId('drawing-unsaved-badge'));
+      const drop = (match: (s: Stroke) => boolean) => {
+        for (const s of strokes.values()) {
+          if (s.state === 'kept' && match(s)) s.state = 'dropped';
         }
-        return { did, entry };
+      };
+      const dropOnScreen = () => {
+        for (const id of boardElementIds()) {
+          const s = strokes.get(id);
+          if (s && s.state === 'kept') s.state = 'dropped';
+        }
+      };
+      const discardIfAsked = async () => {
+        if (!screen.queryByTestId('drawing-discard-confirm')) return true;
+        if (rand() < 0.5) {
+          fireEvent.click(screen.getByTestId('drawing-discard-keep'));
+          return false;
+        }
+        dropOnScreen();
+        await act(async () => {
+          fireEvent.click(screen.getByTestId('drawing-discard-btn'));
+        });
+        await settle();
+        return true;
+      };
+      const strokesOnBoard = () =>
+        [...boardElementIds()].map((id) => strokes.get(id)).filter((s): s is Stroke => Boolean(s));
+
+      const check = () => {
+        const where = `seed=${seed} (${trace.join(' → ')})`;
+        const onBoard = boardElementIds();
+        const drafts = new Map(VAULTS.map((v) => [v, draftElementIds(v)]));
+        for (const [id, s] of strokes) {
+          const findable =
+            (onBoard.has(id) && here() === s.vault) || Boolean(drafts.get(s.vault as never)?.has(id));
+          const elsewhere =
+            (onBoard.has(id) && here() !== s.vault) ||
+            VAULTS.some((v) => v !== s.vault && drafts.get(v)!.has(id));
+          expect(elsewhere, `${where}: stroke ${id} of ${s.vault} shows in another notebook`).toBe(
+            false,
+          );
+          if (s.state === 'kept') {
+            expect(findable, `${where}: stroke ${id} (${s.vault}, secret=${s.secret}) was lost`).toBe(
+              true,
+            );
+          } else if (s.state === 'dropped') {
+            expect(findable, `${where}: dropped stroke ${id} (${s.vault}) is still there`).toBe(false);
+          }
+        }
       };
 
-      for (let step = 0; step < 32; step++) {
-        const op = pick([
-          'openNoteA',
-          'openNoteB',
-          'openEncrypted',
-          'openFile',
-          'openLoose',
-          'openIpcFresh',
-          'draw',
-          'draw',
-          'save',
-          'closeKeep',
-          'closeDiscard',
-          'overlay',
-          'navigate',
-          'lockUnlock',
-          'switchVault',
-          'restoreChip',
-        ] as const);
+      for (let step = 0; step < 36; step++) {
+        const op = pick(OPS);
         trace.push(op);
-
-        if (op === 'openNoteA' || op === 'openNoteB' || op === 'openEncrypted') {
-          const pid =
-            op === 'openNoteA' ? 'NoteA.md' : op === 'openNoteB' ? 'NoteB.md' : 'Tajna.md';
-          await act(async () => {
-            await useAppStore.getState().openPage(pid);
-          });
-          act(() => {
-            useAppStore.getState().openDrawingBoard({ insertIntoPageId: pid });
-          });
-          ensureOracleEntry();
-        } else if (op === 'openFile') {
-          await act(async () => {
-            useAppStore.getState().openDrawingBoard({ path: 'assets/plik.svg' });
-          });
-          ensureOracleEntry();
-        } else if (op === 'openLoose') {
-          act(() => {
-            useAppStore.getState().openDrawingBoard({ insertIntoPageId: null });
-          });
-          ensureOracleEntry();
-        } else if (op === 'openIpcFresh') {
-          act(() => {
-            executeUiPaletteAction('open-drawing', { fromIpc: true });
-          });
-          ensureOracleEntry();
-        } else if (op === 'draw') {
-          if (!useAppStore.getState().drawingBoardOpen) {
-            act(() => {
-              useAppStore.getState().openDrawingBoard({ insertIntoPageId: 'NoteA.md' });
-            });
+        switch (op) {
+          case 'openNoteA':
+          case 'openNoteB':
+          case 'openSecret': {
+            const pageId = op === 'openNoteA' ? 'NoteA.md' : op === 'openNoteB' ? 'NoteB.md' : SECRET;
+            await openBoardFor(pageId);
+            boardSecret = pageId === SECRET;
+            break;
           }
-          const { entry } = ensureOracleEntry();
-          const sid = nextStrokeId++;
-          origins.set(sid, {
-            id: sid,
-            xCoord: sid * 800,
-            vaultPath: entry.vaultPath,
-            kind: entry.kind,
-            targetId: entry.targetId,
-          });
-          entry.strokes.add(sid);
-          drawTaggedStroke(sid);
-        } else if (op === 'save') {
-          if (useAppStore.getState().drawingBoardOpen) {
-            const did = useAppStore.getState().drawingDraftId!;
+          case 'openFile':
+            act(() => {
+              useAppStore.getState().openDrawingBoard({ path: 'assets/plik.svg' });
+            });
+            await settle();
+            boardSecret = false;
+            break;
+          case 'openLoose':
+            await openBoardFor(null);
+            boardSecret = false;
+            break;
+          case 'openIpc':
+            act(() => {
+              executeUiPaletteAction('open-drawing', { fromIpc: true });
+            });
+            await settle();
+            boardSecret = useAppStore.getState().activePageId === SECRET;
+            break;
+          case 'draw': {
+            if (!isOpen()) {
+              await openBoardFor('NoteA.md');
+              boardSecret = false;
+            }
+            const id = drawNewStroke(Math.floor(rand() * 200));
+            strokes.set(id, { vault: here(), secret: boardSecret, state: 'kept' });
+            break;
+          }
+          case 'save': {
+            if (!isOpen() || !isDirty()) break;
+            const held = strokesOnBoard();
             await act(async () => {
               fireEvent.click(screen.getByTestId('drawing-save-btn'));
             });
-            await waitFor(() => expect(screen.queryByTestId('drawing-unsaved-badge')).toBeNull());
-            unsavedByDraftId.get(did)?.strokes.clear();
+            await settle();
+            for (const s of held) if (s.state === 'kept') s.state = 'saved';
+            break;
           }
-        } else if (op === 'closeKeep') {
-          if (useAppStore.getState().drawingBoardOpen) {
-            const wasDirty = Boolean(screen.queryByTestId('drawing-unsaved-badge'));
+          case 'closeWhileSaving': {
+            if (!isOpen() || !isDirty()) break;
+            const held = strokesOnBoard();
+            env.heldSaves = [];
+            fireEvent.click(screen.getByTestId('drawing-save-btn'));
+            const id = drawNewStroke(Math.floor(rand() * 200));
+            strokes.set(id, { vault: here(), secret: boardSecret, state: 'kept' });
+            putBoardAside();
+            await act(async () => {
+              for (const resolve of env.heldSaves!) resolve();
+            });
+            await settle();
+            env.heldSaves = null;
+            for (const s of held) if (s.state === 'kept') s.state = 'saved';
+            break;
+          }
+          case 'closeKeep':
+            if (!isOpen()) break;
             fireEvent.click(screen.getByTestId('drawing-close-btn'));
-            if (wasDirty) {
-              expect(screen.getByTestId('drawing-discard-confirm')).toBeInTheDocument();
+            if (screen.queryByTestId('drawing-discard-confirm')) {
               fireEvent.click(screen.getByTestId('drawing-discard-keep'));
-              expect(useAppStore.getState().drawingBoardOpen).toBe(true);
-            } else {
-              expect(useAppStore.getState().drawingBoardOpen).toBe(false);
+              expect(isOpen()).toBe(true);
             }
-          }
-        } else if (op === 'closeDiscard') {
-          if (useAppStore.getState().drawingBoardOpen) {
-            const did = useAppStore.getState().drawingDraftId!;
-            const wasDirty = Boolean(screen.queryByTestId('drawing-unsaved-badge'));
-            fireEvent.click(screen.getByTestId('drawing-close-btn'));
-            if (wasDirty) {
+            break;
+          case 'closeDiscard':
+            if (!isOpen()) break;
+            if (isDirty()) {
+              fireEvent.click(screen.getByTestId('drawing-close-btn'));
+              dropOnScreen();
               fireEvent.click(screen.getByTestId('drawing-discard-btn'));
-              for (const sid of unsavedByDraftId.get(did)?.strokes ?? []) {
-                discardedOrScrubbed.add(sid);
-              }
-              unsavedByDraftId.get(did)?.strokes.clear();
+            } else {
+              fireEvent.click(screen.getByTestId('drawing-close-btn'));
             }
-            expect(useAppStore.getState().drawingBoardOpen).toBe(false);
-          }
-        } else if (op === 'overlay') {
-          act(() => {
-            useAppStore.getState().setPaletteOpen(true);
-          });
-          expect(useAppStore.getState().drawingBoardOpen).toBe(false);
-        } else if (op === 'navigate') {
-          await act(async () => {
-            await useAppStore.getState().navigate({ destination: 'calendar' });
-          });
-          expect(useAppStore.getState().drawingBoardOpen).toBe(false);
-        } else if (op === 'lockUnlock') {
-          const vaultNow = useAppStore.getState().vaultPath;
-          await act(async () => {
-            await useAppStore.getState().lockVault();
-          });
-          for (const [, meta] of unsavedByDraftId.entries()) {
-            if (meta.vaultPath === vaultNow && meta.encryptedNote) {
-              for (const sid of meta.strokes) {
-                discardedOrScrubbed.add(sid);
-              }
-              meta.strokes.clear();
-            }
-          }
-          await act(async () => {
-            await useAppStore.getState().unlockVault('1234');
-          });
-        } else if (op === 'switchVault') {
-          const nextVault =
-            useAppStore.getState().vaultPath === '/vault-1' ? '/vault-2' : '/vault-1';
-          await act(async () => {
-            await useAppStore.getState().openVault(nextVault);
-          });
-          useAppStore.setState({
-            pagesMeta: [
-              { id: 'NoteA.md', title: 'Note A', encrypted: false } as never,
-              { id: 'NoteB.md', title: 'Note B', encrypted: false } as never,
-              { id: 'Tajna.md', title: 'Tajna', encrypted: true } as never,
-            ],
-          });
-        } else if (op === 'restoreChip') {
-          if (useAppStore.getState().drawingBoardOpen) {
-            const chip = screen.queryByTestId('drawing-stash-restore');
-            if (chip) {
-              const outgoingDid = useAppStore.getState().drawingDraftId!;
-              const wasDirty = Boolean(screen.queryByTestId('drawing-unsaved-badge'));
+            expect(isOpen()).toBe(false);
+            break;
+          case 'overlay':
+            putBoardAside();
+            break;
+          case 'navigate':
+            await act(async () => {
+              await useAppStore.getState().navigate({ destination: 'calendar' });
+            });
+            break;
+          case 'lockApp':
+          case 'autoLock':
+            if (op === 'lockApp') {
               await act(async () => {
-                fireEvent.click(chip);
+                await useAppStore.getState().lockVault();
               });
-              if (wasDirty) {
-                if (rand() < 0.5) {
-                  fireEvent.click(screen.getByTestId('drawing-discard-keep'));
-                } else {
-                  await act(async () => {
-                    fireEvent.click(screen.getByTestId('drawing-discard-btn'));
-                  });
-                  for (const sid of unsavedByDraftId.get(outgoingDid)?.strokes ?? []) {
-                    discardedOrScrubbed.add(sid);
-                  }
-                  unsavedByDraftId.get(outgoingDid)?.strokes.clear();
-                }
-              }
+            } else {
+              env.sim.nextActivity = 'lock';
+              await act(async () => {
+                await useAppStore.getState().reportLockActivity('tick');
+              });
             }
+            drop((s) => s.secret);
+            await act(async () => {
+              await useAppStore.getState().unlockVault('1234');
+            });
+            await settle();
+            break;
+          case 'lockNote': {
+            const vault = here();
+            await act(async () => {
+              await useAppStore.getState().lockEncryptedNote(SECRET);
+            });
+            drop((s) => s.secret && s.vault === vault);
+            break;
+          }
+          case 'lockAllNotes':
+            await act(async () => {
+              executeUiPaletteAction('lock-all-notes', { fromIpc: true });
+            });
+            await settle();
+            drop((s) => s.secret);
+            break;
+          case 'expireKeys': {
+            const hadKeys = env.sim.keyring > 0;
+            env.sim.nextActivity = 'expire';
+            await act(async () => {
+              await useAppStore.getState().reportLockActivity('tick');
+            });
+            if (hadKeys) drop((s) => s.secret);
+            break;
+          }
+          case 'switchNotebook':
+            await switchNotebook(here() === '/vault-1' ? '/vault-2' : '/vault-1');
+            // Closing a notebook forgets every key.
+            drop((s) => s.secret);
+            break;
+          case 'deleteOtherNotebook': {
+            const other = here() === '/vault-1' ? '/vault-2' : '/vault-1';
+            await act(async () => {
+              await useAppStore.getState().deleteVault(other);
+            });
+            drop((s) => s.vault === other);
+            break;
+          }
+          case 'restoreChip': {
+            if (!isOpen()) break;
+            const chip = screen.queryByTestId('drawing-stash-restore');
+            if (!chip) break;
+            await act(async () => {
+              fireEvent.click(chip);
+            });
+            if (!(await discardIfAsked())) break;
+            await settle();
+            const shown = strokesOnBoard();
+            if (shown.length > 0) boardSecret = shown[0]!.secret;
+            break;
+          }
+          case 'loadFile': {
+            if (!isOpen()) break;
+            const chip = screen.queryByTestId('drawing-load-svg-0');
+            if (!chip) break;
+            const fails = rand() < 0.5;
+            if (fails) env.failReads.add('assets/plik.svg');
+            fireEvent.click(chip);
+            const went = await discardIfAsked();
+            await settle();
+            env.failReads.clear();
+            if (went && !fails) boardSecret = false;
+            break;
           }
         }
+        check();
       }
-
-      // Close any open board via overlay so every surviving unsaved stroke sits in `listDrawingBoardDrafts`.
-      act(() => {
-        useAppStore.getState().setPaletteOpen(true);
-      });
-
-      const recoverableByVault = new Map<string, Map<number, DrawingBoardSessionDraft>>([
-        ['/vault-1', new Map()],
-        ['/vault-2', new Map()],
-      ]);
-      for (const v of ['/vault-1', '/vault-2']) {
-        for (const draft of listDrawingBoardDrafts(v)) {
-          const els = draft.history[draft.historyIndex] ?? [];
-          for (const sid of strokeIdsFromElements(els)) {
-            recoverableByVault.get(v)!.set(sid, draft);
-          }
-        }
-      }
-
-      for (const [sid, origin] of origins.entries()) {
-        const wasSaved = savedStrokesByVault.get(origin.vaultPath)!.has(sid);
-        const wasDropped = discardedOrScrubbed.has(sid);
-        const recDraft = recoverableByVault.get(origin.vaultPath)!.get(sid);
-        const otherVault = origin.vaultPath === '/vault-1' ? '/vault-2' : '/vault-1';
-        const leakedToOtherVault =
-          savedStrokesByVault.get(otherVault)!.has(sid) ||
-          recoverableByVault.get(otherVault)!.has(sid);
-
-        expect(
-          leakedToOtherVault,
-          `seed=${seed} (${trace.join(' -> ')}): stroke ${sid} leaked from ${origin.vaultPath} to ${otherVault}`,
-        ).toBe(false);
-
-        if (wasDropped) {
-          expect(
-            recDraft,
-            `seed=${seed} (${trace.join(' -> ')}): discarded/scrubbed stroke ${sid} still recoverable in draft ${recDraft?.draftId}`,
-          ).toBeUndefined();
-        } else if (!wasSaved) {
-          expect(
-            recDraft,
-            `seed=${seed} (${trace.join(' -> ')}): stroke ${sid} (${origin.kind}:${origin.targetId} in ${origin.vaultPath}) was LOST!`,
-          ).toBeDefined();
-          if (origin.kind === 'note') {
-            expect(recDraft!.insertTargetPageId).toBe(origin.targetId);
-            expect(recDraft!.activeDrawingPath).toBeNull();
-          } else if (origin.kind === 'file') {
-            expect(recDraft!.activeDrawingPath).toBe(origin.targetId);
-          } else {
-            expect(recDraft!.insertTargetPageId).toBeNull();
-            expect(recDraft!.activeDrawingPath).toBeNull();
-          }
-        }
-      }
-
-      modalView.unmount();
+      view.unmount();
     }
   });
 });
