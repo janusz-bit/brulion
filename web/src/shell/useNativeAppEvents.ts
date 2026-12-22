@@ -292,7 +292,7 @@ function handleIpcAction(payload: IpcActionPayload): void {
         : typeof payload.params?.argument === 'string'
           ? payload.params.argument
           : undefined;
-    if (!executeUiPaletteAction(payload.id, { arg })) {
+    if (!executeUiPaletteAction(payload.id, { arg, fromIpc: true })) {
       void store.runCommand(payload.id, arg);
     }
   } else if (payload.action === 'quick-capture') {

@@ -484,6 +484,7 @@ export function AndroidPlatformBridge() {
   const { t, language } = useI18n();
   const platform = useAppStore((s) => s.platform);
   const client = useAppStore((s) => s.client);
+  const ready = useAppStore((s) => s.ready);
   const vaultPath = useAppStore((s) => s.vaultPath);
   const isDocsVault = useAppStore((s) => s.isDocsVault);
   const widgetRevision = useAppStore((s) => s.widgetRevision);
@@ -902,13 +903,15 @@ export function AndroidPlatformBridge() {
     setShareQueue((prev) => [...prev, incoming]);
   }, []);
 
+  // Not before the notebook is there: an app that starts locked mounts this component anew after
+  // the unlock, and the share would be gone with the first one. The plugin keeps it until then.
   useEffect(() => {
-    if (!isAndroid) return;
+    if (!isAndroid || !ready) return;
     void takeAndroidSharePayload().then((pending) => {
       if (pending) enqueueShare(pending);
     });
     return subscribeAndroidShare(enqueueShare);
-  }, [isAndroid, enqueueShare]);
+  }, [isAndroid, ready, enqueueShare]);
 
   // Auto-save queued shares when unlocked & androidShareImmediate is enabled.
   useEffect(() => {

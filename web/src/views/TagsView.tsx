@@ -315,7 +315,11 @@ export function TagsView() {
       setTagBlocksTotal((prev) => Math.max(res.total, prev));
     } catch (err) {
       if (!ticket.isCurrent()) return;
-      desiredCountRef.current = prevShown;
+      // What is shown now, not at the click: a refresh may have read more meanwhile.
+      setTagBlocks((shown) => {
+        desiredCountRef.current = shown.length;
+        return shown;
+      });
       setTagBlocksError(normalizeRpcError(err).message);
     } finally {
       if (ticket.isCurrent()) setLoadingMoreBlocks(false);

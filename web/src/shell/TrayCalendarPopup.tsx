@@ -154,11 +154,13 @@ export function TrayCalendarBody({ host, onClose }: TrayCalendarBodyProps) {
     }
   }, [ready, calendarToday]);
 
+  const isLocked = lockStatus.locked;
   useEffect(() => {
+    if (!ready || isLocked) return;
     const start = addDays(selectedDate, -14);
     const end = addDays(selectedDate, 35);
     void loadCalendar(start, end, 'month');
-  }, [selectedDate, loadCalendar]);
+  }, [ready, isLocked, selectedDate, loadCalendar]);
 
   // Hide OS popup on blur
   useEffect(() => {
@@ -400,14 +402,6 @@ export function TrayCalendarBody({ host, onClose }: TrayCalendarBodyProps) {
     }
   };
 
-  if (!ready) {
-    return (
-      <div className="tray" data-testid="tray-popup" style={{ alignItems: 'center', justifyContent: 'center', padding: 24 }}>
-        <Spinner size={20} label={t('loading')} />
-      </div>
-    );
-  }
-
   if (lockStatus.locked) {
     return (
       <div className="tray" data-testid="tray-popup" style={{ padding: 20, gap: 12, alignItems: 'center' }}>
@@ -422,6 +416,14 @@ export function TrayCalendarBody({ host, onClose }: TrayCalendarBodyProps) {
         >
           {t('trayUnlock')}
         </Button>
+      </div>
+    );
+  }
+
+  if (!ready) {
+    return (
+      <div className="tray" data-testid="tray-popup" style={{ alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+        <Spinner size={20} label={t('loading')} />
       </div>
     );
   }

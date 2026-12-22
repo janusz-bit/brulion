@@ -254,3 +254,76 @@ describe('DrawingBoardModal — theme flips, racing reads and image backdrops', 
     expect(backdropHref()).toBeNull();
   });
 });
+
+describe('DrawingBoardModal — a gesture let go outside the canvas', () => {
+  /** What captured the pointer: a browser sends it everything until the pointer goes up. */
+  let captor: Element | null = null;
+  const capture = (el: Element) => {
+    captor = el;
+  };
+
+  beforeEach(() => {
+    attachmentItems = [];
+    captor = null;
+    // jsdom has no pointer capture.
+    Object.defineProperty(Element.prototype, 'setPointerCapture', {
+      configurable: true,
+      value(this: Element) {
+        capture(this);
+      },
+    });
+    installStore(() => Promise.resolve(null));
+    render(<DrawingBoardModal />);
+    act(() => useAppStore.setState({ drawingBoardOpen: true }));
+  });
+
+  afterEach(() => {
+    cleanup();
+    Reflect.deleteProperty(Element.prototype, 'setPointerCapture');
+  });
+
+  /** Sends the event to the item under the pointer, or to the one that captured it. */
+  function pointer(type: string, under: Element, x: number, y: number) {
+    const e = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y });
+    Object.defineProperty(e, 'pointerType', { value: 'mouse' });
+    Object.defineProperty(e, 'pointerId', { value: 1 });
+    Object.defineProperty(e, 'pressure', { value: 0.5 });
+    fireEvent(captor ?? under, e);
+    if (type === 'pointerup') captor = null;
+  }
+
+  it('finishes a stroke that ends over the floating tools, and marks the board unsaved', () => {
+    fireEvent.click(screen.getByTestId('drawing-tool-freedraw'));
+    const canvas = screen.getByTestId('drawing-svg-canvas');
+    const tools = screen.getByTestId('drawing-tool-rect');
+    pointer('pointerdown', canvas, 20, 120);
+    pointer('pointermove', canvas, 60, 80);
+    pointer('pointermove', tools, 90, 20);
+    pointer('pointerup', tools, 90, 20);
+
+    expect(screen.getByTestId('drawing-unsaved-badge')).toBeInTheDocument();
+    expect(elementCount()).toBe(1);
+
+    // The gesture is over: a pointer that only passes by draws nothing.
+    const line = canvas.querySelector('[data-element-id]')!.outerHTML;
+    pointer('pointermove', canvas, 200, 200);
+    expect(canvas.querySelector('[data-element-id]')!.outerHTML).toBe(line);
+  });
+
+  it('leaves the click on an element to the eraser', () => {
+    fireEvent.click(screen.getByTestId('drawing-tool-freedraw'));
+    const canvas = screen.getByTestId('drawing-svg-canvas');
+    pointer('pointerdown', canvas, 20, 20);
+    pointer('pointermove', canvas, 60, 40);
+    pointer('pointerup', canvas, 60, 40);
+    expect(elementCount()).toBe(1);
+
+    fireEvent.click(screen.getByTestId('drawing-tool-eraser'));
+    const stroke = canvas.querySelector('[data-element-id]')!;
+    pointer('pointerdown', stroke, 30, 25);
+    expect(captor).toBeNull();
+    pointer('pointerup', stroke, 30, 25);
+    fireEvent.click(stroke);
+    expect(elementCount()).toBe(0);
+  });
+});

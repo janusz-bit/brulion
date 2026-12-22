@@ -478,4 +478,64 @@ describe('TagsView snippets', () => {
     await waitFor(() => expect(loadTagBlocks.mock.calls.length).toBe(callsBefore + 1));
     expect(screen.getByTestId('tags-blocks-count')).toHaveTextContent('Showing 120 of 164 blocks');
   });
+
+  it('keeps what a refresh read when the Show more clicked during it fails', async () => {
+    const pageA = useAppStore.getState().tree!.folders.flatMap((f) => f.pages)[0]!.id;
+    const allBlocks: TagBlockPreviewDto[] = Array.from({ length: 164 }, (_, i) => ({
+      pageId: pageA,
+      pageTitle: 'Strona A',
+      blockId: `blk-${i + 1}`,
+      line: i + 1,
+      text: `Blok ${i + 1} #żółw`,
+      tags: ['żółw'],
+    }));
+    const held: Array<{ answer: () => void; fail: (err: Error) => void }> = [];
+    let holding = false;
+    const loadTagBlocks = vi.fn(async (_tag: string, limit = 60, offset = 0) => {
+      if (holding) {
+        await new Promise<void>((answer, fail) => {
+          held.push({ answer, fail });
+        });
+      }
+      return { items: allBlocks.slice(offset, offset + limit), total: allBlocks.length };
+    });
+    const refreshTags = () =>
+      act(() => {
+        useAppStore.setState({ tags: [{ name: 'żółw', count: 164, pageIds: [pageA] }] });
+      });
+
+    useAppStore.setState({
+      language: 'en',
+      tags: [{ name: 'żółw', count: 164, pageIds: [pageA] }],
+      activeTag: 'żółw',
+      loadTagBlocks,
+    });
+
+    render(<TagsView />);
+    await screen.findByTestId('tags-blocks-load-more');
+
+    holding = true;
+    refreshTags();
+    await waitFor(() => expect(held).toHaveLength(1));
+    fireEvent.click(screen.getByTestId('tags-blocks-load-more'));
+    await waitFor(() => expect(held).toHaveLength(2));
+    holding = false;
+    await act(async () => {
+      held[0]!.answer();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('tags-blocks-count')).toHaveTextContent('Showing 120 of 164 blocks');
+    });
+    await act(async () => {
+      held[1]!.fail(new Error('Brak połączenia'));
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Brak połączenia');
+
+    loadTagBlocks.mockClear();
+    refreshTags();
+    await waitFor(() => expect(loadTagBlocks).toHaveBeenCalledTimes(2));
+    await waitFor(() => {
+      expect(screen.getByTestId('tags-blocks-count')).toHaveTextContent('Showing 120 of 164 blocks');
+    });
+  });
 });

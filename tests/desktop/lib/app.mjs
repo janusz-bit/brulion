@@ -205,9 +205,9 @@ export class App {
    * Starts the app with `profile` and waits until its window answers and is idle — its notebook
    * loaded: the page drops the shell's `open` and `navigate` before that. On Linux this refuses
    * to run outside scripts/desktop-test.sh: the window would open on the user's own screen and
-   * the app would talk to their session.
+   * the app would talk to their session. `locked`: the app starts at its lock screen (App Lock).
    */
-  static async start(profile, args = [], { answersWithin = 60_000 } = {}) {
+  static async start(profile, args = [], { answersWithin = 60_000, locked = false } = {}) {
     if (process.platform === 'linux' && process.env.BRULION_E2E_DISPLAY !== process.env.DISPLAY) {
       throw new Error('Run these tests through scripts/desktop-test.sh (a display of their own)');
     }
@@ -254,6 +254,10 @@ export class App {
       app = new App(profile, child, control, output);
       // The page is up once `state` holds what the window shows …
       await until(async () => (await app.state()).window, 'the window answers', answersWithin);
+      if (locked) {
+        // A locked app tells its `state` and takes `quit`, nothing else.
+        return app;
+      }
       // … and acts on what it is told once it has loaded its notebook, which `idle` waits for: an
       // `open` sent before that is answered by the shell but dropped by the page, which stays on
       // the journal (on Windows the window can answer before the page is ready).
@@ -539,7 +543,7 @@ export function useApp({ after, afterEach }, { setup = false, env = {} } = {}) {
   return {
     app: start,
     profile: () => profile,
-    async restart(args = []) {
+    async restart(args = [], options = {}) {
       const before = await start();
       let stopErr = null;
       try {
@@ -549,7 +553,7 @@ export function useApp({ after, afterEach }, { setup = false, env = {} } = {}) {
       }
       // Until the new one is up there is none: a start that fails is what the next test gets too.
       app = undefined;
-      starting = App.start(profile, args);
+      starting = App.start(profile, args, options);
       app = await starting;
       if (stopErr) {
         throw stopErr;
