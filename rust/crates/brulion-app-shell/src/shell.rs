@@ -1420,6 +1420,11 @@ impl AppShell {
             .collect()
     }
 
+    /// Whether App Lock is engaged: nothing of the notebook may be read, run or changed.
+    pub fn is_locked(&self) -> bool {
+        self.security.is_locked()
+    }
+
     /// Whether the extension `id` of `extensions.list` is switched on for the open notebook.
     pub fn is_extension_enabled(&self, id: &str) -> bool {
         is_extension_enabled_for_vault(
@@ -8059,11 +8064,24 @@ impl AppShell {
             .ok_or_else(RpcError::vault_not_open)?;
         let lang = self.settings.language;
         let now_ms = self.clock.now_utc_ms();
+        // From here on by its id in `extensions.list`: what is approved is what is switched on.
+        let mut params = params.clone();
+        let mut title = params.id.clone();
+        if let Some((id, name)) = crate::extensions_m9b::resolve_extension(
+            self.fs.as_ref(),
+            &root,
+            self.open.as_ref().map(|o| &o.index),
+            &params,
+            lang,
+        )? {
+            title = one_line_label(&name, &id);
+            params.id = id;
+        }
         let approved = crate::extensions_m9b::extensions_approve_version(
             self.fs.as_ref(),
             &root,
             self.open.as_ref().map(|o| &o.index),
-            params,
+            &params,
             lang,
             now_ms,
         )?;
@@ -8074,22 +8092,12 @@ impl AppShell {
             return Ok(approved);
         }
 
-        let title = one_line_label(
-            &crate::extensions_m9b::extension_title(
-                self.fs.as_ref(),
-                &root,
-                self.open.as_ref().map(|o| &o.index),
-                params,
-                lang,
-            ),
-            &params.id,
-        );
         // The version that was shown, and no other: what is on disk now is compared once more.
         let still_approved = crate::extensions_m9b::is_version_on_disk(
             self.fs.as_ref(),
             &root,
             self.open.as_ref().map(|o| &o.index),
-            params,
+            &params,
             lang,
         );
         let switched = if still_approved {

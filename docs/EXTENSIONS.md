@@ -1449,10 +1449,12 @@ when there are some); the AI chat shows them, collapsed, while the answer is wri
 In the desktop and Android apps the question goes to the provider of Settings → AI
 (`src-tauri/src/extensions_ai.rs`) without holding up the app or another extension; the toast
 "… is still working…" shows while a command waits. The request ends with the call it belongs to:
-when the extension is switched off, unloaded or changed, when another notebook is opened, or after
-5 minutes. The script gets the provider's words, never its key: a key that a server repeats in an
-answer or an error is taken out. Without a provider the error is "brulion.ai: no AI provider is set
-up (Settings → AI)". Pictures (`images`, below) are not sent by these apps yet: such a request is an
+when the app is locked, when the extension is switched off, unloaded or changed, when another
+notebook is opened, or after 5 minutes. The script gets the provider's words, never its key or its
+address: what a server repeats of them in an answer or an error is replaced by "•••". Without a
+provider the error is "brulion.ai: no AI provider is set up (Settings → AI)"; with settings no
+request can be made with (a wrong address, a model whose file is gone) it is "brulion.ai: the AI
+provider cannot be used (Settings → AI)", and the reason is in the app's log. Pictures (`images`, below) are not sent by these apps yet: such a request is an
 error ("pictures cannot be sent from here"). The browser edition and `brulion-cli` ask no model;
 there the call is an error too.
 
@@ -2599,7 +2601,8 @@ Emacs `config.org`). The page's properties (docs/SYNTAX.md §13), in English or 
   sync arrived), nothing is approved, the dialog says so and shows the new version only on "Show
   the new version". The button also switches the extension on: `extensions.approveVersion` with
   `enable` compares the hash of what was shown with the file again at that moment, and says which
-  of the two steps failed. In the browser edition, which cannot run Luau, the dialog shows the code
+  of the two steps failed. The file is the one the extension's id names; a request whose `path` is
+  another one, or leads out of the notebook, is refused. In the browser edition, which cannot run Luau, the dialog shows the code
   without the button. The code approved last of each extension is kept for that comparison
   (`extensions/approvedCode/<id>`: its hash, permissions and code, up to 512 KB; longer code keeps
   its hash and shows whole the next time). Code written on this device stays approved: when
@@ -2724,7 +2727,8 @@ result in a screenshot, and go on. It reaches the app through the remote control
   The Extensions page shows live code as rows of their own ("Live", who sent it, Remove instead of a
   switch: there is nothing in the notebook to switch on or to approve) and follows `load`, `unload`
   and `reload` while it is open; a page or built-in that live code shadows keeps its row, with the
-  same mark and button.
+  same mark and button. Code loaded again under the same name has the permissions of that `load`,
+  and ends the calls of the code before it that wait for a model.
 
 ## The Luau console
 
@@ -2792,7 +2796,7 @@ Home:7
 | `brulion.settings` | 32 settings, a text of 4000 characters, 64 KB of values per extension (on this device) |
 | `brulion.require` | 16 pages deep; only extension pages approved and on here; a cycle is an error |
 | `ctx.selection` | 200 000 characters |
-| `brulion.ai` | 200 000 characters and 8 pictures a request, 64 tools, 5 minutes an answer (8 MB at most); 64 requests of one command or action, 4 of one extension waiting at a time; on the device also the model's context (a longer request is cut) and 2 048 tokens an answer |
+| `brulion.ai` | 200 000 characters and 8 pictures a request, 64 tools, 5 minutes an answer (8 MB at most); 64 requests of one command or action (its questions to the user start no new count), 4 of one extension waiting at a time; on the device also the model's context (a longer request is cut) and 2 048 tokens an answer |
 | Hooks | 256 in all; three failures in a row take one off; hooks answering hooks end after four rounds; 200 `"task"` events of one burst |
 | Values crossing | 64 levels of nesting |
 | `brulion.app` | an item's label 100 characters (one line), tooltip 300, `insert` 20 000; 16 items of one extension in a slot, 64 in all (the bottom navigation 2 in all, the keyboard's toolbar and the share dialogs 4 of one extension, 8 in all); 200 theme tokens per extension; a toast's text 300 characters (cut) |

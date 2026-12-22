@@ -588,6 +588,7 @@ impl ExtensionRuntimeState {
                     .cloned(),
             );
             out.live.clone_from(&host_ov.live);
+            out.replaced.clone_from(&host_ov.replaced);
         }
 
         out

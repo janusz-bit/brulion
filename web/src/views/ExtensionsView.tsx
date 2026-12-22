@@ -82,6 +82,7 @@ export function ExtensionsView() {
   const { t, tp } = useI18n();
   const extensions = useAppStore((s) => s.extensions);
   const extensionsRevision = useAppStore((s) => s.extensionsRevision);
+  const locked = useAppStore((s) => s.lockStatus.locked);
   const toggleExtension = useAppStore((s) => s.toggleExtension);
   const runExtensionCommand = useAppStore((s) => s.runExtensionCommand);
   const language = useAppStore((s) => s.language);
@@ -227,7 +228,8 @@ export function ExtensionsView() {
   }, [buildSandboxVmList]);
 
   useEffect(() => {
-    if (!isTauriRuntime()) return;
+    // (Locked, the VM answers nothing: the list stays, and is asked for after the unlock.)
+    if (!isTauriRuntime() || locked) return;
     const ticket = vmRequests.begin();
     setVmLoading(true);
     void extVmList(language)
@@ -250,7 +252,15 @@ export function ExtensionsView() {
           setVmLoading(false);
         }
       });
-  }, [extensionsRevision, extensionsSignature, language, pushToast, vaultPath, vmRequests]);
+  }, [
+    extensionsRevision,
+    extensionsSignature,
+    language,
+    locked,
+    pushToast,
+    vaultPath,
+    vmRequests,
+  ]);
 
   const vmById = useMemo(() => {
     const map = new Map<string, ExtensionRuntimeDto>();
@@ -1095,9 +1105,10 @@ export function ExtensionsView() {
                 const vmViews = vmExt?.views ?? [];
                 const vmErrors = vmExt?.errors ?? [];
                 const loadedForRun = 'loadedForRun' in ext && ext.loadedForRun;
-                // The commands of a page's Luau only the VM knows.
+                // The commands of a page's Luau, and of live code in whatever place it runs, only
+                // the VM knows.
                 const commands =
-                  isLuauOfNotebook(ext.id) || (loadedForRun && vmExt)
+                  isLuauOfNotebook(ext.id) || vmExt?.live !== undefined
                     ? (vmExt?.commands ?? []).map((c) => ({ id: c.id, title: c.label }))
                     : ext.commands;
                 return (

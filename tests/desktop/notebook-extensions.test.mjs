@@ -186,7 +186,7 @@ test('its commands and views are in the palette, with its name, and run from the
   assert.deepEqual(from(await paletteFor(app, 'żółw'), 'Żółw'), []);
   await closePalette(app);
   await app.click({ objectName: 'extensions-restricted-mode-toggle' });
-  await app.waitFor({ objectName: 'extensions-restricted-hint', gone: true }, 10_000);
+  await app.waitFor({ objectName: 'extensions-restricted-hint', gone: true });
 
   await app.writeNote('Staw.md', '- woda\n');
   await app.control.call('open', { ref: 'Staw' });
@@ -330,7 +330,7 @@ test('the open Extensions page follows app load and app unload', async () => {
   await app.control.call('load', load);
   await app.waitFor({ text: 'Licznik na żywo', exact: true }, 20_000);
   assert.equal(await switchOf(app, 'Licznik na żywo'), null, 'no switch that cannot work');
-  await app.waitFor({ objectName: 'ext-live-remove-licznik-live' }, 10_000);
+  await app.waitFor({ objectName: 'ext-live-remove-licznik-live' });
 
   // Its command is on offer, and runs.
   const offered = await paletteFor(app, 'policz na żywo');
@@ -378,7 +378,7 @@ test('a built-in card offers commands its plugin has', async () => {
     );
     if (await app.exists({ objectName: 'ext-question' })) {
       await app.key('Escape');
-      await app.waitFor({ objectName: 'ext-question', gone: true }, 10_000);
+      await app.waitFor({ objectName: 'ext-question', gone: true });
     }
   }
   assert.ok(!said.some((text) => /no command|not found/i.test(text ?? '')), JSON.stringify(said));

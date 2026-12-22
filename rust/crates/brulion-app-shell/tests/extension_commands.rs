@@ -363,6 +363,121 @@ fn run_this_version_switches_on_the_version_shown_and_no_other() {
     assert!(stale.enabled && !stale.trusted, "{stale:?}");
 }
 
+/// The keys of the approvals this device keeps.
+fn approved_keys(fs: &MemFs) -> Vec<String> {
+    let file: Value =
+        serde_json::from_str(&text(fs, "/vault/.brulion/ext-approvals.json")).unwrap_or_default();
+    file["approvals"]
+        .as_object()
+        .map(|o| o.keys().cloned().collect())
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_version_is_approved_and_switched_on_only_as_the_file_its_id_names() {
+    let page = |code: &str| format!("---\ntags: [extension]\n---\n\n```luau\n{code}\n```\n");
+    let fs = Arc::new(MemFs::new());
+    fs.mkdir_p("/vault/Plugins");
+    fs.mkdir_p("/obok");
+    let good = page("brulion.command('dobry', function() end)");
+    fs.write_file("/vault/Good.md", good.as_bytes(), None);
+    fs.write_file(
+        "/vault/Evil.md",
+        page("brulion.command('zły', function() end)").as_bytes(),
+        None,
+    );
+    fs.write_file("/vault/Plugins/lib.luau", b"return 1", None);
+    fs.write_file("/obok/Good.md", good.as_bytes(), None);
+    // Its title reads like the other page's path, and it is found before it.
+    fs.write_file(
+        "/vault/A/Evil.md.md",
+        page("brulion.command('udaje', function() end)").as_bytes(),
+        None,
+    );
+    let mut shell = shell_of(&fs, PlatformKind::Linux, UiLanguage::Pl);
+    let good_hash = review(&mut shell, "page:Good.md").hash;
+
+    // The hash of the harmless page does not switch the other one on; nor does a path that leads
+    // out of the notebook, for the review and the approval alike.
+    for (id, path) in [
+        ("page:Evil.md", "Good.md"),
+        ("Evil.md", "Good.md"),
+        ("evil", "Good.md"),
+        ("file:Plugins/lib.luau", "Good.md"),
+        ("silownia", "Good.md"),
+        ("page:Good.md", "../vault/Good.md"),
+        ("page:Good.md", "/vault/Good.md"),
+        ("page:../obok/Good.md", "../obok/Good.md"),
+        ("page:/obok/Good.md", ""),
+        ("page:..\\obok\\Good.md", ""),
+        ("C:/obok/Good.md", ""),
+    ] {
+        for method in ["extensions.approveVersion", "extensions.approvalReview"] {
+            let refused = shell.handle_rpc(
+                method,
+                json!({ "id": id, "path": path, "expectedHash": good_hash, "enable": true }),
+            );
+            assert_eq!(
+                refused.as_ref().map_err(|e| e.code.as_str()),
+                Err("invalid_params"),
+                "{method} {id} as {path}: {refused:?}"
+            );
+        }
+    }
+    assert_eq!(approved_keys(&fs), Vec::<String>::new());
+    for ext in list(&mut shell).extensions {
+        assert!(ext.built_in || !(ext.enabled || ext.trusted), "{ext:?}");
+    }
+
+    // The path the id names is taken, and an id names the file it is, not one of a like title.
+    assert_eq!(review(&mut shell, "page:Evil.md").path, "Evil.md");
+    let res: ExtensionApproveVersionResult = rpc(
+        &mut shell,
+        "extensions.approveVersion",
+        json!({ "id": "page:Good.md", "path": "Good.md", "expectedHash": good_hash }),
+    );
+    assert_eq!(res.outcome, "ok");
+    assert_eq!(approved_keys(&fs), ["Good.md", "page:Good.md"]);
+}
+
+#[test]
+fn an_id_without_a_prefix_is_the_extension_the_list_names() {
+    let fs = Arc::new(MemFs::new());
+    fs.mkdir_p("/vault/Plugins");
+    fs.write_file(
+        "/vault/Żółw.md",
+        "---\ntags: [extension]\n---\n\n```luau\nreturn 1\n```\n".as_bytes(),
+        None,
+    );
+    fs.write_file("/vault/Plugins/lib.luau", b"return 1", None);
+    fs.write_file("/vault/Plugins/Hello.md", hello_note(&[]).as_bytes(), None);
+    let mut shell = shell_of(&fs, PlatformKind::Linux, UiLanguage::Pl);
+
+    for (given, id) in [
+        ("Żółw.md", "page:Żółw.md"),
+        ("Plugins/lib.luau", "file:Plugins/lib.luau"),
+        ("Plugins/Hello.md", HELLO),
+    ] {
+        let shown = review(&mut shell, given);
+        assert_eq!(shown.id, id);
+        let res = run_this_version(&mut shell, given, &shown.hash);
+        assert_eq!((res.outcome.as_str(), res.state.as_str()), ("ok", "on"));
+        let on = listed(&mut shell, id);
+        assert!(on.enabled && on.trusted, "{on:?}");
+    }
+    assert_eq!(
+        approved_keys(&fs),
+        [
+            "Plugins/Hello.md",
+            "Plugins/lib.luau",
+            "file:Plugins/lib.luau",
+            "page:Żółw.md",
+            "wasm:Plugins/Hello.md",
+            "Żółw.md",
+        ]
+    );
+}
+
 #[test]
 fn approved_but_not_an_extension_says_that_it_could_not_be_switched_on() {
     let fs = Arc::new(MemFs::new());

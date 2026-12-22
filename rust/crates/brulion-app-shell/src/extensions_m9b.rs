@@ -650,12 +650,12 @@ struct PersistedApprovalsFile {
 
 fn find_extension_note_path(index: Option<&VaultIndex>, id: &str) -> Option<String> {
     let idx = index?;
+    if idx.note(id).is_some() {
+        return Some(id.to_owned());
+    }
     let wanted = normalize_macro_slug(id);
     for path in idx.paths().iter() {
         let path_str: &str = path.as_ref();
-        if path_str == id {
-            return Some(path_str.to_owned());
-        }
         let stem = paths::page_title(path_str);
         if normalize_macro_slug(stem) == wanted {
             return Some(path_str.to_owned());
@@ -664,6 +664,40 @@ fn find_extension_note_path(index: Option<&VaultIndex>, id: &str) -> Option<Stri
     None
 }
 
+/// The kinds of the notebook's own extensions, as the ids of `extensions.list` begin.
+const NOTEBOOK_ID_PREFIXES: [&str; 3] = ["wasm:", "page:", "file:"];
+
+/// Refuses a path that is no path inside the notebook.
+fn check_path_in_notebook(path: &str) -> Result<(), RpcError> {
+    let unified = path.trim().replace('\\', "/");
+    let mut chars = unified.chars();
+    let drive = chars.next().is_some_and(|c| c.is_ascii_alphabetic()) && chars.next() == Some(':');
+    if drive || unified.starts_with('/') || unified.split('/').any(|part| part.trim() == "..") {
+        return Err(RpcError::invalid_params(format!(
+            "The path of an extension must be inside the notebook: {path}"
+        )));
+    }
+    Ok(())
+}
+
+/// The id `extensions.list` gives the notebook's own code at `path`.
+fn listed_id(index: Option<&VaultIndex>, path: &str) -> String {
+    if path.to_ascii_lowercase().ends_with(".luau") {
+        return format!("file:{path}");
+    }
+    let is_plugin = index.is_some_and(|idx| {
+        idx.note(path).is_some_and(|note| {
+            let content = idx.content(path);
+            is_wasm_plugin_page(path, note, content.as_deref().unwrap_or(""))
+        })
+    });
+    format!("{}:{path}", if is_plugin { "wasm" } else { "page" })
+}
+
+/// Finds the extension `id` names: `(its id in extensions.list, its path, title, current source,
+/// the built-in's own source or "")`; `None` when there is none. `path_hint` is what the caller
+/// believes its path is: one that is not the path of `id`, or that leads out of the notebook, is
+/// an error, so that nobody is shown (or approves) one file under the name of another.
 fn read_extension_source_and_meta(
     fs: &dyn VaultFs,
     vault_root: Option<&str>,
@@ -671,11 +705,28 @@ fn read_extension_source_and_meta(
     id: &str,
     path_hint: Option<&str>,
     lang: UiLanguage,
-) -> Option<(String, String, String, String, String)> {
-    // Returns (resolved_id, resolved_path, title, current_source, builtin_source_or_empty)
+) -> Result<Option<(String, String, String, String, String)>, RpcError> {
+    let id = id.trim();
+    let path_hint = path_hint.map(str::trim).filter(|s| !s.is_empty());
+    let prefix = NOTEBOOK_ID_PREFIXES
+        .into_iter()
+        .find(|prefix| id.starts_with(prefix));
+    let named = prefix.map_or(id, |prefix| &id[prefix.len()..]);
+    check_path_in_notebook(named)?;
+    if let Some(hint) = path_hint {
+        check_path_in_notebook(hint)?;
+    }
+    let check_hint = |path: &str| match path_hint {
+        Some(hint) if hint != path => Err(RpcError::invalid_params(format!(
+            "\"{hint}\" is not the path of the extension \"{id}\""
+        ))),
+        _ => Ok(()),
+    };
+
     let builtin = builtin_extension(id);
     if !builtin.id.is_empty() {
         let override_rel = format!("{EXTENSIONS_OVERRIDE_DIR}/{}.luau", builtin.id);
+        check_hint(&override_rel)?;
         let override_src = vault_root.and_then(|root| {
             let full = format!("{}/{}", root.trim_end_matches('/'), override_rel);
             fs.read(&full, 2 * 1024 * 1024)
@@ -686,35 +737,41 @@ fn read_extension_source_and_meta(
         let title = builtin_extension_title(&builtin.id, lang);
         let default_src = builtin.embedded_source.unwrap_or_default().to_owned();
         let src = override_src.unwrap_or_else(|| default_src.clone());
-        return Some((builtin.id.to_owned(), override_rel, title, src, default_src));
+        return Ok(Some((
+            builtin.id.to_owned(),
+            override_rel,
+            title,
+            src,
+            default_src,
+        )));
     }
 
-    let stripped_id = id
-        .trim()
-        .strip_prefix("wasm:")
-        .or_else(|| id.trim().strip_prefix("page:"))
-        .or_else(|| id.trim().strip_prefix("file:"))
-        .unwrap_or_else(|| id.trim());
-    let resolved_path = path_hint
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .or_else(|| find_extension_note_path(index, stripped_id))
-        .or_else(|| {
-            let root = vault_root?;
-            let full = format!("{}/{}", root.trim_end_matches('/'), stripped_id);
-            fs.metadata(&full).is_some().then(|| stripped_id.to_owned())
-        })?;
-    let root = vault_root?;
-    let full = format!("{}/{}", root.trim_end_matches('/'), resolved_path);
+    let Some(root) = vault_root.map(|root| root.trim_end_matches('/')) else {
+        return Ok(None);
+    };
+    // The file of that very name first, then a note by its title.
+    let is_file = fs
+        .metadata(&format!("{root}/{named}"))
+        .is_some_and(|meta| meta.is_file());
+    let Some(path) = is_file
+        .then(|| named.to_owned())
+        .or_else(|| find_extension_note_path(index, named))
+    else {
+        return Ok(None);
+    };
+    check_hint(&path)?;
     let src = fs
-        .read(&full, 16 * 1024 * 1024)
+        .read(&format!("{root}/{path}"), 16 * 1024 * 1024)
         .ok()
         .flatten()
         .and_then(|b| String::from_utf8(b).ok())
         .unwrap_or_default();
-    let title = paths::page_title(&resolved_path).to_owned();
-    Some((id.to_owned(), resolved_path, title, src, String::new()))
+    let title = paths::page_title(&path).to_owned();
+    let id = prefix.map_or_else(
+        || listed_id(index, &path),
+        |prefix| format!("{prefix}{path}"),
+    );
+    Ok(Some((id, path, title, src, String::new())))
 }
 
 fn normalize_permission_token(raw: &str) -> Option<&'static str> {
@@ -1103,7 +1160,7 @@ pub fn extensions_approval_review(
             &params.id,
             params.path.as_deref(),
             lang,
-        )
+        )?
     else {
         return Err(RpcError::new(
             "not_found",
@@ -1180,7 +1237,7 @@ pub fn extensions_approve_version(
             &params.id,
             params.path.as_deref(),
             lang,
-        )
+        )?
     else {
         return Ok(ExtensionApproveVersionResult {
             outcome: "not_found".into(),
@@ -1236,24 +1293,24 @@ pub fn extensions_approve_version(
     })
 }
 
-/// The title `extensions.approvalReview` gives the extension `id`; the id itself when it is not
-/// found.
-pub(crate) fn extension_title(
+/// The extension `params` names: its id in `extensions.list` and its title; `None` when there is
+/// none.
+pub(crate) fn resolve_extension(
     fs: &dyn VaultFs,
     vault_root: &str,
     index: Option<&VaultIndex>,
     params: &ExtensionApproveVersionParams,
     lang: UiLanguage,
-) -> String {
-    read_extension_source_and_meta(
+) -> Result<Option<(String, String)>, RpcError> {
+    let found = read_extension_source_and_meta(
         fs,
         Some(vault_root),
         index,
         &params.id,
         params.path.as_deref(),
         lang,
-    )
-    .map_or_else(|| params.id.clone(), |(_, _, title, _, _)| title)
+    )?;
+    Ok(found.map(|(id, _, title, _, _)| (id, title)))
 }
 
 /// Whether the extension's files on disk are, right now, the version of `expectedHash`.
@@ -1264,7 +1321,7 @@ pub(crate) fn is_version_on_disk(
     params: &ExtensionApproveVersionParams,
     lang: UiLanguage,
 ) -> bool {
-    let Some((_, path, _, source, _)) = read_extension_source_and_meta(
+    let Ok(Some((_, path, _, source, _))) = read_extension_source_and_meta(
         fs,
         Some(vault_root),
         index,

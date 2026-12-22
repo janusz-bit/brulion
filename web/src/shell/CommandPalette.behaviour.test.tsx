@@ -70,6 +70,7 @@ function overlayOf(parts: Partial<ExtensionAppOverlayDto> = {}): ExtensionAppOve
     destinations: [],
     inputRules: [],
     live: [],
+    replaced: [],
     revision: 1,
     tagStyles: [],
     themeVars: {},
@@ -425,6 +426,10 @@ describe('Command palette: executeOption routing', () => {
         expect.stringMatching(/Start a workout.*Extension: Hello Gym/),
       ]);
       expect(offered(state)).toHaveLength(3);
+      // A page that took the gym's place is the notebook's own code, too.
+      const replaced = { ...state, extensionOverlay: { ...overlay, replaced: ['silownia'] } };
+      expect(offered({ ...replaced, restrictedMode: true })).toEqual([]);
+      expect(offered(replaced)).toHaveLength(3);
     });
 
     it('offers what was loaded for this run of the app, which no list switches on', () => {

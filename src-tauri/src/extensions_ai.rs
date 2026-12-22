@@ -5,12 +5,14 @@
 //! What crosses here is untrusted on both sides. The request is a script's: it was checked and
 //! limited by `brulion_ai::request_from` before a ticket was made for it, and it can choose
 //! neither the provider nor the address. The answer is a server's: its size is limited by
-//! `execute_ai_http_call`, and the API key is taken out of it should a server echo it, so that no
-//! key reaches a script (or, through its messages, a note or the log).
+//! `execute_ai_http_call`, and the API key and the provider's address are taken out of it should
+//! a server echo them, so that neither reaches a script (or, through its messages, a note or the
+//! log).
 //!
-//! A request ends with the call it belongs to: when the extension is switched off, unloaded or
-//! loaded in another version, when another notebook is opened, or after [`MODEL_TIME`]. Dropping
-//! the request's future closes its connection; the app's end ends it like every other task.
+//! A request ends with the call it belongs to: when the app is locked, when the extension is
+//! switched off, unloaded or loaded in another version, when another notebook is opened, or after
+//! [`MODEL_TIME`]. Dropping the request's future closes its connection; the app's end ends it
+//! like every other task.
 
 #![forbid(unsafe_code)]
 
@@ -19,6 +21,7 @@ use std::time::Duration;
 
 use brulion_extensions::{Variant, VariantMap, vtext};
 use tauri::{AppHandle, Manager, Runtime};
+use tauri_plugin_http::reqwest;
 use tokio::sync::oneshot;
 
 use crate::ai::{execute_ai_http_call, resolve_provider_settings};
@@ -32,9 +35,13 @@ pub(crate) const MODEL_TIME: Duration = Duration::from_millis(brulion_ai::TIMEOU
 /// How often a waiting request looks whether its extension may still run.
 const CHECK_EVERY: Duration = Duration::from_millis(400);
 
-/// Keys shorter than this are placeholders of local servers ("none", "x"): taking them out of an
-/// answer would only spoil it.
+/// Keys (and names in an address) shorter than this are placeholders of local servers ("none",
+/// "x"): taking them out of an answer would only spoil it.
 const SHORTEST_KEY: usize = 6;
+
+/// What a script is told when no request can be made with the settings. The reason may name files
+/// of this device or the provider's address: it goes to the app's log.
+const UNUSABLE: &str = "the AI provider cannot be used (Settings → AI)";
 
 /// A `brulion.ai` call of the VM that waits for its answer.
 #[derive(Debug)]
@@ -110,13 +117,27 @@ async fn ask_provider<R: Runtime>(
     if config.provider == AiProviderKind::None {
         return refusal("no AI provider is set up (Settings → AI)");
     }
+    let unusable = |why: &str, secrets: &[String]| {
+        log::warn!(
+            "brulion.ai: no request can be made: {}",
+            without(why, secrets)
+        );
+        refusal(UNUSABLE)
+    };
     let settings = match resolve_provider_settings(app, &config).await {
         Ok(settings) => settings,
-        Err(why) => return without_key(refusal(&why), &config.api_key),
+        Err(why) => {
+            return unusable(&why, &secrets_of(&config.api_key, &config.base_url, true));
+        }
     };
     let call = match brulion_ai::http_request(&settings, request, false) {
         Ok(call) => call,
-        Err(why) => return without_key(refusal(&why), &settings.api_key),
+        Err(why) => {
+            return unusable(
+                &why,
+                &secrets_of(&settings.api_key, &settings.base_url, true),
+            );
+        }
     };
     let time_ms = u64::try_from(time.as_millis())
         .unwrap_or(u64::MAX)
@@ -126,35 +147,68 @@ async fn ask_provider<R: Runtime>(
         return refusal(&no_answer_within(time));
     }
     let reply = brulion_ai::read_reply(&settings, &response);
-    without_key(reply.to_variant(), &settings.api_key)
+    let secrets = secrets_of(&settings.api_key, &settings.base_url, !reply.ok);
+    without_secrets(reply.to_variant(), &secrets)
 }
 
-/// `answer` with the API key taken out of every text in it.
-fn without_key(answer: VariantMap, key: &str) -> VariantMap {
-    let key = key.trim();
-    if key.len() < SHORTEST_KEY {
-        return answer;
+/// What no script may learn of the provider: its key, its address and the name and password in
+/// it. In an error (`is_error`) also the bare host, which a model's answer may well be about.
+/// The longest first, so that none leaves a part of another behind.
+fn secrets_of(api_key: &str, base_url: &str, is_error: bool) -> Vec<String> {
+    let mut secrets = vec![api_key.trim().to_owned()];
+    let base_url = base_url.trim().trim_end_matches('/');
+    secrets.push(base_url.to_owned());
+    if let Ok(mut url) = reqwest::Url::parse(base_url) {
+        secrets.push(url.password().unwrap_or_default().to_owned());
+        secrets.push(url.username().to_owned());
+        let host = url.host_str().unwrap_or_default().to_owned();
+        let _ = url.set_username("");
+        let _ = url.set_password(None);
+        secrets.push(url.as_str().trim_end_matches('/').to_owned());
+        if is_error {
+            if let Some(port) = url.port() {
+                secrets.push(format!("{host}:{port}"));
+            }
+            secrets.push(host);
+        }
     }
+    secrets.retain(|secret| secret.chars().count() >= SHORTEST_KEY);
+    secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
+    secrets.dedup();
+    secrets
+}
+
+/// `text` with every one of `secrets` taken out.
+fn without(text: &str, secrets: &[String]) -> String {
+    secrets.iter().fold(text.to_owned(), |text, secret| {
+        text.replace(secret.as_str(), "•••")
+    })
+}
+
+/// `answer` with `secrets` taken out of every text and name in it.
+fn without_secrets(answer: VariantMap, secrets: &[String]) -> VariantMap {
     answer
         .into_iter()
-        .map(|(name, value)| (name, hide_in(value, key)))
+        .map(|(name, value)| (without(&name, secrets), hide_in(value, secrets)))
         .collect()
 }
 
-fn hide_in(value: Variant, key: &str) -> Variant {
+fn hide_in(value: Variant, secrets: &[String]) -> Variant {
     match value {
-        Variant::String(text) if text.contains(key) => Variant::String(text.replace(key, "•••")),
+        Variant::String(text) => Variant::String(without(&text, secrets)),
         Variant::StringList(list) => {
-            Variant::StringList(list.into_iter().map(|t| t.replace(key, "•••")).collect())
+            Variant::StringList(list.iter().map(|t| without(t, secrets)).collect())
         }
-        Variant::List(list) => Variant::List(list.into_iter().map(|v| hide_in(v, key)).collect()),
-        Variant::Map(map) => Variant::Map(without_key(map, key)),
+        Variant::List(list) => {
+            Variant::List(list.into_iter().map(|v| hide_in(v, secrets)).collect())
+        }
+        Variant::Map(map) => Variant::Map(without_secrets(map, secrets)),
         other => other,
     }
 }
 
-/// Ends once `extension` may not run any more in `notebook`: it was switched off, another
-/// notebook is open, or none. (An extension unloaded in the VM ends its call there, at once.)
+/// Ends once `extension` may not run any more in `notebook`: the app is locked, it was switched
+/// off, another notebook is open, or none. (An extension unloaded in the VM ends its call there, at once.)
 async fn until_withdrawn<R: Runtime>(app: &AppHandle<R>, notebook: &VmNotebook, extension: &str) {
     let mut tick = tokio::time::interval(CHECK_EVERY);
     loop {
@@ -174,7 +228,8 @@ fn may_run<R: Runtime>(app: &AppHandle<R>, notebook: &VmNotebook, extension: &st
         // async runtime.
         Err(TryLockError::WouldBlock) => return true,
     };
-    VmNotebook::of_backend(&backend).as_ref() == Some(notebook)
+    !backend.is_locked()
+        && VmNotebook::of_backend(&backend).as_ref() == Some(notebook)
         && (backend.is_extension_enabled(extension)
             || app
                 .try_state::<ExtensionsVmRuntime>()
@@ -198,7 +253,9 @@ mod tests {
 
     use crate::extensions_vm::tests::approve;
     use crate::extensions_vm::{
-        ExtCommandResultDto, ext_vm_answer_question, ext_vm_dispatch_action, run_command_within,
+        ExtCommandResultDto, LiveExtensionSnapshot, ext_vm_answer_question, ext_vm_dispatch_action,
+        ext_vm_eval_console, ext_vm_eval_macro, ext_vm_list, ext_vm_render_view,
+        run_command_within,
     };
 
     const KEY: &str = "sk-tajny-klucz-1234567890";
@@ -237,7 +294,11 @@ mod tests {
 
     impl ModelServer {
         fn start(reply: Reply) -> Self {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            Self::start_at(0, reply)
+        }
+
+        fn start_at(port: u16, reply: Reply) -> Self {
+            let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
             let server = Self {
                 url: format!("http://{}/v1", listener.local_addr().unwrap()),
                 requests: Arc::default(),
@@ -408,8 +469,19 @@ mod tests {
             command: &str,
             time: Duration,
         ) -> thread::JoinHandle<ExtCommandResultDto> {
+            let asking = self.start_by_id(&format!("page:{name}.md"), command, time);
+            thread::spawn(move || asking.join().unwrap().unwrap())
+        }
+
+        /// [`Self::start`] of the extension `id`, with what the window gets of it.
+        fn start_by_id(
+            &self,
+            id: &str,
+            command: &str,
+            time: Duration,
+        ) -> thread::JoinHandle<Result<ExtCommandResultDto, String>> {
             let app = self.app.handle().clone();
-            let (id, command) = (format!("page:{name}.md"), command.to_owned());
+            let (id, command) = (id.to_owned(), command.to_owned());
             thread::spawn(move || {
                 tauri::async_runtime::block_on(run_command_within(
                     &app,
@@ -419,8 +491,15 @@ mod tests {
                     None,
                     Some("Żółta strona".to_owned()),
                 ))
-                .unwrap()
             })
+        }
+
+        fn set_ai(&self, config: PersistedAiConfig) {
+            self.app
+                .state::<Mutex<AppBackend>>()
+                .lock()
+                .unwrap()
+                .set_ai_config_persisted(config);
         }
 
         fn run(&self, name: &str, command: &str) -> ExtCommandResultDto {
@@ -544,13 +623,17 @@ end)"#;
                 Variant::StringList(vec![KEY.to_owned()]),
             )]))]),
         );
-        let clean = format!("{:?}", without_key(answer.clone(), KEY));
+        answer.insert(format!("nagłówek {KEY}"), vtext("x"));
+        let clean = format!(
+            "{:?}",
+            without_secrets(answer.clone(), &secrets_of(KEY, "", false))
+        );
         assert!(
             !clean.contains(KEY) && clean.contains("klucz to •••."),
             "{clean}"
         );
         assert_eq!(
-            without_key(answer.clone(), "k"),
+            without_secrets(answer.clone(), &secrets_of("k", "", false)),
             answer,
             "a placeholder hides nothing"
         );
@@ -640,6 +723,211 @@ end)"#;
     }
 
     #[test]
+    fn a_locked_app_ends_the_request_and_runs_nothing_until_it_is_unlocked() {
+        let server = ModelServer::start(Reply::Later(completion("Zażółć")));
+        let code = format!(
+            "{ASKS}\nbrulion.view('main', function() return {{ brulion.ui.heading('Tajne') }} end, \
+             {{ nic = function() end }})\nbrulion.macro('m', function() return 'tajne' end)"
+        );
+        let stage = Stage::new(&[("Pytacz", "ai, write", code.as_str())], Some(&server));
+        let app = stage.app.handle();
+        // Loaded for this run: it has no switch and no approval that a lock could hide.
+        let notebook =
+            VmNotebook::of_backend(&app.state::<Mutex<AppBackend>>().lock().unwrap()).unwrap();
+        let loaded = app
+            .state::<ExtensionsVmRuntime>()
+            .load_live_blocking(
+                &notebook,
+                true,
+                LiveExtensionSnapshot {
+                    id: "na-zywo".to_owned(),
+                    title: "Na żywo".to_owned(),
+                    source: code.clone(),
+                    permissions: vec!["ai".to_owned(), "write".to_owned()],
+                    who: "test".to_owned(),
+                },
+            )
+            .unwrap();
+        assert!(loaded.result.ok, "{:?}", loaded.result.error);
+        stage.rpc("lock.configure", json!({ "newPassphrase": "4829" }));
+        let note = stage.root.join("Odpowiedź.md");
+        let refused = |what: &str, res: Result<String, String>| {
+            let why = res.expect_err(what);
+            assert!(why.starts_with("locked: "), "{what}: {why}");
+        };
+        let ids = ["page:Pytacz.md", "na-zywo"];
+
+        for (n, id) in ids.into_iter().enumerate() {
+            // Locked while the server holds the answer.
+            server.left.store(false, Ordering::SeqCst);
+            let asking = stage.start_by_id(id, "pytaj", LONG);
+            wait_until("the server is asked", || server.asked() == 2 * n + 1);
+            let locked = Instant::now();
+            stage.rpc("lock.lock", json!({}));
+            let ended = asking.join().unwrap().unwrap();
+            assert!(locked.elapsed() < LONG / 4, "{id}: it ends at once");
+            assert!(
+                ended.error.as_deref().is_some_and(|e| e.contains("locked")),
+                "{:?}",
+                ended.error
+            );
+            wait_until("the connection is closed", || {
+                server.left.load(Ordering::SeqCst)
+            });
+
+            // Locked: nothing runs, and nothing is told of the notebook.
+            use tauri::async_runtime::block_on;
+            let shown = |value: &dyn std::fmt::Debug| format!("{value:?}");
+            let s = str::to_owned;
+            refused(
+                "a view",
+                block_on(ext_vm_render_view(
+                    app.clone(),
+                    s(id),
+                    None,
+                    None,
+                    None,
+                    None,
+                ))
+                .map(|v| shown(&v)),
+            );
+            refused(
+                "an action",
+                block_on(ext_vm_dispatch_action(
+                    app.clone(),
+                    s(id),
+                    None,
+                    s("nic"),
+                    None,
+                    None,
+                ))
+                .map(|v| shown(&v)),
+            );
+            refused(
+                "a command",
+                stage
+                    .start_by_id(id, "pytaj", LONG)
+                    .join()
+                    .unwrap()
+                    .map(|v| shown(&v)),
+            );
+            refused(
+                "an answer",
+                block_on(ext_vm_answer_question(app.clone(), 1, None, None, None))
+                    .map(|v| shown(&v)),
+            );
+            refused(
+                "the console",
+                block_on(ext_vm_eval_console(
+                    app.clone(),
+                    s("return #brulion.pages()"),
+                    None,
+                ))
+                .map(|v| shown(&v)),
+            );
+            refused(
+                "a macro",
+                block_on(ext_vm_eval_macro(app.clone(), s(id), s("m"), None, None))
+                    .map(|v| shown(&v)),
+            );
+            refused(
+                "the list",
+                block_on(ext_vm_list(app.clone(), None)).map(|v| shown(&v)),
+            );
+            stage.rpc("lock.unlock", json!({ "passphrase": "4829" }));
+
+            // Locked in the very moment the answer comes: the script does not get it.
+            let asking = stage.start_by_id(id, "pytaj", LONG);
+            wait_until("the server is asked", || server.asked() == 2 * n + 2);
+            stage.rpc("lock.lock", json!({}));
+            server.release();
+            assert!(!asking.join().unwrap().unwrap().ok);
+            assert!(!note.exists(), "{id} wrote into a locked notebook");
+            server.released.store(false, Ordering::SeqCst);
+            stage.rpc("lock.unlock", json!({ "passphrase": "4829" }));
+        }
+
+        // Unlocked, everything is as before.
+        server.release();
+        for id in ids {
+            let done = stage
+                .start_by_id(id, "pytaj", LONG)
+                .join()
+                .unwrap()
+                .unwrap();
+            assert!(done.ok, "{id}: {:?}", done.error);
+            assert_eq!(fs::read_to_string(&note).unwrap(), "Zażółć\n");
+            fs::remove_file(&note).unwrap();
+            let view = tauri::async_runtime::block_on(ext_vm_render_view(
+                app.clone(),
+                id.to_owned(),
+                None,
+                None,
+                None,
+                None,
+            ))
+            .unwrap();
+            assert_eq!(view.title, "Tajne", "{:?}", view.error);
+        }
+    }
+
+    #[test]
+    fn neither_the_providers_address_nor_a_models_path_reaches_a_script() {
+        let caught = r#"brulion.command("pytaj", function()
+    local ok, why = pcall(brulion.ai, "Cześć")
+    return tostring(ok) .. ": " .. tostring(why)
+end)"#;
+        // A server (or a proxy before it) that repeats the address it was asked at.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let base = format!("http://zofia.k:sekret77@127.0.0.1:{port}/v1");
+        let body = json!({ "error": { "message": format!(
+            "zażółć: {base}/chat/completions, http://127.0.0.1:{port}/v1, zofia.k / sekret77"
+        ) } });
+        let server = ModelServer::start_at(port, Reply::With(502, body.to_string()));
+        let stage = Stage::new(&[("Łapie", "ai", caught)], None);
+        let config = PersistedAiConfig {
+            provider: AiProviderKind::Openai,
+            base_url: format!("{base}/"),
+            model: "model".to_owned(),
+            ..PersistedAiConfig::default()
+        };
+        stage.set_ai(config.clone());
+        let told = stage.run("Łapie", "pytaj").output;
+        assert_eq!(server.asked(), 1);
+        assert!(
+            told.contains("HTTP 502") && told.contains("zażółć: •••"),
+            "{told}"
+        );
+        for part in ["127.0.0.1", &port.to_string(), "zofia.k", "sekret77"] {
+            assert!(!told.contains(part), "{part} in {told}");
+        }
+
+        // Settings no request can be made with, and a model whose file is gone.
+        for unusable in [
+            PersistedAiConfig {
+                base_url: "ftp://zofia.k:sekret77@dom.example".to_owned(),
+                ..config.clone()
+            },
+            PersistedAiConfig {
+                provider: AiProviderKind::Local,
+                model: "/nie/ma/zofia.gguf".to_owned(),
+                base_url: String::new(),
+                ..config.clone()
+            },
+        ] {
+            stage.set_ai(unusable);
+            let told = stage.run("Łapie", "pytaj").output;
+            assert!(
+                told.ends_with("brulion.ai: the AI provider cannot be used (Settings → AI)"),
+                "{told}"
+            );
+        }
+        assert_eq!(server.asked(), 1);
+    }
+
+    #[test]
     fn an_action_goes_through_a_question_and_the_model_and_draws_its_view() {
         let server = ModelServer::start(Reply::With(200, completion("żółw")));
         let code = r#"local last = "nic"
@@ -691,6 +979,12 @@ end)
 brulion.command("bez pytania", function()
     while true do pcall(brulion.ai, {}) end
 end)
+brulion.command("z przerwami", function()
+    while true do
+        for _ = 1, 40 do pcall(brulion.ai, {}) end
+        brulion.ask("Dalej?")
+    end
+end)
 brulion.command("model", function()
     local m = brulion.aiModel()
     return m.provider .. " " .. m.model
@@ -699,6 +993,19 @@ brulion.command("za długie", function()
     return brulion.ai(string.rep("ż", 200001))
 end)"#;
         let stage = Stage::new(&[("Pętla", "ai", code)], Some(&server));
+        // A question to the user in between starts no new count.
+        let asked = stage.run("Pętla", "z przerwami").question.expect("asks");
+        let ended = tauri::async_runtime::block_on(ext_vm_answer_question(
+            stage.app.handle().clone(),
+            asked.serial,
+            Some(asked.is_wasm),
+            None,
+            Some(json!("tak")),
+        ))
+        .unwrap();
+        let why = ended.error.expect("an error");
+        assert!(why.contains("asked more than 64 times"), "{why}");
+
         for command in ["w kółko", "bez pytania"] {
             let ended = stage.run("Pętla", command);
             let why = ended.error.expect("an error");

@@ -184,6 +184,7 @@ describe('Swarm Shell, Extension Modularity, Overlay Stack & Nocny 2 Regressions
       ],
       commands: [],
       live: [],
+      replaced: [],
       contributions: [],
       themeVars: { '--brulion-accent': '#3b82f6' },
       inputRules: [],

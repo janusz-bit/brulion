@@ -81,7 +81,7 @@ use crate::backend::AppBackend;
 use crate::extensions_ai::{AiTicket, MODEL_TIME, model_answer, refusal};
 use crate::local_ai::{ModelKind, models_dir_for, resolve_local_model};
 use crate::paths::{AiProviderKind, PersistedAiConfig, normalize_root_str, validate_root};
-use crate::rpc::SHELL_EVENT;
+use crate::rpc::{RpcError, SHELL_EVENT};
 
 /// Hidden sandboxed extension environment used for interactive Luau Console evaluation.
 const CONSOLE_EXT_ID: &str = "*console*";
@@ -1649,8 +1649,9 @@ enum CallStep {
 }
 
 /// What a call ends with when it may not wait for the model any longer.
-const AI_CALL_ENDED: &str = "The request to the AI model ended: the extension was switched off \
-                             or changed, or another notebook was opened.";
+const AI_CALL_ENDED: &str = "The request to the AI model ended: the app was locked, the \
+                             extension was switched off or changed, or another notebook was \
+                             opened.";
 
 /// The result of a call whose extension is gone while it waited for the model.
 fn call_given_up(origin: &CallOrigin, extension: &str) -> CallDone {
@@ -1752,6 +1753,24 @@ struct LoadedExtensionMeta {
     runs_as: Option<String>,
     /// Its code was loaded for this run (`app load`): the id it was loaded by and who sent it.
     live: Option<(String, String)>,
+}
+
+impl LoadedExtensionMeta {
+    /// Whether `name` is its id or its other name: live code of that name takes its place.
+    fn is_named(&self, name: &str) -> bool {
+        self.id == name || (!self.alias.is_empty() && self.alias == name)
+    }
+}
+
+/// What tells one version of live code from another: its source and what it may do.
+fn live_key(source: &str, permissions: &[String]) -> String {
+    let mut permissions: Vec<&str> = permissions.iter().map(String::as_str).collect();
+    permissions.sort_unstable();
+    format!(
+        "live:{}:{}",
+        source_fingerprint(source),
+        permissions.join(",")
+    )
 }
 
 /// Code ready to be loaded into one of the two engines.
@@ -1952,8 +1971,9 @@ struct VmSession {
     /// Last successful rendered view per `(ext_id, view_id)` so a suspended WASM call can keep
     /// displaying its view without re-entering a parked `wasmi` store.
     last_rendered_views: HashMap<(String, String), ExtViewResultDto>,
-    /// The extension each live suspended call `(call_id, is_wasm)` belongs to.
-    suspended_meta: HashMap<(i64, bool), String>,
+    /// The extension each live suspended call `(call_id, is_wasm)` belongs to, and how often the
+    /// command asked the model before it.
+    suspended_meta: HashMap<(i64, bool), (String, u32)>,
     /// The calls that wait for the model, by the id of their [`AiTicket`].
     ai_calls: BTreeMap<u64, AiCall>,
     /// The switches of `extensions.list` (id → on), as the last request gave them.
@@ -3081,10 +3101,8 @@ impl VmSession {
             let ext = Extension::new(spec.id.clone(), spec.source.clone())
                 .permissions(spec.permissions.clone())
                 .named(spec.title.clone());
-            let key = format!("live:{}", source_fingerprint(&spec.source));
-            if let Some(existing) = out.iter_mut().find(|c| {
-                c.meta.id == spec.id || (!c.meta.alias.is_empty() && c.meta.alias == spec.id)
-            }) {
+            let key = live_key(&spec.source, &spec.permissions);
+            if let Some(existing) = out.iter_mut().find(|c| c.meta.is_named(&spec.id)) {
                 // It runs under the id of what it shadows, as the lists and the calls name it.
                 let ext = Extension {
                     id: existing.meta.id.clone(),
@@ -3129,7 +3147,7 @@ impl VmSession {
         self.engine.unload(id);
         self.last_view_params.retain(|(ext, _), _| ext != id);
         self.last_rendered_views.retain(|(ext, _), _| ext != id);
-        self.suspended_meta.retain(|_, ext| ext != id);
+        self.suspended_meta.retain(|_, (ext, _)| ext != id);
         self.ai_calls
             .retain(|_, waiting| waiting.call.extension != id);
     }
@@ -3270,10 +3288,29 @@ impl VmSession {
             });
         }
 
-        // The commands of what runs in the Luau engine (the shell knows the compiled plugins'
-        // own), and which extensions those are.
-        let commands = self.engine.commands();
-        for id in self.engine.extensions() {
+        // The built-ins that run a page's code or live code (their device's own edit is no such).
+        out.replaced = self
+            .meta
+            .iter()
+            .filter(|m| m.builtin && self.loaded.contains_key(&m.id))
+            .filter(|m| {
+                let path = m.path.as_deref();
+                m.live.is_some() || path.is_some_and(|p| !p.starts_with(EXT_OVERRIDE_DIR_REL))
+            })
+            .map(|m| m.id.clone())
+            .collect();
+
+        // The commands of what runs in the Luau engine or in a built-in's place (the shell knows
+        // the compiled plugins' own), and which extensions those are.
+        let commands = self.all_commands();
+        let mut told = self.engine.extensions();
+        told.extend(
+            out.replaced
+                .iter()
+                .filter(|id| !self.engine.is_loaded(id))
+                .cloned(),
+        );
+        for id in told {
             if id == CONSOLE_EXT_ID || !self.loaded.contains_key(&id) {
                 continue;
             }
@@ -3899,8 +3936,8 @@ impl VmSession {
     ) -> ExtActionResultDto {
         let ext_id = call.extension.as_str();
         let feedback = extract_action_feedback(result, &call.done.notices);
+        let question = self.build_suspended_question(result, &call);
         let open_page = feedback.open_page.or(call.done.open_page);
-        let question = self.build_suspended_question(ext_id, result, call.is_wasm);
         let action_error = if result.ok() || question.is_some() {
             None
         } else if result.error.is_empty() {
@@ -3958,7 +3995,7 @@ impl VmSession {
 
     fn finish_command(&mut self, result: CallResult, call: OpenCall) -> ExtCommandResultDto {
         let feedback = extract_action_feedback(&result, &call.done.notices);
-        let question = self.build_suspended_question(&call.extension, &result, call.is_wasm);
+        let question = self.build_suspended_question(&result, &call);
         let ok = result.ok() || question.is_some();
         let (output, value) = if result.ok() {
             (
@@ -4110,12 +4147,12 @@ impl VmSession {
             .collect();
     }
 
-    /// The id the live extension loaded as `live_id` runs under: its own, or the one of the page
-    /// or built-in it shadows.
+    /// The id code loaded as `live_id` runs under: the one of the page or built-in it shadows
+    /// ([`LoadedExtensionMeta::is_named`]), else its own.
     fn live_run_id(&self, live_id: &str) -> String {
         self.meta
             .iter()
-            .find(|m| m.live.as_ref().is_some_and(|(id, _)| id == live_id))
+            .find(|m| m.is_named(live_id))
             .map_or_else(|| live_id.to_owned(), |m| m.id.clone())
     }
 
@@ -4126,20 +4163,25 @@ impl VmSession {
         } else {
             spec.title.trim().to_owned()
         };
+        let run_id = self.live_run_id(&clean_id);
         let replaced = self.live_overrides.contains_key(&clean_id)
-            || self
-                .meta
-                .iter()
-                .any(|m| m.id == clean_id || (!m.alias.is_empty() && m.alias == clean_id));
+            || self.meta.iter().any(|m| m.is_named(&clean_id));
         let prev_live = self.live_overrides.get(&clean_id).cloned();
 
-        let ext = Extension::new(clean_id.clone(), spec.source.clone())
+        let ext = Extension::new(run_id.clone(), spec.source.clone())
             .permissions(spec.permissions.clone())
             .named(effective_title.clone());
         self.capture.borrow_mut().reset_call();
-        // Loading it again drops its calls that wait.
-        self.ai_calls
-            .retain(|_, waiting| waiting.call.extension != clean_id);
+        // The calls of the code it takes the place of are over.
+        let waiting: Vec<u64> = self
+            .ai_calls
+            .iter()
+            .filter(|(_, waiting)| waiting.call.extension == run_id)
+            .map(|(ticket, _)| *ticket)
+            .collect();
+        for ticket in waiting {
+            self.give_up_model(ticket);
+        }
         let res = self.engine.load(&ext);
 
         if !res.ok() {
@@ -4154,13 +4196,13 @@ impl VmSession {
                 .push("error", &err_msg, &clean_id);
             // Restore any previous working version so failed code is never kept.
             if let Some(prev) = &prev_live {
-                let prev_ext = Extension::new(prev.id.clone(), prev.source.clone())
+                let prev_ext = Extension::new(run_id, prev.source.clone())
                     .permissions(prev.permissions.clone())
                     .named(prev.title.clone());
                 let _ = self.engine.load(&prev_ext);
             } else {
-                self.loaded.remove(&clean_id);
-                self.failed.remove(&clean_id);
+                self.loaded.remove(&run_id);
+                self.failed.remove(&run_id);
                 self.inputs = None;
                 self.refresh_extensions(true);
             }
@@ -4189,8 +4231,8 @@ impl VmSession {
         }
 
         // Shadow any built-in WASM plugin of the same id while this live extension is loaded.
-        self.wasm_engine.unload(&clean_id);
-        let key = format!("live:{}", source_fingerprint(&spec.source));
+        self.wasm_engine.unload(&run_id);
+        let key = live_key(&spec.source, &spec.permissions);
         let who = if spec.who.trim().is_empty() {
             "agent".to_owned()
         } else {
@@ -4206,9 +4248,9 @@ impl VmSession {
                 who,
             },
         );
-        self.failed.remove(&clean_id);
+        self.failed.remove(&run_id);
         self.loaded.insert(
-            clean_id.clone(),
+            run_id.clone(),
             LoadedRecord {
                 key,
                 permissions: spec.permissions.clone(),
@@ -4219,7 +4261,6 @@ impl VmSession {
         self.refresh_extensions(true);
         self.sync_live_registry();
 
-        let run_id = self.live_run_id(&clean_id);
         let commands: Vec<String> = self
             .engine
             .commands()
@@ -4372,10 +4413,10 @@ impl VmSession {
     /// The question a suspended call asks the user; `None` for a call that asks none.
     fn build_suspended_question(
         &mut self,
-        ext_id: &str,
         result: &CallResult,
-        is_wasm: bool,
+        call: &OpenCall,
     ) -> Option<ExtSuspendedQuestionDto> {
+        let (ext_id, is_wasm) = (call.extension.as_str(), call.is_wasm);
         if result.status != Status::Suspended {
             return None;
         }
@@ -4441,7 +4482,7 @@ impl VmSession {
         };
 
         self.suspended_meta
-            .insert((result.call, is_wasm), ext_id.to_owned());
+            .insert((result.call, is_wasm), (ext_id.to_owned(), call.ai_rounds));
 
         Some(ExtSuspendedQuestionDto {
             serial: result.call,
@@ -4625,7 +4666,7 @@ impl VmSession {
                 ..ExtCommandResultDto::failed(started, String::new())
             })));
         }
-        let Some(extension) = owner else {
+        let Some((extension, ai_rounds)) = owner else {
             return CallStep::Done(CallDone::Command(Box::new(ExtCommandResultDto::failed(
                 started,
                 "Suspended call could not be resumed.".to_owned(),
@@ -4644,7 +4685,7 @@ impl VmSession {
                 started,
                 answers: GivenAnswers::default(),
                 done: CallCapture::default(),
-                ai_rounds: 0,
+                ai_rounds,
             },
         )
     }
@@ -5458,12 +5499,18 @@ fn enabled_map_of(backend: &mut AppBackend) -> EnabledMap {
     enabled_map
 }
 
+/// What a request to the VM needs of the app. Refused with the shell's `locked` while App Lock is
+/// engaged: every command of the window that runs code or tells of the notebook comes by here
+/// (the remote control refuses a locked app's requests itself).
 fn read_backend_context<R: Runtime>(
     app: &AppHandle<R>,
     requested_locale: Option<&str>,
-) -> BackendContextSnapshot {
+) -> Result<BackendContextSnapshot, String> {
     let state = app.state::<Mutex<AppBackend>>();
     let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+    if backend.is_locked() {
+        return Err(RpcError::locked("Unlock the app before running extensions.").to_string());
+    }
     let notebook = VmNotebook::of_backend(&backend);
 
     let settings_val = backend.dispatch("settings.get", JsonValue::Null).ok();
@@ -5487,12 +5534,12 @@ fn read_backend_context<R: Runtime>(
     app.state::<ExtensionsVmRuntime>()
         .set_ai_model(ai_model_info(app, &ai_config));
 
-    BackendContextSnapshot {
+    Ok(BackendContextSnapshot {
         notebook,
         locale,
         enabled_map,
         dark,
-    }
+    })
 }
 
 /// What `brulion.aiModel()` tells of the model of Settings → AI — no key, no address; empty
@@ -5586,7 +5633,7 @@ pub async fn ext_vm_list<R: Runtime>(
     locale: Option<String>,
 ) -> Result<ExtVmListDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let ctx = read_backend_context(&app, locale.as_deref());
+        let ctx = read_backend_context(&app, locale.as_deref())?;
         let runtime = app.state::<ExtensionsVmRuntime>();
         let (tx, rx) = mpsc::channel();
         runtime.send(WorkerCommand::List {
@@ -5618,7 +5665,7 @@ pub async fn ext_vm_render_view<R: Runtime>(
 ) -> Result<ExtViewResultDto, String> {
     let _ = theme;
     tauri::async_runtime::spawn_blocking(move || {
-        let ctx = read_backend_context(&app, locale.as_deref());
+        let ctx = read_backend_context(&app, locale.as_deref())?;
         let notebook = ctx
             .notebook
             .ok_or_else(|| "No active vault is open.".to_owned())?;
@@ -5737,7 +5784,7 @@ where
 {
     let app_for_work = app.clone();
     let (notebook, mut step) = tauri::async_runtime::spawn_blocking(move || {
-        let ctx = read_backend_context(&app_for_work, None);
+        let ctx = read_backend_context(&app_for_work, None)?;
         let notebook = ctx
             .notebook
             .clone()
@@ -5791,14 +5838,16 @@ where
 }
 
 /// Gives the VM the model's answer to the call `ticket` of `notebook`; `None` when that call is
-/// gone: another notebook is open, or the extension was unloaded.
+/// gone: the app is locked, another notebook is open, or the extension was unloaded.
 fn answer_model_in_vm<R: Runtime>(
     app: &AppHandle<R>,
     notebook: VmNotebook,
     ticket: u64,
     answer: VariantMap,
 ) -> Result<Option<CallStep>, String> {
-    let ctx = read_backend_context(app, None);
+    let Ok(ctx) = read_backend_context(app, None) else {
+        return Ok(None);
+    };
     if ctx.notebook.as_ref() != Some(&notebook) {
         return Ok(None);
     }
@@ -5997,7 +6046,7 @@ pub async fn ext_vm_eval_console<R: Runtime>(
 ) -> Result<ExtConsoleResultDto, String> {
     let app_for_work = app.clone();
     let (vault_root, result) = tauri::async_runtime::spawn_blocking(move || {
-        let ctx = read_backend_context(&app_for_work, None);
+        let ctx = read_backend_context(&app_for_work, None)?;
         let notebook = ctx
             .notebook
             .ok_or_else(|| "No active vault is open.".to_owned())?;
@@ -6034,7 +6083,7 @@ pub async fn ext_vm_eval_macro<R: Runtime>(
 ) -> Result<ExtMacroEvalResultDto, String> {
     let app_for_work = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let ctx = read_backend_context(&app_for_work, None);
+        let ctx = read_backend_context(&app_for_work, None)?;
         let notebook = ctx
             .notebook
             .ok_or_else(|| "No active vault is open.".to_owned())?;
@@ -6087,7 +6136,7 @@ pub async fn ext_vm_answer_question<R: Runtime>(
 #[tauri::command]
 pub async fn ext_vm_unload_live<R: Runtime>(app: AppHandle<R>, id: String) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let ctx = read_backend_context(&app, None);
+        let ctx = read_backend_context(&app, None)?;
         let notebook = ctx
             .notebook
             .ok_or_else(|| "No active vault is open.".to_owned())?;
@@ -6126,7 +6175,7 @@ pub async fn ext_vm_exercises_search<R: Runtime>(
     limit: Option<usize>,
 ) -> Result<GymExercisesResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let ctx = read_backend_context(&app, locale.as_deref());
+        let ctx = read_backend_context(&app, locale.as_deref())?;
         search_exercises_if_enabled(
             &ctx.enabled_map,
             query.as_deref(),
@@ -7543,6 +7592,138 @@ pub(crate) mod tests {
         assert!(session.unload_live_extension(page_id, false).0.unloaded);
         assert_eq!(ran(&mut session), "strona");
         assert!(listed(&session.list_dto(), page_id).live.is_none());
+    }
+
+    #[test]
+    fn live_code_loaded_again_over_a_page_takes_its_new_permissions_and_ends_its_calls() {
+        let dir = tempdir().expect("temp vault");
+        let rel = "Licznik słów.md";
+        let page_id = "page:Licznik słów.md";
+        fs::write(
+            dir.path().join(rel),
+            "---\ntags: [extension]\n---\n\n```luau\nbrulion.command('pytaj', function() return 'strona' end)\n```\n",
+        )
+        .expect("page");
+        approve(dir.path(), rel);
+        let mut session = VmSession::open_with(
+            &dir.path().to_string_lossy(),
+            "pl",
+            switches(&[(page_id, true)]),
+        )
+        .expect("session");
+        // By the page's name: it runs under the page's id.
+        let spec = |source: &str, permissions: &[&str]| LiveExtensionSnapshot {
+            id: "licznik-slow".to_owned(),
+            title: "Na żywo".to_owned(),
+            source: source.to_owned(),
+            permissions: permissions.iter().map(|p| (*p).to_owned()).collect(),
+            who: "Claude".to_owned(),
+        };
+        let asks = "brulion.command('pytaj', function() return brulion.ai('Cześć') end)";
+        let entries = |session: &VmSession| -> Vec<String> {
+            session
+                .engine
+                .extensions()
+                .into_iter()
+                .filter(|id| id.contains("icznik"))
+                .collect()
+        };
+
+        assert!(
+            session
+                .load_live_extension(spec(asks, &["ai"]), false)
+                .result
+                .ok
+        );
+        let CallStep::Model { mut ticket, .. } =
+            session.start_command(page_id, "pytaj", None, None)
+        else {
+            panic!("it asks the model");
+        };
+
+        // The same code without the permission: the call that waits is over, the next is refused.
+        assert!(
+            session
+                .load_live_extension(spec(asks, &[]), false)
+                .result
+                .ok
+        );
+        assert_eq!(
+            ticket.call_gone.try_recv(),
+            Err(oneshot::error::TryRecvError::Closed)
+        );
+        assert!(session.answer_model(ticket.id, VariantMap::new()).is_none());
+        assert!(listed(&session.list_dto(), page_id).permissions.is_empty());
+        let refused = |session: &mut VmSession| {
+            let why = session.run_command(page_id, "pytaj", None).error;
+            assert!(
+                why.as_deref()
+                    .is_some_and(|e| e.contains("permission denied: ai")),
+                "{why:?}"
+            );
+        };
+        refused(&mut session);
+
+        // Code that does not load: the version before it goes on, once and under the page's id.
+        let broken = session.load_live_extension(spec("to nie jest luau(", &["ai"]), false);
+        assert!(!broken.result.ok);
+        assert_eq!(entries(&session), [page_id]);
+        refused(&mut session);
+        assert_eq!(
+            listed(&session.list_dto(), page_id).live.as_deref(),
+            Some("Claude")
+        );
+
+        assert!(
+            session
+                .unload_live_extension("licznik-slow", false)
+                .0
+                .unloaded
+        );
+        assert_eq!(entries(&session), [page_id]);
+        assert_eq!(session.run_command(page_id, "pytaj", None).output, "strona");
+
+        // Nor does broken code take the page's own place.
+        assert!(!session.load_live_extension(spec("(", &[]), false).result.ok);
+        assert_eq!(entries(&session), [page_id]);
+        assert_eq!(session.run_command(page_id, "pytaj", None).output, "strona");
+    }
+
+    #[test]
+    fn the_shell_is_told_which_builtins_the_notebooks_own_code_replaces() {
+        let dir = tempdir().expect("temp vault");
+        let root = dir.path().to_string_lossy().into_owned();
+        let rel = "Moja siłownia.md";
+        let id = "page:Moja siłownia.md";
+        fs::write(
+            dir.path().join(rel),
+            "---\ntags: [extension]\noverrides: silownia\n---\n\n```luau\nbrulion.command('moje', function() return 'moje' end)\n```\n",
+        )
+        .expect("page");
+        approve(dir.path(), rel);
+        let told = |session: &VmSession| {
+            serde_json::to_value(session.collect_host_overlay(false)).expect("overlay")["replaced"]
+                .clone()
+        };
+        let mut session =
+            VmSession::open_with(&root, "pl", switches(&[(id, false)])).expect("session");
+        assert_eq!(told(&session), json!([]));
+        session.set_enabled_map(&switches(&[(id, true)]));
+        assert_eq!(session.run_command("silownia", "moje", None).output, "moje");
+        assert_eq!(told(&session), json!(["silownia"]));
+        // The device's own edit of a built-in is no code of the notebook.
+        session.set_enabled_map(&switches(&[(id, false)]));
+        let edited = "brulion.command('moje', function() return 'zmienione' end)";
+        let own = format!("{EXT_OVERRIDE_DIR_REL}/silownia.luau");
+        fs::create_dir_all(dir.path().join(EXT_OVERRIDE_DIR_REL)).expect("folder");
+        fs::write(dir.path().join(&own), edited).expect("edited source");
+        approve(dir.path(), &own);
+        session.sync_and_refresh();
+        assert_eq!(
+            session.run_command("silownia", "moje", None).output,
+            "zmienione"
+        );
+        assert_eq!(told(&session), json!([]));
     }
 
     #[test]

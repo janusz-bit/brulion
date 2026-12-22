@@ -6789,6 +6789,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
                 })),
               ),
             live: [],
+            replaced: [],
             contributions: [],
             themeVars: {},
             inputRules: [],

@@ -15,6 +15,7 @@ import {
 } from '@/rpc';
 import { ShellExtensionApproval } from '@/shell/ShellExtensionApproval';
 import { useAppStore } from '@/store/appStore';
+import { ExtensionHostView } from '@/views/ExtensionHostView';
 
 /**
  * The notebook's own extensions in the window, with a shell and a native VM the test plays:
@@ -45,6 +46,7 @@ function overlay(over: Partial<ExtensionAppOverlayDto> = {}): ExtensionAppOverla
     destinations: [],
     inputRules: [],
     live: [],
+    replaced: [],
     revision: 1,
     tagStyles: [],
     themeVars: {},
@@ -336,6 +338,28 @@ describe('the Extensions page and extensions loaded for this run', () => {
     await waitFor(() => expect(view.querySelector('[data-extension-id="nowe"]')).toBeNull());
   });
 
+  it('shows the commands of live code in the place of a plugin, not the plugin’s', async () => {
+    const id = 'wasm:Wtyczki/Żółw.md';
+    installNative({
+      extensions: [runtime({ id, live: 'Claude', commands: [{ id: 'nowe', label: 'Nowe na żywo' }] })],
+    });
+    const shell = new Shell();
+    shell.extensions = [
+      summary({
+        id,
+        enabled: true,
+        trusted: true,
+        commands: [{ id: 'stare', title: 'Polecenie wtyczki' }],
+      }),
+    ];
+    render(<App client={new BrulionClient(shell.transport())} />);
+    await screen.findByTestId('journal-view');
+    await act(() => useAppStore.getState().navigate({ destination: 'extensions' }));
+    const view = await screen.findByTestId('extensions-view');
+    expect(await within(view).findByText('Nowe na żywo')).toBeInTheDocument();
+    expect(within(view).queryByText('Polecenie wtyczki')).toBeNull();
+  });
+
   it('says that Restricted mode hides what an extension offers', async () => {
     installNative({ extensions: [] });
     const shell = new Shell();
@@ -347,6 +371,67 @@ describe('the Extensions page and extensions loaded for this run', () => {
     expect(screen.queryByTestId('extensions-restricted-hint')).toBeNull();
     act(() => useAppStore.getState().setRestrictedMode(true));
     expect(await screen.findByTestId('extensions-restricted-hint')).toBeInTheDocument();
+  });
+});
+
+describe('App Lock', () => {
+  /** The app's native side, whose VM refuses everything while the app is locked. */
+  function lockable(vm: { extensions: ExtensionRuntimeDto[] }) {
+    const state = { locked: false };
+    const native = installNative(vm, (cmd) => {
+      if (cmd !== 'ext_vm_render_view') return undefined;
+      if (state.locked) throw new Error('locked: Application is locked.');
+      return { extensionId: PAGE, viewId: 'main', root: { type: 'heading', text: 'Panel żółwia' } };
+    });
+    const answer = native.invoke.getMockImplementation()!;
+    native.invoke.mockImplementation(async (cmd, args) => {
+      if (state.locked && cmd === 'ext_vm_list') throw new Error('locked: Application is locked.');
+      return answer(cmd, args);
+    });
+    const lock = (locked: boolean) => {
+      state.locked = locked;
+      act(() =>
+        useAppStore.setState((s) => ({ lockStatus: { ...s.lockStatus, locked, pinConfigured: true } })),
+      );
+    };
+    return { native, lock };
+  }
+
+  it('the page asks the VM nothing while locked, and for its list after the unlock', async () => {
+    const vm = { extensions: [runtime({ commands: [{ id: 'a', label: 'Stare polecenie' }] })] };
+    const { native, lock } = lockable(vm);
+    const shell = new Shell();
+    shell.extensions = [summary({ enabled: true, trusted: true })];
+    render(<App client={new BrulionClient(shell.transport())} />);
+    await screen.findByTestId('journal-view');
+    await act(() => useAppStore.getState().navigate({ destination: 'extensions' }));
+    const view = await screen.findByTestId('extensions-view');
+    await within(view).findByText('Stare polecenie');
+
+    lock(true);
+    const asked = native.calls('ext_vm_list').length;
+    vm.extensions = [runtime({ commands: [{ id: 'b', label: 'Nowe polecenie' }] })];
+    const revision = useAppStore.getState().extensionsRevision;
+    act(() => shell.changed());
+    await waitFor(() => expect(useAppStore.getState().extensionsRevision).toBe(revision + 1));
+    expect(native.calls('ext_vm_list')).toHaveLength(asked);
+    expect(within(view).getByText('Stare polecenie')).toBeInTheDocument();
+
+    lock(false);
+    expect(await within(view).findByText('Nowe polecenie')).toBeInTheDocument();
+  });
+
+  it('a view that met the lock is drawn again after the unlock', async () => {
+    const { lock } = lockable({ extensions: [runtime()] });
+    render(<ExtensionHostView extensionId={PAGE} />);
+    await screen.findByText('Panel żółwia');
+    lock(true);
+    // The system's theme changed meanwhile.
+    act(() => useAppStore.setState((s) => ({ dark: !s.dark })));
+    await screen.findByText(/Application is locked/);
+    lock(false);
+    expect(await screen.findByText('Panel żółwia')).toBeInTheDocument();
+    expect(screen.queryByText(/Application is locked/)).toBeNull();
   });
 });
 

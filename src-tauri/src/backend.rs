@@ -816,6 +816,11 @@ impl AppBackend {
         self.drain_events()
     }
 
+    /// Whether App Lock is engaged ([`AppShell::is_locked`]).
+    pub fn is_locked(&self) -> bool {
+        self.shell.is_locked()
+    }
+
     /// Whether the extension `id` of `extensions.list` is switched on for the open notebook.
     pub fn is_extension_enabled(&self, id: &str) -> bool {
         self.shell.is_extension_enabled(id)

@@ -519,6 +519,8 @@ export function getExtensionCommands(options: {
   const { overlay, extensions, restrictedMode } = options;
   const builtIn = extensions
     .filter((ext) => ext.builtIn && ext.enabled)
+    // (In a replaced built-in's place runs the notebook's code, or code loaded for this run.)
+    .filter((ext) => !restrictedMode || !overlay?.replaced.includes(ext.id))
     .flatMap((ext) =>
       ext.commands.map((cmd) => ({
         extension: ext.id,

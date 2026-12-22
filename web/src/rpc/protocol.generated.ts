@@ -1663,9 +1663,15 @@ export interface ExtensionAppOverlayDto {
    * (`brulion-cli app load`), by id: they have no page to switch on or to approve.
    */
   live: string[];
+  /**
+   * The built-ins in whose place other code runs: a page's with `overrides:`, or one loaded for
+   * this run. Their commands are that code's, so Restricted mode offers none of them.
+   */
+  replaced: string[];
   revision: number;
   /**
-   * Told by the desktop and Android VM only: every extension whose Luau it runs, by the id of
+   * Told by the desktop and Android VM only: every extension it runs whose commands the shell
+   * cannot know (its Luau, and a WASM note in a built-in's place), by the id of
    * `extensions.list`. Never sent to the window.
    */
   running?: string[];
