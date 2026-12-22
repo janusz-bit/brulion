@@ -47,6 +47,21 @@ const depsBody = () =>
 
 const sizeOf = async (app) => (await app.state()).window;
 
+/**
+ * The layout meant is the one on screen. The exact size is not asked about: a desktop window may
+ * come out smaller than asked for (a CI Mac's screen gives 1024×656 for 1200×800), and what these
+ * tests are about — the card, the footer, the chips inside the window — holds at the size it has.
+ */
+async function assertShell(app, shell) {
+  const pill = await app.exists({ objectName: 'mobile-pill' });
+  const win = await sizeOf(app);
+  assert.equal(
+    pill ? 'phone' : 'desktop',
+    shell,
+    `the ${shell} shell was meant, in a window of ${win.width}×${win.height}`,
+  );
+}
+
 async function openTasks(app, text, ready) {
   fs.writeFileSync(path.join(await app.vault(), `${text.note}.md`), text.body);
   await app.control.call('navigate', { route: 'tasks' });
@@ -106,7 +121,8 @@ async function pickAndCheck(app, n, label) {
   return card;
 }
 
-async function checkCardAtThreePlaces(app, name) {
+async function checkCardAtThreePlaces(app, name, shell) {
+  await assertShell(app, shell);
   await openTasks(app, { note: LIST_NOTE, body: LIST_BODY }, () =>
     app.find({ objectName: `task-row-text-${taskId(COUNT - 1)}`, visibleOnly: false }),
   );
@@ -124,15 +140,13 @@ async function checkCardAtThreePlaces(app, name) {
 
 test('1200×800 with the tree and the inspector: the card is in the window after a click on the first, a middle and the last task', async () => {
   const app = await session.app();
-  const win = await sizeOf(app);
-  assert.ok(win.width >= 1000 && win.width <= 1202, `expected the default window, got ${JSON.stringify(win)}`);
   assert.ok(await app.exists({ objectName: 'inspector' }), 'the inspector is open');
-  await checkCardAtThreePlaces(app, '1200×800');
+  await checkCardAtThreePlaces(app, '1200×800', 'desktop');
 });
 
 test('820×1024: the card is in the window after a click on the first, a middle and the last task', async () => {
   const app = await session.restart(['--size', '820x1024']);
-  await checkCardAtThreePlaces(app, '820×1024');
+  await checkCardAtThreePlaces(app, '820×1024', 'desktop');
 });
 
 test('844×390 (a phone on its side): the card beside the list ends above the pill and scrolls to its buttons', async () => {
@@ -196,7 +210,7 @@ test('Esc in a date field of the card closes the popover, then the card, and the
 
 test('412×915 (the phone): the card is in the window above the pill after a click on the first, a middle and the last task', async () => {
   const app = await session.restart(['--size', '412x915']);
-  await checkCardAtThreePlaces(app, '412×915');
+  await checkCardAtThreePlaces(app, '412×915', 'phone');
 });
 
 async function openDependencyDialog(app) {
@@ -215,11 +229,10 @@ async function openDependencyDialog(app) {
   await app.idle();
 }
 
-async function checkFooter(app, name) {
+async function checkFooter(app, name, shell) {
+  await assertShell(app, shell);
   await openDependencyDialog(app);
   const win = await sizeOf(app);
-  assert.ok(`${win.width}×${win.height}` === name || Math.abs(win.width - Number(name.split('×')[0])) <= 2, `the window is ${win.width}×${win.height}, not ${name}`);
-  const dialog = await app.handleOf('task-deps-dialog');
   const current = await app.handleOf('task-deps-current');
   // All ten blockers are listed; they need not all be in view.
   const listed = await app.find({ text: 'Blokujące zadanie', within: current, limit: 50, visibleOnly: false });
@@ -236,23 +249,22 @@ async function checkFooter(app, name) {
   // It can be pressed, not only seen.
   await app.click({ handle: done.handle });
   await app.waitFor({ objectName: 'task-deps-dialog', gone: true });
-  void dialog;
   await app.assertNoJsErrors();
 }
 
 test('the dependency dialog keeps "Done" in the window with ten blockers: 1200×800', async () => {
   const app = await session.restart(['--size', '1200x800']);
-  await checkFooter(app, '1200×800');
+  await checkFooter(app, '1200×800', 'desktop');
 });
 
 test('the dependency dialog keeps "Done" in the window with ten blockers: 412×915', async () => {
   const app = await session.restart(['--size', '412x915']);
-  await checkFooter(app, '412×915');
+  await checkFooter(app, '412×915', 'phone');
 });
 
 test('the dependency dialog keeps "Done" in the window with ten blockers: 844×390', async () => {
   const app = await session.restart(['--size', '844x390']);
-  await checkFooter(app, '844×390');
+  await checkFooter(app, '844×390', 'phone');
 });
 
 test('the filter chips are all in the window and the count does not wrap onto a line of its own: pl, de, en at 1200×800', async () => {
