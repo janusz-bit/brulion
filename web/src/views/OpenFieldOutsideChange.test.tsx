@@ -9,6 +9,7 @@ import {
   type RpcMethodName,
   type RpcTransport,
 } from '@/rpc';
+import { flushActiveEdits } from '@/shell/draftFlush';
 import { useAppStore } from '@/store/appStore';
 
 // Another program rewrites a note (or another page is opened) while the note's title or its Markdown
@@ -67,8 +68,9 @@ async function start(pageId = PAGE) {
     });
   };
   const onDisk = async (id = PAGE) => (await base.call('page.read', { pageId: id })).content;
+  const writes = () => calls.filter((c) => c.method === 'page.write').map((c) => c.params);
   const renames = () => calls.filter((c) => c.method === 'page.rename').map((c) => c.params);
-  return { outsideEdit, onDisk, renames };
+  return { outsideEdit, onDisk, renames, writes };
 }
 
 async function open(pageId: string) {
@@ -186,6 +188,31 @@ describe('the Source editor', () => {
     },
   );
 
+  it.each(['layout', 'effect', 'after'] as const)(
+    'writes nothing when its save is asked for in that moment and nothing was typed (%s)',
+    async (when) => {
+      const { outsideEdit, onDisk, renames, writes } = await start();
+      await openSource();
+      act(() => title().focus());
+      fireEvent.change(title(), { target: { value: 'Źdźbło' } });
+      moment = {
+        when,
+        of: (page) => page.content === OUTSIDE,
+        run: () => {
+          void flushActiveEdits();
+          // A rename saves the text of the Source editor first.
+          fireEvent.blur(title());
+        },
+      };
+      await outsideEdit(OUTSIDE);
+      expect(moment).toBeNull();
+      await waitFor(() => expect(renames()).toHaveLength(1));
+      expect(writes()).toEqual([]);
+      expect(await onDisk()).toBe(OUTSIDE);
+      await waitFor(() => expect(source()).toHaveValue(OUTSIDE));
+    },
+  );
+
   it('never puts the text of the page left into the one opened', async () => {
     const { onDisk } = await start();
     await openSource();
@@ -235,14 +262,19 @@ describe('the Source editor', () => {
 });
 
 describe('a journal day in Source mode', () => {
-  it('keeps an outside change when a key comes before the field shows it', async () => {
+  it.each([
+    ['a key comes', true],
+    ['its save is asked for', false],
+  ])('keeps an outside change when %s before the field shows it', async (_name, typed) => {
     const DAY = 'journal-2026-12-04';
     const base = createMockTransport({ language: 'en' });
     let hold = false;
     let release: (() => void) | null = null;
+    const writes: unknown[] = [];
     const transport: RpcTransport = {
       ...base,
       call: async (method, params) => {
+        if (method === 'page.write') writes.push(params);
         const answer = await base.call(method, params);
         if (hold && method === 'page.read') {
           await new Promise<void>((resolve) => {
@@ -280,8 +312,19 @@ describe('a journal day in Source mode', () => {
       // The answer is taken in; the render that shows it waits for the end of this `act`.
       for (let i = 0; i < 10; i += 1) await Promise.resolve();
       expect(field.value).toBe(before);
-      fireEvent.change(field, { target: { value: `Najpierw.\n${before}` } });
+      if (typed) {
+        fireEvent.change(field, { target: { value: `Najpierw.\n${before}` } });
+      } else {
+        void flushActiveEdits();
+        fireEvent.blur(field);
+      }
     });
+    if (!typed) {
+      await waitFor(() => expect(field).toHaveValue(outside));
+      expect(writes).toEqual([]);
+      expect((await base.call('page.read', { pageId: DAY })).content).toBe(outside);
+      return;
+    }
     fireEvent.blur(field);
     await waitFor(async () => {
       const saved = (await base.call('page.read', { pageId: DAY })).content;
