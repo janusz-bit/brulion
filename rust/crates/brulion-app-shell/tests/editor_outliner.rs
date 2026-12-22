@@ -807,3 +807,95 @@ fn typing_into_the_very_block_another_program_changed_is_kept_beside_it() {
         "- Pierwszy punkt\n- Drugi punkt z dysku: żółw i gęś\n- Drugi punkt — moje\n- Trzeci punkt\n"
     );
 }
+
+#[test]
+fn a_task_block_says_the_same_words_as_the_task_in_the_list() {
+    let (mut shell, fs) = make_shell();
+    // Metadata of every kind the parser takes out of a task's words, some of it written against a
+    // word, and text that only looks like metadata.
+    fs.write_file(
+        "/vault/Zadania.md",
+        "- [ ] Zażółcić gęślą jaźń\n\
+         - TODO Podlać kwiaty SCHEDULED: <2026-10-15 Thu>\n\
+         - TODO Oddać książki DEADLINE: <2026-10-16 Fri>\n\
+         - [ ] Napisać %%o tym w mailu%% w poniedziałek\n\
+         - [ ] Zadzwonić📅 2026-10-15\n\
+         - [ ] Zapłacić%%tajne%%\n\
+         - [ ] [#A]Wysłać paczkę do Łodzi\n\
+         - [ ] Raport — łódź 🆔 b2 ⛔ c3,d4 🔁 every week 📅 2099-12-30 #raport\n\
+         - [ ] Napisać — nowy artykuł (pilne) o **ogrodzie** w [[Cel]]\n\
+         - [ ] 📅 2026-12-24\n\
+         - zwykły punkt\n"
+            .as_bytes(),
+        None,
+    );
+    shell.open_vault("/vault").unwrap();
+
+    let state: EditorStateResult = serde_json::from_value(
+        shell
+            .handle_rpc("editor.blocks", json!({ "pageId": "Zadania.md" }))
+            .unwrap(),
+    )
+    .unwrap();
+    let list: TasksListResult = serde_json::from_value(
+        shell
+            .handle_rpc("tasks.list", json!({ "filter": "all" }))
+            .unwrap(),
+    )
+    .unwrap();
+
+    let listed: Vec<_> = list
+        .sections
+        .iter()
+        .flat_map(|section| &section.items)
+        .filter(|task| task.page_id == "Zadania.md")
+        .collect();
+    assert_eq!(listed.len(), 10);
+    for task in listed {
+        let block = state
+            .blocks
+            .iter()
+            .find(|b| {
+                b.line
+                    .is_some_and(|l| task.id == format!("Zadania.md#L{l}"))
+            })
+            .unwrap_or_else(|| panic!("no block of {}", task.id));
+        assert_eq!(block.task_text.as_deref(), Some(task.text.as_str()));
+    }
+
+    let words = |line: usize| state.blocks[line].task_text.as_deref();
+    assert_eq!(words(1), Some("Podlać kwiaty"));
+    assert_eq!(words(3), Some("Napisać w poniedziałek"));
+    assert_eq!(words(4), Some("Zadzwonić"));
+    assert_eq!(words(5), Some("Zapłacić"));
+    assert_eq!(words(6), Some("Wysłać paczkę do Łodzi"));
+    assert_eq!(state.blocks[10].text, "zwykły punkt");
+    assert_eq!(words(10), None);
+}
+
+#[test]
+fn a_task_block_does_not_take_the_words_of_a_task_that_was_on_its_line_before() {
+    let (mut shell, fs) = make_shell();
+    fs.write_file(
+        "/vault/Zadania.md",
+        "- [ ] Kupić mąkę\n- [ ] Odebrać żółwia\n".as_bytes(),
+        None,
+    );
+    shell.open_vault("/vault").unwrap();
+    // Another program removes the first task; nothing has told the index yet.
+    fs.write_file(
+        "/vault/Zadania.md",
+        "- [ ] Odebrać żółwia\n".as_bytes(),
+        None,
+    );
+
+    let state: EditorStateResult = serde_json::from_value(
+        shell
+            .handle_rpc("editor.blocks", json!({ "pageId": "Zadania.md" }))
+            .unwrap(),
+    )
+    .unwrap();
+
+    assert_eq!(state.blocks[0].text, "Odebrać żółwia");
+    assert_ne!(state.blocks[0].task_text.as_deref(), Some("Kupić mąkę"));
+}

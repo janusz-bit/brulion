@@ -3783,6 +3783,7 @@ export const en: TranslationDict = {
   taskDepsWillCreateId: 'An ID will be added to this task',
   taskDepsHint: 'Saved in the note as after::',
   taskDepsDone: 'Done',
+  taskDepsTaskMissing: "Couldn't find this task in its note — reload the list and try again",
   dateChipAria: '{kind}: {value}. Change',
   dateChipMenuAria: 'Change {kind}',
   dateChipKindDue: 'Due date',

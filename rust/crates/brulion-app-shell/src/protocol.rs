@@ -719,6 +719,11 @@ pub struct EditorBlock {
     pub block_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_status: Option<String>,
+    /// A task's words as the task list says them (`TaskItem::text`): `text` without the metadata,
+    /// which only the Markdown parser can tell apart. It says whether a listed task is still the
+    /// one on this line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub priority: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

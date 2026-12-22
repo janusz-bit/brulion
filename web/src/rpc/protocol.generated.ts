@@ -1271,6 +1271,12 @@ export interface EditorBlock {
   tags?: string[];
   taskId?: string;
   taskStatus?: string;
+  /**
+   * A task's words as the task list says them (`TaskItem::text`): `text` without the metadata,
+   * which only the Markdown parser can tell apart. It says whether a listed task is still the
+   * one on this line.
+   */
+  taskText?: string;
   text: string;
   ticks?: MarginTick[];
 }
