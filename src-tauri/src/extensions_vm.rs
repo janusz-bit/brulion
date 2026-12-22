@@ -1643,7 +1643,7 @@ enum CallDone {
 enum CallStep {
     Done(CallDone),
     Model {
-        ticket: AiTicket,
+        ticket: Box<AiTicket>,
         origin: CallOrigin,
     },
 }
@@ -3826,13 +3826,13 @@ impl VmSession {
                     call.done.absorb(&self.capture.borrow());
                     let id = AI_CALL_SEQ.fetch_add(1, Ordering::Relaxed);
                     let (alive, call_gone) = oneshot::channel();
-                    let ticket = AiTicket {
+                    let ticket = Box::new(AiTicket {
                         id,
                         extension: call.extension.clone(),
                         request,
                         mutated_paths: call.done.mutated_paths.clone(),
                         call_gone,
-                    };
+                    });
                     let origin = call.origin.clone();
                     self.ai_calls.insert(
                         id,
@@ -7408,7 +7408,7 @@ pub(crate) mod tests {
         let mut ran = 0;
         for ext in listed_by_shell["extensions"].as_array().expect("a list") {
             let id = ext["id"].as_str().expect("id");
-            let offered: Vec<(String, String)> = ext["commands"]
+            let mut offered: Vec<(String, String)> = ext["commands"]
                 .as_array()
                 .expect("commands")
                 .iter()
@@ -7422,6 +7422,8 @@ pub(crate) mod tests {
                 .iter()
                 .map(|c| (c.id.clone(), c.label.clone()))
                 .collect();
+            // (The VM lists by name, the shell as the manifest registers them.)
+            offered.sort();
             assert_eq!(offered, of_vm, "{id}");
             for (command, _) in offered {
                 let first = session.run_command(id, &command, None);
