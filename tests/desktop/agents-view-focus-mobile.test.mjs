@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //
 // AgentsView in the real desktop app (desktop 1200×800 and phone width 412×915):
-// - "+ New project thread" with no project registered makes no thread under a pseudo-project
-//   "Notes" (the add-project flow opens instead); a new thread focuses its composer;
+// - a new thread focuses its composer; "+ New project thread" with no project registered makes no
+//   thread under a pseudo-project "Notes" (the add-project flow opens instead);
 // - the inline rename of a thread selects the old title, so typing replaces it (Polish text);
 // - the phone's threads sheet takes the focus when it opens, gives it back to its opener on Escape
 //   and on its close button (0 `focus-lost` findings), and every control inside it meets the
@@ -42,15 +42,7 @@ function findingsOf(state, kind) {
   return state.layoutHealth.findings.filter((f) => f.kind === kind);
 }
 
-test('desktop 1200×800: + New project thread without a project makes no pseudo-project thread; a new thread focuses its composer and its rename replaces the title', async () => {
-  const app = await session.app();
-  await openAgents(app);
-  assert.deepEqual(await threadRows(app), [], 'a fresh notebook has no threads');
-
-  // No project is registered: the click opens the add-project flow and makes no thread.
-  await app.click({ objectName: 'agents-new-project-thread-btn' });
-  await app.idle();
-  await new Promise((resolve) => setTimeout(resolve, 800));
+async function assertNoProjectThread(app) {
   assert.deepEqual(
     (await threadRows(app)).map((row) => row.objectName),
     [],
@@ -60,6 +52,32 @@ test('desktop 1200×800: + New project thread without a project makes no pseudo-
     await app.exists({ objectName: 'agents-projects-empty' }),
     'the sidebar still says no project is registered',
   );
+}
+
+test('desktop 1200×800: + New project thread without a project makes no pseudo-project thread', async () => {
+  let app = await session.app();
+  await openAgents(app);
+  await assertNoProjectThread(app);
+
+  // No project is registered: the click opens the system's folder dialog and makes no thread.
+  await app.click({ objectName: 'agents-new-project-thread-btn' });
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  // (On macOS 26 the page stands still while that dialog covers the window, and answers nothing.)
+  if (process.platform !== 'darwin') {
+    await app.idle();
+    await assertNoProjectThread(app);
+  }
+
+  // The dialog is the system's, nothing here can close it: it ends with the app.
+  await app.kill();
+  app = await session.restart();
+  await openAgents(app);
+  await assertNoProjectThread(app);
+});
+
+test('desktop 1200×800: a new thread focuses its composer and its rename replaces the title', async () => {
+  const app = await session.app();
+  await openAgents(app);
 
   // A Notes thread: the composer has the focus at once.
   await app.click({ objectName: 'agents-sidebar-new-thread-btn' });
