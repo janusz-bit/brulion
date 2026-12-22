@@ -1,6 +1,7 @@
-// The Tasks view at 1200×800 with the page tree and the inspector open, and a task's dependencies
+// The Tasks view in the default window (1200×800; 1024 px wide on the displays of CI's macOS and
+// Windows runners) with the page tree and the inspector open, and a task's dependencies
 // (web/src/views/TasksView.tsx, useTaskDependencies.ts, docs/TAURI.md "Desktop end-to-end tests"):
-// - the centre column is ~550 px wide, so the selected task's detail card goes below the list (a
+// - the centre column is 360–540 px wide, so the selected task's detail card goes below the list (a
 //   container query of the workspace, not the window's width): the list keeps its width and a row's
 //   text and its actions never overlap;
 // - the status menu's "Dependencies…" shows how many tasks block the task and opens
@@ -61,10 +62,11 @@ const subjectCheckbox = async (app) => {
   return checkbox;
 };
 
-test('1200×800 with the tree and the inspector open: the detail card goes below the list and no row overlaps its own actions', async () => {
+test('the default window with the tree and the inspector open: the detail card goes below the list and no row overlaps its own actions', async () => {
   const app = await session.app();
   const { window: win } = await app.state();
-  assert.ok(Math.abs(win.width - 1200) <= 2, `expected a 1200 px window, got ${JSON.stringify(win)}`);
+  // 1200 px, or the whole display where that is narrower.
+  assert.ok(win.width >= 1000 && win.width <= 1202, `expected the default window, got ${JSON.stringify(win)}`);
   await openTasks(app);
   assert.ok(await app.exists({ objectName: 'inspector' }), 'the inspector is open');
 
@@ -107,7 +109,10 @@ test('1200×800 with the tree and the inspector open: the detail card goes below
   // One column: the card is below every row of the list, and as wide as the list.
   const lowestRow = Math.max(...texts.map((item) => box(item).bottom));
   assert.ok(card.geometry.y >= lowestRow, `the card (y ${card.geometry.y}) is below the list (${lowestRow})`);
-  assert.ok(card.geometry.width >= 380, `the card is ${card.geometry.width} px wide, not a 310 px side column`);
+  assert.ok(
+    Math.abs(card.geometry.width - host.geometry.width) <= 1 && Math.abs(card.geometry.x - host.geometry.x) <= 1,
+    `the card (${JSON.stringify(card.geometry)}) takes the whole column (${JSON.stringify(host.geometry)})`,
+  );
   await app.assertNoJsErrors();
 });
 
