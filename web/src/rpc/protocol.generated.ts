@@ -3333,6 +3333,11 @@ export interface PageSetPropertyParams {
    */
   baseValue?: string;
   key: string;
+  /**
+   * Adds a property and never changes one that is there: when the note has one of this name,
+   * nothing is written and the call fails with code `exists`.
+   */
+  onlyNew?: boolean;
   pageId: string;
   value: string;
   valueType?: string;
@@ -4097,8 +4102,9 @@ export type TableOp =
        * The value goes to that very row, wherever it is by now. A cell that reads otherwise
        * is not written over, and a row that is gone is not guessed: what was typed goes into
        * a row of its own (`TableMutateResult::draft_kept_beside`), or, when the table itself
-       * is no longer there, the call fails with code `conflict`. Without it the value is
-       * written at `row` and `col` as they are.
+       * is no longer there (no row is as it was) or the column has another heading, the call
+       * fails with code `conflict`. Without it the value is written at `row` and `col` as
+       * they are.
        */
       base?: TableCells;
       col: number;

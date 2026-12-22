@@ -13,6 +13,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Button, Menu } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { normalizeRpcError, type PageProperty, type TagEntry, type TreePageRef } from '@/rpc';
+import { noteIsSecret, useAppStore } from '@/store/appStore';
 import { useSayNotSaved, useTypedField, type Typed } from './typedField';
 
 export type TypedPropKind =
@@ -99,6 +100,8 @@ function renderKindIcon(kind: TypedPropKind) {
 
 export interface TypedPropertyRowProps {
   property: PageProperty;
+  /** The note the property is of. */
+  pageId: string;
   readOnly?: boolean;
   vaultTags?: TagEntry[];
   vaultPages?: TreePageRef[];
@@ -109,7 +112,10 @@ export interface TypedPropertyRowProps {
     valueType: TypedPropKind,
     baseValue: string,
   ) => void | Promise<void>;
-  /** Rejects when the property does not carry the new name alone. */
+  /**
+   * Rejects when the property does not carry the new name alone; with code `exists` when another
+   * one has that name.
+   */
   onRenameKey?: (oldKey: string, newKey: string, value: string, valueType: TypedPropKind) => void | Promise<void>;
   onDelete: (key: string) => void | Promise<void>;
   onOpenLink?: (title: string) => void;
@@ -117,6 +123,7 @@ export interface TypedPropertyRowProps {
 
 export function TypedPropertyRow({
   property,
+  pageId,
   readOnly = false,
   vaultTags = [],
   vaultPages = [],
@@ -144,52 +151,83 @@ export function TypedPropertyRow({
   const rowRef = useRef<HTMLDivElement>(null);
   const typeBtnRef = useRef<HTMLButtonElement>(null);
 
+  const pushToast = useAppStore((s) => s.pushToast);
   const sayNotSaved = useSayNotSaved();
-  const save = async (next: string, base: string, nextKind: TypedPropKind = kind) => {
+  const save = async (
+    next: string,
+    base: string,
+    nextKind: TypedPropKind = kind,
+    secret = noteIsSecret(useAppStore.getState(), pageId),
+  ) => {
     const mine = { value: next, over: property.value };
     setSent(mine);
     try {
       await onSave(property.key, next, nextKind, base);
     } catch (err) {
-      sayNotSaved(err, `${property.key}: ${next}`);
+      sayNotSaved(err, { field: property.key, text: next, pageId, secret });
     } finally {
       setSent((cur) => (cur === mine ? null : cur));
     }
   };
 
   /** A typed value as it is written, or why it cannot be. */
-  const readScalar = (text: string): { value: string; problem?: string } => {
-    if (kind === 'number') {
+  const readScalar = (text: string, as: TypedPropKind): { value: string; problem?: string } => {
+    if (as === 'number') {
       const cleaned = text.trim().replace(',', '.');
       return cleaned !== '' && !Number.isFinite(Number(cleaned))
         ? { value: text, problem: t('typedPropInvalidNumber') }
         : { value: cleaned };
     }
-    return kind === 'date' && text.trim() !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(text.trim())
+    return as === 'date' && text.trim() !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(text.trim())
       ? { value: text, problem: t('typedPropInvalidDate') }
       : { value: text };
   };
-  const saveScalar = async ({ text, base }: Typed<string>) => {
-    const next = readScalar(text);
+  const saveScalar = async ({
+    text,
+    base,
+    secret,
+  }: Typed<{ value: string; kind: TypedPropKind }>) => {
+    const next = readScalar(text, base.kind);
     if (next.problem) {
-      sayNotSaved(new Error(next.problem), `${property.key}: ${text}`);
-    } else if (next.value !== base) {
-      await save(next.value, base);
+      sayNotSaved(new Error(next.problem), { field: property.key, text, pageId, secret });
+    } else if (next.value !== base.value) {
+      await save(next.value, base.value, base.kind, secret);
     }
   };
-  const { typed: typedValue, type: typeValue, take: takeValue } = useTypedField(saveScalar);
+  const {
+    typed: typedValue,
+    type: typeValue,
+    take: takeValue,
+  } = useTypedField({
+    pageId,
+    // A property of another type has another field.
+    shown: `value:${kind}`,
+    handOver: saveScalar,
+  });
   const draft = typedValue?.text ?? value;
 
-  const saveKey = async ({ text }: Typed<string>) => {
+  const saveKey = async ({ text, secret }: Typed<null>) => {
     const newKey = text.trim();
     if (!onRenameKey || !newKey || newKey === property.key) return;
     try {
       await onRenameKey(property.key, newKey, value, kind);
     } catch (err) {
-      sayNotSaved(err, `${newKey}: ${value}`);
+      if (normalizeRpcError(err).code === 'exists') {
+        pushToast({
+          id: `property-name-taken-${property.key}`,
+          message: t('propertyNameTakenToast', { key: property.key }),
+          tone: 'warning',
+        });
+        return;
+      }
+      sayNotSaved(err, { field: property.key, text: newKey, pageId, secret });
     }
   };
-  const { typed: typedKey, type: typeKey, take: takeKey } = useTypedField(saveKey);
+  const {
+    typed: typedKey,
+    type: typeKey,
+    take: takeKey,
+  } = useTypedField({ pageId, shown: 'key', handOver: saveKey });
 
   useEffect(() => {
     if (!suggestOpen) return;
@@ -247,7 +285,7 @@ export function TypedPropertyRow({
 
   const commitScalar = () => {
     if (readOnly) return;
-    const problem = typedValue ? readScalar(typedValue.text).problem : undefined;
+    const problem = typedValue ? readScalar(typedValue.text, kind).problem : undefined;
     if (problem) {
       setError(problem);
       return;
@@ -398,7 +436,7 @@ export function TypedPropertyRow({
             value={typedKey?.text ?? property.key}
             // oxlint-disable-next-line jsx-a11y/no-autofocus -- an inline editor the user has just opened: focus moves into it (WAI-ARIA APG)
             autoFocus
-            onChange={(e) => typeKey(e.target.value, property.key)}
+            onChange={(e) => typeKey(e.target.value, null)}
             onBlur={commitRenameKey}
             onKeyDown={(e) => {
               // Enter or Escape inside an IME composition belongs to the composition.
@@ -454,7 +492,7 @@ export function TypedPropertyRow({
             icon: renderKindIcon(option),
             run: () => {
               const taken = takeValue();
-              void save(taken?.text ?? value, taken?.base ?? value, option);
+              void save(taken?.text ?? value, taken?.base.value ?? value, option, taken?.secret);
             },
           }))}
         />
@@ -466,9 +504,9 @@ export function TypedPropertyRow({
             <button
               type="button"
               role="switch"
-              aria-checked={draft.toLowerCase() === 'true'}
+              aria-checked={value.toLowerCase() === 'true'}
               aria-label={property.key}
-              className={`b-switch${draft.toLowerCase() === 'true' ? ' b-switch--on' : ''}`}
+              className={`b-switch${value.toLowerCase() === 'true' ? ' b-switch--on' : ''}`}
               data-testid={`typed-prop-switch-${property.key}`}
               disabled={readOnly}
               onClick={() => {
@@ -635,7 +673,7 @@ export function TypedPropertyRow({
                 autoFocus
                 value={draft}
                 onChange={(e) => {
-                  typeValue(e.target.value, value);
+                  typeValue(e.target.value, { value, kind });
                   if (error) setError(null);
                 }}
                 onBlur={() => commitScalar()}

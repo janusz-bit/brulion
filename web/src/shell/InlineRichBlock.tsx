@@ -97,12 +97,19 @@ function parseMarkdownTableFallback(text: string, index: number): RichTableBlock
   if (lines.length < 2) return null;
   if (!lines[0]!.includes('|')) return null;
   if (!/^\|?[\s:|-]+\|[\s:|-]*$/.test(lines[1]!)) return null;
-  const splitRow = (line: string) =>
-    line
-      .replace(/^\|/, '')
-      .replace(/\|$/, '')
-      .split('|')
-      .map((cell) => cell.trim());
+  // As the shell splits a row: `\|` is a pipe in the cell's text.
+  const splitRow = (line: string) => {
+    const cells: string[] = [];
+    let isEscaped = false;
+    for (const part of line.split('|')) {
+      if (isEscaped) cells.push(`${cells.pop()!.slice(0, -1)}|${part}`);
+      else cells.push(part);
+      isEscaped = part.endsWith('\\');
+    }
+    if (cells[0] === '') cells.shift();
+    if (cells.at(-1) === '') cells.pop();
+    return cells.map((cell) => cell.trim());
+  };
   const headers = splitRow(lines[0]!);
   const sepCells = splitRow(lines[1]!);
   const alignments = headers.map((_, ci) => {

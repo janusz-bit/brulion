@@ -1396,6 +1396,10 @@ pub struct PageSetPropertyParams {
     /// holds another one by now, nothing is written and the call fails with code `conflict`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_value: Option<String>,
+    /// Adds a property and never changes one that is there: when the note has one of this name,
+    /// nothing is written and the call fails with code `exists`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub only_new: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -7245,8 +7249,9 @@ pub enum TableOp {
         /// The value goes to that very row, wherever it is by now. A cell that reads otherwise
         /// is not written over, and a row that is gone is not guessed: what was typed goes into
         /// a row of its own (`TableMutateResult::draft_kept_beside`), or, when the table itself
-        /// is no longer there, the call fails with code `conflict`. Without it the value is
-        /// written at `row` and `col` as they are.
+        /// is no longer there (no row is as it was) or the column has another heading, the call
+        /// fails with code `conflict`. Without it the value is written at `row` and `col` as
+        /// they are.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         base: Option<TableCells>,
     },

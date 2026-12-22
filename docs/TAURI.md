@@ -426,17 +426,23 @@ to take typed text away without a word, and no longer do:
 
 The other open fields of a page (`useTypedField`, `web/src/shell/typedField.ts`) keep what is typed
 together with what they showed when the typing began, and as long as nothing is typed there is no
-draft: leaving such a field writes nothing, whatever another program changed meanwhile. Text typed
-when the view is closed or the app quits is handed over.
+draft: leaving such a field writes nothing, whatever another program changed meanwhile. The typed
+text belongs to its field: it is handed over as soon as that field is not shown any more (its row
+was removed or filtered out, the property got another type, the view is closed), when the app quits
+and before a lock, while the notes' keys are still there. A text that could not be written is in a
+toast that stays until it is closed, with "Copy"; for an encrypted note the toast names the field and
+the page, never the text (`useSayNotSaved`).
 
 * **A table cell or the formula bar** sends the table it was typed in (`table.mutate`, `setCell`
   with `base`). The shell finds the table and the row by their cells, so a row or a table added
   above moves nothing into a neighbour. A cell that reads otherwise by now stays, and the row as it
   was shown, with what was typed, goes in below it (`draftKeptBeside`, a toast); so does a row that
-  was removed. When the table is gone or has other columns, the call fails with `conflict`, nothing
-  is written, and the toast holds the typed text.
+  was removed. A table is known by a row with text that is still as it was, never by its heading
+  alone. When there is none, or the cell's column is gone or has another heading, the call fails
+  with `conflict` and nothing is written.
 * **A property** sends the value it was made from (`page.setProperty`, `page.deleteProperty`,
-  `baseValue`). One changed meanwhile stays, and the toast holds the typed text.
+  `baseValue`); one changed meanwhile stays. A rename adds the new name with `onlyNew`: a name the
+  note has already is refused (`exists`), not written over.
 * **The page title** is a rename of the page it was typed for, also when another page is opened
   over it.
 * **The Source editors** (a page, a journal day, the properties as YAML) send the text the draft was

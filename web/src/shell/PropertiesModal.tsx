@@ -174,9 +174,12 @@ export function PropertiesModal({ open, onClose }: PropertiesModalProps) {
               <TypedPropertyRow
                 key={`${activePage.id}:${prop.key}`}
                 property={prop}
+                pageId={activePage.id}
                 vaultTags={tags}
                 vaultPages={allVaultPages}
-                onSave={(k, val, kind, base) => setPageProperty(activePage.id, k, val, kind, base)}
+                onSave={(k, val, kind, baseValue) =>
+                  setPageProperty(activePage.id, k, val, kind, { baseValue })
+                }
                 onDelete={(k) => deletePageProperty(activePage.id, k)}
               />
             ))}

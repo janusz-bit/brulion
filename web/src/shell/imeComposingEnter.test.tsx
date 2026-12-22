@@ -333,6 +333,7 @@ describe('TypedPropertyRow: Enter during an IME composition', () => {
     const onRenameKey = vi.fn();
     render(
       <TypedPropertyRow
+        pageId="Żółw.md"
         property={{ key: 'etykiety', value: 'jabłko', valueType }}
         onSave={onSave}
         onRenameKey={onRenameKey}

@@ -263,6 +263,27 @@ fn a_property_changed_meanwhile_is_not_written_over() {
     }
 }
 
+/// A property renamed to a name another one has does not take its place.
+#[test]
+fn only_new_never_changes_a_property_that_is_there() {
+    for note in [
+        "---\nstan: otwarte\nautor: Gęś\n---\n- blok\n",
+        "stan:: otwarte\nautor:: Gęś\n\n- blok\n",
+    ] {
+        let (fs, mut shell) = shell_with(&[(NOTE, note.as_bytes())]);
+        let mut add = |key: &str| {
+            shell.handle_rpc(
+                "page.setProperty",
+                json!({ "pageId": PAGE, "key": key, "value": "otwarte", "onlyNew": true }),
+            )
+        };
+        assert_eq!(add("autor").expect_err("taken").code, "exists");
+        assert_eq!(text(&fs, NOTE), note);
+        add("kolor").expect("a new one");
+        assert!(text(&fs, NOTE).contains("kolor"));
+    }
+}
+
 /// A table cell typed over a note another program rewrote (`table.mutate`, `setCell` with `base`).
 #[test]
 fn a_table_cell_goes_to_the_row_it_was_typed_in() {
@@ -280,10 +301,10 @@ fn a_table_cell_goes_to_the_row_it_was_typed_in() {
             }),
         )
     };
-    let result = type_in(1, "7").expect("written");
-    assert_eq!(result.get("draftKeptBeside"), None);
     let result = type_in(0, "15").expect("kept beside");
     assert_eq!(result["draftKeptBeside"], json!(true));
+    let result = type_in(1, "7").expect("written");
+    assert_eq!(result.get("draftKeptBeside"), None);
     let cells: Vec<String> = text(&fs, NOTE)
         .lines()
         .filter(|line| line.starts_with('|') && !line.contains("--"))

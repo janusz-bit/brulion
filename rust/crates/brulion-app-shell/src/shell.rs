@@ -187,7 +187,7 @@ use crate::tracking_fs::TrackingFs;
 use crate::unwritten::{UnwrittenNotes, on_disk, utf8_for_edit};
 use crate::vault_ops::{
     ViewContext, build_backlinks, build_locked_encrypted_page_detail, build_page_detail,
-    build_tree, build_unlocked_encrypted_page_detail, check_property_base,
+    build_tree, build_unlocked_encrypted_page_detail, check_property_base, check_set_property,
     delete_property_in_content, folder_meta_for_path, load_favorites, resolve_create_folder,
     resolve_folder_path, save_favorite, set_property_in_content, sync_vault_events_with_stats,
     validate_relative_folder_input, vault_display_name,
@@ -5937,13 +5937,7 @@ impl AppShell {
                         "Encrypted note must be unlocked before editing",
                     )
                 })?;
-            check_property_base(
-                &norm,
-                &content,
-                &params.key,
-                params.base_value.as_deref(),
-                Some(&params.value),
-            )?;
+            check_set_property(&norm, &content, params)?;
             let (updated, properties) = set_property_in_content(
                 &content,
                 &params.key,
@@ -5971,13 +5965,7 @@ impl AppShell {
             .unwritten
             .read_utf8_or_start(&mut open.vault, &norm, &now, locale)?
             .text;
-        check_property_base(
-            &norm,
-            &content,
-            &params.key,
-            params.base_value.as_deref(),
-            Some(&params.value),
-        )?;
+        check_set_property(&norm, &content, params)?;
         let (updated, properties) = set_property_in_content(
             &content,
             &params.key,

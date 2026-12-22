@@ -285,17 +285,26 @@ fn table_changed_error() -> RpcError {
 
 /// Which table of `content` is the one read as `base` (the `table_index`-th one at the time):
 /// the one with the most lines in common, since a table may have been added or removed above it.
+/// Two tables of a note often have the same heading and empty rows, so those prove nothing: a row
+/// with text has to be there as it was. A table without one is only known when it is unchanged.
 fn table_read_as(content: &str, table_index: usize, base: &TableCells) -> Option<usize> {
     let lines_in_common = |span: &TableSpan| -> usize {
         let Some(mut model) = content.get(span.from..span.to).and_then(parse_table) else {
             return 0;
         };
         square_table(&mut model);
-        usize::from(same_cells(&model.header, &base.headers))
-            + matching_rows(&base.rows, &model.rows)
-                .iter()
-                .flatten()
-                .count()
+        let same_heading = same_cells(&model.header, &base.headers);
+        let rows = matching_rows(&base.rows, &model.rows);
+        let common = rows.iter().flatten().count() + usize::from(same_heading);
+        let has_text = |row: &[String]| row.iter().any(|cell| !cell.trim().is_empty());
+        let known = if base.rows.iter().any(|row| has_text(row)) {
+            rows.iter()
+                .zip(&base.rows)
+                .any(|(place, row)| place.is_some() && has_text(row))
+        } else {
+            same_heading && model.rows.len() == base.rows.len() && !rows.contains(&None)
+        };
+        if known { common } else { 0 }
     };
     find_tables(content)
         .iter()
@@ -329,6 +338,10 @@ fn set_cell_from_base(
         value.clone_into(&mut model.header[col]);
         return Ok(false);
     };
+    // Another heading: another column took its place, or it means something else now.
+    if model.header[col].trim() != base.headers[col].trim() {
+        return Err(table_changed_error());
+    }
     let typed_in = base
         .rows
         .get(row)
@@ -1381,27 +1394,28 @@ mod tests {
         assert_eq!(table.rows[3], ["", "3"]);
 
         // The row typed in was replaced by another one: nothing there is it.
-        let shown: &[&[&str]] = &[&["Rzecz", "Ile"], &["Kawa", ""]];
-        let now: &[&[&str]] = &[&["Rzecz", "Ile"], &["Masło", ""]];
+        let shown: &[&[&str]] = &[&["Rzecz", "Ile"], &["Kawa", ""], &["Ser", "5"]];
+        let now: &[&[&str]] = &[&["Rzecz", "Ile"], &["Masło", ""], &["Ser", "5"]];
         let (table, beside) = type_over(shown, now, (0, 1), "3");
         assert!(beside);
-        assert_eq!(table.rows, [["Kawa", "3"], ["Masło", ""]]);
+        assert_eq!(table.rows, [["Kawa", "3"], ["Masło", ""], ["Ser", "5"]]);
     }
 
     #[test]
     fn a_cell_whose_row_changed_elsewhere_is_written_and_a_changed_cell_is_kept_beside() {
-        let shown: &[&[&str]] = &[&["Rzecz", "Ile", "Gdzie"], &["Kawa", "12", "Łódź"]];
+        let ser: &[&str] = &["Ser", "5", "Łódź"];
+        let shown: &[&[&str]] = &[&["Rzecz", "Ile", "Gdzie"], &["Kawa", "12", "Łódź"], ser];
         // Another cell of the row.
-        let now: &[&[&str]] = &[&["Rzecz", "Ile", "Gdzie"], &["Kawa", "12", "Gdańsk"]];
+        let now: &[&[&str]] = &[&["Rzecz", "Ile", "Gdzie"], &["Kawa", "12", "Gdańsk"], ser];
         assert_eq!(
             type_over(shown, now, (0, 1), "15"),
-            (cells(&[now[0], &["Kawa", "15", "Gdańsk"]]), false)
+            (cells(&[now[0], &["Kawa", "15", "Gdańsk"], ser]), false)
         );
         // The very cell: both stay.
-        let now: &[&[&str]] = &[&["Rzecz", "Ile", "Gdzie"], &["Kawa", "20", "Łódź"]];
+        let now: &[&[&str]] = &[&["Rzecz", "Ile", "Gdzie"], &["Kawa", "20", "Łódź"], ser];
         assert_eq!(
             type_over(shown, now, (0, 1), "15"),
-            (cells(&[now[0], now[1], &["Kawa", "15", "Łódź"]]), true)
+            (cells(&[now[0], now[1], &["Kawa", "15", "Łódź"], ser]), true)
         );
         // The very cell, to what was typed: nothing to keep.
         assert_eq!(type_over(shown, now, (0, 1), " 20 "), (cells(now), false));
@@ -1434,6 +1448,33 @@ mod tests {
     }
 
     #[test]
+    fn a_cell_never_goes_into_another_table_with_the_same_heading() {
+        let other = table_md(&[&["Rzecz", "Ile"], &["Herbata", "3"], &["", ""]]);
+        // The table typed in: gone, with a column more, with no row as it was.
+        let gone = other.clone();
+        let wider = table_md(&[&["Rzecz", "Sklep", "Ile"], &["Kawa", "", "12"]]);
+        let changed = table_md(&[&["Rzecz", "Ile"], &["Kawa", "20"]]);
+        let shown = &[&["Rzecz", "Ile"][..], &["Kawa", "12"], &["", ""]];
+        let blank = &[&["Rzecz", "Ile"][..], &["", ""]];
+        for content in [
+            gone.clone(),
+            format!("{wider}\n{other}"),
+            format!("{changed}\n{other}"),
+        ] {
+            for (base, row) in [(shown, 0), (shown, 1), (shown, -1)] {
+                let err =
+                    type_into(&content, 0, cells(base), (row, 1), "15").expect_err("conflict");
+                assert_eq!(err.code, "conflict", "{row}: {content}");
+            }
+        }
+        // Nothing in it yet, so nothing to know it by once the note's tables changed.
+        let err = type_into(&gone, 0, cells(blank), (0, 1), "15").expect_err("conflict");
+        assert_eq!(err.code, "conflict");
+        let edit = type_into(&table_md(blank), 0, cells(blank), (0, 1), "15").expect("unchanged");
+        assert_eq!(tables_of(&edit.content)[0].rows, [["", "15"]]);
+    }
+
+    #[test]
     fn a_table_that_is_gone_or_has_other_columns_is_a_conflict() {
         let conflict = |content: &str| {
             let err = type_into(content, 0, cells(SHOWN), (0, 1), "13").expect_err("conflict");
@@ -1444,6 +1485,12 @@ mod tests {
         conflict(&table_md(&[
             &["Rzecz", "Gdzie", "Ile"],
             &["Kawa", "Łódź", "12"],
+        ]));
+        // The column typed in has another heading.
+        conflict(&table_md(&[
+            &["Rzecz", "Uwagi"],
+            &["Kawa", "12"],
+            &["Żółty ser", "5"],
         ]));
         // A header has no row beside it.
         let shown = cells(SHOWN);

@@ -5374,6 +5374,9 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const existingIdx = page.properties.findIndex(
           (prop) => normalizeForMatch(prop.key) === normalizeForMatch(key),
         );
+        if (p.onlyNew && existingIdx >= 0) {
+          throw new RpcCallError(`The note already has a property '${key}'`, 'exists');
+        }
         const nextProperties = [...page.properties];
         if (existingIdx >= 0) {
           nextProperties[existingIdx] = { key: nextProperties[existingIdx]!.key, value };

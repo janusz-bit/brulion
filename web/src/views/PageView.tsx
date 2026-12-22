@@ -1409,7 +1409,11 @@ export function PageView({
     }
   };
   // Below the clean-up that saves the Source draft of a page left: that save goes first.
-  const { typed: typedTitle, type: typeTitle, take: takeTitle } = useTypedField(renameTo, page?.id);
+  const { typed: typedTitle, type: typeTitle, take: takeTitle } = useTypedField({
+    pageId: page?.id,
+    shown: page?.id ?? null,
+    handOver: renameTo,
+  });
 
   useEffect(() => {
     if (!page?.id || editorView !== 'source') {
@@ -3506,7 +3510,7 @@ export function PageView({
               type="text"
               className="page-title-input"
               aria-label={t('pageTitleAria')}
-              value={typedTitle?.text ?? shownTitle}
+              value={typedTitle?.field === page.id ? typedTitle.text : shownTitle}
               readOnly={isUnwritten}
               onChange={(e) =>
                 typeTitle(e.target.value, { pageId: page.id, title: shownTitle })
@@ -3971,10 +3975,13 @@ export function PageView({
                       <TypedPropertyRow
                         key={`${page.id}:${prop.key}`}
                         property={prop}
+                        pageId={page.id}
                         vaultTags={tags}
                         vaultPages={allVaultPages}
-                        onSave={(k, val, kind, base) =>
-                          setPageProperty(page.id, k, val, kind === 'text' ? undefined : kind, base)
+                        onSave={(k, val, kind, baseValue) =>
+                          setPageProperty(page.id, k, val, kind === 'text' ? undefined : kind, {
+                            baseValue,
+                          })
                         }
                         onRenameKey={async (oldKey, newKey, val, kind) => {
                           await setPageProperty(
@@ -3982,6 +3989,7 @@ export function PageView({
                             newKey,
                             val,
                             kind === 'text' ? undefined : kind,
+                            { onlyNew: true },
                           );
                           // Changed meanwhile, the old property stays beside the new one.
                           await deletePageProperty(page.id, oldKey, val);

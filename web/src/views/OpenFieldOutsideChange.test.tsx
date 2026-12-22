@@ -138,6 +138,16 @@ describe('the page title', () => {
     },
   );
 
+  it.each(whens)('never shows the title typed for the page left (%s)', async (when) => {
+    await start();
+    act(() => title().focus());
+    fireEvent.change(title(), { target: { value: 'Zażółć gęślą jaźń' } });
+    let shown = '';
+    moment = { when, of: (page) => page.id === OTHER, run: () => (shown = title().value) };
+    await open(OTHER);
+    expect(shown).toBe(useAppStore.getState().activePage!.title);
+  });
+
   it('renames the page it was typed for when another one is opened over it', async () => {
     const { renames } = await start();
     const other = (await useAppStore.getState().client!.call('page.read', { pageId: OTHER })).title;

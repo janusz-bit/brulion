@@ -57,6 +57,10 @@ interface CellPlace {
   table: RichTableBlock;
 }
 
+/** The name `useTypedField` knows a cell's field by. */
+const fieldOf = (pageId: string | undefined, { row, col }: { row: number; col: number }): string =>
+  `${pageId}:${row}:${col}`;
+
 const cellText = ({ row, col, table }: CellPlace): string => table.rows[row]?.[col] ?? '';
 
 /**
@@ -86,6 +90,10 @@ function colIndexToLetter(index: number): string {
   } while (n >= 0);
   return out;
 }
+
+/** A cell as formulas name it: `B2`. */
+const cellName = ({ row, col }: { row: number; col: number }): string =>
+  `${colIndexToLetter(col)}${row + 1}`;
 
 export function InteractiveTableBlock({
   table,
@@ -126,56 +134,7 @@ export function InteractiveTableBlock({
   const [dragRowIdx, setDragRowIdx] = useState<number | null>(null);
   const [dropRowIdx, setDropRowIdx] = useState<number | null>(null);
 
-  // The table as last rendered, for what goes on after an answer of the shell.
-  const tableRef = useRef(table);
-  tableRef.current = table;
-
-  // The cell whose field has the focus, in the table as it was when the field got it. A field
-  // nothing is typed into follows its cell; when the row is not at its place any more, the field
-  // keeps showing what it was opened on, so a key pressed then still belongs to that row.
-  const [openedCell, setOpenedCell] = useState<CellPlace | null>(null);
-  let shownCell: CellPlace | null = selectedCell && { ...selectedCell, table };
-  if (
-    shownCell &&
-    openedCell?.row === shownCell.row &&
-    openedCell.col === shownCell.col &&
-    !isRowStillThere(openedCell, table)
-  ) {
-    shownCell = openedCell;
-  }
-
-  const sayNotSaved = useSayNotSaved();
-  const saveCell = async ({ text, base }: Typed<CellPlace & { pageId: string }>) => {
-    if (text === cellText(base)) return;
-    try {
-      const { headers, rows, index } = base.table;
-      const res = await mutateTable(base.pageId, index, {
-        type: 'setCell',
-        row: base.row,
-        col: base.col,
-        value: text,
-        base: { headers, rows },
-      });
-      if (res?.draftKeptBeside) {
-        pushToast({
-          id: 'table-draft-kept-beside',
-          message: t('tableDraftKeptBesideToast'),
-          tone: 'warning',
-          durationMs: 0,
-        });
-      }
-    } catch (err) {
-      sayNotSaved(err, text);
-    }
-  };
-  const { typed, type, take } = useTypedField(saveCell, pageId);
-  const typedHere =
-    typed && typed.base.row === selectedCell?.row && typed.base.col === selectedCell.col;
-  const cellDraft = typedHere ? typed.text : shownCell ? cellText(shownCell) : '';
-  const typeInCell = (text: string, cell: CellPlace | null = shownCell) => {
-    if (cell && pageId) type(text, { ...cell, pageId });
-  };
-
+  const formulaRef = useRef<HTMLInputElement>(null);
   const cellInputRef = useRef<HTMLInputElement>(null);
   const cellRefs = useRef<Map<string, HTMLTableCellElement>>(new Map());
   const colMenuBtnRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
@@ -226,6 +185,93 @@ export function InteractiveTableBlock({
       return asc ? cmp : -cmp;
     });
   }, [table.rows, table.evaluatedCells, filters, sortState]);
+
+  // The table as last rendered, for what goes on after an answer of the shell.
+  const tableRef = useRef(table);
+  tableRef.current = table;
+
+  // A cell on its way to the shell is taken for written until the table follows (`over`: the one it
+  // was sent over), so that what is typed next is made from it.
+  const [sent, setSent] = useState<{ over: RichTableBlock; table: RichTableBlock } | null>(null);
+  const live = sent?.over === table ? sent.table : table;
+  const liveRef = useRef(live);
+  liveRef.current = live;
+
+  // The cell whose field has the focus, in the table as it was when the field got it. A field
+  // nothing is typed into follows its cell; when the row is not at its place any more, the field
+  // keeps showing what it was opened on, so a key pressed then still belongs to that row.
+  const [openedCell, setOpenedCell] = useState<CellPlace | null>(null);
+  let shownCell: CellPlace | null = selectedCell && { ...selectedCell, table: live };
+  if (
+    shownCell &&
+    openedCell?.row === shownCell.row &&
+    openedCell.col === shownCell.col &&
+    !isRowStillThere(openedCell, live)
+  ) {
+    shownCell = openedCell;
+  }
+
+  const sayNotSaved = useSayNotSaved();
+  const saveCell = async ({ text, base, secret }: Typed<CellPlace & { pageId: string }>) => {
+    if (text === cellText(base)) return;
+    const { row, col } = base;
+    const { headers, rows, index } = base.table;
+    let mine: typeof sent = null;
+    if (base.table === liveRef.current) {
+      const written = rows.map((cells, at) =>
+        at === row ? cells.map((cell, ci) => (ci === col ? text.trim() : cell)) : cells,
+      );
+      mine = { over: tableRef.current, table: { ...base.table, rows: written } };
+      setSent(mine);
+    }
+    try {
+      const res = await mutateTable(base.pageId, index, {
+        type: 'setCell',
+        row,
+        col,
+        value: text,
+        base: { headers, rows },
+      });
+      if (res?.draftKeptBeside) {
+        pushToast({
+          id: 'table-draft-kept-beside',
+          message: t('tableDraftKeptBesideToast'),
+          tone: 'warning',
+          durationMs: 0,
+        });
+      }
+    } catch (err) {
+      const field = headers[col]?.trim() || cellName(base);
+      sayNotSaved(err, { field, text, pageId: base.pageId, secret });
+    } finally {
+      setSent((cur) => (cur === mine ? null : cur));
+    }
+  };
+
+  // The formula bar shows the selected cell also when a filter hides its row.
+  const [formulaFocused, setFormulaFocused] = useState(false);
+  const isCellThere =
+    selectedCell !== null && selectedCell.row < rowCount && selectedCell.col < colCount;
+  const isCellShown =
+    isCellThere &&
+    (formulaFocused || displayRows.some((entry) => entry.origIdx === selectedCell.row));
+  const { typed, type, take } = useTypedField({
+    pageId,
+    shown: isCellShown ? fieldOf(pageId, selectedCell) : null,
+    handOver: saveCell,
+  });
+  // The row (or column) of the selected cell was removed: nothing of it is left to edit.
+  useEffect(() => {
+    if (!selectedCell || isCellThere) return;
+    setSelectedCell(null);
+    setEditing(false);
+    setOpenedCell(null);
+  }, [selectedCell, isCellThere]);
+  const typedHere = typed && selectedCell && typed.field === fieldOf(pageId, selectedCell);
+  const cellDraft = typedHere ? typed.text : shownCell ? cellText(shownCell) : '';
+  const typeInCell = (text: string, cell: CellPlace | null = shownCell) => {
+    if (cell && pageId) type(text, { ...cell, pageId }, fieldOf(pageId, cell));
+  };
 
   useEffect(() => {
     if (!editing) return;
@@ -411,7 +457,7 @@ export function InteractiveTableBlock({
       !event.altKey
     ) {
       event.preventDefault();
-      typeInCell(event.key, { row: origRow, col, table });
+      typeInCell(event.key, { row: origRow, col, table: live });
       setEditing(true);
     }
   };
@@ -486,7 +532,7 @@ export function InteractiveTableBlock({
     ? table.evaluatedCells[selectedCell.row]?.[selectedCell.col]
     : undefined;
   const activeCellRefLabel = selectedCell
-    ? `${colIndexToLetter(selectedCell.col)}${selectedCell.row + 1}`
+    ? cellName(selectedCell)
     : '';
 
   const isTableActive = Boolean(selectedCell || editing || openColMenu !== null);
@@ -864,17 +910,26 @@ export function InteractiveTableBlock({
             placeholder={t('itableFormulaPlaceholder')}
             readOnly={!canEdit}
             value={cellDraft}
-            onFocus={() => setOpenedCell({ ...selectedCell, table })}
+            ref={formulaRef}
+            onFocus={() => {
+              setFormulaFocused(true);
+              setOpenedCell({ ...selectedCell, table: live });
+            }}
             onChange={(e) => typeInCell(e.target.value)}
-            onBlur={() => void commitCurrentCell()}
+            onBlur={() => {
+              setFormulaFocused(false);
+              void commitCurrentCell();
+            }}
             onKeyDown={(e) => {
               // An IME composition owns its keys (see handleCellInputKeyDown).
               if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === 'Enter') {
                 e.preventDefault();
-                void commitCurrentCell();
-                // The field keeps the focus: it is open on the same cell again.
-                setOpenedCell({ ...selectedCell, table });
+                void commitCurrentCell().then(() => {
+                  // The field keeps the focus: it is open again, on the table that came back.
+                  if (document.activeElement !== formulaRef.current) return;
+                  setOpenedCell((cur) => cur ?? { ...selectedCell, table: liveRef.current });
+                });
               } else if (e.key === 'Escape') {
                 e.preventDefault();
                 take();
@@ -1070,7 +1125,7 @@ export function InteractiveTableBlock({
                               column: cIdx + 1,
                             })}
                             value={cellDraft}
-                            onFocus={() => setOpenedCell({ row: origRow, col: cIdx, table })}
+                            onFocus={() => setOpenedCell({ row: origRow, col: cIdx, table: live })}
                             onChange={(e) => typeInCell(e.target.value)}
                             onBlur={() => void commitCurrentCell()}
                             onKeyDown={(e) => handleCellInputKeyDown(e, dIdx, origRow, cIdx)}
