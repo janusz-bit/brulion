@@ -740,7 +740,7 @@ app") asks the AI provider chosen in Settings → AI from the page (`browserWrit
 `web/src/rpc/browserParity.ts`, over `fetch`, with the same CORS limits as the chat). The prompt is
 built in Rust, not written again in TypeScript: `writing.request` returns the system text, the one
 user message and the token budget for a run (preset, target language, the user's words, the text and
-its context), and `writing.finish` cleans the provider's answer for the note and diffs it. Every
+its context), and `writing.finish` cleans the provider's answer for the note, diffs it and returns the text that "Replace" writes (`replacement`). Every
 failure — no provider, a provider error, an unreachable endpoint, a refusal, an empty answer — comes
 back as an error; nothing is made up. The request ends with the window's "Stop", Esc, closing or
 another block (an `AbortSignal` reaches `fetch`) and has a time limit of five minutes (the desktop
