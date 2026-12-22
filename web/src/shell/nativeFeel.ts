@@ -5,8 +5,6 @@ export type InputModality = 'pointer' | 'keyboard';
 export interface NativeFeelOptions {
   /** Override native Tauri detection (primarily for tests). */
   nativeApp?: boolean;
-  /** Override the detection of overlay scrollbars drawn over the page (primarily for tests). */
-  overlayScrollbars?: boolean;
   /** Target document (defaults to global `document`). */
   doc?: Document;
   /** Target window (defaults to global `window`). */
@@ -84,7 +82,7 @@ export function installNativeAppFeel(options: NativeFeelOptions = {}): () => voi
   } else {
     delete root.dataset.nativeApp;
   }
-  if (options.overlayScrollbars ?? hasWebKitGtkOverlayScrollbars(doc, win)) {
+  if (hasWebKitGtkOverlayScrollbars(doc, win)) {
     root.dataset.overlayScrollbars = 'true';
   } else {
     delete root.dataset.overlayScrollbars;

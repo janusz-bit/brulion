@@ -570,7 +570,7 @@ textarea,
    box, whatever the z-index or the layer. So while something is open only what is on top keeps its
    scrollbars: a menu or a popover its own, else the dialog (the image view is one) its own. The
    attribute stands only where the scrollbars take no room (`installNativeAppFeel`), so nothing moves.
-   A new hand-written popover class belongs in both lists; `Popover` and `Menu` are in them. */
+   A new hand-written popover class belongs in all three lists; `Popover` and `Menu` are in them. */
 :root[data-overlay-scrollbars='true']:has(
     :is([role='menu'], .b-popover, .eo-popover, .m10a-popover, .rbv-popover, .suite-popover,
     .notif-popover, .t3-composer-popover, .t3-branch-popover, .agents-unified-model__popover,
@@ -607,8 +607,8 @@ input[type='radio'] {
   overflow: hidden;
 }
 
-/* Fields inside a modal: a field without a class looks like `.b-field` there. Kept at low specificity and early in the file,
-   so a dialog's own field rules still win. */
+/* Fields inside a modal: a field without a class looks like `.b-field` there. Kept at low
+   specificity and early in the file, so a dialog's own field rules still win. */
 .b-modal .b-field,
 .b-modal input:not([class]):not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not([type='file']),
 .b-modal select:not([class]),
