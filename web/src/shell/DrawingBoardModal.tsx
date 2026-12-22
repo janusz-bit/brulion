@@ -126,6 +126,21 @@ function sceneOnDisk(scene: DrawingSceneDto): {
   return { baseline, backdrop };
 }
 
+/**
+ * Turns the board from draft `fromId` to a drawing file, on a draft of its own: it belongs to no
+ * note. Answers false, and changes nothing, once the board closed or moved on.
+ */
+function showFile(fromId: string | null, path: string): boolean {
+  const store = useAppStore.getState();
+  if (!store.drawingBoardOpen || store.drawingDraftId !== fromId) return false;
+  useAppStore.setState({
+    drawingDraftId: allocateDrawingDraftId(),
+    activeDrawingPath: path,
+    drawingInsertTargetPageId: null,
+  });
+  return true;
+}
+
 function normalizeLoadedOpacity(opacity: number | undefined, highlighter?: boolean): number {
   if (typeof opacity !== 'number' || !Number.isFinite(opacity)) {
     return highlighter ? 0.4 : 1;
@@ -646,11 +661,10 @@ export function DrawingBoardModal() {
   }, [open]);
 
   // The board shows the draft the store names: its entry when it has unsaved work, otherwise the
-  // clean state of its target (the file on disk, or an empty page).
-  const loadTokenRef = useRef<object | null>(null);
+  // clean state of its target (the file on disk, or an empty page). A read that answers after the
+  // board closed (`AppShell` unmounts it) or turned to another draft is for nobody.
   useEffect(() => {
     if (!open) {
-      loadTokenRef.current = null;
       setBoardId(null);
       setStaleDraftId(null);
       return;
@@ -663,10 +677,10 @@ export function DrawingBoardModal() {
       useAppStore.setState({ drawingDraftId: allocateDrawingDraftId() });
       return;
     }
-    if (storeDraftId === boardIdRef.current) return;
-    const token = {};
-    loadTokenRef.current = token;
-    const stillShown = () => loadTokenRef.current === token;
+    let shown = true;
+    const stopShowing = () => {
+      shown = false;
+    };
     const store = useAppStore.getState();
     const named = getDrawingDraft(storeDraftId);
     const draft = named?.vaultPath === store.vaultPath ? named : null;
@@ -704,15 +718,15 @@ export function DrawingBoardModal() {
       const path = draft.diskPath;
       if (path) {
         void readDrawing(path).then((scene) => {
-          if (!stillShown()) return;
-          const onDisk = scene ? sceneOnDisk(scene).baseline : null;
-          if (onDisk && areDrawingBaselinesEqual(onDisk, draft.diskBaseline ?? draft.baseline)) return;
+          // A file that cannot be read is not a changed one: the draft stays on the board.
+          if (!shown || !scene) return;
+          const onDisk = sceneOnDisk(scene).baseline;
+          if (areDrawingBaselinesEqual(onDisk, draft.diskBaseline ?? draft.baseline)) return;
           // The file was changed elsewhere since: the draft stays as it is, the board shows the file.
-          setStaleDraftId(draft.draftId);
-          useAppStore.setState({ drawingDraftId: allocateDrawingDraftId(), activeDrawingPath: path });
+          if (showFile(draft.draftId, path)) setStaleDraftId(draft.draftId);
         }, () => {});
       }
-      return;
+      return stopShowing;
     }
 
     const path = store.activeDrawingPath;
@@ -735,9 +749,9 @@ export function DrawingBoardModal() {
     setBaseline(blankBaseline());
     setDiskPath(path);
     setDiskBaseline(null);
-    if (!path) return;
+    if (!path) return stopShowing;
     void readDrawing(path).then((scene) => {
-      if (!stillShown() || !scene) return;
+      if (!shown || !scene) return;
       const { baseline: loaded, backdrop: loadedBackdrop } = sceneOnDisk(scene);
       setWidth(loaded.width);
       setHeight(loaded.height);
@@ -754,6 +768,7 @@ export function DrawingBoardModal() {
       setBaseline(loaded);
       setDiskBaseline(loaded);
     }, () => {});
+    return stopShowing;
   }, [open, storeDraftId, activeDrawingPath, readDrawing, resetDiscard]);
 
   // The board's entry in the session's drafts: written on every change that leaves the work
@@ -1398,14 +1413,6 @@ export function DrawingBoardModal() {
     }
   };
 
-  // A file read or imported by the board opens on a new draft of its own, unless the board moved
-  // on while it was read.
-  const showFile = (fromId: string | null, path: string) => {
-    const store = useAppStore.getState();
-    if (!store.drawingBoardOpen || store.drawingDraftId !== fromId) return;
-    useAppStore.setState({ drawingDraftId: allocateDrawingDraftId(), activeDrawingPath: path });
-  };
-
   const handleLoadExistingSvg = async (path: string) => {
     const fromId = useAppStore.getState().drawingDraftId;
     if (await readDrawing(path)) showFile(fromId, path);
@@ -1654,11 +1661,11 @@ export function DrawingBoardModal() {
 
   // Chips of one target tell their drafts apart by the time of the last change, and by a number
   // when two changed within the same second.
-  const timeFormat = new Intl.DateTimeFormat(language, {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
+  const timeFormat = useMemo(
+    () =>
+      new Intl.DateTimeFormat(language, { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+    [language],
+  );
   const baseLabels = otherDrafts.map(draftTargetLabel);
   const timedLabels = otherDrafts.map((draft, i) => {
     const base = baseLabels[i] ?? null;
@@ -1679,6 +1686,17 @@ export function DrawingBoardModal() {
       (activeDestination !== 'page' || activePageId !== draft.insertTargetPageId)
     ) {
       await openPage(draft.insertTargetPageId);
+      // The page may have taken its time: the board opens only if the user is still there.
+      const now = useAppStore.getState();
+      if (
+        now.lockStatus.locked ||
+        now.vaultPath !== draft.vaultPath ||
+        now.activeDestination !== 'page' ||
+        now.activePageId !== draft.insertTargetPageId ||
+        !getDrawingDraft(draft.draftId)
+      ) {
+        return;
+      }
     }
     openDrawingBoard({ draftId: draft.draftId });
   };
