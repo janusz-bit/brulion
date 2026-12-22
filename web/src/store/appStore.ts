@@ -6,6 +6,7 @@ import { caldavSyncResultText } from '@/i18n/caldavSyncText';
 import { createNewPage as createNewPageRpc } from '@/rpc/createNewPage';
 import { createLatestWins, type LatestTicket } from '@/utils/latestWins';
 import { findVaultAttachment } from '@/shell/assetUrls';
+import { sentIsSaved } from '@/shell/androidRetire';
 import { flushActiveEdits, settleWithin } from '@/shell/draftFlush';
 import { slugifyHeading } from '@/shell/OfmBlocks';
 import {
@@ -5179,7 +5180,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().refreshCoreData();
   },
 
-  savePageContent: async (pageId, content, title, options) => {
+  savePageContent: sentIsSaved(async (pageId, content, title, options) => {
     const { client } = get();
     if (!client) return;
     // The main pane belongs to this save only while no newer navigation has happened and the
@@ -5262,7 +5263,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         ),
       }));
     }
-  },
+  }),
 
   deletePage: async (pageId) => {
     const { client } = get();

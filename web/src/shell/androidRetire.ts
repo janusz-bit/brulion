@@ -1,24 +1,36 @@
 import { retireAndroidPage } from '@/rpc/nativeBridge';
 import { flushActiveEdits } from './draftFlush';
 
-type AndroidWindow = Window & {
-  __BRULION_RETIRE_PAGE__?: () => void;
-  __BRULION_ANDROID_AUTOMATION__?: { pageSaved?: () => void };
-};
+type AndroidWindow = Window & { __BRULION_RETIRE_PAGE__?: () => void };
+
+let noAnswersAnyMore = () => {};
+const retired = new Promise<void>((resolve) => {
+  noAnswersAnyMore = resolve;
+});
 
 /**
- * Android made the window anew (font size, display size, navigation mode) and loads the app in it
+ * `save`, taken as done once the page is retired: its answer goes to the new page, and a newer text
+ * waiting in an editor's queue behind it would never be sent. That one is then made from the text
+ * just sent.
+ */
+export function sentIsSaved<Args extends unknown[]>(
+  save: (...args: Args) => Promise<void>,
+): (...args: Args) => Promise<void> {
+  return (...args) => Promise.race([save(...args), retired]);
+}
+
+/**
+ * Android made the window anew (navigation mode, a new system palette) and loads the app in it
  * again; the plugin calls `__BRULION_RETIRE_PAGE__` in the page that was there before
- * (`BrulionAndroidPlugin.retire`). That page saves what is typed in it, leaves the window alone and
- * says when it is done, and the plugin ends it.
+ * (`BrulionAndroidPlugin.retire`) and ends it a second later. That page sends what is typed in it
+ * and leaves the plugin to the new one.
  */
 export function installAndroidRetire(): () => void {
   const win = window as AndroidWindow;
   const retire = () => {
     retireAndroidPage();
-    void Promise.allSettled(flushActiveEdits()).then(() => {
-      win.__BRULION_ANDROID_AUTOMATION__?.pageSaved?.();
-    });
+    noAnswersAnyMore();
+    flushActiveEdits();
   };
   win.__BRULION_RETIRE_PAGE__ = retire;
   return () => {

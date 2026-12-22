@@ -423,8 +423,8 @@ used to take typed text away without a word, and no longer do:
   goes on editing that block. A block removed under the typing (it has left the page, and no
   command of the outliner was running): what was typed is added as a new block after the
   nearest block before it that is still there, with a toast, and the typing goes on in it.
-* **Android making the window anew** (font size, display size, navigation mode) with the caret still
-  in the block: the plugin has the old page save it (docs/ANDROID.md "A window made anew").
+* **Android making the window anew** (the navigation mode, a new system palette) with the caret still
+  in the block: the plugin has the old page send it (docs/ANDROID.md "A window made anew").
 
 Not covered: text typed since the last blur when the app's process ends (a crash, a kill) —
 docs/TAURI.md "When the page's process ends".
@@ -1374,11 +1374,12 @@ the previous one left:
 7. **Rotation and sizes**: landscape (`cmd window user-rotation lock 1`), then `wm size 720x1600` and `1800x1400`:
    no horizontal overflow (`scrollWidth <= clientWidth`), the entry visible, a tap still opens a new
    block.
-8. **A window made anew**: with a block being typed, `settings put system font_scale 1.15`, `wm density`
-   and another navigation mode (`cmd overlay enable-exclusive`), one after another in one process. After
-   each: the typed text is on the page and in the file, the insets, the bars' colours and Back work,
-   and the old page is gone; then a permission question is answered, the insets equal those of a
-   fresh start, and a text shared while the window is made anew opens the share sheet.
+8. **Font size, display size, navigation mode**: with a block being typed, `settings put system
+   font_scale 1.15` and `wm density` up and down leave the page as it is, with the text, the caret, the
+   insets and the width of a page of that size. Another navigation mode (`cmd overlay
+   enable-exclusive`) makes the window anew in the same process: the text is on the page and in the
+   file, the bars' colours and Back work, the old page is gone, a permission question is answered, the
+   insets equal those of a fresh start, and a text shared meanwhile opens the share sheet.
 9. **Private device state & adoption**: opening a shared-storage notebook seeded with legacy
    `<notebook>/.brulion/state` (Polish version history and `store.json`) adopts it into private
    `<app data>/vaults/<id>`, removes `.brulion/state`, keeps new history and App Lock out of the

@@ -380,6 +380,34 @@ def cmd_patch_version_codes(args: argparse.Namespace) -> int:
     return 0
 
 
+# Changes the page takes in by itself: without them Android ends the activity and its page and
+# makes both anew (docs/ANDROID.md "A window made anew").
+HANDLED_CONFIG_CHANGES = ("fontScale", "density")
+
+
+def cmd_patch_main_activity(args: argparse.Namespace) -> int:
+    """Adds HANDLED_CONFIG_CHANGES to MainActivity's configChanges in the generated manifest."""
+    manifest: Path = args.manifest
+    if not manifest.is_file():
+        print(f"error: {manifest} not found", file=sys.stderr)
+        return 1
+    with open(manifest, encoding="utf-8", newline="") as fh:
+        src = fh.read()
+    activities = [m for m in re.finditer(r"<activity\b[^>]*>", src) if 'android:name=".MainActivity"' in m[0]]
+    changes = [re.search(r'android:configChanges="([^"]*)"', m[0]) for m in activities]
+    if len(changes) != 1 or changes[0] is None:
+        print(f"error: {manifest} has no single MainActivity with android:configChanges", file=sys.stderr)
+        return 1
+    handled = changes[0][1].split("|")
+    handled += [change for change in HANDLED_CONFIG_CHANGES if change not in handled]
+    start = activities[0].start() + changes[0].start(1)
+    patched = src[:start] + "|".join(handled) + src[start + len(changes[0][1]) :]
+    if patched != src:
+        atomic_write(manifest, patched)
+    print(f"{manifest}: MainActivity handles {'|'.join(handled)}")
+    return 0
+
+
 def cmd_merge_overlays(args: argparse.Namespace) -> int:
     _, override = load_merged_config(args.tauri_conf, args.android_conf, args.config or [])
     if override is not None:
@@ -656,6 +684,10 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("patch-version-codes")
     p.add_argument("--gradle", type=Path, default=DEFAULT_GEN_DIR / "app" / "build.gradle.kts")
     p.set_defaults(func=cmd_patch_version_codes)
+
+    p = sub.add_parser("patch-main-activity")
+    p.add_argument("--manifest", type=Path, default=DEFAULT_GEN_DIR / "app" / "src" / "main" / "AndroidManifest.xml")
+    p.set_defaults(func=cmd_patch_main_activity)
 
     p = sub.add_parser("merge-overlays")
     p.add_argument("--tauri-conf", type=Path, default=DEFAULT_TAURI_CONF)

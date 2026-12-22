@@ -746,9 +746,10 @@ e2e('rotation and window size changes keep the page usable', async () => {
   }
 });
 
-e2e('a window Android makes anew works like the first one', async () => {
-  // Android destroys MainActivity and makes a new one after a change it does not handle itself;
-  // the app goes on in the same process with the page loaded in a new WebView.
+e2e('the page goes on through a change of font and display size, and works in a window made anew', async () => {
+  // MainActivity handles the font and the display size itself. After another change, such as the
+  // navigation mode, Android destroys it and makes a new one: the app goes on in the same process
+  // with the page loaded in a new WebView.
   const threeButtons = 'com.android.internal.systemui.navbar.threebutton';
   const gestures = 'com.android.internal.systemui.navbar.gestural';
   const overlays = await adb.shell('cmd overlay list');
@@ -758,16 +759,14 @@ e2e('a window Android makes anew works like the first one', async () => {
   const density = Number(/density: (\d+)/.exec(await adb.shell('wm density'))[1]);
   const notifications = `${PACKAGE} android.permission.POST_NOTIFICATIONS`;
 
-  /** The insets of the page once no keyboard is up, as after any start. */
+  /** The insets, once the page is laid out at the width of its window. */
   const insets = async () => {
     const all = await app.waitFor(
       () => {
         const now = window.__BRULION_ANDROID_INSETS__;
-        return now && !now.imeVisible && !now.imeAnimating && Math.abs(now.windowWidth - window.innerWidth) <= 1
-          ? now
-          : null;
+        return now && !now.imeAnimating && Math.abs(now.windowWidth - window.innerWidth) <= 1 ? now : null;
       },
-      { message: 'the insets of the new window' },
+      { message: 'the page to have the width of its window' },
     );
     const css = await app.evaluate(() => {
       const style = getComputedStyle(document.documentElement);
@@ -794,6 +793,7 @@ e2e('a window Android makes anew works like the first one', async () => {
   await app.launch();
   await app.waitForSelector(tid('journal-day-today'));
   const pid = app.pid;
+  const width = (await insets()).windowWidth;
   const journalBefore = await todayPage();
   // The dark theme on a light system: a new window starts with the system's light bars.
   const { themeMode } = await app.rpc('app.bootstrap');
@@ -803,41 +803,59 @@ e2e('a window Android makes anew works like the first one', async () => {
   await waitUntil(async () => !(await lightBars()), { message: 'light icons on the bars of the dark theme' });
 
   try {
-    for (const { name, apply } of [
-      { name: 'rozmiar czcionki', apply: () => adb.shell('settings put system font_scale 1.15') },
-      { name: 'rozmiar wyświetlania', apply: () => adb.shell(`wm density ${Math.round(density * 1.15)}`) },
-      { name: 'nawigacja', apply: () => useNavigation(newNavigation) },
+    const typed = 'Wpisane przed zmianami — zażółć gęślą jaźń';
+    const input = await openAppendInput();
+    await app.waitFor((sel) => document.activeElement === document.querySelector(sel), { args: [input] });
+    await app.insertText(typed);
+    await app.evaluate(() => {
+      window.__brulionOldWindow = true;
+    });
+    const stillTyping = () =>
+      app.evaluate((sel) => {
+        const editor = document.querySelector(sel);
+        return {
+          samePage: window.__brulionOldWindow === true,
+          typed: editor?.value,
+          focused: !!editor && document.activeElement === editor,
+        };
+      }, input);
+    for (const [name, change, done] of [
+      ['font-size', 'settings put system font_scale 1.15', (now) => now.fontScale === 1.15],
+      ['larger-display', `wm density ${Math.round(density * 1.15)}`, (now) => now.windowWidth < width],
+      ['smaller-display', `wm density ${Math.round(density * 0.85)}`, (now) => now.windowWidth > width],
     ]) {
-      const typed = `Wpisane, gdy zmieniał się ${name} — zażółć gęślą jaźń`;
-      const input = await openAppendInput();
-      await app.waitFor((sel) => document.activeElement === document.querySelector(sel), { args: [input] });
-      await app.insertText(typed);
-      await app.evaluate(() => {
-        window.__brulionOldWindow = true;
-      });
-      await apply();
-      await app.waitFor(() => !window.__brulionOldWindow && !!window.__TAURI_INTERNALS__, {
-        timeoutMs: 30_000,
-        message: `a new window after a change (${name})`,
-      });
-      await app.waitForSelector(tid('journal-day-today'), { timeoutMs: 30_000 });
-      assert.equal(await adb.pidOf(), pid, 'the app went on in the same process');
-
-      await app.waitFor((sel, text) => document.querySelector(sel)?.innerText.includes(text), {
-        args: [tid('journal-day-today'), typed],
-        message: `what was typed before the change (${name})`,
-      });
-      assert.ok((await todayPage()).content.includes(typed), 'what was typed is in the file');
-      const now = await insets();
-      assert.ok(now.safeTop > 0 && now.safeBottom > 0, `the page keeps off the bars: ${JSON.stringify(now)}`);
-      assert.equal(now.fontScale, 1.15);
+      await adb.shell(change);
+      const now = await waitUntil(
+        async () => {
+          const all = await insets();
+          return done(all) ? all : null;
+        },
+        { message: `the page to follow the change (${name})` },
+      );
+      assert.ok(now.safeTop > 0, `the page keeps off the status bar: ${JSON.stringify(now)}`);
+      assert.deepEqual(await stillTyping(), { samePage: true, typed, focused: true }, name);
       assert.equal(await lightBars(), false, 'the bars keep the colours of the dark theme');
-      await checkBack();
-      await app.screenshot(`new-window-${name}`, { device: true });
-      await waitUntil(async () => (await listTargets(app.port)).filter((t) => t.type === 'page').length === 1, {
-        message: 'the page of the old window to end',
-      });
+      await app.screenshot(`same-window-${name}`, { device: true });
     }
+
+    await useNavigation(newNavigation);
+    await app.waitFor(() => !window.__brulionOldWindow && !!window.__TAURI_INTERNALS__, {
+      timeoutMs: 30_000,
+      message: 'a new window after a change of the navigation mode',
+    });
+    await app.waitForSelector(tid('journal-day-today'), { timeoutMs: 30_000 });
+    assert.equal(await adb.pidOf(), pid, 'the app went on in the same process');
+    await app.waitFor((sel, text) => document.querySelector(sel)?.innerText.includes(text), {
+      args: [tid('journal-day-today'), typed],
+      message: 'what was typed before the change',
+    });
+    assert.ok((await todayPage()).content.includes(typed), 'what was typed is in the file');
+    assert.equal(await lightBars(), false, 'the bars keep the colours of the dark theme');
+    await checkBack();
+    await app.screenshot('new-window', { device: true });
+    await waitUntil(async () => (await listTargets(app.port)).filter((t) => t.type === 'page').length === 1, {
+      message: 'the page of the old window to end',
+    });
 
     // The plugin's background work goes on as well.
     await app.evaluate(() =>
@@ -861,18 +879,19 @@ e2e('a window Android makes anew works like the first one', async () => {
     assert.deepEqual(answer, { granted: true });
 
     const madeAnew = await insets();
+    assert.ok(madeAnew.safeTop > 0 && madeAnew.safeBottom > 0, `the page keeps off the bars: ${JSON.stringify(madeAnew)}`);
     await app.forceStop();
     await app.launch();
     await app.waitForSelector(tid('journal-day-today'), { timeoutMs: 60_000 });
     assert.deepEqual(madeAnew, await insets(), 'the insets are those of a fresh start');
 
-    // Shared text meets the change: with the app in the background Android makes the window anew
-    // when the share brings it back.
+    // Shared text meets a change: with the app in the background Android makes the window anew when
+    // the share brings it back.
     await app.evaluate(() => {
       window.__brulionOldWindow = true;
     });
     await sendToBackground();
-    await adb.shell('settings put system font_scale 1.0');
+    await useNavigation(oldNavigation);
     await adb.shell(
       `am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT ${shellQuote(SHARED)} -n ${PACKAGE}/${PACKAGE}.android.ShareActivity`,
     );

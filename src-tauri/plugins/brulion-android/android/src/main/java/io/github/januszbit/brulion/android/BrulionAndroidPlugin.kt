@@ -77,8 +77,8 @@ private const val KEY_CAMERA_PHOTOS = "cameraPhotos"
 
 private const val TAG = "BrulionAndroid"
 
-/** How long the page of a destroyed window may take for its last saves. */
-private const val OLD_PAGE_GRACE_MS = 5_000L
+/** How long the page of a destroyed window lives on to send its last saves. */
+private const val OLD_PAGE_GRACE_MS = 1_000L
 
 /**
  * Work the plugin hands to its `worker` executor instead of doing it on the UI thread, such as
@@ -333,8 +333,8 @@ class NativeSpellCheckArgs {
  * Brulion's Android plugin (`brulion-android`). Commands are invoked from Rust
  * (`src-tauri/plugins/brulion-android/src/mobile.rs`).
  *
- * The plugin outlives its window. After a change the activity does not handle itself (font size,
- * display size, navigation mode) Android destroys the activity and makes a new one, wry loads the
+ * The plugin outlives its window. After a change the activity does not handle itself (navigation
+ * mode, a new system palette) Android destroys the activity and makes a new one, wry loads the
  * page in a new WebView, and Tauri keeps this instance: [load] then runs again and moves
  * everything that belongs to a window ([activity], insets, Back, the bars, App Lock) to the new one.
  */
@@ -350,9 +350,7 @@ class NativeSpellCheckArgs {
 class BrulionAndroidPlugin(firstActivity: Activity) : Plugin(firstActivity) {
   private var activity: Activity = firstActivity
   private val pageEvents = PageEvents()
-  /** Pages of destroyed windows whose last saves are awaited (main thread only). */
-  private val retiring = HashSet<WebView>()
-  /** A shared text or link waits until then: a window behind others may be made anew on its return. */
+  /** What comes from outside waits until then: a window behind others may be made anew on its return. */
   @Volatile private var resumed = false
   private var systemBars: SystemBarsArgs? = null
   private var pendingActivation: JSObject? = null
@@ -365,7 +363,7 @@ class BrulionAndroidPlugin(firstActivity: Activity) : Plugin(firstActivity) {
   private val worker = Executors.newCachedThreadPool()
   private val shortcutsLock = Any()
   private var shortcutsLabelled = false
-  private val mainHandler = Handler(Looper.getMainLooper())
+  private val automationJsBridge = AutomationJsBridge(automationCalls)
 
   override fun load(webView: WebView) {
     super.load(webView)
@@ -373,8 +371,7 @@ class BrulionAndroidPlugin(firstActivity: Activity) : Plugin(firstActivity) {
     (webView.context as? Activity)?.let { activity = it }
     hostWebView = webView
     resumed = (activity as? LifecycleOwner)?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true
-    val bridge = AutomationJsBridge(automationCalls) { mainHandler.post { end(webView) } }
-    webView.addJavascriptInterface(bridge, JS_AUTOMATION_INTERFACE)
+    webView.addJavascriptInterface(automationJsBridge, JS_AUTOMATION_INTERFACE)
     synchronized(pluginLock) { activePlugin = this }
     configureNativeChrome(webView)
     applySystemBars(light = systemBars?.light ?: !isSystemDark(), background = systemBars?.background)
@@ -453,6 +450,7 @@ class BrulionAndroidPlugin(firstActivity: Activity) : Plugin(firstActivity) {
     insetsObserver = null
     backHandler?.detach()
     backHandler = null
+    resumed = false
     pageEvents.pageGone()
     SpellCheck.closeAll()
     val oldPage = hostWebView
@@ -478,26 +476,21 @@ class BrulionAndroidPlugin(firstActivity: Activity) : Plugin(firstActivity) {
   }
 
   /**
-   * Has the page of a destroyed window save what is typed in it, then ends it. Nothing tells that
-   * page that it is off the screen (it stays "visible", its timers go on), so without this it lives
-   * until the garbage collector takes it, and text whose save waits for the caret to leave is lost.
+   * Has the page of a destroyed window hand over what is typed in it, then ends it. Nothing tells
+   * that page that it is off the screen (it stays "visible", its timers go on), so without this it
+   * lives until the garbage collector takes it.
    *
-   * Only after Android is done with the change: wry's queue to this thread holds 8 messages, the
-   * answers to a page's saves among them, and a full one stops the thread for ever when wry itself
-   * sends the new window's WebView through it.
+   * It gets no answers any more: wry sends them to the new page. And it is told only after Android
+   * is done with the change: wry's queue to this thread holds 8 messages, and a full one stops the
+   * thread for ever when wry itself sends the new window's WebView through it.
    */
   private fun retire(page: WebView) {
-    retiring.add(page)
-    mainHandler.post {
-      page.evaluateJavascript(PageEvents.RETIRE_SCRIPT) { saving -> if (saving != "true") end(page) }
-    }
-    mainHandler.postDelayed({ end(page) }, OLD_PAGE_GRACE_MS)
-  }
-
-  private fun end(page: WebView) {
-    if (!retiring.remove(page)) return
-    (page.parent as? ViewGroup)?.removeView(page)
-    page.destroy()
+    val handler = Handler(Looper.getMainLooper())
+    handler.post { page.evaluateJavascript(PageEvents.RETIRE_SCRIPT, null) }
+    handler.postDelayed({
+      (page.parent as? ViewGroup)?.removeView(page)
+      page.destroy()
+    }, OLD_PAGE_GRACE_MS)
   }
 
   private fun isSystemDark(): Boolean =
@@ -578,10 +571,11 @@ class BrulionAndroidPlugin(firstActivity: Activity) : Plugin(firstActivity) {
     activationFrom(intent)?.let { deliver(it) }
   }
 
-  /** Gives the page the shared text or link that waits, once its window is in front. */
+  /** Gives the page the tapped reminder, shared text or link that waits, once its window is in front. */
   private fun flushPendingBridgeQueues() {
     if (!resumed) return
     synchronized(pluginLock) {
+      pendingActivation?.let { if (pageEvents.send(EVENT_ACTIVATED, it)) pendingActivation = null }
       pendingShareJson?.let {
         if (pageEvents.send(EVENT_SHARE_RECEIVED, JSObject().apply { put("json", it) })) pendingShareJson = null
       }
@@ -777,8 +771,7 @@ class BrulionAndroidPlugin(firstActivity: Activity) : Plugin(firstActivity) {
 
   @Command
   fun takeActivation(invoke: Invoke) {
-    val activation = pendingActivation
-    pendingActivation = null
+    val activation = synchronized(pluginLock) { pendingActivation.also { pendingActivation = null } }
     invoke.resolve(activation ?: JSObject())
   }
 
@@ -1500,7 +1493,8 @@ class BrulionAndroidPlugin(firstActivity: Activity) : Plugin(firstActivity) {
   }
 
   private fun deliver(activation: JSObject) {
-    pendingActivation = if (pageEvents.send(EVENT_ACTIVATED, activation)) null else activation
+    synchronized(pluginLock) { pendingActivation = activation }
+    flushPendingBridgeQueues()
   }
 
   private fun granted(value: Boolean): JSObject = JSObject().apply { put("granted", value) }
@@ -1527,14 +1521,7 @@ class BrulionAndroidPlugin(firstActivity: Activity) : Plugin(firstActivity) {
     return false
   }
 
-  internal class AutomationJsBridge(
-    private val registry: AutomationCallRegistry,
-    private val onPageSaved: () -> Unit,
-  ) {
-    /** The page's answer to [PageEvents.RETIRE_SCRIPT]. */
-    @JavascriptInterface
-    fun pageSaved() = onPageSaved()
-
+  internal class AutomationJsBridge(private val registry: AutomationCallRegistry) {
     @JavascriptInterface
     fun reportResult(token: String?, resultJson: String?) {
       if (token.isNullOrBlank()) return

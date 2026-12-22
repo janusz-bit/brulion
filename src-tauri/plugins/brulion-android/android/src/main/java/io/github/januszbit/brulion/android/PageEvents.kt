@@ -33,13 +33,7 @@ internal class PageEvents {
   }
 
   companion object {
-    /**
-     * Has the page save what is typed in it, give up the window and call `pageSaved()`
-     * (`web/src/shell/androidRetire.ts`). False when there is nothing to wait for: the page has not
-     * come that far.
-     */
-    const val RETIRE_SCRIPT =
-      "(function(){var retire=window.__BRULION_RETIRE_PAGE__;if(typeof retire!=='function')return false;" +
-        "retire();return true;})()"
+    /** Has the page send its last saves and give up the window (`web/src/shell/androidRetire.ts`). */
+    const val RETIRE_SCRIPT = "window.__BRULION_RETIRE_PAGE__&&window.__BRULION_RETIRE_PAGE__()"
   }
 }

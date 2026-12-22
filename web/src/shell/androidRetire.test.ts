@@ -9,21 +9,17 @@ vi.mock('@tauri-apps/api/core', async (importOriginal) => ({
 type RetiringWindow = Window & {
   __TAURI_INTERNALS__?: unknown;
   __BRULION_RETIRE_PAGE__?: () => void;
-  __BRULION_ANDROID_AUTOMATION__?: { pageSaved: () => void };
 };
 const win = window as RetiringWindow;
 
 describe('the page of a window Android made anew', () => {
-  const pageSaved = vi.fn();
   let bridge: typeof import('@/rpc/nativeBridge');
 
   beforeEach(async () => {
     // Fresh modules: the test setup has loaded the real ones, and a retired page stays retired.
     vi.resetModules();
     core.invoke.mockClear();
-    pageSaved.mockReset();
     win.__TAURI_INTERNALS__ = {};
-    win.__BRULION_ANDROID_AUTOMATION__ = { pageSaved };
     bridge = await import('@/rpc/nativeBridge');
     const { installAndroidRetire } = await import('./androidRetire');
     const uninstall = installAndroidRetire();
@@ -31,40 +27,57 @@ describe('the page of a window Android made anew', () => {
       uninstall();
       expect(win.__BRULION_RETIRE_PAGE__).toBeUndefined();
       delete win.__TAURI_INTERNALS__;
-      delete win.__BRULION_ANDROID_AUTOMATION__;
     };
   });
 
-  it('says that it is done only when every save has answered, a refused one too', async () => {
+  it('has the editors send their text at once', async () => {
     const { FLUSH_ACTIVE_EDIT_EVENT } = await import('./draftFlush');
-    let saved = () => {};
-    const editor = (event: Event) => {
-      const { promises } = (event as CustomEvent<{ promises: Promise<unknown>[] }>).detail;
-      promises.push(new Promise<void>((resolve) => (saved = resolve)));
-      promises.push(Promise.reject(new Error('conflict')));
-    };
-    window.addEventListener(FLUSH_ACTIVE_EDIT_EVENT, editor);
+    const sent = vi.fn();
+    window.addEventListener(FLUSH_ACTIVE_EDIT_EVENT, sent);
     try {
       win.__BRULION_RETIRE_PAGE__!();
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(pageSaved).not.toHaveBeenCalled();
-      saved();
-      await vi.waitFor(() => expect(pageSaved).toHaveBeenCalledTimes(1));
+      expect(sent).toHaveBeenCalledTimes(1);
     } finally {
-      window.removeEventListener(FLUSH_ACTIVE_EDIT_EVENT, editor);
+      window.removeEventListener(FLUSH_ACTIVE_EDIT_EVENT, sent);
     }
   });
 
-  it('leaves Back, the bars and the secure flag to the new page', async () => {
-    const commands = async () => {
-      await bridge.setAndroidBackHandlerEnabled(true);
-      await bridge.setAndroidSystemBars(true);
-      await bridge.setAndroidSecureWindow(false, false);
-    };
-    await commands();
-    expect(core.invoke).toHaveBeenCalledTimes(3);
+  it('sends the text that waits behind a save without an answer', async () => {
+    const { sentIsSaved } = await import('./androidRetire');
+    const sent: string[] = [];
+    const save = sentIsSaved((text: string) => {
+      sent.push(text);
+      return new Promise<void>(() => {});
+    });
+    // An editor's queue: the next save goes when the last one is done.
+    let queue = save('pierwsze');
+    queue = queue.then(() => save('pierwsze i drugie'));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(sent).toEqual(['pierwsze']);
+
     win.__BRULION_RETIRE_PAGE__!();
-    await commands();
+    await queue;
+    expect(sent).toEqual(['pierwsze', 'pierwsze i drugie']);
+  });
+
+  it('still reports a save that fails while the page has its window', async () => {
+    const { sentIsSaved } = await import('./androidRetire');
+    await expect(sentIsSaved(() => Promise.reject(new Error('conflict')))()).rejects.toThrow('conflict');
+  });
+
+  it('leaves the plugin to the new page, and only the plugin', async () => {
+    void bridge.setAndroidBackHandlerEnabled(true);
+    void bridge.publishAndroidWidgetSnapshot('{}');
+    expect(core.invoke).toHaveBeenCalledTimes(2);
+
+    win.__BRULION_RETIRE_PAGE__!();
+    void bridge.setAndroidBackHandlerEnabled(false);
+    void bridge.setAndroidSystemBars(true);
+    void bridge.setAndroidSecureWindow(false, false);
+    void bridge.publishAndroidWidgetSnapshot('{}');
+    expect(core.invoke).toHaveBeenCalledTimes(2);
+
+    void bridge.diagGetLogs({ limit: 1 });
     expect(core.invoke).toHaveBeenCalledTimes(3);
   });
 });
