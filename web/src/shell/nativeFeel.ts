@@ -45,21 +45,6 @@ function hasNonEmptySelection(win: Window): boolean {
 }
 
 /**
- * Whether the web engine is WebKitGTK with overlay scrollbars (GTK's setting; classic ones take room
- * beside the content and are painted with it).
- */
-function hasWebKitGtkOverlayScrollbars(doc: Document, win: Window): boolean {
-  const agent = win.navigator.userAgent;
-  if (!/Linux/.test(agent) || !/AppleWebKit/.test(agent) || /Chrom|Android/.test(agent)) return false;
-  const probe = doc.createElement('div');
-  probe.style.cssText = 'position:absolute;visibility:hidden;width:50px;height:50px;overflow:scroll';
-  doc.documentElement.append(probe);
-  const overlay = probe.offsetWidth === probe.clientWidth;
-  probe.remove();
-  return overlay;
-}
-
-/**
  * Removes browser-like artifacts (tap highlight boxes, mouse-click focus rectangles in
  * WebKitGTK / Android WebView, browser context menus, accidental page reloads, drag ghosts)
  * while keeping full keyboard focus rings for accessibility.
@@ -81,11 +66,6 @@ export function installNativeAppFeel(options: NativeFeelOptions = {}): () => voi
     root.dataset.nativeApp = 'true';
   } else {
     delete root.dataset.nativeApp;
-  }
-  if (hasWebKitGtkOverlayScrollbars(doc, win)) {
-    root.dataset.overlayScrollbars = 'true';
-  } else {
-    delete root.dataset.overlayScrollbars;
   }
 
   const onPointerDown = (): void => {

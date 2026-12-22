@@ -486,7 +486,7 @@ export class X11Client {
         req.writeUInt16LE(9, 2);
         req[4] = event;
         req[5] = BUTTON_WHEEL_DOWN;
-        this.#send(req, false);
+        await this.#send(req, false);
       }
     }
     await this.queryPointer();

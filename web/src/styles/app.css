@@ -566,28 +566,13 @@ textarea,
   background: var(--brulion-scrim-modal);
 }
 
-/* WebKitGTK paints its overlay scrollbars after the whole page, over whatever lies on the scrolled
-   box, whatever the z-index or the layer. So while something is open only what is on top keeps its
-   scrollbars: a menu or a popover its own, else the dialog (the image view is one) its own. The
-   attribute stands only where the scrollbars take no room (`installNativeAppFeel`), so nothing moves.
-   A new hand-written popover class belongs in all three lists; `Popover` and `Menu` are in them. */
-:root[data-overlay-scrollbars='true']:has(
-    :is([role='menu'], .b-popover, .eo-popover, .m10a-popover, .rbv-popover, .suite-popover,
-    .notif-popover, .t3-composer-popover, .t3-branch-popover, .agents-unified-model__popover,
-    .io-target__popover, .acp-target__menu, .editor-autocomplete, .link-hover-preview)
-      :not([data-placement='inline'])
-  )
-  *:not(
-    :is([role='menu'], .b-popover, .eo-popover, .m10a-popover, .rbv-popover, .suite-popover,
-    .notif-popover, .t3-composer-popover, .t3-branch-popover, .agents-unified-model__popover,
-    .io-target__popover, .acp-target__menu, .editor-autocomplete, .link-hover-preview),
-    :is([role='menu'], .b-popover, .eo-popover, .m10a-popover, .rbv-popover, .suite-popover,
-    .notif-popover, .t3-composer-popover, .t3-branch-popover, .agents-unified-model__popover,
-    .io-target__popover, .acp-target__menu, .editor-autocomplete, .link-hover-preview) *
-  ),
-:root[data-overlay-scrollbars='true']:has([aria-modal='true'])
-  *:not([aria-modal='true'], [aria-modal='true'] *) {
+/* A box that something open lies over, on WebKitGTK (`shell/coveredScrollbars.ts`): its overlay
+   scrollbar would be painted over that. `scrollbar-width` needs WebKitGTK 2.46, the other is older. */
+:root [data-scrollbar-covered] {
   scrollbar-width: none;
+}
+:root [data-scrollbar-covered]::-webkit-scrollbar {
+  display: none;
 }
 
 input[type='checkbox'],

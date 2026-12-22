@@ -2,7 +2,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import { BrulionClient, createMockTransport } from '@/rpc';
+import { Modal } from '@/components';
 import { useAppStore } from '@/store/appStore';
+import { InlineMarkdown } from './InlineMarkdown';
 import { clearLinkPreviewCache } from './LinkHoverPreview';
 import { resetOverlayStackForTests } from './overlayStack';
 
@@ -60,9 +62,44 @@ describe('LinkHoverPreview: inside the window and never with a menu', () => {
 
     fireEvent.mouseLeave(anchor);
     fireEvent.mouseEnter(anchor);
-    await act(async () => {
+    await outwait();
+    expect(screen.queryByTestId('link-hover-preview')).toBeNull();
+  });
+
+  /** Longer than the hover's delay. */
+  const outwait = () =>
+    act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 400));
     });
+
+  it('does not open over what opened during the delay of the hover', async () => {
+    const anchor = await link();
+    fireEvent.mouseEnter(anchor);
+    act(() => useAppStore.getState().setPaletteOpen(true));
+    await outwait();
+    expect(screen.queryByTestId('link-hover-preview')).toBeNull();
+  });
+
+  it('opens for a link in a dialog, but not beside the menu of that link', async () => {
+    // The app loads the notebook's tree into the store, which the link is looked up in.
+    const client = new BrulionClient(createMockTransport({ language: 'en' }));
+    const { unmount } = render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+    unmount();
+    render(
+      <Modal open onClose={vi.fn()} ariaLabel="Podgląd notatki">
+        <InlineMarkdown text={`Zobacz [[${PAGE}]]`} />
+      </Modal>,
+    );
+    const anchor = screen.getByRole('button', { name: PAGE }).closest<HTMLElement>('.inline-link-anchor')!;
+    fireEvent.mouseEnter(anchor);
+    expect((await shown()).closest('[role="dialog"]')).not.toBeNull();
+
+    fireEvent.contextMenu(within(anchor).getByRole('button', { name: PAGE }));
+    expect(await screen.findByTestId('link-context-menu')).toBeInTheDocument();
+    fireEvent.mouseLeave(anchor);
+    fireEvent.mouseEnter(anchor);
+    await outwait();
     expect(screen.queryByTestId('link-hover-preview')).toBeNull();
   });
 

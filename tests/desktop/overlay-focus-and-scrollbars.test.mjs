@@ -23,18 +23,25 @@ const PAGE = [
   '',
 ].join('\n');
 
+/** Writes the pages and opens the one the tests are about. */
 async function openPage(app) {
   await app.writeNote('Zażółć gęślą jaźń.md', '# Zażółć gęślą jaźń\n\n- Żółw błotny mieszka w stawie\n');
   await app.writeNote('Strony QA.md', PAGE);
+  await showPage(app);
+}
+
+async function showPage(app) {
+  // An `open` that comes too early (the watcher has not seen the page, the window has just started)
+  // fails or is dropped.
   await until(async () => {
     try {
       await app.control.call('open', { ref: 'Strony QA' });
+      await app.waitFor({ text: 'Zwykły wiersz notatki' }, 3_000);
       return true;
     } catch {
       return false;
     }
-  }, 'the watcher shows the new pages');
-  await app.waitFor({ text: 'Zwykły wiersz notatki' }, 20_000);
+  }, 'the page opens', 60_000);
   await app.idle();
 }
 
@@ -181,6 +188,9 @@ test('no scrollbar of the page is painted over an open menu', async (t) => {
     const origin = await windowOnScreen(app, x11);
     const [page] = await app.find({ objectName: 'page-view' });
     const right = page.geometry.x + page.geometry.width;
+    // The menu is pushed back from the window's edge: only with the inspector beside the page does it
+    // lie over the page's scrollbar.
+    assert.ok(right + 24 < (await app.state()).window.width, 'the inspector is open');
     await x11.warpPointer(origin.x + right - 200, origin.y + 500);
     // The strip at the sheet's right edge, where its scrollbar is.
     const strip = () => x11.captureRootRect(origin.x + right - 16, origin.y + 60, 14, 400);
@@ -208,5 +218,22 @@ test('no scrollbar of the page is painted over an open menu', async (t) => {
     await x11.warpPointer(x11.width - 1, x11.height - 1);
     x11.close();
   }
+  await app.assertNoJsErrors();
+});
+
+test('at phone width a heading, which has no control, takes the focus itself', async () => {
+  // Written at the desktop's width: `writeNote` waits for the page in the tree, which a phone hides.
+  await openPage(await session.app());
+  const app = await session.restart(['--size', '412x915']);
+  await showPage(app);
+  await focusThePage(app);
+  const [heading] = await app.find({ text: 'Nagłówek w bloku', exact: true });
+  const focused = await focusAfterEscape(app, 'block-menu', () =>
+    app.click({ handle: heading.handle }, { button: 'right' }),
+  );
+  // The row is a plain element without a name of its own: it is known by where it stands.
+  const [row, text] = [focused.geometry, heading.geometry];
+  assert.equal(focused.type, 'div');
+  assert.ok(row.y <= text.y && row.y + row.height >= text.y + text.height, JSON.stringify([row, text]));
   await app.assertNoJsErrors();
 });

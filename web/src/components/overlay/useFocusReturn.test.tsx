@@ -10,7 +10,16 @@ import { SpellPopover } from '@/shell/SpellPopover';
  * A block row like the outliner's: its text cannot take the focus, its editor is there only while it
  * is edited and closes when it loses the focus. The menu is opened from it with the right button.
  */
-function Row({ surface, editing = false }: { surface: 'block' | 'spell'; editing?: boolean }) {
+function Row({
+  surface,
+  editing = false,
+  bare = false,
+}: {
+  surface: 'block' | 'spell';
+  editing?: boolean;
+  /** A heading on a phone: its row has no control at all. */
+  bare?: boolean;
+}) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   const [edited, setEdited] = useState(editing);
   const close = () => setAt(null);
@@ -21,11 +30,18 @@ function Row({ surface, editing = false }: { surface: 'block' | 'spell'; editing
         role="presentation"
         onContextMenu={(e) => setAt({ x: e.clientX, y: e.clientY })}
       >
-        <button type="button" className="block-bullet-btn" data-testid="bullet" aria-label="Przybliż" />
+        {bare ? null : (
+          <button type="button" className="block-bullet-btn" data-testid="bullet" aria-label="Przybliż" />
+        )}
         {edited ? (
           <textarea data-testid="editor" defaultValue="Napisałem bląd" onBlur={() => setEdited(false)} />
         ) : (
           <span data-testid="text">Napisałem bląd</span>
+        )}
+        {bare ? null : (
+          <button type="button" data-testid="chip" aria-label="Termin">
+            <svg data-testid="chip-icon" aria-hidden="true" />
+          </button>
         )}
       </div>
       <BlockMenu
@@ -88,6 +104,70 @@ describe('useFocusReturn after a menu opened with the right button', () => {
       expect(screen.getByTestId('bullet')).toHaveFocus();
     });
   }
+
+  it('a press on the icon of a button gives the focus back to that button, not to the row', () => {
+    render(<Row surface="block" />);
+    fireEvent.contextMenu(screen.getByTestId('chip-icon'));
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(screen.getByTestId('chip')).toHaveFocus();
+  });
+
+  it('a row without a control takes the focus itself, and only until it loses it', () => {
+    render(<Row surface="block" bare />);
+    const text = screen.getByTestId('text');
+    const row = text.closest<HTMLElement>('.block-row')!;
+    fireEvent.contextMenu(text);
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(row).toHaveFocus();
+    row.blur();
+    expect(row).not.toHaveAttribute('tabindex');
+  });
+
+  describe('the second try, once the page is no longer inert', () => {
+    // As above, a disabled button stands for one on an inert page.
+    async function closeOverInertPage(meanwhile: () => void) {
+      const page = (open: boolean) => (
+        <>
+          <button type="button" data-testid="opener">
+            Notatnik
+          </button>
+          <Modal open={open} onClose={vi.fn()} ariaLabel="Ekran startowy">
+            <button type="button">Zamknij</button>
+          </Modal>
+        </>
+      );
+      const { rerender } = render(page(false));
+      const opener = screen.getByTestId<HTMLButtonElement>('opener');
+      opener.focus();
+      rerender(page(true));
+      opener.disabled = true;
+      rerender(page(false));
+      expect(document.body).toHaveFocus();
+      opener.disabled = false;
+      meanwhile();
+      await Promise.resolve();
+      return opener;
+    }
+
+    it('gives the focus back', async () => {
+      expect(await closeOverInertPage(() => {})).toHaveFocus();
+    });
+
+    it('leaves it alone when a window opened over the page in the same moment', async () => {
+      const lock = document.createElement('div');
+      lock.setAttribute('aria-modal', 'true');
+      const opener = await closeOverInertPage(() => document.body.append(lock));
+      lock.remove();
+      expect(opener).not.toHaveFocus();
+    });
+
+    it('leaves it alone in a hidden window', async () => {
+      const visibility = vi.spyOn(document, 'visibilityState', 'get');
+      const opener = await closeOverInertPage(() => visibility.mockReturnValue('hidden'));
+      visibility.mockRestore();
+      expect(opener).not.toHaveFocus();
+    });
+  });
 
   it('an overlay opened by another one gives the focus back to what that one could not', () => {
     // The start screen makes the page under it inert as the switcher that opened it closes; jsdom

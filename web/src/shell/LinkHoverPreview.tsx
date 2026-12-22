@@ -7,7 +7,6 @@ import { useI18n } from '@/i18n/useI18n';
 import type { PageDetail, TreeListResult } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { useLatestWins } from '@/utils/latestWins';
-import { OVERLAY_SELECTOR } from './domItems';
 import { NON_NOTE_FILE_RE, resolvePageByWikilink, wikiLinkPagePart } from './fuzzy';
 import { hasOpenPopup, onOverlayOpen } from './overlayStack';
 
@@ -104,6 +103,7 @@ export function LinkHoverPreview({
   const mountedRef = useRef(true);
   const anchorRef = useRef<HTMLSpanElement | null>(null);
   const previewRef = useRef<HTMLSpanElement | null>(null);
+  const stopWatchingRef = useRef<(() => void) | null>(null);
   const previews = useLatestWins();
 
   const clearTimers = useCallback(() => {
@@ -117,27 +117,29 @@ export function LinkHoverPreview({
     }
   }, []);
 
+  const stopWatching = useCallback(() => {
+    stopWatchingRef.current?.();
+    stopWatchingRef.current = null;
+  }, []);
+
   const closeImmediately = useCallback(() => {
     previews.invalidate();
     clearTimers();
+    stopWatching();
     setOpen(false);
     setLoading(false);
-  }, [clearTimers, previews]);
+  }, [clearTimers, previews, stopWatching]);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       clearTimers();
+      stopWatching();
     };
-  }, [clearTimers]);
+  }, [clearTimers, stopWatching]);
 
   const position = useAnchoredPosition(previewRef, { ref: anchorRef }, open, ESTIMATED_SIZE);
-
-  useEffect(() => {
-    if (!open) return;
-    return onOverlayOpen(closeImmediately);
-  }, [open, closeImmediately]);
 
   // Attach Escape handler synchronously on commit so Escape works immediately once visible.
   useLayoutEffect(() => {
@@ -214,9 +216,12 @@ export function LinkHoverPreview({
       return;
     }
     if (open) return;
+    // From here until it closes: what opens during the hover's delay keeps the preview away too.
+    stopWatching();
+    stopWatchingRef.current = onOverlayOpen(closeImmediately);
     openTimerRef.current = setTimeout(() => {
       openTimerRef.current = null;
-      if (hasOpenPopup() && !anchorRef.current?.closest(OVERLAY_SELECTOR)) return;
+      if (hasOpenPopup()) return;
       void loadPreview();
     }, HOVER_DELAY_MS);
   };
@@ -228,9 +233,7 @@ export function LinkHoverPreview({
     }
     closeTimerRef.current = setTimeout(() => {
       closeTimerRef.current = null;
-      if (mountedRef.current) {
-        setOpen(false);
-      }
+      closeImmediately();
     }, CLOSE_GRACE_MS);
   };
 

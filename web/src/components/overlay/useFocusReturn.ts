@@ -50,9 +50,10 @@ const FALLBACK_ROW_SELECTORS = [
 /**
  * Focuses the first control of the block row that can take the focus, in selector-priority order:
  * for a target that is gone or hides as its menu closes (the row's editor, a hover-revealed
- * `.block-actions-btn`) and for a press on the row's text, which cannot take the focus itself.
+ * `.block-actions-btn`) and for a press on the row's text, which cannot take the focus itself. A row
+ * without one (a heading on a phone has no bullet) takes it itself, until it loses it.
  */
-function focusRow(row: Element | null, except: Element | null): boolean {
+function focusRow(row: HTMLElement | null, except: Element | null): boolean {
   if (!row?.isConnected) return false;
   for (const selector of FALLBACK_ROW_SELECTORS) {
     for (const el of row.querySelectorAll<HTMLElement>(selector)) {
@@ -61,20 +62,37 @@ function focusRow(row: Element | null, except: Element | null): boolean {
       if (document.activeElement === el) return true;
     }
   }
-  return false;
+  row.setAttribute('tabindex', '-1');
+  row.focus({ preventScroll: true });
+  if (document.activeElement !== row) {
+    row.removeAttribute('tabindex');
+    return false;
+  }
+  row.addEventListener('blur', () => row.removeAttribute('tabindex'), { once: true });
+  return true;
 }
 
 const FOCUSABLE_ANCESTOR = 'button, a[href], input, textarea, select, [tabindex]';
 
-function restoreFocusToTarget(target: Element, row: Element | null): boolean {
-  if (target.isConnected && target instanceof HTMLElement) {
-    target.focus();
-    if (document.activeElement === target) return true;
+/** What was pressed may be the icon of a button: the control it belongs to comes first. */
+function restoreFocusToTarget(target: Element, row: HTMLElement | null): boolean {
+  const control = target.isConnected ? target.closest<HTMLElement>(FOCUSABLE_ANCESTOR) : null;
+  if (control && (control === target || !row || row.contains(control))) {
+    control.focus();
+    if (document.activeElement === control) return true;
   }
-  if (focusRow(row, target)) return true;
-  const ancestor = target.isConnected ? target.closest<HTMLElement>(FOCUSABLE_ANCESTOR) : null;
-  ancestor?.focus({ preventScroll: true });
-  return ancestor !== null && document.activeElement === ancestor;
+  return focusRow(row, target);
+}
+
+/**
+ * Whether `target` may take the focus after the fact: not in a hidden window, nor behind a window
+ * over the page. To be replaced by `mayTakeFocus` of `shell/focusGuard.ts` (pull request 1014),
+ * which is this rule and more: whichever of the two changes goes in second does that.
+ */
+function mayTakeFocusLater(target: Element): boolean {
+  if (document.visibilityState === 'hidden') return false;
+  const windows = Array.from(document.querySelectorAll('[aria-modal="true"], dialog[open]'));
+  return windows.length === 0 || windows.some((el) => el.contains(target));
 }
 
 /**
@@ -132,7 +150,7 @@ export function useFocusReturn(
       pickReturnTarget(active, surface) ??
       pickReturnTarget(preOpenActiveRef.current, surface) ??
       pickReturnTarget(openedFrom?.deref() ?? null, surface);
-    const row = returnRef.current?.closest('.block-row') ?? null;
+    const row = returnRef.current?.closest<HTMLElement>('.block-row') ?? null;
 
     // Under React StrictMode's simulated unmount -> remount of initial effects, put focus back on
     // the autoFocused element inside `surface` that the simulated cleanup just blurred.
@@ -170,7 +188,9 @@ export function useFocusReturn(
           // The page may still be inert under a full-screen overlay: React takes the overlay out
           // before it changes the elements that stay.
           queueMicrotask(() => {
-            if (isBlankFocus(document.activeElement)) restoreFocusToTarget(target, row);
+            if (place && isBlankFocus(document.activeElement) && mayTakeFocusLater(place)) {
+              restoreFocusToTarget(target, row);
+            }
           });
         }
       }
