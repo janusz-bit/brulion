@@ -1343,9 +1343,10 @@ and `--check-coverage` fails on new findings and on stale entries. `report.layou
 ### In CI
 
 `.github/workflows/desktop-e2e.yml` builds the app and runs the tests on `ubuntu-24.04`,
-`macos-15` and `windows-2022` (there with `--features tauri/custom-protocol,e2e`) for every pull
-request and push to `main` that touches the app, the frontend or the tests; a failed job uploads
-what the tests left as `desktop-e2e-<system>`; the Linux job also uploads the build
+`macos-26-intel` and `windows-2022` (there with `--features tauri/custom-protocol,e2e`) for every pull
+request and push to `main` that touches the app, the frontend or the tests, and on `main` on
+`macos-15` (Apple silicon, what is released) as well: GitHub has too few of those machines for pull
+requests; a failed job uploads what the tests left as `desktop-e2e-<system>`; the Linux job also uploads the build
 (`brulion-desktop-linux-x86_64`), the sweep's pictures of a green run (`desktop-qa-sweep-linux`) and
 the scenes' pictures (`desktop-scenes-linux-x86_64`), and a `linux-aarch64` job builds the same on a
 native runner, wraps it with Nix and takes the scenes' pictures with it (the proof that the build
