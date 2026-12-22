@@ -4024,8 +4024,13 @@ pub struct HabitEntry {
     pub best_streak: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub streak_unit: Option<HabitStreakUnit>,
+    /// Legacy-named overall completion rate (0–100) since the habit's start (up to 3660 days);
+    /// `0` when no due day or period lies in the window (see `completion_rate` for the nullable
+    /// form).
     #[serde(default)]
     pub completion_rate_30d: u32,
+    /// Overall completion rate (0–100) since the habit's start (up to 3660 days), or `None` when
+    /// no due day or period lies in the window (or the schedule is invalid).
     #[serde(default)]
     pub completion_rate: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

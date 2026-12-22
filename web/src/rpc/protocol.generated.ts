@@ -2525,7 +2525,16 @@ export interface HabitEntry {
   bestStreak: number;
   completedDates: string[];
   completedToday: boolean;
+  /**
+   * Overall completion rate (0–100) since the habit's start (up to 3660 days), or `None` when
+   * no due day or period lies in the window (or the schedule is invalid).
+   */
   completionRate: number | null;
+  /**
+   * Legacy-named overall completion rate (0–100) since the habit's start (up to 3660 days);
+   * `0` when no due day or period lies in the window (see `completion_rate` for the nullable
+   * form).
+   */
   completionRate30d: number;
   id: string;
   kind: HabitKind;

@@ -4417,6 +4417,8 @@ struct StoredHabit {
     schedule_raw: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     start_date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    first_check_date: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     schedule_edited: bool,
     #[serde(default)]
@@ -4552,7 +4554,7 @@ pub fn create_habit(
     };
 
     let new_habit = StoredHabit {
-        id,
+        id: id.clone(),
         name: name.to_string(),
         target_per_week,
         schedule_kind,
@@ -4563,6 +4565,7 @@ pub fn create_habit(
         schedule_times: None,
         schedule_raw: None,
         start_date: None,
+        first_check_date: None,
         schedule_edited: false,
         kind: params.kind,
         target_value,
@@ -4571,6 +4574,12 @@ pub fn create_habit(
         skipped_dates: BTreeSet::new(),
         values_by_date: BTreeMap::new(),
     };
+
+    // Clear tombstones for this id and name so a re-created habit follows its note again.
+    store.deleted_ids.remove(&id);
+    if !key.is_empty() {
+        store.deleted_ids.remove(&format!("name:{key}"));
+    }
 
     let projected = project_habit_entry(&new_habit, today, language, week_start);
     store.habits.push(new_habit.clone());
@@ -4603,9 +4612,32 @@ pub fn update_habit(
     today: Date,
     language: UiLanguage,
 ) -> Result<HabitsToggleResult, RpcError> {
-    if params.schedule_kind == Some(HabitScheduleKind::Invalid) {
-        return Err(RpcError::invalid_params("Habit schedule is not understood"));
+    if let Some(sk) = params.schedule_kind {
+        match sk {
+            HabitScheduleKind::Daily
+            | HabitScheduleKind::TimesPerWeek
+            | HabitScheduleKind::Weekdays => {}
+            HabitScheduleKind::Invalid => {
+                return Err(RpcError::invalid_params("Habit schedule is not understood"));
+            }
+            HabitScheduleKind::EveryNDays
+            | HabitScheduleKind::MonthDay
+            | HabitScheduleKind::TimesPerPeriod => {
+                return Err(RpcError::invalid_params(
+                    "Unsupported habit schedule kind for update",
+                ));
+            }
+        }
     }
+    let validated_name = if let Some(raw_name) = params.name.as_deref().map(str::trim) {
+        if raw_name.is_empty() {
+            return Err(RpcError::invalid_params("Habit name cannot be empty"));
+        }
+        Some(raw_name.to_string())
+    } else {
+        None
+    };
+
     let week_start = sanitize_week_start(i64::from(vault.config().week_starts_on));
     let mut store = load_merged_habits(fs, vault, index);
     let habit = store
@@ -4614,11 +4646,25 @@ pub fn update_habit(
         .find(|h| h.id == params.habit_id)
         .ok_or_else(|| RpcError::not_found(format!("Habit not found: {}", params.habit_id)))?;
 
-    if let Some(raw_name) = params.name.as_deref().map(str::trim) {
-        if raw_name.is_empty() {
-            return Err(RpcError::invalid_params("Habit name cannot be empty"));
-        }
-        habit.name = raw_name.to_string();
+    let is_extended_schedule = matches!(
+        habit.schedule_kind,
+        HabitScheduleKind::EveryNDays
+            | HabitScheduleKind::MonthDay
+            | HabitScheduleKind::TimesPerPeriod
+            | HabitScheduleKind::Invalid
+    ) || (habit.schedule_kind == HabitScheduleKind::Weekdays
+        && habit.schedule_interval.unwrap_or(1) > 1);
+    if params.schedule_kind.is_none()
+        && is_extended_schedule
+        && (params.weekdays.is_some() || params.target_per_week.is_some())
+    {
+        return Err(RpcError::invalid_params(
+            "Specify a basic scheduleKind when replacing an extended habit schedule",
+        ));
+    }
+
+    if let Some(name) = validated_name {
+        habit.name = name;
     }
 
     let has_schedule_change = params.schedule_kind.is_some()
@@ -5096,7 +5142,10 @@ fn save_habits_store(
 
 fn load_merged_habits(fs: &dyn VaultFs, vault: &mut Vault, index: &VaultIndex) -> HabitsStoreFile {
     let mut store = load_habits_file(fs, vault.root_path());
-    let discovered = discover_markdown_habits(vault, index);
+    let (discovered, journal_first_check) = discover_markdown_habits(vault, index);
+    let initial_len = store.habits.len();
+    let mut matched = vec![false; initial_len];
+
     for candidate in discovered {
         let candidate_key = fold_key(&candidate.name);
         if store.deleted_ids.contains(&candidate.id)
@@ -5104,15 +5153,20 @@ fn load_merged_habits(fs: &dyn VaultFs, vault: &mut Vault, index: &VaultIndex) -
         {
             continue;
         }
-        if let Some(existing) = store
+        if let Some((idx, existing)) = store
             .habits
             .iter_mut()
-            .find(|h| h.id == candidate.id || fold_key(&h.name) == candidate_key)
+            .enumerate()
+            .find(|(_, h)| h.id == candidate.id || fold_key(&h.name) == candidate_key)
         {
+            if idx < matched.len() {
+                matched[idx] = true;
+            }
             // The note is the source of truth for `start::` and (unless explicitly changed in
             // the habit form) for the schedule. Never merge journal ticks back in, so a tick
             // cleared in the view stays cleared.
             existing.start_date = candidate.start_date;
+            existing.first_check_date = candidate.first_check_date;
             if !existing.schedule_edited {
                 existing.target_per_week = candidate.target_per_week;
                 existing.schedule_kind = candidate.schedule_kind;
@@ -5127,15 +5181,58 @@ fn load_merged_habits(fs: &dyn VaultFs, vault: &mut Vault, index: &VaultIndex) -
             store.habits.push(candidate);
         }
     }
+
+    // Stored habits whose note definition is missing (deleted, renamed, or synced habits.json
+    // arriving before the note) still carry `schedule_raw` from when they were saved under the
+    // 0.53.0-compatible `daily` kind; re-parse `schedule_raw` so extended and invalid schedules
+    // do not silently turn into daily habits.
+    for (idx, habit) in store.habits.iter_mut().enumerate() {
+        if idx >= initial_len || matched[idx] {
+            continue;
+        }
+        let key = fold_key(&habit.name);
+        if let Some(first) = journal_first_check.get(&key) {
+            habit.first_check_date = Some(first.clone());
+        }
+        if habit.schedule_kind == HabitScheduleKind::Daily
+            && !habit.schedule_edited
+            && let Some(raw) = habit.schedule_raw.clone()
+        {
+            let parsed = parse_habit_schedule(&raw);
+            habit.target_per_week = parsed.target_per_week;
+            habit.schedule_kind = parsed.schedule_kind;
+            habit.weekdays = parsed.weekdays;
+            habit.schedule_interval = parsed.schedule_interval;
+            habit.month_day = parsed.month_day;
+            habit.schedule_period = parsed.schedule_period;
+            habit.schedule_times = parsed.schedule_times;
+            habit.schedule_raw = if matches!(
+                parsed.schedule_kind,
+                HabitScheduleKind::EveryNDays
+                    | HabitScheduleKind::MonthDay
+                    | HabitScheduleKind::TimesPerPeriod
+                    | HabitScheduleKind::Invalid
+            ) {
+                Some(raw)
+            } else {
+                None
+            };
+        }
+    }
+
     store
 }
 
-fn discover_markdown_habits(vault: &mut Vault, index: &VaultIndex) -> Vec<StoredHabit> {
+fn discover_markdown_habits(
+    vault: &mut Vault,
+    index: &VaultIndex,
+) -> (Vec<StoredHabit>, HashMap<String, String>) {
     let mut files = vault.markdown_files();
     files.sort_by(|a, b| a.path.cmp(&b.path));
 
     let mut journal_checks: HashMap<String, BTreeSet<String>> = HashMap::new();
     let mut journal_skips: HashMap<String, BTreeSet<String>> = HashMap::new();
+    let mut journal_first_check: HashMap<String, String> = HashMap::new();
     for j in index.journals().iter() {
         let date_str = iso_date(j.date);
         let Some(note) = index.note(&j.path) else {
@@ -5156,6 +5253,14 @@ fn discover_markdown_habits(vault: &mut Vault, index: &VaultIndex) -> Vec<Stored
             if name_key.is_empty() {
                 continue;
             }
+            journal_first_check
+                .entry(name_key.clone())
+                .and_modify(|prev| {
+                    if date_str < *prev {
+                        *prev = date_str.clone();
+                    }
+                })
+                .or_insert_with(|| date_str.clone());
             match task.status {
                 TaskStatus::Done => {
                     journal_checks
@@ -5192,7 +5297,8 @@ fn discover_markdown_habits(vault: &mut Vault, index: &VaultIndex) -> Vec<Stored
             .unwrap_or_else(|| paths::page_title(path).to_string());
 
         let lines: Vec<&str> = content.lines().collect();
-        let mut i = skip_frontmatter(&lines);
+        let fm_end = skip_frontmatter(&lines);
+        let mut i = fm_end;
         let mut in_fence = false;
         let mut prev_label: Option<String> = None;
 
@@ -5222,12 +5328,32 @@ fn discover_markdown_habits(vault: &mut Vault, index: &VaultIndex) -> Vec<Stored
                 };
                 let name = raw_name.trim().to_string();
                 let key = fold_key(&name);
-                // Check immediate following property lines for `start::` / `od::`.
+                // Check contiguous property lines of this block both before and after `habit::`
+                // for `start::` / `od::` (property order has no meaning in `docs/SYNTAX.md`).
                 let mut start_date: Option<String> = None;
+                let mut back = i;
+                while back > fm_end {
+                    back -= 1;
+                    let prev_trimmed = lines[back].trim();
+                    if prev_trimmed.is_empty()
+                        || !is_property_line_syntax(prev_trimmed)
+                        || extract_habit_property(prev_trimmed).is_some()
+                    {
+                        break;
+                    }
+                    if start_date.is_none()
+                        && let Some(d) = extract_habit_start_property(prev_trimmed)
+                    {
+                        start_date = Some(d);
+                    }
+                }
                 let mut look = i + 1;
                 while look < lines.len() {
                     let next_trimmed = lines[look].trim();
-                    if next_trimmed.is_empty() || !is_property_line_syntax(next_trimmed) {
+                    if next_trimmed.is_empty()
+                        || !is_property_line_syntax(next_trimmed)
+                        || extract_habit_property(next_trimmed).is_some()
+                    {
                         break;
                     }
                     if let Some(d) = extract_habit_start_property(next_trimmed) {
@@ -5237,11 +5363,28 @@ fn discover_markdown_habits(vault: &mut Vault, index: &VaultIndex) -> Vec<Stored
                 }
                 if !key.is_empty() && seen_names.insert(key.clone()) {
                     let parsed = parse_habit_schedule(schedule);
+                    // Retain the raw schedule text for extended/invalid kinds so `.brulion/habits.json`
+                    // (which writes `daily` for 0.53.0 compatibility) can restore the schedule if
+                    // the note definition disappears or syncs later.
+                    let schedule_raw = if matches!(
+                        parsed.schedule_kind,
+                        HabitScheduleKind::EveryNDays
+                            | HabitScheduleKind::MonthDay
+                            | HabitScheduleKind::TimesPerPeriod
+                            | HabitScheduleKind::Invalid
+                    ) {
+                        parsed
+                            .schedule_raw
+                            .or_else(|| Some(schedule.trim().to_string()))
+                    } else {
+                        None
+                    };
                     // Always retain journal checks/skips in the store even when the schedule is
                     // invalid so fixing the note restores history; `project_habit_entry` hides
                     // statistics for invalid schedules.
                     let completed_dates = journal_checks.get(&key).cloned().unwrap_or_default();
                     let skipped_dates = journal_skips.get(&key).cloned().unwrap_or_default();
+                    let first_check_date = journal_first_check.get(&key).cloned();
                     out.push(StoredHabit {
                         id: format!("hab-{}", fnv1a64_hex(key.as_bytes())),
                         name,
@@ -5252,8 +5395,9 @@ fn discover_markdown_habits(vault: &mut Vault, index: &VaultIndex) -> Vec<Stored
                         month_day: parsed.month_day,
                         schedule_period: parsed.schedule_period,
                         schedule_times: parsed.schedule_times,
-                        schedule_raw: parsed.schedule_raw,
+                        schedule_raw,
                         start_date,
+                        first_check_date,
                         schedule_edited: false,
                         kind: HabitKind::Boolean,
                         target_value: None,
@@ -5274,7 +5418,7 @@ fn discover_markdown_habits(vault: &mut Vault, index: &VaultIndex) -> Vec<Stored
         }
     }
 
-    out
+    (out, journal_first_check)
 }
 
 fn extract_habit_property(trimmed: &str) -> Option<(String, &str)> {
@@ -5702,15 +5846,17 @@ fn habit_effective_start(habit: &StoredHabit, today: Date) -> Date {
     if let Some(start) = habit.start_date.as_deref().and_then(parse_iso_date) {
         return start;
     }
-    let first_done = habit
-        .completed_dates
-        .first()
-        .and_then(|s| parse_iso_date(s));
-    let first_skip = habit.skipped_dates.first().and_then(|s| parse_iso_date(s));
-    let earliest = match (first_done, first_skip) {
-        (Some(a), Some(b)) => Some(a.min(b)),
-        (a, b) => a.or(b),
-    };
+    let earliest = [
+        habit
+            .completed_dates
+            .first()
+            .and_then(|s| parse_iso_date(s)),
+        habit.skipped_dates.first().and_then(|s| parse_iso_date(s)),
+        habit.first_check_date.as_deref().and_then(parse_iso_date),
+    ]
+    .into_iter()
+    .flatten()
+    .min();
     if let Some(first) = earliest
         && first <= today
     {
@@ -6754,6 +6900,7 @@ mod habit_schedule_tests {
             schedule_times: None,
             schedule_raw: Some("every other Tuesday".to_string()),
             start_date: None,
+            first_check_date: None,
             schedule_edited: false,
             kind: HabitKind::Boolean,
             target_value: None,
@@ -6795,6 +6942,7 @@ mod habit_schedule_tests {
             schedule_times: None,
             schedule_raw: None,
             start_date: Some("2026-01-31".to_string()),
+            first_check_date: None,
             schedule_edited: false,
             kind: HabitKind::Boolean,
             target_value: None,
@@ -6869,6 +7017,7 @@ mod habit_schedule_tests {
             schedule_times: parsed.schedule_times,
             schedule_raw: parsed.schedule_raw,
             start_date: start.map(ToOwned::to_owned),
+            first_check_date: None,
             schedule_edited: false,
             kind: HabitKind::Boolean,
             target_value: None,
@@ -7014,6 +7163,7 @@ mod habit_schedule_tests {
             schedule_times: parsed.schedule_times,
             schedule_raw: parsed.schedule_raw,
             start_date: start.map(ToOwned::to_owned),
+            first_check_date: None,
             schedule_edited: false,
             kind: HabitKind::Boolean,
             target_value: None,
@@ -7232,6 +7382,7 @@ mod habit_schedule_tests {
                     schedule_times: p.schedule_times,
                     schedule_raw: p.schedule_raw,
                     start_date: None,
+                    first_check_date: None,
                     schedule_edited: false,
                     kind: HabitKind::Boolean,
                     target_value: None,

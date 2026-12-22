@@ -349,7 +349,7 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 | `io.formats` / `io.exportPlan` / `io.analyzeCsv` / `io.importFiles` / `io.exportPage` | All 19 import formats (including in-memory/WASM & dry-run), CSV column mapping analysis, and 12+ export formats including native vector PDF and `BRL1` password-protected single HTML via `brulion-io` + `brulion-publish` |
 | `projects.list` | Code project summaries |
 | `flashcards.due` / `flashcards.review` | Spaced-repetition flashcards extracted from notes and scheduled with FSRS-6 via `brulion-fsrsfit` |
-| `habits.summary` / `habits.toggle` | Habit streaks and 14-day check-in grids persisted in `.brulion/habits.json` with Markdown `habit::`/`nawyk::` discovery |
+| `habits.summary` / `habits.toggle` | Habit streaks and 14-day check-in grids persisted in `.brulion/habits.json` with Markdown `habit::`/`nawyk::` discovery (`completionRate` / legacy-named `completionRate30d` hold the overall completion rate since the habit's start, up to 3660 days) |
 | `gym.exercises` | The full bundled exercise catalog (879 exercises of `brulion-extensions/builtin/exercises.json` with their Polish/English instructions and free-exercise-db `pictures`): `{ query?, muscles?, muscleGroup?, equipment?, locale?, limit? }` → `{ total, locale, muscles, equipment, items }`, case- and diacritic-folded matching of ids, names and aliases (exact, then prefix, then words), primary-muscle and equipment filters (any of each), no notebook needed; the Gym view's Catalog tab on every platform |
 | `canvas.read` / `canvas.save` | JSON Canvas 1.0 `.canvas` read/write via `brulion-canvas` |
 | `conflicts.list` / `conflicts.resolve` | Sync conflict sibling discovery and resolution (`local`, `remote`, `both`) |

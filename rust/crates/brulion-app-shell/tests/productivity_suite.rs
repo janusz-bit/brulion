@@ -26,12 +26,9 @@ use jiff::civil::date;
 use jiff::tz::TimeZone;
 use serde_json::json;
 
-fn make_shell_with_vault(lang: UiLanguage) -> (AppShell, MemFs) {
+fn make_shell_with_vault_on(lang: UiLanguage, today: jiff::civil::Date) -> (AppShell, MemFs) {
     let fs = MemFs::new();
-    let clock = Arc::new(FixedClock::new(
-        date(2026, 12, 9).at(10, 0, 0, 0),
-        1_796_810_400_000,
-    ));
+    let clock = Arc::new(FixedClock::new(today.at(10, 0, 0, 0), 1_796_810_400_000));
     let mut shell = AppShell::new(
         Arc::new(fs.clone()),
         clock,
@@ -49,6 +46,10 @@ fn make_shell_with_vault(lang: UiLanguage) -> (AppShell, MemFs) {
         )
         .unwrap();
     (shell, fs)
+}
+
+fn make_shell_with_vault(lang: UiLanguage) -> (AppShell, MemFs) {
+    make_shell_with_vault_on(lang, date(2026, 12, 9))
 }
 
 #[test]
@@ -440,6 +441,13 @@ fn habit_note_definition_wins_over_habits_json_and_preserves_compat_and_history(
         .unwrap()
         .id
         .clone();
+    let rachunki_canonical_id = before
+        .habits
+        .iter()
+        .find(|h| h.name == "Rachunki")
+        .unwrap()
+        .id
+        .clone();
     shell
         .handle_rpc("habits.toggle", json!({ "habitId": &med_id }))
         .unwrap();
@@ -494,7 +502,7 @@ fn habit_note_definition_wins_over_habits_json_and_preserves_compat_and_history(
     let legacy_json = json!({
         "habits": [
             {
-                "id": "hab-old-rachunki",
+                "id": &rachunki_canonical_id,
                 "name": "Rachunki",
                 "targetPerWeek": 7,
                 "scheduleKind": "daily",
@@ -570,6 +578,22 @@ fn habit_note_definition_wins_over_habits_json_and_preserves_compat_and_history(
     );
     assert_eq!(renamed.habit.month_day, Some(15));
 
+    // Reading the summary again after renaming must still apply the note's schedule (not revert
+    // to daily or mark the schedule as edited).
+    let after_rename: HabitsSummaryResult =
+        serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
+    let renamed_reloaded = after_rename
+        .habits
+        .iter()
+        .find(|h| h.id == rachunki.id)
+        .unwrap();
+    assert_eq!(renamed_reloaded.name, "Rachunki domowe");
+    assert_eq!(
+        renamed_reloaded.schedule_kind,
+        brulion_app_shell::HabitScheduleKind::MonthDay
+    );
+    assert_eq!(renamed_reloaded.month_day, Some(15));
+
     // Explicitly changing schedule in the form sets `scheduleEdited: true`, so the form wins.
     let edited: HabitsToggleResult = serde_json::from_value(
         shell
@@ -604,6 +628,405 @@ fn habit_note_definition_wins_over_habits_json_and_preserves_compat_and_history(
         brulion_app_shell::HabitScheduleKind::TimesPerWeek
     );
     assert_eq!(edited_again.target_per_week, 2);
+}
+
+#[test]
+fn habit_preserves_extended_and_invalid_schedule_when_note_definition_disappears() {
+    let (mut shell, fs) = make_shell_with_vault(UiLanguage::Pl);
+
+    fs.write_file(
+        "/vault/journals/2026-12-01.md",
+        b"- [x] Rachunki #nawyk\n- [x] Zepsuty wtorek #nawyk\n",
+        None,
+    );
+    fs.write_file(
+        "/vault/Nawyki.md",
+        concat!(
+            "- Medytacja\n",
+            "  habit:: codziennie\n",
+            "- Rachunki\n",
+            "  habit:: co miesiąc 15.\n",
+            "- Zepsuty wtorek\n",
+            "  habit:: co drugi wtorek\n",
+        )
+        .as_bytes(),
+        None,
+    );
+    shell
+        .handle_rpc("vault.open", json!({ "path": "/vault" }))
+        .unwrap();
+
+    // Tick Medytacja so `.brulion/habits.json` is persisted.
+    let initial: HabitsSummaryResult =
+        serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
+    let med_id = initial
+        .habits
+        .iter()
+        .find(|h| h.name == "Medytacja")
+        .unwrap()
+        .id
+        .clone();
+    shell
+        .handle_rpc("habits.toggle", json!({ "habitId": &med_id }))
+        .unwrap();
+
+    // Remove the definitions of Rachunki and Zepsuty wtorek from the note (e.g. deleted, renamed,
+    // or synced habits.json arriving before the note).
+    fs.write_file(
+        "/vault/Nawyki.md",
+        b"- Medytacja\n  habit:: codziennie\n",
+        None,
+    );
+    shell
+        .handle_rpc("vault.open", json!({ "path": "/vault" }))
+        .unwrap();
+
+    let after_removal: HabitsSummaryResult =
+        serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
+    let rachunki = after_removal
+        .habits
+        .iter()
+        .find(|h| h.name == "Rachunki")
+        .unwrap();
+    assert_eq!(
+        rachunki.schedule_kind,
+        brulion_app_shell::HabitScheduleKind::MonthDay
+    );
+    assert_eq!(rachunki.month_day, Some(15));
+    assert_eq!(rachunki.schedule_raw, None);
+
+    let bad = after_removal
+        .habits
+        .iter()
+        .find(|h| h.name == "Zepsuty wtorek")
+        .unwrap();
+    assert_eq!(
+        bad.schedule_kind,
+        brulion_app_shell::HabitScheduleKind::Invalid
+    );
+    assert_eq!(bad.schedule_raw.as_deref(), Some("co drugi wtorek"));
+    assert!(bad.completed_dates.is_empty());
+    assert_eq!(bad.completion_rate, None);
+
+    // Restoring a valid definition brings the stored journal tick back.
+    fs.write_file(
+        "/vault/Nawyki.md",
+        concat!(
+            "- Medytacja\n",
+            "  habit:: codziennie\n",
+            "- Zepsuty wtorek\n",
+            "  habit:: co wtorek\n",
+        )
+        .as_bytes(),
+        None,
+    );
+    shell
+        .handle_rpc("vault.open", json!({ "path": "/vault" }))
+        .unwrap();
+    let restored: HabitsSummaryResult =
+        serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
+    let bad_fixed = restored
+        .habits
+        .iter()
+        .find(|h| h.name == "Zepsuty wtorek")
+        .unwrap();
+    assert_eq!(
+        bad_fixed.schedule_kind,
+        brulion_app_shell::HabitScheduleKind::Weekdays
+    );
+    assert!(
+        bad_fixed
+            .completed_dates
+            .contains(&"2026-12-01".to_string())
+    );
+}
+
+#[test]
+fn habits_update_refuses_extended_kinds_and_partial_edits_leaving_habit_unchanged() {
+    let (mut shell, fs) = make_shell_with_vault(UiLanguage::Pl);
+
+    fs.write_file(
+        "/vault/Nawyki.md",
+        concat!(
+            "- Medytacja\n",
+            "  habit:: codziennie\n",
+            "- Rachunki\n",
+            "  habit:: co miesiąc 15.\n",
+            "- Co dwa tygodnie\n",
+            "  habit:: every 2 weeks on Monday\n",
+        )
+        .as_bytes(),
+        None,
+    );
+    shell
+        .handle_rpc("vault.open", json!({ "path": "/vault" }))
+        .unwrap();
+
+    let summary: HabitsSummaryResult =
+        serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
+    let med_id = summary
+        .habits
+        .iter()
+        .find(|h| h.name == "Medytacja")
+        .unwrap()
+        .id
+        .clone();
+    let rachunki_id = summary
+        .habits
+        .iter()
+        .find(|h| h.name == "Rachunki")
+        .unwrap()
+        .id
+        .clone();
+    let biweekly_id = summary
+        .habits
+        .iter()
+        .find(|h| h.name == "Co dwa tygodnie")
+        .unwrap()
+        .id
+        .clone();
+
+    // Refuse unsupported schedule kinds in habits.update without mutating name or schedule.
+    for kind in ["everyNDays", "monthDay", "timesPerPeriod", "invalid"] {
+        let res = shell.handle_rpc(
+            "habits.update",
+            json!({
+                "habitId": &med_id,
+                "name": "Zmieniona nazwa",
+                "scheduleKind": kind
+            }),
+        );
+        assert!(
+            res.is_err(),
+            "habits.update must refuse scheduleKind={kind}"
+        );
+    }
+
+    // Refuse weekdays / targetPerWeek without a basic scheduleKind on extended schedules.
+    assert!(
+        shell
+            .handle_rpc(
+                "habits.update",
+                json!({ "habitId": &rachunki_id, "name": "Zmienione", "weekdays": [1] }),
+            )
+            .is_err(),
+        "weekdays without basic scheduleKind must be refused on MonthDay"
+    );
+    assert!(
+        shell
+            .handle_rpc(
+                "habits.update",
+                json!({ "habitId": &rachunki_id, "targetPerWeek": 3 }),
+            )
+            .is_err(),
+        "targetPerWeek without basic scheduleKind must be refused on MonthDay"
+    );
+    assert!(
+        shell
+            .handle_rpc(
+                "habits.update",
+                json!({ "habitId": &biweekly_id, "weekdays": [2] }),
+            )
+            .is_err(),
+        "weekdays without basic scheduleKind must be refused on biweekly weekdays"
+    );
+
+    // Every refused habit stays untouched, and Rachunki still follows edits in the note.
+    fs.write_file(
+        "/vault/Nawyki.md",
+        concat!(
+            "- Medytacja\n",
+            "  habit:: codziennie\n",
+            "- Rachunki\n",
+            "  habit:: co miesiąc 20.\n",
+            "- Co dwa tygodnie\n",
+            "  habit:: every 2 weeks on Monday\n",
+        )
+        .as_bytes(),
+        None,
+    );
+    shell
+        .handle_rpc("vault.open", json!({ "path": "/vault" }))
+        .unwrap();
+
+    let after: HabitsSummaryResult =
+        serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
+    let med = after.habits.iter().find(|h| h.id == med_id).unwrap();
+    assert_eq!(med.name, "Medytacja");
+    assert_eq!(
+        med.schedule_kind,
+        brulion_app_shell::HabitScheduleKind::Daily
+    );
+
+    let rachunki = after.habits.iter().find(|h| h.id == rachunki_id).unwrap();
+    assert_eq!(rachunki.name, "Rachunki");
+    assert_eq!(
+        rachunki.schedule_kind,
+        brulion_app_shell::HabitScheduleKind::MonthDay
+    );
+    assert_eq!(rachunki.month_day, Some(20));
+
+    let biweekly = after.habits.iter().find(|h| h.id == biweekly_id).unwrap();
+    assert_eq!(
+        biweekly.schedule_kind,
+        brulion_app_shell::HabitScheduleKind::Weekdays
+    );
+    assert_eq!(biweekly.weekdays, vec![1]);
+    assert_eq!(biweekly.schedule_interval, Some(2));
+}
+
+#[test]
+fn habit_reads_start_property_before_habit_property() {
+    let (mut shell, fs) = make_shell_with_vault_on(UiLanguage::Pl, date(2026, 12, 22));
+
+    fs.write_file(
+        "/vault/Nawyki.md",
+        concat!(
+            "- Bieganie\n",
+            "  start:: 2026-12-16\n",
+            "  habit:: co 2 dni\n",
+            "- Pływanie\n",
+            "  od:: [[2026-12-10]]\n",
+            "  habit:: co miesiąc 15.\n",
+        )
+        .as_bytes(),
+        None,
+    );
+    fs.write_file(
+        "/vault/journals/2026-12-18.md",
+        b"- [x] Bieganie #nawyk\n",
+        None,
+    );
+    fs.write_file(
+        "/vault/journals/2026-12-20.md",
+        b"- [x] Bieganie #nawyk\n",
+        None,
+    );
+    fs.write_file(
+        "/vault/journals/2026-12-22.md",
+        b"- [x] Bieganie #nawyk\n",
+        None,
+    );
+    shell
+        .handle_rpc("vault.open", json!({ "path": "/vault" }))
+        .unwrap();
+
+    let summary: HabitsSummaryResult =
+        serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
+    let run = summary
+        .habits
+        .iter()
+        .find(|h| h.name == "Bieganie")
+        .unwrap();
+    // 2026-12-16 missed, 18/20/22 done -> 3/4 = 75%, first scheduled date = 2026-12-16.
+    assert_eq!(run.streak, 3);
+    assert_eq!(run.completion_rate, Some(75));
+    assert_eq!(
+        run.scheduled_dates
+            .as_deref()
+            .and_then(|d| d.first())
+            .map(String::as_str),
+        Some("2026-12-16")
+    );
+
+    let swim = summary
+        .habits
+        .iter()
+        .find(|h| h.name == "Pływanie")
+        .unwrap();
+    // 2026-12-15 was due after `od:: [[2026-12-10]]` and missed -> 0%, scheduled_dates = [2026-12-15].
+    assert_eq!(swim.completion_rate, Some(0));
+    assert_eq!(
+        swim.scheduled_dates.as_deref(),
+        Some(&["2026-12-15".to_string()][..])
+    );
+}
+
+#[test]
+fn create_habit_clears_tombstones_so_recreated_habit_follows_note() {
+    let (mut shell, fs) = make_shell_with_vault(UiLanguage::Pl);
+
+    fs.write_file(
+        "/vault/Nawyki.md",
+        b"- Rachunki\n  habit:: co miesi\xc4\x85c 15.\n",
+        None,
+    );
+    shell
+        .handle_rpc("vault.open", json!({ "path": "/vault" }))
+        .unwrap();
+
+    let before: HabitsSummaryResult =
+        serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
+    let rachunki_id = before
+        .habits
+        .iter()
+        .find(|h| h.name == "Rachunki")
+        .unwrap()
+        .id
+        .clone();
+
+    shell
+        .handle_rpc("habits.delete", json!({ "habitId": &rachunki_id }))
+        .unwrap();
+    let after_del: HabitsSummaryResult =
+        serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
+    assert!(after_del.habits.is_empty());
+
+    // Re-create the habit with the same name; tombstones must be cleared so the note applies again.
+    shell
+        .handle_rpc(
+            "habits.create",
+            json!({ "name": "Rachunki", "scheduleKind": "daily" }),
+        )
+        .unwrap();
+    let after_recreate: HabitsSummaryResult =
+        serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
+    let rachunki = after_recreate
+        .habits
+        .iter()
+        .find(|h| h.name == "Rachunki")
+        .unwrap();
+    assert_eq!(
+        rachunki.schedule_kind,
+        brulion_app_shell::HabitScheduleKind::MonthDay
+    );
+    assert_eq!(rachunki.month_day, Some(15));
+}
+
+#[test]
+fn open_journal_check_sets_first_recorded_day_as_effective_start() {
+    let (mut shell, fs) = make_shell_with_vault_on(UiLanguage::Pl, date(2026, 12, 22));
+
+    fs.write_file(
+        "/vault/Nawyki.md",
+        b"- Medytacja\n  habit:: codziennie\n",
+        None,
+    );
+    fs.write_file(
+        "/vault/journals/2026-12-18.md",
+        b"- [ ] Medytacja #nawyk\n",
+        None,
+    );
+    shell
+        .handle_rpc("vault.open", json!({ "path": "/vault" }))
+        .unwrap();
+
+    let summary: HabitsSummaryResult =
+        serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
+    let med = summary
+        .habits
+        .iter()
+        .find(|h| h.name == "Medytacja")
+        .unwrap();
+    assert!(med.completed_dates.is_empty());
+    assert_eq!(med.completion_rate, Some(0));
+    assert_eq!(
+        med.scheduled_dates
+            .as_deref()
+            .and_then(|d| d.first())
+            .map(String::as_str),
+        Some("2026-12-18")
+    );
 }
 
 #[test]
