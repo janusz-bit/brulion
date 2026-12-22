@@ -236,6 +236,28 @@ describe('the toast of a replace and its Undo', () => {
     expect(undo).toHaveBeenCalledTimes(1);
   });
 
+  it('leaves one Undo on screen, the one that still works', async () => {
+    let done = 0;
+    const { client, calls } = setup('pl', {
+      preview: () => previewOf([3, 2]),
+      apply: () => {
+        done += 1;
+        return { ...DONE, replacedCount: 4 + done, undoToken: `replace-${done}` };
+      },
+      undo: () => ({ restoredPages: 2, changed: [], failed: [] }),
+    });
+    const modal = await openWith('pl', client);
+    await apply(modal);
+    await screen.findByText('Zamieniono 5 wystąpień na 2 stronach');
+    await waitFor(() => expect(within(modal).getByTestId('replace-apply-btn')).toBeEnabled());
+    await apply(modal);
+    await screen.findByText('Zamieniono 6 wystąpień na 2 stronach');
+    expect(screen.queryByText('Zamieniono 5 wystąpień na 2 stronach')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Cofnij' }));
+    await screen.findByText('Cofnięto na 2 stronach');
+    expect(calls.find((c) => c.method === 'replace.undo')?.params).toEqual({ token: 'replace-2' });
+  });
+
   it('shows the matches again in the open window after the undo', async () => {
     let left = previewOf([3, 2]);
     const { client } = setup('pl', {

@@ -16,6 +16,9 @@ const UNDO_TOAST_MS = 30_000;
 let toastCount = 0;
 const toastId = (kind: string) => `replace-${kind}-${Date.now()}-${(toastCount += 1)}`;
 
+/** The toast whose Undo still works: only the last replace can be taken back. */
+let undoToast: string | null = null;
+
 /** A toast's one action, used once: the toast goes as it starts. */
 function actionToast(toast: ToastItem & { onAction: () => void }): void {
   const { pushToast, dismissToast } = useAppStore.getState();
@@ -73,8 +76,10 @@ export async function applyReplaceInNotebook(
   }
   const token = res.undoToken;
   if (token) {
+    if (undoToast) useAppStore.getState().dismissToast(undoToast);
+    undoToast = toastId('applied');
     actionToast({
-      id: toastId('applied'),
+      id: undoToast,
       message: translate(language, 'replaceAppliedToast', {
         occurrences: translatePlural(language, 'replaceOccurrencesCount', res.replacedCount),
         pages: translatePlural(language, 'replacePagesCount', res.modifiedPages),
