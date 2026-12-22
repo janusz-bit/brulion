@@ -797,6 +797,8 @@ e2e('a window Android makes anew works like the first one', async () => {
   const journalBefore = await todayPage();
   // The dark theme on a light system: a new window starts with the system's light bars.
   const { themeMode } = await app.rpc('app.bootstrap');
+  await app.rpc('theme.setAppearance', { themeMode: 'light', dark: false });
+  await waitUntil(lightBars, { message: 'dark icons on the bars of the light theme' });
   await app.rpc('theme.setAppearance', { themeMode: 'dark', dark: true });
   await waitUntil(async () => !(await lightBars()), { message: 'light icons on the bars of the dark theme' });
 
@@ -882,10 +884,12 @@ e2e('a window Android makes anew works like the first one', async () => {
     await app.systemBack();
     await app.waitForGone(tid('android-share-sheet'));
   } finally {
+    await app.forceStop();
     await adb.shell('settings put system font_scale 1.0');
     await adb.shell('wm density reset');
     await useNavigation(oldNavigation);
     await app.launch();
+    await app.waitForSelector(tid('journal-day-today'), { timeoutMs: 60_000 });
     // The sweep below counts the journal's blocks.
     await app.rpc('page.write', { pageId: journalBefore.id, content: journalBefore.content });
     await app.rpc('theme.setAppearance', { themeMode, dark: themeMode === 'dark' });

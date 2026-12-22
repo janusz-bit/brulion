@@ -137,6 +137,7 @@ export class PageSession {
   #io;
   #session = null;
   #targetId = null;
+  #ended = false;
   #following = null;
   #listeners = [];
 
@@ -159,9 +160,10 @@ export class PageSession {
   }
 
   async #connectToCurrent() {
+    if (this.#ended) return false;
     const page = pickPage(await this.#io.listTargets(this.#port).catch(() => []));
     if (!page) return false;
-    if (page.id === this.#targetId) return true;
+    if (page.id === this.#targetId && !this.closed) return true;
     const session = await this.#io.connect(page.webSocketDebuggerUrl);
     try {
       for (const { method, listener } of this.#listeners) session.on(method, listener);
@@ -180,6 +182,7 @@ export class PageSession {
 
   async send(method, params, timeoutMs) {
     await this.follow();
+    if (this.#ended) throw new Error(`the session was ended (${method})`);
     if (!this.#session) throw new Error(`no page of the app is on the screen (${method})`);
     return this.#session.send(method, params, timeoutMs);
   }
@@ -195,6 +198,7 @@ export class PageSession {
   }
 
   close() {
+    this.#ended = true;
     this.#session?.close();
   }
 }

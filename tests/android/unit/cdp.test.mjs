@@ -125,3 +125,25 @@ test('the session stays with its page while the app is in the background', async
   io.listTargets = () => Promise.reject(new Error('the process ended'));
   assert.equal((await page.send('Runtime.evaluate')).page, 'app');
 });
+
+test('a page whose connection was lost is connected to again', async () => {
+  const { io, sessions } = fakeDevTools();
+  io.targets = [target('app', ON_SCREEN)];
+  const page = new PageSession(9300, io);
+  await page.follow();
+  const lost = sessions.get('app');
+  lost.close();
+  assert.equal((await page.send('Runtime.evaluate')).page, 'app');
+  assert.notEqual(sessions.get('app'), lost);
+  assert.equal(page.closed, false);
+});
+
+test('a session that was ended stays ended', async () => {
+  const { io } = fakeDevTools();
+  io.targets = [target('app', ON_SCREEN)];
+  const page = new PageSession(9300, io);
+  await page.follow();
+  page.close();
+  await assert.rejects(page.send('Runtime.evaluate'));
+  assert.equal(page.closed, true);
+});
