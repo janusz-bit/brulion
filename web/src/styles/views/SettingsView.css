@@ -2796,15 +2796,6 @@
   }
 }
 
-:root[data-modal-open='true'] .settings-content-pane,
-:root[data-modal-open='true'] .settings-nav {
-  scrollbar-width: none;
-}
-:root[data-modal-open='true'] .settings-content-pane::-webkit-scrollbar,
-:root[data-modal-open='true'] .settings-nav::-webkit-scrollbar {
-  display: none;
-}
-
 :root[data-mobile-shell='true'] .accent-swatch {
   min-width: var(--brulion-touch-target);
   min-height: var(--brulion-touch-target);

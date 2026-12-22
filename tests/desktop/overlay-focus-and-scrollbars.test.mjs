@@ -15,7 +15,7 @@ const session = useApp({ after, afterEach }, { setup: true, env: { BRULION_SPELL
 const PAGE = [
   '# Strony QA',
   '',
-  '- Tekst przed odnośnikiem na końcu wiersza [[Zażółć gęślą jaźń]]',
+  '- Tekst przed odnośnikiem w wierszu [[Zażółć gęślą jaźń]]',
   '- Zwykły wiersz notatki',
   '- Wczoraj napisałem bląd w notatce',
   '- ## Nagłówek w bloku',
