@@ -66,4 +66,12 @@ describe('tellNativeBack', () => {
     await arriveNewestFirst(plugin.onTheWay);
     expect(native.setAndroidBackHandlerEnabled.mock.calls).toEqual([[true], [false]]);
   });
+
+  it('goes on after a command that failed', async () => {
+    native.setAndroidBackHandlerEnabled.mockRejectedValueOnce(new Error('no plugin'));
+    await expect(tellNativeBack(true)).rejects.toThrow('no plugin');
+    native.setAndroidBackHandlerEnabled.mockResolvedValue(undefined);
+    await tellNativeBack(true);
+    expect(native.setAndroidBackHandlerEnabled.mock.calls).toEqual([[true], [true]]);
+  });
 });

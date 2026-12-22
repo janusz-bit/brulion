@@ -2,42 +2,53 @@
 
 package io.github.januszbit.brulion.android
 
+import app.tauri.plugin.JSObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 
 class PageEventsTest {
-  @Test
-  fun anEventAfterTheWindowWasMadeAnewWaitsForTheNewPage() {
-    val events = PageEvents()
-    events.listens("share-received")
-    assertTrue(events.reach("share-received", registered = true))
+  private val events = PageEvents()
+  private val got = mutableListOf<String>()
 
+  private fun listen(event: String, channel: Long) =
+    events.add(event, channel) { got.add("$channel:${it.getString("uri")}") }
+
+  private fun send(event: String, uri: String) = events.send(event, JSObject().apply { put("uri", uri) })
+
+  @Test
+  fun anEventWaitsForTheNewPageOnceTheWindowIsMadeAnew() {
+    listen("automation-uri", 1)
+    assertTrue(send("automation-uri", "brulion://dziś"))
     events.pageGone()
-    // Tauri still holds the old page's listener.
-    assertFalse(events.reach("share-received", registered = true))
-
-    events.listens("share-received")
-    assertTrue(events.reach("share-received", registered = true))
+    assertFalse(send("automation-uri", "brulion://jutro"))
+    listen("automation-uri", 2)
+    assertTrue(send("automation-uri", "brulion://jutro"))
+    assertEquals(listOf("1:brulion://dziś", "2:brulion://jutro"), got)
   }
 
   @Test
-  fun anEventReachesOnlyAListenerThatIsStillThere() {
-    val events = PageEvents()
-    assertFalse(events.reach("agent-stop", registered = true))
-    events.listens("agent-stop")
-    assertFalse("the page removed its listener", events.reach("agent-stop", registered = false))
-    assertFalse(events.reach("share-received", registered = true))
+  fun aLockedPageThatStoppedListeningGetsNothingAlsoInItsSecondWindow() {
+    listen("automation-uri", 1)
+    events.pageGone()
+    listen("automation-uri", 2)
+    // The app is locked: the page removes its listener, by the id of its channel.
+    events.remove("automation-uri", 2)
+    assertFalse(send("automation-uri", "brulion://zażółć"))
+    assertTrue(got.isEmpty())
   }
 
   @Test
-  fun theOldPageIsToldToSaveByTheEventItsEditorsListenTo() {
-    val repo = generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "web/src").isDirectory }
-    val source = File(repo, "web/src/shell/draftFlush.ts").readText()
-    val name = Regex("FLUSH_ACTIVE_EDIT_EVENT = '([^']+)'").find(source)!!.groupValues[1]
-    val sent = Regex("new CustomEvent\\('([^']+)'").find(PageEvents.SAVE_TYPED_TEXT_SCRIPT)!!.groupValues[1]
-    assertEquals(name, sent)
+  fun removingOneListenerLeavesTheOthers() {
+    listen("share-received", 1)
+    listen("share-received", 2)
+    listen("agent-stop", 1)
+    events.remove("share-received", 1)
+    events.remove("share-received", 7)
+    events.remove("widget-inbox-updated", 1)
+    assertTrue(send("share-received", "a"))
+    assertTrue(send("agent-stop", "b"))
+    assertEquals(listOf("2:a", "1:b"), got)
   }
 }

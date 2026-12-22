@@ -47,6 +47,7 @@ import {
   type AndroidInboxSummaryItem,
   type AndroidShareSaveRequest,
 } from './AndroidShareSheet';
+import { installAndroidRetire } from './androidRetire';
 import {
   saveShareToVault,
   ShareEmptyError,
@@ -899,6 +900,8 @@ export function AndroidPlatformBridge() {
   const enqueueShare = useCallback((incoming: AndroidSharePayload) => {
     setShareQueue((prev) => [...prev, incoming]);
   }, []);
+
+  useEffect(() => (isAndroid ? installAndroidRetire() : undefined), [isAndroid]);
 
   useEffect(() => {
     if (!isAndroid) return;

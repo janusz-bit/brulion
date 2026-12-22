@@ -434,8 +434,10 @@ action **`io.github.januszbit.brulion.action.RUN`** (both as a broadcast and on
   destroy it and make a new one in the same process. wry loads the page in a new WebView and Tauri
   keeps the plugin, so the plugin asks to be loaded again (`handle.loaded = false`) and moves its
   activity, insets, Back, the bars' colours and `FLAG_SECURE` to the new window. The old page is
-  told to save the block being typed (`brulion:flush-active-edit`) and ended 5 s later; events
-  that arrive between the two pages wait for the new one. The app comes back with the page that was
+  told to save the block being typed and to leave the window alone (`androidRetire.ts`) and is ended
+  when its saves have answered, after 5 s at the latest. A shared text or a link that arrives while
+  the window is not in front, or between the two pages, waits for the page that is there next. The
+  app comes back with the page that was
   open, as after a start; an open dialog and an unsent message to an agent are not carried over.
 * **Camera photos (`CameraPhotos.kt`, `capture_camera_photo`):** launches the device camera via
   `BrulionFileProvider` (`${applicationId}.brulionprovider`), persisting capture state in

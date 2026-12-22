@@ -2,28 +2,44 @@
 
 package io.github.januszbit.brulion.android
 
-import java.util.concurrent.ConcurrentHashMap
+import app.tauri.plugin.JSObject
 
 /**
- * Which plugin events the page on the screen listens to. Tauri keeps the listeners of a page that
- * went with its window, so its `hasListener` alone would send a shared text or a tapped
- * notification to nobody; an event that does not [reach] the page waits until the next one asks.
+ * The plugin events the page on the screen listens to, one channel per listener. Tauri's own list
+ * keeps the channels of a page that went with its window, so by it a shared text or a link would
+ * be sent to nobody; an event nobody listens to waits until a page asks.
  */
 internal class PageEvents {
-  private val events = ConcurrentHashMap.newKeySet<String>()
+  private val channels = HashMap<String, LinkedHashMap<Long, (JSObject) -> Unit>>()
 
-  fun listens(event: String) {
-    events.add(event)
+  @Synchronized
+  fun add(event: String, channelId: Long, send: (JSObject) -> Unit) {
+    channels.getOrPut(event) { LinkedHashMap() }[channelId] = send
   }
 
-  /** [registered]: Tauri knows a listener, of this page or of an earlier one. */
-  fun reach(event: String, registered: Boolean): Boolean = registered && event in events
+  @Synchronized
+  fun remove(event: String, channelId: Long) {
+    channels[event]?.remove(channelId)
+  }
 
-  fun pageGone() = events.clear()
+  @Synchronized
+  fun pageGone() = channels.clear()
+
+  /** False when no listener took [payload]. */
+  fun send(event: String, payload: JSObject): Boolean {
+    val listeners = synchronized(this) { channels[event]?.values?.toList().orEmpty() }
+    listeners.forEach { it(payload) }
+    return listeners.isNotEmpty()
+  }
 
   companion object {
-    /** Has every block editor save its text now, as `flushActiveEdits` in `web/src/shell/draftFlush.ts`. */
-    const val SAVE_TYPED_TEXT_SCRIPT =
-      "window.dispatchEvent(new CustomEvent('brulion:flush-active-edit',{detail:{promises:[]}}))"
+    /**
+     * Has the page save what is typed in it, give up the window and call `pageSaved()`
+     * (`web/src/shell/androidRetire.ts`). False when there is nothing to wait for: the page has not
+     * come that far.
+     */
+    const val RETIRE_SCRIPT =
+      "(function(){var retire=window.__BRULION_RETIRE_PAGE__;if(typeof retire!=='function')return false;" +
+        "retire();return true;})()"
   }
 }

@@ -22,6 +22,7 @@ import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Log
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -32,6 +33,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import app.tauri.PermissionState
 import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
@@ -39,6 +42,7 @@ import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.Permission
 import app.tauri.annotation.PermissionCallback
 import app.tauri.annotation.TauriPlugin
+import app.tauri.plugin.Channel
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
@@ -73,7 +77,7 @@ private const val KEY_CAMERA_PHOTOS = "cameraPhotos"
 
 private const val TAG = "BrulionAndroid"
 
-/** Time for the old page's last saves; the Source editor's wait 450 ms before they start. */
+/** How long the page of a destroyed window may take for its last saves. */
 private const val OLD_PAGE_GRACE_MS = 5_000L
 
 /**
@@ -302,8 +306,15 @@ class CaptureCameraPhotoArgs {
 }
 
 @InvokeArg
-class ListenerArgs {
-  var event: String = ""
+class AddListenerArgs {
+  lateinit var event: String
+  lateinit var handler: Channel
+}
+
+@InvokeArg
+class RemoveListenerArgs {
+  lateinit var event: String
+  var channelId: Long = 0
 }
 
 @InvokeArg
@@ -339,6 +350,10 @@ class NativeSpellCheckArgs {
 class BrulionAndroidPlugin(firstActivity: Activity) : Plugin(firstActivity) {
   private var activity: Activity = firstActivity
   private val pageEvents = PageEvents()
+  /** Pages of destroyed windows whose last saves are awaited (main thread only). */
+  private val retiring = HashSet<WebView>()
+  /** A shared text or link waits until then: a window behind others may be made anew on its return. */
+  @Volatile private var resumed = false
   private var systemBars: SystemBarsArgs? = null
   private var pendingActivation: JSObject? = null
   private var hostWebView: WebView? = null
@@ -350,14 +365,16 @@ class BrulionAndroidPlugin(firstActivity: Activity) : Plugin(firstActivity) {
   private val worker = Executors.newCachedThreadPool()
   private val shortcutsLock = Any()
   private var shortcutsLabelled = false
-  private val automationJsBridge = AutomationJsBridge(automationCalls)
+  private val mainHandler = Handler(Looper.getMainLooper())
 
   override fun load(webView: WebView) {
     super.load(webView)
     val firstWindow = lifecycleCallbacks == null
     (webView.context as? Activity)?.let { activity = it }
     hostWebView = webView
-    webView.addJavascriptInterface(automationJsBridge, JS_AUTOMATION_INTERFACE)
+    resumed = (activity as? LifecycleOwner)?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true
+    val bridge = AutomationJsBridge(automationCalls) { mainHandler.post { end(webView) } }
+    webView.addJavascriptInterface(bridge, JS_AUTOMATION_INTERFACE)
     synchronized(pluginLock) { activePlugin = this }
     configureNativeChrome(webView)
     applySystemBars(light = systemBars?.light ?: !isSystemDark(), background = systemBars?.background)
@@ -407,10 +424,15 @@ class BrulionAndroidPlugin(firstActivity: Activity) : Plugin(firstActivity) {
         if (a === window) {
           AppLock.apply(a)
           backHandler?.onActivityResumed()
+          resumed = true
+          flushPendingBridgeQueues()
         }
       }
       override fun onActivityPaused(a: Activity) {
-        if (a === window) AppLock.paused(a)
+        if (a === window) {
+          resumed = false
+          AppLock.paused(a)
+        }
       }
       override fun onActivityStopped(a: Activity) = Unit
       override fun onActivitySaveInstanceState(a: Activity, outState: Bundle) = Unit
@@ -459,10 +481,23 @@ class BrulionAndroidPlugin(firstActivity: Activity) : Plugin(firstActivity) {
    * Has the page of a destroyed window save what is typed in it, then ends it. Nothing tells that
    * page that it is off the screen (it stays "visible", its timers go on), so without this it lives
    * until the garbage collector takes it, and text whose save waits for the caret to leave is lost.
+   *
+   * Only after Android is done with the change: wry's queue to this thread holds 8 messages, the
+   * answers to a page's saves among them, and a full one stops the thread for ever when wry itself
+   * sends the new window's WebView through it.
    */
   private fun retire(page: WebView) {
-    page.evaluateJavascript(PageEvents.SAVE_TYPED_TEXT_SCRIPT, null)
-    Handler(Looper.getMainLooper()).postDelayed({ page.destroy() }, OLD_PAGE_GRACE_MS)
+    retiring.add(page)
+    mainHandler.post {
+      page.evaluateJavascript(PageEvents.RETIRE_SCRIPT) { saving -> if (saving != "true") end(page) }
+    }
+    mainHandler.postDelayed({ end(page) }, OLD_PAGE_GRACE_MS)
+  }
+
+  private fun end(page: WebView) {
+    if (!retiring.remove(page)) return
+    (page.parent as? ViewGroup)?.removeView(page)
+    page.destroy()
   }
 
   private fun isSystemDark(): Boolean =
@@ -524,30 +559,34 @@ class BrulionAndroidPlugin(firstActivity: Activity) : Plugin(firstActivity) {
     }
   }
 
+  /** The listeners are kept in [pageEvents] and not by Tauri, whose list outlives the page. */
   override fun registerListener(invoke: Invoke) {
-    super.registerListener(invoke)
-    pageEvents.listens(invoke.parseArgs(ListenerArgs::class.java).event)
+    val args = invoke.parseArgs(AddListenerArgs::class.java)
+    pageEvents.add(args.event, args.handler.id, args.handler::send)
+    invoke.resolve()
+    flushPendingBridgeQueues()
   }
 
-  private fun pageListens(event: String): Boolean = pageEvents.reach(event, hasListener(event))
+  override fun removeListener(invoke: Invoke) {
+    val args = invoke.parseArgs(RemoveListenerArgs::class.java)
+    pageEvents.remove(args.event, args.channelId)
+    invoke.resolve()
+  }
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     activationFrom(intent)?.let { deliver(it) }
-    flushPendingBridgeQueues()
   }
 
+  /** Gives the page the shared text or link that waits, once its window is in front. */
   private fun flushPendingBridgeQueues() {
+    if (!resumed) return
     synchronized(pluginLock) {
-      if (pendingShareJson != null && pageListens(EVENT_SHARE_RECEIVED)) {
-        val json = pendingShareJson
-        pendingShareJson = null
-        trigger(EVENT_SHARE_RECEIVED, JSObject().apply { put("json", json) })
+      pendingShareJson?.let {
+        if (pageEvents.send(EVENT_SHARE_RECEIVED, JSObject().apply { put("json", it) })) pendingShareJson = null
       }
-      if (pendingAutomationUri != null && pageListens(EVENT_AUTOMATION_URI)) {
-        val uri = pendingAutomationUri
-        pendingAutomationUri = null
-        trigger(EVENT_AUTOMATION_URI, JSObject().apply { put("uri", uri) })
+      pendingAutomationUri?.let {
+        if (pageEvents.send(EVENT_AUTOMATION_URI, JSObject().apply { put("uri", it) })) pendingAutomationUri = null
       }
     }
   }
@@ -1461,12 +1500,7 @@ class BrulionAndroidPlugin(firstActivity: Activity) : Plugin(firstActivity) {
   }
 
   private fun deliver(activation: JSObject) {
-    if (pageListens(EVENT_ACTIVATED)) {
-      pendingActivation = null
-      trigger(EVENT_ACTIVATED, activation)
-    } else {
-      pendingActivation = activation
-    }
+    pendingActivation = if (pageEvents.send(EVENT_ACTIVATED, activation)) null else activation
   }
 
   private fun granted(value: Boolean): JSObject = JSObject().apply { put("granted", value) }
@@ -1493,7 +1527,14 @@ class BrulionAndroidPlugin(firstActivity: Activity) : Plugin(firstActivity) {
     return false
   }
 
-  internal class AutomationJsBridge(private val registry: AutomationCallRegistry) {
+  internal class AutomationJsBridge(
+    private val registry: AutomationCallRegistry,
+    private val onPageSaved: () -> Unit,
+  ) {
+    /** The page's answer to [PageEvents.RETIRE_SCRIPT]. */
+    @JavascriptInterface
+    fun pageSaved() = onPageSaved()
+
     @JavascriptInterface
     fun reportResult(token: String?, resultJson: String?) {
       if (token.isNullOrBlank()) return
@@ -1653,46 +1694,25 @@ class BrulionAndroidPlugin(firstActivity: Activity) : Plugin(firstActivity) {
     }
 
     internal fun deliverShare(json: String) {
-      val target = synchronized(pluginLock) {
-        val plugin = activePlugin
-        if (plugin != null && plugin.pageListens(EVENT_SHARE_RECEIVED)) {
-          pendingShareJson = null
-          plugin
-        } else {
-          pendingShareJson = json
-          null
-        }
-      }
-      target?.trigger(EVENT_SHARE_RECEIVED, JSObject().apply { put("json", json) })
+      synchronized(pluginLock) {
+        pendingShareJson = json
+        activePlugin
+      }?.flushPendingBridgeQueues()
     }
 
     internal fun deliverAutomationUri(uri: String) {
-      val target = synchronized(pluginLock) {
-        val plugin = activePlugin
-        if (plugin != null && plugin.pageListens(EVENT_AUTOMATION_URI)) {
-          pendingAutomationUri = null
-          plugin
-        } else {
-          pendingAutomationUri = uri
-          null
-        }
-      }
-      target?.trigger(EVENT_AUTOMATION_URI, JSObject().apply { put("uri", uri) })
+      synchronized(pluginLock) {
+        pendingAutomationUri = uri
+        activePlugin
+      }?.flushPendingBridgeQueues()
     }
 
     internal fun notifyWidgetInboxUpdated() {
-      val target = synchronized(pluginLock) {
-        activePlugin?.takeIf { it.pageListens(EVENT_WIDGET_INBOX) }
-      }
-      target?.trigger(EVENT_WIDGET_INBOX, JSObject())
+      synchronized(pluginLock) { activePlugin }?.pageEvents?.send(EVENT_WIDGET_INBOX, JSObject())
     }
 
     /** Hands the agent notification's Stop to the app; false when no page listens for it. */
-    internal fun notifyAgentStopRequested(): Boolean {
-      val target =
-        synchronized(pluginLock) { activePlugin?.takeIf { it.pageListens(EVENT_AGENT_STOP) } } ?: return false
-      target.trigger(EVENT_AGENT_STOP, JSObject())
-      return true
-    }
+    internal fun notifyAgentStopRequested(): Boolean =
+      synchronized(pluginLock) { activePlugin }?.pageEvents?.send(EVENT_AGENT_STOP, JSObject()) == true
   }
 }

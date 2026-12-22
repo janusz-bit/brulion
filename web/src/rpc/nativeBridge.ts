@@ -1772,12 +1772,22 @@ export async function takeAndroidActivation(): Promise<AndroidActivation | null>
   }
 }
 
+let androidPageRetired = false;
+
+/**
+ * This page's window is gone and another page has the new one: Back, the bars and `FLAG_SECURE` are
+ * not its to set any more. The plugin cannot tell the two apart, their commands look the same.
+ */
+export function retireAndroidPage(): void {
+  androidPageRetired = true;
+}
+
 /**
  * Synchronizes Android edge-to-edge status/navigation bar icon contrast and WebView background
  * with Brulion's active dark (`Nocny 2`) or light (`Papier 2`) theme. No-op outside Tauri.
  */
 export async function setAndroidSystemBars(light: boolean, background?: string): Promise<void> {
-  if (!isTauriRuntime()) {
+  if (!isTauriRuntime() || androidPageRetired) {
     return;
   }
   try {
@@ -1796,7 +1806,7 @@ export async function setAndroidSystemBars(light: boolean, background?: string):
  * predictive-back exit on the root screen when `enabled` is false. No-op outside Tauri.
  */
 export async function setAndroidBackHandlerEnabled(enabled: boolean): Promise<void> {
-  if (!isTauriRuntime()) {
+  if (!isTauriRuntime() || androidPageRetired) {
     return;
   }
   try {
@@ -7733,7 +7743,7 @@ export async function setAndroidSecureWindow(
   secure: boolean,
   hideRecents: boolean,
 ): Promise<void> {
-  if (!isTauriRuntime()) return;
+  if (!isTauriRuntime() || androidPageRetired) return;
   try {
     await invoke<void>(`plugin:${ANDROID_PLUGIN_NAME}|set_secure_window`, {
       secure,

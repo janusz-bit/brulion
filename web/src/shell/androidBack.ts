@@ -231,12 +231,15 @@ export async function tellNativeBack(enabled: boolean): Promise<void> {
   wantedNative = enabled;
   if (tellingNative) return;
   tellingNative = true;
-  while (wantedNative !== null) {
-    const next: boolean = wantedNative;
-    wantedNative = null;
-    await setAndroidBackHandlerEnabled(next);
+  try {
+    while (wantedNative !== null) {
+      const next: boolean = wantedNative;
+      wantedNative = null;
+      await setAndroidBackHandlerEnabled(next);
+    }
+  } finally {
+    tellingNative = false;
   }
-  tellingNative = false;
 }
 
 /**
