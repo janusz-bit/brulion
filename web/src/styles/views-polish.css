@@ -219,14 +219,27 @@
   /* Beside the list the card keeps within the window too: in a low one (a phone on its side, a
      short window) its buttons would be out of reach. What is left out is what the shell takes above
      and below the list: the bars, the phone's pill, the system's insets and the keyboard. */
+  --task-card-bars: 7rem;
+  --task-card-below: calc(
+    var(--mobile-pill-clearance, 0px) +
+      max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom, 0px))
+  );
   max-height: calc(
-    100vh - var(--mobile-pill-clearance, 0px) -
-      max(env(safe-area-inset-top, 0px), var(--brulion-safe-top, 0px)) -
-      max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom, 0px)) -
-      var(--brulion-ime-bottom, 0px) - 7rem
+    100vh - max(env(safe-area-inset-top, 0px), var(--brulion-safe-top, 0px)) -
+      var(--task-card-below) - var(--brulion-ime-bottom, 0px) - var(--task-card-bars)
   );
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+/* On its side a phone has a lower app bar and no height to give away. */
+:root[data-landscape-phone='true'] .task-detail-card {
+  --task-card-bars: 4.5rem;
+}
+
+/* The keyboard hides the pill and lies over the system's bar. */
+:root.mobile-keyboard-open .task-detail-card {
+  --task-card-below: 0px;
 }
 
 .task-detail-card__head {

@@ -59,8 +59,26 @@ describe('the Tasks list and its detail card share the centre column, not the wi
   it('gives the card beside the list a height of its own and a scroll, for every low window', () => {
     const card = /\n\.task-detail-card\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
     expect(card).toMatch(/position:\s*sticky;/);
-    expect(card).toMatch(/max-height:\s*calc\(\s*100vh - var\(--mobile-pill-clearance, 0px\)/);
+    expect(card).toMatch(/--task-card-below:\s*calc\(\s*var\(--mobile-pill-clearance, 0px\)/);
+    expect(card).toMatch(
+      /max-height:\s*calc\(\s*100vh[^;]*-\s+var\(--task-card-below\) - var\(--brulion-ime-bottom, 0px\) - var\(--task-card-bars\)/,
+    );
     expect(card).toMatch(/overflow-y:\s*auto;/);
+  });
+
+  it('leaves the card beside the list room on a phone on its side, also with the keyboard open', () => {
+    // 390 px high with a keyboard of 200 px: the pill (hidden then), the system's bar (under the
+    // keyboard) and the bars of an upright phone taken off as well left a strip of 26 px.
+    const rem = (selector: RegExp) => Number(selector.exec(css)?.[1]) * 16;
+    const upright = rem(/\n\.task-detail-card\s*\{[^}]*--task-card-bars:\s*([\d.]+)rem;/);
+    const onItsSide = rem(
+      /\n:root\[data-landscape-phone='true'\] \.task-detail-card\s*\{\s*--task-card-bars:\s*([\d.]+)rem;/,
+    );
+    expect(onItsSide).toBeLessThan(upright);
+    expect(390 - 200 - onItsSide).toBeGreaterThanOrEqual(100);
+    expect(css).toMatch(
+      /\n:root\.mobile-keyboard-open \.task-detail-card\s*\{\s*--task-card-below:\s*0px;\s*\}/,
+    );
   });
 
   it('opens a date popover in the flow of the card, which scrolls in both layouts', () => {

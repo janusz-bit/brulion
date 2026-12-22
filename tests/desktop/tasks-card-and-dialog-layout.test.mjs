@@ -233,6 +233,12 @@ async function checkFooter(app, name, shell) {
   await assertShell(app, shell);
   await openDependencyDialog(app);
   const win = await sizeOf(app);
+  if (shell === 'phone') {
+    // Both have the pill: the phone on its side is the one with no height to give away.
+    const onItsSide = name === '844×390';
+    assert.equal(win.width > win.height, onItsSide, `${name}: the window is ${win.width}×${win.height}`);
+    if (onItsSide) assert.ok(win.height <= 500, `${name}: the window is ${win.height} px high`);
+  }
   const current = await app.handleOf('task-deps-current');
   // All ten blockers are listed; they need not all be in view.
   const listed = await app.find({ text: 'Blokujące zadanie', within: current, limit: 50, visibleOnly: false });

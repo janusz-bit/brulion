@@ -380,7 +380,7 @@ export function TasksView() {
     workspaceRef.current
       ?.querySelector('[data-testid="task-date-popover"]')
       ?.scrollIntoView?.({ block: 'nearest' });
-  }, [activePopover]);
+  }, [activePopover, selectedTaskId]);
 
   useEffect(() => {
     if (selectedTaskId && !selectedTask) {
@@ -1661,6 +1661,8 @@ export function TasksView() {
 
           {selectedTask ? (
             <aside
+              // Another task's card starts at its top, not where the last one was scrolled to.
+              key={selectedTask.id}
               className="task-detail-card"
               data-testid="task-detail-card"
               aria-label={t('tasksDetailTitle')}

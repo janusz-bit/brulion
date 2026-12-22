@@ -220,6 +220,20 @@ describe('TasksView shows the dependencies of its tasks', () => {
     );
   });
 
+  it('starts another task’s card at its top, not where the last one was scrolled to', async () => {
+    const { transport } = createDependencyBackend(DATA);
+    const view = await openTasksView(transport);
+
+    fireEvent.click(within(view).getByTestId(`task-row-text-${PAGE_ID}#L1`));
+    const first = await screen.findByTestId('task-detail-card');
+    first.scrollTop = 120;
+
+    fireEvent.click(within(view).getByTestId(`task-row-text-${PAGE_ID}#L2`));
+    const second = screen.getByTestId('task-detail-card');
+    expect(within(second).getByTestId('task-detail-text')).toHaveTextContent('Dach');
+    expect(second.scrollTop).toBe(0);
+  });
+
   it('is right after a task is done: the chip of the task that waited turns finished, with no reload', async () => {
     const { transport, listCalls } = createDependencyBackend(DATA);
     const view = await openTasksView(transport);
