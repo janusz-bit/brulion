@@ -221,12 +221,21 @@ export class BrulionApp {
     }, selector);
   }
 
-  /** A finger tap at the element's centre (CDP touch events: a trusted pointer/touch/click). */
+  /**
+   * A finger tap at the element's centre (CDP touch events: a trusted pointer/touch/click), once
+   * the element stands still: a list being filtered moves its rows from under the finger.
+   */
   async tap(selector, { timeoutMs = 20_000 } = {}) {
-    const box = await waitUntil(() => this.locate(selector), {
-      timeoutMs,
-      message: `${JSON.stringify(selector)} to tap`,
-    });
+    let last = null;
+    const box = await waitUntil(
+      async () => {
+        const now = await this.locate(selector);
+        const still = now && last && now.x === last.x && now.y === last.y;
+        last = now;
+        return still ? now : null;
+      },
+      { timeoutMs, intervalMs: 100, message: `${JSON.stringify(selector)} to tap` },
+    );
     await this.tapAt(box.x, box.y);
     return box;
   }

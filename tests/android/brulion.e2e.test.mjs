@@ -781,6 +781,7 @@ e2e('a window Android makes anew works like the first one', async () => {
       `am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT ${shellQuote('Wstecz w nowym oknie')} -n ${PACKAGE}/${PACKAGE}.android.ShareActivity`,
     );
     await app.waitForSelector(tid('android-share-sheet'), { timeoutMs: 30_000 });
+    await app.screenshot('new-window-share-sheet');
     await app.systemBack();
     await app.waitForGone(tid('android-share-sheet'), { message: 'Back to close the sheet in the new window' });
     assert.ok(await app.isForeground(), 'Back closed the sheet without leaving the app');
