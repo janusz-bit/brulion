@@ -310,9 +310,10 @@ describe('GymView set writes', () => {
     h.hold();
 
     fireEvent.click(screen.getByTestId('gym-set-weight-inc-bench-1'));
-    await sleep(420);
+    // The first save is on its way (it reads the page) when the edit is taken back.
+    const call = useAppStore.getState().client!.call;
+    await waitFor(() => expect(call).toHaveBeenCalledTimes(1), WAIT);
     fireEvent.click(screen.getByTestId('gym-set-weight-dec-bench-1'));
-    await sleep(420);
     h.release();
 
     await waitFor(() => expect(h.saves.length).toBe(2), WAIT);
