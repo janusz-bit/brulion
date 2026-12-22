@@ -2620,10 +2620,29 @@ impl BlockDocument {
     /// previous block / parent). Focus: the previous block (caret at its end), or the new first
     /// block when the first one was removed.
     pub fn remove(&mut self, i: usize, with_children: bool) -> EditResult {
+        self.remove_impl(i, with_children, false)
+    }
+
+    /// Remove block `i` alone: its children stay, in their order, one level up — they become
+    /// the siblings it had, in its place — so the file reads back the way the blocks were shown.
+    /// [`BlockDocument::remove`] leaves their indentation as it was, and they would silently
+    /// belong to the block before (or become an indented code block when there is none). Focus
+    /// as in `remove`.
+    pub fn remove_lifting_children(&mut self, i: usize) -> EditResult {
+        self.remove_impl(i, false, true)
+    }
+
+    fn remove_impl(&mut self, i: usize, with_children: bool, lift_children: bool) -> EditResult {
         if i >= self.count() {
             return EditResult::default();
         }
         let before = self.snapshot();
+        if lift_children && !with_children && self.is_list_item(i) && self.has_children(i) {
+            let end = self.subtree_end(i);
+            let from = self.leading_whitespace(i + 1).to_string();
+            let to = self.leading_whitespace(i).to_string();
+            self.shift_indent(i + 1, end, &from, &to);
+        }
         let parent_uid = self.at(i).parent.map_or(0, |p| self.at(p).uid);
         let end = if with_children {
             self.subtree_end(i)

@@ -282,7 +282,7 @@ export function IntroView() {
       if (isDesktop) {
         // From here on what is typed is for today's journal: the keys wait for its field (the
         // notebook may still be made, the journal still loading).
-        requestJournalTodayFocus({ editable: journalFieldFocusWanted(), fromIntro: true });
+        requestJournalTodayFocus({ editable: journalFieldFocusWanted() });
         if (vaultPath) {
           const client = useAppStore.getState().client;
           if (client) {
@@ -295,16 +295,16 @@ export function IntroView() {
           }
           await saveDesktopSettings({ onboardingCompleted: true });
           setIntroOpen(false);
-          requestJournalTodayFocus({ editable: journalFieldFocusWanted(), fromIntro: true });
+          requestJournalTodayFocus({ editable: journalFieldFocusWanted() });
           await navigate({ destination: 'journal' });
-          requestJournalTodayFocus({ editable: journalFieldFocusWanted(), fromIntro: true });
+          requestJournalTodayFocus({ editable: journalFieldFocusWanted() });
         } else {
           await openOrCreateVault(startFolder, { applyPendingStyle: true });
           await saveDesktopSettings({ onboardingCompleted: true });
           setIntroOpen(false);
-          requestJournalTodayFocus({ editable: journalFieldFocusWanted(), fromIntro: true });
+          requestJournalTodayFocus({ editable: journalFieldFocusWanted() });
           await navigate({ destination: 'journal' });
-          requestJournalTodayFocus({ editable: journalFieldFocusWanted(), fromIntro: true });
+          requestJournalTodayFocus({ editable: journalFieldFocusWanted() });
         }
       } else {
         await saveDesktopSettings({ onboardingCompleted: true });

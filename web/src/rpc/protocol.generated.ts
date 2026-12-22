@@ -632,6 +632,17 @@ export interface BasesSaveResult {
   path?: string;
 }
 
+/**
+ * Markdown to paste into a block just made (`appendBlock`, `insertBlockAfter`): the rules of
+ * `pasteMarkdown`, over the empty point `at` (UTF-16 code units of the block's `text`).
+ */
+export interface BlockPaste {
+  at: number;
+  markdown: string;
+  /** As `pasteMarkdown`'s `plain`. */
+  plain?: boolean;
+}
+
 export interface BookmarkItemDto {
   id: string;
   items?: BookmarkItemDto[];
@@ -1316,6 +1327,11 @@ export type EditorCommand =
       type: 'appendBlock';
       indent?: number;
       isTask?: boolean;
+      /**
+       * Markdown pasted into the new block, in the same command (one undo step): the add-a-block
+       * row's paste. The result's `focus` says where the caret goes.
+       */
+      paste?: BlockPaste;
       text: string;
     }
   | {
@@ -1351,6 +1367,15 @@ export type EditorCommand =
       afterBlockId: string;
       indent?: number;
       isTask?: boolean;
+      /** As `appendBlock`'s `paste`. */
+      paste?: BlockPaste;
+      text?: string;
+    }
+  | {
+      type: 'insertBlockBefore';
+      beforeBlockId: string;
+      indent?: number;
+      isTask?: boolean;
       text?: string;
     }
   | {
@@ -1363,6 +1388,12 @@ export type EditorCommand =
       blockId: string;
       from: number;
       markdown: string;
+      /**
+       * The clipboard's own text, not the Markdown of converted HTML: a single list item
+       * behind other text keeps its dash (`Temp: - 5 degrees`), as it is only a marker where
+       * the block starts.
+       */
+      plain?: boolean;
       text: string;
       to: number;
     }

@@ -50,6 +50,8 @@ import type {
   VimFeedResult,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { armTypeAhead, insertTextAtCaret, takeTypeAhead } from './typeAhead';
+import { keysAreSafe } from './typeAheadSafety';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import type { DateChipKind } from './DateChipMenu';
 import {
@@ -71,6 +73,8 @@ import {
   isPlainPasteKey,
   needsBlockPaste,
   readPlainBlockPaste,
+  plainBlockMarkdown,
+  isTooLargePlainBlockPaste,
   PlainPasteArm,
   plainEdges,
   readHtmlPaste,
@@ -353,7 +357,7 @@ export interface BlockItemProps {
    * Converted Markdown of a rich-text paste that needs the editor's block rules (several blocks,
    * a list item's marker; `editor.command` `pasteMarkdown`): `text` is the draft without the
    * pasted plain text, `from`..`to` where the Markdown goes. Resolves to the block's text as saved
-   * (the draft becomes it), or null when nothing was saved.
+   * (the draft becomes it) and where the caret goes next, or null when nothing was saved.
    */
   onPasteMarkdown?: (
     blockId: string,
@@ -361,7 +365,9 @@ export interface BlockItemProps {
     from: number,
     to: number,
     markdown: string,
-  ) => Promise<string | null>;
+    /** The clipboard's own text, not converted HTML (`pasteMarkdown`'s `plain`). */
+    plain?: boolean,
+  ) => Promise<{ saved: string; focus?: { blockId: string; offset: number } } | null>;
   onEncryptSelection?: (text: string) => void;
   /** "Comment on selection": the selected text and the block (its editor id) it was selected in. */
   onCommentSelection?: (text: string, blockId: string) => void;
@@ -1601,6 +1607,12 @@ export function BlockItem({
       .then((raw) => {
         if (textareaRef.current !== el || !raw) return;
         const text = raw.replace(/\r\n?/g, '\n');
+        // The same rules as a paste event's: a list is blocks, never "- - a" in one block.
+        const blocks = canPlacePlainBlocks() ? plainBlockMarkdown(text) : null;
+        if (blocks !== null) {
+          placePlainBlocks(el, blocks);
+          return;
+        }
         const current = el.value;
         const start = el.selectionStart ?? current.length;
         const end = Math.max(start, el.selectionEnd ?? start);
@@ -1700,20 +1712,58 @@ export function BlockItem({
   /**
    * Pastes `markdown` into the block with the outliner's block rules, at `at` of `rest` (the
    * draft without what the paste replaces). The block is saved with the paste, in one step: a
-   * blur meanwhile saves nothing over it. Resolves to whether the paste was saved.
+   * blur meanwhile saves nothing over it. Keys typed until the answer is there are held, and go
+   * where the caret goes next (this block after its paste, or the block the paste ended in): they
+   * are neither written over by the answer nor lost. Resolves to whether the paste was saved.
    */
-  const pasteBlocks = async (rest: string, at: number, markdown: string): Promise<boolean> => {
+  const pasteBlocks = async (
+    rest: string,
+    at: number,
+    markdown: string,
+    plain = false,
+  ): Promise<boolean> => {
     if (!onPasteMarkdown) return false;
+    const own = textareaRef.current;
+    const isBlockField = (el: Element) =>
+      el instanceof HTMLTextAreaElement && el.hasAttribute('data-block-input');
+    armTypeAhead((el) => isBlockField(el) && el !== own, {
+      isSafe: () => keysAreSafe(isBlockField),
+      keepOnOtherKeys: true,
+    });
     skipBlurCommitRef.current = true;
     try {
-      const saved = await onPasteMarkdown(block.id, rest, at, at, markdown);
-      if (saved === null) return false;
+      const answer = await onPasteMarkdown(block.id, rest, at, at, markdown, plain);
+      if (answer === null) {
+        // Nothing was saved: the typing goes where the caret was.
+        const held = takeTypeAhead();
+        if (held && own && textareaRef.current === own) insertTextAtCaret(own, held);
+        return false;
+      }
+      const { saved, focus } = answer;
       baseRef.current = saved;
       lastCommittedRef.current = saved;
       onDraftBaseRef.current?.(block.id, saved);
-      flushSync(() => {
-        setDraft(saved);
-      });
+      if (focus && focus.blockId === block.id) {
+        // The caret stays here, after the paste: what was typed goes there.
+        const held = takeTypeAhead();
+        const caret = Math.min(focus.offset, saved.length);
+        const next = `${saved.slice(0, caret)}${held}${saved.slice(caret)}`;
+        flushSync(() => {
+          setDraft(held ? next : saved);
+        });
+        if (held) {
+          commitProgrammaticDraft(next, caret + held.length, caret + held.length, {
+            focus: true,
+            edit: { start: caret, removed: 0, inserted: held.length },
+          });
+        }
+      } else {
+        // The caret goes to another block (the last of the paste): its field takes the keys held
+        // when it has the focus.
+        flushSync(() => {
+          setDraft(saved);
+        });
+      }
       return true;
     } finally {
       skipBlurCommitRef.current = false;
@@ -1728,28 +1778,22 @@ export function BlockItem({
    * mode: the browser's own paste goes on there. When the editor cannot place it, the text goes
    * in as the browser would have put it. Returns whether the paste was taken.
    */
-  const pastePlainBlocks = (event: ClipboardEvent<HTMLTextAreaElement>, plain: boolean): boolean => {
-    if (
-      !onPasteMarkdown ||
-      block.kind === 'code' ||
-      block.kind === 'html' ||
-      block.kind === 'table' ||
-      splitCapture?.isCapturing(block.id) ||
-      composingRef.current ||
-      (vimModeEnabled && vimMode === 'normal')
-    ) {
-      return false;
-    }
-    const markdown = readPlainBlockPaste(event.clipboardData, plain);
-    if (markdown === null) return false;
-    event.preventDefault();
-    event.stopPropagation();
-    const el = event.currentTarget;
+  const canPlacePlainBlocks = () =>
+    Boolean(onPasteMarkdown) &&
+    block.kind !== 'code' &&
+    block.kind !== 'html' &&
+    block.kind !== 'table' &&
+    !splitCapture?.isCapturing(block.id) &&
+    !composingRef.current &&
+    !(vimModeEnabled && vimMode === 'normal');
+
+  /** Puts `markdown` (plain text with block structure) over the selection of `el` by the block rules. */
+  const placePlainBlocks = (el: HTMLTextAreaElement, markdown: string) => {
     const current = el.value;
     const start = el.selectionStart ?? current.length;
     const end = Math.max(start, el.selectionEnd ?? start);
     const rest = `${current.slice(0, start)}${current.slice(end)}`;
-    void pasteBlocks(rest, start, markdown).then((saved) => {
+    void pasteBlocks(rest, start, markdown, true).then((saved) => {
       if (saved) return;
       const caretAfter = start + markdown.length;
       commitProgrammaticDraft(`${rest.slice(0, start)}${markdown}${rest.slice(start)}`, caretAfter, caretAfter, {
@@ -1757,6 +1801,20 @@ export function BlockItem({
         edit: { start, removed: end - start, inserted: markdown.length },
       });
     });
+  };
+
+  const pastePlainBlocks = (event: ClipboardEvent<HTMLTextAreaElement>, plain: boolean): boolean => {
+    if (!canPlacePlainBlocks()) return false;
+    const markdown = readPlainBlockPaste(event.clipboardData, plain);
+    if (markdown === null) {
+      if (isTooLargePlainBlockPaste(event.clipboardData, plain)) {
+        pushToast({ id: 'paste-html-tooLarge', message: t('pasteHtmlTooLarge'), tone: 'warning' });
+      }
+      return false;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    placePlainBlocks(event.currentTarget, markdown);
     return true;
   };
 

@@ -8,7 +8,13 @@ import { BlockOutliner, type BlockOutlinerImageHandle } from '@/shell/BlockOutli
 import { collectLightboxGallery, ImageLightbox, type LightboxImageItem } from '@/shell/OfmBlocks';
 import { hasBlockingOverlay } from '@/shell/overlayStack';
 import { markdownToPreviewText } from '@/shell/plainText';
-import { armTypeAhead, deliverTypeAhead, disarmTypeAhead } from '@/shell/typeAhead';
+import {
+  armTypeAhead,
+  deliverTypeAhead,
+  disarmTypeAhead,
+  isEditableElement,
+} from '@/shell/typeAhead';
+import { keysAreSafe } from '@/shell/typeAheadSafety';
 import { useAppStore } from '@/store/appStore';
 import { JournalDaySource } from './JournalDaySource';
 import { useJournalRichBlocks } from './journalRichBlocks';
@@ -67,6 +73,31 @@ function hasPendingJournalTodayFocus(): boolean {
 /** The fields of today's day: where a request for the caret ends up. */
 const isInTodaySection = (el: Element) => el.closest('[data-testid="journal-day-today"]') !== null;
 
+/**
+ * Whether the keyboard is still the waiting journal's alone, which is the only time the keys
+ * typed ahead are held (`keysAreSafe`; the setup's own window does not count while it asks).
+ */
+function journalKeysAreSafe(): boolean {
+  return keysAreSafe(isInTodaySection, { ownWindow: '[data-testid="intro-view"]' });
+}
+
+/** Ends the wait of the keys typed ahead when the lock comes, or the view or notebook changes. */
+function watchJournalKeyboard(end: () => void): () => void {
+  let seenJournal = useAppStore.getState().activeDestination === 'journal';
+  const startedAt = useAppStore.getState().activeDestination;
+  return useAppStore.subscribe((state, prev) => {
+    if (state.lockStatus.locked && !prev.lockStatus.locked) end();
+    else if (state.vaultPath !== prev.vaultPath) end();
+    else if (state.activeDestination !== prev.activeDestination) {
+      if (state.activeDestination === 'journal') seenJournal = true;
+      else if (seenJournal || state.activeDestination !== startedAt) end();
+    }
+  });
+}
+
+/** What had the focus when the request was made: a field it left for another is the person's choice. */
+let requestOrigin: Element | null = null;
+
 let stopWatchingUser: (() => void) | null = null;
 
 /** A click anywhere ends a request that is still waiting: the person chose a place. */
@@ -93,15 +124,18 @@ function endRequestOnClick(): void {
  */
 export function requestJournalTodayFocus(options?: {
   editable?: boolean;
-  /** The introduction asks while it is still open: its own window is no reason to give up. */
-  fromIntro?: boolean;
 }): void {
   pendingJournalTodayFocusUntil = Date.now() + JOURNAL_TODAY_FOCUS_TTL_MS;
   pendingJournalTodayEditable = options?.editable === true;
+  requestOrigin = typeof document === 'undefined' ? null : document.activeElement;
   journalTodayFocusRequestId += 1;
-  if (pendingJournalTodayEditable && (options?.fromIntro === true || !hasBlockingOverlay())) {
-    armTypeAhead(isInTodaySection, () => {
-      pendingJournalTodayFocusUntil = 0;
+  if (pendingJournalTodayEditable) {
+    armTypeAhead(isInTodaySection, {
+      isSafe: journalKeysAreSafe,
+      watch: watchJournalKeyboard,
+      onLanded: () => {
+        pendingJournalTodayFocusUntil = 0;
+      },
     });
   } else {
     disarmTypeAhead();
@@ -242,6 +276,19 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
     if (!hasPendingJournalTodayFocus() || introOpen || startScreenOpen) return;
     const attempt = () => {
       if (hasBlockingOverlay()) {
+        pendingJournalTodayFocusUntil = 0;
+        disarmTypeAhead();
+        return;
+      }
+      // The person went to a field of their own meanwhile (a password, a search): not ours to take.
+      const held = document.activeElement;
+      if (
+        held &&
+        held !== requestOrigin &&
+        held !== document.body &&
+        isEditableElement(held) &&
+        !isInTodaySection(held)
+      ) {
         pendingJournalTodayFocusUntil = 0;
         disarmTypeAhead();
         return;

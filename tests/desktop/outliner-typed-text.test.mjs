@@ -14,6 +14,10 @@ import { App, Profile, until, useApp } from './lib/app.mjs';
 const LIST = '- Element pierwszy\n  - Element zagnieżdżony żółw\n- Element trzeci';
 const LIST_IN_FILE = '- Element pierwszy\n\t- Element zagnieżdżony żółw\n- Element trzeci\n';
 
+async function focusedText(app) {
+  return (await app.state()).focusedItem?.text;
+}
+
 // First, before the shared profile below starts (on Windows every profile is the real one): a
 // profile of its own, with no setup done.
 test('"Start writing" at the end of the setup keeps the first letters typed at once', async () => {
@@ -31,7 +35,8 @@ test('"Start writing" at the end of the setup keeps the first letters typed at o
     const typed = 'Zażółć gęślą jaźń — pierwszy wpis po intro';
     const answer = await app.type(typed);
     assert.equal(answer.focusedItem.objectName, 'outliner-append-input', JSON.stringify(answer.focusedItem));
-    assert.equal(answer.focusedItem.text, typed);
+    // (On a slow runner the field may hold the text a moment after `type` answers.)
+    await until(async () => (await focusedText(app)) === typed, 'the field holds everything typed');
     await app.key('Return');
     await app.key('Escape');
     await app.idle();
@@ -69,10 +74,6 @@ async function enableVim(app) {
   );
 }
 
-async function focusedText(app) {
-  return (await app.state()).focusedItem?.text;
-}
-
 test('Vim `o`, `O`, `yy` + `p` and `dd` edit the blocks, keep the focus and the typing, and the file survives a restart', async () => {
   let app = await session.app();
   const file = 'Vim bloki.md';
@@ -87,7 +88,7 @@ test('Vim `o`, `O`, `yy` + `p` and `dd` edit the blocks, keep the focus and the 
   await app.key('o');
   const typedBelow = await app.type('Nowy pod B żółw');
   assert.equal(typedBelow.focusedItem?.type, 'textbox', JSON.stringify(typedBelow.focusedItem));
-  assert.equal(typedBelow.focusedItem.text, 'Nowy pod B żółw');
+  await until(async () => (await focusedText(app)) === 'Nowy pod B żółw', 'the new block holds what was typed');
   await app.key('Escape');
   await app.idle();
   await fileBecomes(
@@ -101,7 +102,8 @@ test('Vim `o`, `O`, `yy` + `p` and `dd` edit the blocks, keep the focus and the 
   await app.click({ text: 'Wiersz A', exact: true });
   await app.key('Escape');
   await app.key('Shift+O');
-  assert.equal((await app.type('Nad A ąęć')).focusedItem.text, 'Nad A ąęć');
+  await app.type('Nad A ąęć');
+  await until(async () => (await focusedText(app)) === 'Nad A ąęć', 'the new block holds what was typed');
   await app.key('Escape');
   await app.idle();
   await fileBecomes(
@@ -132,6 +134,27 @@ test('Vim `o`, `O`, `yy` + `p` and `dd` edit the blocks, keep the focus and the 
     file,
     '# Vim bloki\n\n- Wiersz B\n- Nowy pod B żółw\n- Wiersz C\n',
     'the second `dd` deleted the next block',
+  );
+
+  // `u` undoes that command (the block comes back as it was, not as a new one) and `dd` again.
+  await app.key('u');
+  await app.idle();
+  await fileBecomes(
+    app,
+    file,
+    '# Vim bloki\n\n- Wiersz A\n- Wiersz B\n- Nowy pod B żółw\n- Wiersz C\n',
+    '`u` undid the `dd`',
+  );
+  await app.key('k');
+  assert.equal(await focusedText(app), 'Wiersz A');
+  await app.key('d');
+  await app.key('d');
+  await app.idle();
+  await fileBecomes(
+    app,
+    file,
+    '# Vim bloki\n\n- Wiersz B\n- Nowy pod B żółw\n- Wiersz C\n',
+    'and `dd` again took it out',
   );
 
   // `yy` then `p`: a copy below, with the focus on it.
@@ -247,10 +270,15 @@ test('Ctrl+J from Tasks puts the caret in today’s add-a-block field: the lette
   const typed = 'Wpis od razu po Ctrl+J ąćę';
   const answer = await app.type(typed);
   assert.equal(answer.focusedItem.objectName, 'outliner-append-input', JSON.stringify(answer.focusedItem));
-  assert.equal(answer.focusedItem.text, typed);
+  await until(async () => (await focusedText(app)) === typed, 'the field holds everything typed');
   await app.key('Return');
   await app.key('Escape');
   await app.idle();
   await until(async () => (await app.read(journal)).includes(`\n- ${typed}\n`), 'the whole line is in the journal file');
   await app.assertNoJsErrors();
 });
+
+// (The lock screen cannot be driven here: while App Lock is up the remote control refuses every
+// command — "unlock the app before invoking IPC commands" — and the harness has no keyboard of
+// its own. What is typed after Ctrl+J is held only while nothing else has the keyboard, and that
+// is tested with the real lock screen in web/src/views/JournalTypeAhead.test.tsx.)
