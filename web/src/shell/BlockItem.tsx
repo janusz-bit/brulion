@@ -928,6 +928,8 @@ export function BlockItem({
   onDraftBaseRef.current = onDraftBase;
   const onDraftOrphanedRef = useRef(onDraftOrphaned);
   onDraftOrphanedRef.current = onDraftOrphaned;
+  const onBlurBlockRef = useRef(onBlurBlock);
+  onBlurBlockRef.current = onBlurBlock;
   const onLiveDraftChangeRef = useRef(onLiveDraftChange);
   onLiveDraftChangeRef.current = onLiveDraftChange;
 
@@ -1077,8 +1079,13 @@ export function BlockItem({
     }
     const el = textareaRef.current;
     if (!el) return;
-    // The outliner's answer may come after the lock or a window: they keep the keyboard.
-    if (document.activeElement !== el && !focusIfAllowed(el, { windowOnly: true })) return;
+    // The answer that chose this block may come after the lock, a window or another field took
+    // the keyboard: they keep it, and the block is not the one edited any more.
+    if (document.activeElement !== el && !focusIfAllowed(el)) {
+      onConsumePendingCaret?.();
+      onBlurBlockRef.current?.(block.id);
+      return;
+    }
     // A caret the outliner asks for (keys, a split, a merge) comes before the click's.
     const clickCaret = clickCaretRef.current;
     clickCaretRef.current = null;
@@ -2866,11 +2873,11 @@ export function BlockItem({
                     onOpenDatePicker={() => setSlashSubPicker('date')}
                     onCloseDatePicker={() => {
                       setSlashSubPicker(null);
-                      requestAnimationFrame(() => focusIfAllowed(textareaRef.current, { windowOnly: true }));
+                      requestAnimationFrame(() => focusIfAllowed(textareaRef.current));
                     }}
                     onCloseSubPicker={() => {
                       setSlashSubPicker(null);
-                      requestAnimationFrame(() => focusIfAllowed(textareaRef.current, { windowOnly: true }));
+                      requestAnimationFrame(() => focusIfAllowed(textareaRef.current));
                     }}
                     onInsertDateToken={insertDateTokenFromSlash}
                     onInsertEmbedMarkdown={insertEmbedMarkdownFromSlash}

@@ -53,9 +53,7 @@ let pendingJournalTodayFocusUntil = 0;
 let pendingJournalTodayEditable = false;
 /** Counts requests, so that each one opens today's add-a-block field once. */
 let journalTodayFocusRequestId = 0;
-/** What had the focus when the request was made (a shortcut pressed in a search field). */
-let requestOrigin: Element | null = null;
-/** Stops listening for what ends a request (a click, Esc, the lock, another view…). */
+/** Stops watching for what ends the request (`watchRequest`). */
 let stopWatchingRequest: (() => void) | null = null;
 
 function hasPendingJournalTodayFocus(): boolean {
@@ -70,43 +68,34 @@ function hasPendingJournalTodayFocus(): boolean {
 /** Gives up a request for today's field, for good. */
 export function cancelJournalTodayFocus(): void {
   pendingJournalTodayFocusUntil = 0;
-  requestOrigin = null;
   stopWatchingRequest?.();
   stopWatchingRequest = null;
 }
 
 /**
- * Ends the request when the person does something else before the journal is there: a click,
- * Esc, the window left or hidden, the lock, another view or notebook. Nothing waits for these to
- * pass: the request is over.
+ * Ends the request when the person does something else before the journal is there: a click, Esc,
+ * the window left or hidden, the lock, another view or notebook.
  */
 function watchRequest(): () => void {
-  const end = () => cancelJournalTodayFocus();
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key === 'Escape') end();
+    if (event.key === 'Escape') cancelJournalTodayFocus();
   };
-  const onVisibility = () => {
-    if (document.visibilityState === 'hidden') end();
-  };
-  window.addEventListener('pointerdown', end, true);
+  window.addEventListener('pointerdown', cancelJournalTodayFocus, true);
   window.addEventListener('keydown', onKeyDown, true);
-  window.addEventListener('blur', end);
-  document.addEventListener('visibilitychange', onVisibility);
-  const startedAt = useAppStore.getState().activeDestination;
-  let seenJournal = startedAt === 'journal';
+  window.addEventListener('blur', cancelJournalTodayFocus);
+  document.addEventListener('visibilitychange', cancelJournalTodayFocus);
   const unsubscribe = useAppStore.subscribe((state, prev) => {
-    if (state.lockStatus.locked) end();
-    else if (state.vaultPath !== prev.vaultPath && prev.vaultPath !== null) end();
-    else if (state.activeDestination !== prev.activeDestination) {
-      if (state.activeDestination === 'journal') seenJournal = true;
-      else if (seenJournal || state.activeDestination !== startedAt) end();
-    }
+    const left =
+      state.activeDestination !== prev.activeDestination && state.activeDestination !== 'journal';
+    // (The introduction asks while it still makes the notebook: that is no change of notebook.)
+    const otherNotebook = prev.vaultPath !== null && state.vaultPath !== prev.vaultPath;
+    if (state.lockStatus.locked || left || otherNotebook) cancelJournalTodayFocus();
   });
   return () => {
-    window.removeEventListener('pointerdown', end, true);
+    window.removeEventListener('pointerdown', cancelJournalTodayFocus, true);
     window.removeEventListener('keydown', onKeyDown, true);
-    window.removeEventListener('blur', end);
-    document.removeEventListener('visibilitychange', onVisibility);
+    window.removeEventListener('blur', cancelJournalTodayFocus);
+    document.removeEventListener('visibilitychange', cancelJournalTodayFocus);
     unsubscribe();
   };
 }
@@ -116,20 +105,27 @@ function watchRequest(): () => void {
  * journal stream is interactive. Without `editable` that is the add-a-block button (active
  * editor, append trigger, or empty-day block): no soft keyboard comes up on a phone for it.
  * With `editable` — a keyboard shortcut, so a keyboard is there — it is a field with a caret
- * (today's add-a-block field in Outline, its source in Source). Nothing typed before the field
- * is there is held for it: those keys are lost, as in any window that is still opening.
+ * (today's add-a-block field in Outline, its source in Source).
  *
- * The focus is placed only if `mayTakeFocus` allows it at that moment; a click, Esc, the lock,
- * a window left, another view or notebook end the request for good (`watchRequest`).
+ * Nothing typed before the field is there is held for it: the field left behind gives the focus
+ * up at once, and the keys until the new one has it go nowhere. The focus is placed only if it
+ * may be at that moment (`mayTakeFocus`), and anything else the person does ends the request for
+ * good (`watchRequest`).
  */
 export function requestJournalTodayFocus(options?: { editable?: boolean }): void {
   cancelJournalTodayFocus();
-  if (typeof window === 'undefined') return;
   if (useAppStore.getState().lockStatus.locked) return;
   pendingJournalTodayFocusUntil = Date.now() + JOURNAL_TODAY_FOCUS_TTL_MS;
   pendingJournalTodayEditable = options?.editable === true;
-  requestOrigin = document.activeElement;
   journalTodayFocusRequestId += 1;
+  const active = document.activeElement;
+  if (
+    pendingJournalTodayEditable &&
+    active instanceof HTMLElement &&
+    !active.closest('[data-testid="journal-day-today"], [aria-modal="true"]')
+  ) {
+    active.blur();
+  }
   stopWatchingRequest = watchRequest();
   window.dispatchEvent(new CustomEvent('brulion:focus-journal-today'));
 }
@@ -260,7 +256,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
       // Asked at the moment the focus would move, not when it was requested: the lock, a window,
       // a field the person went to meanwhile (a password, a search) or a hidden window end the
       // request for good.
-      if (!mayTakeFocus(todaySection, { from: requestOrigin })) {
+      if (!mayTakeFocus(todaySection)) {
         cancelJournalTodayFocus();
         return;
       }

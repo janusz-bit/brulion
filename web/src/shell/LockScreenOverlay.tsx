@@ -1,5 +1,5 @@
 import { AlertCircle, Clock, Eye, EyeOff, Fingerprint, Lock, ShieldCheck, Unlock } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Button, Chip } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { authenticateAndroidBiometric, isAndroidDeviceSecure } from '@/rpc';
@@ -81,52 +81,44 @@ export function LockScreenOverlay() {
     }
   }, [lockStatus.locked, lockStatus.retryAfterMs]);
 
-  // The lock is a blocking overlay: what asks `hasBlockingOverlay()` (a field that would take the
-  // focus later, a shortcut) holds back, Esc goes nowhere behind it, and Tab stays on it.
-  useOverlay(lockStatus.locked, {
-    blocking: true,
-    onEscape: () => true,
-    onTab: (event) => {
-      const root = overlayRef.current;
-      if (!root) return;
-      const items = Array.from(
-        root.querySelectorAll<HTMLElement>('input:not([disabled]), button:not([disabled])'),
-      );
-      if (items.length === 0) return;
-      const at = items.indexOf(document.activeElement as HTMLElement);
-      const next = event.shiftKey
-        ? items[at <= 0 ? items.length - 1 : at - 1]
-        : items[at < 0 || at === items.length - 1 ? 0 : at + 1];
-      event.preventDefault();
-      next?.focus();
-    },
-  });
+  // A blocking overlay like any other: what asks `hasBlockingOverlay()` holds back. Esc does
+  // nothing here and nothing behind.
+  useOverlay(lockStatus.locked, { blocking: true, onEscape: () => true });
 
-  // Nothing behind the lock takes the keyboard, whoever asks: a field that does (a view that
-  // loaded, an answer of the shell) gives it back at once, before a key can reach it.
-  useEffect(() => {
+  // Biometric button when available (prevents IME popping under system prompt), else PIN input.
+  // While that one is disabled (a prompt is up, a cooldown) the focus only stays on the overlay.
+  const placeFocus = () => {
+    const field = bioBtnRef.current ?? inputRef.current;
+    if (field && !field.disabled) field.focus();
+    else if (!overlayRef.current?.contains(document.activeElement)) overlayRef.current?.focus();
+  };
+
+  // The lock holds the keyboard from the frame it is drawn in: a field behind it that takes the
+  // focus — a view that has loaded, an answer of the shell, a page in an iframe, Tab — gives it
+  // back before a key can reach it, and does not hear that it had it. Not one of those places has
+  // to know about the lock.
+  useLayoutEffect(() => {
     if (!lockStatus.locked) return;
-    const onFocusIn = (event: FocusEvent) => {
-      const root = overlayRef.current;
-      const target = event.target;
-      if (!root || !(target instanceof Node) || root.contains(target)) return;
-      const input = inputRef.current && !inputRef.current.disabled ? inputRef.current : null;
-      (input ?? bioBtnRef.current ?? root).focus();
+    const takeBack = (event?: Event) => {
+      if (overlayRef.current?.contains(document.activeElement)) return;
+      event?.stopPropagation();
+      placeFocus();
     };
-    document.addEventListener('focusin', onFocusIn, true);
-    return () => document.removeEventListener('focusin', onFocusIn, true);
+    // (The overlay itself first: the field comes a frame later, when it is known which one.)
+    overlayRef.current?.focus();
+    document.addEventListener('focusin', takeBack, true);
+    // (An iframe that takes the focus only tells the window that it lost it.)
+    window.addEventListener('blur', takeBack);
+    return () => {
+      document.removeEventListener('focusin', takeBack, true);
+      window.removeEventListener('blur', takeBack);
+    };
   }, [lockStatus.locked]);
 
-  // Initial focus: biometric button when available (prevents IME popping under system prompt), else PIN input.
+  // The place changes when the biometric state does.
   useEffect(() => {
     if (!lockStatus.locked) return;
-    const raf = requestAnimationFrame(() => {
-      if (bioAvailable && bioState !== 'unavailable') {
-        bioBtnRef.current?.focus();
-      } else {
-        inputRef.current?.focus();
-      }
-    });
+    const raf = requestAnimationFrame(placeFocus);
     return () => cancelAnimationFrame(raf);
   }, [lockStatus.locked, bioAvailable, bioState]);
 
