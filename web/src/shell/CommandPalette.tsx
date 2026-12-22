@@ -53,6 +53,7 @@ import {
   isoDayFromToday,
   type LifecycleActionId,
 } from './uiPaletteActions';
+import { pointerMoved } from './pointerMoved';
 
 /**
  * A command that goes to a place of the rail carries that place's icon (`shell/destinations.ts`),
@@ -1025,7 +1026,9 @@ export function CommandPalette() {
                               ? 'cmd-component-gallery'
                               : undefined
                       }
-                      onMouseEnter={() => setSelectedIndex(index)}
+                      onMouseMove={() => {
+                        if (pointerMoved()) setSelectedIndex(index);
+                      }}
                       onClick={() => executeOption(option)}
                     >
                       <span className="palette-row__main">

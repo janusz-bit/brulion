@@ -59,6 +59,7 @@ import type { DatesParseResult } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import type { AutocompleteOption, AutocompleteTrigger, SlashSubPicker } from './EditorAutocomplete';
 import { recordQaMenu } from './qaCoverage';
+import { pointerMoved } from './pointerMoved';
 import { useViewport } from './useViewport';
 import { buildXEmbedMarkdownSnippet } from './xEmbedFallback';
 import { buildYouTubeMarkdownSnippet, formatYouTubeTimestamp } from './youtubeEmbedFallback';
@@ -823,7 +824,9 @@ export function SlashMenu({
         aria-selected={active}
         data-testid={`slash-option-${option.id}`}
         className={`editor-autocomplete__item ${active ? 'editor-autocomplete__item--active' : ''}`.trim()}
-        onMouseEnter={() => onHighlight(index)}
+        onMouseMove={() => {
+          if (pointerMoved()) onHighlight(index);
+        }}
         {...pressOrClick(`option:${option.id}`, () => onSelect(option))}
       >
         <span className="editor-autocomplete__main">

@@ -35,6 +35,7 @@ import type {
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { fuzzyScore } from './fuzzy';
+import { pointerMoved } from './pointerMoved';
 
 export type AutocompleteKind =
   | 'wikilink'
@@ -1531,7 +1532,9 @@ export function EditorAutocomplete({
         ]
           .filter(Boolean)
           .join(' ')}
-        onMouseEnter={() => onHighlight(index)}
+        onMouseMove={() => {
+          if (pointerMoved()) onHighlight(index);
+        }}
         onMouseDown={(e) => {
           // Keep focus on the block editor input while applying completion
           e.preventDefault();
