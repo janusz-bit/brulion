@@ -140,6 +140,11 @@ third-party accounts. Delete an entry once verified by hand.
 * **Views on real touch devices** — Dataview `CALENDAR` with a finger on a real phone; Flashcards
   session and whole-note review on a real phone and tablet; Markdown table cell selection with a
   hardware keyboard on real desktop/tablet/browser.
+* **What the device store keeps on a real Android phone** (PR #1011) — rate flashcards, save a task
+  query and make a page a favourite, then swipe the app away from the recent apps (or
+  `adb shell am kill` while it is in the background) and start it again: everything is kept. With
+  several thousand cards, see that a rating does not stutter: the save is made under the shell's
+  lock, and a phone's `fsync` may be slower than the 2 ms measured on the desktop.
 * **Bases table grid clipboard on macOS and Windows** — verify `Cmd+C`/`Cmd+V`/`Cmd+X` on macOS
   (`WKWebView`) and `Ctrl+C`/`Ctrl+V`/`Ctrl+X` on Windows (`WebView2`) against the native system
   clipboard (including multi-cell TSV paste and Polish diacritics; PR #314 verified Linux WebKitGTK

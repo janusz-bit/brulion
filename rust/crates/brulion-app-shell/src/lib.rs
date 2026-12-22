@@ -30,6 +30,7 @@ mod agent_threads;
 mod attachment_search;
 mod conflict_host;
 mod device_state;
+mod device_store;
 pub mod docs_vault;
 mod editor;
 mod editor_extras;

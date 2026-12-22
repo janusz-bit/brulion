@@ -265,6 +265,10 @@ button.logs-row__main:hover {
   .logs-modal[data-filters-open='false'] .logs-filters {
     display: none;
   }
+  /* The rows have the whole list: under macOS 26's taller title bar a fourth one just fits so. */
+  .logs-list {
+    padding-block: 0;
+  }
   /* Only the phone's shell: a desktop dialog starts 10vh down. */
   :root[data-mobile-shell='true'] .b-modal--logs {
     height: min(94vh, 760px);
