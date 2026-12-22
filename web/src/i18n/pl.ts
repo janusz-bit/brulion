@@ -2358,6 +2358,8 @@ export const pl = {
   webViewerSaveVault: 'Zapisz w notesie',
   webViewerOpenExternal: 'Otwórz w przeglądarce',
   webViewerEmptyHint: 'Wpisz adres URL powyżej, aby przeglądać strony w Brulionie i zapisywać wycinki.',
+  webViewerUnsupportedScheme: 'Tutaj można otworzyć tylko adresy http:// i https://.',
+  webViewerInvalidUrl: 'Wpisz poprawny adres http:// lub https://.',
   canvasSelectAria: 'Wybierz tablicę Canvas',
   canvasAddFile: 'Dodaj notatkę',
   canvasAddLink: 'Dodaj link WWW',

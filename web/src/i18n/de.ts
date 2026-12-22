@@ -2333,6 +2333,8 @@ export const de: TranslationDict = {
   webViewerSaveVault: 'Im Vault speichern',
   webViewerOpenExternal: 'Im externen Browser öffnen',
   webViewerEmptyHint: 'Gib oben eine URL ein, um in Brulion zu surfen und Seiten ins Vault zu speichern.',
+  webViewerUnsupportedScheme: 'Hier können nur Adressen mit http:// und https:// geöffnet werden.',
+  webViewerInvalidUrl: 'Gib eine gültige http://- oder https://-Adresse ein.',
   canvasSelectAria: 'Canvas-Board auswählen',
   canvasAddFile: 'Notiz hinzufügen',
   canvasAddLink: 'Weblink hinzufügen',
