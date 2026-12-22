@@ -56,7 +56,7 @@ export function fuzzyScore(query: string, candidate: string): number {
 }
 
 /** A file target that is not a note (`[[scan.pdf]]`, `[[photo.png]]`): never in the page tree. */
-export const NON_NOTE_FILE_RE = /\.(?!md$)[a-z][a-z0-9]{1,4}$/i;
+export const NON_NOTE_FILE_RE = /\.(?!(?:md|mdenc|encrypted)$)(?:[a-z][a-z0-9]{1,7}|7z)$/i;
 
 /**
  * The page a `[[wiki-link]]` target names: without its `|alias`, `#heading` and `^block` parts

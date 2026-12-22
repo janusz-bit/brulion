@@ -460,9 +460,28 @@ fn a_ref_to_a_day_leads_to_the_day() {
 fn a_ref_to_a_pdf_or_attachment_resolves_to_its_viewer() {
     let (mut shell, fs, _clock) = make_shell();
     fs.mkdir_p("/vault/zasoby");
+    fs.mkdir_p("/vault/assets");
     fs.write_file("/vault/zasoby/Wykład żółwia.pdf", b"%PDF-1.4\n", None);
     fs.write_file("/vault/zasoby/zdjęcie.png", b"\x89PNG\r\n\x1a\n", None);
+    fs.write_file(
+        "/vault/assets/logo.svg",
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><circle r=\"10\"/></svg>",
+        None,
+    );
+    fs.write_file(
+        "/vault/zasoby/dane.geojson",
+        b"{\"type\":\"FeatureCollection\"}",
+        None,
+    );
+    fs.write_file("/vault/zasoby/kopia.7z", b"7z\xbc\xaf\x27\x1c", None);
+    fs.write_file("/vault/Sejf.mdenc", b"BRL1-encrypted-stub", None);
+    fs.write_file("/vault/Tajne.encrypted", b"MELD-encrypted-stub", None);
     shell.open_vault("/vault").unwrap();
+    let _: Value = call(
+        &mut shell,
+        "drawing.save",
+        json!({ "name": "szkic", "width": 800.0, "height": 600.0, "elements": [] }),
+    );
 
     let pdf = shell
         .resolve_open_ref("Wykład żółwia.pdf", None, None, None)
@@ -470,11 +489,63 @@ fn a_ref_to_a_pdf_or_attachment_resolves_to_its_viewer() {
     assert_eq!(pdf.view, "pdf");
     assert_eq!(pdf.path, "zasoby/Wykład żółwia.pdf");
 
+    let pdf_page = shell
+        .resolve_open_ref("Wykład żółwia.pdf#page=3", None, None, None)
+        .unwrap();
+    assert_eq!(pdf_page.view, "pdf");
+    assert_eq!(pdf_page.path, "zasoby/Wykład żółwia.pdf");
+    assert_eq!(pdf_page.heading.as_deref(), Some("page=3"));
+
     let img = shell
         .resolve_open_ref("zdjęcie.png", None, None, None)
         .unwrap();
     assert_eq!(img.view, "attachments");
     assert_eq!(img.path, "zasoby/zdjęcie.png");
+
+    // Plain SVG picture (even under assets/) goes to attachments; Excalidraw SVG goes to drawing.
+    let plain_svg = shell
+        .resolve_open_ref("logo.svg", None, None, None)
+        .unwrap();
+    assert_eq!(plain_svg.view, "attachments");
+    assert_eq!(plain_svg.path, "assets/logo.svg");
+
+    let drawing_svg = shell
+        .resolve_open_ref("szkic.svg", None, None, None)
+        .unwrap();
+    assert_eq!(drawing_svg.view, "drawing");
+    assert_eq!(drawing_svg.path, "assets/szkic.svg");
+
+    // Arbitrary non-note extensions resolve to attachments.
+    assert_eq!(
+        shell
+            .resolve_open_ref("dane.geojson", None, None, None)
+            .unwrap()
+            .view,
+        "attachments"
+    );
+    assert_eq!(
+        shell
+            .resolve_open_ref("kopia.7z", None, None, None)
+            .unwrap()
+            .view,
+        "attachments"
+    );
+
+    // Encrypted notes stay pages.
+    assert_eq!(
+        shell
+            .resolve_open_ref("Sejf.mdenc", None, None, None)
+            .unwrap()
+            .view,
+        "page"
+    );
+    assert_eq!(
+        shell
+            .resolve_open_ref("Tajne.encrypted", None, None, None)
+            .unwrap()
+            .view,
+        "page"
+    );
 }
 
 /// A day's file that is there and cannot be read is no empty day: an edit would replace it.

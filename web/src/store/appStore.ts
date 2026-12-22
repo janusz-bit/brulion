@@ -1729,7 +1729,7 @@ export interface AppState {
     sourcePath: string,
     targetName?: string,
   ) => Promise<DrawingImportExcalidrawResult | null>;
-  openDrawingBoard: (options?: { path?: string; insertIntoPageId?: string }) => void;
+  openDrawingBoard: (options?: { path?: string; insertIntoPageId?: string | null }) => void;
   closeDrawingBoard: () => void;
   openScanView: (options?: { insertIntoPageId?: string }) => void;
   closeScanView: () => void;
@@ -4759,7 +4759,30 @@ export const useAppStore = create<AppState>((set, get) => ({
     const clean = stripPageTargetFragment(pageId);
     if (DRAWING_FILE_RE.test(clean)) {
       const hit = findVaultAttachment(clean, get().attachments);
-      get().openDrawingBoard({ path: hit ? hit.path : clean });
+      const resolvedPath = hit ? hit.path : clean;
+      const client = get().client;
+      let readableDrawing = !/\.svg$/i.test(resolvedPath);
+      if (!readableDrawing && client) {
+        try {
+          await client.call('drawing.read', { path: resolvedPath });
+          readableDrawing = true;
+        } catch {
+          readableDrawing = false;
+        }
+      }
+      if (readableDrawing) {
+        get().openDrawingBoard({ path: resolvedPath, insertIntoPageId: null });
+      } else {
+        await get().navigate(
+          {
+            destination: 'attachments',
+            filePath: resolvedPath,
+            originTitle: options?.title,
+            originTarget: options?.target,
+          },
+          { arrivedFromPage },
+        );
+      }
       return;
     }
     const special = resolveSpecialFileRoute(pageId, get().attachments);
@@ -9504,7 +9527,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((s) => ({
       drawingBoardOpen: true,
       activeDrawingPath: options?.path ?? null,
-      drawingInsertTargetPageId: options?.insertIntoPageId ?? s.activePageId,
+      drawingInsertTargetPageId:
+        options?.insertIntoPageId !== undefined
+          ? options.insertIntoPageId
+          : options?.path
+            ? null
+            : s.activePageId,
       paletteOpen: false,
       switcherOpen: false,
       shortcutsOpen: false,

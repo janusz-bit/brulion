@@ -48,8 +48,9 @@ function NativeEventsHost() {
   return null;
 }
 
-describe('app open <attachment> opens attachments in their viewer, never as editable page text', () => {
+describe('app open <attachment> and encrypted notes route to the right viewer', () => {
   let pageReadCalls: string[];
+  let readableDrawings: Set<string>;
 
   beforeEach(async () => {
     window.localStorage.clear();
@@ -58,6 +59,7 @@ describe('app open <attachment> opens attachments in their viewer, never as edit
     forgetHandledIpcActions();
     ipcListeners.onAction = null;
     pageReadCalls = [];
+    readableDrawings = new Set(['assets/schemat.svg', 'zasoby/tablica.excalidraw']);
 
     const base = createMockTransport({ language: 'pl' });
     const transport: RpcTransport = {
@@ -65,7 +67,34 @@ describe('app open <attachment> opens attachments in their viewer, never as edit
       subscribe: (listener) => base.subscribe(listener),
       async call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
         if (method === 'page.read') {
-          pageReadCalls.push((params as RpcParams<'page.read'>).pageId);
+          const pageId = (params as RpcParams<'page.read'>).pageId;
+          pageReadCalls.push(pageId);
+          if (/\.(?:mdenc|encrypted)$/i.test(pageId)) {
+            return {
+              id: pageId,
+              title: pageId.replace(/\.(?:mdenc|encrypted)$/i, ''),
+              folderId: 'folder-root',
+              folderName: 'Strony',
+              content: '',
+              blocks: [],
+              tags: [],
+              updatedAt: '2026-12-22 10:00',
+              encrypted: true,
+            } as unknown as RpcResult<M>;
+          }
+        }
+        if (method === 'drawing.read') {
+          const path = (params as RpcParams<'drawing.read'>).path;
+          if (!readableDrawings.has(path)) {
+            throw new Error(`Not a Brulion drawing: ${path}`);
+          }
+          return {
+            path,
+            format: path.endsWith('.excalidraw') ? 'excalidraw' : 'svg',
+            paper: 'plain',
+            theme: 'dark',
+            strokes: [],
+          } as unknown as RpcResult<M>;
         }
         return base.call(method, params);
       },
@@ -86,7 +115,43 @@ describe('app open <attachment> opens attachments in their viewer, never as edit
     window.localStorage.clear();
   });
 
-  it('opens a PDF from IPC "open" in the PDF viewer and never reads it as a page', async () => {
+  it('keeps encrypted notes (.mdenc and .encrypted) as pages across openPage, navigate, split pane, and IPC open', async () => {
+    render(<NativeEventsHost />);
+    await waitFor(() => expect(ipcListeners.onAction).not.toBeNull());
+
+    await act(async () => {
+      await useAppStore.getState().openPage('Sejf.mdenc');
+    });
+    expect(useAppStore.getState().activeDestination).toBe('page');
+    expect(useAppStore.getState().activePageId).toBe('Sejf.mdenc');
+    expect(pageReadCalls).toContain('Sejf.mdenc');
+
+    await act(async () => {
+      await useAppStore.getState().navigate({ destination: 'page', pageId: 'Tajne.encrypted' });
+    });
+    expect(useAppStore.getState().activeDestination).toBe('page');
+    expect(useAppStore.getState().activePageId).toBe('Tajne.encrypted');
+
+    await act(async () => {
+      await useAppStore.getState().openInSplitPane('Sejf.mdenc');
+    });
+    expect(useAppStore.getState().splitPageId).toBe('Sejf.mdenc');
+
+    await act(async () => {
+      ipcListeners.onAction!({
+        action: 'open',
+        id: 'Sejf.mdenc',
+        path: 'Sejf.mdenc',
+        target: { destination: 'page', pageId: 'Sejf.mdenc' },
+      });
+    });
+    await waitFor(() => {
+      expect(useAppStore.getState().activeDestination).toBe('page');
+      expect(useAppStore.getState().activePageId).toBe('Sejf.mdenc');
+    });
+  });
+
+  it('opens a PDF from the real IPC payload in the PDF viewer, preserving #page=3, and never reads it as a page', async () => {
     render(<NativeEventsHost />);
     await waitFor(() => expect(ipcListeners.onAction).not.toBeNull());
 
@@ -95,7 +160,11 @@ describe('app open <attachment> opens attachments in their viewer, never as edit
         action: 'open',
         id: 'zasoby/Wykład żółwia.pdf',
         path: 'zasoby/Wykład żółwia.pdf',
-        target: { destination: 'pdf', filePath: 'zasoby/Wykład żółwia.pdf' },
+        target: {
+          destination: 'pdf',
+          pageId: 'zasoby/Wykład żółwia.pdf',
+          heading: 'page=3',
+        },
       });
     });
 
@@ -103,7 +172,7 @@ describe('app open <attachment> opens attachments in their viewer, never as edit
       const s = useAppStore.getState();
       expect(s.activeDestination).toBe('pdf');
       const activeTab = s.tabs.find((tb) => tb.id === s.activeTabId);
-      expect(activeTab?.target.filePath).toBe('zasoby/Wykład żółwia.pdf');
+      expect(activeTab?.target.filePath).toBe('zasoby/Wykład żółwia.pdf#page=3');
     });
     expect(pageReadCalls).toEqual([]);
   });
@@ -118,7 +187,7 @@ describe('app open <attachment> opens attachments in their viewer, never as edit
         id: 'zasoby/raport.pdf',
         path: 'zasoby/raport.pdf',
         side: true,
-        target: { destination: 'page', pageId: 'zasoby/raport.pdf' },
+        target: { destination: 'pdf', pageId: 'zasoby/raport.pdf' },
       });
     });
 
@@ -129,23 +198,54 @@ describe('app open <attachment> opens attachments in their viewer, never as edit
     expect(pageReadCalls).toEqual([]);
   });
 
-  it('opens a drawing (.svg / .excalidraw) in the drawing board instead of PageView', async () => {
+  it('opens a drawing SVG in the drawing board with NO insert target, and sends a plain SVG picture to Attachments', async () => {
+    // Open a regular note first so activePageId is non-null.
+    const firstPage = useAppStore.getState().tree!.folders.flatMap((f) => f.pages)[0]!;
+    await act(async () => {
+      await useAppStore.getState().openPage(firstPage.id);
+    });
+    expect(useAppStore.getState().activePageId).toBe(firstPage.id);
+    pageReadCalls = [];
+
+    // 1. Readable drawing SVG opened directly via openPage -> drawing board with null insert target.
+    await act(async () => {
+      await useAppStore.getState().openPage('assets/schemat.svg');
+    });
+    expect(useAppStore.getState().drawingBoardOpen).toBe(true);
+    expect(useAppStore.getState().activeDrawingPath).toBe('assets/schemat.svg');
+    expect(useAppStore.getState().drawingInsertTargetPageId).toBeNull();
+    expect(pageReadCalls).toEqual([]);
+
+    act(() => useAppStore.getState().closeDrawingBoard());
+
+    // 2. Plain SVG picture (no Excalidraw scene) -> Attachments, NEVER drawing board.
+    await act(async () => {
+      await useAppStore.getState().openPage('assets/logo.svg');
+    });
+    expect(useAppStore.getState().drawingBoardOpen).toBe(false);
+    expect(useAppStore.getState().activeDestination).toBe('attachments');
+    expect(pageReadCalls).toEqual([]);
+  });
+
+  it('routes non-note files like dane.geojson and kopia.7z by resolved IPC destination to Attachments', async () => {
     render(<NativeEventsHost />);
     await waitFor(() => expect(ipcListeners.onAction).not.toBeNull());
 
-    await act(async () => {
-      ipcListeners.onAction!({
-        action: 'open',
-        id: 'zasoby/schemat.svg',
-        path: 'zasoby/schemat.svg',
+    for (const file of ['zasoby/dane.geojson', 'zasoby/kopia.7z']) {
+      await act(async () => {
+        ipcListeners.onAction!({
+          action: 'open',
+          id: file,
+          path: file,
+          target: { destination: 'attachments', pageId: file },
+        });
       });
-    });
 
-    await waitFor(() => {
-      const s = useAppStore.getState();
-      expect(s.drawingBoardOpen).toBe(true);
-      expect(s.activeDrawingPath).toBe('zasoby/schemat.svg');
-    });
+      await waitFor(() => {
+        expect(useAppStore.getState().activeDestination).toBe('attachments');
+        expect(useAppStore.getState().activeFilePath).toBe(file);
+      });
+    }
     expect(pageReadCalls).toEqual([]);
   });
 
@@ -186,6 +286,7 @@ describe('app open <attachment> opens attachments in their viewer, never as edit
         action: 'open',
         id: pngItem.path,
         path: pngItem.path,
+        target: { destination: 'attachments', pageId: pngItem.path },
       });
     });
 
