@@ -129,8 +129,10 @@ test('a block\'s ⋯ button never covers the text of a wrapped line', async () =
       Math.abs(b.geometry.y - text.geometry.y) < Math.abs(best.geometry.y - text.geometry.y) ? b : best,
     );
     const textRight = text.geometry.x + text.geometry.width;
+    // The block keeps 32 px free; the button takes 26 of them (24 px wide, 2 px from the edge). A
+    // line that fills the block to its end, as the system font of macOS makes one, leaves the 6.
     assert.ok(
-      button.geometry.x - textRight >= 8,
+      button.geometry.x - textRight >= 5.5,
       `the text ends at ${textRight}, the ⋯ button starts at ${button.geometry.x}`,
     );
   }
