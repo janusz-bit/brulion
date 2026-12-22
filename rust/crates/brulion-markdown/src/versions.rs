@@ -24,8 +24,8 @@ use brulion_text::{Line, detect_eol, split_lines};
 use brulion_util::unicode::{nfc, to_lower};
 
 use crate::frontmatter::{
-    BYTE_ORDER_MARK, FrontmatterBlock, FrontmatterEntry, find_frontmatter, frontmatter_entries,
-    parse_frontmatter, rebuild_lines, split_yaml_key_line, yaml_comment_start,
+    BYTE_ORDER_MARK, FrontmatterBlock, FrontmatterEntry, block_scalar_header, find_frontmatter,
+    frontmatter_entries, parse_frontmatter, rebuild_lines, split_yaml_key_line, yaml_comment_start,
 };
 use crate::lines::{is_blank, trim_end};
 use crate::pageprops::{
@@ -194,7 +194,8 @@ impl<'a> Header<'a> {
         let value = &first[key.rest..];
         let value = trim_end(&value[..yaml_comment_start(value, 0)]);
         if value.starts_with(['|', '>']) {
-            return true; // a block scalar: its lines are text
+            // A block scalar, whose lines are text; `| &x` or `> word` is none.
+            return block_scalar_header(value).is_some();
         }
         if value.starts_with(['[', '{']) {
             // It may go on over the next lines.
@@ -247,11 +248,11 @@ impl<'a> Header<'a> {
                 text.len() - text.trim_start().len()
             };
             let at = yaml_comment_start(text, from);
-            if i == 0 && text[from..].starts_with(['|', '>']) {
-                break; // its lines are text, `#` too
-            }
             if at < text.len() {
                 out.push(trim_end(&text[at..]));
+            }
+            if i == 0 && text[from..].starts_with(['|', '>']) {
+                break; // the lines of a block scalar are text, `#` too
             }
         }
         out
@@ -558,55 +559,62 @@ fn same_text(a: &str, b: &str) -> bool {
     lines(a) == lines(b)
 }
 
-/// The merged note, or `None` when a frontmatter cannot be taken apart (or nothing is to be
-/// merged: the other version has none).
+/// The merged note, or `None` when a frontmatter cannot be taken apart (or there is none to go
+/// above two different texts).
 fn merged(ours: &str, theirs: &str) -> Option<String> {
-    let HeaderOf::Plain(other) = Header::of(theirs) else {
-        return None;
-    };
     let eol = eol_of(ours, theirs);
-    let (header, expected, my_text, set_aside) = match Header::of(ours) {
-        HeaderOf::Other => return None,
-        HeaderOf::Absent => {
-            let my_text = without_bom(ours);
-            let bom = &ours[..ours.len() - my_text.len()];
-            let mut header = format!("{bom}{}", &theirs[..other.block.body_start]);
-            if !header.ends_with(['\n', '\r']) {
-                header.push_str(eol);
+    let (mut header, expected, my_text, their_text, set_aside) =
+        match (Header::of(ours), Header::of(theirs)) {
+            (HeaderOf::Other, _) | (_, HeaderOf::Other) => return None,
+            (HeaderOf::Absent, HeaderOf::Absent) => {
+                return same_text(without_bom(ours), theirs).then(|| ours.to_owned());
             }
-            (header, other.data.clone(), my_text, Vec::new())
-        }
-        HeaderOf::Plain(mine) => {
-            let mut merge = Merge::new(&mine, ours);
-            let my_lines: BTreeSet<&str> = mine.lines[..mine.block.end_line]
-                .iter()
-                .map(|l| trim_end(l.text))
-                .collect();
-            let mut above = Vec::new();
-            let mut at = 1;
-            for entry in &other.entries {
-                above.extend(new_comments(&other, at..entry.first, &my_lines));
-                merge.take(&mine, &other, entry, std::mem::take(&mut above));
-                at = entry.last;
+            (HeaderOf::Plain(mine), HeaderOf::Absent) => {
+                let (header, my_text) = ours.split_at(mine.block.body_start);
+                (header.to_owned(), mine.data, my_text, theirs, Vec::new())
             }
-            merge
-                .set_aside
-                .extend(new_comments(&other, at..other.block.end_line, &my_lines));
-            merge.finish_header();
-            let mut header = merge.header;
-            if !header.ends_with(['\n', '\r']) {
-                header.push_str(eol);
+            (HeaderOf::Absent, HeaderOf::Plain(other)) => {
+                let my_text = without_bom(ours);
+                let bom = &ours[..ours.len() - my_text.len()];
+                let (header, their_text) = theirs.split_at(other.block.body_start);
+                (
+                    format!("{bom}{header}"),
+                    other.data,
+                    my_text,
+                    their_text,
+                    Vec::new(),
+                )
             }
-            (
-                header,
-                merge.expected,
-                &ours[mine.block.body_start..],
-                merge.set_aside,
-            )
-        }
-    };
+            (HeaderOf::Plain(mine), HeaderOf::Plain(other)) => {
+                let mut merge = Merge::new(&mine, ours);
+                let my_lines: BTreeSet<&str> = mine.lines[..mine.block.end_line]
+                    .iter()
+                    .map(|l| trim_end(l.text))
+                    .collect();
+                let mut above = Vec::new();
+                let mut at = 1;
+                for entry in &other.entries {
+                    above.extend(new_comments(&other, at..entry.first, &my_lines));
+                    merge.take(&mine, &other, entry, std::mem::take(&mut above));
+                    at = entry.last;
+                }
+                merge
+                    .set_aside
+                    .extend(new_comments(&other, at..other.block.end_line, &my_lines));
+                merge.finish_header();
+                (
+                    merge.header,
+                    merge.expected,
+                    &ours[mine.block.body_start..],
+                    &theirs[other.block.body_start..],
+                    merge.set_aside,
+                )
+            }
+        };
+    if !header.ends_with(['\n', '\r']) {
+        header.push_str(eol); // the closing delimiter was the file's last line
+    }
 
-    let their_text = &theirs[other.block.body_start..];
     let mut tail = String::new();
     if !set_aside.is_empty() {
         tail.push_str(&yaml_block(&set_aside, eol));
