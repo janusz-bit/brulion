@@ -4,6 +4,7 @@ import { Kbd, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { useAppStore } from '@/store/appStore';
 import { fuzzyScore } from './fuzzy';
+import { pointerMoved } from './pointerMoved';
 
 interface SwitcherItem {
   id: string;
@@ -255,7 +256,9 @@ export function QuickSwitcher() {
                       role="option"
                       aria-selected={active}
                       className={`palette-row ${active ? 'palette-row--active' : ''}`.trim()}
-                      onMouseEnter={() => setSelectedIndex(index)}
+                      onMouseMove={() => {
+                        if (pointerMoved()) setSelectedIndex(index);
+                      }}
                       onClick={(e) =>
                         void handleOpenChosen(page, {
                           split: (e.ctrlKey || e.metaKey) && e.altKey,
@@ -290,7 +293,9 @@ export function QuickSwitcher() {
                   aria-selected={selectedIndex === pages.length}
                   className={`palette-row ${selectedIndex === pages.length ? 'palette-row--active' : ''}`.trim()}
                   data-testid="switcher-create-note-btn"
-                  onMouseEnter={() => setSelectedIndex(pages.length)}
+                  onMouseMove={() => {
+                    if (pointerMoved()) setSelectedIndex(pages.length);
+                  }}
                   onClick={() => void handleCreateFromQuery()}
                 >
                   <span className="palette-row__main">
