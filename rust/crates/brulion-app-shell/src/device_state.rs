@@ -119,6 +119,20 @@ pub(crate) fn state_of_notebook_to_delete(
     })
 }
 
+/// Every file the local store of the notebook at `clean_root` can be kept in: in the app's data
+/// and in the notebook's own `.brulion/state`. Made of paths only: nothing is created.
+pub(crate) fn store_files_of_notebook(
+    fs: &dyn VaultFs,
+    config: Option<&DeviceStateConfig>,
+    clean_root: &str,
+) -> Vec<String> {
+    let mut files = vec![format!("{}/store.json", vault_device_state_dir(clean_root))];
+    if let Some(dir) = app_data_state_dir(fs, config, clean_root) {
+        files.push(format!("{dir}/store.json"));
+    }
+    files
+}
+
 /// Removes the device state of a notebook whose files were deleted: its history holds the
 /// notes' earlier versions, and a notebook made at that path later must not inherit its store
 /// or its App Lock.

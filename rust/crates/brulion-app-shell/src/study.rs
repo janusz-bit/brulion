@@ -651,19 +651,6 @@ pub fn save_flashcards_settings(
     vault: &mut Vault,
     params: &FlashcardsSaveSettingsParams,
 ) -> Result<FlashcardsSettingsDto, RpcError> {
-    if let Some(v) = params.new_per_day {
-        let clamped = i64::from(v.clamp(0, 999));
-        vault
-            .store()
-            .set(FLASHCARD_NEW_PER_DAY_KEY, QtJsonValue::Integer(clamped));
-    }
-    if let Some(v) = params.desired_retention {
-        let clamped = i64::from(v.clamp(70, 97));
-        vault.store().set(
-            FLASHCARD_DESIRED_RETENTION_KEY,
-            QtJsonValue::Integer(clamped),
-        );
-    }
     let mut cfg = vault.config().clone();
     let fc = &mut cfg.flashcards;
 
@@ -768,6 +755,20 @@ pub fn save_flashcards_settings(
 
     if !vault.save_config(&cfg) {
         return Err(RpcError::io(vault.error_string().to_string()));
+    }
+    // This device's values only once the notebook's are saved: a failed call changes nothing.
+    if let Some(v) = params.new_per_day {
+        let clamped = i64::from(v.clamp(0, 999));
+        vault
+            .store()
+            .set(FLASHCARD_NEW_PER_DAY_KEY, QtJsonValue::Integer(clamped));
+    }
+    if let Some(v) = params.desired_retention {
+        let clamped = i64::from(v.clamp(70, 97));
+        vault.store().set(
+            FLASHCARD_DESIRED_RETENTION_KEY,
+            QtJsonValue::Integer(clamped),
+        );
     }
     Ok(get_flashcards_settings(vault))
 }

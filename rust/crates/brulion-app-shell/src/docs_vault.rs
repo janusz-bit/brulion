@@ -180,8 +180,8 @@ pub fn sync_docs_vault(vault: &mut Vault, pages: &[EmbeddedGuidePage]) -> DocsSy
         }
     }
 
+    // (Saved by the shell at the end of the request: `crate::device_store`.)
     vault.store().set(DOCS_RECORD_KEY, Value::Object(record));
-    vault.store().flush();
     outcome
 }
 
