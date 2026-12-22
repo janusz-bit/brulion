@@ -593,6 +593,21 @@ describe('Vim keys in the outliner when the title heading is hidden', () => {
       expect(texts()).toEqual(ALL);
     });
 
+    it('typing that cannot be saved when the block gives the keyboard up is said', async () => {
+      const { container, gate } = await mount(NOTE);
+      const b = await edit(container, 'Wiersz B');
+      await press(b, ['Escape', 'i']);
+      await wait(30);
+      fireEvent.change(b, { target: { value: 'Wiersz B i dalej', selectionStart: 16 } });
+      gate.before = async (_, command) => {
+        if (command === 'updateBlock') throw new Error('dysk pełny');
+      };
+      act(() => b.blur());
+      await waitFor(() =>
+        expect(useAppStore.getState().toasts.map((t) => t.message)).toContain('dysk pełny'),
+      );
+    });
+
     it('half a command does not wait for its rest in the block clicked next', async () => {
       const { container, feeds } = await mount(NOTE);
       const b = await edit(container, 'Wiersz B');

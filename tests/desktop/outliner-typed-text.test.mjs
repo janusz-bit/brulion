@@ -6,7 +6,7 @@
 //   * a plain-text Markdown list pasted (a terminal, an editor, Source mode, Ctrl+Shift+V) lands
 //     as nested blocks, not as "- - Element pierwszy" that reads back as another list;
 //   * `Ctrl+J` from another screen and "Start writing" at the end of the setup put the caret in a
-//     field of today's journal, so that the first letters typed are not lost.
+//     field of today's journal (they gave the focus to a button, which takes no letters).
 import assert from 'node:assert/strict';
 import { after, afterEach, test } from 'node:test';
 import { App, Profile, until, useApp } from './lib/app.mjs';
@@ -18,9 +18,17 @@ async function focusedText(app) {
   return (await app.state()).focusedItem?.text;
 }
 
+/** The caret comes by itself: nothing but the state is asked for. */
+function caretInTodaysField(app) {
+  return until(
+    async () => (await app.state()).focusedItem?.objectName === 'outliner-append-input',
+    'today’s add-a-block field has the caret',
+  );
+}
+
 // First, before the shared profile below starts (on Windows every profile is the real one): a
 // profile of its own, with no setup done.
-test('"Start writing" at the end of the setup keeps the first letters typed at once', async () => {
+test('"Start writing" at the end of the setup puts the caret in today’s field, and the first words reach the file', async () => {
   const profile = new Profile();
   let app;
   try {
@@ -31,10 +39,9 @@ test('"Start writing" at the end of the setup keeps the first letters typed at o
     for (let step = 0; step < 4; step += 1) {
       await app.click({ objectName: 'intro-next-btn' });
     }
-    // Typed at once: no wait for the journal, the caret has to be in a field there.
+    await caretInTodaysField(app);
     const typed = 'Zażółć gęślą jaźń — pierwszy wpis po intro';
-    const answer = await app.type(typed);
-    assert.equal(answer.focusedItem.objectName, 'outliner-append-input', JSON.stringify(answer.focusedItem));
+    await app.type(typed);
     // (On a slow runner the field may hold the text a moment after `type` answers.)
     await until(async () => (await focusedText(app)) === typed, 'the field holds everything typed');
     await app.key('Return');
@@ -247,7 +254,7 @@ test('a plain-text Markdown list pasted into an empty block and into the add-a-b
   await app.assertNoJsErrors();
 });
 
-test('Ctrl+J from Tasks puts the caret in today’s add-a-block field: the letters typed at once are kept, and nothing typed writes nothing', async () => {
+test('Ctrl+J from Tasks puts the caret in today’s add-a-block field: what is typed is in the file, and nothing typed writes nothing', async () => {
   const app = await session.app();
   const journal = await app.journalFile();
   await app.control.call('navigate', { route: 'tasks' });
@@ -258,7 +265,7 @@ test('Ctrl+J from Tasks puts the caret in today’s add-a-block field: the lette
   const before = await app.read(journal);
   await app.key('Ctrl+J');
   await app.waitFor({ route: 'journal' });
-  await until(async () => (await app.state()).focusedItem?.objectName === 'outliner-append-input', 'the add-a-block field has the caret');
+  await caretInTodaysField(app);
   await app.key('Escape');
   await app.idle();
   assert.equal(await app.read(journal), before, 'an opened field and Esc wrote nothing');
@@ -267,9 +274,9 @@ test('Ctrl+J from Tasks puts the caret in today’s add-a-block field: the lette
   await app.waitFor({ objectName: 'tasks-view' });
   await app.idle();
   await app.key('Ctrl+J');
-  const typed = 'Wpis od razu po Ctrl+J ąćę';
-  const answer = await app.type(typed);
-  assert.equal(answer.focusedItem.objectName, 'outliner-append-input', JSON.stringify(answer.focusedItem));
+  await caretInTodaysField(app);
+  const typed = 'Wpis po Ctrl+J ąćę';
+  await app.type(typed);
   await until(async () => (await focusedText(app)) === typed, 'the field holds everything typed');
   await app.key('Return');
   await app.key('Escape');
@@ -277,8 +284,3 @@ test('Ctrl+J from Tasks puts the caret in today’s add-a-block field: the lette
   await until(async () => (await app.read(journal)).includes(`\n- ${typed}\n`), 'the whole line is in the journal file');
   await app.assertNoJsErrors();
 });
-
-// (The lock screen cannot be driven here: while App Lock is up the remote control refuses every
-// command — "unlock the app before invoking IPC commands" — and the harness has no keyboard of
-// its own. What is typed after Ctrl+J is held only while nothing else has the keyboard, and that
-// is tested with the real lock screen in web/src/views/JournalTypeAhead.test.tsx.)

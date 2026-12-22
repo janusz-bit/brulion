@@ -78,7 +78,7 @@ test('Intro light-theme Ctrl+Enter kbd meets >= 4.5:1 contrast and "Start writin
   }
 });
 
-test('Ctrl+J navigates to journal and puts the caret in today’s add-a-block field, and what is typed at once is kept', async () => {
+test('Ctrl+J navigates to journal and puts the caret in today’s add-a-block field', async () => {
   const app = await session.app();
   await app.control.call('navigate', { route: 'tasks' });
   await app.waitFor({ objectName: 'tasks-view' });

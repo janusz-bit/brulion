@@ -1328,10 +1328,13 @@ export function BlockOutliner({
   );
 
   const handleCommitText = useCallback(
-    async (blockId: string, text: string) => {
-      await flushTextIfDirty(blockId, text, true);
+    (blockId: string, text: string) => {
+      const saved = flushTextIfDirty(blockId, text, true).then(() => undefined);
+      // `BlockItem` does not wait on it (a blur): a text that could not be saved is said here.
+      runSafely(saved);
+      return saved;
     },
-    [flushTextIfDirty],
+    [flushTextIfDirty, runSafely],
   );
 
   const completeSplitHandoff = useCallback(
@@ -2653,15 +2656,18 @@ export function BlockOutliner({
   //
   // Anything unusual drops the keys that wait, for good. When the person chose another place — a
   // click, a composition, another field, another page, the lock — the run just ends, and half a
-  // command (`d`, `2`) does not wait for its rest there (`leaveVimRun`). When a key was not carried out as pressed — no answer in
-  // `VIM_KEY_TIME_LIMIT_MS`, an error, a block with no field — the keys pressed next would be
-  // half a command, so the block also gives the keyboard up (`giveUpVimRun`).
+  // command (`d`, `2`) does not wait for its rest there (`leaveVimRun`). When a key was not
+  // carried out as pressed — no answer in `VIM_KEY_TIME_LIMIT_MS`, an error, a block with no
+  // field — the keys pressed next would be half a command, so the block also gives the keyboard
+  // up (`giveUpVimRun`).
   const vimRunRef = useRef({
     /** The run that goes on: one that was ended changes nothing more. */
     id: 0,
     busy: false,
     /** The engine's answer that is awaited (null: none): until it is there no mode is known. */
     answer: null as Promise<unknown> | null,
+    /** The last answer left half a command waiting for its rest, begun in this outliner. */
+    half: false,
     queue: [] as QueuedVimKey[],
     /** The block the last key chose: the next one waits for its field to have the keyboard. */
     dest: null as string | null,
@@ -2687,12 +2693,13 @@ export function BlockOutliner({
     run.dest = null;
   }, []);
 
-  /** The engine forgets half a command, the one an ignored answer may have begun too. */
-  const forgetVimCommand = useCallback((ignored = false) => {
-    const { vimCommandBuffer, vimMode: mode } = useAppStore.getState();
-    if (!vimCommandBuffer && !ignored) return;
+  /** The engine forgets half a command begun here. */
+  const forgetVimCommand = useCallback(() => {
     const run = vimRunRef.current;
-    const answer = resetVimMode(mode.toLowerCase() === 'insert' ? 'insert' : 'normal').then(() => {
+    if (!run.half) return;
+    run.half = false;
+    const insert = useAppStore.getState().vimMode.toLowerCase() === 'insert';
+    const answer = resetVimMode(insert ? 'insert' : 'normal').then(() => {
       if (run.answer === answer) run.answer = null;
     });
     run.answer = answer;
@@ -2701,6 +2708,7 @@ export function BlockOutliner({
   /** Ends the run because the person went elsewhere. */
   const leaveVimRun = useCallback(() => {
     endVimRun();
+    // (With an answer still awaited, when it is there: `runVimKey`.)
     if (!vimRunRef.current.answer) forgetVimCommand();
   }, [endVimRun, forgetVimCommand]);
 
@@ -2753,9 +2761,11 @@ export function BlockOutliner({
       document.removeEventListener('focusin', onFocusIn, true);
       document.removeEventListener('keydown', onKeyDown, true);
       unsubscribe();
-      // Another page, or none: what was asked for this one is over, its answer too.
+      // Another page, or none: what was asked for this one is over, its answer too, which may
+      // have begun a command.
       endVimRun();
-      forgetVimCommand(vimRunRef.current.answer !== null);
+      if (vimRunRef.current.answer) vimRunRef.current.half = true;
+      forgetVimCommand();
     };
   }, [pageId, endVimRun, forgetVimCommand, leaveVimRun, queueVimKey]);
 
@@ -3064,6 +3074,7 @@ export function BlockOutliner({
       if (!isAwaited()) return false;
       if (!res) throw new Error(t('vimKeyFailed'));
       run.answer = null;
+      run.half = res.commandBuffer !== '';
       if (isCurrent()) return apply(res);
       forgetVimCommand();
       return false;
@@ -3183,6 +3194,7 @@ export function BlockOutliner({
         if (run.id === runId || run.answer) {
           giveUpVimRun();
           run.answer = null;
+          run.half = false;
           void resetVimMode('normal');
         }
         return;
