@@ -2316,8 +2316,13 @@ async function saveOpenEditors(): Promise<void> {
   await settleWithin(flushActiveEdits(), 3000);
 }
 
-/** Reads the conflicts again and, when others are there now, the notifications that name them. */
+/**
+ * Reads the conflicts again, if there are or were any, and, when others are there now, the
+ * notifications that name them. A locked shell answers none of it: the unlock follows them.
+ */
 async function followConflicts(get: () => AppState): Promise<void> {
+  const { lockStatus, syncStatus, conflicts } = get();
+  if (lockStatus.locked || (syncStatus.conflictCount === 0 && conflicts.length === 0)) return;
   const ids = () =>
     get()
       .conflicts.map((entry) => entry.id)
@@ -3659,14 +3664,11 @@ export const useAppStore = create<AppState>((set, get) => ({
             break;
           }
           case 'sync.status': {
-            const normalized = normalizeSyncStatus(event.status);
-            set({ syncStatus: normalized });
+            set({ syncStatus: normalizeSyncStatus(event.status) });
             // The shell tells the status when a conflict copy or the note it is of appeared,
             // changed or went (a sync, another program, the app itself): the banner's list and
             // the bell follow it, and a change of any other note costs no reading of them.
-            if (normalized.conflictCount > 0 || get().conflicts.length > 0) {
-              void followConflicts(get);
-            }
+            void followConflicts(get);
             break;
           }
           case 'reminder.upcoming': {
@@ -8449,7 +8451,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const res = await client.call('replace.apply', params);
     if (get().vaultPath !== expectedVaultPath) return null;
     await get().refreshCoreData();
-    return res;
+    return get().vaultPath === expectedVaultPath ? res : null;
   },
 
   undoReplace: async (token) => {
@@ -8460,7 +8462,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const res = await client.call('replace.undo', { token });
     if (get().vaultPath !== expectedVaultPath) return null;
     await get().refreshCoreData();
-    return res;
+    return get().vaultPath === expectedVaultPath ? res : null;
   },
 
   loadAttachments: async (kind, query) => {
@@ -8533,6 +8535,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (status) {
       set({ lockStatus: status });
     }
+    if (res.unlocked) void followConflicts(get);
     return res;
   },
 

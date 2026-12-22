@@ -441,6 +441,30 @@ describe('another notebook, the lock, two presses at once', () => {
     }
   });
 
+  it('tells nothing in a notebook opened while the pages were read again, or before an undo failed', async () => {
+    let leave = () => {};
+    const { client } = setup('pl', {
+      preview: () => previewOf([3, 2]),
+      apply: () => DONE,
+      undo: () => {
+        leave();
+        return Promise.reject(new Error('disk full'));
+      },
+    });
+    await useAppStore.getState().bootstrap(client);
+    const { vaultPath, refreshCoreData } = useAppStore.getState();
+    const openOtherNow = () => useAppStore.setState({ vaultPath: '~/Inny' });
+
+    useAppStore.setState({ refreshCoreData: async () => openOtherNow() });
+    await applyReplaceInNotebook({ find: 'kot', replace: 'pies' });
+    useAppStore.setState({ vaultPath, refreshCoreData });
+    expect(useAppStore.getState().toasts).toEqual([]);
+
+    leave = openOtherNow;
+    await undoReplaceInNotebook('replace-7');
+    expect(useAppStore.getState().toasts).toEqual([]);
+  });
+
   it('offers no Undo in the next notebook, nor behind the app lock', async () => {
     for (const leave of [
       openOther,

@@ -192,6 +192,34 @@ describe('conflicts that appear while the app runs', () => {
     expect(disk.calls.filter((method) => method === 'conflicts.list')).toHaveLength(1);
   });
 
+  it('follows after the unlock what came and went behind the app lock', async () => {
+    const disk = notebook();
+    const app = useAppStore.getState;
+    await app().bootstrap(disk.client);
+    await waitFor(() => expect(disk.calls).toContain('conflicts.list'));
+    const behindTheLock = async (next: ConflictEntry[]) => {
+      await act(() => app().lockVault());
+      disk.calls.length = 0;
+      disk.setConflicts(next);
+      await waitFor(() => expect(app().syncStatus.conflictCount).toBe(next.length));
+      // A locked shell answers no `conflicts.list`.
+      expect(disk.calls).not.toContain('conflicts.list');
+      await act(async () => expect((await app().unlockVault('brulion')).unlocked).toBe(true));
+    };
+
+    await behindTheLock([conflict('Remont łazienki.md')]);
+    await waitFor(() => expect(paths()).toEqual(['Remont łazienki.md']));
+    await waitFor(() => expect(app().notificationsUnreadCount).toBe(1));
+
+    await behindTheLock([]);
+    await waitFor(() => expect(paths()).toEqual([]));
+    await waitFor(() => expect(app().notificationsUnreadCount).toBe(0));
+
+    // Nothing in conflict before or after: nothing to read.
+    await behindTheLock([]);
+    expect(disk.calls).not.toContain('conflicts.list');
+  });
+
   it('keeps the newest of two answers that come in the wrong order', async () => {
     const disk = notebook();
     await useAppStore.getState().bootstrap(disk.client);

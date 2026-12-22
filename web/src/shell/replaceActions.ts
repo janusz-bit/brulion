@@ -117,7 +117,7 @@ export async function applyReplaceInNotebook(
 
 /** Undoes the replace `token` stands for and tells which pages it left, and why. Never rejects. */
 export async function undoReplaceInNotebook(token: string, onUndone?: () => void): Promise<void> {
-  const { undoReplace, pushToast } = useAppStore.getState();
+  const { undoReplace, pushToast, vaultPath } = useAppStore.getState();
   const language = () => useAppStore.getState().language;
   const again = () => void undoReplaceInNotebook(token, onUndone);
   try {
@@ -156,6 +156,7 @@ export async function undoReplaceInNotebook(token: string, onUndone?: () => void
     }
     onUndone?.();
   } catch (err) {
+    if (useAppStore.getState().vaultPath !== vaultPath) return;
     const error = normalizeRpcError(err);
     if (error.code === 'not_found' || error.code === 'vault_not_open') {
       pushToast({
