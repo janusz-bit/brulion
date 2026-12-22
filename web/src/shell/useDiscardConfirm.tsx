@@ -3,20 +3,33 @@ import {
   useEffect,
   useRef,
   useState,
-  type KeyboardEvent,
   type RefObject,
 } from 'react';
-import { Button } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
+import { InlineConfirm } from '@/views/SettingsM7Primitives';
+
+const WORK_FOCUS_SELECTOR =
+  'input, textarea, select, [contenteditable="true"], .ink-stage, [data-discard-focus-work="true"]';
+
+function isWorkFocusTarget(el: Element | null): el is HTMLElement {
+  if (!(el instanceof HTMLElement)) return false;
+  if (el.closest('.sp-confirm')) return false;
+  if (!el.closest('.b-modal, .as-sheet')) return false;
+  return el.matches(WORK_FOCUS_SELECTOR);
+}
 
 export interface UseDiscardConfirmOptions {
   dirty: boolean;
+  /** While a save/submit request runs, close triggers wait and "Discard" stays disabled. */
+  busy?: boolean;
+  /** Work surface (canvas stage or primary field) to focus after "Keep editing" when no field was last used. */
+  fallbackFocusRef?: RefObject<HTMLElement | null>;
   onDiscard: () => void;
 }
 
 export interface DiscardConfirmController {
   confirming: boolean;
-  keepButtonRef: RefObject<HTMLButtonElement | null>;
+  busy: boolean;
   /** Pass to `<Modal onClose={...}>` and Close / Cancel buttons. */
   requestClose: () => void;
   /** Pass to `<Modal onEscape={...}>` so Esc, scrim and Android's Back ask or return to work. */
@@ -29,19 +42,26 @@ export interface DiscardConfirmController {
   confirmDiscard: () => void;
   /** Clears any open question without running `onDiscard` (e.g. after save or reopen). */
   reset: () => void;
+  /** Records a work element explicitly (e.g. canvas pointer down where focus did not move). */
+  noteWorkFocus: (el: HTMLElement | null) => void;
 }
 
 /**
- * Coordinates the "Discard your changes?" question for dialogs holding typed or drawn work:
+ * Coordinates the "Discard your changes?" question (rendered via `InlineConfirm`) for dialogs
+ * holding typed or drawn work:
  * - Clean dialogs close at once with no question.
  * - Dirty dialogs ask on Esc, scrim, Close/Cancel buttons and Android's Back.
- * - The safe "Keep editing" button takes focus when the question opens.
- * - Esc (or Android's Back) while the question is open dismisses the question and returns to the
- *   work instead of closing the dialog.
+ * - While `busy` is true, close triggers do not open the question or close the dialog, and
+ *   "Discard" cannot run mid-flight.
+ * - `InlineConfirm` focuses the safe "Keep editing" answer on mount; returning via "Keep editing"
+ *   or Esc restores focus to the last used work field or `fallbackFocusRef` (never leaving focus
+ *   on `<body>` after the clicked Close/Cancel button was unmounted).
  * - Repeated close attempts never stack a second question or bypass the open one.
  */
 export function useDiscardConfirm({
   dirty,
+  busy = false,
+  fallbackFocusRef,
   onDiscard,
 }: UseDiscardConfirmOptions): DiscardConfirmController {
   const [rawConfirming, setRawConfirming] = useState(false);
@@ -54,37 +74,62 @@ export function useDiscardConfirm({
   onDiscardRef.current = onDiscard;
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
   const confirmingRef = useRef(confirming);
   confirmingRef.current = confirming;
+  const fallbackRef = useRef(fallbackFocusRef);
+  fallbackRef.current = fallbackFocusRef;
 
-  const keepButtonRef = useRef<HTMLButtonElement | null>(null);
-  const priorFocusRef = useRef<HTMLElement | null>(null);
+  const lastWorkFocusRef = useRef<HTMLElement | null>(null);
   const pendingActionRef = useRef<(() => void) | null>(null);
   const wasConfirmingRef = useRef(false);
 
   useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onFocusIn = (event: FocusEvent) => {
+      if (confirmingRef.current) return;
+      if (isWorkFocusTarget(event.target as Element | null)) {
+        lastWorkFocusRef.current = event.target as HTMLElement;
+      }
+    };
+    document.addEventListener('focusin', onFocusIn, true);
+    return () => {
+      document.removeEventListener('focusin', onFocusIn, true);
+    };
+  }, []);
+
+  useEffect(() => {
     const wasConfirming = wasConfirmingRef.current;
     wasConfirmingRef.current = confirming;
-    if (confirming && !wasConfirming) {
-      keepButtonRef.current?.focus();
-    } else if (!confirming && wasConfirming) {
-      const target = priorFocusRef.current;
-      priorFocusRef.current = null;
-      if (target && target.isConnected) {
+    if (!confirming && wasConfirming) {
+      const last = lastWorkFocusRef.current;
+      const fallback = fallbackRef.current?.current ?? null;
+      const target =
+        last && last.isConnected && !(last as HTMLInputElement).disabled
+          ? last
+          : fallback && fallback.isConnected
+            ? fallback
+            : null;
+      if (target) {
         target.focus();
       }
     }
   }, [confirming]);
 
+  const noteWorkFocus = useCallback((el: HTMLElement | null) => {
+    if (el) {
+      lastWorkFocusRef.current = el;
+    }
+  }, []);
+
   const openQuestion = useCallback((action: (() => void) | null) => {
+    if (busyRef.current) return;
     if (confirmingRef.current) {
-      keepButtonRef.current?.focus();
       return;
     }
-    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
-      priorFocusRef.current = document.activeElement;
-    } else {
-      priorFocusRef.current = null;
+    if (typeof document !== 'undefined' && isWorkFocusTarget(document.activeElement)) {
+      lastWorkFocusRef.current = document.activeElement;
     }
     pendingActionRef.current = action;
     setRawConfirming(true);
@@ -96,9 +141,10 @@ export function useDiscardConfirm({
   }, []);
 
   const confirmDiscard = useCallback(() => {
+    if (busyRef.current) return;
     const action = pendingActionRef.current;
     pendingActionRef.current = null;
-    priorFocusRef.current = null;
+    lastWorkFocusRef.current = null;
     wasConfirmingRef.current = false;
     setRawConfirming(false);
     if (action) {
@@ -109,6 +155,7 @@ export function useDiscardConfirm({
   }, []);
 
   const requestClose = useCallback(() => {
+    if (busyRef.current) return;
     if (!dirtyRef.current) {
       pendingActionRef.current = null;
       setRawConfirming(false);
@@ -120,6 +167,7 @@ export function useDiscardConfirm({
 
   const guardAction = useCallback(
     (action: () => void) => {
+      if (busyRef.current) return;
       if (!dirtyRef.current) {
         action();
         return;
@@ -130,6 +178,9 @@ export function useDiscardConfirm({
   );
 
   const handleEscape = useCallback((): boolean => {
+    if (busyRef.current) {
+      return true;
+    }
     if (confirmingRef.current) {
       keepEditing();
       return true;
@@ -143,25 +194,27 @@ export function useDiscardConfirm({
 
   const reset = useCallback(() => {
     pendingActionRef.current = null;
-    priorFocusRef.current = null;
+    lastWorkFocusRef.current = null;
     wasConfirmingRef.current = false;
     setRawConfirming(false);
   }, []);
 
   return {
     confirming,
-    keepButtonRef,
+    busy,
     requestClose,
     handleEscape,
     guardAction,
     keepEditing,
     confirmDiscard,
     reset,
+    noteWorkFocus,
   };
 }
 
 export interface DiscardConfirmProps {
   discard: DiscardConfirmController;
+  busy?: boolean;
   prompt?: string;
   confirmLabel?: string;
   keepLabel?: string;
@@ -173,6 +226,7 @@ export interface DiscardConfirmProps {
 
 export function DiscardConfirm({
   discard,
+  busy,
   prompt,
   confirmLabel,
   keepLabel,
@@ -184,47 +238,18 @@ export function DiscardConfirm({
   const { t } = useI18n();
   if (!discard.confirming) return null;
 
-  const resolvedPrompt = prompt ?? t('commonDiscardPrompt');
-  const resolvedConfirm = confirmLabel ?? t('commonDiscard');
-  const resolvedKeep = keepLabel ?? t('commonKeepEditing');
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      discard.keepEditing();
-    }
-  };
-
   return (
-    <div
-      role="group"
-      aria-label={resolvedPrompt}
-      className={`sp-confirm ${className}`.trim()}
-      data-testid={testId}
-    >
-      <span>{resolvedPrompt}</span>
-      <Button
-        ref={discard.keepButtonRef}
-        type="button"
-        variant="secondary"
-        size="sm"
-        data-testid={keepTestId}
-        onClick={discard.keepEditing}
-        onKeyDown={handleKeyDown}
-      >
-        {resolvedKeep}
-      </Button>
-      <Button
-        type="button"
-        variant="danger"
-        size="sm"
-        data-testid={confirmTestId}
-        onClick={discard.confirmDiscard}
-        onKeyDown={handleKeyDown}
-      >
-        {resolvedConfirm}
-      </Button>
-    </div>
+    <InlineConfirm
+      prompt={prompt ?? t('commonDiscardPrompt')}
+      confirmLabel={confirmLabel ?? t('commonDiscard')}
+      cancelLabel={keepLabel ?? t('commonKeepEditing')}
+      busy={busy ?? discard.busy}
+      testId={testId}
+      confirmTestId={confirmTestId}
+      cancelTestId={keepTestId}
+      className={className}
+      onConfirm={discard.confirmDiscard}
+      onCancel={discard.keepEditing}
+    />
   );
 }

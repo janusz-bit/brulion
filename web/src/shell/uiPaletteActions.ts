@@ -128,7 +128,7 @@ function safeRun(work: Promise<unknown> | void): void {
  */
 export function executeUiPaletteAction(
   rawId: string,
-  options?: { arg?: string; closePalette?: boolean },
+  options?: { arg?: string; closePalette?: boolean; fromIpc?: boolean },
 ): boolean {
   const id = resolveUiCommandId(rawId);
   if (!id) return false;
@@ -174,7 +174,12 @@ export function executeUiPaletteAction(
       store.setThemePagesModalOpen(true);
       return true;
     case 'open-drawing':
-      store.openDrawingBoard(store.activePageId ? { insertIntoPageId: store.activePageId } : undefined);
+      store.openDrawingBoard({
+        ...(store.activePageId ? { insertIntoPageId: store.activePageId } : {}),
+        ...(options?.fromIpc || arg === 'empty' || arg === 'new' || arg === 'fresh'
+          ? { fresh: true }
+          : {}),
+      });
       return true;
     case 'open-gym':
       safeRun(store.openGymShortcut());

@@ -28,6 +28,7 @@ import {
   type CalendarParticipationStatus,
   type ExternalCalendarEventDto,
 } from '@/rpc';
+import { DiscardConfirm, useDiscardConfirm } from '@/shell/useDiscardConfirm';
 import { useAppStore } from '@/store/appStore';
 import {
   formatDayHeading,
@@ -139,12 +140,10 @@ export function CalendarEventDialog({
   const [editScope, setEditScope] = useState<'this' | 'series'>('this');
   const [formError, setFormError] = useState('');
   const [saving, setSaving] = useState(false);
-  const [confirmDiscard, setConfirmDiscard] = useState(false);
 
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const cancelDeleteBtnRef = useRef<HTMLButtonElement | null>(null);
-  const keepEditingBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const initialSnapshotRef = useRef<string>('');
 
@@ -167,7 +166,6 @@ export function CalendarEventDialog({
     // A successful save closes the dialog without clearing `saving`, and CalendarView keeps the
     // dialog mounted with `event={null}`: without this the next opening's Save stays disabled.
     setSaving(false);
-    setConfirmDiscard(false);
 
     const nextTitle = ev.title;
     const nextAllDay = ev.allDay;
@@ -243,11 +241,6 @@ export function CalendarEventDialog({
     return () => cancelAnimationFrame(rafId);
   }, [eventId, viewMode, confirmDelete]);
 
-  useEffect(() => {
-    if (!confirmDiscard) return;
-    keepEditingBtnRef.current?.focus();
-  }, [confirmDiscard]);
-
   const isDirty = useMemo(() => {
     if (viewMode !== 'edit') return false;
     return (
@@ -282,17 +275,21 @@ export function CalendarEventDialog({
     inviteesText,
   ]);
 
+  const discard = useDiscardConfirm({
+    dirty: isDirty,
+    busy: saving,
+    fallbackFocusRef: titleInputRef,
+    onDiscard: () => {
+      if (event) hydrateFromEvent(event);
+    },
+  });
+
   const handleEscape = useCallback(() => {
     if (confirmDelete) {
       setConfirmDelete(false);
       return true;
     }
-    if (confirmDiscard) {
-      setConfirmDiscard(false);
-      return true;
-    }
-    if (viewMode === 'edit' && isDirty) {
-      setConfirmDiscard(true);
+    if (discard.handleEscape()) {
       return true;
     }
     if (viewMode === 'edit') {
@@ -300,7 +297,7 @@ export function CalendarEventDialog({
       return true;
     }
     return false;
-  }, [confirmDelete, confirmDiscard, viewMode, isDirty]);
+  }, [confirmDelete, discard, viewMode]);
 
   const myEmailSet = useMemo(() => {
     const set = new Set<string>();
@@ -574,7 +571,11 @@ export function CalendarEventDialog({
   return (
     <Modal
       open={Boolean(event)}
-      onClose={onClose}
+      onClose={() => {
+        if (saving) return;
+        if (viewMode === 'edit' && isDirty) discard.requestClose();
+        else onClose();
+      }}
       onEscape={handleEscape}
       ariaLabel={viewMode === 'edit' ? t('calendarEventEditTitle') : event.title}
       className="b-modal--calendar-event"
@@ -588,7 +589,7 @@ export function CalendarEventDialog({
                 aria-label={t('calendarEventCancel')}
                 icon={<ArrowLeft size={16} />}
                 onClick={() => {
-                  if (isDirty) setConfirmDiscard(true);
+                  if (isDirty) discard.requestClose();
                   else setViewMode('inspect');
                 }}
               />
@@ -613,7 +614,8 @@ export function CalendarEventDialog({
             className="b-btn b-btn--icon"
             aria-label={t('close')}
             onClick={() => {
-              if (viewMode === 'edit' && isDirty) setConfirmDiscard(true);
+              if (saving) return;
+              if (viewMode === 'edit' && isDirty) discard.requestClose();
               else onClose();
             }}
           >
@@ -1058,32 +1060,15 @@ export function CalendarEventDialog({
               </div>
             ) : null}
 
-            {confirmDiscard ? (
-              <div className="calendar-confirm" role="alertdialog" aria-label={t('calendarEventDiscardConfirm')}>
-                <strong>{t('calendarEventDiscardConfirm')}</strong>
-                <div className="calendar-confirm__actions">
-                  <Button
-                    ref={keepEditingBtnRef}
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => {
-                      setConfirmDiscard(false);
-                      requestAnimationFrame(() => titleInputRef.current?.focus());
-                    }}
-                  >
-                    {t('calendarEventKeepEditing')}
-                  </Button>
-                  <Button
-                    variant="danger"
-                    size="sm"
-                    onClick={() => {
-                      setConfirmDiscard(false);
-                      hydrateFromEvent(event);
-                    }}
-                  >
-                    {t('calendarEventDiscard')}
-                  </Button>
-                </div>
+            {discard.confirming ? (
+              <div className="calendar-event-dialog__footer calendar-event-dialog__footer--end">
+                <DiscardConfirm
+                  discard={discard}
+                  busy={saving}
+                  testId="calendar-event-discard-confirm"
+                  confirmTestId="calendar-event-discard-btn"
+                  keepTestId="calendar-event-discard-keep"
+                />
               </div>
             ) : (
               <div className="calendar-event-dialog__footer calendar-event-dialog__footer--end">
@@ -1091,7 +1076,7 @@ export function CalendarEventDialog({
                   variant="secondary"
                   size="sm"
                   onClick={() => {
-                    if (isDirty) setConfirmDiscard(true);
+                    if (isDirty) discard.requestClose();
                     else setViewMode('inspect');
                   }}
                 >

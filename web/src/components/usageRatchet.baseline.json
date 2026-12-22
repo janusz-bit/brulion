@@ -813,7 +813,7 @@
     },
     "views/CalendarEventDialog.tsx": {
       "buttons": 4,
-      "dialogs": 2,
+      "dialogs": 1,
       "menus": 0,
       "listboxes": 0,
       "switches": 1,

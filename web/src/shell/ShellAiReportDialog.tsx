@@ -26,8 +26,10 @@ export function ShellAiReportDialog() {
   const [includeMeta, setIncludeMeta] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [preview, setPreview] = useState<AiBuildReportResultDto | null>(null);
   const firstReasonRef = useRef<HTMLInputElement | null>(null);
+  const commentRef = useRef<HTMLTextAreaElement | null>(null);
 
   const defaultIncludePrompt = Boolean(target?.promptText);
   const isDirty =
@@ -39,6 +41,8 @@ export function ShellAiReportDialog() {
 
   const discard = useDiscardConfirm({
     dirty: isDirty,
+    busy: submitting,
+    fallbackFocusRef: commentRef,
     onDiscard: closeDialog,
   });
   const resetDiscard = discard.reset;
@@ -51,6 +55,7 @@ export function ShellAiReportDialog() {
     setIncludeMeta(true);
     setError(null);
     setCopied(false);
+    setSubmitting(false);
     resetDiscard();
     requestAnimationFrame(() => firstReasonRef.current?.focus());
   }, [target, resetDiscard]);
@@ -88,24 +93,30 @@ export function ShellAiReportDialog() {
   };
 
   const handleOpenGithub = async () => {
-    if (!validateReason() || !preview) return;
+    if (submitting || !validateReason() || !preview) return;
+    setSubmitting(true);
     try {
       await openExternalUrl(preview.githubUrl);
       discard.reset();
       closeDialog();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSubmitting(false);
     }
   };
 
   const handleSendEmail = async () => {
-    if (!validateReason() || !preview) return;
+    if (submitting || !validateReason() || !preview) return;
+    setSubmitting(true);
     try {
       await openExternalUrl(preview.mailtoUrl);
       discard.reset();
       closeDialog();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -192,6 +203,7 @@ export function ShellAiReportDialog() {
           <label className="ai-report__field">
             <span>{t('aiReportComment')}</span>
             <textarea
+              ref={commentRef}
               className="b-field"
               maxLength={2000}
               value={comment}
@@ -261,6 +273,7 @@ export function ShellAiReportDialog() {
           {discard.confirming ? (
             <DiscardConfirm
               discard={discard}
+              busy={submitting}
               testId="ai-report-discard-confirm"
               keepTestId="ai-report-discard-keep"
               confirmTestId="ai-report-discard-btn"

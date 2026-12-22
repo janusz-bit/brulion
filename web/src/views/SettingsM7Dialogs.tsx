@@ -18,6 +18,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 import { Button, Chip, EmptyState, Modal, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { openExternalUrl } from '@/rpc';
+import { DiscardConfirm, useDiscardConfirm } from '@/shell/useDiscardConfirm';
 import { InlineConfirm } from './SettingsM7Primitives';
 
 const HASH = '\u0023';
@@ -572,8 +573,16 @@ export function ExtensionSourceModal({
   const { t } = useI18n();
   const titleId = useId();
   const [source, setSource] = useState(initialSource);
-  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [confirmRestore, setConfirmRestore] = useState(false);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const dirty = source !== initialSource;
+  const discard = useDiscardConfirm({
+    dirty,
+    busy: saving,
+    fallbackFocusRef: textareaRef,
+    onDiscard: onClose,
+  });
 
   // The text starts over when the dialog opens or is given another source (another extension,
   // the built-in one restored). Done while rendering, not in an effect: an effect runs after
@@ -588,47 +597,24 @@ export function ExtensionSourceModal({
     setShown({ open, initialSource, extensionId });
     if (open) {
       setSource(initialSource);
-      setConfirmDiscard(false);
+      discard.reset();
       setConfirmRestore(false);
     }
   }
-
-  const dirty = source !== initialSource;
-
-  const requestClose = () => {
-    if (confirmDiscard) {
-      return true;
-    }
-    if (dirty) {
-      setConfirmDiscard(true);
-      return true;
-    }
-    setConfirmDiscard(false);
-    onClose();
-    return false;
-  };
 
   const handleSave = async () => {
     if (!dirty || saving) return;
     const ok = await onSave(source);
     if (ok) {
-      setConfirmDiscard(false);
+      discard.reset();
     }
   };
 
   return (
     <Modal
       open={open}
-      onClose={() => {
-        void requestClose();
-      }}
-      onEscape={() => {
-        if (confirmDiscard) {
-          setConfirmDiscard(false);
-          return true;
-        }
-        return requestClose();
-      }}
+      onClose={discard.requestClose}
+      onEscape={discard.handleEscape}
       ariaLabel={t('extSetSourceTitle', { name })}
       className="b-modal--wide b-modal--ext-source"
     >
@@ -647,14 +633,13 @@ export function ExtensionSourceModal({
             variant="icon"
             aria-label={t('close')}
             icon={<X size={16} />}
-            onClick={() => {
-              void requestClose();
-            }}
+            onClick={discard.requestClose}
           />
         </header>
 
         <div className="sp-source-body">
           <textarea
+            ref={textareaRef}
             className="sp-source"
             spellCheck={false}
             wrap="off"
@@ -663,7 +648,7 @@ export function ExtensionSourceModal({
             value={source}
             onChange={(e) => {
               setSource(e.target.value);
-              if (confirmDiscard) setConfirmDiscard(false);
+              if (discard.confirming) discard.keepEditing();
             }}
             onKeyDown={(e) => {
               if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
@@ -682,17 +667,11 @@ export function ExtensionSourceModal({
         </div>
 
         <footer className="sp-modal-footer">
-          {confirmDiscard ? (
-            <InlineConfirm
-              prompt={t('extSetSourceDiscard')}
-              confirmLabel={t('extSetSourceDiscardBtn')}
-              cancelLabel={t('extSetSourceKeep')}
+          {discard.confirming ? (
+            <DiscardConfirm
+              discard={discard}
+              busy={saving}
               testId="extension-source-discard"
-              onConfirm={() => {
-                setConfirmDiscard(false);
-                onClose();
-              }}
-              onCancel={() => setConfirmDiscard(false)}
             />
           ) : confirmRestore ? (
             <InlineConfirm
@@ -722,9 +701,7 @@ export function ExtensionSourceModal({
                 type="button"
                 variant="ghost"
                 size="sm"
-                onClick={() => {
-                  void requestClose();
-                }}
+                onClick={discard.requestClose}
               >
                 {t('cancel')}
               </Button>

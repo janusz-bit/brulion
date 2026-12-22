@@ -46,9 +46,10 @@ import {
 } from '@/rpc';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import {
-  clearPdfNoteCardDraft,
-  getPdfNoteCardDraft,
-  setPdfNoteCardDraft,
+  findPdfNoteCardDraftAt,
+  getOpenPdfNoteCardDraft,
+  removePdfNoteCardDraftAt,
+  upsertPdfNoteCardDraft,
 } from '@/shell/sessionDrafts';
 import { readCurrentViewport, useViewport } from '@/shell/useViewport';
 import { useAppStore } from '@/store/appStore';
@@ -517,7 +518,7 @@ export function PdfViewer({
     rects: PdfRectN[];
     anchor: { x: number; y: number };
   } | null>(null);
-  const initialNoteCardDraft = getPdfNoteCardDraft(vaultPath, filePath);
+  const initialNoteCardDraft = getOpenPdfNoteCardDraft(vaultPath, filePath);
   const [noteDraft, setNoteDraft] = useState<{
     id?: string;
     page: number;
@@ -526,7 +527,7 @@ export function PdfViewer({
     text: string;
     color: PdfHighlightColor;
   } | null>(() =>
-    initialNoteCardDraft && initialNoteCardDraft.open && initialNoteCardDraft.text.trim().length > 0
+    initialNoteCardDraft
       ? {
           ...(initialNoteCardDraft.id ? { id: initialNoteCardDraft.id } : {}),
           page: initialNoteCardDraft.page,
@@ -537,14 +538,12 @@ export function PdfViewer({
         }
       : null,
   );
-  const [noteDraftRestored, setNoteDraftRestored] = useState(
-    () => Boolean(initialNoteCardDraft && initialNoteCardDraft.open && initialNoteCardDraft.text.trim().length > 0),
-  );
+  const [noteDraftRestored, setNoteDraftRestored] = useState(() => Boolean(initialNoteCardDraft));
 
   const dismissNoteDraft = useCallback(() => {
     setNoteDraft((cur) => {
       if (cur && !cur.id && cur.text.trim().length > 0) {
-        setPdfNoteCardDraft(vaultPath, filePath, { ...cur, open: false });
+        upsertPdfNoteCardDraft(vaultPath, filePath, { ...cur, open: false });
       }
       return null;
     });
@@ -654,8 +653,8 @@ export function PdfViewer({
     setLiveOutline(initialOutline);
     setLocalAnnotations(initialAnnotations.map(dtoToVisualAnnotation));
     setSelectionDraft(null);
-    const saved = getPdfNoteCardDraft(vaultPath, filePath);
-    if (saved && saved.open && saved.text.trim().length > 0) {
+    const saved = getOpenPdfNoteCardDraft(vaultPath, filePath);
+    if (saved) {
       setNoteDraft({
         ...(saved.id ? { id: saved.id } : {}),
         page: saved.page,
@@ -828,7 +827,7 @@ export function PdfViewer({
     if (hit) onPageChange(hit.page);
   };
 
-  const persistAnnotation = async (ann: Omit<PdfVisualAnnotation, 'id'>) => {
+  const persistAnnotation = async (ann: Omit<PdfVisualAnnotation, 'id'>): Promise<boolean> => {
     const tempId = `local-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
     const optimistic: PdfVisualAnnotation = { ...ann, id: tempId };
     setLocalAnnotations((prev) => [...prev, optimistic]);
@@ -854,6 +853,7 @@ export function PdfViewer({
           color: ann.color,
         });
         onAnnotationPersisted?.();
+        return true;
       } catch {
         setLocalAnnotations((prev) => prev.filter((a) => a.id !== tempId));
         pushToast({
@@ -861,6 +861,7 @@ export function PdfViewer({
           message: t('pdfAnnotationSaveFailed'),
           tone: 'danger',
         });
+        return false;
       }
     } else if (filePath) {
       try {
@@ -871,6 +872,7 @@ export function PdfViewer({
           author: ann.author,
         });
         onAnnotationPersisted?.();
+        return true;
       } catch {
         setLocalAnnotations((prev) => prev.filter((a) => a.id !== tempId));
         pushToast({
@@ -878,8 +880,10 @@ export function PdfViewer({
           message: t('pdfAnnotationSaveFailed'),
           tone: 'danger',
         });
+        return false;
       }
     }
+    return true;
   };
 
   const handleTextSelected = (
@@ -918,37 +922,52 @@ export function PdfViewer({
 
   const handleSaveNoteCard = () => {
     if (!noteDraft) return;
-    const clean = noteDraft.text.trim();
-    clearPdfNoteCardDraft(vaultPath, filePath);
-    setNoteDraftRestored(false);
+    const draftSnapshot = noteDraft;
+    const clean = draftSnapshot.text.trim();
     if (!clean) {
+      removePdfNoteCardDraftAt(vaultPath, filePath, draftSnapshot);
+      setNoteDraftRestored(false);
       setNoteDraft(null);
       return;
     }
-    if (noteDraft.id) {
+    if (draftSnapshot.id) {
       setLocalAnnotations((prev) =>
-        prev.map((a) => (a.id === noteDraft.id ? { ...a, text: clean, color: noteDraft.color } : a)),
+        prev.map((a) =>
+          a.id === draftSnapshot.id ? { ...a, text: clean, color: draftSnapshot.color } : a,
+        ),
       );
+      setNoteDraftRestored(false);
       setNoteDraft(null);
       return;
     }
-    void persistAnnotation({
-      page: noteDraft.page,
-      kind: 'note',
-      color: noteDraft.color,
-      rects: [],
-      anchor: noteDraft.anchor,
-      quote: noteDraft.quote,
-      text: clean,
-    });
+    setNoteDraftRestored(false);
     setNoteDraft(null);
+    void persistAnnotation({
+      page: draftSnapshot.page,
+      kind: 'note',
+      color: draftSnapshot.color,
+      rects: [],
+      anchor: draftSnapshot.anchor,
+      quote: draftSnapshot.quote,
+      text: clean,
+    }).then((ok) => {
+      if (ok) {
+        removePdfNoteCardDraftAt(vaultPath, filePath, draftSnapshot);
+      } else {
+        upsertPdfNoteCardDraft(vaultPath, filePath, { ...draftSnapshot, open: true });
+        setNoteDraft((cur) => cur ?? draftSnapshot);
+        setNoteDraftRestored(true);
+      }
+    });
   };
 
   const handleDeleteNoteCard = () => {
     if (noteDraft?.id) {
       setLocalAnnotations((prev) => prev.filter((a) => a.id !== noteDraft.id));
     }
-    clearPdfNoteCardDraft(vaultPath, filePath);
+    if (noteDraft) {
+      removePdfNoteCardDraftAt(vaultPath, filePath, noteDraft);
+    }
     setNoteDraftRestored(false);
     setNoteDraft(null);
   };
@@ -1399,19 +1418,21 @@ export function PdfViewer({
                   pulseId={pulseId}
                   onRetry={() => void loadPage(p)}
                   onPageClickForNote={(pageNum, anchor) => {
-                    const saved = getPdfNoteCardDraft(vaultPath, filePath);
-                    const restoredText = saved && !saved.id && saved.text.trim().length > 0 ? saved.text : '';
+                    if (noteDraft && !noteDraft.id && noteDraft.text.trim().length > 0) {
+                      upsertPdfNoteCardDraft(vaultPath, filePath, { ...noteDraft, open: false });
+                    }
+                    const saved = findPdfNoteCardDraftAt(vaultPath, filePath, pageNum, anchor);
+                    const restoredText = saved ? saved.text : '';
                     const next = {
                       page: pageNum,
-                      anchor,
-                      quote: saved?.quote,
+                      anchor: saved?.anchor ?? anchor,
                       text: restoredText,
                       color: saved?.color ?? highlightColor,
                     };
                     setNoteDraft(next);
                     setNoteDraftRestored(restoredText.length > 0);
                     if (restoredText.length > 0) {
-                      setPdfNoteCardDraft(vaultPath, filePath, { ...next, open: true });
+                      upsertPdfNoteCardDraft(vaultPath, filePath, { ...next, open: true });
                     }
                   }}
                   onTextSelected={handleTextSelected}
@@ -1486,15 +1507,25 @@ export function PdfViewer({
                 title={t('pdfSelAddNote')}
                 data-testid="pdf-sel-add-note"
                 onClick={() => {
+                  if (noteDraft && !noteDraft.id && noteDraft.text.trim().length > 0) {
+                    upsertPdfNoteCardDraft(vaultPath, filePath, { ...noteDraft, open: false });
+                  }
                   const first = selectionDraft.rects[0];
-                  const saved = getPdfNoteCardDraft(vaultPath, filePath);
-                  const restoredText = saved && !saved.id && saved.text.trim().length > 0 ? saved.text : '';
+                  const anchor = {
+                    x: first ? Math.min(0.9, first.x + first.width) : 0.8,
+                    y: first ? first.y : 0.25,
+                  };
+                  const saved = findPdfNoteCardDraftAt(
+                    vaultPath,
+                    filePath,
+                    selectionDraft.page,
+                    anchor,
+                    selectionDraft.quote,
+                  );
+                  const restoredText = saved ? saved.text : '';
                   const next = {
                     page: selectionDraft.page,
-                    anchor: {
-                      x: first ? Math.min(0.9, first.x + first.width) : 0.8,
-                      y: first ? first.y : 0.25,
-                    },
+                    anchor: saved?.anchor ?? anchor,
                     quote: selectionDraft.quote,
                     text: restoredText,
                     color: saved?.color ?? highlightColor,
@@ -1502,7 +1533,7 @@ export function PdfViewer({
                   setNoteDraft(next);
                   setNoteDraftRestored(restoredText.length > 0);
                   if (restoredText.length > 0) {
-                    setPdfNoteCardDraft(vaultPath, filePath, { ...next, open: true });
+                    upsertPdfNoteCardDraft(vaultPath, filePath, { ...next, open: true });
                   }
                   setSelectionDraft(null);
                 }}
@@ -1538,7 +1569,7 @@ export function PdfViewer({
                     size="sm"
                     data-testid="pdf-note-draft-clear"
                     onClick={() => {
-                      clearPdfNoteCardDraft(vaultPath, filePath);
+                      removePdfNoteCardDraftAt(vaultPath, filePath, noteDraft);
                       setNoteDraftRestored(false);
                       setNoteDraft({ ...noteDraft, text: '' });
                     }}
@@ -1557,7 +1588,7 @@ export function PdfViewer({
                   const next = { ...noteDraft, text: e.target.value };
                   setNoteDraft(next);
                   if (!next.id) {
-                    setPdfNoteCardDraft(vaultPath, filePath, { ...next, open: true });
+                    upsertPdfNoteCardDraft(vaultPath, filePath, { ...next, open: true });
                   }
                 }}
                 onKeyDown={(e) => {

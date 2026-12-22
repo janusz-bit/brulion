@@ -167,6 +167,8 @@ export function CalendarAddDialog({ initial, onClose, onCreated }: CalendarAddDi
 
   const discard = useDiscardConfirm({
     dirty: isDirty,
+    busy: submitting,
+    fallbackFocusRef: titleInputRef,
     onDiscard: onClose,
   });
   const resetDiscard = discard.reset;
@@ -769,9 +771,7 @@ export function CalendarAddDialog({ initial, onClose, onCreated }: CalendarAddDi
             <div className="calendar-event-dialog__footer calendar-event-dialog__footer--end">
               <DiscardConfirm
                 discard={discard}
-                prompt={t('calendarEventDiscardConfirm')}
-                confirmLabel={t('calendarEventDiscard')}
-                keepLabel={t('calendarEventKeepEditing')}
+                busy={submitting}
                 testId="calendar-add-discard-confirm"
                 keepTestId="calendar-add-discard-keep"
                 confirmTestId="calendar-add-discard-btn"

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //
-// Unsaved drawing protection in the real desktop app (1200×800 desktop and 412×915 phone width):
+// Unsaved drawing protection in the real desktop app (desktop default size and 412×915 phone width):
 //   1. A clean DrawingBoardModal closes at once on Escape with no question.
-//   2. Drawing a stroke with the pointer (drag) marks the board "Niezapisane" with 1 element;
+//   2. Drawing a stroke with the pointer (drag) marks the board "Niezapisane" with 1 elem.;
 //      pressing Escape opens the discard question with the safe "Edytuj dalej" button focused and
 //      keeps the element count unchanged.
 //   3. Pressing Escape in the question returns to the drawing without closing the dialog;
@@ -90,7 +90,23 @@ async function verifyDrawingDiscardQuestion(app, label, checkMobileTargets = fal
     `${label}: stroke is still present after dismissing the question`,
   );
 
-  // 4. Close button -> Discard closes the board and throws the unsaved stroke away.
+  // 4. Close button -> Keep editing returns focus to the stage (not <body>) so Ctrl+Z works;
+  //    Redo restores the stroke, and Close -> Discard closes the board.
+  await app.click({ objectName: 'drawing-close-btn' });
+  await app.waitFor({ objectName: 'drawing-discard-confirm' });
+  await app.click({ objectName: 'drawing-discard-keep' });
+  await app.waitFor({ objectName: 'drawing-discard-confirm', gone: true });
+  const stateAfterKeep = await app.state();
+  assert.equal(
+    stateAfterKeep.focusedItem?.objectName,
+    'drawing-ink-stage',
+    `${label}: focus returns to drawing-ink-stage after Close -> Keep editing (${JSON.stringify(stateAfterKeep.focusedItem)})`,
+  );
+  await app.key('Ctrl+Z');
+  await app.waitFor({ text: '0 elem.', exact: true });
+  await app.key('Ctrl+Shift+Z');
+  await app.waitFor({ text: '1 elem.', exact: true });
+
   await app.click({ objectName: 'drawing-close-btn' });
   await app.waitFor({ objectName: 'drawing-discard-confirm' });
   await app.click({ objectName: 'drawing-discard-btn' });
@@ -110,9 +126,9 @@ async function verifyDrawingDiscardQuestion(app, label, checkMobileTargets = fal
   );
 }
 
-test('DrawingBoardModal asks before discarding a pointer-drawn stroke on Escape at desktop (1200×800) and phone width (412×915)', async () => {
+test('DrawingBoardModal asks before discarding a pointer-drawn stroke on Escape at desktop and phone width (412×915)', async () => {
   let app = await session.app();
-  await verifyDrawingDiscardQuestion(app, 'desktop 1200×800', false);
+  await verifyDrawingDiscardQuestion(app, 'desktop', false);
 
   app = await session.restart(['--size', '412x915']);
   await app.waitFor({ objectName: 'mobile-pill' });

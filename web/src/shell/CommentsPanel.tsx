@@ -80,7 +80,9 @@ function revealBlock(pageId: string, block: EditorBlock) {
 export function CommentsPanel() {
   const { t } = useI18n();
   const vaultPath = useAppStore((s) => s.vaultPath);
+  const lockStatus = useAppStore((s) => s.lockStatus);
   const activePage = useAppStore((s) => s.activePage);
+  const activePageEncryption = useAppStore((s) => s.activePageEncryption);
   const commentsData = useAppStore((s) => s.activePageComments);
   const addPageComment = useAppStore((s) => s.addPageComment);
   const resolvePageComment = useAppStore((s) => s.resolvePageComment);
@@ -126,10 +128,27 @@ export function CommentsPanel() {
   const activeFilter =
     commentsBlockFilter && commentsBlockFilter.pageId === activePageId ? commentsBlockFilter : null;
   const filterBlockId = activeFilter?.blockId ?? null;
+  const [shownFilterBlockId, setShownFilterBlockId] = useState<string | null>(filterBlockId);
+
+  const hasEncryptedSpans = Boolean(
+    activePageId &&
+      activePageEncryption &&
+      activePageEncryption.pageId === activePageId &&
+      activePageEncryption.inlineSpans.length > 0,
+  );
+  const hasEncryptedContent = Boolean(activePage?.encrypted || hasEncryptedSpans);
+  const isPageOrSpansLocked = Boolean(
+    (lockStatus.locked && hasEncryptedContent) ||
+      (activePage?.encrypted && activePage.unlocked === false) ||
+      (hasEncryptedSpans && !activePageEncryption?.isUnlocked),
+  );
+  const [wasLocked, setWasLocked] = useState(isPageOrSpansLocked);
 
   if (shownPageKey !== pageDraftKey) {
-    const saved = getPageCommentDraft(vaultPath, activePageId);
+    const saved = isPageOrSpansLocked ? null : getPageCommentDraft(vaultPath, activePageId);
     setShownPageKey(pageDraftKey);
+    setShownFilterBlockId(filterBlockId);
+    setWasLocked(isPageOrSpansLocked);
     setAuthorDraft(saved?.author ?? '');
     setQuoteDraft(saved?.quote ?? '');
     setBodyDraft(saved?.body ?? '');
@@ -138,10 +157,28 @@ export function CommentsPanel() {
     setSelectionTarget(saved?.selectionTarget ?? null);
     setFilterTargetDismissed(saved?.filterTargetDismissed ?? false);
     setDraftRestored(hasNonEmptyCommentDraft(saved));
+  } else {
+    if (shownFilterBlockId !== filterBlockId) {
+      setShownFilterBlockId(filterBlockId);
+      setFilterTargetDismissed(false);
+    }
+    if (isPageOrSpansLocked && !wasLocked) {
+      setWasLocked(true);
+      setAuthorDraft('');
+      setQuoteDraft('');
+      setBodyDraft('');
+      setReplyingToId(null);
+      setReplyBodyDraft('');
+      setSelectionTarget(null);
+      setFilterTargetDismissed(false);
+      setDraftRestored(false);
+    } else if (!isPageOrSpansLocked && wasLocked) {
+      setWasLocked(false);
+    }
   }
 
   useEffect(() => {
-    if (!activePageId) return;
+    if (!activePageId || isPageOrSpansLocked) return;
     setPageCommentDraft(vaultPath, activePageId, {
       author: authorDraft,
       quote: quoteDraft,
@@ -150,10 +187,13 @@ export function CommentsPanel() {
       filterTargetDismissed,
       replyingToId,
       replyBody: replyBodyDraft,
+      hasEncryptedContent,
     });
   }, [
     vaultPath,
     activePageId,
+    isPageOrSpansLocked,
+    hasEncryptedContent,
     authorDraft,
     quoteDraft,
     bodyDraft,
@@ -162,10 +202,6 @@ export function CommentsPanel() {
     replyingToId,
     replyBodyDraft,
   ]);
-
-  useEffect(() => {
-    setFilterTargetDismissed(false);
-  }, [filterBlockId]);
 
   // "Comment on selection": the quote, and the block it was selected in when the outline or
   // Reading mode named one (the source view names none; the block menu's "Comment on block" names
