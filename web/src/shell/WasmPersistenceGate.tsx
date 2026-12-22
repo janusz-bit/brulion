@@ -21,13 +21,16 @@ export interface WasmPersistenceGateProps {
 export function WasmPersistenceGate({ persistence }: WasmPersistenceGateProps) {
   const state = useSyncExternalStore(persistence.subscribe, persistence.getState);
   const generation = state.generation;
+  const isLocked = useAppStore((s) => s.lockStatus.locked);
   useEffect(() => {
     if (generation > 0) {
       void useAppStore.getState().bootstrap();
     }
   }, [generation]);
 
-  if (!state.blocked && !state.saveError) {
+  // Under the lock screen the dialog would be unseen, and still take the focus from the PIN's field
+  // and its keys. It comes after the unlock; nothing is saved by a paused tab meanwhile.
+  if (isLocked || (!state.blocked && !state.saveError)) {
     return null;
   }
   return (

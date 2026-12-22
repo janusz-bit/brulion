@@ -494,8 +494,10 @@ export function AndroidShareSheet({
           {mode === 'review' ? (
             confirmDiscard ? (
               <InlineConfirm
-                prompt={t('androidShareDiscardPrompt')}
-                confirmLabel={t('androidShareDiscardConfirm')}
+                prompt={t('commonDiscardPrompt')}
+                confirmLabel={t('commonDiscard')}
+                cancelLabel={t('commonKeepEditing')}
+                busy={saving}
                 testId="android-share-discard-confirm"
                 onConfirm={onClose}
                 onCancel={() => setConfirmDiscard(false)}

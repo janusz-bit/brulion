@@ -44,6 +44,11 @@ import {
 } from '@/shell/imageActions';
 import { canPlayEmbeddedMedia, embeddedMediaKind } from '@/shell/MediaEmbedTiles';
 import { ImageLightbox } from '@/shell/OfmBlocks';
+import {
+  clearPdfAttachmentAnnotationDraft,
+  getPdfAttachmentAnnotationDraft,
+  setPdfAttachmentAnnotationDraft,
+} from '@/shell/sessionDrafts';
 import { useFocusReturn } from '@/components/overlay/useFocusReturn';
 import { useOverlay } from '@/shell/overlayStack';
 import { InlineConfirm } from './SettingsM7Primitives';
@@ -208,6 +213,8 @@ export function AttachmentsView() {
   const [pdfLoading, setPdfLoading] = useState(false);
   const [annText, setAnnText] = useState('');
   const [annAuthor, setAnnAuthor] = useState('');
+  const [annDraftRestored, setAnnDraftRestored] = useState(false);
+  const [shownAnnPdfKey, setShownAnnPdfKey] = useState('');
   const [annBusy, setAnnBusy] = useState(false);
   const [annFeedback, setAnnFeedback] = useState<{ ok: boolean; message: string } | null>(null);
 
@@ -234,6 +241,17 @@ export function AttachmentsView() {
     () => (selectedId ? attachments.find((a) => a.id === selectedId) ?? null : null),
     [attachments, selectedId],
   );
+
+  const selectedPdfDraftPath = selectedItem?.kind === 'pdf' ? selectedItem.path : '';
+  const currentAnnPdfKey = `${vaultPath}\u0000${selectedPdfDraftPath}`;
+  if (shownAnnPdfKey !== currentAnnPdfKey) {
+    setShownAnnPdfKey(currentAnnPdfKey);
+    const saved = getPdfAttachmentAnnotationDraft(vaultPath, selectedPdfDraftPath);
+    setAnnAuthor(saved?.author ?? '');
+    setAnnText(saved?.text ?? '');
+    setAnnDraftRestored(Boolean(saved && saved.text.trim().length > 0));
+    setAnnFeedback(null);
+  }
 
   const selectedIsMedia = useMemo(
     () => Boolean(selectedItem && isMediaItem(selectedItem)),
@@ -323,7 +341,6 @@ export function AttachmentsView() {
       setPdfZoom(100);
       setPdfPreviewVisible(true);
       setPdfInfo(null);
-      setAnnText('');
       setAnnFeedback(null);
       setMediaInfo(null);
       setMediaFragment('');
@@ -692,6 +709,11 @@ export function AttachmentsView() {
       });
       if (res.ok) {
         setAnnText('');
+        setAnnDraftRestored(false);
+        setPdfAttachmentAnnotationDraft(vaultPath, selectedItem.path, {
+          author: annAuthor,
+          text: '',
+        });
         setAnnFeedback({
           ok: true,
           message: t('pdfAnnotationSaved', { count: res.annotationsCount }),
@@ -1709,6 +1731,31 @@ export function AttachmentsView() {
                                 <h4 className="attachments-tool-form__label">
                                   {t('pdfAddAnnotationHeading')}
                                 </h4>
+                                {annDraftRestored && annText.trim().length > 0 ? (
+                                  <div
+                                    className="capture__draft-bar"
+                                    data-testid="pdf-ann-draft-restored"
+                                  >
+                                    <span>{t('captureDraftRestored')}</span>
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="sm"
+                                      data-testid="pdf-ann-draft-clear"
+                                      onClick={() => {
+                                        setAnnAuthor('');
+                                        setAnnText('');
+                                        setAnnDraftRestored(false);
+                                        clearPdfAttachmentAnnotationDraft(
+                                          vaultPath,
+                                          selectedItem.path,
+                                        );
+                                      }}
+                                    >
+                                      {t('captureDraftClear')}
+                                    </Button>
+                                  </div>
+                                ) : null}
                                 <div className="attachments-tool-form__row">
                                   <div className="attachments-tool-form__field">
                                     <label
@@ -1742,7 +1789,15 @@ export function AttachmentsView() {
                                       className="b-field"
                                       placeholder={t('pdfAnnotationAuthorPlaceholder')}
                                       value={annAuthor}
-                                      onChange={(e) => setAnnAuthor(e.target.value)}
+                                      onChange={(e) => {
+                                        const nextAuthor = e.target.value;
+                                        setAnnAuthor(nextAuthor);
+                                        setPdfAttachmentAnnotationDraft(
+                                          vaultPath,
+                                          selectedItem.path,
+                                          { author: nextAuthor, text: annText },
+                                        );
+                                      }}
                                     />
                                   </div>
                                 </div>
@@ -1760,7 +1815,15 @@ export function AttachmentsView() {
                                     data-testid="pdf-ann-text-input"
                                     placeholder={t('pdfAnnotationTextPlaceholder')}
                                     value={annText}
-                                    onChange={(e) => setAnnText(e.target.value)}
+                                    onChange={(e) => {
+                                      const nextText = e.target.value;
+                                      setAnnText(nextText);
+                                      setPdfAttachmentAnnotationDraft(
+                                        vaultPath,
+                                        selectedItem.path,
+                                        { author: annAuthor, text: nextText },
+                                      );
+                                    }}
                                   />
                                 </div>
                                 <div className="attachments-tool-form__actions">

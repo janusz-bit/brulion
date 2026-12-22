@@ -136,6 +136,18 @@ fn app_lock_gates_sensitive_rpcs_blocks_settings_set_and_rejects_desktop_biometr
         assert_eq!(err.code, "locked", "{method} returned wrong code");
     }
 
+    // The widgets of the home screen can be emptied: what is given for it tells nothing.
+    let widgets: Value = rpc(&mut shell, "widgets.snapshot", json!({ "locked": true }));
+    assert_eq!(widgets["locked"], true);
+    let text = widgets["snapshotJson"].as_str().unwrap();
+    for secret in ["Sekret", "Tajne"] {
+        assert!(!text.contains(secret), "{text}");
+    }
+    let given: Value = serde_json::from_str(text).unwrap();
+    for part in ["tasks", "calendar", "notes"] {
+        assert!(given.get(part).is_none(), "{part}: {text}");
+    }
+
     // Lock-screen bootstrap RPCs remain allowed while locked.
     let status: LockStatus = rpc(&mut shell, "lock.status", json!({}));
     assert!(status.locked);

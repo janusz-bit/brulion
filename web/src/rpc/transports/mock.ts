@@ -1429,6 +1429,21 @@ const JOURNAL_TAB_TITLE: Record<UiLanguage, string> = {
   de: 'Tagebuch',
 };
 
+/**
+ * What a locked shell answers (`is_rpc_allowed_while_locked` in the shell's `shell.rs`), besides
+ * `widgets.snapshot` when its locked form is asked for.
+ */
+const ANSWERED_WHILE_LOCKED: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>([
+  'lock.status',
+  'lock.unlock',
+  'lock.lock',
+  'lock.activity',
+  'app.bootstrap',
+  'theme.getCssVariables',
+  'settings.get',
+  'vault.status',
+]);
+
 export function createMockTransport(options: MockTransportOptions = {}): RpcTransport {
   const listeners = new Set<(event: ShellEvent) => void>();
 
@@ -4546,6 +4561,14 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     // that method's generated result type, then handed back as the generic `RpcResult<M>`.
     const reply = <K extends RpcMethodName>(value: RpcResult<K>): RpcResult<M> =>
       value as unknown as RpcResult<M>;
+    const lockedWidgets =
+      method === 'widgets.snapshot' && (params as RpcParams<'widgets.snapshot'>).locked === true;
+    if (isLocked && !lockedWidgets && !ANSWERED_WHILE_LOCKED.has(method)) {
+      throw new RpcCallError(
+        'Application is locked. Unlock before accessing vault data or changing settings.',
+        'locked',
+      );
+    }
     switch (method) {
       case 'app.bootstrap': {
         const result: RpcResult<'app.bootstrap'> = {

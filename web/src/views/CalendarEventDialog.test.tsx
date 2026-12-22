@@ -598,14 +598,15 @@ describe('CalendarEventDialog hydration and dirty tracking', () => {
     const title = openEdit();
     fireEvent.change(title, { target: { value: 'Nowy tytuł' } });
     fireEvent.click(footerCancel());
-    const ask = within(dialog()).getByRole('alertdialog', { name: 'Discard changes?' });
+    const ask = within(dialog()).getByTestId('calendar-event-discard-confirm');
+    expect(ask).toHaveTextContent('Discard your changes?');
     fireEvent.click(within(ask).getByRole('button', { name: 'Keep editing' }));
     expect(within(dialog()).getByTestId('calendar-edit-title-input')).toHaveValue('Nowy tytuł');
 
     // Typing the original value back makes the form clean again.
     fireEvent.change(title, { target: { value: 'Spotkanie z Żółwiem — Łódź' } });
     fireEvent.click(footerCancel());
-    expect(within(dialog()).queryByRole('alertdialog')).toBeNull();
+    expect(within(dialog()).queryByTestId('calendar-event-discard-confirm')).toBeNull();
     expect(within(dialog()).queryByTestId('calendar-edit-title-input')).toBeNull();
   });
 
@@ -615,7 +616,8 @@ describe('CalendarEventDialog hydration and dirty tracking', () => {
     fireEvent.click(within(dialog()).getByTestId('calendar-edit-allday-switch'));
     fireEvent.click(within(dialog()).getByRole('button', { name: 'Close' }));
     expect(onClose).not.toHaveBeenCalled();
-    const ask = within(dialog()).getByRole('alertdialog', { name: 'Discard changes?' });
+    const ask = within(dialog()).getByTestId('calendar-event-discard-confirm');
+    expect(ask).toHaveTextContent('Discard your changes?');
     fireEvent.click(within(ask).getByRole('button', { name: 'Discard' }));
     expect(within(dialog()).getByTestId('calendar-event-dialog-title')).toHaveTextContent(
       'Spotkanie z Żółwiem — Łódź',
@@ -634,14 +636,14 @@ describe('CalendarEventDialog hydration and dirty tracking', () => {
     openEdit();
     fireEvent.change(field('cal-edit-reminder'), { target: { value: '60' } });
     fireEvent.click(footerCancel());
-    expect(within(dialog()).getByRole('alertdialog')).toBeInTheDocument();
+    expect(within(dialog()).getByTestId('calendar-event-discard-confirm')).toBeInTheDocument();
     fireEvent.click(within(dialog()).getByRole('button', { name: 'Keep editing' }));
     fireEvent.change(field('cal-edit-reminder'), { target: { value: '15' } });
     fireEvent.change(field('cal-edit-invitees'), {
       target: { value: 'zofia@example.org, piotr@example.org' },
     });
     fireEvent.click(footerCancel());
-    expect(within(dialog()).getByRole('alertdialog')).toBeInTheDocument();
+    expect(within(dialog()).getByTestId('calendar-event-discard-confirm')).toBeInTheDocument();
   });
 });
 
