@@ -255,7 +255,7 @@ describe('target size', () => {
     expect(found).toHaveLength(1);
     expect(found[0]).toMatchObject({ objectName: 'small', text: 'Usuń', rule: FINDING_RULES['target-size'] });
     expect(found[0]!.detail).toEqual({ width: 32, height: 32, min: 44 });
-    expect(health.checks.targets).toEqual({ scanned: 2 });
+    expect(health.checks.targets).toEqual({ scanned: 2, truncated: false });
     expect(health.thresholds).toMatchObject({ touchTargetPx: 44, touchTargetSource: 'design-md' });
   });
 
@@ -328,7 +328,7 @@ describe('target size', () => {
     }
     const health = collectLayoutHealth();
     expect(ofKind(health.findings, 'target-size')).toEqual([]);
-    expect(health.checks.targets).toEqual({ scanned: 0 });
+    expect(health.checks.targets).toEqual({ scanned: 0, truncated: false });
   });
 
   it('measures elements that act as controls through their role', () => {
@@ -346,6 +346,32 @@ describe('target size', () => {
     const health = collectLayoutHealth();
     expect(ofKind(health.findings, 'target-size')).toHaveLength(1);
     expect(health.thresholds).toMatchObject({ touchTargetPx: 48, touchTargetSource: 'token' });
+  });
+
+  /** jsdom presses and lays out nothing: the `:active` state and the layout size are given. */
+  function pill(pressed: boolean): void {
+    document.documentElement.setAttribute('data-mobile-shell', 'true');
+    mount(`<button data-testid="pill">Żółw</button>`);
+    const el = document.querySelector<HTMLElement>('[data-testid="pill"]')!;
+    // 44 px high, drawn at 96 % of it.
+    setRect(el, 0, 0, 80, 42.24);
+    Object.defineProperty(el, 'offsetWidth', { value: 80, configurable: true });
+    Object.defineProperty(el, 'offsetHeight', { value: 44, configurable: true });
+    const matches = el.matches.bind(el);
+    vi.spyOn(el, 'matches').mockImplementation((selector: string) =>
+      selector === ':active' ? pressed : matches(selector),
+    );
+  }
+
+  it('judges a pressed control without the press scale', () => {
+    pill(true);
+    expect(ofKind(collectLayoutHealth().findings, 'target-size')).toEqual([]);
+  });
+
+  it('judges a control made small by another transform by what is drawn', () => {
+    pill(false);
+    const found = ofKind(collectLayoutHealth().findings, 'target-size');
+    expect(found.map((f) => f.detail)).toEqual([{ width: 80, height: 42.2, min: 44 }]);
   });
 
   it('passes 44 px exactly and 43.6 px, and fails 43.4 px', () => {
@@ -705,20 +731,99 @@ describe('a control drawn small whose touch area is larger', () => {
     expect(small()).toEqual(['x']);
   });
 
-  it('does not judge a control that something covers: no finger reaches it', () => {
-    phone('<button data-testid="x">×</button><div data-testid="veil"></div>');
+  it("judges a control another control's area covers whole, and that control too", () => {
+    phone('<button data-testid="a">×</button><button data-testid="b">Żółw</button>');
+    setRect(document.querySelector('[data-testid="a"]')!, 100, 100, 20, 20);
+    setRect(document.querySelector('[data-testid="b"]')!, 130, 100, 30, 20);
+    // B's enlarged area lies over all of A.
+    mockHits([['b', 90, 78, 92, 64]]);
+    expect(small()).toEqual(['a', 'b']);
+  });
+
+  it('judges a control another control covers', () => {
+    phone('<button data-testid="x">×</button><button data-testid="y">Żółw</button>');
     setRect(document.querySelector('[data-testid="x"]')!, 100, 100, 20, 20);
-    mockHits([['veil', 0, 0, 360, 800]]);
+    setRect(document.querySelector('[data-testid="y"]')!, 60, 60, 120, 120);
+    mockHits([['y', 60, 60, 120, 120]]);
+    expect(small()).toEqual(['x']);
+  });
+
+  it("judges a control under the phone's pill", () => {
+    phone('<button data-testid="x">×</button><nav data-testid="mobile-pill"></nav>');
+    setRect(document.querySelector('[data-testid="x"]')!, 100, 740, 20, 20);
+    mockHits([['mobile-pill', 0, 700, 360, 100]]);
+    expect(small()).toEqual(['x']);
+  });
+
+  it.each([
+    ['inside the window', '<div role="dialog" data-testid="over"></div>'],
+    ['on the scrim around the window', '<div data-testid="over"><div role="dialog" data-testid="sheet"></div></div>'],
+    ['on the scrim before the window', '<div aria-hidden="true" data-testid="over"></div><aside role="dialog" data-testid="sheet"></aside>'],
+  ])('does not judge a control under an open window: %s', (_where, overlay) => {
+    phone(`<button data-testid="x">×</button>${overlay}`);
+    setRect(document.querySelector('[data-testid="x"]')!, 100, 100, 20, 20);
+    for (const el of document.querySelectorAll('[data-testid="over"], [data-testid="sheet"]')) {
+      setRect(el, 0, 0, 360, 800);
+    }
+    mockHits([['over', 0, 0, 360, 800]]);
     expect(small()).toEqual([]);
   });
 
-  it('does not count a neighbour that something else covers', () => {
-    phone('<button data-testid="x">×</button><button data-testid="y">Żółw</button><div data-testid="veil"></div>');
+  it('judges a control under an enlarged area that spills out of a window', () => {
+    phone('<button data-testid="x">×</button><div role="listbox" data-testid="list"><button data-testid="y">Żółw</button></div>');
     setRect(document.querySelector('[data-testid="x"]')!, 100, 100, 20, 20);
-    setRect(document.querySelector('[data-testid="y"]')!, 125, 88, 60, 44);
+    setRect(document.querySelector('[data-testid="list"]')!, 0, 200, 360, 100);
+    setRect(document.querySelector('[data-testid="y"]')!, 0, 200, 360, 44);
+    mockHits([['y', 0, 80, 360, 164]]);
+    expect(small()).toEqual(['x']);
+  });
+
+  it('tests a wide, low control to the ends of its area, not only in the middle', () => {
+    phone('<button data-testid="x">Żółty staw</button>');
+    setRect(document.querySelector('[data-testid="x"]')!, 20, 100, 200, 20);
+    mockHits([['x', 98, 88, 44, 44]]);
+    expect(small()).toEqual(['x']);
+    mockHits([['x', 20, 88, 200, 44]]);
+    expect(small()).toEqual([]);
+  });
+
+  it('passes an area grown upwards only, from the bottom edge', () => {
+    phone('<button data-testid="x">W trakcie</button>');
+    setRect(document.querySelector('[data-testid="x"]')!, 100, 100, 72, 20);
+    mockHits([['x', 100, 76, 72, 44]]);
+    expect(small()).toEqual([]);
+  });
+
+  it('fails an area grown downwards only', () => {
+    phone('<button data-testid="x">W trakcie</button>');
+    setRect(document.querySelector('[data-testid="x"]')!, 100, 100, 72, 20);
+    mockHits([['x', 100, 100, 72, 44]]);
+    expect(small()).toEqual(['x']);
+  });
+
+  it('stops at its time budget and says that it was cut', () => {
+    phone('<button data-testid="x">×</button>');
+    setRect(document.querySelector('[data-testid="x"]')!, 100, 100, 20, 20);
+    mockHits([]);
+    let clock = 0;
+    const spy = vi.spyOn(performance, 'now').mockImplementation(() => (clock += 10));
+    try {
+      const health = collectLayoutHealth({ budgetMs: 1 });
+      expect(health.checks.targets).toEqual({ scanned: 0, truncated: true });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('does not count a neighbour that an open window covers', () => {
+    phone('<button data-testid="x">×</button><button data-testid="y">Żółw</button><div role="dialog" data-testid="over"></div>');
+    setRect(document.querySelector('[data-testid="x"]')!, 100, 100, 20, 20);
+    // Just below the small one's area, within what it would need itself.
+    setRect(document.querySelector('[data-testid="y"]')!, 90, 134, 60, 8);
+    setRect(document.querySelector('[data-testid="over"]')!, 0, 133, 360, 600);
     mockHits([
       ['x', 88, 88, 44, 44],
-      ['veil', 120, 0, 240, 800],
+      ['over', 0, 133, 360, 600],
     ]);
     expect(small()).toEqual([]);
   });

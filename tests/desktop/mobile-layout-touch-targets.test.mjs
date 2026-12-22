@@ -15,9 +15,10 @@
 //      `web-viewer-bar__input`, `QuickCapture` hint chips, `applock-bg-toggle`, and
 //      `TrayCalendarPopup` checkboxes/rows) report 0 `target-size` findings in `layoutHealth`.
 //   5. The windows no sweep opens (`SURFACES`: PDF preview, an extension's tabs, task filters,
-//      "New folder", start screen, introduction, AI settings and report, Bases' query, the
-//      inspector's stack and comments, image viewer, Luau console) report none either, and a tap
-//      between two one-line blocks edits the nearer one.
+//      "New folder", start screen, introduction, AI settings and report, the query chips of Bases
+//      and Search, the inspector's stack and comments, image viewer, Luau console) report none
+//      either and do not overflow; a tap between two one-line blocks edits the nearer one, and one
+//      under a task state's name edits the task.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -461,6 +462,8 @@ test('phone width 360×800 and 412×915 (PL/EN/DE, dark & light): Calendar 7-day
 const LECTURE_PDF = path.join(import.meta.dirname, '..', 'data', 'pdf', 'wyklad.pdf');
 const PDF_NAME = 'Wykład żółwia.pdf';
 const ONE_LINERS = ['Pierwsza żaba', 'Druga żaba', 'Trzecia żaba'];
+// Long enough for a second line at 412 px: the state name's area must not take its taps.
+const WRAPPED_TASK = 'Umyć akwarium i wymienić w nim całą wodę, zanim żółwie wrócą na noc';
 
 async function seedSurfaces(app) {
   const vault = await app.vault();
@@ -477,7 +480,7 @@ async function seedSurfaces(app) {
   );
   write(
     'Gady.md',
-    `# Gady\n\n- Slajdy: ![[zasoby/${PDF_NAME}]]\n- DOING Umyć akwarium\n- ![żaba](zasoby/żaba.svg)\n- Sąsiedzi: [[Żaby]]\n`,
+    `# Gady\n\n- Slajdy: ![[zasoby/${PDF_NAME}]]\n- DOING ${WRAPPED_TASK}\n- ![żaba](zasoby/żaba.svg)\n- Sąsiedzi: [[Żaby]]\n`,
   );
   write('Żaby.md', `---\ntags: [a, staw]\n---\n${ONE_LINERS.map((line) => `- ${line}`).join('\n')}\n`);
   write('Stawy.md', `- Staw z rzęsą ^staw01\n`);
@@ -485,15 +488,27 @@ async function seedSurfaces(app) {
     '.brulion/comments/20261222-101200-ania-aaaa.md',
     '---\nnote: Stawy.md\nblock: staw01\nauthor: Ania Żółwińska\ncreated: 2026-12-22T10:12:00\n---\nCzy rzęsa zostaje?\n',
   );
+  write(
+    '.brulion/comments/20261222-111500-jan-aaab.md',
+    '---\nnote: Stawy.md\nauthor: Jan\ncreated: 2026-12-22T11:15:00\nreply-to: 20261222-101200-ania-aaaa\n---\nZostaje do wiosny.\n',
+  );
   write('AI/2026-12-22 Żurek.md', '- 🧑 Jak ugotować żurek?\n- 🤖 Potrzebujesz zakwasu i białej kiełbasy.\n');
   write(
     'Miejsca/Lista.base',
     'filters:\n  and:\n    - file.hasTag("podróż")\n    - file.name != "Żadne"\nviews:\n  - type: table\n    name: Tabela\n',
   );
-  await until(async () => {
-    await app.control.call('open', { ref: 'Stawy' });
-    return true;
-  }, 'watcher indexes the seeded surfaces');
+  for (const ref of ['Gady', 'Żaby', 'Stawy', 'AI/2026-12-22 Żurek']) {
+    await until(async () => {
+      await app.control.call('open', { ref });
+      return true;
+    }, `the watcher indexes ${ref}`);
+  }
+  await app.control.call('navigate', { route: 'attachments' });
+  for (const name of [PDF_NAME, 'żaba.svg']) {
+    await app.waitFor({ text: name, exact: true }, 30_000);
+  }
+  await app.control.call('navigate', { route: { view: 'bases', baseId: 'Miejsca/Lista.base' } });
+  await show(app, 'base-query-toggle');
   await app.idle();
 }
 
@@ -619,10 +634,35 @@ const SURFACES = [
     targets: ['base-query-chip-0', 'base-query-add-filter', 'base-query-run'],
   },
   {
+    name: 'query chips of Search',
+    async open(app) {
+      await app.control.call('navigate', { route: 'search' });
+      await show(app, 'search-view');
+      // (The query outlives a restart at the next size.)
+      if (!(await app.exists({ objectName: 'search-filter-chip-1' }))) {
+        await app.click({ type: 'searchbox' });
+        await app.type('tag:staw tag:a');
+        await show(app, 'search-filter-chip-1');
+      }
+    },
+    targets: ['search-filter-chip-remove-0', 'search-filter-chip-remove-1', 'search-add-filter-btn'],
+    // The first chip's "×" must not take the taps on the second chip's edge.
+    async check(app) {
+      const [second] = await app.find({ objectName: 'search-filter-chip-1' });
+      const { x, y, height } = second.geometry;
+      await app.control.call('click', { x: Math.ceil(x), y: Math.round(y + height / 2) });
+      await app.idle();
+      assert.ok(
+        await app.exists({ objectName: 'search-filter-chip-1' }),
+        'a tap on the edge of the second chip removed a filter',
+      );
+    },
+  },
+  {
     name: "inspector's stack",
     async open(app) {
       await app.control.call('open', { ref: 'Gady' });
-      await app.waitFor({ text: 'Umyć akwarium' }, 30_000);
+      await app.waitFor({ text: WRAPPED_TASK }, 30_000);
       // Shift+click on a link puts the page on the inspector's stack; on a phone the inspector
       // is a drawer of its own.
       await app.click({ text: 'Żaby', exact: true, type: 'button' }, { modifiers: 'shift' });
@@ -637,16 +677,24 @@ const SURFACES = [
     name: 'task state badge',
     async open(app) {
       await app.control.call('open', { ref: 'Gady' });
-      await app.waitFor({ text: 'Umyć akwarium' }, 30_000);
+      await app.waitFor({ text: WRAPPED_TASK }, 30_000);
     },
-    targets: [],
-    types: ['button'],
+    targets: [/^task-state-badge-/],
+    // A tap on the second line, under the name, writes in the task.
+    async check(app) {
+      const [badge] = (await app.find({ type: 'button', limit: 200 })).filter((item) =>
+        item.objectName.startsWith('task-state-badge-'),
+      );
+      const { x, y, width, height } = badge.geometry;
+      const edited = await editedByTapAt(app, Math.round(x + width / 2), Math.ceil(y + height + 4));
+      assert.equal(edited, WRAPPED_TASK, 'a tap under the state name does not edit the task');
+    },
   },
   {
     name: 'image viewer',
     async open(app) {
       await app.control.call('open', { ref: 'Gady' });
-      await app.waitFor({ text: 'Umyć akwarium' }, 30_000);
+      await app.waitFor({ text: WRAPPED_TASK }, 30_000);
       const [image] = await until(
         async () => {
           const found = await app.find({ type: 'img', text: 'żaba' });
@@ -705,7 +753,11 @@ const SURFACES = [
       await app.click({ objectName: 'comments-filter-clear' });
       await app.waitFor({ objectName: 'comments-block-filter', gone: true });
     },
-    targets: ['comment-reply-toggle-20261222-101200-ania-aaaa'],
+    targets: [
+      'comment-block-20261222-101200-ania-aaaa',
+      'comment-reply-toggle-20261222-101200-ania-aaaa',
+      'comment-delete-20261222-111500-jan-aaab',
+    ],
   },
 ];
 
@@ -715,13 +767,23 @@ async function targetFindings(app, surface) {
   const collect = async () => {
     await app.idle();
     const { layoutHealth } = await app.state();
+    assert.equal(layoutHealth.overflow, false, JSON.stringify(layoutHealth.overflowing));
+    assert.equal(layoutHealth.checks.targets.truncated, false, 'the target check was cut');
     for (const finding of layoutHealth.findings.filter((f) => f.kind === 'target-size')) {
       const { width, height } = finding.detail;
       found.set(`${finding.objectName} "${finding.text}"`, `${width}×${height}`);
     }
   };
   await collect();
-  for (const objectName of surface.targets) {
+  for (const wanted of surface.targets) {
+    let objectName = wanted;
+    if (wanted instanceof RegExp) {
+      const named = (await app.find({ type: 'button', limit: 200 })).find((item) =>
+        wanted.test(item.objectName),
+      );
+      assert.ok(named, `${wanted} is on the screen`);
+      objectName = named.objectName;
+    }
     // (A scroll with a target brings it into view first; what is not there fails the surface.)
     await app.control.call('scroll', { objectName, dy: 1 });
     const [item] = await app.find({ objectName });
@@ -793,6 +855,7 @@ test('phone width 412×915 and 360×800: the windows no sweep opens have no targ
         for (const finding of await targetFindings(app, surface)) {
           failures.push(`${size} ${surface.name}: ${finding}`);
         }
+        if (surface.check) await surface.check(app);
       } catch (err) {
         failures.push(`${size} ${surface.name}: could not be checked: ${err.message}`);
       }

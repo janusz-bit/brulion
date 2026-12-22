@@ -1327,10 +1327,7 @@ input[type='search']::-webkit-search-decoration {
     .ai-report__preview > summary,
     .sq-chip__x,
     .inspector-stack__clear,
-    .inspector-stack__tag,
-    .task-state-badge,
-    .comment-action-btn,
-    .comment-card__block
+    .inspector-stack__tag
   ) {
   position: relative;
 }
@@ -1345,10 +1342,7 @@ input[type='search']::-webkit-search-decoration {
     .ai-report__preview > summary,
     .sq-chip__x,
     .inspector-stack__clear,
-    .inspector-stack__tag,
-    .task-state-badge,
-    .comment-action-btn,
-    .comment-card__block
+    .inspector-stack__tag
   )::after {
   content: '';
   position: absolute;
@@ -1359,8 +1353,25 @@ input[type='search']::-webkit-search-decoration {
   transform: translate(-50%, -50%);
 }
 
-/* The PDF preview's zoom steps stand side by side: each is as wide as its area. */
+/* A task's state name has the task's own text under it: its area grows upwards and to the sides,
+   and its row has that room above the first line. */
+:root[data-mobile-shell='true'] .task-state-badge {
+  position: relative;
+}
+
+:root[data-mobile-shell='true'] .task-state-badge::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  width: max(100%, var(--brulion-touch-target));
+  height: var(--brulion-touch-target);
+  transform: translateX(-50%);
+}
+
+/* The PDF preview's zoom steps and a view's tabs stand side by side: each is as wide as its area. */
 :root[data-mobile-shell='true'] .pdf-preview-zoom-chip,
+:root[data-mobile-shell='true'] .ext-tabs__btn,
 :root[data-mobile-shell='true'] .ai-model-preset,
 :root[data-mobile-shell='true'] .inspector-stack__tag {
   min-width: var(--brulion-touch-target);
@@ -1394,8 +1405,10 @@ input[type='search']::-webkit-search-decoration {
   min-height: var(--brulion-touch-target);
 }
 
-/* A query's chips scroll sideways, whole; they are not squeezed into each other. */
-:root[data-mobile-shell='true'] .bv-query__chips {
+/* A query's chips (Bases, Search) scroll sideways, whole: neither squeezed into each other nor
+   with one's "×" area over the next. */
+:root[data-mobile-shell='true'] .bv-query__chips,
+:root[data-mobile-shell='true'] .sq-builder {
   gap: var(--brulion-space-2);
 }
 
@@ -1435,9 +1448,17 @@ input[type='search']::-webkit-search-decoration {
   padding-block: 13px;
 }
 
-/* A comment's actions and the block a new one is about, apart from each other and the fields. */
-:root[data-mobile-shell='true'] .comment-card__actions {
-  column-gap: var(--brulion-space-3);
+/* A comment's buttons are 44 px themselves: an area around them would lie over the comment's
+   text, which can be selected, and a reply's over its comment's. */
+:root[data-mobile-shell='true'] .comment-action-btn,
+:root[data-mobile-shell='true'] .comment-card__block {
+  justify-content: center;
+  min-width: var(--brulion-touch-target);
+  min-height: var(--brulion-touch-target);
+}
+
+:root[data-mobile-shell='true'] .comment-card__block {
+  justify-content: flex-start;
 }
 
 :root[data-mobile-shell='true'] .comments-panel__target {
@@ -1449,9 +1470,9 @@ input[type='search']::-webkit-search-decoration {
   min-height: var(--brulion-touch-target);
 }
 
-/* A row with a state's name is tall enough for that name's area to stay inside it. */
+/* The room above a state's name: with half the list's gap, 44 px from the line's bottom. */
 :root[data-mobile-shell='true'] .block-row .block-body:has(.task-state-badge) {
-  padding-block: 7px;
+  padding-top: 15px;
 }
 
 /* A one-line block is written in from anywhere nearer to it than to its neighbour: its text takes
@@ -1464,8 +1485,8 @@ input[type='search']::-webkit-search-decoration {
 :root[data-mobile-shell='true']
   .block-body:has(.task-state-badge)
   .block-content--clickable {
-  margin-block: -10px;
-  padding-block: 10px;
+  margin-block: -18px -6px;
+  padding-block: 18px 6px;
 }
 
 /* The report dialog's parts are a column inside the sheet, so its body scrolls and its buttons
@@ -1483,6 +1504,7 @@ input[type='search']::-webkit-search-decoration {
 
 /* Hide bulky desktop scrollbars on phone / Android WebView */
 :root[data-mobile-shell='true'] .shell-sheet,
+:root[data-mobile-shell='true'] .ai-report__body,
 :root[data-mobile-shell='true'] .mobile-drawer__scroll,
 :root[data-mobile-shell='true'] .filter-row,
 :root[data-mobile-shell='true'] .settings-nav-group__items,
@@ -1491,6 +1513,7 @@ input[type='search']::-webkit-search-decoration {
 }
 
 :root[data-mobile-shell='true'] .shell-sheet::-webkit-scrollbar,
+:root[data-mobile-shell='true'] .ai-report__body::-webkit-scrollbar,
 :root[data-mobile-shell='true'] .mobile-drawer__scroll::-webkit-scrollbar,
 :root[data-mobile-shell='true'] .filter-row::-webkit-scrollbar,
 :root[data-mobile-shell='true'] .settings-nav-group__items::-webkit-scrollbar {

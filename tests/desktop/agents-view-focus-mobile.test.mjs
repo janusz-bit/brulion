@@ -66,6 +66,7 @@ test('desktop 1200×800: + New project thread without a project makes no pseudo-
   if (process.platform !== 'darwin') {
     await app.idle();
     await assertNoProjectThread(app);
+    await app.assertNoJsErrors();
   }
 
   // The dialog is the system's, nothing here can close it: it ends with the app.
