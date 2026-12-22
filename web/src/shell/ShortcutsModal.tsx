@@ -1,5 +1,5 @@
 import { Keyboard, Search, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button, Kbd, Modal } from '@/components';
 import type { TranslationKey } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
@@ -110,11 +110,11 @@ export function ShortcutsModal() {
     return map;
   }, [hotkeys]);
 
-  useEffect(() => {
+  // Before the window can take a key, or what was typed since it appeared would be lost.
+  useLayoutEffect(() => {
     if (!open) return;
     setQuery('');
-    const rafId = requestAnimationFrame(() => filterInputRef.current?.focus());
-    return () => cancelAnimationFrame(rafId);
+    filterInputRef.current?.focus();
   }, [open]);
 
   const resolvedCategories = useMemo(

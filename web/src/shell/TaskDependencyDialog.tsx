@@ -1,5 +1,5 @@
 import { Check, Lock, Plus, Search, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Button, Chip, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { renderTaskStateGlyph, type TaskStateValue } from './TaskStatusMenu';
@@ -67,11 +67,12 @@ export function TaskDependencyDialog({
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
+  // Before the dialog can take a key, or what was typed since it appeared would be lost.
+  useLayoutEffect(() => {
     if (!open) return;
     setQuery('');
     setActiveIndex(0);
-    window.requestAnimationFrame(() => inputRef.current?.focus());
+    inputRef.current?.focus();
   }, [open, subjectBlockId]);
 
   const currentBlockers = useMemo(() => {
