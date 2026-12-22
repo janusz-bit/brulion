@@ -31,7 +31,7 @@ Read before changing code:
   content, desktop/Android vault jail, E2EE & secrets, IPC remote control, MCP/ACP & preview
   isolation, Luau/WASM sandboxes), assumptions, and known open security hardening items.
 * `docs/TAURI.md` — the Tauri v2 desktop and Android shell (`src-tauri/`), native commands, the
-  `brulion-android` Kotlin plugin, and the 226-method typed JSON-RPC & `ShellEvent` contract served
+  `brulion-android` Kotlin plugin, and the 228-method typed JSON-RPC & `ShellEvent` contract served
   by `brulion-app-shell` (its TypeScript generated from the Rust types).
 * `docs/CLI.md` — `brulion-cli`, the MCP server, webhooks, and the live app remote-control
   protocol for scripts and AI agents.
@@ -94,7 +94,7 @@ work it covers:
   * `rust/crates/brulion-*` — UI-free core crates (Markdown, dates, calc, vault, index, search,
     sync, reminders, encryption, drawing, canvas, Luau extensions, import/export, publishing,
     Web Clipper, MCP/ACP), application-layer crates (`brulion-app-*`), `brulion-app-shell` (the
-    shared 226-method typed JSON-RPC & `ShellEvent` engine), and `brulion-cli` (standalone CLI
+    shared 228-method typed JSON-RPC & `ShellEvent` engine), and `brulion-cli` (standalone CLI
     binary `brulion-cli-rs`, installed as `brulion-cli` in Nix and releases).
   * `rust/crates/atrament-*` — superseded GPU UI crates kept in their separate `rust/atrament`
     workspace as a record (`docs/DECISIONS.md`).

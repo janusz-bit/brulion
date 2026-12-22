@@ -10005,6 +10005,32 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         return reply<'writing.diff'>({ changes });
       }
 
+      case 'writing.request': {
+        // The mock has no prompt builder (it lives in Rust, `brulion-writing`): it names the
+        // one problem a request can have and hands the text on, so nothing here looks like a
+        // model's work.
+        const p = params as RpcParams<'writing.request'>;
+        return reply<'writing.request'>({
+          problem: (p.text ?? '').trim() ? '' : 'there is no text to work on',
+          system: 'mock transport: no writing prompt',
+          message: p.text ?? '',
+          maxTokens: 1000,
+          effort: 'low',
+        });
+      }
+
+      case 'writing.finish': {
+        const p = params as RpcParams<'writing.finish'>;
+        const result = (p.answer ?? '').trim();
+        const text = p.text ?? '';
+        return reply<'writing.finish'>({
+          problem: '',
+          result,
+          replacement: p.action === 'continue' && result ? `${text} ${result}` : result || text,
+          diff: result ? [{ kind: 'added', text: result }] : [],
+        });
+      }
+
       case 'editor.blockRefs': {
         const p = (params ?? {}) as RpcParams<'editor.blockRefs'>;
         const q = (p.query ?? '').trim().toLowerCase();
