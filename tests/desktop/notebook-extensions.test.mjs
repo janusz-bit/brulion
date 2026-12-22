@@ -279,6 +279,23 @@ test('brulion.ai answers through the provider of Settings, and the app goes on m
   await app.assertNoJsErrors();
 });
 
+test('after a restart they are there without a visit to the Extensions page', async () => {
+  const app = await session.restart();
+  await until(
+    async () => {
+      const { commands } = await app.control.call('commands');
+      return commands.some((command) => command.id === `ext.${ID}.pozdrow`) ? true : null;
+    },
+    "the VM runs the page's code",
+    30_000,
+  );
+  const offered = await paletteFor(app, 'pozdrów żółwia');
+  assert.equal(from(offered, 'Żółw').length, 1, JSON.stringify(offered));
+  await app.click({ text: 'Pozdrów żółwia', type: 'option' });
+  await toastWith(app, 'Podmienione');
+  await app.assertNoJsErrors();
+});
+
 test('a page changed since its approval offers nothing until it is approved again', async () => {
   const app = await session.app();
   await writeExtension(app, 'Po zmianie');

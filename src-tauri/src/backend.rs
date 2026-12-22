@@ -1483,7 +1483,8 @@ impl AppBackend {
             "theme.setAppearance" | "theme.resetLook" => {
                 self.sync_and_persist_settings();
             }
-            "extensions.toggle" => {
+            // ("Run this version" approves and switches on: `enable`.)
+            "extensions.toggle" | "extensions.approveVersion" => {
                 self.persisted.extension_enabled = self.shell.extension_enabled_snapshot();
                 self.persist_state();
             }
@@ -5567,6 +5568,47 @@ mod tests {
             .unwrap();
             assert!(checked.marks.is_empty());
         }
+    }
+
+    #[test]
+    fn run_this_version_persists_the_switch_across_backend_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let state_path = dir.path().join("shell-state.json");
+        let vault_dir = dir.path().join("vault");
+        std::fs::create_dir_all(&vault_dir).unwrap();
+        std::fs::write(
+            vault_dir.join("Żółw.md"),
+            "---\ntags: [extension]\n---\n\n```luau\nprint('żółw')\n```\n",
+        )
+        .unwrap();
+        let id = "page:Żółw.md";
+        {
+            let mut backend =
+                AppBackend::with_paths(Some(state_path.clone()), Some(vault_dir.clone()), None);
+            let hash = backend
+                .dispatch("extensions.approvalReview", json!({ "id": id }))
+                .unwrap()["hash"]
+                .clone();
+            let approved = backend
+                .dispatch(
+                    "extensions.approveVersion",
+                    json!({ "id": id, "expectedHash": hash, "enable": true }),
+                )
+                .unwrap();
+            assert_eq!(approved["outcome"], "ok", "{approved}");
+        }
+        let mut restarted = AppBackend::with_paths(Some(state_path), Some(vault_dir), None);
+        let listed = restarted.dispatch("extensions.list", json!({})).unwrap();
+        let ext = listed["extensions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["id"] == id)
+            .expect("the extension is listed");
+        assert_eq!(
+            (&ext["enabled"], &ext["trusted"]),
+            (&json!(true), &json!(true))
+        );
     }
 
     #[test]
