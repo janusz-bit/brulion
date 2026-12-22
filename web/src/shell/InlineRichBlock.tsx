@@ -288,12 +288,21 @@ export function detectInlineRichBlock(
   if (trimmed.includes('\n') && trimmed.startsWith('|')) {
     const fallback = parseMarkdownTableFallback(trimmed, occurrenceIndex);
     if (fallback) {
+      const alike = (richBlocks?.tables ?? []).filter(
+        (tbl) =>
+          tbl.headers.length === fallback.headers.length &&
+          tbl.headers.every((h, idx) => h.trim() === fallback.headers[idx]?.trim()),
+      );
+      // Of tables with the same header, this block's: the one at its place, else the one with
+      // its rows (a table outside the outline's blocks moves the places).
+      const cells = JSON.stringify(fallback.rows);
+      const withRows = alike.filter((tbl) => JSON.stringify(tbl.rows) === cells);
       const matched =
-        richBlocks?.tables.find(
-          (tbl) =>
-            tbl.headers.length === fallback.headers.length &&
-            tbl.headers.every((h, idx) => h.trim() === fallback.headers[idx]?.trim()),
-        ) ?? fallback;
+        withRows.find((tbl) => tbl.index === occurrenceIndex) ??
+        withRows[0] ??
+        alike.find((tbl) => tbl.index === occurrenceIndex) ??
+        alike[0] ??
+        fallback;
       return {
         kind: 'table',
         body: trimmed,

@@ -27,7 +27,7 @@ import {
 } from 'react';
 import { Chip, Popover, useLongPress } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { RichTableBlock, TableOp } from '@/rpc';
+import { normalizeRpcError, type RichTableBlock, type TableOp } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { InlineMarkdown } from './InlineMarkdown';
 import {
@@ -37,6 +37,7 @@ import {
   isPointerDragActive,
   keepsSystemContextMenu,
 } from './itemContextMenu';
+import { useSayNotSaved, useTypedField, type Typed } from './typedField';
 
 export interface InteractiveTableBlockProps {
   table: RichTableBlock;
@@ -47,6 +48,33 @@ export interface InteractiveTableBlockProps {
   onEscapeTable?: () => void;
   /** Opens a `[[wikilink]]` in a cell; defaults to opening the linked page from the tree. */
   onOpenLink?: (title: string) => void;
+}
+
+/** A cell, and the table it was seen in. */
+interface CellPlace {
+  row: number;
+  col: number;
+  table: RichTableBlock;
+}
+
+const cellText = ({ row, col, table }: CellPlace): string => table.rows[row]?.[col] ?? '';
+
+/**
+ * Whether `seen`'s row is still at its place in `table`: as many rows, and no cell of the row but
+ * the seen one reads otherwise.
+ */
+function isRowStillThere(seen: CellPlace, table: RichTableBlock): boolean {
+  if (table === seen.table) return true;
+  const before = seen.table.rows[seen.row];
+  const now = table.rows[seen.row];
+  return (
+    before !== undefined &&
+    now !== undefined &&
+    table.rows.length === seen.table.rows.length &&
+    table.headers.join('\n') === seen.table.headers.join('\n') &&
+    before.length === now.length &&
+    before.every((text, col) => col === seen.col || text === now[col])
+  );
 }
 
 function colIndexToLetter(index: number): string {
@@ -87,7 +115,6 @@ export function InteractiveTableBlock({
 
   const [selectedCell, setSelectedCell] = useState<{ row: number; col: number } | null>(null);
   const [editing, setEditing] = useState(false);
-  const [cellDraft, setCellDraft] = useState('');
   const [sortState, setSortState] = useState<{ col: number; asc: boolean } | null>(null);
   const [filters, setFilters] = useState<Record<number, string>>({});
   const [openColMenu, setOpenColMenu] = useState<number | null>(null);
@@ -98,6 +125,56 @@ export function InteractiveTableBlock({
   });
   const [dragRowIdx, setDragRowIdx] = useState<number | null>(null);
   const [dropRowIdx, setDropRowIdx] = useState<number | null>(null);
+
+  // The table as last rendered, for what goes on after an answer of the shell.
+  const tableRef = useRef(table);
+  tableRef.current = table;
+
+  // The cell whose field has the focus, in the table as it was when the field got it. A field
+  // nothing is typed into follows its cell; when the row is not at its place any more, the field
+  // keeps showing what it was opened on, so a key pressed then still belongs to that row.
+  const [openedCell, setOpenedCell] = useState<CellPlace | null>(null);
+  let shownCell: CellPlace | null = selectedCell && { ...selectedCell, table };
+  if (
+    shownCell &&
+    openedCell?.row === shownCell.row &&
+    openedCell.col === shownCell.col &&
+    !isRowStillThere(openedCell, table)
+  ) {
+    shownCell = openedCell;
+  }
+
+  const sayNotSaved = useSayNotSaved();
+  const saveCell = async ({ text, base }: Typed<CellPlace & { pageId: string }>) => {
+    if (text === cellText(base)) return;
+    try {
+      const { headers, rows, index } = base.table;
+      const res = await mutateTable(base.pageId, index, {
+        type: 'setCell',
+        row: base.row,
+        col: base.col,
+        value: text,
+        base: { headers, rows },
+      });
+      if (res?.draftKeptBeside) {
+        pushToast({
+          id: 'table-draft-kept-beside',
+          message: t('tableDraftKeptBesideToast'),
+          tone: 'warning',
+          durationMs: 0,
+        });
+      }
+    } catch (err) {
+      sayNotSaved(err, text);
+    }
+  };
+  const { typed, type, take } = useTypedField(saveCell, pageId);
+  const typedHere =
+    typed && typed.base.row === selectedCell?.row && typed.base.col === selectedCell.col;
+  const cellDraft = typedHere ? typed.text : shownCell ? cellText(shownCell) : '';
+  const typeInCell = (text: string, cell: CellPlace | null = shownCell) => {
+    if (cell && pageId) type(text, { ...cell, pageId });
+  };
 
   const cellInputRef = useRef<HTMLInputElement>(null);
   const cellRefs = useRef<Map<string, HTMLTableCellElement>>(new Map());
@@ -178,19 +255,22 @@ export function InteractiveTableBlock({
 
   const runOp = async (op: TableOp) => {
     if (!pageId || readOnly) return;
-    await mutateTable(pageId, table.index, op);
-  };
-
-  const rawValueAt = (origRow: number, col: number): string => {
-    if (origRow === -1) return table.headers[col] ?? '';
-    return table.rows[origRow]?.[col] ?? '';
+    try {
+      await mutateTable(pageId, tableRef.current.index, op);
+    } catch (err) {
+      pushToast({
+        id: `itable-change-failed-${Date.now()}`,
+        message: t('tableChangeFailedToast', { error: normalizeRpcError(err).message }),
+        tone: 'danger',
+      });
+    }
   };
 
   const selectAndFocusCell = (origRow: number, col: number, startEdit = false) => {
     const clampedCol = Math.max(0, Math.min(colCount - 1, col));
-    const clampedRow = Math.max(0, Math.min(Math.max(rowCount - 1, 0), origRow));
+    const lastRow = Math.max(tableRef.current.rows.length - 1, 0);
+    const clampedRow = Math.max(0, Math.min(lastRow, origRow));
     setSelectedCell({ row: clampedRow, col: clampedCol });
-    setCellDraft(rawValueAt(clampedRow, clampedCol));
     setEditing(startEdit && canEdit);
     if (!startEdit) {
       requestAnimationFrame(() => {
@@ -199,22 +279,11 @@ export function InteractiveTableBlock({
     }
   };
 
-  const commitCurrentCell = async (valueOverride?: string) => {
-    if (!selectedCell || !canEdit) {
-      setEditing(false);
-      return;
-    }
-    const nextVal = valueOverride ?? cellDraft;
-    const prevVal = rawValueAt(selectedCell.row, selectedCell.col);
+  const commitCurrentCell = async () => {
     setEditing(false);
-    if (nextVal !== prevVal) {
-      await runOp({
-        type: 'setCell',
-        row: selectedCell.row,
-        col: selectedCell.col,
-        value: nextVal,
-      });
-    }
+    setOpenedCell(null);
+    const taken = take();
+    if (taken) await saveCell(taken);
   };
 
   const moveNextCell = async (reverse = false) => {
@@ -222,9 +291,7 @@ export function InteractiveTableBlock({
       if (rowCount > 0) selectAndFocusCell(0, 0, canEdit);
       return;
     }
-    if (editing) {
-      await commitCurrentCell();
-    }
+    await commitCurrentCell();
     const displayIdx = displayRows.findIndex((d) => d.origIdx === selectedCell.row);
     const curDisplay = displayIdx >= 0 ? displayIdx : 0;
     if (!reverse) {
@@ -234,7 +301,7 @@ export function InteractiveTableBlock({
         selectAndFocusCell(displayRows[curDisplay + 1]!.origIdx, 0, canEdit);
       } else if (canEdit) {
         await runOp({ type: 'addRow' });
-        selectAndFocusCell(rowCount, 0, true);
+        selectAndFocusCell(tableRef.current.rows.length - 1, 0, true);
       }
     } else if (selectedCell.col > 0) {
       selectAndFocusCell(selectedCell.row, selectedCell.col - 1, canEdit);
@@ -331,7 +398,6 @@ export function InteractiveTableBlock({
       void moveNextCell(event.shiftKey);
     } else if ((event.key === 'Enter' || event.key === 'F2') && canEdit) {
       event.preventDefault();
-      setCellDraft(rawValueAt(origRow, col));
       setEditing(true);
     } else if (event.key === 'Escape') {
       event.preventDefault();
@@ -345,7 +411,7 @@ export function InteractiveTableBlock({
       !event.altKey
     ) {
       event.preventDefault();
-      setCellDraft(event.key);
+      typeInCell(event.key, { row: origRow, col, table });
       setEditing(true);
     }
   };
@@ -369,7 +435,7 @@ export function InteractiveTableBlock({
           selectAndFocusCell(displayRows[displayIdx + 1]!.origIdx, col, false);
         } else if (canEdit) {
           await runOp({ type: 'addRow' });
-          selectAndFocusCell(rowCount, col, true);
+          selectAndFocusCell(tableRef.current.rows.length - 1, col, true);
         }
       });
     } else if (event.key === 'Tab') {
@@ -377,7 +443,8 @@ export function InteractiveTableBlock({
       void moveNextCell(event.shiftKey);
     } else if (event.key === 'Escape') {
       event.preventDefault();
-      setCellDraft(rawValueAt(origRow, col));
+      take();
+      setOpenedCell(null);
       setEditing(false);
       requestAnimationFrame(() => cellRefs.current.get(`${origRow}:${col}`)?.focus());
     }
@@ -797,7 +864,8 @@ export function InteractiveTableBlock({
             placeholder={t('itableFormulaPlaceholder')}
             readOnly={!canEdit}
             value={cellDraft}
-            onChange={(e) => setCellDraft(e.target.value)}
+            onFocus={() => setOpenedCell({ ...selectedCell, table })}
+            onChange={(e) => typeInCell(e.target.value)}
             onBlur={() => void commitCurrentCell()}
             onKeyDown={(e) => {
               // An IME composition owns its keys (see handleCellInputKeyDown).
@@ -805,9 +873,11 @@ export function InteractiveTableBlock({
               if (e.key === 'Enter') {
                 e.preventDefault();
                 void commitCurrentCell();
+                // The field keeps the focus: it is open on the same cell again.
+                setOpenedCell({ ...selectedCell, table });
               } else if (e.key === 'Escape') {
                 e.preventDefault();
-                setCellDraft(rawValueAt(selectedCell.row, selectedCell.col));
+                take();
               }
             }}
           />
@@ -982,10 +1052,7 @@ export function InteractiveTableBlock({
                           }
                         }}
                         onFocus={() => {
-                          if (!isSelected) {
-                            setSelectedCell({ row: origRow, col: cIdx });
-                            setCellDraft(rawText);
-                          }
+                          if (!isSelected) setSelectedCell({ row: origRow, col: cIdx });
                         }}
                         onKeyDown={(e) => handleCellKeyDown(e, dIdx, origRow, cIdx)}
                       >
@@ -1003,7 +1070,8 @@ export function InteractiveTableBlock({
                               column: cIdx + 1,
                             })}
                             value={cellDraft}
-                            onChange={(e) => setCellDraft(e.target.value)}
+                            onFocus={() => setOpenedCell({ row: origRow, col: cIdx, table })}
+                            onChange={(e) => typeInCell(e.target.value)}
                             onBlur={() => void commitCurrentCell()}
                             onKeyDown={(e) => handleCellInputKeyDown(e, dIdx, origRow, cIdx)}
                           />

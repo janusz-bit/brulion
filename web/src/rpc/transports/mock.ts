@@ -10238,6 +10238,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         }
         const op = p.op;
         if (op.type === 'setCell') {
+          // (Tables of the mock change by its own calls only: `op.base` is never out of date.)
           if (op.row < 0) header[op.col] = op.value;
           else if (rows[op.row]) rows[op.row]![op.col] = op.value;
         } else if (op.type === 'addRow') {

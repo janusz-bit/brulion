@@ -1296,8 +1296,15 @@ export interface AppState {
   renamePage: (pageId: string, title: string) => Promise<void>;
   movePage: (pageId: string, folderId: string) => Promise<PageDetail | null>;
   togglePageFavorite: (pageId: string) => Promise<void>;
-  setPageProperty: (pageId: string, key: string, value: string, valueType?: string) => Promise<void>;
-  deletePageProperty: (pageId: string, key: string) => Promise<void>;
+  /** `baseValue`: the value the change was made from; another one in the note is a `conflict`. */
+  setPageProperty: (
+    pageId: string,
+    key: string,
+    value: string,
+    valueType?: string,
+    baseValue?: string,
+  ) => Promise<void>;
+  deletePageProperty: (pageId: string, key: string, baseValue?: string) => Promise<void>;
   /**
    * Writes the page whole. With `options.baseContent` (the note's text `content` was made from)
    * the write is compare-and-swap: when the note no longer reads as that, nothing is written and
@@ -1773,6 +1780,7 @@ export interface AppState {
    * when the shell cannot be asked or fails, so the editor can say it kept the plain text.
    */
   pasteHtml: (html: string, text: string) => Promise<EditorPasteHtmlResult>;
+  /** Rejects when nothing was written, with the reason. */
   mutateTable: (
     pageId: string,
     tableIndex: number,
@@ -5140,7 +5148,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().refreshCoreData();
   },
 
-  setPageProperty: async (pageId, key, value, valueType) => {
+  setPageProperty: async (pageId, key, value, valueType, baseValue) => {
     const { client } = get();
     if (!client) return;
     const res = await client.call('page.setProperty', {
@@ -5148,6 +5156,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       key,
       value,
       ...(valueType ? { valueType } : {}),
+      ...(baseValue !== undefined ? { baseValue } : {}),
     });
     set((state) => ({
       activePage:
@@ -5162,10 +5171,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().refreshCoreData();
   },
 
-  deletePageProperty: async (pageId, key) => {
+  deletePageProperty: async (pageId, key, baseValue) => {
     const { client } = get();
     if (!client) return;
-    const res = await client.call('page.deleteProperty', { pageId, key });
+    const res = await client.call('page.deleteProperty', {
+      pageId,
+      key,
+      ...(baseValue !== undefined ? { baseValue } : {}),
+    });
     set((state) => ({
       activePage:
         state.activePage && state.activePage.id === pageId
@@ -10020,17 +10033,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   mutateTable: async (pageId, tableIndex, op) => {
     const { client } = get();
     if (!client) return null;
-    try {
-      const res = await client.call('table.mutate', { pageId, tableIndex, op });
-      set((s) => ({
-        activePage: s.activePage?.id === pageId ? res.page : s.activePage,
-        activePageRichBlocks: s.activePage?.id === pageId ? res.richBlocks : s.activePageRichBlocks,
-      }));
-      void get().refreshCoreData();
-      return res;
-    } catch {
-      return null;
-    }
+    const res = await client.call('table.mutate', { pageId, tableIndex, op });
+    set((s) => ({
+      activePage: s.activePage?.id === pageId ? res.page : s.activePage,
+      activePageRichBlocks: s.activePage?.id === pageId ? res.richBlocks : s.activePageRichBlocks,
+    }));
+    void get().refreshCoreData();
+    return res;
   },
 
   exportTableCsv: async (pageId, tableIndex, separator) => {

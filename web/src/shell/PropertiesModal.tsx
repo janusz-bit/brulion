@@ -2,8 +2,9 @@ import { Edit2, ListFilter, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Badge, Button, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { VaultPropertySummaryDto } from '@/rpc';
+import { rpcConflictOf, type PageDetail, type VaultPropertySummaryDto } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { mergeSourceDraft } from '@/views/PageView';
 import {
   FrontmatterEditor,
   PropertiesFrontmatterToggle,
@@ -111,6 +112,26 @@ export function PropertiesModal({ open, onClose }: PropertiesModalProps) {
     }
   };
 
+  /** Saves the note with its new front matter; one changed meanwhile keeps both changes. */
+  const handleApplyFrontmatter = async (page: PageDetail, next: string, base: string) => {
+    try {
+      await savePageContent(page.id, next, page.title, { baseContent: base });
+    } catch (err) {
+      const conflict = rpcConflictOf(err);
+      if (!conflict) throw err;
+      const merged = mergeSourceDraft(base, next, conflict.currentContent);
+      await savePageContent(page.id, merged.text, page.title, {
+        baseContent: conflict.currentContent,
+      });
+      pushToast({
+        id: 'source-draft-merged',
+        message: t(merged.keptBoth ? 'sourceDraftKeptBesideToast' : 'sourceDraftMergedToast'),
+        tone: merged.keptBoth ? 'warning' : undefined,
+        durationMs: merged.keptBoth ? 0 : undefined,
+      });
+    }
+  };
+
   const visible = items.filter((it) =>
     filter.trim() ? it.key.toLowerCase().includes(filter.trim().toLowerCase()) : true,
   );
@@ -140,9 +161,10 @@ export function PropertiesModal({ open, onClose }: PropertiesModalProps) {
 
         {activePage && displayMode === 'frontmatter' ? (
           <FrontmatterEditor
+            key={activePage.id}
             content={activePage.content}
-            onApplyContent={async (nextContent) => {
-              await savePageContent(activePage.id, nextContent, activePage.title);
+            onApplyContent={async (nextContent, baseContent) => {
+              await handleApplyFrontmatter(activePage, nextContent, baseContent);
               await refresh();
             }}
           />
@@ -150,11 +172,11 @@ export function PropertiesModal({ open, onClose }: PropertiesModalProps) {
           <div className="tp-list">
             {activePage.properties.map((prop) => (
               <TypedPropertyRow
-                key={prop.key}
+                key={`${activePage.id}:${prop.key}`}
                 property={prop}
                 vaultTags={tags}
                 vaultPages={allVaultPages}
-                onSave={(k, val, kind) => setPageProperty(activePage.id, k, val, kind)}
+                onSave={(k, val, kind, base) => setPageProperty(activePage.id, k, val, kind, base)}
                 onDelete={(k) => deletePageProperty(activePage.id, k)}
               />
             ))}

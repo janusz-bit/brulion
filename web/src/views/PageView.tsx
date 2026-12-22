@@ -143,6 +143,7 @@ import {
   TransclusionCard,
 } from '@/shell/RichPageBlocks';
 import { SlidesModal } from '@/shell/SlidesModal';
+import { useTypedField, type Typed } from '@/shell/typedField';
 import { countFullDocumentWords } from '@/shell/StatusBar';
 import { TableEditorModal } from '@/shell/TableEditorModal';
 import {
@@ -930,9 +931,8 @@ export function PageView({
   const tRef = useRef(t);
   tRef.current = t;
 
-  const [titleDraft, setTitleDraft] = useState(page?.title ?? '');
-  // The title being renamed to (Enter and the blur that follows it are one rename, not two).
-  const titleRenameInFlightRef = useRef<string | null>(null);
+  // A title on its way to the shell, shown until the page carries it.
+  const [titleSent, setTitleSent] = useState<{ pageId: string; title: string } | null>(null);
   const [sourceDraft, setSourceDraft] = useState(page?.content ?? '');
   const [sourceSelection, setSourceSelection] = useState<{ start: number; end: number } | null>(
     null,
@@ -1249,10 +1249,6 @@ export function PageView({
   }, []);
 
   useEffect(() => {
-    setTitleDraft(page?.title ?? '');
-  }, [page?.id, page?.title]);
-
-  useEffect(() => {
     setDesktopMoreOpen(false);
   }, [page?.id]);
 
@@ -1324,7 +1320,9 @@ export function PageView({
     });
   }, [page, activePageStats, editorView, sourceDraft, t, tp]);
 
-  useEffect(() => {
+  // Both in the layout phase: the text field shows another page's (or an outside change's) text
+  // before any key can be typed into it. The flush of the page left comes first, as a clean-up.
+  useLayoutEffect(() => {
     const activePageId = page?.id ?? null;
     return () => {
       cancelSourceDebounce();
@@ -1344,7 +1342,7 @@ export function PageView({
     };
   }, [page?.id, cancelSourceDebounce, persistSourceContent]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const nextPageId = page?.id ?? null;
     const nextContent = page?.content ?? '';
     const session = sourceSessionRef.current;
@@ -1380,6 +1378,38 @@ export function PageView({
       session.savedContent = nextContent;
     }
   }, [page?.id, page?.content]);
+
+  // Renames the page the title was typed for, also after another page is shown.
+  const renameTo = async ({ text, base }: Typed<{ pageId: string; title: string }>) => {
+    // A page cannot be nameless: an emptied title goes back to the one it had.
+    const title = text.trim();
+    if (!title || title === base.title) return;
+    const sent = { pageId: base.pageId, title };
+    setTitleSent(sent);
+    try {
+      const session = sourceSessionRef.current;
+      if (session.pageId === base.pageId && editorView === 'source') {
+        await flushSourceSave({ markSaved: false }).catch(() => undefined);
+      } else {
+        // The text of a page just left is on its way under the name the page still has.
+        await saveQueueRef.current;
+      }
+      await renamePage(base.pageId, title);
+    } catch (err) {
+      // The page keeps its name: the field shows it again, and why.
+      pushToast({
+        id: `page-rename-failed-${Date.now()}`,
+        message: t('pageRenameFailed', {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+        tone: 'danger',
+      });
+    } finally {
+      setTitleSent((cur) => (cur === sent ? null : cur));
+    }
+  };
+  // Below the clean-up that saves the Source draft of a page left: that save goes first.
+  const { typed: typedTitle, type: typeTitle, take: takeTitle } = useTypedField(renameTo, page?.id);
 
   useEffect(() => {
     if (!page?.id || editorView !== 'source') {
@@ -1751,8 +1781,21 @@ export function PageView({
     return null;
   }
 
+  /**
+   * `madeFrom`: the text the new one was made from, the one shown when this function was made. An
+   * answer that comes later (Vim, an upload) may find that the note was changed outside meanwhile
+   * and the session moved on: the save then still sends the text it was made from as its base.
+   */
+  const baseSourceDraftOn = (madeFrom: string) => {
+    const session = sourceSessionRef.current;
+    if (session.pageId === page.id && !session.dirty && session.inFlightCount === 0) {
+      session.savedContent = madeFrom;
+    }
+  };
+
   const updateSourceDraft = (nextValue: string) => {
     const session = sourceSessionRef.current;
+    baseSourceDraftOn(sourceDraft);
     session.draft = nextValue;
     session.dirty =
       nextValue !== session.savedContent ||
@@ -1763,9 +1806,10 @@ export function PageView({
     }
   };
 
-  const applyAndSaveSource = async (nextValue: string) => {
+  const applyAndSaveSource = async (nextValue: string, madeFrom: string = sourceDraft) => {
     cancelSourceDebounce();
     const session = sourceSessionRef.current;
+    baseSourceDraftOn(madeFrom);
     session.draft = nextValue;
     session.dirty = true;
     setSourceDraft(nextValue);
@@ -1829,7 +1873,7 @@ export function PageView({
     );
 
     try {
-      await applyAndSaveSource(nextText);
+      await applyAndSaveSource(nextText, currentDraft);
     } catch (err) {
       pushToast({
         id: `page-img-save-err-${Date.now()}`,
@@ -1959,38 +2003,10 @@ export function PageView({
     });
   };
 
+  const shownTitle = titleSent?.pageId === page.id ? titleSent.title : page.title;
   const commitTitle = () => {
-    const trimmed = titleDraft.trim();
-    if (!trimmed) {
-      // A page cannot be nameless: an emptied title goes back to the one it had.
-      setTitleDraft(page.title);
-      return;
-    }
-    if (trimmed === page.title || titleRenameInFlightRef.current === trimmed) return;
-    titleRenameInFlightRef.current = trimmed;
-    const targetPageId = page.id;
-    const previousTitle = page.title;
-    const session = sourceSessionRef.current;
-    const flushFirst =
-      editorView === 'source' && (session.dirty || session.inFlightCount > 0)
-        ? flushSourceSave({ markSaved: false }).catch(() => undefined)
-        : Promise.resolve();
-    void flushFirst
-      .then(() => renamePage(targetPageId, trimmed))
-      .catch((err: unknown) => {
-        // The page keeps its name: the field shows it again, and why.
-        if (mountedRef.current) setTitleDraft(previousTitle);
-        pushToast({
-          id: `page-rename-failed-${Date.now()}`,
-          message: t('pageRenameFailed', {
-            error: err instanceof Error ? err.message : String(err),
-          }),
-          tone: 'danger',
-        });
-      })
-      .finally(() => {
-        if (titleRenameInFlightRef.current === trimmed) titleRenameInFlightRef.current = null;
-      });
+    const taken = takeTitle();
+    if (taken) void renameTo(taken);
   };
 
   const closeDesktopMore = () => setDesktopMoreOpen(false);
@@ -2093,19 +2109,25 @@ export function PageView({
       sourceSessionRef.current.pageId === targetPageId
         ? sourceSessionRef.current.draft
         : sourceDraft;
-    const trimmedTitle = titleDraft.trim();
+    // A title typed and not left yet goes with the text.
+    const takenTitle = takeTitle();
+    const trimmedTitle = takenTitle?.text.trim();
     const titleArg = trimmedTitle && trimmedTitle !== page.title ? trimmedTitle : undefined;
+    if (titleArg) setTitleSent({ pageId: targetPageId, title: titleArg });
     try {
       await persistSourceContent(targetPageId, content, {
         title: titleArg,
         markSaved: true,
       });
     } catch (err) {
+      if (takenTitle) typeTitle(takenTitle.text, takenTitle.base);
       pushToast({
         id: `page-save-err-${Date.now()}`,
         message: err instanceof Error ? err.message : String(err),
         tone: 'danger',
       });
+    } finally {
+      if (titleArg) setTitleSent(null);
     }
   };
 
@@ -2556,12 +2578,7 @@ export function PageView({
         column: res.column,
       });
       setVimCursor({ line: res.line, column: res.column });
-      const changed = nextText !== sourceSessionRef.current.draft;
-      if (changed) {
-        updateSourceDraft(nextText);
-      } else {
-        setSourceDraft(nextText);
-      }
+      if (nextText !== sourceDraft) updateSourceDraft(nextText);
       requestAnimationFrame(() => {
         const el = sourceTextareaRef.current;
         if (el) {
@@ -3489,9 +3506,11 @@ export function PageView({
               type="text"
               className="page-title-input"
               aria-label={t('pageTitleAria')}
-              value={titleDraft}
+              value={typedTitle?.text ?? shownTitle}
               readOnly={isUnwritten}
-              onChange={(e) => setTitleDraft(e.target.value)}
+              onChange={(e) =>
+                typeTitle(e.target.value, { pageId: page.id, title: shownTitle })
+              }
               onBlur={commitTitle}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
@@ -3936,9 +3955,11 @@ export function PageView({
             {!isReading && propsDisplayMode === 'frontmatter' ? (
               <div style={{ width: '100%' }}>
                 <FrontmatterEditor
+                  key={page.id}
                   content={page.content}
-                  onApplyContent={async (nextContent) => {
-                    await applyAndSaveSource(nextContent);
+                  onApplyContent={async (nextContent, baseContent) => {
+                    await flushSourceSave({ markSaved: false });
+                    await applyAndSaveSource(nextContent, baseContent);
                   }}
                 />
               </div>
@@ -3948,31 +3969,22 @@ export function PageView({
                   <div className="tp-list" style={{ width: '100%' }}>
                     {page.properties.map((prop) => (
                       <TypedPropertyRow
-                        key={prop.key}
+                        key={`${page.id}:${prop.key}`}
                         property={prop}
                         vaultTags={tags}
                         vaultPages={allVaultPages}
-                        onSave={(k, val, kind) =>
-                          setPageProperty(page.id, k, val, kind === 'text' ? undefined : kind)
+                        onSave={(k, val, kind, base) =>
+                          setPageProperty(page.id, k, val, kind === 'text' ? undefined : kind, base)
                         }
                         onRenameKey={async (oldKey, newKey, val, kind) => {
-                          try {
-                            await setPageProperty(
-                              page.id,
-                              newKey,
-                              val,
-                              kind === 'text' ? undefined : kind,
-                            );
-                            if (newKey !== oldKey) {
-                              await deletePageProperty(page.id, oldKey);
-                            }
-                          } catch (err) {
-                            pushToast({
-                              id: `page-prop-rename-err-${Date.now()}`,
-                              message: err instanceof Error ? err.message : String(err),
-                              tone: 'danger',
-                            });
-                          }
+                          await setPageProperty(
+                            page.id,
+                            newKey,
+                            val,
+                            kind === 'text' ? undefined : kind,
+                          );
+                          // Changed meanwhile, the old property stays beside the new one.
+                          await deletePageProperty(page.id, oldKey, val);
                         }}
                         onDelete={(k) => deletePageProperty(page.id, k)}
                         onOpenLink={openLinkedTitle}

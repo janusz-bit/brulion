@@ -126,6 +126,7 @@ describe('InteractiveTableBlock: Enter during an IME composition', () => {
       row: 0,
       col: 1,
       value: POLISH,
+      base: { headers: table.headers, rows: table.rows },
     });
   });
 
@@ -155,6 +156,7 @@ describe('InteractiveTableBlock: Enter during an IME composition', () => {
       row: 0,
       col: 1,
       value: POLISH,
+      base: { headers: table.headers, rows: table.rows },
     });
   });
 });
@@ -394,13 +396,13 @@ describe('TypedPropertyRow: Enter during an IME composition', () => {
   it('still adds a Polish chip on a plain Enter with suggestions open', () => {
     const tags = renderRow('tags');
     fireEvent.keyDown(tags.chipInput, { key: 'Enter' });
-    expect(tags.onSave).toHaveBeenCalledWith('etykiety', `jabłko, ${POLISH}`, 'tags');
+    expect(tags.onSave).toHaveBeenCalledWith('etykiety', `jabłko, ${POLISH}`, 'tags', 'jabłko');
   });
 
   it('still adds a Polish chip on a plain Enter without suggestions', () => {
     const list = renderRow('list');
     fireEvent.keyDown(list.chipInput, { key: 'Enter' });
-    expect(list.onSave).toHaveBeenCalledWith('etykiety', `jabłko, ${POLISH}`, 'list');
+    expect(list.onSave).toHaveBeenCalledWith('etykiety', `jabłko, ${POLISH}`, 'list', 'jabłko');
   });
 
   it('still commits a Polish key rename on a plain Enter', () => {

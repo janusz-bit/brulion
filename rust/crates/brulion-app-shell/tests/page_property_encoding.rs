@@ -213,3 +213,99 @@ fn a_missing_page_is_still_reported_as_not_found() {
     }
     assert_eq!(fs.file("/vault/Nie ma.md"), None);
 }
+
+/// Another program changed the note since a property was shown: what is typed over the old value
+/// is not put over the new one, unless they agree or the caller says nothing of what it saw.
+#[test]
+fn a_property_changed_meanwhile_is_not_written_over() {
+    for note in [
+        "---\nstan: zamknięte — żółw\nautor: Gęś\n---\n- blok\n",
+        "stan:: zamknięte — żółw\nautor:: Gęś\n\n- blok\n",
+    ] {
+        let (fs, mut shell) = shell_with(&[(NOTE, note.as_bytes())]);
+        let mut call = |method: &str, value: Option<&str>, key: &str, base: Option<&str>| {
+            let mut params = json!({ "pageId": PAGE, "key": key });
+            if let Some(value) = value {
+                params["value"] = json!(value);
+            }
+            if let Some(base) = base {
+                params["baseValue"] = json!(base);
+            }
+            shell.handle_rpc(method, params)
+        };
+        let set = "page.setProperty";
+        let delete = "page.deleteProperty";
+
+        for result in [
+            call(set, Some("świeże"), "stan", Some("otwarte")),
+            // A property that is gone was changed, too.
+            call(set, Some("świeże"), "kolor", Some("żółty")),
+            call(delete, None, "stan", Some("otwarte")),
+        ] {
+            let error = result.expect_err("changed meanwhile");
+            assert_eq!(error.code, "conflict");
+            let conflict = error.conflict.expect("the note as it is now");
+            assert_eq!(
+                (conflict.page_id.as_str(), conflict.current_content.as_str()),
+                (PAGE, note)
+            );
+        }
+        // The same change on both sides, and a deletion of what is gone.
+        call(set, Some("zamknięte — żółw"), "stan", Some("otwarte")).expect("agrees");
+        call(delete, None, "kolor", Some("żółty")).expect("gone already");
+        assert_eq!(text(&fs, NOTE), note);
+
+        call(set, Some("świeże"), "stan", Some("zamknięte — żółw")).expect("as it was shown");
+        assert_eq!(text(&fs, NOTE), note.replace("zamknięte — żółw", "świeże"));
+        call(set, Some("bez podstawy"), "stan", None).expect("without a base");
+        call(delete, None, "stan", Some("bez podstawy")).expect("as it was shown");
+        assert!(!text(&fs, NOTE).contains("stan"));
+    }
+}
+
+/// A table cell typed over a note another program rewrote (`table.mutate`, `setCell` with `base`).
+#[test]
+fn a_table_cell_goes_to_the_row_it_was_typed_in() {
+    let now =
+        "- żółw\n\n| Rzecz | Ile |\n| --- | --- |\n| Źdźbło | 1 |\n| Kawa | 20 |\n| Ser | 5 |\n";
+    let (fs, mut shell) = shell_with(&[(NOTE, now.as_bytes())]);
+    let mut type_in = |row: usize, value: &str| {
+        let base = json!({ "headers": ["Rzecz", "Ile"], "rows": [["Kawa", "12"], ["Ser", "5"]] });
+        shell.handle_rpc(
+            "table.mutate",
+            json!({
+                "pageId": PAGE,
+                "tableIndex": 0,
+                "op": { "type": "setCell", "row": row, "col": 1, "value": value, "base": base },
+            }),
+        )
+    };
+    let result = type_in(1, "7").expect("written");
+    assert_eq!(result.get("draftKeptBeside"), None);
+    let result = type_in(0, "15").expect("kept beside");
+    assert_eq!(result["draftKeptBeside"], json!(true));
+    let cells: Vec<String> = text(&fs, NOTE)
+        .lines()
+        .filter(|line| line.starts_with('|') && !line.contains("--"))
+        .map(|line| line.replace(' ', ""))
+        .collect();
+    assert_eq!(
+        cells,
+        [
+            "|Rzecz|Ile|",
+            "|Źdźbło|1|",
+            "|Kawa|20|",
+            "|Kawa|15|",
+            "|Ser|7|"
+        ]
+    );
+
+    fs.write_file(NOTE, "- bez tabeli\n".as_bytes(), None);
+    let error = type_in(0, "15").expect_err("no table");
+    assert_eq!(error.code, "conflict");
+    assert_eq!(
+        error.conflict.expect("the note").current_content,
+        "- bez tabeli\n"
+    );
+    assert_eq!(text(&fs, NOTE), "- bez tabeli\n");
+}

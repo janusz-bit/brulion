@@ -118,7 +118,12 @@ describe('TypedPropertyRow type menu & InteractiveTableBlock overlays and toolba
     fireEvent.click(trigger);
 
     fireEvent.click(screen.getByTestId('typed-prop-type-option-tags'));
-    expect(onSave).toHaveBeenCalledWith('źródło', 'Zażółć gęślą jaźń — Łódź', 'tags');
+    expect(onSave).toHaveBeenCalledWith(
+      'źródło',
+      'Zażółć gęślą jaźń — Łódź',
+      'tags',
+      'Zażółć gęślą jaźń — Łódź',
+    );
     expect(screen.queryByTestId('typed-prop-type-menu')).toBeNull();
     expect(trigger).toHaveFocus();
   });

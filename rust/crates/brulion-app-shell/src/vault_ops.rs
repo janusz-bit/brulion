@@ -651,6 +651,35 @@ pub fn page_properties_of(content: &str) -> Vec<PageProperty> {
         .collect()
 }
 
+/// Refuses a change of property `key` that was made from the value `base` when the note holds
+/// another one by now: neither is put over the other. A value that already is the `wanted` one
+/// (for a deletion: a property already gone) is no conflict.
+pub fn check_property_base(
+    page_id: &str,
+    content: &str,
+    key: &str,
+    base: Option<&str>,
+    wanted: Option<&str>,
+) -> Result<(), RpcError> {
+    let Some(base) = base else {
+        return Ok(());
+    };
+    let key = key.trim();
+    let existing = read_page_properties(content);
+    let current = existing
+        .find(PropertySource::Yaml, key)
+        .or_else(|| existing.find(PropertySource::Logseq, key))
+        .map(|p| p.text.as_str());
+    if current == Some(base) || current == wanted {
+        return Ok(());
+    }
+    Err(RpcError::page_conflict(
+        page_id,
+        content,
+        format!("The property '{key}' was changed meanwhile"),
+    ))
+}
+
 /// Set or add one page property in Markdown `content`, returning `(updated_content, properties)`.
 pub fn set_property_in_content(
     content: &str,

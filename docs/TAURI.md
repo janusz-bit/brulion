@@ -333,7 +333,7 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 | `page.append` / `page.unappend` | `{ pageId, text, separator: "blankLine" \| "line" }` → `{ page, created, undo }`: appends to the note as it is in the backend (read and written in one step), in the note's own line ending; a journal day without a note starts from its template and `created` says so; a note that cannot be read is never written. `page.unappend` takes the `undo` back and removes only that text, keeping what was typed since (see "Writing a whole note") |
 | `page.followLink` | The note a clicked `[[link]]` opens: the one it resolves to (path, relative path, base name, alias), otherwise a new empty page where the unresolved link points (`newPagesFolder`). A link to a day without a note opens that day and makes nothing — docs/SYNTAX.md §2 |
 | `page.backlinks` / `page.outline` / `page.richBlocks` | Incoming links, unlinked mentions, parsed Markdown headings, and live rich note blocks (calc, inline `{=}`, formula tables, Dataview queries, `bases`, `footnotes`, Mermaid SVG, charts, transclusions, and X post embeds `xEmbeds`) |
-| `page.toggleFavorite` / `page.setProperty` / `page.deleteProperty` | Persistent favorites and YAML/Logseq page properties |
+| `page.toggleFavorite` / `page.setProperty` / `page.deleteProperty` | Persistent favorites and YAML/Logseq page properties; with `baseValue` (the value the change was made from) a property changed meanwhile is not written over (`conflict`) |
 | `editor.open` / `editor.blocks` / `editor.command` | Outliner & document editor sessions (`appendBlock`, `insertBlockAfter`, `updateBlock` — with `baseText` it never writes over a block changed meanwhile, see "What is typed is never dropped" —, `splitBlock`, `mergeWithPrevious`, `deleteBlock`, `indentBlock`, `outdentBlock`, `moveBlock`, `toggleBlockTask`, `toggleBlockFold`, `setMode`, `replaceSource`, `undo`, `redo`) |
 | `tasks.list` / `tasks.toggle` / `tasks.add` | Task listing/filtering, status toggling, and task capture into journals or pages |
 | `calendar.range` | Date-range items via `brulion-reminders::calendar_items` |
@@ -424,6 +424,24 @@ to take typed text away without a word, and no longer do:
   command of the outliner was running): what was typed is added as a new block after the
   nearest block before it that is still there, with a toast, and the typing goes on in it.
 
+The other open fields of a page (`useTypedField`, `web/src/shell/typedField.ts`) keep what is typed
+together with what they showed when the typing began, and as long as nothing is typed there is no
+draft: leaving such a field writes nothing, whatever another program changed meanwhile. Text typed
+when the view is closed or the app quits is handed over.
+
+* **A table cell or the formula bar** sends the table it was typed in (`table.mutate`, `setCell`
+  with `base`). The shell finds the table and the row by their cells, so a row or a table added
+  above moves nothing into a neighbour. A cell that reads otherwise by now stays, and the row as it
+  was shown, with what was typed, goes in below it (`draftKeptBeside`, a toast); so does a row that
+  was removed. When the table is gone or has other columns, the call fails with `conflict`, nothing
+  is written, and the toast holds the typed text.
+* **A property** sends the value it was made from (`page.setProperty`, `page.deleteProperty`,
+  `baseValue`). One changed meanwhile stays, and the toast holds the typed text.
+* **The page title** is a rename of the page it was typed for, also when another page is opened
+  over it.
+* **The Source editors** (a page, a journal day, the properties as YAML) send the text the draft was
+  made from ("Writing a whole note") and merge an outside change into it.
+
 Not covered: text typed since the last blur when the app's process ends (a crash, a kill) —
 docs/TAURI.md "When the page's process ends".
 
@@ -439,8 +457,8 @@ writes are guarded like block edits are (`baseText`, above):
   aside — nothing is written and the call fails with code `conflict`; the error carries
   `conflict: { pageId, currentContent }` (`RpcError::page_conflict`, `PageConflict`), so the
   caller can show the note as it is and diff again. Without `baseContent` the write stays
-  unconditional (the editor's own saves, `table.mutate`, bulk actions, which read and write in
-  one step of the backend). The web client's `RpcCallError` keeps the payload
+  unconditional (the editor's own saves, `table.mutate` without a `base`, bulk actions, which read
+  and write in one step of the backend). The web client's `RpcCallError` keeps the payload
   (`error.conflict`, `rpcConflictOf`).
 * **Appending** — `page.append` reads the note and writes it back with the text added, in one
   step under the backend's lock: nothing typed in the meantime is lost and no stale copy from
@@ -1100,6 +1118,9 @@ Each file starts the app with a new profile and notebook and stops it at its end
   when the very block typed into changed, both texts are kept (the block as it was changed, the
   typing right below) and a toast says so; when it was removed, the typing is kept as a new
   block and goes on there.
+- `open-field-outside-change.test.mjs` — a page's file rewritten by another program while a table
+  cell, a property or the title has the focus: leaving the field writes nothing, a typed cell goes
+  to its own row, and one that was changed meanwhile keeps both.
 - `typing-is-saved.test.mjs` — what is typed reaches the file when the view is closed with the
   caret still in the block: by a shortcut (Ctrl+,), from outside (the remote control's
   `navigate`, as a tray action does), and for the "Dodaj blok…" row.

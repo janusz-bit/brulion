@@ -44,6 +44,7 @@ With a keyboard a table works like a spreadsheet:
 - **Shift+arrows** or **Shift+click** select a rectangle of cells. **Ctrl+C** copies them as text for a spreadsheet (tabs between the columns, formulas as their results), **Ctrl+X** cuts them, **Delete** empties them, **Ctrl+V** pastes. The right-click menu also has **Copy cells as Markdown**.
 - **Ctrl+V** into a cell takes text from a spreadsheet (or CSV, or a Markdown table, or just lines) and fills the cells from it downwards and to the right; rows missing at the bottom are added, columns that do not fit are left out. One value pasted over a selection fills all of it. Every change is one step of **Ctrl+Z**.
 - With the cells selected, **Enter** or **F2** edits the first one and typing a character replaces its text.
+- When a sync or another program changes the file while you are typing in a cell, your text still goes to its own row. If that very cell was changed, too, both stay: the row from the file, and right below it the row with your text.
 
 ## CSV: spreadsheets
 - **Copy as CSV** in the table menu copies it to the clipboard, and **Save as CSV…** saves it to a file that you open in Excel, LibreOffice or Google Sheets. Formulas go into the file as their results.
