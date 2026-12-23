@@ -1770,6 +1770,10 @@ export interface AppState {
   applyThemePage: (themePath?: string) => Promise<void>;
   setThemePagesModalOpen: (open: boolean) => void;
   loadDrawings: () => Promise<void>;
+  /**
+   * The drawing file at `path`; `null` when there is none. Rejects, with why in the error's
+   * `code`, when a file is there and cannot be read as a drawing.
+   */
   readDrawing: (path: string) => Promise<DrawingSceneDto | null>;
   saveDrawing: (params: DrawingSaveParams) => Promise<DrawingSaveResult | null>;
   importExcalidraw: (
@@ -1984,20 +1988,13 @@ function findExactAttachmentPath(
   );
 }
 
+/**
+ * Whether the board opens for a drawing that was not read, to say why: a damaged one and one the
+ * disk refuses. A picture without a scene, one too large and a missing one go to the viewer. (The
+ * shell's `resolve_open_ref` has the same rule.)
+ */
 function drawingErrorOpensBoard(code: string | undefined): boolean {
-  switch (code) {
-    case 'drawing_damaged':
-      return true;
-    case 'not_a_drawing':
-    case 'drawing_too_large':
-    case 'invalid_params':
-    case 'not_found':
-      return false;
-    default:
-      // Unknown codes (including `io_error` until `fix/unreadable-drawing` splits
-      // `not_a_drawing` out of it) fall back as non-drawings for now.
-      return false;
-  }
+  return code === 'drawing_damaged' || code === 'io_error';
 }
 
 function resolveSpecialFileRoute(
@@ -10167,8 +10164,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) return null;
     try {
       return await client.call('drawing.read', { path });
-    } catch {
-      return null;
+    } catch (err) {
+      const error = normalizeRpcError(err);
+      if (error.code === 'not_found') return null;
+      throw error;
     }
   },
 

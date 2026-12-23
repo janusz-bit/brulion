@@ -1989,19 +1989,9 @@ impl AppShell {
                     &DrawingReadParams { path: path.clone() },
                 ) {
                     Ok(_) => true,
-                    Err(err) => {
-                        let code = err.code.as_str();
-                        if matches!(
-                            code,
-                            "not_a_drawing" | "drawing_too_large" | "invalid_params" | "not_found"
-                        ) {
-                            false
-                        } else {
-                            // `fix/unreadable-drawing` adds `"io_error"` here once `not_a_drawing`
-                            // is split out of it; unknown codes stay non-drawings for now.
-                            matches!(code, "drawing_damaged")
-                        }
-                    }
+                    // The board says why it cannot show the file; the viewer would show a broken
+                    // picture.
+                    Err(err) => matches!(err.code.as_str(), "drawing_damaged" | "io_error"),
                 };
             let view = if path_lower.ends_with(".pdf") {
                 "pdf"
