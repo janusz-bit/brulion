@@ -9674,6 +9674,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           ok: true,
           pageId: workout.pageId,
           summary: buildMockGymSummary(unit),
+          restSeconds: workout.restSeconds,
         });
       }
 

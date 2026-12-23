@@ -250,6 +250,11 @@ fn is_fence_close(line: &str, open: &FenceOpen) -> bool {
     t.len() >= open.length && t.len() >= 3 && t.chars().all(|c| c == open.marker)
 }
 
+/// The lines of `content` (as [`split_lines`] counts them) in fenced code or in the frontmatter.
+pub(crate) fn fenced_lines(content: &str) -> HashSet<usize> {
+    scan_fenced_blocks(content).1
+}
+
 fn scan_fenced_blocks(content: &str) -> (Vec<FencedBlock>, HashSet<usize>) {
     let lines = split_lines(content);
     let body_start = frontmatter_end_line(&lines);

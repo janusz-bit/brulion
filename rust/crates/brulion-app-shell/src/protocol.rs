@@ -6818,6 +6818,10 @@ pub struct GymMutationResult {
     pub ok: bool,
     pub page_id: String,
     pub summary: GymSummaryResult,
+    /// `gym.logSet`: the rest between sets, in seconds, of the workout the set went into; none
+    /// when it is not one of today's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rest_seconds: Option<u32>,
 }
 
 /// `gym.exercises`: a search of the full bundled exercise catalog (`exercises.json`, 879

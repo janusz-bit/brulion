@@ -1469,6 +1469,10 @@ are **exercise lines**. A tagged line without children is a workout of one exerc
   The first set logged as done to an open line (`gym.logSet`, "Log workout set") ticks it; the sets
   it planned, which that does not count as done, stay behind as a comment, and further sets go
   before it: `- [x] [[Przysiad]] 80 kg × 5; 80 kg × 5 (plan: 80 kg 3×5)`.
+* **More than one workout in a day**: a set logged in the app goes into the last workout that has or
+  plans its exercise, else under the last one that is not an exercise itself (as
+  `- [[Bieg]] 5 km 27:30 #trening` is), else into a new workout. A cancelled workout and one in a
+  code block are passed over.
 * **Plans**: a page tagged `plan-treningowy` (`workout-plan`: `tags:: plan-treningowy`) whose top-level
   blocks are exercise lines, usually without weights (`[[Przysiad]] 3×5`); `progresja:: +5 kg`
   (`progression::`) under a line sets its step (default 2,5 kg, 5 lb), `przerwa:: 3 min` (`rest::`)

@@ -93,6 +93,18 @@ export function readCurrentViewport(): ViewportInfo {
   });
 }
 
+/**
+ * Whether a keyboard is the way of typing here, so that a field (and the soft keyboard with it)
+ * is wanted where a finger may have asked (the end of the introduction, an extension's form): not
+ * a touch screen, not the phone's shell.
+ */
+export function fieldFocusWanted(): boolean {
+  return (
+    document.documentElement.dataset.mobileShell !== 'true' &&
+    window.matchMedia?.('(pointer: coarse)').matches !== true
+  );
+}
+
 function syncRootDatasets(next: ViewportInfo): void {
   if (typeof document === 'undefined') return;
   document.documentElement.dataset.mobileShell = next.usesPill ? 'true' : 'false';

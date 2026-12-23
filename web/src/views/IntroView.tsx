@@ -41,8 +41,9 @@ import {
 } from '@/rpc';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { useOverlay } from '@/shell/overlayStack';
+import { fieldFocusWanted } from '@/shell/useViewport';
 import { useAppStore } from '@/store/appStore';
-import { cancelJournalTodayFocus, journalFieldFocusWanted, requestJournalTodayFocus } from './JournalView';
+import { cancelJournalTodayFocus, requestJournalTodayFocus } from './JournalView';
 
 type IntroStepId = 'language' | 'look' | 'permissions' | 'notes';
 type ThemeTileId = 'graphite' | 'black' | 'light' | 'system';
@@ -292,16 +293,16 @@ export function IntroView() {
           }
           await saveDesktopSettings({ onboardingCompleted: true });
           setIntroOpen(false);
-          requestJournalTodayFocus({ editable: journalFieldFocusWanted() });
+          requestJournalTodayFocus({ editable: fieldFocusWanted() });
           await navigate({ destination: 'journal' });
-          requestJournalTodayFocus({ editable: journalFieldFocusWanted() });
+          requestJournalTodayFocus({ editable: fieldFocusWanted() });
         } else {
           await openOrCreateVault(startFolder, { applyPendingStyle: true });
           await saveDesktopSettings({ onboardingCompleted: true });
           setIntroOpen(false);
-          requestJournalTodayFocus({ editable: journalFieldFocusWanted() });
+          requestJournalTodayFocus({ editable: fieldFocusWanted() });
           await navigate({ destination: 'journal' });
-          requestJournalTodayFocus({ editable: journalFieldFocusWanted() });
+          requestJournalTodayFocus({ editable: fieldFocusWanted() });
         }
       } else {
         await saveDesktopSettings({ onboardingCompleted: true });

@@ -89,7 +89,7 @@ test('a set logged from the sidebar stands in the journal as it was typed', asyn
     await app.key('Ctrl+A');
     await app.type(text);
   };
-  await app.key('Ctrl+A');
+  // The number offered is selected: what is typed takes its place.
   await app.type('51,25');
   await retype('reps', '5,5');
   await app.click({ objectName: 'ext-question-ok' });
@@ -109,6 +109,10 @@ test('a set logged from the sidebar stands in the journal as it was typed', asyn
 
 test('a planned plank is offered with time and logged apart from a single-line run', async () => {
   const app = await session.app();
+  // The page tree, where a new note shows up, is not there in the settings, and the test before
+  // ends in them.
+  await app.control.call('navigate', { route: 'journal' });
+  await app.waitFor({ route: 'journal' });
   await app.writeNote('Plan deska.md', '---\ntags: [plan-treningowy]\n---\n- [[Deska]] 3×60 s\n');
   const journal = await app.journalFile();
   const run = '- [[Bieg]] 5 km 27:30 #trening\n';

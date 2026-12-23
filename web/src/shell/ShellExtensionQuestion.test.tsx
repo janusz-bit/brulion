@@ -26,6 +26,11 @@ function field(over: Partial<ExtensionQuestionFieldDto>): ExtensionQuestionField
 
 function ask(fields: ExtensionQuestionFieldDto[]) {
   render(<ShellExtensionQuestion />);
+  askNext(fields);
+}
+
+/** The form of the next question, in the window that shows or showed the one before. */
+function askNext(fields: ExtensionQuestionFieldDto[]) {
   act(() =>
     useAppStore.getState().openExtensionQuestion({
       serial: 1,
@@ -57,6 +62,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
+  delete document.documentElement.dataset.mobileShell;
   useAppStore.setState(PRISTINE, true);
 });
 
@@ -165,6 +172,65 @@ describe('the form of an extension', () => {
 
     ask([field({ key: 'note', kind: 'text', label: 'Uwaga', textValue: '' })]);
     expect(input('note')).toHaveFocus();
+  });
+
+  it('leaves the focus in a field gone on to at once, and takes it back from outside', () => {
+    vi.useFakeTimers();
+    try {
+      ask(SET);
+      input('reps').focus();
+      vi.advanceTimersByTime(100);
+      expect(input('reps')).toHaveFocus();
+      cleanup();
+
+      ask(SET);
+      input('weight').blur();
+      vi.advanceTimersByTime(100);
+      expect(input('weight')).toHaveFocus();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('types over the number of the first field, also when the form before had another there', async () => {
+    ask(SET);
+    await userEvent.keyboard('82,5');
+    expect(input('weight').value).toBe('82,5');
+
+    askNext([field({ numberValue: 40 }), field({ key: 'reps', numberValue: 5 })]);
+    expect(input('weight').value).toBe('40');
+    await userEvent.keyboard('45');
+    expect(input('weight').value).toBe('45');
+  });
+
+  it.each([
+    ['a touch screen', () => vi.stubGlobal('matchMedia', () => ({ matches: true }))],
+    ['the phone’s shell', () => (document.documentElement.dataset.mobileShell = 'true')],
+  ])('opens on %s without the focus, and the keyboard, in a field', (_, on) => {
+    vi.useFakeTimers();
+    try {
+      on();
+      ask(SET);
+      vi.advanceTimersByTime(100);
+      expect(screen.getByTestId('ext-question')).toHaveFocus();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ['pl', 'Podaj liczbę całkowitą', 'To nie jest liczba'],
+    ['en', 'Use a whole number', 'Not a number'],
+    ['de', 'Ganze Zahl eingeben', 'Keine Zahl'],
+  ] as const)('asks for a whole number where 5,5 is typed (%s)', async (language, whole, none) => {
+    useAppStore.setState({ language });
+    ask(SET);
+    await retype('reps', '5,5');
+    await save();
+    expect(sent).not.toHaveBeenCalled();
+    expect(input('reps')).toHaveAccessibleDescription(whole);
+    await retype('reps', 'pięć');
+    expect(input('reps')).toHaveAccessibleDescription(none);
   });
 
   it('refuses fractional values on whole-number Gym fields while allowing decimals on weight and distance', async () => {

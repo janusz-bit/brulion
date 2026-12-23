@@ -5628,6 +5628,7 @@ export const pl = {
   extQuestionRange: 'Od {min} do {max}',
   extQuestionMin: 'Co najmniej {min}',
   extQuestionMax: 'Najwyżej {max}',
+  extQuestionWholeNumber: 'Podaj liczbę całkowitą',
 
   // Extension settings
   extPrefsTitle: 'Ustawienia — {name}',

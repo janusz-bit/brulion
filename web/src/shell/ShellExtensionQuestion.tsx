@@ -4,6 +4,7 @@ import { Button, Kbd, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { ExtensionQuestionFieldDto } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { fieldFocusWanted } from './useViewport';
 
 /** Gym set-form fields that accept whole numbers only (`gym_set_item.rs`). */
 const GYM_WHOLE_NUMBER_KEYS = new Set(['reps', 'hold', 'minutes', 'seconds']);
@@ -12,6 +13,11 @@ const GYM_WHOLE_NUMBER_KEYS = new Set(['reps', 'hold', 'minutes', 'seconds']);
 function typedNumber(text: string): number {
   const plain = text.trim().replace(',', '.');
   return /^[+-]?(\d+\.?\d*|\.\d+)$/.test(plain) ? Number(plain) : Number.NaN;
+}
+
+/** What a field of the form holds when it opens. */
+function initialText(field: ExtensionQuestionFieldDto): string {
+  return field.kind === 'number' ? String(field.numberValue) : field.textValue;
 }
 
 export function ShellExtensionQuestion() {
@@ -26,6 +32,18 @@ export function ShellExtensionQuestion() {
   const [formState, setFormState] = useState<Record<string, string>>({});
   // Once a form was not sent for its numbers, each says what is wrong until it is right.
   const [formRefused, setFormRefused] = useState(false);
+  // What was typed or chosen goes with its question. The next one has its own values from the first
+  // time it is drawn: a value put in later would undo the selection of the first number (below).
+  const [stateOf, setStateOf] = useState<typeof question>(null);
+  if (question !== stateOf) {
+    setStateOf(question);
+    setAskText(question?.defaultValue ?? '');
+    setActiveOptionIdx(0);
+    setFormState(
+      Object.fromEntries((question?.fields ?? []).map((f) => [f.key, initialText(f)])),
+    );
+    setFormRefused(false);
+  }
   const formId = useId();
   const fieldRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
@@ -37,14 +55,6 @@ export function ShellExtensionQuestion() {
 
   useEffect(() => {
     if (!question) return;
-    setAskText((question as { defaultValue?: string }).defaultValue ?? '');
-    setActiveOptionIdx(0);
-    const initial: Record<string, string> = {};
-    for (const f of question.fields) {
-      initial[f.key] = f.kind === 'number' ? String(f.numberValue) : f.textValue;
-    }
-    setFormState(initial);
-    setFormRefused(false);
     let timer: number | undefined;
     if (question.kind === 'ask') {
       askInputRef.current?.focus();
@@ -59,9 +69,17 @@ export function ShellExtensionQuestion() {
     } else if (question.kind === 'form') {
       const firstField = question.fields[0];
       const firstInput = firstField ? fieldRefs.current[firstField.key] : null;
-      if (firstInput) {
-        firstInput.focus();
-        timer = window.setTimeout(() => firstInput.focus(), 20);
+      if (firstInput && fieldFocusWanted()) {
+        const focusFirst = () => {
+          firstInput.focus();
+          // What is typed takes the place of the number.
+          if (firstField?.kind === 'number') firstInput.select();
+        };
+        focusFirst();
+        // Again if what opened the form took the focus back, but not from a field gone on to.
+        timer = window.setTimeout(() => {
+          if (!rootRef.current?.contains(document.activeElement)) focusFirst();
+        }, 20);
       } else {
         rootRef.current?.focus();
       }
@@ -82,8 +100,7 @@ export function ShellExtensionQuestion() {
   const submitChoiceRef = useRef(submitChoice);
   submitChoiceRef.current = submitChoice;
 
-  const textOf = (field: ExtensionQuestionFieldDto) =>
-    formState[field.key] ?? (field.kind === 'number' ? String(field.numberValue) : field.textValue);
+  const textOf = (field: ExtensionQuestionFieldDto) => formState[field.key] ?? initialText(field);
 
   const isWholeNumberField = (field: ExtensionQuestionFieldDto): boolean =>
     question?.extensionId === 'silownia' &&
@@ -95,10 +112,7 @@ export function ShellExtensionQuestion() {
     const value = typedNumber(textOf(field));
     const { min, max } = field;
     if (Number.isNaN(value)) return t('typedPropInvalidNumber');
-    // `web/src/i18n/*` is not touched here; reuse the existing invalid-number key.
-    if (isWholeNumberField(field) && !Number.isInteger(value)) {
-      return t('typedPropInvalidNumber');
-    }
+    if (isWholeNumberField(field) && !Number.isInteger(value)) return t('extQuestionWholeNumber');
     if ((min === undefined || value >= min) && (max === undefined || value <= max)) return null;
     const shown = (bound: number) => new Intl.NumberFormat(language).format(bound);
     if (min === undefined) return t('extQuestionMax', { max: shown(max!) });
