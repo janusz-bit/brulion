@@ -1432,6 +1432,28 @@ fn restore_to_the_original_path() {
 }
 
 #[test]
+fn free_path_reads_its_name_as_the_vault_does() {
+    let mut f = Fixture::new();
+    f.write("assets/Żółw.svg", "x");
+    assert!(f.open());
+    for name in [
+        "assets/Żółw.svg",
+        "./assets//ŻÓŁW.svg",
+        "assets/Z\u{307}o\u{301}łw.svg",
+    ] {
+        let free = f.v().free_path(name, false);
+        assert!(
+            free.starts_with("assets/") && free.ends_with(" 2.svg"),
+            "{name}: {free}"
+        );
+    }
+    assert_eq!(
+        f.v().free_path("./assets//inny.svg", false),
+        "assets/inny.svg"
+    );
+}
+
+#[test]
 fn restore_stamped_copies_to_free_paths() {
     let mut f = Fixture::new();
     f.write("a.md", "one");

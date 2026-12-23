@@ -5,6 +5,8 @@
 //   so the card cannot stand beside it), 820×1024 and the phone's 412×915 —, and the row that was
 //   clicked is still there, above the card, not moved further than the card needs; on the phone the
 //   card ends above the pill;
+// - the same with the filters open above the list, at 1200×800 and 412×915: the list starts lower,
+//   and the card still ends in the window;
 // - on a phone on its side (844×390) the list and the card stay beside each other and the card, taller
 //   than what is left of the window, ends above the pill and scrolls inside itself to its buttons;
 // - Esc in a date field of the card closes the popover and gives the focus back to its button, and
@@ -87,9 +89,11 @@ async function assertAbovePill(app, card, label) {
 
 /**
  * Clicks the task `n`'s row, and checks that its card is in the window and the row too, above it.
- * The row may move only as far as it takes to clear the card.
+ * The row may move only as far as it takes to clear the card, and to bring up a card that cannot
+ * stand in the window because the list starts too low.
  */
 async function pickAndCheck(app, n, label) {
+  const [list] = await app.find({ objectName: 'tasks-workspace-host', visibleOnly: false });
   const [row] = await app.find({ objectName: `task-row-text-${taskId(n)}`, visibleOnly: false });
   assert.ok(row, `${label}: the row of task ${n} exists`);
   // The whole row, with what stands under its text.
@@ -117,7 +121,11 @@ async function pickAndCheck(app, n, label) {
   );
   // The row moves up by what the card would cover of it and a gap of 8 px, and no further: one that
   // the card does not reach stays where it was clicked.
-  const covered = Math.max(0, clicked.y + below + 8 - card.geometry.y);
+  // The card's place ends 8 px above the window's lower edge or the pill.
+  const [pill] = await app.find({ objectName: 'mobile-pill' });
+  const lowest = (pill ? pill.geometry.y : win.height) - 8;
+  const lacked = Math.max(0, list.geometry.y + card.geometry.height - lowest);
+  const covered = Math.max(0, clicked.y + below + 8 - card.geometry.y) + lacked;
   const moved = clicked.y - middle;
   assert.ok(
     moved >= -8 && moved <= covered + 8,
@@ -213,6 +221,26 @@ test('Esc in a date field of the card closes the popover, then the card, and the
     return focused?.type === 'checkbox' && focused.text.includes('Zadanie numer 01');
   }, 'the focus is on the task’s checkbox');
   await app.assertNoJsErrors();
+});
+
+test('with the filters open above the list the card is still in the window: 1200×800 and 412×915', async () => {
+  for (const [size, name, shell] of [
+    ['1200x800', '1200×800', 'desktop'],
+    ['412x915', '412×915', 'phone'],
+  ]) {
+    const app = await session.restart(['--size', size]);
+    await app.control.call('navigate', { route: 'tasks' });
+    await app.waitFor({ objectName: 'tasks-filter-toggle' });
+    await app.click({ objectName: 'tasks-filter-toggle' });
+    await app.waitFor({ objectName: 'tasks-filter-search' });
+    try {
+      await checkCardAtThreePlaces(app, `${name}, filters open`, shell);
+    } finally {
+      // The app keeps them open: the other tests are about the list without them.
+      await app.click({ objectName: 'tasks-filter-toggle' });
+      await app.waitFor({ objectName: 'tasks-filter-search', gone: true });
+    }
+  }
 });
 
 test('412×915 (the phone): the card is in the window above the pill after a click on the first, a middle and the last task', async () => {

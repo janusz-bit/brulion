@@ -437,6 +437,8 @@
 /* ── 7. Extension questions & settings ───────────────────────────────────── */
 
 .b-modal.m9b-question { max-width: 480px; }
+/* The first choice may be the first thing in it: room for its focus ring under the header. */
+.m9b-question .m9b-dialog-body { padding-top: var(--brulion-space-3); }
 .b-modal.m9b-ext-settings { max-width: 520px; }
 .m9b-quote {
   margin: 0;

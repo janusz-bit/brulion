@@ -2491,6 +2491,33 @@ impl Vault {
         expected: &str,
         source: ChangeSource,
     ) -> WriteOutcome {
+        // The exact bytes decide, never a hash.
+        let same = |there: Option<&[u8]>| there.is_none_or(|b| util::decode_utf8(b) == expected);
+        self.write_if(raw_path, content.as_bytes(), true, &same, source)
+    }
+
+    /// [`Self::write_text_if_unchanged`] for a file's bytes, where `None` expects no file: one that
+    /// appeared since, or is gone, is a change too.
+    pub fn write_binary_if_unchanged(
+        &mut self,
+        raw_path: &str,
+        data: &[u8],
+        expected: Option<&[u8]>,
+        source: ChangeSource,
+    ) -> WriteOutcome {
+        self.write_if(raw_path, data, false, &|there| there == expected, source)
+    }
+
+    /// Writes only when `same` takes what is on the disk (`None`: no file), checked again right
+    /// before the rename.
+    fn write_if(
+        &mut self,
+        raw_path: &str,
+        content: &[u8],
+        as_text: bool,
+        same: &dyn Fn(Option<&[u8]>) -> bool,
+        source: ChangeSource,
+    ) -> WriteOutcome {
         self.wait_for_writes();
         if !self.require_open() || !self.require_storage() {
             return WriteOutcome::Failed;
@@ -2513,35 +2540,35 @@ impl Vault {
                 self.fail(tr("Cannot read %1", &[&path]));
                 return WriteOutcome::Failed;
             };
-            // The exact bytes decide, never a hash.
-            if util::decode_utf8(&bytes) != expected {
-                if util::is_tracked(&path) {
-                    if let Some(hash) = self.hashes.get(&path)
-                        && *hash != brulion_text::fnv1a64_hex(&bytes)
-                    {
-                        self.stale_content.insert(path.clone());
-                    }
-                    let scope = ScanScope {
-                        files: [path.clone()].into(),
-                        ..Default::default()
-                    };
-                    let changes = self.reconcile(&scope, ChangeSource::External);
-                    self.finish(changes, 0);
-                }
-                return WriteOutcome::Changed;
-            }
             mark.bytes = bytes.clone();
             read = Some(DiskRead {
                 stat: d.clone(),
                 bytes,
             });
         }
+        let there = read.as_ref().map(|r| r.bytes.as_slice());
+        if !same(there) {
+            if util::is_tracked(&path) {
+                if let (Some(hash), Some(bytes)) = (self.hashes.get(&path), there)
+                    && *hash != brulion_text::fnv1a64_hex(bytes)
+                {
+                    self.stale_content.insert(path.clone());
+                }
+                let scope = ScanScope {
+                    files: [path.clone()].into(),
+                    ..Default::default()
+                };
+                let changes = self.reconcile(&scope, ChangeSource::External);
+                self.finish(changes, 0);
+            }
+            return WriteOutcome::Changed;
+        }
         let mut changed_meanwhile = false;
         if self.write(
             &path,
-            content.as_bytes(),
+            content,
             source,
-            true,
+            as_text,
             read.as_ref(),
             marked.then_some(&mark),
             &mut changed_meanwhile,
