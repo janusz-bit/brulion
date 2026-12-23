@@ -62,6 +62,7 @@ internal class AndroidInsetsObserver(
   private var baseHostPaddingBottom: Int = 0
   private var appliedImePaddingPx: Int = 0
   private var attached = false
+  private var densityDpi = activity.resources.configuration.densityDpi
   private var last: InsetsSnapshot? = null
 
   private fun isImeAnimating(): Boolean =
@@ -83,9 +84,31 @@ internal class AndroidInsetsObserver(
     }
   }
 
+  /**
+   * After a change of the display size the WebView draws in the new density, but lays the page out
+   * at the old width until its size in pixels changes, and that stays the same: one pixel less for
+   * one layout pass.
+   */
+  private fun remeasurePage() {
+    val params = webView.layoutParams ?: return
+    params.height = webView.height - 1
+    webView.requestLayout()
+    webView.viewTreeObserver.addOnGlobalLayoutListener(object : ViewTreeObserver.OnGlobalLayoutListener {
+      override fun onGlobalLayout() {
+        webView.viewTreeObserver.removeOnGlobalLayoutListener(this)
+        params.height = ViewGroup.LayoutParams.MATCH_PARENT
+        webView.requestLayout()
+      }
+    })
+  }
+
   private val configCallbacks = object : ComponentCallbacks {
     override fun onConfigurationChanged(newConfig: Configuration) {
       reportNow(force = false)
+      if (newConfig.densityDpi != densityDpi) {
+        densityDpi = newConfig.densityDpi
+        remeasurePage()
+      }
     }
 
     @Deprecated("Deprecated in Java")
