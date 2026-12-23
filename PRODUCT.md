@@ -87,9 +87,8 @@ app, offline, on Linux, Android and the web, with no account and no server of it
 
 ## Evidence on Hand
 
-- The sample notebooks (`rust/crates/brulion-app-settings/src/demovault_content.rs`, Polish,
-  English, German) and the guide notebooks (`docs/guide/{en,pl,de}/`) — real content for every
-  mock.
+- The English sample notebook (`scripts/ux-bench/lib/sample-notebook-en.json`) and the guide
+  notebooks (`docs/guide/{en,pl,de}/`) — real content for every mock.
 - Screenshots of the running app (`scripts/app-control.sh`, the before/after pictures of every UI
   pull request) and the UX benchmark's rounds against Obsidian and T3 Code (`docs/UX-BENCHMARK.md`).
 - The author's UX bug reports from the phone: the gesture bar over the message field, the model

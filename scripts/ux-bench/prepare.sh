@@ -3,7 +3,7 @@
 # once per round and copied fresh for every scenario run:
 #
 #   <work>/notebook-pristine/Sample     Brulion's English sample notebook at the round's clock
-#                                       (lib/sample-notebook.mjs: the Rust core's sample texts)
+#                                       (lib/sample-notebook.mjs + lib/sample-notebook-en.json)
 #   <work>/notebook-obsidian/Sample     the same notes as plain Markdown for Obsidian: no .brulion/,
 #                                       an .obsidian/ with daily notes in journals/ (YYYY-MM-DD) and the
 #                                       sample's journal template — Obsidian's core settings otherwise

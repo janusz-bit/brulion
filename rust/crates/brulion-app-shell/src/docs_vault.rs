@@ -16,7 +16,6 @@ use flate2::read::DeflateDecoder;
 use crate::protocol::UiLanguage;
 
 /// `LocalStore` key recording content hashes of documentation pages written by Brulion.
-/// Shared with `brulion_app_settings::demovault::DOCS_RECORD_KEY`.
 pub const DOCS_RECORD_KEY: &str = "docs/written";
 
 /// Default base directory used when the host does not supply an OS app-data directory (e.g. WASM).

@@ -1,10 +1,8 @@
 #!/usr/bin/env node
 // sample-notebook.mjs — Brulion's English sample notebook for the UX benchmark (docs/UX-BENCHMARK.md
 // "Content"), written as plain files. The desktop app has no start option that seeds it, so
-// the files come from where the Rust core keeps them: the texts of
-// `rust/crates/brulion-app-settings/src/demovault_content.rs` (`mod en`) and the paths and dates of
-// `demo_vault_files()` in `demovault.rs`, mirrored here — a text or a path changed there changes
-// the benchmark's content with it; a constant renamed there fails this script.
+// the files come from the checked-in English sample texts in `sample-notebook-en.json` and the
+// paths and dates mirrored here from the retired `demo_vault_files()`.
 //
 //   node scripts/ux-bench/lib/sample-notebook.mjs <folder> "YYYY-MM-DD HH:mm"
 //
@@ -14,18 +12,11 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync, existsSync } from 
 import { dirname, join } from 'node:path';
 
 const here = new URL('.', import.meta.url).pathname;
-const SOURCE = join(here, '../../../rust/crates/brulion-app-settings/src/demovault_content.rs');
+const SOURCE = join(here, 'sample-notebook-en.json');
 
-// The `pub(crate) const NAME: &str = r#"…"#;` raw strings of one language module.
-export function sampleTexts(source, lang = 'en') {
-  const start = source.indexOf(`pub(crate) mod ${lang} {`);
-  if (start < 0) throw new Error(`demovault_content.rs has no module ${lang}`);
-  const next = source.indexOf('pub(crate) mod ', start + 10);
-  const body = source.slice(start, next < 0 ? undefined : next);
-  const texts = {};
-  const re = /pub\(crate\) const ([A-Z_]+): &str = r(#+)"([\s\S]*?)"\2;/g;
-  for (let m; (m = re.exec(body));) texts[m[1]] = m[3];
-  return texts;
+// The English sample notebook texts keyed by entry name.
+export function sampleTexts(source = readFileSync(SOURCE, 'utf8')) {
+  return JSON.parse(source);
 }
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -55,7 +46,7 @@ export function sampleFiles(now, texts) {
     nextSaturday: iso(nextWeekday(today, 6)), next10th: iso(nextTenth(today)), docs: texts.DOCS_NOTEBOOK,
   };
   const t = (name) => {
-    if (texts[name] === undefined) throw new Error(`demovault_content.rs (en) has no ${name}`);
+    if (texts[name] === undefined) throw new Error(`sample-notebook-en.json has no ${name}`);
     return texts[name];
   };
   const fill = (name) => {
@@ -85,7 +76,7 @@ export function sampleFiles(now, texts) {
 
 export function writeSampleNotebook(folder, now) {
   if (existsSync(folder) && readdirSync(folder).length) throw new Error(`${folder} is not empty`);
-  const files = sampleFiles(now, sampleTexts(readFileSync(SOURCE, 'utf8')));
+  const files = sampleFiles(now, sampleTexts());
   files.push(['.brulion/config.json', JSON.stringify({ pageMode: 'outline' }, null, 4) + '\n']);
   for (const [path, content] of files) {
     mkdirSync(dirname(join(folder, path)), { recursive: true });

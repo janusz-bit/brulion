@@ -634,11 +634,10 @@ _QT_SHIM_SET: frozenset[str] = frozenset(QT_SHIM_NAMES)
 
 # Monotonic per-shim reverse-dependency allowlist (repo-relative crate directories).
 # Adding a new dependent fails CI; removing an existing dependent requires shrinking this list.
-# Entries marked `# unlinked` are `brulion-app-extensions` and `brulion-app-settings` (tracked
-# separately in TODO.md). `brulion-qsettings` must stay restricted to its 4 legacy INI
-# settings/migration carriers.
+# Entries marked `# unlinked` are `brulion-app-extensions` (tracked separately in TODO.md).
+# `brulion-qsettings` must stay restricted to its 4 legacy INI settings/migration carriers.
 QT_SHIM_ALLOWLIST: dict[str, tuple[str, ...]] = {
-    # brulion-qt: 72 total (70 active, 2 unlinked)
+    # brulion-qt: 71 total (70 active, 1 unlinked)
     "brulion-qt": (
         "rust/crates/brulion-acp",
         "rust/crates/brulion-agentlimits",
@@ -656,7 +655,6 @@ QT_SHIM_ALLOWLIST: dict[str, tuple[str, ...]] = {
         "rust/crates/brulion-app-planning",
         "rust/crates/brulion-app-scan",
         "rust/crates/brulion-app-services",
-        "rust/crates/brulion-app-settings",  # unlinked
         "rust/crates/brulion-app-shell",
         "rust/crates/brulion-app-terminal",
         "rust/crates/brulion-app-ui",
@@ -713,7 +711,7 @@ QT_SHIM_ALLOWLIST: dict[str, tuple[str, ...]] = {
         "rust/crates/brulion-writing",
         "src-tauri",  # package "brulion"
     ),
-    # brulion-qtjson: 44 total (42 active, 2 unlinked)
+    # brulion-qtjson: 43 total (42 active, 1 unlinked)
     "brulion-qtjson": (
         "rust/crates/brulion-acp",
         "rust/crates/brulion-agentlimits",
@@ -724,7 +722,6 @@ QT_SHIM_ALLOWLIST: dict[str, tuple[str, ...]] = {
         "rust/crates/brulion-app-notify",
         "rust/crates/brulion-app-pdf",
         "rust/crates/brulion-app-services",
-        "rust/crates/brulion-app-settings",  # unlinked
         "rust/crates/brulion-app-shell",
         "rust/crates/brulion-app-terminal",
         "rust/crates/brulion-app-ui",
@@ -760,7 +757,7 @@ QT_SHIM_ALLOWLIST: dict[str, tuple[str, ...]] = {
         "rust/crates/brulion-webhook",
         "src-tauri",  # package "brulion"
     ),
-    # brulion-qurl: 30 total (29 active incl. 2 dev-only, 1 unlinked)
+    # brulion-qurl: 29 total (29 active incl. 2 dev-only)
     "brulion-qurl": (
         "rust/crates/brulion-acp",
         "rust/crates/brulion-ai",
@@ -772,7 +769,6 @@ QT_SHIM_ALLOWLIST: dict[str, tuple[str, ...]] = {
         "rust/crates/brulion-app-pdf",
         "rust/crates/brulion-app-scan",
         "rust/crates/brulion-app-services",
-        "rust/crates/brulion-app-settings",  # unlinked
         "rust/crates/brulion-app-terminal",
         "rust/crates/brulion-caldav",
         "rust/crates/brulion-canvas",
