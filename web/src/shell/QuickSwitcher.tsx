@@ -4,6 +4,7 @@ import { Kbd, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { useAppStore } from '@/store/appStore';
 import { fuzzyScore } from './fuzzy';
+import { hasSidePanes } from './pageActions';
 import { pointerMoved } from './pointerMoved';
 
 interface SwitcherItem {
@@ -143,7 +144,7 @@ export function QuickSwitcher() {
       await openPage(item.id);
       return;
     }
-    if (opts?.split) {
+    if (opts?.split && hasSidePanes()) {
       await openInSplitPane(item.id);
     } else if (opts?.newTab) {
       await navigate({ destination: 'page', pageId: item.id }, { openTab: true, newTab: true });
