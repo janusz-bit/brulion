@@ -981,7 +981,7 @@ fn a_habit_added_again_keeps_the_schedule_chosen_in_the_form() {
 }
 
 #[test]
-fn a_journal_check_the_view_does_not_know_moves_no_start() {
+fn journal_checks_added_outside_the_view_count_towards_start_and_streak() {
     let (mut shell, fs) = make_shell_with_vault_on(UiLanguage::Pl, date(2026, 12, 9));
     shell
         .handle_rpc("vault.open", json!({ "path": "/vault" }))
@@ -1016,7 +1016,8 @@ fn a_journal_check_the_view_does_not_know_moves_no_start() {
 
     let summary: HabitsSummaryResult =
         serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
-    assert_eq!(summary.habits[0].streak, 3);
+    // Days 1..=6 were written directly into the journal and days 7..=9 via habits.log: all 9 count.
+    assert_eq!(summary.habits[0].streak, 9);
     assert_eq!(summary.habits[0].completion_rate, Some(100));
 }
 
@@ -1694,4 +1695,436 @@ fn gym_recognizes_german_trainingsplan_tag() {
         "expected German #trainingsplan page to appear in gym.summary plans: {:?}",
         summary.plans
     );
+}
+
+#[test]
+fn habit_tick_skip_clear_and_number_write_to_journal_and_preserve_bytes() {
+    let (mut shell, fs) = make_shell_with_vault_on(UiLanguage::Pl, date(2026, 12, 9));
+    fs.write_file(
+        "/vault/Nawyki.md",
+        "- Medytacja\n  habit:: codziennie\n".as_bytes(),
+        None,
+    );
+    fs.write_file(
+        "/vault/Czytanie.md",
+        "habit:: codziennie\n".as_bytes(),
+        None,
+    );
+    fs.mkdir_p("/vault/journals");
+    fs.write_file(
+        "/vault/journals/2026-12-09.md",
+        "- Intro\r\n- [x] Inny #nawyk \u{2705} 2026-12-09\r\n- Footer\r\n".as_bytes(),
+        None,
+    );
+    shell
+        .handle_rpc("vault.open", json!({ "path": "/vault" }))
+        .unwrap();
+
+    // Open today's journal in an editor session so we verify it stays synchronized.
+    shell
+        .handle_rpc("page.open", json!({ "pageId": "journals/2026-12-09.md" }))
+        .unwrap();
+
+    let summary: HabitsSummaryResult =
+        serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
+    let med_id = summary
+        .habits
+        .iter()
+        .find(|h| h.name == "Medytacja")
+        .unwrap()
+        .id
+        .clone();
+    let read_id = summary
+        .habits
+        .iter()
+        .find(|h| h.name == "Czytanie")
+        .unwrap()
+        .id
+        .clone();
+
+    // 1. Tick today -> inserted right after the last habit check, CRLF and surrounding bytes intact.
+    shell
+        .handle_rpc(
+            "habits.log",
+            json!({ "habitId": &med_id, "date": "2026-12-09", "state": "done" }),
+        )
+        .unwrap();
+    let read_text = |p: &str| String::from_utf8(fs.read(p, 1_000_000).unwrap().unwrap()).unwrap();
+    assert_eq!(
+        read_text("/vault/journals/2026-12-09.md"),
+        "- Intro\r\n- [x] Inny #nawyk \u{2705} 2026-12-09\r\n- [x] Medytacja #nawyk \u{2705} 2026-12-09\r\n- Footer\r\n"
+    );
+
+    // 2. Idempotent done -> no duplicate line.
+    shell
+        .handle_rpc(
+            "habits.log",
+            json!({ "habitId": &med_id, "date": "2026-12-09", "state": "done" }),
+        )
+        .unwrap();
+    assert_eq!(
+        read_text("/vault/journals/2026-12-09.md")
+            .matches("Medytacja")
+            .count(),
+        1
+    );
+
+    // 3. Page habit tick -> written as [[Czytanie]] after Medytacja.
+    shell
+        .handle_rpc("habits.toggle", json!({ "habitId": &read_id }))
+        .unwrap();
+    assert_eq!(
+        read_text("/vault/journals/2026-12-09.md"),
+        "- Intro\r\n- [x] Inny #nawyk \u{2705} 2026-12-09\r\n- [x] Medytacja #nawyk \u{2705} 2026-12-09\r\n- [x] [[Czytanie]] #nawyk \u{2705} 2026-12-09\r\n- Footer\r\n"
+    );
+
+    // Verify open editor session reflects the updated journal text.
+    let reopened_page = shell
+        .handle_rpc("page.read", json!({ "pageId": "journals/2026-12-09.md" }))
+        .unwrap();
+    assert!(
+        reopened_page["content"]
+            .as_str()
+            .unwrap()
+            .contains("- [x] [[Czytanie]] #nawyk")
+    );
+
+    // 4. Skip today -> updates existing check in place.
+    let skipped: HabitsToggleResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "habits.log",
+                json!({ "habitId": &med_id, "date": "2026-12-09", "state": "skipped" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        skipped
+            .habit
+            .skipped_dates
+            .contains(&"2026-12-09".to_string())
+    );
+    assert!(!skipped.habit.completed_today);
+    assert_eq!(
+        read_text("/vault/journals/2026-12-09.md"),
+        "- Intro\r\n- [x] Inny #nawyk \u{2705} 2026-12-09\r\n- [-] Medytacja #nawyk \u{274c} 2026-12-09\r\n- [x] [[Czytanie]] #nawyk \u{2705} 2026-12-09\r\n- Footer\r\n"
+    );
+
+    // 5. Clear today -> sets check back to [ ] and removes date marker.
+    let cleared: HabitsToggleResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "habits.log",
+                json!({ "habitId": &med_id, "date": "2026-12-09", "state": "clear" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(!cleared.habit.completed_today);
+    assert!(
+        !cleared
+            .habit
+            .skipped_dates
+            .contains(&"2026-12-09".to_string())
+    );
+    assert_eq!(
+        read_text("/vault/journals/2026-12-09.md"),
+        "- Intro\r\n- [x] Inny #nawyk \u{2705} 2026-12-09\r\n- [ ] Medytacja #nawyk\r\n- [x] [[Czytanie]] #nawyk \u{2705} 2026-12-09\r\n- Footer\r\n"
+    );
+
+    // 6. Past day with no journal: clear writes nothing; done and skip create the daily note
+    //    with today's date in the status marker per docs/SYNTAX.md.
+    shell
+        .handle_rpc(
+            "habits.log",
+            json!({ "habitId": &med_id, "date": "2026-12-05", "state": "clear" }),
+        )
+        .unwrap();
+    assert!(
+        fs.read("/vault/journals/2026-12-05.md", 1_000_000)
+            .unwrap()
+            .is_none()
+    );
+
+    shell
+        .handle_rpc(
+            "habits.log",
+            json!({ "habitId": &med_id, "date": "2026-12-05", "state": "done" }),
+        )
+        .unwrap();
+    assert_eq!(
+        read_text("/vault/journals/2026-12-05.md"),
+        "- [x] Medytacja #nawyk \u{2705} 2026-12-09\n"
+    );
+
+    shell
+        .handle_rpc(
+            "habits.log",
+            json!({ "habitId": &med_id, "date": "2026-12-04", "state": "skipped" }),
+        )
+        .unwrap();
+    assert_eq!(
+        read_text("/vault/journals/2026-12-04.md"),
+        "- [-] Medytacja #nawyk \u{274c} 2026-12-09\n"
+    );
+
+    // 7. Numeric habit: partial value records value without marking done; meeting target writes
+    //    [x] to journal; logging 0 clears the journal check back to [ ].
+    let water: HabitsToggleResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "habits.create",
+                json!({
+                    "name": "Woda",
+                    "scheduleKind": "daily",
+                    "kind": "numeric",
+                    "targetValue": 8,
+                    "unit": "szklanek",
+                }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    let water_id = water.habit.id;
+
+    let partial: HabitsToggleResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "habits.log",
+                json!({ "habitId": &water_id, "date": "2026-12-09", "value": 4 }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(partial.habit.today_value, Some(4.0));
+    assert!(!partial.habit.completed_today);
+    assert!(!read_text("/vault/journals/2026-12-09.md").contains("Woda"));
+
+    let full: HabitsToggleResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "habits.log",
+                json!({ "habitId": &water_id, "date": "2026-12-09", "value": 8 }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(full.habit.today_value, Some(8.0));
+    assert!(full.habit.completed_today);
+    assert!(
+        read_text("/vault/journals/2026-12-09.md")
+            .contains("- [x] Woda #nawyk \u{2705} 2026-12-09\r\n")
+    );
+
+    let reset: HabitsToggleResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "habits.log",
+                json!({ "habitId": &water_id, "date": "2026-12-09", "value": 0 }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(reset.habit.today_value, None);
+    assert!(!reset.habit.completed_today);
+    assert!(read_text("/vault/journals/2026-12-09.md").contains("- [ ] Woda #nawyk\r\n"));
+
+    // 8. English UI language writes #habit.
+    let (mut en_shell, en_fs) = make_shell_with_vault_on(UiLanguage::En, date(2026, 12, 9));
+    en_fs.write_file(
+        "/vault/Habits.md",
+        "- Walk\n  habit:: every day\n".as_bytes(),
+        None,
+    );
+    en_shell
+        .handle_rpc("vault.open", json!({ "path": "/vault" }))
+        .unwrap();
+    let en_summary: HabitsSummaryResult =
+        serde_json::from_value(en_shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
+    en_shell
+        .handle_rpc(
+            "habits.toggle",
+            json!({ "habitId": &en_summary.habits[0].id }),
+        )
+        .unwrap();
+    let en_journal = String::from_utf8(
+        en_fs
+            .read("/vault/journals/2026-12-09.md", 1_000_000)
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(en_journal, "- [x] Walk #habit \u{2705} 2026-12-09\n");
+}
+
+#[test]
+fn habit_journal_edits_and_deletions_reflect_in_view_and_legacy_habits_json_survives() {
+    let (mut shell, fs) = make_shell_with_vault_on(UiLanguage::Pl, date(2026, 12, 9));
+    fs.write_file(
+        "/vault/Nawyki.md",
+        "- Medytacja\n  habit:: codziennie\n".as_bytes(),
+        None,
+    );
+    shell
+        .handle_rpc("vault.open", json!({ "path": "/vault" }))
+        .unwrap();
+    let initial: HabitsSummaryResult =
+        serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
+    let med_id = initial.habits[0].id.clone();
+
+    // Seed an old `.brulion/habits.json` with three historical ticks that have no journal notes.
+    fs.mkdir_p("/vault/.brulion");
+    fs.write_file(
+        "/vault/.brulion/habits.json",
+        serde_json::to_vec_pretty(&json!({
+            "habits": [{
+                "id": &med_id,
+                "name": "Medytacja",
+                "targetPerWeek": 7,
+                "scheduleKind": "daily",
+                "weekdays": [],
+                "completedDates": ["2026-12-01", "2026-12-02", "2026-12-03"],
+                "skippedDates": [],
+                "valuesByDate": {}
+            }]
+        }))
+        .unwrap()
+        .as_slice(),
+        None,
+    );
+
+    // Journal overrides 12-02 (cleared to [ ]) and 12-03 (skipped to [-]), and adds 12-05 ([x]).
+    fs.mkdir_p("/vault/journals");
+    fs.write_file(
+        "/vault/journals/2026-12-02.md",
+        "- [ ] Medytacja #nawyk\n".as_bytes(),
+        None,
+    );
+    fs.write_file(
+        "/vault/journals/2026-12-03.md",
+        "- [-] Medytacja #nawyk \u{274c} 2026-12-03\n".as_bytes(),
+        None,
+    );
+    fs.write_file(
+        "/vault/journals/2026-12-05.md",
+        "- [x] [[Medytacja]] #zdrowie #nawyk\n".as_bytes(),
+        None,
+    );
+    shell
+        .handle_rpc("vault.open", json!({ "path": "/vault" }))
+        .unwrap();
+
+    let merged: HabitsSummaryResult =
+        serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
+    let med = &merged.habits[0];
+    assert!(med.completed_dates.contains(&"2026-12-01".to_string()));
+    assert!(!med.completed_dates.contains(&"2026-12-02".to_string()));
+    assert!(!med.skipped_dates.contains(&"2026-12-02".to_string()));
+    assert!(!med.completed_dates.contains(&"2026-12-03".to_string()));
+    assert!(med.skipped_dates.contains(&"2026-12-03".to_string()));
+    assert!(med.completed_dates.contains(&"2026-12-05".to_string()));
+
+    // Tick 2026-12-06 from the view: stored in the journal, NOT duplicated into habits.json.
+    shell
+        .handle_rpc(
+            "habits.toggle",
+            json!({ "habitId": &med_id, "date": "2026-12-06" }),
+        )
+        .unwrap();
+    assert!(
+        fs.read("/vault/journals/2026-12-06.md", 1_000_000)
+            .unwrap()
+            .is_some()
+    );
+    let raw_store: serde_json::Value = serde_json::from_slice(
+        &fs.read("/vault/.brulion/habits.json", 1_000_000)
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
+    let stored_done = raw_store["habits"][0]["completedDates"].as_array().unwrap();
+    assert!(stored_done.iter().any(|d| d == "2026-12-01"));
+    assert!(!stored_done.iter().any(|d| d == "2026-12-06"));
+
+    // Deleting the check line in the journal removes 2026-12-06 from the view while legacy 12-01 stays.
+    fs.write_file("/vault/journals/2026-12-06.md", b"- Just notes\n", None);
+    shell
+        .handle_rpc("vault.open", json!({ "path": "/vault" }))
+        .unwrap();
+    let after_del: HabitsSummaryResult =
+        serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
+    assert!(
+        after_del.habits[0]
+            .completed_dates
+            .contains(&"2026-12-01".to_string())
+    );
+    assert!(
+        !after_del.habits[0]
+            .completed_dates
+            .contains(&"2026-12-06".to_string())
+    );
+
+    // Clearing a legacy-only date creates no journal file and removes it from habits.json.
+    shell
+        .handle_rpc(
+            "habits.log",
+            json!({ "habitId": &med_id, "date": "2026-12-01", "state": "clear" }),
+        )
+        .unwrap();
+    assert!(
+        fs.read("/vault/journals/2026-12-01.md", 1_000_000)
+            .unwrap()
+            .is_none()
+    );
+    let after_clear: HabitsSummaryResult =
+        serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
+    assert!(
+        !after_clear.habits[0]
+            .completed_dates
+            .contains(&"2026-12-01".to_string())
+    );
+}
+
+#[test]
+fn habit_check_clear_updates_all_daily_notes_for_same_day() {
+    let (mut shell, fs) = make_shell_with_vault_on(UiLanguage::Pl, date(2026, 12, 9));
+    fs.write_file(
+        "/vault/Nawyki.md",
+        "- Medytacja\n  habit:: codziennie\n".as_bytes(),
+        None,
+    );
+    fs.mkdir_p("/vault/journals");
+    fs.mkdir_p("/vault/Journals");
+    fs.write_file(
+        "/vault/journals/2026-12-08.md",
+        "- [x] Medytacja #nawyk \u{2705} 2026-12-08\n".as_bytes(),
+        None,
+    );
+    fs.write_file(
+        "/vault/Journals/2026-12-08.md",
+        "- [-] Medytacja #nawyk \u{274c} 2026-12-08\n".as_bytes(),
+        None,
+    );
+    shell
+        .handle_rpc("vault.open", json!({ "path": "/vault" }))
+        .unwrap();
+    let summary: HabitsSummaryResult =
+        serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
+    let med_id = summary.habits[0].id.clone();
+
+    shell
+        .handle_rpc(
+            "habits.log",
+            json!({ "habitId": &med_id, "date": "2026-12-08", "state": "clear" }),
+        )
+        .unwrap();
+
+    for p in [
+        "/vault/journals/2026-12-08.md",
+        "/vault/Journals/2026-12-08.md",
+    ] {
+        let text = String::from_utf8(fs.read(p, 1_000_000).unwrap().unwrap()).unwrap();
+        assert_eq!(text, "- [ ] Medytacja #nawyk\n", "{p}");
+    }
 }

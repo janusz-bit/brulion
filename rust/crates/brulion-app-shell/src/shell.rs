@@ -3119,21 +3119,31 @@ impl AppShell {
             "habits.toggle" => {
                 let p: HabitsToggleParams =
                     parse_params::<rpc_method::HabitsToggle>(method, params)?;
-                let today = self.clock.now_local().date();
-                let language = self.settings.language;
+                let ctx = self.planning_context();
                 let fs = Arc::clone(&self.fs);
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                reply::<rpc_method::HabitsToggle>(
-                    method,
-                    toggle_habit(
-                        fs.as_ref(),
-                        &mut open.vault,
-                        &open.index,
-                        &p,
-                        today,
-                        language,
-                    )?,
-                )
+                let vault_path = open.vault.root_path().to_string();
+                let (result, modified) = toggle_habit(
+                    fs.as_ref(),
+                    &mut open.vault,
+                    &mut open.index,
+                    &p,
+                    ctx.now_local,
+                    &ctx.tz,
+                    ctx.language,
+                )?;
+                for (path, updated) in &modified {
+                    if let Some(session) = self.sessions.get_mut(path) {
+                        session.sync_from_source(updated);
+                    }
+                }
+                if !modified.is_empty() {
+                    self.emit(ShellEvent::VaultChanged {
+                        vault_path,
+                        reason: VaultChangeReason::Journal,
+                    });
+                }
+                reply::<rpc_method::HabitsToggle>(method, result)
             }
             "habits.create" => {
                 let p: HabitsCreateParams =
@@ -3186,21 +3196,31 @@ impl AppShell {
             }
             "habits.log" => {
                 let p: HabitsLogParams = parse_params::<rpc_method::HabitsLog>(method, params)?;
-                let today = self.clock.now_local().date();
-                let language = self.settings.language;
+                let ctx = self.planning_context();
                 let fs = Arc::clone(&self.fs);
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                reply::<rpc_method::HabitsLog>(
-                    method,
-                    log_habit(
-                        fs.as_ref(),
-                        &mut open.vault,
-                        &open.index,
-                        &p,
-                        today,
-                        language,
-                    )?,
-                )
+                let vault_path = open.vault.root_path().to_string();
+                let (result, modified) = log_habit(
+                    fs.as_ref(),
+                    &mut open.vault,
+                    &mut open.index,
+                    &p,
+                    ctx.now_local,
+                    &ctx.tz,
+                    ctx.language,
+                )?;
+                for (path, updated) in &modified {
+                    if let Some(session) = self.sessions.get_mut(path) {
+                        session.sync_from_source(updated);
+                    }
+                }
+                if !modified.is_empty() {
+                    self.emit(ShellEvent::VaultChanged {
+                        vault_path,
+                        reason: VaultChangeReason::Journal,
+                    });
+                }
+                reply::<rpc_method::HabitsLog>(method, result)
             }
             "gym.summary" => {
                 let p: GymSummaryParams =

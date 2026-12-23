@@ -994,4 +994,20 @@ describe('HabitsView — invalid and monthly schedules', () => {
     fireEvent.click(screen.getByTestId('habits-mode-year'));
     expect(screen.getByTestId('habit-year-rate30-h-2m').textContent).toBe('Realizacja: —');
   });
+
+  it('shows a warning toast when toggling a habit fails to write to the journal', async () => {
+    const failingToggle = vi.fn(async () => {
+      throw new Error('journal write failed');
+    });
+    const pushToast = vi.fn();
+    renderView({ toggleHabit: failingToggle, pushToast });
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Książka' }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(failingToggle).toHaveBeenCalledTimes(1);
+    expect(pushToast).toHaveBeenCalledWith(expect.objectContaining({ tone: 'warning' }));
+  });
 });
