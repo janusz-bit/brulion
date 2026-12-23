@@ -1,5 +1,6 @@
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { VimPositionDto } from '@/rpc';
+import { isPrintableSplitKey } from './splitKeystrokeBuffer';
 
 /**
  * Converts a UTF-16 flat selection offset in `text` into a 0-based `{ line, column }` position.
@@ -36,10 +37,12 @@ const IGNORED_MODIFIER_KEYS = new Set([
   'Shift',
   'Control',
   'Alt',
+  'AltGraph',
   'Meta',
   'CapsLock',
   'Dead',
   'Compose',
+  'Process',
 ]);
 
 const GLOBAL_APP_CTRL_KEYS = new Set(['k', 'o', 'n', 'j', '/', '\\']);
@@ -50,7 +53,7 @@ const GLOBAL_APP_CTRL_KEYS = new Set(['k', 'o', 'n', 'j', '/', '\\']);
  * character typing while in Insert mode).
  */
 export function mapKeyboardEventToVimKey(
-  event: ReactKeyboardEvent<HTMLTextAreaElement>,
+  event: KeyboardEvent | ReactKeyboardEvent,
   currentMode: string,
 ): string | null {
   if (IGNORED_MODIFIER_KEYS.has(event.key)) {
@@ -61,7 +64,8 @@ export function mapKeyboardEventToVimKey(
   if (event.metaKey) {
     return null;
   }
-  if (event.ctrlKey && GLOBAL_APP_CTRL_KEYS.has(lower)) {
+  // (AltGr is Control and Alt on Windows: the `\` it types on a German keyboard is no shortcut.)
+  if (event.ctrlKey && GLOBAL_APP_CTRL_KEYS.has(lower) && !isPrintableSplitKey(event)) {
     return null;
   }
 

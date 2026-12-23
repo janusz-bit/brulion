@@ -87,6 +87,24 @@ describe('focus return tracking', () => {
     expect(focusTrackingStats()).toEqual({ tracking: true, closes: 1, unjudged: 0 });
   });
 
+  it('sees an overlay that was still transparent when it appeared, once it has faded in', async () => {
+    const opener = openerButton();
+    startFocusTracking();
+    opener.focus();
+    // Outside `body`, like a running animation: no attribute of the page changes.
+    const style = document.createElement('style');
+    style.textContent = '[role="menu"] { opacity: 0; }';
+    document.head.append(style);
+    const el = dialog('menu', 'block-menu');
+    await open(el);
+    style.remove();
+    el.dispatchEvent(new Event('animationend', { bubbles: true }));
+    await settle();
+    el.remove();
+    await settle();
+    expect(focusFindingsSince(0)).toMatchObject([{ kind: 'focus-lost', overlay: 'block-menu' }]);
+  });
+
   it('records a focus-lost when the overlay closes with the focus on the body', async () => {
     const opener = openerButton();
     startFocusTracking();

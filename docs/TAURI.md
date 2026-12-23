@@ -1,7 +1,7 @@
 # Brulion Tauri v2 Shell & IPC Contract
 
 `src-tauri/` is Brulion's standalone Tauri v2 desktop (Linux, Windows, macOS) and Android shell.
-It delegates the full 228-method typed JSON-RPC and `ShellEvent` contract directly to the shared
+It delegates the full 229-method typed JSON-RPC and `ShellEvent` contract directly to the shared
 pure-Rust `brulion-app-shell` crate (`../rust/crates/brulion-app-shell`), layering native desktop
 and Android host capabilities beside it (OS filesystem `StdFs`, system clock, persisted
 `recentVaults` / `lastVault`, recursive filesystem watching, asset-protocol scoping, desktop tray,
@@ -315,7 +315,7 @@ and the `brulion-android` plugin).
 
 ## Typed RPC Methods (`invoke('rpc', { method, params })`)
 
-All 228 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
+All 229 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
 `brulion-wasm`. Every text position exchanged over this JSON-RPC contract (offsets, cursors,
 columns, and ranges) is measured in **UTF-16 code units** (JavaScript string indices) of the string
 the web frontend holds; `brulion-app-shell` converts to and from internal UTF-8 byte offsets at the
@@ -335,7 +335,7 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 | `page.followLink` | The note a clicked `[[link]]` opens: the one it resolves to (path, relative path, base name, alias), otherwise a new empty page where the unresolved link points (`newPagesFolder`). A link to a day without a note opens that day and makes nothing — docs/SYNTAX.md §2 |
 | `page.backlinks` / `page.outline` / `page.richBlocks` | Incoming links, unlinked mentions, parsed Markdown headings, and live rich note blocks (calc, inline `{=}`, formula tables, Dataview queries, `bases`, `footnotes`, Mermaid SVG, charts, transclusions, and X post embeds `xEmbeds`) |
 | `page.toggleFavorite` / `page.setProperty` / `page.deleteProperty` | Persistent favorites and YAML/Logseq page properties; with `baseValue` (the value the change was made from) a property changed meanwhile is not written over (`conflict`) |
-| `editor.open` / `editor.blocks` / `editor.command` | Outliner & document editor sessions (`appendBlock`, `insertBlockAfter`, `updateBlock` — with `baseText` it never writes over a block changed meanwhile, see "What is typed is never dropped" —, `splitBlock`, `mergeWithPrevious`, `deleteBlock`, `indentBlock`, `outdentBlock`, `moveBlock`, `toggleBlockTask`, `toggleBlockFold`, `setMode`, `replaceSource`, `undo`, `redo`) |
+| `editor.open` / `editor.blocks` / `editor.command` | Outliner & document editor sessions (`appendBlock`, `insertBlockAfter` and `insertBlockBefore` — all three answer with the block they made as `focus`; `appendBlock` and `insertBlockAfter` may carry a `paste` of Markdown into it, one undo step —, `updateBlock` — with `baseText` it never writes over a block changed meanwhile, see "What is typed is never dropped" —, `splitBlock`, `mergeWithPrevious`, `deleteBlock` (the block alone: its children stay, one level up; a folded block takes the children it hides), `indentBlock`, `outdentBlock`, `moveBlock`, `toggleBlockTask`, `toggleBlockFold`, `setMode`, `replaceSource`, `undo`, `redo`) |
 | `tasks.list` / `tasks.toggle` / `tasks.add` | Task listing/filtering, status toggling, and task capture into journals or pages; each `TaskItem` carries its dependency state (`dependsOn` per `⛔` id with the task it waits for, `blocked`, `blockingCount`, `dependencyMissing`, `dependencyCycle`), worked out once per list by `VaultIndex::task_dependency_overview` (docs/SYNTAX.md §5 "Dependencies") |
 | `calendar.range` | Date-range items via `brulion-reminders::calendar_items` |
 | `search.query` | Full-text BM25+ / prefix / fuzzy search with Polish diacritic folding over the notes and the text of the notebook's attachments: PDFs page by page (a pure-Rust reader, `brulion-app-shell`'s `pdf_text`), DOCX, PPTX, ODT, EPUB, XLSX, ODS, ODP, RTF, DOC and PPT by part, slide or sheet (`brulion-attachments`), pictures by name. A file found is a result of `kind: "attachment"` with `attachment: { path, format, page?, pageCount? }` (`page` 1-based, absent when only the name matched; `extraMatches` its other pages that match). The query's `in:` filters narrow the kinds (`in:pdf`, `in:documents`, `in:pictures`, `in:attachments`, `in:notes`, `in:pages`, `in:journals`; also `type:`, Polish `w:` / `typ:`); a query with operators, a regular expression or the case-sensitive option finds notes only. The files are read by the queries themselves, about 200 ms each (the shell starts no thread): `attachmentsPending` says how many are left, and the interface asks again until it is gone. What was read is cached by `brulion-app-attachments` in `<device state>/attachments/` (records by content hash, the notebook's manifest) — in memory on a host without a data folder (the browser build), never in the notebook |
@@ -353,8 +353,8 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 | `habits.summary` / `habits.toggle` | Habit streaks and 14-day check-in grids persisted in `.brulion/habits.json` with Markdown `habit::`/`nawyk::` discovery |
 | `gym.exercises` | The full bundled exercise catalog (879 exercises of `brulion-extensions/builtin/exercises.json` with their Polish/English instructions and free-exercise-db `pictures`): `{ query?, muscles?, muscleGroup?, equipment?, locale?, limit? }` → `{ total, locale, muscles, equipment, items }`, case- and diacritic-folded matching of ids, names and aliases (exact, then prefix, then words), primary-muscle and equipment filters (any of each), no notebook needed; the Gym view's Catalog tab on every platform |
 | `canvas.read` / `canvas.save` | JSON Canvas 1.0 `.canvas` read/write via `brulion-canvas` |
-| `conflicts.list` / `conflicts.resolve` | Sync conflict sibling discovery and resolution (`local`, `remote`, `both`) |
-| `replace.preview` / `replace.apply` | Global literal/regex search-and-replace across vault notes with live `VaultIndex` refresh |
+| `conflicts.list` / `conflicts.resolve` | Sync conflict sibling discovery and resolution (`local`, `remote`, `both`, `merged`); `both` gives a note one frontmatter with the properties of both versions (docs/SYNTAX.md "Two versions of a note kept in one") and refuses a file that is not UTF-8 (`invalid_params`). A conflict copy, or the file it is of, that is written, changed or removed is announced with the event `sync.status` after `vault.changed`, also when a call of the app's own did it |
+| `replace.preview` / `replace.apply` / `replace.undo` | Global literal/regex search-and-replace across vault notes with live `VaultIndex` refresh. `replace.preview` gives each page's `hash`; `replace.apply` with `expectedHashes` (page → hash) leaves a page alone whose file holds something else by now, and answers `{ replacedCount, modifiedPages, changed, failed, undoToken }` (`changed`, `failed`: `{ pageId, pageTitle }` of the pages left alone). `replace.undo` `{ token }` → `{ restoredPages, changed, failed }` puts back the files that still hold what was written; the texts are in memory until the next replace that writes, another notebook or the app lock, then `not_found`; a replace whose texts (before and after) are over 64 MiB is written with `undoToken: null`, and the version history has the old ones. Encrypted fragments are never searched |
 | `attachments.list` | Vault attachment gallery (image/PDF/audio/other) with backlinks, PDF page counts, and filters |
 | `lock.status` / `lock.lock` / `lock.unlock` / `lock.configure` / `lock.activity` | Real cryptographic App Lock (`brulion-applock` + `brulion-crypto` PBKDF2-SHA512 PIN/passphrase hashing, exponential backoff, idle & background auto-lock persisted in `<device state>/applock.json`, "Device state") |
 | `encryption.status` / `encryption.unlockNote` / `encryption.lockNote` / `encryption.encryptNote` / `encryption.decryptNotePermanently` / `encryption.encryptInline` / `encryption.decryptInline` | Real Meld Encrypt `.mdenc` full-note encryption and `%%🔐...🔐%%` inline encrypted fragments with session-only wiped `Keyring` via `brulion-encryption` |
@@ -1074,6 +1074,9 @@ Each file starts the app with a new profile and notebook and stops it at its end
   is edited in place; after a restart there is no setup again and notes, language and theme are
   as they were left; started with `--size 412x915` the window has a phone's size and the app its
   phone layout.
+- `profile-web-storage.test.mjs` — the driver itself: what the page stores (`localStorage`: whether
+  the filters of Tasks are open) outlives a restart and does not reach another profile's app. On
+  macOS the profile sets `CFFIXED_USER_HOME` for that, because WebKit does not look at `HOME`.
 - `notebook-files.test.mjs` — a note written by another program shows up in the page tree, opens,
   and follows the file when it changes under the open page; an edit in the app changes that very
   file and nothing else in it; quick capture lands in today's journal while another page is
@@ -1324,7 +1327,7 @@ not carry. Besides the older geometry (`overflow`, `overflowing`, `renderError`,
 |---|---|---|
 | `contrast` | text ≥ 4.5:1, large text (24 px, or 18.66 px bold) ≥ 3:1; the background is resolved through transparent ancestors, a gradient/image/filter is counted as `unmeasured`, never passed | always |
 | `target-size` | an interactive target ≥ 44 px (`--brulion-touch-target` when the stylesheet defines it): the box it is drawn in. A smaller one passes only when a hit test finds it (padding, a `::after`) over an area of at least 44 px each way, centred on it or grown upwards from its bottom edge, to the ends of a wider control, and no other control's area reaches into it. A control is not judged only while an open window that does not hold it (what `openPopups` lists, with its scrim) lies over it: another control, its area or the phone's pill over it is no excuse. A pressed control (`:active`) is judged by its layout size, without the press scale. The check has its own time budget and says `targets.truncated` when cut | phone shell (`data-mobile-shell="true"`) |
-| `focus-lost` | the focus did not return when an overlay closed (a `focusin` + `MutationObserver` tracker started by the first remote-control request or the Android sweep; it hooks nothing in `overlayStack.ts`) | always, once tracking runs |
+| `focus-lost` | the focus did not return when an overlay closed (a `focusin`, `animationend` + `MutationObserver` tracker started by the first remote-control request or the Android sweep; it hooks nothing in `overlayStack.ts`) | always, once tracking runs |
 | `hover-only` | a control a stylesheet reveals on `:hover` alone | phone shell, or where `(hover: none)` |
 | `placeholder` | visible text, `aria-label`, `title`, `placeholder` or `alt` still holding `{name}` | always |
 

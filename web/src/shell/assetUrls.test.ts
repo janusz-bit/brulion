@@ -69,6 +69,32 @@ describe('assetUrls & non-note followLink routing', () => {
     expect(findVaultAttachment('nonexistent.png', SAMPLE_ATTACHMENTS)).toBeNull();
   });
 
+  it('prefers an exact path match over an earlier basename match', () => {
+    const duplicateNames: AttachmentItem[] = [
+      {
+        id: 'att-nested',
+        path: 'inne/raport.pdf',
+        name: 'raport.pdf',
+        kind: 'pdf',
+        sizeBytes: 100,
+        updatedAt: '2026-12-22',
+        referencedBy: [],
+      },
+      {
+        id: 'att-root',
+        path: 'raport.pdf',
+        name: 'raport.pdf',
+        kind: 'pdf',
+        sizeBytes: 200,
+        updatedAt: '2026-12-22',
+        referencedBy: [],
+      },
+    ];
+    expect(findVaultAttachment('raport.pdf', duplicateNames)?.path).toBe('raport.pdf');
+    expect(findVaultAttachment('RAPORT.PDF', duplicateNames)?.path).toBe('raport.pdf');
+    expect(findVaultAttachment('inne/raport.pdf', duplicateNames)?.path).toBe('inne/raport.pdf');
+  });
+
   it('resolves Tauri asset:// URLs via convertFileSrc and preserves external/data URLs', () => {
     expect(resolveNoteAssetUrl('https://example.com/a.png', '/vault', SAMPLE_ATTACHMENTS)).toBe(
       'https://example.com/a.png',

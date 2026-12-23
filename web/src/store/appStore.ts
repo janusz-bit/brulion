@@ -231,6 +231,7 @@ import {
   type QuickCaptureResult,
   type RecentVault,
   type ReplaceApplyResult,
+  type ReplaceUndoResult,
   type ReplacePreviewResult,
   type RpcParams,
   type SavedSearchDto,
@@ -246,7 +247,7 @@ import {
   type TableExportCsvResult,
   type TableMutateResult,
   type TableOp,
-  type TagBlockPreviewDto,
+  type TagsBlocksResult,
   type TagEntry,
   type TagsRenameResult,
   type TaskCounts,
@@ -1017,6 +1018,7 @@ export interface AppState {
   activeExtensionViewId: string | null;
   /** The PDF viewer's file as its target names it, `#page=N` included. */
   activeFilePath: string | null;
+  attachmentOpenRequest: { path: string; seq: number } | null;
   /** The web viewer's address as its target names it. */
   activeUrl: string | null;
   splitPageId: string | null;
@@ -1374,6 +1376,7 @@ export interface AppState {
     opts?: { caseSensitive?: boolean; regex?: boolean; sort?: string },
   ) => Promise<void>;
   searchExplain: string | null;
+  searchError: string | null;
   runCommand: (commandId: string, argument?: string) => Promise<void>;
   triggerSync: () => Promise<void>;
   cancelSync: () => Promise<void>;
@@ -1617,6 +1620,11 @@ export interface AppState {
   toggleDocsVault: () => Promise<void>;
   previewReplace: (params: RpcParams<'replace.preview'>) => Promise<ReplacePreviewResult>;
   applyReplace: (params: RpcParams<'replace.apply'>) => Promise<ReplaceApplyResult | null>;
+  /**
+   * Puts back what `replace.apply` wrote (its `undoToken`), in the pages that still hold it.
+   * Fails with `not_found` when another replace or another notebook came since.
+   */
+  undoReplace: (token: string) => Promise<ReplaceUndoResult | null>;
   loadAttachments: (kind?: AttachmentFilterKind, query?: string) => Promise<void>;
   loadLockStatus: () => Promise<void>;
   lockVault: () => Promise<void>;
@@ -1748,7 +1756,11 @@ export interface AppState {
   clearSidebarStack: () => void;
   parseNaturalDate: (phrase: string, locale?: UiLanguage) => Promise<DatesParseResult | null>;
   toggleVimMode: (enabled?: boolean) => Promise<void>;
-  feedVimKey: (params: VimFeedParams) => Promise<VimFeedResult | null>;
+  /** `isAwaited`: an answer that nobody waits for any more is ignored (it would set the mode). */
+  feedVimKey: (
+    params: VimFeedParams,
+    isAwaited?: () => boolean,
+  ) => Promise<VimFeedResult | null>;
   resetVimMode: (mode?: string) => Promise<void>;
   loadPageComments: (pageId: string) => Promise<void>;
   addPageComment: (params: CommentsAddParams) => Promise<void>;
@@ -1831,7 +1843,7 @@ export interface AppState {
   loadPagesMeta: (query?: string) => Promise<PageMetaEntry[]>;
   runPagesBulkAction: (params: PagesBulkActionParams) => Promise<PagesBulkActionResult | null>;
   renameTag: (oldTag: string, newTag: string) => Promise<TagsRenameResult | null>;
-  loadTagBlocks: (tag: string, limit?: number) => Promise<TagBlockPreviewDto[]>;
+  loadTagBlocks: (tag: string, limit?: number, offset?: number) => Promise<TagsBlocksResult>;
   loadSavedSearches: () => Promise<SavedSearchDto[]>;
   saveSearch: (params: SearchSaveParams) => Promise<SavedSearchDto[]>;
   deleteSavedSearch: (id: string) => Promise<SavedSearchDto[]>;
@@ -1951,6 +1963,43 @@ function stripPageTargetFragment(raw: string): string {
   return ((withoutAlias.split('#')[0] ?? '').split('^')[0] ?? '').trim();
 }
 
+const DRAWING_FILE_RE = /\.(?:svg|excalidraw|excalidraw\.md)$/i;
+
+function normalizeExactAttachmentPath(raw: string): string {
+  return raw.trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
+}
+
+function findExactAttachmentPath(
+  clean: string,
+  attachments: AttachmentItem[],
+): AttachmentItem | null {
+  const norm = normalizeExactAttachmentPath(clean);
+  if (!norm) return null;
+  const lower = norm.toLowerCase();
+  return (
+    attachments.find((a) => {
+      const p = normalizeExactAttachmentPath(a.path);
+      return p === norm || p.toLowerCase() === lower;
+    }) ?? null
+  );
+}
+
+function drawingErrorOpensBoard(code: string | undefined): boolean {
+  switch (code) {
+    case 'drawing_damaged':
+      return true;
+    case 'not_a_drawing':
+    case 'drawing_too_large':
+    case 'invalid_params':
+    case 'not_found':
+      return false;
+    default:
+      // Unknown codes (including `io_error` until `fix/unreadable-drawing` splits
+      // `not_a_drawing` out of it) fall back as non-drawings for now.
+      return false;
+  }
+}
+
 function resolveSpecialFileRoute(
   rawPath: string,
   attachments: AttachmentItem[],
@@ -1964,6 +2013,27 @@ function resolveSpecialFileRoute(
   if (/\.canvas$/i.test(clean)) {
     const hit = findVaultAttachment(clean, attachments);
     return { destination: 'canvas', canvasId: hit ? hit.path : clean };
+  }
+  if (/\.pdf$/i.test(clean)) {
+    const hit = findVaultAttachment(clean, attachments);
+    const resolved = hit ? hit.path : clean;
+    const hashIdx = rawPath.indexOf('#');
+    const frag = hashIdx >= 0 ? rawPath.slice(hashIdx + 1) : '';
+    const pageMatch = /page=(\d+)/i.exec(frag);
+    return {
+      destination: 'pdf',
+      filePath: pageMatch ? `${resolved}#page=${pageMatch[1]}` : resolved,
+    };
+  }
+  if (!DRAWING_FILE_RE.test(clean)) {
+    if (NON_NOTE_FILE_RE.test(clean)) {
+      const hit = findVaultAttachment(clean, attachments);
+      return { destination: 'attachments', filePath: hit ? hit.path : clean };
+    }
+    const exactHit = findExactAttachmentPath(clean, attachments);
+    if (exactHit) {
+      return { destination: 'attachments', filePath: exactHit.path };
+    }
   }
   return null;
 }
@@ -2036,6 +2106,8 @@ function showsTarget(state: AppState, target: NavigateTarget): boolean {
 }
 
 const navGuard = createLatestWins();
+/** A drawing asked for later replaces one whose `drawing.read` has not answered yet. */
+const drawingOpenGuard = createLatestWins();
 const calendarLoadGuard = createLatestWins();
 const derivedRefreshGuard = createLatestWins();
 const androidReminderSyncGuard = createLatestWins();
@@ -2148,6 +2220,11 @@ let coreRefreshQueuedResolve: (() => void) | null = null;
  * invalidate every ticket, so an answer for the notebook that was left never lands in the next.
  */
 const macrosGuard = createLatestWins();
+/**
+ * The list of sync conflicts' order of answers, kept as the macros' one: only the newest reading
+ * sets the list, and none for a notebook that was left.
+ */
+const conflictsGuard = createLatestWins();
 /**
  * The same for the extensions with their overlay, and for the items they add to the interface:
  * two lists, each with the newest request's answer, and none of a notebook that was left.
@@ -2412,6 +2489,39 @@ async function flushActiveEditsBeforeLock(): Promise<void> {
 
 /** When the shell last heard that the user is here: its idle lock counts from then. */
 let lastLockActivityAt = 0;
+
+/**
+ * Text typed and not saved yet goes into its note first: a replace, its preview and its undo work
+ * on the files, and a file saved in between is one they leave alone.
+ */
+async function saveOpenEditors(): Promise<void> {
+  await settleWithin(flushActiveEdits(), 3000);
+}
+
+/**
+ * Reads the conflicts again, if there are or were any, and, when others are there now, the
+ * notifications that name them. A locked shell answers none of it: the unlock follows them.
+ */
+async function followConflicts(get: () => AppState): Promise<void> {
+  const { lockStatus, syncStatus, conflicts } = get();
+  if (lockStatus.locked || (syncStatus.conflictCount === 0 && conflicts.length === 0)) return;
+  const ids = () =>
+    get()
+      .conflicts.map((entry) => entry.id)
+      .join('\n');
+  const before = ids();
+  try {
+    await get().loadConflicts();
+    if (ids() !== before) await get().loadNotifications();
+  } catch (err) {
+    // The next change, a sync or the opened list of conflicts reads them again.
+    void diagLogEvent(
+      'sync',
+      'warning',
+      `the conflicts could not be read after a change: ${normalizeRpcError(err).message}`,
+    );
+  }
+}
 
 function nextWidgetRevisionPatch(state: {
   isDocsVault: boolean;
@@ -2911,11 +3021,13 @@ function createVaultScopedResetState(nextVaultPath: string) {
     const { asked } = lockOrder;
     Object.assign(lockOrder, { status: asked, keys: asked, unlocked: asked, opened: asked });
   }
+  conflictsGuard.invalidate();
   return {
     ...CLOSED_DRAWING_BOARD,
     lockStatus: keysGone ? { ...lockStatus, keyringCount: 0 } : lockStatus,
     activePageId: null as string | null,
     activeFilePath: null as string | null,
+    attachmentOpenRequest: null as { path: string; seq: number } | null,
     activeUrl: null as string | null,
     activePage: null as PageDetail | null,
     activePageBacklinks: {
@@ -2964,6 +3076,7 @@ function createVaultScopedResetState(nextVaultPath: string) {
     searchResults: [] as SearchResult[],
     searchAttachmentsPending: 0,
     searchExplain: null as string | null,
+    searchError: null as string | null,
     tags: [] as TagEntry[],
     graph: { nodes: [], edges: [] } as GraphDataResult,
     syncStatus: DEFAULT_SYNC_STATUS,
@@ -3020,6 +3133,8 @@ function createVaultScopedResetState(nextVaultPath: string) {
     folderModal: null as FolderModalState,
     writingDialog: null as AppState['writingDialog'],
     userMacros: [] as UserMacroEntry[],
+    // Its matches and its question are those of the notebook that is left.
+    globalReplaceOpen: false,
   };
 }
 
@@ -3076,6 +3191,7 @@ async function hydrateBootstrapData(args: {
   const tasksTicket = tasksLoadGuard.watch();
   const attachmentsTicket = attachmentsLoadGuard.watch();
   const calendarTicket = calendarLoadGuard.watch();
+  const conflictsTicket = conflictsGuard.watch();
   const initialCalRange = currentMonthRange();
 
   // In the order the views are likely to be wanted: the shell answers one call at a time.
@@ -3199,7 +3315,9 @@ async function hydrateBootstrapData(args: {
         flashcardsReviewedToday: res.reviewedToday,
       });
     }),
-    settle(client.call('conflicts.list', {}), (res) => set({ conflicts: res.conflicts })),
+    settle(client.call('conflicts.list', {}), (res) => {
+      if (conflictsTicket.isCurrent()) set({ conflicts: res.conflicts });
+    }),
     settle(client.call('canvas.read', { canvasId: 'canvas-main' }), (res) => {
       if (canvasTicket.isCurrent()) set({ activeCanvas: res });
     }),
@@ -3230,6 +3348,7 @@ async function reloadVaultSecondaryData(
   // its way from the previous notebook; a board read or save started after this one wins.
   const canvasTicket = canvasLoadGuard.begin();
   const lockAsked = askLock();
+  const conflictsTicket = conflictsGuard.begin();
   set({ canvasRequestedId: null });
   const [
     cmdList,
@@ -3289,7 +3408,7 @@ async function reloadVaultSecondaryData(
           ),
         }
       : {}),
-    ...(conflictsRes ? { conflicts: conflictsRes.conflicts } : {}),
+    ...(conflictsRes && conflictsTicket.isCurrent() ? { conflicts: conflictsRes.conflicts } : {}),
     ...(extensionsRes
       ? {
           extensions: extensionsRes.extensions,
@@ -3551,6 +3670,7 @@ const INITIAL_DATA_STATE = {
   activeExtensionId: null as string | null,
   activeExtensionViewId: null as string | null,
   activeFilePath: null as string | null,
+  attachmentOpenRequest: null as { path: string; seq: number } | null,
   activeUrl: null as string | null,
   splitPageId: null as string | null,
   splitPage: null as PageDetail | null,
@@ -3661,6 +3781,7 @@ const INITIAL_DATA_STATE = {
   searchResults: [] as SearchResult[],
   searchAttachmentsPending: 0,
   searchExplain: null as string | null,
+  searchError: null as string | null,
   tags: [] as TagEntry[],
   graph: { nodes: [], edges: [] } as GraphDataResult,
   commands: [] as CommandEntry[],
@@ -3938,22 +4059,11 @@ export const useAppStore = create<AppState>((set, get) => ({
             break;
           }
           case 'sync.status': {
-            const normalized = normalizeSyncStatus(event.status);
-            set({ syncStatus: normalized });
-            if (normalized.conflictCount === 0 && get().conflicts.length > 0) {
-              void client
-                .call('conflicts.list', {})
-                .then((res) => {
-                  if (get().client !== client) return;
-                  set((state) => ({
-                    conflicts: res.conflicts,
-                    ...(res.conflicts.length === 0
-                      ? { syncStatus: normalizeSyncStatus(state.syncStatus, 0) }
-                      : {}),
-                  }));
-                })
-                .catch(() => {});
-            }
+            set({ syncStatus: normalizeSyncStatus(event.status) });
+            // The shell tells the status when a conflict copy or the note it is of appeared,
+            // changed or went (a sync, another program, the app itself): the banner's list and
+            // the bell follow it, and a change of any other note costs no reading of them.
+            void followConflicts(get);
             break;
           }
           case 'reminder.upcoming': {
@@ -3987,7 +4097,8 @@ export const useAppStore = create<AppState>((set, get) => ({
               if (consumeOwnEditorVaultEvent(event.vaultPath, event.reason)) {
                 break;
               }
-              void get().refreshCoreData();
+              // A locked shell answers nothing of the notebook: `unlockVault` reads it again.
+              if (!get().lockStatus.locked) void get().refreshCoreData();
             }
             break;
           }
@@ -4477,6 +4588,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     bootstrapGuard.invalidate();
     aiConfigLoadGuard.invalidate();
     macrosGuard.invalidate();
+    conflictsGuard.invalidate();
     extensionsGuard.invalidate();
     contributionsGuard.invalidate();
     luauFollowed = { key: '', ran: false };
@@ -4685,8 +4797,13 @@ export const useAppStore = create<AppState>((set, get) => ({
           if (!editorMutatedDuringSplitRead && get().splitPageId === currentSplitId) {
             set({ splitPage });
           }
-        } catch {
-          if (epoch.isCurrent() && get().splitPageId === currentSplitId) {
+        } catch (err) {
+          // (A locked shell reads no page: that one is there after the unlock.)
+          if (
+            epoch.isCurrent() &&
+            get().splitPageId === currentSplitId &&
+            normalizeRpcError(err).code !== 'locked'
+          ) {
             set({ splitPageId: null, splitPage: null });
           }
         }
@@ -4702,24 +4819,29 @@ export const useAppStore = create<AppState>((set, get) => ({
     };
 
     const runLoop = async (): Promise<void> => {
-      try {
-        await executePass();
-      } finally {
-        while (coreRefreshQueued && epoch.isCurrent()) {
-          coreRefreshQueued = false;
-          const resolveQueued = coreRefreshQueuedResolve;
-          coreRefreshQueuedPromise = null;
-          coreRefreshQueuedResolve = null;
-          try {
-            await executePass();
-          } finally {
-            resolveQueued?.();
-          }
+      // A pass that fails (a locked shell refuses it) ends neither the passes that wait behind it
+      // nor the loop's own end: left "in flight", it would make every later refresh wait for good.
+      const errors: unknown[] = [];
+      const pass = async (): Promise<void> => {
+        try {
+          await executePass();
+        } catch (err) {
+          errors.push(err);
         }
-        if (epoch.isCurrent()) {
-          coreRefreshInFlight = null;
-        }
+      };
+      await pass();
+      while (coreRefreshQueued && epoch.isCurrent()) {
+        coreRefreshQueued = false;
+        const resolveQueued = coreRefreshQueuedResolve;
+        coreRefreshQueuedPromise = null;
+        coreRefreshQueuedResolve = null;
+        await pass();
+        resolveQueued?.();
       }
+      if (epoch.isCurrent()) {
+        coreRefreshInFlight = null;
+      }
+      if (errors.length > 0) throw errors[0];
     };
 
     const loopPromise = runLoop();
@@ -4973,7 +5095,19 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
       void get().loadCanvas(target.canvasId ?? 'canvas-main');
     } else if (target.destination === 'attachments') {
-      void get().loadAttachments();
+      if (target.filePath) {
+        set((s) => ({
+          attachmentOpenRequest: {
+            path: target.filePath!,
+            seq: (s.attachmentOpenRequest?.seq ?? 0) + 1,
+          },
+          attachmentsHydrated: false,
+        }));
+        void get().loadAttachments('all', '');
+      } else {
+        set({ attachmentOpenRequest: null });
+        void get().loadAttachments();
+      }
     } else if (target.destination === 'settings') {
       void Promise.all([
         get().loadBackups(),
@@ -5095,11 +5229,59 @@ export const useAppStore = create<AppState>((set, get) => ({
             title: options.title,
           }
         : null;
+    const clean = stripPageTargetFragment(pageId);
+    if (DRAWING_FILE_RE.test(clean)) {
+      const hit = findVaultAttachment(clean, get().attachments);
+      const resolvedPath = hit ? hit.path : clean;
+      const client = get().client;
+      if (client) {
+        // The board opens over the page and replaces no navigation, so a page that is still
+        // loading goes on loading: a later navigation cancels the drawing, not the reverse.
+        const navTicket = navGuard.watch();
+        const drawingTicket = drawingOpenGuard.begin();
+        let openBoard = false;
+        try {
+          await client.call('drawing.read', { path: resolvedPath });
+          openBoard = true;
+        } catch (err) {
+          openBoard = drawingErrorOpensBoard(normalizeRpcError(err).code);
+        }
+        if (!navTicket.isCurrent() || !drawingTicket.isCurrent()) return;
+        if (openBoard) {
+          get().openDrawingBoard({ path: resolvedPath, insertIntoPageId: null });
+          return;
+        }
+      }
+      if (!/\.excalidraw\.md$/i.test(clean)) {
+        await get().navigate(
+          {
+            destination: 'attachments',
+            filePath: resolvedPath,
+            originTitle: options?.title,
+            originTarget: options?.target,
+          },
+          { arrivedFromPage },
+        );
+        return;
+      }
+    }
     const special = resolveSpecialFileRoute(pageId, get().attachments);
     if (special) {
+      let specialWithHeading = special;
+      if (
+        special.destination === 'pdf' &&
+        special.filePath &&
+        !special.filePath.includes('#page=') &&
+        options?.heading
+      ) {
+        const pageMatch = /^page=(\d+)$/i.exec(options.heading.trim());
+        if (pageMatch) {
+          specialWithHeading = { ...special, filePath: `${special.filePath}#page=${pageMatch[1]}` };
+        }
+      }
       await get().navigate(
         {
-          ...special,
+          ...specialWithHeading,
           originTitle: options?.title,
           originTarget: options?.target,
         },
@@ -5246,6 +5428,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (known) {
       await get().openPage(known.id, { ...options?.origin, heading: fragPart });
       return;
+    }
+    if (pagePart.includes('.') && !/\.(?:md|markdown|mdenc|encrypted)$/i.test(pagePart)) {
+      const attHit = get().attachmentsHydrated
+        ? findVaultAttachment(pagePart, get().attachments)
+        : await resolveOrRefreshAttachment(pagePart);
+      if (attHit) {
+        await get().navigate({ destination: 'attachments', filePath: attHit.path });
+        return;
+      }
     }
     const { client } = get();
     if (!client || NON_NOTE_FILE_RE.test(pagePart)) return;
@@ -6076,7 +6267,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     const nextSemantic = semantic ?? searchSemantic;
     set({ searchQuery: query, searchSemantic: nextSemantic });
     if (query.trim().length === 0) {
-      set({ searchResults: [], searchExplain: null, searchAttachmentsPending: 0 });
+      set({
+        searchResults: [],
+        searchExplain: null,
+        searchError: null,
+        searchAttachmentsPending: 0,
+      });
       return;
     }
     let res: SearchQueryResult;
@@ -6090,12 +6286,21 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
     } catch (error) {
       if (!ticket.isCurrent()) return;
+      const rpcErr = normalizeRpcError(error);
+      set({
+        searchResults: [],
+        searchExplain: null,
+        searchAttachmentsPending: 0,
+        searchError: rpcErr.message,
+      });
+      if (rpcErr.code === 'invalid_params') return;
       throw error;
     }
     if (!ticket.isCurrent()) return;
     set({
       searchResults: res.results,
       searchExplain: res.explain ?? null,
+      searchError: null,
       searchAttachmentsPending: res.attachmentsPending ?? 0,
     });
   },
@@ -8287,7 +8492,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   loadConflicts: async () => {
     const { client } = get();
     if (!client) return;
+    const ticket = conflictsGuard.begin();
     const res = await client.call('conflicts.list', {});
+    if (!ticket.isCurrent()) return;
     set((state) => ({
       conflicts: res.conflicts,
       ...(res.conflicts.length === 0
@@ -8305,14 +8512,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       choice,
       ...(mergedContent !== undefined ? { mergedContent } : {}),
     });
+    const ticket = conflictsGuard.begin();
     const [list, rawStatus] = await Promise.all([
       client.call('conflicts.list', {}),
       client.call('sync.status', {}),
     ]);
     const normalizedStatus = normalizeSyncStatus(rawStatus, list.conflicts.length);
     set((state) => ({
-      conflicts: list.conflicts,
-      syncStatus: normalizedStatus,
+      ...(ticket.isCurrent() ? { conflicts: list.conflicts, syncStatus: normalizedStatus } : {}),
       ...(state.splitPageId === conflictId ? { splitPageId: null, splitPage: null } : {}),
       stackedPages: state.stackedPages.filter((card) => card.id !== conflictId),
       historyBack: state.historyBack.filter(
@@ -8860,18 +9067,39 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().openDocsVault({ toggle: true });
   },
 
+  // A replace, its preview and its undo are of the notebook they were asked for: the shell answers
+  // for the one that is open when the call arrives, so none is sent, and no answer is passed on,
+  // once another was opened (which can happen while the open editors are saved).
   previewReplace: async (params) => {
-    const { client } = get();
-    if (!client) return { totalMatches: 0, files: [] };
-    return client.call('replace.preview', params);
+    const { client, vaultPath: expectedVaultPath } = get();
+    const nothing = { totalMatches: 0, files: [] };
+    if (!client) return nothing;
+    await saveOpenEditors();
+    if (get().vaultPath !== expectedVaultPath) return nothing;
+    const res = await client.call('replace.preview', params);
+    return get().vaultPath === expectedVaultPath ? res : nothing;
   },
 
   applyReplace: async (params) => {
-    const { client } = get();
+    const { client, vaultPath: expectedVaultPath } = get();
     if (!client) return null;
+    await saveOpenEditors();
+    if (get().vaultPath !== expectedVaultPath) return null;
     const res = await client.call('replace.apply', params);
+    if (get().vaultPath !== expectedVaultPath) return null;
     await get().refreshCoreData();
-    return res;
+    return get().vaultPath === expectedVaultPath ? res : null;
+  },
+
+  undoReplace: async (token) => {
+    const { client, vaultPath: expectedVaultPath } = get();
+    if (!client) return null;
+    await saveOpenEditors();
+    if (get().vaultPath !== expectedVaultPath) return null;
+    const res = await client.call('replace.undo', { token });
+    if (get().vaultPath !== expectedVaultPath) return null;
+    await get().refreshCoreData();
+    return get().vaultPath === expectedVaultPath ? res : null;
   },
 
   loadAttachments: async (kind, query) => {
@@ -8969,7 +9197,19 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
     }
     // Locked since the start: nothing of the notebook has been loaded yet (`bootstrap`).
-    if (res.unlocked && !get().ready) void get().bootstrap();
+    // Else the page shows the notebook as it was when the app was locked.
+    if (res.unlocked) {
+      if (!get().ready) void get().bootstrap();
+      else {
+        get()
+          .refreshCoreData()
+          .catch((err: unknown) => {
+            const reason = normalizeRpcError(err).message;
+            void diagLogEvent('app', 'warning', `the notebook was not read after the unlock: ${reason}`);
+          });
+        void followConflicts(get);
+      }
+    }
     return res;
   },
 
@@ -9645,8 +9885,15 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   // Wave 9: Split View, Natural Dates, Vim Mode, Comments, Custom Themes & Interactive SVG Drawings
   openInSplitPane: async (pageId) => {
-    const { client } = get();
+    const { client, attachments } = get();
     if (!client) return;
+    if (
+      DRAWING_FILE_RE.test(stripPageTargetFragment(pageId)) ||
+      resolveSpecialFileRoute(pageId, attachments) !== null
+    ) {
+      await get().openPage(pageId);
+      return;
+    }
     try {
       const page = await client.call('page.read', { pageId });
       set({ splitPageId: page.id, splitPage: page });
@@ -9792,11 +10039,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  feedVimKey: async (params) => {
+  feedVimKey: async (params, isAwaited) => {
     const { client } = get();
     if (!client) return null;
     try {
       const res = await client.call('vim.feed', params);
+      if (isAwaited && !isAwaited()) return null;
       set({
         vimMode: res.mode,
         vimStatusText: res.statusText,
@@ -10557,15 +10805,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  loadTagBlocks: async (tag, limit = 50) => {
+  loadTagBlocks: async (tag, limit = 50, offset = 0) => {
     const { client } = get();
-    if (!client) return [];
-    try {
-      const res = await client.call('tags.blocks', { tag, limit });
-      return res.items;
-    } catch {
-      return [];
-    }
+    if (!client) return { items: [], total: 0 };
+    const res = await client.call('tags.blocks', { tag, limit, offset });
+    return {
+      items: res.items,
+      total: typeof res.total === 'number' ? res.total : res.items.length,
+    };
   },
 
   loadSavedSearches: async () => {

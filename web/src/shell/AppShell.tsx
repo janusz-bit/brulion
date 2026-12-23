@@ -544,7 +544,7 @@ export function AppShell() {
         if (match) {
           event.preventDefault();
           if (match.commandId === 'go-journal' || match.commandId === 'nav.journal') {
-            requestJournalTodayFocus();
+            requestJournalTodayFocus({ editable: true });
           }
           void runCommand(match.commandId);
           return;
@@ -703,7 +703,7 @@ export function AppShell() {
         !isDefaultOverridden('go-journal', 'nav.journal')
       ) {
         event.preventDefault();
-        requestJournalTodayFocus();
+        requestJournalTodayFocus({ editable: true });
         void navigate({ destination: 'journal' });
         return;
       }

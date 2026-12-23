@@ -718,6 +718,130 @@ fn conflict_list_and_resolve_supports_all_choices_and_dry_run() {
     assert_eq!(r4.value("result").get("remaining").to_integer(), 0);
 }
 
+#[test]
+fn conflict_resolve_both_keeps_one_frontmatter_and_refuses_what_cannot_be_joined() {
+    let sb = Sandbox::new("conflicts-both");
+    sb.write(
+        "Remont.md",
+        "---\ntags: [dom]\nstatus: otwarte\n---\nKupić farbę.\n",
+    );
+    let copy = "Remont.sync-conflict-20261014-102000-ABCDEFG.md";
+    sb.write(
+        copy,
+        "---\ntags: [łazienka]\nstatus: w toku\ntermin: 2027-01-10\n---\nZadzwonić.\n",
+    );
+    let expected = concat!(
+        "---\ntags: [dom, łazienka]\nstatus: otwarte\ntermin: 2027-01-10\n---\nKupić farbę.\n",
+        "\n---\n\n```yaml\nstatus: w toku\n```\n\nZadzwonić.\n",
+    );
+    let (code, dry) = sb.run(&["--dry-run", "conflict", "resolve", copy, "--choice", "both"]);
+    assert_eq!(code, 0, "{dry:?}");
+    let diff = format!("{:?}", dry.value("result").get("diff"));
+    assert!(diff.contains("+termin: 2027-01-10"), "{diff}");
+    let (code, done) = sb.run(&["conflict", "resolve", copy, "--choice", "both"]);
+    assert_eq!(code, 0, "{done:?}");
+    assert_eq!(sb.read("Remont.md"), expected);
+
+    // Two canvases, or a text that is not UTF-8, are no one file: nothing is written.
+    let canvas = "{\"nodes\":[],\"edges\":[]}\n";
+    let other = "{\"nodes\":[{\"id\":\"a\",\"type\":\"text\",\"text\":\"ż\",\"x\":0,\"y\":0,\"width\":9,\"height\":9}],\"edges\":[]}\n";
+    let canvas_copy = "Tablica.sync-conflict-20261014-102000-ABCDEFG.canvas";
+    sb.write("Tablica.canvas", canvas);
+    sb.write(canvas_copy, other);
+    let (code, refused) = sb.run(&["conflict", "resolve", canvas_copy, "--choice", "both"]);
+    assert_eq!(code, 4, "{refused:?}");
+    assert_eq!(sb.read("Tablica.canvas"), canvas);
+    assert!(sb.exists(canvas_copy));
+
+    let cp1250: &[u8] = b"\xaf\xf3\xb3w\r\n";
+    let foreign = "Zoo.sync-conflict-20261014-102000-ABCDEFG.md";
+    sb.write("Zoo.md", "Żółw\n");
+    sb.write_bytes(foreign, cp1250);
+    let (code, refused) = sb.run(&["conflict", "resolve", foreign, "--choice", "both"]);
+    assert_eq!(code, 4, "{refused:?}");
+    assert_eq!(sb.read("Zoo.md"), "Żółw\n");
+    let (code, taken) = sb.run(&["conflict", "resolve", foreign, "--choice", "remote"]);
+    assert_eq!(code, 0, "{taken:?}");
+    assert_eq!(
+        fs::read(sb.vault.join("Zoo.md")).expect("Zoo.md"),
+        cp1250,
+        "the copy's own bytes"
+    );
+}
+
+/// Two versions that a 3-way merge puts together line by line without a clash, over a version in
+/// the History: still no note, and no line of it may be written.
+#[test]
+fn conflict_resolve_both_never_merges_a_canvas_a_drawing_or_a_thread_by_lines() {
+    let sb = Sandbox::new("conflicts-one-document");
+    // (the original, the version both had, this device's, the other one's)
+    let lines = |first: &str, last: &str| format!("{first}\nżółw\nłąka\nstaw\n{last}\n");
+    let excalidraw = |first: &str, last: &str| {
+        format!(
+            "---\nexcalidraw-plugin: parsed\n---\n{}",
+            lines(first, last)
+        )
+    };
+    let files = [
+        ("Tablica.canvas", lines("{", "}")),
+        ("Szkic.svg", lines("<svg>", "</svg>")),
+        ("Rysunek.excalidraw.md", excalidraw("{", "}")),
+        ("Plan pokoju.md", excalidraw("{", "}")),
+        (".brulion/chats/t1.json", lines("{", "}")),
+        // The control: the same three versions of a note are merged.
+        ("Notatka.md", lines("{", "}")),
+    ];
+    let mut wrong = Vec::new();
+    for (path, base) in &files {
+        let note = *path == "Notatka.md";
+        let (stem, ext) = path.split_at(path.rfind('.').expect("an extension"));
+        let copy_of = |stamp: &str| format!("{stem}.sync-conflict-20261014-{stamp}-ABCDEFG{ext}");
+        let ours = base
+            .replacen('{', "{ nasza", 1)
+            .replacen("<svg>", "<svg nasz>", 1);
+        let theirs = base
+            .replacen('}', "} ich", 1)
+            .replacen("</svg>", "</svg >", 1);
+        assert!(ours != *base && theirs != *base && ours != theirs, "{path}");
+
+        // The version both had goes into the History as this device's is written over it.
+        sb.write(path, base);
+        sb.write(&copy_of("101500"), &ours);
+        let (code, taken) = sb.run(&[
+            "conflict",
+            "resolve",
+            &copy_of("101500"),
+            "--choice",
+            "remote",
+        ]);
+        assert_eq!(code, 0, "{path}: {taken:?}");
+        assert_eq!(sb.read(path), ours, "{path}");
+
+        let copy = copy_of("102000");
+        sb.write(&copy, &theirs);
+        let (code, answer) = sb.run(&["conflict", "resolve", &copy, "--choice", "both"]);
+        if note {
+            assert_eq!(code, 0, "{answer:?}");
+            assert_eq!(
+                sb.read(path),
+                "{ nasza\nżółw\nłąka\nstaw\n} ich\n",
+                "there is a base, and the lines merge without a clash"
+            );
+            continue;
+        }
+        if code != 4 || !format!("{answer:?}").contains("cannot_merge_auto") {
+            wrong.push(format!("{path}: exit {code}: {answer:?}"));
+        }
+        if sb.read(path) != ours {
+            wrong.push(format!("{path}: rewritten: {:?}", sb.read(path)));
+        }
+        if !sb.exists(&copy) {
+            wrong.push(format!("{path}: the copy is gone"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 // ---- 6. Templates: list & apply -----------------------------------------------------------------
 
 #[test]

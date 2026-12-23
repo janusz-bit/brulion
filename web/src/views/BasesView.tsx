@@ -2205,7 +2205,7 @@ export function BaseBlockRenderer({
           <Search size={13} className="bv-power-bar__search-icon" aria-hidden="true" />
           <input
             type="search"
-            className="b-field bv-power-bar__search-input"
+            className="b-field b-field--page bv-power-bar__search-input"
             data-testid="base-quick-search"
             aria-label={t('baseQuickSearchPlaceholder')}
             placeholder={t('baseQuickSearchPlaceholder')}

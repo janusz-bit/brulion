@@ -628,7 +628,7 @@ export function LogsView({ compact = false }: { compact?: boolean }) {
             <input
               ref={searchRef}
               type="search"
-              className="b-field b-field--capsule logs-filters__search-input"
+              className="b-field b-field--page b-field--capsule logs-filters__search-input"
               placeholder={t('logsSearchPlaceholder')}
               aria-label={t('logsSearchPlaceholder')}
               data-testid="logs-search-input"

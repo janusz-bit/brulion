@@ -41,7 +41,8 @@ function createHoldingClient(options: { failPasteHtml?: string; failPasteMarkdow
       if (
         method === 'editor.command' &&
         options.failPasteMarkdown &&
-        (params as RpcParams<'editor.command'>).command.type === 'pasteMarkdown'
+        ((params as RpcParams<'editor.command'>).command.type === 'pasteMarkdown' ||
+          'paste' in (params as RpcParams<'editor.command'>).command)
       ) {
         throw new Error(options.failPasteMarkdown);
       }
@@ -367,28 +368,20 @@ describe('BlockOutliner rich-text (text/html) paste', () => {
         ]),
       );
       const types = commands(calls).map((c) => c.type);
-      expect(types).toEqual(['appendBlock', 'pasteMarkdown']);
+      // One command: the block and the paste, one undo step.
+      expect(types).toEqual(['appendBlock']);
       expect(screen.queryByTestId('outliner-append-input')).toBeNull();
     });
 
-    it('puts the plain text into the new block when pasteMarkdown fails', async () => {
+    it('keeps the row’s text and says so when the block cannot take the paste', async () => {
       const { calls, held } = await mount(['Pierwszy'], { failPasteMarkdown: 'Dysk pełny' });
       const row = await openAppendRow();
       paste(row, clipboard({ 'text/html': LIST_HTML, 'text/plain': LIST_TEXT }));
       await release(held);
-      await waitFor(() =>
-        expect(useAppStore.getState().activePage?.blocks.map((b) => b.text)).toEqual([
-          'Pierwszy',
-          LIST_TEXT,
-        ]),
-      );
-      expect(commands(calls).map((c) => c.type)).toEqual([
-        'appendBlock',
-        'pasteMarkdown',
-        'updateBlock',
-      ]);
-      expect(toastMessages()).toContain('Dysk pełny');
-      expect(screen.queryByTestId('outliner-append-input')).toBeNull();
+      await waitFor(() => expect(toastMessages()).toContain('Dysk pełny'));
+      expect(useAppStore.getState().activePage?.blocks.map((b) => b.text)).toEqual(['Pierwszy']);
+      expect(row.value).toBe(LIST_TEXT);
+      expect(commands(calls).map((c) => c.type)).toEqual(['appendBlock']);
     });
 
     it('Ctrl+Shift+V pastes plain text in the row too', async () => {
