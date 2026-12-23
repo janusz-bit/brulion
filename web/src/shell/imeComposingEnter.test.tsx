@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BrulionClient, createMockTransport, type RichTableBlock } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { readStylesheet } from '@/test/stylesheets';
 import { ChatSidePane } from './ChatSidePane';
 import { CommandPalette } from './CommandPalette';
 import { FindBar } from './FindBar';
@@ -58,6 +59,24 @@ describe('ChatSidePane: Enter during an IME composition', () => {
     });
     expect(sendAgentMessage).toHaveBeenCalledTimes(1);
     expect(sendAgentMessage).toHaveBeenCalledWith(expect.objectContaining({ message: POLISH }));
+  });
+
+  it('starts a new line on Enter in the phone shell, where the button sends', async () => {
+    const width = window.innerWidth;
+    window.innerWidth = 412;
+    try {
+      // Its line breaks are kept in the sent message (`.agent-msg-user`).
+      expect(readStylesheet('app.css')).toMatch(/\n\.agent-msg-user \{[^}]*white-space: pre-wrap;/);
+      const { input, sendAgentMessage } = renderPane();
+      expect(fireEvent.keyDown(input, { key: 'Enter' })).toBe(true);
+      expect(sendAgentMessage).not.toHaveBeenCalled();
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('chat-send'));
+      });
+      expect(sendAgentMessage).toHaveBeenCalledTimes(1);
+    } finally {
+      window.innerWidth = width;
+    }
   });
 });
 
@@ -126,6 +145,7 @@ describe('InteractiveTableBlock: Enter during an IME composition', () => {
       row: 0,
       col: 1,
       value: POLISH,
+      base: { headers: table.headers, rows: table.rows },
     });
   });
 
@@ -155,6 +175,7 @@ describe('InteractiveTableBlock: Enter during an IME composition', () => {
       row: 0,
       col: 1,
       value: POLISH,
+      base: { headers: table.headers, rows: table.rows },
     });
   });
 });
@@ -331,6 +352,7 @@ describe('TypedPropertyRow: Enter during an IME composition', () => {
     const onRenameKey = vi.fn();
     render(
       <TypedPropertyRow
+        pageId="Żółw.md"
         property={{ key: 'etykiety', value: 'jabłko', valueType }}
         onSave={onSave}
         onRenameKey={onRenameKey}
@@ -394,13 +416,13 @@ describe('TypedPropertyRow: Enter during an IME composition', () => {
   it('still adds a Polish chip on a plain Enter with suggestions open', () => {
     const tags = renderRow('tags');
     fireEvent.keyDown(tags.chipInput, { key: 'Enter' });
-    expect(tags.onSave).toHaveBeenCalledWith('etykiety', `jabłko, ${POLISH}`, 'tags');
+    expect(tags.onSave).toHaveBeenCalledWith('etykiety', `jabłko, ${POLISH}`, 'tags', 'jabłko');
   });
 
   it('still adds a Polish chip on a plain Enter without suggestions', () => {
     const list = renderRow('list');
     fireEvent.keyDown(list.chipInput, { key: 'Enter' });
-    expect(list.onSave).toHaveBeenCalledWith('etykiety', `jabłko, ${POLISH}`, 'list');
+    expect(list.onSave).toHaveBeenCalledWith('etykiety', `jabłko, ${POLISH}`, 'list', 'jabłko');
   });
 
   it('still commits a Polish key rename on a plain Enter', () => {

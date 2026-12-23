@@ -13,7 +13,6 @@ use brulion_dates::{
     Now, UiLocale, Weekday, clock_time, iso_date, parse_iso_date, parse_natural_date, weekday_of,
 };
 use brulion_encryption::{Plaintext, fragments, meld};
-use brulion_extensions::VariantMap;
 use brulion_extensions::appapi::ThemeLayer;
 use brulion_extensions::notebookhost::{NotebookHost, Options as HostOptions};
 use brulion_host::Clock;
@@ -61,13 +60,13 @@ use crate::editor_extras::{
     load_theme_page_layer, parse_date_phrase, read_drawing_scene, resolve_page_comment,
     save_drawing_scene,
 };
-use crate::ext_overlay::ExtensionRuntimeState;
+use crate::ext_overlay::{ExtensionRuntimeState, one_line_label};
 use crate::ext_registry::{
     canonical_extension_id, extension_disabled_error, filter_layout_for_extensions,
     is_extension_enabled_for_vault, required_extension_for_command, required_extension_for_rpc,
     set_extension_enabled_state,
 };
-use crate::extensions_m9b::{is_extension_approved, record_device_approval};
+use crate::extensions_m9b::record_device_approval;
 use crate::external_changes::{self, ExternalChange, ExternalChangesApplied, FullReloadReason};
 use crate::gym::{
     build_gym_summary, log_gym_set, log_gym_weight, start_gym_plan, toggle_gym_exercise,
@@ -187,9 +186,9 @@ use crate::tracking_fs::TrackingFs;
 use crate::unwritten::{UnwrittenNotes, on_disk, utf8_for_edit};
 use crate::vault_ops::{
     ViewContext, build_backlinks, build_locked_encrypted_page_detail, build_page_detail,
-    build_tree, build_unlocked_encrypted_page_detail, delete_property_in_content,
-    folder_meta_for_path, load_favorites, resolve_create_folder, resolve_folder_path,
-    save_favorite, set_property_in_content, sync_vault_events_with_stats,
+    build_tree, build_unlocked_encrypted_page_detail, check_property_base, check_set_property,
+    delete_property_in_content, folder_meta_for_path, load_favorites, resolve_create_folder,
+    resolve_folder_path, save_favorite, set_property_in_content, sync_vault_events_with_stats,
     validate_relative_folder_input, vault_display_name,
 };
 use crate::views::{
@@ -304,6 +303,23 @@ impl Default for ShellConfig {
     }
 }
 
+/// A WASM extension whose command is to run, and what its compiled module is cached by.
+struct CommandPlugin {
+    plugin: WasmPlugin,
+    hash: String,
+}
+
+/// The built-in extension `id` as its compiled plugin; `None` when this build carries none.
+fn builtin_command_plugin(id: &str, title: &str) -> Option<Result<CommandPlugin, String>> {
+    let mut plugin = brulion_wasm_plugins::builtin_wasm_plugin(id)?;
+    let hash = crate::ext_overlay::builtin_module_hash(id, &plugin);
+    plugin.name = title.to_owned();
+    if plugin.data.is_empty() {
+        plugin.data = brulion_extensions::builtin::builtin_extension(id).data;
+    }
+    Some(Ok(CommandPlugin { plugin, hash }))
+}
+
 /// Bridges `brulion_host::Clock` to `brulion_vault::VaultClock` with an explicit time zone.
 struct HostVaultClock {
     clock: Arc<dyn Clock>,
@@ -404,6 +420,8 @@ pub struct AppShell {
     spell: crate::spell_writing::SpellState,
     active_theme_path: Option<String>,
     ext_question_serial: u64,
+    /// The command of a WASM extension that waits for an answer; the next one takes its place.
+    ext_waiting_command: Option<crate::ext_command::PendingCommand>,
     active_theme_layer: Option<ThemeLayer>,
     runtime_notifications: Vec<NotificationItem>,
     read_notification_ids: HashSet<String>,
@@ -728,6 +746,7 @@ impl AppShell {
             spell,
             active_theme_path: None,
             ext_question_serial: 0,
+            ext_waiting_command: None,
             active_theme_layer: None,
             runtime_notifications: Vec::new(),
             read_notification_ids: HashSet::new(),
@@ -1253,6 +1272,15 @@ impl AppShell {
         self.emit_theme_changed();
     }
 
+    /// [`Self::set_host_extension_overlay`] for a host that tells its overlay again and again: the
+    /// same one as before changes nothing and emits nothing, so a window that asks the host on
+    /// every `extensions.changed` does not go round in circles.
+    pub fn update_host_extension_overlay(&mut self, overlay: Option<ExtensionAppOverlayDto>) {
+        if !self.ext_runtime.has_host_overlay(overlay.as_ref()) {
+            self.set_host_extension_overlay(overlay);
+        }
+    }
+
     fn bump_state_revision(&mut self) {
         self.state_revision = self.state_revision.wrapping_add(1);
     }
@@ -1407,6 +1435,21 @@ impl AppShell {
             .iter()
             .map(|(k, v)| (k.clone(), *v))
             .collect()
+    }
+
+    /// Whether App Lock is engaged: nothing of the notebook may be read, run or changed.
+    pub fn is_locked(&self) -> bool {
+        self.security.is_locked()
+    }
+
+    /// Whether the extension `id` of `extensions.list` is switched on for the open notebook.
+    pub fn is_extension_enabled(&self, id: &str) -> bool {
+        is_extension_enabled_for_vault(
+            &self.extension_enabled,
+            self.open.as_ref().map(|o| o.vault.root_path()),
+            id,
+            self.open.as_ref().map(|o| &o.index),
+        )
     }
 
     /// Restore persisted per-extension enabled/disabled overrides (e.g. from a browser WASM
@@ -2791,24 +2834,7 @@ impl AppShell {
             "extensions.approveVersion" => {
                 let p: crate::protocol::ExtensionApproveVersionParams =
                     parse_params::<rpc_method::ExtensionsApproveVersion>(method, params)?;
-                let root = self
-                    .open
-                    .as_ref()
-                    .map(|o| o.vault.root_path().to_owned())
-                    .ok_or_else(RpcError::vault_not_open)?;
-                let index = self.open.as_ref().map(|o| &o.index);
-                let now_ms = self.clock.now_utc_ms();
-                let res = crate::extensions_m9b::extensions_approve_version(
-                    self.fs.as_ref(),
-                    &root,
-                    index,
-                    &p,
-                    self.settings.language,
-                    now_ms,
-                )?;
-                let rev = self.ext_runtime.bump_revision();
-                self.emit(ShellEvent::ExtensionsChanged { revision: rev });
-                self.emit_theme_changed();
+                let res = self.extensions_approve_version_impl(&p)?;
                 reply::<rpc_method::ExtensionsApproveVersion>(method, res)
             }
             "extensions.getSettings" => {
@@ -2915,10 +2941,11 @@ impl AppShell {
             "extensions.answerQuestion" => {
                 let p: crate::protocol::ExtensionAnswerQuestionParams =
                     parse_params::<rpc_method::ExtensionsAnswerQuestion>(method, params)?;
-                reply::<rpc_method::ExtensionsAnswerQuestion>(
-                    method,
-                    crate::extensions_m9b::extensions_answer_question(&p),
-                )
+                let res = match self.answer_waiting_command(&p)? {
+                    Some(res) => res,
+                    None => crate::extensions_m9b::extensions_answer_question(&p),
+                };
+                reply::<rpc_method::ExtensionsAnswerQuestion>(method, res)
             }
             "extensions.sandboxRenderView" => {
                 let p: crate::protocol::ExtensionSandboxRenderViewParams =
@@ -4204,27 +4231,36 @@ impl AppShell {
                 let p: TableMutateParams = parse_params::<rpc_method::TableMutate>(method, params)?;
                 let locale = self.settings.language.to_dates_locale();
                 let today = Some(self.clock.now_local().date());
-                let current_content = {
-                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                    open.vault.read_text(&p.page_id).ok_or_else(|| {
-                        RpcError::not_found(format!("Page not found: {}", p.page_id))
-                    })?
-                };
-                let rewritten = crate::editor_views_m6b::mutate_markdown_table_with_options(
+                let norm = normalize_page_id(&p.page_id)?;
+                let (current_content, _) = self.page_text_for_write(&norm)?;
+                let edit = crate::editor_views_m6b::mutate_markdown_table_with_options(
                     &current_content,
                     p.table_index,
                     &p.op,
                     locale,
                     today,
-                )?;
+                )
+                .map_err(|err| match err.code.as_str() {
+                    "conflict" => {
+                        RpcError::page_conflict(&p.page_id, &current_content, err.message)
+                    }
+                    _ => err,
+                })?;
                 let page = self.page_write(&PageWriteParams {
                     page_id: p.page_id.clone(),
-                    content: rewritten,
+                    content: edit.content,
                     title: None,
-                    base_content: None,
+                    base_content: Some(current_content.clone()),
                 })?;
                 let rich_blocks = self.page_rich_blocks(&p.page_id)?;
-                reply::<rpc_method::TableMutate>(method, TableMutateResult { page, rich_blocks })
+                reply::<rpc_method::TableMutate>(
+                    method,
+                    TableMutateResult {
+                        page,
+                        rich_blocks,
+                        draft_kept_beside: edit.draft_kept_beside,
+                    },
+                )
             }
             "table.exportCsv" => {
                 let p: TableExportCsvParams =
@@ -6001,6 +6037,7 @@ impl AppShell {
                         "Encrypted note must be unlocked before editing",
                     )
                 })?;
+            check_set_property(&norm, &content, params)?;
             let (updated, properties) = set_property_in_content(
                 &content,
                 &params.key,
@@ -6028,6 +6065,7 @@ impl AppShell {
             .unwritten
             .read_utf8_or_start(&mut open.vault, &norm, &now, locale)?
             .text;
+        check_set_property(&norm, &content, params)?;
         let (updated, properties) = set_property_in_content(
             &content,
             &params.key,
@@ -6065,6 +6103,13 @@ impl AppShell {
                         "Encrypted note must be unlocked before editing",
                     )
                 })?;
+            check_property_base(
+                &norm,
+                &content,
+                &params.key,
+                params.base_value.as_deref(),
+                None,
+            )?;
             let (updated, properties) = delete_property_in_content(&content, &params.key)?;
             if updated != content {
                 let _ = self.encrypt_and_write_unlocked_note(&norm, &updated)?;
@@ -6087,6 +6132,13 @@ impl AppShell {
             .unwritten
             .read_utf8_or_start(&mut open.vault, &norm, &now, locale)?
             .text;
+        check_property_base(
+            &norm,
+            &content,
+            &params.key,
+            params.base_value.as_deref(),
+            None,
+        )?;
         let (updated, properties) = delete_property_in_content(&content, &params.key)?;
         if updated != content {
             if !open.vault.write_text(&norm, &updated, ChangeSource::User) {
@@ -8047,31 +8099,40 @@ impl AppShell {
         }
     }
 
-    fn extensions_toggle(
+    /// Switches the extension `id` of `extensions.list` on or off, without a word to the user.
+    fn switch_extension(
         &mut self,
-        params: &ExtensionsToggleParams,
-    ) -> Result<ExtensionsToggleResult, RpcError> {
+        id: &str,
+        enabled: bool,
+    ) -> Result<crate::protocol::ExtensionSummary, RpcError> {
         let list = self.extensions_list_result();
-        let wanted = canonical_extension_id(&params.id);
+        let wanted = canonical_extension_id(id);
         let mut found = list
             .extensions
             .into_iter()
-            .find(|ext| ext.id == params.id || ext.id == wanted)
-            .ok_or_else(|| RpcError::not_found(format!("Extension not found: {}", params.id)))?;
+            .find(|ext| ext.id == id || ext.id == wanted)
+            .ok_or_else(|| RpcError::not_found(format!("Extension not found: {id}")))?;
 
         let vault_root = self.open.as_ref().map(|o| o.vault.root_path().to_string());
         set_extension_enabled_state(
             &mut self.extension_enabled,
             vault_root.as_deref(),
             &found.id,
-            params.enabled,
+            enabled,
         );
-        found.enabled = params.enabled;
+        found.enabled = enabled;
         self.bump_state_revision();
         let rev = self.ext_runtime.bump_revision();
         self.emit(ShellEvent::ExtensionsChanged { revision: rev });
         self.emit_theme_changed();
+        Ok(found)
+    }
 
+    fn extensions_toggle(
+        &mut self,
+        params: &ExtensionsToggleParams,
+    ) -> Result<ExtensionsToggleResult, RpcError> {
+        let found = self.switch_extension(&params.id, params.enabled)?;
         let toast_id = self.next_id("toast");
         let message = match (params.enabled, self.settings.language) {
             (true, UiLanguage::Pl) => format!("Włączono rozszerzenie {}", found.name),
@@ -8092,6 +8153,73 @@ impl AppShell {
         Ok(ExtensionsToggleResult { extension: found })
     }
 
+    /// `extensions.approveVersion`: approves the version of `expectedHash` and, with `enable`,
+    /// switches the extension on when that is still the version on disk.
+    fn extensions_approve_version_impl(
+        &mut self,
+        params: &crate::protocol::ExtensionApproveVersionParams,
+    ) -> Result<crate::protocol::ExtensionApproveVersionResult, RpcError> {
+        let root = self
+            .open
+            .as_ref()
+            .map(|o| o.vault.root_path().to_owned())
+            .ok_or_else(RpcError::vault_not_open)?;
+        let lang = self.settings.language;
+        let now_ms = self.clock.now_utc_ms();
+        // From here on by its id in `extensions.list`: what is approved is what is switched on.
+        let mut params = params.clone();
+        let mut title = params.id.clone();
+        if let Some((id, name)) = crate::extensions_m9b::resolve_extension(
+            self.fs.as_ref(),
+            &root,
+            self.open.as_ref().map(|o| &o.index),
+            &params,
+            lang,
+        )? {
+            title = one_line_label(&name, &id);
+            params.id = id;
+        }
+        let approved = crate::extensions_m9b::extensions_approve_version(
+            self.fs.as_ref(),
+            &root,
+            self.open.as_ref().map(|o| &o.index),
+            &params,
+            lang,
+            now_ms,
+        )?;
+        if approved.outcome != "ok" || params.enable != Some(true) {
+            let rev = self.ext_runtime.bump_revision();
+            self.emit(ShellEvent::ExtensionsChanged { revision: rev });
+            self.emit_theme_changed();
+            return Ok(approved);
+        }
+
+        // The version that was shown, and no other: what is on disk now is compared once more.
+        let still_approved = crate::extensions_m9b::is_version_on_disk(
+            self.fs.as_ref(),
+            &root,
+            self.open.as_ref().map(|o| &o.index),
+            &params,
+            lang,
+        );
+        let switched = if still_approved {
+            self.switch_extension(&params.id, true).map(|_| ())
+        } else {
+            Ok(())
+        };
+        if !still_approved || switched.is_err() {
+            let rev = self.ext_runtime.bump_revision();
+            self.emit(ShellEvent::ExtensionsChanged { revision: rev });
+        }
+        Ok(crate::extensions_m9b::approved_and_enabled(
+            approved,
+            &title,
+            still_approved,
+            switched,
+            lang,
+        ))
+    }
+
     fn extensions_activate_contribution_impl(
         &mut self,
         params: &crate::protocol::ExtensionActivateContributionParams,
@@ -8109,6 +8237,10 @@ impl AppShell {
                     let run = self.extensions_run_command(&ExtensionsRunCommandParams {
                         extension_id: contrib.extension.clone(),
                         command_id: cmd_id.to_string(),
+                        page: params
+                            .page_path
+                            .as_deref()
+                            .map(|path| brulion_util::paths::page_title(path).to_owned()),
                     })?;
                     return Ok(crate::protocol::ExtensionActivateContributionResult {
                         ok: run.ok,
@@ -8116,7 +8248,7 @@ impl AppShell {
                         open_destination: None,
                         open_page_id: None,
                         insert_text: None,
-                        question: None,
+                        question: run.question,
                     });
                 }
                 Some("view") => {
@@ -8225,150 +8357,261 @@ impl AppShell {
         &mut self,
         params: &ExtensionsRunCommandParams,
     ) -> Result<ExtensionsRunCommandResult, RpcError> {
+        let started = self.clock.now_local();
+        let page = params.page.clone().unwrap_or_default();
+        self.run_extension_command(
+            &params.extension_id,
+            &params.command_id,
+            &page,
+            started,
+            Vec::new(),
+        )
+    }
+
+    /// Goes on with the command that asked question `params.serial`; `None` when none did.
+    fn answer_waiting_command(
+        &mut self,
+        params: &crate::protocol::ExtensionAnswerQuestionParams,
+    ) -> Result<Option<crate::protocol::ExtensionAnswerQuestionResult>, RpcError> {
+        let Some(waiting) = self
+            .ext_waiting_command
+            .take_if(|w| w.serial == params.serial)
+        else {
+            return Ok(None);
+        };
+        let ended = |ok: bool, message: String| {
+            Ok(Some(crate::protocol::ExtensionAnswerQuestionResult {
+                ok,
+                message,
+                next_question: None,
+            }))
+        };
+        if params.cancelled {
+            // (Nothing of the command was written yet.)
+            return ended(true, String::new());
+        }
+        let same_notebook = self
+            .open
+            .as_ref()
+            .is_some_and(|o| o.vault.root_path() == waiting.vault_root);
+        if !same_notebook {
+            return ended(
+                false,
+                match self.settings.language {
+                    UiLanguage::Pl => {
+                        "Polecenie przerwane: otwarto inny notatnik. Nic nie zapisano.".to_owned()
+                    }
+                    UiLanguage::De => "Der Befehl wurde beendet: Ein anderes Notizbuch ist \
+                                       geöffnet. Nichts wurde gespeichert."
+                        .to_owned(),
+                    UiLanguage::En => {
+                        "The command ended: another notebook is open. Nothing was saved.".to_owned()
+                    }
+                },
+            );
+        }
+        let answer = if let Some(choice) = &params.choice {
+            JsonValue::String(choice.clone())
+        } else if let Some(text) = &params.text {
+            JsonValue::String(text.clone())
+        } else if let Some(form) = &params.form_values {
+            JsonValue::Object(form.clone())
+        } else {
+            JsonValue::Null
+        };
+        let answered = waiting.answered_with(answer);
+        let run = self.run_extension_command(
+            &waiting.extension_id,
+            &waiting.command_id,
+            &waiting.page,
+            waiting.started,
+            answered,
+        )?;
+        Ok(Some(crate::protocol::ExtensionAnswerQuestionResult {
+            ok: run.ok,
+            message: run.message,
+            next_question: run.question,
+        }))
+    }
+
+    /// Runs a command of a built-in extension or of a WASM plugin note, with the questions it
+    /// asked so far answered from `answered` (`crate::ext_command`). Luau from the notebook has
+    /// no engine here: the desktop and Android apps run it in their VM, the browser edition says
+    /// it cannot.
+    fn run_extension_command(
+        &mut self,
+        extension_id: &str,
+        command_id: &str,
+        page: &str,
+        started: jiff::civil::DateTime,
+        answered: Vec<crate::ext_command::AnsweredQuestion>,
+    ) -> Result<ExtensionsRunCommandResult, RpcError> {
+        let refused = |message: String| {
+            Ok(ExtensionsRunCommandResult {
+                ok: false,
+                message,
+                question: None,
+            })
+        };
         let list = self.extensions_list_result();
-        let wanted = canonical_extension_id(&params.extension_id);
+        let wanted = canonical_extension_id(extension_id);
         let ext = list
             .extensions
             .into_iter()
-            .find(|e| e.id == params.extension_id || e.id == wanted)
-            .ok_or_else(|| {
-                RpcError::not_found(format!("Extension not found: {}", params.extension_id))
-            })?;
+            .find(|e| e.id == extension_id || e.id == wanted)
+            .ok_or_else(|| RpcError::not_found(format!("Extension not found: {extension_id}")))?;
+        let lang = self.settings.language;
 
         if !ext.enabled {
-            let message = match self.settings.language {
+            return refused(match lang {
                 UiLanguage::Pl => format!("Rozszerzenie {} jest wyłączone", ext.name),
                 UiLanguage::En => format!("Extension {} is disabled", ext.name),
                 UiLanguage::De => format!("Erweiterung {} ist deaktiviert", ext.name),
-            };
-            return Ok(ExtensionsRunCommandResult { ok: false, message });
+            });
         }
-
-        if let Some(rel_path) = ext.id.strip_prefix("wasm:") {
-            return self.run_wasm_page_command(rel_path, &ext.name, &params.command_id);
-        }
-
-        let cmd = ext
-            .commands
-            .iter()
-            .find(|c| c.id == params.command_id)
-            .ok_or_else(|| {
-                RpcError::not_found(format!(
-                    "Command '{}' not found in extension '{}'",
-                    params.command_id, params.extension_id
-                ))
-            })?;
-
-        let message = match self.settings.language {
-            UiLanguage::Pl => format!("Uruchomiono „{}” ({})", cmd.title, ext.name),
-            UiLanguage::En => format!("Executed \"{}\" ({})", cmd.title, ext.name),
-            UiLanguage::De => format!("„{}“ ({}) ausgeführt", cmd.title, ext.name),
+        let plugin = if ext.built_in {
+            builtin_command_plugin(&ext.id, &ext.name)
+        } else if let Some(rel_path) = ext.id.strip_prefix("wasm:") {
+            if !ext.trusted {
+                return refused(match lang {
+                    UiLanguage::Pl => {
+                        format!(
+                            "Wtyczka „{}” wymaga zatwierdzenia przed uruchomieniem.",
+                            ext.name
+                        )
+                    }
+                    UiLanguage::De => format!(
+                        "Plugin „{}“ muss vor der Ausführung genehmigt werden.",
+                        ext.name
+                    ),
+                    UiLanguage::En => {
+                        format!("Plugin \"{}\" requires approval before running.", ext.name)
+                    }
+                });
+            }
+            Some(self.note_command_plugin(rel_path)?)
+        } else {
+            None
         };
-        let toast_id = self.next_id("toast");
-        self.emit(ShellEvent::Toast {
-            id: toast_id,
-            message: message.clone(),
-            tone: Some(ToastTone::Success),
-            action_label: None,
-            action_command_id: None,
-        });
-        Ok(ExtensionsRunCommandResult { ok: true, message })
+        let Some(plugin) = plugin else {
+            return refused(match lang {
+                UiLanguage::Pl => format!(
+                    "„{}” to kod Luau: działa w aplikacji na komputer i Androida, nie tutaj.",
+                    ext.name
+                ),
+                UiLanguage::De => format!(
+                    "„{}“ ist Luau-Code: Er läuft in der Desktop- und Android-App, nicht hier.",
+                    ext.name
+                ),
+                UiLanguage::En => format!(
+                    "“{}” is Luau code: it runs in the desktop and Android apps, not here.",
+                    ext.name
+                ),
+            });
+        };
+        let plugin = match plugin {
+            Ok(plugin) => plugin,
+            Err(message) => return refused(message),
+        };
+        self.run_wasm_command(plugin, &ext.name, command_id, page, started, answered)
     }
 
-    /// Executes a command of a special-folder WASM plugin note (`wasm:<path>`) inside `wasmi`,
-    /// running identically across native hosts (`StdFs`) and browser WebAssembly (`MemFs`).
-    fn run_wasm_page_command(
+    /// The approved WASM plugin note at `rel_path`, ready to run; `Err` inside: what is wrong
+    /// with its binary.
+    fn note_command_plugin(
         &mut self,
         rel_path: &str,
+    ) -> Result<Result<CommandPlugin, String>, RpcError> {
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        let note = open.index.note(rel_path).ok_or_else(|| {
+            RpcError::not_found(format!("WASM plugin note not found: {rel_path}"))
+        })?;
+        let content_arc = open.index.content(rel_path);
+        let content = content_arc.as_deref().unwrap_or("");
+        let wp = read_wasm_plugin_page(rel_path, note, content);
+        let (bytes, hash) = match &wp.payload {
+            WasmPayloadSource::Embedded { bytes, .. } => (bytes.clone(), wp.hash.clone()),
+            WasmPayloadSource::CompanionFile(companion) => {
+                let b = open.vault.read_binary(companion).ok_or_else(|| {
+                    RpcError::not_found(format!("Companion .wasm file not found: {companion}"))
+                })?;
+                let h = brulion_wasm_plugins::wasm_plugin_hash(&b, &wp.permissions);
+                (b, h)
+            }
+            WasmPayloadSource::Missing => {
+                return Ok(Err(wp
+                    .problems
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| "WASM plugin payload is missing".to_string())));
+            }
+        };
+        let plugin = WasmPlugin::new(format!("wasm:{rel_path}"), bytes)
+            .permissions(wp.permissions.clone())
+            .named(wp.title);
+        Ok(Ok(CommandPlugin { plugin, hash }))
+    }
+
+    /// Executes a command of a WASM extension inside `wasmi`, identically on native hosts
+    /// (`StdFs`) and in the browser (`MemFs`). What it writes reaches the notebook once it has
+    /// ended, not before.
+    fn run_wasm_command(
+        &mut self,
+        command_plugin: CommandPlugin,
         ext_name: &str,
         command_id: &str,
+        page: &str,
+        started: jiff::civil::DateTime,
+        answered: Vec<crate::ext_command::AnsweredQuestion>,
     ) -> Result<ExtensionsRunCommandResult, RpcError> {
-        let lang_code = ui_language_tag(self.settings.language);
-        let now_local = self.clock.now_local();
-        let fs = Arc::clone(&self.fs);
-        let clock = Arc::clone(&self.clock);
-        let time_zone = self.time_zone.clone();
-
-        let (vault_root, page_info, wasm_bytes, hash) = {
-            let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-            let root = open.vault.root_path().to_string();
-            if !is_extension_approved(fs.as_ref(), &root, rel_path, Some(&open.index)) {
-                let message = match self.settings.language {
-                    UiLanguage::Pl => {
-                        format!("Wtyczka „{ext_name}” wymaga zatwierdzenia przed uruchomieniem.")
-                    }
-                    UiLanguage::De => {
-                        format!("Plugin „{ext_name}“ muss vor der Ausführung genehmigt werden.")
-                    }
-                    UiLanguage::En => {
-                        format!("Plugin \"{ext_name}\" requires approval before running.")
-                    }
-                };
-                return Ok(ExtensionsRunCommandResult { ok: false, message });
-            }
-            let note = open.index.note(rel_path).ok_or_else(|| {
-                RpcError::not_found(format!("WASM plugin note not found: {rel_path}"))
-            })?;
-            let content_arc = open.index.content(rel_path);
-            let content = content_arc.as_deref().unwrap_or("");
-            let wp = read_wasm_plugin_page(rel_path, note, content);
-            let (bytes, hash) = match &wp.payload {
-                WasmPayloadSource::Embedded { bytes, .. } => (bytes.clone(), wp.hash.clone()),
-                WasmPayloadSource::CompanionFile(companion) => {
-                    let b = open.vault.read_binary(companion).ok_or_else(|| {
-                        RpcError::not_found(format!("Companion .wasm file not found: {companion}"))
-                    })?;
-                    let h = brulion_wasm_plugins::wasm_plugin_hash(&b, &wp.permissions);
-                    (b, h)
-                }
-                WasmPayloadSource::Missing => {
-                    return Ok(ExtensionsRunCommandResult {
-                        ok: false,
-                        message: wp
-                            .problems
-                            .first()
-                            .cloned()
-                            .unwrap_or_else(|| "WASM plugin payload is missing".to_string()),
-                    });
-                }
-            };
-            (root, wp, bytes, hash)
+        let failed = |message: String| {
+            Ok(ExtensionsRunCommandResult {
+                ok: false,
+                message,
+                question: None,
+            })
         };
-
+        let lang_code = ui_language_tag(self.settings.language);
+        let vault_root = self
+            .open
+            .as_ref()
+            .map(|o| o.vault.root_path().to_string())
+            .ok_or_else(RpcError::vault_not_open)?;
+        let CommandPlugin { plugin, hash } = command_plugin;
         // The plugin's host writes the open notebook's own history and store.
         let state_dir = self.device_state_dir().unwrap_or_default().to_string();
         let compiled = match self
             .ext_runtime
-            .compile_or_cached(&page_info.id, &hash, &wasm_bytes)
+            .compile_or_cached(&plugin.id, &hash, &plugin.bytes)
         {
             Ok(m) => m,
-            Err(err) => {
-                return Ok(ExtensionsRunCommandResult {
-                    ok: false,
-                    message: err,
-                });
-            }
+            Err(err) => return failed(err),
         };
 
         let mut host_vault = Vault::new(
             &vault_root,
             &state_dir,
-            fs,
-            Arc::new(HostVaultClock { clock, time_zone }),
+            Arc::clone(&self.fs),
+            Arc::new(HostVaultClock {
+                clock: Arc::clone(&self.clock),
+                time_zone: self.time_zone.clone(),
+            }),
         );
         host_vault.open().map_err(RpcError::io)?;
         let host_index = build_index(&mut host_vault);
-        let rc_vault = Rc::new(RefCell::new(host_vault));
-        let rc_index = Rc::new(RefCell::new(host_index));
         let options = HostOptions {
-            now: Some(Rc::new(move || now_local)),
+            now: Some(Rc::new(move || started)),
             language: lang_code.to_string(),
             ui_language: lang_code.to_string(),
             dry_run: true,
             update_index: true,
             ..HostOptions::default()
         };
-        let host = Rc::new(RefCell::new(NotebookHost::new(rc_vault, rc_index, options)));
+        let host = Rc::new(RefCell::new(NotebookHost::new(
+            Rc::new(RefCell::new(host_vault)),
+            Rc::new(RefCell::new(host_index)),
+            options,
+        )));
         let logs: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
         {
             let logs = logs.clone();
@@ -8385,27 +8628,58 @@ impl AppShell {
                 WasmLimits::default(),
             )
             .map_err(|e| RpcError::internal(format!("WASM engine failed: {e}")))?;
-
-        let mut plugin =
-            WasmPlugin::new(&page_info.id, Vec::new()).permissions(page_info.permissions.clone());
-        plugin.name = page_info.title.clone();
         let loaded = engine.load_compiled(&plugin, compiled);
         if !loaded.ok() {
-            return Ok(ExtensionsRunCommandResult {
-                ok: false,
-                message: loaded.error,
-            });
+            return failed(loaded.error);
         }
 
-        let res = engine.run_command(&page_info.id, command_id, &VariantMap::new());
+        let res = match crate::ext_command::run_answering(
+            &engine, &plugin.id, command_id, page, &answered,
+        ) {
+            crate::ext_command::CommandRun::Ended(res) => res,
+            crate::ext_command::CommandRun::Changed => {
+                return failed(match self.settings.language {
+                    UiLanguage::Pl => {
+                        "Notatnik zmienił się w trakcie polecenia. Uruchom je jeszcze raz; nic \
+                         nie zapisano."
+                            .to_owned()
+                    }
+                    UiLanguage::De => {
+                        "Das Notizbuch hat sich während des Befehls geändert. Führe ihn erneut \
+                         aus; nichts wurde gespeichert."
+                            .to_owned()
+                    }
+                    UiLanguage::En => "The notebook changed while the command ran. Run it again; \
+                                       nothing was saved."
+                        .to_owned(),
+                });
+            }
+            crate::ext_command::CommandRun::Asks(question) => {
+                self.ext_question_serial = self.ext_question_serial.saturating_add(1);
+                let waiting = crate::ext_command::pending(
+                    self.ext_question_serial,
+                    &vault_root,
+                    &plugin.id,
+                    command_id,
+                    page,
+                    started,
+                    answered,
+                    question,
+                );
+                let question = crate::ext_command::question_dto(&waiting, ext_name);
+                self.ext_waiting_command = Some(waiting);
+                return Ok(ExtensionsRunCommandResult {
+                    ok: true,
+                    message: String::new(),
+                    question: Some(question),
+                });
+            }
+        };
         if !res.ok() {
-            return Ok(ExtensionsRunCommandResult {
-                ok: false,
-                message: if res.error.is_empty() {
-                    format!("Command '{command_id}' failed ({})", res.status.name())
-                } else {
-                    res.error
-                },
+            return failed(if res.error.is_empty() {
+                format!("Command '{command_id}' failed ({})", res.status.name())
+            } else {
+                res.error
             });
         }
 
@@ -8430,34 +8704,29 @@ impl AppShell {
             });
         }
 
-        let output_text = match &res.value {
-            brulion_markdown::Value::String(s) if !s.is_empty() => s.clone(),
-            brulion_markdown::Value::Null => {
-                let printed = logs.borrow();
-                if !printed.is_empty() {
-                    printed.join(" · ")
-                } else {
-                    match self.settings.language {
-                        UiLanguage::Pl => format!("Uruchomiono „{}” ({})", command_id, ext_name),
-                        UiLanguage::En => format!("Executed \"{}\" ({})", command_id, ext_name),
-                        UiLanguage::De => format!("„{}“ ({}) ausgeführt", command_id, ext_name),
-                    }
-                }
+        let printed = logs.borrow().join(" · ");
+        let message = crate::ext_command::result_message(&res.value).unwrap_or_else(|| {
+            if !printed.is_empty() {
+                return printed;
             }
-            other => serde_json::to_string(&brulion_wasm_plugins::variant_to_json(other))
-                .unwrap_or_else(|_| format!("{other:?}")),
-        };
+            match self.settings.language {
+                UiLanguage::Pl => format!("Uruchomiono „{command_id}” ({ext_name})"),
+                UiLanguage::En => format!("Executed \"{command_id}\" ({ext_name})"),
+                UiLanguage::De => format!("„{command_id}“ ({ext_name}) ausgeführt"),
+            }
+        });
         let toast_id = self.next_id("toast");
         self.emit(ShellEvent::Toast {
             id: toast_id,
-            message: output_text.clone(),
+            message: message.clone(),
             tone: Some(ToastTone::Success),
             action_label: None,
             action_command_id: None,
         });
         Ok(ExtensionsRunCommandResult {
             ok: true,
-            message: output_text,
+            message,
+            question: None,
         })
     }
 

@@ -10,7 +10,7 @@ use brulion_dates::{
     parse_clock_time, parse_date_spec, parse_iso_date, parse_natural_date, parse_recurrence,
 };
 use brulion_index::tasktime::{TimeGroup, summarize_time, task_spent_seconds};
-use brulion_index::{TaskRef, VaultIndex};
+use brulion_index::{DependencyState, TaskDependencyInfo, TaskRef, VaultIndex};
 use brulion_markdown::{
     BlockKind, Priority, TaskStatus, TokenKind, format_spent_time,
     lines::mask_inline_code,
@@ -32,12 +32,12 @@ use crate::editor::PageEditorSession;
 use crate::protocol::{
     CalendarItem, CalendarItemKind, CalendarRangeParams, CalendarRangeResult, JournalDay,
     JournalListParams, JournalListResult, RpcError, SavedTaskQuery, TaskClockAction, TaskCounts,
-    TaskFilter, TaskGroupBy, TaskItem, TaskMutationResult, TaskPageOption, TaskPriority,
-    TaskSection, TaskSectionKey, TaskSortBy, TaskStatusKind, TasksAddParams,
-    TasksDeleteQueryParams, TasksDeleteQueryResult, TasksListParams, TasksListResult,
-    TasksSaveQueryParams, TasksSavedQueriesResult, TasksTimeGroup, TasksTimeRange, TasksTimeRow,
-    TasksTimeSummaryParams, TasksTimeSummaryResult, TasksToggleParams, TasksUpdateParams,
-    TodaySummary, UiLanguage, UpcomingReminder,
+    TaskDependencyRef, TaskDependencyState, TaskFilter, TaskGroupBy, TaskItem, TaskMutationResult,
+    TaskPageOption, TaskPriority, TaskSection, TaskSectionKey, TaskSortBy, TaskStatusKind,
+    TasksAddParams, TasksDeleteQueryParams, TasksDeleteQueryResult, TasksListParams,
+    TasksListResult, TasksSaveQueryParams, TasksSavedQueriesResult, TasksTimeGroup, TasksTimeRange,
+    TasksTimeRow, TasksTimeSummaryParams, TasksTimeSummaryResult, TasksToggleParams,
+    TasksUpdateParams, TodaySummary, UiLanguage, UpcomingReminder,
 };
 use crate::unwritten::UnwrittenNotes;
 use crate::unwritten::read_utf8_for_edit;
@@ -1324,11 +1324,42 @@ fn collect_task_items(
 ) -> Vec<TaskItem> {
     let locale = language.to_dates_locale();
     let tasks = index.tasks();
+    // The dependency state of the whole list, once: a notebook has thousands of tasks, and a chain
+    // of them may be long.
+    let dependencies = index.task_dependency_overview();
     let mut out = Vec::with_capacity(tasks.len());
-    for task_ref in tasks.iter() {
-        out.push(project_task_ref(index, task_ref, today, locale, clock_ctx));
+    for (task_ref, deps) in tasks.iter().zip(dependencies.listed()) {
+        let mut item = project_task_ref(index, task_ref, today, locale, clock_ctx);
+        apply_dependencies(&mut item, task_ref, deps);
+        out.push(item);
     }
     out
+}
+
+/// Copies a task's dependency state (`VaultIndex::task_dependency_overview`) into its item.
+fn apply_dependencies(item: &mut TaskItem, own: &TaskRef, deps: &TaskDependencyInfo) {
+    item.dependency_id = (!own.task.id.is_empty()).then(|| own.task.id.clone());
+    item.depends_on = deps
+        .depends_on
+        .iter()
+        .map(|link| {
+            let other = link.task.as_ref();
+            TaskDependencyRef {
+                id: link.id.clone(),
+                state: match link.state {
+                    DependencyState::Open => TaskDependencyState::Open,
+                    DependencyState::Closed => TaskDependencyState::Closed,
+                    DependencyState::Missing => TaskDependencyState::Missing,
+                },
+                text: other.map(|t| t.task.text.clone()),
+                task_id: other.map(|t| format!("{}#L{}", t.path, t.task.line)),
+            }
+        })
+        .collect();
+    item.blocked = deps.blocked.then_some(true);
+    item.blocking_count = (deps.blocking > 0).then_some(deps.blocking);
+    item.dependency_missing = deps.missing.then_some(true);
+    item.dependency_cycle = deps.cycle.then_some(true);
 }
 
 fn project_task_ref(
@@ -1453,6 +1484,12 @@ fn project_task_ref(
         folder,
         clocked_seconds,
         clock_running,
+        dependency_id: None,
+        depends_on: Vec::new(),
+        blocked: None,
+        blocking_count: None,
+        dependency_missing: None,
+        dependency_cycle: None,
     }
 }
 
