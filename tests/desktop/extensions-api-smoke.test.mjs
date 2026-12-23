@@ -214,10 +214,10 @@ brulion.view("dymny", function(params)
     return brulion.ui.column({
         brulion.ui.header("Widok dymny", {
             text = "Sprawdzenie komponentów brulion.ui",
-            button = brulion.ui.run("Dymny", "smoke"),
+            button = brulion.ui.run("Uruchom dymny", "smoke"),
         }),
         brulion.ui.tabs({
-            { label = "Główna", view = "dymny", icon = "sparkles" },
+            { label = "Główna karta", view = "dymny", icon = "sparkles" },
         }, { selected = "dymny", label = "Karty dymne" }),
         brulion.ui.pager("Listopad 2026", {
             previous = { label = "Poprzedni", params = { month = "2026-10" } },
@@ -226,41 +226,42 @@ brulion.view("dymny", function(params)
         brulion.ui.card({
             brulion.ui.heading("Wszystkie elementy"),
             brulion.ui.text("Tekst testowy żółw", { muted = true }),
-            brulion.ui.markdown("Tekst **pogrubiony**"),
+            brulion.ui.markdown("Tekst **pogrubiony dymny**"),
             brulion.ui.link("Dom", "Otwórz Dom", 1),
-            brulion.ui.stats({ { label = "Wynik", value = "42" } }),
+            brulion.ui.stats({ { label = "Wynik dymny", value = "42" } }),
             brulion.ui.progress(3, 10, "3 z 10"),
             brulion.ui.divider(),
             brulion.ui.row({
                 brulion.ui.button("Zapisz akcję", "zapisz", { tag = "ok" }, { primary = true }),
                 brulion.ui.open("Otwórz widok", "dymny"),
-                brulion.ui.check(true, "zapisz", { tag = "chk" }, { label = "Gotowe" }),
-                brulion.ui.toggle(false, "zapisz", { tag = "tgl" }, { label = "Przełącz" }),
+                brulion.ui.check(true, "zapisz", { tag = "chk" }, { label = "Gotowe czek" }),
+                brulion.ui.toggle(false, "zapisz", { tag = "tgl" }, { label = "Przełącznik dymny" }),
                 brulion.ui.stepper({ value = 2, step = 1, unit = "kg", action = "zapisz" }),
-                brulion.ui.menu({ { label = "Akcja z menu", action = "zapisz" } }, "Więcej"),
+                brulion.ui.menu({ { label = "Akcja z menu", action = "zapisz" } }, "Więcej opcji"),
             }),
-            brulion.ui.input({ value = "tekst", label = "Pole", action = "zapisz" }),
-            brulion.ui.select({ options = { "kg", "lb" }, value = "kg", label = "Jednostka", action = "zapisz" }),
-            brulion.ui.slider({ value = 3, min = 0, max = 5, step = 1, label = "Poziom", action = "zapisz" }),
-            brulion.ui.date({ value = params.date or "2026-11-10", label = "Data", action = "zapisz" }),
+            brulion.ui.input({ value = "tekst", label = "Pole tekstowe", action = "zapisz" }),
+            brulion.ui.select({ options = { "kg", "lb" }, value = "kg", label = "Jednostka wyboru", action = "zapisz" }),
+            brulion.ui.slider({ value = 3, min = 0, max = 5, step = 1, label = "Poziom suwaka", action = "zapisz" }),
+            brulion.ui.date({ value = params.date or "2026-11-10", label = "Data dymna", action = "zapisz" }),
         }),
-        brulion.ui.table({ "Klucz", "Wartość" }, { { "żółw", "1" } }),
+        brulion.ui.table({ "Klucz", "Wartość" }, { { "żółw", "komórka żółw" } }),
         brulion.ui.chart({
             kind = "bar",
+            title = "Wykres dymny",
             labels = { "Pn", "Wt" },
             series = { { name = "Wartość", values = { 1, 2 } } },
         }),
         brulion.ui.month({
             month = "2026-11",
             days = { ["2026-11-10"] = { state = "done" } },
-            label = "Miesiąc",
+            label = "Miesiąc dymny",
         }),
         brulion.ui.heatmap({
             columns = { "T1", "T2" },
             rows = { { label = "Ćw", values = { 1, 2 } } },
             label = "Mapa ciepła",
         }),
-        brulion.ui.pictures({ { src = "assets/kropla.png", alt = "Kropla" } }, { label = "Obrazki" }),
+        brulion.ui.pictures({ { src = "assets/kropla.png", alt = "Kropla dymna" } }, { label = "Obrazki dymne" }),
         brulion.ui.empty("Pusty stan", "Przykład komponentu empty."),
     })
 end, {
@@ -310,15 +311,13 @@ test('working brulion and brulion.app registry APIs execute in the running app',
   fs.writeFileSync(smokePath, SMOKE_SOURCE);
 
   await openExtensions(app);
-  if (await app.exists({ objectName: 'extensions-restricted-mode-toggle' })) {
-    if (await app.exists({ objectName: 'extensions-restricted-hint' })) {
-      await app.click({ objectName: 'extensions-restricted-mode-toggle' });
-      await app.waitFor({ objectName: 'extensions-restricted-hint', gone: true });
-    }
-  }
-
   await approveExtension(app, SHARED_ID);
   await approveExtension(app, SMOKE_ID);
+
+  // `extensions-restricted-hint` only renders once a notebook extension is enabled.
+  await app.waitFor({ objectName: 'extensions-restricted-hint' }, 20_000);
+  await app.click({ objectName: 'extensions-restricted-mode-toggle' });
+  await app.waitFor({ objectName: 'extensions-restricted-hint', gone: true }, 20_000);
 
   await until(
     async () => {
@@ -416,9 +415,50 @@ test('brulion.view renders every working brulion.ui component and runs its actio
   const app = await session.app();
   await app.control.call('command', { id: `extview.${SMOKE_ID}.dymny` });
   await app.waitFor({ objectName: 'extension-host-view' }, 20_000);
-  await app.waitFor({ text: 'Widok dymny' }, 20_000);
-  await app.waitFor({ text: 'Wszystkie elementy' }, 20_000);
-  await app.waitFor({ text: 'Pusty stan' }, 20_000);
+  await app.waitFor({ objectName: 'extension-view-renderer' }, 20_000);
+  const [renderer] = await app.find({ objectName: 'extension-view-renderer' });
+  assert.ok(renderer?.handle, 'extension-view-renderer handle exists');
+
+  // One explicit rendered assertion per working `brulion.ui.*` builder so removing any
+  // `case` in ExtensionViewRenderer.tsx fails this test instead of silently drawing nothing.
+  const uiChecks = [
+    ['brulion.ui.column', { text: 'Wszystkie elementy', within: renderer.handle }],
+    ['brulion.ui.header', { text: 'Sprawdzenie komponentów brulion.ui', within: renderer.handle }],
+    ['brulion.ui.run', { type: 'button', text: 'Uruchom dymny', within: renderer.handle }],
+    ['brulion.ui.tabs', { type: 'tab', text: 'Główna karta', within: renderer.handle }],
+    ['brulion.ui.pager', { text: 'Listopad 2026', within: renderer.handle }],
+    ['brulion.ui.card', { text: 'Tekst testowy żółw', within: renderer.handle }],
+    ['brulion.ui.heading', { type: 'h3', text: 'Wszystkie elementy', within: renderer.handle }],
+    ['brulion.ui.text', { text: 'Tekst testowy żółw', within: renderer.handle }],
+    ['brulion.ui.markdown', { type: 'strong', text: 'pogrubiony dymny', within: renderer.handle }],
+    ['brulion.ui.link', { text: 'Otwórz Dom', within: renderer.handle }],
+    ['brulion.ui.stats', { text: 'Wynik dymny', within: renderer.handle }],
+    ['brulion.ui.progress', { type: 'progressbar', within: renderer.handle }],
+    ['brulion.ui.divider', { type: 'hr', within: renderer.handle }],
+    ['brulion.ui.row', { text: 'Zapisz akcję', within: renderer.handle }],
+    ['brulion.ui.button', { type: 'button', text: 'Zapisz akcję', within: renderer.handle }],
+    ['brulion.ui.open', { type: 'button', text: 'Otwórz widok', within: renderer.handle }],
+    ['brulion.ui.check', { type: 'checkbox', text: 'Gotowe czek', within: renderer.handle }],
+    ['brulion.ui.toggle', { type: 'switch', text: 'Przełącznik dymny', within: renderer.handle }],
+    ['brulion.ui.stepper', { text: '2 kg', within: renderer.handle }],
+    ['brulion.ui.menu', { type: 'button', text: 'Więcej opcji', within: renderer.handle }],
+    ['brulion.ui.input', { text: 'Pole tekstowe', within: renderer.handle }],
+    ['brulion.ui.select', { text: 'Jednostka wyboru', within: renderer.handle }],
+    ['brulion.ui.slider', { text: 'Poziom suwaka', within: renderer.handle }],
+    ['brulion.ui.date', { text: 'Data dymna', within: renderer.handle }],
+    ['brulion.ui.table', { type: 'td', text: 'komórka żółw', within: renderer.handle }],
+    ['brulion.ui.chart', { text: 'Wykres dymny', within: renderer.handle }],
+    ['brulion.ui.month', { text: 'Miesiąc dymny', within: renderer.handle }],
+    ['brulion.ui.heatmap', { text: 'Mapa ciepła', within: renderer.handle }],
+    ['brulion.ui.pictures', { type: 'img', text: 'Kropla dymna', within: renderer.handle }],
+    ['brulion.ui.empty', { text: 'Przykład komponentu empty.', within: renderer.handle }],
+  ];
+  for (const [label, selector] of uiChecks) {
+    assert.ok(
+      await app.exists(selector),
+      `${label} did not render (selector: ${JSON.stringify(selector)})`,
+    );
+  }
 
   await app.click({ text: 'Zapisz akcję', exact: true });
   await toastWith(app, 'Akcja zapisana');

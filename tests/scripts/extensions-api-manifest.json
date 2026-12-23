@@ -33,7 +33,7 @@
       "match": "brulion.app.contribute",
       "partialGap": {
         "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
-        "reason": "Only 5 of 11 slots render (statusbar, sidebar, pageMenu, blockMenu, keyboardToolbar); slotIcon only maps 4 icon names."
+        "reason": "Only 5 of 11 slots render (statusbar, sidebar, pageMenu, blockMenu, keyboardToolbar); railSlotIcon supports all BRULION_ICONS while slotIcon for the other slots maps only 4 icons; items with `run` do nothing and return fake 'Activated ...' ok:true."
       }
     },
     {
@@ -143,7 +143,7 @@
       "match": "brulion.command",
       "partialGap": {
         "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
-        "reason": "The shortcut option `key` is ignored (ExtensionCommandRef does not carry it), and blockMenu commands receive ctx.block = nil."
+        "reason": "The shortcut option `key` is ignored (ExtensionCommandRef does not carry it); every command receives only ctx.page, always-empty ctx.selection, and ctx.args (no block/folder/path/shared); chat = true partners are not implemented."
       }
     },
     {
@@ -246,7 +246,7 @@
       "name": "brulion.notify",
       "status": "gap",
       "todo": "P2: extensions — a timer shows no countdown and never ends, `brulion.notify` answers `true` and shows nothing",
-      "reason": "Returns true without showing a system notification; text is only kept as a fallback toast when the command returns no message, ignoring title/page/rate limit."
+      "reason": "Returns true without showing a system notification; formats '{title}: {text}' into the fallback toast when the command returns no message, ignoring page link, hourly limit, and the off switch."
     },
     {
       "name": "brulion.now",
@@ -396,13 +396,13 @@
       "name": "brulion.stopTimer",
       "status": "gap",
       "todo": "P2: extensions — a timer shows no countdown and never ends, `brulion.notify` answers `true` and shows nothing",
-      "reason": "Only clears last_timer inside the single call's capture buffer; there is no persistent running timer to stop."
+      "reason": "Only clears the single shared last_timer inside the VM capture buffer; there is no persistent running timer banner or alarm to stop."
     },
     {
       "name": "brulion.timer",
       "status": "gap",
       "todo": "P2: extensions — a timer shows no countdown and never ends, `brulion.notify` answers `true` and shows nothing",
-      "reason": "Timers live only inside the ephemeral answer of the call that started them; no global countdown banner, completion, or restart persistence exists."
+      "reason": "CallCapture::reset_call does not clear last_timer (src-tauri/src/extensions_vm.rs:1550), so the VM keeps one timer across all extensions and hands its full duration to every later view until stopTimer runs; no global countdown banner, completion, or restart persistence exists."
     },
     {
       "name": "brulion.toUtc",
@@ -420,187 +420,187 @@
       "name": "brulion.ui.button",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.ui.button"
+      "match": "['brulion.ui.button',"
     },
     {
       "name": "brulion.ui.card",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.ui.card"
+      "match": "['brulion.ui.card',"
     },
     {
       "name": "brulion.ui.chart",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.ui.chart"
+      "match": "['brulion.ui.chart',"
     },
     {
       "name": "brulion.ui.check",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.ui.check"
+      "match": "['brulion.ui.check',"
     },
     {
       "name": "brulion.ui.column",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.ui.column"
+      "match": "['brulion.ui.column',"
     },
     {
       "name": "brulion.ui.date",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.ui.date"
+      "match": "['brulion.ui.date',"
     },
     {
       "name": "brulion.ui.divider",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.ui.divider"
+      "match": "['brulion.ui.divider',"
     },
     {
       "name": "brulion.ui.empty",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.ui.empty"
+      "match": "['brulion.ui.empty',"
     },
     {
       "name": "brulion.ui.header",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.ui.header"
+      "match": "['brulion.ui.header',"
     },
     {
       "name": "brulion.ui.heading",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.ui.heading"
+      "match": "['brulion.ui.heading',"
     },
     {
       "name": "brulion.ui.heatmap",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.ui.heatmap"
+      "match": "['brulion.ui.heatmap',"
     },
     {
       "name": "brulion.ui.input",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.ui.input"
+      "match": "['brulion.ui.input',"
     },
     {
       "name": "brulion.ui.link",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.ui.link"
+      "match": "['brulion.ui.link',"
     },
     {
       "name": "brulion.ui.markdown",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.ui.markdown"
+      "match": "['brulion.ui.markdown',"
     },
     {
       "name": "brulion.ui.menu",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.ui.menu"
+      "match": "['brulion.ui.menu',"
     },
     {
       "name": "brulion.ui.month",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.ui.month"
+      "match": "['brulion.ui.month',"
     },
     {
       "name": "brulion.ui.open",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.ui.open"
+      "match": "['brulion.ui.open',"
     },
     {
       "name": "brulion.ui.pager",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.ui.pager"
+      "match": "['brulion.ui.pager',"
     },
     {
       "name": "brulion.ui.pictures",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.ui.pictures"
+      "match": "['brulion.ui.pictures',"
     },
     {
       "name": "brulion.ui.progress",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.ui.progress"
+      "match": "['brulion.ui.progress',"
     },
     {
       "name": "brulion.ui.row",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.ui.row"
+      "match": "['brulion.ui.row',"
     },
     {
       "name": "brulion.ui.run",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.ui.run"
+      "match": "['brulion.ui.run',"
     },
     {
       "name": "brulion.ui.select",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.ui.select"
+      "match": "['brulion.ui.select',"
     },
     {
       "name": "brulion.ui.slider",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.ui.slider"
+      "match": "['brulion.ui.slider',"
     },
     {
       "name": "brulion.ui.stats",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.ui.stats"
+      "match": "['brulion.ui.stats',"
     },
     {
       "name": "brulion.ui.stepper",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.ui.stepper"
+      "match": "['brulion.ui.stepper',"
     },
     {
       "name": "brulion.ui.table",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.ui.table"
+      "match": "['brulion.ui.table',"
     },
     {
       "name": "brulion.ui.tabs",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.ui.tabs"
+      "match": "['brulion.ui.tabs',"
     },
     {
       "name": "brulion.ui.text",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.ui.text"
+      "match": "['brulion.ui.text',"
     },
     {
       "name": "brulion.ui.timer",
       "status": "gap",
       "todo": "P2: extensions — a timer shows no countdown and never ends, `brulion.notify` answers `true` and shows nothing",
-      "reason": "Only renders inside the preview when an ephemeral call returns last_timer; no live timer banner or countdown exists."
+      "reason": "Renders only inside the Extensions preview from the VM's shared last_timer (never cleared by reset_call); no live countdown banner exists."
     },
     {
       "name": "brulion.ui.toggle",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.ui.toggle"
+      "match": "['brulion.ui.toggle',"
     },
     {
       "name": "brulion.uiLang",
@@ -781,7 +781,7 @@
       "match": "ext-contrib-statusbar-smoke-status",
       "partialGap": {
         "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
-        "reason": "slotIcon only maps 4 icon names (dumbbell, flame, layers, sparkles)."
+        "reason": "slotIcon maps only 4 icon names (dumbbell, flame, layers, sparkles), and items with `run` fall through to fake 'Activated ...' with ok:true."
       }
     },
     {
@@ -791,7 +791,7 @@
       "match": "ext-contrib-sidebar-smoke-side",
       "partialGap": {
         "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
-        "reason": "slotIcon only maps 4 icon names (dumbbell, flame, layers, sparkles)."
+        "reason": "Side rail accepts every icon in BRULION_ICONS (railSlotIcon), but items with `run` fall through to fake 'Activated ...' with ok:true."
       }
     },
     {
@@ -801,7 +801,7 @@
       "match": "ext-contrib-pageMenu-smoke-page",
       "partialGap": {
         "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
-        "reason": "slotIcon only maps 4 icon names (dumbbell, flame, layers, sparkles)."
+        "reason": "slotIcon maps only 4 icon names (dumbbell, flame, layers, sparkles), and items with `run` fall through to fake 'Activated ...' with ok:true."
       }
     },
     {
@@ -811,7 +811,7 @@
       "match": "ext-contrib-blockMenu-smoke-block",
       "partialGap": {
         "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
-        "reason": "Commands invoked from blockMenu receive ctx.block = nil (shell.rs drops the block line), and slotIcon only maps 4 icon names."
+        "reason": "Commands receive only ctx.page, empty ctx.selection, and ctx.args (no ctx.block); slotIcon maps only 4 icons; items with `run` do nothing."
       }
     },
     {
@@ -842,7 +842,7 @@
       "name": "keyboardToolbar",
       "status": "gap",
       "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
-      "reason": "Rendered only on phone width in web/src/shell/MobileKeyboardBar.tsx; not yet exercised by a running-app test, and slotIcon only maps 4 icon names."
+      "reason": "Rendered only on phone width in web/src/shell/MobileKeyboardBar.tsx; not yet exercised by a running-app test, slotIcon maps only 4 icons, and items with `run` do nothing."
     },
     {
       "name": "share",

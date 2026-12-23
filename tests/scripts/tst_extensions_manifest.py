@@ -62,6 +62,20 @@ STALE_QT_PATTERNS = [
     r"\bai/(?:ownmodels|gguf)\.h\b",
     r"\blocal::detectFormat\b",
     r"\b(?:tst_extensions_(?:host|assistant|types|docs|app|habits|flashcards|macros|shared|api|samples|events)|tst_ai_llama_formats)\b",
+    r"\bwasm-smoke\b",
+    r"\?selftest=",
+]
+
+GUIDE_FORBIDDEN_INTERNALS = [
+    r"\.tsx\b",
+    r"\btests/scripts/",
+    r"\brun_hook\b",
+    r"\bNoTypeChecker\b",
+    r"\bTODO\.md\b",
+    r"\bP[0-3]:",
+    r"\bbrulion-app-shell\b",
+    r"\bsrc-tauri\b",
+    r"\bsrc-wasm\b",
 ]
 
 failed = 0
@@ -149,6 +163,33 @@ def find_stale_qt_refs(text: str) -> list[str]:
         for pat in STALE_QT_PATTERNS:
             if re.search(pat, line):
                 hits.append(f"line {lineno}: matched {pat!r}")
+    return hits
+
+
+def find_missing_doc_paths(text: str, root: pathlib.Path) -> list[str]:
+    """Every backticked repository path (rust/, src-tauri/, src-wasm/, web/, plugins/, tests/,
+    scripts/, docs/) without globs or brace expansions must exist on disk."""
+    pattern = re.compile(
+        r"`((?:rust|src-tauri|src-wasm|web|plugins|tests|scripts|docs)/[^`{}*\s:]+)(?::[0-9]+)?`"
+    )
+    missing: list[str] = []
+    seen: set[str] = set()
+    for m in pattern.finditer(text):
+        rel = m.group(1).rstrip(".,;)")
+        if rel in seen or rel.endswith("…") or "..." in rel:
+            continue
+        seen.add(rel)
+        if not (root / rel).exists():
+            missing.append(rel)
+    return sorted(missing)
+
+
+def find_guide_internals(section: str) -> list[str]:
+    hits: list[str] = []
+    for pat in GUIDE_FORBIDDEN_INTERNALS:
+        m = re.search(pat, section)
+        if m:
+            hits.append(m.group(0))
     return hits
 
 
@@ -362,6 +403,19 @@ def run_self_tests() -> None:
         "self-test: accepts Rust crate paths",
         find_stale_qt_refs("see rust/crates/brulion-extensions/src/engine/api.rs") == [],
     )
+    expect(
+        "self-test: catches removed wasm-smoke.mjs and ?selftest= references",
+        bool(find_stale_qt_refs("scripts/wasm-smoke.mjs --extensions ?selftest=extensions")),
+    )
+    expect(
+        "self-test: catches missing backticked repository path",
+        find_missing_doc_paths("see `scripts/does-not-exist.mjs`", ROOT)
+        == ["scripts/does-not-exist.mjs"],
+    )
+    expect(
+        "self-test: catches developer internals leaking into user guide",
+        bool(find_guide_internals("see MobileKeyboardBar.tsx and TODO.md and run_hook")),
+    )
 
 
 def main() -> int:
@@ -442,6 +496,24 @@ def main() -> int:
         not stale_qt,
         "; ".join(stale_qt[:10]),
     )
+
+    sandbox_idx = ext_md.find("## Sandbox and limits")
+    doc_paths_scope = ext_md[sandbox_idx:] if sandbox_idx >= 0 else ext_md
+    missing_paths = find_missing_doc_paths(doc_paths_scope, ROOT)
+    expect(
+        "every backticked repo path in docs/EXTENSIONS.md (Sandbox, Layers, Tests) exists on disk",
+        not missing_paths,
+        ", ".join(missing_paths),
+    )
+
+    for rel, section in ref_sections.items():
+        if rel.startswith("docs/guide/"):
+            leaks = find_guide_internals(section)
+            expect(
+                f"{rel} status section contains no developer internals",
+                not leaks,
+                ", ".join(leaks),
+            )
 
     if failed:
         print(f"\ntst_extensions_manifest: {failed} check(s) FAILED", file=sys.stderr)
