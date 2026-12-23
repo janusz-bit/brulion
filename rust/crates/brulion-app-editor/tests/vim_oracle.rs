@@ -7,7 +7,9 @@
 //! registers the ones before them left (the scripts run in order on one thread, as in the C++); a
 //! third run in source mode, over the C++'s QML `TextEdit` and this crate's [`SourceTextEdit`]:
 //! the field's text, caret, selected text and visual block after every token, the text after `u`
-//! back to the start.
+//! back to the start. [`WRONG_OUTLINES`] lists where the C++ was wrong.
+
+mod oracle_common;
 
 use std::cell::RefCell;
 use std::io::{BufRead, BufReader};
@@ -20,6 +22,7 @@ use brulion_app_editor::vimsession::{VimSession, with_shared};
 use brulion_app_editor::vimsourcebuffer::{SourceEdit, SourceTextEdit};
 use brulion_text_offsets::utf16_offset;
 use brulion_vim::Shared;
+use oracle_common::{WrongOutline, assert_all_met, is_wrong_outline};
 
 const F: char = '\u{1f}';
 
@@ -156,6 +159,12 @@ const INTENTIONAL_O_ESC_AUTO_INDENT_SCRIPTS: &[usize] = &[
     278, 501, 614, 1281, 1762, 1900, 1924, 2103, 2201, 2458, 2493, 2519,
 ];
 
+const WRONG_OUTLINES: &[WrongOutline] = &[WrongOutline {
+    why: "a block that `>>` made a list item took the deeper indented list after it as its \
+              children",
+    at: &[(247, 1), (753, 5)],
+}];
+
 #[test]
 fn vim_scripts_match_the_cpp() {
     // (BRULION_VIM_ORACLE: another file of answers, e.g. scripts written by hand.)
@@ -165,6 +174,7 @@ fn vim_scripts_match_the_cpp() {
     let reader = BufReader::new(flate2::read::GzDecoder::new(file));
     let (mut scripts, mut steps, mut differences, mut o_esc_divergences) =
         (0, 0, Vec::new(), Vec::new());
+    let mut wrong = Vec::new();
     for line in reader.lines() {
         let line = line.unwrap();
         let (script, answer) = line.split_once('\t').unwrap();
@@ -183,6 +193,18 @@ fn vim_scripts_match_the_cpp() {
                 && want.last() == got.last()
             {
                 o_esc_divergences.push(scripts);
+                continue;
+            }
+            let page_text = |steps: &[String]| {
+                steps
+                    .get(i)
+                    .and_then(|s| s.split(F).next().map(str::to_owned))
+            };
+            if let (Some(cpp), Some(rust)) = (page_text(&want), page_text(&got))
+                && is_wrong_outline(WRONG_OUTLINES, scripts, i, &cpp, &rust)
+                && want.last() == got.last()
+            {
+                wrong.push((scripts, i));
                 continue;
             }
             differences.push(format!(
@@ -214,4 +236,5 @@ fn vim_scripts_match_the_cpp() {
         o_esc_divergences, INTENTIONAL_O_ESC_AUTO_INDENT_SCRIPTS,
         "expected exact O<Esc> auto-indent divergence set"
     );
+    assert_all_met(WRONG_OUTLINES, &wrong);
 }

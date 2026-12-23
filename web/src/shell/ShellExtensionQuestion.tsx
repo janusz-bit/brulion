@@ -1,18 +1,30 @@
-import { Minus, Plus, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { CircleAlert, Minus, Plus, X } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Button, Kbd, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
+import type { ExtensionQuestionFieldDto } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 
+/** A number as it is typed, with a decimal comma or point; `NaN` for any other text. */
+function typedNumber(text: string): number {
+  const plain = text.trim().replace(',', '.');
+  return /^[+-]?(\d+\.?\d*|\.\d+)$/.test(plain) ? Number(plain) : Number.NaN;
+}
+
 export function ShellExtensionQuestion() {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const question = useAppStore((s) => s.extensionQuestion);
   const answerExtensionQuestion = useAppStore((s) => s.answerExtensionQuestion);
   const closeExtensionQuestion = useAppStore((s) => s.closeExtensionQuestion);
 
   const [askText, setAskText] = useState('');
   const [activeOptionIdx, setActiveOptionIdx] = useState(0);
-  const [formState, setFormState] = useState<Record<string, string | number>>({});
+  // A number stays the text that was typed until the form is sent: `82,` is on its way to `82,5`.
+  const [formState, setFormState] = useState<Record<string, string>>({});
+  // Once a form was not sent for its numbers, each says what is wrong until it is right.
+  const [formRefused, setFormRefused] = useState(false);
+  const formId = useId();
+  const numberRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const askInputRef = useRef<HTMLInputElement | null>(null);
@@ -24,11 +36,12 @@ export function ShellExtensionQuestion() {
     if (!question) return;
     setAskText((question as { defaultValue?: string }).defaultValue ?? '');
     setActiveOptionIdx(0);
-    const initial: Record<string, string | number> = {};
+    const initial: Record<string, string> = {};
     for (const f of question.fields) {
-      initial[f.key] = f.kind === 'number' ? f.numberValue : f.textValue;
+      initial[f.key] = f.kind === 'number' ? String(f.numberValue) : f.textValue;
     }
     setFormState(initial);
+    setFormRefused(false);
     if (question.kind === 'ask') {
       askInputRef.current?.focus();
       window.setTimeout(() => askInputRef.current?.focus(), 20);
@@ -53,8 +66,33 @@ export function ShellExtensionQuestion() {
   const submitChoiceRef = useRef(submitChoice);
   submitChoiceRef.current = submitChoice;
 
+  const textOf = (field: ExtensionQuestionFieldDto) =>
+    formState[field.key] ?? (field.kind === 'number' ? String(field.numberValue) : field.textValue);
+
+  /** What is wrong with a number of the form; `null` when it can be sent. */
+  const numberProblem = (field: ExtensionQuestionFieldDto): string | null => {
+    const value = typedNumber(textOf(field));
+    const { min, max } = field;
+    if (Number.isNaN(value)) return t('typedPropInvalidNumber');
+    if ((min === undefined || value >= min) && (max === undefined || value <= max)) return null;
+    const shown = (bound: number) => new Intl.NumberFormat(language).format(bound);
+    if (min === undefined) return t('extQuestionMax', { max: shown(max!) });
+    if (max === undefined) return t('extQuestionMin', { min: shown(min) });
+    return t('extQuestionRange', { min: shown(min), max: shown(max) });
+  };
+
   const submitForm = () => {
-    void answerExtensionQuestion({ formValues: formState }).catch(() => {});
+    const fields = question?.fields ?? [];
+    const wrong = fields.find((f) => f.kind === 'number' && numberProblem(f) !== null);
+    if (wrong) {
+      setFormRefused(true);
+      numberRefs.current[wrong.key]?.focus();
+      return;
+    }
+    const formValues = Object.fromEntries(
+      fields.map((f) => [f.key, f.kind === 'number' ? typedNumber(textOf(f)) : textOf(f)]),
+    );
+    void answerExtensionQuestion({ formValues }).catch(() => {});
   };
 
   useEffect(() => {
@@ -117,11 +155,11 @@ export function ShellExtensionQuestion() {
     max?: number,
   ) => {
     setFormState((prev) => {
-      const cur = Number(prev[key] ?? 0);
+      const cur = typedNumber(prev[key] ?? '') || 0;
       let next = Math.round((cur + delta) * 1000) / 1000;
       if (min !== undefined) next = Math.max(min, next);
       if (max !== undefined) next = Math.min(max, next);
-      return { ...prev, [key]: next };
+      return { ...prev, [key]: String(next) };
     });
   };
 
@@ -240,89 +278,109 @@ export function ShellExtensionQuestion() {
                 submitForm();
               }}
             >
-              {question.fields.map((field) =>
-                field.kind === 'text' ? (
-                  <div key={field.key} className="m9b-field">
-                    <label className="m9b-field__label">{field.label}</label>
-                    <input
-                      className="b-field"
-                      type="text"
-                      value={String(formState[field.key] ?? '')}
-                      placeholder={field.placeholder}
-                      onChange={(e) =>
-                        setFormState((prev) => ({ ...prev, [field.key]: e.target.value }))
-                      }
-                      data-testid={`ext-question-field-${field.key}`}
-                    />
-                  </div>
-                ) : (
-                  <div key={field.key} className="m9b-stepper-row">
-                    <span className="m9b-stepper-row__label">{field.label}</span>
-                    <div className="m9b-stepper">
-                      <button
-                        type="button"
-                        className="m9b-stepper__btn"
-                        aria-label={t('extQuestionDecrease', { label: field.label })}
-                        onClick={() =>
-                          stepNumber(field.key, -(field.step || 1), field.min, field.max)
-                        }
-                        data-testid={`ext-question-dec-${field.key}`}
-                      >
-                        <Minus size={14} />
-                      </button>
+              {question.fields.map((field) => {
+                if (field.kind === 'text') {
+                  return (
+                    <div key={field.key} className="m9b-field">
+                      <label className="m9b-field__label">{field.label}</label>
                       <input
-                        className="b-field m9b-stepper__input"
+                        className="b-field"
                         type="text"
-                        inputMode="decimal"
-                        role="spinbutton"
-                        aria-label={field.label}
-                        aria-valuemin={field.min}
-                        aria-valuemax={field.max}
-                        aria-valuenow={Number(formState[field.key] ?? field.numberValue)}
-                        value={String(formState[field.key] ?? field.numberValue)}
-                        onChange={(e) => {
-                          const parsed = Number.parseFloat(e.target.value.replace(',', '.'));
-                          setFormState((prev) => ({
-                            ...prev,
-                            [field.key]: Number.isNaN(parsed) ? 0 : parsed,
-                          }));
-                        }}
-                        onKeyDown={(e) => {
-                          const step = field.step || 1;
-                          if (e.key === 'ArrowUp') {
-                            e.preventDefault();
-                            stepNumber(field.key, step, field.min, field.max);
-                          } else if (e.key === 'ArrowDown') {
-                            e.preventDefault();
-                            stepNumber(field.key, -step, field.min, field.max);
-                          } else if (e.key === 'PageUp') {
-                            e.preventDefault();
-                            stepNumber(field.key, step * 10, field.min, field.max);
-                          } else if (e.key === 'PageDown') {
-                            e.preventDefault();
-                            stepNumber(field.key, -step * 10, field.min, field.max);
-                          }
-                        }}
+                        value={textOf(field)}
+                        placeholder={field.placeholder}
+                        onChange={(e) =>
+                          setFormState((prev) => ({ ...prev, [field.key]: e.target.value }))
+                        }
                         data-testid={`ext-question-field-${field.key}`}
                       />
-                      {field.unit ? (
-                        <span className="m9b-stepper__unit">{field.unit}</span>
-                      ) : null}
-                      <button
-                        type="button"
-                        className="m9b-stepper__btn"
-                        aria-label={t('extQuestionIncrease', { label: field.label })}
-                        onClick={() =>
-                          stepNumber(field.key, field.step || 1, field.min, field.max)
-                        }
-                        data-testid={`ext-question-inc-${field.key}`}
-                      >
-                        <Plus size={14} />
-                      </button>
                     </div>
+                  );
+                }
+                const value = typedNumber(textOf(field));
+                const problem = formRefused ? numberProblem(field) : null;
+                const problemId = `${formId}-${field.key}`;
+                return (
+                  <div key={field.key}>
+                    <div className="m9b-stepper-row">
+                      <span className="m9b-stepper-row__label">{field.label}</span>
+                      <div className="m9b-stepper">
+                        <button
+                          type="button"
+                          className="m9b-stepper__btn"
+                          aria-label={t('extQuestionDecrease', { label: field.label })}
+                          onClick={() =>
+                            stepNumber(field.key, -(field.step || 1), field.min, field.max)
+                          }
+                          data-testid={`ext-question-dec-${field.key}`}
+                        >
+                          <Minus size={14} />
+                        </button>
+                        <input
+                          ref={(el) => {
+                            numberRefs.current[field.key] = el;
+                          }}
+                          className="b-field m9b-stepper__input"
+                          type="text"
+                          inputMode="decimal"
+                          role="spinbutton"
+                          aria-label={field.label}
+                          aria-valuemin={field.min}
+                          aria-valuemax={field.max}
+                          aria-valuenow={Number.isNaN(value) ? undefined : value}
+                          aria-invalid={problem ? true : undefined}
+                          aria-describedby={problem ? problemId : undefined}
+                          value={textOf(field)}
+                          onChange={(e) =>
+                            setFormState((prev) => ({ ...prev, [field.key]: e.target.value }))
+                          }
+                          onKeyDown={(e) => {
+                            const step = field.step || 1;
+                            if (e.key === 'ArrowUp') {
+                              e.preventDefault();
+                              stepNumber(field.key, step, field.min, field.max);
+                            } else if (e.key === 'ArrowDown') {
+                              e.preventDefault();
+                              stepNumber(field.key, -step, field.min, field.max);
+                            } else if (e.key === 'PageUp') {
+                              e.preventDefault();
+                              stepNumber(field.key, step * 10, field.min, field.max);
+                            } else if (e.key === 'PageDown') {
+                              e.preventDefault();
+                              stepNumber(field.key, -step * 10, field.min, field.max);
+                            }
+                          }}
+                          data-testid={`ext-question-field-${field.key}`}
+                        />
+                        {field.unit ? (
+                          <span className="m9b-stepper__unit">{field.unit}</span>
+                        ) : null}
+                        <button
+                          type="button"
+                          className="m9b-stepper__btn"
+                          aria-label={t('extQuestionIncrease', { label: field.label })}
+                          onClick={() =>
+                            stepNumber(field.key, field.step || 1, field.min, field.max)
+                          }
+                          data-testid={`ext-question-inc-${field.key}`}
+                        >
+                          <Plus size={14} />
+                        </button>
+                      </div>
+                    </div>
+                    {problem ? (
+                      <p
+                        id={problemId}
+                        className="b-field-group__error"
+                        role="alert"
+                        data-testid={`ext-question-problem-${field.key}`}
+                      >
+                        <CircleAlert size={14} aria-hidden="true" />
+                        <span>{problem}</span>
+                      </p>
+                    ) : null}
                   </div>
-                ),
-              )}
+                );
+              })}
             </form>
           ) : null}
         </div>

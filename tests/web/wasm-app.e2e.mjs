@@ -1756,6 +1756,50 @@ test('a click on a [[wiki-link]] to a page that does not exist opens a new empty
   errors.assertClean();
 });
 
+test('the first press on a cell of a table opens it: what comes up above the table does not move it away before the click', async ({
+  page,
+}, testInfo) => {
+  const isMobile = testInfo.project.name === 'mobile';
+  const errors = attachErrorCollectors(page);
+
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+  const title = 'Żółta tabela';
+  const pageId = await page.evaluate(async (name) => {
+    const rpc = async (method, params) =>
+      JSON.parse(await window.__BRULION_WASM__.rpc(method, JSON.stringify(params)));
+    const created = await rpc('page.create', { title: name });
+    await rpc('page.write', {
+      pageId: created.id,
+      content: '- | Rzecz | Ile |\n  | --- | --- |\n  | Kawa | 12 |\n',
+    });
+    return created.id;
+  }, title);
+  const allPagesDest = CORE_DESTINATIONS.find((d) => d.id === 'allPages');
+  await navigateViaChrome(page, isMobile, allPagesDest);
+  await page.getByTestId('all-pages-view').getByRole('button', { name: new RegExp(title) }).first().click();
+
+  const cell = page.getByTestId('itable-cell-0-1');
+  await expect(cell).toBeVisible();
+  if (isMobile) await cell.tap();
+  else await cell.click();
+  const field = page.getByTestId('itable-cell-input');
+  await expect(field).toBeFocused();
+  await field.fill('15 łyżek');
+  await field.press('Enter');
+  await expect
+    .poll(() =>
+      page.evaluate(
+        async (id) =>
+          JSON.parse(await window.__BRULION_WASM__.rpc('page.read', JSON.stringify({ pageId: id }))).content,
+        pageId,
+      ),
+    )
+    .toContain('15 łyżek');
+
+  errors.assertClean();
+});
+
 test('deep audit regressions: editor skipBlurCommit + normalized Ctrl+Z, Focus Mode Escape, Settings scroll, Inspector Overdue, Bases mobile tabs', async ({
   page,
 }, testInfo) => {
@@ -2644,10 +2688,7 @@ test('disabling extensions removes them from every navigation menu, blocks RPCs,
     const raw = await window.__BRULION_WASM__.rpc('extensions.contributions', '{}');
     return JSON.parse(raw).items.map((item) => `${item.extension}:${item.id}`);
   });
-  expect(contribsBefore).toContain('silownia:quick-log-set');
-  expect(contribsBefore).toContain('nawyki:quick-checkin');
-  expect(contribsBefore).toContain('fiszki:make-flashcard');
-  expect(contribsBefore).toContain('asystent:summarize-page');
+  expect(contribsBefore).toEqual(['silownia:quick-log-set', 'nawyki:quick-checkin']);
 
   // Navigate to Extensions and disable Siłownia, Nawyki, and Fiszki.
   await navigateViaChrome(page, isMobile, extensionsDest);
@@ -2675,15 +2716,12 @@ test('disabling extensions removes them from every navigation menu, blocks RPCs,
     await expect(drawer).toHaveCount(0);
   }
 
-  // Disabled extensions' contributions are immediately removed from the WASM runtime while Asystent stays active.
+  // Disabled extensions' contributions are immediately removed from the WASM runtime.
   const contribsAfter = await page.evaluate(async () => {
     const raw = await window.__BRULION_WASM__.rpc('extensions.contributions', '{}');
     return JSON.parse(raw).items.map((item) => `${item.extension}:${item.id}`);
   });
-  expect(contribsAfter).not.toContain('silownia:quick-log-set');
-  expect(contribsAfter).not.toContain('nawyki:quick-checkin');
-  expect(contribsAfter).not.toContain('fiszki:make-flashcard');
-  expect(contribsAfter).toContain('asystent:summarize-page');
+  expect(contribsAfter).toEqual([]);
 
   // Live View omits disabled extensions and shows only enabled Asystent AI.
   const liveTab = extView.getByRole('tab', { name: 'Widok na żywo', exact: true });

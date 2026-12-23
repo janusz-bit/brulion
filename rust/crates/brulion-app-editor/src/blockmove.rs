@@ -26,13 +26,16 @@
 //!
 //! # Where it matches Qt on purpose
 //!
-//! Nothing of Qt is used: the plan is the C++'s, step for step (the same steps in the same order,
-//! checked against the C++ on generated outlines: `tests/helpers_oracle.rs`), and a sibling not
-//! found among the siblings is the C++'s `indexOf` −1 in the arithmetic that follows (a slide to
-//! "before the first" that `arrived` then refuses).
+//! Nothing of Qt is used: the steps are chosen as in the C++, in the same order (checked against
+//! it on generated outlines: `tests/helpers_oracle.rs`), and a sibling not found among the siblings
+//! is the C++'s `indexOf` −1 in the arithmetic that follows (a slide to "before the first" that
+//! `arrived` then refuses).
 //!
 //! # Differences
 //!
+//! * The plan is another one where a step gave the C++'s document another outline than the one
+//!   shown (tabs and spaces mixed): there the C++ refused the move, or planned steps to make up for
+//!   it or that did nothing. `WRONG_MOVES` in `tests/helpers_oracle.rs` lists these moves.
 //! * Rows, gaps and depths are `usize`: a negative gap or depth (refused by the C++) cannot be
 //!   written; the C++'s −1 row is `None`, uid 0 still "none / the top level / the end".
 //! * [`place_target`]'s blocks being moved are an `Option<Range<usize>>` (the C++'s `movedFirst`,

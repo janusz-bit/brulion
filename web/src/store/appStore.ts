@@ -6,6 +6,7 @@ import { caldavSyncResultText } from '@/i18n/caldavSyncText';
 import { createNewPage as createNewPageRpc } from '@/rpc/createNewPage';
 import { createLatestWins, type LatestTicket } from '@/utils/latestWins';
 import { findVaultAttachment } from '@/shell/assetUrls';
+import { sentIsSaved } from '@/shell/androidRetire';
 import { flushActiveEdits, settleWithin } from '@/shell/draftFlush';
 import {
   allocateDrawingDraftId,
@@ -1770,6 +1771,10 @@ export interface AppState {
   applyThemePage: (themePath?: string) => Promise<void>;
   setThemePagesModalOpen: (open: boolean) => void;
   loadDrawings: () => Promise<void>;
+  /**
+   * The drawing file at `path`; `null` when there is none. Rejects, with why in the error's
+   * `code`, when a file is there and cannot be read as a drawing.
+   */
   readDrawing: (path: string) => Promise<DrawingSceneDto | null>;
   saveDrawing: (params: DrawingSaveParams) => Promise<DrawingSaveResult | null>;
   importExcalidraw: (
@@ -1984,20 +1989,13 @@ function findExactAttachmentPath(
   );
 }
 
+/**
+ * Whether the board opens for a drawing that was not read, to say why: a damaged one and one the
+ * disk refuses. A picture without a scene, one too large and a missing one go to the viewer. (The
+ * shell's `resolve_open_ref` has the same rule.)
+ */
 function drawingErrorOpensBoard(code: string | undefined): boolean {
-  switch (code) {
-    case 'drawing_damaged':
-      return true;
-    case 'not_a_drawing':
-    case 'drawing_too_large':
-    case 'invalid_params':
-    case 'not_found':
-      return false;
-    default:
-      // Unknown codes (including `io_error` until `fix/unreadable-drawing` splits
-      // `not_a_drawing` out of it) fall back as non-drawings for now.
-      return false;
-  }
+  return code === 'drawing_damaged' || code === 'io_error';
 }
 
 function resolveSpecialFileRoute(
@@ -2232,8 +2230,11 @@ const conflictsGuard = createLatestWins();
 const extensionsGuard = createLatestWins();
 const contributionsGuard = createLatestWins();
 
-/** The question of an extension whose answer is on its way: a second press answers nothing. */
-let answeringQuestionSerial: number | null = null;
+/**
+ * The questions of extensions whose answers are on their way: a second press answers nothing. The
+ * questions themselves, not their serials: the VM and the shell each count their own.
+ */
+const answeringQuestions = new WeakSet<ExtensionQuestionDto>();
 
 /** After this long without an end, a command or an answered question says that it goes on. */
 const EXTENSION_WORKING_MS = 900;
@@ -5752,7 +5753,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().refreshCoreData();
   },
 
-  savePageContent: async (pageId, content, title, options) => {
+  savePageContent: sentIsSaved(async (pageId, content, title, options) => {
     const { client } = get();
     if (!client) return;
     // The main pane belongs to this save only while no newer navigation has happened and the
@@ -5837,7 +5838,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         ),
       }));
     }
-  },
+  }),
 
   deletePage: async (pageId) => {
     const { client } = get();
@@ -7847,8 +7848,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
     if (extensionQuestionNative?.nativeVm) {
-      if (answeringQuestionSerial === extensionQuestion.serial) return;
-      answeringQuestionSerial = extensionQuestion.serial;
+      if (answeringQuestions.has(extensionQuestion)) return;
+      answeringQuestions.add(extensionQuestion);
       const answer = payload.cancelled
         ? undefined
         : payload.choice !== undefined
@@ -7877,7 +7878,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           closeIfShown,
         );
       } finally {
-        answeringQuestionSerial = null;
+        answeringQuestions.delete(extensionQuestion);
       }
       if (res.question) {
         set({
@@ -7920,17 +7921,35 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ extensionQuestion: null, extensionQuestionNative: null });
       return;
     }
-    const res = await client.call('extensions.answerQuestion', {
-      serial: extensionQuestion.serial,
-      ...payload,
-    });
-    set({ extensionQuestion: res.nextQuestion ?? null, extensionQuestionNative: null });
-    if (!payload.cancelled && res.message) {
-      pushToast({
-        id: `ext-q-${Date.now()}`,
-        message: res.message,
-        tone: res.ok ? 'success' : 'warning',
+    if (answeringQuestions.has(extensionQuestion)) return;
+    answeringQuestions.add(extensionQuestion);
+    let next: ExtensionQuestionDto | null = null;
+    try {
+      const res = await client.call('extensions.answerQuestion', {
+        serial: extensionQuestion.serial,
+        ...payload,
       });
+      next = res.nextQuestion ?? null;
+      if (!payload.cancelled && res.message) {
+        pushToast({
+          id: `ext-q-${Date.now()}`,
+          message: res.message,
+          tone: res.ok ? 'success' : 'warning',
+        });
+      }
+    } catch (err) {
+      // Nothing was written, and the shell waits for no answer to this question any more.
+      const message = err instanceof Error ? err.message : String(err);
+      if (payload.cancelled) {
+        void diagLogEvent('app', 'warning', `an extension's question: ${message}`);
+      } else {
+        pushToast({ id: `ext-q-err-${Date.now()}`, message, tone: 'danger' });
+      }
+    } finally {
+      answeringQuestions.delete(extensionQuestion);
+    }
+    if (get().extensionQuestion === extensionQuestion) {
+      set({ extensionQuestion: next, extensionQuestionNative: null });
     }
   },
   closeExtensionQuestion: () => {
@@ -7961,16 +7980,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   activateExtensionContribution: async (item, ctx) => {
-    const { client, pushToast, navigate, extensionOverlay } = get();
+    const { client, pushToast, navigate } = get();
     if (!client) return null;
     try {
-      // An item whose extension the app's VM runs: the shell has no engine for its command.
-      const target = item.target ?? item.id;
-      const declared = extensionOverlay?.contributions.some(
-        (known) => known.extension === item.extension && known.id === item.id,
-      );
-      if (declared && item.actionKind === 'command' && isTauriRuntime()) {
-        await get().runExtensionCommand(item.extension, target);
+      // The app's VM runs the commands of every extension, the built-in ones too.
+      if (item.actionKind === 'command' && isTauriRuntime()) {
+        await get().runExtensionCommand(item.extension, item.target ?? item.id);
         return null;
       }
       const res = await client.call('extensions.activateContribution', {
@@ -10167,8 +10182,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) return null;
     try {
       return await client.call('drawing.read', { path });
-    } catch {
-      return null;
+    } catch (err) {
+      const error = normalizeRpcError(err);
+      if (error.code === 'not_found') return null;
+      throw error;
     }
   },
 

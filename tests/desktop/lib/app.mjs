@@ -348,16 +348,19 @@ export class App {
 
   /**
    * Waits for a condition of `waitFor` (`{ text | objectName | route | idle, gone }`). A wait that
-   * fails names its condition and, being thrown here and not by the socket, the test's line.
+   * fails names its condition, with `what` before it if given, and, being thrown here and not by
+   * the socket, the test's line.
    */
-  async waitFor(condition, ms = 15_000) {
+  async waitFor(condition, ms = 15_000, what = '') {
+    const named = `${what ? `${what}: ` : ''}${JSON.stringify(condition)}`;
     try {
       return await this.control.call('waitFor', { ...condition, ms }, ms + 10_000);
     } catch (err) {
       if (!(err instanceof ControlError) || err.code !== 'timeout') {
+        err.message = `${named}: ${err.message}`;
         throw err;
       }
-      const message = `${JSON.stringify(condition)} did not hold within ${ms} ms`;
+      const message = `${named} did not hold within ${ms} ms`;
       throw new ControlError('waitFor', { code: err.code, message, details: err.details });
     }
   }

@@ -62,9 +62,9 @@ use crate::editor_extras::{
 };
 use crate::ext_overlay::{ExtensionRuntimeState, one_line_label};
 use crate::ext_registry::{
-    canonical_extension_id, extension_disabled_error, filter_layout_for_extensions,
-    is_extension_enabled_for_vault, required_extension_for_command, required_extension_for_rpc,
-    set_extension_enabled_state,
+    builtin_extension_title, canonical_extension_id, extension_disabled_error,
+    filter_layout_for_extensions, is_extension_enabled_for_vault, required_extension_for_command,
+    required_extension_for_rpc, set_extension_enabled_state,
 };
 use crate::extensions_m9b::record_device_approval;
 use crate::external_changes::{self, ExternalChange, ExternalChangesApplied, FullReloadReason};
@@ -193,7 +193,7 @@ use crate::vault_ops::{
 };
 use crate::views::{
     BackupCreateContext, build_commands_list, build_extensions_list, build_io_export_plan,
-    build_io_formats, build_tags_list, create_vault_backup, delete_vault_backup,
+    build_io_formats, build_tags_list, builtin_commands, create_vault_backup, delete_vault_backup,
     effective_backups_folder, list_vault_backups, run_scheduled_vault_backup, update_backup_config,
 };
 use crate::widgets_bridge::{
@@ -1989,19 +1989,9 @@ impl AppShell {
                     &DrawingReadParams { path: path.clone() },
                 ) {
                     Ok(_) => true,
-                    Err(err) => {
-                        let code = err.code.as_str();
-                        if matches!(
-                            code,
-                            "not_a_drawing" | "drawing_too_large" | "invalid_params" | "not_found"
-                        ) {
-                            false
-                        } else {
-                            // `fix/unreadable-drawing` adds `"io_error"` here once `not_a_drawing`
-                            // is split out of it; unknown codes stay non-drawings for now.
-                            matches!(code, "drawing_damaged")
-                        }
-                    }
+                    // The board says why it cannot show the file; the viewer would show a broken
+                    // picture.
+                    Err(err) => matches!(err.code.as_str(), "drawing_damaged" | "io_error"),
                 };
             let view = if path_lower.ends_with(".pdf") {
                 "pdf"
@@ -2953,44 +2943,24 @@ impl AppShell {
             "extensions.contributions" => {
                 let p: crate::protocol::ExtensionContributionsParams =
                     parse_params::<rpc_method::ExtensionsContributions>(method, params)?;
-                let overlay = self.current_extension_overlay(self.settings.dark);
-                let vault_root = self.open.as_ref().map(|o| o.vault.root_path());
-                let rev = self
-                    .ext_runtime
-                    .revision()
-                    .saturating_add(self.ext_question_serial);
-                reply::<rpc_method::ExtensionsContributions>(
-                    method,
-                    crate::extensions_m9b::extensions_contributions(
-                        &self.extension_enabled,
-                        vault_root,
-                        &overlay.contributions,
-                        &p,
-                        self.settings.language,
-                        rev,
-                    ),
-                )
+                let res = self.extension_contributions(&p);
+                reply::<rpc_method::ExtensionsContributions>(method, res)
             }
             "extensions.activateContribution" => {
                 let p: crate::protocol::ExtensionActivateContributionParams =
                     parse_params::<rpc_method::ExtensionsActivateContribution>(method, params)?;
-                self.ext_question_serial = self.ext_question_serial.saturating_add(1);
                 let res = self.extensions_activate_contribution_impl(&p)?;
                 reply::<rpc_method::ExtensionsActivateContribution>(method, res)
             }
             "extensions.answerQuestion" => {
                 let p: crate::protocol::ExtensionAnswerQuestionParams =
                     parse_params::<rpc_method::ExtensionsAnswerQuestion>(method, params)?;
-                let res = match self.answer_waiting_command(&p)? {
-                    Some(res) => res,
-                    None => crate::extensions_m9b::extensions_answer_question(&p),
-                };
+                let res = self.answer_waiting_command(&p)?;
                 reply::<rpc_method::ExtensionsAnswerQuestion>(method, res)
             }
             "extensions.sandboxRenderView" => {
                 let p: crate::protocol::ExtensionSandboxRenderViewParams =
                     parse_params::<rpc_method::ExtensionsSandboxRenderView>(method, params)?;
-                self.ext_question_serial = self.ext_question_serial.saturating_add(1);
                 let res = self.extensions_render_view_impl(&p);
                 reply::<rpc_method::ExtensionsSandboxRenderView>(method, res)
             }
@@ -3132,22 +3102,37 @@ impl AppShell {
             }
             "habits.summary" => {
                 let today = self.clock.now_local().date();
+                let language = self.settings.language;
                 let fs = Arc::clone(&self.fs);
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 reply::<rpc_method::HabitsSummary>(
                     method,
-                    build_habits_summary(fs.as_ref(), &mut open.vault, &open.index, today),
+                    build_habits_summary(
+                        fs.as_ref(),
+                        &mut open.vault,
+                        &open.index,
+                        today,
+                        language,
+                    ),
                 )
             }
             "habits.toggle" => {
                 let p: HabitsToggleParams =
                     parse_params::<rpc_method::HabitsToggle>(method, params)?;
                 let today = self.clock.now_local().date();
+                let language = self.settings.language;
                 let fs = Arc::clone(&self.fs);
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 reply::<rpc_method::HabitsToggle>(
                     method,
-                    toggle_habit(fs.as_ref(), &mut open.vault, &open.index, &p, today)?,
+                    toggle_habit(
+                        fs.as_ref(),
+                        &mut open.vault,
+                        &open.index,
+                        &p,
+                        today,
+                        language,
+                    )?,
                 )
             }
             "habits.create" => {
@@ -3174,11 +3159,19 @@ impl AppShell {
                 let p: HabitsUpdateParams =
                     parse_params::<rpc_method::HabitsUpdate>(method, params)?;
                 let today = self.clock.now_local().date();
+                let language = self.settings.language;
                 let fs = Arc::clone(&self.fs);
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 reply::<rpc_method::HabitsUpdate>(
                     method,
-                    update_habit(fs.as_ref(), &mut open.vault, &open.index, &p, today)?,
+                    update_habit(
+                        fs.as_ref(),
+                        &mut open.vault,
+                        &open.index,
+                        &p,
+                        today,
+                        language,
+                    )?,
                 )
             }
             "habits.delete" => {
@@ -3194,11 +3187,19 @@ impl AppShell {
             "habits.log" => {
                 let p: HabitsLogParams = parse_params::<rpc_method::HabitsLog>(method, params)?;
                 let today = self.clock.now_local().date();
+                let language = self.settings.language;
                 let fs = Arc::clone(&self.fs);
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 reply::<rpc_method::HabitsLog>(
                     method,
-                    log_habit(fs.as_ref(), &mut open.vault, &open.index, &p, today)?,
+                    log_habit(
+                        fs.as_ref(),
+                        &mut open.vault,
+                        &open.index,
+                        &p,
+                        today,
+                        language,
+                    )?,
                 )
             }
             "gym.summary" => {
@@ -3514,7 +3515,7 @@ impl AppShell {
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 reply::<rpc_method::CleanupScan>(
                     method,
-                    scan_vault_cleanup(&mut open.vault, &open.index),
+                    scan_vault_cleanup(&mut open.vault, &open.index, &open.favorites),
                 )
             }
             "cleanup.trash" => {
@@ -8304,84 +8305,194 @@ impl AppShell {
         ))
     }
 
+    fn extension_contributions(
+        &mut self,
+        params: &crate::protocol::ExtensionContributionsParams,
+    ) -> crate::protocol::ExtensionContributionsResult {
+        let overlay = self.current_extension_overlay(self.settings.dark);
+        let lang = self.settings.language;
+        let ext_runtime = &self.ext_runtime;
+        crate::extensions_m9b::extensions_contributions(
+            &self.extension_enabled,
+            self.open.as_ref().map(|o| o.vault.root_path()),
+            &|extension, command| {
+                builtin_commands(ext_runtime, extension, lang)
+                    .iter()
+                    .any(|c| c.id == command)
+            },
+            &overlay.contributions,
+            params,
+            lang,
+            ext_runtime
+                .revision()
+                .saturating_add(self.ext_question_serial),
+        )
+    }
+
+    /// Runs an item the extensions have in the app's places now; one that is not there (any more)
+    /// is an error.
     fn extensions_activate_contribution_impl(
         &mut self,
         params: &crate::protocol::ExtensionActivateContributionParams,
     ) -> Result<crate::protocol::ExtensionActivateContributionResult, RpcError> {
-        let overlay = self.current_extension_overlay(self.settings.dark);
-        if let Some(contrib) = overlay
-            .contributions
-            .iter()
-            .find(|c| c.extension == params.extension && c.id == params.id)
-            .cloned()
-        {
-            match contrib.action_kind.as_deref() {
-                Some("command") => {
-                    let cmd_id = contrib.target.as_deref().unwrap_or(&contrib.id);
-                    let run = self.extensions_run_command(&ExtensionsRunCommandParams {
-                        extension_id: contrib.extension.clone(),
-                        command_id: cmd_id.to_string(),
-                        page: params
-                            .page_path
-                            .as_deref()
-                            .map(|path| brulion_util::paths::page_title(path).to_owned()),
-                    })?;
-                    return Ok(crate::protocol::ExtensionActivateContributionResult {
-                        ok: run.ok,
-                        message: run.message,
-                        open_destination: None,
-                        open_page_id: None,
-                        insert_text: None,
-                        question: run.question,
-                    });
-                }
-                Some("view") => {
-                    let view_id = contrib.target.as_deref().unwrap_or("main");
-                    return Ok(crate::protocol::ExtensionActivateContributionResult {
-                        ok: true,
-                        message: contrib.label,
-                        open_destination: Some(format!(
-                            "extension:{}:{}",
-                            contrib.extension, view_id
-                        )),
-                        open_page_id: None,
-                        insert_text: None,
-                        question: None,
-                    });
-                }
-                Some("page") => {
-                    return Ok(crate::protocol::ExtensionActivateContributionResult {
-                        ok: true,
-                        message: contrib.label,
-                        open_destination: None,
-                        open_page_id: contrib.target,
-                        insert_text: None,
-                        question: None,
-                    });
-                }
-                Some("insert") => {
-                    return Ok(crate::protocol::ExtensionActivateContributionResult {
-                        ok: true,
-                        message: contrib.label,
-                        open_destination: None,
-                        open_page_id: None,
-                        insert_text: contrib.target,
-                        question: None,
-                    });
-                }
-                _ => {}
+        let done =
+            |ok: bool, message: String| crate::protocol::ExtensionActivateContributionResult {
+                ok,
+                message,
+                open_destination: None,
+                open_page_id: None,
+                insert_text: None,
+                question: None,
+            };
+        let lang = self.settings.language;
+        let extension = canonical_extension_id(&params.extension);
+        let item = self
+            .extension_contributions(&crate::protocol::ExtensionContributionsParams::default())
+            .items
+            .into_iter()
+            .find(|c| {
+                (c.extension == params.extension || c.extension == extension) && c.id == params.id
+            });
+        let Some(item) = item else {
+            let switched_off = self
+                .extensions_list_result()
+                .extensions
+                .iter()
+                .any(|e| (e.id == params.extension || e.id == extension) && !e.enabled);
+            if switched_off {
+                return Ok(done(
+                    false,
+                    crate::extensions_m9b::extension_disabled_message(&params.extension, lang),
+                ));
             }
-        }
-        let vault_root = self.open.as_ref().map(|o| o.vault.root_path());
-        let index = self.open.as_ref().map(|o| &o.index);
-        Ok(crate::extensions_m9b::extensions_activate_contribution(
+            return Err(RpcError::not_found(match lang {
+                UiLanguage::Pl => format!("Nie ma polecenia „{}/{}”.", extension, params.id),
+                UiLanguage::De => {
+                    format!("Den Befehl „{}/{}“ gibt es nicht.", extension, params.id)
+                }
+                UiLanguage::En => format!("There is no command “{}/{}”.", extension, params.id),
+            }));
+        };
+        let ran = |run: ExtensionsRunCommandResult| {
+            crate::protocol::ExtensionActivateContributionResult {
+                question: run.question,
+                ..done(run.ok, run.message)
+            }
+        };
+        let target = item.target.clone().unwrap_or_default();
+        Ok(match item.action_kind.as_deref() {
+            Some("command") => ran(self.extensions_run_command(&ExtensionsRunCommandParams {
+                extension_id: item.extension,
+                command_id: if target.is_empty() { item.id } else { target },
+                page: params
+                    .page_path
+                    .as_deref()
+                    .map(|path| brulion_util::paths::page_title(path).to_owned()),
+            })?),
+            Some("app") => ran(self.run_gym_set_item(Vec::new())?),
+            Some("view") => crate::protocol::ExtensionActivateContributionResult {
+                open_destination: Some(format!(
+                    "extension:{}:{}",
+                    item.extension,
+                    if target.is_empty() { "main" } else { &target }
+                )),
+                ..done(true, item.label)
+            },
+            Some("page") => crate::protocol::ExtensionActivateContributionResult {
+                open_page_id: item.target,
+                ..done(true, item.label)
+            },
+            Some("insert") => crate::protocol::ExtensionActivateContributionResult {
+                insert_text: item.target,
+                ..done(true, item.label)
+            },
+            // (`run`, a command of the palette, is the window's to run; a text does nothing.)
+            _ => done(
+                false,
+                match lang {
+                    UiLanguage::Pl => format!("„{}” nie da się tu uruchomić.", item.label),
+                    UiLanguage::De => {
+                        format!("„{}“ kann hier nicht ausgeführt werden.", item.label)
+                    }
+                    UiLanguage::En => format!("“{}” cannot be run here.", item.label),
+                },
+            ),
+        })
+    }
+
+    /// The Gym's item "Log workout set" with the answers it has so far: its next question, or the
+    /// set written into today's journal.
+    fn run_gym_set_item(
+        &mut self,
+        answered: Vec<crate::ext_command::AnsweredQuestion>,
+    ) -> Result<ExtensionsRunCommandResult, RpcError> {
+        const EXTENSION: &str = "silownia";
+        let lang = self.settings.language;
+        let ctx = self.planning_context();
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        let vault_root = open.vault.root_path().to_string();
+        if !is_extension_enabled_for_vault(
             &self.extension_enabled,
-            vault_root,
-            index,
-            params,
-            self.ext_question_serial,
-            self.settings.language,
-        ))
+            Some(&vault_root),
+            EXTENSION,
+            Some(&open.index),
+        ) {
+            return Ok(ExtensionsRunCommandResult {
+                ok: false,
+                message: crate::extensions_m9b::extension_disabled_message(EXTENSION, lang),
+                question: None,
+            });
+        }
+        let (unit, exercises) =
+            crate::gym::own_exercises(&mut open.vault, &open.index, ctx.now_local.date());
+        let answers: Vec<&JsonValue> = answered.iter().map(|a| &a.answer).collect();
+        let set = match crate::gym_set_item::next(&exercises, unit, &answers, lang)? {
+            crate::gym_set_item::Step::Ask(question) => {
+                self.ext_question_serial = self.ext_question_serial.saturating_add(1);
+                let waiting = crate::ext_command::pending(
+                    crate::ext_command::Asker::GymSet,
+                    self.ext_question_serial,
+                    &vault_root,
+                    EXTENSION,
+                    "",
+                    "",
+                    ctx.now_local,
+                    answered,
+                    question,
+                );
+                let question = crate::ext_command::question_dto(
+                    &waiting,
+                    &builtin_extension_title(EXTENSION, lang),
+                );
+                self.ext_waiting_command = Some(waiting);
+                return Ok(ExtensionsRunCommandResult {
+                    ok: true,
+                    message: String::new(),
+                    question: Some(question),
+                });
+            }
+            crate::gym_set_item::Step::Log(set) => set,
+        };
+        log_gym_set(
+            &mut open.vault,
+            &mut open.index,
+            &mut self.sessions,
+            &set,
+            &ctx,
+        )?;
+        self.emit(ShellEvent::VaultChanged {
+            vault_path: vault_root,
+            reason: VaultChangeReason::Journal,
+        });
+        Ok(ExtensionsRunCommandResult {
+            ok: true,
+            message: crate::gym_set_item::logged(
+                &set.exercise,
+                &crate::gym::format_set_fragment(&set, unit, lang),
+                lang,
+            ),
+            question: None,
+        })
     }
 
     fn extensions_render_view_impl(
@@ -8423,6 +8534,29 @@ impl AppShell {
                 return res;
             }
         }
+        let item = params
+            .action
+            .as_deref()
+            .and_then(|a| crate::extensions_m9b::sandbox_action_item(&params.extension_id, a));
+        let ran = item.map(|id| {
+            self.extensions_activate_contribution_impl(
+                &crate::protocol::ExtensionActivateContributionParams {
+                    extension: params.extension_id.clone(),
+                    id: id.to_owned(),
+                    ..Default::default()
+                },
+            )
+            .unwrap_or_else(|error| {
+                crate::protocol::ExtensionActivateContributionResult {
+                    ok: false,
+                    message: error.message,
+                    open_destination: None,
+                    open_page_id: None,
+                    insert_text: None,
+                    question: None,
+                }
+            })
+        });
         let vault_root = self.open.as_ref().map(|o| o.vault.root_path());
         let index = self.open.as_ref().map(|o| &o.index);
         let date = self.clock.now_local().date();
@@ -8431,9 +8565,9 @@ impl AppShell {
             vault_root,
             index,
             params,
+            ran,
             self.settings.language,
             date,
-            self.ext_question_serial,
         )
     }
 
@@ -8452,23 +8586,32 @@ impl AppShell {
         )
     }
 
-    /// Goes on with the command that asked question `params.serial`; `None` when none did.
+    /// Goes on with the command that asked question `params.serial`; an error when none waits
+    /// for that answer.
     fn answer_waiting_command(
         &mut self,
         params: &crate::protocol::ExtensionAnswerQuestionParams,
-    ) -> Result<Option<crate::protocol::ExtensionAnswerQuestionResult>, RpcError> {
+    ) -> Result<crate::protocol::ExtensionAnswerQuestionResult, RpcError> {
         let Some(waiting) = self
             .ext_waiting_command
             .take_if(|w| w.serial == params.serial)
         else {
-            return Ok(None);
+            return Err(RpcError::not_found(match self.settings.language {
+                UiLanguage::Pl => "To pytanie nie czeka już na odpowiedź. Nic nie zapisano.",
+                UiLanguage::De => {
+                    "Diese Frage wartet nicht mehr auf eine Antwort. Nichts wurde gespeichert."
+                }
+                UiLanguage::En => {
+                    "This question is no longer waiting for an answer. Nothing was saved."
+                }
+            }));
         };
         let ended = |ok: bool, message: String| {
-            Ok(Some(crate::protocol::ExtensionAnswerQuestionResult {
+            Ok(crate::protocol::ExtensionAnswerQuestionResult {
                 ok,
                 message,
                 next_question: None,
-            }))
+            })
         };
         if params.cancelled {
             // (Nothing of the command was written yet.)
@@ -8504,18 +8647,21 @@ impl AppShell {
             JsonValue::Null
         };
         let answered = waiting.answered_with(answer);
-        let run = self.run_extension_command(
-            &waiting.extension_id,
-            &waiting.command_id,
-            &waiting.page,
-            waiting.started,
-            answered,
-        )?;
-        Ok(Some(crate::protocol::ExtensionAnswerQuestionResult {
+        let run = match waiting.asker {
+            crate::ext_command::Asker::Plugin => self.run_extension_command(
+                &waiting.extension_id,
+                &waiting.command_id,
+                &waiting.page,
+                waiting.started,
+                answered,
+            )?,
+            crate::ext_command::Asker::GymSet => self.run_gym_set_item(answered)?,
+        };
+        Ok(crate::protocol::ExtensionAnswerQuestionResult {
             ok: run.ok,
             message: run.message,
             next_question: run.question,
-        }))
+        })
     }
 
     /// Runs a command of a built-in extension or of a WASM plugin note, with the questions it
@@ -8741,6 +8887,7 @@ impl AppShell {
             crate::ext_command::CommandRun::Asks(question) => {
                 self.ext_question_serial = self.ext_question_serial.saturating_add(1);
                 let waiting = crate::ext_command::pending(
+                    crate::ext_command::Asker::Plugin,
                     self.ext_question_serial,
                     &vault_root,
                     &plugin.id,
