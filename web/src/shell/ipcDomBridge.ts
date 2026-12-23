@@ -459,6 +459,9 @@ function resolveTarget(target: Params, what = ''): Target {
   return { item };
 }
 
+/** How often an item that is off screen is scrolled to before it counts as out of reach. */
+const REACH_SCROLLS = 5;
+
 interface Reached {
   point: Point;
   item: Element | null;
@@ -467,8 +470,8 @@ interface Reached {
 /**
  * Where to touch a target. An item off screen, or covered by something that scrolls away (the
  * phone's pill), is scrolled into view first, as a user scrolls to what they want to touch; one that
- * still is not there (in a clipped part nothing scrolls) is not touched — `off_screen` — because
- * the point would be another item's.
+ * is still not there after that (in a clipped part nothing scrolls) is not touched — `off_screen` —
+ * because the point would be another item's.
  */
 async function reach(target: Target, what = ''): Promise<Reached> {
   if (target.point) {
@@ -478,20 +481,26 @@ async function reach(target: Target, what = ''): Promise<Reached> {
   const details = what === '' ? {} : { param: what };
   if (!onScreen(item) || !isOnTop(item)) {
     // Off screen, or under something that scrolls away (the phone's pill, a sticky header): a
-    // user scrolls to what they want to touch before they press it.
-    if (typeof item.scrollIntoView === 'function') {
-      item.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
-    }
-    await sleep(bridgeTimings.reach);
-    if (!item.isConnected) {
-      fail('stale_handle', 'The item went away before it could be reached', details);
-    }
-    if (!onScreen(item)) {
-      fail(
-        'off_screen',
-        'The item is outside the window, and scrolling cannot bring it in: nothing was touched',
-        { ...details, item: describe(item), window: windowSize() },
-      );
+    // user scrolls to what they want to touch before they press it, and again when the page has
+    // moved it away meanwhile (a list above it that is still being filled).
+    for (let scrolls = 1; ; scrolls += 1) {
+      if (typeof item.scrollIntoView === 'function') {
+        item.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+      }
+      await sleep(bridgeTimings.reach);
+      if (!item.isConnected) {
+        fail('stale_handle', 'The item went away before it could be reached', details);
+      }
+      if (onScreen(item)) {
+        break;
+      }
+      if (scrolls === REACH_SCROLLS) {
+        fail(
+          'off_screen',
+          'The item is outside the window, and scrolling cannot bring it in: nothing was touched',
+          { ...details, item: describe(item), window: windowSize() },
+        );
+      }
     }
   }
   const point = centerOf(item);
