@@ -37,8 +37,7 @@ test('a note written by another program shows up, opens, and follows the file', 
 test('an edit in the app is written into that very file, the rest of it untouched', async () => {
   const app = await session.app();
   const file = path.join(await app.vault(), 'Zewnętrzna notatka.md');
-  await app.click({ text: 'Druga linia z dysku', exact: true });
-  assert.equal((await app.state()).focusedItem.text, 'Druga linia z dysku');
+  await app.openBlock({ text: 'Druga linia z dysku', exact: true });
   await app.key('End');
   await app.type(' i z aplikacji');
   await app.key('Escape');

@@ -20,7 +20,7 @@ async function editedText(app) {
 async function startTyping(app, name, text) {
   await app.control.call('open', { ref: name });
   await app.waitFor({ route: { view: 'page', path: `${name}.md` } });
-  await app.click({ text, exact: true });
+  await app.openBlock({ text, exact: true });
   await app.key('End');
   await app.type(' — moje');
   assert.equal(await editedText(app), `${text} — moje`);

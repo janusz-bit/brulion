@@ -152,7 +152,7 @@ test('a view that fails to render shows its error in place; the rest of the wind
 test('the side panel failing leaves the editor as it was', async () => {
   const app = await session.app();
   const journal = await app.journalFile();
-  await app.click({ text: 'Pierwszy wpis: żółw', exact: true });
+  await app.openBlock({ text: 'Pierwszy wpis: żółw', exact: true });
   await app.key('End');
   await app.type(' — dopisane');
 

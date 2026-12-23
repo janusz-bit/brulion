@@ -1197,6 +1197,14 @@ profile, starting and stopping the app, `find` / `click` / `type` / `key` / `wai
 (validates and formats `state.jsErrors` for teardown checks), `png.mjs`
 (reads a screenshot far enough to tell its size and that it is not blank).
 
+A view is drawn in steps, and a slow machine shows it: a button that needs an answer of the backend
+comes after its toolbar, and a note's word count, once counted, moves the blocks down. So a test
+names what it clicks: `app.click({ text | objectName | type })` waits for the item (15 s at most) and
+clicks it where it is then. `app.openBlock({ text })` clicks a block and waits until its editor has
+the keyboard; use it before typing. A click beside an item, or on a part of it, takes its place from
+`app.restingBox(…)`, which reads it once the page is idle, and never from a `find` before that
+(`tests/desktop/driver-clicks.test.mjs`).
+
 - **Linux, macOS** — the binary as shipped, started with `--remote-control`: the tests connect to
   its socket. The profile is a temporary folder the app is pointed at through its environment
   (`HOME`, `XDG_*`; `BRULION_APP_INSTANCE` names the socket).

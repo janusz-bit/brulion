@@ -66,6 +66,11 @@ async function seesDayPage(app, day) {
   );
 }
 
+/** Opens the template's empty block, which shows (and, with the keyboard, tells) its placeholder. */
+async function openEmptyBlock(app) {
+  await app.openBlock({ text: 'Pisz lub wpisz' }, 'Pisz lub wpisz / dla poleceń…');
+}
+
 test('a day gone to and written in gets its own file, and no other day one', async () => {
   const app = await session.app();
   const today = await todayOf(app);
@@ -187,9 +192,7 @@ test('a day without a note starts from the journal template, and its first chang
   assert.deepEqual(await journalFiles(app), before);
 
   // Typing into the template's empty block writes the day: the template and what was typed.
-  const [empty] = await app.find({ text: 'Pisz lub wpisz' });
-  assert.ok(empty, 'the template\'s empty block is there to type into');
-  await app.click({ handle: empty.handle });
+  await openEmptyBlock(app);
   await app.type('Kupić żółty ser');
   await app.key('Escape');
   await app.idle();
@@ -263,9 +266,7 @@ test('this week\'s note opens from the palette without being made, and starts fr
   assert.deepEqual(await journalFiles(app), before);
 
   // Written in, it is a file: the template and what was typed.
-  const [empty] = await app.find({ text: 'Pisz lub wpisz' });
-  assert.ok(empty, 'the template\'s empty block is there to type into');
-  await app.click({ handle: empty.handle });
+  await openEmptyBlock(app);
   await app.type('Przegląd: żółw');
   await app.key('Escape');
   await app.idle();
