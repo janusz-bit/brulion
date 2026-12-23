@@ -29,7 +29,7 @@ import {
   validateLayoutAllowList,
 } from '../../android/lib/layout-health.mjs';
 import { buildQaVaultSpec, writeQaVaultToDir } from '../../android/lib/qa-vault.mjs';
-import { canScreenshot, sleep, until } from './app.mjs';
+import { canScreenshot, clickWhenShown, sleep, until } from './app.mjs';
 
 /**
  * Wraps a raw `Control` socket (e.g. from `scripts/app-control.sh up`) with the subset of `App`
@@ -41,7 +41,7 @@ export function wrapControlAsApp(control) {
     state: () => control.call('state'),
     find: async (selector) => (await control.call('find', selector)).items,
     exists: async (selector) => (await control.call('find', selector)).items.length > 0,
-    click: (target, options = {}) => control.call('click', { ...target, ...options }),
+    click: (target, options = {}) => clickWhenShown(control, target, options),
     type: (text) => control.call('type', { text }, 60_000),
     key: (sequence, count = 1) => control.call('key', { sequence, count }),
     waitFor: (condition, ms = 15_000) => control.call('waitFor', { ...condition, ms }, ms + 10_000),

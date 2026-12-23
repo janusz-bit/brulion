@@ -89,15 +89,9 @@ test('picking a wiki-link suggestion closes the listbox immediately and Alt+Ente
   );
   await app.control.call('open', { ref: 'Edycja linków' });
   await app.waitFor({ route: { view: 'page', path: 'Edycja linków.md' } });
-  await app.waitFor({ text: 'Zakupy:' });
 
   // Open the first block for editing and type `[[Przep` one character at a time so `[` auto-pairs.
-  const [firstBlock] = await app.find({ text: 'Zakupy:', type: 'span' });
-  assert.ok(firstBlock, 'first block is visible');
-  await app.click({
-    x: firstBlock.geometry.x + firstBlock.geometry.width + 24,
-    y: firstBlock.geometry.y + Math.round(firstBlock.geometry.height / 2),
-  });
+  await app.openBlock({ text: 'Zakupy:', type: 'span' });
   await app.key('End');
   for (const ch of '[[Przep') {
     await app.type(ch);
@@ -138,12 +132,10 @@ test('picking a wiki-link suggestion closes the listbox immediately and Alt+Ente
   await app.waitFor({ route: { view: 'page', path: 'Edycja linków.md' } });
   await app.waitFor({ text: 'tamże', exact: true });
 
-  const [prefix] = await app.find({ text: 'Zobacz', type: 'span' });
-  assert.ok(prefix, 'second block is visible');
-  await app.click({
-    x: prefix.geometry.x + 8,
-    y: prefix.geometry.y + Math.round(prefix.geometry.height / 2),
-  });
+  // (On its first word: in the middle of the line stands the link.)
+  const line = await app.restingBox({ text: 'Zobacz tamże oraz tekst', exact: true, type: 'span' });
+  await app.click({ x: line.x + 8, y: line.y + Math.round(line.height / 2) });
+  await app.blockEditor('Zobacz [[Cel kursora|tamże]] oraz tekst');
   await app.key('Home');
   await app.key('Right', 12); // Inside `[[Cel kursora|tamże]]`
   await app.key('Alt+Return');
@@ -159,7 +151,8 @@ test('picking a wiki-link suggestion closes the listbox immediately and Alt+Ente
   // Return again and verify clicking a suggestion option also inserts cleanly and closes listbox.
   await app.control.call('open', { ref: 'Edycja linków' });
   await app.waitFor({ route: { view: 'page', path: 'Edycja linków.md' } });
-  await app.waitFor({ text: 'Przepisy śniadaniowe', exact: true });
+  // (The line, not the page's name in the sidebar.)
+  const linked = await app.restingBox({ text: 'Zakupy: Przepisy śniadaniowe', exact: true, type: 'span' });
 
   const pageHandle = await app.handleOf('page-view');
   const [linkBtn] = await app.find({
@@ -169,11 +162,8 @@ test('picking a wiki-link suggestion closes the listbox immediately and Alt+Ente
     within: pageHandle,
   });
   assert.ok(linkBtn, 'inserted link is rendered in page-view');
-  await app.click({
-    x: linkBtn.geometry.x + linkBtn.geometry.width + 20,
-    y: linkBtn.geometry.y + Math.round(linkBtn.geometry.height / 2),
-  });
-  assert.equal((await app.state()).focusedItem?.text, 'Zakupy: [[Przepisy śniadaniowe]]');
+  await app.click({ x: linked.x + linked.width + 20, y: linked.y + Math.round(linked.height / 2) });
+  await app.blockEditor('Zakupy: [[Przepisy śniadaniowe]]');
   await app.key('End');
   await app.type(' i ');
   for (const ch of '[[Cel') {

@@ -112,10 +112,8 @@ test('Tab makes the next block a child, and a block is edited where it stands', 
   await until(async () => (await app.read(file)).includes('- Zakupy\n  - mleko'), 'the child block is indented in the file');
 
   // A click on a block opens it for editing with its text; what is added lands in the file.
-  await app.click({ text: 'Zakupy', exact: true });
-  const editing = (await app.state()).focusedItem;
+  const editing = await app.openBlock({ text: 'Zakupy', exact: true });
   assert.equal(editing.type, 'textbox');
-  assert.equal(editing.text, 'Zakupy');
   await app.key('End');
   await app.type(' na sobotę');
   await app.key('Escape');
