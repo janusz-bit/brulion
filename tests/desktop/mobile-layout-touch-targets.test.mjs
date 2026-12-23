@@ -16,9 +16,10 @@
 //      `TrayCalendarPopup` checkboxes/rows) report 0 `target-size` findings in `layoutHealth`.
 //   5. The windows no sweep opens (`SURFACES`: PDF preview, an extension's tabs, task filters,
 //      "New folder", start screen, introduction, AI settings and report, the query chips of Bases
-//      and Search, the inspector's stack and comments, image viewer, Luau console) report none
-//      either and do not overflow; a tap between two one-line blocks edits the nearer one, and one
-//      under a task state's name edits the task.
+//      and Search, the inspector's comments, image viewer, Luau console) report none either and do
+//      not overflow; a tap between two one-line blocks edits the nearer one, and one under a task
+//      state's name edits the task. (The inspector's stack comes to a phone's window only with a
+//      wide one made narrow: tests/web/wasm-app.e2e.mjs.)
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -674,21 +675,6 @@ const SURFACES = [
         'a tap on the edge of the second chip removed a filter',
       );
     },
-  },
-  {
-    name: "inspector's stack",
-    async open(app) {
-      await app.control.call('open', { ref: 'Gady' });
-      await app.waitFor({ text: WRAPPED_TASK }, 30_000);
-      // Shift+click on a link puts the page on the inspector's stack; on a phone the inspector
-      // is a drawer of its own.
-      await app.click({ text: 'Żaby', exact: true, type: 'button' }, { modifiers: 'shift' });
-      await app.idle();
-      await app.click({ objectName: 'mobile-inspector-btn' });
-      await show(app, 'inspector-stack-panel');
-      await show(app, 'inspector-stack-clear');
-    },
-    targets: ['inspector-stack-clear'],
   },
   {
     name: 'task state badge',
