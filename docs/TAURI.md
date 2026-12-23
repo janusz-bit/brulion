@@ -1220,12 +1220,19 @@ npm --prefix web run build
 scripts/desktop-test.sh                             # every file, about two and a half minutes
 scripts/desktop-test.sh -- --test-name-pattern 'journal'
 scripts/desktop-test.sh --tcp                       # through the e2e port (a build with `,e2e`)
+scripts/desktop-test.sh --screen 1024x768           # Linux: with the windows of GitHub's Macs (below)
 ```
 
 On Linux `scripts/desktop-test.sh` gives the app a display nobody sees (Xvfb) and a session bus of
 its own (`dbus-run-session`), both part of `nix develop`: the app never opens on your screen, never
 meets a Brulion you are running and never shows you a notification. `tests/desktop/lib/app.mjs`
 refuses to start the app on Linux outside that script.
+
+**The tests must pass on a screen of 1024×768**, the one GitHub's Apple silicon Macs (`macos-15`) have.
+macOS keeps a window clear of its menu bar and the Dock, so there a window asked for as 412×915 is
+412×656 and one of 1200×800 is 1024×656. A test therefore asserts no width above 1024 and no height
+it asked for, and scrolls what it reads into view. `--screen 1024x768` gives the app a display and
+windows of these sizes on Linux.
 
 `video-embed.test.mjs` needs GStreamer's plugins and the `asset://` source on Linux ("Embedded
 audio and video on Linux"): `nix develop` has both; elsewhere install
@@ -1314,11 +1321,12 @@ scripts/app-control.sh down --name qa
 #### Layout-health probe
 
 Desktop and Android read the screen through **one probe** in the web layer,
-`web/src/shell/layoutProbe.ts` (with `layoutMetrics.ts`, the pure maths, `focusReturnTracker.ts`
-and `domItems.ts`, the DOM vocabulary it shares with the remote control's bridge). On the desktop
-it is `app state` → `layoutHealth` (the bridge calls it; no Rust or generated-type change: the shell
-copies the object whole); on Android the sweep loads it over CDP with
-`await window.__BRULION_QA_COVERAGE__.layoutProbe()`, so it is a lazy chunk the start bundle does
+`web/src/shell/layoutProbe.ts` (with `layoutMetrics.ts`, the pure maths, `scrollReach.ts`, what a
+scroll can still bring into view, `focusReturnTracker.ts` and `domItems.ts`, the DOM vocabulary it
+shares with the remote control's bridge). On the desktop it is `app state` → `layoutHealth` (the
+bridge calls it; no Rust or generated-type change: the shell copies the object whole); on Android
+the sweep loads it over CDP with `await window.__BRULION_QA_COVERAGE__.layoutProbe()`, so it is a
+lazy chunk the start bundle does
 not carry. Besides the older geometry (`overflow`, `overflowing`, `renderError`, `popups`,
 `clippedPopups`) it reports `findings`, each naming the rule of DESIGN.md's "Do's and Don'ts"
 (`rule`), the `theme` and `language` it was seen in, and a `detail`:
@@ -1326,12 +1334,14 @@ not carry. Besides the older geometry (`overflow`, `overflowing`, `renderError`,
 | Kind | Rule | Runs |
 |---|---|---|
 | `contrast` | text ≥ 4.5:1, large text (24 px, or 18.66 px bold) ≥ 3:1; the background is resolved through transparent ancestors, a gradient/image/filter is counted as `unmeasured`, never passed | always |
-| `target-size` | an interactive target ≥ 44 px (`--brulion-touch-target` when the stylesheet defines it): the box it is drawn in. A smaller one passes only when a hit test finds it (padding, a `::after`) over an area of at least 44 px each way, centred on it or grown upwards from its bottom edge, to the ends of a wider control, and no other control's area reaches into it. A control is not judged only while an open window that does not hold it (what `openPopups` lists, with its scrim) lies over it: another control, its area or the phone's pill over it is no excuse. A pressed control (`:active`) is judged by its layout size, without the press scale. The check has its own time budget and says `targets.truncated` when cut | phone shell (`data-mobile-shell="true"`) |
+| `target-size` | an interactive target ≥ 44 px (`--brulion-touch-target` when the stylesheet defines it): the box it is drawn in. A smaller one passes only when a hit test finds it (padding, a `::after`) over an area of at least 44 px each way, centred on it or grown upwards from its bottom edge, to the ends of a wider control, and no other control's area reaches into it. A control is not judged only while an open window that does not hold it (what `openPopups` lists, with its scrim) lies over it: another control or its area over it is no excuse. One of which a part of that area is out of view — past the edge of a scrolling area, or under what stays put while that scrolls (a sticky bar, the phone's pill) — while the part in view is its own is judged where a scroll shows all of it: until then it is no finding and is named in `targets.cut`. It is a finding at once when no scroll can: at the end of a list, between bars too close to each other, in a box that does not scroll. A pressed control (`:active`) is judged by its layout size, without the press scale. The check has its own time budget and says `targets.truncated` when cut | phone shell (`data-mobile-shell="true"`) |
 | `focus-lost` | the focus did not return when an overlay closed (a `focusin`, `animationend` + `MutationObserver` tracker started by the first remote-control request or the Android sweep; it hooks nothing in `overlayStack.ts`) | always, once tracking runs |
 | `hover-only` | a control a stylesheet reveals on `:hover` alone | phone shell, or where `(hover: none)` |
 | `placeholder` | visible text, `aria-label`, `title`, `placeholder` or `alt` still holding `{name}` | always |
 
-`thresholds` and `checks` say what was measured and what was not (`targets: {skipped}`,
+`thresholds` and `checks` say what was measured and what was not (`targets: {skipped}`;
+`targets.byArea`, the controls drawn smaller that passed by their area, and `targets.cut`, those not
+judged at this scroll position, each `{objectName, text}`;
 `contrast.unmeasuredReasons`, `focusReturn: {tracking, closes, unjudged}`); `probeMs` is its cost
 (capped at 250 ms for the contrast scan). Popups are also judged against the fixed chrome (the
 status bar, the phone's pill) drawn over them and against the scrolling ancestors that cut them off
@@ -1345,7 +1355,10 @@ a `max` count per read, the `rule` of DESIGN.md it breaks and a `reason`
 (`tests/android/lib/layout-health.mjs` validates all of it against the manifest). The list only
 shrinks: on a full run (no `--domain`, matrix on) an entry nothing matched is a **stale** entry,
 and `--check-coverage` fails on new findings and on stale entries. `report.layout` and the
-"Layout findings (DESIGN.md)" table of `qa-report.md` carry the result.
+"Layout findings (DESIGN.md)" table of `qa-report.md` carry the result, with the targets a sweep read
+partly out of view under it (`unjudgedTargets`). A test of a control brings it to the middle of the
+window first and asserts that it was judged (`targetFindings` in
+`tests/desktop/mobile-layout-touch-targets.test.mjs`).
 
 ### In CI
 

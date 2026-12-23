@@ -7,6 +7,7 @@ import zlib from 'node:zlib';
 
 const OPCODE_CHANGE_WINDOW_ATTRIBUTES = 2;
 const OPCODE_GET_GEOMETRY = 14;
+const OPCODE_QUERY_TREE = 15;
 const OPCODE_QUERY_POINTER = 38;
 const OPCODE_WARP_POINTER = 41;
 const OPCODE_GET_IMAGE = 73;
@@ -430,6 +431,29 @@ export class X11Client {
       width: reply.readUInt16LE(16),
       height: reply.readUInt16LE(18),
     };
+  }
+
+  /**
+   * Where a window of this size stands on the display. Xvfb has no window manager to put a frame
+   * around the app's window: it is one of the root's own children.
+   */
+  async positionOfWindow(width, height) {
+    const req = Buffer.alloc(8);
+    req[0] = OPCODE_QUERY_TREE;
+    req.writeUInt16LE(2, 2);
+    req.writeUInt32LE(this.root, 4);
+    const reply = await this.#send(req, true);
+    const found = [];
+    for (let i = 0; i < reply.readUInt16LE(16); i += 1) {
+      const at = await this.getGeometry(reply.readUInt32LE(32 + i * 4));
+      if (at.width === width && at.height === height) {
+        found.push({ x: at.x, y: at.y });
+      }
+    }
+    if (found.length !== 1) {
+      throw new Error(`${found.length} windows of ${width}x${height} on the display, not one`);
+    }
+    return found[0];
   }
 
   /** Queries the current root pointer position `(x, y)`. */

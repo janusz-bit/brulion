@@ -639,7 +639,9 @@ const SURFACES = [
       await app.click({ objectName: 'chat-msg-report' });
       await show(app, 'ai-report-dialog');
     },
-    targets: ['ai-report-reason-offensive', 'ai-report-reason-other', 'ai-report-preview', 'ai-report-github'],
+    targets: ['ai-report-reason-offensive', 'ai-report-reason-other', 'ai-report-github'],
+    // (What opens the preview: the `details` around it is no control.)
+    types: ['summary'],
   },
   {
     name: 'query chips of Bases',
@@ -764,7 +766,46 @@ const SURFACES = [
   },
 ];
 
-/** The `target-size` findings of the screen with each named target scrolled into view. */
+/**
+ * Scrolls an item to the middle of the window, or as near to it as its scrolling areas go, and
+ * describes it there: its whole finger area is in view then, clear of the bars at the window's edges.
+ * (By a finger: a wheel would zoom a picture. What is not on the screen fails the surface.)
+ */
+async function bringToMiddle(app, selector) {
+  const { window: win } = await app.state();
+  // (The first pixel only brings what is off the screen into view.)
+  let { item } = await app.control.call('scroll', { ...selector, dy: 1, device: 'touch' });
+  for (const [by, at, size] of [
+    ['dx', 'x', 'width'],
+    ['dy', 'y', 'height'],
+  ]) {
+    const px = Math.round(item.geometry[at] + (item.geometry[size] - win[size]) / 2);
+    if (px !== 0) {
+      ({ item } = await app.control.call('scroll', { ...selector, [by]: px, device: 'touch' }));
+    }
+  }
+  assert.ok(
+    item.onScreen && boxInside(item.geometry, { x: 0, y: 0, width: win.width, height: win.height }),
+    `${JSON.stringify(selector)} leaves the window: ${JSON.stringify(item.geometry)}`,
+  );
+  return item;
+}
+
+/** Whether an item is drawn as large as a target must be; of a box to tick its label is. */
+async function isDrawnLarge(app, item, px) {
+  const large = ({ width, height }) => width >= px && height >= px;
+  if (large(item.geometry)) return true;
+  if (item.type !== 'radio' && item.type !== 'checkbox') return false;
+  return (await app.find({ type: 'label', limit: 200 })).some(
+    (label) => large(label.geometry) && boxInside(item.geometry, label.geometry),
+  );
+}
+
+/**
+ * The `target-size` findings of the screen as it opens and with each of the surface's targets
+ * brought to the middle of the window. There the probe must have judged it: one it had left for
+ * another scroll position (`checks.targets.cut`), or never looked at, is no pass.
+ */
 async function targetFindings(app, surface) {
   const found = new Map();
   const collect = async () => {
@@ -772,10 +813,27 @@ async function targetFindings(app, surface) {
     const { layoutHealth } = await app.state();
     assert.equal(layoutHealth.overflow, false, JSON.stringify(layoutHealth.overflowing));
     assert.equal(layoutHealth.checks.targets.truncated, false, 'the target check was cut');
-    for (const finding of layoutHealth.findings.filter((f) => f.kind === 'target-size')) {
+    const findings = layoutHealth.findings.filter((f) => f.kind === 'target-size');
+    for (const finding of findings) {
       const { width, height } = finding.detail;
       found.set(`${finding.objectName} "${finding.text}"`, `${width}×${height}`);
     }
+    return { findings, px: layoutHealth.thresholds.touchTargetPx, ...layoutHealth.checks.targets };
+  };
+  const judge = async (selector) => {
+    const item = await bringToMiddle(app, selector);
+    const { findings, byArea, cut, px } = await collect();
+    // (One with no name of its own goes by its text, of which the probe tells the beginning.)
+    const isIt = ({ objectName, text }) =>
+      item.objectName === ''
+        ? text !== '' && item.text.startsWith(text.replace(/…$/, ''))
+        : item.objectName === objectName;
+    const what = `${item.objectName || item.type} "${item.text}"`;
+    assert.ok(!cut.some(isIt), `${what}: a part of its area is out of view in the middle of the window`);
+    assert.ok(
+      findings.some(isIt) || byArea.some(isIt) || (await isDrawnLarge(app, item, px)),
+      `${what} was not judged: ${JSON.stringify({ item, byArea })}`,
+    );
   };
   await collect();
   for (const wanted of surface.targets) {
@@ -787,19 +845,14 @@ async function targetFindings(app, surface) {
       assert.ok(named, `${wanted} is on the screen`);
       objectName = named.objectName;
     }
-    // (A scroll with a target brings it into view first; what is not there fails the surface.)
-    await app.control.call('scroll', { objectName, dy: 1 });
-    const [item] = await app.find({ objectName });
-    assert.ok(item?.onScreen, `${objectName} is on the screen`);
-    const { window: win } = await app.state();
-    assert.ok(
-      boxInside(item.geometry, { x: 0, y: 0, width: win.width, height: win.height }),
-      `${objectName} leaves the window: ${JSON.stringify(item.geometry)}`,
-    );
-    await collect();
+    await judge({ objectName });
   }
   for (const type of surface.types ?? []) {
-    assert.ok((await app.find({ type, limit: 1 })).length > 0, `a ${type} is on the screen`);
+    const items = await app.find({ type, limit: 200 });
+    assert.ok(items.length > 0, `a ${type} is on the screen`);
+    for (const { handle } of items) {
+      await judge({ handle });
+    }
   }
   return [...found].map(([what, size]) => `${what} ${size}`);
 }
