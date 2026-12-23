@@ -6,10 +6,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Write;
 
 use brulion_dates::{
-    Date, Freq, RecurrenceRule, Weekday, add_days, add_months, add_years, days_to,
+    Date, Freq, Now, RecurrenceRule, Weekday, add_days, add_months, add_years, days_to,
     format_recurrence, iso_date, make_date, parse_iso_date, parse_recurrence, parse_weekday_list,
     polish_plural, sanitize_week_start, start_of_week,
 };
+use brulion_extensions::blockedit::{Placement, insert_block_lines, plain_words};
 use brulion_extensions::pageextension::page_tags;
 use brulion_fsrsfit::{
     Memory, Options as FsrsFitOptions, Weights, default_weights, fit as fsrs_fit, is_log_path,
@@ -17,18 +18,25 @@ use brulion_fsrsfit::{
 };
 use brulion_index::VaultIndex;
 use brulion_markdown::lines::{fence_open, is_fence_close};
-use brulion_markdown::{TaskStatus, find_math_spans, mask_inline_code};
-use brulion_notebook::{append_block, notebook_weights, review_log};
+use brulion_markdown::{
+    Block, TaskStatus, find_math_spans, find_tags, is_encrypted_note_path, journal_date_from_path,
+    mask_inline_code, parse_note, set_task_status,
+};
+use brulion_notebook::{
+    append_block, dialect_config, journal_file_for, new_journal_text, notebook_weights, review_log,
+};
 use brulion_qt::simplified;
 use brulion_qtjson::{JsonString, Value as QtJsonValue};
 use brulion_text::{fnv1a64_hex, fold_key};
 use brulion_util::paths;
 use brulion_util::unicode::is_mark;
 use brulion_vault::config::{FlashcardsConfig, normalize_flashcard_tags};
-use brulion_vault::{ChangeSource, Vault, VaultFs};
+use brulion_vault::{ChangeSource, Vault, VaultFs, WriteOutcome};
 use jiff::civil::DateTime;
+use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
+use crate::editor_extras::not_written;
 use crate::protocol::{
     FlashcardDayStats, FlashcardDeckSummary, FlashcardForecastDay, FlashcardItem,
     FlashcardOcclusion, FlashcardOcclusionImage, FlashcardOcclusionMask, FlashcardReviewParams,
@@ -40,9 +48,11 @@ use crate::protocol::{
     HabitsToggleResult, HabitsUpdateParams, RpcError, UiLanguage,
 };
 use crate::store_file::{
-    Kept, StoreFile, Stored, UnreadStore, read_store, understand_store, write_store, written,
+    Kept, StoreFile, Stored, UnreadStore, put_back_store, read_store, understand_store,
+    write_store, written,
 };
-use crate::unwritten::read_utf8_for_edit;
+use crate::unwritten::{on_disk, read_utf8_for_edit};
+use crate::vault_ops::sync_vault_events;
 use crate::workspace_tools::is_any_conflict_copy;
 
 const FLASHCARD_STATE_PREFIX: &str = "shell/flashcards/card/";
@@ -4451,8 +4461,51 @@ struct StoredHabit {
     completed_dates: BTreeSet<String>,
     #[serde(default)]
     skipped_dates: BTreeSet<String>,
+    /// The days of the two lists that are copies of a check in a daily note: for older versions,
+    /// which read this file alone, and for a day whose note cannot be read (it is encrypted, or
+    /// not synced yet). Where there is a note, it says what such a day is. A day without this mark
+    /// is this file's own, also when an older version has dropped the marks: nothing is lost by it.
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeSet::is_empty",
+        with = "days_by_month"
+    )]
+    journal_dates: BTreeSet<String>,
     #[serde(default)]
     values_by_date: BTreeMap<String, f64>,
+}
+
+/// [`StoredHabit::journal_dates`] in the file.
+const JOURNAL_DATES: &str = "journalDates";
+/// What of a habit in the file changes with the checks in the notes ([`apply_journal_checks`]).
+const DAYS_FROM_NOTES: [&str; 3] = ["completedDates", "skippedDates", JOURNAL_DATES];
+
+/// Days as `{"2026-12": "03 05"}`. One string a day would, with ten years of thirty habits, take
+/// `.brulion/habits.json` past the 4 MB up to which Brulion 0.53.0 reads it.
+mod days_by_month {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(days: &BTreeSet<String>, to: S) -> Result<S::Ok, S::Error> {
+        let mut months: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for (month, day) in days.iter().filter_map(|day| day.rsplit_once('-')) {
+            months.entry(month).or_default().push(day);
+        }
+        let months: BTreeMap<_, _> = months.iter().map(|(m, days)| (m, days.join(" "))).collect();
+        months.serialize(to)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<BTreeSet<String>, D::Error> {
+        let months = BTreeMap::<String, String>::deserialize(from)?;
+        Ok(months
+            .iter()
+            .flat_map(|(month, days)| {
+                days.split_whitespace()
+                    .map(move |day| format!("{month}-{day}"))
+            })
+            .collect())
+    }
 }
 
 const fn default_target_per_week() -> u32 {
@@ -4606,14 +4659,18 @@ pub fn create_habit(
         unit,
         completed_dates: BTreeSet::new(),
         skipped_dates: BTreeSet::new(),
+        journal_dates: BTreeSet::new(),
         values_by_date: BTreeMap::new(),
     };
 
-    let projected = project_habit_entry(&new_habit, today, language, week_start);
     if params.write_to_markdown {
         remember_schedule(&mut store.deleted_ids, &new_habit);
     }
+    let habit_idx = store.habits.len();
     store.habits.push(new_habit.clone().into());
+    // The notes may have checks of this name already.
+    apply_journal_checks(&mut store.habits, vault, index);
+    let projected = project_habit_entry(&store.habits[habit_idx], today, language, week_start);
     save_habits_store(fs, vault.root_path(), &store, language)?;
 
     if params.write_to_markdown {
@@ -4671,11 +4728,12 @@ pub fn update_habit(
 
     let week_start = sanitize_week_start(i64::from(vault.config().week_starts_on));
     let mut store = load_merged_habits(fs, vault, index).map_err(|e| e.refusal(language))?;
-    let habit = store
+    let habit_idx = store
         .habits
-        .iter_mut()
-        .find(|h| h.id == params.habit_id)
+        .iter()
+        .position(|h| h.id == params.habit_id)
         .ok_or_else(|| RpcError::not_found(format!("Habit not found: {}", params.habit_id)))?;
+    let habit = &mut store.habits[habit_idx];
 
     let is_extended_schedule = matches!(
         habit.schedule_kind,
@@ -4694,8 +4752,11 @@ pub fn update_habit(
         ));
     }
 
-    if let Some(name) = validated_name {
+    if let Some(name) = validated_name.filter(|name| *name != habit.name) {
         habit.name = name;
+        // The checks in the notes keep the old name: its days become the file's own.
+        habit.journal_dates.clear();
+        habit.forget_unread(JOURNAL_DATES);
     }
 
     let has_schedule_change = params.schedule_kind.is_some()
@@ -4794,7 +4855,8 @@ pub fn update_habit(
         }
     }
 
-    let projected = project_habit_entry(habit, today, language, week_start);
+    apply_journal_checks(&mut store.habits, vault, index);
+    let projected = project_habit_entry(&store.habits[habit_idx], today, language, week_start);
     save_habits_store(fs, vault.root_path(), &store, language)?;
     Ok(HabitsToggleResult { habit: projected })
 }
@@ -4833,15 +4895,20 @@ pub fn delete_habit(
     })
 }
 
-/// Log a habit check-in state (`done | skipped | clear`) or numeric `value` for any date.
+/// Log a habit check-in state (`done | skipped | clear`) or numeric `value` for any date, writing
+/// the day's check into its daily note(s) per `docs/SYNTAX.md` ("Habits", "What Brulion writes").
+/// Returns the updated [`HabitsToggleResult`] together with any modified daily-note `(path, text)`
+/// pairs so open editor sessions can stay synchronized.
 pub fn log_habit(
     fs: &dyn VaultFs,
     vault: &mut Vault,
-    index: &VaultIndex,
+    index: &mut VaultIndex,
     params: &HabitsLogParams,
-    today: Date,
+    now_local: DateTime,
+    tz: &TimeZone,
     language: UiLanguage,
-) -> Result<HabitsToggleResult, RpcError> {
+) -> Result<(HabitsToggleResult, Vec<(String, String)>), RpcError> {
+    let today = now_local.date();
     let target_date = match params.date.as_deref().map(str::trim) {
         Some(raw) if !raw.is_empty() => parse_iso_date(raw)
             .ok_or_else(|| RpcError::invalid_params(format!("Invalid habit date: {raw}")))?,
@@ -4850,94 +4917,177 @@ pub fn log_habit(
     let target_iso = iso_date(target_date);
 
     let week_start = sanitize_week_start(i64::from(vault.config().week_starts_on));
-    let mut store = load_merged_habits(fs, vault, index).map_err(|e| e.refusal(language))?;
-    let habit = store
+    let (mut store, page_habits) =
+        load_merged_habits_with_pages(fs, vault, index).map_err(|e| e.refusal(language))?;
+    let habit_idx = store
         .habits
-        .iter_mut()
-        .find(|h| h.id == params.habit_id)
+        .iter()
+        .position(|h| h.id == params.habit_id)
         .ok_or_else(|| RpcError::not_found(format!("Habit not found: {}", params.habit_id)))?;
-    if habit.schedule_kind == HabitScheduleKind::Invalid {
+    let habit_name = store.habits[habit_idx].name.clone();
+    let habit_kind = store.habits[habit_idx].kind;
+    let target_value = store.habits[habit_idx].target_value;
+    let schedule_kind = store.habits[habit_idx].schedule_kind;
+    let was_done = store.habits[habit_idx]
+        .completed_dates
+        .contains(&target_iso);
+    if schedule_kind == HabitScheduleKind::Invalid {
         return Err(RpcError::invalid_params("Habit schedule is not understood"));
     }
 
-    if let Some(val) = params.value
+    let mut value_update: Option<Option<f64>> = None;
+    let desired_state = if let Some(val) = params.value
         && val.is_finite()
     {
         if val <= 0.0 {
-            habit.values_by_date.remove(&target_iso);
-            habit.completed_dates.remove(&target_iso);
+            value_update = Some(None);
+            HabitDayState::Open
         } else {
             let rounded = (val * 100.0).round() / 100.0;
-            habit.values_by_date.insert(target_iso.clone(), rounded);
-            habit.skipped_dates.remove(&target_iso);
-            let target = habit.target_value.unwrap_or(1.0);
+            value_update = Some(Some(rounded));
+            let target = target_value.unwrap_or(1.0);
             if rounded >= target {
-                habit.completed_dates.insert(target_iso);
+                HabitDayState::Done
             } else {
-                habit.completed_dates.remove(&target_iso);
+                HabitDayState::Open
             }
         }
     } else if let Some(state) = params.state {
         match state {
             HabitLogState::Done => {
-                habit.skipped_dates.remove(&target_iso);
-                habit.completed_dates.insert(target_iso.clone());
-                if habit.kind == HabitKind::Numeric
-                    && let Some(tv) = habit.target_value
+                if habit_kind == HabitKind::Numeric
+                    && let Some(tv) = target_value
                 {
-                    habit
+                    let existing_val = store.habits[habit_idx]
                         .values_by_date
-                        .entry(target_iso)
-                        .and_modify(|v| {
-                            if *v < tv {
-                                *v = tv;
-                            }
-                        })
-                        .or_insert(tv);
+                        .get(&target_iso)
+                        .copied();
+                    if existing_val.is_none_or(|v| v < tv) {
+                        value_update = Some(Some(tv));
+                    }
                 }
+                HabitDayState::Done
             }
             HabitLogState::Skipped => {
-                habit.completed_dates.remove(&target_iso);
-                habit.values_by_date.remove(&target_iso);
-                habit.skipped_dates.insert(target_iso);
+                value_update = Some(None);
+                HabitDayState::Skipped
             }
             HabitLogState::Clear => {
-                habit.completed_dates.remove(&target_iso);
-                habit.skipped_dates.remove(&target_iso);
-                habit.values_by_date.remove(&target_iso);
+                value_update = Some(None);
+                HabitDayState::Open
             }
         }
     } else {
         // Default toggle semantics when neither value nor state is supplied.
-        habit.skipped_dates.remove(&target_iso);
-        if !habit.completed_dates.remove(&target_iso) {
-            habit.completed_dates.insert(target_iso.clone());
-            if habit.kind == HabitKind::Numeric
-                && let Some(tv) = habit.target_value
+        if !was_done {
+            if habit_kind == HabitKind::Numeric
+                && let Some(tv) = target_value
             {
-                habit.values_by_date.insert(target_iso, tv);
+                value_update = Some(Some(tv));
             }
+            HabitDayState::Done
         } else {
-            habit.values_by_date.remove(&target_iso);
+            value_update = Some(None);
+            HabitDayState::Open
+        }
+    };
+
+    let edits = plan_habit_check(
+        vault,
+        &HabitChecks::new(&store.habits),
+        &WantedCheck {
+            habit_idx,
+            is_page: page_habits.contains(&fold_key(&habit_name)),
+            habit_name: &habit_name,
+            day: target_date,
+            state: desired_state,
+        },
+        &Now::new(now_local, tz.clone()),
+        language,
+    )?;
+
+    if edits.iter().flatten().any(|note| note.before.is_none()) {
+        // The day's first note has only this check: what other habits have on that day, copied from
+        // a note that is not here (deleted, not synced yet), is the file's own from now on.
+        for habit in &mut store.habits {
+            habit.journal_dates.remove(&target_iso);
+            habit.follow_notes(&DAYS_FROM_NOTES);
         }
     }
-
+    let habit = &mut store.habits[habit_idx];
+    habit.set_day(&target_iso, desired_state, edits.is_some());
+    match value_update {
+        Some(Some(v)) => {
+            habit.values_by_date.insert(target_iso, v);
+        }
+        Some(None) => {
+            habit.values_by_date.remove(&target_iso);
+        }
+        None => {}
+    }
     let projected = project_habit_entry(habit, today, language, week_start);
-    save_habits_store(fs, vault.root_path(), &store, language)?;
 
-    Ok(HabitsToggleResult { habit: projected })
+    // The file first, for it can be put back without touching a note of the person: the day is set
+    // in both or in neither.
+    let in_file = save_habits_store(fs, vault.root_path(), &store, language)?;
+    let edits = edits.unwrap_or_default();
+    let in_notes = write_note_edits(vault, &edits);
+    sync_vault_events(vault, index);
+    if let Err(error) = in_notes {
+        // Failing as well, it leaves a copy no check of the note bears out: the note wins.
+        if let Some(before) = &store.kept.mark {
+            put_back_store(fs, vault.root_path(), HABITS_FILE, before, &in_file);
+        }
+        return Err(error);
+    }
+    let modified = edits.into_iter().map(|note| (note.path, note.after));
+    Ok((HabitsToggleResult { habit: projected }, modified.collect()))
 }
 
-/// Toggle one habit completion for `params.date` (or `today` when omitted) and persist the
-/// updated habit store cleanly into `<vault>/.brulion/habits.json` over `VaultFs`.
-pub fn toggle_habit(
+/// Before the daily note `path` is encrypted: its checks go into `.brulion/habits.json`, also those
+/// written by hand since the last tick in the view. The index does not read an encrypted note.
+/// A file that cannot take them keeps the note as it is: its ticks would be gone from the view.
+pub(crate) fn keep_habit_days_of(
     fs: &dyn VaultFs,
     vault: &mut Vault,
     index: &VaultIndex,
-    params: &HabitsToggleParams,
-    today: Date,
+    path: &str,
     language: UiLanguage,
-) -> Result<HabitsToggleResult, RpcError> {
+) -> Result<(), RpcError> {
+    let Some(day) = journal_date_from_path(path, &dialect_config(vault.config())).map(iso_date)
+    else {
+        return Ok(());
+    };
+    let store = match load_merged_habits(fs, vault, index) {
+        Ok(store) => store,
+        Err(unread) if has_ticks(index, path) => return Err(unread.refusal(language)),
+        Err(_) => return Ok(()),
+    };
+    if store.habits.iter().any(|h| h.journal_dates.contains(&day)) {
+        save_habits_store(fs, vault.root_path(), &store, language)?;
+    }
+    Ok(())
+}
+
+/// Whether the note `path` has a done or skipped check of a habit.
+fn has_ticks(index: &VaultIndex, path: &str) -> bool {
+    index.note(path).is_some_and(|note| {
+        let mut checks = note.blocks.iter().filter_map(check_of);
+        checks.any(|(_, state)| state != HabitDayState::Open)
+    })
+}
+
+/// Toggle one habit completion for `params.date` (or `today` when omitted) and write the check
+/// into that day's daily note(s) and `.brulion/habits.json` over `VaultFs`.
+pub fn toggle_habit(
+    fs: &dyn VaultFs,
+    vault: &mut Vault,
+    index: &mut VaultIndex,
+    params: &HabitsToggleParams,
+    now_local: DateTime,
+    tz: &TimeZone,
+    language: UiLanguage,
+) -> Result<(HabitsToggleResult, Vec<(String, String)>), RpcError> {
     log_habit(
         fs,
         vault,
@@ -4948,7 +5098,8 @@ pub fn toggle_habit(
             state: None,
             value: None,
         },
-        today,
+        now_local,
+        tz,
         language,
     )
 }
@@ -5117,7 +5268,7 @@ fn format_habit_schedule_label(habit: &StoredHabit, language: UiLanguage) -> Opt
 fn load_habits_file(fs: &dyn VaultFs, vault_root: &str) -> Result<HabitsStoreFile, UnreadStore> {
     let read = read_store(fs, vault_root, HABITS_FILE)?;
     let mut store = HabitsStoreFile::default();
-    store.kept.mark = read.mark;
+    store.kept.mark = Some(read.mark);
     let Some(json) = read.json else {
         return Ok(store);
     };
@@ -5135,12 +5286,13 @@ fn load_habits_file(fs: &dyn VaultFs, vault_root: &str) -> Result<HabitsStoreFil
     Ok(store)
 }
 
+/// Writes the habits and gives what the file holds now ([`write_store`]).
 fn save_habits_store(
     fs: &dyn VaultFs,
     vault_root: &str,
     store: &HabitsStoreFile,
     language: UiLanguage,
-) -> Result<(), RpcError> {
+) -> Result<Vec<u8>, RpcError> {
     // Keep `.brulion/habits.json` readable by Brulion 0.53.0, whose `HabitScheduleKind` knows
     // only `daily`, `timesPerWeek`, and `weekdays`. Newer kinds come from the note on every load,
     // so writing `daily` here preserves history on older synced devices without losing anything.
@@ -5176,18 +5328,405 @@ fn save_habits_store(
     )
 }
 
+/// What a day is for a habit, the weakest first: of several checks of one day the strongest counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum HabitDayState {
+    Open,
+    Skipped,
+    Done,
+}
+
+/// The state of a day a block of its daily note tells, when it is a habit's check: a task tagged
+/// `#nawyk` / `#habit` that does not define a habit itself (docs/SYNTAX.md "Habits").
+fn check_of(block: &Block) -> Option<(&str, HabitDayState)> {
+    let task = block.task.as_ref()?;
+    let defines = |property: &str| block.properties.contains_key(property);
+    if !block.tags.iter().any(|tag| is_check_tag(tag)) || defines("habit") || defines("nawyk") {
+        return None;
+    }
+    let state = match task.status {
+        TaskStatus::Done => HabitDayState::Done,
+        TaskStatus::Cancelled => HabitDayState::Skipped,
+        _ => HabitDayState::Open,
+    };
+    Some((&task.text, state))
+}
+
+fn is_check_tag(tag: &str) -> bool {
+    tag.eq_ignore_ascii_case("nawyk") || tag.eq_ignore_ascii_case("habit")
+}
+
+/// What a check and a habit are compared by: the name without its tags, links as their labels.
+fn habit_check_key(name: &str) -> String {
+    fold_key(&plain_words(name))
+}
+
+/// The tags of a habit's name, or of a check beside the one that makes it a check.
+fn tags_of_name(name: &str) -> BTreeSet<String> {
+    find_tags(name)
+        .iter()
+        .filter(|tag| !is_check_tag(&tag.name))
+        .map(|tag| fold_key(&tag.name))
+        .collect()
+}
+
+/// Whose check a task of a daily note is. By docs/SYNTAX.md a tag is no part of a name, yet the
+/// form lets "Leki #rano" and "Leki #wieczór" be two habits: such a check is that of the habit with
+/// its very tags, else of the first one. A habit no check is of (the second one of one name, one
+/// named by a tag alone) has its days in `.brulion/habits.json`.
+struct HabitChecks {
+    by_name: HashMap<String, Vec<(usize, BTreeSet<String>)>>,
+}
+
+impl HabitChecks {
+    fn new(habits: &[Stored<StoredHabit>]) -> Self {
+        let mut by_name: HashMap<_, Vec<_>> = HashMap::new();
+        for (idx, habit) in habits.iter().enumerate() {
+            let key = habit_check_key(&habit.name);
+            if !key.is_empty() {
+                let of_one_name = by_name.entry(key).or_default();
+                of_one_name.push((idx, tags_of_name(&habit.name)));
+            }
+        }
+        HabitChecks { by_name }
+    }
+
+    fn owner(&self, check_text: &str) -> Option<usize> {
+        let habits = self.by_name.get(&habit_check_key(check_text))?;
+        let tags = tags_of_name(check_text);
+        let of_its_tags = habits.iter().find(|(_, own)| *own == tags);
+        of_its_tags.or(habits.first()).map(|(idx, _)| *idx)
+    }
+}
+
+impl StoredHabit {
+    /// Set `day` to `state`; `in_journal`: as the copy of a check in the day's note.
+    fn set_day(&mut self, day: &str, state: HabitDayState, in_journal: bool) {
+        self.completed_dates.remove(day);
+        self.skipped_dates.remove(day);
+        self.journal_dates.remove(day);
+        match state {
+            HabitDayState::Done => self.completed_dates.insert(day.to_string()),
+            HabitDayState::Skipped => self.skipped_dates.insert(day.to_string()),
+            HabitDayState::Open => return,
+        };
+        if in_journal {
+            self.journal_dates.insert(day.to_string());
+        }
+    }
+}
+
+/// Bring the checks of the daily notes into `habits`. A done or skipped check says what its day is.
+/// An open one takes nothing from a day `.brulion/habits.json` has of its own: a journal template
+/// writes `- [ ] Name #nawyk` into every day, also into those ticked in an older version, which
+/// wrote no notes. A copy goes with its check; it stays while its day has no note, or one that
+/// cannot be read.
+fn apply_journal_checks(habits: &mut [Stored<StoredHabit>], vault: &Vault, index: &VaultIndex) {
+    let checks = HabitChecks::new(habits);
+    let journals = index.journals();
+    let notes: Vec<_> = journals
+        .iter()
+        .filter_map(|day| Some((day.date, index.note(&day.path)?)))
+        .collect();
+    // A habit's checks have the same text in all the notes: whose they are is asked once.
+    let mut owners: HashMap<&str, Option<usize>> = HashMap::new();
+    let mut found: Vec<BTreeMap<Date, HabitDayState>> = vec![BTreeMap::new(); habits.len()];
+    for (date, note) in &notes {
+        for (text, state) in note.blocks.iter().filter_map(check_of) {
+            let owner = owners.entry(text).or_insert_with(|| checks.owner(text));
+            if let Some(owner) = *owner {
+                let known = found[owner].entry(*date).or_insert(state);
+                *known = state.max(*known);
+            }
+        }
+    }
+    let encrypted = encrypted_days(vault);
+    let read: HashSet<String> = notes
+        .iter()
+        .filter(|(date, _)| !encrypted.contains(date))
+        .map(|(date, _)| iso_date(*date))
+        .collect();
+    for (habit, found) in habits.iter_mut().zip(found) {
+        for day in std::mem::take(&mut habit.journal_dates) {
+            if read.contains(&day) {
+                habit.set_day(&day, HabitDayState::Open, false);
+            } else {
+                habit.journal_dates.insert(day);
+            }
+        }
+        for (day, state) in found {
+            if state != HabitDayState::Open {
+                habit.set_day(&iso_date(day), state, true);
+            }
+        }
+        habit.follow_notes(&DAYS_FROM_NOTES);
+    }
+}
+
+/// The days that have an encrypted note, under any name a daily note may have.
+fn encrypted_days(vault: &Vault) -> HashSet<Date> {
+    let dialect = dialect_config(vault.config());
+    let files = vault.files().into_iter();
+    files
+        .filter(|file| is_encrypted_note_path(&file.path))
+        .filter_map(|file| {
+            let (stem, _) = file.path.rsplit_once('.')?;
+            journal_date_from_path(&format!("{stem}.md"), &dialect)
+        })
+        .collect()
+}
+
+/// Whether `date` has an encrypted note, also one the notebook has not taken in yet.
+fn is_day_encrypted(vault: &mut Vault, date: Date) -> bool {
+    let day_file = journal_file_for(vault, date);
+    let stem = paths::strip_markdown_extension(&day_file);
+    encrypted_days(vault).contains(&date)
+        || on_disk(vault, &format!("{stem}.mdenc"))
+        || on_disk(vault, &format!("{stem}.encrypted"))
+}
+
+fn journal_paths_for_date(vault: &mut Vault, date: Date) -> Vec<String> {
+    let config = vault.config();
+    let dialect = dialect_config(config);
+    let preferred = if config.journals_folder.is_empty() {
+        String::new()
+    } else {
+        format!("{}/", config.journals_folder)
+    };
+    let in_preferred = |path: &str| !preferred.is_empty() && path.starts_with(&preferred);
+    let mut paths: Vec<String> = vault
+        .markdown_files()
+        .into_iter()
+        .filter(|f| journal_date_from_path(&f.path, &dialect) == Some(date))
+        .map(|f| f.path)
+        .collect();
+    paths.sort_by(|a, b| (!in_preferred(a), a).cmp(&(!in_preferred(b), b)));
+    if paths.is_empty() {
+        let candidate = journal_file_for(vault, date);
+        if !candidate.is_empty() && (vault.exists(&candidate) || on_disk(vault, &candidate)) {
+            paths.push(candidate);
+        }
+    }
+    paths
+}
+
+/// What the Habits view asks of a day's note.
+struct WantedCheck<'a> {
+    habit_idx: usize,
+    habit_name: &'a str,
+    /// The habit is a page: its check is written `[[Name]]`.
+    is_page: bool,
+    day: Date,
+    state: HabitDayState,
+}
+
+/// A change of a daily note, not written yet.
+struct NoteEdit {
+    path: String,
+    /// `None`: the day has no note.
+    before: Option<String>,
+    after: String,
+}
+
+impl NoteEdit {
+    fn text_before(&self) -> &str {
+        self.before.as_deref().unwrap_or("")
+    }
+}
+
+/// A check of any habit in the notes of a day.
+struct DayCheck {
+    /// Its note, as an index in the notes of the day.
+    note: usize,
+    line: usize,
+    end_line: usize,
+    state: HabitDayState,
+    is_mine: bool,
+}
+
+/// The changes that give the day's notes the check asked for, by docs/SYNTAX.md ("What Brulion
+/// writes"); nothing is written here. `None`: the notes have no place for it, the day belongs in
+/// `.brulion/habits.json`. So it is when the day's note is encrypted (nothing plain goes beside
+/// it), and when the new line would not be read as this habit's check: at the end of an unclosed
+/// code block or comment, or because of the name ("Leki ⏫" is a task "Leki" of a high priority).
+fn plan_habit_check(
+    vault: &mut Vault,
+    checks: &HabitChecks,
+    wanted: &WantedCheck<'_>,
+    now: &Now,
+    language: UiLanguage,
+) -> Result<Option<Vec<NoteEdit>>, RpcError> {
+    let dialect = dialect_config(vault.config());
+    let mut notes: Vec<NoteEdit> = Vec::new();
+    for path in journal_paths_for_date(vault, wanted.day) {
+        if let Some(text) = read_utf8_for_edit(vault, &path)? {
+            notes.push(NoteEdit {
+                path,
+                before: Some(text.clone()),
+                after: text,
+            });
+        }
+    }
+    let takes_new_line =
+        wanted.state != HabitDayState::Open && !is_day_encrypted(vault, wanted.day);
+    let day_file = journal_file_for(vault, wanted.day);
+    if notes.is_empty() && takes_new_line {
+        // The day begins with the journal template, which may list the habit already.
+        notes.push(NoteEdit {
+            path: day_file.clone(),
+            before: None,
+            after: new_journal_text(vault, wanted.day, now, language.to_dates_locale()),
+        });
+    }
+
+    let mut day_checks: Vec<DayCheck> = Vec::new();
+    for (note, edit) in notes.iter().enumerate() {
+        let parsed = parse_note(&edit.path, &edit.after, &dialect, &now.time_zone);
+        for block in &parsed.blocks {
+            if let Some((text, state)) = check_of(block)
+                && !habit_check_key(text).is_empty()
+            {
+                day_checks.push(DayCheck {
+                    note,
+                    line: block.line,
+                    end_line: block.end_line,
+                    state,
+                    is_mine: checks.owner(text) == Some(wanted.habit_idx),
+                });
+            }
+        }
+    }
+
+    let mine: Vec<&DayCheck> = day_checks.iter().filter(|c| c.is_mine).collect();
+    let status = match wanted.state {
+        HabitDayState::Open => TaskStatus::Todo,
+        HabitDayState::Skipped => TaskStatus::Cancelled,
+        HabitDayState::Done => TaskStatus::Done,
+    };
+    // Done wins over skipped, skipped over open: a check stronger than the state asked for would
+    // still be the day's.
+    let mut to_set: Vec<&DayCheck> = mine
+        .iter()
+        .copied()
+        .filter(|c| c.state > wanted.state)
+        .collect();
+    if to_set.is_empty() && mine.iter().all(|c| c.state != wanted.state) {
+        to_set.extend(mine.first());
+    }
+    // From the last line up: a check may put its next occurrence above itself (🔁).
+    for check in to_set.iter().rev() {
+        let edit = &mut notes[check.note];
+        edit.after = set_task_status(&edit.after, check.line, status, now.date());
+    }
+
+    if mine.is_empty() && wanted.state != HabitDayState::Open {
+        if !takes_new_line {
+            return Ok(None);
+        }
+        let line = new_check_line(wanted, now.date(), language);
+        // After the last check of any habit in the first note that has one, else as the last block
+        // of the day's note.
+        let anchor = day_checks
+            .first()
+            .and_then(|first| day_checks.iter().rfind(|c| c.note == first.note));
+        let at = match anchor {
+            Some(anchor) => anchor.note,
+            None => notes.iter().position(|n| n.path == day_file).unwrap_or(0),
+        };
+        let edit = &mut notes[at];
+        let text = match anchor {
+            Some(c) => {
+                insert_block_lines(&edit.after, c.line, c.end_line, &line, Placement::After, "")
+                    .map(|(text, _)| text)
+            }
+            None => Some(append_block(&edit.after, &line)),
+        };
+        let read_back = |text: &String| {
+            parse_note(&edit.path, text, &dialect, &now.time_zone)
+                .blocks
+                .iter()
+                .filter_map(check_of)
+                .any(|(name, state)| {
+                    state == wanted.state && checks.owner(name) == Some(wanted.habit_idx)
+                })
+        };
+        let Some(text) = text.filter(read_back) else {
+            return Ok(None);
+        };
+        edit.after = text;
+    }
+    notes.retain(|note| note.before.as_ref() != Some(&note.after));
+    Ok(Some(notes))
+}
+
+fn new_check_line(wanted: &WantedCheck<'_>, today: Date, language: UiLanguage) -> String {
+    let name = simplified(wanted.habit_name);
+    let shown = if wanted.is_page {
+        format!("[[{name}]]")
+    } else {
+        name
+    };
+    let tag = if language == UiLanguage::Pl {
+        "nawyk"
+    } else {
+        "habit"
+    };
+    let (mark, sign) = if wanted.state == HabitDayState::Done {
+        ("[x]", "✅")
+    } else {
+        ("[-]", "❌")
+    };
+    format!("- {mark} {shown} #{tag} {sign} {}", iso_date(today))
+}
+
+/// Write `edits`, all or none: a note that cannot be written, or that another program has just
+/// changed, leaves the others as they were.
+fn write_note_edits(vault: &mut Vault, edits: &[NoteEdit]) -> Result<(), RpcError> {
+    for (at, edit) in edits.iter().enumerate() {
+        let there = edit.text_before();
+        match vault.write_text_if_unchanged(&edit.path, &edit.after, there, ChangeSource::User) {
+            WriteOutcome::Written => {}
+            outcome => {
+                let error = not_written(vault, &edit.path, outcome);
+                for done in &edits[..at] {
+                    vault.write_text_if_unchanged(
+                        &done.path,
+                        done.text_before(),
+                        &done.after,
+                        ChangeSource::User,
+                    );
+                }
+                return Err(error);
+            }
+        }
+    }
+    Ok(())
+}
+
 fn load_merged_habits(
     fs: &dyn VaultFs,
     vault: &mut Vault,
     index: &VaultIndex,
 ) -> Result<HabitsStoreFile, UnreadStore> {
+    load_merged_habits_with_pages(fs, vault, index).map(|(store, _)| store)
+}
+
+fn load_merged_habits_with_pages(
+    fs: &dyn VaultFs,
+    vault: &mut Vault,
+    index: &VaultIndex,
+) -> Result<(HabitsStoreFile, BTreeSet<String>), UnreadStore> {
     let mut store = load_habits_file(fs, vault.root_path())?;
     let discovered = discover_markdown_habits(vault, index);
+    let mut page_habits = BTreeSet::new();
     let initial_len = store.habits.len();
     let mut matched = vec![false; initial_len];
 
-    for (candidate, read_by_053) in discovered {
+    for (candidate, read_by_053, is_page) in discovered {
         let candidate_key = fold_key(&candidate.name);
+        if is_page {
+            page_habits.insert(candidate_key.clone());
+        }
         if store.deleted_ids.contains(&candidate.id)
             || store.deleted_ids.contains(&format!("name:{candidate_key}"))
         {
@@ -5203,8 +5742,7 @@ fn load_merged_habits(
                 matched[idx] = true;
             }
             // The note is the source of truth for `start::` and (unless another one was chosen in
-            // the habit form) for the schedule. Never merge journal ticks back in, so a tick
-            // cleared in the view stays cleared.
+            // the habit form) for the schedule.
             existing.schedule_edited =
                 schedule_chosen_in_form(existing, &candidate, &read_by_053, &store.deleted_ids);
             existing.start_date = candidate.start_date;
@@ -5258,8 +5796,9 @@ fn load_merged_habits(
             };
         }
     }
+    apply_journal_checks(&mut store.habits, vault, index);
 
-    Ok(store)
+    Ok((store, page_habits))
 }
 
 /// A habit's schedule as `.brulion/habits.json` holds it for Brulion 0.53.0, which knows three
@@ -5332,50 +5871,13 @@ fn schedule_chosen_in_form(
 }
 
 /// The habits defined in notes, each with the schedule Brulion 0.53.0 read in its text
-/// ([`schedule_in_file`]).
-fn discover_markdown_habits(vault: &mut Vault, index: &VaultIndex) -> Vec<(StoredHabit, String)> {
+/// ([`schedule_in_file`]) and whether it is a page habit (`[[Name]]` in journal checks).
+fn discover_markdown_habits(
+    vault: &mut Vault,
+    index: &VaultIndex,
+) -> Vec<(StoredHabit, String, bool)> {
     let mut files = vault.markdown_files();
     files.sort_by(|a, b| a.path.cmp(&b.path));
-
-    let mut journal_checks: HashMap<String, BTreeSet<String>> = HashMap::new();
-    let mut journal_skips: HashMap<String, BTreeSet<String>> = HashMap::new();
-    for j in index.journals().iter() {
-        let date_str = iso_date(j.date);
-        let Some(note) = index.note(&j.path) else {
-            continue;
-        };
-        for block in &note.blocks {
-            let Some(task) = &block.task else {
-                continue;
-            };
-            let has_habit_tag = block
-                .tags
-                .iter()
-                .any(|t| t.eq_ignore_ascii_case("nawyk") || t.eq_ignore_ascii_case("habit"));
-            if !has_habit_tag {
-                continue;
-            }
-            let name_key = fold_key(&strip_habit_tags(&task.text));
-            if name_key.is_empty() {
-                continue;
-            }
-            match task.status {
-                TaskStatus::Done => {
-                    journal_checks
-                        .entry(name_key)
-                        .or_default()
-                        .insert(date_str.clone());
-                }
-                TaskStatus::Cancelled => {
-                    journal_skips
-                        .entry(name_key)
-                        .or_default()
-                        .insert(date_str.clone());
-                }
-                _ => {}
-            }
-        }
-    }
 
     let mut out = Vec::new();
     let mut seen_names: BTreeSet<String> = BTreeSet::new();
@@ -5418,6 +5920,7 @@ fn discover_markdown_habits(vault: &mut Vault, index: &VaultIndex) -> Vec<(Store
 
             if let Some((prefix, schedule)) = extract_habit_property(trimmed) {
                 let has_own_name = !prefix.is_empty();
+                let is_page = !has_own_name && prev_label.is_none();
                 let raw_name = if has_own_name {
                     prefix
                 } else if let Some(prev) = &prev_label {
@@ -5483,8 +5986,6 @@ fn discover_markdown_habits(vault: &mut Vault, index: &VaultIndex) -> Vec<(Store
                     // Always retain journal checks/skips in the store even when the schedule is
                     // invalid so fixing the note restores history; `project_habit_entry` hides
                     // statistics for invalid schedules.
-                    let completed_dates = journal_checks.get(&key).cloned().unwrap_or_default();
-                    let skipped_dates = journal_skips.get(&key).cloned().unwrap_or_default();
                     let habit = StoredHabit {
                         id: habit_id(&key),
                         name,
@@ -5501,12 +6002,13 @@ fn discover_markdown_habits(vault: &mut Vault, index: &VaultIndex) -> Vec<(Store
                         kind: HabitKind::Boolean,
                         target_value: None,
                         unit: None,
-                        completed_dates,
-                        skipped_dates,
+                        completed_dates: BTreeSet::new(),
+                        skipped_dates: BTreeSet::new(),
+                        journal_dates: BTreeSet::new(),
                         values_by_date: BTreeMap::new(),
                     };
                     let (kind, target, weekdays) = parse_habit_schedule_053(schedule);
-                    out.push((habit, schedule_in_file(kind, target, &weekdays)));
+                    out.push((habit, schedule_in_file(kind, target, &weekdays), is_page));
                 }
             } else if !is_property_line_syntax(trimmed) {
                 let label = strip_bullet_prefix(trimmed)
@@ -5979,16 +6481,6 @@ fn parse_habit_schedule_053(schedule: &str) -> (HabitScheduleKind, u32, Vec<u8>)
     }
 
     (HabitScheduleKind::Daily, 7, Vec::new())
-}
-
-fn strip_habit_tags(text: &str) -> String {
-    text.split_whitespace()
-        .filter(|tok| {
-            !tok.strip_prefix('#')
-                .is_some_and(|t| t.eq_ignore_ascii_case("nawyk") || t.eq_ignore_ascii_case("habit"))
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 fn habit_effective_start(habit: &StoredHabit, today: Date) -> Date {
@@ -7059,6 +7551,7 @@ mod habit_schedule_tests {
             unit: None,
             completed_dates: completed,
             skipped_dates: BTreeSet::new(),
+            journal_dates: BTreeSet::new(),
             values_by_date: BTreeMap::new(),
         };
         let entry = project_habit_entry(
@@ -7100,6 +7593,7 @@ mod habit_schedule_tests {
             unit: None,
             completed_dates: BTreeSet::from(["2026-01-31".to_string(), "2026-02-28".to_string()]),
             skipped_dates: BTreeSet::new(),
+            journal_dates: BTreeSet::new(),
             values_by_date: BTreeMap::new(),
         };
         let anchor = jiff::civil::date(2026, 1, 31);
@@ -7174,6 +7668,7 @@ mod habit_schedule_tests {
             unit: None,
             completed_dates: done.iter().map(|s| (*s).to_string()).collect(),
             skipped_dates: skipped.iter().map(|s| (*s).to_string()).collect(),
+            journal_dates: BTreeSet::new(),
             values_by_date: BTreeMap::new(),
         };
 
@@ -7319,6 +7814,7 @@ mod habit_schedule_tests {
             unit: None,
             completed_dates: done.iter().map(|s| (*s).to_string()).collect(),
             skipped_dates: skipped.iter().map(|s| (*s).to_string()).collect(),
+            journal_dates: BTreeSet::new(),
             values_by_date: BTreeMap::new(),
         };
 
@@ -7538,6 +8034,7 @@ mod habit_schedule_tests {
                     unit: None,
                     completed_dates: BTreeSet::from(["2026-12-01".to_string()]),
                     skipped_dates: BTreeSet::new(),
+                    journal_dates: BTreeSet::new(),
                     values_by_date: BTreeMap::new(),
                 })
                 .map(Stored::from)

@@ -994,4 +994,37 @@ describe('HabitsView — invalid and monthly schedules', () => {
     fireEvent.click(screen.getByTestId('habits-mode-year'));
     expect(screen.getByTestId('habit-year-rate30-h-2m').textContent).toBe('Realizacja: —');
   });
+
+  it('shows a warning toast when toggling a habit fails to write to the journal', async () => {
+    const failingToggle = vi.fn(async () => {
+      throw new Error('journal write failed');
+    });
+    const pushToast = vi.fn();
+    const loadHabits = vi.fn(async () => {});
+    renderView({ toggleHabit: failingToggle, pushToast, loadHabits });
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Książka' }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(failingToggle).toHaveBeenCalledTimes(1);
+    expect(pushToast).toHaveBeenCalledWith(expect.objectContaining({ tone: 'warning' }));
+
+    // The habit's name and a day of its heatmap say so, too.
+    const name = screen.getByRole('button', { name: 'Książka' });
+    const heatmap = screen.getAllByTestId(/^habit-heatmap-/).find((h) => name.closest('.habit-row')?.contains(h))!;
+    for (const [calls, button] of [
+      [2, name],
+      [3, heatmap.querySelectorAll('button')[3]!],
+    ] as const) {
+      fireEvent.click(button);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(failingToggle).toHaveBeenCalledTimes(calls);
+      expect(pushToast).toHaveBeenCalledTimes(calls);
+      expect(loadHabits, 'the view shows what is saved').toHaveBeenCalledTimes(calls);
+    }
+  });
 });

@@ -3412,7 +3412,16 @@ async function readAppLock(get: () => AppState, set: StoreSetter): Promise<void>
       const reason = normalizeRpcError(err).message;
       void diagLogEvent('app', 'warning', `the notebook was not read after the unlock: ${reason}`);
     });
+  followHabits(get);
   void followConflicts(get);
+}
+
+/**
+ * The checks of the habits stand in the notes: the Habits view that is open reads them again with
+ * the notebook. (Opening the view reads them, too.)
+ */
+function followHabits(get: () => AppState): void {
+  if (get().activeDestination === 'habits') void get().loadHabits();
 }
 
 /**
@@ -4658,7 +4667,10 @@ export const useAppStore = create<AppState>((set, get) => ({
                 break;
               }
               // A locked shell answers nothing of the notebook: `unlockVault` reads it again.
-              if (!get().lockStatus.locked) void get().refreshCoreData();
+              if (!get().lockStatus.locked) {
+                void get().refreshCoreData();
+                followHabits(get);
+              }
             }
             break;
           }

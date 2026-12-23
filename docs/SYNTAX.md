@@ -1416,6 +1416,18 @@ as an extension page ("Edit the code", §13).
 Several checks of one habit on one day (also in two notes of one day): done wins over skipped over
 open. Checks on other pages, untagged tasks and blocks that define a habit are no checks. A journal
 template may list the habits as `- [ ] Medytacja #nawyk` lines: each day starts with them open.
+Two habits of the Habits view may differ in their tags alone (`Leki #rano`, `Leki #wieczór`): there
+a check belongs to the habit with its very tags, else to the first of them.
+
+**Days in `.brulion/habits.json`** (the Habits view; the extension `nawyki` and `brulion-cli habit`
+read the daily notes alone). The file has days of its own: those ticked in the view of an older
+version, which wrote no notes, and those with no place in a note (below). They count until they are
+changed in the view or a done or skipped check of that day says otherwise; an **open** check takes
+nothing from them, as a journal template puts one into every day. Of the days ticked in the notes it
+has copies (`journalDates`), for older versions, which read this file alone, and for a day whose note
+is encrypted, deleted or not synced yet. Where the day's note can be read, it says what the day is:
+a check opened or deleted there is gone from the view, too. The file is plain text: encrypting a
+note does not hide which habits were ticked that day.
 
 **What Brulion writes** (the Habits view, `brulion-cli habit set`): it looks at the day's checks in
 every daily note of that day (two notes of one day — a sync's conflict copy, files named both
@@ -1428,6 +1440,16 @@ notes that has one, with that line's indentation, else as the day's note's last 
 template's empty last bullet is filled); the daily note is created from the journal template only
 then. "Not done" sets the day's done and skipped checks back to `[ ]`, in all of its notes, and
 writes nothing when there is none. Every other byte stays.
+
+The Habits view does three things more, which `brulion-cli habit set` does not do yet:
+
+* The day made from the journal template has the template's own line of the habit ticked, not a
+  second one added.
+* "Skipped" with a done check on that day sets every done check to `[-]`, as done would win.
+* A day with no place for its check goes to `.brulion/habits.json`, and no note is changed or made:
+  a day whose note is encrypted gets no plain line or note beside it (a check in a plain note of
+  that day is still set); a line at the end of an unclosed code block or comment, or of a name that
+  is not read back (`Leki ⏫` is a task "Leki" of high priority), would be no check.
 
 **Counting** (local calendar days — no times, no time zones, so DST and year boundaries change
 nothing; at most the last 3660 days):

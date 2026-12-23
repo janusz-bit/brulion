@@ -1315,7 +1315,7 @@ fn drawing_file(
 }
 
 /// The error of a write that did not happen: the vault names none for a file that kept changing.
-fn not_written(vault: &Vault, path: &str, outcome: WriteOutcome) -> RpcError {
+pub(crate) fn not_written(vault: &Vault, path: &str, outcome: WriteOutcome) -> RpcError {
     RpcError::io(if outcome == WriteOutcome::Changed {
         format!("{path} was not written: another program keeps changing it")
     } else {

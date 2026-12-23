@@ -194,7 +194,7 @@ struct MacrosFileJson<M> {
 fn load_macros(fs: &dyn VaultFs, vault_root: &str) -> Result<MacrosStore, UnreadStore> {
     let read = read_store(fs, vault_root, MACROS_FILE)?;
     let mut store = MacrosStore::default();
-    store.kept.mark = read.mark;
+    store.kept.mark = Some(read.mark);
     let Some(json) = read.json else {
         return Ok(store);
     };
@@ -224,6 +224,7 @@ fn save_macros(
         &written(&file, &store.kept.file),
         lang,
     )
+    .map(|_| ())
 }
 
 fn builtin_user_macros(lang: UiLanguage) -> Vec<UserMacroEntry> {
@@ -719,7 +720,7 @@ struct ApprovalsFileJson<S> {
 fn load_approvals(fs: &dyn VaultFs, vault_root: &str) -> Result<ApprovalsStore, UnreadStore> {
     let read = read_store(fs, vault_root, EXT_APPROVALS_FILE)?;
     let mut store = ApprovalsStore::default();
-    store.kept.mark = read.mark;
+    store.kept.mark = Some(read.mark);
     let Some(json) = read.json else {
         return Ok(store);
     };
@@ -748,6 +749,7 @@ fn save_approvals(
         &written(&file, &store.kept.file),
         lang,
     )
+    .map(|_| ())
 }
 
 /// Leaves the approvals the code that fits in [`MAX_APPROVED_SOURCES`], each version once and the

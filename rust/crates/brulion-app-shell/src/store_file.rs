@@ -108,7 +108,7 @@ pub(crate) struct StoreRead {
     /// There is no such file.
     pub absent: bool,
     /// The file that was read, for [`write_store`].
-    pub mark: Option<ReadMark>,
+    pub mark: ReadMark,
 }
 
 /// Reads `file` of the notebook at `vault_root`.
@@ -122,9 +122,7 @@ pub(crate) fn read_store(
         rel: file.rel,
         problem,
     };
-    // A link has no mark, as none ever compares equal: the write puts the file in its place.
-    let is_link = fs.metadata(&path).is_some_and(|meta| meta.is_symlink);
-    let mut mark = (!is_link).then(|| mark_before_read(fs, &path));
+    let mut mark = mark_before_read(fs, &path);
     let bytes = match fs.read(&path, file.limit) {
         Ok(Some(bytes)) => bytes,
         Ok(None) => return Err(unread(StoreProblem::TooLarge)),
@@ -143,9 +141,7 @@ pub(crate) fn read_store(
         let json = serde_json::from_slice(&bytes);
         Some(json.map_err(|e| unread(StoreProblem::Damaged(e.to_string())))?)
     };
-    if let Some(mark) = &mut mark {
-        mark.bytes = bytes;
-    }
+    mark.bytes = bytes;
     Ok(StoreRead {
         json,
         absent: false,
@@ -185,6 +181,8 @@ const STORE_CHANGED: &str = "store_changed";
 
 /// Writes `value` over `file`, whole or not at all: refused when it would be too large to be read
 /// again, or when the file is no longer the one of `mark` ([`with_newest`]; `None` asks for none).
+/// What the file of `mark` holds already is not written once more. Gives what the file holds now,
+/// for [`put_back_store`].
 pub(crate) fn write_store<T: Serialize>(
     fs: &dyn VaultFs,
     vault_root: &str,
@@ -192,7 +190,7 @@ pub(crate) fn write_store<T: Serialize>(
     mark: Option<&ReadMark>,
     value: &T,
     language: UiLanguage,
-) -> Result<(), RpcError> {
+) -> Result<Vec<u8>, RpcError> {
     let rel = file.rel;
     let bytes = serde_json::to_vec_pretty(value)
         .map_err(|e| RpcError::internal(format!("Could not serialize {rel}: {e}")))?;
@@ -202,14 +200,26 @@ pub(crate) fn write_store<T: Serialize>(
             too_large_to_write(rel, language),
         ));
     }
+    if mark.is_some_and(|mark| !mark.absent && mark.bytes == bytes) {
+        return Ok(bytes);
+    }
     let path = store_path(vault_root, rel);
     let dir = parent_dir(&path);
     if !fs.create_dir_all(&dir) {
         return Err(RpcError::io(format!("Could not create the folder {dir}")));
     }
-    let save = save_atomically_stamped(fs, &path, &bytes, &mut || {}, mark, false);
+    // No mark ever compares equal to a link: what it leads to says whether it is the one that was
+    // read, and the write puts the file in its place.
+    let is_link = fs.metadata(&path).is_some_and(|meta| meta.is_symlink);
+    let as_read = |mark: &ReadMark| holds(fs, &path, file, &mark.bytes);
+    let changed = || RpcError::new(STORE_CHANGED, still_changing(rel, language));
+    if is_link && !mark.is_none_or(as_read) {
+        return Err(changed());
+    }
+    let expect = mark.filter(|_| !is_link);
+    let save = save_atomically_stamped(fs, &path, &bytes, &mut || {}, expect, false);
     if save.changed {
-        return Err(RpcError::new(STORE_CHANGED, still_changing(rel, language)));
+        return Err(changed());
     }
     if !save.ok {
         return Err(RpcError::io(format!(
@@ -217,7 +227,38 @@ pub(crate) fn write_store<T: Serialize>(
             save.error
         )));
     }
-    Ok(())
+    Ok(bytes)
+}
+
+/// Takes a write of `file` back which another one, of a note, was to go with: what `before` read
+/// is there again, byte for byte, or no file when there was none. A file that no longer holds what
+/// was `written` is another program's by now and stays.
+pub(crate) fn put_back_store(
+    fs: &dyn VaultFs,
+    vault_root: &str,
+    file: StoreFile,
+    before: &ReadMark,
+    written: &[u8],
+) {
+    if !before.absent && before.bytes == written {
+        return;
+    }
+    let path = store_path(vault_root, file.rel);
+    let mut own = mark_before_read(fs, &path);
+    if !holds(fs, &path, file, written) {
+        return;
+    }
+    own.bytes = written.to_vec();
+    if before.absent {
+        fs.remove_file(&path);
+    } else {
+        save_atomically_stamped(fs, &path, &before.bytes, &mut || {}, Some(&own), false);
+    }
+}
+
+/// Whether `path` can be read and holds `bytes`.
+fn holds(fs: &dyn VaultFs, path: &str, file: StoreFile, bytes: &[u8]) -> bool {
+    matches!(fs.read(path, file.limit), Ok(Some(there)) if there == bytes)
 }
 
 /// Makes `change`, which reads a file, changes what it read and writes it: from the start once
@@ -286,6 +327,54 @@ impl<T> Stored<T> {
     /// Whether the file has another value at `key` than the entry, one that was not understood.
     pub(crate) fn is_unread(&self, key: &str) -> bool {
         self.kept.iter().any(|value| value.key == key)
+    }
+
+    /// What was not understood at `key` is about a value that is no more: it is not written back.
+    pub(crate) fn forget_unread(&mut self, key: &str) {
+        self.kept.retain(|value| value.key != key);
+    }
+}
+
+impl<T: Serialize> Stored<T> {
+    /// The lists (or maps) at `keys` of the entry are now what the notes say: nobody changed them
+    /// here, so what was not understood in them stays beside what the notes brought.
+    pub(crate) fn follow_notes(&mut self, keys: &[&str]) {
+        if !keys.iter().any(|key| self.is_unread(key)) {
+            return;
+        }
+        let Ok(Value::Object(entry)) = serde_json::to_value(&self.entry) else {
+            return;
+        };
+        for value in &mut self.kept {
+            if keys.contains(&value.key.as_str()) {
+                value.rebase(entry.get(&value.key).cloned());
+            }
+        }
+    }
+}
+
+impl KeptValue {
+    /// The entry has `now` in place of what was read of `raw`.
+    fn rebase(&mut self, now: Option<Value>) {
+        if now == self.read_as {
+            return;
+        }
+        match (&mut self.raw, &now) {
+            (Value::Array(raw), Some(Value::Array(now))) => {
+                let read = self.read_as.as_ref().and_then(Value::as_array);
+                raw.retain(|item| read.is_none_or(|read| !read.contains(item)));
+                raw.splice(0..0, now.iter().cloned());
+            }
+            (Value::Object(raw), now) => {
+                let read = self.read_as.as_ref().and_then(Value::as_object);
+                raw.retain(|key, _| read.is_none_or(|read| !read.contains_key(key)));
+                if let Some(Value::Object(now)) = now {
+                    raw.extend(now.clone());
+                }
+            }
+            _ => {}
+        }
+        self.read_as = now;
     }
 }
 
