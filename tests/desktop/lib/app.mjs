@@ -163,6 +163,12 @@ export class Profile {
         BRULION_APP_INSTANCE: path.join(this.run, 'brulion-e2e'),
       });
     }
+    if (process.platform === 'darwin') {
+      // WebKit keeps the page's own storage in ~/Library/WebKit and asks the system, not HOME, where
+      // that is. Without this every profile has one `localStorage`: a panel one file left open is
+      // open in all that follow (profile-web-storage.test.mjs).
+      env.CFFIXED_USER_HOME = this.home;
+    }
     if (process.platform === 'linux') {
       delete env.WAYLAND_DISPLAY;
       Object.assign(env, {

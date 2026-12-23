@@ -1074,6 +1074,9 @@ Each file starts the app with a new profile and notebook and stops it at its end
   is edited in place; after a restart there is no setup again and notes, language and theme are
   as they were left; started with `--size 412x915` the window has a phone's size and the app its
   phone layout.
+- `profile-web-storage.test.mjs` — the driver itself: what the page stores (`localStorage`: whether
+  the filters of Tasks are open) outlives a restart and does not reach another profile's app. On
+  macOS the profile sets `CFFIXED_USER_HOME` for that, because WebKit does not look at `HOME`.
 - `notebook-files.test.mjs` — a note written by another program shows up in the page tree, opens,
   and follows the file when it changes under the open page; an edit in the app changes that very
   file and nothing else in it; quick capture lands in today's journal while another page is
