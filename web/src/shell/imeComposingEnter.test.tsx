@@ -429,6 +429,6 @@ describe('TypedPropertyRow: Enter during an IME composition', () => {
     const row = renderRow('list');
     const { input, onRenameKey } = startRename(row);
     fireEvent.keyDown(input, { key: 'Enter' });
-    expect(onRenameKey).toHaveBeenCalledWith('etykiety', POLISH, 'jabłko', 'list');
+    expect(onRenameKey).toHaveBeenCalledWith('etykiety', POLISH, 'jabłko', 'list', 'jabłko');
   });
 });

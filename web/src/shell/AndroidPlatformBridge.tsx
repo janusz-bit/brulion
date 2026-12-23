@@ -56,6 +56,7 @@ import {
   undoShareSave,
   type ShareSaved,
 } from './androidShareSave';
+import { saveOpenFields } from './draftFlush';
 
 /** How long the startup syncs below wait, so the journal's first frames are not shared with them. */
 const STARTUP_SYNC_DEFER_MS = 400;
@@ -905,6 +906,17 @@ export function AndroidPlatformBridge() {
   }, []);
 
   useEffect(() => (isAndroid ? installAndroidRetire() : undefined), [isAndroid]);
+
+  // Home, another app, the screen turned off: what is typed is saved now, since Android may end the
+  // process without another word, and its field stays open for the one who comes back.
+  useEffect(() => {
+    if (!isAndroid) return;
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') saveOpenFields();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, [isAndroid]);
 
   // Not before the notebook is there: an app that starts locked mounts this component anew after
   // the unlock, and the share would be gone with the first one. The plugin keeps it until then.

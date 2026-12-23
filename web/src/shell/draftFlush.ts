@@ -5,9 +5,10 @@
  * dropped"). Some moments leave no time for that: the app quits, a part of the window fails
  * to render and is replaced (`ErrorBoundary`), or the files themselves are about to be changed (a
  * replace in the whole notebook, its undo). Whoever sees such a moment calls
- * `flushActiveEdits()`: every block editor on screen, the "add a block" row and the Source
- * editors hand their text to the shell at once — the call itself is synchronous, the saves it
- * starts are returned for a caller that can wait for them.
+ * `flushActiveEdits()`: every block editor on screen, the "add a block" row, the fields of
+ * `useTypedField` and the Source editors hand their text to the shell at once — the call itself is
+ * synchronous, the saves it starts are returned for a caller that can wait for them. An app going
+ * to the background calls `saveOpenFields()`: the same, with the fields left as they are.
  *
  * A listener gives a promise only for text that is not in its file yet: a save it starts, or the
  * one already on its way (not a second one of the same text). It handles that save's failure
@@ -19,6 +20,12 @@ export const FLUSH_ACTIVE_EDIT_EVENT = 'brulion:flush-active-edit';
 
 export interface FlushActiveEditDetail {
   promises: Promise<unknown>[];
+  /**
+   * The fields stay open and are typed into again (`saveOpenFields`): each keeps its text, its
+   * caret and a composition, what is typed next is made from the text saved now, and a text that
+   * cannot be saved as it is stays a draft without a message.
+   */
+  keepOpen?: boolean;
 }
 
 /**
@@ -27,13 +34,28 @@ export interface FlushActiveEditDetail {
  * left to the next save.
  */
 export function flushActiveEdits(): Promise<unknown>[] {
+  return askEditors({});
+}
+
+/**
+ * The app goes to the background, and the person may come back to the field they left or never
+ * (Android ends the process without a word): as `flushActiveEdits`, with every field left open as it
+ * is (`FlushActiveEditDetail.keepOpen`).
+ */
+export function saveOpenFields(): Promise<unknown>[] {
+  return askEditors({ keepOpen: true });
+}
+
+function askEditors(how: Pick<FlushActiveEditDetail, 'keepOpen'>): Promise<unknown>[] {
   const promises: Promise<unknown>[] = [];
   if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') {
     return promises;
   }
   try {
     window.dispatchEvent(
-      new CustomEvent<FlushActiveEditDetail>(FLUSH_ACTIVE_EDIT_EVENT, { detail: { promises } }),
+      new CustomEvent<FlushActiveEditDetail>(FLUSH_ACTIVE_EDIT_EVENT, {
+        detail: { promises, ...how },
+      }),
     );
   } catch {
     // An editor that could not hand its text over keeps it for its own save.

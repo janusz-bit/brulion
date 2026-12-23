@@ -78,7 +78,11 @@ import {
 import { diagLogEvent } from '@/rpc/nativeBridge';
 import { resolveNoteAssetUrl } from '@/shell/assetUrls';
 import { isFlashcardDeckPage, ReadOnlyTaskChips, taskDisplayText } from '@/shell/BlockItem';
-import { BlockOutliner, type BlockOutlinerImageHandle } from '@/shell/BlockOutliner';
+import {
+  BlockOutliner,
+  wasRenamed,
+  type BlockOutlinerImageHandle,
+} from '@/shell/BlockOutliner';
 import { FLUSH_ACTIVE_EDIT_EVENT, type FlushActiveEditDetail } from '@/shell/draftFlush';
 import { FindBar } from '@/shell/FindBar';
 import { focusIfAllowed } from '@/shell/focusGuard';
@@ -1185,9 +1189,9 @@ export function PageView({
   );
 
   // Somebody needs what is typed in its file now (`flushActiveEdits`: a replace in the whole
-  // notebook or its undo, the app quitting or locking, the note locking), before the autosave
-  // would write it. The one who asks may never look at the answer, so a failure is told here; the
-  // text stays a draft.
+  // notebook or its undo, the app quitting or locking, the note locking, the app left), before the
+  // autosave would write it. The one who asks may never look at the answer, so a failure is told
+  // here; the text stays a draft.
   useEffect(() => {
     const flush = (event: Event) => {
       const session = sourceSessionRef.current;
@@ -1212,6 +1216,16 @@ export function PageView({
   const [propKeyDraft, setPropKeyDraft] = useState('');
   const [propValueDraft, setPropValueDraft] = useState('');
   const [propTypeDraft, setPropTypeDraft] = useState<string>('text');
+  // By a property's new name, the row it was renamed in: the row stays, as its name may be typed on
+  // (the app went to the background). The old and the new name are both there for a moment.
+  const renamedInRow = useRef(new Map<string, string>());
+  const propertyRows = new Map<string, string>();
+  const takenRows = new Set(page?.properties.map((prop) => prop.key));
+  for (const { key } of page?.properties ?? []) {
+    const row = renamedInRow.current.get(key);
+    propertyRows.set(key, row && !takenRows.has(row) ? row : key);
+    if (row) takenRows.add(row);
+  }
 
   // Wave 10 Obsidian parity modals & in-file Find & Replace
   const [propertiesModalOpen, setPropertiesModalOpen] = useState(false);
@@ -1442,22 +1456,46 @@ export function PageView({
     }
   }, [page?.id, page?.content]);
 
-  // Renames the page the title was typed for, also after another page is shown.
-  const renameTo = async ({ text, base }: Typed<{ pageId: string; title: string }>) => {
-    // A page cannot be nameless: an emptied title goes back to the one it had.
-    const title = text.trim();
-    if (!title || title === base.title) return;
+  // The rename on its way: the page `from` has the id `to` answers after it.
+  const renamingRef = useRef<{ from: string; to: Promise<string> } | null>(null);
+  type TitleBase = { pageId: string; title: string };
+  /** Renames the page a title was typed for, also after another page is shown. Answers its id. */
+  const writeTitle = async (title: string, base: TitleBase): Promise<string> => {
     const sent = { pageId: base.pageId, title };
     setTitleSent(sent);
-    try {
+    const before = renamingRef.current?.from === base.pageId ? renamingRef.current : null;
+    const renamed = (async () => {
+      const pageId = before ? await before.to : base.pageId;
       const session = sourceSessionRef.current;
-      if (session.pageId === base.pageId && editorView === 'source') {
+      if (session.pageId === pageId && editorView === 'source') {
         await flushSourceSave({ markSaved: false }).catch(() => undefined);
       } else {
         // The text of a page just left is on its way under the name the page still has.
         await saveQueueRef.current;
       }
-      await renamePage(base.pageId, title);
+      await renamePage(pageId, title);
+      const last = useAppStore.getState().lastPageRename;
+      return last?.from === pageId ? last.to : pageId;
+    })();
+    const mine = { from: base.pageId, to: renamed.catch(() => before?.to ?? base.pageId) };
+    renamingRef.current = mine;
+    try {
+      return await renamed;
+    } finally {
+      if (renamingRef.current === mine) renamingRef.current = null;
+      setTitleSent((cur) => (cur === sent ? null : cur));
+    }
+  };
+  /** The page's new title, or `null`: it has it already, or none (a page cannot be nameless). */
+  const newTitle = ({ text, base }: Typed<TitleBase>) => {
+    const title = text.trim();
+    return title && title !== base.title ? title : null;
+  };
+  const renameTo = async (typed: Typed<TitleBase>) => {
+    const title = newTitle(typed);
+    if (!title) return;
+    try {
+      await writeTitle(title, typed.base);
     } catch (err) {
       // The page keeps its name: the field shows it again, and why.
       pushToast({
@@ -1467,15 +1505,30 @@ export function PageView({
         }),
         tone: 'danger',
       });
-    } finally {
-      setTitleSent((cur) => (cur === sent ? null : cur));
     }
   };
+  // The title stays one field when the page gets another name, and so another id: a half-typed
+  // title renames the page when the app goes to the background, and is typed on after that.
+  const [titleField, setTitleField] = useState({ pageId: page?.id, nr: 0 });
+  if (titleField.pageId !== page?.id) {
+    const isSame = titleField.pageId && page && wasRenamed(titleField.pageId, page.id);
+    setTitleField({ pageId: page?.id, nr: titleField.nr + (isSame ? 0 : 1) });
+  }
+  const titleName = `title:${titleField.nr}`;
   // Below the clean-up that saves the Source draft of a page left: that save goes first.
-  const { typed: typedTitle, type: typeTitle, take: takeTitle } = useTypedField({
+  const { typed: typedTitle, type: typeTitle, take: takeTitle } = useTypedField<TitleBase>({
     pageId: page?.id,
-    shown: page?.id ?? null,
+    shown: page ? titleName : null,
     handOver: renameTo,
+    keep: (typed) => {
+      const title = newTitle(typed);
+      if (!title) return null;
+      const { base } = typed;
+      return {
+        base: { ...base, title },
+        saving: writeTitle(title, base).then((pageId) => ({ pageId, title })),
+      };
+    },
   });
 
   useEffect(() => {
@@ -3629,7 +3682,7 @@ export function PageView({
               type="text"
               className="page-title-input"
               aria-label={t('pageTitleAria')}
-              value={typedTitle?.field === page.id ? typedTitle.text : shownTitle}
+              value={typedTitle?.field === titleName ? typedTitle.text : shownTitle}
               readOnly={isUnwritten}
               onChange={(e) =>
                 typeTitle(e.target.value, { pageId: page.id, title: shownTitle })
@@ -4100,17 +4153,17 @@ export function PageView({
                   <div className="tp-list" style={{ width: '100%' }}>
                     {page.properties.map((prop) => (
                       <TypedPropertyRow
-                        key={`${page.id}:${prop.key}`}
+                        key={`${page.id}:${propertyRows.get(prop.key)}`}
                         property={prop}
                         pageId={page.id}
                         vaultTags={tags}
                         vaultPages={allVaultPages}
                         onSave={(k, val, kind, baseValue) =>
-                          setPageProperty(page.id, k, val, kind === 'text' ? undefined : kind, {
-                            baseValue,
-                          })
+                          // (With 'text' too: the note may read the value typed so far as a date.)
+                          setPageProperty(page.id, k, val, kind, { baseValue })
                         }
-                        onRenameKey={async (oldKey, newKey, val, kind) => {
+                        onRenameKey={async (oldKey, newKey, val, kind, oldValue) => {
+                          renamedInRow.current.set(newKey, propertyRows.get(oldKey) ?? oldKey);
                           await setPageProperty(
                             page.id,
                             newKey,
@@ -4119,7 +4172,7 @@ export function PageView({
                             { onlyNew: true },
                           );
                           try {
-                            await deletePageProperty(page.id, oldKey, val);
+                            await deletePageProperty(page.id, oldKey, oldValue);
                           } catch {
                             // The new name is written; the old one was changed meanwhile, or could
                             // not be taken out. (The message holds no typed text.)

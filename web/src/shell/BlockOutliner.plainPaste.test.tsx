@@ -19,7 +19,7 @@ import { useAppStore } from '@/store/appStore';
 import { withoutTitleHeading } from '@/views/PageView';
 import { BlockItem } from './BlockItem';
 import { BlockOutliner } from './BlockOutliner';
-import { flushActiveEdits } from './draftFlush';
+import { flushActiveEdits, saveOpenFields } from './draftFlush';
 
 const PAGE = 'page-nocny2';
 const TITLE = 'Nocny 2';
@@ -504,10 +504,10 @@ describe('plain-text paste with block structure', () => {
   describe('what is typed is asked for while the paste is on its way', () => {
     const LIST = '- żółw\n- gęś';
     /** Asks, and says whether what it waits for is there. */
-    const ask = () => {
+    const ask = (request = flushActiveEdits) => {
       const asked = { count: 0, done: false };
       act(() => {
-        const saves = flushActiveEdits();
+        const saves = request();
         asked.count = saves.length;
         void Promise.allSettled(saves).then(() => {
           asked.done = true;
@@ -571,6 +571,33 @@ describe('plain-text paste with block structure', () => {
         isTask: false,
       });
       expect(screen.getByTestId('outliner-append-input')).toHaveValue('');
+    });
+
+    // (Home on Android: `androidHome.test.tsx`.)
+    it('the row of an app left with Home: the paste adds the text, once', async () => {
+      const { release, sent } = await pasteIntoRow();
+      const asked = ask(saveOpenFields);
+      await act(async () => release());
+      await settle();
+      expect(asked).toEqual({ count: 1, done: true });
+      expect(sent()).toEqual(['appendBlock']);
+      expect(ask().count).toBe(0);
+    });
+
+    it('the row of an app left with Home: a paste that fails is saved, and stays in the row', async () => {
+      const { row, release, sent } = await pasteIntoRow({ failPasteMarkdown: 'Dysk pełny' });
+      const asked = ask(saveOpenFields);
+      await act(async () => release());
+      await settle();
+      expect(asked).toEqual({ count: 1, done: true });
+      expect(sent()).toEqual(['appendBlock', 'appendBlock']);
+      expect(row).toHaveValue(LIST);
+      expect(row).not.toHaveAttribute('readonly');
+      // The row stands for its block: whoever asks next, or leaves it, writes nothing.
+      expect(ask(saveOpenFields).count).toBe(0);
+      act(() => row.blur());
+      await settle();
+      expect(sent()).toHaveLength(2);
     });
 
     it('the row: it keeps the text when that is refused too', async () => {
@@ -675,6 +702,20 @@ describe('plain-text paste with block structure', () => {
         text: `Pierwszy ąę ${LIST}`,
         baseText: 'Pierwszy',
       });
+    });
+
+    it('a block of an app left with Home: a paste that fails is saved, and stays in the field', async () => {
+      const { input, release, sent } = await pasteIntoTypedBlock({ failPasteMarkdown: 'Dysk pełny' });
+      const asked = ask(saveOpenFields);
+      await act(async () => release());
+      await settle();
+      expect(asked).toEqual({ count: 1, done: true });
+      expect(sent()).toEqual(['pasteMarkdown', 'updateBlock']);
+      expect(input).toHaveValue(`Pierwszy ąę ${LIST}`);
+      expect(ask(saveOpenFields).count).toBe(0);
+      act(() => input.blur());
+      await settle();
+      expect(sent()).toHaveLength(2);
     });
 
     it.each([

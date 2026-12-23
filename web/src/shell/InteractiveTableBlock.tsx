@@ -157,6 +157,9 @@ export function InteractiveTableBlock({
     });
   }, [colCount, table.alignments]);
 
+  // The rows shown (`count` of all) while a cell saved with its field open (`saveOpenFields`) is
+  // typed into: by its new value the row may be filtered out or stand elsewhere.
+  const [heldRows, setHeldRows] = useState<{ order: number[]; count: number } | null>(null);
   // View-only filter & sort projection (preserves original row indices so mutations hit the right Markdown row)
   const displayRows = useMemo(() => {
     const entries = table.rows.map((rawRow, origIdx) => ({
@@ -164,6 +167,7 @@ export function InteractiveTableBlock({
       rawRow,
       evalRow: table.evaluatedCells[origIdx] ?? [],
     }));
+    if (heldRows?.count === entries.length) return heldRows.order.map((origIdx) => entries[origIdx]!);
     const activeFilters = Object.entries(filters).filter(([, q]) => q.trim().length > 0);
     const filtered =
       activeFilters.length === 0
@@ -188,7 +192,7 @@ export function InteractiveTableBlock({
           : av.localeCompare(bv, undefined, { numeric: true, sensitivity: 'base' });
       return asc ? cmp : -cmp;
     });
-  }, [table.rows, table.evaluatedCells, filters, sortState]);
+  }, [table.rows, table.evaluatedCells, filters, sortState, heldRows]);
 
   // The table as last rendered, for what goes on after an answer of the shell.
   const tableRef = useRef(table);
@@ -216,18 +220,21 @@ export function InteractiveTableBlock({
   }
 
   const sayNotSaved = useSayNotSaved();
-  const saveCell = async ({ text, base, secret }: Typed<CellPlace & { pageId: string }>) => {
-    if (text === cellText(base)) return;
+  type TypedCell = Typed<CellPlace & { pageId: string }>;
+  const isInCell = ({ text, base }: TypedCell) => text.trim() === cellText(base).trim();
+  /** The table a cell was typed in, with the cell written. */
+  const tableWith = ({ text, base: { row, col, table: seen } }: TypedCell): RichTableBlock => ({
+    ...seen,
+    rows: seen.rows.map((cells, at) =>
+      at === row ? cells.map((cell, ci) => (ci === col ? text.trim() : cell)) : cells,
+    ),
+  });
+  const writeCell = async ({ text, base }: TypedCell, written: RichTableBlock) => {
     const { row, col } = base;
     const { headers, rows, index } = base.table;
-    let mine: typeof sent = null;
-    if (base.table === liveRef.current) {
-      const written = rows.map((cells, at) =>
-        at === row ? cells.map((cell, ci) => (ci === col ? text.trim() : cell)) : cells,
-      );
-      mine = { over: tableRef.current, table: { ...base.table, rows: written } };
-      setSent(mine);
-    }
+    const mine =
+      base.table === liveRef.current ? { over: tableRef.current, table: written } : null;
+    if (mine) setSent(mine);
     try {
       const res = await mutateTable(base.pageId, index, {
         type: 'setCell',
@@ -244,11 +251,18 @@ export function InteractiveTableBlock({
           durationMs: 0,
         });
       }
-    } catch (err) {
-      const field = headers[col]?.trim() || cellName(base);
-      sayNotSaved(err, { field, text, pageId: base.pageId, secret });
     } finally {
       setSent((cur) => (cur === mine ? null : cur));
+    }
+  };
+  const saveCell = async (cell: TypedCell) => {
+    if (isInCell(cell)) return;
+    try {
+      await writeCell(cell, tableWith(cell));
+    } catch (err) {
+      const { text, base, secret } = cell;
+      const field = base.table.headers[base.col]?.trim() || cellName(base);
+      sayNotSaved(err, { field, text, pageId: base.pageId, secret });
     }
   };
 
@@ -263,7 +277,14 @@ export function InteractiveTableBlock({
     pageId,
     shown: isCellShown ? fieldOf(pageId, selectedCell) : null,
     handOver: saveCell,
+    keep: (cell) => {
+      if (isInCell(cell)) return null;
+      const written = tableWith(cell);
+      setHeldRows({ order: displayRows.map((entry) => entry.origIdx), count: rowCount });
+      return { base: { ...cell.base, table: written }, saving: writeCell(cell, written) };
+    },
   });
+  if (heldRows && !typed) setHeldRows(null);
   // The row (or column) of the selected cell was removed: nothing of it is left to edit.
   useEffect(() => {
     if (!selectedCell || isCellThere) return;

@@ -1374,6 +1374,10 @@ export type EditorCommand =
        * otherwise by now — changed by another program, a sync, another window — is not
        * written over: it stays as it is, `text` goes into a new block right below it, and the
        * result names that block (`draftKeptAs`).
+       *
+       * An editor that still shows the text it saved last, with a marker the note has taken for
+       * the block's own (`- [ ] kup` reads "kup"), gives that text: `text` then replaces it with
+       * its markers, also where the last save went into a block beside this one.
        */
       baseText?: string;
       blockId: string;

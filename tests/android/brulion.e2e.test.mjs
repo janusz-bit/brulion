@@ -1108,6 +1108,103 @@ e2e("every cold start has Android's font size, and the zoom set in Brulion multi
   }
 });
 
+e2e('what is typed is in the note when the app is left with Home, and its field stays open', async (t) => {
+  await app.launch();
+  await app.waitForSelector(tid('journal-day-today'));
+  const journalBefore = await todayPage();
+  const file = `${(await app.rpc('vault.status')).path}/${journalBefore.id}`;
+  // The file is read past the app, which is in the background or gone. (`adb root`, where that is
+  // the only way to the notebook, drops the forwarded port: no session is open while it is tried.)
+  await app.disconnect();
+  const files = await resolvePrivateShell(adb, path.posix.dirname(file));
+  const linesWith = async (text) =>
+    (await files.run(`cat ${shellQuote(file)}`)).split('\n').filter((line) => line.includes(text));
+  const waitForLine = (text, expected) =>
+    waitUntil(async () => (await linesWith(text)).join('\n') === expected, {
+      timeoutMs: 15_000,
+      message: `"${expected}" once in ${file}`,
+    });
+
+  try {
+    await app.launch();
+    const input = await openAppendInput();
+    await app.waitFor((sel) => document.activeElement === document.querySelector(sel), { args: [input] });
+    // (The note reads it without "TODO": typed on, the mark must not be there twice.)
+    const typed = 'TODO Wpisane przed wyjściem — zażółć gęślą jaźń';
+    await app.insertText(typed);
+    await app.evaluate((sel) => {
+      document.querySelector(sel).setSelectionRange(8, 8);
+      const seen = (window.__brulionHome = []);
+      const note = (name) => seen.push(`${name} (${document.visibilityState})`);
+      window.addEventListener('blur', () => note('window blur'));
+      document.addEventListener('focusout', () => note('focusout'), true);
+      document.addEventListener('visibilitychange', () => note('visibilitychange'));
+    }, input);
+
+    await sendToBackground();
+    await waitForLine('Wpisane przed wyjściem', `- ${typed}`);
+    await app.launch();
+    const back = await app.waitFor(
+      (sel) => {
+        if (document.visibilityState !== 'visible') return null;
+        const field = document.querySelector(sel);
+        return {
+          events: window.__brulionHome ?? 'another page',
+          text: field?.value,
+          focused: !!field && document.activeElement === field,
+          caret: [field?.selectionStart, field?.selectionEnd],
+        };
+      },
+      { args: [input], message: 'the page to be on the screen again' },
+    );
+    // Whether Home sends `blur` and `visibilitychange` is Android's and the WebView's choice.
+    const events = `Home and back: ${JSON.stringify(back.events)}`;
+    t.diagnostic(events);
+    console.log(events);
+    await app.screenshot('field-after-home');
+    assert.deepEqual(
+      { text: back.text, focused: back.focused, caret: back.caret },
+      { text: typed, focused: true, caret: [8, 8] },
+      `the field is open as it was left (${events})`,
+    );
+
+    // Typed on: the same block, and Android ends the app before it is opened again.
+    const more = `${typed} i źdźbło`;
+    await app.evaluate((sel) => {
+      const field = document.querySelector(sel);
+      field.setSelectionRange(field.value.length, field.value.length);
+    }, input);
+    await app.insertText(' i źdźbło');
+    await sendToBackground();
+    await waitForLine('Wpisane przed wyjściem', `- ${more}`);
+    await app.disconnect();
+    // (`am kill` ends only an app Android counts as being in the background, a moment after Home.)
+    await waitUntil(
+      async () => {
+        await adb.shell(`am kill ${PACKAGE}`);
+        return (await adb.pidOf()) === null;
+      },
+      { timeoutMs: 60_000, intervalMs: 1_000, message: 'am kill to end the app in the background' },
+    );
+    await app.launch();
+    await app.waitFor((sel, text) => document.querySelector(sel)?.innerText.includes(text), {
+      args: [tid('journal-day-today'), more.replace('TODO ', '')],
+      timeoutMs: 60_000,
+      message: 'the text typed before the app was ended',
+    });
+    assert.deepEqual(await linesWith('Wpisane przed wyjściem'), [`- ${more}`], 'the text is there once');
+    await app.screenshot('text-after-home-and-kill');
+  } finally {
+    // The sweep below counts the journal's blocks.
+    await app.forceStop();
+    await app.launch();
+    await app.waitForSelector(tid('journal-day-today'), { timeoutMs: 60_000 });
+    await app.rpc('page.write', { pageId: journalBefore.id, content: journalBefore.content });
+    await app.disconnect();
+    await files.cleanup();
+  }
+});
+
 /** 64-bit FNV-1a lowercase hex digest (matches `brulion_text::fnv1a64_hex`). */
 function fnv1a64Hex(text) {
   let hash = 0xcbf29ce484222325n;

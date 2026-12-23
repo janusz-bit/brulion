@@ -405,7 +405,7 @@ the journal for today and to the day's page for any other day.
 
 ### What is typed is never dropped
 
-A block's text is saved when the caret leaves it (`editor.command` `updateBlock`). Three things used
+A block's text is saved when the caret leaves it (`editor.command` `updateBlock`). Four things used
 to take typed text away without a word, and no longer do:
 
 * **The editor going away without a blur.** A shortcut to another view (Ctrl+, Ctrl+J, Ctrl+W,
@@ -422,15 +422,17 @@ to take typed text away without a word, and no longer do:
   typed was changed meanwhile: the shell leaves it as it is and puts what was typed into a new
   block after its subtree — the same kind of block, a task an open one — and names it in the
   result (`draftKeptAs`); the window says so in a toast and, unless the editor was being left,
-  goes on editing that block. An editor that stays open after a save (a Vim key, a lock) still
-  holds a task as it was typed ("TODO kup"), while the block shows "kup": such a text, sent again
-  or typed on from, is taken for what the block reads, marker included
-  (`PageEditorSession::body_with_typed`), not for a change made meanwhile. A block removed under
+  goes on editing that block. An editor that stays open after a save (a Vim key, a lock, Home)
+  still holds a task as it was typed ("TODO kup"), while the block shows "kup": such a text, sent
+  again or typed on from, is taken for what the block reads, marker included
+  (`PageEditorSession::put_typed`), not for a change made meanwhile. A block removed under
   the typing (it has left the page, and no command of the outliner was running): what was typed is
   added as a new block after the nearest block before it that is still there, with a toast, and
   the typing goes on in it.
 * **Android making the window anew** (the navigation mode, a new system palette) with the caret still
   in the block: the plugin has the old page send it (docs/ANDROID.md "A window made anew").
+* **Android ending an app left with Home**, or for another app, with the caret still in the field
+  ("Left with Home" below).
 
 The other open fields of a page (`useTypedField`, `web/src/shell/typedField.ts`) keep what is typed
 together with what they showed when the typing began, and as long as nothing is typed there is no
@@ -455,11 +457,46 @@ the page, never the text (`useSayNotSaved`).
   over it.
 * **The Source editors** (a page, a journal day, the properties as YAML) send the text the draft was
   made from ("Writing a whole note") and merge an outside change into it.
-  The YAML is also saved when its editor goes away without "Apply"; Escape and "Revert" drop it. A locked note shows neither its
-  properties nor their editor.
+  The YAML is also saved when its editor goes away without "Apply"; Escape and "Revert" drop it. A
+  locked note shows neither its properties nor their editor.
 
-Not covered: text typed since the last blur when the app's process ends (a crash, a kill) —
-docs/TAURI.md "When the page's process ends".
+**Left with Home.** On Android the page saves what is typed as soon as it is hidden
+(`visibilitychange` in `AndroidPlatformBridge`, `saveOpenFields` in `web/src/shell/draftFlush.ts`):
+a block, the "add a block" row, a property's value, name and YAML, a table cell, the title, a cell of
+a base, and the Source editors before their autosave. It is the request made when the app quits
+(`flushActiveEdits`), with one difference: every field stays open (`keepOpen`).
+
+* The field keeps its text, its caret and a composition, also when the note reads the text another
+  way ("TODO kup mleko" is a task that reads "kup mleko"): the block shows that once it is left.
+  A property keeps the field of the type it was typed as ("2026-12-25" of "2026-12-25 late" is a
+  date for the note), and a base, a filtered or a sorted table keeps its rows as they are, until the
+  field is left.
+* The text is written once. What is typed next is made from the text saved, and Home again or a blur
+  with nothing more typed sends nothing. The "add a block" row stands for the block it became, which
+  is not listed beside it: typed on, the row changes that block; emptied, it takes it away; moved in
+  or out, it is that block made anew.
+* The next save of a block replaces the one before it with its markers: `baseText` is then the text as
+  it was typed ("- [ ] kup"), which the shell remembers for the block (`PageEditorSession::put_typed`),
+  so a list marker is not there twice and a task mark deleted in the editor is deleted in the note.
+  Typing kept beside a block changed meanwhile goes on in that new block, while the editor stays
+  where it is.
+* **A half-typed name of a property renames it**, as a blur does. The value a next name gets is the
+  one the property had when the renaming began: names with a type of their own on the way ("alias" of
+  "alias street", "tags") make a list of it only while they last. A value another program wrote
+  meanwhile is taken instead.
+* **A half-typed title renames the file**, as a blur does. The title is the file's name and there is
+  no other place in the note to keep it; the field stays, and the next rename starts from the new
+  name. An emptied title renames nothing.
+* A text that cannot be saved as it is (an unfinished YAML, a number that is not one, a name the note
+  has already) stays in its field without a message; leaving the field says why, as always. After a
+  save that failed the text is a draft again.
+* Escape and "Revert" go back to what was saved then.
+* With App Lock's "lock in the background" the text is sent before the lock is asked for.
+
+Not covered: what was typed since the last blur or Home when the app's process ends in front of the
+user (a crash, a kill; "When the page's process ends"), and what is no text of a note yet: a tag, link
+or list item in the field of a list before Enter, and a form with a button of its own (a new
+property, a comment).
 
 ### Encrypted notes lock on time
 
@@ -1592,11 +1629,15 @@ the previous one left:
 10. **Font size and zoom**: with `font_scale 1.15` the root font size is 18.4 px in each of 12 cold
    starts and with the keyboard up; "UI & editor zoom" at 110 % makes it 20.24 px, also with the
    keyboard, in both themes and after `am force-stop`.
-11. **Private device state & adoption**: opening a shared-storage notebook seeded with legacy
+11. **Home with a field open**: a text typed into the "add a block" row is in the day's file, read
+   through adb, once the app is in the background; back in the app the row has the focus, the text and
+   the caret it had, and the job log says which of `blur`, `focusout` and `visibilitychange` came. It
+   is typed on, and after Home and `am kill` the next start shows the text once.
+12. **Private device state & adoption**: opening a shared-storage notebook seeded with legacy
    `<notebook>/.brulion/state` (Polish version history and `store.json`) adopts it into private
    `<app data>/vaults/<id>`, removes `.brulion/state`, keeps new history and App Lock out of the
    synced folder, and preserves both across `am force-stop` and relaunch.
-12. **Index cache on background & cold start**: seeds 220 Polish notes (above the 200-note cache
+13. **Index cache on background & cold start**: seeds 220 Polish notes (above the 200-note cache
    threshold) into a shared-storage notebook before a cold start, reads the start's `startup:
    index:` line (`cache absent`, from logcat or `diag_get_logs` through the WebView), sends the app
    to the background (`input keyevent KEYCODE_HOME`) so `WindowEvent::Suspended` saves
@@ -1607,7 +1648,7 @@ the previous one left:
    `KEYCODE_HOME` verify that `WindowEvent::Suspended` rewrites `index-cache.bin` immediately
    (without waiting for the 10-minute periodic dirty timer) and the next cold start still parses
    0 notes.
-13. **Mobile QA surface & pairwise option sweep**: seeds a kitchen-sink Polish/EN/DE QA vault
+14. **Mobile QA surface & pairwise option sweep**: seeds a kitchen-sink Polish/EN/DE QA vault
     (`tests/android/lib/qa-vault.mjs`), sweeps every reachable mobile destination, all 20 Android
     Settings sections, mobile chrome surfaces/overlays, and the 9-profile 2-way pairwise option
     matrix (`theme × language × density × borderlessSheet × editorMode × viewport`) via
