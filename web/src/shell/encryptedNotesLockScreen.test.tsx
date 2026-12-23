@@ -27,7 +27,7 @@ import { PageView } from '@/views/PageView';
 import { AppShell } from './AppShell';
 import { ChatSidePane } from './ChatSidePane';
 import { CommentsPanel } from './CommentsPanel';
-import { FLUSH_ACTIVE_EDIT_EVENT } from './draftFlush';
+import { FLUSH_ACTIVE_EDIT_EVENT, flushActiveEdits } from './draftFlush';
 import { clearLinkPreviewCache, LinkHoverPreview } from './LinkHoverPreview';
 import { TemplatePickerModal } from './TemplatePickerModal';
 import { useSayNotSaved } from './typedField';
@@ -633,9 +633,12 @@ describe('a block or a new one that is not saved when the note locks', () => {
   });
 });
 
+/** When a window hears of the lock its own request ran into. (The browser's shell: within it.) */
+const LOCK_TOLD = ['within the request', 'before the answer', 'after the answer'] as const;
+
 /**
  * The paste is the first request after the time was over: the shell saves it with the key kept for
- * that, answers without its text, and the lock is told before the answer or right after it.
+ * that, and answers without its text.
  */
 describe('a paste that finds the time over', () => {
   const LIST = '- żółw\n- gęś';
@@ -664,11 +667,11 @@ describe('a paste that finds the time over', () => {
   };
   const cases = (['a block', 'the row'] as const).flatMap((place) =>
     [false, true].flatMap((html) =>
-      ['before', 'after'].map((order) => ({ place, order, clip: html ? 'HTML' : 'plain', html })),
+      LOCK_TOLD.map((order) => ({ place, order, clip: html ? 'HTML' : 'plain', html })),
     ),
   );
 
-  it.each(cases)('$place, $clip, told $order the answer: saved once', async (paste) => {
+  it.each(cases)('$place, $clip, the lock told $order: saved once', async (paste) => {
     await show(
       <>
         <Watcher />
@@ -676,11 +679,14 @@ describe('a paste that finds the time over', () => {
       </>,
     );
     await openNote();
-    shell.answers.set('editor.pasteHtml', () => ({
-      outcome: 'converted',
-      markdown: LIST,
-      droppedImages: 0,
-    }));
+    // The computer slept: no timer ran, and the paste itself finds the time over.
+    const sleep = () => {
+      if (paste.order === 'within the request') vi.setSystemTime(Date.now() + 6 * MINUTE);
+    };
+    shell.answers.set('editor.pasteHtml', () => {
+      sleep();
+      return { outcome: 'converted', markdown: LIST, droppedImages: 0 };
+    });
     // (Only the lock is told of here; the mock would read the page back as an open one.)
     shell.hold('page.read');
     const input = await field[paste.place]();
@@ -692,19 +698,22 @@ describe('a paste that finds the time over', () => {
     const lock = () => shell.emit({ type: 'encryption.locked', timeOver: true });
     let answer = () => {};
     shell.answers.set('editor.command', () => {
-      if (paste.order === 'before') lock();
+      if (paste.order === 'before the answer') lock();
       return new Promise((resolve) => {
         answer = () =>
           resolve({ pageId: NOTE, mode: 'outline', blocks: [], source: '', locked: true });
       });
     });
+    flushed.mockClear();
+    if (!paste.html) sleep();
     fireEvent.paste(input, clipboard(paste.html));
     await pass(5);
+    expect(flushed).toHaveBeenCalledTimes(paste.order === 'after the answer' ? 0 : 1);
     expect(sent()).toHaveLength(1);
     // The lock waits for the paste: its text is still there.
     expect(pageText()).toContain(NOTE_PHRASE);
     await run(() => answer());
-    if (paste.order === 'after') await run(lock);
+    if (paste.order === 'after the answer') await run(lock);
     await pass(5000);
     expect(pageText()).not.toContain(NOTE_PHRASE);
     expect(sent()).toEqual([
@@ -719,21 +728,26 @@ describe('a paste that finds the time over', () => {
 });
 
 /**
- * A key that saves the typed text and then changes the note is the first request after the time was
- * over: the shell saves the text, and answers without it.
+ * What saves the typed text (a key that then changes the note, the caret leaving the block, a quit)
+ * is the first request after the time was over: the shell saves the text, and answers without it.
  */
-describe('a key that finds the time over', () => {
+describe('a save of typed text that finds the time over', () => {
   const steps = {
     // (After "głowa".)
-    Enter: { key: 'Enter', caret: 5 },
-    'Backspace at the start': { key: 'Backspace', caret: 0 },
-    Tab: { key: 'Tab', caret: 5 },
+    Enter: { caret: 5, save: (el: Element) => fireEvent.keyDown(el, { key: 'Enter' }) },
+    'Backspace at the start': {
+      caret: 0,
+      save: (el: Element) => fireEvent.keyDown(el, { key: 'Backspace' }),
+    },
+    Tab: { caret: 5, save: (el: Element) => fireEvent.keyDown(el, { key: 'Tab' }) },
+    'leaving the block': { caret: 5, save: (el: Element) => fireEvent.blur(el) },
+    'a quit': { caret: 5, save: () => flushActiveEdits() },
   };
   const cases = (Object.keys(steps) as Array<keyof typeof steps>).flatMap((step) =>
-    (['before', 'after'] as const).map((order) => ({ step, order })),
+    LOCK_TOLD.map((order) => ({ step, order })),
   );
 
-  it.each(cases)('$step, told $order the answer: the text is saved once', async (typed) => {
+  it.each(cases)('$step, the lock told $order: the text is saved once', async (typed) => {
     await show(
       <>
         <Watcher />
@@ -752,7 +766,7 @@ describe('a key that finds the time over', () => {
       return field;
     };
     const input = await type();
-    const { key, caret } = steps[typed.step];
+    const { caret, save: saveBy } = steps[typed.step];
     input.setSelectionRange(caret, caret);
     shell.calls.length = 0;
     const sent = () =>
@@ -762,7 +776,7 @@ describe('a key that finds the time over', () => {
     const lock = () => shell.emit({ type: 'encryption.locked', timeOver: true });
     const answers: Array<() => void> = [];
     shell.answers.set('editor.command', () => {
-      if (typed.order === 'before' && answers.length === 0) lock();
+      if (typed.order === 'before the answer' && answers.length === 0) lock();
       return new Promise((resolve) => {
         answers.push(() =>
           resolve({ pageId: NOTE, mode: 'outline', blocks: [], source: '', locked: true }),
@@ -770,12 +784,19 @@ describe('a key that finds the time over', () => {
       });
     });
     const answerAll = () => run(() => answers.splice(0).forEach((answer) => answer()));
-    fireEvent.keyDown(input, { key });
+    flushed.mockClear();
+    const isWithin = typed.order === 'within the request';
+    // (The computer slept: no timer ran, and the request itself finds the time over.)
+    if (isWithin) vi.setSystemTime(Date.now() + 6 * MINUTE);
+    saveBy(input);
+    // (A quit is a flush of its own.)
+    const flushes = (isWithin ? 1 : 0) + (typed.step === 'a quit' ? 1 : 0);
+    expect(flushed).toHaveBeenCalledTimes(flushes);
     await pass(5);
     // The lock waits for the save: the note is still there.
     expect(pageText()).toContain(NOTE_PHRASE);
     await answerAll();
-    if (typed.order === 'after') await run(lock);
+    if (typed.order === 'after the answer') await run(lock);
     await answerAll();
     await pass(5000);
     expect(pageText()).not.toContain(NOTE_PHRASE);
