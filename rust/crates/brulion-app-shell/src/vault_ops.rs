@@ -23,8 +23,8 @@ use jiff::tz::TimeZone;
 use crate::editor::PageEditorSession;
 use crate::lifecycle::VaultStatsCache;
 use crate::protocol::{
-    BacklinkItem, NoteMode, PageBacklinksResult, PageDetail, PageProperty, RpcError,
-    SystemFolderKind, TreeFolder, TreeListResult, TreePageRef, UiLanguage,
+    BacklinkItem, NoteMode, PageBacklinksResult, PageDetail, PageProperty, PageSetPropertyParams,
+    RpcError, SystemFolderKind, TreeFolder, TreeListResult, TreePageRef, UiLanguage,
 };
 use crate::security::note_display_title;
 
@@ -649,6 +649,57 @@ pub fn page_properties_of(content: &str) -> Vec<PageProperty> {
             }
         })
         .collect()
+}
+
+/// The value of property `key` in Markdown `content`, as [`page_properties_of`] shows it.
+fn property_text(content: &str, key: &str) -> Option<String> {
+    let existing = read_page_properties(content);
+    existing
+        .find(PropertySource::Yaml, key)
+        .or_else(|| existing.find(PropertySource::Logseq, key))
+        .map(|p| p.text.clone())
+}
+
+/// Refuses a change of property `key` that was made from the value `base` when the note holds
+/// another one by now: neither is put over the other. A value that already is the `wanted` one
+/// (for a deletion: a property already gone) is no conflict.
+pub fn check_property_base(
+    page_id: &str,
+    content: &str,
+    key: &str,
+    base: Option<&str>,
+    wanted: Option<&str>,
+) -> Result<(), RpcError> {
+    let Some(base) = base else {
+        return Ok(());
+    };
+    let key = key.trim();
+    let current = property_text(content, key);
+    if current.as_deref() == Some(base) || current.as_deref() == wanted {
+        return Ok(());
+    }
+    Err(RpcError::page_conflict(
+        page_id,
+        content,
+        format!("The property '{key}' was changed meanwhile"),
+    ))
+}
+
+/// Refuses `page.setProperty` when the note does not hold what the caller says it does.
+pub fn check_set_property(
+    page_id: &str,
+    content: &str,
+    params: &PageSetPropertyParams,
+) -> Result<(), RpcError> {
+    let key = params.key.trim();
+    if params.only_new && property_text(content, key).is_some() {
+        return Err(RpcError::new(
+            "exists",
+            format!("The note already has a property '{key}'"),
+        ));
+    }
+    let base = params.base_value.as_deref();
+    check_property_base(page_id, content, key, base, Some(&params.value))
 }
 
 /// Set or add one page property in Markdown `content`, returning `(updated_content, properties)`.

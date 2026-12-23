@@ -1114,9 +1114,25 @@
   flex-direction: column;
 }
 
+/* The dialog's own wrapper is a flex column too: with the header, the body and the footer as its
+   children the body scrolls and the footer ("Done") stays in the window, with any number of
+   blockers. A plain block between `.b-modal` and these would let the list push the footer out. */
+.task-deps {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.task-deps > .modal-header {
+  flex: none;
+}
+
 .task-deps__body {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
   gap: var(--brulion-space-3);
   padding: var(--brulion-space-4);
   overflow-y: auto;
@@ -1147,12 +1163,6 @@
   flex: none;
 }
 
-.task-deps__id--pending {
-  font-family: var(--brulion-font-ui);
-  font-size: var(--brulion-text-meta);
-  color: var(--brulion-fg-faint);
-}
-
 .task-deps__section-head {
   display: flex;
   align-items: center;
@@ -1173,8 +1183,9 @@
 }
 
 .task-deps__results {
-  max-height: 280px;
+  max-height: min(280px, 36vh);
   overflow-y: auto;
+  flex: none;
 }
 
 .task-deps__row {
@@ -1249,6 +1260,7 @@
 }
 
 .task-deps__footer {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1258,6 +1270,7 @@
 }
 
 .task-deps__hint {
+  min-width: 0;
   font-family: var(--brulion-font-mono);
   font-size: var(--brulion-text-meta);
   color: var(--brulion-fg-faint);

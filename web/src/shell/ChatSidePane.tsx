@@ -27,6 +27,7 @@ import {
 } from '@/rpc';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { ChatMarkdownBody } from '@/shell/ChatMarkdownBody';
+import { enterSends } from '@/shell/composerEnter';
 import { isAiConfigConfigured, useAppStore } from '@/store/appStore';
 import {
   ChatChanges,
@@ -514,7 +515,7 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
                 // An IME composition owns its keys: Enter confirms the composed text (Chromium:
                 // `isComposing`; WebKit fires the confirming Enter with `keyCode` 229).
                 if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                if (e.key === 'Enter' && !e.shiftKey) {
+                if (enterSends(e)) {
                   e.preventDefault();
                   void handleSend();
                 }

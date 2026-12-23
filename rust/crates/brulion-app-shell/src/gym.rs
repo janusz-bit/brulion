@@ -16,6 +16,7 @@ use brulion_util::paths;
 use brulion_vault::{ChangeSource, Vault};
 
 use crate::editor::PageEditorSession;
+use crate::extensions_m9b::stored_extension_settings;
 use crate::gym_media::{CatalogPictures, collect_exercise_media, media_for};
 use crate::planning::PlanningContext;
 use crate::protocol::{
@@ -30,6 +31,29 @@ use crate::vault_ops::sync_vault_events;
 const LB_PER_KG: f64 = 2.204_622_621_8;
 const DEFAULT_REST_SECONDS: u32 = 120;
 
+/// The gym's unit and rest time: the extension's `unit` and `rest` settings on this device, which
+/// "Settings of Gym" and the Gym view write and the plugin reads with `brulion.setting`.
+struct GymSettings {
+    unit: GymUnit,
+    rest_seconds: u32,
+}
+
+/// A value that no longer fits reads as the default, as the plugin reads it.
+fn gym_settings(vault: &mut Vault) -> GymSettings {
+    let stored = stored_extension_settings(vault, "silownia");
+    let unit = match stored.get("unit").and_then(|v| v.as_str()) {
+        Some("lb") => GymUnit::Lb,
+        _ => GymUnit::Kg,
+    };
+    let rest_seconds = stored
+        .get("rest")
+        .and_then(|v| v.as_f64())
+        .map_or(DEFAULT_REST_SECONDS, |secs| {
+            secs.round().clamp(1.0, 86_400.0) as u32
+        });
+    GymSettings { unit, rest_seconds }
+}
+
 /// Build the complete `gym.summary` snapshot from daily notes (`#trening` / `#workout`, `#waga` /
 /// `#weight`) and workout plans (`#plan-treningowy` / `#workout-plan`).
 pub fn build_gym_summary(
@@ -39,7 +63,8 @@ pub fn build_gym_summary(
     today: Date,
     language: UiLanguage,
 ) -> GymSummaryResult {
-    let unit = params.unit.unwrap_or(GymUnit::Kg);
+    let settings = gym_settings(vault);
+    let unit = params.unit.unwrap_or(settings.unit);
     let weeks = params.weeks.unwrap_or(6).clamp(1, 26);
     let today_iso = iso_date(today);
     let mut catalog = builtin_catalog(language);
@@ -51,7 +76,14 @@ pub fn build_gym_summary(
     let muscle_map = collect_exercise_muscles(vault, index, &catalog);
 
     // 3. Collect all workouts across daily notes.
-    let all_workouts = collect_workouts(vault, index, unit, &weigh_ins, &muscle_map);
+    let all_workouts = collect_workouts(
+        vault,
+        index,
+        unit,
+        settings.rest_seconds,
+        &weigh_ins,
+        &muscle_map,
+    );
 
     let mut today_workouts: Vec<GymWorkoutDto> = all_workouts
         .iter()
@@ -67,7 +99,7 @@ pub fn build_gym_summary(
     let progress = compute_exercise_progress(&all_workouts);
 
     // 5. Workout plans (`#plan-treningowy` / `#workout-plan`) with auto-progressed weights.
-    let plans = collect_plans(vault, index, unit, &all_workouts);
+    let plans = collect_plans(vault, index, unit, settings.rest_seconds, &all_workouts);
 
     // 6. Weekly volume per muscle group over the last `weeks` weeks.
     let volume = compute_weekly_volume(&all_workouts, today, weeks);
@@ -103,6 +135,7 @@ pub fn build_gym_summary(
     GymSummaryResult {
         today: today_iso,
         unit,
+        rest_seconds: settings.rest_seconds,
         today_workouts,
         recent_workouts,
         plans,
@@ -149,7 +182,7 @@ pub fn log_gym_set(
         .filter(|s| !s.is_empty())
         .and_then(parse_iso_date)
         .unwrap_or(today);
-    let unit = params.unit.unwrap_or(GymUnit::Kg);
+    let unit = params.unit.unwrap_or_else(|| gym_settings(vault).unit);
     let now = Now::new(ctx.now_local, ctx.tz.clone());
     let locale = ctx.language.to_dates_locale();
 
@@ -305,7 +338,7 @@ pub fn start_gym_plan(
         .filter(|s| !s.is_empty())
         .and_then(parse_iso_date)
         .unwrap_or(today);
-    let unit = params.unit.unwrap_or(GymUnit::Kg);
+    let unit = params.unit.unwrap_or_else(|| gym_settings(vault).unit);
     let plan_norm = paths::normalize(params.plan_page_id.trim());
 
     let pre_summary = build_gym_summary(
@@ -466,7 +499,7 @@ pub fn log_gym_weight(
         .filter(|s| !s.is_empty())
         .and_then(parse_iso_date)
         .unwrap_or(today);
-    let unit = params.unit.unwrap_or(GymUnit::Kg);
+    let unit = params.unit.unwrap_or_else(|| gym_settings(vault).unit);
     let now = Now::new(ctx.now_local, ctx.tz.clone());
     let locale = ctx.language.to_dates_locale();
 
@@ -870,6 +903,7 @@ fn collect_workouts(
     vault: &mut Vault,
     index: &VaultIndex,
     unit: GymUnit,
+    default_rest_seconds: u32,
     weigh_ins: &[GymWeighInDto],
     muscle_map: &HashMap<String, Vec<String>>,
 ) -> Vec<GymWorkoutDto> {
@@ -895,7 +929,7 @@ fn collect_workouts(
             let base_indent = leading_indent(line);
             let title = clean_workout_title(line);
             let mut plan_name: Option<String> = None;
-            let mut rest_seconds = DEFAULT_REST_SECONDS;
+            let mut rest_seconds = default_rest_seconds;
             let mut exercises = Vec::new();
 
             let mut k = i + 1;
@@ -1463,6 +1497,7 @@ fn collect_plans(
     vault: &mut Vault,
     index: &VaultIndex,
     unit: GymUnit,
+    default_rest_seconds: u32,
     workouts: &[GymWorkoutDto],
 ) -> Vec<GymPlanDto> {
     let default_step = match unit {
@@ -1507,7 +1542,7 @@ fn collect_plans(
             note.title.clone()
         };
 
-        let mut rest_seconds = DEFAULT_REST_SECONDS;
+        let mut rest_seconds = default_rest_seconds;
         let mut exercises: Vec<GymPlanExerciseDto> = Vec::new();
         let lines: Vec<&str> = content.lines().collect();
         for (idx, raw) in lines.iter().enumerate() {
