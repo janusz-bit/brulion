@@ -78,6 +78,8 @@ on:
       - src-tauri/src/**
       - src-tauri/plugins/**
       - src-tauri/capabilities/**
+      - src-tauri/vendor/**
+      - scripts/vendor-wry.sh
       - scripts/mobile-qa-sweep.mjs
       - scripts/desktop-qa-sweep.mjs
       - tests/android/**
@@ -142,6 +144,8 @@ on:
       - src-tauri/src/**
       - src-tauri/plugins/**
       - src-tauri/capabilities/**
+      - src-tauri/vendor/**
+      - scripts/vendor-wry.sh
       - scripts/mobile-qa-sweep.mjs
       - scripts/desktop-qa-sweep.mjs
       - tests/android/**
@@ -219,6 +223,9 @@ jobs:
 
       - name: Frontend and native shell agree on commands, arguments and events (tst_ipc_parity.py)
         run: python3 tests/scripts/tst_ipc_parity.py
+
+      - name: The copy of wry is wry with our patch and nothing else (tst_vendor_wry.sh)
+        run: bash tests/scripts/tst_vendor_wry.sh
 
   android-unit:
     name: Android E2E helpers' unit tests (node --test)

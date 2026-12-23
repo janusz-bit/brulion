@@ -14,6 +14,8 @@ publish = false
 [workspace]
 resolver = "3"
 members = ["plugins/brulion-android"]
+# Other people's code (`[patch.crates-io]` below): not held to this workspace's lints.
+exclude = ["vendor"]
 
 [lib]
 # The `_lib` suffix keeps the library name distinct from the binary (cargo issue #8519).
@@ -172,6 +174,9 @@ tauri-plugin-fs = "2.7"
 
 [dev-dependencies]
 tempfile = "3"
+# `tests/wry_main_queue.rs` builds the queue of the copy of wry by itself, on any Unix.
+crossbeam-channel = "0.5"
+libc = "0.2"
 # The mock runtime: the control socket's tests run a real server against an app without a window.
 tauri = { version = "2.12", features = ["test"] }
 # Config tests replay tauri-plugin-http's URL-scope matching (same crate versions).
@@ -192,6 +197,11 @@ default_union_representation = "warn"
 
 [lints]
 workspace = true
+
+# wry with one change: sending to Android's main thread never waits (docs/ANDROID.md "The copy of
+# wry"). Written and checked by scripts/vendor-wry.sh.
+[patch.crates-io]
+wry = { path = "vendor/wry" }
 
 [profile.release]
 # ThinLTO with `codegen-units = 1`, `opt-level = "s"`, `strip = true`, and `--icf=safe` matches
