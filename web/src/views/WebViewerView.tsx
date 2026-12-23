@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, BookmarkPlus, ExternalLink, Globe, RotateCw } from 'lucide-react';
+import { AlertCircle, ArrowLeft, ArrowRight, BookmarkPlus, ExternalLink, Globe, RotateCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
@@ -6,21 +6,33 @@ import { normalizeRpcError, openExternalUrl } from '@/rpc';
 import { createNewPage } from '@/rpc/createNewPage';
 import { useAppStore } from '@/store/appStore';
 
-export function normalizeWebViewerUrl(raw: string): string {
+export type WebViewerUrlCheck =
+  | { ok: true; url: string }
+  | { ok: false; reason: 'empty' | 'scheme' | 'invalid' };
+
+export function inspectWebViewerUrl(raw: string): WebViewerUrlCheck {
   const trimmed = raw.trim();
-  if (!trimmed) return '';
+  if (!trimmed) return { ok: false, reason: 'empty' };
   const hasExplicitScheme =
     /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) && !/^[a-zA-Z0-9.-]+:\d+(?:\/|$)/.test(trimmed);
   const candidate = hasExplicitScheme ? trimmed : `https://${trimmed}`;
   try {
     const parsed = new URL(candidate);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return '';
+      return { ok: false, reason: 'scheme' };
     }
-    return parsed.toString();
+    return { ok: true, url: parsed.toString() };
   } catch {
-    return '';
+    if (hasExplicitScheme && !/^https?:/i.test(trimmed)) {
+      return { ok: false, reason: 'scheme' };
+    }
+    return { ok: false, reason: 'invalid' };
   }
+}
+
+export function normalizeWebViewerUrl(raw: string): string {
+  const checked = inspectWebViewerUrl(raw);
+  return checked.ok ? checked.url : '';
 }
 
 function escapeYamlDoubleQuoted(value: string): string {
@@ -39,30 +51,48 @@ export function WebViewerView() {
   const activeTabId = useAppStore((s) => s.activeTabId);
 
   const rawInitialUrl = tabs.find((tb) => tb.id === activeTabId)?.target.url ?? '';
-  const initialUrl = normalizeWebViewerUrl(rawInitialUrl);
-  const [inputUrl, setInputUrl] = useState(initialUrl);
+  const initialCheck = inspectWebViewerUrl(rawInitialUrl);
+  const initialUrl = initialCheck.ok ? initialCheck.url : '';
+  const initialErrorReason =
+    !initialCheck.ok && initialCheck.reason !== 'empty' ? initialCheck.reason : null;
+  const [inputUrl, setInputUrl] = useState(initialUrl || rawInitialUrl.trim());
   const [history, setHistory] = useState<string[]>(initialUrl ? [initialUrl] : []);
   const [historyIdx, setHistoryIdx] = useState(initialUrl ? 0 : -1);
+  const [urlErrorReason, setUrlErrorReason] = useState<'scheme' | 'invalid' | null>(
+    initialErrorReason,
+  );
   const [reloadKey, setReloadKey] = useState(0);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    setInputUrl(initialUrl);
+    setInputUrl(initialUrl || rawInitialUrl.trim());
     setHistory(initialUrl ? [initialUrl] : []);
     setHistoryIdx(initialUrl ? 0 : -1);
-  }, [initialUrl]);
+    setUrlErrorReason(initialErrorReason);
+  }, [initialUrl, initialErrorReason, rawInitialUrl]);
 
   const currentUrl = historyIdx >= 0 ? (history[historyIdx] ?? '') : '';
 
   const navigateUrl = (raw: string) => {
-    const next = normalizeWebViewerUrl(raw);
-    if (!next) return;
+    const checked = inspectWebViewerUrl(raw);
+    if (!checked.ok) {
+      setUrlErrorReason(checked.reason === 'empty' ? null : checked.reason);
+      return;
+    }
+    setUrlErrorReason(null);
     const trimmedHist = history.slice(0, historyIdx + 1);
-    trimmedHist.push(next);
+    trimmedHist.push(checked.url);
     setHistory(trimmedHist);
     setHistoryIdx(trimmedHist.length - 1);
-    setInputUrl(next);
+    setInputUrl(checked.url);
   };
+
+  const urlErrorText =
+    urlErrorReason === 'scheme'
+      ? t('webViewerUnsupportedScheme')
+      : urlErrorReason === 'invalid'
+        ? t('webViewerInvalidUrl')
+        : null;
 
   const handleSaveToVault = async () => {
     if (!client || !currentUrl) return;
@@ -105,6 +135,7 @@ export function WebViewerView() {
               const next = Math.max(0, historyIdx - 1);
               setHistoryIdx(next);
               setInputUrl(history[next] ?? '');
+              setUrlErrorReason(null);
             }}
           />
           <Button
@@ -116,6 +147,7 @@ export function WebViewerView() {
               const next = Math.min(history.length - 1, historyIdx + 1);
               setHistoryIdx(next);
               setInputUrl(history[next] ?? '');
+              setUrlErrorReason(null);
             }}
           />
           <Button
@@ -140,7 +172,12 @@ export function WebViewerView() {
             className="web-viewer-bar__input"
             placeholder="https://obsidian.md"
             value={inputUrl}
-            onChange={(e) => setInputUrl(e.target.value)}
+            aria-invalid={urlErrorText !== null || undefined}
+            aria-describedby={urlErrorText !== null ? 'web-viewer-error' : undefined}
+            onChange={(e) => {
+              setInputUrl(e.target.value);
+              if (urlErrorReason !== null) setUrlErrorReason(null);
+            }}
           />
           <Button type="submit" variant="secondary" size="sm">
             {t('webViewerGo')}
@@ -172,6 +209,18 @@ export function WebViewerView() {
           ) : null}
         </div>
       </header>
+
+      {urlErrorText ? (
+        <div
+          id="web-viewer-error"
+          className="web-viewer-error"
+          role="alert"
+          data-testid="web-viewer-error"
+        >
+          <AlertCircle size={15} style={{ flexShrink: 0 }} aria-hidden="true" />
+          <span>{urlErrorText}</span>
+        </div>
+      ) : null}
 
       <div className="web-viewer-stage">
         {currentUrl ? (

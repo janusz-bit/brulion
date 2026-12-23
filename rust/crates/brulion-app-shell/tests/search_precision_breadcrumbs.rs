@@ -226,3 +226,65 @@ fn search_nested_blocks_prepend_logseq_parent_breadcrumbs_across_bm25_fuzzy_and_
         root.results[0].snippet
     );
 }
+
+#[test]
+fn malformed_regex_in_search_returns_invalid_params_matching_replace() {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault");
+    fs.mkdir_p("/backups");
+    fs.write_file(
+        "/vault/Notatka.md",
+        "# Notatka\n- Żółw nad łąką — ąćęłńóśźż\n".as_bytes(),
+        None,
+    );
+    let mut shell = open_shell(&fs);
+
+    // 1. Regex toggle enabled with an unclosed character class returns INVALID_PARAMS with
+    //    the same "Invalid regular expression: …" wording as `replace.preview`.
+    let replace_err = shell
+        .handle_rpc(
+            "replace.preview",
+            json!({ "find": "[unclosed", "replace": "x", "regex": true }),
+        )
+        .expect_err("replace.preview should reject malformed regex");
+    let search_err = shell
+        .handle_rpc(
+            "search.query",
+            json!({ "query": "[unclosed", "regex": true }),
+        )
+        .expect_err("search.query with regex:true should reject malformed regex");
+    assert_eq!(search_err.code, replace_err.code);
+    assert!(
+        search_err
+            .message
+            .starts_with("Invalid regular expression: "),
+        "expected Replace-style error prefix, got: {}",
+        search_err.message
+    );
+
+    // 2. Inline `/…/` regex operator without the toggle also returns INVALID_PARAMS.
+    let inline_err = shell
+        .handle_rpc("search.query", json!({ "query": "/(unclosed/" }))
+        .expect_err("inline malformed /regex/ should reject");
+    assert_eq!(inline_err.code, replace_err.code);
+    assert!(
+        inline_err
+            .message
+            .starts_with("Invalid regular expression: "),
+        "expected Replace-style error prefix for inline regex, got: {}",
+        inline_err.message
+    );
+
+    // 3. Valid regex (with Polish diacritics) still matches normally.
+    let ok: SearchQueryResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "search.query",
+                json!({ "query": "(Żółw|łąką)", "regex": true }),
+            )
+            .expect("valid regex should succeed"),
+    )
+    .expect("SearchQueryResult");
+    assert_eq!(ok.results.len(), 1);
+    assert_eq!(ok.results[0].page_id, "Notatka.md");
+}

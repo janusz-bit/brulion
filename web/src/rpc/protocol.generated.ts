@@ -4318,11 +4318,13 @@ export interface TagEntry {
 
 export interface TagsBlocksParams {
   limit?: number;
+  offset?: number;
   tag: string;
 }
 
 export interface TagsBlocksResult {
   items: TagBlockPreviewDto[];
+  total: number;
 }
 
 export interface TagsListResult {

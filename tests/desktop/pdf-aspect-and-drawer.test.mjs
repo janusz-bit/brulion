@@ -55,6 +55,19 @@ test('the PDF tab draws a portrait page taller than wide', async () => {
   assert.equal((await app.state()).layoutHealth.overflow, false);
 });
 
+test('app open on a PDF opens the PDF viewer instead of editable page bytes', async () => {
+  const app = await session.app();
+  await seedLecture(app);
+  await app.control.call('navigate', { route: 'journal' });
+  await app.waitFor({ route: 'journal' });
+
+  const opened = await app.control.call('open', { ref: NAME });
+  assert.deepEqual(opened.route, { view: 'pdf', path: `zasoby/${NAME}` });
+  await app.waitFor({ route: { view: 'pdf' } });
+  assertPortrait(await pageBox(app, 1), 'app open page 1');
+  assert.equal(await app.exists({ text: '%PDF-' }), false);
+});
+
 test('the Attachments preview drawer draws the page in proportion, says its footer once and opens the PDF in a tab', async () => {
   const app = await session.app();
   await seedLecture(app);

@@ -1910,13 +1910,23 @@ impl AppShell {
 
         // 2. Existing page via VaultIndex link resolution (exact path, with/without `.md`,
         //    basename, path suffix, frontmatter aliases), exact case-insensitive note title, or
-        //    direct vault `.base` / `.canvas` file lookup.
+        //    direct vault `.base` / `.canvas` / attachment file lookup.
+        let (file_lookup_name, inline_pdf_page) = page_name
+            .rsplit_once('#')
+            .and_then(|(before, frag)| {
+                let lower = frag.trim().to_ascii_lowercase();
+                let rest = lower.strip_prefix("page=")?;
+                (!rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+                    .then(|| (before.trim(), format!("page={rest}")))
+            })
+            .map_or((page_name, None), |(before, page)| (before, Some(page)));
+
         let found_path = open
             .index
-            .resolve_link(page_name, "")
+            .resolve_link(file_lookup_name, "")
             .map(|p| p.to_string())
             .or_else(|| {
-                let target_lower = page_name.to_lowercase();
+                let target_lower = file_lookup_name.to_lowercase();
                 let mut matched: Option<String> = None;
                 open.index.for_each_note(|p, note| {
                     if matched.is_none() && note.title.to_lowercase() == target_lower {
@@ -1926,10 +1936,15 @@ impl AppShell {
                 matched
             })
             .or_else(|| {
-                let raw_file = page_name.split('#').next().unwrap_or(page_name).trim();
+                let raw_file = file_lookup_name
+                    .split('#')
+                    .next()
+                    .unwrap_or(file_lookup_name)
+                    .trim();
                 let norm = paths::normalize(raw_file);
                 let norm_lower = norm.to_ascii_lowercase();
-                if !(norm_lower.ends_with(".base") || norm_lower.ends_with(".canvas")) {
+                if norm_lower.is_empty() || norm_lower.ends_with(".md") || !norm_lower.contains('.')
+                {
                     return None;
                 }
                 let files = open.vault.files();
@@ -1966,16 +1981,56 @@ impl AppShell {
                         paths::page_title(&path).to_string()
                     }
                 });
+            let is_drawing = (path_lower.ends_with(".svg")
+                || path_lower.ends_with(".excalidraw")
+                || path_lower.ends_with(".excalidraw.md"))
+                && match read_drawing_scene(
+                    &mut open.vault,
+                    &DrawingReadParams { path: path.clone() },
+                ) {
+                    Ok(_) => true,
+                    Err(err) => {
+                        let code = err.code.as_str();
+                        if matches!(
+                            code,
+                            "not_a_drawing" | "drawing_too_large" | "invalid_params" | "not_found"
+                        ) {
+                            false
+                        } else {
+                            // `fix/unreadable-drawing` adds `"io_error"` here once `not_a_drawing`
+                            // is split out of it; unknown codes stay non-drawings for now.
+                            matches!(code, "drawing_damaged")
+                        }
+                    }
+                };
+            let view = if path_lower.ends_with(".pdf") {
+                "pdf"
+            } else if is_drawing {
+                "drawing"
+            } else if paths::is_markdown(&path)
+                || is_encrypted_note_path(&path)
+                || path_lower.ends_with(".base")
+                || path_lower.ends_with(".canvas")
+            {
+                "page"
+            } else {
+                "attachments"
+            };
+            let resolved_heading = if path_lower.ends_with(".pdf") {
+                explicit_heading.or(inline_pdf_page)
+            } else {
+                explicit_heading
+            };
             let journal_day = journal_date_from_path(&path, &dialect);
             let (final_line, final_block) = resolve_place_for(&path, &mut open.vault);
             return Ok(ResolvedOpenRef {
-                view: "page".to_string(),
+                view: view.to_string(),
                 path,
                 title,
                 date: journal_day.map(iso_date),
                 line: final_line,
                 block_id: final_block,
-                heading: explicit_heading,
+                heading: resolved_heading,
             });
         }
 
@@ -2575,7 +2630,7 @@ impl AppShell {
                         },
                         &p,
                         language,
-                    ),
+                    )?,
                 )
             }
             "tags.list" => {
@@ -4500,6 +4555,7 @@ impl AppShell {
                         &open.index,
                         &p.tag,
                         p.limit.unwrap_or(50),
+                        p.offset.unwrap_or(0),
                     ),
                 )
             }
