@@ -1,0 +1,12 @@
+Neu in 0.54.0:
+• Flashcard schedules are kept
+• Many fixes for lost text
+• Damaged drawings are not overwritten
+• A PIN no longer locks you out
+• Safer conflicts and replace
+• Fixes for gym, habits, extensions
+• Android: easier touch and typing
+• Right-click menus, formatted paste
+• macOS 13.3 or later is needed
+
+Vollständige Versionshinweise: https://github.com/janusz-bit/brulion/releases/tag/v0.54.0
