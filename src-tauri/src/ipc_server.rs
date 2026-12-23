@@ -2012,8 +2012,7 @@ struct PendingChatLive {
     deadline: Instant,
 }
 
-/// How long `chatWait` waits for a turn's end when the request names no time, and at most
-/// (as `brulion_app_chats::control`'s `DEFAULT_CHAT_WAIT_MS` and `MAX_CHAT_WAIT_MS`).
+/// How long `chatWait` waits for a turn's end when the request names no time, and at most.
 #[cfg(any(
     all(unix, not(any(target_os = "android", target_os = "ios"))),
     windows,
