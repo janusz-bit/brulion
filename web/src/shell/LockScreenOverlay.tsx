@@ -1,4 +1,14 @@
-import { AlertCircle, Clock, Eye, EyeOff, Fingerprint, Lock, ShieldCheck, Unlock } from 'lucide-react';
+import {
+  AlertCircle,
+  Clock,
+  Eye,
+  EyeOff,
+  Fingerprint,
+  Lock,
+  ShieldCheck,
+  Trash2,
+  Unlock,
+} from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Button, Chip } from '@/components';
 import { trapTab } from '@/components/Modal';
@@ -7,6 +17,7 @@ import { authenticateAndroidBiometric, isAndroidDeviceSecure } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { flushActiveEdits, settleWithin } from './draftFlush';
 import { useOverlay } from './overlayStack';
+import { useUnsavedSources } from './sourceSaves';
 
 type BiometricState =
   | 'idle'
@@ -48,6 +59,8 @@ export function LockScreenOverlay() {
   const platform = useAppStore((s) => s.platform);
   const settings = useAppStore((s) => s.settings);
   const unlockVault = useAppStore((s) => s.unlockVault);
+  // The app or the window was to close, and holds a text that cannot be saved.
+  const isAskedAboutText = useUnsavedSources((s) => s.asked !== null);
 
   const [passphrase, setPassphrase] = useState('');
   const [showPassphrase, setShowPassphrase] = useState(false);
@@ -440,6 +453,24 @@ export function LockScreenOverlay() {
             {t('lockUnlockButton')}
           </Button>
         </form>
+
+        {isAskedAboutText ? (
+          <div className="lock-form" role="alert" data-testid="lock-unsaved-text">
+            <div className="lock-form__cooldown">
+              <AlertCircle size={14} aria-hidden="true" />
+              <span>{t('lockUnsavedText')}</span>
+            </div>
+            <Button
+              type="button"
+              variant="danger"
+              icon={<Trash2 size={15} />}
+              data-testid="lock-unsaved-text-discard"
+              onClick={() => useUnsavedSources.getState().answer(true)}
+            >
+              {t('lockUnsavedTextDiscard')}
+            </Button>
+          </div>
+        ) : null}
 
         {lockStatus.hint ? (
           <p className="lock-card__hint voice-meta" data-testid="lock-custom-hint">

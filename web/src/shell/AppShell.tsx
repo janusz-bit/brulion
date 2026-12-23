@@ -51,6 +51,8 @@ import { MediaNowPlaying } from './MediaNowPlaying';
 import { ShellAiReportDialog } from './ShellAiReportDialog';
 import { ShellExtensionApproval } from './ShellExtensionApproval';
 import { ShellExtensionQuestion } from './ShellExtensionQuestion';
+import { UnsavedSourceQuestion } from './UnsavedSourceQuestion';
+import { useUnsavedSources } from './sourceSaves';
 import { ShellExtensionSettings } from './ShellExtensionSettings';
 import { ShellMacroDialog } from './ShellMacroDialog';
 import { ShellPwaBanner } from './ShellPwaBanner';
@@ -237,6 +239,7 @@ export function AppShell() {
   const notebookLuau = useAppStore((s) => luauExtensionsKey(s.extensions));
   const pushToast = useAppStore((s) => s.pushToast);
   const isLocked = useAppStore((s) => s.lockStatus.locked);
+  const unsavedSources = useUnsavedSources((s) => s.asked);
   const pinConfigured = useAppStore((s) => s.lockStatus.pinConfigured);
   const idleTimeoutMinutes = useAppStore((s) => s.lockStatus.idleTimeoutMinutes);
   const lockOnBackground = useAppStore((s) => s.lockStatus.lockOnBackground);
@@ -1337,8 +1340,9 @@ export function AppShell() {
                     onCloseSplitPane={closeSplitPane}
                     onPromoteSplitPane={() => {
                       const targetId = splitPage.id;
-                      closeSplitPane();
-                      void openPage(targetId);
+                      void closeSplitPane().then((closed) => {
+                        if (closed) void openPage(targetId);
+                      });
                     }}
                   />
                 </ViewErrorBoundary>
@@ -1539,6 +1543,12 @@ export function AppShell() {
       {/* The start screen and the first-run setup have nothing behind them to close to. */}
       {renderLazyModal('start', startScreenOpen, undefined, <StartView />)}
       {renderLazyModal('intro', introOpen, undefined, <IntroView />)}
+      {overlay(
+        'unsaved-source',
+        Boolean(unsavedSources),
+        () => useUnsavedSources.getState().answer(false),
+        <UnsavedSourceQuestion />,
+      )}
       {overlay(
         'quick-capture',
         quickCaptureOpen,

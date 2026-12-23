@@ -367,8 +367,13 @@ describe('a window that shows an encrypted note, locked with the app by another 
     expect(JSON.stringify(state().splitPage)).not.toContain(SECRET_PHRASE);
   });
 
-  it.each([false, true])('says that a block of the note itself is not saved (time over: %s)', async (over) => {
-    open(null);
+  it.each([
+    { kind: null, over: false },
+    { kind: null, over: true },
+    { kind: 'page', over: false },
+    { kind: 'page', over: true },
+  ] as const)('says that a block of the note itself is not saved (window: $kind, time over: $over)', async ({ kind, over }) => {
+    open(kind, SECRET);
     await waitFor(() => expect(state().ready).toBe(true));
     await act(async () => {
       await state().openPage(SECRET);
@@ -385,6 +390,7 @@ describe('a window that shows an encrypted note, locked with the app by another 
     await waitFor(() => expect(state().toasts.filter((toast) => toast.durationMs === 0)).toHaveLength(1));
     const [toast] = state().toasts.filter((item) => item.durationMs === 0);
     expect(toast!.message).toContain('page-secret');
+    expect(screen.getByText(toast!.message)).toBeVisible();
     expect(toast!.onAction).toBeUndefined();
     expect(JSON.stringify(state().toasts)).not.toContain('źdźbło');
     expect(document.body.innerHTML).not.toContain('źdźbło');

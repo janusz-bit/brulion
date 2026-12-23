@@ -21,7 +21,10 @@ and the `brulion-android` plugin).
 | `watch_start` | `{ root }` | `null`; starts recursive watcher, emits `brulion://fs-events` and refreshes `AppBackend` on genuine external edits (emitting `vault.changed` on `brulion:event`) |
 | `watch_stop` | `{ root }` | `null` (for one root the last `watch_start`/`watch_stop` call wins, even while a start is still running) |
 | `set_close_to_tray` | `{ enabled }` | `null` (desktop: closing the main window hides it to the tray; ignored without a tray; no-op on mobile) |
-| `quit_app` | – | `null` (exits the app at once; the answer to `brulion://quit-requested`) |
+| `quit_app` | – | `null` (the window has saved what is typed in it: the answer to `brulion://quit-requested`; the app exits once every window with notes has; nothing happens when another one held the quit) |
+| `quit_hold` | – | `null` (the other answer: the window asks the user about a text it could not save; the quit is off, the main window shown again if it was, the asking one in front) |
+| `quit_request` | – | `null` (quits as the tray's "Quit" does, `brulion://quit-requested` first: the user chose to go without that text; no-op on mobile) |
+| `window_hold` | – | `null` (a note's own window that was asked to close asks the user about a text it could not save: it stays until they answer; without this the shell closes it after 3 s, "When the page's process ends") |
 | `notebook_window_saved` | `{ id }` | `null` (a note's window has saved what is typed in it, as far as it could: its answer to `brulion://notebook-leaving`) |
 | `show_main_window` | – | `null` (shows, un-minimises and focuses the main window) |
 | `desktop_get_startup_theme` | – | `{ dark, themeMode, newLook, lightSurface, darkSurface, backgroundHex }`; returns the startup appearance resolved from `shell-state.json` before the notebook finishes opening (bypasses `StartupGate`) |
@@ -290,7 +293,10 @@ and the `brulion-android` plugin).
 * `brulion:sync-progress` — live file/byte synchronization progress `{ running, phase, done, total, path, bytesDone, changes, errors, elapsedMs }`.
 * `brulion://fs-events` — debounced (~300 ms) raw filesystem batches `{ root, events, rescan? }`.
 * `brulion://quit-requested` — emitted on desktop quit (no payload): flush pending edits, then call
-  `quit_app` (forced exit after 3 s grace period).
+  `quit_app` (forced exit after 3 s grace period), or `quit_hold` to ask the user first about a text
+  that could not be saved, and `quit_request` when they let go of it. The main window and the notes'
+  own windows each answer; the first `quit_hold` calls the quit off for all of them. A quit asked for
+  while one waits changes nothing: every window still gets to answer.
 * `brulion://notebook-leaving` — emitted before the open notebook is left `{ id }`: a note's window
   saves what is typed in it, then calls `notebook_window_saved` with the `id`, also when it could not
   save. The other notebook waits for the answers, at most 3 s (see
@@ -335,7 +341,7 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 | `journal.list` | Daily journal notes + today's state strip (overdue count, next alarm/reminder); today is listed before it has a note, as what it starts with |
 | `journal.capture` | `{ text }` → `{ kind, text, date, time, when, line, path }`: quick capture into today's journal, as `brulion-cli capture` and the remote control's `app capture --text` take a line down. The first date phrase of the line ("jutro o 18", "w piątek", "tomorrow at 9"; docs/SYNTAX.md §8, the UI's language) is taken out of the text and makes it a task: with a time a `⏰` reminder (`kind: "reminder"`), without one a `📅` due date (`"due"`); a line without a date is a plain block (`"note"`). Fails with `io_error` without writing if today's journal file exists and cannot be read, and appends via compare-and-swap (see "Writing a whole note"). The quick capture window's journal target calls it; a new page's text and the tray's note are never read for dates |
 | `journal.dayPage` | `{ date }` → `{ date, pageId, exists }`: where a day's note is (also under another name the journal folder accepts) or will be. Never writes — see "Days without a note" below |
-| `page.read` / `page.write` / `page.create` / `page.rename` / `page.delete` | Note CRUD with link-preserving rename and trash; `page.read` of a journal day without a note answers with what the day starts with, marked `unwritten`; `page.write` with `baseContent` writes only over that text, otherwise it fails with a `conflict` error carrying the note's current text (see "Writing a whole note") |
+| `page.read` / `page.write` / `page.create` / `page.rename` / `page.delete` | Note CRUD with link-preserving rename and trash; `page.read` of a journal day without a note answers with what the day starts with, marked `unwritten`; `page.write` with `baseContent` writes only over that text, otherwise it fails with a `conflict` error carrying the note's current text, and with `vaultPath` only while that notebook is open (`other_vault`; see "Writing a whole note") |
 | `page.append` / `page.unappend` | `{ pageId, text, separator: "blankLine" \| "line" }` → `{ page, created, undo }`: appends to the note as it is in the backend (read and written in one step), in the note's own line ending; a journal day without a note starts from its template and `created` says so; a note that cannot be read is never written. `page.unappend` takes the `undo` back and removes only that text, keeping what was typed since (see "Writing a whole note") |
 | `page.followLink` | The note a clicked `[[link]]` opens: the one it resolves to (path, relative path, base name, alias), otherwise a new empty page where the unresolved link points (`newPagesFolder`). A link to a day without a note opens that day and makes nothing — docs/SYNTAX.md §2 |
 | `page.backlinks` / `page.outline` / `page.richBlocks` | Incoming links, unlinked mentions, parsed Markdown headings, and live rich note blocks (calc, inline `{=}`, formula tables, Dataview queries, `bases`, `footnotes`, Mermaid SVG, charts, transclusions, and X post embeds `xEmbeds`) |
@@ -463,7 +469,48 @@ the page, never the text (`useSayNotSaved`).
 * **The Source editors** (a page, a journal day, the properties as YAML) send the text the draft was
   made from ("Writing a whole note") and merge an outside change into it.
   The YAML is also saved when its editor goes away without "Apply"; Escape and "Revert" drop it. A
-  locked note shows neither its properties nor their editor.
+  locked note shows neither its properties nor their editor. A page or a day that cannot be saved is
+  told and asked about ("A Source editor that cannot save", below).
+
+**A Source editor that cannot save.** The Source of a page (also in the split pane and in a window of
+its own) and of a journal day saves while it is typed in. A save that is refused (the file is gone or
+cannot be written, the disk is full, the note was locked meanwhile) leaves the text on the screen only
+(`web/src/shell/sourceSaves.ts`):
+
+* **It is told once for each reason** (the note was locked; it is unlocked, and now the disk is full)
+  and stays told, in a toast with "Try again", until a save succeeds or the text is what the note
+  reads again. Closing the toast is the user's own act; a save they ask for (Ctrl+S) that is refused
+  says it again. While the question below is open, that says it.
+* **It is tried again by the clock**, 5 s later and then after twice the time, up to a minute, however
+  much is typed meanwhile: a text that was refused always has a next try or a save on its way. Behind
+  the app lock nothing is tried or told.
+* **It goes into its own note only.** The text stays in the editor when its page is renamed or moved,
+  and is saved under the new name (a journal day is asked about before that). Each save names the
+  notebook the text was read in (`vaultPath`, "Writing a whole note"): a window that still holds a
+  text of the notebook another window closed is refused with `other_vault`, says so, and saves it
+  once that notebook is open again ("Each window has its notebook", below).
+* **Whoever takes the editor away asks first** (`leaveSources`): another page, view or tab, back and
+  forward, a new page, another view of the page or the setting turned off, the split pane, another
+  notebook, quitting, closing a note's window. The text is tried once more; when that fails too,
+  "Keep editing" stays with it and "Discard" goes without it. In the browser the tab asks with the
+  browser's own question. Nothing is asked when no save was refused, so leaving stays as quick as it was: a text
+  whose first try fails after its page was left is handed over in a toast with "Copy". So is one
+  whose split pane or day goes away by itself (a narrower window, focus mode, the file gone). Behind
+  the app lock the quit or the closing is held too, and the lock screen says that a text could not be
+  saved, naming no note: "Discard the text" goes without it, and the unlock tries it once more and
+  asks the question above. A text that gets saved while the question is open closes it, and the user
+  goes where they were going; only a quit does not go on by itself, as they may be at work in another
+  window by then. A deleted note takes its text with it. The journal shows its blocks, when the
+  setting was turned off, once the text is saved and no day is typed in.
+* **On macOS** "Quit Brulion" of the app menu (Cmd+Q) asks as the tray's "Quit" does: it is an item of
+  the app's own in the place of the system's (`app_menu` in `src-tauri/src/tray.rs`). "Quit" in the
+  Dock, and logging out or shutting down, end the app without asking: the system sends them as
+  `terminate:`, which the window library (tao 0.37) gives an app no way to hold. A text that was
+  refused is lost then.
+* **A composition is not cut** (an input method, a dead key, the word an Android keyboard is on;
+  `useComposition`). Saves go on during one, and an outside change is merged into the file as ever,
+  but neither the text nor the caret of the field is set before it ends. The Enter that ends a
+  composition in the page's title does not rename the page.
 
 **Left with Home.** On Android the page saves what is typed as soon as it is hidden
 (`visibilitychange` in `AndroidPlatformBridge`, `saveOpenFields` in `web/src/shell/draftFlush.ts`):
@@ -526,30 +573,27 @@ shell knows the notebook of each window (`src-tauri/src/notebook_windows.rs`):
   and `vault.openDocs` the shell emits `brulion://notebook-leaving` and waits for the notes' windows
   of the open notebook, at most 3 s. They save as when the app goes to the background
   (`saveOpenFields`): every field stays open, because the notebook may stay too. The main window saves
-  its own before it asks for another notebook (`saveOpenEditors`).
+  its own before it asks for another notebook (`leaveNotebook`), and asks the user about a Source text
+  that cannot be saved.
 * **Then a note's window closes**, and the main window says so in a toast. One with a text that could
   not be saved stays (`useNotebookOfWindow` in `PageWindowShell.tsx`): it names its notebook, offers
   to copy the text, and takes no more typing: the field gives up the keyboard, and has it back later.
   It hears nothing of the open notebook but the lock and the theme (`isAboutThisWindow` in
-  `appStore.ts`). A text
-  counts whether a field, a dialog or a message has it (`unsavedTexts`, `isNotSavedToast`). The text
-  of an encrypted note goes with its key: then the window closes, and the main one says that it was
-  lost. Once its notebook is open again the text is saved and the window goes on. A note of the same
-  name in the other notebook opens in a window of its own (`page_window_label`).
+  `appStore.ts`). A text counts whether a field, a dialog or a message has it (`unsavedTexts`,
+  `holdsNotSavedText`), and closing the window, or quitting, asks about it first. The text of an
+  encrypted note goes with its key: then the window closes, and the main one says that it was lost.
+  Once its notebook is open again the text is saved and the window goes on. A note of the same name in
+  the other notebook opens in a window of its own (`page_window_label`).
 * **A dialog whose text is in no note before its button is pressed** (the table editor, the writing
   assistant, a note made of a passage) says so with `useDialogText` (`web/src/shell/dialogText.ts`).
   It is out of the way while that notebook is not open, and is back with its text afterwards.
-* **What the main window could not save** (a block, a title, a property, a table cell, the Source of a
-  page or of a journal day) is handed over in a toast with "Copy" once the other notebook is open, and
-  goes into no note there. The text of an encrypted note is not: it goes with its key, as when the app
-  is locked.
+* **What the main window could not save** (a block, a title, a property, a table cell, a Source text
+  typed while the other notebook was opening) is handed over in a toast with "Copy" once that one is
+  open, and goes into no note there. The text of an encrypted note is not: it goes with its key, as
+  when the app is locked.
 * **Quick capture** puts all of one entry into one notebook. When another is opened between two of its
   calls it stops, says so and keeps the text. Several tasks are saved one by one: those saved before
   that stay in the first notebook.
-
-Not covered: closing a window that keeps such a text, or quitting, does not ask about it first. The
-window says that the text is not saved, and has "Copy". It leaves `brulion://quit-requested` to the
-main window, whose text can still be saved.
 
 ### Encrypted notes lock on time
 
@@ -634,9 +678,8 @@ and the desktop passes it on at once (`AppBackend::dispatch`).
   field hearing of it, and the field is told that it was left once the app is open (`withoutBlur`,
   `tellLeft` in `LockScreenOverlay.tsx`). An encrypted note is the exception: its key and its text
   leave every window with the lock (`encryption.locked` comes with `lock.changed`), and what was typed
-  into a block of it and not saved yet goes with them. The main window says so in a toast ("What is
-  typed is never dropped"); a page's own window has none. The Source editor's text waits, unseen, for
-  the note's unlock, as after any lock.
+  into a block of it and not saved yet goes with them. The window says so in a toast ("What is typed
+  is never dropped"). The Source editor's text waits, unseen, for the note's unlock, as after any lock.
 * **Quick capture** made behind the lock is told so by the shell (`&locked=1` in its address,
   `open_quick_capture_window`) and has no field before its lock screen, so that a PIN typed at once is
   in no text. What is typed while the notebook loads, after the unlock too, is stored as the draft and
@@ -662,6 +705,10 @@ writes are guarded like block edits are (`baseText`, above):
   and write in one step of the backend), but for an encrypted note that is locked: `note_locked`
   ("Encrypted notes lock on time", "The last saves"). The web client's `RpcCallError` keeps the payload
   (`error.conflict`, `rpcConflictOf`).
+* **The notebook** — notes of two notebooks can have the same `pageId` (every one has today's
+  journal). `page.write`'s optional `vaultPath` is the notebook the note was read from, as a
+  `PageDetail` gives it: while another one is open nothing is written and the call fails with code
+  `other_vault`, before any `conflict`. The Source editors send it with every save.
 * **Appending** — `page.append` reads the note and writes it back with the text added, in one
   step under the backend's lock: nothing typed in the meantime is lost and no stale copy from
   the window is involved. Trailing blank lines go; `separator: "blankLine"` puts a blank line
@@ -1123,6 +1170,12 @@ shows its own error page; on Android the system ends the app together with its W
 and the next start is a fresh one. `tests/desktop/recovery.test.mjs` ends the page's process of
 the real app and checks all of the above on Linux.
 
+A note's own window is not loaded again, but it can be closed. Its page listens for the closing, to
+save what is typed first, so Tauri leaves the window to it; a page that has died or hangs would keep
+the window for as long as the app runs. The shell therefore closes it after 3 s (`close_after_grace` in
+`src-tauri/src/tray.rs`, on every desktop system), unless the page closed it or called `window_hold`
+because it asks the user.
+
 A request of the remote control for the window that arrives while the page loads — at the start
 of the app, or after a reload — is lost and answered `timeout` when its time is up. `state` asks
 the page only briefly and answers without `window` meanwhile: wait for `window` before asking
@@ -1387,6 +1440,14 @@ Each file starts the app with a new profile and notebook and stops it at its end
   the text is in its own file and the window is gone; the same when `command open-docs` opens the
   documentation; one that could not be saved stays, takes no more keys, and is saved when its notebook
   is open again; both files are read from the disk (Linux).
+- `source-not-saved.test.mjs` — a note and a journal day in Source mode whose file cannot be written
+  (a folder stands in its place): told once, asked about before another view, the outline and the
+  end of the app, saved once the file can be written, let go of with "Odrzuć"; a note's own window
+  saves what is typed before Ctrl+W closes it, and stays when it cannot; a text of that window goes
+  into no note of the same name when the main window opens another notebook; that window closes though
+  the process that draws it has ended; an app asked to quit twice in a row asks too, and stays when the
+  text gets saved meanwhile; a locked app asked to quit stays with such a text and asks after the PIN
+  (those with a note's own window or the lock on Linux, X11 keys).
 - `typing-is-saved.test.mjs` — what is typed reaches the file when the view is closed with the
   caret still in the block: by a shortcut (Ctrl+,), from outside (the remote control's
   `navigate`, as a tray action does), and for the "Dodaj blok…" row.

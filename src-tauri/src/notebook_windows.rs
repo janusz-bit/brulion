@@ -42,6 +42,9 @@ pub(crate) const COMMANDS_ABOUT_THE_APP: &[&str] = &[
     "rpc",
     "notebook_window_saved",
     "quit_app",
+    "quit_hold",
+    "quit_request",
+    "window_hold",
     "show_main_window",
     "desktop_get_startup_theme",
     "desktop_mark_first_paint",
@@ -634,10 +637,13 @@ mod tests {
                 .manage(crate::watch::Watchers::default())
                 .manage(crate::automation::AutomationRuntime::default())
                 .manage(Mutex::new(backend))
+                .manage(crate::tray::CloseToTray::default())
                 .manage(windows)
                 .invoke_handler(notebook_bound_handler(tauri::generate_handler![
                     crate::commands::rpc,
                     crate::commands::backup_reveal_file,
+                    crate::tray::quit_hold,
+                    crate::tray::window_hold,
                     notebook_window_saved,
                 ]))
                 .build(mock_context(tauri::test::noop_assets()))
@@ -703,6 +709,10 @@ mod tests {
         let refused = invoke(&note, "backup_reveal_file", json!({})).unwrap_err();
         assert_eq!(refused["code"], "other_vault");
         invoke(&note, "notebook_window_saved", json!({ "id": 1 })).unwrap();
+        // (It may keep a text that is not saved, which it asks about before it goes.)
+        for command in ["window_hold", "quit_hold"] {
+            invoke(&note, command, json!({})).unwrap();
+        }
 
         // (In its own notebook the command itself answers: there is no backup of that name.)
         windows.bind(NOTE_WINDOW, Some(&notebooks.root("Pierwszy")));

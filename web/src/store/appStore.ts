@@ -7,7 +7,13 @@ import { createNewPage as createNewPageRpc } from '@/rpc/createNewPage';
 import { createLatestWins, type LatestTicket } from '@/utils/latestWins';
 import { findVaultAttachment } from '@/shell/assetUrls';
 import { sentIsSaved } from '@/shell/androidRetire';
-import { flushActiveEdits, saveOpenFields, settleWithin } from '@/shell/draftFlush';
+import {
+  flushActiveEdits,
+  holdsNotSavedText,
+  saveOpenFields,
+  settleWithin,
+  unsavedTexts,
+} from '@/shell/draftFlush';
 import {
   allocateDrawingDraftId,
   clearAllSessionDrafts,
@@ -21,6 +27,13 @@ import {
   renamePageDrafts,
 } from '@/shell/sessionDrafts';
 import { encryptedTextOnScreen } from '@/shell/encryptedTextOnScreen';
+import {
+  askAboutText,
+  dropSources,
+  leaveSources,
+  useUnsavedSources,
+  type SourceEditor,
+} from '@/shell/sourceSaves';
 import { slugifyHeading } from '@/shell/OfmBlocks';
 import {
   canonicalExtensionId,
@@ -997,6 +1010,8 @@ export interface AppState {
   windowTie: WindowTie;
   /** A note's window whose notebook is not the open one: the shell answers nothing about it. */
   notebookIsAway: boolean;
+  /** Such a window was told to go without the text only it holds (`mayLeaveWindow`). */
+  keptTextIsLetGo: boolean;
   ready: boolean;
   loading: boolean;
   error: string | null;
@@ -1268,9 +1283,9 @@ export interface AppState {
   pendingInlineEncrypt: { pageId: string; text: string } | null;
   pendingJumpLine: { pageId: string; line: number } | null;
   /**
-   * The last rename of a page: its id before and after (a page's id is its path). A view showing
-   * the page under its old id keeps what the user does in it — the caret, a block being typed —
-   * when the id it is handed next is this one's `to`.
+   * The last rename or move of a page: its id before and after (a page's id is its path). A view
+   * showing the page under its old id keeps what the user does in it — the caret, a block being
+   * typed, a Source text not saved — when the id it is handed next is this one's `to`.
    */
   lastPageRename: { from: string; to: string } | null;
 
@@ -1361,13 +1376,14 @@ export interface AppState {
    * Writes the page whole. With `options.baseContent` (the note's text `content` was made from)
    * the write is compare-and-swap: when the note no longer reads as that, nothing is written and
    * the call fails with an error `rpcConflictOf` reads the note's current text from. Without it
-   * the write is unconditional.
+   * the write is unconditional. With `options.vaultPath` (the notebook the note was read from)
+   * nothing is written while another one is open (code `other_vault`).
    */
   savePageContent: (
     pageId: string,
     content: string,
     title?: string,
-    options?: { baseContent?: string },
+    options?: { baseContent?: string; vaultPath?: string },
   ) => Promise<void>;
   deletePage: (pageId: string) => Promise<void>;
   runEditorCommand: (pageId: string, command: EditorCommand) => Promise<EditorStateResult | null>;
@@ -1645,8 +1661,12 @@ export interface AppState {
   requestInlineEncrypt: (pageId: string, text: string) => void;
   clearPendingInlineEncrypt: () => void;
   updateSettings: (patch: Partial<AppSettingsSnapshot>) => Promise<void>;
-  openVault: (path: string) => Promise<void>;
-  createVault: (name: string, path: string) => Promise<void>;
+  /**
+   * These three leave the open notebook. When the user stays with a text of a Source editor that
+   * cannot be saved, nothing is done: `false`, or `null` from `deleteVault`.
+   */
+  openVault: (path: string) => Promise<boolean>;
+  createVault: (name: string, path: string) => Promise<boolean>;
   deleteVault: (path: string, deleteFiles?: boolean) => Promise<VaultDeleteResult | null>;
   openDocsVault: (options?: {
     toggle?: boolean;
@@ -1786,7 +1806,8 @@ export interface AppState {
   setTemplatePickerOpen: (open: boolean) => void;
   setAppLockModalOpen: (open: boolean) => void;
   openInSplitPane: (pageId: string) => Promise<void>;
-  closeSplitPane: () => void;
+  /** Answers `false` when the user stays with a text of its Source that cannot be saved. */
+  closeSplitPane: () => Promise<boolean>;
   swapSplitPane: () => Promise<void>;
   pushToSidebarStack: (pageIdOrTitle: string) => Promise<void>;
   toggleStackCard: (pageId: string) => void;
@@ -2531,11 +2552,86 @@ function consumeOwnEditorVaultEvent(vaultPath: string, reason: string): boolean 
   return false;
 }
 
-async function flushActiveEditorBeforeQuit(): Promise<void> {
-  // The first answer ends the app. A window whose notebook is not open has nothing it could save: it
-  // leaves the answer to the main window, which may have.
-  if (useAppStore.getState().notebookIsAway) await new Promise<never>(() => {});
-  await settleWithin(flushActiveEdits(), 500);
+/** The editors a navigation of the main view takes off the screen; the split pane stays. */
+function isInMainView({ place }: SourceEditor): boolean {
+  return place !== 'split';
+}
+
+/**
+ * A page renamed or moved: the drafts kept for it go with it. What it answers is set in one update
+ * with the page's new id, so that the views that show it see both at once.
+ */
+function pageGotAnotherId(
+  get: () => AppState,
+  from: string,
+  to: string,
+): Partial<Pick<AppState, 'lastPageRename'>> {
+  if (from === to) return {};
+  const { vaultPath } = get();
+  renamePageDrafts(vaultPath, from, to);
+  renameDrawingDraftTarget(vaultPath, from, to);
+  return { lastPageRename: { from, to } };
+}
+
+/** The editor of this day in the journal's stream: it does not follow the note to another name. */
+function isDay(pageId: string): (editor: SourceEditor) => boolean {
+  return ({ place, note }) => place === 'day' && note().id === pageId;
+}
+
+function isInSplitPane({ place }: SourceEditor): boolean {
+  return place === 'split';
+}
+
+function navigationLeaves(editor: SourceEditor, target: NavigateTarget): boolean {
+  if (!isInMainView(editor)) return false;
+  return editor.place === 'day'
+    ? target.destination !== 'journal'
+    : target.destination !== 'page' ||
+        stripPageTargetFragment(target.pageId ?? '') !== editor.note().id;
+}
+
+/** What is typed goes to the shell before the window does. (One whose notebook is not open keeps it.) */
+async function flushBeforeLeaving(ms: number): Promise<void> {
+  if (!useAppStore.getState().notebookIsAway) await settleWithin(flushActiveEdits(), ms);
+}
+
+const flushActiveEditorBeforeQuit = (): Promise<void> => flushBeforeLeaving(500);
+
+/**
+ * The app or a window closes, and what was typed was just tried: whether the user is not to be asked
+ * about it first. (Behind the lock the lock screen asks, naming no note.)
+ */
+function mayLeaveWindow({ staysWhenSaved = false } = {}): true | Promise<boolean> {
+  const { notebookIsAway, keptTextIsLetGo, toasts, activePage, language } = useAppStore.getState();
+  if (!notebookIsAway) return leaveSources(undefined, { isTried: true, staysWhenSaved });
+  const holdsText = toasts.some(holdsNotSavedText) || unsavedTexts().length > 0;
+  if (keptTextIsLetGo || !holdsText) return true;
+  return askAboutText({
+    id: activePage?.id ?? '',
+    title: activePage?.title || translate(language, 'untitledPage'),
+    refusal: { code: 'other_vault', message: translate(language, 'notebookNotOpen') },
+  }).then((leave) => {
+    // The app asks every window once more before it quits.
+    useAppStore.setState({ keptTextIsLetGo: leave });
+    return leave;
+  });
+}
+
+/**
+ * The app quits (`mayLeaveWindow`). Only the user's own answer quits it once they are asked: they
+ * may be at work in another window by the time the text gets saved.
+ */
+const mayQuit = (): true | Promise<boolean> => mayLeaveWindow({ staysWhenSaved: true });
+
+/**
+ * Before this window closes: saves what is typed; `false` when the user stays with it. `onAsk`: they
+ * are being asked, which takes as long as they like.
+ */
+export async function leaveWindow(onAsk?: () => void): Promise<boolean> {
+  await flushBeforeLeaving(1000);
+  const leave = mayLeaveWindow();
+  if (leave !== true) onAsk?.();
+  return leave;
 }
 
 /**
@@ -2551,11 +2647,19 @@ let lastLockActivityAt = 0;
 
 /**
  * Text typed and not saved yet goes into its note first: a replace, its preview and its undo work
- * on the files, and a file saved in between is one they leave alone; and no other notebook takes the
- * text of the one that is left.
+ * on the files, and a file saved in between is one they leave alone.
  */
 async function saveOpenEditors(): Promise<void> {
   await settleWithin(flushActiveEdits(), 3000);
+}
+
+/**
+ * Before another notebook is opened: what is typed goes into the one it was typed for, and the user
+ * is asked about what cannot be saved. `false`: they stay.
+ */
+async function leaveNotebook(): Promise<boolean> {
+  await saveOpenEditors();
+  return leaveSources(undefined, { isTried: true });
 }
 
 /**
@@ -3266,7 +3370,9 @@ function startAgainWith(vaultPath: string, get: () => AppState, set: StoreSetter
 
 /** The notebook of this note's window is open again: what waited here is saved, the note read. */
 async function goOnInNotebook(get: () => AppState, set: StoreSetter): Promise<void> {
-  set({ notebookIsAway: false });
+  set({ notebookIsAway: false, keptTextIsLetGo: false });
+  // (Who was asked whether the window may go without its text stays: it can be saved again.)
+  useUnsavedSources.getState().answer(false);
   await settleWithin(saveOpenFields(), 3000);
   try {
     await get().refreshCoreData();
@@ -4064,6 +4170,7 @@ async function refreshLocalizedData(
 const INITIAL_DATA_STATE = {
   windowTie: 'leads' as WindowTie,
   notebookIsAway: false,
+  keptTextIsLetGo: false,
   ready: false,
   loading: false,
   error: null as string | null,
@@ -4746,9 +4853,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         const emptyCleanups: Array<() => void> = [subscribeSystemColorScheme()];
         if (isDesktopTauri(boot.platform)) {
           emptyCleanups.push(
-            subscribeQuitRequested(async () => {
-              await flushActiveEditorBeforeQuit();
-            }),
+            subscribeQuitRequested(flushActiveEditorBeforeQuit, mayQuit),
           );
         }
         const todayIso = currentIsoDate();
@@ -4826,9 +4931,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const nativeCleanups: Array<() => void> = [subscribeSystemColorScheme()];
       if (isDesktopTauri(boot.platform)) {
         nativeCleanups.push(
-          subscribeQuitRequested(async () => {
-            await flushActiveEditorBeforeQuit();
-          }),
+          subscribeQuitRequested(flushActiveEditorBeforeQuit, mayQuit),
         );
       }
       if (isAndroidTauri(boot.platform)) {
@@ -5335,6 +5438,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   navigate: async (rawTarget, options = {}) => {
+    if (!get().client) return;
+    // (Its ticket is taken before the first await: `openPage` counts on it.)
+    const navTicket = navGuard.begin();
+    const leave = leaveSources((editor) => navigationLeaves(editor, rawTarget));
+    if (leave !== true && (!(await leave) || !navTicket.isCurrent())) return;
     const state = get();
     const { client } = state;
     if (!client) return;
@@ -5360,7 +5468,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       target = { destination: 'journal' };
     }
 
-    const navTicket = navGuard.begin();
     cancelScrollToFragment();
     const recordHistory = options.recordHistory !== false;
     const prev = currentTargetFromState(state);
@@ -5620,6 +5727,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   goBack: async () => {
+    // Asked before the history changes, not only by `navigate`: the user may stay.
+    const leave = get().historyBack.length === 0 || leaveSources(isInMainView);
+    if (leave !== true && !(await leave)) return;
     const state = get();
     const { historyBack } = state;
     if (historyBack.length === 0) return;
@@ -5647,6 +5757,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   goForward: async () => {
+    const leave = get().historyForward.length === 0 || leaveSources(isInMainView);
+    if (leave !== true && !(await leave)) return;
     const state = get();
     const { historyForward } = state;
     if (historyForward.length === 0) return;
@@ -5672,6 +5784,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   selectTab: async (tabId) => {
+    const wanted = get().tabs.find((t) => t.id === tabId);
+    if (!wanted) return;
+    const leave = leaveSources((editor) => navigationLeaves(editor, wanted.target));
+    if (leave !== true && !(await leave)) return;
     const state = get();
     const { client, tabs } = state;
     if (!client) return;
@@ -5692,8 +5808,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   closeTab: async (tabId) => {
-    const { client } = get();
+    const { client, activeTabId } = get();
     if (!client) return;
+    const leave = tabId !== activeTabId || leaveSources(isInMainView);
+    if (leave !== true && !(await leave)) return;
     const res = await client.call('tabs.close', { tabId });
     set({ tabs: res.tabs, activeTabId: res.activeTabId });
     const active = res.tabs.find((t) => t.id === res.activeTabId);
@@ -5926,6 +6044,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     const { client } = get();
     if (!client || NON_NOTE_FILE_RE.test(pagePart)) return;
+    // (As in `createPage`: a link that leads to no page yet makes one.)
+    const leave = leaveSources(isInMainView);
+    if (leave !== true && !(await leave)) return;
     try {
       const followed = await client.call('page.followLink', {
         target: pagePart,
@@ -6028,7 +6149,9 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   createPage: async (title, folderId) => {
     const { client } = get();
-    if (!client) return null;
+    // Asked before the page is made, not only by `navigate`: whoever stays wants no empty one.
+    const leave = leaveSources(isInMainView);
+    if (!client || (leave !== true && !(await leave))) return null;
     const created = await client.call('page.create', { title, folderId });
     set((state) => nextWidgetRevisionPatch(state));
     await get().refreshCoreData();
@@ -6081,16 +6204,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   renamePage: async (pageId, title) => {
     const { client } = get();
     if (!client) return;
+    const leave = leaveSources(isDay(pageId));
+    if (leave !== true && !(await leave)) return;
     const updated = await client.call('page.rename', { pageId, title });
-    if (updated.id !== pageId) {
-      const vp = get().vaultPath;
-      renamePageDrafts(vp, pageId, updated.id);
-      renameDrawingDraftTarget(vp, pageId, updated.id);
-    }
+    const renamed = pageGotAnotherId(get, pageId, updated.id);
     set((state) => ({
-      // In the same update as the page's new id, so the views that show it see both at once.
-      lastPageRename:
-        updated.id !== pageId ? { from: pageId, to: updated.id } : state.lastPageRename,
+      ...renamed,
       activePage:
         state.activePage && state.activePage.id === pageId ? updated : state.activePage,
       activePageId: state.activePageId === pageId ? updated.id : state.activePageId,
@@ -6120,14 +6239,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   movePage: async (pageId, folderId) => {
     const { client, language } = get();
     if (!client) return null;
+    const leave = leaveSources(isDay(pageId));
+    if (leave !== true && !(await leave)) return null;
     try {
       const updated = await client.call('page.move', { pageId, folderId });
-      if (updated.id !== pageId) {
-        const vp = get().vaultPath;
-        renamePageDrafts(vp, pageId, updated.id);
-        renameDrawingDraftTarget(vp, pageId, updated.id);
-      }
+      const renamed = pageGotAnotherId(get, pageId, updated.id);
       set((state) => ({
+        ...renamed,
         activePage:
           state.activePage && (state.activePage.id === pageId || state.activePageId === pageId)
             ? updated
@@ -6238,6 +6356,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       content,
       title,
       ...(options?.baseContent !== undefined ? { baseContent: options.baseContent } : {}),
+      ...(options?.vaultPath !== undefined ? { vaultPath: options.vaultPath } : {}),
     });
     const journalDayAfterWrite = get().journalDays.find((day) => day.pageId === pageId);
     const lockAsked = askLock();
@@ -6315,6 +6434,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return;
     await client.call('page.delete', { pageId });
+    dropSources(pageId);
     set((state) => ({
       ...nextWidgetRevisionPatch(state),
       ...(state.splitPageId === pageId ? { splitPageId: null, splitPage: null } : {}),
@@ -9383,9 +9503,8 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   openVault: async (path) => {
     const { client } = get();
-    if (!client) return;
+    if (!client || !(await leaveNotebook())) return false;
     const needsFullHydration = get().settings === null;
-    await saveOpenEditors();
     const status = await client.call('vault.open', { path });
     const dayTicket = calendarPickGuard.begin();
     const prevVaultPath = get().vaultPath;
@@ -9409,13 +9528,13 @@ export const useAppStore = create<AppState>((set, get) => ({
         await get().navigate({ destination: 'journal' });
       }
     }
+    return true;
   },
 
   createVault: async (name, path) => {
     const { client } = get();
-    if (!client) return;
+    if (!client || !(await leaveNotebook())) return false;
     const needsFullHydration = get().settings === null;
-    await saveOpenEditors();
     const status = await client.call('vault.create', { name, path });
     const dayTicket = calendarPickGuard.begin();
     set({
@@ -9435,14 +9554,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       await reloadVaultSecondaryData(client, status.path, get, set, dayTicket);
       await get().navigate({ destination: 'journal' });
     }
+    return true;
   },
 
   deleteVault: async (path, deleteFiles = false) => {
     const { client } = get();
-    if (!client) return null;
+    if (!client || (path === get().vaultPath && !(await leaveNotebook()))) return null;
     const needsFullHydration = get().settings === null;
     const prevActive = get().vaultPath;
-    if (path === prevActive) await saveOpenEditors();
     const res = await client.call('vault.delete', { path, deleteFiles });
     forgetNotebookSessionDrafts(res.deletedPath);
     const status = res.status;
@@ -9485,8 +9604,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   openDocsVault: async (options) => {
     const { client } = get();
-    if (!client) return;
-    await saveOpenEditors();
+    if (!client || !(await leaveNotebook())) return;
     const needsFullHydration = get().settings === null;
     const wasInDocs = get().isDocsVault;
     const enteringDocs = !wasInDocs || !options?.toggle;
@@ -10066,6 +10184,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   createPageFromTemplate: async (templatePath, title, folder) => {
     const { client, language } = get();
     if (!client) return;
+    // (As in `createPage`. Whoever stays is back with the text.)
+    const leave = leaveSources(isInMainView);
+    if (leave !== true && !(await leave)) {
+      set({ templatePickerOpen: false });
+      return;
+    }
     const res = await client.call('templates.createPage', {
       templatePath,
       title,
@@ -10360,16 +10484,32 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     try {
       const page = await client.call('page.read', { pageId });
+      const leave = page.id === get().splitPageId || leaveSources(isInSplitPane);
+      if (leave !== true && !(await leave)) return;
       set({ splitPageId: page.id, splitPage: page });
     } catch {
       // Ignore if page no longer exists.
     }
   },
-  closeSplitPane: () => set({ splitPageId: null, splitPage: null }),
+  closeSplitPane: async () => {
+    const leave = leaveSources(isInSplitPane);
+    if (leave !== true && !(await leave)) return false;
+    set({ splitPageId: null, splitPage: null });
+    return true;
+  },
 
   swapSplitPane: async () => {
-    const { activePage, splitPageId } = get();
-    if (!activePage?.id || !splitPageId || activePage.id === splitPageId) return;
+    const swapped = () => {
+      const { activePage, splitPageId } = get();
+      if (!activePage?.id || !splitPageId || activePage.id === splitPageId) return null;
+      return { activePage, splitPageId };
+    };
+    if (!swapped()) return;
+    const leave = leaveSources();
+    if (leave !== true && !(await leave)) return;
+    const panes = swapped();
+    if (!panes) return;
+    const { activePage, splitPageId } = panes;
     const oldMainPage = activePage;
     const oldMainId = activePage.id;
     const oldSplitId = splitPageId;
@@ -10792,7 +10932,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     let created = false;
     try {
-      await get().openVault(trimmed);
+      if (!(await get().openVault(trimmed))) return;
     } catch {
       const segments = trimmed.replace(/[\\/]+$/g, '').split(/[\\/]/).filter(Boolean);
       const fallbackName = segments[segments.length - 1] || 'Brulion';

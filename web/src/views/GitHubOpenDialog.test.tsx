@@ -7,7 +7,7 @@ import { GitHubOpenDialog } from './GitHubOpenDialog';
 const FOLDER = '/home/jan/Żółte notatki';
 
 describe('a repository cloned as a notebook', () => {
-  const openVault = vi.fn(async (_path: string) => {});
+  const openVault = vi.fn(async (_path: string) => true);
   const onClose = vi.fn();
 
   beforeEach(async () => {
@@ -53,6 +53,14 @@ describe('a repository cloned as a notebook', () => {
     await clone();
     expect(openVault.mock.calls).toEqual([[FOLDER]]);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the dialog open when the user stays in the open notebook', async () => {
+    openVault.mockResolvedValueOnce(false);
+    await clone();
+    await waitFor(() => expect(screen.getByTestId('github-open-submit-btn')).toBeEnabled());
+    expect(onClose).not.toHaveBeenCalled();
+    expect(useAppStore.getState().toasts).toEqual([]);
   });
 
   it('leaves the dialog open, and says why, when the clone cannot be opened', async () => {

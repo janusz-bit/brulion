@@ -3122,6 +3122,7 @@ impl AppShell {
                         content: next,
                         title: None,
                         base_content: Some(current),
+                        vault_path: None,
                     })?;
                 }
                 reply::<rpc_method::FlashcardsSaveOcclusion>(
@@ -4383,6 +4384,7 @@ impl AppShell {
                     content: edit.content,
                     title: None,
                     base_content: Some(current_content.clone()),
+                    vault_path: None,
                 })?;
                 let rich_blocks = self.page_rich_blocks(&p.page_id)?;
                 reply::<rpc_method::TableMutate>(
@@ -4524,6 +4526,7 @@ impl AppShell {
                                         content: next,
                                         title: None,
                                         base_content: None,
+                                        vault_path: None,
                                     })?;
                                     affected += 1;
                                 }
@@ -5371,6 +5374,7 @@ impl AppShell {
             content: appended.content,
             title: None,
             base_content: Some(current.clone()),
+            vault_path: None,
         })?;
         Ok(PageAppendResult {
             undo: PageAppendUndo {
@@ -5414,6 +5418,7 @@ impl AppShell {
             content: restored,
             title: None,
             base_content: Some(current),
+            vault_path: None,
         })?;
         Ok(PageUnappendResult {
             page_id: page.id.clone(),
@@ -5426,6 +5431,12 @@ impl AppShell {
         let mut norm = normalize_page_id(&params.page_id)?;
         let ctx = self.view_context();
 
+        if let Some(wanted) = params.vault_path.as_deref() {
+            let open = self.open.as_ref().ok_or_else(RpcError::vault_not_open)?;
+            if !same_root_path(open.vault.root_path(), wanted) {
+                return Err(RpcError::other_vault());
+            }
+        }
         if let Some(base) = params.base_content.as_deref() {
             let (current, _) = self.page_text_for_write(&norm)?;
             if !crate::page_append::same_note_text(base, &current) {

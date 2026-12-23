@@ -67,6 +67,44 @@ fn page_write_with_a_matching_base_writes() {
     assert_eq!(file(&fs, NOTE).as_deref(), Some(next.as_str()));
 }
 
+/// Two notebooks with a note of the same name (as every one has `journals/<today>.md`): the text a
+/// window still holds of the one that was open before goes into no note of the one that is.
+#[test]
+fn page_write_made_in_another_notebook_writes_nothing() {
+    let (mut shell, fs) = make_shell();
+    let other = "/drugi/Zakupy.md";
+    fs.mkdir_p("/drugi");
+    fs.write_file(other, "- żółw\n".as_bytes(), None);
+    let read: PageDetail = call(&mut shell, "page.read", json!({ "pageId": "Zakupy.md" }));
+    assert_eq!(read.vault_path.as_deref(), Some("/vault"));
+    let write = json!({
+        "pageId": "Zakupy.md",
+        "content": "# Zakupy\r\n- jabłka\r\n- źdźbło\r\n",
+        "baseContent": read.content,
+        "vaultPath": read.vault_path,
+    });
+
+    let _: Value = call(&mut shell, "vault.open", json!({ "path": "/drugi" }));
+    let err = fails(&mut shell, "page.write", write.clone());
+    assert_eq!(err.code, "other_vault");
+    assert_eq!(err.conflict, None, "nothing to merge with");
+    // Not without a base either.
+    let whole = json!({ "pageId": "Zakupy.md", "content": "", "vaultPath": "/vault" });
+    assert_eq!(fails(&mut shell, "page.write", whole).code, "other_vault");
+    assert_eq!(file(&fs, other).as_deref(), Some("- żółw\n"));
+    assert_eq!(file(&fs, NOTE).as_deref(), Some("# Zakupy\r\n- jabłka\r\n"));
+
+    // Its own notebook is open again: the same call writes.
+    let _: Value = call(&mut shell, "vault.open", json!({ "path": "/vault/" }));
+    let written: PageDetail = call(&mut shell, "page.write", write);
+    assert_eq!(written.vault_path.as_deref(), Some("/vault"));
+    assert_eq!(
+        file(&fs, NOTE).as_deref(),
+        Some("# Zakupy\r\n- jabłka\r\n- źdźbło\r\n")
+    );
+    assert_eq!(file(&fs, other).as_deref(), Some("- żółw\n"));
+}
+
 #[test]
 fn page_write_with_a_base_differing_only_in_line_endings_writes() {
     let (mut shell, fs) = make_shell();

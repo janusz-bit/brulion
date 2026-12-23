@@ -246,6 +246,11 @@ third-party accounts. Delete an entry once verified by hand.
   within ~1.5 s via the safety fallback if WebView script loading is delayed.
 * **Shortcut notation on macOS** — on a real Mac (PR #1008), confirm the command palette's quick
   capture row and the shortcut field in Settings → System show `⌘⇧Space`.
+* **⌘Q on macOS** — on a real Mac, with Settings → Editor → Source mode on, open a note, put a folder
+  in the place of its file and type: once the app says that the text could not be saved, ⌘Q and
+  Brulion → Quit Brulion must ask about it and "Keep editing" must keep the app; without such a text
+  both must quit at once. The menu item keeps its place, name and shortcut. (Quit in the Dock and
+  logging out end the app without asking: docs/TAURI.md, "A Source editor that cannot save".)
 * **Tablet rail labels on Android and Windows** — at a window or screen width of about 820 px on
   Android (WebView) and Windows (WebView2) (PR #1008), confirm in English, Polish and German that
   the rail's long labels are not clipped and break only at a hyphen.

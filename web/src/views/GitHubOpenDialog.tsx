@@ -205,7 +205,7 @@ export function GitHubOpenDialog({ open, onClose, onCloned }: GitHubOpenDialogPr
         setCloneError(res.message || t('settingsGithubOpenFailed', { message: 'Unknown error' }));
         return;
       }
-      await openVault(res.vaultPath);
+      if (!(await openVault(res.vaultPath))) return;
       pushToast({
         id: `github-clone-${Date.now()}`,
         message: t('settingsGithubOpenDoneToast', {

@@ -7,6 +7,8 @@ import zlib from 'node:zlib';
 
 const OPCODE_CHANGE_WINDOW_ATTRIBUTES = 2;
 const OPCODE_GET_GEOMETRY = 14;
+const OPCODE_INTERN_ATOM = 16;
+const OPCODE_SEND_EVENT = 25;
 const OPCODE_QUERY_POINTER = 38;
 const OPCODE_WARP_POINTER = 41;
 const OPCODE_GET_IMAGE = 73;
@@ -21,6 +23,7 @@ const BUTTON_LEFT = 1;
 const BUTTON_WHEEL_DOWN = 5;
 
 const EVENT_MAP_NOTIFY = 19;
+const EVENT_CLIENT_MESSAGE = 33;
 const CW_EVENT_MASK = 0x00000800;
 const SUBSTRUCTURE_NOTIFY_MASK = 0x00080000;
 const Z_PIXMAP = 2;
@@ -443,6 +446,32 @@ export class X11Client {
       width: reply.readUInt16LE(16),
       height: reply.readUInt16LE(18),
     };
+  }
+
+  async #atom(text) {
+    const name = Buffer.from(text, 'ascii');
+    const req = Buffer.alloc(8 + pad4(name.length));
+    req[0] = OPCODE_INTERN_ATOM;
+    req.writeUInt16LE(req.length / 4, 2);
+    req.writeUInt16LE(name.length, 4);
+    name.copy(req, 8);
+    return (await this.#send(req, true)).readUInt32LE(8);
+  }
+
+  /** Asks the window to close, as the close button a window manager draws does. */
+  async askToClose(windowId) {
+    const req = Buffer.alloc(44);
+    req[0] = OPCODE_SEND_EVENT;
+    req.writeUInt16LE(11, 2);
+    req.writeUInt32LE(windowId, 4);
+    const event = req.subarray(12);
+    event[0] = EVENT_CLIENT_MESSAGE;
+    event[1] = 32;
+    event.writeUInt32LE(windowId, 4);
+    event.writeUInt32LE(await this.#atom('WM_PROTOCOLS'), 8);
+    event.writeUInt32LE(await this.#atom('WM_DELETE_WINDOW'), 12);
+    await this.#send(req, false);
+    await this.queryPointer();
   }
 
   /** Queries the current root pointer position `(x, y)`. */

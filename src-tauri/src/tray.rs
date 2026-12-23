@@ -7,11 +7,17 @@
 //! first themed frame (or when [`FIRST_PAINT_REVEAL_FALLBACK`] expires), unless the app was
 //! started with `--hidden` (e.g. from autostart). On mobile none of this applies.
 //!
-//! Quitting (tray "Zakończ", or closing the window while it is not hidden to the tray) never
-//! tears the webview down in the middle of a save: the window is hidden, [`QUIT_EVENT`] is
-//! emitted so the frontend can flush pending writes and then call `quit_app`, and the app
-//! exits by itself after [`QUIT_GRACE`] when the frontend does not answer.
+//! Quitting (tray "Zakończ", "Quit" of the macOS app menu, or closing the window while it is not
+//! hidden to the tray) never tears the webview down in the middle of a save: the window is hidden,
+//! [`QUIT_EVENT`] is emitted so the frontend can flush pending writes and then call `quit_app`, and
+//! the app exits by itself after [`QUIT_GRACE`] when the frontend does not answer. Every window with
+//! notes answers for itself; one whose text cannot be saved calls `quit_hold` and asks the user, and
+//! `quit_request` once they chose to go without it.
+//!
+//! A note's own window is closed by its page in the same way, once what is typed is saved, and by
+//! the shell when that page says nothing for as long: it has died, or hangs.
 
+use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::Duration;
@@ -54,7 +60,8 @@ pub const MIN_EXPLICIT_SIZE: (f64, f64) = (360.0, 360.0);
 #[cfg_attr(mobile, allow(dead_code))]
 pub const QUIT_EVENT: &str = "brulion://quit-requested";
 
-/// How long a quit waits for the frontend's `quit_app` before exiting anyway.
+/// How long a quit waits for the frontend's `quit_app` before exiting anyway, and a note's own
+/// window asked to close for its page.
 #[cfg_attr(mobile, allow(dead_code))]
 pub const QUIT_GRACE: Duration = Duration::from_secs(3);
 
@@ -250,6 +257,31 @@ pub enum CloseAction {
     Quit,
 }
 
+/// A quit that waits for the windows to save what is typed in them.
+#[derive(Debug)]
+struct Quit {
+    id: u64,
+    /// The windows that have not answered yet.
+    awaited: Vec<String>,
+    main_was_visible: bool,
+}
+
+/// What waits for the windows to save what is typed in them.
+#[derive(Debug, Default)]
+struct Waits {
+    last_id: u64,
+    quit: Option<Quit>,
+    /// The notes' own windows asked to close, by label, with the number of the request.
+    closes: HashMap<String, u64>,
+}
+
+impl Waits {
+    fn next_id(&mut self) -> u64 {
+        self.last_id += 1;
+        self.last_id
+    }
+}
+
 /// Managed state for close-to-tray, tray click action, and quitting.
 #[derive(Debug)]
 pub struct CloseToTray {
@@ -257,8 +289,8 @@ pub struct CloseToTray {
     enabled: AtomicBool,
     /// Whether the tray icon could be created (no tray = never hide on close).
     tray: AtomicBool,
-    /// A quit is in progress (waiting for the frontend).
-    quitting: AtomicBool,
+    /// The quit in progress and the windows about to close (waiting for the frontend).
+    waits: Mutex<Waits>,
     /// Left-click action (0 = Show, 1 = Calendar, 2 = Capture).
     click_action: AtomicU8,
 }
@@ -268,7 +300,7 @@ impl Default for CloseToTray {
         CloseToTray {
             enabled: AtomicBool::new(true),
             tray: AtomicBool::new(false),
-            quitting: AtomicBool::new(false),
+            waits: Mutex::new(Waits::default()),
             click_action: AtomicU8::new(0),
         }
     }
@@ -318,9 +350,68 @@ impl CloseToTray {
         }
     }
 
-    /// Marks the app as quitting. True for the first request only.
-    pub fn begin_quit(&self) -> bool {
-        !self.quitting.swap(true, Ordering::SeqCst)
+    fn waits(&self) -> std::sync::MutexGuard<'_, Waits> {
+        self.waits.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Starts a quit that waits for the windows `awaited` and answers its number; `None` when one
+    /// is waiting already: that one goes on as it is.
+    pub fn begin_quit(&self, awaited: Vec<String>, main_was_visible: bool) -> Option<u64> {
+        let mut waits = self.waits();
+        if waits.quit.is_some() {
+            return None;
+        }
+        let id = waits.next_id();
+        waits.quit = Some(Quit {
+            id,
+            awaited,
+            main_was_visible,
+        });
+        Some(id)
+    }
+
+    /// The window has saved what is typed in it. True when the quit waits for no other window;
+    /// false also when it is off by now, as another window asks the user.
+    pub fn window_may_quit(&self, label: &str) -> bool {
+        self.waits().quit.as_mut().is_some_and(|quit| {
+            quit.awaited.retain(|awaited| awaited != label);
+            quit.awaited.is_empty()
+        })
+    }
+
+    /// The app stays, as a window has to ask the user first. Answers whether the main window was
+    /// visible before the quit hid it; `None` when no quit is waiting (another window was faster).
+    pub fn hold_quit(&self) -> Option<bool> {
+        let quit = self.waits().quit.take()?;
+        Some(quit.main_was_visible)
+    }
+
+    /// Whether the quit with this number still waits (it was not held).
+    pub fn is_quitting(&self, id: u64) -> bool {
+        self.waits().quit.as_ref().is_some_and(|q| q.id == id)
+    }
+
+    /// A note's own window was asked to close and waits for its page: the number of the request;
+    /// `None` when an earlier one waits already.
+    pub fn begin_close(&self, label: &str) -> Option<u64> {
+        let mut waits = self.waits();
+        if waits.closes.contains_key(label) {
+            return None;
+        }
+        let id = waits.next_id();
+        waits.closes.insert(label.to_owned(), id);
+        Some(id)
+    }
+
+    /// The window is gone, or its page answered that it asks the user: the request waits no more.
+    pub fn end_close(&self, label: &str) {
+        self.waits().closes.remove(label);
+    }
+
+    /// Whether the window's request with this number still waits. (The note may have a new window by
+    /// now, with the same label.)
+    pub fn is_closing(&self, label: &str, id: u64) -> bool {
+        self.waits().closes.get(label) == Some(&id)
     }
 }
 
@@ -666,16 +757,91 @@ fn build_tray<R: Runtime>(app: &AppHandle<R>, language: UiLanguage) -> tauri::Re
     Ok(())
 }
 
+/// The id of "Quit" in the app menu of macOS. (The tray's menu has a "quit" of its own, and the
+/// handlers of both menus hear of every item.)
+#[cfg(any(target_os = "macos", test))]
+const APP_MENU_QUIT: &str = "app-menu-quit";
+
+/// The app menu of macOS: Tauri's, with a "Quit" (⌘Q) that asks the windows first. The system's own
+/// item ends the process at once (`terminate:`), and nothing can hold that.
+#[cfg(target_os = "macos")]
+pub fn app_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<tauri::menu::Menu<R>> {
+    let menu = tauri::menu::Menu::default(app)?;
+    if !replace_quit_item(app, &menu)? {
+        log::error!("no Quit in the app menu: Cmd+Q does not ask about a text that is not saved");
+    }
+    Ok(menu)
+}
+
+/// Puts an item of the app's own in the place of the system's "Quit", with its name and shortcut.
+/// Answers whether the menu had one.
+#[cfg(any(target_os = "macos", test))]
+fn replace_quit_item<R: Runtime>(
+    app: &AppHandle<R>,
+    menu: &tauri::menu::Menu<R>,
+) -> tauri::Result<bool> {
+    use tauri::menu::{MenuItem, PredefinedMenuItem};
+    let name = PredefinedMenuItem::quit(app, None)?.text()?;
+    for entry in menu.items()? {
+        let Some(submenu) = entry.as_submenu() else {
+            continue;
+        };
+        for (position, item) in submenu.items()?.iter().enumerate() {
+            let Some(system_quit) = item.as_predefined_menuitem() else {
+                continue;
+            };
+            if system_quit.text()? != name {
+                continue;
+            }
+            let quit = MenuItem::with_id(app, APP_MENU_QUIT, &name, true, Some("CmdOrCtrl+Q"))?;
+            submenu.remove(system_quit)?;
+            submenu.insert(&quit, position)?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// What the app menu of macOS does (its other items are the system's own).
+#[cfg(target_os = "macos")]
+pub fn on_app_menu_event<R: Runtime>(app: &AppHandle<R>, event: tauri::menu::MenuEvent) {
+    if event.id() == APP_MENU_QUIT {
+        request_quit(app);
+    }
+}
+
+/// Whether the window shows a note of its own (`page-<hash>`).
+#[cfg_attr(mobile, allow(dead_code))]
+fn is_page_window(label: &str) -> bool {
+    label.starts_with(crate::platform_desktop::PAGE_WINDOW_PREFIX)
+}
+
+/// Whether notes are typed in the window (the quick capture keeps its text by itself).
+#[cfg_attr(mobile, allow(dead_code))]
+fn window_holds_notes(label: &str) -> bool {
+    label == MAIN_WINDOW || is_page_window(label)
+}
+
 /// Quits after letting the frontend flush: hides the main window, emits [`QUIT_EVENT`] and
-/// exits after [`QUIT_GRACE`] unless `quit_app` comes first. A second request exits at once.
+/// exits after [`QUIT_GRACE`] unless every window with notes calls `quit_app` first, or one of
+/// them `quit_hold`. A request that comes while a quit waits changes nothing: the windows answer
+/// within moments, and one that has a text to ask about must get to say so.
 #[cfg(desktop)]
 pub fn request_quit<R: Runtime>(app: &AppHandle<R>) {
     use tauri::Emitter;
-    if !app.state::<CloseToTray>().begin_quit() {
-        app.exit(0);
+    let main = app.get_webview_window(MAIN_WINDOW);
+    let was_visible = main
+        .as_ref()
+        .is_some_and(|window| window.is_visible().unwrap_or(true));
+    let awaited = app
+        .webview_windows()
+        .into_keys()
+        .filter(|label| window_holds_notes(label))
+        .collect();
+    let Some(id) = app.state::<CloseToTray>().begin_quit(awaited, was_visible) else {
         return;
-    }
-    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+    };
+    if let Some(window) = main {
         let _ = window.hide();
     }
     if let Err(e) = app.emit(QUIT_EVENT, ()) {
@@ -688,36 +854,72 @@ pub fn request_quit<R: Runtime>(app: &AppHandle<R>) {
         .name("brulion-quit".into())
         .spawn(move || {
             std::thread::sleep(QUIT_GRACE);
-            handle.exit(0);
+            if handle.state::<CloseToTray>().is_quitting(id) {
+                handle.exit(0);
+            }
         });
     if timer.is_err() {
         app.exit(0);
     }
 }
 
-/// Closing the main window: hide it to the tray, or quit (with the flush handshake). A window that
-/// is gone belongs to no notebook.
+/// Closing the main window: hide it to the tray, or quit (with the flush handshake). Closing a
+/// note's own window: its page does it (`close_after_grace`). A window that is gone belongs to no
+/// notebook.
 #[cfg(desktop)]
 pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &tauri::WindowEvent) {
-    if matches!(event, tauri::WindowEvent::Destroyed) {
-        window
-            .state::<crate::notebook_windows::NotebookWindows>()
-            .forget(window.label());
-        return;
-    }
-    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-        if window.label() != MAIN_WINDOW {
-            return;
-        }
-        api.prevent_close();
-        match window.state::<CloseToTray>().on_close() {
-            CloseAction::Hide => {
-                let _ = window.hide();
-                // In the tray the app is in the background: the index cache is written now.
-                crate::index_cache::save_now(window.app_handle());
+    match event {
+        tauri::WindowEvent::CloseRequested { api, .. } if window.label() == MAIN_WINDOW => {
+            api.prevent_close();
+            match window.state::<CloseToTray>().on_close() {
+                CloseAction::Hide => {
+                    let _ = window.hide();
+                    // In the tray the app is in the background: the index cache is written now.
+                    crate::index_cache::save_now(window.app_handle());
+                }
+                CloseAction::Quit => request_quit(window.app_handle()),
             }
-            CloseAction::Quit => request_quit(window.app_handle()),
         }
+        tauri::WindowEvent::CloseRequested { .. } if is_page_window(window.label()) => {
+            close_after_grace(window);
+        }
+        tauri::WindowEvent::Destroyed => {
+            window.state::<CloseToTray>().end_close(window.label());
+            window
+                .state::<crate::notebook_windows::NotebookWindows>()
+                .forget(window.label());
+        }
+        _ => {}
+    }
+}
+
+/// A note's own window is asked to close. Its page listens for that, so Tauri leaves the window to
+/// it: it saves what is typed and closes the window, or calls `window_hold` and asks the user. A page
+/// that does neither within [`QUIT_GRACE`] has died or hangs, and the window goes without it.
+#[cfg(desktop)]
+fn close_after_grace<R: Runtime>(window: &tauri::Window<R>) {
+    let state = window.state::<CloseToTray>();
+    let Some(id) = state.begin_close(window.label()) else {
+        return;
+    };
+    let closing = window.clone();
+    let timer = std::thread::Builder::new()
+        .name("brulion-close".into())
+        .spawn(move || {
+            std::thread::sleep(QUIT_GRACE);
+            let state = closing.state::<CloseToTray>();
+            if !state.is_closing(closing.label(), id) {
+                return;
+            }
+            log::warn!("the page of a note's window does not answer: the window is closed");
+            if let Err(e) = closing.destroy() {
+                log::error!("cannot close a note's window: {e}");
+                state.end_close(closing.label());
+            }
+        });
+    if let Err(e) = timer {
+        log::error!("a note's window is not closed if its page does not answer: {e}");
+        state.end_close(window.label());
     }
 }
 
@@ -737,11 +939,61 @@ pub async fn set_close_to_tray(
     Ok(())
 }
 
-/// `quit_app` — exits right away (the frontend has flushed; also ends a pending
-/// `brulion://quit-requested` wait).
+/// `quit_app` — the window has flushed: exits once the other windows with notes have answered
+/// `brulion://quit-requested` too.
 #[tauri::command]
-pub async fn quit_app<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
-    app.exit(0);
+pub async fn quit_app<R: Runtime>(
+    window: tauri::WebviewWindow<R>,
+    state: State<'_, CloseToTray>,
+) -> Result<(), String> {
+    if state.window_may_quit(window.label()) {
+        window.app_handle().exit(0);
+    }
+    Ok(())
+}
+
+/// `quit_hold` — the window has a text that cannot be saved and asks the user about it: the quit is
+/// off, the main window is shown again if it was, and the asking one comes to the front.
+#[tauri::command]
+pub async fn quit_hold<R: Runtime>(
+    window: tauri::WebviewWindow<R>,
+    state: State<'_, CloseToTray>,
+) -> Result<(), String> {
+    let main_was_visible = state.hold_quit() == Some(true);
+    if window.label() == MAIN_WINDOW {
+        reveal_main_window(window.app_handle());
+        return Ok(());
+    }
+    if main_was_visible && let Some(main) = window.app_handle().get_webview_window(MAIN_WINDOW) {
+        let _ = main.show();
+    }
+    #[cfg(desktop)]
+    {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+    Ok(())
+}
+
+/// `window_hold` — a note's own window that was asked to close has a text that cannot be saved and
+/// asks the user about it: the window waits for the answer.
+#[tauri::command]
+pub async fn window_hold<R: Runtime>(
+    window: tauri::WebviewWindow<R>,
+    state: State<'_, CloseToTray>,
+) -> Result<(), String> {
+    state.end_close(window.label());
+    Ok(())
+}
+
+/// `quit_request` — quits as the tray's "Quit" does: the user chose to go without the text.
+#[tauri::command]
+pub async fn quit_request<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+    #[cfg(desktop)]
+    request_quit(&app);
+    #[cfg(mobile)]
+    let _ = app;
     Ok(())
 }
 
@@ -929,11 +1181,123 @@ mod tests {
     #[test]
     fn only_the_first_quit_request_waits_for_the_frontend() {
         let s = CloseToTray::default();
-        assert!(s.begin_quit());
-        assert!(!s.begin_quit(), "second request exits at once");
-        assert!(!s.begin_quit());
+        assert!(s.begin_quit(vec!["main".to_owned()], true).is_some());
+        // What comes while it waits starts nothing, and the windows are still waited for.
+        assert!(s.begin_quit(vec!["main".to_owned()], true).is_none());
+        assert!(s.begin_quit(Vec::new(), true).is_none());
+        assert_eq!(s.hold_quit(), Some(true), "a window can still hold it");
         assert!((Duration::from_secs(1)..=Duration::from_secs(5)).contains(&QUIT_GRACE));
         assert!(QUIT_EVENT.starts_with("brulion://"));
+    }
+
+    /// Two windows can ask at once, each when the user lets go of its text.
+    #[test]
+    fn a_quit_asked_for_while_one_waits_ends_nothing() {
+        let app = tauri::test::mock_app();
+        app.manage(CloseToTray::default());
+        // (The mock runtime cannot exit: it panics.)
+        request_quit(app.handle());
+        request_quit(app.handle());
+        let held = app.state::<CloseToTray>().hold_quit();
+        assert_eq!(held, Some(false), "the first one waited on");
+    }
+
+    #[test]
+    fn a_quit_waits_for_every_window_with_notes() {
+        let s = CloseToTray::default();
+        let windows = vec!["main".to_owned(), "page-0123456789ab".to_owned()];
+        let id = s.begin_quit(windows, true).expect("the first request");
+        // The quick capture answers first, and ends nobody else's save.
+        assert!(!s.window_may_quit("quick-capture"));
+        assert!(!s.window_may_quit("main"));
+        assert!(!s.window_may_quit("main"), "an answer counts once");
+        assert!(s.is_quitting(id));
+        assert!(s.window_may_quit("page-0123456789ab"));
+
+        assert!(window_holds_notes("main"));
+        assert!(window_holds_notes("page-0123456789ab"));
+        assert!(!window_holds_notes("quick-capture"));
+        assert!(!window_holds_notes("tray-calendar"));
+        assert!(!window_holds_notes("code-preview-1"));
+    }
+
+    #[test]
+    fn a_held_quit_is_off_and_the_next_one_waits_anew() {
+        let s = CloseToTray::default();
+        assert_eq!(s.hold_quit(), None, "nothing to hold");
+        let held = s.begin_quit(vec!["main".to_owned()], false).unwrap();
+        assert_eq!(s.hold_quit(), Some(false), "it was in the tray");
+        assert!(!s.is_quitting(held), "its grace period ends nothing");
+        assert_eq!(s.hold_quit(), None, "another window that asks too");
+        assert!(
+            !s.window_may_quit("main"),
+            "a window that has saved ends nothing while another asks"
+        );
+
+        let next = s
+            .begin_quit(vec!["main".to_owned()], true)
+            .expect("asked again: it waits anew");
+        assert_ne!(held, next);
+        assert!(!s.is_quitting(held));
+        assert!(s.is_quitting(next));
+        assert_eq!(s.hold_quit(), Some(true));
+    }
+
+    #[test]
+    fn a_window_that_was_asked_to_close_waits_for_its_page() {
+        let s = CloseToTray::default();
+        let (first, other) = ("page-0123456789ab", "page-ba9876543210");
+        let id = s.begin_close(first).expect("the first request");
+        assert!(s.is_closing(first, id));
+        assert_eq!(s.begin_close(first), None, "clicked again: it waits once");
+        let of_other = s.begin_close(other).expect("another window's request");
+        assert_ne!(id, of_other);
+
+        // The page asks the user: the window is not ended by the clock, and the next click counts.
+        s.end_close(first);
+        assert!(!s.is_closing(first, id));
+        assert!(s.is_closing(other, of_other), "the other one still waits");
+        let next = s.begin_close(first).expect("asked again after the answer");
+        assert!(
+            !s.is_closing(first, id),
+            "the first request ends no window that came after it"
+        );
+        assert!(s.is_closing(first, next));
+    }
+
+    /// The menu macOS starts with has the system's own "Quit", which asks nobody. (Not run there: it
+    /// makes menus on the main thread alone, and no test runs on that.)
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn quit_of_the_app_menu_is_the_apps_own() {
+        use tauri::menu::{Menu, PredefinedMenuItem, Submenu};
+        let app = tauri::test::mock_app();
+        let handle = app.handle();
+        let named = |text| PredefinedMenuItem::copy(handle, Some(text)).unwrap();
+        let system_quit = PredefinedMenuItem::quit(handle, None).unwrap();
+        let name = system_quit.text().unwrap();
+        let in_app = Submenu::with_items(
+            handle,
+            "Brulion",
+            true,
+            &[&named("Hide"), &system_quit, &named("Last")],
+        )
+        .unwrap();
+        let edit = Submenu::with_items(handle, "Edit", true, &[&named("Copy")]).unwrap();
+        let menu = Menu::with_items(handle, &[&edit, &in_app]).unwrap();
+
+        assert!(replace_quit_item(handle, &menu).unwrap());
+        let items = in_app.items().unwrap();
+        assert_eq!(items.len(), 3);
+        let quit = items[1].as_menuitem().expect("an item of the app's own");
+        assert_eq!(quit.id().as_ref(), APP_MENU_QUIT);
+        assert_eq!(quit.text().unwrap(), name);
+        assert!(quit.is_enabled().unwrap());
+        assert!(items[0].as_predefined_menuitem().is_some());
+        assert!(items[2].as_predefined_menuitem().is_some());
+        assert_eq!(edit.items().unwrap().len(), 1);
+
+        assert!(!replace_quit_item(handle, &menu).unwrap(), "none is left");
     }
 
     #[cfg(target_os = "linux")]

@@ -491,6 +491,67 @@ describe('nativeBridge runtime helpers', () => {
       );
     });
 
+    it('holds the quit while the user is asked, and asks for it again after a yes', async () => {
+      const harness = installMockTauri();
+      const answers: Array<(leave: boolean) => void> = [];
+      let mayQuit: () => true | Promise<boolean> = () =>
+        new Promise((resolve) => answers.push(resolve));
+      const unsubscribe = subscribeQuitRequested(vi.fn(), () => mayQuit());
+      await flushMicrotasks();
+      const sent = () =>
+        harness.invoke.mock.calls.map(([cmd]) => cmd).filter((cmd) => cmd.startsWith('quit_'));
+
+      harness.emitEvent(QUIT_REQUESTED_EVENT);
+      await flushMicrotasks();
+      expect(sent()).toEqual(['quit_hold']);
+      answers[0]!(false);
+      await flushMicrotasks();
+      expect(sent()).toEqual(['quit_hold']);
+
+      // The app stayed: the next request is answered anew.
+      harness.emitEvent(QUIT_REQUESTED_EVENT);
+      await flushMicrotasks();
+      answers[1]!(true);
+      await flushMicrotasks();
+      expect(sent()).toEqual(['quit_hold', 'quit_hold', 'quit_request']);
+
+      mayQuit = () => true;
+      harness.emitEvent(QUIT_REQUESTED_EVENT);
+      await flushMicrotasks();
+      expect(sent()).toEqual(['quit_hold', 'quit_hold', 'quit_request', 'quit_app']);
+      unsubscribe();
+    });
+
+    it('answers a request that comes before its last answer is acknowledged', async () => {
+      const acknowledge: Array<(value: null) => void> = [];
+      const harness = installMockTauri((cmd) =>
+        cmd === 'quit_hold' ? new Promise((resolve) => acknowledge.push(resolve)) : null,
+      );
+      const flushed: Array<() => void> = [];
+      const onFlush = vi.fn(() => new Promise<void>((resolve) => flushed.push(resolve)));
+      const unsubscribe = subscribeQuitRequested(onFlush, () => new Promise(() => {}));
+      await flushMicrotasks();
+      const held = () => harness.invoke.mock.calls.filter(([cmd]) => cmd === 'quit_hold').length;
+
+      harness.emitEvent(QUIT_REQUESTED_EVENT);
+      await flushMicrotasks();
+      // While this window saves, one answer is for both.
+      harness.emitEvent(QUIT_REQUESTED_EVENT);
+      flushed[0]!();
+      await flushMicrotasks();
+      expect(held()).toBe(1);
+
+      // The shell has taken the answer, and the user quits again: unanswered, the app would end.
+      harness.emitEvent(QUIT_REQUESTED_EVENT);
+      flushed[1]!();
+      await flushMicrotasks();
+      expect(held()).toBe(2);
+      acknowledge.forEach((resolve) => resolve(null));
+      await flushMicrotasks();
+      expect(onFlush).toHaveBeenCalledTimes(2);
+      unsubscribe();
+    });
+
     it('handles race-safe disposal before listen() resolves', async () => {
       let resolveListen!: (id: number) => void;
       const harness = installMockTauri((cmd) => {

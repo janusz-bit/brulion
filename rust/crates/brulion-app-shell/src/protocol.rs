@@ -924,6 +924,10 @@ pub struct PageDetail {
     /// note must not write it over this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub existing: Option<bool>,
+    /// The notebook the note was read from: another one may have a note with the same `id`
+    /// (`PageWriteParams::vault_path`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vault_path: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1254,6 +1258,11 @@ pub struct PageWriteParams {
     /// unconditional.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_content: Option<String>,
+    /// The notebook the note was read from (`PageDetail::vault_path`). When another one is open,
+    /// nothing is written and the call fails with code `other_vault`: a window may still hold a
+    /// text of the notebook that was open before, whose notes have the same names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vault_path: Option<String>,
 }
 
 /// How `page.append` separates the appended text from the note's last line.

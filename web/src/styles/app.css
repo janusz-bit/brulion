@@ -682,6 +682,11 @@ input[type='radio'] {
   overflow-wrap: anywhere;
 }
 
+/* The message wraps, not the buttons: squeezed, the action ran under the ✕ on a phone. */
+.b-toast > .b-btn {
+  flex-shrink: 0;
+}
+
 .b-toast {
   pointer-events: auto;
   display: inline-flex;
@@ -5541,7 +5546,7 @@ input[type='checkbox'].b-switch:focus-visible {
   display: flex;
   padding: var(--brulion-space-6);
   background: var(--brulion-bg);
-  /* The quick capture window may be lower than the card. */
+  /* The quick capture window, or a low one, may be lower than the card with its notice. */
   overflow: auto;
 }
 
@@ -7078,6 +7083,10 @@ input[type='checkbox'].b-switch:focus-visible {
   background: var(--brulion-warning-bg);
   color: var(--brulion-warning-text);
   font-size: var(--brulion-text-label);
+}
+
+.lock-form__cooldown > svg {
+  flex: none;
 }
 
 .lock-form__attempts {

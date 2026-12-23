@@ -17,6 +17,7 @@
  * A note's window that may close with its notebook asks for `unsavedTexts()` then: what is on the
  * screen only.
  */
+import type { ToastItem } from '@/components';
 
 /** The window event block editors listen to; its `detail.promises` collects the saves started. */
 export const FLUSH_ACTIVE_EDIT_EVENT = 'brulion:flush-active-edit';
@@ -88,6 +89,14 @@ export const NOT_SAVED_TOAST = 'draft-not-saved-';
 /** Whether the message with this id is one of them. */
 export function isNotSavedToast({ id }: { id: string }): boolean {
   return id.startsWith(NOT_SAVED_TOAST);
+}
+
+/**
+ * Whether the message holds a text that nothing else has any more. (One of an encrypted note only
+ * says that the text is lost, once its key is gone.)
+ */
+export function holdsNotSavedText(toast: ToastItem): boolean {
+  return isNotSavedToast(toast) && Boolean(toast.onAction ?? toast.secret);
 }
 
 /** Resolves when `promises` settled, or after `ms` — whichever comes first. */

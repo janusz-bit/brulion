@@ -1578,10 +1578,15 @@ export async function setCloseToTray(enabled: boolean): Promise<void> {
 }
 
 /**
- * Subscribes to desktop `brulion://quit-requested`, flushes via `onFlush`, and always invokes
- * `quit_app` in `finally` to finish the graceful quit handshake.
+ * Subscribes to desktop `brulion://quit-requested`, flushes via `onFlush`, and always answers:
+ * `quit_app` when `mayQuit` says `true` at once, also when the flush failed. Else the user is being
+ * asked, which takes longer than the shell waits: `quit_hold` keeps the app, and `quit_request`
+ * quits once they answer `true`.
  */
-export function subscribeQuitRequested(onFlush: () => Promise<void> | void): () => void {
+export function subscribeQuitRequested(
+  onFlush: () => Promise<void> | void,
+  mayQuit: () => true | Promise<boolean> = () => true,
+): () => void {
   if (!isTauriRuntime()) {
     return () => {};
   }
@@ -1596,16 +1601,23 @@ export function subscribeQuitRequested(onFlush: () => Promise<void> | void): () 
     }
     quitting = true;
     void (async () => {
+      let answer: true | Promise<boolean> = true;
       try {
         await onFlush();
+        answer = mayQuit();
       } catch {
         // Always complete the quit handshake even if flushing fails.
-      } finally {
-        try {
-          await invoke<void>('quit_app');
-        } catch {
-          // Ignore errors if the app is already exiting.
-        }
+      }
+      // The app may stay, for this window or for another one, and be asked to quit again: as soon as
+      // the shell has this answer, which is before it is known here. (What was asked up to now, this
+      // answers.)
+      quitting = false;
+      try {
+        if (answer === true) await invoke<void>('quit_app');
+        else await invoke<void>('quit_hold');
+        if (answer !== true && (await answer)) await invoke<void>('quit_request');
+      } catch {
+        // Ignore errors if the app is already exiting.
       }
     })();
   })
@@ -7355,6 +7367,17 @@ export async function desktopReturnToMain(
     return;
   }
   await invoke<void>('desktop_return_to_main', { pageId, closeWindowLabel });
+}
+
+/**
+ * The note's own window that calls it was asked to close, and asks the user first: the shell waits
+ * for them, and not only as long as for a page that does not answer.
+ */
+export async function windowHold(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke<void>('window_hold');
 }
 
 /** What the app notes when the page's process ended and it loaded the page again. */

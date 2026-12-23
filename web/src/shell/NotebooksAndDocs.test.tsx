@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import { BrulionClient, createMockTransport } from '@/rpc';
+import { useAppStore } from '@/store/appStore';
 import { resolvePageByWikilink } from './fuzzy';
 
 function setViewportWidth(width: number) {
@@ -77,6 +78,56 @@ describe('Notebooks management & built-in offline Documentation', () => {
       expect(screen.queryByTestId('vault-switcher-modal')).not.toBeInTheDocument();
       expect(screen.getByTestId('pagetree-vault-btn')).toHaveTextContent('Nowy start');
     });
+  });
+
+  it('says nothing was opened or deleted when the user stays with a text that is not saved', async () => {
+    setViewportWidth(1280);
+    const initial = useAppStore.getState();
+    render(<App client={new BrulionClient(createMockTransport({ platform: 'linux' }))} />);
+    await screen.findByTestId('journal-view');
+    const answers = {
+      openVault: vi.fn(async () => false),
+      createVault: vi.fn(async () => false),
+      deleteVault: vi.fn(async () => null),
+    };
+    useAppStore.setState(answers);
+    try {
+      fireEvent.click(screen.getByTestId('pagetree-vault-btn'));
+      const modal = await screen.findByTestId('vault-switcher-modal');
+      const isIdle = () =>
+        waitFor(() => expect(within(modal).getByTestId('vault-open-docs-btn')).toBeEnabled());
+
+      fireEvent.click(within(modal).getByTestId('vault-row-~/Dokumenty/Prywatne'));
+      await isIdle();
+      fireEvent.change(within(modal).getByLabelText('Nazwa brulionu'), {
+        target: { value: 'Żółty zeszyt' },
+      });
+      fireEvent.submit(within(modal).getByTestId('vault-create-form'));
+      await isIdle();
+      fireEvent.click(within(modal).getByTestId('vault-delete-btn-~/Brulion'));
+      fireEvent.click(within(modal).getByTestId('vault-delete-files-btn'));
+      await isIdle();
+      expect(within(modal).getByLabelText('Nazwa brulionu')).toHaveValue('Żółty zeszyt');
+      expect(within(modal).getByTestId('vault-delete-confirm')).toBeInTheDocument();
+
+      act(() => useAppStore.getState().setVaultSwitcherOpen(false));
+      await act(() => useAppStore.getState().navigate({ destination: 'settings' }));
+      const settings = await screen.findByTestId('settings-view');
+      fireEvent.click(within(settings).getByRole('button', { name: 'Brulion' }));
+      fireEvent.click(await screen.findByTestId('settings-vault-delete-btn-~/Brulion'));
+      fireEvent.click(screen.getByTestId('settings-vault-delete-files-btn'));
+      await waitFor(() =>
+        expect(screen.getByTestId('settings-vault-delete-files-btn')).toBeEnabled(),
+      );
+
+      expect(answers.openVault).toHaveBeenCalledOnce();
+      expect(answers.createVault).toHaveBeenCalledOnce();
+      expect(answers.deleteVault).toHaveBeenCalledTimes(2);
+      expect(useAppStore.getState().toasts).toEqual([]);
+    } finally {
+      const { openVault, createVault, deleteVault } = initial;
+      useAppStore.setState({ openVault, createVault, deleteVault });
+    }
   });
 
   it('shows browser-appropriate delete confirmation on web platform', async () => {

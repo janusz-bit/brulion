@@ -435,6 +435,7 @@ pub fn build_page_detail(
         encryption_hint: None,
         unwritten: None,
         existing: None,
+        vault_path: Some(vault.root_path().to_string()),
     }
 }
 
@@ -468,6 +469,7 @@ pub fn build_locked_encrypted_page_detail(
         encryption_hint: (!clean_hint.is_empty()).then(|| clean_hint.to_string()),
         unwritten: None,
         existing: None,
+        vault_path: Some(vault.root_path().to_string()),
     }
 }
 
@@ -520,6 +522,7 @@ pub fn build_unlocked_encrypted_page_detail(
         encryption_hint: (!clean_hint.is_empty()).then(|| clean_hint.to_string()),
         unwritten: None,
         existing: None,
+        vault_path: Some(vault.root_path().to_string()),
     }
 }
 

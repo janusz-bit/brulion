@@ -5109,6 +5109,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           if (!unlockedNotes.has(page.id)) {
             return reply<'page.read'>({
               ...page,
+              vaultPath,
               content: '',
               blocks: [],
               properties: [],
@@ -5121,6 +5122,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           const blocks = recomputeBlockMeta(markdownToBlocks(page.id, enc.plaintext));
           return reply<'page.read'>({
             ...page,
+            vaultPath,
             content: enc.plaintext,
             blocks,
             encrypted: true,
@@ -5128,11 +5130,17 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             ...(enc.hint ? { encryptionHint: enc.hint } : {}),
           });
         }
-        return reply<'page.read'>({ ...page });
+        return reply<'page.read'>({ ...page, vaultPath });
       }
 
       case 'page.write': {
         const p = params as RpcParams<'page.write'>;
+        if (p.vaultPath !== undefined && p.vaultPath !== vaultPath) {
+          throw new RpcCallError(
+            'The notebook this note is in is not open: nothing was written',
+            'other_vault',
+          );
+        }
         // A day without a note is written by this, its first change.
         const { unwritten: wasUnwritten, ...page } = getPageOrUnwrittenDay(p.pageId);
         const enc = encryptedNotes.get(page.id);
@@ -5164,7 +5172,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           };
           pages.set(page.id, updated);
           emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-          return reply<'page.write'>({ ...updated });
+          return reply<'page.write'>({ ...updated, vaultPath });
         }
         if (page.content !== p.content) {
           recordPageHistory(page.id, page.content, 'edit');
@@ -5184,7 +5192,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           vaultPath,
           reason: page.folderId === 'folder-journals' ? 'journal' : 'pages',
         });
-        return reply<'page.write'>({ ...updated });
+        return reply<'page.write'>({ ...updated, vaultPath });
       }
 
       case 'page.append': {
@@ -5261,7 +5269,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         };
         pages.set(id, created);
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return reply<'page.create'>({ ...created });
+        return reply<'page.create'>({ ...created, vaultPath });
       }
 
       case 'page.followLink': {
@@ -5313,7 +5321,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             : tab,
         );
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return reply<'page.rename'>({ ...updated });
+        return reply<'page.rename'>({ ...updated, vaultPath });
       }
 
       case 'page.move': {
@@ -5338,7 +5346,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         };
         pages.set(page.id, updated);
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return reply<'page.move'>({ ...updated });
+        return reply<'page.move'>({ ...updated, vaultPath });
       }
 
       case 'page.delete': {

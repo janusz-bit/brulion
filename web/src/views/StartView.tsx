@@ -213,8 +213,7 @@ export function StartView() {
       const picked = await pickVaultDirectory({ title: t('startRecentsLocate') });
       if (!picked) return;
       setBusyAction(`locate:${missingPath}`);
-      await openVault(picked);
-      await deleteVault(missingPath, false).catch(() => {});
+      if (await openVault(picked)) await deleteVault(missingPath, false).catch(() => {});
       await saveDesktopSettings({ onboardingCompleted: true });
       setStartScreenOpen(false);
     } catch (err) {

@@ -123,6 +123,8 @@ function installShell(label: Label) {
           return nextId++;
         }
         commands.push({ command, args });
+        // A window that is told to close asks the page first, as when its button is pressed.
+        if (command === 'plugin:window|close') setTimeout(() => void emit('tauri://close-requested'));
         return null;
       },
       transformCallback: (callback: (payload: unknown) => void) => {
@@ -194,7 +196,7 @@ async function openNoteWindow(password?: string) {
   );
   await waitFor(() => blockOf('Pierwsza linia'));
   await waitFor(() => expect(state().ready).toBe(true));
-  const isClosed = () => app.shell.sent('plugin:window|close').length > 0;
+  const isClosed = () => app.shell.sent('plugin:window|destroy').length > 0;
   return { ...app, isClosed };
 }
 
@@ -359,14 +361,64 @@ describe('a note in a window of its own, when another notebook is opened', () =>
     fireEvent.blur(field);
     await screen.findByText(new RegExp(`Could not save .*${TYPED}`));
   };
-  it('leaves the end of the app to the main window, which may have a text to save', async () => {
+  const isHeldBy = {
+    'a block': async () => typeInto(openBlock('Pierwsza linia'), TYPED),
+    'the Source': async () => typeInto(await openSource(), TYPED),
+    'a message': leaveInMessage,
+  };
+  const question = () => screen.findByRole('alertdialog', { name: 'Unsaved changes' });
+
+  it.each(Object.entries(isHeldBy))(
+    'asks before the text that could not be saved in %s goes with the window or with the app',
+    async (_name, typeText) => {
+      const app = await openNoteWindow();
+      await typeText(app);
+      await app.opened(SECOND);
+      await away();
+
+      const answer = async (name: string) => {
+        fireEvent.click(within(await question()).getByRole('button', { name }));
+        await settle();
+      };
+      await app.shell.emit(QUIT_REQUESTED_EVENT);
+      expect(await question()).toHaveTextContent('The notebook it belongs to is not open now');
+      expect(app.shell.sent('quit_hold')).toHaveLength(1);
+      await answer('Keep editing');
+      expect(app.shell.sent('quit_app')).toHaveLength(0);
+      expect(app.shell.sent('quit_request')).toHaveLength(0);
+      expect(onScreen()).toContain(TYPED);
+
+      await app.shell.emit('tauri://close-requested');
+      await question();
+      // (The shell closes a window whose page says nothing.)
+      expect(app.shell.sent('window_hold')).toHaveLength(1);
+      await answer('Keep editing');
+      expect(app.isClosed()).toBe(false);
+
+      // Told to go, it is not asked about once more when the app asks every window again.
+      await app.shell.emit(QUIT_REQUESTED_EVENT);
+      await answer('Discard');
+      expect(app.shell.sent('quit_request')).toHaveLength(1);
+      await app.shell.emit(QUIT_REQUESTED_EVENT);
+      await waitFor(() => expect(app.shell.sent('quit_app')).toHaveLength(1));
+      await app.shell.emit('tauri://close-requested');
+      await waitFor(() => expect(app.isClosed()).toBe(true));
+    },
+  );
+
+  it('asks no more once its notebook is open again: the text is saved and the window stays', async () => {
     const app = await openNoteWindow();
     typeInto(openBlock('Pierwsza linia'), TYPED);
     await app.opened(SECOND);
     await away();
-    await app.shell.emit(QUIT_REQUESTED_EVENT);
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 600)));
-    expect(app.shell.sent('quit_app')).toEqual([]);
+    await app.shell.emit('tauri://close-requested');
+    await question();
+
+    await app.opened(FIRST);
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(async () => expect(lastLine(await app.read(FIRST))).toBe(TYPED));
+    await settle();
+    expect(app.isClosed()).toBe(false);
   });
 
   it.each([
@@ -520,7 +572,7 @@ describe('a note in a window of its own, when another notebook is opened', () =>
         windowPageIdOverride={PAGE}
       />,
     );
-    await waitFor(() => expect(app.shell.sent('plugin:window|close')).toHaveLength(1));
+    await waitFor(() => expect(app.shell.sent('plugin:window|destroy')).toHaveLength(1));
     expect(app.answered.filter((call) => call.startsWith(SECOND))).toEqual([]);
   });
 });
@@ -613,12 +665,12 @@ describe('the main window, when it opens another notebook', () => {
     expect(await app.read(SECOND)).toEqual(other);
   });
 
-  it.each(FIELDS.filter(([name]) => /block|Source/.test(name)))(
+  it.each(FIELDS.slice(0, 2))(
     'says %s that could not be saved, and writes it into no other note',
     async (_name, open) => {
       const app = await start();
       typeInto(await open(), TYPED);
-      app.failing.add('editor.command').add('page.write');
+      app.failing.add('editor.command');
       app.beforeCall.do = (method) => {
         if (method === 'vault.open') app.failing.clear();
       };
@@ -630,26 +682,33 @@ describe('the main window, when it opens another notebook', () => {
     },
   );
 
-  it('writes a day of the journal in Source mode into no day of the other one, and says so', async () => {
-    const app = await start();
+  // (A Source text that cannot be saved is asked about before: `SourceNotSaved.test.tsx`.)
+  const openDay = async () => {
     await act(async () => state().updateSettings({ editorSourceMode: true }));
     await act(async () => state().navigate({ destination: 'journal' }));
-    const field = await waitFor(() => {
+    return waitFor(() => {
       const day = document.querySelector<HTMLTextAreaElement>('.journal-day__source');
       expect(day).toBeEnabled();
       return day!;
     });
-    const day = field.dataset.testid!.replace('journal-day-source-', '');
-    const [mine, other] = [await app.read(FIRST, day), await app.read(SECOND, day)];
-    app.failing.add('page.write');
+  };
+  it.each([
+    ['the Source of a page', openSource],
+    ['a day of the journal in Source mode', openDay],
+  ])('says %s typed while the other one was opening', async (_name, open) => {
+    const app = await start();
+    const field = await open();
+    const id = field.dataset.testid!.replace('journal-day-source-', '');
+    const pageId = id === 'source-editor' ? PAGE : id;
+    const read = (path: string) => app.read(path, pageId);
+    const [mine, other] = [await read(FIRST), await read(SECOND)];
     app.beforeCall.do = (method) => {
-      if (method === 'vault.open') app.failing.clear();
+      if (method === 'vault.open') typeInto(field, TYPED);
     };
-    typeInto(field, TYPED);
     await openSecond();
     await settle();
-    expect(await app.read(SECOND, day)).toEqual(other);
-    expect(await app.read(FIRST, day)).toEqual(mine);
+    expect(await read(SECOND)).toEqual(other);
+    expect(await read(FIRST)).toEqual(mine);
     expect(await copyFrom(/The notebook it belongs to is not open now/)).toBe(TYPED);
   });
 

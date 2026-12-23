@@ -1,6 +1,6 @@
 import { AlertTriangle, ChevronLeft, ChevronRight, CornerDownLeft } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Button, EmptyState, Spinner, ToastStack, type ToastItem } from '@/components';
+import { Button, EmptyState, Spinner, ToastStack } from '@/components';
 import { translate } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
 import {
@@ -10,15 +10,24 @@ import {
   normalizeRpcError,
   subscribeNotebookLeaving,
   toastInMainWindow,
+  windowHold,
   type PageDetail,
 } from '@/rpc';
-import { showsEncryptedText, useAppStore } from '@/store/appStore';
+import { leaveWindow, showsEncryptedText, useAppStore } from '@/store/appStore';
 import { PageView } from '@/views/PageView';
-import { isNotSavedToast, saveOpenFields, settleWithin, unsavedTexts } from './draftFlush';
+import {
+  holdsNotSavedText,
+  isNotSavedToast,
+  saveOpenFields,
+  settleWithin,
+  unsavedTexts,
+} from './draftFlush';
 import { ViewErrorBoundary } from './ErrorBoundary';
 import { LockScreenOverlay } from './LockScreenOverlay';
 import { OverlayErrorBoundary } from './OverlayErrorBoundary';
+import { UnsavedSourceQuestion } from './UnsavedSourceQuestion';
 import { focusIfAllowed } from './focusGuard';
+import { leaveSources, useUnsavedSources } from './sourceSaves';
 import { copyNotSaved } from './typedField';
 import { WritingDialog } from './WritingDialog';
 import { useAppLockActivity } from './useAppLockActivity';
@@ -38,16 +47,42 @@ async function closeCurrentOsWindow(): Promise<void> {
   }
 }
 
+/** The shell closes the window when nothing is heard of it; it is told that the user is asked. */
+function holdWindow(): void {
+  windowHold().catch((err: unknown) => {
+    const reason = normalizeRpcError(err).message;
+    void diagLogEvent('app', 'error', `a note's window closes while it asks: ${reason}`);
+  });
+}
+
+/** Whoever closes this window (its button, Ctrl+W, the shell): what is typed in it is saved first. */
+function useCloseAfterSaving(): void {
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let isDisposed = false;
+    let unlisten: (() => void) | null = null;
+    void (async () => {
+      try {
+        const { getCurrentWindow } = await import('@tauri-apps/api/window');
+        const stop = await getCurrentWindow().onCloseRequested(async (event) => {
+          if (!(await leaveWindow(holdWindow))) event.preventDefault();
+        });
+        if (isDisposed) stop();
+        else unlisten = stop;
+      } catch (err) {
+        const reason = normalizeRpcError(err).message;
+        void diagLogEvent('app', 'warning', `a note's window closes without saving: ${reason}`);
+      }
+    })();
+    return () => {
+      isDisposed = true;
+      unlisten?.();
+    };
+  }, []);
+}
+
 /** How long a save before the notebook is left is waited for here: a little less than the shell waits. */
 const SAVE_BEFORE_LEAVING_MS = 2_500;
-
-/**
- * Whether the message holds a text that nothing else has any more. (One of an encrypted note only
- * says that the text is lost, once its key is gone.)
- */
-function holdsText(toast: ToastItem): boolean {
-  return isNotSavedToast(toast) && Boolean(toast.onAction ?? toast.secret);
-}
 
 /** The window goes with its notebook, and the main window says so, and what was lost here. */
 async function closeWithNotebook(): Promise<void> {
@@ -74,7 +109,7 @@ async function closeWithNotebook(): Promise<void> {
  */
 function useNotebookOfWindow(): string[] | null {
   const notebookIsAway = useAppStore((s) => s.notebookIsAway);
-  const hasMessage = useAppStore((s) => s.toasts.some(holdsText));
+  const hasMessage = useAppStore((s) => s.toasts.some(holdsNotSavedText));
   // (Read again without it: the text of an encrypted note goes with its key.)
   const showsSecret = useAppStore(showsEncryptedText);
   const [texts, setTexts] = useState<string[] | null>(null);
@@ -134,6 +169,7 @@ export function PageWindowShell({ initialPageId }: PageWindowShellProps) {
   const closeWritingDialog = useAppStore((s) => s.closeWritingDialog);
   const toasts = useAppStore((s) => s.toasts);
   const dismissToast = useAppStore((s) => s.dismissToast);
+  const unsavedSources = useUnsavedSources((s) => s.asked);
   const notebookIsAway = useAppStore((s) => s.notebookIsAway);
   const vaultName = useAppStore((s) => s.vaultName);
   const keptTexts = useNotebookOfWindow();
@@ -154,6 +190,7 @@ export function PageWindowShell({ initialPageId }: PageWindowShellProps) {
   useLayoutEffect(() => {
     if (!notebookIsAway) focusIfAllowed(leftFieldRef.current);
   }, [notebookIsAway]);
+  useCloseAfterSaving();
 
   const [history, setHistory] = useState<string[]>([initialPageId]);
   const [historyIdx, setHistoryIdx] = useState(0);
@@ -226,26 +263,26 @@ export function PageWindowShell({ initialPageId }: PageWindowShellProps) {
   const canBack = !notebookIsAway && historyIdx > 0;
   const canForward = !notebookIsAway && historyIdx < history.length - 1;
 
-  const goBack = useCallback(() => {
-    if (useAppStore.getState().notebookIsAway) return;
-    setHistoryIdx((i) => {
-      const next = Math.max(0, i - 1);
-      pendingNavIdRef.current = history[next] ?? null;
-      return next;
-    });
-  }, [history]);
-
-  const goForward = useCallback(() => {
-    if (useAppStore.getState().notebookIsAway) return;
-    setHistoryIdx((i) => {
-      const next = Math.min(history.length - 1, i + 1);
-      pendingNavIdRef.current = history[next] ?? null;
-      return next;
-    });
-  }, [history]);
+  const goBy = useCallback(
+    async (step: number) => {
+      if (useAppStore.getState().notebookIsAway) return;
+      const leave = leaveSources();
+      if (leave !== true && !(await leave)) return;
+      setHistoryIdx((i) => {
+        const next = Math.min(history.length - 1, Math.max(0, i + step));
+        pendingNavIdRef.current = history[next] ?? null;
+        return next;
+      });
+    },
+    [history],
+  );
+  const goBack = useCallback(() => void goBy(-1), [goBy]);
+  const goForward = useCallback(() => void goBy(1), [goBy]);
 
   const handleReturnToMain = useCallback(async () => {
     if (useAppStore.getState().notebookIsAway) return;
+    // (The window is about to close, which would ask too: after the main one shows the page.)
+    if (!(await leaveWindow())) return;
     const label = await getCurrentWindowLabel();
     await desktopReturnToMain(currentPageId, label);
     if (!isTauriRuntime()) {
@@ -425,6 +462,13 @@ export function PageWindowShell({ initialPageId }: PageWindowShellProps) {
         onClose={closeWritingDialog}
       >
         <WritingDialog />
+      </OverlayErrorBoundary>
+      <OverlayErrorBoundary
+        name="unsaved-source"
+        open={Boolean(unsavedSources)}
+        onClose={() => useUnsavedSources.getState().answer(false)}
+      >
+        <UnsavedSourceQuestion />
       </OverlayErrorBoundary>
       {isLocked ? <LockScreenOverlay /> : null}
       <ToastStack toasts={toasts} onDismiss={dismissToast} closeLabel={t('close')} />

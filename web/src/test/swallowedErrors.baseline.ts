@@ -77,7 +77,7 @@ export const SWALLOWED_ERRORS_BASELINE: Readonly<Record<string, readonly [number
   "views/GraphView.tsx": [3, 1],
   "views/ImportWizardPanels.tsx": [2, 5],
   "views/IntroView.tsx": [0, 2],
-  "views/PageView.tsx": [2, 13],
+  "views/PageView.tsx": [2, 10],
   "views/PdfTabView.tsx": [0, 2],
   "views/RemotePublishPanel.tsx": [1, 0],
   "views/RemoteThreadCanvas.tsx": [1, 10],

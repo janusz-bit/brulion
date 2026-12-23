@@ -3385,6 +3385,11 @@ export interface PageDetail {
    */
   unwritten?: boolean;
   updatedAt: string;
+  /**
+   * The notebook the note was read from: another one may have a note with the same `id`
+   * (`PageWriteParams::vault_path`).
+   */
+  vaultPath?: string;
 }
 
 export interface PageExtractParams {
@@ -3604,6 +3609,12 @@ export interface PageWriteParams {
   content: string;
   pageId: string;
   title?: string;
+  /**
+   * The notebook the note was read from (`PageDetail::vault_path`). When another one is open,
+   * nothing is written and the call fails with code `other_vault`: a window may still hold a
+   * text of the notebook that was open before, whose notes have the same names.
+   */
+  vaultPath?: string;
 }
 
 export type PagesBulkActionKind = 'addTag' | 'favorite' | 'unfavorite' | 'delete';

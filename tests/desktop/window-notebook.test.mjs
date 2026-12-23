@@ -15,6 +15,8 @@ import { X11Client } from './lib/x11.mjs';
 const session = useApp({ after, afterEach }, { setup: true });
 const skip = process.platform !== 'linux' && 'keys go to a window of its own through the X display alone';
 
+/** Longer than the shell waits for a window that does not answer (`QUIT_GRACE`). */
+const PAST_THE_GRACE_MS = 5_000;
 const NOTE = 'Wspólna';
 const FILE = `${NOTE}.md`;
 let app;
@@ -192,6 +194,15 @@ test('a text that cannot be saved stays in its window, and is saved in its own n
   const late = /dynia|ainyd/;
   assert.doesNotMatch(textIn(first), /grzyby/);
   assert.doesNotMatch(textIn(first), late);
+
+  // The app is asked to quit, and then the window to close: it asks about the text first, and nobody
+  // answers here.
+  await app.control.call('quit');
+  await sleep(PAST_THE_GRACE_MS);
+  assert.equal(app.running, true, 'the app stays while the window has the text');
+  await x11.askToClose(page.windowId);
+  await sleep(PAST_THE_GRACE_MS);
+  assert.equal(await isClosed(page), false, 'the window stays with the text');
 
   await switchTo(first);
   await until(() => textIn(first).includes('grzyby'), 'the text goes into its own note');

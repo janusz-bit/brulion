@@ -139,6 +139,13 @@ pub fn run() {
             .on_window_event(tray::on_window_event);
     }
 
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder
+            .menu(tray::app_menu)
+            .on_menu_event(tray::on_app_menu_event);
+    }
+
     #[cfg(target_os = "android")]
     {
         // Used from Rust only for `content://` URI handling on Android; no JS permissions.
@@ -208,6 +215,9 @@ pub fn run() {
                 watch::watch_stop,
                 tray::set_close_to_tray,
                 tray::quit_app,
+                tray::quit_hold,
+                tray::quit_request,
+                tray::window_hold,
                 tray::show_main_window,
                 tray::desktop_get_startup_theme,
                 tray::desktop_mark_first_paint,

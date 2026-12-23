@@ -381,7 +381,7 @@ Never compute a hash yourself.
 | `app paste` | `[--html H \| --stdin] [--text T] [--plain]` | paste into the focused item as from the clipboard: `text/html` (a note's editor converts it to Markdown, `editor.pasteHtml`) and `text/plain`; `--plain` carries the text alone, as Ctrl+Shift+V does. Answers `{prevented, inserted, focusedItem}`: `prevented` when the page took the paste, `inserted` when the text went in as the browser's own paste | yes |
 | `app key <keys>` | `[--count N]` | press keys: `Ctrl+K`, `Escape`, `"Down, Down, Return"` | yes |
 | `app wait` | `[--route R] [--text T --object-name N --type T --exact \| --handle H] [--gone] [--idle] [--timeout MS]` | until a route shows, an item is shown (or gone), the app is idle; exit 3 `timeout` | |
-| `app quit` | | quit the running app | yes |
+| `app quit` | | quit the running app; it stays when a text in it cannot be saved, and asks the user | yes |
 | `app eval <code>` | `[--extension X] [--stdin]` | evaluate Luau in the running app, as its Luau console: `{ok, value?, printed, error?, line?, traceback?}`; exit 6 `extension_error` when it fails ("Live changes" below) | yes |
 | `app extensions` | | every extension of the app with its state: `{extensions [{id, title, kind (builtin, page, live), state, message, line?, path, permissions, commands, views, hooks, types, typeMessage?}], live [{id, title, who, permissions, state, error?, line?}]}` | |
 | `app load <id>` | `(--file F \| --code C \| --stdin) [--title T] [--permissions write,ai,app]` | load Luau as a live extension for this run (it replaces a page or built-in of that id while loaded): `{ok, id, replaced, commands, views, hooks, contributions, theme?, inputRules?, tagStyles?, replacedViews?, permissions}`; exit 6 when it does not load | yes |
@@ -1814,7 +1814,7 @@ mistyped parameters `bad_params` (with `param`) before the app runs anything.
 | `paste` | `html`, `text` (one of them), `plain` (text only, needs `text`) | `{prevented, inserted, focusedItem}` |
 | `key` | `sequence`, `count` (at most 1000 keys in all) | `{keys, handled: [bool…], focusedItem}` |
 | `waitFor` | `route`, `text` / `objectName` / `type` / `exact` or `handle`, `gone`, `idle`, `ms` (5000, at most 120000) | `{waitedMs, route, item?}`; `timeout` with `{route, ready, idle, conflicts?}` |
-| `quit` | | `{quitting: true}`, then the app quits |
+| `quit` | | `{quitting: true}`, then the app quits; it stays when a text in a Source editor cannot be saved, and asks the user about it |
 | `eval` | `code`, `extension` (its environment instead of the console's) | `{ok, value?, printed, error?, line?, traceback?}` (`ok` false: the code failed) |
 | `extensions` | | `{extensions: [{id, title, kind, state, message, line?, path, permissions, commands, views, hooks, types, typeMessage?, description?}], live: [{id, title, who, permissions, state, error?, line?}]}` |
 | `load` | `id`, `source`, `title`, `permissions` (`"write, ai"` or a list) | `{ok, id, replaced, commands, views, hooks, contributions, theme?, inputRules?, tagStyles?, replacedViews?, permissions, error?, line?}` |
