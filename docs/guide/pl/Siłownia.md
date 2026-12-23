@@ -21,7 +21,7 @@ Trening to punkt z tagiem `#trening` (albo `#workout`) w notatce dnia, a ćwicze
 
 - `100 kg 5×5` — 5 serii po 5 powtórzeń ze 100 kg; `80 kg × 5, 5, 4` — trzy serie z ich powtórzeniami; grupy z innym ciężarem po `;`.
 - `MC` — masa ciała, `MC+10 kg` z obciążeniem, `MC-20 kg` z odciążeniem; `3×60 s`, `10 min` — serie na czas; `5 km 27:30` — dystans i czas; `@8` — RPE.
-- Na telefonie pisz, jak wygodnie: `100kg 3x5`, `× 5,5,4`, `4x8 60kg` też działają, a **Siłownia: popraw zapis serii** (paleta, kursor w wierszu) przepisze wiersz w pisowni Brulionu. Komentarze zostają: `(kolano boli)`, `— lżej`.
+- Na telefonie pisz, jak wygodnie: `100kg 3x5`, `× 5,5,4`, `4x8 60kg` też działają, a **Siłownia: popraw zapis serii** (paleta, kursor w wierszu) przepisze wiersz w pisowni Brulionu. Komentarze zostają: `(kolano boli)`, `— lżej`. Bez jednostki zapisy `60 5×5`, `5×5 60`, `72,5 × 5` i `60 × 5, 5` (gdy pierwsza liczba jest większa od wszystkich powtórzeń) znaczą ciężar, natomiast `60 × 5` to nadal 60 serii po 5 powtórzeń.
 - Odhaczone zadanie albo zwykły punkt to historia; otwarte zadanie `[ ]` to plan na dziś.
 
 ## Plany
@@ -39,12 +39,12 @@ przerwa:: 3 min
 **Zacznij trening** (przycisk w widoku Siłownia albo paleta) pyta o plan i wpisuje go do dzisiejszej notatki jako zadania, każde z ciężarem z ostatniej sesji — o 2,5 kg większym (5 lb albo `progresja::` wiersza), gdy wszystkie zaplanowane serie wyszły tam w pełni. Pola wyboru ćwiczeń to serie, nie sprawy do załatwienia: widok Zadania ich nie pokazuje (zapytanie z `tag:trening` je pokaże).
 
 ## Widok Siłownia
-- **Dziś**: dzisiejsze ćwiczenia jako karty — odhacz ćwiczenie, zmień ciężar i powtórzenia ostatniej serii przyciskami − / + albo je wpisz (stuknij liczbę, wpisz `32,5`, potem Enter albo stuknij obok), dodaj albo usuń serię. Każda zmiana przepisuje tylko ten jeden wiersz notatki. Dodanie serii uruchamia **timer przerwy** (`przerwa::` treningu, inaczej czas przerwy siłowni — 2 minuty, dopóki go nie zmienisz; stuknięcie innego czasu na timerze go zmienia) z powiadomieniem na koniec — na Androidzie przychodzi ono także przy zamkniętym Brulionie.
+- **Dziś**: dzisiejsze ćwiczenia jako karty — odhacz ćwiczenie, zmień ciężar i powtórzenia ostatniej serii przyciskami − / + albo je wpisz (stuknij liczbę, wpisz `32,5`, potem Enter albo stuknij obok), dodaj albo usuń serię. Każda zmiana przepisuje tylko ten jeden wiersz notatki. Dodanie serii uruchamia **timer przerwy** (`przerwa::` treningu, inaczej `przerwa::` jego planu, inaczej czas przerwy siłowni — 2 minuty, dopóki go nie zmienisz; stuknięcie innego czasu na timerze go zmienia) z powiadomieniem na koniec — na Androidzie przychodzi ono także przy zamkniętym Brulionie.
 - **Postęp**: każde ćwiczenie z rekordem (szacowanym maksimum na jedno powtórzenie) i liczbą sesji; po kliknięciu wykres postępu ćwiczenia i wszystkie jego sesje.
 - **Objętość**: serie × powtórzenia × ciężar na każdy mięsień w kolejnych tygodniach — ten tydzień wobec średniej poprzednich, wykres tygodni i mapa ciepła: wiersz na mięsień, kwadrat na tydzień, tym mocniejszy, im więcej pracy (stuknij kwadrat, żeby zobaczyć liczby). Mięśnie główne ćwiczenia dostają całą jego objętość, pomocnicze połowę; serie z masą ciała liczą się z masą z dziennika (niżej).
 - **Waga**: dziennik masy ciała. Wpisz pomiar — `82,5`, `82,5 kg 18 % rano` — i Enter: do dzisiejszej notatki trafia `- 82,5 kg 18 % rano #waga`. Wykres pokazuje pomiary i trend (średnią wygładzoną o 10 % na dzień), kafelki ostatni pomiar, trend i jego zmianę w 7 i 30 dni.
 
-Jednostkę (kg albo lb) i czas przerwy wybierasz w **Ustawieniach → Rozszerzenia → Siłownia → Ustawienia**; przełącznik kg / lb w widoku i czasy na timerze przerwy ustawiają te same dwa ustawienia na tym urządzeniu. Zmiana jednostki niczego nie przepisuje: wiersze zostają w jednostce, w której je zapisano.
+Jednostkę (kg albo lb) i czas przerwy wybierasz w **Ustawieniach → Rozszerzenia → Siłownia → Ustawienia**; przełącznik kg / lb w widoku i czasy na timerze przerwy ustawiają te same dwa ustawienia na tym urządzeniu. Ciężary zapisane bez jednostki biorą jednostkę z tego przełącznika. Zmiana jednostki niczego nie przepisuje: wiersze zostają w jednostce, w której je zapisano.
 
 ## Masa ciała
 Pomiar to zwykły punkt dziennika z tagiem `#waga` (albo `#weight`):

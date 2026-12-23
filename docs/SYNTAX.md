@@ -1395,7 +1395,7 @@ are **exercise lines**. A tagged line without children is a workout of one exerc
   | `80 kg × 5, 5, 4`, `80 kg × 5,5,4` | sets of 5, 5 and 4 reps at 80 kg |
   | `60 kg × 10; 80 kg × 5, 5, 4` (also `,` before a new weight) | groups at different weights |
   | `42,5 kg`, `42.5 kg`, `225 lb` | decimal comma or point; kg or lb |
-  | `3×8` | sets with the load not written (a plan's line; bodyweight written without MC) |
+  | `3×8` | sets with the load not written (a plan's line; bodyweight written without MC); a bare integer `60 × 5` is still 60 sets of 5, while `72,5 × 5`, `60 5×5`, `5×5 60`, and `60 × 5, 5` (when the first number exceeds every rep) are read as a weight in the gym's unit |
   | `MC × 10, 8, 6`, `MC 3×8`, `MC+10 kg 3×8`, `MC-20 kg × 5` | bodyweight (`MC` masa ciała, `BW`), weighted or assisted |
   | `3×60 s`, `45 s`, `10 min`, `3×2 min` | timed sets |
   | `5 km 27:30`, `42,2 km 1:35:10` | distance and time |

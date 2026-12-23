@@ -75,17 +75,13 @@ pub fn build_gym_summary(
     // 2. Collect muscle mapping from catalog + vault exercise pages (`miesnie::` / `muscles::`).
     let muscle_map = collect_exercise_muscles(vault, index, &catalog);
 
-    // 3. Collect rest times defined on plan/note pages (`przerwa::` / `rest::`).
-    let plan_rest_map = collect_page_rest_map(vault, index);
-
-    // 4. Collect all workouts across daily notes.
+    // 3. Collect all workouts across daily notes (resolving plan rest times lazily via the index).
     let all_workouts = collect_workouts(
         vault,
         index,
         settings.unit,
         unit,
         settings.rest_seconds,
-        &plan_rest_map,
         &weigh_ins,
         &muscle_map,
     );
@@ -952,39 +948,24 @@ fn note_rest_seconds(note: &brulion_markdown::ParsedNote, content: &str) -> Opti
     None
 }
 
-fn collect_page_rest_map(vault: &mut Vault, index: &VaultIndex) -> HashMap<String, u32> {
-    let mut map = HashMap::new();
-    for stat in vault.markdown_files() {
-        let Some(note) = index.note(&stat.path) else {
-            continue;
-        };
-        let Some(content) = vault.read_text(&stat.path) else {
-            continue;
-        };
-        let Some(secs) = note_rest_seconds(note, &content) else {
-            continue;
-        };
-        if !note.title.is_empty() {
-            map.insert(fold_key(&note.title), secs);
-        }
-        let file_title = paths::page_title(&stat.path);
-        if !file_title.is_empty() {
-            map.insert(fold_key(file_title), secs);
-        }
-        let norm_path = paths::normalize(&stat.path);
-        let no_ext = norm_path.strip_suffix(".md").unwrap_or(&norm_path);
-        map.insert(fold_key(no_ext), secs);
+/// The rest time of the plan `target` names, resolved as every link of the journal page `from`.
+fn plan_rest_seconds(
+    vault: &mut Vault,
+    index: &VaultIndex,
+    target: &str,
+    from: &str,
+    known: &mut HashMap<String, Option<u32>>,
+) -> Option<u32> {
+    let path = index.resolve_link(target, from)?.to_string();
+    if let Some(rest) = known.get(&path) {
+        return *rest;
     }
-    map
-}
-
-fn lookup_plan_rest(plan_rest_map: &HashMap<String, u32>, plan_name: &str) -> Option<u32> {
-    let norm = paths::normalize(plan_name.trim());
-    let no_ext = norm.strip_suffix(".md").unwrap_or(&norm);
-    plan_rest_map
-        .get(&fold_key(no_ext))
-        .copied()
-        .or_else(|| plan_rest_map.get(&fold_key(plan_name)).copied())
+    let rest = index.note(&path).and_then(|note| {
+        let content = vault.read_text(&path)?;
+        note_rest_seconds(note, &content)
+    });
+    known.insert(path, rest);
+    rest
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -994,13 +975,13 @@ fn collect_workouts(
     default_unit: GymUnit,
     target_unit: GymUnit,
     default_rest_seconds: u32,
-    plan_rest_map: &HashMap<String, u32>,
     weigh_ins: &[GymWeighInDto],
     muscle_map: &HashMap<String, Vec<String>>,
 ) -> Vec<GymWorkoutDto> {
     let mut journals: Vec<_> = index.journals().iter().cloned().collect();
     journals.sort_by_key(|j| j.date);
 
+    let mut plan_rests: HashMap<String, Option<u32>> = HashMap::new();
     let mut workouts = Vec::new();
     for j in journals {
         let Some(content) = vault.read_text(&j.path) else {
@@ -1038,8 +1019,7 @@ fn collect_workouts(
                     let raw = ct[ct.len() - rest.len()..].trim();
                     plan_name = Some(
                         raw.trim_start_matches("[[")
-                            .trim_end_matches("]]")
-                            .split('|')
+                            .split(['|', ']'])
                             .next()
                             .unwrap_or(raw)
                             .trim()
@@ -1080,7 +1060,7 @@ fn collect_workouts(
                 .or_else(|| {
                     plan_name
                         .as_deref()
-                        .and_then(|p| lookup_plan_rest(plan_rest_map, p))
+                        .and_then(|p| plan_rest_seconds(vault, index, p, &j.path, &mut plan_rests))
                 })
                 .unwrap_or(default_rest_seconds);
 
@@ -1427,12 +1407,19 @@ fn parse_sets_spec(spec: &str, default_unit: GymUnit, target_unit: GymUnit) -> V
             .trim_end_matches('x')
             .trim();
 
-        // Comma-separated reps e.g. `5, 5, 4`
+        // Comma-separated reps e.g. `5, 5, 4` or `3×5, 3`
         if norm_reps.contains(',') {
             for part in norm_reps.split(',') {
-                if let Ok(r) = part.trim().parse::<u32>()
-                    && r > 0
-                {
+                let (count, reps) = match part.split_once('x') {
+                    Some((n, r)) => (n.trim().parse::<u32>().ok(), r),
+                    None => (Some(1), part),
+                };
+                let (Some(count), Some(r)) =
+                    (count, reps.trim().parse::<u32>().ok().filter(|r| *r > 0))
+                else {
+                    continue;
+                };
+                for _ in 0..count.min(100) {
                     out.push(GymSetDto {
                         weight,
                         reps: Some(r),
@@ -1646,15 +1633,17 @@ fn extract_unitless_weight_and_rest(
     if let [a, "x", b, "x", c] = toks.as_slice()
         && is_pos_int(b)
     {
-        let ws_parts: Vec<&str> = norm.split_whitespace().collect();
         let a_lead_decimal = a.contains('.') || a.contains(',');
         let c_trail_decimal = c.contains('.') || c.contains(',');
-        let bc_attached = ws_parts
-            .last()
-            .is_some_and(|p| p.contains('x') && p.ends_with(c) && p.starts_with(b));
-        let ab_attached = ws_parts
-            .first()
-            .is_some_and(|p| p.contains('x') && p.starts_with(a) && p.ends_with(b));
+        // Which `x` stands with no space beside it: `5×5 × 60`, `60 × 5×5`.
+        let attached: Vec<bool> = norm
+            .match_indices('x')
+            .map(|(at, _)| {
+                !norm[..at].ends_with(char::is_whitespace)
+                    && !norm[at + 1..].starts_with(char::is_whitespace)
+            })
+            .collect();
+        let (ab_attached, bc_attached) = (attached[0], attached[1]);
 
         let a_is_weight = if bc_attached && !ab_attached {
             true
@@ -1684,11 +1673,16 @@ fn extract_unitless_weight_and_rest(
         }
     }
 
-    // Pattern C: `<weight> x <rep1>, <rep2>...`
+    // Pattern C: `<weight> x <rep1>, <rep2>...` (only when `<weight>` exceeds every rep)
     if toks.len() >= 3
         && toks[1] == "x"
         && let Some(val) = parse_nonneg_weight(toks[0])
         && is_comma_rep_list(&toks[2..])
+        && toks[2..]
+            .join(" ")
+            .split(',')
+            .filter_map(|p| p.trim().parse::<u32>().ok())
+            .all(|r| val > f64::from(r))
     {
         return Some((convert(val), toks[2..].join(" ")));
     }
@@ -1838,7 +1832,7 @@ fn parse_progression_step(raw: &str) -> Option<(f64, Option<GymUnit>)> {
     } else {
         (lower.as_str(), None)
     };
-    let val = parse_float(num_str).filter(|&v| v.is_finite() && v > 0.0)?;
+    let val = parse_float(num_str).filter(|&v| v.is_finite() && v >= 0.0)?;
     Some((val, unit))
 }
 

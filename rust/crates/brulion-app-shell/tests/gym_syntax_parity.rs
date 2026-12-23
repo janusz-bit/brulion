@@ -88,8 +88,9 @@ fn open_silownia_plugin(
     language: &str,
     unit: &str,
     rest: i64,
-) -> (WasmEngine, Rc<RefCell<NotebookHost>>) {
+) -> (WasmEngine, Rc<RefCell<NotebookHost>>, MemFs) {
     let fs = make_fs(files);
+    let fs_handle = fs.clone();
     let mut vault = Vault::new("/vault", "/state", Arc::new(fs), Arc::new(TestVaultClock));
     vault.open().expect("open mem vault");
     let cfg = dialect_config(vault.config());
@@ -129,7 +130,7 @@ fn open_silownia_plugin(
     plugin.data = builtin_extension("silownia").data;
     let loaded = engine.load(&plugin);
     assert!(loaded.ok(), "failed to load silownia.wasm: {loaded:?}");
-    (engine, host)
+    (engine, host, fs_handle)
 }
 
 fn find_card(v: &Variant, exercise: &str) -> Option<Variant> {
@@ -509,7 +510,7 @@ fn gym_rs_and_silownia_plugin_agree_on_the_same_notebook() {
     set_gym(&mut shell_lb, "rest", json!(45));
     let summary_lb = rpc(&mut shell_lb, "gym.summary", json!({}));
 
-    let (plugin_lb, _host_lb) = open_silownia_plugin(&files, "pl", "lb", 45);
+    let (plugin_lb, _host_lb, _) = open_silownia_plugin(&files, "pl", "lb", 45);
     let today_tree_lb = plugin_lb.render("silownia", "today", &VariantMap::new());
     assert!(today_tree_lb.ok(), "{}", today_tree_lb.error);
     let squat_card = find_card(&today_tree_lb.value, "Przysiad").expect("plugin Przysiad card");
@@ -569,7 +570,7 @@ fn gym_rs_and_silownia_plugin_agree_on_the_same_notebook() {
     set_gym(&mut shell_kg, "rest", json!(45));
     let summary_kg = rpc(&mut shell_kg, "gym.summary", json!({}));
 
-    let (plugin_kg, _host_kg) = open_silownia_plugin(&files, "pl", "kg", 45);
+    let (plugin_kg, _host_kg, _) = open_silownia_plugin(&files, "pl", "kg", 45);
     let mut bench_macro = VariantMap::new();
     bench_macro.insert(
         "args".into(),
@@ -603,5 +604,394 @@ fn gym_rs_and_silownia_plugin_agree_on_the_same_notebook() {
     assert_eq!(
         String::from_utf8(fs_lb.file(TODAY_ABS).expect("journal")).expect("utf8"),
         today
+    );
+}
+
+#[test]
+fn plan_rest_resolves_links_through_index_without_title_collisions() {
+    let root_a_3m = "tags:: plan-treningowy\nprzerwa:: 3 min\n\n- [[Przysiad]] 3×5\n";
+    let root_a_no_rest = "tags:: plan-treningowy\n\n- [[Przysiad]] 3×5\n";
+    let backup_a_30s = "tags:: plan-treningowy\nprzerwa:: 30 s\n\n- [[Przysiad]] 3×5\n";
+    let aliased =
+        "tags:: plan-treningowy\naliases:: Mój Plan\nprzerwa:: 150 s\n\n- [[Wyciskanie]] 3×5\n";
+    let folder_plan = "tags:: plan-treningowy\nprzerwa:: 210 s\n\n- [[Wiosłowanie]] 3×5\n";
+
+    // Duplicate title: root `Trening A.md` (3 min) wins over `Zapas/Trening A.md` (30 s).
+    let journal = "\
+- Z nagłówkiem #trening\n  plan:: [[Trening A#Sekcja]]\n  - [x] [[Przysiad]] 100 kg 3×5\n\n\
+- Z komentarzem #trening\n  plan:: [[Trening A]] (ciężko)\n  - [x] [[Przysiad]] 100 kg 3×5\n\n\
+- Po aliasie #trening\n  plan:: [[Mój Plan]]\n  - [x] [[Wyciskanie]] 80 kg 3×5\n\n\
+- Po ścieżce #trening\n  plan:: [[Folder/Plan D]]\n  - [x] [[Wiosłowanie]] 60 kg 3×5\n\n\
+- Zapasowy #trening\n  plan:: [[Zapas/Trening A]]\n  - [x] [[Przysiad]] 100 kg 3×5\n";
+
+    let fs = make_fs(&[
+        ("Trening A.md", root_a_3m),
+        ("Zapas/Trening A.md", backup_a_30s),
+        ("Plan Aliasowany.md", aliased),
+        ("Folder/Plan D.md", folder_plan),
+        (TODAY_PATH, journal),
+    ]);
+    let mut shell = open_shell(&fs, UiLanguage::Pl);
+    set_gym(&mut shell, "rest", json!(45));
+    let summary = rpc(&mut shell, "gym.summary", json!({}));
+    let workouts = summary["todayWorkouts"].as_array().expect("todayWorkouts");
+    assert_eq!(workouts.len(), 5, "{summary}");
+    assert_eq!(
+        workouts[0]["restSeconds"], 180,
+        "heading link: {}",
+        workouts[0]
+    );
+    assert_eq!(
+        workouts[1]["restSeconds"], 180,
+        "trailing comment: {}",
+        workouts[1]
+    );
+    assert_eq!(
+        workouts[2]["restSeconds"], 150,
+        "alias link: {}",
+        workouts[2]
+    );
+    assert_eq!(
+        workouts[3]["restSeconds"], 210,
+        "folder link: {}",
+        workouts[3]
+    );
+    assert_eq!(
+        workouts[4]["restSeconds"], 30,
+        "explicit backup path: {}",
+        workouts[4]
+    );
+
+    // `gym.startPlan` on root `Trening A.md` gets 180 s (not 30 s from `Zapas/Trening A.md`).
+    let fs_start = make_fs(&[
+        ("Trening A.md", root_a_3m),
+        ("Zapas/Trening A.md", backup_a_30s),
+    ]);
+    let mut shell_start = open_shell(&fs_start, UiLanguage::Pl);
+    set_gym(&mut shell_start, "rest", json!(45));
+    let started = rpc(
+        &mut shell_start,
+        "gym.startPlan",
+        json!({ "planPageId": "Trening A.md" }),
+    );
+    assert_eq!(
+        started["summary"]["todayWorkouts"][0]["restSeconds"], 180,
+        "startPlan on root plan: {started}"
+    );
+
+    // When root `Trening A.md` has NO rest property, it falls back to the setting (45 s),
+    // NOT `Zapas/Trening A.md`'s 30 s.
+    let fs_fallback = make_fs(&[
+        ("Trening A.md", root_a_no_rest),
+        ("Zapas/Trening A.md", backup_a_30s),
+        (
+            TODAY_PATH,
+            "- Trening A #trening\n  plan:: [[Trening A]]\n  - [x] [[Przysiad]] 100 kg 3×5\n",
+        ),
+    ]);
+    let mut shell_fallback = open_shell(&fs_fallback, UiLanguage::Pl);
+    set_gym(&mut shell_fallback, "rest", json!(45));
+    let fallback_summary = rpc(&mut shell_fallback, "gym.summary", json!({}));
+    assert_eq!(
+        fallback_summary["todayWorkouts"][0]["restSeconds"], 45,
+        "root without rest must use setting: {fallback_summary}"
+    );
+}
+
+#[test]
+fn progression_zero_step_holds_weight_in_view_and_plugin() {
+    let plan = concat!(
+        "tags:: plan-treningowy\n\n",
+        "- [[Przysiad]] 3×5\n  progresja:: 0 kg\n",
+    );
+    let past = concat!("- Trening #trening\n", "  - [x] [[Przysiad]] 100 kg 3×5\n",);
+    let files = [("Plan.md", plan), (PAST_PATH, past)];
+
+    let fs = make_fs(&files);
+    let mut shell = open_shell(&fs, UiLanguage::Pl);
+    let summary = rpc(&mut shell, "gym.summary", json!({}));
+    let squat = find_plan_exercise(&summary, "Plan", "Przysiad");
+    assert_eq!(squat["progressionStep"], 0.0, "{squat}");
+    assert_eq!(squat["suggestedWeight"], 100.0, "{squat}");
+
+    let (plugin, _host, _) = open_silownia_plugin(&files, "pl", "kg", 120);
+    let mut plan_params = VariantMap::new();
+    plan_params.insert("args".into(), Variant::List(vec![vtext("Plan")]));
+    let out = plugin.run_variable("silownia", "plan", &plan_params, None);
+    assert!(out.ok(), "{}", out.error);
+    let text = out.value.to_qstring();
+    assert!(
+        text.contains("[[Przysiad]] 100 kg 3×5"),
+        "0 kg hold should keep 100 kg: {text}"
+    );
+}
+
+#[test]
+fn set_syntax_table_agrees_between_view_and_plugin_tidy() {
+    type ExpectedSet = (Option<f64>, Option<u32>, bool);
+    type ParityRow<'a> = (&'a str, &'a str, Option<&'a str>, Option<Vec<ExpectedSet>>);
+
+    // `(name, raw_sets, want_tidy_sets_or_none, want_shell_sets)`
+    // where `want_shell_sets` is `(weight, reps, bodyweight)` for each expected set (when checked).
+    let rows: &[ParityRow<'_>] = &[
+        (
+            "A",
+            "100 kg 3×5, 3",
+            Some("100 kg × 5, 5, 5, 3"),
+            Some(vec![
+                (Some(100.0), Some(5), false),
+                (Some(100.0), Some(5), false),
+                (Some(100.0), Some(5), false),
+                (Some(100.0), Some(3), false),
+            ]),
+        ),
+        (
+            "B",
+            "MC 3×8, 6",
+            Some("MC × 8, 8, 8, 6"),
+            Some(vec![
+                (None, Some(8), true),
+                (None, Some(8), true),
+                (None, Some(8), true),
+                (None, Some(6), true),
+            ]),
+        ),
+        (
+            "C",
+            "100 kg 2×5, 8 @9",
+            Some("100 kg × 5, 5, 8 @9"),
+            Some(vec![
+                (Some(100.0), Some(5), false),
+                (Some(100.0), Some(5), false),
+                (Some(100.0), Some(8), false),
+            ]),
+        ),
+        ("D", "100 kg 1 3×5", Some("100 kg × 1, 5, 5, 5"), None),
+        (
+            "E",
+            "5×5, 100 kg",
+            Some("100 kg 5×5"),
+            Some(vec![(Some(100.0), Some(5), false); 5]),
+        ),
+        (
+            "F",
+            "3x8, 60kg",
+            Some("60 kg 3×8"),
+            Some(vec![(Some(60.0), Some(8), false); 3]),
+        ),
+        ("G", "3×8, MC", Some("MC 3×8"), None),
+        (
+            "H",
+            "5x5, 225 lb @8",
+            Some("225 lb 5×5 @8"),
+            Some(vec![(Some(225.0 / LB_PER_KG), Some(5), false); 5]),
+        ),
+        (
+            "I",
+            "3×8; 60 kg × 5",
+            Some("3×8; 60 kg × 5"),
+            Some(vec![
+                (None, Some(8), false),
+                (None, Some(8), false),
+                (None, Some(8), false),
+                (Some(60.0), Some(5), false),
+            ]),
+        ),
+        (
+            "J",
+            "3×8, 10",
+            Some("× 8, 8, 8, 10"),
+            Some(vec![
+                (None, Some(8), false),
+                (None, Some(8), false),
+                (None, Some(8), false),
+                (None, Some(10), false),
+            ]),
+        ),
+        (
+            "K",
+            "2×8, 6, 5",
+            Some("× 8, 8, 6, 5"),
+            Some(vec![
+                (None, Some(8), false),
+                (None, Some(8), false),
+                (None, Some(6), false),
+                (None, Some(5), false),
+            ]),
+        ),
+        (
+            "L",
+            "60x5x5",
+            Some("60 kg 5×5"),
+            Some(vec![(Some(60.0), Some(5), false); 5]),
+        ),
+        (
+            "M",
+            "3x8x60",
+            Some("60 kg 3×8"),
+            Some(vec![(Some(60.0), Some(8), false); 3]),
+        ),
+        (
+            "N",
+            "5x5x60",
+            Some("60 kg 5×5"),
+            Some(vec![(Some(60.0), Some(5), false); 5]),
+        ),
+        (
+            "O",
+            "60 × 5,5",
+            Some("60 kg 2×5"),
+            Some(vec![(Some(60.0), Some(5), false); 2]),
+        ),
+        (
+            "P",
+            "5×5 60; 5×5 70",
+            Some("60 kg 5×5; 70 kg 5×5"),
+            Some(
+                std::iter::repeat_n((Some(60.0), Some(5), false), 5)
+                    .chain(std::iter::repeat_n((Some(70.0), Some(5), false), 5))
+                    .collect(),
+            ),
+        ),
+        (
+            "T",
+            "MC+20 3×8",
+            Some("MC+20 kg 3×8"),
+            Some(vec![(Some(20.0), Some(8), true); 3]),
+        ),
+        (
+            "U",
+            "60 × 5",
+            Some("60×5"),
+            Some(vec![(None, Some(5), false); 60]),
+        ),
+    ];
+
+    let mut journal = String::from("- Trening #trening\n");
+    for (name, raw, _, _) in rows {
+        journal.push_str(&format!("  - [x] [[{name}]] {raw}\n"));
+    }
+    let weigh_in = "- 80 kg #waga\n";
+    let full_journal = format!("{weigh_in}{journal}");
+
+    let fs = make_fs(&[(TODAY_PATH, &full_journal)]);
+    let mut shell = open_shell(&fs, UiLanguage::Pl);
+    set_gym(&mut shell, "unit", json!("kg"));
+    let summary = rpc(&mut shell, "gym.summary", json!({}));
+
+    let (plugin, host, plugin_fs) =
+        open_silownia_plugin(&[(TODAY_PATH, &full_journal)], "pl", "kg", 120);
+
+    for (idx, (name, raw, want_tidy, want_shell)) in rows.iter().enumerate() {
+        if let Some(expected_sets) = want_shell {
+            let ex = find_exercise(&summary, name);
+            let got = ex["sets"].as_array().expect("sets array");
+            assert_eq!(
+                got.len(),
+                expected_sets.len(),
+                "shell set count for {name} ({raw}): {ex}"
+            );
+            for (si, (want_w, want_r, want_bw)) in expected_sets.iter().enumerate() {
+                let s = &got[si];
+                assert_eq!(
+                    s["bodyweight"].as_bool(),
+                    Some(*want_bw),
+                    "{name} set {si} ({raw}): {s}"
+                );
+                assert_eq!(
+                    s["reps"].as_u64(),
+                    want_r.map(u64::from),
+                    "{name} set {si} ({raw}): {s}"
+                );
+                match want_w {
+                    None => assert!(s["weight"].is_null(), "{name} set {si} ({raw}): {s}"),
+                    Some(w) => {
+                        let gw = s["weight"].as_f64().unwrap_or_else(|| {
+                            panic!("{name} set {si} ({raw}) missing weight: {s}")
+                        });
+                        assert!(
+                            approx(gw, *w, 0.2),
+                            "{name} set {si} ({raw}): got {gw}, want {w}"
+                        );
+                    }
+                }
+            }
+        }
+
+        if let Some(want_sets_text) = want_tidy {
+            let line_idx = 2 + idx;
+            let mut ctx = VariantMap::new();
+            ctx.insert("page".into(), vtext(TODAY_PATH));
+            ctx.insert("selection".into(), vtext(""));
+            let block = host.borrow().block_at(TODAY_PATH, line_idx);
+            assert!(
+                !block.is_empty(),
+                "missing block at line {line_idx} for {name}"
+            );
+            ctx.insert("block".into(), Variant::Map(block));
+            let res = plugin.run_command("silownia", "tidy", &ctx);
+            assert!(res.ok(), "tidy failed for {name} ({raw}): {}", res.error);
+            let file_text =
+                String::from_utf8(plugin_fs.file(TODAY_ABS).expect("journal")).expect("utf8");
+            let tidied_line = file_text.lines().nth(line_idx).expect("tidied line");
+            let want_line = format!("  - [x] [[{name}]] {want_sets_text}");
+            assert_eq!(tidied_line, want_line, "tidy mismatch for {name} ({raw})");
+        }
+    }
+
+    // Trailing words, tempo, and dates must not turn into weights in `tidy`.
+    let trailing_journal = concat!(
+        "- Trening #trening\n",
+        "  - [x] [[Q]] 3×8 RIR 2\n",
+        "  - [x] [[R]] 3×8 tempo 3-1-2\n",
+        "  - [x] [[S]] 3×8 2026-12-17\n",
+    );
+    let (trail_plugin, trail_host, trail_fs) =
+        open_silownia_plugin(&[(TODAY_PATH, trailing_journal)], "pl", "kg", 120);
+    for (idx, raw) in ["3×8 RIR 2", "3×8 tempo 3-1-2", "3×8 2026-12-17"]
+        .iter()
+        .enumerate()
+    {
+        let line_idx = 1 + idx;
+        let mut ctx = VariantMap::new();
+        ctx.insert("page".into(), vtext(TODAY_PATH));
+        ctx.insert("selection".into(), vtext(""));
+        ctx.insert(
+            "block".into(),
+            Variant::Map(trail_host.borrow().block_at(TODAY_PATH, line_idx)),
+        );
+        let res = trail_plugin.run_command("silownia", "tidy", &ctx);
+        assert!(res.ok(), "tidy failed for {raw}: {}", res.error);
+        let file_text =
+            String::from_utf8(trail_fs.file(TODAY_ABS).expect("journal")).expect("utf8");
+        let tidied = file_text.lines().nth(line_idx).expect("tidied line");
+        assert!(
+            !tidied.contains(" kg"),
+            "trailing token became weight for {raw}: {tidied}"
+        );
+    }
+
+    // Verify shell volume for `5×5 60; 5×5 70` is 3250 kg, not 7200 kg.
+    let shell_p_vol = find_exercise(&summary, "P")["volume"].as_f64().unwrap();
+    assert!(
+        approx(shell_p_vol, 3250.0, 0.1),
+        "shell P volume: {shell_p_vol}"
+    );
+
+    // Verify plugin `MC+20 3×8` uses default_unit = lb when unit = "lb".
+    let bw_lb_journal = "- 80 kg #waga\n- Trening #trening\n  - [x] [[Dipy]] MC+20 3×8\n";
+    let (plugin_lb, _host_lb, _) =
+        open_silownia_plugin(&[(TODAY_PATH, bw_lb_journal)], "en", "lb", 120);
+    let mut vol_params = VariantMap::new();
+    vol_params.insert("weeks".into(), Variant::Int(1));
+    let vol_res = plugin_lb.run_command("silownia", "volume-report", &vol_params);
+    assert!(vol_res.ok(), "volume-report failed: {}", vol_res.error);
+    let vol_total = vol_res.value.get("totals").to_list();
+    // `volume-report` returns totals in the gym's setting unit (`lb`).
+    let expected_bw_lb_vol = (80.0 * LB_PER_KG + 20.0) * 24.0;
+    let got_bw_lb_vol = vol_total.last().map(Variant::to_f64).unwrap_or(0.0);
+    assert!(
+        approx(got_bw_lb_vol, expected_bw_lb_vol, 0.5),
+        "MC+20 3×8 in lb mode volume: got {got_bw_lb_vol}, want {expected_bw_lb_vol}"
     );
 }

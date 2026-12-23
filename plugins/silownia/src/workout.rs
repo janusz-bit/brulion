@@ -100,7 +100,7 @@ pub fn set_volume(set: &Set, body_kg: Option<f64>, default_unit: &str) -> f64 {
             return 0.0;
         };
         let mut added = set.weight.unwrap_or(0.0);
-        if set.unit.as_deref() == Some("lb") {
+        if set.unit.as_deref().unwrap_or(default_unit) == "lb" {
             added *= KG_PER_LB;
         }
         return (bkg + added).max(0.0) * (reps as f64);
@@ -677,10 +677,13 @@ mod tests {
         bw.weight = Some(-100.0);
         bw.unit = Some("kg".into());
         assert_eq!(set_volume(&bw, Some(80.0), "kg"), 0.0);
-        // A bodyweight set's added load without a unit is taken as kilograms, whatever the default.
+        // A bodyweight set's added load without a unit follows `default_unit` (docs/SYNTAX.md).
         bw.weight = Some(10.0);
         bw.unit = None;
-        assert_eq!(set_volume(&bw, Some(80.0), "lb"), 900.0);
+        assert!(approx(
+            set_volume(&bw, Some(80.0), "lb"),
+            (80.0 + 10.0 * KG_PER_LB) * 10.0
+        ));
 
         let e = parse_entry("Przysiad 100 kg 3×5 MC 2×10").unwrap();
         assert_eq!(sets_volume(&e.sets, Some(70.0), "kg"), 1500.0 + 1400.0);
@@ -843,12 +846,18 @@ mod tests {
             "[[Przysiad]] 102,5 kg 3×5"
         );
 
-        // Pounds step by 5 and keep their unit.
+        // Pounds step by 5 and keep their unit even when the gym setting is kg.
         let pounds = [session("2026-11-02", "Squat 225 lb 3×5")];
         let squat = parse_entry("Squat 200 lb 3×5").unwrap();
-        let next = next_entry(&squat, None, "lb", &pounds).unwrap();
+        let next = next_entry(&squat, None, "kg", &pounds).unwrap();
         assert_eq!(
-            format_entry(&next, &WRITTEN_EN, "lb", false),
+            format_entry(&next, &WRITTEN_EN, "kg", false),
+            "Squat 230 lb 3×5"
+        );
+
+        let next_lb = next_entry(&squat, None, "lb", &pounds).unwrap();
+        assert_eq!(
+            format_entry(&next_lb, &WRITTEN_EN, "lb", false),
             "Squat 230 lb 3×5"
         );
 
@@ -865,6 +874,22 @@ mod tests {
         assert_eq!(
             format_entry(&next_kg_step, &WRITTEN_EN, "lb", false),
             "Squat 236 lb 3×5"
+        );
+
+        // `progresja:: 0 kg` holds the weight instead of falling back to the default step.
+        let next_hold = next_entry(
+            &plan,
+            Some(Step {
+                amount: 0.0,
+                unit: Some("kg"),
+            }),
+            "kg",
+            &done,
+        )
+        .unwrap();
+        assert_eq!(
+            format_entry(&next_hold, &WRITTEN_PL, "kg", true),
+            "[[Przysiad]] 100 kg 3×5"
         );
 
         // Unitless history follows `default_unit`.
