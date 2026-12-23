@@ -2964,7 +2964,10 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     ],
   };
   let savedTaskQueries: SavedTaskQuery[] = [];
-  let gymUnitState: GymUnit = 'kg';
+  // The gym's unit and rest time: the extension's settings, as in the shell.
+  const mockGymUnit = (): GymUnit =>
+    mockExtSettings.get('silownia')?.unit === 'lb' ? 'lb' : 'kg';
+  const mockGymRest = (): number => Number(mockExtSettings.get('silownia')?.rest ?? 120);
   const mockGymCatalog: GymCatalogExerciseDto[] = [
     {
       id: 'back-squat',
@@ -3080,12 +3083,13 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     },
   ];
 
-  const buildMockGymSummary = (unit: GymUnit = gymUnitState): GymSummaryResult => {
+  const buildMockGymSummary = (unit: GymUnit = mockGymUnit()): GymSummaryResult => {
     const todayIso = '2026-12-07';
     const todayWorkouts = mockGymWorkouts.filter((w) => w.date === todayIso);
     return {
       today: todayIso,
       unit,
+      restSeconds: mockGymRest(),
       todayWorkouts: todayWorkouts.map((w) => ({
         ...w,
         exercises: w.exercises.map((e) => ({ ...e, sets: [...e.sets], muscles: [...e.muscles] })),
@@ -9427,14 +9431,13 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
       case 'gym.summary': {
         const p = params as RpcParams<'gym.summary'>;
-        if (p.unit) gymUnitState = p.unit;
-        return reply<'gym.summary'>(buildMockGymSummary(gymUnitState));
+        return reply<'gym.summary'>(buildMockGymSummary(p.unit ?? mockGymUnit()));
       }
 
       case 'gym.logSet': {
         const p = params as RpcParams<'gym.logSet'>;
         const todayIso = p.date ?? '2026-12-07';
-        const unit = p.unit ?? gymUnitState;
+        const unit = p.unit ?? mockGymUnit();
         const setsN = p.setsCount ?? 1;
         const newSets = Array.from({ length: setsN }, () => ({
           weight: p.weight,
@@ -9448,7 +9451,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             date: todayIso,
             pageId: `journal-${todayIso}`,
             title: p.workoutTitle ?? 'Trening',
-            restSeconds: 120,
+            restSeconds: mockGymRest(),
             exercises: [],
             totalSets: 0,
             totalVolume: 0,
@@ -9510,7 +9513,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             pageId: `journal-${todayIso}`,
             line: idx + 3,
             done: false,
-            rawSummary: `${ex.suggestedWeight ?? 60} ${gymUnitState} ${ex.targetSets}×${ex.targetReps}`,
+            rawSummary: `${ex.suggestedWeight ?? 60} ${mockGymUnit()} ${ex.targetSets}×${ex.targetReps}`,
             sets: Array.from({ length: ex.targetSets }, () => ({
               weight: ex.suggestedWeight ?? 60,
               reps: ex.targetReps,
@@ -9532,7 +9535,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         return reply<'gym.startPlan'>({
           ok: true,
           pageId: workout.pageId,
-          summary: buildMockGymSummary(p.unit ?? gymUnitState),
+          summary: buildMockGymSummary(p.unit ?? mockGymUnit()),
         });
       }
 
@@ -9549,7 +9552,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         return reply<'gym.toggleExercise'>({
           ok: true,
           pageId: p.pageId,
-          summary: buildMockGymSummary(gymUnitState),
+          summary: buildMockGymSummary(),
         });
       }
 
@@ -9572,7 +9575,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         return reply<'gym.logWeight'>({
           ok: true,
           pageId: entry.pageId,
-          summary: buildMockGymSummary(p.unit ?? gymUnitState),
+          summary: buildMockGymSummary(p.unit ?? mockGymUnit()),
         });
       }
 
