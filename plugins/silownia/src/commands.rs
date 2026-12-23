@@ -94,9 +94,12 @@ fn cmd_tidy(env: &Env, params: &Value) -> Result<Value, String> {
     let block = params.get("block");
     let text = block.and_then(|b| b.get("text")).and_then(Value::as_str);
     let entry = text.and_then(parse_entry);
-    let (Some(block), Some(entry)) = (block, entry) else {
+    let (Some(block), Some(text), Some(entry)) = (block, text, entry) else {
         return Ok(json!(env.t.not_exercise));
     };
+    if crate::parser::loses_explicit_weight(text, &entry) {
+        return Ok(json!(env.t.tidy_kept_weight));
+    }
     let ref_str = block
         .get("ref")
         .and_then(Value::as_str)
