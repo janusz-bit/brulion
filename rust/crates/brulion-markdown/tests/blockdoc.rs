@@ -2807,6 +2807,18 @@ fn blocks_keep_their_parents_when_tabs_and_spaces_are_mixed() {
             "# Święta\n\n  1. Zakupy\n     - Chleb\n       - żytni\n\n  - barszcz\n",
         ),
         (
+            "move: a range whose first list is indented more than the next one",
+            |d| d.move_range_down(0, 4),
+            "   - Zakupy\n\n# Praca\n\n- Projekt\n  - Zadanie\n    - Krok\n- Dom\n",
+            "   - Dom\n- Zakupy\n\n# Praca\n\n- Projekt\n  - Zadanie\n    - Krok\n",
+        ),
+        (
+            "indent: a range one after the other, and a tab in the code of an ancestor's lines",
+            |d| d.indent_range(1, 3),
+            "- Żółw\n\nRyba\n\n  - Ptak\n\t\t  1. Kod\n          ```py\n          if ż:\n          \tkod()\n          ```\n- Kot\n",
+            "- Żółw\n\n\t  - Ryba\n\n\t  - Ptak\n\t  \t  1. Kod\n\t  \t     ```py\n\t  \t     if ż:\n\t  \t     \tkod()\n\t  \t     ```\n- Kot\n",
+        ),
+        (
             "move: before a list a tab in, which is code to others, the list comes out",
             |d| d.move_down(0),
             "- Zakupy\n\n# Święta\n\n\t- chleb\n\t\t- żytni\n\t\t  razowy\n    - mąka\n",
@@ -3529,6 +3541,41 @@ fn convert_to_paragraph_never_makes_frontmatter() {
 }
 
 // --- performance ---------------------------------------------------------------------------------
+
+/// A thousand levels, one item each, every indentation another mixture of tabs and spaces: each
+/// level is written anew, and that is done once a level.
+#[test]
+fn a_deep_mixed_list_comes_out_in_time() {
+    let mut note = String::from("- Żaby\n  - Ropuchy\n");
+    let mut random = 7u64;
+    for level in 1..=1000 {
+        let mut indent = String::new();
+        let mut column = 0;
+        while column < 4 * level {
+            random = random
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            if (random >> 40) & 1 == 0 {
+                indent.push('\t');
+                column += 4 - column % 4;
+            } else {
+                indent.push_str("  ");
+                column += 2;
+            }
+        }
+        note += &format!("{indent}- {level}\n");
+    }
+    let mut doc = BlockDocument::new(&note);
+    let t = Instant::now();
+    assert!(doc.outdent(1).changed());
+    let taken = t.elapsed();
+    assert!(taken < budget(1000), "{taken:?}");
+    let read = BlockDocument::new(&doc.to_string());
+    assert_eq!(read.at(1).depth, 0);
+    for row in 2..read.count() {
+        assert_eq!(read.at(row).depth, row - 1);
+    }
+}
 
 #[test]
 fn large_document() {
