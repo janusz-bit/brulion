@@ -4,8 +4,9 @@
 # Tests the UX benchmark's harness (scripts/ux-bench/, docs/UX-BENCHMARK.md) without starting an
 # app: it drives the Tauri v2 desktop app through scripts/app-control.sh and names nothing of the
 # removed C++/Qt app (build-clang, scripts/dev-build.sh, Qt's environment, brulion-bridge); every
-# script parses; and lib/sample-notebook.mjs writes the English sample notebook from the Rust
-# core's texts at a given clock — every file of demo_vault_files(), the dates filled in, today's
+# script parses; and lib/sample-notebook.mjs writes the English sample notebook from
+# scripts/ux-bench/lib/sample-notebook-en.json at a given clock — every file of the retired
+# demo_vault_files(), the dates filled in, today's
 # journal with the items the scenarios aim at; brulion.mjs plays the six agent scenarios (none is
 # left out) with the project and the scripted agent in the app's profile; and the scripted agent
 # (fake-agent.mjs) answers an Agent Client Protocol session on its own — the explanation, and

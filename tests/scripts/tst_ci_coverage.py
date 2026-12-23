@@ -496,7 +496,6 @@ scripts = check_triggers(
         "rust/crates/brulion-app-ui/tests/palette.rs",
         "rust/crates/brulion-app-terminal/tests/view.rs",
         "rust/crates/brulion-codefiles/src/highlight.rs",
-        "rust/crates/brulion-app-settings/src/appsettings.rs",
         "tests/scripts/tst_design_tokens.py",
         "web/src/rpc/nativeBridge.ts",
         "src-tauri/src/lib.rs",

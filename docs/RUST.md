@@ -1516,10 +1516,12 @@ or timers of its own (R7).
   Multimedia playback/probing/microphone/samples tests (`probesWav`, `probesBrokenFile`,
   `playsToTheEnd`, `fromTheMicrophone`, `samples`).
 
-#### Shell settings, recent notebooks, demo vault, app lock, updates and web clipper (`brulion-app-settings`) — the fifth area
+#### Shell settings, recent notebooks, demo vault, app lock, updates and web clipper (`brulion-app-settings`, removed) — the fifth area
 
 Ported before the bridge (2026-12-07), the C++ still the source of truth:
 `rust/crates/brulion-app-settings`, `#![forbid(unsafe_code)]`, no Qt, no async runtime.
+Removed after `scripts/ux-bench` and `tests/scripts/tst_design_tokens.py` were decoupled from it;
+the English UX benchmark sample texts now live in `scripts/ux-bench/lib/sample-notebook-en.json`.
 
 * **What moved** (from `src/app/shell`, 6 modules + helpers):
   * `appsettings.{h,cpp}` (`appsettings`, `store`, `uiscale`, `nextcloud`, `agents`): all device
@@ -1851,7 +1853,7 @@ CLI: `rust/crates/brulion-app-services`, `#![forbid(unsafe_code)]`, `[lints] wor
     (user, recent, demo, docs), launch option parsing (`parse_launch_options`), tabs/navigation,
     side panel, toasts, close-to-tray handling, sync seam, and single-instance message handling
     (stripping untrusted `"dir"` on `"share"`).
-  * *(Note: `webclippersetup.{h,cpp}` is ported in sibling crate `brulion-app-settings`.)*
+  * *(Note: `webclippersetup.{h,cpp}` was ported in the since-removed `brulion-app-settings` crate.)*
 * **Tests.** 7 integration test suites under `rust/crates/brulion-app-services/tests/`
   (`notificationcenter.rs`, `traypopup.rs`, `serverprocess.rs`, `mcpserver.rs`, `share.rs`,
   `remotecontrol.rs`, `services.rs`): 33 unit tests + 11 `proptest` property tests (44 tests total) covering

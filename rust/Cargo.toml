@@ -104,13 +104,11 @@ brulion-app-editor = { path = "crates/brulion-app-editor" }
 brulion-app-notify = { path = "crates/brulion-app-notify" }
 brulion-app-pdf = { path = "crates/brulion-app-pdf" }
 brulion-app-ui = { path = "crates/brulion-app-ui" }
-brulion-app-settings = { path = "crates/brulion-app-settings" }
 brulion-app-services = { path = "crates/brulion-app-services" }
 brulion-app-extensions = { path = "crates/brulion-app-extensions" }
 brulion-app-io = { path = "crates/brulion-app-io" }
 brulion-app-shell = { path = "crates/brulion-app-shell" }
 brulion-applock = { path = "crates/brulion-applock" }
-brulion-appupdate = { path = "crates/brulion-appupdate" }
 brulion-tailscale = { path = "crates/brulion-tailscale" }
 brulion-uilayout = { path = "crates/brulion-uilayout" }
 brulion-vim = { path = "crates/brulion-vim" }

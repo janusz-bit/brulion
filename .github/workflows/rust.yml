@@ -9,6 +9,8 @@ on:
     branches-ignore: [release]
     paths:
       - rust/**
+      # brulion-app-shell embeds the documentation notebook and tests its links and examples.
+      - docs/guide/**
       # brulion-spell's shipped-dictionary test reads src-tauri/resources/dictionaries/.
       - src-tauri/resources/dictionaries/**
       - scripts/rust-setup.sh
