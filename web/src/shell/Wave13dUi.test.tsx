@@ -269,7 +269,7 @@ describe('Wave 13D: Visual PDF preview, Gym quick access & lazy shell chunks', (
     await waitFor(() => {
       expect(runSpy).toHaveBeenCalledWith('extensions.runCommand', {
         extensionId: 'ext-gym',
-        commandId: 'log-workout',
+        commandId: 'start',
       });
     });
 

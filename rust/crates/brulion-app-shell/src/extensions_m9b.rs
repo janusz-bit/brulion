@@ -650,12 +650,12 @@ struct PersistedApprovalsFile {
 
 fn find_extension_note_path(index: Option<&VaultIndex>, id: &str) -> Option<String> {
     let idx = index?;
+    if idx.note(id).is_some() {
+        return Some(id.to_owned());
+    }
     let wanted = normalize_macro_slug(id);
     for path in idx.paths().iter() {
         let path_str: &str = path.as_ref();
-        if path_str == id {
-            return Some(path_str.to_owned());
-        }
         let stem = paths::page_title(path_str);
         if normalize_macro_slug(stem) == wanted {
             return Some(path_str.to_owned());
@@ -664,6 +664,51 @@ fn find_extension_note_path(index: Option<&VaultIndex>, id: &str) -> Option<Stri
     None
 }
 
+/// The kinds of the notebook's own extensions, as the ids of `extensions.list` begin.
+const NOTEBOOK_ID_PREFIXES: [&str; 3] = ["wasm:", "page:", "file:"];
+
+/// Refuses a path that is no path inside the notebook.
+fn check_path_in_notebook(path: &str) -> Result<(), RpcError> {
+    let unified = path.trim().replace('\\', "/");
+    let mut chars = unified.chars();
+    let drive = chars.next().is_some_and(|c| c.is_ascii_alphabetic()) && chars.next() == Some(':');
+    if drive || unified.starts_with('/') || unified.split('/').any(|part| part.trim() == "..") {
+        return Err(RpcError::invalid_params(format!(
+            "The path of an extension must be inside the notebook: {path}"
+        )));
+    }
+    Ok(())
+}
+
+/// The id `extensions.list` gives the notebook's own code at `path`.
+fn listed_id(index: Option<&VaultIndex>, path: &str) -> String {
+    if path.to_ascii_lowercase().ends_with(".luau") {
+        return format!("file:{path}");
+    }
+    let is_plugin = index.is_some_and(|idx| {
+        idx.note(path).is_some_and(|note| {
+            let content = idx.content(path);
+            is_wasm_plugin_page(path, note, content.as_deref().unwrap_or(""))
+        })
+    });
+    format!("{}:{path}", if is_plugin { "wasm" } else { "page" })
+}
+
+/// An extension as its id names it ([`read_extension_source_and_meta`]).
+struct NamedExtension {
+    /// Its id in `extensions.list`.
+    id: String,
+    path: String,
+    title: String,
+    /// The code as it is on disk now.
+    source: String,
+    /// A built-in's own source; "" for the notebook's own.
+    builtin_source: String,
+}
+
+/// Finds the extension `id` names; `None` when there is none. `path_hint` is what the caller
+/// believes its path is: one that is not the path of `id`, or that leads out of the notebook, is
+/// an error, so that nobody is shown (or approves) one file under the name of another.
 fn read_extension_source_and_meta(
     fs: &dyn VaultFs,
     vault_root: Option<&str>,
@@ -671,11 +716,28 @@ fn read_extension_source_and_meta(
     id: &str,
     path_hint: Option<&str>,
     lang: UiLanguage,
-) -> Option<(String, String, String, String, String)> {
-    // Returns (resolved_id, resolved_path, title, current_source, builtin_source_or_empty)
+) -> Result<Option<NamedExtension>, RpcError> {
+    let id = id.trim();
+    let path_hint = path_hint.map(str::trim).filter(|s| !s.is_empty());
+    let prefix = NOTEBOOK_ID_PREFIXES
+        .into_iter()
+        .find(|prefix| id.starts_with(prefix));
+    let named = prefix.map_or(id, |prefix| &id[prefix.len()..]);
+    check_path_in_notebook(named)?;
+    if let Some(hint) = path_hint {
+        check_path_in_notebook(hint)?;
+    }
+    let check_hint = |path: &str| match path_hint {
+        Some(hint) if hint != path => Err(RpcError::invalid_params(format!(
+            "\"{hint}\" is not the path of the extension \"{id}\""
+        ))),
+        _ => Ok(()),
+    };
+
     let builtin = builtin_extension(id);
     if !builtin.id.is_empty() {
         let override_rel = format!("{EXTENSIONS_OVERRIDE_DIR}/{}.luau", builtin.id);
+        check_hint(&override_rel)?;
         let override_src = vault_root.and_then(|root| {
             let full = format!("{}/{}", root.trim_end_matches('/'), override_rel);
             fs.read(&full, 2 * 1024 * 1024)
@@ -685,36 +747,51 @@ fn read_extension_source_and_meta(
         });
         let title = builtin_extension_title(&builtin.id, lang);
         let default_src = builtin.embedded_source.unwrap_or_default().to_owned();
-        let src = override_src.unwrap_or_else(|| default_src.clone());
-        return Some((builtin.id.to_owned(), override_rel, title, src, default_src));
+        return Ok(Some(NamedExtension {
+            id: builtin.id.to_owned(),
+            path: override_rel,
+            title,
+            source: override_src.unwrap_or_else(|| default_src.clone()),
+            builtin_source: default_src,
+        }));
     }
 
-    let stripped_id = id
-        .trim()
-        .strip_prefix("wasm:")
-        .or_else(|| id.trim().strip_prefix("page:"))
-        .or_else(|| id.trim().strip_prefix("file:"))
-        .unwrap_or_else(|| id.trim());
-    let resolved_path = path_hint
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .or_else(|| find_extension_note_path(index, stripped_id))
-        .or_else(|| {
-            let root = vault_root?;
-            let full = format!("{}/{}", root.trim_end_matches('/'), stripped_id);
-            fs.metadata(&full).is_some().then(|| stripped_id.to_owned())
-        })?;
-    let root = vault_root?;
-    let full = format!("{}/{}", root.trim_end_matches('/'), resolved_path);
-    let src = fs
-        .read(&full, 16 * 1024 * 1024)
+    let Some(root) = vault_root.map(|root| root.trim_end_matches('/')) else {
+        return Ok(None);
+    };
+    // The file of that very name first (written as the list writes it), then a note by its title.
+    let is_plain = |path: &str| {
+        !path.contains('\\') && path.split('/').all(|part| !part.is_empty() && part != ".")
+    };
+    let is_file = is_plain(named)
+        && fs
+            .metadata(&format!("{root}/{named}"))
+            .is_some_and(|meta| meta.is_file());
+    let Some(path) = is_file
+        .then(|| named.to_owned())
+        .or_else(|| find_extension_note_path(index, named))
+    else {
+        return Ok(None);
+    };
+    check_hint(&path)?;
+    let source = fs
+        .read(&format!("{root}/{path}"), 16 * 1024 * 1024)
         .ok()
         .flatten()
         .and_then(|b| String::from_utf8(b).ok())
         .unwrap_or_default();
-    let title = paths::page_title(&resolved_path).to_owned();
-    Some((id.to_owned(), resolved_path, title, src, String::new()))
+    let title = paths::page_title(&path).to_owned();
+    let id = prefix.map_or_else(
+        || listed_id(index, &path),
+        |prefix| format!("{prefix}{path}"),
+    );
+    Ok(Some(NamedExtension {
+        id,
+        path,
+        title,
+        source,
+        builtin_source: String::new(),
+    }))
 }
 
 fn normalize_permission_token(raw: &str) -> Option<&'static str> {
@@ -1095,15 +1172,20 @@ pub fn extensions_approval_review(
     params: &ExtensionApprovalReviewParams,
     lang: UiLanguage,
 ) -> Result<ExtensionApprovalReviewResult, RpcError> {
-    let Some((resolved_id, resolved_path, title, current_src, builtin_src)) =
-        read_extension_source_and_meta(
-            fs,
-            vault_root,
-            index,
-            &params.id,
-            params.path.as_deref(),
-            lang,
-        )
+    let Some(NamedExtension {
+        id: resolved_id,
+        path: resolved_path,
+        title,
+        source: current_src,
+        builtin_source: builtin_src,
+    }) = read_extension_source_and_meta(
+        fs,
+        vault_root,
+        index,
+        &params.id,
+        params.path.as_deref(),
+        lang,
+    )?
     else {
         return Err(RpcError::new(
             "not_found",
@@ -1172,15 +1254,20 @@ pub fn extensions_approve_version(
     lang: UiLanguage,
     now_ms: i64,
 ) -> Result<ExtensionApproveVersionResult, RpcError> {
-    let Some((resolved_id, resolved_path, title, current_src, _builtin_src)) =
-        read_extension_source_and_meta(
-            fs,
-            Some(vault_root),
-            index,
-            &params.id,
-            params.path.as_deref(),
-            lang,
-        )
+    let Some(NamedExtension {
+        id: resolved_id,
+        path: resolved_path,
+        title,
+        source: current_src,
+        ..
+    }) = read_extension_source_and_meta(
+        fs,
+        Some(vault_root),
+        index,
+        &params.id,
+        params.path.as_deref(),
+        lang,
+    )?
     else {
         return Ok(ExtensionApproveVersionResult {
             outcome: "not_found".into(),
@@ -1193,7 +1280,15 @@ pub fn extensions_approve_version(
     let companion_bytes =
         resolve_companion_wasm_bytes(fs, vault_root, &resolved_path, &current_src, index);
     let live_hash = approval_fingerprint_bytes(&current_src, companion_bytes.as_deref());
-    if !params.expected_hash.trim().is_empty() && params.expected_hash.trim() != live_hash {
+    let expected = params.expected_hash.trim();
+    if expected.is_empty() && params.enable == Some(true) {
+        // Code is switched on only in the version somebody was shown.
+        return Err(RpcError::new(
+            "invalid_params",
+            "Switching an extension on needs the hash of the version that was shown",
+        ));
+    }
+    if !expected.is_empty() && expected != live_hash {
         return Ok(ExtensionApproveVersionResult {
             outcome: "changed".into(),
             hash: live_hash,
@@ -1223,9 +1318,110 @@ pub fn extensions_approve_version(
     Ok(ExtensionApproveVersionResult {
         outcome: "ok".into(),
         hash: live_hash,
-        state: "running".into(),
+        state: "approved".into(),
         message,
     })
+}
+
+/// The extension `params` names: its id in `extensions.list` and its title; `None` when there is
+/// none.
+pub(crate) fn resolve_extension(
+    fs: &dyn VaultFs,
+    vault_root: &str,
+    index: Option<&VaultIndex>,
+    params: &ExtensionApproveVersionParams,
+    lang: UiLanguage,
+) -> Result<Option<(String, String)>, RpcError> {
+    let found = read_extension_source_and_meta(
+        fs,
+        Some(vault_root),
+        index,
+        &params.id,
+        params.path.as_deref(),
+        lang,
+    )?;
+    Ok(found.map(|ext| (ext.id, ext.title)))
+}
+
+/// Whether the extension's files on disk are, right now, the version of `expectedHash`.
+pub(crate) fn is_version_on_disk(
+    fs: &dyn VaultFs,
+    vault_root: &str,
+    index: Option<&VaultIndex>,
+    params: &ExtensionApproveVersionParams,
+    lang: UiLanguage,
+) -> bool {
+    let Ok(Some(NamedExtension { path, source, .. })) = read_extension_source_and_meta(
+        fs,
+        Some(vault_root),
+        index,
+        &params.id,
+        params.path.as_deref(),
+        lang,
+    ) else {
+        return false;
+    };
+    let companion = resolve_companion_wasm_bytes(fs, vault_root, &path, &source, index);
+    approval_fingerprint_bytes(&source, companion.as_deref()) == params.expected_hash.trim()
+}
+
+/// What `extensions.approveVersion` with `enable` answers after the version was approved:
+/// `switched` is what switching the extension on came to, `still_approved` whether the files on
+/// disk are, at that moment, still the version that was approved.
+pub(crate) fn approved_and_enabled(
+    approved: ExtensionApproveVersionResult,
+    title: &str,
+    still_approved: bool,
+    switched: Result<(), RpcError>,
+    lang: UiLanguage,
+) -> ExtensionApproveVersionResult {
+    if !still_approved {
+        return ExtensionApproveVersionResult {
+            outcome: "changed".into(),
+            hash: approved.hash,
+            state: "approval".into(),
+            message: match lang {
+                UiLanguage::Pl => format!("Kod „{title}” zmienił się przed włączeniem."),
+                UiLanguage::De => {
+                    format!("Der Code von „{title}“ hat sich vor dem Einschalten geändert.")
+                }
+                UiLanguage::En => format!("The code of “{title}” changed before it was turned on."),
+            },
+        };
+    }
+    match switched {
+        Ok(()) => ExtensionApproveVersionResult {
+            outcome: "ok".into(),
+            hash: approved.hash,
+            state: "on".into(),
+            message: match lang {
+                UiLanguage::Pl => format!("Zatwierdzono i włączono „{title}” na tym urządzeniu."),
+                UiLanguage::De => {
+                    format!("„{title}“ auf diesem Gerät freigegeben und eingeschaltet.")
+                }
+                UiLanguage::En => format!("Approved and turned on “{title}” on this device."),
+            },
+        },
+        Err(err) => ExtensionApproveVersionResult {
+            outcome: "not_enabled".into(),
+            hash: approved.hash,
+            state: "off".into(),
+            message: match lang {
+                UiLanguage::Pl => format!(
+                    "Zatwierdzono „{title}”, ale nie udało się włączyć: {}",
+                    err.message
+                ),
+                UiLanguage::De => format!(
+                    "„{title}“ ist freigegeben, konnte aber nicht eingeschaltet werden: {}",
+                    err.message
+                ),
+                UiLanguage::En => format!(
+                    "“{title}” is approved, but could not be turned on: {}",
+                    err.message
+                ),
+            },
+        },
+    }
 }
 
 // ---- 3. Extension settings (`extensions.getSettings/setSetting/resetSettings`) -----------------
@@ -4023,6 +4219,7 @@ mod tests {
             id: "page:Plugins/Sample.md".into(),
             path: Some("Plugins/Sample.md".into()),
             expected_hash: String::new(),
+            enable: None,
         };
 
         let en = extensions_approve_version(&fs, "/vault", None, &params, UiLanguage::En, 100)
