@@ -5596,7 +5596,7 @@ fn load_merged_habits_with_pages(
                 existing.schedule_times = candidate.schedule_times;
                 existing.schedule_raw = candidate.schedule_raw;
             }
-            if let Some(states) = journal_states.get(&candidate_key) {
+            if let Some(states) = journal_states.get(&habit_check_key(&existing.name)) {
                 apply_journal_habit_states(existing, states);
             }
             remember_schedule(&mut store.deleted_ids, existing);
@@ -5638,8 +5638,7 @@ fn load_merged_habits_with_pages(
                 None
             };
         }
-        let key = fold_key(&habit.name);
-        if let Some(states) = journal_states.get(&key) {
+        if let Some(states) = journal_states.get(&habit_check_key(&habit.name)) {
             apply_journal_habit_states(habit, states);
         }
     }
@@ -5846,7 +5845,7 @@ fn discover_markdown_habits(
                         skipped_dates: BTreeSet::new(),
                         values_by_date: BTreeMap::new(),
                     };
-                    if let Some(states) = journal_states.get(&key) {
+                    if let Some(states) = journal_states.get(&habit_check_key(&habit.name)) {
                         apply_journal_habit_states(&mut habit, states);
                     }
                     let (kind, target, weekdays) = parse_habit_schedule_053(schedule);

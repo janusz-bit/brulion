@@ -2272,3 +2272,77 @@ fn habit_same_tick_from_two_devices_is_idempotent_and_done_wins_over_skipped() {
         assert_eq!(text.matches("Medytacja").count(), 1, "{p}: {text}");
     }
 }
+
+#[test]
+fn habit_tagged_and_linked_names_match_journal_checks() {
+    let (mut shell, fs) = make_shell_with_vault_on(UiLanguage::Pl, date(2026, 12, 9));
+    fs.write_file(
+        "/vault/Nawyki.md",
+        "- Medytacja #rano\n  habit:: codziennie\n- [[Nawyki/Joga|Joga]]\n  habit:: codziennie\n"
+            .as_bytes(),
+        None,
+    );
+    shell
+        .handle_rpc("vault.open", json!({ "path": "/vault" }))
+        .unwrap();
+
+    let summary: HabitsSummaryResult =
+        serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
+    let med = summary
+        .habits
+        .iter()
+        .find(|h| h.name == "Medytacja #rano")
+        .unwrap();
+    let yoga = summary
+        .habits
+        .iter()
+        .find(|h| h.name == "[[Nawyki/Joga|Joga]]")
+        .unwrap();
+
+    // Ticking a tagged/linked habit must write to the journal AND immediately read back as done
+    // (both in the toggle response and on a subsequent habits.summary, plus for a stored-only habit).
+    for (id, expected_substr) in [
+        (&med.id, "- [x] Medytacja #rano #nawyk \u{2705} 2026-12-09"),
+        (
+            &yoga.id,
+            "- [x] [[Nawyki/Joga|Joga]] #nawyk \u{2705} 2026-12-09",
+        ),
+    ] {
+        let toggled: HabitsToggleResult = serde_json::from_value(
+            shell
+                .handle_rpc("habits.toggle", json!({ "habitId": id }))
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(toggled.habit.completed_today, "{id}: {toggled:?}");
+        let journal = String::from_utf8(
+            fs.read("/vault/journals/2026-12-09.md", 1_000_000)
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(journal.contains(expected_substr), "{journal}");
+    }
+
+    // Stored-only (form-created, not in Markdown) habit with a tag.
+    let created: HabitsToggleResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "habits.create",
+                json!({ "name": "Rozciąganie #wieczór", "scheduleKind": "daily" }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    let toggled_form: HabitsToggleResult = serde_json::from_value(
+        shell
+            .handle_rpc("habits.toggle", json!({ "habitId": &created.habit.id }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(toggled_form.habit.completed_today);
+
+    let after: HabitsSummaryResult =
+        serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
+    assert!(after.habits.iter().all(|h| h.completed_today));
+}
