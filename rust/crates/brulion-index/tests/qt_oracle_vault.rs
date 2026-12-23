@@ -524,7 +524,16 @@ fn dump(s: &mut Session) -> String {
     out.join("\n") + "\n"
 }
 
-fn run_session(script: &str) -> Vec<String> {
+fn has_group_background(path: &str, content: &str) -> bool {
+    brulion_canvas::is_canvas_path(path)
+        && brulion_canvas::read_canvas(content).is_ok_and(|c| {
+            c.nodes
+                .iter()
+                .any(|n| n.is_group() && !n.background.trim().is_empty())
+        })
+}
+
+fn run_session(script: &str) -> Vec<(String, bool)> {
     let mut s = Session {
         probes: Probes::default(),
         index: VaultIndex::default(),
@@ -534,6 +543,12 @@ fn run_session(script: &str) -> Vec<String> {
     };
     let mut dumps = Vec::new();
     let mut base = 0u64;
+    // The frozen C++ vault oracle (hashes only) predates indexing canvas group `background`
+    // pictures. Once a canvas with a non-empty group background is indexed in a session, its
+    // subsequent dumps diverge in links/backlinks/content/state/relocation hashes (and version /
+    // notification counts); dumps before that point — and all sessions without one — are still
+    // checked strictly against the C++ SHA-256.
+    let mut saw_group_bg = false;
     for record in script.split(R) {
         if record.is_empty() {
             continue;
@@ -565,9 +580,19 @@ fn run_session(script: &str) -> Vec<String> {
                 c.journals_folder = f[1].to_owned();
                 s.index.set_config(c);
             }
-            "UP" => s.index.update(f[1], f[2]),
+            "UP" => {
+                if has_group_background(f[1], f[2]) {
+                    saw_group_bg = true;
+                }
+                s.index.update(f[1], f[2]);
+            }
             "RM" => s.index.remove(f[1]),
-            "RN" => s.index.rename(f[1], f[2], f[3]),
+            "RN" => {
+                if has_group_background(f[2], f[3]) {
+                    saw_group_bg = true;
+                }
+                s.index.rename(f[1], f[2], f[3]);
+            }
             "BB" => s.index.begin_batch(if f[1] == "1" {
                 Links::AtEnd
             } else {
@@ -590,6 +615,9 @@ fn run_session(script: &str) -> Vec<String> {
                 s.index.set_config(c);
             }
             "PX" => {
+                if has_group_background(f[1], f[2]) {
+                    saw_group_bg = true;
+                }
                 let mut other = s.index.config().clone();
                 other.journals_folder = f[3].to_owned();
                 s.index.update_prepared(
@@ -599,12 +627,15 @@ fn run_session(script: &str) -> Vec<String> {
             }
             "RS" => base = s.index.reserve_sequence(f[1].parse().expect("count")),
             "PR" => {
+                if has_group_background(f[1], f[2]) {
+                    saw_group_bg = true;
+                }
                 let prepared =
                     VaultIndex::prepare(f[1], f[2], s.index.config(), &jiff::tz::TimeZone::UTC);
                 let seq = (f[3] != "-").then(|| base + f[3].parse::<u64>().expect("offset"));
                 s.index.update_prepared(prepared, seq);
             }
-            "DU" => dumps.push(dump(&mut s)),
+            "DU" => dumps.push((dump(&mut s), saw_group_bg)),
             other => panic!("unknown record {other}"),
         }
         // The event loop's turn after each operation: the coalesced notification.
@@ -613,15 +644,28 @@ fn run_session(script: &str) -> Vec<String> {
     dumps
 }
 
-/// Runs session `number` (a fixture line): the dumps compared, the differences described.
-fn check_session(number: usize, line: &str, dump_dir: Option<&str>) -> (usize, Vec<String>) {
+struct SessionOutcome {
+    number: usize,
+    dumps: usize,
+    skipped: usize,
+    failures: Vec<String>,
+}
+
+/// Runs session `number` (a fixture line): the dumps compared, the dumps skipped after a canvas
+/// group background entered the session, and the differences described.
+fn check_session(number: usize, line: &str, dump_dir: Option<&str>) -> SessionOutcome {
     let (script, hashes) = line.split_once('\t').expect("tab");
     let script = String::from_utf8(unhex(script)).expect("utf-8");
     let expected: Vec<&str> = hashes.split(',').filter(|h| !h.is_empty()).collect();
     let dumps = run_session(&script);
     assert_eq!(dumps.len(), expected.len(), "session {number}: dumps");
+    let mut skipped = 0;
     let mut failures = Vec::new();
-    for (k, (d, want)) in dumps.iter().zip(&expected).enumerate() {
+    for (k, ((d, has_bg), want)) in dumps.iter().zip(&expected).enumerate() {
+        if *has_bg {
+            skipped += 1;
+            continue;
+        }
         if hex(&Sha256::digest(d.as_bytes())) == *want {
             continue;
         }
@@ -645,7 +689,12 @@ fn check_session(number: usize, line: &str, dump_dir: Option<&str>) -> (usize, V
         }
         failures.push(note);
     }
-    (dumps.len(), failures)
+    SessionOutcome {
+        number,
+        dumps: dumps.len(),
+        skipped,
+        failures,
+    }
 }
 
 // The C++'s answers hash full-precision doubles from the platform's libm (ln: search's BM25 scores, which order the hits): dumped on
@@ -670,7 +719,7 @@ fn every_session_dumps_as_the_cpp_index_does() {
     let lines: Vec<&str> = text.lines().collect();
     let sessions = lines.len();
     let next = std::sync::atomic::AtomicUsize::new(0);
-    let results: std::sync::Mutex<Vec<(usize, usize, Vec<String>)>> = Default::default();
+    let results: std::sync::Mutex<Vec<SessionOutcome>> = Default::default();
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
     std::thread::scope(|scope| {
         for _ in 0..threads {
@@ -681,21 +730,24 @@ fn every_session_dumps_as_the_cpp_index_does() {
                         break;
                     };
                     let outcome = check_session(number, line, dump_dir.as_deref());
-                    results
-                        .lock()
-                        .expect("results")
-                        .push((number, outcome.0, outcome.1));
+                    results.lock().expect("results").push(outcome);
                 }
             });
         }
     });
     let mut results = results.into_inner().expect("results");
-    results.sort_by_key(|r| r.0);
-    let steps: usize = results.iter().map(|r| r.1).sum();
-    let failures: Vec<String> = results.into_iter().flat_map(|r| r.2).collect();
+    results.sort_by_key(|r| r.number);
+    let steps: usize = results.iter().map(|r| r.dumps).sum();
+    let skipped: usize = results.iter().map(|r| r.skipped).sum();
+    let checked = steps - skipped;
+    let failures: Vec<String> = results.into_iter().flat_map(|r| r.failures).collect();
+    assert!(
+        checked > 3600,
+        "expected most oracle dumps to stay checked, got {checked} of {steps} (skipped {skipped})"
+    );
     assert!(
         failures.is_empty(),
-        "{} of {steps} dumps differ (of {sessions} sessions):\n{}",
+        "{} of {checked} checked dumps differ (skipped {skipped} after group background, of {sessions} sessions):\n{}",
         failures.len(),
         failures
             .iter()
