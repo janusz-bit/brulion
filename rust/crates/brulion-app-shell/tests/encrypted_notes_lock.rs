@@ -76,7 +76,7 @@ impl App {
     fn tick(&mut self, used_ms_ago: Option<i64>) -> LockStatus {
         let mut params = json!({ "event": "encryptedNotes" });
         if let Some(ms) = used_ms_ago {
-            params["encryptedNotesUsedMsAgo"] = json!(ms);
+            params["encryptedNotesIdleMs"] = json!(ms);
         }
         self.rpc("lock.activity", params)
     }

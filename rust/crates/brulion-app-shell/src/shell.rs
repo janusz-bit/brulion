@@ -9058,7 +9058,7 @@ impl AppShell {
     fn lock_activity(&mut self, params: &LockActivityParams) -> LockStatus {
         let mono_now = self.mono_now();
         // First what was used, then whose time is over (`dispatch_rpc` leaves it to this).
-        if let Some(ms_ago) = params.encrypted_notes_used_ms_ago {
+        if let Some(ms_ago) = params.encrypted_notes_idle_ms {
             let now = self.moment();
             self.security.secrets_used_ago(ms_ago, now);
         }

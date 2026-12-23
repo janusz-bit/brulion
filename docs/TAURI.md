@@ -464,7 +464,7 @@ password is remembered and the time is 5 minutes). The shell keeps the time
 whose time is over.
 
 * **What is a use:** opening with a password and saving (the shell sees them), and a key, a click, a
-  wheel or a touch in a window while an encrypted text is on its screen (`encryptedNotesUsedMsAgo`).
+  wheel or a touch in a window while an encrypted text is on its screen (`encryptedNotesIdleMs`).
   Every part of the window that draws such a text says so (`web/src/shell/encryptedTextOnScreen.ts`),
   so typing in another note is none. Reading a page is none either, also when a remembered password
   opens a passage in it: the window reads it by itself after a sync or another program's change.

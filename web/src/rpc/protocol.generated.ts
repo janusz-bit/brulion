@@ -2961,7 +2961,7 @@ export interface LockActivityParams {
    * passage. It counts as a use of the encrypted notes; reading a page does not, as the app
    * reads it by itself too (a sync, another program's change).
    */
-  encryptedNotesUsedMsAgo?: number;
+  encryptedNotesIdleMs?: number;
   event: LockActivityEvent;
 }
 

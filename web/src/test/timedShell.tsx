@@ -87,9 +87,9 @@ export class TimedShell {
   /** The questions about the notes' time, by what they told of a use. */
   asked(): Array<number | undefined> {
     return this.calls.flatMap(({ method, params }) => {
-      const { event, encryptedNotesUsedMsAgo } = (params ?? {}) as RpcParams<'lock.activity'>;
+      const { event, encryptedNotesIdleMs } = (params ?? {}) as RpcParams<'lock.activity'>;
       return method === 'lock.activity' && event === 'encryptedNotes'
-        ? [encryptedNotesUsedMsAgo]
+        ? [encryptedNotesIdleMs]
         : [];
     });
   }
@@ -106,7 +106,7 @@ export class TimedShell {
   private async answer(method: RpcMethodName, params: unknown): Promise<unknown> {
     const asksTime = method === 'lock.activity';
     if (asksTime) {
-      const ago = (params as RpcParams<'lock.activity'>).encryptedNotesUsedMsAgo;
+      const ago = (params as RpcParams<'lock.activity'>).encryptedNotesIdleMs;
       const late = this.limit !== null && Date.now() - this.used >= this.limit;
       if (ago !== undefined && this.open && (!late || ago < Date.now() - this.used)) {
         this.used = Math.max(this.used, Date.now() - ago);

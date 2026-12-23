@@ -2502,11 +2502,11 @@ export function markEncryptedTextUsed(): void {
   encryptedTextUsedAt = { wall: Date.now(), mono: performance.now() };
 }
 
-function encryptedTextUse(): { encryptedNotesUsedMsAgo?: number } {
+function encryptedTextUse(): { encryptedNotesIdleMs?: number } {
   if (!encryptedTextUsedAt) return {};
   const { wall, mono } = encryptedTextUsedAt;
   const ago = Math.max(0, Date.now() - wall, performance.now() - mono);
-  return { encryptedNotesUsedMsAgo: Math.round(ago) };
+  return { encryptedNotesIdleMs: Math.round(ago) };
 }
 
 function nextWidgetRevisionPatch(state: {

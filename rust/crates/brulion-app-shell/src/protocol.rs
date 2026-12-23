@@ -4753,7 +4753,7 @@ pub enum LockActivityEvent {
     Background,
     Foreground,
     Tick,
-    /// Only about the encrypted notes ([`LockActivityParams::encrypted_notes_used_ms_ago`], and
+    /// Only about the encrypted notes ([`LockActivityParams::encrypted_notes_idle_ms`], and
     /// whether their time is over): App Lock's own time neither starts again nor is looked at.
     EncryptedNotes,
 }
@@ -4767,7 +4767,7 @@ pub struct LockActivityParams {
     /// passage. It counts as a use of the encrypted notes; reading a page does not, as the app
     /// reads it by itself too (a sync, another program's change).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub encrypted_notes_used_ms_ago: Option<i64>,
+    pub encrypted_notes_idle_ms: Option<i64>,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
