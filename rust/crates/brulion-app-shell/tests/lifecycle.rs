@@ -568,6 +568,48 @@ fn cleanup_scan_excludes_canvas_group_backgrounds_and_plugin_folders() {
 }
 
 #[test]
+fn cleanup_scan_never_offers_the_notebooks_extensions_and_its_theme() {
+    let fs = MemFs::new();
+    for dir in ["/vault/Rozszerzenia", "/vault/Motywy", "/vault/.brulion"] {
+        fs.mkdir_p(dir);
+    }
+    let luau = "```luau\nbrulion.command('licz', function() end)\n```\n";
+    for (path, text) in [
+        (
+            "/vault/.brulion/config.json",
+            r#"{"themePage":"Motywy/Nocny.md"}"#.to_owned(),
+        ),
+        (
+            "/vault/Rozszerzenia/Moje rozszerzenie.md",
+            format!("---\ntags: [rozszerzenie]\n---\n{luau}"),
+        ),
+        (
+            "/vault/Licznik.md",
+            format!("- Licznik słów #rozszerzenie\n\n{luau}"),
+        ),
+        ("/vault/Motywy/Nocny.md", "# Nocny\n".to_owned()),
+        ("/vault/Motywy/Dzienny.md", "# Dzienny\n".to_owned()),
+        (
+            "/vault/Notatka o Luau.md",
+            format!("# Notatka o Luau\n\n{luau}"),
+        ),
+        ("/vault/Sierota.md", "# Sierota\n".to_owned()),
+    ] {
+        fs.write_file(path, text.as_bytes(), None);
+    }
+
+    let mut shell = new_shell(&fs, "/vault");
+    let scan: CleanupScanResult =
+        serde_json::from_value(shell.handle_rpc("cleanup.scan", json!({})).unwrap()).unwrap();
+    let mut offered: Vec<&str> = scan.items.iter().map(|i| i.path.as_str()).collect();
+    offered.sort_unstable();
+    assert_eq!(
+        offered,
+        ["Motywy/Dzienny.md", "Notatka o Luau.md", "Sierota.md"]
+    );
+}
+
+#[test]
 fn periodic_weekly_and_monthly_list_and_open() {
     let fs = MemFs::new();
     fs.mkdir_p("/vault/templates");

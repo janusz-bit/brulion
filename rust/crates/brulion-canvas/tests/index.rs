@@ -5,7 +5,7 @@
 mod common;
 
 use brulion_canvas::*;
-use brulion_markdown::{ParsedNote, VaultConfig};
+use brulion_markdown::{LinkKind, ParsedNote, VaultConfig};
 use brulion_qt::geom::{Rect, Size};
 use common as fx;
 
@@ -271,6 +271,30 @@ fn group_background_in_index_text() {
     let t = index_text(&add_node(Canvas::default(), g));
     assert_eq!(t.text, "Bez tła");
     assert_eq!(t.segments.len(), 1);
+
+    // An address is no page of the notebook, and a picture written into the canvas is no text.
+    for (background, expected) in [
+        (
+            "https://example.com/i/tapeta",
+            "Tło\n\n<https://example.com/i/tapeta>",
+        ),
+        ("data:image/png;base64,iVBORw0KGgo=", "Tło"),
+        ("DATA:image/png;base64,iVBORw0KGgo=", "Tło"),
+    ] {
+        let mut g = make_node(GROUP_TYPE, &Rect::new(0.0, 0.0, 400.0, 300.0), &mut new_id);
+        g.id = "grp_address".into();
+        g.label = "Tło".into();
+        g.background = background.into();
+        let t = index_text(&add_node(Canvas::default(), g));
+        assert_eq!(t.text, expected, "{background}");
+        assert!(
+            note("Plany/Tło.canvas", &t.text)
+                .links
+                .iter()
+                .all(|l| l.kind != LinkKind::Wiki),
+            "{background}"
+        );
+    }
 }
 
 #[test]

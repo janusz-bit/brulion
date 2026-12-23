@@ -171,8 +171,16 @@ pub fn index_text(c: &Canvas) -> IndexText {
             add(url_text(&n.url), &n.id, "");
         } else if n.is_group() {
             add(brulion_qt::simplified(&n.label), &n.id, "");
-            if !n.background.trim().is_empty() {
-                add(file_link(n.background.trim(), ""), &n.id, "");
+            // The picture is a file of the notebook; one written by hand may be an address (as a
+            // link node's) or the picture itself, which is no text to find.
+            let picture = n.background.trim();
+            let embedded = picture
+                .get(..5)
+                .is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"));
+            if picture.contains("://") {
+                add(url_text(picture), &n.id, "");
+            } else if !picture.is_empty() && !embedded {
+                add(file_link(picture, ""), &n.id, "");
             }
         } else {
             // Text nodes, and the text of a type Brulion does not know.

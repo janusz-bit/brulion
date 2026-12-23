@@ -4418,7 +4418,8 @@ settles; it waits for a notebook that is still being indexed, when links are not
   inside native SVG drawings are not read, so a note reached only from one of them is offered. A PDF or picture a drawing lies on is offered when no note links to it: the drawing keeps
   its raster (docs/SYNTAX.md "Backdrop") and only "Another PDF page…" needs the file.
 * **Never offered:** daily notes, the templates folder and the journal template, plugin folders
-  (`Plugins/`, `Wtyczki/`, `Erweiterungen/`, any letter case), favourites (nobody
+  (`Plugins/`, `Wtyczki/`, `Erweiterungen/`, any letter case), the notebook's own extensions
+  (`#extension`) and the page of its theme, favourites (nobody
   links to them on purpose), hidden files and folders (a sync client's `.sync_….db`, `.gitignore`),
   canvases (`.canvas`), bases (`.base`), drawings (`.excalidraw`, `*.excalidraw.md`, Markdown notes
   with `excalidraw-plugin:` frontmatter, and native Brulion `.svg` drawings), and encrypted notes

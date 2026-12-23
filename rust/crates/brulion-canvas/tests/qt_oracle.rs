@@ -258,30 +258,14 @@ fn note_text(note: &ParsedNote) -> String {
     out
 }
 
+/// (Without the groups' background pictures: the C++ indexed only a group's label, the index
+/// text here has a link to its picture too — `group_background_in_index_text` in `index.rs`.)
 fn indexing(c: &Canvas) -> String {
-    // The frozen C++ oracle predates indexing group `background` pictures (fixed in
-    // `brulion-canvas/src/indextext.rs`): clear them only on the temporary clone passed to
-    // `index_text` when comparing against the C++ SHA-256. Every other part of the row
-    // (`describe`, `write_canvas`, `geometry`, `fragment_text`, and all non-background index
-    // segments) still checks the untouched canvas verbatim, and `tests/index.rs` tests group
-    // backgrounds directly.
-    let mut legacy;
-    let for_index = if c
-        .nodes
-        .iter()
-        .any(|n| n.is_group() && !n.background.trim().is_empty())
-    {
-        legacy = c.clone();
-        for n in &mut legacy.nodes {
-            if n.is_group() {
-                n.background.clear();
-            }
-        }
-        &legacy
-    } else {
-        c
-    };
-    let t = index_text(for_index);
+    let mut c = c.clone();
+    for n in c.nodes.iter_mut().filter(|n| n.is_group()) {
+        n.background.clear();
+    }
+    let t = index_text(&c);
     let mut out = t.text.clone();
     for s in &t.segments {
         out += &format!(

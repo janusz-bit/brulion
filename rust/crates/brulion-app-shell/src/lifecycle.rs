@@ -10,6 +10,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use brulion_dates::{Date, Now, UiLocale, Weekday, add_days, days_to, iso_date, parse_iso_date};
 use brulion_drawing::drawingfile::looks_like_drawing_file;
+use brulion_extensions::pageextension::is_extension_page;
 use brulion_index::{VaultIndex, content_key, is_indexable};
 use brulion_markdown::templates::{TemplateVars, apply_template};
 use brulion_markdown::{TaskStatus, find_frontmatter, is_encrypted_note_path};
@@ -39,6 +40,7 @@ use crate::protocol::{
 };
 use crate::security::note_display_title;
 use crate::vault_ops::resolve_create_folder;
+use crate::views::is_page_extension;
 
 /// Time and locale context passed from [`crate::AppShell`] into lifecycle handlers.
 #[derive(Debug, Clone)]
@@ -440,12 +442,16 @@ pub fn scan_vault_cleanup(
             // periodic notes, hidden files, configured templates, canvases, and Excalidraw
             // drawings. Also enforce:
             // - only Markdown notes become orphan pages
-            // - not the settings note
+            // - not the settings note, the page of the theme or an extension of the notebook
             // - not inside `templates/` under any letter case
             // - 0 outgoing links to other pages
             if !paths::is_markdown(&entry.path)
                 || (!settings_note.is_empty() && entry.path == settings_note)
                 || is_in_templates_folder(&entry.path, &config)
+                || entry.path == paths::normalize(&config.theme_page)
+                || index
+                    .note(&entry.path)
+                    .is_some_and(|note| is_extension_page(note) || is_page_extension(note))
             {
                 continue;
             }
