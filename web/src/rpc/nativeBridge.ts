@@ -1,7 +1,7 @@
 import {
   addPluginListener,
   convertFileSrc,
-  invoke,
+  invoke as tauriInvoke,
   type PluginListener,
 } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
@@ -31,6 +31,22 @@ import {
 export const CLOSE_TO_TRAY_STORAGE_KEY = 'brulion.closeToTray';
 export const QUIT_REQUESTED_EVENT = 'brulion://quit-requested';
 export const ANDROID_PLUGIN_NAME = 'brulion-android';
+
+let androidPageRetired = false;
+
+/**
+ * This page's window is gone and another page has the new one: Back, the bars, the widgets and
+ * whatever else the plugin does are not its to set any more. The plugin cannot tell the two pages
+ * apart, their commands look the same.
+ */
+export function retireAndroidPage(): void {
+  androidPageRetired = true;
+}
+
+const invoke = ((...call: Parameters<typeof tauriInvoke>) =>
+  androidPageRetired && call[0].startsWith(`plugin:${ANDROID_PLUGIN_NAME}|`)
+    ? new Promise(() => {}) // Its answers go to the new page in any case.
+    : tauriInvoke(...call)) as typeof tauriInvoke;
 export const ANDROID_ACTIVATION_EVENT = 'notification-activated';
 export const ANDROID_SHARE_RECEIVED_EVENT = 'share-received';
 export const ANDROID_AUTOMATION_URI_EVENT = 'automation-uri';

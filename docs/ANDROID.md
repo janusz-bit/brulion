@@ -429,6 +429,21 @@ action **`io.github.januszbit.brulion.action.RUN`** (both as a broadcast and on
   editor, or navigation history is open (`window.__BRULION_HANDLE_ANDROID_BACK__`). On the root
   screen the callback stays disabled so native predictive-back exit animations work cleanly; if JS
   declines or throws, Back immediately yields to the system dispatcher.
+* **Font and display size (`tauri-android-helpers.py patch-main-activity`,
+  `AndroidInsetsObserver.kt`):** `MainActivity` handles them itself (`configChanges` with `fontScale`
+  and `density`), so the page goes on with everything typed, open dialogs and the keyboard. The
+  insets are sent again, and after a change of density the WebView is laid out one pixel shorter for
+  one pass: it keeps the old page width otherwise.
+* **A window made anew (`BrulionAndroidPlugin.load`, `PageEvents.kt`, `androidRetire.ts`):** the
+  navigation mode, a new system palette and other overlays, and bold text cannot be handled, or are
+  not: Android destroys `MainActivity` and makes a new one in the same process. wry loads the page in
+  a new WebView and Tauri keeps the plugin, so the plugin asks to be loaded again
+  (`handle.loaded = false`) and moves its activity, insets, Back, the bars' colours and `FLAG_SECURE`
+  to the new window. The old page sends the text being typed, leaves the plugin to the new page and
+  is ended a second later. It gets no answers any more, wry sends them to the new page. A shared
+  text, a link or a tapped reminder waits until the window is in front and a page listens. The app
+  comes back with the page that was open, as after a start; an open dialog and an unsent message to
+  an agent are not carried over.
 * **Camera photos (`CameraPhotos.kt`, `capture_camera_photo`):** launches the device camera via
   `BrulionFileProvider` (`${applicationId}.brulionprovider`), persisting capture state in
   `SharedPreferences` so photos survive Android process death while the camera app is in front.
@@ -872,8 +887,9 @@ builds (`Binaries:`) are configured so F-Droid verifies and redistributes the re
 `tests/android/brulion.e2e.test.mjs` drives the real Tauri v2 Android APK on an API 34 `x86_64`
 emulator via `adb` and the WebView's Chrome DevTools Protocol (`tests/android/lib/{adb,cdp,app}.mjs`),
 verifying first-run setup, journal typing with Polish diacritics, cold-start persistence, Share
-intake, System Back, `AlarmManager` scheduling, and rotation/viewport resizing. For local commands,
-agent automation snippets, and E2E build details (`BRULION_ANDROID_E2E=1`), see
+intake, System Back, `AlarmManager` scheduling, rotation/viewport resizing, changes of font and
+display size, and a window made anew by the navigation mode. For local commands, agent automation
+snippets, and E2E build details (`BRULION_ANDROID_E2E=1`), see
 [docs/TAURI.md](TAURI.md#android-end-to-end-tests).
 
 ### CI workflows

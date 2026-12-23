@@ -49,6 +49,7 @@ import {
   type AndroidInboxSummaryItem,
   type AndroidShareSaveRequest,
 } from './AndroidShareSheet';
+import { installAndroidRetire } from './androidRetire';
 import {
   saveShareToVault,
   ShareEmptyError,
@@ -902,6 +903,8 @@ export function AndroidPlatformBridge() {
   const enqueueShare = useCallback((incoming: AndroidSharePayload) => {
     setShareQueue((prev) => [...prev, incoming]);
   }, []);
+
+  useEffect(() => (isAndroid ? installAndroidRetire() : undefined), [isAndroid]);
 
   // Not before the notebook is there: an app that starts locked mounts this component anew after
   // the unlock, and the share would be gone with the first one. The plugin keeps it until then.

@@ -177,13 +177,13 @@ describe('Mobile Polish Wave 4 — Note, Rich Blocks, Inspector & Journal', () =
     expect(
       extractRuleBody(
         mobileCss,
-        ":root[data-mobile-shell='true'] .itb:not(:focus-within):not([data-active='true']) .itb__toolbar {",
+        ":root[data-mobile-shell='true'] .itb:not([data-active='true']):not(:has(.itb__toolbar:focus-within)) .itb__toolbar {",
       ),
     ).toMatch(/display:\s*none/);
     expect(
       extractRuleBody(
         mobileCss,
-        ":root[data-mobile-shell='true'] .itb:not(:focus-within):not([data-active='true']) .itb__add-col {",
+        ":root[data-mobile-shell='true'] .itb:not([data-active='true']):not(:has(.itb__toolbar:focus-within)) .itb__add-col {",
       ),
     ).toMatch(/display:\s*none/);
     const cellRule = extractRuleBody(mobileCss, ":root[data-mobile-shell='true'] .itb__cell {");
