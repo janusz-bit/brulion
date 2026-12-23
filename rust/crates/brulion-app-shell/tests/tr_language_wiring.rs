@@ -223,10 +223,12 @@ fn restored_settings_bring_their_language() {
     let mut shell = shell_on(&fs, UiLanguage::Pl, Some("/vault"));
     assert_texts_in(UiLanguage::Pl, "before the settings are restored");
     for language in [UiLanguage::De, UiLanguage::En, UiLanguage::Pl] {
-        shell.restore_settings_snapshot(AppSettingsSnapshot {
-            language,
-            ..AppSettingsSnapshot::default()
-        });
+        shell
+            .restore_settings_snapshot(AppSettingsSnapshot {
+                language,
+                ..AppSettingsSnapshot::default()
+            })
+            .unwrap();
         assert_texts_in(language, &format!("restored settings in {language:?}"));
         let settings: AppSettingsSnapshot = call(&mut shell, "settings.get", json!({}));
         assert_eq!(settings.language, language);

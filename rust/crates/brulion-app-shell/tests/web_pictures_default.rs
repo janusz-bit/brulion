@@ -64,7 +64,9 @@ fn turning_web_pictures_on_survives_a_reopen() {
 
     let mut reopened = make_shell();
     assert!(!settings_get(&mut reopened).web_pictures_shown);
-    reopened.restore_settings_snapshot(serde_json::from_str(&persisted).unwrap());
+    reopened
+        .restore_settings_snapshot(serde_json::from_str(&persisted).unwrap())
+        .unwrap();
     assert!(settings_get(&mut reopened).web_pictures_shown);
 
     // Turning it off again sticks as well.
