@@ -26,6 +26,7 @@ use brulion_app_shell::{
     VaultChangeReason,
 };
 use brulion_crypto::{Base64Mode, decode_base64, encode_base64, sha256_hex};
+use brulion_extensions::events::Origin;
 use brulion_github::{FILE_MODE, FileChange, HostKind as GhHostKind, RepoId, blob_sha, make_host};
 use brulion_index::{Links, VaultIndex, reads_text};
 use brulion_io::exportdocx::paper_file_name;
@@ -1970,7 +1971,7 @@ pub async fn io_run_import<R: Runtime>(
         let events = tauri::async_runtime::spawn_blocking(move || {
             let state = app_for_refresh.state::<Mutex<AppBackend>>();
             let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
-            backend.on_external_change(&vault_for_refresh);
+            backend.on_external_change(&vault_for_refresh, Origin::Other);
             let mut drained = backend.drain_events();
             if !drained
                 .iter()

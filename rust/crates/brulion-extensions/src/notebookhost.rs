@@ -39,7 +39,7 @@ use brulion_text::{compare_names, fold_key, split_lines};
 use brulion_util::paths;
 use brulion_util::strings::utf16_cmp;
 use brulion_util::unicode::nfc;
-use brulion_vault::{ChangeSource, Vault};
+use brulion_vault::{ChangeSource, Vault, WriteOutcome};
 use jiff::civil::DateTime;
 
 use crate::appapi::{
@@ -64,6 +64,9 @@ use crate::typecheck::TypeChecker;
 
 /// What an extension's settings may take in the device state, as compact JSON.
 pub const MAX_SETTINGS_BYTES: usize = 64 * 1024;
+
+/// How often a line is added again to a page that was written meanwhile.
+const MAX_APPEND_TRIES: usize = 10;
 
 /// The key of an extension's settings in the notebook's device state (`LocalStore`): a JSON
 /// object.
@@ -401,13 +404,74 @@ impl NotebookHost {
                 return Err(vault.error_string().to_string());
             }
         }
+        self.wrote(extension, path, content);
+        Ok(())
+    }
+
+    fn wrote(&mut self, extension: &str, path: &str, content: &str) {
         if self.options.update_index {
             self.index.borrow_mut().update(path, content);
         }
         if let Some(f) = self.on_written.as_mut() {
             f(extension, path);
         }
-        Ok(())
+    }
+
+    /// Writes `edited`, made of the text `content` of the page at `path`. `false`, and nothing
+    /// written: the page holds another text by now — the user went on typing, a sync brought one —,
+    /// and an edit of the old one would take that back.
+    fn write_if_unchanged(
+        &mut self,
+        extension: &str,
+        path: &str,
+        content: &str,
+        edited: &str,
+    ) -> Result<bool, HostError> {
+        if self.options.dry_run {
+            return self.write_file(extension, path, edited).map(|()| true);
+        }
+        {
+            let mut vault = self.vault.borrow_mut();
+            match vault.write_text_if_unchanged(path, edited, content, ChangeSource::User) {
+                WriteOutcome::Written => {}
+                WriteOutcome::Changed => return Ok(false),
+                WriteOutcome::Failed => return Err(vault.error_string().to_string()),
+            }
+        }
+        self.writes += 1;
+        self.wrote(extension, path, edited);
+        Ok(true)
+    }
+
+    /// [`Self::write_if_unchanged`] of an edit of one place: when the page changed meanwhile the
+    /// place may be another, and the extension has to look again.
+    fn write_edited(
+        &mut self,
+        extension: &str,
+        path: &str,
+        content: &str,
+        edited: &str,
+    ) -> Result<(), HostError> {
+        if self.write_if_unchanged(extension, path, content, edited)? {
+            Ok(())
+        } else {
+            Err(format!("stale: the page changed meanwhile ({path})"))
+        }
+    }
+
+    /// Adds `markdown` at the end of the page at `path`, whatever is written to it meanwhile.
+    fn append(&mut self, extension: &str, path: &str, markdown: &str) -> Result<(), HostError> {
+        for _ in 0..MAX_APPEND_TRIES {
+            let content = match self.current_text(path) {
+                Some(c) => c,
+                None => return Err(self.vault.borrow().error_string().to_string()),
+            };
+            let edited = append_block(&content, markdown);
+            if self.write_if_unchanged(extension, path, &content, &edited)? {
+                return Ok(());
+            }
+        }
+        Err(format!("the page is being written all the time ({path})"))
     }
 
     /// The note and line a block reference names as the file is now (a dry run's text first):
@@ -999,14 +1063,7 @@ impl Host for NotebookHost {
                 journal.error
             });
         }
-        let content = {
-            let mut vault = self.vault.borrow_mut();
-            match vault.read_text(&journal.path) {
-                Some(c) => c,
-                None => return Err(vault.error_string().to_string()),
-            }
-        };
-        self.write_file(extension, &journal.path, &append_block(&content, markdown))
+        self.append(extension, &journal.path, markdown)
     }
 
     fn replace_block(
@@ -1020,7 +1077,7 @@ impl Host for NotebookHost {
         let edited = replace_block_text(&content, line, text, task, self.clock().date())
             .ok_or_else(|| format!("cannot replace the line of {reference}"))?;
         if edited != content {
-            self.write_file(extension, &path, &edited)?;
+            self.write_edited(extension, &path, &content, &edited)?;
         }
         Ok(format_line_ref(&path, line, &raw_line(&edited, line)))
     }
@@ -1038,11 +1095,7 @@ impl Host for NotebookHost {
         if path.is_empty() {
             return self.write(extension, page, &append_block("", markdown));
         }
-        let content = match self.current_text(&path) {
-            Some(c) => c,
-            None => return Err(self.vault.borrow().error_string().to_string()),
-        };
-        self.write_file(extension, &path, &append_block(&content, markdown))
+        self.append(extension, &path, markdown)
     }
 
     fn insert_block(
@@ -1094,7 +1147,7 @@ impl Host for NotebookHost {
             &child_indent,
         )
         .ok_or_else(|| "nothing to insert".to_string())?;
-        self.write_file(extension, &path, &edited)?;
+        self.write_edited(extension, &path, &content, &edited)?;
         Ok(format_line_ref(&path, first, &raw_line(&edited, first)))
     }
 
@@ -1105,7 +1158,7 @@ impl Host for NotebookHost {
             .ok_or_else(|| Self::stale_block(reference))?;
         let edited = remove_block_lines(&content, line, block.end_line)
             .ok_or_else(|| format!("cannot remove the block of {reference}"))?;
-        self.write_file(extension, &path, &edited)
+        self.write_edited(extension, &path, &content, &edited)
     }
 
     fn set_task(
@@ -1126,7 +1179,7 @@ impl Host for NotebookHost {
             edited = set_task_status(&content, line, wanted, self.clock().date());
         }
         if edited != content {
-            self.write_file(extension, &path, &edited)?;
+            self.write_edited(extension, &path, &content, &edited)?;
         }
         // Completing a recurring task puts its next occurrence above it: the task set is lower now.
         let added = split_lines(&edited).len() as i64 - split_lines(&content).len() as i64;
@@ -1158,7 +1211,7 @@ impl Host for NotebookHost {
         let edited = set_block_property(&content, line, block.own_end_line, key, value)
             .ok_or_else(|| format!("cannot set the property \"{key}\""))?;
         if edited != content {
-            self.write_file(extension, &path, &edited)?;
+            self.write_edited(extension, &path, &content, &edited)?;
         }
         Ok(format_line_ref(&path, line, &raw_line(&edited, line)))
     }
@@ -1180,7 +1233,7 @@ impl Host for NotebookHost {
                 .ok_or_else(|| format!("cannot set the property \"{key}\""))?;
         }
         if edited != content {
-            self.write_file(extension, &path, &edited)?;
+            self.write_edited(extension, &path, &content, &edited)?;
         }
         Ok(format_line_ref(&path, line, &raw_line(&edited, line)))
     }
@@ -1224,7 +1277,7 @@ impl Host for NotebookHost {
         let edited = replace_line_text(&content, line, text)
             .ok_or_else(|| format!("cannot replace the line of {reference}"))?;
         if edited != content {
-            self.write_file(extension, &path, &edited)?;
+            self.write_edited(extension, &path, &content, &edited)?;
         }
         Ok(format_line_ref(&path, line, &raw_line(&edited, line)))
     }
@@ -1239,7 +1292,7 @@ impl Host for NotebookHost {
         let (path, content, line) = self.resolve_ref(reference)?;
         let (edited, first) = insert_lines_at(&content, line, text, before)
             .ok_or_else(|| format!("cannot insert at the line of {reference}"))?;
-        self.write_file(extension, &path, &edited)?;
+        self.write_edited(extension, &path, &content, &edited)?;
         Ok(format_line_ref(&path, first, &raw_line(&edited, first)))
     }
 
@@ -1247,7 +1300,7 @@ impl Host for NotebookHost {
         let (path, content, line) = self.resolve_ref(reference)?;
         let edited = remove_line_at(&content, line)
             .ok_or_else(|| format!("cannot remove the line of {reference}"))?;
-        self.write_file(extension, &path, &edited)
+        self.write_edited(extension, &path, &content, &edited)
     }
 
     fn today(&mut self) -> String {

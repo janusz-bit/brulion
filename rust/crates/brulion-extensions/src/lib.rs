@@ -9,6 +9,7 @@
 //! | [`selftest`] | `selftest.h` | [`hostile_self_test`]: hostile scripts that must end as the limits say |
 //! | [`blockedit`] | `blockedit.h`, `blockedit.cpp` | pure edits of blocks and lines: [`blockedit::replace_block_text`] (the Obsidian Tasks fields and the block id kept), [`blockedit::insert_block_lines`], [`blockedit::remove_block_lines`], [`blockedit::set_block_property`], [`blockedit::replace_line_text`], [`blockedit::insert_lines_at`], [`blockedit::remove_line_at`], [`blockedit::plain_words`] |
 //! | [`events`] | `events.h`, `events.cpp` | what the hooks hear of a burst of changes: [`events::task_states`], [`events::changed_tasks`], [`events::ChangeBatch`] |
+//! | [`reactions`] | — | the hooks' calls as the app makes them: who changed which notes, merged and bounded, a failing hook taken off ([`reactions::Reactions`]) |
 //! | [`viewtree`] | `viewtree.h`, `viewtree.cpp` | the typed tree of a view: [`viewtree::parse_view`] → lines and controls, [`viewtree::parse_number`], [`viewtree::step_number`] |
 //! | [`pageextension`] | `pageextension.h`, `pageextension.cpp` | extension pages: fences, padded code keeping page line numbers, permissions, hashes, ids, new pages, `code_diff`, a built-in's source as a page |
 //! | [`builtin`] | `builtin.h`, `builtin.cpp` | the four built-in extensions (silownia, nawyki, fiszki, asystent) embedded with `include_str!` |
@@ -64,6 +65,7 @@ pub mod host;
 pub mod macros;
 pub mod notebookhost;
 pub mod pageextension;
+pub mod reactions;
 pub mod sandbox;
 pub mod search;
 pub mod selftest;

@@ -1241,3 +1241,55 @@ fn vault_refresh_reloads_synced_agent_threads_without_reopening() {
         "chat thread folder must stay out of page tree"
     );
 }
+
+/// The desktop app starts its VM only for code that has something to do there: a plugin that does
+/// nothing but react is told apart, once it is approved.
+#[test]
+fn an_approved_plugin_tells_what_it_reacts_to() {
+    let note_md = brulion_wasm_plugins::pack_wasm_plugin_note(
+        include_bytes!("../../brulion-wasm-plugins/tests/fixtures/listener.wasm"),
+        &brulion_wasm_plugins::PackPluginOptions {
+            title: "Słuchacz".into(),
+            ..Default::default()
+        },
+    )
+    .expect("pack wasm plugin note");
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault/Wtyczki");
+    fs.write_file("/vault/Wtyczki/Słuchacz.md", note_md.as_bytes(), None);
+    let mut shell = AppShell::new(
+        Arc::new(fs),
+        make_clock(),
+        ShellConfig {
+            platform: PlatformKind::Web,
+            language: UiLanguage::Pl,
+            vault_path: Some("/vault".to_string()),
+            ..ShellConfig::default()
+        },
+    );
+    let id = "wasm:Wtyczki/Słuchacz.md";
+    let reactions = |shell: &mut AppShell| {
+        let list: ExtensionsListResult =
+            serde_json::from_value(shell.handle_rpc("extensions.list", json!({})).unwrap())
+                .unwrap();
+        list.extensions
+            .into_iter()
+            .find(|e| e.id == id)
+            .expect("the plugin is listed")
+            .reactions
+    };
+    shell
+        .handle_rpc("extensions.toggle", json!({ "id": id, "enabled": true }))
+        .unwrap();
+    assert!(
+        reactions(&mut shell).is_empty(),
+        "its code has not run to say"
+    );
+    shell
+        .handle_rpc(
+            "extensions.approveVersion",
+            json!({ "id": id, "expectedHash": "" }),
+        )
+        .unwrap();
+    assert_eq!(reactions(&mut shell), ["task", "save"]);
+}

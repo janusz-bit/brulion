@@ -44,6 +44,7 @@ use brulion_extensions::appapi::{
     ThemeLayer, ThemeTokenKind, contribution_slots, is_contribution_slot, theme_layer_from,
     theme_tokens,
 };
+use brulion_extensions::events::Origin;
 use brulion_extensions::host::{Variant, VariantMap};
 use brulion_ipc::Platform;
 use brulion_ipc::protocol::{
@@ -63,6 +64,7 @@ use crate::automation::{
 use crate::backend::AppBackend;
 use crate::extensions_vm::{
     ExtensionsVmRuntime, LiveExtensionSnapshot, VmNotebook, parse_luau_error_line,
+    show_extension_writes,
 };
 use crate::paths::{
     AutomationTargetMode, ScheduleCadenceKind, load_desktop_config, save_desktop_config,
@@ -6303,16 +6305,7 @@ fn dispatch_sync_method<R: Runtime>(
             if !res.mutated_paths.is_empty()
                 && let Some(notebook) = notebook.as_ref()
             {
-                let root = notebook.root.as_str();
-                let events = {
-                    let state = app.state::<Mutex<AppBackend>>();
-                    let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
-                    backend.on_external_change(root);
-                    backend.drain_events()
-                };
-                for ev in events {
-                    let _ = app.emit(SHELL_EVENT, ev);
-                }
+                show_extension_writes(app, &notebook.root, &res.mutated_paths);
                 shared.record_event("notes", serde_json::json!({ "paths": res.mutated_paths }));
             }
             if !res.logs.is_empty() || res.error.is_some() {
@@ -6976,7 +6969,7 @@ fn dispatch_sync_method<R: Runtime>(
             if let Some(state) = app.try_state::<Mutex<AppBackend>>() {
                 let events = {
                     let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
-                    backend.on_external_change(&vault_root);
+                    backend.on_external_change(&vault_root, Origin::App);
                     backend.drain_events()
                 };
                 for ev in events {
@@ -9742,7 +9735,7 @@ done
         {
             let state = stage.handle.state::<Mutex<AppBackend>>();
             let mut backend = state.lock().unwrap();
-            backend.on_external_change(&vault_dir.path().to_string_lossy());
+            backend.on_external_change(&vault_dir.path().to_string_lossy(), Origin::Other);
         }
 
         let toasts = Arc::new(Mutex::new(Vec::<String>::new()));

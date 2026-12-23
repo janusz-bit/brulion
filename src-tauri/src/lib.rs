@@ -11,7 +11,7 @@
 
 #![deny(unsafe_code)]
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use tauri::{Emitter, Listener, Manager};
 
@@ -46,6 +46,7 @@ pub mod notebook_windows;
 pub mod paths;
 pub mod platform_desktop;
 pub mod process_memory;
+pub mod reactions;
 pub mod reminders;
 pub mod remote_threads;
 pub mod rpc;
@@ -332,6 +333,7 @@ pub fn run() {
                 extensions_vm::ext_vm_answer_question,
                 extensions_vm::ext_vm_unload_live,
                 extensions_vm::ext_vm_exercises_search,
+                reactions::ext_vm_report_window,
                 services::mcp_supervisor_status,
                 services::mcp_supervisor_configure,
                 services::mcp_supervisor_restart,
@@ -798,6 +800,12 @@ fn manage_runtime_state<R: tauri::Runtime>(
     backend.set_tell_windows(Box::new(move |event| {
         let _ = windows.emit(rpc::SHELL_EVENT, event);
     }));
+    // The reactions of extensions hear of the notebook from here on: the notebook that is open
+    // already, and what the backend does with it.
+    if let Some(vm) = app.try_state::<extensions_vm::ExtensionsVmRuntime>() {
+        reactions::connect(app, vm.feed());
+        backend.set_reactions(Arc::clone(vm.feed()));
+    }
     app.manage(Mutex::new(backend));
     app.manage(Mutex::new(integrations_state));
     let reminder_runtime =

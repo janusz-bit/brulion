@@ -323,6 +323,7 @@ export interface KeychainStatusDto {
 }
 
 export const SYNC_PROGRESS_EVENT = 'brulion:sync-progress';
+export const VIEW_WANTED_EVENT = 'brulion://view-wanted';
 
 export interface SyncRunResult {
   ok: boolean;
@@ -3845,6 +3846,49 @@ function normalizeExtViewResult(
     elapsedMs: typeof raw?.elapsedMs === 'number' ? raw.elapsedMs : 0,
     ...(raw?.timer && typeof raw.timer === 'object' ? { timer: raw.timer } : {}),
     ...(typeof raw?.error === 'string' && raw.error.length > 0 ? { error: raw.error } : {}),
+  };
+}
+
+/** The view the main window shows, as extensions hear of it (`brulion.on("route")`). */
+export interface WindowRouteDto {
+  view: string;
+  path?: string;
+  date?: string;
+  extension?: string;
+  name?: string;
+}
+
+/**
+ * Tells the app's VM whether Restricted Mode is on and, while an extension wants to know, the
+ * view on screen. Resolves with whether one does: 0, or a number that asks for the view.
+ */
+export async function extVmReportWindow(
+  restricted: boolean,
+  route: WindowRouteDto | null,
+): Promise<number> {
+  if (!isTauriRuntime()) return 0;
+  return invoke<number>('ext_vm_report_window', { restricted, route });
+}
+
+/** Hears from the app that an extension wants to know the view on screen, or no longer does. */
+export function subscribeViewWanted(onAsked: (asked: number) => void): () => void {
+  if (!isTauriRuntime()) return () => {};
+  let disposed = false;
+  let unlisten: UnlistenFn | null = null;
+  listen<number>(VIEW_WANTED_EVENT, (event) => {
+    if (!disposed) onAsked(event.payload);
+  }).then(
+    (fn) => {
+      if (disposed) safeUnlisten(fn);
+      else unlisten = fn;
+    },
+    (error: unknown) => {
+      void diagLogEvent('app', 'warning', `cannot listen to ${VIEW_WANTED_EVENT}: ${String(error)}`);
+    },
+  );
+  return () => {
+    disposed = true;
+    safeUnlisten(unlisten);
   };
 }
 

@@ -30,6 +30,7 @@ use brulion_cloudimport::{
     AirtableBase, AirtableDownload, AirtableTable, CloudHost, OneNoteDownload, OneNoteNotebook,
     PostAfter, TodoistDownload,
 };
+use brulion_extensions::events::Origin;
 use brulion_host::{Header as HostHeader, HttpError, HttpRequest, HttpResponse, HttpResult};
 use brulion_io::files::InputFile;
 use brulion_mstodo::{
@@ -394,7 +395,7 @@ fn refresh_vault_after_import<R: Runtime>(app: &AppHandle<R>, vault_root: String
     let res = tauri::async_runtime::spawn_blocking(move || {
         let state = app_clone.state::<Mutex<AppBackend>>();
         let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
-        backend.on_external_change(&vault_root);
+        backend.on_external_change(&vault_root, Origin::Other);
         let mut drained = backend.drain_events();
         if !drained
             .iter()

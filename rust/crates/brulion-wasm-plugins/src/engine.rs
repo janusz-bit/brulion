@@ -1876,6 +1876,39 @@ mod tests {
         );
     }
 
+    /// `tests/fixtures/listener.wasm`, which the app's own tests load as a plugin note: a plugin
+    /// that only reacts.
+    #[test]
+    fn a_plugin_that_only_reacts_says_to_what_and_answers() {
+        let manifest = r#"{"name":"Słuchacz","hooks":["task","save"]}"#.as_bytes();
+        let resp = r#"{"ok":true,"value":"Żółw słyszy"}"#.as_bytes();
+        let mut alloc_expr = vec![0x41];
+        leb_i64(8192, &mut alloc_expr);
+        alloc_expr.push(0x0b);
+        let mut manifest_expr = i64_const_expr(pack_u32_pair(1024, manifest.len() as u32));
+        manifest_expr.push(0x0b);
+        let mut call_expr = i64_const_expr(pack_u32_pair(2048, resp.len() as u32));
+        call_expr.push(0x0b);
+        let wasm = build_test_wasm(manifest, resp, &alloc_expr, &manifest_expr, &call_expr);
+        assert_eq!(wasm, include_bytes!("../tests/fixtures/listener.wasm"));
+
+        let told = crate::sandbox::inspect_wasm_manifest("s", &wasm, "pl").expect("its manifest");
+        assert_eq!(told.hooks, ["task", "save"]);
+
+        let engine = start_test_engine(WasmLimits::default());
+        assert!(engine.load(&WasmPlugin::new("s", wasm)).ok());
+        let events = |of: &str| -> Vec<String> {
+            let hooks = engine.hooks(of).into_iter();
+            hooks.map(|h| h.event).collect()
+        };
+        assert_eq!(events(""), ["task", "save"]);
+        assert_eq!(events("save"), ["save"]);
+        let heard = engine.run_hook("s", "task", &VariantMap::new());
+        assert_eq!(heard.value.to_qstring(), "Żółw słyszy", "{heard:?}");
+        let other = engine.run_hook("s", "change", &VariantMap::new());
+        assert_eq!(other.status, Status::NotFound);
+    }
+
     #[test]
     fn reinstantiate_reruns_manifest_and_unload_clears_data_cache() {
         let manifest = br#"{"commands":[{"name":"check"}]}"#;

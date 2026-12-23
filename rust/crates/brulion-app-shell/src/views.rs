@@ -773,6 +773,8 @@ pub fn build_extensions_list(
             customized: customized.then_some(true),
             commands,
             views,
+            // (None of the built-ins reacts to anything.)
+            reactions: Vec::new(),
         });
     }
 
@@ -866,6 +868,7 @@ pub fn build_extensions_list(
                         customized: None,
                         commands,
                         views,
+                        reactions: summary.map(|s| s.hooks).unwrap_or_default(),
                     });
                     continue;
                 }
@@ -895,6 +898,7 @@ pub fn build_extensions_list(
                 customized: None,
                 commands: Vec::new(),
                 views: None,
+                reactions: Vec::new(),
             });
         }
     }
@@ -925,6 +929,7 @@ pub fn build_extensions_list(
                 customized: None,
                 commands: Vec::new(),
                 views: None,
+                reactions: Vec::new(),
             });
         }
     }

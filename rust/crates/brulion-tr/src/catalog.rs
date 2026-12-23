@@ -415,6 +415,28 @@ pub static CATALOG: &[CatalogEntry] = &[
         pl: "Błąd dostawcy AI: %1",
         de: "KI-Anbieterfehler: %1",
     },
+    // src-tauri/src/reactions.rs — what the console of extensions says of their reactions.
+    CatalogEntry {
+        context: "brulion::reactions",
+        text: "Extensions answering each other's changes stopped after %1 rounds. Changes not passed on: %2.",
+        disambiguation: "",
+        pl: "Rozszerzenia odpowiadające nawzajem na swoje zmiany zatrzymano po %1 rundach. Nieprzekazane zmiany: %2.",
+        de: "Erweiterungen, die gegenseitig auf ihre Änderungen antworten, wurden nach %1 Runden angehalten. Nicht weitergegebene Änderungen: %2.",
+    },
+    CatalogEntry {
+        context: "brulion::reactions",
+        text: "Too much happened at once: a reaction hears of at most %1 events. Not passed on: %2.",
+        disambiguation: "",
+        pl: "Za dużo wydarzyło się naraz: reakcja dostaje najwyżej %1 zdarzeń. Nieprzekazane: %2.",
+        de: "Zu viel ist auf einmal passiert: Eine Reaktion erfährt von höchstens %1 Ereignissen. Nicht weitergegeben: %2.",
+    },
+    CatalogEntry {
+        context: "brulion::reactions",
+        text: "%1: the reaction to “%2” failed three times in a row. It is off until the extension loads again.",
+        disambiguation: "",
+        pl: "%1: reakcja na „%2” nie powiodła się trzy razy z rzędu. Jest wyłączona, dopóki rozszerzenie nie wczyta się ponownie.",
+        de: "%1: Die Reaktion auf „%2“ ist dreimal in Folge fehlgeschlagen. Sie ist aus, bis die Erweiterung neu geladen wird.",
+    },
 ];
 
 #[cfg(test)]

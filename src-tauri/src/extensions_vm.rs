@@ -28,7 +28,7 @@
 
 use std::cell::RefCell;
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::fs;
 use std::path::Path;
@@ -43,30 +43,32 @@ use brulion_app_shell::ext_registry::builtin_extension_title;
 use brulion_app_shell::{
     ExtensionAppOverlayDto, ExtensionContributionDto, ExtensionDestinationDto,
     ExtensionInputRuleDto, ExtensionTagStyleDto, ExtensionViewReplacementDto, GymExercisesParams,
-    GymExercisesResult, MAX_PALETTE_COMMANDS, ShellEvent, UiLanguage, VaultChangeReason,
-    one_line_label, palette_commands, search_gym_exercises,
+    GymExercisesResult, MAX_PALETTE_COMMANDS, UiLanguage, note_display_title, one_line_label,
+    palette_commands, search_gym_exercises,
 };
 use brulion_extensions::appapi::{
     Contribution, notebook_setting, notebook_setting_rows, notebook_setting_value,
 };
 use brulion_extensions::builtin::{builtin_extensions, builtin_for};
+use brulion_extensions::events::ChangeBatch;
 use brulion_extensions::notebookhost::{ModuleAllowedFn, NotebookHost, Options as HostOptions};
 use brulion_extensions::pageextension::{
     PageExtension, extension_code, extension_id, is_extension_page, read_page_extension,
 };
+use brulion_extensions::reactions::{Hook, Reactions, Turn, page_event};
 use brulion_extensions::viewtree::{
     self, CardPart, ChartKind, CheckState, Control, Line, LineContent, MenuItem, Target, TextSize,
     check_state_name, day_state_name, parse_view, tone_name,
 };
 use brulion_extensions::{
-    CallResult, Engine, Extension, Host, Limits, Status, Variant, VariantExt, VariantMap, ViewInfo,
-    vtext,
+    CallResult, Engine, Extension, Host, Limits, Status, TimerSpec, Variant, VariantExt,
+    VariantMap, ViewInfo, vtext,
 };
 use brulion_index::{Links, VaultIndex, reads_text};
-use brulion_notebook::dialect_config;
+use brulion_notebook::{dialect_config, index_file};
 use brulion_text::fold_key;
 use brulion_util::paths as vault_paths;
-use brulion_vault::{StdFs, SystemClock, Vault, VaultClock, VaultFs};
+use brulion_vault::{StdFs, SystemClock, Vault, VaultClock, VaultEvent, VaultFs};
 use brulion_wasm_plugins::{
     WasmEngine, WasmLimits, WasmPayloadSource, WasmPlugin, builtin_wasm_plugin,
     is_wasm_plugin_page, read_wasm_plugin_page,
@@ -81,6 +83,10 @@ use crate::backend::AppBackend;
 use crate::extensions_ai::{AiTicket, MODEL_TIME, model_answer, refusal};
 use crate::local_ai::{ModelKind, models_dir_for, resolve_local_model};
 use crate::paths::{AiProviderKind, PersistedAiConfig, normalize_root_str, validate_root};
+use crate::reactions::{
+    News, ReactionFeed, ReactionTimers, TIMERS_KEY, VmReport, WindowRoute, chain_stopped,
+    taken_off, too_many_at_once,
+};
 use crate::rpc::{RpcError, SHELL_EVENT};
 
 /// Hidden sandboxed extension environment used for interactive Luau Console evaluation.
@@ -113,6 +119,13 @@ const MAX_AI_WAITING: usize = 4;
 /// The most times one command or action asks the model before it ends (a chat with tools asks
 /// many times; a loop must not go on asking, and paying, for ever).
 const MAX_AI_ROUNDS: u32 = 64;
+
+/// How long the reactions hold the VM's thread at a time: the other requests come in between.
+const REACTIONS_SLICE: Duration = Duration::from_millis(250);
+
+/// The notifications one extension may show in an hour (docs/EXTENSIONS.md "Notifications").
+const MAX_NOTIFICATIONS: usize = 10;
+const NOTIFICATIONS_TIME: Duration = Duration::from_secs(60 * 60);
 
 /// Names each `brulion.ai` call of this run of the app: a late answer finds the call it belongs
 /// to or none, never another session's.
@@ -1597,6 +1610,8 @@ enum CallOrigin {
     Action { view_id: String },
     /// A command, or an answered question: its value and message.
     Command,
+    /// A reaction (`brulion.on`): nobody waits for it. Its value goes to the console.
+    Reaction { hook: Hook, depth: i64 },
 }
 
 /// The answers a caller gave along with its arguments (`choice`, `answer`, `form`), each for the
@@ -1622,6 +1637,16 @@ struct OpenCall {
     ai_rounds: u32,
 }
 
+impl OpenCall {
+    /// How deep in a chain of extensions answering each other its writes are.
+    fn depth_of_writes(&self) -> i64 {
+        match self.origin {
+            CallOrigin::Reaction { depth, .. } => depth + 1,
+            CallOrigin::Action { .. } | CallOrigin::Command => 1,
+        }
+    }
+}
+
 /// A call of the session that waits for the model.
 struct AiCall {
     /// Its number in the engine.
@@ -1636,6 +1661,44 @@ struct AiCall {
 enum CallDone {
     Action(Box<ExtActionResultDto>),
     Command(Box<ExtCommandResultDto>),
+    Reaction(ReactionDone),
+}
+
+/// What a reaction did, for the app to show.
+#[derive(Debug, Default)]
+struct ReactionDone {
+    mutated_paths: Vec<String>,
+    notices: Vec<String>,
+}
+
+/// What a round of reactions did.
+#[derive(Debug, Default)]
+pub(crate) struct ReactionRound {
+    pub mutated_paths: Vec<String>,
+    pub notices: Vec<String>,
+    /// The reactions that wait for the model ([`answer_reaction`]).
+    pub waiting: Vec<WaitingReaction>,
+}
+
+/// A reaction that stopped at `brulion.ai`.
+#[derive(Debug)]
+pub(crate) struct WaitingReaction(CallStep);
+
+impl ReactionRound {
+    fn add(&mut self, step: CallStep) {
+        match step {
+            CallStep::Done(CallDone::Reaction(done)) => {
+                for path in done.mutated_paths {
+                    if !self.mutated_paths.contains(&path) {
+                        self.mutated_paths.push(path);
+                    }
+                }
+                self.notices.extend(done.notices);
+            }
+            CallStep::Done(CallDone::Action(_) | CallDone::Command(_)) => {}
+            waiting @ CallStep::Model { .. } => self.waiting.push(WaitingReaction(waiting)),
+        }
+    }
 }
 
 /// How far a call came: to its end, or to a `brulion.ai` that has to be answered first.
@@ -1683,6 +1746,7 @@ fn call_given_up(origin: &CallOrigin, extension: &str) -> CallDone {
             Instant::now(),
             AI_CALL_ENDED.to_owned(),
         ))),
+        CallOrigin::Reaction { .. } => CallDone::Reaction(ReactionDone::default()),
     }
 }
 
@@ -1904,6 +1968,8 @@ struct SharedVmState {
     live_registry: Arc<Mutex<LiveRegistryState>>,
     /// What `brulion.aiModel()` answers: the model of Settings → AI, as the last request found it.
     ai_model: Arc<Mutex<VariantMap>>,
+    /// Told after every request what the extensions react to.
+    feed: Arc<ReactionFeed>,
 }
 
 /// Shared snapshot of active live IPC extensions and their UI contributions.
@@ -1938,7 +2004,7 @@ impl VmNotebook {
             .device_state_dir()
             .filter(|dir| !dir.trim().is_empty())?;
         Some(Self {
-            root: root.to_owned(),
+            root: normalize_root_str(root),
             device_state: device_state.to_owned(),
         })
     }
@@ -1952,6 +2018,9 @@ impl VmNotebook {
         Self { root, device_state }
     }
 }
+
+/// The timers extensions started, each with its extension (`None`: stopped).
+type TimerCalls = Rc<RefCell<Vec<(String, Option<TimerSpec>)>>>;
 
 struct VmSession {
     vault_root: String,
@@ -1985,6 +2054,15 @@ struct VmSession {
     failed: HashMap<String, LoadedRecord>,
     /// The inputs the loaded set was made from (`None`: nothing loaded yet).
     inputs: Option<LoadInputs>,
+    /// The app gave its switches: what the user switched on is loaded.
+    switches_known: bool,
+    /// Which reactions are to run, and of what.
+    reactions: Reactions,
+    /// The notes extensions wrote that [`Self::reactions`] has yet to hear of: extension, path.
+    written: Rc<RefCell<Vec<(String, String)>>>,
+    /// Of the calls since the last [`Self::settle`].
+    timer_calls: TimerCalls,
+    timers: ReactionTimers,
 }
 
 // ---------------------------------------------------------------------------
@@ -2307,6 +2385,7 @@ impl VmSession {
             console_log,
             live_registry,
             ai_model,
+            feed: _,
         } = shared;
         let root_path = validate_root(&notebook.root)?;
         let root_norm = normalize_root_str(&root_path.to_string_lossy());
@@ -2339,6 +2418,12 @@ impl VmSession {
         let vault = Rc::new(RefCell::new(vault_raw));
         let index = Rc::new(RefCell::new(index_raw));
         let capture = Rc::new(RefCell::new(CallCapture::default()));
+        let written = Rc::new(RefCell::new(Vec::new()));
+        let timer_calls = TimerCalls::default();
+        let timers = ReactionTimers::from_store(
+            &vault.borrow().store_ref().get(TIMERS_KEY),
+            jiff::Timestamp::now().as_millisecond(),
+        );
 
         let mut host_raw = NotebookHost::new(
             Rc::clone(&vault),
@@ -2374,13 +2459,19 @@ impl VmSession {
         }
         {
             let cap = Rc::clone(&capture);
-            host_raw.on_written = Some(Box::new(move |_ext, path| {
+            let written = Rc::clone(&written);
+            host_raw.on_written = Some(Box::new(move |ext, path| {
                 cap.borrow_mut().push_mutated(path);
+                written.borrow_mut().push((ext.to_owned(), path.to_owned()));
             }));
         }
         {
             let cap = Rc::clone(&capture);
+            let calls = Rc::clone(&timer_calls);
             host_raw.on_extension_timer = Some(Box::new(move |ext, spec| {
+                calls
+                    .borrow_mut()
+                    .push((ext.to_owned(), (spec.seconds > 0).then(|| spec.clone())));
                 let mut guard = cap.borrow_mut();
                 if spec.seconds > 0 {
                     guard.last_timer = Some(ExtTimerDto {
@@ -2396,7 +2487,16 @@ impl VmSession {
         }
         {
             let cap = Rc::clone(&capture);
+            let calls = Rc::clone(&timer_calls);
             host_raw.on_timer = Some(Box::new(move |ext, seconds, label| {
+                calls.borrow_mut().push((
+                    ext.to_owned(),
+                    (seconds > 0).then(|| TimerSpec {
+                        seconds,
+                        label: label.to_owned(),
+                        message: String::new(),
+                    }),
+                ));
                 let mut guard = cap.borrow_mut();
                 if seconds > 0 {
                     guard.last_timer = Some(ExtTimerDto {
@@ -2412,7 +2512,14 @@ impl VmSession {
         }
         {
             let cap = Rc::clone(&capture);
-            host_raw.on_notify = Some(Box::new(move |_ext, spec| {
+            let mut shown: HashMap<String, VecDeque<Instant>> = HashMap::new();
+            host_raw.on_notify = Some(Box::new(move |ext, spec| {
+                let times = shown.entry(ext.to_owned()).or_default();
+                times.retain(|then| then.elapsed() < NOTIFICATIONS_TIME);
+                if times.len() >= MAX_NOTIFICATIONS {
+                    return Err(format!("too many: at most {MAX_NOTIFICATIONS} an hour"));
+                }
+                times.push_back(Instant::now());
                 let msg = if spec.title.is_empty() {
                     spec.text.clone()
                 } else {
@@ -2537,6 +2644,11 @@ impl VmSession {
             loaded: HashMap::new(),
             failed: HashMap::new(),
             inputs: None,
+            switches_known: false,
+            reactions: Reactions::default(),
+            written,
+            timer_calls,
+            timers,
         };
         // Hidden sandboxed environment for the Interactive Luau Console.
         let console_ext = Extension::new(CONSOLE_EXT_ID, "")
@@ -2545,6 +2657,7 @@ impl VmSession {
         let _ = session.engine.load(&console_ext);
         session.refresh_extensions(true);
         session.sync_live_registry();
+        session.settle(1);
         Ok(session)
     }
 
@@ -2609,7 +2722,14 @@ impl VmSession {
     /// them, the switches — then loads and unloads, once, what changed with either.
     fn follow(&mut self, enabled_map: Option<&EnabledMap>) {
         self.reload_device_state();
-        let mut changed = self.sync_from_disk();
+        let changed = self.sync_from_disk();
+        self.follow_loaded(enabled_map, changed);
+    }
+
+    /// The part of [`Self::follow`] after the files: what they and the switches change of the
+    /// extensions that run.
+    fn follow_loaded(&mut self, enabled_map: Option<&EnabledMap>, mut changed: bool) {
+        self.settle(1);
         if let Some(map) = enabled_map
             && self.enabled_map != *map
         {
@@ -2617,6 +2737,8 @@ impl VmSession {
             changed = true;
         }
         self.refresh_extensions(changed);
+        // (An extension may write while it loads.)
+        self.settle(1);
     }
 
     /// What decides the loaded set besides the notes and the switches, as it is on disk now.
@@ -3144,6 +3266,7 @@ impl VmSession {
         self.failed.remove(id);
         self.wasm_engine.unload(id);
         self.engine.unload(id);
+        self.reactions.forget(id);
         self.last_view_params.retain(|(ext, _), _| ext != id);
         self.last_rendered_views.retain(|(ext, _), _| ext != id);
         self.suspended_meta.retain(|_, (ext, _)| ext != id);
@@ -3789,13 +3912,19 @@ impl VmSession {
             waiting.engine_call,
             &Variant::Map(answer),
         );
-        Some(self.go_on(result, waiting.call))
+        let depth = waiting.call.depth_of_writes();
+        let step = self.go_on(result, waiting.call);
+        self.settle(depth);
+        Some(step)
     }
 
     /// Drops a call nobody will answer any more.
     fn give_up_model(&mut self, ticket: u64) {
         if let Some(waiting) = self.ai_calls.remove(&ticket) {
             self.cancel_engine_call(waiting.call.is_wasm, waiting.engine_call);
+            if matches!(waiting.call.origin, CallOrigin::Reaction { .. }) {
+                self.console_line("error", AI_CALL_ENDED, &waiting.call.extension);
+            }
         }
     }
 
@@ -3841,6 +3970,22 @@ impl VmSession {
     /// for the user, or to a `brulion.ai` that somebody has to answer ([`Self::answer_model`]).
     fn go_on(&mut self, mut result: CallResult, mut call: OpenCall) -> CallStep {
         loop {
+            if let CallOrigin::Reaction { hook, .. } = &call.origin
+                && result.status == Status::Suspended
+                && result.value.get("kind").to_qstring() != "ai"
+            {
+                self.cancel_engine_call(call.is_wasm, result.call);
+                result = CallResult {
+                    status: Status::Error,
+                    value: Variant::Null,
+                    error: format!(
+                        "brulion.on(\"{}\"): a hook cannot ask a question",
+                        hook.event
+                    ),
+                    call: 0,
+                };
+                break;
+            }
             result = self.resolve_or_suspend(result, &mut call.answers, call.is_wasm);
             if result.status != Status::Suspended || result.value.get("kind").to_qstring() != "ai" {
                 break;
@@ -3865,6 +4010,7 @@ impl VmSession {
                     let ticket = Box::new(AiTicket {
                         id,
                         extension: call.extension.clone(),
+                        is_reaction: matches!(call.origin, CallOrigin::Reaction { .. }),
                         request,
                         mutated_paths: call.done.mutated_paths.clone(),
                         call_gone,
@@ -3896,6 +4042,13 @@ impl VmSession {
                 CallDone::Action(Box::new(self.finish_action(&result, call, view_id)))
             }
             CallOrigin::Command => CallDone::Command(Box::new(self.finish_command(result, call))),
+            CallOrigin::Reaction { hook, .. } => {
+                self.finish_reaction(&result, &hook);
+                CallDone::Reaction(ReactionDone {
+                    mutated_paths: call.done.mutated_paths,
+                    notices: call.done.notices,
+                })
+            }
         })
     }
 
@@ -4023,6 +4176,330 @@ impl VmSession {
             elapsed_ms: elapsed_ms_since(call.started),
             question,
             error,
+        }
+    }
+
+    // ---- reactions (`brulion.on`) ------------------------------------------------------------
+
+    fn is_of(&self, notebook: &VmNotebook) -> bool {
+        self.vault_root == normalize_root_str(&notebook.root)
+            && self.device_state == notebook.device_state
+    }
+
+    fn console_line(&self, kind: &str, text: &str, extension: &str) {
+        self.console_log
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(kind, text, extension);
+    }
+
+    /// Keeps the reactions in step with what was done since the last time: which notes changed
+    /// and who wrote them (`depth`: how deep in a chain the extensions' writes are), the timers
+    /// started, and the functions that react.
+    fn settle(&mut self, depth: i64) {
+        let written = self.written.take();
+        let replaced = self.index.borrow_mut().take_replaced();
+        self.reactions
+            .wrote(&written, depth, replaced, &self.index.borrow());
+
+        let mut hooks: Vec<Hook> = self.engine.hooks("").into_iter().map(Hook::luau).collect();
+        hooks.extend(self.wasm_engine.hooks("").into_iter().map(Hook::wasm));
+        self.reactions.set_hooks(hooks);
+        self.index
+            .borrow_mut()
+            .record_replaced(self.reactions.follows_notes());
+
+        let mut timers_changed = false;
+        for (extension, timer) in self.timer_calls.take() {
+            match timer {
+                // (Of a timer whose end nobody hears there is nothing to keep.)
+                Some(spec) if self.reacts(&extension, "timer") => {
+                    let now = jiff::Timestamp::now().as_millisecond();
+                    self.timers.start(&extension, spec, now);
+                    timers_changed = true;
+                }
+                Some(_) | None => timers_changed |= self.timers.stop(&extension),
+            }
+        }
+        if timers_changed {
+            self.keep_timers();
+        }
+    }
+
+    fn keep_timers(&mut self) {
+        let mut vault = self.vault.borrow_mut();
+        match self.timers.to_store() {
+            Some(kept) => vault.store().set(TIMERS_KEY, kept),
+            None => {
+                vault.store().remove(TIMERS_KEY);
+            }
+        }
+    }
+
+    fn reacts(&self, extension: &str, event: &str) -> bool {
+        self.reactions
+            .hooks()
+            .iter()
+            .any(|h| h.extension == extension && h.event == event)
+    }
+
+    /// The extensions whose reactions wait: the model has yet to answer one of them, and they
+    /// are called in turn; or a call of the plugin waits — for the user, for the model —, and it
+    /// can be in one at a time.
+    fn held(&self) -> HashSet<String> {
+        let asking = self.suspended_meta.iter();
+        let asking = asking.filter_map(|((_, is_wasm), (id, _))| is_wasm.then_some(id));
+        self.ai_calls
+            .values()
+            .filter(|w| w.call.is_wasm || matches!(w.call.origin, CallOrigin::Reaction { .. }))
+            .map(|w| &w.call.extension)
+            .chain(asking)
+            .cloned()
+            .collect()
+    }
+
+    /// What the app needs to know to have the reactions run at the right time.
+    fn report(&self) -> VmReport {
+        let hooks = self.reactions.hooks();
+        let held = self.held();
+        VmReport {
+            notebook: Some(VmNotebook {
+                root: self.vault_root.clone(),
+                device_state: self.device_state.clone(),
+            }),
+            loaded: self.switches_known,
+            events: hooks.iter().map(|h| h.event.clone()).collect(),
+            extensions: self
+                .meta
+                .iter()
+                .filter(|m| m.live.is_none() && m.state == RunState::Running)
+                .map(|m| m.id.clone())
+                .collect(),
+            burst: self.reactions.has_burst(),
+            untold: self.reactions.has_found(),
+            turns: self.reactions.has_turn(|h| held.contains(&h.extension)),
+            timer_ms: self.timers.next_end(|id| self.reacts(id, "timer")),
+        }
+    }
+
+    /// Follows the files at `paths` alone; `true` when one of the notes changed.
+    fn sync_paths(&mut self, paths: &BTreeSet<String>) -> bool {
+        let mut vault = self.vault.borrow_mut();
+        for path in paths {
+            let absolute = vault.absolute_path(path);
+            vault.on_watcher_event(&absolute, false);
+        }
+        vault.process_pending_events();
+        let mut touched = paths.clone();
+        for event in vault.take_events() {
+            if let VaultEvent::Changed { changes, .. } = event {
+                for change in changes {
+                    touched.insert(change.path);
+                    touched.insert(change.old_path);
+                }
+            }
+        }
+        let mut index = self.index.borrow_mut();
+        let before = index.version();
+        index.begin_batch(Links::AtEnd);
+        for path in &touched {
+            if path.is_empty()
+                || vault_paths::is_ignored(path)
+                || vault_paths::is_conflict_copy(path)
+            {
+                continue;
+            }
+            if vault.exists(path) {
+                index_file(&mut vault, &mut index, path);
+            } else {
+                index.remove(path);
+            }
+        }
+        index.end_batch(Links::AtEnd);
+        index.version() != before
+    }
+
+    /// Runs the reactions to `news`, for a slice of time: what is left waits for the next round
+    /// ([`VmReport::turns`]). `switches`: which extensions are on now.
+    fn react(&mut self, switches: Vec<(String, bool)>, news: News) -> ReactionRound {
+        self.reload_device_state();
+        if news.drop_waiting {
+            self.sync_from_disk();
+            self.settle(1);
+            self.reactions.drop_waiting();
+        }
+        let changed = if news.rest.is_some() {
+            self.sync_from_disk()
+        } else {
+            let paths = news.named.keys().chain(&news.saved).cloned().collect();
+            self.sync_paths(&paths)
+        };
+        let mut enabled_map = self.enabled_map.clone();
+        enabled_map.extend(switches);
+        // (What was switched off, changed or is no longer approved is unloaded here.)
+        self.follow_loaded(Some(&enabled_map), changed);
+        self.reactions
+            .told(&news.named, news.rest, &self.index.borrow());
+
+        if news.opened {
+            let today = self.today();
+            let arg = VariantMap::from([("date".to_owned(), vtext(today))]);
+            self.reactions.raise("open", &arg, None);
+        }
+        self.raise_timers(news.opened_ms);
+        if let Some((day, previous)) = news.day {
+            let arg = VariantMap::from([
+                ("date".to_owned(), vtext(day.to_string())),
+                ("previous".to_owned(), vtext(previous.to_string())),
+            ]);
+            self.reactions.raise("day", &arg, None);
+        }
+        for path in &news.saved {
+            self.reactions.raise("save", &page_event(path), None);
+        }
+        if let Some((route, previous)) = &news.route {
+            let arg = Self::route_event(route, previous);
+            self.reactions.raise("route", &arg, None);
+        }
+        if news.settled {
+            self.reactions.flush();
+        }
+        self.tell_left_out();
+
+        let mut round = ReactionRound::default();
+        let until = Instant::now() + REACTIONS_SLICE;
+        while Instant::now() < until {
+            let held = self.held();
+            let Some(turn) = self.reactions.next(|h| held.contains(&h.extension)) else {
+                break;
+            };
+            let step = self.run_reaction(turn);
+            round.add(step);
+        }
+        round
+    }
+
+    fn today(&self) -> String {
+        self.index
+            .borrow()
+            .time_zone()
+            .to_datetime(jiff::Timestamp::now())
+            .date()
+            .to_string()
+    }
+
+    /// The ends of timers: `late` when it was over before the notebook was opened.
+    fn raise_timers(&mut self, opened_ms: i64) {
+        let now = jiff::Timestamp::now().as_millisecond();
+        let hooks = self.reactions.hooks().to_vec();
+        let ended = self.timers.take_ended(now, |id| {
+            hooks
+                .iter()
+                .any(|h| h.extension == id && h.event == "timer")
+        });
+        if ended.is_empty() {
+            return;
+        }
+        self.keep_timers();
+        for (extension, timer) in ended {
+            let arg = VariantMap::from([
+                ("label".to_owned(), vtext(&timer.spec.label)),
+                ("seconds".to_owned(), Variant::Int(timer.spec.seconds)),
+                ("late".to_owned(), Variant::Bool(timer.end_ms < opened_ms)),
+            ]);
+            self.reactions.raise("timer", &arg, Some(&extension));
+        }
+    }
+
+    fn route_event(route: &WindowRoute, previous: &str) -> VariantMap {
+        let mut event = VariantMap::from([
+            ("view".to_owned(), vtext(&route.view)),
+            ("previous".to_owned(), vtext(previous)),
+        ]);
+        if !route.path.is_empty() {
+            event.insert("path".into(), vtext(&route.path));
+        }
+        if route.view == "page" {
+            event.insert("page".into(), vtext(note_display_title(&route.path)));
+        }
+        if !route.date.is_empty() {
+            event.insert("date".into(), vtext(&route.date));
+        }
+        if !route.extension.is_empty() {
+            event.insert("extension".into(), vtext(&route.extension));
+            event.insert("name".into(), vtext(&route.name));
+        }
+        event
+    }
+
+    /// Says in the console what of a burst reached no reaction.
+    fn tell_left_out(&mut self) {
+        let left_out = self.reactions.take_left_out();
+        if left_out.too_deep > 0 {
+            self.console_line(
+                "info",
+                &chain_stopped(ChangeBatch::MAX_DEPTH, left_out.too_deep),
+                "",
+            );
+        }
+        if left_out.too_many > 0 {
+            self.console_line(
+                "info",
+                &too_many_at_once(Reactions::MAX_WAITING, left_out.too_many),
+                "",
+            );
+        }
+    }
+
+    fn run_reaction(&mut self, turn: Turn) -> CallStep {
+        self.capture.borrow_mut().reset_call();
+        let Turn { hook, event, depth } = turn;
+        let result = match hook.luau {
+            Some(id) => self.engine.run_hook(id, &event),
+            None => self
+                .wasm_engine
+                .run_hook(&hook.extension, &hook.event, &event),
+        };
+        let call = OpenCall {
+            extension: hook.extension.clone(),
+            is_wasm: hook.luau.is_none(),
+            origin: CallOrigin::Reaction { hook, depth },
+            started: Instant::now(),
+            answers: GivenAnswers::default(),
+            done: CallCapture::default(),
+            ai_rounds: 0,
+        };
+        let depth = call.depth_of_writes();
+        let step = self.go_on(result, call);
+        self.settle(depth);
+        step
+    }
+
+    /// A reaction ended: what it returned, or why it failed, goes to the console, and one that
+    /// failed for the third time in a row is taken off.
+    fn finish_reaction(&mut self, result: &CallResult, hook: &Hook) {
+        if result.status == Status::NotFound {
+            return;
+        }
+        let id = hook.extension.as_str();
+        if !result.ok() {
+            let error = if result.error.is_empty() {
+                result.status.name()
+            } else {
+                &result.error
+            };
+            log::warn!("extension {id}, reaction to \"{}\": {error}", hook.event);
+            self.console_line("error", error, id);
+        } else if !matches!(result.value, Variant::Null) {
+            self.console_line("result", &format_variant_output(&result.value), id);
+        }
+        if self.reactions.ended(hook, result.ok()) {
+            if let Some(number) = hook.luau {
+                self.engine.remove_hook(number);
+            }
+            let line = taken_off(&self.extension_display_title(id), &hook.event);
+            log::warn!("extension {id}: {line}");
+            self.console_line("error", &line, id);
         }
     }
 
@@ -5003,6 +5480,14 @@ enum WorkerCommand {
     },
     /// Nobody waits for the call `ticket` any longer.
     GiveUpModel { ticket: u64 },
+    /// Runs the reactions to `news` in the session of `notebook`; without one there is nothing
+    /// that could react.
+    React {
+        notebook: VmNotebook,
+        switches: Vec<(String, bool)>,
+        news: Box<News>,
+        reply: mpsc::Sender<ReactionRound>,
+    },
     LoadLive {
         notebook: VmNotebook,
         locale: Option<String>,
@@ -5053,6 +5538,7 @@ fn ensure_session<'a>(
     if reusable {
         if let Some(existing) = slot.as_mut() {
             existing.follow(enabled_map);
+            existing.switches_known |= enabled_map.is_some();
         }
     } else {
         // The switches and live overrides outlive a change of language on the same notebook;
@@ -5073,8 +5559,10 @@ fn ensure_session<'a>(
         } else {
             BTreeMap::new()
         };
+        let switches_known = enabled_map.is_some()
+            || (same_vault && slot.as_ref().is_some_and(|s| s.switches_known));
         *slot = None;
-        *slot = Some(VmSession::open_with_shared(
+        let mut opened = VmSession::open_with_shared(
             &VmNotebook {
                 root: norm_root,
                 device_state: notebook.device_state.clone(),
@@ -5083,7 +5571,9 @@ fn ensure_session<'a>(
             map,
             shared.clone(),
             carried_live,
-        )?);
+        )?;
+        opened.switches_known = switches_known;
+        *slot = Some(opened);
     }
     slot.as_mut()
         .ok_or_else(|| "Luau VM session unavailable".to_owned())
@@ -5151,6 +5641,8 @@ fn vm_worker_loop(rx: mpsc::Receiver<WorkerCommand>, shared: SharedVmState) {
                         Ok((list_without_vault(&locale, &enabled_map), None))
                     }
                 };
+                // (The window answers the list with whether reactions may run and what it shows.)
+                shared.feed.reported(report_of(session.as_ref()));
                 let _ = reply.send(res);
             }
             WorkerCommand::RenderView {
@@ -5308,6 +5800,20 @@ fn vm_worker_loop(rx: mpsc::Receiver<WorkerCommand>, shared: SharedVmState) {
                     open.give_up_model(ticket);
                 }
             }
+            WorkerCommand::React {
+                notebook,
+                switches,
+                news,
+                reply,
+            } => {
+                let (round, left) = match session.as_mut().filter(|open| open.is_of(&notebook)) {
+                    Some(open) => (open.react(switches, *news), open.report()),
+                    None => (ReactionRound::default(), VmReport::default()),
+                };
+                // (Whoever asked decides on the next round by what this one left.)
+                shared.feed.reported(left);
+                let _ = reply.send(round);
+            }
             WorkerCommand::LoadLive {
                 notebook,
                 locale,
@@ -5364,9 +5870,15 @@ fn vm_worker_loop(rx: mpsc::Receiver<WorkerCommand>, shared: SharedVmState) {
         }
         // (Each change is saved as it is made; this retries one that failed.)
         if let Some(open) = session.as_mut() {
+            open.settle(1);
             open.persist_device_state();
         }
+        shared.feed.reported(report_of(session.as_ref()));
     }
+}
+
+fn report_of(session: Option<&VmSession>) -> VmReport {
+    session.map(VmSession::report).unwrap_or_default()
 }
 
 /// Thread-safe handle to the lazily spawned sandboxed Luau VM worker thread.
@@ -5407,7 +5919,30 @@ impl ExtensionsVmRuntime {
             .any(|running| running == id)
     }
 
-    fn set_ai_model(&self, model: VariantMap) {
+    /// What tells the reactions of what happens in the app.
+    pub fn feed(&self) -> &Arc<ReactionFeed> {
+        &self.shared.feed
+    }
+
+    /// Runs the reactions to `news` in the session of `notebook`.
+    pub(crate) fn react_blocking(
+        &self,
+        notebook: &VmNotebook,
+        switches: Vec<(String, bool)>,
+        news: News,
+    ) -> Result<ReactionRound, String> {
+        let (tx, rx) = mpsc::channel();
+        self.send(WorkerCommand::React {
+            notebook: notebook.clone(),
+            switches,
+            news: Box::new(news),
+            reply: tx,
+        })?;
+        rx.recv()
+            .map_err(|_| "Luau VM worker disconnected".to_owned())
+    }
+
+    pub(crate) fn set_ai_model(&self, model: VariantMap) {
         *self
             .shared
             .ai_model
@@ -5543,7 +6078,10 @@ fn read_backend_context<R: Runtime>(
 
 /// What `brulion.aiModel()` tells of the model of Settings → AI — no key, no address; empty
 /// (`nil`) without a provider.
-fn ai_model_info<R: Runtime>(app: &AppHandle<R>, config: &PersistedAiConfig) -> VariantMap {
+pub(crate) fn ai_model_info<R: Runtime>(
+    app: &AppHandle<R>,
+    config: &PersistedAiConfig,
+) -> VariantMap {
     if config.provider == AiProviderKind::None {
         return VariantMap::new();
     }
@@ -5578,6 +6116,28 @@ fn push_host_overlay_to_backend<R: Runtime>(
     }
 }
 
+/// Has the app follow the notes extensions wrote and tells the windows.
+pub(crate) fn show_extension_writes<R: Runtime>(
+    app: &AppHandle<R>,
+    vault_root: &str,
+    mutated_paths: &[String],
+) {
+    if mutated_paths.is_empty() {
+        return;
+    }
+    let events = {
+        let state = app.state::<Mutex<AppBackend>>();
+        let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
+        backend.on_extension_writes(vault_root, mutated_paths);
+        backend.drain_events()
+    };
+    for ev in events {
+        if let Err(e) = app.emit(SHELL_EVENT, ev) {
+            log::warn!("cannot emit {SHELL_EVENT} after an extension's write: {e}");
+        }
+    }
+}
+
 async fn refresh_backend_if_mutated<R: Runtime>(
     app: &AppHandle<R>,
     vault_root: String,
@@ -5586,37 +6146,13 @@ async fn refresh_backend_if_mutated<R: Runtime>(
     if mutated_paths.is_empty() {
         return;
     }
-    let app_for_refresh = app.clone();
-    let root_for_refresh = vault_root;
-    let events = tauri::async_runtime::spawn_blocking(move || {
-        let state = app_for_refresh.state::<Mutex<AppBackend>>();
-        let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
-        backend.on_external_change(&root_for_refresh);
-        let mut drained = backend.drain_events();
-        if !drained
-            .iter()
-            .any(|ev| matches!(ev, ShellEvent::VaultChanged { .. }))
-        {
-            drained.push(ShellEvent::VaultChanged {
-                vault_path: root_for_refresh,
-                reason: VaultChangeReason::Pages,
-            });
-        }
-        drained
+    let (app, paths) = (app.clone(), mutated_paths.to_vec());
+    let shown = tauri::async_runtime::spawn_blocking(move || {
+        show_extension_writes(&app, &vault_root, &paths);
     })
     .await;
-
-    match events {
-        Ok(list) => {
-            for ev in list {
-                if let Err(e) = app.emit(SHELL_EVENT, ev) {
-                    log::warn!("cannot emit {SHELL_EVENT} after Luau extension write: {e}");
-                }
-            }
-        }
-        Err(e) => {
-            log::warn!("failed to refresh AppBackend after Luau extension write: {e}");
-        }
+    if let Err(e) = shown {
+        log::warn!("failed to refresh AppBackend after Luau extension write: {e}");
     }
 }
 
@@ -5714,7 +6250,9 @@ pub async fn ext_vm_dispatch_action<R: Runtime>(
     .await?;
     match done {
         CallDone::Action(result) => Ok(*result),
-        CallDone::Command(_) => Err("ext_vm_dispatch_action got a command's result".to_owned()),
+        CallDone::Command(_) | CallDone::Reaction(_) => {
+            Err("ext_vm_dispatch_action got another call's result".to_owned())
+        }
     }
 }
 
@@ -5759,7 +6297,9 @@ pub(crate) async fn run_command_within<R: Runtime>(
 fn command_result(done: CallDone) -> Result<ExtCommandResultDto, String> {
     match done {
         CallDone::Command(result) => Ok(*result),
-        CallDone::Action(_) => Err("a command got an action's result".to_owned()),
+        CallDone::Action(_) | CallDone::Reaction(_) => {
+            Err("a command got another call's result".to_owned())
+        }
     }
 }
 
@@ -5782,7 +6322,7 @@ where
         + 'static,
 {
     let app_for_work = app.clone();
-    let (notebook, mut step) = tauri::async_runtime::spawn_blocking(move || {
+    let (notebook, step) = tauri::async_runtime::spawn_blocking(move || {
         let ctx = read_backend_context(&app_for_work, None)?;
         let notebook = ctx
             .notebook
@@ -5799,14 +6339,24 @@ where
     })
     .await
     .map_err(|e| format!("extension call failed: {e}"))??;
+    see_through(app, &notebook, step, model_time).await
+}
 
+/// Sees a call of an extension that came as far as `step` to its end — or to a question for the
+/// user —, answering its `brulion.ai` on the way.
+async fn see_through<R: Runtime>(
+    app: &AppHandle<R>,
+    notebook: &VmNotebook,
+    mut step: CallStep,
+    model_time: Duration,
+) -> Result<CallDone, String> {
     let done = loop {
         let (mut ticket, origin) = match step {
             CallStep::Done(done) => break done,
             CallStep::Model { ticket, origin } => (ticket, origin),
         };
         refresh_backend_if_mutated(app, notebook.root.clone(), &ticket.mutated_paths).await;
-        let answered = match model_answer(app, &notebook, &mut ticket, model_time).await {
+        let answered = match model_answer(app, notebook, &mut ticket, model_time).await {
             Some(answer) => {
                 let app_for_work = app.clone();
                 let (id, notebook) = (ticket.id, notebook.clone());
@@ -5831,9 +6381,27 @@ where
     let mutated = match &done {
         CallDone::Action(result) => &result.mutated_paths,
         CallDone::Command(result) => &result.mutated_paths,
+        CallDone::Reaction(done) => &done.mutated_paths,
     };
-    refresh_backend_if_mutated(app, notebook.root, mutated).await;
+    refresh_backend_if_mutated(app, notebook.root.clone(), mutated).await;
     Ok(done)
+}
+
+/// Asks the model for the reaction `waiting` of `notebook` and sees it to its end: the messages
+/// it has for the user.
+pub(crate) async fn answer_reaction<R: Runtime>(
+    app: &AppHandle<R>,
+    notebook: &VmNotebook,
+    waiting: WaitingReaction,
+) -> Vec<String> {
+    match see_through(app, notebook, waiting.0, MODEL_TIME).await {
+        Ok(CallDone::Reaction(done)) => done.notices,
+        Ok(CallDone::Action(_) | CallDone::Command(_)) => Vec::new(),
+        Err(e) => {
+            log::error!("an extension's reaction did not come to its end: {e}");
+            Vec::new()
+        }
+    }
 }
 
 /// Gives the VM the model's answer to the call `ticket` of `notebook`; `None` when that call is
@@ -6194,6 +6762,7 @@ pub async fn ext_vm_exercises_search<R: Runtime>(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use brulion_extensions::events::Origin;
     use serde_json::json;
     use tempfile::tempdir;
 
@@ -7924,5 +8493,584 @@ pub(crate) mod tests {
         assert!(cancelled.ok);
         assert_eq!(cancelled.output, "Cancelled");
         assert!(cancelled.question.is_none());
+    }
+
+    // ---- reactions (`brulion.on`, docs/EXTENSIONS.md "Hooks") -----------------------------------
+
+    /// Writes what each event says of itself to the console, one line for each: `key=value; …`.
+    const LISTENER: &str = r#"
+local function told(e)
+    local keys = {}
+    for key in e do table.insert(keys, key) end
+    table.sort(keys)
+    for i, key in keys do
+        local value = e[key]
+        keys[i] = key .. "=" .. (if type(value) == "table" then table.concat(value, "+") else tostring(value))
+    end
+    return table.concat(keys, "; ")
+end
+for _, event in { "save", "change", "task", "journal", "open", "day", "timer", "route" } do
+    brulion.on(event, function(e) return event .. ": " .. told(e) end)
+end
+brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia" }) end)
+"#;
+
+    /// The session of a notebook whose extension pages are approved and switched on.
+    struct Notebook {
+        session: VmSession,
+        dir: tempfile::TempDir,
+        /// The console's lines read so far.
+        read: u64,
+    }
+
+    impl Notebook {
+        /// `pages`: the name, the permissions and the code of each.
+        fn new(pages: &[(&str, &str, &str)]) -> Self {
+            let dir = tempdir().expect("temp vault");
+            for (name, permissions, code) in pages {
+                let rel = format!("{name}.md");
+                fs::write(
+                    dir.path().join(&rel),
+                    format!(
+                        "---\ntags: [extension]\npermissions: [{permissions}]\n---\n\n\
+                         ```luau\n{code}\n```\n"
+                    ),
+                )
+                .expect("write the page");
+                approve(dir.path(), &rel);
+            }
+            let on = pages
+                .iter()
+                .map(|(name, _, _)| (format!("page:{name}.md"), true))
+                .collect();
+            Self::opened(dir, on)
+        }
+
+        fn opened(dir: tempfile::TempDir, on: EnabledMap) -> Self {
+            let root = dir.path().to_string_lossy().into_owned();
+            let mut session = VmSession::open_with(&root, "pl", on).expect("open VM session");
+            session.switches_known = true;
+            session.settle(1);
+            Self {
+                session,
+                dir,
+                read: 0,
+            }
+        }
+
+        fn write(&self, path: &str, text: &str) {
+            let file = self.dir.path().join(path);
+            fs::create_dir_all(file.parent().expect("a folder")).expect("create the folder");
+            fs::write(file, text).expect("write the note");
+        }
+
+        fn text(&self, path: &str) -> String {
+            fs::read_to_string(self.dir.path().join(path)).unwrap_or_default()
+        }
+
+        /// The files at `paths` changed, by `origin`, and the burst is over.
+        fn changed(&mut self, paths: &[&str], origin: Origin) -> ReactionRound {
+            self.react(News {
+                named: paths.iter().map(|p| ((*p).to_owned(), origin)).collect(),
+                settled: true,
+                ..News::default()
+            })
+        }
+
+        fn react(&mut self, news: News) -> ReactionRound {
+            let round = self.session.react(Vec::new(), news);
+            self.session.settle(1);
+            round
+        }
+
+        /// The lines the console got since the last time.
+        fn console(&mut self) -> Vec<ExtConsoleLineDto> {
+            let told = self
+                .session
+                .console_log
+                .lock()
+                .unwrap()
+                .query(Some(self.read), 1000);
+            self.read = told.last;
+            told.lines
+        }
+
+        /// … of these, their texts.
+        fn heard(&mut self) -> Vec<String> {
+            self.console().into_iter().map(|line| line.text).collect()
+        }
+    }
+
+    #[test]
+    fn every_event_comes_with_its_fields() {
+        let mut notebook = Notebook::new(&[("Słuchacz", "write", LISTENER)]);
+        let report = notebook.session.report();
+        assert_eq!(report.events.len(), 8, "{:?}", report.events);
+        assert!(report.loaded && !report.untold && !report.turns);
+        assert!(
+            notebook.heard().is_empty(),
+            "nothing happened since the notebook was opened"
+        );
+
+        notebook.write("Zadania.md", "- [ ] Nakarmić żółwia\n");
+        notebook.changed(&["Zadania.md"], Origin::App);
+        assert_eq!(
+            notebook.heard(),
+            ["change: by=; pages=Zadania; paths=Zadania.md; sources=app"]
+        );
+        notebook.write("Zadania.md", "- [x] Nakarmić żółwia ✅ 2026-12-23\n");
+        notebook.changed(&["Zadania.md"], Origin::Other);
+        let heard = notebook.heard();
+        assert_eq!(heard.len(), 2, "{heard:?}");
+        assert_eq!(
+            heard[0],
+            "change: by=; pages=Zadania; paths=Zadania.md; sources=other"
+        );
+        assert!(heard[1].starts_with("task: by=; "), "{}", heard[1]);
+        for field in [
+            "line=1",
+            "page=Zadania",
+            "path=Zadania.md",
+            "plain=Nakarmić żółwia",
+            "previous= ",
+            "source=other",
+            "task=x",
+        ] {
+            assert!(heard[1].contains(field), "{field}: {}", heard[1]);
+        }
+
+        notebook.write("journals/2026-12-23.md", "- Zażółć gęślą jaźń\n");
+        notebook.changed(&["journals/2026-12-23.md"], Origin::Sync);
+        let heard = notebook.heard();
+        assert_eq!(
+            heard[1],
+            "journal: by=; date=2026-12-23; page=2026-12-23; path=journals/2026-12-23.md; \
+             source=sync",
+            "{heard:?}"
+        );
+
+        notebook.react(News {
+            saved: vec!["Zadania.md".to_owned()],
+            ..News::default()
+        });
+        assert_eq!(notebook.heard(), ["save: page=Zadania; path=Zadania.md"]);
+
+        let today = notebook.session.today();
+        notebook.react(News {
+            opened: true,
+            ..News::default()
+        });
+        assert_eq!(notebook.heard(), [format!("open: date={today}")]);
+        notebook.react(News {
+            day: Some((
+                jiff::civil::date(2026, 12, 24),
+                jiff::civil::date(2026, 12, 22),
+            )),
+            ..News::default()
+        });
+        assert_eq!(
+            notebook.heard(),
+            ["day: date=2026-12-24; previous=2026-12-22"]
+        );
+    }
+
+    #[test]
+    fn a_view_comes_with_what_it_shows_and_a_locked_note_with_its_files_name_alone() {
+        let mut notebook = Notebook::new(&[("Słuchacz", "", LISTENER)]);
+        notebook.write("Żółwie/Łąka.md", "- trawa\n");
+        notebook.write("Skrytka.mdenc", "{\"hint\":\"imię kota\"}");
+        notebook.changed(&["Żółwie/Łąka.md"], Origin::App);
+        notebook.heard();
+        let mut shows = |route: WindowRoute, before: &str| {
+            notebook.react(News {
+                route: Some((route, before.to_owned())),
+                ..News::default()
+            });
+            notebook.heard()
+        };
+        let page = |path: &str| WindowRoute {
+            view: "page".to_owned(),
+            path: path.to_owned(),
+            ..WindowRoute::default()
+        };
+        assert_eq!(
+            shows(page("Żółwie/Łąka.md"), "journals"),
+            ["route: page=Łąka; path=Żółwie/Łąka.md; previous=journals; view=page"]
+        );
+        assert_eq!(
+            shows(page("Skrytka.mdenc"), "page"),
+            ["route: page=Skrytka; path=Skrytka.mdenc; previous=page; view=page"]
+        );
+        let calendar = WindowRoute {
+            view: "calendar".to_owned(),
+            date: "2026-12-24".to_owned(),
+            ..WindowRoute::default()
+        };
+        assert_eq!(
+            shows(calendar, "page"),
+            ["route: date=2026-12-24; previous=page; view=calendar"]
+        );
+        let drawing = WindowRoute {
+            view: "canvas".to_owned(),
+            path: "Rysunki/Żółw.canvas".to_owned(),
+            ..WindowRoute::default()
+        };
+        assert_eq!(
+            shows(drawing, "calendar"),
+            ["route: path=Rysunki/Żółw.canvas; previous=calendar; view=canvas"]
+        );
+        let view = WindowRoute {
+            view: "extension".to_owned(),
+            extension: "page:Tablica.md".to_owned(),
+            name: "main".to_owned(),
+            ..WindowRoute::default()
+        };
+        assert_eq!(
+            shows(view, "canvas"),
+            ["route: extension=page:Tablica.md; name=main; previous=canvas; view=extension"]
+        );
+    }
+
+    #[test]
+    fn an_encrypted_note_is_no_change_and_no_save_an_extension_hears_of() {
+        let mut notebook = Notebook::new(&[("Słuchacz", "", LISTENER)]);
+        notebook.write("Skrytka.mdenc", "{\"hint\":\"imię kota\"}");
+        notebook.changed(&["Skrytka.mdenc"], Origin::App);
+        // (A whole notebook read again finds it as little.)
+        notebook.write("Druga.encrypted", "{\"hint\":\"imię psa\"}");
+        notebook.react(News {
+            rest: Some(Origin::Sync),
+            settled: true,
+            ..News::default()
+        });
+        assert_eq!(notebook.heard(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_reaction_hears_of_no_write_of_its_own_and_a_chain_ends_after_four_rounds() {
+        let echo = "brulion.on('change', function(e) brulion.appendToPage('Echo', '- ' .. e.paths[1]) end)";
+        let mut notebook = Notebook::new(&[("Echo słucha", "write", echo)]);
+        notebook.write("Żółw.md", "- tekst\n");
+        let round = notebook.changed(&["Żółw.md"], Origin::App);
+        assert_eq!(round.mutated_paths, ["Echo.md"]);
+        while notebook.session.report().burst {
+            notebook.changed(&[], Origin::App);
+        }
+        assert_eq!(notebook.text("Echo.md").matches("- ").count(), 1);
+
+        let answers = |mine: &str, theirs: &str| {
+            format!(
+                "brulion.on('change', function(e)\n\
+                     if table.find(e.paths, '{theirs}.md') then brulion.appendToPage('{mine}', '- raz') end\n\
+                 end)"
+            )
+        };
+        let (ping, pong) = (answers("Ping", "Pong"), answers("Pong", "Ping"));
+        let mut notebook =
+            Notebook::new(&[("Gracz A", "write", &ping), ("Gracz B", "write", &pong)]);
+        notebook.write("Ping.md", "- serw\n");
+        notebook.changed(&["Ping.md"], Origin::App);
+        let mut rounds = 1;
+        while notebook.session.report().burst {
+            assert!(rounds < 10, "the chain does not end");
+            notebook.changed(&[], Origin::App);
+            rounds += 1;
+        }
+        let hits = |page: &str| notebook.text(page).matches("- raz").count();
+        // (Four answers are answered, the fifth is not.)
+        assert_eq!((hits("Pong.md"), hits("Ping.md")), (3, 2));
+        assert_eq!(
+            notebook.heard(),
+            [chain_stopped(ChangeBatch::MAX_DEPTH, 1)],
+            "the console says that it was stopped"
+        );
+    }
+
+    #[test]
+    fn an_extension_switched_off_or_changed_since_its_approval_hears_nothing() {
+        let mut notebook = Notebook::new(&[("Słuchacz", "", LISTENER)]);
+        let id = "page:Słuchacz.md";
+        let saved = || News {
+            saved: vec!["Żółw.md".to_owned()],
+            ..News::default()
+        };
+        notebook
+            .session
+            .react(vec![(id.to_owned(), false)], saved());
+        assert!(notebook.heard().is_empty());
+        assert!(notebook.session.report().events.is_empty());
+        assert!(!is_loaded(&notebook.session, id));
+
+        // Switched on again it loads as new.
+        notebook.session.react(vec![(id.to_owned(), true)], saved());
+        assert_eq!(notebook.heard(), ["save: page=Żółw; path=Żółw.md"]);
+
+        // Its page changed on the disk — a sync brought another version: not approved here.
+        let other = notebook
+            .text("Słuchacz.md")
+            .replace("\": \" .. told(e)", "\": obce\"");
+        assert!(other.contains("obce"));
+        notebook.write("Słuchacz.md", &other);
+        notebook.react(News {
+            named: BTreeMap::from([("Słuchacz.md".to_owned(), Origin::Sync)]),
+            settled: true,
+            ..saved()
+        });
+        assert!(notebook.heard().is_empty());
+        assert!(notebook.session.report().events.is_empty());
+
+        // Approved, it hears again.
+        approve(notebook.dir.path(), "Słuchacz.md");
+        notebook.react(saved());
+        assert_eq!(notebook.heard(), ["save: obce"]);
+    }
+
+    #[test]
+    fn a_reaction_that_fails_three_times_is_taken_off_and_the_console_says_so() {
+        let mut notebook = Notebook::new(&[(
+            "Zawodny żółw",
+            "",
+            "brulion.on('save', function(e) error('nie udało się') end)\n\
+             brulion.on('save', function(e) return 'drugi działa' end)",
+        )]);
+        for _ in 0..4 {
+            notebook.react(News {
+                saved: vec!["Żółw.md".to_owned()],
+                ..News::default()
+            });
+        }
+        let lines = notebook.console();
+        let errors: Vec<&str> = lines
+            .iter()
+            .filter(|line| line.kind == "error")
+            .map(|line| line.text.as_str())
+            .collect();
+        assert_eq!(errors.len(), 4, "{lines:?}");
+        assert!(errors[..3].iter().all(|e| e.contains("nie udało się")));
+        assert_eq!(errors[3], taken_off("Zawodny żółw", "save"));
+        assert!(
+            lines
+                .iter()
+                .all(|line| line.source == "page:Zawodny żółw.md")
+        );
+        let good = lines.iter().filter(|l| l.text == "drugi działa").count();
+        assert_eq!(good, 4, "the other function goes on");
+    }
+
+    #[test]
+    fn a_burst_of_tasks_calls_at_most_two_hundred_times_and_the_console_says_it() {
+        let mut notebook = Notebook::new(&[(
+            "Licznik",
+            "write",
+            "brulion.on('task', function(e) brulion.appendToPage('Zrobione', '- ' .. e.plain) end)",
+        )]);
+        let tasks = |mark: &str| -> String {
+            (0..250).map(|n| format!("- [{mark}] Żółw {n}\n")).collect()
+        };
+        notebook.write("Zadania.md", &tasks(" "));
+        notebook.changed(&["Zadania.md"], Origin::App);
+        notebook.write("Zadania.md", &tasks("x"));
+        notebook.changed(&["Zadania.md"], Origin::Sync);
+        while notebook.session.report().turns {
+            notebook.react(News::default());
+        }
+        assert_eq!(notebook.text("Zrobione.md").matches("- Żółw").count(), 200);
+        assert_eq!(
+            notebook.heard(),
+            [too_many_at_once(Reactions::MAX_WAITING, 50)]
+        );
+    }
+
+    #[test]
+    fn a_plugins_reactions_run_too() {
+        let dir = tempdir().expect("temp vault");
+        let note = brulion_wasm_plugins::pack_wasm_plugin_note(
+            include_bytes!("../../rust/crates/brulion-wasm-plugins/tests/fixtures/listener.wasm"),
+            &brulion_wasm_plugins::PackPluginOptions::default(),
+        )
+        .expect("pack the plugin note");
+        fs::create_dir_all(dir.path().join("Wtyczki")).expect("the folder");
+        fs::write(dir.path().join("Wtyczki/Słuchacz.md"), note).expect("the note");
+        approve(dir.path(), "Wtyczki/Słuchacz.md");
+        let id = "wasm:Wtyczki/Słuchacz.md";
+        let mut notebook = Notebook::opened(dir, switches(&[(id, true)]));
+        assert_eq!(
+            notebook.session.report().events,
+            BTreeSet::from(["save".to_owned(), "task".to_owned()])
+        );
+        notebook.write("Zadania.md", "- [ ] Nakarmić żółwia\n");
+        notebook.changed(&["Zadania.md"], Origin::App);
+        notebook.write("Zadania.md", "- [x] Nakarmić żółwia\n");
+        notebook.react(News {
+            named: BTreeMap::from([("Zadania.md".to_owned(), Origin::App)]),
+            settled: true,
+            saved: vec!["Zadania.md".to_owned()],
+            ..News::default()
+        });
+        assert_eq!(notebook.heard(), ["Żółw słyszy", "Żółw słyszy"]);
+    }
+
+    #[test]
+    fn a_plugin_that_waits_for_the_user_is_not_called_meanwhile() {
+        let dir = tempdir().expect("temp vault");
+        fs::create_dir_all(dir.path().join("Plugins")).expect("the folder");
+        fs::write(dir.path().join("Plugins/Hello.md"), hello_wasm_note()).expect("the note");
+        approve(dir.path(), "Plugins/Hello.md");
+        let mut notebook = Notebook::opened(dir, switches(&[(WASM_ID, true)]));
+        assert!(notebook.session.held().is_empty());
+        let asks = notebook.session.run_command(WASM_ID, "ask-note", None);
+        let question = asks.question.expect("a question");
+        assert_eq!(notebook.session.held(), HashSet::from([WASM_ID.to_owned()]));
+        notebook.session.answer_suspended_question(
+            question.serial,
+            true,
+            false,
+            Some(&json!("żółw")),
+        );
+        assert!(notebook.session.held().is_empty());
+    }
+
+    #[test]
+    fn a_reaction_asks_no_question_and_shows_ten_messages_an_hour() {
+        let mut notebook = Notebook::new(&[(
+            "Pytalski",
+            "",
+            "brulion.on('save', function(e) return brulion.ask('Jak masz na imię?') end)\n\
+             brulion.on('day', function(e)\n\
+                 for n = 1, 12 do\n\
+                     local ok, why = brulion.notify('Żółw ' .. n)\n\
+                     if not ok then return n .. ': ' .. tostring(why) end\n\
+                 end\n\
+             end)",
+        )]);
+        notebook.react(News {
+            saved: vec!["Żółw.md".to_owned()],
+            ..News::default()
+        });
+        let heard = notebook.heard();
+        assert!(
+            heard.len() == 1 && heard[0].contains("cannot ask a question"),
+            "{heard:?}"
+        );
+        let round = notebook.react(News {
+            day: Some((
+                jiff::civil::date(2026, 12, 24),
+                jiff::civil::date(2026, 12, 23),
+            )),
+            ..News::default()
+        });
+        assert_eq!(round.notices.len(), 10);
+        assert_eq!(round.notices[0], "Żółw 1");
+        let heard = notebook.heard();
+        assert!(
+            heard.len() == 1 && heard[0].starts_with("11: ") && heard[0].contains("10 an hour"),
+            "{heard:?}"
+        );
+    }
+
+    #[test]
+    fn a_timer_is_heard_by_its_extension_alone_and_after_a_restart_as_late() {
+        let start = |notebook: &mut Notebook| {
+            let started = notebook
+                .session
+                .run_command("page:Minutnik.md", "start", None);
+            assert!(started.ok, "{:?}", started.error);
+            notebook.session.settle(1);
+        };
+        let mut notebook = Notebook::new(&[
+            ("Minutnik", "", LISTENER),
+            (
+                "Obcy",
+                "",
+                "brulion.on('timer', function(e) return 'obcy' end)",
+            ),
+        ]);
+        start(&mut notebook);
+        let end = notebook.session.report().timer_ms.expect("a timer runs");
+        notebook.react(News::default());
+        assert!(notebook.heard().is_empty(), "it goes on");
+        let until_over = || loop {
+            let left = end - jiff::Timestamp::now().as_millisecond();
+            let Ok(left) = u64::try_from(left) else {
+                break;
+            };
+            thread::sleep(Duration::from_millis(left + 1));
+        };
+        until_over();
+        notebook.react(News::default());
+        assert_eq!(
+            notebook.heard(),
+            ["timer: label=Sesja żółwia; late=false; seconds=1"]
+        );
+        assert_eq!(notebook.session.report().timer_ms, None);
+
+        // The app closed before the end.
+        start(&mut notebook);
+        let end = notebook.session.report().timer_ms.expect("a timer runs");
+        let on = notebook.session.enabled_map.clone();
+        let Notebook { session, dir, .. } = notebook;
+        drop(session);
+        let mut again = Notebook::opened(dir, on);
+        assert_eq!(again.session.report().timer_ms, Some(end));
+        while jiff::Timestamp::now().as_millisecond() <= end {
+            thread::sleep(Duration::from_millis(20));
+        }
+        again.react(News {
+            opened: true,
+            opened_ms: end + 1,
+            ..News::default()
+        });
+        let heard = again.heard();
+        assert!(heard[0].starts_with("open: "), "{heard:?}");
+        assert_eq!(
+            heard[1..],
+            ["timer: label=Sesja żółwia; late=true; seconds=1"]
+        );
+    }
+
+    #[test]
+    fn what_happened_in_restricted_mode_is_dropped() {
+        let mut notebook = Notebook::new(&[("Słuchacz", "", LISTENER)]);
+        notebook.write("Żółw.md", "- w trybie ograniczonym\n");
+        // (A request in between read the note already.)
+        notebook.session.sync_and_refresh();
+        assert!(notebook.session.report().untold);
+        notebook.write("Drugi.md", "- też\n");
+        notebook.react(News {
+            drop_waiting: true,
+            ..News::default()
+        });
+        notebook.react(News {
+            settled: true,
+            rest: Some(Origin::Other),
+            ..News::default()
+        });
+        assert_eq!(notebook.heard(), Vec::<String>::new());
+        assert!(!notebook.session.report().untold);
+        notebook.write("Drugi.md", "- potem słychać\n");
+        notebook.changed(&["Drugi.md"], Origin::App);
+        assert_eq!(
+            notebook.heard(),
+            ["change: by=; pages=Drugi; paths=Drugi.md; sources=app"]
+        );
+    }
+
+    #[test]
+    fn a_notebook_nothing_reacts_in_keeps_no_changes() {
+        let mut notebook = Notebook::new(&[(
+            "Komenda",
+            "write",
+            "brulion.command('pisz', function() brulion.write('Żółw', '- tekst') brulion.timer(60, 'Żółw') end)",
+        )]);
+        let ran = notebook
+            .session
+            .run_command("page:Komenda.md", "pisz", None);
+        assert!(ran.ok, "{:?}", ran.error);
+        notebook.session.settle(1);
+        let report = notebook.session.report();
+        assert!(report.events.is_empty());
+        assert!(!report.burst && !report.untold && !report.turns);
+        assert_eq!(report.timer_ms, None);
+        assert!(notebook.session.timers.to_store().is_none());
     }
 }

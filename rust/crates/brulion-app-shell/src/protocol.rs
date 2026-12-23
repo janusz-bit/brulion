@@ -3484,6 +3484,10 @@ pub struct ExtensionSummary {
     pub commands: Vec<ExtensionCommandRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub views: Option<Vec<ExtensionViewRef>>,
+    /// The events a WASM plugin that may run reacts to (`hooks` of its manifest): the desktop and
+    /// Android app starts its VM for them. Of a Luau page or file only that VM knows them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reactions: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

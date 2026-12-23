@@ -25,6 +25,7 @@ use brulion_app_shell::{
     VaultDeleteResult, VaultDocsResult, VaultStatus, WorkerJob, WorkerPool, is_docs_vault_path,
 };
 use brulion_extensions::appapi::ThemeLayer;
+use brulion_extensions::events::Origin;
 use brulion_host::Clock;
 use brulion_reminders::ScheduledNotification;
 use brulion_vault::{StdFs, VaultFs};
@@ -32,11 +33,13 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use serde_json::{Value, json};
 
+use crate::extensions_vm::VmNotebook;
 use crate::legacy_qt::{LegacyQtSource, apply_legacy_qt_import_if_needed};
 use crate::paths::{
     PersistedAiConfig, PersistedSyncConfig, PersistedVaultState, SyncProviderKind,
     load_vault_state, normalize_root_str, save_vault_state,
 };
+use crate::reactions::ReactionFeed;
 use crate::startup::StartupTimeline;
 use crate::watch::{FsEventDto, FsEventType};
 
@@ -324,7 +327,17 @@ pub struct AppBackend {
     own_write_echoes: Vec<OwnWriteEcho>,
     external_refreshes: ExternalRefreshCounts,
     tell_windows: Option<TellWindows>,
+    reactions: Arc<ReactionFeed>,
 }
+
+/// The requests by which the editor saves a page: what the extensions' `"save"` reactions hear of.
+const EDITOR_SAVES: [&str; 5] = [
+    "page.write",
+    "editor.command",
+    "table.mutate",
+    "page.setProperty",
+    "page.deleteProperty",
+];
 
 /// Sends an event to the windows at once.
 pub type TellWindows = Box<dyn Fn(ShellEvent) + Send>;
@@ -638,6 +651,7 @@ impl AppBackend {
             own_write_echoes: Vec::new(),
             external_refreshes: ExternalRefreshCounts::default(),
             tell_windows: None,
+            reactions: Arc::default(),
         };
         timeline.mark("default-notebook");
         if should_persist_state {
@@ -845,6 +859,7 @@ impl AppBackend {
         let res = self.shell.quick_capture(text)?;
         self.record_own_write_with_ancestors(&res.path);
         self.record_own_write(".brulion", true);
+        self.tell_own_change(&res.path);
         Ok((res, self.drain_events()))
     }
 
@@ -879,6 +894,7 @@ impl AppBackend {
         let changed = self.shell.snooze_reminder_for(notification, minutes)?;
         if changed {
             self.record_own_write_with_ancestors(&notification.path);
+            self.tell_own_change(&notification.path);
         }
         Ok((changed, self.drain_events()))
     }
@@ -894,6 +910,7 @@ impl AppBackend {
         let changed = self.shell.complete_task_for_reminder(notification, day)?;
         if changed {
             self.record_own_write_with_ancestors(&notification.path);
+            self.tell_own_change(&notification.path);
         }
         Ok((changed, self.drain_events()))
     }
@@ -1058,6 +1075,16 @@ impl AppBackend {
         outcome.result
     }
 
+    /// Whom to tell what happens in the open notebook, for the extensions that react to it.
+    pub fn set_reactions(&mut self, reactions: Arc<ReactionFeed>) {
+        self.reactions = reactions;
+        self.reactions.notebook_opened(VmNotebook::of_backend(self));
+    }
+
+    fn tell_own_change(&self, path: &str) {
+        self.reactions.changed(std::iter::once(path), Origin::App);
+    }
+
     /// Whom [`Self::dispatch`] tells at once that encrypted notes, or the app, were locked.
     pub fn set_tell_windows(&mut self, tell: TellWindows) {
         self.tell_windows = Some(tell);
@@ -1135,6 +1162,9 @@ impl AppBackend {
             {
                 watcher.start = Some(root);
             }
+            if watcher.start.is_some() || watcher.stop.is_some() {
+                self.reactions.notebook_opened(VmNotebook::of_backend(self));
+            }
         } else {
             let _ = self.shell.drain_written_paths();
         }
@@ -1148,21 +1178,47 @@ impl AppBackend {
 
     /// Refreshes the currently open vault in [`AppShell`] after external filesystem changes under
     /// `root` by loading it again, and queues a [`ShellEvent::VaultChanged`] notification so the
-    /// frontend refreshes live. A watcher batch that names its paths is followed path by path
-    /// instead ([`Self::on_watcher_events`]).
-    pub fn on_external_change(&mut self, root: &str) {
+    /// frontend refreshes live; `origin` says who made them. A watcher batch that names its paths
+    /// is followed path by path instead ([`Self::on_watcher_events`]).
+    pub fn on_external_change(&mut self, root: &str, origin: Origin) {
         let Some(active) = self.active_vault_path.clone() else {
             return;
         };
         if normalize_root_str(&active) != normalize_root_str(root) {
             return;
         }
+        self.reactions.changed_somewhere(origin);
         if let Err(e) = self.shell.open_vault(&active) {
             log::warn!("cannot refresh vault after external change ({active}): {e}");
             return;
         }
         self.external_refreshes.reloaded += 1;
         self.queue_refresh_events();
+    }
+
+    /// Follows the notes extensions wrote into the notebook at `root`, path by path, as the
+    /// app's own: the watcher's word of them is no news.
+    pub fn on_extension_writes(&mut self, root: &str, paths: &[String]) {
+        let Some(active) = self.active_vault_path.as_deref() else {
+            return;
+        };
+        if normalize_root_str(active) != normalize_root_str(root) {
+            return;
+        }
+        for path in paths {
+            self.record_own_write_with_ancestors(path);
+        }
+        let changes: Vec<ExternalChange> = paths
+            .iter()
+            .map(|path| ExternalChange::new(ExternalChangeKind::Modified, path.as_str()))
+            .collect();
+        match self.shell.apply_external_changes(&changes) {
+            Ok(ExternalChangesApplied::Ignored) => {}
+            Ok(ExternalChangesApplied::Incremental | ExternalChangesApplied::Reloaded(_)) => {
+                self.queue_refresh_events();
+            }
+            Err(e) => log::warn!("cannot follow what an extension wrote ({root}): {e}"),
+        }
     }
 
     /// Handles a debounced batch from [`crate::watch`].
@@ -1183,10 +1239,20 @@ impl AppBackend {
         if !rescan && !events.is_empty() && self.consume_own_write_echoes(events) {
             return;
         }
+        // (A sync writes into the notebook as any other program does.)
+        let origin = if crate::sync::is_syncing() {
+            Origin::Sync
+        } else {
+            Origin::Other
+        };
         if rescan || events.is_empty() {
-            self.on_external_change(root);
+            self.on_external_change(root, origin);
             return;
         }
+        let paths = events
+            .iter()
+            .flat_map(|e| std::iter::once(e.path.as_str()).chain(e.old_path.as_deref()));
+        self.reactions.changed(paths, origin);
         let changes: Vec<ExternalChange> = events.iter().map(external_change).collect();
         let started = Instant::now();
         let applied = match self.shell.apply_external_changes(&changes) {
@@ -1530,6 +1596,7 @@ impl AppBackend {
             }
             // ("Run this version" approves and switches on: `enable`.)
             "extensions.toggle" | "extensions.approveVersion" => {
+                self.reactions.extensions_changed();
                 self.persisted.extension_enabled = self.shell.extension_enabled_snapshot();
                 self.persist_state();
             }
@@ -1568,13 +1635,19 @@ impl AppBackend {
         let written_paths = self.shell.drain_written_paths();
         if let Some(root) = self.active_vault_path.clone() {
             let root_path = std::path::Path::new(&root);
-            for written in written_paths {
-                if let Ok(rel) = std::path::Path::new(&written).strip_prefix(root_path) {
-                    let rel_str = rel.to_string_lossy().replace('\\', "/");
-                    if !rel_str.is_empty() {
-                        self.record_own_write_with_ancestors(&rel_str);
-                    }
-                }
+            let written: Vec<String> = written_paths
+                .iter()
+                .filter_map(|path| Path::new(path).strip_prefix(root_path).ok())
+                .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+                .filter(|rel| !rel.is_empty())
+                .collect();
+            for rel in &written {
+                self.record_own_write_with_ancestors(rel);
+            }
+            let paths = || written.iter().map(String::as_str);
+            self.reactions.changed(paths(), Origin::App);
+            if EDITOR_SAVES.contains(&method) {
+                self.reactions.saved(paths());
             }
         }
     }
@@ -4909,7 +4982,7 @@ mod tests {
 
         // Direct on_external_change also refreshes unconditionally.
         fs::write(vault_dir.join("Druga.md"), "- Drugi wpis\n").unwrap();
-        backend.on_external_change(&vault_path);
+        backend.on_external_change(&vault_path, Origin::Other);
         assert!(backend.drain_events().iter().any(|e| matches!(
             e,
             ShellEvent::VaultChanged {

@@ -411,25 +411,29 @@ end, { description = "Open tasks due by the note's day" })
 | `"save"` | right after this device saved a page | `page`, `path` |
 | `"change"` | after notes changed anywhere — your typing, a sync, another program, **another extension** — once the changes have settled | `pages` (their names; a deleted page too), `paths`, `by` (the other extensions that wrote), `sources` (`"app"`, `"extension"`, `"sync"`, `"other"`) |
 | `"task"` | a task was ticked off, opened again, cancelled or put in progress | the task as a block, with `task` (its status now), `previous`, `source` and `by` |
-| `"journal"` | a day's note was made | `date`, `page`, `path`, `source`, `by` |
+| `"journal"` | a day's note was made: the first line written into a day, not the day opened | `date`, `page`, `path`, `source`, `by` |
 | `"open"` | the notebook was opened (once, after the extensions loaded) | `date` |
 | `"day"` | a new day began while Brulion runs | `date`, `previous` |
-| `"timer"` | the extension's own timer ended | `label`, `seconds` |
-| `"route"` | the screen shows something else: a page, a day, a view | `view`, `page`, `path`, `date`, `previous` |
+| `"timer"` | the extension's own timer ended, also while Brulion was closed (`late`) | `label`, `seconds`, `late` |
+| `"route"` | the screen shows something else: a page, a day, a view | `view`, `page`, `path`, `date`, `previous`, `extension`, `name` |
 
-A reaction never hears what its own extension wrote — so it never answers itself — but it hears every other extension: a task ticked in one extension's view reaches the page another one keeps. Extensions answering each other stop after four rounds. A sync brings what another device's extensions wrote, with `source = "sync"`: a reaction that adds something for every event should skip those, or the line comes once from each device. A reaction cannot ask a question (it may show a notification), and one that fails three times in a row is switched off until the extension is loaded again.
+A reaction never hears what its own extension wrote — so it never answers itself — but it hears every other extension: a task ticked in one extension's view reaches the page another one keeps. Extensions answering each other stop after four rounds. A sync brings what another device's extensions wrote, with `source = "sync"`, and through Syncthing or another program with `"other"`: a reaction that adds something for every event should answer `"app"` and `"extension"` only, or the line comes once from each device. A reaction cannot ask a question (it may show a notification), and one that fails three times in a row is switched off until the extension is loaded again.
+
+However much changes at once, a reaction gets one `"change"` with all the pages, and at most 200 of the other events: after a first sync of thousands of notes the newest 200 days, and the console says that there were more. Typing never waits for a reaction. None runs while Brulion is locked (what happened meanwhile comes after you unlock it), in **Restricted mode**, or for an extension that is off or whose code you have not approved here. The browser edition runs no reactions, not those of WASM plugins either.
 
 ```luau
+local here = { app = true, extension = true }   -- "sync" and "other" may be another device
+
 -- A line in today's journal for every task done on this device.
 brulion.on("task", function(e)
-    if e.task == "x" and e.source ~= "sync" then
+    if e.task == "x" and here[e.source] then
         brulion.appendToJournal(brulion.today(), `- Done: {e.plain} ([[{e.page}]])`)
     end
 end)
 
 -- A new day's note gets a line to start from.
 brulion.on("journal", function(e)
-    if e.source ~= "sync" then
+    if here[e.source] then
         brulion.appendToPage(e.path, "- Three things for today:")
     end
 end)

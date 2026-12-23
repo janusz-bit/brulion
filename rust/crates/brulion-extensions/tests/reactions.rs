@@ -1,0 +1,536 @@
+//! The reactions of extensions as the app runs them (`brulion.on`, docs/EXTENSIONS.md "Hooks"),
+//! over a notebook in memory: every event with its fields and where it comes from, no echo, a
+//! chain of extensions answering each other that ends, a failing one taken off, and bursts that
+//! never make more calls than the bounds.
+
+mod common;
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use brulion_extensions::events::{ChangeBatch, Origin};
+use brulion_extensions::reactions::{Hook, LeftOut, Reactions, Turn, page_event};
+use brulion_extensions::{Extension, Variant, VariantMap, vtext};
+use brulion_vault::ChangeSource;
+use common::nb::{Nb, nov_14, options_at};
+
+/// The app's part: extensions loaded in an engine, and what the reactions ask for run in it.
+struct App {
+    nb: Nb,
+    reactions: Reactions,
+    /// `(extension, path)` written since the last call.
+    written: Rc<RefCell<Vec<(String, String)>>>,
+    /// Every turn run, in order.
+    ran: Vec<Turn>,
+}
+
+impl App {
+    fn open(files: &[(&str, &str)]) -> App {
+        let nb = Nb::open(
+            files,
+            brulion_extensions::notebookhost::Options {
+                update_index: true,
+                ..options_at(nov_14(), false)
+            },
+        );
+        let written = Rc::new(RefCell::new(Vec::new()));
+        let seen = Rc::clone(&written);
+        nb.host.borrow_mut().on_written = Some(Box::new(move |extension, path| {
+            seen.borrow_mut()
+                .push((extension.to_owned(), path.to_owned()));
+        }));
+        App {
+            nb,
+            reactions: Reactions::default(),
+            written,
+            ran: Vec::new(),
+        }
+    }
+
+    fn load(&mut self, id: &str, code: &str) {
+        self.reactions.forget(id);
+        let mut extension = Extension::new(id, code);
+        extension.permissions = vec!["write".into()];
+        let loaded = self.nb.engine.load(&extension);
+        assert!(loaded.ok(), "{id}: {}", loaded.error);
+        self.hooks_changed();
+    }
+
+    fn hooks_changed(&mut self) {
+        let hooks = self.nb.engine.hooks("").into_iter().map(Hook::luau);
+        self.reactions.set_hooks(hooks.collect());
+        self.nb
+            .index
+            .borrow_mut()
+            .record_replaced(self.reactions.follows_notes());
+    }
+
+    /// What a call of `extension` did reaches the reactions.
+    fn settle(&mut self, depth: i64) {
+        let written = self.written.take();
+        let replaced = self.nb.index.borrow_mut().take_replaced();
+        self.reactions
+            .wrote(&written, depth, replaced, &self.nb.index.borrow());
+    }
+
+    /// Runs a command, as the palette does.
+    fn command(&mut self, extension: &str, name: &str) {
+        let result = self.nb.command(extension, name, &VariantMap::new());
+        assert!(result.ok(), "{}", result.error);
+        self.settle(1);
+    }
+
+    /// A file written by anything but an extension, and the app's word on who it was.
+    fn outside(&mut self, path: &str, text: &str, origin: Origin) {
+        self.nb.write_outside(path, text);
+        self.tell(&[(path, origin)], None);
+    }
+
+    fn tell(&mut self, named: &[(&str, Origin)], rest: Option<Origin>) {
+        let replaced = self.nb.index.borrow_mut().take_replaced();
+        self.reactions.found(replaced);
+        let named: BTreeMap<String, Origin> = named
+            .iter()
+            .map(|(path, origin)| ((*path).to_owned(), *origin))
+            .collect();
+        self.reactions.told(&named, rest, &self.nb.index.borrow());
+    }
+
+    /// Runs what waits, and what that brings, to the end; the calls taken off on the way.
+    fn run(&mut self) -> Vec<Hook> {
+        let mut taken_off = Vec::new();
+        loop {
+            self.reactions.flush();
+            let Some(turn) = self.reactions.next(|_| false) else {
+                return taken_off;
+            };
+            let id = turn.hook.luau.expect("a Luau hook");
+            let result = self.nb.engine.run_hook(id, &turn.event);
+            self.settle(turn.depth + 1);
+            if self.reactions.ended(&turn.hook, result.ok()) {
+                self.nb.engine.remove_hook(id);
+                taken_off.push(turn.hook.clone());
+            }
+            self.ran.push(turn);
+            assert!(self.ran.len() < 2_000, "the reactions never end");
+        }
+    }
+
+    fn ran(&self, extension: &str, event: &str) -> Vec<&Turn> {
+        self.ran
+            .iter()
+            .filter(|t| t.hook.extension == extension && t.hook.event == event)
+            .collect()
+    }
+}
+
+fn strings(event: &VariantMap, key: &str) -> Vec<String> {
+    event
+        .get(key)
+        .map(Variant::to_string_list)
+        .unwrap_or_default()
+}
+
+fn text(event: &VariantMap, key: &str) -> String {
+    event.get(key).map(Variant::to_qstring).unwrap_or_default()
+}
+
+const LISTENER: &str = r#"
+brulion.on("change", function(e) end)
+brulion.on("task", function(e) end)
+brulion.on("journal", function(e) end)
+brulion.on("save", function(e) end)
+"#;
+
+#[test]
+fn a_change_a_task_and_a_daily_note_come_with_their_fields_and_origin() {
+    let mut app = App::open(&[
+        ("Żółwie/Dom.md", "- [ ] nakarmić żółwia\n- [ ] podlać\n"),
+        ("Stara.md", "do usunięcia\n"),
+    ]);
+    app.load("sluchacz", LISTENER);
+
+    app.outside(
+        "Żółwie/Dom.md",
+        "- [x] nakarmić żółwia ✅ 2026-11-14\n- [ ] podlać\n",
+        Origin::App,
+    );
+    app.outside("journals/2026-11-14.md", "- Dzień dobry\n", Origin::Sync);
+    app.nb.index.borrow_mut().remove("Stara.md");
+    app.tell(&[("Stara.md", Origin::Other)], None);
+    assert!(app.run().is_empty());
+
+    let changes = app.ran("sluchacz", "change");
+    assert_eq!(changes.len(), 1, "one burst is one event");
+    let change = &changes[0].event;
+    assert_eq!(
+        strings(change, "paths"),
+        ["Żółwie/Dom.md", "journals/2026-11-14.md", "Stara.md"]
+    );
+    assert_eq!(strings(change, "pages"), ["Dom", "2026-11-14", "Stara"]);
+    assert_eq!(strings(change, "sources"), ["app", "sync", "other"]);
+    assert!(strings(change, "by").is_empty());
+
+    let tasks = app.ran("sluchacz", "task");
+    assert_eq!(tasks.len(), 1, "the other task did not change");
+    let task = &tasks[0].event;
+    assert_eq!(text(task, "task"), "x");
+    assert_eq!(text(task, "previous"), " ");
+    assert_eq!(text(task, "plain"), "nakarmić żółwia");
+    assert_eq!(text(task, "path"), "Żółwie/Dom.md");
+    assert_eq!(text(task, "source"), "app");
+    assert_eq!(text(task, "by"), "");
+
+    let days = app.ran("sluchacz", "journal");
+    assert_eq!(days.len(), 1);
+    assert_eq!(text(&days[0].event, "date"), "2026-11-14");
+    assert_eq!(text(&days[0].event, "source"), "sync");
+}
+
+#[test]
+fn a_text_that_came_back_is_no_change_and_neither_is_a_file_that_is_no_note() {
+    let mut app = App::open(&[("Dom.md", "żółw\n")]);
+    app.load("sluchacz", LISTENER);
+    app.nb.write_outside("Dom.md", "żaba\n");
+    app.nb.write_outside("Dom.md", "żółw\n");
+    app.nb.write_outside("Tablica.canvas", "{\"nodes\":[]}");
+    app.tell(
+        &[("Dom.md", Origin::App), ("Tablica.canvas", Origin::App)],
+        None,
+    );
+    app.run();
+    assert!(app.ran.is_empty(), "{:?}", app.ran);
+}
+
+#[test]
+fn changes_wait_until_somebody_is_named_for_them() {
+    let mut app = App::open(&[("A.md", "a\n"), ("B.md", "b\n")]);
+    app.load("sluchacz", LISTENER);
+    app.nb.write_outside("A.md", "aa\n");
+    app.nb.write_outside("B.md", "bb\n");
+    app.tell(&[("A.md", Origin::App)], None);
+    app.run();
+    assert_eq!(
+        strings(&app.ran("sluchacz", "change")[0].event, "paths"),
+        ["A.md"]
+    );
+    assert!(app.reactions.has_found(), "B.md has nobody yet");
+
+    app.tell(&[], Some(Origin::Sync));
+    assert!(!app.reactions.has_found());
+    app.run();
+    let later = &app.ran("sluchacz", "change")[1].event;
+    assert_eq!(strings(later, "paths"), ["B.md"]);
+    assert_eq!(strings(later, "sources"), ["sync"]);
+}
+
+#[test]
+fn an_extension_never_hears_its_own_write_and_every_other_does() {
+    let mut app = App::open(&[("Lista.md", "- [ ] kupić żółwia\n")]);
+    let ticks = r#"
+brulion.command("odhacz", function()
+    brulion.write("Lista", "- [x] kupić żółwia\n")
+end)
+brulion.on("change", function(e) end)
+brulion.on("task", function(e) end)
+"#;
+    app.load("pisarz", ticks);
+    app.load("sluchacz", LISTENER);
+    app.command("pisarz", "odhacz");
+    app.run();
+    assert!(app.ran("pisarz", "change").is_empty(), "no echo");
+    assert!(app.ran("pisarz", "task").is_empty(), "no echo");
+
+    let heard = app.ran("sluchacz", "task");
+    assert_eq!(heard.len(), 1);
+    assert_eq!(text(&heard[0].event, "source"), "extension");
+    assert_eq!(text(&heard[0].event, "by"), "pisarz");
+    assert_eq!(
+        strings(&app.ran("sluchacz", "change")[0].event, "by"),
+        ["pisarz"]
+    );
+}
+
+#[test]
+fn what_the_user_wrote_before_an_extension_wrote_the_same_page_is_still_heard_by_it() {
+    let mut app = App::open(&[("Lista.md", "- [ ] kupić żółwia\n")]);
+    app.load(
+        "pisarz",
+        r#"
+brulion.command("dopisz", function() brulion.appendToPage("Lista", "- dopisane") end)
+brulion.on("change", function(e) end)
+brulion.on("task", function(e) end)
+"#,
+    );
+    // The user's tick is on the disk, but the app has not said yet that it was the user's.
+    app.nb.write_outside("Lista.md", "- [x] kupić żółwia\n");
+    let replaced = app.nb.index.borrow_mut().take_replaced();
+    app.reactions.found(replaced);
+    app.command("pisarz", "dopisz");
+    app.tell(&[("Lista.md", Origin::App)], None);
+    app.run();
+
+    let tasks = app.ran("pisarz", "task");
+    assert_eq!(tasks.len(), 1, "the tick was not its own");
+    assert_eq!(text(&tasks[0].event, "source"), "app");
+    assert_eq!(
+        strings(&app.ran("pisarz", "change")[0].event, "sources"),
+        ["app"]
+    );
+    assert_eq!(app.nb.file("Lista.md"), "- [x] kupić żółwia\n- dopisane\n");
+}
+
+/// Answers every change with a longer page of its own.
+fn answers(page: &str) -> String {
+    format!(
+        r#"
+brulion.on("change", function(e)
+    brulion.write("{page}", (brulion.read("{page}") or "") .. "x")
+end)
+"#
+    )
+}
+
+#[test]
+fn extensions_answering_each_other_stop_after_four_rounds() {
+    let mut app = App::open(&[("Dom.md", "żółw\n")]);
+    app.load("jeden", &answers("Od jednego"));
+    app.load("dwa", &answers("Od dwóch"));
+    app.outside("Dom.md", "żółw i żaba\n", Origin::App);
+    app.run();
+
+    let depths: Vec<i64> = app.ran.iter().map(|t| t.depth).collect();
+    assert_eq!(depths.iter().max(), Some(&ChangeBatch::MAX_DEPTH));
+    let left_out = app.reactions.take_left_out();
+    assert!(left_out.too_deep > 0, "the last answers were not passed on");
+    assert_eq!(left_out.too_many, 0);
+    assert_eq!(app.reactions.take_left_out(), LeftOut::default());
+
+    // The next change of the user starts a chain of its own.
+    let before = app.ran.len();
+    app.outside("Dom.md", "żółw, żaba i ważka\n", Origin::App);
+    app.run();
+    assert!(app.ran.len() > before);
+}
+
+#[test]
+fn a_reaction_that_fails_three_times_in_a_row_is_taken_off_until_it_is_loaded_again() {
+    let code = r#"
+local calls = 0
+brulion.on("save", function(e)
+    calls = calls + 1
+    if e.page == "Zła" then error("nie umiem: " .. e.page) end
+end)
+brulion.on("change", function(e) end)
+"#;
+    let mut app = App::open(&[("Dom.md", "żółw\n")]);
+    app.load("psuja", code);
+    let bad = page_event("Zła.md");
+    let good = page_event("Dobra.md");
+    for event in [&bad, &bad, &good, &bad, &bad] {
+        app.reactions.raise("save", event, None);
+        assert!(app.run().is_empty(), "never three in a row");
+    }
+    app.reactions.raise("save", &bad, None);
+    let off = app.run();
+    assert_eq!(off.len(), 1);
+    assert_eq!(
+        (off[0].extension.as_str(), off[0].event.as_str()),
+        ("psuja", "save")
+    );
+
+    app.reactions.raise("save", &good, None);
+    app.run();
+    assert_eq!(app.ran("psuja", "save").len(), 6, "taken off");
+    app.outside("Dom.md", "żaba\n", Origin::App);
+    app.run();
+    assert_eq!(app.ran("psuja", "change").len(), 1, "its other one stays");
+
+    app.load("psuja", code);
+    app.reactions.raise("save", &good, None);
+    app.run();
+    assert_eq!(app.ran("psuja", "save").len(), 7, "loaded again");
+}
+
+#[test]
+fn a_plugins_reaction_taken_off_stays_off_though_its_manifest_names_it() {
+    let hook = Hook {
+        luau: None,
+        extension: "wasm:Wtyczki/Żółw.md".into(),
+        event: "save".into(),
+    };
+    let mut reactions = Reactions::default();
+    reactions.set_hooks(vec![hook.clone()]);
+    for _ in 0..Reactions::MAX_FAILURES - 1 {
+        assert!(!reactions.ended(&hook, false));
+    }
+    assert!(reactions.ended(&hook, false));
+    reactions.set_hooks(vec![hook.clone()]);
+    assert!(reactions.hooks().is_empty());
+
+    reactions.forget(&hook.extension);
+    reactions.set_hooks(vec![hook.clone()]);
+    assert_eq!(reactions.hooks(), [hook]);
+}
+
+#[test]
+fn a_burst_of_tasks_calls_a_reaction_at_most_two_hundred_times() {
+    let (mut before, mut after) = (String::new(), String::new());
+    for i in 0..ChangeBatch::MAX_TASKS + 30 {
+        before.push_str(&format!("- [ ] zadanie {i}\n"));
+        after.push_str(&format!("- [x] zadanie {i}\n"));
+    }
+    let mut app = App::open(&[("Dużo.md", &before)]);
+    app.load("sluchacz", LISTENER);
+    app.outside("Dużo.md", &after, Origin::Sync);
+    app.run();
+    assert_eq!(app.ran("sluchacz", "task").len(), ChangeBatch::MAX_TASKS);
+    assert_eq!(app.ran("sluchacz", "change").len(), 1);
+    assert_eq!(app.reactions.take_left_out().too_many, 30);
+}
+
+#[test]
+fn a_sync_of_thousands_of_notes_is_one_change_and_the_newest_days() {
+    let mut app = App::open(&[]);
+    app.load("sluchacz", LISTENER);
+    let mut day = jiff::civil::date(2020, 1, 1);
+    let days = 2_000;
+    for _ in 0..days {
+        app.nb
+            .index
+            .borrow_mut()
+            .update(&format!("journals/{day}.md"), "- żółw\n");
+        day = day.tomorrow().unwrap();
+    }
+    app.tell(&[], Some(Origin::Sync));
+    app.reactions.flush();
+    // (A second burst while the first one still waits.)
+    app.nb.write_outside("Dom.md", "żaba\n");
+    app.tell(&[("Dom.md", Origin::Other)], None);
+    app.run();
+
+    let changes = app.ran("sluchacz", "change");
+    assert_eq!(changes.len(), 1, "the later burst joins the one that waits");
+    assert_eq!(strings(&changes[0].event, "paths").len(), days + 1);
+    assert_eq!(strings(&changes[0].event, "sources"), ["sync", "other"]);
+    let made = app.ran("sluchacz", "journal");
+    assert_eq!(made.len(), Reactions::MAX_WAITING);
+    let newest = day.yesterday().unwrap().to_string();
+    assert_eq!(text(&made.last().unwrap().event, "date"), newest);
+    assert_eq!(
+        app.reactions.take_left_out().too_many,
+        days - Reactions::MAX_WAITING
+    );
+}
+
+#[test]
+fn events_that_wait_join() {
+    let mut app = App::open(&[]);
+    app.load(
+        "sluchacz",
+        r#"
+for _, event in { "save", "open", "day", "timer", "route" } do
+    brulion.on(event, function(e) end)
+end
+"#,
+    );
+    app.load("inny", r#"brulion.on("timer", function(e) end)"#);
+    let route = |view: &str, previous: &str| {
+        VariantMap::from([
+            ("view".to_owned(), vtext(view)),
+            ("previous".to_owned(), vtext(previous)),
+        ])
+    };
+    for _ in 0..3 {
+        app.reactions.raise("save", &page_event("Żółw.md"), None);
+        app.reactions.raise("open", &VariantMap::new(), None);
+    }
+    app.reactions.raise("save", &page_event("Dom.md"), None);
+    app.reactions
+        .raise("route", &route("calendar", "page"), None);
+    app.reactions
+        .raise("route", &route("tasks", "calendar"), None);
+    app.reactions
+        .raise("timer", &VariantMap::new(), Some("inny"));
+    app.run();
+    let saves: Vec<String> = app
+        .ran("sluchacz", "save")
+        .iter()
+        .map(|t| text(&t.event, "path"))
+        .collect();
+    assert_eq!(saves, ["Żółw.md", "Dom.md"]);
+    assert_eq!(app.ran("sluchacz", "open").len(), 1);
+    let routes = app.ran("sluchacz", "route");
+    assert_eq!(routes.len(), 1);
+    assert_eq!(routes[0].event, route("tasks", "page"));
+    assert!(app.ran("sluchacz", "timer").is_empty(), "another's timer");
+    assert_eq!(app.ran("inny", "timer").len(), 1);
+}
+
+#[test]
+fn a_held_extension_waits_while_the_others_go_on() {
+    let mut app = App::open(&[]);
+    app.load("czeka", r#"brulion.on("save", function(e) end)"#);
+    app.load("idzie", r#"brulion.on("save", function(e) end)"#);
+    app.reactions.raise("save", &page_event("Dom.md"), None);
+    let held = |h: &Hook| h.extension == "czeka";
+    assert_eq!(app.reactions.next(held).unwrap().hook.extension, "idzie");
+    assert!(!app.reactions.has_turn(held));
+    assert!(app.reactions.has_turn(|_| false));
+
+    // Unloading the extension drops what waits for it.
+    app.nb.engine.unload("czeka");
+    app.hooks_changed();
+    assert!(!app.reactions.has_turn(|_| false));
+}
+
+#[test]
+fn a_notebook_without_a_listener_keeps_nothing() {
+    let mut app = App::open(&[("Dom.md", "żółw\n")]);
+    app.load("cichy", r#"brulion.on("save", function(e) end)"#);
+    assert!(!app.reactions.follows_notes());
+    assert!(
+        app.nb
+            .vault
+            .borrow_mut()
+            .write_text("Dom.md", "żaba\n", ChangeSource::User)
+    );
+    app.nb.index.borrow_mut().update("Dom.md", "żaba\n");
+    assert!(app.nb.index.borrow_mut().take_replaced().is_empty());
+}
+
+#[test]
+fn a_folder_the_app_renamed_names_the_notes_in_it() {
+    let mut app = App::open(&[("Łąka/Żaba.md", "rechot\n"), ("Dom.md", "żółw\n")]);
+    app.load("sluchacz", LISTENER);
+    app.nb.index.borrow_mut().remove("Łąka/Żaba.md");
+    app.nb.write_outside("Staw/Żaba.md", "rechot\n");
+    app.nb.write_outside("Dom.md", "żółwie\n");
+    app.tell(&[("Łąka", Origin::App), ("Staw", Origin::App)], None);
+    assert!(app.reactions.has_found(), "nobody was named for Dom.md");
+    app.run();
+    let changes = app.ran("sluchacz", "change");
+    assert_eq!(changes.len(), 1);
+    assert_eq!(
+        strings(&changes[0].event, "paths"),
+        ["Staw/Żaba.md", "Łąka/Żaba.md"]
+    );
+    assert_eq!(strings(&changes[0].event, "sources"), ["app"]);
+}
+
+#[test]
+fn what_waits_can_be_dropped() {
+    let mut app = App::open(&[("Dom.md", "- [ ] żółw\n")]);
+    app.load("sluchacz", LISTENER);
+    app.outside("Dom.md", "- [x] żółw\n", Origin::App);
+    app.reactions.flush();
+    app.reactions.raise("save", &page_event("Dom.md"), None);
+    app.nb.write_outside("Dom.md", "- [ ] żółw\n");
+    let replaced = app.nb.index.borrow_mut().take_replaced();
+    app.reactions.found(replaced);
+    app.reactions.drop_waiting();
+    assert!(!app.reactions.has_found() && !app.reactions.has_burst());
+    assert!(app.run().is_empty());
+    assert!(app.ran.is_empty(), "{:?}", app.ran);
+}

@@ -180,6 +180,7 @@ pub struct ChangeBatch {
     changes: Vec<NoteChange>,
     tasks: Vec<TaskEntry>,
     dropped: usize,
+    left_out: usize,
 }
 
 impl ChangeBatch {
@@ -206,7 +207,7 @@ impl ChangeBatch {
         }
         for t in tasks {
             if self.tasks.len() >= Self::MAX_TASKS {
-                self.dropped += 1;
+                self.left_out += 1;
                 continue;
             }
             self.tasks.push(TaskEntry {
@@ -224,11 +225,17 @@ impl ChangeBatch {
         self.changes.clear();
         self.tasks.clear();
         self.dropped = 0;
+        self.left_out = 0;
     }
 
-    /// Changes left out: too deep (`add`) or too many tasks.
+    /// Changes refused as too deep (`add`).
     pub fn dropped(&self) -> usize {
         self.dropped
+    }
+
+    /// Tasks beyond [`ChangeBatch::MAX_TASKS`].
+    pub fn left_out(&self) -> usize {
+        self.left_out
     }
 
     /// The deepest change `extension`'s hooks hear: what they write is one deeper.

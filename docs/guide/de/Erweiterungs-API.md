@@ -411,25 +411,29 @@ end, { description = "Offene Aufgaben, die bis zum Tag der Notiz fällig sind" }
 | `"save"` | gleich nachdem dieses Gerät eine Seite gespeichert hat | `page`, `path` |
 | `"change"` | nachdem sich irgendwo Notizen geändert haben — durch dein Tippen, eine Synchronisierung, ein anderes Programm, **eine andere Erweiterung** —, sobald sich die Änderungen gesetzt haben | `pages` (ihre Namen; auch eine gelöschte Seite), `paths`, `by` (die anderen Erweiterungen, die geschrieben haben), `sources` (`"app"`, `"extension"`, `"sync"`, `"other"`) |
 | `"task"` | eine Aufgabe wurde abgehakt, wieder geöffnet, abgebrochen oder in Arbeit gesetzt | die Aufgabe als Block, mit `task` (ihr Status jetzt), `previous`, `source` und `by` |
-| `"journal"` | die Notiz eines Tages wurde angelegt | `date`, `page`, `path`, `source`, `by` |
+| `"journal"` | die Notiz eines Tages wurde angelegt: die erste Zeile, die in einen Tag geschrieben wird, nicht das Öffnen des Tages | `date`, `page`, `path`, `source`, `by` |
 | `"open"` | das Notizbuch wurde geöffnet (einmal, nachdem die Erweiterungen geladen wurden) | `date` |
 | `"day"` | ein neuer Tag hat begonnen, während Brulion läuft | `date`, `previous` |
-| `"timer"` | der eigene Timer der Erweiterung ist abgelaufen | `label`, `seconds` |
-| `"route"` | der Bildschirm zeigt etwas anderes: eine Seite, einen Tag, eine Ansicht | `view`, `page`, `path`, `date`, `previous` |
+| `"timer"` | der eigene Timer der Erweiterung ist abgelaufen, auch während Brulion geschlossen war (`late`) | `label`, `seconds`, `late` |
+| `"route"` | der Bildschirm zeigt etwas anderes: eine Seite, einen Tag, eine Ansicht | `view`, `page`, `path`, `date`, `previous`, `extension`, `name` |
 
-Eine Reaktion hört nie, was ihre eigene Erweiterung geschrieben hat — so antwortet sie nie sich selbst —, aber sie hört jede andere Erweiterung: Eine Aufgabe, die in der Ansicht einer Erweiterung abgehakt wird, erreicht die Seite, die eine andere führt. Erweiterungen, die einander antworten, hören nach vier Runden auf. Eine Synchronisierung bringt, was die Erweiterungen eines anderen Geräts geschrieben haben, mit `source = "sync"`: Eine Reaktion, die bei jedem Ereignis etwas hinzufügt, sollte diese überspringen, sonst kommt die Zeile einmal von jedem Gerät. Eine Reaktion kann keine Frage stellen (eine Benachrichtigung darf sie zeigen), und eine, die dreimal hintereinander fehlschlägt, wird abgeschaltet, bis die Erweiterung neu geladen wird.
+Eine Reaktion hört nie, was ihre eigene Erweiterung geschrieben hat — so antwortet sie nie sich selbst —, aber sie hört jede andere Erweiterung: Eine Aufgabe, die in der Ansicht einer Erweiterung abgehakt wird, erreicht die Seite, die eine andere führt. Erweiterungen, die einander antworten, hören nach vier Runden auf. Eine Synchronisierung bringt, was die Erweiterungen eines anderen Geräts geschrieben haben, mit `source = "sync"`, über Syncthing oder ein anderes Programm mit `"other"`: Eine Reaktion, die bei jedem Ereignis etwas hinzufügt, sollte nur auf `"app"` und `"extension"` antworten, sonst kommt die Zeile einmal von jedem Gerät. Eine Reaktion kann keine Frage stellen (eine Benachrichtigung darf sie zeigen), und eine, die dreimal hintereinander fehlschlägt, wird abgeschaltet, bis die Erweiterung neu geladen wird.
+
+Wie viel sich auch auf einmal ändert: Eine Reaktion bekommt ein `"change"` mit allen Seiten und höchstens 200 der anderen Ereignisse, nach einer ersten Synchronisierung tausender Notizen also die neuesten 200 Tage, und die Konsole sagt, dass es mehr waren. Das Tippen wartet nie auf eine Reaktion. Keine läuft, während Brulion gesperrt ist (was inzwischen geschah, erfährt sie nach dem Entsperren), im **Eingeschränkten Modus** oder für eine Erweiterung, die ausgeschaltet ist oder deren Code du hier nicht freigegeben hast. Die Browser-Version führt keine Reaktionen aus, auch nicht die von WASM-Plugins.
 
 ```luau
+local hier = { app = true, extension = true }   -- "sync" und "other" können ein anderes Gerät sein
+
 -- Eine Zeile im heutigen Journal für jede Aufgabe, die auf diesem Gerät erledigt wird.
 brulion.on("task", function(e)
-    if e.task == "x" and e.source ~= "sync" then
+    if e.task == "x" and hier[e.source] then
         brulion.appendToJournal(brulion.today(), `- Erledigt: {e.plain} ([[{e.page}]])`)
     end
 end)
 
 -- Die Notiz eines neuen Tages bekommt eine Zeile, mit der sie anfängt.
 brulion.on("journal", function(e)
-    if e.source ~= "sync" then
+    if hier[e.source] then
         brulion.appendToPage(e.path, "- Drei Dinge für heute:")
     end
 end)

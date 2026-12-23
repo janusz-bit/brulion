@@ -411,25 +411,29 @@ end, { description = "Otwarte zadania z terminem do dnia notatki" })
 | `"save"` | zaraz po tym, jak to urządzenie zapisało stronę | `page`, `path` |
 | `"change"` | po zmianach w notatkach, skądkolwiek przyszły — z Twojego pisania, synchronizacji, innego programu, **innego rozszerzenia** — gdy zmiany ucichną | `pages` (nazwy; także strona usunięta), `paths`, `by` (inne rozszerzenia, które pisały), `sources` (`"app"`, `"extension"`, `"sync"`, `"other"`) |
 | `"task"` | zadanie zostało odhaczone, otwarte z powrotem, anulowane albo zaczęte | zadanie jako blok, z `task` (jego stan teraz), `previous`, `source` i `by` |
-| `"journal"` | powstała notatka dnia | `date`, `page`, `path`, `source`, `by` |
+| `"journal"` | powstała notatka dnia: pierwszy wiersz zapisany w danym dniu, a nie samo otwarcie dnia | `date`, `page`, `path`, `source`, `by` |
 | `"open"` | notatnik został otwarty (raz, po wczytaniu rozszerzeń) | `date` |
 | `"day"` | zaczął się nowy dzień, gdy Brulion działa | `date`, `previous` |
-| `"timer"` | skończył się własny timer rozszerzenia | `label`, `seconds` |
-| `"route"` | ekran pokazuje coś innego: stronę, dzień, widok | `view`, `page`, `path`, `date`, `previous` |
+| `"timer"` | skończył się własny timer rozszerzenia, także gdy Brulion był zamknięty (`late`) | `label`, `seconds`, `late` |
+| `"route"` | ekran pokazuje coś innego: stronę, dzień, widok | `view`, `page`, `path`, `date`, `previous`, `extension`, `name` |
 
-Reakcja nigdy nie słyszy tego, co zapisało jej własne rozszerzenie — więc nie odpowiada sama sobie — ale słyszy każde inne: zadanie odhaczone w widoku jednego rozszerzenia dociera do strony, którą prowadzi inne. Rozszerzenia odpowiadające sobie nawzajem zatrzymują się po czterech rundach. Synchronizacja przynosi to, co zapisały rozszerzenia na innym urządzeniu, z `source = "sync"`: reakcja, która coś dopisuje przy każdym zdarzeniu, powinna je pomijać, inaczej wpis pojawi się raz z każdego urządzenia. Reakcja nie może zadać pytania (może za to pokazać powiadomienie), a taka, która zawiedzie trzy razy z rzędu, zostaje wyłączona do ponownego wczytania rozszerzenia.
+Reakcja nigdy nie słyszy tego, co zapisało jej własne rozszerzenie — więc nie odpowiada sama sobie — ale słyszy każde inne: zadanie odhaczone w widoku jednego rozszerzenia dociera do strony, którą prowadzi inne. Rozszerzenia odpowiadające sobie nawzajem zatrzymują się po czterech rundach. Synchronizacja przynosi to, co zapisały rozszerzenia na innym urządzeniu, z `source = "sync"`, a przez Syncthing lub inny program z `"other"`: reakcja, która coś dopisuje przy każdym zdarzeniu, powinna odpowiadać tylko na `"app"` i `"extension"`, inaczej wpis pojawi się raz z każdego urządzenia. Reakcja nie może zadać pytania (może za to pokazać powiadomienie), a taka, która zawiedzie trzy razy z rzędu, zostaje wyłączona do ponownego wczytania rozszerzenia.
+
+Niezależnie od tego, ile zmieni się naraz, reakcja dostaje jedno `"change"` ze wszystkimi stronami i najwyżej 200 innych zdarzeń: po pierwszej synchronizacji tysięcy notatek najnowsze 200 dni, a konsola mówi, że było ich więcej. Pisanie nigdy nie czeka na reakcję. Żadna nie działa, gdy Brulion jest zablokowany (o tym, co się w tym czasie wydarzyło, dowiaduje się po odblokowaniu), w **Trybie ograniczonym** ani dla rozszerzenia, które jest wyłączone albo którego kodu na tym urządzeniu nie zatwierdzono. Wersja w przeglądarce nie uruchamia reakcji, także tych z wtyczek WASM.
 
 ```luau
+local tutaj = { app = true, extension = true }   -- "sync" i "other" mogą być z innego urządzenia
+
 -- Wpis w dzisiejszym dzienniku przy każdym zadaniu zrobionym na tym urządzeniu.
 brulion.on("task", function(e)
-    if e.task == "x" and e.source ~= "sync" then
+    if e.task == "x" and tutaj[e.source] then
         brulion.appendToJournal(brulion.today(), `- Zrobione: {e.plain} ([[{e.page}]])`)
     end
 end)
 
 -- Nowa notatka dnia dostaje wiersz na początek.
 brulion.on("journal", function(e)
-    if e.source ~= "sync" then
+    if tutaj[e.source] then
         brulion.appendToPage(e.path, "- Trzy rzeczy na dziś:")
     end
 end)

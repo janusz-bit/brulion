@@ -25,6 +25,7 @@ use crate::local_ai::{
 };
 use brulion_app_shell::{ShellEvent, VaultChangeReason};
 use brulion_docscan::{jpeg_info, scan_pdf};
+use brulion_extensions::events::Origin;
 use brulion_index::search::SearchIndex;
 use brulion_media::transcript::{MomentLinks, moment_link, place_transcript, transcript_text};
 use brulion_media::{
@@ -607,7 +608,7 @@ async fn refresh_backend_and_emit<R: Runtime>(
     let events = tauri::async_runtime::spawn_blocking(move || {
         let state = app_for_refresh.state::<Mutex<AppBackend>>();
         let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
-        backend.on_external_change(&vault_root);
+        backend.on_external_change(&vault_root, Origin::App);
         let mut drained = backend.drain_events();
         if !drained
             .iter()

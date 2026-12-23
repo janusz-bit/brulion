@@ -281,7 +281,8 @@ fn task_flood() {
         &changed_tasks(&tasks_of(&before, "Dom.md"), &tasks_of(&after, "Dom.md")),
     );
     assert_eq!(batch.task_events("x").len(), ChangeBatch::MAX_TASKS);
-    assert_eq!(batch.dropped(), 50);
+    assert_eq!(batch.left_out(), 50);
+    assert_eq!(batch.dropped(), 0, "too many is not too deep");
 }
 
 #[test]

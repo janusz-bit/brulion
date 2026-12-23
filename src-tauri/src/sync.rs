@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use brulion_app_shell::{ShellEvent, SyncStateKind, SyncStatus};
+use brulion_extensions::events::Origin;
 use brulion_qt::{IsoDateTime, IsoZone};
 use brulion_sync::encryptingtransport::EncryptingTransport;
 use brulion_sync::encryption::Keys;
@@ -112,6 +113,11 @@ fn epoch_secs_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
+}
+
+/// Whether a sync pass runs now.
+pub(crate) fn is_syncing() -> bool {
+    SYNC_IN_FLIGHT.load(Ordering::Acquire)
 }
 
 struct SyncRunGuard;
@@ -2031,7 +2037,7 @@ async fn execute_sync_pass<R: Runtime>(
         tauri::async_runtime::spawn_blocking(move || {
             let state = app_for_refresh.state::<Mutex<AppBackend>>();
             let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
-            backend.on_external_change(&vault_root);
+            backend.on_external_change(&vault_root, Origin::Sync);
             let total_conflicts = backend
                 .current_vault_conflict_count()
                 .max(usize::try_from(result_snapshot.conflicts).unwrap_or(usize::MAX));

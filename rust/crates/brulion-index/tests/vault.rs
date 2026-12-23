@@ -1110,3 +1110,49 @@ fn note_data_is_consistent_after_many_edits() {
         assert_eq!(incremental.resolve_tag(&t.tag), fresh.resolve_tag(&t.tag));
     }
 }
+
+// ---- what a change replaced ---------------------------------------------------------------------
+
+#[test]
+fn a_changed_note_is_recorded_as_it_was_before_its_first_change() {
+    let mut index = VaultIndex::new(VaultConfig::default());
+    index.update("Żółw.md", "- [ ] nakarmić żółwia\n");
+    index.update("Łąka.md", "kwiaty\n");
+    assert!(index.take_replaced().is_empty(), "nothing is kept unasked");
+
+    index.record_replaced(true);
+    index.update("Żółw.md", "- [ ] nakarmić żółwia\n"); // the same text: no change
+    assert!(index.take_replaced().is_empty());
+
+    index.update("Żółw.md", "- [/] nakarmić żółwia\n");
+    index.update("Żółw.md", "- [x] nakarmić żółwia\n");
+    index.update("Nowa.md", "świeża\n");
+    index.remove("Łąka.md");
+    let replaced = index.take_replaced();
+    let paths: Vec<&str> = replaced.keys().map(|p| &**p).collect();
+    assert_eq!(paths, ["Nowa.md", "Łąka.md", "Żółw.md"]);
+    let before = replaced["Żółw.md"].as_ref().expect("it was there");
+    assert_eq!(&*before.content, "- [ ] nakarmić żółwia\n");
+    assert_eq!(before.note.tasks[0].status, TaskStatus::Todo);
+    assert_eq!(&*replaced["Łąka.md"].as_ref().unwrap().content, "kwiaty\n");
+    assert!(replaced["Nowa.md"].is_none(), "it was not there");
+    assert!(index.take_replaced().is_empty(), "taken once");
+}
+
+#[test]
+fn a_rename_replaces_both_paths_and_a_new_parse_replaces_nothing() {
+    let mut index = VaultIndex::new(VaultConfig::default());
+    index.update("Stara.md", "treść\n");
+    index.record_replaced(true);
+    index.set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
+    assert!(index.take_replaced().is_empty(), "the text did not change");
+
+    index.rename("Stara.md", "Nowa.md", "treść\n");
+    let replaced = index.take_replaced();
+    assert_eq!(&*replaced["Stara.md"].as_ref().unwrap().content, "treść\n");
+    assert!(replaced["Nowa.md"].is_none());
+
+    index.record_replaced(false);
+    index.update("Nowa.md", "inna\n");
+    assert!(index.take_replaced().is_empty());
+}
