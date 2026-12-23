@@ -1,7 +1,7 @@
 # Brulion Tauri v2 Shell & IPC Contract
 
 `src-tauri/` is Brulion's standalone Tauri v2 desktop (Linux, Windows, macOS) and Android shell.
-It delegates the full 228-method typed JSON-RPC and `ShellEvent` contract directly to the shared
+It delegates the full 229-method typed JSON-RPC and `ShellEvent` contract directly to the shared
 pure-Rust `brulion-app-shell` crate (`../rust/crates/brulion-app-shell`), layering native desktop
 and Android host capabilities beside it (OS filesystem `StdFs`, system clock, persisted
 `recentVaults` / `lastVault`, recursive filesystem watching, asset-protocol scoping, desktop tray,
@@ -315,7 +315,7 @@ and the `brulion-android` plugin).
 
 ## Typed RPC Methods (`invoke('rpc', { method, params })`)
 
-All 228 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
+All 229 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
 `brulion-wasm`. Every text position exchanged over this JSON-RPC contract (offsets, cursors,
 columns, and ranges) is measured in **UTF-16 code units** (JavaScript string indices) of the string
 the web frontend holds; `brulion-app-shell` converts to and from internal UTF-8 byte offsets at the
@@ -353,8 +353,8 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 | `habits.summary` / `habits.toggle` | Habit streaks and 14-day check-in grids persisted in `.brulion/habits.json` with Markdown `habit::`/`nawyk::` discovery |
 | `gym.exercises` | The full bundled exercise catalog (879 exercises of `brulion-extensions/builtin/exercises.json` with their Polish/English instructions and free-exercise-db `pictures`): `{ query?, muscles?, muscleGroup?, equipment?, locale?, limit? }` → `{ total, locale, muscles, equipment, items }`, case- and diacritic-folded matching of ids, names and aliases (exact, then prefix, then words), primary-muscle and equipment filters (any of each), no notebook needed; the Gym view's Catalog tab on every platform |
 | `canvas.read` / `canvas.save` | JSON Canvas 1.0 `.canvas` read/write via `brulion-canvas` |
-| `conflicts.list` / `conflicts.resolve` | Sync conflict sibling discovery and resolution (`local`, `remote`, `both`) |
-| `replace.preview` / `replace.apply` | Global literal/regex search-and-replace across vault notes with live `VaultIndex` refresh |
+| `conflicts.list` / `conflicts.resolve` | Sync conflict sibling discovery and resolution (`local`, `remote`, `both`, `merged`); `both` gives a note one frontmatter with the properties of both versions (docs/SYNTAX.md "Two versions of a note kept in one") and refuses a file that is not UTF-8 (`invalid_params`). A conflict copy, or the file it is of, that is written, changed or removed is announced with the event `sync.status` after `vault.changed`, also when a call of the app's own did it |
+| `replace.preview` / `replace.apply` / `replace.undo` | Global literal/regex search-and-replace across vault notes with live `VaultIndex` refresh. `replace.preview` gives each page's `hash`; `replace.apply` with `expectedHashes` (page → hash) leaves a page alone whose file holds something else by now, and answers `{ replacedCount, modifiedPages, changed, failed, undoToken }` (`changed`, `failed`: `{ pageId, pageTitle }` of the pages left alone). `replace.undo` `{ token }` → `{ restoredPages, changed, failed }` puts back the files that still hold what was written; the texts are in memory until the next replace that writes, another notebook or the app lock, then `not_found`; a replace whose texts (before and after) are over 64 MiB is written with `undoToken: null`, and the version history has the old ones. Encrypted fragments are never searched |
 | `attachments.list` | Vault attachment gallery (image/PDF/audio/other) with backlinks, PDF page counts, and filters |
 | `lock.status` / `lock.lock` / `lock.unlock` / `lock.configure` / `lock.activity` | Real cryptographic App Lock (`brulion-applock` + `brulion-crypto` PBKDF2-SHA512 PIN/passphrase hashing, exponential backoff, idle & background auto-lock persisted in `<device state>/applock.json`, "Device state") |
 | `encryption.status` / `encryption.unlockNote` / `encryption.lockNote` / `encryption.encryptNote` / `encryption.decryptNotePermanently` / `encryption.encryptInline` / `encryption.decryptInline` | Real Meld Encrypt `.mdenc` full-note encryption and `%%🔐...🔐%%` inline encrypted fragments with session-only wiped `Keyring` via `brulion-encryption` |

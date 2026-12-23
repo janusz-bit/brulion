@@ -231,6 +231,7 @@ import {
   type QuickCaptureResult,
   type RecentVault,
   type ReplaceApplyResult,
+  type ReplaceUndoResult,
   type ReplacePreviewResult,
   type RpcParams,
   type SavedSearchDto,
@@ -1617,6 +1618,11 @@ export interface AppState {
   toggleDocsVault: () => Promise<void>;
   previewReplace: (params: RpcParams<'replace.preview'>) => Promise<ReplacePreviewResult>;
   applyReplace: (params: RpcParams<'replace.apply'>) => Promise<ReplaceApplyResult | null>;
+  /**
+   * Puts back what `replace.apply` wrote (its `undoToken`), in the pages that still hold it.
+   * Fails with `not_found` when another replace or another notebook came since.
+   */
+  undoReplace: (token: string) => Promise<ReplaceUndoResult | null>;
   loadAttachments: (kind?: AttachmentFilterKind, query?: string) => Promise<void>;
   loadLockStatus: () => Promise<void>;
   lockVault: () => Promise<void>;
@@ -2153,6 +2159,11 @@ let coreRefreshQueuedResolve: (() => void) | null = null;
  */
 const macrosGuard = createLatestWins();
 /**
+ * The list of sync conflicts' order of answers, kept as the macros' one: only the newest reading
+ * sets the list, and none for a notebook that was left.
+ */
+const conflictsGuard = createLatestWins();
+/**
  * The same for the extensions with their overlay, and for the items they add to the interface:
  * two lists, each with the newest request's answer, and none of a notebook that was left.
  */
@@ -2416,6 +2427,39 @@ async function flushActiveEditsBeforeLock(): Promise<void> {
 
 /** When the shell last heard that the user is here: its idle lock counts from then. */
 let lastLockActivityAt = 0;
+
+/**
+ * Text typed and not saved yet goes into its note first: a replace, its preview and its undo work
+ * on the files, and a file saved in between is one they leave alone.
+ */
+async function saveOpenEditors(): Promise<void> {
+  await settleWithin(flushActiveEdits(), 3000);
+}
+
+/**
+ * Reads the conflicts again, if there are or were any, and, when others are there now, the
+ * notifications that name them. A locked shell answers none of it: the unlock follows them.
+ */
+async function followConflicts(get: () => AppState): Promise<void> {
+  const { lockStatus, syncStatus, conflicts } = get();
+  if (lockStatus.locked || (syncStatus.conflictCount === 0 && conflicts.length === 0)) return;
+  const ids = () =>
+    get()
+      .conflicts.map((entry) => entry.id)
+      .join('\n');
+  const before = ids();
+  try {
+    await get().loadConflicts();
+    if (ids() !== before) await get().loadNotifications();
+  } catch (err) {
+    // The next change, a sync or the opened list of conflicts reads them again.
+    void diagLogEvent(
+      'sync',
+      'warning',
+      `the conflicts could not be read after a change: ${normalizeRpcError(err).message}`,
+    );
+  }
+}
 
 function nextWidgetRevisionPatch(state: {
   isDocsVault: boolean;
@@ -2915,6 +2959,7 @@ function createVaultScopedResetState(nextVaultPath: string) {
     const { asked } = lockOrder;
     Object.assign(lockOrder, { status: asked, keys: asked, unlocked: asked, opened: asked });
   }
+  conflictsGuard.invalidate();
   return {
     ...CLOSED_DRAWING_BOARD,
     lockStatus: keysGone ? { ...lockStatus, keyringCount: 0 } : lockStatus,
@@ -3024,6 +3069,8 @@ function createVaultScopedResetState(nextVaultPath: string) {
     folderModal: null as FolderModalState,
     writingDialog: null as AppState['writingDialog'],
     userMacros: [] as UserMacroEntry[],
+    // Its matches and its question are those of the notebook that is left.
+    globalReplaceOpen: false,
   };
 }
 
@@ -3080,6 +3127,7 @@ async function hydrateBootstrapData(args: {
   const tasksTicket = tasksLoadGuard.watch();
   const attachmentsTicket = attachmentsLoadGuard.watch();
   const calendarTicket = calendarLoadGuard.watch();
+  const conflictsTicket = conflictsGuard.watch();
   const initialCalRange = currentMonthRange();
 
   // In the order the views are likely to be wanted: the shell answers one call at a time.
@@ -3203,7 +3251,9 @@ async function hydrateBootstrapData(args: {
         flashcardsReviewedToday: res.reviewedToday,
       });
     }),
-    settle(client.call('conflicts.list', {}), (res) => set({ conflicts: res.conflicts })),
+    settle(client.call('conflicts.list', {}), (res) => {
+      if (conflictsTicket.isCurrent()) set({ conflicts: res.conflicts });
+    }),
     settle(client.call('canvas.read', { canvasId: 'canvas-main' }), (res) => {
       if (canvasTicket.isCurrent()) set({ activeCanvas: res });
     }),
@@ -3234,6 +3284,7 @@ async function reloadVaultSecondaryData(
   // its way from the previous notebook; a board read or save started after this one wins.
   const canvasTicket = canvasLoadGuard.begin();
   const lockAsked = askLock();
+  const conflictsTicket = conflictsGuard.begin();
   set({ canvasRequestedId: null });
   const [
     cmdList,
@@ -3293,7 +3344,7 @@ async function reloadVaultSecondaryData(
           ),
         }
       : {}),
-    ...(conflictsRes ? { conflicts: conflictsRes.conflicts } : {}),
+    ...(conflictsRes && conflictsTicket.isCurrent() ? { conflicts: conflictsRes.conflicts } : {}),
     ...(extensionsRes
       ? {
           extensions: extensionsRes.extensions,
@@ -3942,22 +3993,11 @@ export const useAppStore = create<AppState>((set, get) => ({
             break;
           }
           case 'sync.status': {
-            const normalized = normalizeSyncStatus(event.status);
-            set({ syncStatus: normalized });
-            if (normalized.conflictCount === 0 && get().conflicts.length > 0) {
-              void client
-                .call('conflicts.list', {})
-                .then((res) => {
-                  if (get().client !== client) return;
-                  set((state) => ({
-                    conflicts: res.conflicts,
-                    ...(res.conflicts.length === 0
-                      ? { syncStatus: normalizeSyncStatus(state.syncStatus, 0) }
-                      : {}),
-                  }));
-                })
-                .catch(() => {});
-            }
+            set({ syncStatus: normalizeSyncStatus(event.status) });
+            // The shell tells the status when a conflict copy or the note it is of appeared,
+            // changed or went (a sync, another program, the app itself): the banner's list and
+            // the bell follow it, and a change of any other note costs no reading of them.
+            void followConflicts(get);
             break;
           }
           case 'reminder.upcoming': {
@@ -3991,7 +4031,8 @@ export const useAppStore = create<AppState>((set, get) => ({
               if (consumeOwnEditorVaultEvent(event.vaultPath, event.reason)) {
                 break;
               }
-              void get().refreshCoreData();
+              // A locked shell answers nothing of the notebook: `unlockVault` reads it again.
+              if (!get().lockStatus.locked) void get().refreshCoreData();
             }
             break;
           }
@@ -4481,6 +4522,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     bootstrapGuard.invalidate();
     aiConfigLoadGuard.invalidate();
     macrosGuard.invalidate();
+    conflictsGuard.invalidate();
     extensionsGuard.invalidate();
     contributionsGuard.invalidate();
     luauFollowed = { key: '', ran: false };
@@ -4689,8 +4731,13 @@ export const useAppStore = create<AppState>((set, get) => ({
           if (!editorMutatedDuringSplitRead && get().splitPageId === currentSplitId) {
             set({ splitPage });
           }
-        } catch {
-          if (epoch.isCurrent() && get().splitPageId === currentSplitId) {
+        } catch (err) {
+          // (A locked shell reads no page: that one is there after the unlock.)
+          if (
+            epoch.isCurrent() &&
+            get().splitPageId === currentSplitId &&
+            normalizeRpcError(err).code !== 'locked'
+          ) {
             set({ splitPageId: null, splitPage: null });
           }
         }
@@ -4706,24 +4753,29 @@ export const useAppStore = create<AppState>((set, get) => ({
     };
 
     const runLoop = async (): Promise<void> => {
-      try {
-        await executePass();
-      } finally {
-        while (coreRefreshQueued && epoch.isCurrent()) {
-          coreRefreshQueued = false;
-          const resolveQueued = coreRefreshQueuedResolve;
-          coreRefreshQueuedPromise = null;
-          coreRefreshQueuedResolve = null;
-          try {
-            await executePass();
-          } finally {
-            resolveQueued?.();
-          }
+      // A pass that fails (a locked shell refuses it) ends neither the passes that wait behind it
+      // nor the loop's own end: left "in flight", it would make every later refresh wait for good.
+      const errors: unknown[] = [];
+      const pass = async (): Promise<void> => {
+        try {
+          await executePass();
+        } catch (err) {
+          errors.push(err);
         }
-        if (epoch.isCurrent()) {
-          coreRefreshInFlight = null;
-        }
+      };
+      await pass();
+      while (coreRefreshQueued && epoch.isCurrent()) {
+        coreRefreshQueued = false;
+        const resolveQueued = coreRefreshQueuedResolve;
+        coreRefreshQueuedPromise = null;
+        coreRefreshQueuedResolve = null;
+        await pass();
+        resolveQueued?.();
       }
+      if (epoch.isCurrent()) {
+        coreRefreshInFlight = null;
+      }
+      if (errors.length > 0) throw errors[0];
     };
 
     const loopPromise = runLoop();
@@ -8291,7 +8343,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   loadConflicts: async () => {
     const { client } = get();
     if (!client) return;
+    const ticket = conflictsGuard.begin();
     const res = await client.call('conflicts.list', {});
+    if (!ticket.isCurrent()) return;
     set((state) => ({
       conflicts: res.conflicts,
       ...(res.conflicts.length === 0
@@ -8309,14 +8363,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       choice,
       ...(mergedContent !== undefined ? { mergedContent } : {}),
     });
+    const ticket = conflictsGuard.begin();
     const [list, rawStatus] = await Promise.all([
       client.call('conflicts.list', {}),
       client.call('sync.status', {}),
     ]);
     const normalizedStatus = normalizeSyncStatus(rawStatus, list.conflicts.length);
     set((state) => ({
-      conflicts: list.conflicts,
-      syncStatus: normalizedStatus,
+      ...(ticket.isCurrent() ? { conflicts: list.conflicts, syncStatus: normalizedStatus } : {}),
       ...(state.splitPageId === conflictId ? { splitPageId: null, splitPage: null } : {}),
       stackedPages: state.stackedPages.filter((card) => card.id !== conflictId),
       historyBack: state.historyBack.filter(
@@ -8864,18 +8918,39 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().openDocsVault({ toggle: true });
   },
 
+  // A replace, its preview and its undo are of the notebook they were asked for: the shell answers
+  // for the one that is open when the call arrives, so none is sent, and no answer is passed on,
+  // once another was opened (which can happen while the open editors are saved).
   previewReplace: async (params) => {
-    const { client } = get();
-    if (!client) return { totalMatches: 0, files: [] };
-    return client.call('replace.preview', params);
+    const { client, vaultPath: expectedVaultPath } = get();
+    const nothing = { totalMatches: 0, files: [] };
+    if (!client) return nothing;
+    await saveOpenEditors();
+    if (get().vaultPath !== expectedVaultPath) return nothing;
+    const res = await client.call('replace.preview', params);
+    return get().vaultPath === expectedVaultPath ? res : nothing;
   },
 
   applyReplace: async (params) => {
-    const { client } = get();
+    const { client, vaultPath: expectedVaultPath } = get();
     if (!client) return null;
+    await saveOpenEditors();
+    if (get().vaultPath !== expectedVaultPath) return null;
     const res = await client.call('replace.apply', params);
+    if (get().vaultPath !== expectedVaultPath) return null;
     await get().refreshCoreData();
-    return res;
+    return get().vaultPath === expectedVaultPath ? res : null;
+  },
+
+  undoReplace: async (token) => {
+    const { client, vaultPath: expectedVaultPath } = get();
+    if (!client) return null;
+    await saveOpenEditors();
+    if (get().vaultPath !== expectedVaultPath) return null;
+    const res = await client.call('replace.undo', { token });
+    if (get().vaultPath !== expectedVaultPath) return null;
+    await get().refreshCoreData();
+    return get().vaultPath === expectedVaultPath ? res : null;
   },
 
   loadAttachments: async (kind, query) => {
@@ -8973,7 +9048,19 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
     }
     // Locked since the start: nothing of the notebook has been loaded yet (`bootstrap`).
-    if (res.unlocked && !get().ready) void get().bootstrap();
+    // Else the page shows the notebook as it was when the app was locked.
+    if (res.unlocked) {
+      if (!get().ready) void get().bootstrap();
+      else {
+        get()
+          .refreshCoreData()
+          .catch((err: unknown) => {
+            const reason = normalizeRpcError(err).message;
+            void diagLogEvent('app', 'warning', `the notebook was not read after the unlock: ${reason}`);
+          });
+        void followConflicts(get);
+      }
+    }
     return res;
   },
 

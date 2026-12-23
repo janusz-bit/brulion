@@ -667,7 +667,14 @@ input[type='radio'] {
   display: flex;
   flex-direction: column;
   gap: var(--brulion-space-2);
+  /* The same gutter on both sides: a long message wraps instead of touching the left edge. */
+  max-width: calc(100vw - 2 * var(--brulion-space-4));
   pointer-events: none;
+}
+
+.b-toast > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .b-toast {

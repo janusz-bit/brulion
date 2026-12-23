@@ -197,7 +197,8 @@ export function translate(
   let text: string = dict?.[key] ?? dictionaryFor('pl')?.[key] ?? key;
   if (params) {
     for (const [paramKey, value] of Object.entries(params)) {
-      text = text.replaceAll(`{${paramKey}}`, String(value));
+      // (A function: `$&` and `$$` in the value are the user's text, no pattern.)
+      text = text.replaceAll(`{${paramKey}}`, () => String(value));
     }
   }
   return text;

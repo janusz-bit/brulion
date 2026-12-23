@@ -62,6 +62,24 @@ export function ConflictResolverModal() {
     return conflicts.find((c) => c.id === selectedId) ?? conflicts[0] ?? null;
   }, [conflicts, selectedId]);
 
+  // The list is read again while the window is open (a sync writes another copy): the conflict
+  // looked at stays the one the buttons decide on, wherever the new one is sorted.
+  const activeId = activeConflict?.id ?? null;
+  useEffect(() => {
+    if (open && activeId !== null && selectedId !== activeId) setSelectedId(activeId);
+  }, [open, activeId, selectedId]);
+
+  // Choices are made per numbered part of these two texts: with other texts they are void.
+  const versionsKey = activeConflict
+    ? JSON.stringify([activeConflict.id, activeConflict.localContent, activeConflict.remoteContent])
+    : '';
+  const [choicesKey, setChoicesKey] = useState(versionsKey);
+  if (choicesKey !== versionsKey) {
+    setChoicesKey(versionsKey);
+    setSelections({});
+    setFocusConflictIdx(null);
+  }
+
   const activeHunks = useMemo(() => activeConflict?.hunks ?? [], [activeConflict]);
   const conflictHunkCount = useMemo(
     () => activeHunks.filter((h) => h.kind === 'conflict').length,
