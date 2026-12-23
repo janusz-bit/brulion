@@ -611,6 +611,380 @@ fn no_file_of_habits_and_an_empty_one_are_an_empty_store() {
     }
 }
 
+// ---- The habits and the journal together ---------------------------------------------------------
+//
+// A day set in the Habits view is a check in the day's note and a marked copy in the file
+// (docs/SYNTAX.md "Habits"): when the file cannot take the day, no note gets it either.
+
+const TODAY: &str = "/vault/journals/2026-12-07.md";
+const PASSWORD: &str = "zażółć-gęślą-12";
+
+/// [`notebook`] with the notes of three days, and the app on it.
+fn with_journal(fs: &MemFs) -> AppShell {
+    fs.mkdir_p("/vault/journals");
+    for (day, text) in [
+        ("05", "- [x] Medytacja #nawyk\n"),
+        ("06", "- zwykły dzień\n"),
+        ("07", "- wpis\n- [ ] Medytacja #nawyk\n"),
+    ] {
+        let path = format!("/vault/journals/2026-12-{day}.md");
+        assert!(fs.write_file(&path, text.as_bytes(), None), "{path}");
+    }
+    open(fs)
+}
+
+/// The notes of the days, with what they hold.
+fn journal(fs: &MemFs) -> Vec<(String, String)> {
+    let mut names = fs.read_dir("/vault/journals").unwrap();
+    names.sort();
+    let text = |name: &str| {
+        let bytes = fs.file(&format!("/vault/journals/{name}")).unwrap();
+        String::from_utf8(bytes).unwrap()
+    };
+    names
+        .into_iter()
+        .map(|name| (name.clone(), text(&name)))
+        .collect()
+}
+
+fn id_of(shell: &mut AppShell, name: &str) -> String {
+    let summary: HabitsSummaryResult = call(shell, "habits.summary", json!({}));
+    let habit = summary.habits.into_iter().find(|h| h.name == name);
+    habit.unwrap_or_else(|| panic!("no habit {name}")).id
+}
+
+fn stored_habit(fs: &MemFs, name: &str) -> Value {
+    let file = json_of(fs, HABITS);
+    let habit = file["habits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["name"] == name);
+    habit
+        .unwrap_or_else(|| panic!("no {name} in {file}"))
+        .clone()
+}
+
+fn encrypt(shell: &mut AppShell, day: &str) -> Result<Value, RpcError> {
+    let params = json!({ "pageId": format!("journals/{day}.md"), "password": PASSWORD });
+    shell.handle_rpc("encryption.encryptNote", params)
+}
+
+#[test]
+fn a_tick_that_a_damaged_file_cannot_take_goes_into_no_note() {
+    let fs = notebook();
+    let mut shell = with_journal(&fs);
+    let id = id_of(&mut shell, "Medytacja");
+    let whole = json!({ "habits": [
+        { "id": &id, "name": "Medytacja", "completedDates": ["2026-12-01"] },
+    ] })
+    .to_string();
+    let notes = journal(&fs);
+    shell.drain_events();
+
+    let refused_everywhere = |shell: &mut AppShell, what: &str| {
+        for (method, params) in [
+            // Today's note has an open check, the 6th has a note without one, the 4th has none.
+            ("habits.toggle", json!({ "habitId": &id })),
+            (
+                "habits.toggle",
+                json!({ "habitId": &id, "date": "2026-12-06" }),
+            ),
+            (
+                "habits.log",
+                json!({ "habitId": &id, "date": "2026-12-04", "state": "done" }),
+            ),
+            ("habits.log", json!({ "habitId": &id, "state": "skipped" })),
+            ("habits.log", json!({ "habitId": &id, "value": 2 })),
+            // And the one of the 5th is done.
+            (
+                "habits.log",
+                json!({ "habitId": &id, "date": "2026-12-05", "state": "clear" }),
+            ),
+        ] {
+            let refused = fails(shell, method, params.clone());
+            assert_eq!(
+                refused.code, "store_unreadable",
+                "{what}, {method} {params}"
+            );
+            assert_eq!(journal(&fs), notes, "{what}, {method} {params}");
+        }
+        assert_eq!(shell.drain_events(), [], "{what}");
+    };
+    for (what, bytes) in damaged(whole.as_bytes(), "habits") {
+        fs.write_file(HABITS, &bytes, None);
+        refused_everywhere(&mut shell, what);
+        assert_eq!(fs.file(HABITS), Some(bytes), "{what}: the bytes stay");
+    }
+    fs.write_file(HABITS, whole.as_bytes(), None);
+    fs.set_permissions(HABITS, false, true, false);
+    refused_everywhere(&mut shell, "no permission");
+    fs.set_permissions(HABITS, true, true, false);
+    assert_eq!(fs.file(HABITS).as_deref(), Some(whole.as_bytes()));
+
+    // The file can be read: the same tick is in both.
+    let _: HabitsToggleResult = call(&mut shell, "habits.toggle", json!({ "habitId": &id }));
+    let note = String::from_utf8(fs.file(TODAY).unwrap()).unwrap();
+    assert_eq!(note, "- wpis\n- [x] Medytacja #nawyk ✅ 2026-12-07\n");
+    let habit = stored_habit(&fs, "Medytacja");
+    assert_eq!(
+        habit["completedDates"],
+        json!(["2026-12-01", "2026-12-05", "2026-12-07"])
+    );
+    assert_eq!(habit["journalDates"], json!({ "2026-12": "05 07" }));
+}
+
+/// Encrypted, the note shows its checks to nobody: the file must have its days before that.
+#[test]
+fn a_day_with_ticks_is_not_encrypted_while_the_file_is_damaged() {
+    let fs = notebook();
+    let mut shell = with_journal(&fs);
+    let notes = journal(&fs);
+    for (what, bytes) in damaged(br#"{ "habits": [], "deletedIds": [] }"#, "habits") {
+        fs.write_file(HABITS, &bytes, None);
+        let refused = encrypt(&mut shell, "2026-12-05").unwrap_err();
+        assert_eq!(refused.code, "store_unreadable", "{what}");
+        assert!(
+            refused.message.contains("habits.json"),
+            "{}",
+            refused.message
+        );
+        assert_eq!(journal(&fs), notes, "{what}: the note stays as it is");
+        assert_eq!(fs.file(HABITS), Some(bytes), "{what}: the bytes stay");
+    }
+
+    // A note with no tick to lose is encrypted all the same, and the file is left alone.
+    let damaged = fs.file(HABITS);
+    encrypt(&mut shell, "2026-12-07").unwrap();
+    assert_eq!(fs.file(TODAY), None);
+    assert!(fs.file("/vault/journals/2026-12-07.mdenc").is_some());
+    assert_eq!(fs.file(HABITS), damaged);
+
+    // With the file out of the way the day goes into a new one, and then the note is encrypted.
+    fs.remove_file(HABITS);
+    encrypt(&mut shell, "2026-12-05").unwrap();
+    assert_eq!(fs.file("/vault/journals/2026-12-05.md"), None);
+    assert_eq!(ticks(&mut shell, "Medytacja"), ["2026-12-05"]);
+    let habit = stored_habit(&fs, "Medytacja");
+    assert_eq!(habit["journalDates"], json!({ "2026-12": "05" }));
+}
+
+#[test]
+fn a_sync_beside_a_tick_or_an_encryption_costs_neither() {
+    let running = |ticks: &[&str]| {
+        json!({ "habits": [
+            { "id": "hab-1", "name": "Bieganie", "completedDates": ticks },
+        ] })
+    };
+    // Once the file is read again, and what the sync brought is in it with the day.
+    let fs = notebook();
+    drop(with_journal(&fs));
+    let meanwhile = Meanwhile::new(&fs);
+    let mut shell = start(meanwhile.clone());
+    let id = id_of(&mut shell, "Medytacja");
+    meanwhile.sync_before_writes(HABITS, vec![running(&["2026-12-02"])]);
+    let _: HabitsToggleResult = call(&mut shell, "habits.toggle", json!({ "habitId": &id }));
+    let note = String::from_utf8(fs.file(TODAY).unwrap()).unwrap();
+    assert_eq!(note, "- wpis\n- [x] Medytacja #nawyk ✅ 2026-12-07\n");
+    assert_eq!(ticks(&mut shell, "Bieganie"), ["2026-12-02"]);
+
+    fs.write_file(
+        "/vault/journals/2026-12-08.md",
+        "- [x] Bieganie #nawyk\n".as_bytes(),
+        None,
+    );
+    let mut shell = start(meanwhile.clone());
+    meanwhile.sync_before_writes(HABITS, vec![running(&["2026-12-02", "2026-12-03"])]);
+    encrypt(&mut shell, "2026-12-08").unwrap();
+    assert_eq!(
+        ticks(&mut shell, "Bieganie"),
+        ["2026-12-02", "2026-12-03", "2026-12-08"]
+    );
+
+    // A file that keeps changing takes no day: the notes stay as they are.
+    let notes = journal(&fs);
+    let last = running(&["2026-12-04"]);
+    let changing = || vec![running(&["2026-12-01"]), last.clone()];
+    for (method, params) in [
+        ("habits.toggle", json!({ "habitId": &id })),
+        (
+            "encryption.encryptNote",
+            json!({ "pageId": "journals/2026-12-05.md", "password": PASSWORD }),
+        ),
+    ] {
+        meanwhile.sync_before_writes(HABITS, changing());
+        let refused = fails(&mut shell, method, params);
+        assert_eq!(refused.code, "store_changed", "{method}");
+        assert_eq!(journal(&fs), notes, "{method}");
+        assert_eq!(json_of(&fs, HABITS), last, "{method}");
+    }
+}
+
+/// The file is written before the note: when the note cannot be, the file is as it was.
+#[test]
+fn a_tick_the_note_cannot_take_leaves_the_file_as_it_was() {
+    // By hand, on one line, with what a newer Brulion wrote.
+    let by_hand = "{\"habits\":[{\"name\":\"Medytacja\",\"colour\":\"żółty\",\"id\":\"hab-1\",\
+                   \"completedDates\":[\"2026-12-06\",20261201]}],\"schemaVersion\":7}\n";
+    let refuse_the_note = |fs: &MemFs, meanwhile: Option<Arc<dyn Fn() + Send + Sync>>| {
+        fs.refuse_replaces(Some("2026-12-07.md"), 100, false, "dysk pełny", meanwhile);
+    };
+    let tick = |shell: &mut AppShell, fs: &MemFs| {
+        let id = id_of(shell, "Medytacja");
+        let refused = fails(shell, "habits.toggle", json!({ "habitId": id }));
+        assert_eq!(refused.code, "io_error");
+        fs.refuse_replaces(None, 0, false, "", None);
+        id
+    };
+
+    let fs = notebook();
+    let mut shell = with_journal(&fs);
+    let notes = journal(&fs);
+    fs.write_file(HABITS, by_hand.as_bytes(), None);
+    refuse_the_note(&fs, None);
+    let id = tick(&mut shell, &fs);
+    assert_eq!(fs.file(HABITS).as_deref(), Some(by_hand.as_bytes()));
+    assert_eq!(journal(&fs), notes);
+    // Nothing is in the way of the next one.
+    let _: HabitsToggleResult = call(&mut shell, "habits.toggle", json!({ "habitId": id }));
+    assert_eq!(
+        ticks(&mut shell, "Medytacja"),
+        ["2026-12-05", "2026-12-06", "2026-12-07"]
+    );
+
+    // There was no file: there is none.
+    let fs = notebook();
+    let mut shell = with_journal(&fs);
+    refuse_the_note(&fs, None);
+    tick(&mut shell, &fs);
+    assert_eq!(fs.file(HABITS), None);
+
+    // The file is a link into another folder.
+    let fs = notebook();
+    let mut shell = with_journal(&fs);
+    fs.mkdir_p("/dom");
+    fs.write_file("/dom/habits.json", by_hand.as_bytes(), None);
+    assert!(fs.symlink("/dom/habits.json", HABITS));
+    refuse_the_note(&fs, None);
+    tick(&mut shell, &fs);
+    let there = fs.read(HABITS, 1 << 20).unwrap();
+    assert_eq!(there.as_deref(), Some(by_hand.as_bytes()));
+
+    // A sync brings a file of its own right then: it stays.
+    let fs = notebook();
+    let mut shell = with_journal(&fs);
+    fs.write_file(HABITS, by_hand.as_bytes(), None);
+    let brought = json!({ "habits": [
+        { "id": "hab-2", "name": "Z telefonu", "completedDates": ["2026-12-03"] },
+    ] })
+    .to_string();
+    let sync = {
+        let (fs, brought) = (fs.clone(), brought.clone());
+        move || {
+            fs.write_file(HABITS, brought.as_bytes(), None);
+        }
+    };
+    refuse_the_note(&fs, Some(Arc::new(sync)));
+    tick(&mut shell, &fs);
+    assert_eq!(fs.file(HABITS).as_deref(), Some(brought.as_bytes()));
+}
+
+/// The checks in the notes change a habit's days in the file with every tick, also of another
+/// habit: nobody changed there what a newer Brulion wrote beside them.
+#[test]
+fn what_is_not_understood_among_the_days_stays_when_the_notes_bring_others() {
+    let fs = notebook();
+    let stored = json!({ "habits": [
+        {
+            "id": "hab-1", "name": "Pełnia", "colour": "żółty",
+            "completedDates": ["2026-12-01", 20_261_202],
+            "skippedDates": [{ "day": "2026-12-03" }],
+            "journalDates": { "2026-11": "30", "2026-W49": [1, 2] },
+        },
+        { "id": "hab-2", "name": "Bieganie" },
+        { "id": "hab-3", "name": "Nów", "journalDates": "05-06" },
+    ] });
+    fs.write_file(HABITS, stored.to_string().as_bytes(), None);
+    fs.mkdir_p("/vault/journals");
+    for (day, text) in [
+        ("05", "- [x] Pełnia #nawyk\n"),
+        ("06", "- [-] Pełnia #nawyk\n"),
+    ] {
+        let path = format!("/vault/journals/2026-12-{day}.md");
+        fs.write_file(&path, text.as_bytes(), None);
+    }
+    let mut shell = open(&fs);
+    let tick = json!({ "habitId": "hab-2" });
+    let _: HabitsToggleResult = call(&mut shell, "habits.toggle", tick.clone());
+
+    let habit = stored_habit(&fs, "Pełnia");
+    assert_eq!(habit["colour"], "żółty");
+    assert_eq!(
+        habit["completedDates"],
+        json!(["2026-12-01", "2026-12-05", 20_261_202])
+    );
+    assert_eq!(
+        habit["skippedDates"],
+        json!(["2026-12-06", { "day": "2026-12-03" }])
+    );
+    let marks = json!({ "2026-11": "30", "2026-12": "05 06", "2026-W49": [1, 2] });
+    assert_eq!(habit["journalDates"], marks);
+    assert_eq!(stored_habit(&fs, "Nów")["journalDates"], "05-06");
+
+    // A check opened again takes its day alone with it.
+    fs.write_file(
+        "/vault/journals/2026-12-05.md",
+        "- [ ] Pełnia #nawyk\n".as_bytes(),
+        None,
+    );
+    let mut shell = open(&fs);
+    let _: HabitsToggleResult = call(&mut shell, "habits.toggle", tick);
+    let habit = stored_habit(&fs, "Pełnia");
+    assert_eq!(habit["completedDates"], json!(["2026-12-01", 20_261_202]));
+    let marks = json!({ "2026-11": "30", "2026-12": "06", "2026-W49": [1, 2] });
+    assert_eq!(habit["journalDates"], marks);
+
+    // Marks of checks under the old name say nothing of a habit that is renamed.
+    let new = json!({ "habitId": "hab-3", "name": "Nowy księżyc" });
+    let _: HabitsToggleResult = call(&mut shell, "habits.update", new);
+    let renamed = stored_habit(&fs, "Nowy księżyc");
+    assert_eq!(renamed.get("journalDates"), None);
+}
+
+/// A locked app says nothing of the file, and neither a note nor the file is written.
+#[test]
+fn a_locked_app_refuses_the_habits_whatever_the_file_holds() {
+    let fs = notebook();
+    let mut shell = with_journal(&fs);
+    let id = id_of(&mut shell, "Medytacja");
+    let _: LockStatus = call(
+        &mut shell,
+        "lock.configure",
+        json!({ "newPassphrase": "4829" }),
+    );
+    shell.handle_rpc("lock.lock", json!({})).unwrap();
+    let notes = journal(&fs);
+    for bytes in [&br#"{ "habits": ["#[..], &br#"{ "habits": [] }"#[..]] {
+        fs.write_file(HABITS, bytes, None);
+        for (method, params) in [
+            ("habits.summary", json!({})),
+            ("habits.toggle", json!({ "habitId": &id })),
+            ("habits.log", json!({ "habitId": &id, "state": "done" })),
+            ("habits.create", json!({ "name": "Spacer" })),
+            ("habits.update", json!({ "habitId": &id, "name": "Joga" })),
+            ("habits.delete", json!({ "habitId": &id })),
+            (
+                "encryption.encryptNote",
+                json!({ "pageId": "journals/2026-12-05.md", "password": PASSWORD }),
+            ),
+        ] {
+            assert_eq!(fails(&mut shell, method, params).code, "locked", "{method}");
+        }
+        assert_eq!(fs.file(HABITS).as_deref(), Some(bytes));
+        assert_eq!(journal(&fs), notes);
+    }
+}
+
 // ---- Macros -------------------------------------------------------------------------------------
 
 fn save_macro(shell: &mut AppShell, name: &str) -> MacrosSaveResult {
