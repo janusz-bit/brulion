@@ -2534,6 +2534,11 @@ export interface GymSummaryResult {
   plans: GymPlanDto[];
   progress: GymExerciseProgressDto[];
   recentWorkouts: GymWorkoutDto[];
+  /**
+   * The gym's rest time between sets (the extension's `rest` setting): what a workout or a
+   * plan without a `rest::` of its own rests.
+   */
+  restSeconds: number;
   today: string;
   todayWorkouts: GymWorkoutDto[];
   unit: GymUnit;
@@ -4311,13 +4316,41 @@ export interface TaskCounts {
   today: number;
 }
 
+/** One `⛔ id` of a task and the task it waits for. */
+export interface TaskDependencyRef {
+  id: string;
+  state: TaskDependencyState;
+  /** Its `TaskItem::id`, to select or open it. */
+  taskId?: string;
+  /**
+   * The text of the task shown for the id (the first other open one, else the first other
+   * one), as the note writes it. Absent for a missing id.
+   */
+  text?: string;
+}
+
+/** How one `⛔ id` of a task stands. */
+export type TaskDependencyState = 'open' | 'closed' | 'missing';
+
 export type TaskFilter = 'all' | 'overdue' | 'today' | 'reminder' | 'done';
 
 export type TaskGroupBy = 'date' | 'page' | 'priority' | 'tag';
 
 export interface TaskItem {
+  /** Open, and waiting for a task that is not done or cancelled. */
+  blocked?: boolean;
+  /** How many open tasks wait for this one (absent when none). */
+  blockingCount?: number;
   clockRunning?: boolean;
   clockedSeconds?: number;
+  /** On a cycle of `⛔` ids through tasks that are not done or cancelled. */
+  dependencyCycle?: boolean;
+  /** The task's `🆔` (docs/SYNTAX.md "Dependencies"), when it has one. */
+  dependencyId?: string;
+  /** Open, and waiting for an id no task carries. */
+  dependencyMissing?: boolean;
+  /** The tasks it waits for, one per `⛔ id`, in the order written. */
+  dependsOn?: TaskDependencyRef[];
   done: boolean;
   dueDate?: string;
   dueLabel?: string;

@@ -74,7 +74,7 @@ A task can wait for another one — written as in the Obsidian Tasks plugin: the
 - [ ] Build the walls ⛔ fund01 📅 2026-11-20
 ```
 
-A task is **blocked** as long as any of the tasks it waits for (in any note) is neither done nor cancelled. In a note, in query results and in the Tasks view the `⛔` marker shows the text of the task being waited for — in red until it is done; a click opens that task. An id that no task has blocks nothing (the marker gets a question mark, the Tasks view says “Missing dependency”); tasks waiting for each other are marked “Dependency cycle”. The next occurrence of a recurring task doesn't take over its id: completing the task releases what was waiting for it.
+A task is **blocked** as long as any of the tasks it waits for (in any note) is neither done nor cancelled. In a note, in query results and in the Tasks view the `⛔` marker shows the text of the task being waited for — in red until it is done; a click selects that task in the list (or opens its note when the list does not show it). In the Tasks view a task that is done or cancelled is never blocked and flags no problem. An id that no task has blocks nothing (the marker gets a question mark, the Tasks view says “Missing dependency”); tasks waiting for each other are marked “Dependency cycle”. The next occurrence of a recurring task doesn't take over its id: completing the task releases what was waiting for it.
 
 You add a dependency without typing markers: in the task's status menu (right click or long press on the checkbox) choose **Add dependency…** and find the task this one should wait for. Brulion gives it an id by itself (six characters) and writes the markers in Obsidian Tasks order. The same is in the command palette (**Ctrl+K**: “Add task dependency…”).
 

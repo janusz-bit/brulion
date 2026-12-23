@@ -1,9 +1,11 @@
 // The Tasks view in the default window (1200×800; 1024 px wide on the displays of CI's macOS and
 // Windows runners) with the page tree and the inspector open, and a task's dependencies
 // (web/src/views/TasksView.tsx, useTaskDependencies.ts, docs/TAURI.md "Desktop end-to-end tests"):
-// - the centre column is 360–540 px wide, so the selected task's detail card goes below the list (a
-//   container query of the workspace, not the window's width): the list keeps its width and a row's
-//   text and its actions never overlap;
+// - the centre column is 360–540 px wide, so the selected task's detail card cannot stand beside the
+//   list (a container query of the workspace, not the window's width): it docks to the bottom of the
+//   window over the end of the list, as wide as the column — tasks-card-and-dialog-layout.test.mjs
+//   checks that it is in the window after a click anywhere in a long list —, the list keeps its
+//   width and a row's text and its actions never overlap;
 // - the status menu's "Dependencies…" shows how many tasks block the task and opens
 //   TaskDependencyDialog on it, in place; adding and removing a blocker is written into the task's
 //   line (`🆔` / `⛔`), and closing the dialog gives the focus back to the task's checkbox.
@@ -62,7 +64,7 @@ const subjectCheckbox = async (app) => {
   return checkbox;
 };
 
-test('the default window with the tree and the inspector open: the detail card goes below the list and no row overlaps its own actions', async () => {
+test('the default window with the tree and the inspector open: the detail card docks over the end of the list, in the window, and no row overlaps its own actions', async () => {
   const app = await session.app();
   const { window: win } = await app.state();
   // 1200 px, or the whole display where that is narrower.
@@ -106,9 +108,10 @@ test('the default window with the tree and the inspector open: the detail card g
     assert.ok(text.geometry.width >= 150, `the text of ${id} is ${text.geometry.width} px wide`);
   }
 
-  // One column: the card is below every row of the list, and as wide as the list.
-  const lowestRow = Math.max(...texts.map((item) => box(item).bottom));
-  assert.ok(card.geometry.y >= lowestRow, `the card (y ${card.geometry.y}) is below the list (${lowestRow})`);
+  // One column, the card docked: in the window and as wide as the column, so the list keeps all
+  // its width (the rows above did not narrow).
+  assert.equal(card.onScreen, true, `the card ${JSON.stringify(card.geometry)} is in the window`);
+  assert.ok(card.geometry.y >= 0 && card.geometry.y + card.geometry.height <= win.height + 1, JSON.stringify(card.geometry));
   assert.ok(
     Math.abs(card.geometry.width - host.geometry.width) <= 1 && Math.abs(card.geometry.x - host.geometry.x) <= 1,
     `the card (${JSON.stringify(card.geometry)}) takes the whole column (${JSON.stringify(host.geometry)})`,

@@ -1745,6 +1745,53 @@ pub struct TaskItem {
     pub clocked_seconds: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clock_running: Option<bool>,
+    /// The task's `🆔` (docs/SYNTAX.md "Dependencies"), when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dependency_id: Option<String>,
+    /// The tasks it waits for, one per `⛔ id`, in the order written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub depends_on: Vec<TaskDependencyRef>,
+    /// Open, and waiting for a task that is not done or cancelled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<bool>,
+    /// How many open tasks wait for this one (absent when none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocking_count: Option<usize>,
+    /// Open, and waiting for an id no task carries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dependency_missing: Option<bool>,
+    /// On a cycle of `⛔` ids through tasks that are not done or cancelled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dependency_cycle: Option<bool>,
+}
+
+/// How one `⛔ id` of a task stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum TaskDependencyState {
+    /// A task carrying the `🆔` is not done or cancelled: it blocks.
+    Open,
+    /// The tasks carrying it are done or cancelled.
+    Closed,
+    /// No task carries the `🆔`.
+    Missing,
+}
+
+/// One `⛔ id` of a task and the task it waits for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct TaskDependencyRef {
+    pub id: String,
+    pub state: TaskDependencyState,
+    /// The text of the task shown for the id (the first other open one, else the first other
+    /// one), as the note writes it. Absent for a missing id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// Its `TaskItem::id`, to select or open it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -6564,6 +6611,9 @@ pub struct GymSummaryParams {
 pub struct GymSummaryResult {
     pub today: String,
     pub unit: GymUnit,
+    /// The gym's rest time between sets (the extension's `rest` setting): what a workout or a
+    /// plan without a `rest::` of its own rests.
+    pub rest_seconds: u32,
     pub today_workouts: Vec<GymWorkoutDto>,
     pub recent_workouts: Vec<GymWorkoutDto>,
     pub plans: Vec<GymPlanDto>,
