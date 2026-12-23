@@ -79,8 +79,9 @@ test('a cut off drawing opened from a note is named, and neither a stroke nor it
   await app.click({ objectName: 'drawing-discard-btn' });
   await wait(app, 'its own name: the board closed', { objectName: 'drawing-board-modal', gone: true });
 
-  // Low windows, a phone's width as on a CI Mac and a wide one: the message leaves room to draw.
-  for (const [size, phone] of [['412x656', true], ['1024x420', false]]) {
+  // Low windows, a phone's width as on a CI Mac and a wide one, also with a Mac's title bar taken
+  // from its height: the message leaves room to draw.
+  for (const [size, phone] of [['412x656', true], ['1024x420', false], ['1024x392', false]]) {
     app = await session.restart(['--size', size]);
     if (phone) await wait(app, `${size}: the phone's shell`, { objectName: 'mobile-pill' });
     await openFromNote(app, size);
