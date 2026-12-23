@@ -2,8 +2,9 @@ import { Edit2, ListFilter, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Badge, Button, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { VaultPropertySummaryDto } from '@/rpc';
+import { rpcConflictOf, type VaultPropertySummaryDto } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { mergeSourceDraft } from '@/views/PageView';
 import {
   FrontmatterEditor,
   PropertiesFrontmatterToggle,
@@ -17,16 +18,51 @@ export interface PropertiesModalProps {
   onClose: () => void;
 }
 
+/** Saves a note with its new front matter; one changed meanwhile keeps both changes. */
+export function useApplyFrontmatter(): (
+  pageId: string,
+  next: string,
+  base: string,
+) => Promise<void> {
+  const { t } = useI18n();
+  const savePageContent = useAppStore((s) => s.savePageContent);
+  const pushToast = useAppStore((s) => s.pushToast);
+  return async (pageId, next, base) => {
+    try {
+      await savePageContent(pageId, next, undefined, { baseContent: base });
+    } catch (err) {
+      const conflict = rpcConflictOf(err);
+      if (!conflict) throw err;
+      const merged = mergeSourceDraft(base, next, conflict.currentContent);
+      // The note has all of it already: there is nothing to write and nothing to say.
+      const lines = (text: string) => text.replaceAll('\r\n', '\n');
+      if (lines(merged.text) === lines(conflict.currentContent)) return;
+      await savePageContent(pageId, merged.text, undefined, {
+        baseContent: conflict.currentContent,
+      });
+      pushToast({
+        id: 'source-draft-merged',
+        message: t(merged.keptBoth ? 'sourceDraftKeptBesideToast' : 'sourceDraftMergedToast'),
+        tone: merged.keptBoth ? 'warning' : undefined,
+        durationMs: merged.keptBoth ? 0 : undefined,
+      });
+    }
+  };
+}
+
 export function PropertiesModal({ open, onClose }: PropertiesModalProps) {
   const { t } = useI18n();
   const client = useAppStore((s) => s.client);
   const openPage = useAppStore((s) => s.openPage);
-  const activePage = useAppStore((s) => s.activePage);
+  // A locked note shows nothing of its front matter, and the editors go with what is typed in them.
+  const activePage = useAppStore((s) =>
+    s.activePage?.encrypted && !s.activePage.unlocked ? null : s.activePage,
+  );
   const tags = useAppStore((s) => s.tags);
   const tree = useAppStore((s) => s.tree);
   const setPageProperty = useAppStore((s) => s.setPageProperty);
   const deletePageProperty = useAppStore((s) => s.deletePageProperty);
-  const savePageContent = useAppStore((s) => s.savePageContent);
+  const applyFrontmatter = useApplyFrontmatter();
   const refreshCoreData = useAppStore((s) => s.refreshCoreData);
   const pushToast = useAppStore((s) => s.pushToast);
 
@@ -140,9 +176,11 @@ export function PropertiesModal({ open, onClose }: PropertiesModalProps) {
 
         {activePage && displayMode === 'frontmatter' ? (
           <FrontmatterEditor
+            key={activePage.id}
+            pageId={activePage.id}
             content={activePage.content}
-            onApplyContent={async (nextContent) => {
-              await savePageContent(activePage.id, nextContent, activePage.title);
+            onApplyContent={async (nextContent, baseContent) => {
+              await applyFrontmatter(activePage.id, nextContent, baseContent);
               await refresh();
             }}
           />
@@ -150,11 +188,14 @@ export function PropertiesModal({ open, onClose }: PropertiesModalProps) {
           <div className="tp-list">
             {activePage.properties.map((prop) => (
               <TypedPropertyRow
-                key={prop.key}
+                key={`${activePage.id}:${prop.key}`}
                 property={prop}
+                pageId={activePage.id}
                 vaultTags={tags}
                 vaultPages={allVaultPages}
-                onSave={(k, val, kind) => setPageProperty(activePage.id, k, val, kind)}
+                onSave={(k, val, kind, baseValue) =>
+                  setPageProperty(activePage.id, k, val, kind, { baseValue })
+                }
                 onDelete={(k) => deletePageProperty(activePage.id, k)}
               />
             ))}

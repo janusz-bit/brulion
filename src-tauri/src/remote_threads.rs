@@ -3099,9 +3099,10 @@ struct KeptPicture {
     prompt: AcpPromptPicture,
 }
 
-/// The address of a file of the notebook for an agent that takes no pictures ("" where the
-/// notebook is no folder of this computer's files: Android's document trees).
-fn notebook_file_uri(vault_root: Option<&str>, path: &str) -> String {
+/// The address of a file of the notebook (or of a thread's project: `root` is its folder) for an
+/// agent that is sent a link to it ("" where the root is no folder of this computer's files:
+/// Android's document trees).
+pub(crate) fn notebook_file_uri(vault_root: Option<&str>, path: &str) -> String {
     let Some(root) = vault_root.map(str::trim).filter(|r| !r.is_empty()) else {
         return String::new();
     };

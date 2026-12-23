@@ -1650,6 +1650,7 @@ export function GraphView() {
                       <Chip
                         key={tag}
                         kind="tag"
+                        ariaPressed={selectedTag === tag}
                         onClick={() => setSelectedTag((prev) => (prev === tag ? '' : tag))}
                       >
                         #{tag}

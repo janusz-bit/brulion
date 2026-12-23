@@ -920,6 +920,8 @@ export interface ExtensionRuntimeDto {
   commands: ExtensionCommandRefDto[];
   views: ExtensionViewRefDto[];
   errors: string[];
+  /** Loaded for this run of the app (`brulion-cli app load`): who sent it. */
+  live?: string;
 }
 
 export interface ExtVmListDto {
@@ -1156,6 +1158,9 @@ export interface ExtCommandResultDto {
   value: unknown;
   logs: string[];
   toast?: string;
+  toastTone?: string;
+  /** The page the message's button opens. */
+  openPage?: string;
   mutatedPaths: string[];
   elapsedMs: number;
   question?: ExtSuspendedQuestionDto;
@@ -1227,6 +1232,8 @@ export interface ExtVmRunCommandOptions {
   extensionId: string;
   commandId: string;
   args?: Record<string, unknown>;
+  /** The name of the page on screen (`ctx.page`). */
+  page?: string;
 }
 
 export interface ExtVmExercisesSearchOptions {
@@ -3772,6 +3779,7 @@ export async function extVmList(locale?: string): Promise<ExtVmListDto> {
             errors: Array.isArray(ext.errors)
               ? ext.errors.filter((e): e is string => typeof e === 'string')
               : [],
+            ...(typeof ext.live === 'string' ? { live: ext.live } : {}),
           }))
       : [];
     return {
@@ -3931,51 +3939,73 @@ export async function extVmDispatchAction(
   }
 }
 
+function failedExtCommand(error: string): ExtCommandResultDto {
+  return {
+    ok: false,
+    output: '',
+    value: null,
+    logs: [],
+    mutatedPaths: [],
+    elapsedMs: 0,
+    error,
+  };
+}
+
+function normalizeExtCommandResult(
+  res: Partial<ExtCommandResultDto> | null | undefined,
+): ExtCommandResultDto {
+  const question = normalizeExtSuspendedQuestion(res?.question);
+  const text = (value: unknown) => (typeof value === 'string' && value.length > 0 ? value : null);
+  const toast = text(res?.toast);
+  const toastTone = text(res?.toastTone);
+  const openPage = text(res?.openPage);
+  const error = text(res?.error);
+  return {
+    ok: Boolean(res?.ok),
+    output: typeof res?.output === 'string' ? res.output : '',
+    value: res?.value ?? null,
+    logs: Array.isArray(res?.logs) ? res.logs.filter((l): l is string => typeof l === 'string') : [],
+    ...(toast ? { toast } : {}),
+    ...(toastTone ? { toastTone } : {}),
+    ...(openPage ? { openPage } : {}),
+    mutatedPaths: Array.isArray(res?.mutatedPaths)
+      ? res.mutatedPaths.filter((p): p is string => typeof p === 'string')
+      : [],
+    elapsedMs: typeof res?.elapsedMs === 'number' ? res.elapsedMs : 0,
+    ...(question ? { question } : {}),
+    ...(error ? { error } : {}),
+  };
+}
+
 export async function extVmRunCommand(
   options: ExtVmRunCommandOptions,
 ): Promise<ExtCommandResultDto> {
-  if (!isTauriRuntime()) {
-    return {
-      ok: false,
-      output: '',
-      value: null,
-      logs: [],
-      mutatedPaths: [],
-      elapsedMs: 0,
-      error: EXT_VM_DESKTOP_ONLY_MSG,
-    };
-  }
+  if (!isTauriRuntime()) return failedExtCommand(EXT_VM_DESKTOP_ONLY_MSG);
   try {
     const args: Record<string, unknown> = {
       extensionId: options.extensionId,
       commandId: options.commandId,
     };
     if (options.args) args.args = options.args;
-    const res = await invoke<Partial<ExtCommandResultDto>>('ext_vm_run_command', args);
-    const question = normalizeExtSuspendedQuestion(res?.question);
-    return {
-      ok: Boolean(res?.ok),
-      output: typeof res?.output === 'string' ? res.output : '',
-      value: res?.value ?? null,
-      logs: Array.isArray(res?.logs) ? res.logs.filter((l): l is string => typeof l === 'string') : [],
-      ...(typeof res?.toast === 'string' && res.toast.length > 0 ? { toast: res.toast } : {}),
-      mutatedPaths: Array.isArray(res?.mutatedPaths)
-        ? res.mutatedPaths.filter((p): p is string => typeof p === 'string')
-        : [],
-      elapsedMs: typeof res?.elapsedMs === 'number' ? res.elapsedMs : 0,
-      ...(question ? { question } : {}),
-      ...(typeof res?.error === 'string' && res.error.length > 0 ? { error: res.error } : {}),
-    };
+    if (options.page) args.page = options.page;
+    return normalizeExtCommandResult(
+      await invoke<Partial<ExtCommandResultDto>>('ext_vm_run_command', args),
+    );
   } catch (err) {
-    return {
-      ok: false,
-      output: '',
-      value: null,
-      logs: [],
-      mutatedPaths: [],
-      elapsedMs: 0,
-      error: extractNativeErrorMessage(err),
-    };
+    return failedExtCommand(extractNativeErrorMessage(err));
+  }
+}
+
+/**
+ * Takes an extension loaded for this run of the app (`brulion-cli app load`) out again, by the id
+ * of its row in `extVmList`. `false`: there was none.
+ */
+export async function extVmUnloadLive(id: string): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  try {
+    return (await invoke<boolean>('ext_vm_unload_live', { id })) === true;
+  } catch (err) {
+    throw new Error(extractNativeErrorMessage(err));
   }
 }
 
@@ -4191,6 +4221,8 @@ export interface CodeFileEntryDto {
   language: string;
   score: number;
   sizeBytes: number;
+  /** A folder: only when folders were asked for. */
+  isFolder: boolean;
 }
 
 export interface CodeFilesListDto {
@@ -4508,14 +4540,19 @@ export async function codeGitCheckpoint(
 
 export async function codeFilesList(
   projectId: string,
-  options?: { query?: string; limit?: number },
+  options?: { query?: string; limit?: number; folders?: boolean },
 ): Promise<CodeFilesListDto> {
   if (!isTauriRuntime()) {
     return { files: [], totalCount: 0, truncated: false };
   }
-  const args: { projectId: string; query?: string; limit?: number } = { projectId };
+  const args: { projectId: string; query?: string; limit?: number; folders?: boolean } = {
+    projectId,
+  };
   if (typeof options?.query === 'string' && options.query.trim().length > 0) {
     args.query = options.query.trim();
+  }
+  if (options?.folders) {
+    args.folders = true;
   }
   if (typeof options?.limit === 'number' && Number.isFinite(options.limit) && options.limit > 0) {
     args.limit = Math.floor(options.limit);
@@ -4530,6 +4567,7 @@ export async function codeFilesList(
           language: typeof f.language === 'string' ? f.language : '',
           score: typeof f.score === 'number' ? f.score : 0,
           sizeBytes: typeof f.sizeBytes === 'number' ? Math.max(0, Math.floor(f.sizeBytes)) : 0,
+          isFolder: f.isFolder === true,
         }))
     : [];
   return {
@@ -10487,32 +10525,14 @@ export async function extVmAnswerQuestion(payload: {
   cancelled?: boolean;
   answer?: unknown;
 }): Promise<ExtCommandResultDto> {
-  if (!isTauriRuntime()) {
-    return {
-      ok: false,
-      output: '',
-      value: null,
-      logs: [],
-      mutatedPaths: [],
-      elapsedMs: 0,
-      error: 'Native VM unavailable',
-    };
+  if (!isTauriRuntime()) return failedExtCommand('Native VM unavailable');
+  try {
+    return normalizeExtCommandResult(
+      await invoke<Partial<ExtCommandResultDto>>('ext_vm_answer_question', payload),
+    );
+  } catch (err) {
+    return failedExtCommand(extractNativeErrorMessage(err));
   }
-  const res = await invoke<Partial<ExtCommandResultDto>>('ext_vm_answer_question', payload);
-  const question = normalizeExtSuspendedQuestion(res?.question);
-  return {
-    ok: Boolean(res?.ok),
-    output: typeof res?.output === 'string' ? res.output : '',
-    value: res?.value ?? null,
-    logs: Array.isArray(res?.logs) ? res.logs.filter((l): l is string => typeof l === 'string') : [],
-    ...(typeof res?.toast === 'string' && res.toast.length > 0 ? { toast: res.toast } : {}),
-    mutatedPaths: Array.isArray(res?.mutatedPaths)
-      ? res.mutatedPaths.filter((p): p is string => typeof p === 'string')
-      : [],
-    elapsedMs: typeof res?.elapsedMs === 'number' ? res.elapsedMs : 0,
-    ...(question ? { question } : {}),
-    ...(typeof res?.error === 'string' && res.error.length > 0 ? { error: res.error } : {}),
-  };
 }
 
 export async function mcpSupervisorStatus(): Promise<McpSupervisorStatusDto> {

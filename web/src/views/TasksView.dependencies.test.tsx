@@ -234,6 +234,58 @@ describe('TasksView task dependencies', () => {
     );
   });
 
+  it('promises no id for the task itself and says what is written: ⛔ here, 🆔 on a blocker that has none', async () => {
+    const { transport } = createDependencyTransport();
+    const tasksView = await openTasksView(transport);
+
+    // A task with no id of its own: the dialog adds none to it (a blocker without one gets it).
+    fireEvent.contextMenu(
+      await within(tasksView).findByRole('checkbox', { name: /Zażółcić gęślą jaźń/ }),
+      { clientX: 120, clientY: 160 },
+    );
+    fireEvent.click(await screen.findByTestId('task-status-dependencies'));
+    let dialog = await screen.findByTestId('task-deps-dialog');
+    expect(within(dialog).queryByTestId('task-deps-subject-id')).not.toBeInTheDocument();
+    expect(dialog).not.toHaveTextContent('dostanie identyfikator');
+    expect(dialog).not.toHaveTextContent('after::');
+    expect(dialog.querySelector('.task-deps__hint')?.textContent).toBe(
+      'Zapisywane w notatce: ⛔ przy tym zadaniu, 🆔 przy blokującym zadaniu, które go nie ma',
+    );
+    fireEvent.click(within(dialog).getByTestId('task-deps-done'));
+    await waitFor(() => expect(screen.queryByTestId('task-deps-dialog')).not.toBeInTheDocument());
+
+    // One that has an id shows it, and still no promise of a new one.
+    fireEvent.contextMenu(
+      within(tasksView).getByRole('checkbox', { name: /Przygotować raport — łódź/ }),
+      { clientX: 120, clientY: 160 },
+    );
+    fireEvent.click(await screen.findByTestId('task-status-dependencies'));
+    dialog = await screen.findByTestId('task-deps-dialog');
+    expect(within(dialog).getByTestId('task-deps-subject-id')).toHaveTextContent('b2');
+    expect(dialog).not.toHaveTextContent('dostanie identyfikator');
+  });
+
+  it('keeps the header, the scrolling body and the footer as the children of one column, with ten blockers', async () => {
+    const { transport } = createDependencyTransport();
+    const tasksView = await openTasksView(transport);
+    fireEvent.contextMenu(
+      await within(tasksView).findByRole('checkbox', { name: /Przygotować raport — łódź/ }),
+      { clientX: 120, clientY: 160 },
+    );
+    fireEvent.click(await screen.findByTestId('task-status-dependencies'));
+    const dialog = await screen.findByTestId('task-deps-dialog');
+    // The wrapper between the modal's panel and these three is a flex column of its own
+    // (`.task-deps`, editor-outliner.css), so the body is what scrolls and "Done" stays in view.
+    expect(dialog).toHaveClass('task-deps');
+    const parts = Array.from(dialog.children).map((child) => child.className);
+    expect(parts[0]).toContain('modal-header');
+    expect(parts[1]).toBe('task-deps__body');
+    expect(parts[2]).toBe('task-deps__footer');
+    expect(within(dialog).getByTestId('task-deps-done').closest('.task-deps__footer')?.parentElement).toBe(
+      dialog,
+    );
+  });
+
   it('says so, and opens nothing, when the task is no longer in its note', async () => {
     const { transport } = createDependencyTransport({ hideBlocks: true });
     const tasksView = await openTasksView(transport);

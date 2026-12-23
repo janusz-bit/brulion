@@ -17,6 +17,7 @@ import {
 import {
   findViewReplacement,
   isDestinationEnabled,
+  luauExtensionsKey,
 } from '@/shell/destinations';
 import { hasBlockingOverlay, useOverlay } from '@/shell/overlayStack';
 import { useAppStore } from '@/store/appStore';
@@ -230,6 +231,8 @@ export function AppShell() {
   const platform = useAppStore((s) => s.platform);
   const loadUserMacros = useAppStore((s) => s.loadUserMacros);
   const loadExtensionContributions = useAppStore((s) => s.loadExtensionContributions);
+  const followLuauExtensions = useAppStore((s) => s.followLuauExtensions);
+  const notebookLuau = useAppStore((s) => luauExtensionsKey(s.extensions));
   const pushToast = useAppStore((s) => s.pushToast);
   const isLocked = useAppStore((s) => s.lockStatus.locked);
   const pinConfigured = useAppStore((s) => s.lockStatus.pinConfigured);
@@ -352,6 +355,13 @@ export function AppShell() {
     if (!ready) return;
     void loadExtensionContributions();
   }, [ready, vaultPath, loadExtensionContributions]);
+
+  // The app's VM follows the notebook's Luau that is on and approved: what it registers (the
+  // palette's commands and views, items, a theme) is known only once the VM has run it.
+  useEffect(() => {
+    if (!ready || isLocked) return;
+    followLuauExtensions();
+  }, [ready, isLocked, vaultPath, language, notebookLuau, followLuauExtensions]);
 
   // Load user macros when the active vault changes and when the interface language does: the
   // engine names the built-in macros in the language it has.

@@ -790,6 +790,47 @@ describe('RemoteThreadCanvas T3 Code header, timeline, WorkLog & composer', () =
     ).toBe(true);
   });
 
+  it('starts a new line on Enter in the phone shell, in a new thread and in an open one', async () => {
+    const width = window.innerWidth;
+    window.innerWidth = 412;
+    try {
+      const { calls } = installTauriMock();
+      const sent = () =>
+        calls.filter((c) => /^acp_remote_thread_(start|send)$/.test(c.cmd)).length;
+      const { unmount } = render(
+        <RemoteNewThreadComposer
+          host={makeHost()}
+          initialProject="brulion"
+          onCancel={vi.fn()}
+          onStarted={vi.fn()}
+          onNotify={vi.fn()}
+        />,
+      );
+      const first = screen.getByTestId('remote-new-prompt-input');
+      fireEvent.change(first, { target: { value: 'Sprawdź żółwia' } });
+      expect(fireEvent.keyDown(first, { key: 'Enter' })).toBe(true);
+      unmount();
+
+      render(
+        <RemoteThreadCanvas
+          host={makeHost()}
+          path={THREAD_PATH}
+          initialSummary={makeSummary()}
+          compact
+          onBack={vi.fn()}
+          onRefreshOverview={vi.fn()}
+          onNotify={vi.fn()}
+        />,
+      );
+      const input = await screen.findByTestId('remote-composer-input');
+      fireEvent.change(input, { target: { value: 'Drugi wiersz' } });
+      expect(fireEvent.keyDown(input, { key: 'Enter' })).toBe(true);
+      expect(sent()).toBe(0);
+    } finally {
+      window.innerWidth = width;
+    }
+  });
+
   it('shows calm offline cache notice with readable transcript and disabled mutations when host is offline', async () => {
     installTauriMock({
       summary: makeSummary({ state: 'running', question: 'Confirm push' }),
