@@ -492,6 +492,82 @@ fn cleanup_scan_never_offers_favorites() {
 }
 
 #[test]
+fn cleanup_scan_excludes_canvas_group_backgrounds_and_plugin_folders() {
+    let fs = MemFs::new();
+    for dir in [
+        "/vault/Plany",
+        "/vault/assets",
+        "/vault/a",
+        "/vault/Plugins",
+        "/vault/plugins",
+        "/vault/Wtyczki/Sub",
+        "/vault/Erweiterungen",
+        "/vault/Plugins2",
+        "/vault/Notes/Plugins",
+    ] {
+        fs.mkdir_p(dir);
+    }
+    let board = r##"{
+	"nodes":[
+		{"id":"g1","type":"group","x":0,"y":0,"width":400,"height":300,"label":"Plain","background":"assets/tło.png"},
+		{"id":"g2","type":"group","x":420,"y":0,"width":400,"height":300,"background":"a/[Szkic] 1.png"},
+		{"id":"g3","type":"group","x":840,"y":0,"width":400,"height":300,"background":"a/bg#1.png"},
+		{"id":"g4","type":"group","x":1260,"y":0,"width":400,"height":300,"background":"./assets/rel.png"},
+		{"id":"g5","type":"group","x":1680,"y":0,"width":400,"height":300,"background":"assets\\win.png"},
+		{"id":"g6","type":"group","x":2100,"y":0,"width":400,"height":300,"background":"ASSETS/UPPER.PNG"}
+	],
+	"edges":[]
+}"##;
+    fs.write_file("/vault/Plany/Tło.canvas", board.as_bytes(), None);
+    for pic in [
+        "/vault/assets/tło.png",
+        "/vault/a/[Szkic] 1.png",
+        "/vault/a/bg#1.png",
+        "/vault/assets/rel.png",
+        "/vault/assets/win.png",
+        "/vault/assets/upper.png",
+        "/vault/assets/unused.png",
+    ] {
+        fs.write_file(pic, b"\x89PNG-DATA", None);
+    }
+    fs.write_file("/vault/Plugins/Hello.md", b"# Hello plugin\n", None);
+    fs.write_file("/vault/Plugins/hello.wasm", b"\0asm\x01\0\0\0", None);
+    fs.write_file("/vault/Plugins/helper.luau", b"return 1\n", None);
+    fs.write_file("/vault/plugins/lower.md", b"# Lower plugin\n", None);
+    fs.write_file("/vault/Wtyczki/Witaj.md", b"# Polska wtyczka\n", None);
+    fs.write_file("/vault/Wtyczki/Sub/Modul.md", b"# Sub module\n", None);
+    fs.write_file("/vault/Erweiterungen/Hallo.md", b"# Hallo plugin\n", None);
+    fs.write_file("/vault/Orphan.md", b"# Real orphan\n", None);
+    fs.write_file("/vault/Plugins.md", b"# Root note named Plugins\n", None);
+    fs.write_file("/vault/Plugins2/Orphan.md", b"# Not plugin folder\n", None);
+    fs.write_file(
+        "/vault/Notes/Plugins/Orphan.md",
+        b"# Nested not special\n",
+        None,
+    );
+
+    let mut shell = new_shell(&fs, "/vault");
+    let scan: CleanupScanResult =
+        serde_json::from_value(shell.handle_rpc("cleanup.scan", json!({})).unwrap()).unwrap();
+    let mut offered: Vec<(&str, CleanupItemKind)> = scan
+        .items
+        .iter()
+        .map(|i| (i.path.as_str(), i.kind))
+        .collect();
+    offered.sort_by(|a, b| a.0.cmp(b.0));
+    assert_eq!(
+        offered,
+        [
+            ("Notes/Plugins/Orphan.md", CleanupItemKind::OrphanPage),
+            ("Orphan.md", CleanupItemKind::OrphanPage),
+            ("Plugins.md", CleanupItemKind::OrphanPage),
+            ("Plugins2/Orphan.md", CleanupItemKind::OrphanPage),
+            ("assets/unused.png", CleanupItemKind::Attachment),
+        ]
+    );
+}
+
+#[test]
 fn periodic_weekly_and_monthly_list_and_open() {
     let fs = MemFs::new();
     fs.mkdir_p("/vault/templates");

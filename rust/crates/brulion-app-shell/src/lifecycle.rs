@@ -23,6 +23,7 @@ use brulion_util::unicode::to_lower;
 use brulion_vault::config::VaultConfig;
 use brulion_vault::util::{is_strictly_within, is_within};
 use brulion_vault::{ChangeSource, ChangeType, TRASH_FOLDER, Vault, VaultEvent};
+use brulion_wasm_plugins::is_wasm_plugin_folder;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 
@@ -405,8 +406,11 @@ pub fn scan_vault_cleanup(
     let mut total_bytes: u64 = 0;
 
     for entry in unreferenced {
-        // Nobody links to a favourite on purpose, be it a note or an attachment.
-        if is_encrypted_note_path(&entry.path) || favorites.contains(&entry.path) {
+        // Nobody links to a favourite or a notebook plugin folder file on purpose.
+        if is_encrypted_note_path(&entry.path)
+            || favorites.contains(&entry.path)
+            || is_wasm_plugin_folder(&entry.path)
+        {
             continue;
         }
         if entry.attachment {

@@ -143,6 +143,21 @@ fn is_hidden(path: &str) -> bool {
     path.starts_with('.') || path.contains("/.")
 }
 
+/// A file inside a top-level plugin folder (`Plugins/`, `Wtyczki/`, `Erweiterungen/`,
+/// case-insensitive). Mirrors `brulion_wasm_plugins::is_wasm_plugin_folder`, which
+/// `brulion-notebook` does not depend on.
+fn is_plugin_folder(path: &str) -> bool {
+    let norm = paths::normalize(path);
+    let Some((first, rest)) = norm.split_once('/') else {
+        return false;
+    };
+    if rest.is_empty() {
+        return false;
+    }
+    let folded = brulion_text::fold_key(first);
+    matches!(folded.as_str(), "plugins" | "wtyczki" | "erweiterungen")
+}
+
 /// Still to do: to do, in progress or deferred.
 fn is_open(status: TaskStatus) -> bool {
     status != TaskStatus::Done && status != TaskStatus::Cancelled
@@ -155,8 +170,9 @@ fn is_open(status: TaskStatus) -> bool {
 /// its file name (as written or percent-encoded, in any letter case) stands in the text of any
 /// note: the index does not read `<img src="…">` or plugins' own syntax, and a file wrongly left
 /// out costs less than one wrongly offered. Never listed, as nobody links to them on purpose:
-/// daily notes, the templates folder and the journal template, hidden files and folders (a sync
-/// client's `.sync_….db`, `.gitignore`).
+/// daily notes, the templates folder and the journal template, plugin folders (`Plugins/`,
+/// `Wtyczki/`, `Erweiterungen/`, any letter case), hidden files and folders (a sync client's
+/// `.sync_….db`, `.gitignore`).
 pub fn unreferenced_files(index: &VaultIndex, config: &VaultConfig) -> Vec<UnreferencedFile> {
     let referenced = referenced_files(index);
     let journals: HashSet<String> = index
@@ -181,6 +197,7 @@ pub fn unreferenced_files(index: &VaultIndex, config: &VaultConfig) -> Vec<Unref
             && path != weekly_template
             && path != monthly_template
             && !is_hidden(path)
+            && !is_plugin_folder(path)
             && (in_templates.is_empty() || !path.starts_with(&in_templates))
             // weekly and monthly notes, like the days
             && periodic_note_from_path(path, &settings).is_none()

@@ -214,6 +214,66 @@ fn group_backgrounds_rewritten() {
 }
 
 #[test]
+fn group_background_in_index_text() {
+    let cases: &[(&str, &str, &str)] = &[
+        ("plain", "assets/tło.png", "assets/tło.png"),
+        ("spaces", "assets/moje tło.png", "assets/moje tło.png"),
+        ("brackets", "a/[Szkic] 1.png", "a/[Szkic] 1.png"),
+        ("hash", "a/bg#1.png", "a/bg#1.png"),
+        ("pipe", "a/bg|1.png", "a/bg|1.png"),
+        ("caret", "a/bg^1.png", "a/bg^1.png"),
+        ("trimmed", "  assets/trim.png  ", "assets/trim.png"),
+        ("dot-slash", "./assets/rel.png", "./assets/rel.png"),
+        ("backslash", r"assets\win.png", r"assets\win.png"),
+        ("upper", "ASSETS/UPPER.PNG", "ASSETS/UPPER.PNG"),
+        ("bare", "bare.png", "bare.png"),
+        (
+            "nfd",
+            "assets/z\u{0307}o\u{0301}łw.png",
+            "assets/z\u{0307}o\u{0301}łw.png",
+        ),
+    ];
+    for (name, background, expected_target) in cases {
+        let mut g = make_node(GROUP_TYPE, &Rect::new(0.0, 0.0, 400.0, 300.0), &mut new_id);
+        g.id = "grp1".into();
+        g.label = "Tło grupy".into();
+        g.background = (*background).into();
+        let c = add_node(Canvas::default(), g);
+        let t = index_text(&c);
+        let expected_link = file_link(background.trim(), "");
+        assert_eq!(t.text, format!("Tło grupy\n\n{expected_link}"), "{name}");
+        assert_eq!(t.segments.len(), 2, "{name}");
+        assert_eq!(
+            node_at_line(&t, t.segments[1].first_line),
+            Some(("grp1".to_owned(), String::new())),
+            "{name}"
+        );
+        let n = note("Plany/Tło.canvas", &t.text);
+        assert_eq!(targets(&n), [*expected_target], "{name}");
+    }
+
+    // Group without a label still indexes its background picture.
+    let mut g = make_node(GROUP_TYPE, &Rect::new(0.0, 0.0, 400.0, 300.0), &mut new_id);
+    g.id = "grp_nolabel".into();
+    g.background = "assets/solo.png".into();
+    let t = index_text(&add_node(Canvas::default(), g));
+    assert_eq!(t.text, "[[assets/solo.png]]");
+    assert_eq!(
+        node_at_line(&t, 0),
+        Some(("grp_nolabel".to_owned(), String::new()))
+    );
+
+    // Group with blank/whitespace background adds only its label.
+    let mut g = make_node(GROUP_TYPE, &Rect::new(0.0, 0.0, 400.0, 300.0), &mut new_id);
+    g.id = "grp_blank".into();
+    g.label = "Bez tła".into();
+    g.background = "   ".into();
+    let t = index_text(&add_node(Canvas::default(), g));
+    assert_eq!(t.text, "Bez tła");
+    assert_eq!(t.segments.len(), 1);
+}
+
+#[test]
 fn svg_picture() {
     let c = set_node_text(
         read(fx::obsidian()),
