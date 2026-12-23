@@ -10,6 +10,7 @@
 
 use brulion_markdown::*;
 use proptest::prelude::*;
+use std::collections::BTreeMap;
 
 /// One row of the outline.
 #[derive(Debug, Clone)]
@@ -388,6 +389,52 @@ fn note() -> impl Strategy<Value = String> {
     })
 }
 
+/// A list as people and formatters write it with spaces: every child stands at its parent's text
+/// or a little behind it, in one column with its siblings.
+fn clean_note() -> impl Strategy<Value = String> {
+    let marker = proptest::sample::select(&["- ", "- ", "* ", "1. ", "2) "][..]);
+    let item = (0usize..5, marker, 0usize..3, any::<bool>());
+    (0usize..4, proptest::collection::vec(item, 2..10)).prop_map(|(top, items)| {
+        let mut out = String::new();
+        let mut columns = vec![top]; // of the items at each depth, the next one's too
+        for (k, (depth, marker, behind, wrapped)) in items.into_iter().enumerate() {
+            columns.truncate(depth + 1);
+            let column = columns[columns.len() - 1];
+            let text = column + marker.len();
+            out += &format!("{}{marker}Żółw {k}\n", " ".repeat(column));
+            if wrapped {
+                out += &format!("{}dalej ąę\n", " ".repeat(text));
+            }
+            columns.push(text + behind);
+        }
+        out
+    })
+}
+
+/// Every child in a list by its uid: its parent's uid, how many columns it stands behind its
+/// parent's marker, and how many the parent's text does.
+fn steps(rows: &[Row]) -> BTreeMap<u64, (u64, usize, usize)> {
+    let mut path: Vec<&Row> = Vec::new();
+    let mut out = BTreeMap::new();
+    for row in rows {
+        path.truncate(if is_item(row) { row.depth } else { 0 });
+        if let Some(parent) = path.last() {
+            let line = parent.source.lines().next().unwrap_or_default();
+            let marker = line.trim_start_matches([' ', '\t']);
+            let digits = marker.bytes().take_while(u8::is_ascii_digit).count();
+            let step = column(&row.source) - column(line);
+            out.insert(
+                row.uid,
+                (parent.uid, step, digits.max(1) + 1 + digits.min(1)),
+            );
+        }
+        if is_item(row) {
+            path.push(row);
+        }
+    }
+    out
+}
+
 /// A list item's lines without its number (the numbers around a moved item follow it).
 fn unnumbered(source: &str) -> String {
     let text = source.trim_start_matches([' ', '\t']);
@@ -404,7 +451,13 @@ fn source_of(row: &Row) -> Vec<String> {
     }
 }
 
-fn check(text: &str, edit: Edit, first: usize, last: usize) -> Result<(), TestCaseError> {
+fn check(
+    text: &str,
+    clean: bool,
+    edit: Edit,
+    first: usize,
+    last: usize,
+) -> Result<(), TestCaseError> {
     let mut doc = BlockDocument::new(text);
     let (first, last) = (first % doc.count(), last % doc.count());
     let (first, last) = match edit {
@@ -479,6 +532,20 @@ fn check(text: &str, edit: Edit, first: usize, last: usize) -> Result<(), TestCa
             prop_assert_eq!(kept, Some(source_of(row)), "{}", context);
         }
     }
+    // Other Markdown readers count a child from its parent's text on: where every child stands
+    // there, each beside its siblings, it still does.
+    let (was, is) = (steps(&before), steps(&now));
+    if clean {
+        for (uid, &(parent, step, width)) in &was {
+            prop_assert!(step >= width, "a clean note, {}", context);
+            let now = is.get(uid).filter(|c| c.0 == parent);
+            prop_assert!(
+                now.is_none_or(|c| c.1 >= width),
+                "no child to others, {}",
+                context
+            );
+        }
+    }
     // (Two items that change places also change their indentations: the count stays.)
     if matches!(
         edit,
@@ -500,6 +567,16 @@ proptest! {
         first in 0usize..12,
         last in 0usize..12,
     ) {
-        check(&text, edit, first, last)?;
+        check(&text, false, edit, first, last)?;
+    }
+
+    #[test]
+    fn a_child_to_other_readers_stays_one(
+        text in clean_note(),
+        edit in proptest::sample::select(EDITS),
+        first in 0usize..12,
+        last in 0usize..12,
+    ) {
+        check(&text, true, edit, first, last)?;
     }
 }

@@ -931,12 +931,13 @@ frontmatter's `tags:`.
 * Every **list item** is a block. Nesting by indentation (tab = one level; for spaces the child must
   be indented past the parent's marker). A note can mix the two: a tab goes on to the next multiple
   of 4 columns, and the column of the marker counts. There too, every block keeps the parent the
-  outline shows when one is indented, outdented or moved. A top-level list 4 columns in or more is
-  code to other editors: when an item indented less is moved before it, the list comes out to that
-  item. Markers: `-`, `*`, `+`, `1.`, `1)`. The outline keeps any depth; the HTML, Pandoc, OPML and
-  Logseq exports and the clipboard's HTML nest lists up to 100 levels, and an item deeper down is
-  listed on the 100th level after its ancestor there, in document order (nothing is left out; a
-  hostile note's thousands of levels cannot exhaust a thread's stack).
+  outline shows when one is indented, outdented or moved. An indented top-level list comes out to
+  the item before it when the block there becomes a list item (with Tab, or turned into one) and,
+  when the list is 4 columns in or more, which is code to other editors, when an item indented less
+  is moved there. Markers: `-`, `*`, `+`, `1.`, `1)`. The outline keeps any depth; the HTML, Pandoc,
+  OPML and Logseq exports and the clipboard's HTML nest lists up to 100 levels, and an item deeper
+  down is listed on the 100th level after its ancestor there, in document order (nothing is left
+  out; a hostile note's thousands of levels cannot exhaust a thread's stack).
 * Outside lists, each paragraph, heading, fenced code, table, blockquote/callout, `---`
   rule is a top-level block (depth 0). A display formula between two lines that are only `$$`
   stays in one block whatever its lines start with (§11).

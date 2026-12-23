@@ -2741,6 +2741,12 @@ fn blocks_keep_their_parents_when_tabs_and_spaces_are_mixed() {
             "1. A\n- B\n   - C\n   - Żółw\n",
         ),
         (
+            "outdent: what is under a child that comes to its new sibling's column goes with it",
+            |d| d.outdent(1),
+            "1. Zakupy\n   - Warzywa\n     - Marchew\n       - Młoda\n   - Owoce\n",
+            "1. Zakupy\n- Warzywa\n   - Marchew\n     - Młoda\n   - Owoce\n",
+        ),
+        (
             "outdent: levels in one style each keep their bytes",
             |d| d.outdent(1),
             "- A\n\t- B\n\t    - C\n\t\t- Ć\n",
@@ -2793,6 +2799,12 @@ fn blocks_keep_their_parents_when_tabs_and_spaces_are_mixed() {
             |d| d.move_down(0),
             "- Zakupy\n\n# Święta\n\n  - chleb\n",
             "# Święta\n\n  - Zakupy\n\n  - chleb\n",
+        ),
+        (
+            "move: and what is under the moved item goes with it",
+            |d| d.move_down(0),
+            "1. Zakupy\n   - Chleb\n     - żytni\n\n# Święta\n\n  - barszcz\n",
+            "# Święta\n\n  1. Zakupy\n     - Chleb\n       - żytni\n\n  - barszcz\n",
         ),
         (
             "move: before a list a tab in, which is code to others, the list comes out",

@@ -2216,8 +2216,9 @@ impl BlockDocument {
                     indent_to(want, leading_blanks(&shown[i].own), from, to)
                 };
                 let root = if depth == 0 { want } else { column(path[0]) };
-                if want != col && !in_moved {
-                    joined = true;
+                if want != col {
+                    // What is under it goes with it, or it could be left beside it.
+                    joined |= !in_moved;
                     let from = self.leading_whitespace(i).to_string();
                     let under = (i + 1..self.count())
                         .take_while(|&k| self.is_list_item(k) && shown[k].depth > depth)
