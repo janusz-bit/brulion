@@ -422,9 +422,13 @@ to take typed text away without a word, and no longer do:
   typed was changed meanwhile: the shell leaves it as it is and puts what was typed into a new
   block after its subtree — the same kind of block, a task an open one — and names it in the
   result (`draftKeptAs`); the window says so in a toast and, unless the editor was being left,
-  goes on editing that block. A block removed under the typing (it has left the page, and no
-  command of the outliner was running): what was typed is added as a new block after the
-  nearest block before it that is still there, with a toast, and the typing goes on in it.
+  goes on editing that block. An editor that stays open after a save (a Vim key, a lock) still
+  holds a task as it was typed ("TODO kup"), while the block shows "kup": such a text, sent again
+  or typed on from, is taken for what the block reads, marker included
+  (`PageEditorSession::body_with_typed`), not for a change made meanwhile. A block removed under
+  the typing (it has left the page, and no command of the outliner was running): what was typed is
+  added as a new block after the nearest block before it that is still there, with a toast, and
+  the typing goes on in it.
 * **Android making the window anew** (the navigation mode, a new system palette) with the caret still
   in the block: the plugin has the old page send it (docs/ANDROID.md "A window made anew").
 

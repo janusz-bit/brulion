@@ -1532,6 +1532,8 @@ export function BlockItem({
     const end = selectionRange?.end ?? el?.selectionEnd ?? start;
     if (end <= start) return;
     const { nextText, nextStart, nextEnd } = applySelectionFormat(draft, start, end, action);
+    // (Before the save: the browser's shell can tell the lock, which asks for the draft, within it.)
+    draftRef.current = nextText;
     setDraft(nextText);
     setCaret(nextEnd);
     setSelectionRange({ start: nextStart, end: nextEnd });

@@ -814,6 +814,39 @@ describe('a save of typed text that finds the time over', () => {
   });
 });
 
+it('a selection made bold by the first click after the time was over is saved once, bold', async () => {
+  await show(<PageView />);
+  await openNote();
+  fireEvent.click(document.querySelectorAll('[data-block-id] .block-content')[1]!);
+  await pass(0);
+  const field = document.querySelector<HTMLTextAreaElement>('textarea[data-block-input]')!;
+  fireEvent.change(field, { target: { value: 'głowa ogon' } });
+  field.setSelectionRange(0, 5);
+  fireEvent.select(field);
+  await pass(0);
+  shell.calls.length = 0;
+  shell.answers.set('editor.command', () => ({
+    pageId: NOTE,
+    mode: 'outline',
+    blocks: [],
+    source: '',
+    locked: true,
+  }));
+  // (The computer slept: the request itself finds the time over, and the lock asks for the draft.)
+  vi.setSystemTime(Date.now() + 6 * MINUTE);
+  flushed.mockClear();
+  fireEvent.click(screen.getByTestId('selection-toolbar-bold'));
+  expect(flushed).toHaveBeenCalledTimes(1);
+  await pass(5000);
+  expect(
+    shell.calls.flatMap(({ method, params }) =>
+      method === 'editor.command' ? [(params as { command: object }).command] : [],
+    ),
+  ).toEqual([expect.objectContaining({ type: 'updateBlock', text: '**głowa** ogon' })]);
+  expect(pageText()).not.toContain(NOTE_PHRASE);
+  expect(state().toasts).toEqual([]);
+});
+
 describe('an answer that comes after the lock', () => {
   /** What the store keeps of the note besides its text, made of the text. */
   const madeOfText = () => {
