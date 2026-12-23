@@ -756,8 +756,8 @@ mod syncthing_live {
         Rc::new(RefCell::new(vault))
     }
 
-    /// Runs `write` with History's throttle off, as `brulion-app-sync`'s history-keeping writes
-    /// do: the replaced version is recorded however recent the last snapshot is.
+    /// Runs `write` with History's throttle off, as history-keeping sync writes do:
+    /// the replaced version is recorded however recent the last snapshot is.
     fn unthrottled<T>(vault: &mut Vault, write: impl FnOnce(&mut Vault) -> T) -> T {
         let history = vault.history().cloned();
         let policy = history.as_ref().map(|h| {
@@ -874,7 +874,7 @@ mod syncthing_live {
         }
     }
 
-    /// `ConflictSyncHost` over the real vault, as `brulion-app-sync`'s `WorkspaceSync` serves it:
+    /// `ConflictSyncHost` over the real vault:
     /// the copies `find_conflicts` names among the vault's files, the merged version written with
     /// the replaced one kept in History, the copy moved to the vault's trash.
     struct LiveConflictSync(Rc<RefCell<Vault>>);

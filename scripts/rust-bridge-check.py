@@ -634,49 +634,33 @@ _QT_SHIM_SET: frozenset[str] = frozenset(QT_SHIM_NAMES)
 
 # Monotonic per-shim reverse-dependency allowlist (repo-relative crate directories).
 # Adding a new dependent fails CI; removing an existing dependent requires shrinking this list.
-# Entries marked `# orphan` belong to the 16 unreachable crates slated for removal in TODO.md
-# (`brulion-app-qr` has no Qt-shim deps). Entries marked `# unlinked` are `brulion-app-extensions`
-# and `brulion-app-settings` (tracked separately in TODO.md). `brulion-qsettings` must stay
-# restricted to its 4 legacy INI settings/migration carriers.
+# Entries marked `# unlinked` are `brulion-app-extensions` and `brulion-app-settings` (tracked
+# separately in TODO.md). `brulion-qsettings` must stay restricted to its 4 legacy INI
+# settings/migration carriers.
 QT_SHIM_ALLOWLIST: dict[str, tuple[str, ...]] = {
-    # brulion-qt: 87 total (70 active, 15 orphan, 2 unlinked)
+    # brulion-qt: 72 total (70 active, 2 unlinked)
     "brulion-qt": (
         "rust/crates/brulion-acp",
         "rust/crates/brulion-agentlimits",
         "rust/crates/brulion-agentusage",
         "rust/crates/brulion-ai",
         "rust/crates/brulion-aireport",
-        "rust/crates/brulion-app-ai-devices",  # orphan
         "rust/crates/brulion-app-attachments",
-        "rust/crates/brulion-app-background",  # orphan
-        "rust/crates/brulion-app-calendars",  # orphan
-        "rust/crates/brulion-app-canvas",  # orphan
-        "rust/crates/brulion-app-chats",  # orphan
         "rust/crates/brulion-app-code",
-        "rust/crates/brulion-app-content",  # orphan
         "rust/crates/brulion-app-diag",
-        "rust/crates/brulion-app-drawing",  # orphan
         "rust/crates/brulion-app-editor",
-        "rust/crates/brulion-app-entry",  # orphan
         "rust/crates/brulion-app-extensions",  # unlinked
-        "rust/crates/brulion-app-extensionviews",  # orphan
         "rust/crates/brulion-app-io",
-        "rust/crates/brulion-app-media",  # orphan
-        "rust/crates/brulion-app-navigation",  # orphan
         "rust/crates/brulion-app-notify",
         "rust/crates/brulion-app-pdf",
         "rust/crates/brulion-app-planning",
-        "rust/crates/brulion-app-projects",  # orphan
         "rust/crates/brulion-app-scan",
         "rust/crates/brulion-app-services",
         "rust/crates/brulion-app-settings",  # unlinked
         "rust/crates/brulion-app-shell",
-        "rust/crates/brulion-app-sync",  # orphan
         "rust/crates/brulion-app-terminal",
         "rust/crates/brulion-app-ui",
         "rust/crates/brulion-app-widgets",
-        "rust/crates/brulion-app-workspace",  # orphan
-        "rust/crates/brulion-app-workspace-ops",  # orphan
         "rust/crates/brulion-attachments",
         "rust/crates/brulion-automation",
         "rust/crates/brulion-backup",
@@ -729,33 +713,22 @@ QT_SHIM_ALLOWLIST: dict[str, tuple[str, ...]] = {
         "rust/crates/brulion-writing",
         "src-tauri",  # package "brulion"
     ),
-    # brulion-qtjson: 55 total (42 active, 11 orphan, 2 unlinked)
+    # brulion-qtjson: 44 total (42 active, 2 unlinked)
     "brulion-qtjson": (
         "rust/crates/brulion-acp",
         "rust/crates/brulion-agentlimits",
         "rust/crates/brulion-agentusage",
         "rust/crates/brulion-ai",
-        "rust/crates/brulion-app-ai-devices",  # orphan
-        "rust/crates/brulion-app-background",  # orphan
-        "rust/crates/brulion-app-calendars",  # orphan
-        "rust/crates/brulion-app-chats",  # orphan
         "rust/crates/brulion-app-diag",
-        "rust/crates/brulion-app-drawing",  # orphan
-        "rust/crates/brulion-app-entry",  # orphan
         "rust/crates/brulion-app-extensions",  # unlinked
-        "rust/crates/brulion-app-navigation",  # orphan
         "rust/crates/brulion-app-notify",
         "rust/crates/brulion-app-pdf",
-        "rust/crates/brulion-app-projects",  # orphan
         "rust/crates/brulion-app-services",
         "rust/crates/brulion-app-settings",  # unlinked
         "rust/crates/brulion-app-shell",
-        "rust/crates/brulion-app-sync",  # orphan
         "rust/crates/brulion-app-terminal",
         "rust/crates/brulion-app-ui",
         "rust/crates/brulion-app-widgets",
-        "rust/crates/brulion-app-workspace",  # orphan
-        "rust/crates/brulion-app-workspace-ops",  # orphan
         "rust/crates/brulion-appupdate",
         "rust/crates/brulion-automation",
         "rust/crates/brulion-backup",
@@ -787,32 +760,20 @@ QT_SHIM_ALLOWLIST: dict[str, tuple[str, ...]] = {
         "rust/crates/brulion-webhook",
         "src-tauri",  # package "brulion"
     ),
-    # brulion-qurl: 42 total (29 active incl. 2 dev-only, 12 orphan, 1 unlinked)
+    # brulion-qurl: 30 total (29 active incl. 2 dev-only, 1 unlinked)
     "brulion-qurl": (
         "rust/crates/brulion-acp",
         "rust/crates/brulion-ai",
         "rust/crates/brulion-aireport",
-        "rust/crates/brulion-app-ai-devices",  # orphan
-        "rust/crates/brulion-app-background",  # orphan (dev-dependencies)
-        "rust/crates/brulion-app-calendars",  # orphan
-        "rust/crates/brulion-app-canvas",  # orphan
-        "rust/crates/brulion-app-chats",  # orphan
         "rust/crates/brulion-app-diag",
         "rust/crates/brulion-app-editor",
-        "rust/crates/brulion-app-entry",  # orphan
-        "rust/crates/brulion-app-extensionviews",  # orphan
         "rust/crates/brulion-app-io",
-        "rust/crates/brulion-app-media",  # orphan
         "rust/crates/brulion-app-notify",
         "rust/crates/brulion-app-pdf",
-        "rust/crates/brulion-app-projects",  # orphan
         "rust/crates/brulion-app-scan",
         "rust/crates/brulion-app-services",
         "rust/crates/brulion-app-settings",  # unlinked
-        "rust/crates/brulion-app-sync",  # orphan
         "rust/crates/brulion-app-terminal",
-        "rust/crates/brulion-app-workspace",  # orphan
-        "rust/crates/brulion-app-workspace-ops",  # orphan
         "rust/crates/brulion-caldav",
         "rust/crates/brulion-canvas",
         "rust/crates/brulion-cli",
@@ -832,10 +793,9 @@ QT_SHIM_ALLOWLIST: dict[str, tuple[str, ...]] = {
         "rust/crates/brulion-webpicture",
         "src-tauri",  # package "brulion"
     ),
-    # brulion-qxml: 7 total (6 active, 1 orphan)
+    # brulion-qxml: 6 total (6 active)
     "brulion-qxml": (
         "rust/crates/brulion-app-notify",
-        "rust/crates/brulion-app-sync",  # orphan
         "rust/crates/brulion-attachments",
         "rust/crates/brulion-caldav",
         "rust/crates/brulion-drawing",

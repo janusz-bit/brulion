@@ -32,9 +32,9 @@ live desktop remote control (`brulion-cli app …`) — see `docs/CLI.md`.
 │ src-tauri/ (Linux, Windows, macOS, Android + plugins/brulion-android Kotlin plugin)        │
 │ src-wasm/  (brulion-wasm: MemFs + BrowserClock over wasm-bindgen)                          │
 │ rust/crates/brulion-cli (standalone CLI, MCP, ACP, remote-control client)                  │
-├──── Application layer (rust/crates/brulion-app-*, 32 crates) ──────────────────────────────┤
-│ brulion-app-shell · editor · ui · workspace · sync · calendars · chat · acp · ...          │
-├──── Core crates (rust/crates/brulion-*, 108 crates total) & plugins/ ──────────────────────┤
+├──── Application layer (rust/crates/brulion-app-*, 16 crates) ──────────────────────────────┤
+│ brulion-app-shell · editor · ui · io · attachments · code · widgets · terminal · ...       │
+├──── Core crates (rust/crates/brulion-*, 92 crates total) & plugins/ ───────────────────────┤
 │ markdown · dates · calc · vault · index · search · sync · reminders · crypto · encryption  │
 │ · drawing · canvas · dataview · views · extensions (Luau) · wasm-plugins (wasmi) · ...     │
 │ plugins/ (wasm32-unknown-unknown guest SDK + built-in WASM plugins: nawyki, silownia, ...) │

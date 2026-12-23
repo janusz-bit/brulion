@@ -965,8 +965,8 @@ fn is_internal_tauri_host(host: &str) -> bool {
 /// Strictly validates and normalizes a Code Mode script `previewUrl`.
 ///
 /// Accepts only `http://` or `https://` URLs with a non-empty host, no control characters, no
-/// internal whitespace, valid port/syntax under both `brulion_qurl` (strict mode, matching
-/// `brulion_app_projects::preview_url_of`) and `tauri::Url`, and no internal Tauri pseudo-hosts.
+/// internal whitespace, valid port/syntax under both `brulion_qurl` (strict mode) and
+/// `tauri::Url`, and no internal Tauri pseudo-hosts.
 pub fn normalize_preview_url(raw: &str) -> Option<String> {
     if raw.chars().any(char::is_control) {
         return None;
