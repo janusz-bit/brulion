@@ -251,6 +251,15 @@ export function createLayoutTracker({ list, platform, fullRun }) {
         }
         return [issue];
       }
+      // A check that ran out of time says nothing about the rest: that is no pass.
+      const cut = [];
+      if (!kinds && health.checks?.targets?.truncated) {
+        const issue = `the check of touch targets was cut after ${health.checks.targets.scanned} controls`;
+        cut.push(issue);
+        if (!newFindings.some((f) => f.kind === 'probe-cut' && f.surface === surface)) {
+          newFindings.push({ kind: 'probe-cut', surface, text: issue });
+        }
+      }
       const seen = (health.findings ?? []).filter((f) => {
         if (kinds && !kinds.includes(f.kind)) return false;
         return f.kind !== 'focus-lost' || f.seq > lastSeq;
@@ -258,7 +267,7 @@ export function createLayoutTracker({ list, platform, fullRun }) {
       for (const f of seen) {
         if (f.kind === 'focus-lost') lastSeq = Math.max(lastSeq, f.seq);
       }
-      return classify(surface, seen);
+      return [...cut, ...classify(surface, seen)];
     },
     report() {
       return {
