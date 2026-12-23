@@ -2236,8 +2236,11 @@ input[type='search']::-webkit-search-decoration {
   margin: 0;
 }
 
-/* Fix 4: Compact unobstructed Interactive Tables with focus-revealed toolbar & add-column control */
-:root[data-mobile-shell='true'] .itb:not(:focus-within):not([data-active='true']) .itb__toolbar {
+/* Fix 4: Compact unobstructed Interactive Tables: the toolbar and the add-column control come up
+   with a selected cell, never with the focus alone. A press gives the focus before it is a click:
+   a toolbar shown by it would move the table from under the finger, and the tap would miss. With
+   the focus in it the toolbar stays, whatever its button did to the selected cell. */
+:root[data-mobile-shell='true'] .itb:not([data-active='true']):not(:has(.itb__toolbar:focus-within)) .itb__toolbar {
   display: none;
 }
 
@@ -2283,7 +2286,7 @@ input[type='search']::-webkit-search-decoration {
   font-size: var(--brulion-text-margin);
 }
 
-:root[data-mobile-shell='true'] .itb:not(:focus-within):not([data-active='true']) .itb__add-col {
+:root[data-mobile-shell='true'] .itb:not([data-active='true']):not(:has(.itb__toolbar:focus-within)) .itb__add-col {
   display: none;
 }
 
@@ -2446,8 +2449,8 @@ input[type='search']::-webkit-search-decoration {
     display: none;
   }
 
-  .itb:not(:focus-within):not([data-active='true']) .itb__toolbar,
-  .itb:not(:focus-within):not([data-active='true']) .itb__add-col {
+  .itb:not([data-active='true']):not(:has(.itb__toolbar:focus-within)) .itb__toolbar,
+  .itb:not([data-active='true']):not(:has(.itb__toolbar:focus-within)) .itb__add-col {
     display: none;
   }
 

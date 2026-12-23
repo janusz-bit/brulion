@@ -137,6 +137,10 @@ export function InteractiveTableBlock({
   const formulaRef = useRef<HTMLInputElement>(null);
   const cellInputRef = useRef<HTMLInputElement>(null);
   const cellRefs = useRef<Map<string, HTMLTableCellElement>>(new Map());
+  // A press gives its cell the focus before it is a click. The click selects the cell: selected at
+  // the press already, the bar above the table would come up and move the cell from under the
+  // finger, and the click would go to whatever is there then.
+  const isCellPressed = useRef(false);
   const colMenuBtnRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
   const activeColTriggerRef = useRef<HTMLElement | null>(null);
   activeColTriggerRef.current =
@@ -1099,6 +1103,10 @@ export function InteractiveTableBlock({
                         data-testid={`itable-cell-${origRow}-${cIdx}`}
                         className={cellClasses}
                         title={cell?.error ?? (cell?.isFormula ? rawText : undefined)}
+                        onMouseDown={(e) => {
+                          // With the focus in it already, the cell gets none by the press.
+                          isCellPressed.current = !e.currentTarget.contains(document.activeElement);
+                        }}
                         onClick={() => {
                           if (isSelected && canEdit) {
                             setEditing(true);
@@ -1107,7 +1115,11 @@ export function InteractiveTableBlock({
                           }
                         }}
                         onFocus={() => {
-                          if (!isSelected) setSelectedCell({ row: origRow, col: cIdx });
+                          const isPress = isCellPressed.current;
+                          isCellPressed.current = false;
+                          if (!isPress && !isSelected) {
+                            setSelectedCell({ row: origRow, col: cIdx });
+                          }
                         }}
                         onKeyDown={(e) => handleCellKeyDown(e, dIdx, origRow, cIdx)}
                       >
