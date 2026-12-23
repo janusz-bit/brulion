@@ -1322,6 +1322,8 @@ as an extension page ("Edit the code", §13).
   habit is listed with a problem and has no statistics. `when done` / `po wykonaniu` is ignored.
 * `start::` (or `od::`): the first day counted (`2026-10-05`, `[[2026-10-05]]`, a YAML date);
   without it, the habit's first recorded day (a check of any state), else today.
+* A habit's definition in a note is the source of truth for its schedule and `start::`, unless
+  the schedule was explicitly changed in the habit form.
 
 **Check** — in a daily note, a task tagged `#nawyk` or `#habit` (the block's own tags) whose name
 (the same rule as above) is the habit's; a Logseq keyword task counts too:
