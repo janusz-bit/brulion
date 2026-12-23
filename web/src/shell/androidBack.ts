@@ -220,6 +220,28 @@ export function handleAndroidBack(): boolean {
   return false;
 }
 
+let wantedNative: boolean | null = null;
+let tellingNative = false;
+
+/**
+ * Tells the plugin whether Back is the app's, one command at a time: two sent at once may arrive in
+ * the other order, and with the older answer last Back closed the app instead of the open sheet.
+ */
+export async function tellNativeBack(enabled: boolean): Promise<void> {
+  wantedNative = enabled;
+  if (tellingNative) return;
+  tellingNative = true;
+  try {
+    while (wantedNative !== null) {
+      const next: boolean = wantedNative;
+      wantedNative = null;
+      await setAndroidBackHandlerEnabled(next);
+    }
+  } finally {
+    tellingNative = false;
+  }
+}
+
 /**
  * Mounts the global `window.__BRULION_HANDLE_ANDROID_BACK__` hook and keeps native Android
  * `OnBackPressedCallback` enablement synchronized with Brulion's live overlay & navigation state.
@@ -234,7 +256,7 @@ export function useAndroidBackSync(): void {
       const enabled = computeCanHandleAndroidBack(useAppStore.getState());
       if (!force && enabled === lastSent) return;
       lastSent = enabled;
-      void setAndroidBackHandlerEnabled(enabled);
+      void tellNativeBack(enabled);
     };
 
     const handleStoreOrRegistry = () => syncNative(false);
@@ -266,7 +288,7 @@ export function useAndroidBackSync(): void {
         delete window.__BRULION_HANDLE_ANDROID_BACK__;
       }
       if (lastSent) {
-        void setAndroidBackHandlerEnabled(false);
+        void tellNativeBack(false);
       }
     };
   }, []);

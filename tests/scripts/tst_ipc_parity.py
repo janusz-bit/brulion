@@ -1311,12 +1311,24 @@ def _skip_optional_type_args(masked: str, pos: int) -> tuple[int, bool]:
     return i, False
 
 
+def _invoke_import_aliases(masked: str) -> list[str]:
+    """The names X of `import { invoke as X } from …`: a call of X is an `invoke` call."""
+    return [
+        name
+        for clause in re.findall(r"\bimport\s*\{([^{}]*)\}\s*from\b", masked)
+        for name in re.findall(r"(?<![\w$.])invoke\s+as\s+([A-Za-z_$][\w$]*)", clause)
+    ]
+
+
 def _is_non_call_invoke_token(masked: str, start: int, end: int) -> bool:
-    """Recognizes `import { invoke }`, `typeof invoke`, `invoke:` property, `function invoke`,
+    """Recognizes `import { invoke }`, `invoke as X` (see `_invoke_import_aliases`), `typeof invoke`, `invoke:` property, `function invoke`,
     `const invoke =`, or bare reference not followed by `(` or `<...>`."""
     line_start = masked.rfind("\n", 0, start) + 1
     before = masked[line_start:start]
     if re.search(r"\bimport\b", before) or re.search(r"\bexport\b", before):
+        return True
+    renamed = re.match(r"\s+as\s+([A-Za-z_$][\w$]*)", masked[end:])
+    if renamed and renamed.group(1) in _invoke_import_aliases(masked):
         return True
     if re.search(r"\b(?:typeof|function|const|let|var)\s+$", before):
         return True
@@ -1335,14 +1347,19 @@ def scan_invoke_sites(
     constants: dict[str, str],
     named_types: dict[str, tuple[set[str], set[str]]],
 ) -> tuple[list[InvokeSite], int, list[str]]:
-    """Scans all `invoke` tokens across `files`. Returns `(sites, non_call_count, problems)`."""
+    """Scans all `invoke` tokens across `files`, also under the name an import gives it. Returns
+    `(sites, non_call_count, problems)`. A file's own `const invoke = …` that passes all its
+    arguments on (`X(...args)`) names no command: the calls of that `invoke` are read."""
     sites: list[InvokeSite] = []
     non_calls = 0
     problems: list[str] = []
-    token_re = re.compile(r"(?<![\w$.])invoke\b")
 
     for rel_path, source in sorted(files.items()):
         masked = masked_files[rel_path]
+        aliases = _invoke_import_aliases(masked)
+        names = "|".join(re.escape(name) for name in ("invoke", *aliases))
+        token_re = re.compile(rf"(?<![\w$.])(?:{names})(?![\w$])")
+        wraps = bool(aliases) and re.search(r"\b(?:const|function)\s+invoke\b", masked) is not None
         for m in token_re.finditer(masked):
             ln = line_of(source, m.start())
             open_p, is_call = _skip_optional_type_args(masked, m.end())
@@ -1362,6 +1379,13 @@ def scan_invoke_sites(
 
             args_orig = source[open_p + 1 : close_p]
             args_mask = masked[open_p + 1 : close_p]
+            if (
+                wraps
+                and m.group(0) in aliases
+                and re.fullmatch(r"\s*\.\.\.[A-Za-z_$][\w$]*\s*", args_mask)
+            ):
+                non_calls += 1
+                continue
             arg_spans = split_top_level(args_orig, args_mask, ",")
             if not arg_spans or not args_orig[arg_spans[0][0] : arg_spans[0][1]].strip():
                 problems.append(f"{rel_path}:{ln}: `invoke()` called with no command argument")
@@ -2100,6 +2124,25 @@ fn main() { tauri::generate_handler![open_vault]; }
         any("dynamic invoke() command name" in p for p in probs_dyn),
         "; ".join(probs_dyn),
     )
+
+    # An import under another name: a wrapper called `invoke` over it, and calls of the name itself
+    renamed = "import {\n  invoke as tauriInvoke,\n  type Żółw,\n} from '@tauri-apps/api/core';\n"
+    wrapper = (
+        "const invoke = ((...call: Parameters<typeof tauriInvoke>) =>\n"
+        "  tauriInvoke(...call)) as typeof tauriInvoke;\n"
+    )
+    probs_wrap = _fixture_check(
+        {"web/src/a.ts": renamed + wrapper + "invoke('open_vault', { vaultPath: '/v' });"}, base_rs
+    )
+    expect("self-test: a wrapper over a renamed invoke passes", not probs_wrap, "; ".join(probs_wrap))
+    for what, code, wanted in (
+        ("a call through the wrapper", wrapper + "invoke('ghost_cmd', {});", "ghost_cmd"),
+        ("a call of the renamed invoke", "tauriInvoke('ghost_cmd', {});", "ghost_cmd"),
+        ("a call beside the wrapper", wrapper + "tauriInvoke('ghost_cmd', {});", "ghost_cmd"),
+        ("a spread that no wrapper passes on", "tauriInvoke(...call);", "dynamic invoke()"),
+    ):
+        probs = _fixture_check({"web/src/a.ts": renamed + code}, base_rs)
+        expect(f"self-test: {what} is still checked", any(wanted in p for p in probs), "; ".join(probs))
 
     # 8. Masking TS (strings, templates, comments, JSX text, regex, `${invoke(...)}`, type args with `;` and `=>`)
     ts_mask_sample = r"""

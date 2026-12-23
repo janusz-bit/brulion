@@ -1512,6 +1512,7 @@ run_package() {
   configure_signing
   # Each ABI flavor takes its versionCode from tauri.properties (written by the prepare stage).
   python3 "$HELPERS" patch-version-codes --gradle "$GEN/app/build.gradle.kts"
+  python3 "$HELPERS" patch-main-activity --manifest "$GEN/app/src/main/AndroidManifest.xml"
 
   # Replace or remove applicationIdSuffix and brulionLabel on every run so a reused
   # src-tauri/gen/android never keeps a stale suffix/label across flavor switches.

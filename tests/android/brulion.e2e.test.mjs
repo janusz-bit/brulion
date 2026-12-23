@@ -23,6 +23,7 @@ import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Adb, PACKAGE, resolveSerial, sleep } from './lib/adb.mjs';
 import { BrulionApp, tid, waitUntil } from './lib/app.mjs';
+import { listTargets } from './lib/cdp.mjs';
 import {
   buildPrivateFileProbe,
   findStartupIndexInDiagLogs,
@@ -32,7 +33,7 @@ import {
   resolvePrivateShell,
   shellQuote,
 } from './lib/index-cache.mjs';
-import { runAndroidQaSweep } from './lib/sweep.mjs';
+import { navigateMobileDestination, runAndroidQaSweep } from './lib/sweep.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const OUT = path.resolve(process.env.BRULION_E2E_OUT || path.join(ROOT, 'dist-android-e2e'));
@@ -233,6 +234,27 @@ async function measureColdStart(t, label, { emitDiagnostic = true } = {}) {
   if (emitDiagnostic) t.diagnostic(timing);
   console.log(`${timing} [source=${index.source}]`);
   return { journalMs, marks, index };
+}
+
+/** Whether the status bar over the app has the dark icons of a light window. */
+async function lightBars() {
+  const windows = (await adb.shell('dumpsys window windows')).split(/^ {2}Window #\d+ /m);
+  const main = windows.find((w) => w.includes(`${PACKAGE}/${PACKAGE}.MainActivity}`) && !w.includes('EXITING'));
+  assert.ok(main, 'dumpsys lists the app’s window');
+  return /\bapr=.*LIGHT_STATUS_BARS/.test(main);
+}
+
+/** Taps "Allow" of Android's permission question, once it is up. */
+async function tapAllow() {
+  const button = await waitUntil(
+    async () => {
+      const dump = await adb.shell('uiautomator dump /sdcard/window.xml >/dev/null && cat /sdcard/window.xml');
+      return /permission_allow_button"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(dump);
+    },
+    { timeoutMs: 30_000, message: 'Android’s question about notifications' },
+  );
+  const [left, top, right, bottom] = button.slice(1).map(Number);
+  await adb.shell(`input tap ${Math.round((left + right) / 2)} ${Math.round((top + bottom) / 2)}`);
 }
 
 // --- tests ------------------------------------------------------------------------------------
@@ -724,6 +746,230 @@ e2e('rotation and window size changes keep the page usable', async () => {
     } finally {
       await adb.shell('wm size reset');
     }
+  }
+});
+
+e2e('the page goes on through a change of font and display size, and works in a window made anew', async () => {
+  // MainActivity handles the font and the display size itself. After another change, such as the
+  // navigation mode, Android destroys it and makes a new one: the app goes on in the same process
+  // with the page loaded in a new WebView.
+  const threeButtons = 'com.android.internal.systemui.navbar.threebutton';
+  const gestures = 'com.android.internal.systemui.navbar.gestural';
+  const overlays = await adb.shell('cmd overlay list');
+  const oldNavigation = overlays.includes(`[x] ${gestures}`) ? gestures : threeButtons;
+  const newNavigation = oldNavigation === gestures ? threeButtons : gestures;
+  const useNavigation = (overlay) => adb.shell(`cmd overlay enable-exclusive --category ${overlay}`);
+  const density = Number(/density: (\d+)/.exec(await adb.shell('wm density'))[1]);
+  const notifications = `${PACKAGE} android.permission.POST_NOTIFICATIONS`;
+
+  /** The insets, once the page is laid out at the width of its window. */
+  const insets = async () => {
+    const all = await app.waitFor(
+      () => {
+        const now = window.__BRULION_ANDROID_INSETS__;
+        return now && !now.imeAnimating && Math.abs(now.windowWidth - window.innerWidth) <= 1 ? now : null;
+      },
+      { message: 'the page to have the width of its window' },
+    );
+    const css = await app.evaluate(() => {
+      const style = getComputedStyle(document.documentElement);
+      return ['top', 'bottom'].map((side) => style.getPropertyValue(`--brulion-safe-${side}`).trim());
+    });
+    assert.deepEqual(css, [`${all.safeTop}px`, `${all.safeBottom}px`]);
+    return all;
+  };
+  const checkBack = async () => {
+    await adb.shell(
+      `am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT ${shellQuote('Wstecz w nowym oknie')} -n ${PACKAGE}/${PACKAGE}.android.ShareActivity`,
+    );
+    await app.waitForSelector(tid('android-share-sheet'), { timeoutMs: 30_000 });
+    await app.screenshot('new-window-share-sheet');
+    await app.systemBack();
+    await app.waitForGone(tid('android-share-sheet'), { message: 'Back to close the sheet in the new window' });
+    assert.ok(await app.isForeground(), 'Back closed the sheet without leaving the app');
+  };
+
+  // Revoking a permission ends the process, so before the start; the flags make Android ask again.
+  await app.disconnect();
+  await adb.shell(`pm revoke ${notifications}`);
+  await adb.shell(`pm clear-permission-flags ${notifications} user-set user-fixed`);
+  await app.launch();
+  await app.waitForSelector(tid('journal-day-today'));
+  const pid = app.pid;
+  const width = (await insets()).windowWidth;
+  const journalBefore = await todayPage();
+  // The dark theme on a light system: a new window starts with the system's light bars.
+  const { themeMode } = await app.rpc('app.bootstrap');
+  await app.rpc('theme.setAppearance', { themeMode: 'light', dark: false });
+  await waitUntil(lightBars, { message: 'dark icons on the bars of the light theme' });
+  await app.rpc('theme.setAppearance', { themeMode: 'dark', dark: true });
+  await waitUntil(async () => !(await lightBars()), { message: 'light icons on the bars of the dark theme' });
+
+  try {
+    const typed = 'Wpisane przed zmianami — zażółć gęślą jaźń';
+    const input = await openAppendInput();
+    await app.waitFor((sel) => document.activeElement === document.querySelector(sel), { args: [input] });
+    await app.insertText(typed);
+    await app.evaluate(() => {
+      window.__brulionOldWindow = true;
+    });
+    const stillTyping = () =>
+      app.evaluate((sel) => {
+        const editor = document.querySelector(sel);
+        return {
+          samePage: window.__brulionOldWindow === true,
+          typed: editor?.value,
+          focused: !!editor && document.activeElement === editor,
+        };
+      }, input);
+    for (const [name, change, done] of [
+      ['font-size', 'settings put system font_scale 1.15', (now) => now.fontScale === 1.15],
+      ['larger-display', `wm density ${Math.round(density * 1.15)}`, (now) => now.windowWidth < width],
+      ['smaller-display', `wm density ${Math.round(density * 0.85)}`, (now) => now.windowWidth > width],
+    ]) {
+      await adb.shell(change);
+      const now = await waitUntil(
+        async () => {
+          const all = await insets();
+          return done(all) ? all : null;
+        },
+        { message: `the page to follow the change (${name})` },
+      );
+      assert.ok(now.safeTop > 0, `the page keeps off the status bar: ${JSON.stringify(now)}`);
+      assert.deepEqual(await stillTyping(), { samePage: true, typed, focused: true }, name);
+      assert.equal(await lightBars(), false, 'the bars keep the colours of the dark theme');
+      await app.screenshot(`same-window-${name}`, { device: true });
+    }
+
+    await useNavigation(newNavigation);
+    await app.waitFor(() => !window.__brulionOldWindow && !!window.__TAURI_INTERNALS__, {
+      timeoutMs: 30_000,
+      message: 'a new window after a change of the navigation mode',
+    });
+    await app.waitForSelector(tid('journal-day-today'), { timeoutMs: 30_000 });
+    assert.equal(await adb.pidOf(), pid, 'the app went on in the same process');
+    await app.waitFor((sel, text) => document.querySelector(sel)?.innerText.includes(text), {
+      args: [tid('journal-day-today'), typed],
+      message: 'what was typed before the change',
+    });
+    assert.ok((await todayPage()).content.includes(typed), 'what was typed is in the file');
+    assert.equal(await lightBars(), false, 'the bars keep the colours of the dark theme');
+    await checkBack();
+    await app.screenshot('new-window', { device: true });
+    await waitUntil(async () => (await listTargets(app.port)).filter((t) => t.type === 'page').length === 1, {
+      message: 'the page of the old window to end',
+    });
+
+    // The plugin's background work goes on as well.
+    await app.evaluate(() =>
+      window.__TAURI_INTERNALS__.invoke('plugin:brulion-android|native_spell_check', {
+        language: 'pl',
+        text: 'zażółć',
+      }),
+    );
+
+    // A permission question needs an activity on the screen, and its answer a page that waits.
+    await app.evaluate(() => {
+      window.__brulionAnswer = null;
+      void window.__TAURI_INTERNALS__
+        .invoke('plugin:brulion-android|request_notification_permission')
+        .then((answer) => {
+          window.__brulionAnswer = answer;
+        });
+    });
+    await tapAllow();
+    const answer = await app.waitFor(() => window.__brulionAnswer, { message: 'the answer to the question' });
+    assert.deepEqual(answer, { granted: true });
+
+    const madeAnew = await insets();
+    assert.ok(madeAnew.safeTop > 0 && madeAnew.safeBottom > 0, `the page keeps off the bars: ${JSON.stringify(madeAnew)}`);
+    await app.forceStop();
+    await app.launch();
+    await app.waitForSelector(tid('journal-day-today'), { timeoutMs: 60_000 });
+    assert.deepEqual(madeAnew, await insets(), 'the insets are those of a fresh start');
+
+    // A cell of a table and the title of a page are kept as well, each through a change of its own.
+    const table = await app.rpc('page.create', { title: 'Żółta tabela' });
+    await app.rpc('page.write', {
+      pageId: table.id,
+      content: '- | Rzecz | Ile |\n  | --- | --- |\n  | Kawa | 12 |\n',
+    });
+    const typeAndChange = async (field, tapped, text, overlay) => {
+      const opened = await navigateMobileDestination(
+        app,
+        { id: 'page', reach: 'drawer-page', testid: 'page-mobile-top-row' },
+        { adb, seededPageTitle: 'Żółta tabela' },
+      );
+      assert.ok(opened, 'the note with the table is open');
+      await app.waitFor((title) => document.querySelector('.page-title-input')?.value === title, {
+        args: ['Żółta tabela'],
+        message: 'the title of the note with the table',
+      });
+      await app.tap(tapped);
+      await app.waitFor((sel) => document.activeElement === document.querySelector(sel), {
+        args: [field],
+        message: `${field} to take the focus`,
+      });
+      await app.insertText(text);
+      const value = await app.evaluate((sel) => {
+        window.__brulionOldWindow = true;
+        return document.querySelector(sel).value;
+      }, field);
+      assert.ok(value.includes(text), `the field holds what was typed: ${value}`);
+      await useNavigation(overlay);
+      await app.waitFor(() => !window.__brulionOldWindow && !!window.__TAURI_INTERNALS__, {
+        timeoutMs: 30_000,
+        message: 'a new window after a change of the navigation mode',
+      });
+      return value;
+    };
+    const cellIsIn = (content, value) =>
+      content.split('\n').some((line) => /\|\s*Kawa\s*\|\s*(.*?)\s*\|/.exec(line)?.[1] === value);
+    const cell = await typeAndChange(
+      tid('itable-cell-input'),
+      tid('itable-cell-0-1'),
+      'łyżek',
+      oldNavigation,
+    );
+    await waitUntil(
+      async () => cellIsIn((await app.rpc('page.read', { pageId: table.id })).content, cell),
+      { message: `the cell typed before the change (${cell}) to be in the file` },
+    );
+    const title = await typeAndChange('.page-title-input', '.page-title-input', 'Zmiana', newNavigation);
+    const renamed = await waitUntil(
+      () => app.rpc('page.read', { pageId: table.id.replace('Żółta tabela', title) }),
+      { message: `the title typed before the change (${title}) to be the name of the file` },
+    );
+    assert.ok(cellIsIn(renamed.content, cell), `the note under its new name is whole: ${renamed.content}`);
+    await app.rpc('page.delete', { pageId: renamed.id });
+
+    // Shared text meets a change: with the app in the background Android makes the window anew when
+    // the share brings it back.
+    await app.evaluate(() => {
+      window.__brulionOldWindow = true;
+    });
+    await sendToBackground();
+    await useNavigation(oldNavigation);
+    await adb.shell(
+      `am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT ${shellQuote(SHARED)} -n ${PACKAGE}/${PACKAGE}.android.ShareActivity`,
+    );
+    await app.waitFor((sel) => !window.__brulionOldWindow && !!document.querySelector(sel), {
+      args: [tid('android-share-sheet')],
+      timeoutMs: 30_000,
+      message: 'the shared text in the new window',
+    });
+    await app.systemBack();
+    await app.waitForGone(tid('android-share-sheet'));
+  } finally {
+    await app.forceStop();
+    await adb.shell('settings put system font_scale 1.0');
+    await adb.shell('wm density reset');
+    await useNavigation(oldNavigation);
+    await app.launch();
+    await app.waitForSelector(tid('journal-day-today'), { timeoutMs: 60_000 });
+    // The sweep below counts the journal's blocks.
+    await app.rpc('page.write', { pageId: journalBefore.id, content: journalBefore.content });
+    await app.rpc('theme.setAppearance', { themeMode, dark: themeMode === 'dark' });
   }
 });
 

@@ -2633,14 +2633,32 @@ export interface HabitEntry {
   bestStreak: number;
   completedDates: string[];
   completedToday: boolean;
+  /**
+   * Overall completion rate (0–100) since the habit's start (up to 3660 days), or `None` when
+   * no due day or period lies in the window (or the schedule is invalid).
+   */
+  completionRate: number | null;
+  /**
+   * Legacy-named overall completion rate (0–100) since the habit's start (up to 3660 days);
+   * `0` when no due day or period lies in the window (see `completion_rate` for the nullable
+   * form).
+   */
   completionRate30d: number;
   id: string;
   kind: HabitKind;
   last14Days: boolean[];
+  monthDay?: number;
   name: string;
+  scheduleInterval?: number;
   scheduleKind: HabitScheduleKind;
+  scheduleLabel?: string;
+  schedulePeriod?: HabitSchedulePeriod;
+  scheduleRaw?: string;
+  scheduleTimes?: number;
+  scheduledDates?: string[];
   skippedDates: string[];
   streak: number;
+  streakUnit?: HabitStreakUnit;
   targetPerWeek: number;
   targetValue?: number;
   todayValue?: number;
@@ -2653,7 +2671,18 @@ export type HabitKind = 'boolean' | 'numeric';
 
 export type HabitLogState = 'done' | 'skipped' | 'clear';
 
-export type HabitScheduleKind = 'daily' | 'timesPerWeek' | 'weekdays';
+export type HabitScheduleKind =
+  | 'daily'
+  | 'everyNDays'
+  | 'timesPerWeek'
+  | 'weekdays'
+  | 'monthDay'
+  | 'timesPerPeriod'
+  | 'invalid';
+
+export type HabitSchedulePeriod = 'week' | 'month' | 'year';
+
+export type HabitStreakUnit = 'days' | 'times' | 'weeks' | 'months' | 'years';
 
 export interface HabitsCreateParams {
   /** @default "boolean" */

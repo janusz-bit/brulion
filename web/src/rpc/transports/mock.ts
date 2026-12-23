@@ -3227,9 +3227,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       ...seed,
       bestStreak: seed.streak,
       completedDates,
-      completionRate30d: completedDates.length / 30,
+      completionRate: Math.round((completedDates.length / 30) * 100),
+      completionRate30d: Math.round((completedDates.length / 30) * 100),
       kind: 'boolean',
       scheduleKind: 'timesPerWeek',
+      streakUnit: 'weeks',
       skippedDates: [],
       valuesByDate: {},
       weekdays: [],
@@ -9392,7 +9394,14 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             ? { targetValue: p.targetValue ?? 1, unit: p.unit ?? '', todayValue: 0 }
             : {}),
           bestStreak: 0,
+          completionRate: null,
           completionRate30d: 0,
+          streakUnit:
+            p.scheduleKind === 'timesPerWeek'
+              ? 'weeks'
+              : p.scheduleKind === 'weekdays'
+                ? 'times'
+                : 'days',
           completedDates: [],
           skippedDates: [],
           valuesByDate: {},
