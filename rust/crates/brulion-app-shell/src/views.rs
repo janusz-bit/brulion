@@ -684,6 +684,26 @@ pub fn build_commands_list(
 
 // ---- Extensions ---------------------------------------------------------------------------------
 
+/// The commands a built-in extension offers: what the one that runs registers. The host's Luau VM
+/// knows it when a page or an edited source replaces the built-in, else it is the plugin this
+/// build carries (its list is kept beside its binary, so that no start compiles it for that).
+pub(crate) fn builtin_commands(
+    ext_runtime: &ExtensionRuntimeState,
+    id: &str,
+    language: UiLanguage,
+) -> Vec<ExtensionCommandRef> {
+    ext_runtime.host_commands(id).unwrap_or_else(|| {
+        builtin_plugin_commands(id, lang_code_of(language))
+            .into_iter()
+            .map(|c| ExtensionCommandRef {
+                id: c.name,
+                title: c.label,
+                description: None,
+            })
+            .collect()
+    })
+}
+
 /// Build the list of built-in extensions plus any user extension pages / WASM plugin notes
 /// discovered in the currently open `VaultIndex`, along with the aggregated declarative
 /// `brulion.app.*` overlay from enabled and approved plugins.
@@ -716,19 +736,7 @@ pub fn build_extensions_list(
         seen.insert(id.clone());
         let name = builtin_extension_title(&id, language);
         let description = builtin_description(&id, language);
-        // What the extension that runs registers: the host's Luau VM knows it when a page or an
-        // edited source replaces the built-in, else it is the plugin this build carries (its
-        // list is kept beside its binary, so that no start compiles the plugin for it).
-        let commands = ext_runtime.host_commands(&id).unwrap_or_else(|| {
-            builtin_plugin_commands(&id, lang_code_of(language))
-                .into_iter()
-                .map(|c| ExtensionCommandRef {
-                    id: c.name,
-                    title: c.label,
-                    description: None,
-                })
-                .collect()
-        });
+        let commands = builtin_commands(ext_runtime, &id, language);
         let views = builtin_extension_views(&id, language);
         let enabled = is_extension_enabled_for_vault(enabled_map, vault_root, &id, index);
         let customized = customized_builtins.contains(&id);

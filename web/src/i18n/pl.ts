@@ -5606,6 +5606,8 @@ export const pl = {
   extQuestionDecrease: 'Zmniejsz: {label}',
   extQuestionIncrease: 'Zwiększ: {label}',
   extQuestionRange: 'Od {min} do {max}',
+  extQuestionMin: 'Co najmniej {min}',
+  extQuestionMax: 'Najwyżej {max}',
 
   // Extension settings
   extPrefsTitle: 'Ustawienia — {name}',

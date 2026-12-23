@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrulionClient, ExtViewResultDto } from '@/rpc';
 import * as rpc from '@/rpc';
@@ -85,6 +85,51 @@ describe('ExtensionHostView', () => {
     });
     expect(screen.getByText('Czwarty widok: łąka')).toBeTruthy();
     expect(pushToast).not.toHaveBeenCalled();
+  });
+
+  it('opens the question a button of a browser view asks', async () => {
+    const view = {
+      ok: true,
+      extensionId: 'nawyki',
+      viewId: 'main',
+      title: 'Nawyki',
+      runtime: 'wasm-sandbox',
+      root: {
+        type: 'button',
+        label: 'Odznacz nawyk',
+        actionId: 'quick_checkin',
+        payload: {},
+        primary: true,
+        tone: '',
+        icon: '',
+        hint: '',
+        key: '',
+      },
+      logs: [],
+      durationMs: 1,
+    };
+    const question = {
+      serial: 4,
+      extensionId: 'nawyki',
+      extensionTitle: 'Nawyki',
+      kind: 'choose',
+      title: 'Co odhaczyć?',
+      details: '',
+      placeholder: '',
+      options: ['Żółw i jaźń'],
+      fields: [],
+    };
+    const call = vi.fn(async (_method: string, params: { action?: string }) =>
+      params.action ? { ...view, question } : view,
+    );
+    useAppStore.setState({
+      client: { call, dispose: vi.fn() } as unknown as BrulionClient,
+      extensionQuestion: null,
+    });
+    render(<ExtensionHostView extensionId="nawyki" title="Nawyki" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Odznacz nawyk' }));
+    await waitFor(() => expect(useAppStore.getState().extensionQuestion).toEqual(question));
+    act(() => useAppStore.setState({ extensionQuestion: null }));
   });
 
   it('a render that fails after the view is gone still shows its toast', async () => {

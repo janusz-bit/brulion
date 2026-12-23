@@ -6456,6 +6456,9 @@ pub struct GymExerciseEntryDto {
     pub page_id: String,
     pub line: usize,
     pub done: bool,
+    /// Whether the line names it with a `[[link]]` (kept in the shell, not sent).
+    #[serde(skip)]
+    pub linked: bool,
     pub raw_summary: String,
     pub sets: Vec<GymSetDto>,
     pub volume: f64,
@@ -6666,7 +6669,7 @@ pub struct GymSummaryResult {
     pub exercise_media: Vec<GymExerciseMediaDto>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct GymLogSetParams {
@@ -8321,6 +8324,10 @@ pub struct ExtensionContributionDto {
     pub icon: String,
     #[serde(default)]
     pub title: String,
+    /// What it does: `"command"` runs the extension's command `target`, `"view"` opens its view,
+    /// `"page"` a page, `"run"` a command of the palette, `"insert"` writes Markdown; `"app"` is
+    /// asked and written by the shell itself (`extensions.activateContribution`), on every
+    /// platform. None: it only shows its label.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action_kind: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

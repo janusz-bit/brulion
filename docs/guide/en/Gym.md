@@ -23,6 +23,7 @@ A workout is an item tagged `#workout` (or `#trening`) in a day's journal, with 
 - `BW` (or Polish `MC`) — bodyweight, `BW+10 kg` with a weight, `BW-20 kg` assisted; `3×60 s`, `10 min` — timed sets; `5 km 27:30` — distance and time; `@8` — RPE.
 - Typing on a phone is fine: `100kg 3x5`, `× 5,5,4`, `4x8 60kg` are understood, and **Gym: tidy the sets** (palette, the cursor on the line) writes the line in Brulion's spelling. Comments stay: `(knee hurts)`, `— lighter`.
 - A done task or a plain item is history; an open task `[ ]` is a plan for today.
+- **Log workout set** in the sidebar (it is there while the sidebar does not show the Gym itself) asks for the exercise and the set, suggests the last one and adds it to today's workout. The first such set ticks a planned exercise off, and its plan stays in a comment: `80 kg × 5 (plan: 80 kg 3×5)`.
 
 ## Plans
 A plan is a page tagged `workout-plan` (or `plan-treningowy`) with the exercises without weights:
