@@ -25,6 +25,9 @@
 #   - tests/scripts/tst_devloop.sh: scripts/devloop.sh isolated verification gate;
 #   - tests/scripts/tst_ipc_parity.py: every command and argument key the frontend invokes exists
 #     in src-tauri, and every brulion:* window event has a dispatcher and a listener;
+#   - tests/scripts/tst_extensions_manifest.py: tests/scripts/extensions-api-manifest.json stays in
+#     1:1 sync with the Rust extension engine, desktop smoke tests, TODO.md, and docs/EXTENSIONS.md
+#     + docs/guide/{en,pl,de}/ (and docs/EXTENSIONS.md contains no stale Qt/C++/QML paths);
 #   - tests/android/unit/*.test.mjs: the Android E2E lane's own helpers (index cache probes, the
 #     report summary; docs/TAURI.md "Android end-to-end tests") — android-e2e.yml runs only nightly
 #     and for labelled pull requests, and its glob does not reach unit/.
@@ -95,6 +98,13 @@ on:
       - GEMINI.md
       - rust/crates/brulion-cli/src/registry/defs.rs
       - web/src/**/*.tsx
+      - rust/crates/brulion-extensions/src/**
+      - tests/scripts/extensions-api-manifest.json
+      - docs/EXTENSIONS.md
+      - docs/guide/en/Extension API.md
+      - docs/guide/pl/API rozszerzeń.md
+      - docs/guide/de/Erweiterungs-API.md
+      - TODO.md
       - .github/workflows/**
   pull_request:
     paths:
@@ -159,6 +169,13 @@ on:
       - GEMINI.md
       - rust/crates/brulion-cli/src/registry/defs.rs
       - web/src/**/*.tsx
+      - rust/crates/brulion-extensions/src/**
+      - tests/scripts/extensions-api-manifest.json
+      - docs/EXTENSIONS.md
+      - docs/guide/en/Extension API.md
+      - docs/guide/pl/API rozszerzeń.md
+      - docs/guide/de/Erweiterungs-API.md
+      - TODO.md
       - .github/workflows/**
   workflow_dispatch:
 
@@ -219,6 +236,9 @@ jobs:
 
       - name: Frontend and native shell agree on commands, arguments and events (tst_ipc_parity.py)
         run: python3 tests/scripts/tst_ipc_parity.py
+
+      - name: Extensions API manifest and docs sync (tst_extensions_manifest.py)
+        run: python3 tests/scripts/tst_extensions_manifest.py
 
   android-unit:
     name: Android E2E helpers' unit tests (node --test)

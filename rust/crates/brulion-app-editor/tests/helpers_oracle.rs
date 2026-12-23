@@ -2,7 +2,10 @@
 //! what the C++ editor helpers answered: input rules on generated typing, block moves on generated
 //! outlines, `stopTaskClocksIn` on generated pages) gives the same answer here, byte for byte. The
 //! C++ counts positions in UTF-16 units: the Rust's byte positions are converted to compare them,
-//! and compared as bytes with the generator's own conversion too.
+//! and compared as bytes with the generator's own conversion too. [`WRONG_MOVES`] lists where the
+//! C++ was wrong.
+
+mod oracle_common;
 
 use std::io::Read;
 
@@ -18,6 +21,7 @@ use brulion_markdown::BlockDocument;
 use brulion_text_offsets::utf16_offset;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
+use oracle_common::outline;
 
 const F: char = '\u{1f}';
 
@@ -143,6 +147,73 @@ fn stop_answer(f: &[&str]) -> String {
     stop_task_clocks_in(f[0], now, &TimeZone::UTC, usize::try_from(keep).ok())
 }
 
+/// What was wrong in the C++'s answer to a move.
+#[derive(Debug, Clone, Copy)]
+enum Wrong {
+    /// The note reads as another outline than the place says.
+    Outline,
+    /// "Cannot go there": a step on the way had done one of the things listed for `Outline`, and
+    /// the plan ended elsewhere.
+    Refused,
+    /// The right outline, after a step that did nothing: the one before it, a move at the same
+    /// level, had put the block under the item above already.
+    IdleStep,
+}
+
+/// The moves (lines of the file) the C++ answered wrongly, each with what happened.
+const WRONG_MOVES: &[(Wrong, &str, &[usize])] = &[
+    (
+        Wrong::Outline,
+        "an item that passed a block outside the list, or a list it left, was read as the parent \
+         or the child of the list on the other side, indented otherwise",
+        &[
+            3781, 3822, 3825, 4035, 4574, 5351, 7036, 7466, 7517, 7807, 7808, 7811,
+        ],
+    ),
+    (
+        Wrong::Outline,
+        "siblings indented otherwise than the first one came out a level up or down",
+        &[5449, 5535],
+    ),
+    (
+        Wrong::Outline,
+        "a heading that a list moved past was indented with it, as code",
+        &[5795],
+    ),
+    (
+        Wrong::Refused,
+        "a step on the way did one of these",
+        &[
+            3275, 3440, 3443, 3795, 3895, 3945, 4328, 4420, 4796, 4800, 4805, 5164, 5241, 5348,
+            5456, 5654, 5656, 6082, 6344, 6456, 7032, 7033, 7134, 7136, 7464, 7467, 7513, 7566,
+            7809, 7810, 7836, 7837, 7838, 7840, 8243, 8269, 8347, 8350, 8421, 8624, 8636, 8646,
+            8729,
+        ],
+    ),
+    (
+        Wrong::IdleStep,
+        "a step on the way did one of these",
+        &[3898, 4272, 4417, 5459, 6078, 8238],
+    ),
+];
+
+/// Whether a move's answer differs from the C++'s as [`WRONG_MOVES`] says of line `n`. (Where the
+/// place is, before and without the moved blocks, must be the same.)
+fn is_wrong_move(n: usize, cpp: &str, rust: &str) -> bool {
+    let (cpp, rust): (Vec<&str>, Vec<&str>) = (cpp.split(F).collect(), rust.split(F).collect());
+    let mut listed = WRONG_MOVES.iter().filter(|(_, _, at)| at.contains(&n));
+    let Some((wrong, _, _)) = listed.next() else {
+        return false;
+    };
+    let other_outline = outline(cpp[1]) != outline(rust[1]);
+    let as_listed = match wrong {
+        Wrong::Outline => cpp[0] != "-" && other_outline,
+        Wrong::Refused => cpp[0] == "-",
+        Wrong::IdleStep => cpp[0].contains('!') && !other_outline,
+    };
+    as_listed && rust[0] != "-" && !rust[0].contains('!') && cpp[2..] == rust[2..]
+}
+
 #[test]
 fn the_cpp_helpers_answer_the_same() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/qt_helpers.txt.gz");
@@ -152,6 +223,7 @@ fn the_cpp_helpers_answer_the_same() {
         .unwrap();
     let mut counts = [0usize; 3];
     let mut differ = Vec::new();
+    let mut wrong = Vec::new();
     for (n, line) in text.lines().enumerate() {
         let mut parts = line.split('\t');
         let mode = parts.next().unwrap();
@@ -166,6 +238,10 @@ fn the_cpp_helpers_answer_the_same() {
         };
         counts[k] += 1;
         if got != expected {
+            if mode == "move" && is_wrong_move(n, &expected, &got) {
+                wrong.push(n);
+                continue;
+            }
             differ.push(format!(
                 "#{n} {mode} {input:?}\n  C++:  {expected:?}\n  Rust: {got:?}"
             ));
@@ -179,4 +255,9 @@ fn the_cpp_helpers_answer_the_same() {
         text.lines().count(),
         differ[..differ.len().min(10)].join("\n")
     );
+    for (_, why, at) in WRONG_MOVES {
+        for n in *at {
+            assert!(wrong.contains(n), "#{n} no longer differs ({why})");
+        }
+    }
 }

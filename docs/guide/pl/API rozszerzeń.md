@@ -672,7 +672,7 @@ Agent AI, z którym pracujesz, może zrobić to wszystko od razu w działającej
 - Nie ma plików, sieci ani innych programów: jest tylko `brulion`.
 
 ## Limity
-Jedno wywołanie może trwać 2 sekundy (czas, w którym odpowiadasz na pytanie, się nie liczy) — makro ćwierć sekundy, zmienna szablonu sekundę —, a wszystkie rozszerzenia razem mają 64 MB pamięci; po przekroczeniu wywołanie zostaje zatrzymane, a reszta działa dalej. Widok pokazuje do 2000 wierszy, wiersz `row` do 24 kontrolek; `brulion.blocks` daje do 20 000 bloków; jedno pytanie do modelu ma do 200 000 znaków. Makro pokazuje najwyżej 400 znaków; makra jednej strony mają razem 2 sekundy. Tekst pytania pokazuje do 10 000 znaków, `brulion.choose` do 500 opcji, `brulion.form` do 50 pól; etykieta timera 100 znaków; tekst powiadomienia 1000 znaków, 10 na godzinę od jednego rozszerzenia; ustawienia rozszerzenia 64 KB; `brulion.require` sięga do 16 stron w głąb.
+Jedno wywołanie w aplikacji może trwać 5 sekund (2 sekundy w konsoli Luau; czas, w którym odpowiadasz na pytanie, się nie liczy) — makro ćwierć sekundy, zmienna szablonu sekundę —, a wszystkie rozszerzenia razem mają 64 MB pamięci; po przekroczeniu wywołanie zostaje zatrzymane, a reszta działa dalej. Widok pokazuje do 2000 wierszy, wiersz `row` do 24 kontrolek; `brulion.blocks` daje do 20 000 bloków; jedno pytanie do modelu ma do 200 000 znaków. Makro pokazuje najwyżej 400 znaków; makra jednej strony mają razem 2 sekundy. Tekst pytania pokazuje do 10 000 znaków, `brulion.choose` do 500 opcji, `brulion.form` do 50 pól; etykieta timera 100 znaków; tekst powiadomienia 1000 znaków, 10 na godzinę od jednego rozszerzenia; ustawienia rozszerzenia 64 KB; `brulion.require` sięga do 16 stron w głąb.
 
 ## Błędy
 Komunikaty silnika są po angielsku:
@@ -701,8 +701,22 @@ Komunikaty silnika są po angielsku:
 | `brulion.require: a cycle` | dwie strony wymagają siebie nawzajem |
 | `brulion.setSetting: "…" is a number` | wartość innego rodzaju niż jej ustawienie |
 | `brulion.choose: at most 500 options` | za dużo opcji na jedno pytanie: pytaj po kawałku |
-| `timeout: the extension ran too long` | jedno wywołanie trwało dłużej niż 2 sekundy |
+| `timeout: the extension ran too long` | jedno wywołanie trwało za długo (5 sekund w aplikacji, 2 sekundy w konsoli) |
 | `a macro or a template variable cannot change notes` (albo `… settings or timers`) | makro albo zmienna szablonu zapisywały, zmieniały ustawienie albo uruchamiały timer: rób to w poleceniu albo akcji |
 | `a macro returns a text, a number, brulion.ui.text, brulion.ui.link or a list of them` | makro zwróciło coś, czego nie da się pokazać |
 
 `pcall` łapie błąd, więc kod może działać dalej: `local ok, komunikat = pcall(brulion.write, nazwa, tekst)`. `error("…", 0)` zatrzymuje polecenie z Twoim własnym komunikatem.
+
+## Co działa w aplikacji i znane braki
+
+Część funkcji opisanych powyżej nie jest jeszcze podłączona w obecnej aplikacji desktopowej (działają w silniku rozszerzeń albo w linii poleceń i czekają na kolejne aktualizacje):
+
+* **Reakcje (`brulion.on`) jeszcze się nie uruchamiają** — rejestrowanie obsługi zdarzeń `"save"`, `"change"`, `"task"`, `"journal"`, `"open"`, `"day"`, `"timer"` i `"route"` się udaje, ale aplikacja ich jeszcze nie wywołuje.
+* **Operacje `brulion.app` są niepełne** — `state` zwraca stałe wartości zastępcze, `commands` jest zawsze puste, `settings` i `get` widzą tylko ustawienia notatnika (bez ustawień aplikacji, np. motywu), `set`, `navigate`, `back` i `run` nie robią nic i nie zgłaszają błędu, `open` dokłada przycisk do komunikatu tylko wtedy, gdy polecenie zwróci też tekst, a `toast` pokazuje tylko pierwszą wiadomość z neutralnym tonem, gdy polecenie nie zwróci własnego komunikatu.
+* **Timery i powiadomienia** — `brulion.timer` nie pokazuje globalnego odliczania, nigdy się nie kończy i nie przetrwa restartu; raz uruchomiony timer wraca z pełnym czasem w kolejnych widokach, dopóki nie wyczyści go `brulion.stopTimer`. `brulion.ui.timer` widać tylko w podglądzie na stronie Rozszerzenia. `brulion.notify` zwraca `true` bez pokazania powiadomienia systemowego: gdy polecenie nie zwróci własnego komunikatu, wyświetla `tytuł: tekst` jako zwykłe powiadomienie, pomijając link do strony, limit godzinowy i wyłącznik.
+* **Miejsca w interfejsie, kontekst, ikony i skróty** — `toolbar`, `slash`, `tabMenu`, `folderMenu`, `bottomNav` i `share` są przyjmowane, ale jeszcze się nie pojawiają. Działają pasek stanu, pasek boczny, menu strony i menu bloku; `keyboardToolbar` pojawia się tylko na ekranach o szerokości telefonu i nie jest jeszcze sprawdzany automatycznym testem aplikacji. Pasek boczny obsługuje wszystkie ikony aplikacji, a pozostałe menu pokazują tylko cztery (`dumbbell`, `flame`, `layers`, `sparkles`). Pozycja z `run` nic nie robi, polecenia dostają tylko bieżącą stronę, pusty wybór i argumenty (bez bloku, folderu, ścieżki ani udostępnionych danych), a sugerowane skróty klawiszowe w poleceniach są pomijane.
+* **Makra, zmienne szablonów, bloki widoków i panele boczne** — `brulion.macro` pokazuje swoje nazwy zamiast obliczonej wartości, `brulion.variable` zostaje nierozwinięte w szablonach, bloki widoków rozszerzeń utykają na ładowaniu, a widoki w panelu bocznym nie są pokazywane.
+* **Reguły wpisywania, kolory tagów i zastępowanie widoków** — `brulion.app.inputRule` i `brulion.app.tagStyle` są zapisywane, ale nie działają w edytorze ani w podglądzie; `brulion.app.replaceView("journals", ...)` nie zastępuje dziennika, a parametry zastąpionego widoku nie są przekazywane.
+* **Inne brakujące funkcje w aplikacji** — tworzenie nowego rozszerzenia z palety poleceń, kopiowanie rozszerzenia do innego notatnika, uruchamianie pojedynczego bloku Luau, partnerzy czatu (`chat = true`) i ustawienia własnych rozszerzeń użytkownika nie są jeszcze dostępne w aplikacji desktopowej.
+* **Linia statusu (`brulion.status`)** — tekst statusu wysyłany przez rozszerzenie jest obecnie ignorowany w aplikacji desktopowej.
+* **Sprawdzanie typów** — sprawdzanie błędów typów przy zapisie rozszerzenia nie jest aktywne w obecnej wersji aplikacji.

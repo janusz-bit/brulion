@@ -4,7 +4,10 @@
 //! every step's dump — the page's and the file's bytes, the caret and the selection, the model's
 //! events, every row's roles — must be the same byte for byte. The C++ prints positions in UTF-16
 //! units; the Rust converts its byte offsets with `brulion-text-offsets` before comparing, so the
-//! mapping between the two is checked at every step.
+//! mapping between the two is checked at every step. [`WRONG_OUTLINES`] lists where the C++ was
+//! wrong.
+
+mod oracle_common;
 
 use std::io::{BufRead, BufReader};
 use std::rc::Rc;
@@ -15,6 +18,7 @@ use brulion_app_editor::host::{EditorHost, HostEvent};
 use brulion_app_editor::model::{BlockListModel, ModelEvent};
 use brulion_markdown::Value;
 use brulion_text_offsets::utf16_offset;
+use oracle_common::{WrongOutline, assert_all_met, is_wrong_outline};
 
 const PATH: &str = "Notatki/Strona.md";
 const F: char = '\u{1f}';
@@ -520,6 +524,39 @@ fn canonicalize_step(step: &str) -> String {
     }
 }
 
+/// The page's text of a step's dump.
+fn page_text(step: &str) -> &str {
+    step.split([F, R]).next().unwrap_or("")
+}
+
+const WRONG_OUTLINES: &[WrongOutline] = &[
+    WrongOutline {
+        why: "a list item moved over a block outside the list took the deeper indented list there \
+              as its children",
+        at: &[
+            (79, 20),
+            (464, 12),
+            (806, 6),
+            (1485, 3),
+            (1869, 14),
+            (2016, 16),
+            (2269, 24),
+            (2323, 13),
+            (2384, 4),
+        ],
+    },
+    WrongOutline {
+        why: "a list item moved over a block outside the list became the child of the item it \
+              then came after",
+        at: &[(710, 10), (915, 12), (990, 2), (1565, 10), (2362, 20)],
+    },
+    WrongOutline {
+        why: "a block that Tab made a list item took the deeper indented list after it as its \
+              children",
+        at: &[(185, 3), (1229, 13), (1774, 15), (1925, 1), (2084, 11)],
+    },
+];
+
 #[test]
 fn edit_scripts_match_the_cpp() {
     let file = std::fs::File::open(concat!(
@@ -531,6 +568,7 @@ fn edit_scripts_match_the_cpp() {
     let mut scripts = 0;
     let mut steps = 0;
     let mut failures = Vec::new();
+    let mut wrong = Vec::new();
     for line in reader.lines() {
         let line = line.unwrap();
         let (script, answer) = line.split_once('\t').unwrap();
@@ -545,6 +583,11 @@ fn edit_scripts_match_the_cpp() {
             let gc = canonicalize_step(g);
             let ec = canonicalize_step(e);
             if gc != ec {
+                let (cpp, rust) = (page_text(e), page_text(g));
+                if is_wrong_outline(WRONG_OUTLINES, scripts, k, cpp, rust) {
+                    wrong.push((scripts, k));
+                    break;
+                }
                 failures.push(format!(
                     "script {scripts} step {k} (after {:?}):\n  {}\n  ops: {:?}",
                     if k == 0 { "load" } else { ops[k] },
@@ -568,4 +611,5 @@ fn edit_scripts_match_the_cpp() {
                 .join("\n\n")
         );
     }
+    assert_all_met(WRONG_OUTLINES, &wrong);
 }

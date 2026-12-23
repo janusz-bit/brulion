@@ -32,10 +32,11 @@ built-in code.
 The first part of this document is for whoever **writes** an extension; "Sandbox and limits",
 "Layers" and "Tests" at the end are for whoever changes Brulion. Users find the same in the app:
 the documentation notebook's pages **Extensions**, **Extension API** and **Extension recipes**
-(`src/app/shell/guide/en/`, in Polish `guide/pl/`: **Rozszerzenia**, **API rozszerzeń**, **Przepisy
-na rozszerzenia**). Every ```` ```luau ```` example here and there is run by
-`tests/core/extensions/tst_extensions_docs.cpp`, which also checks that this document and the
-pages name every function of `brulion`.
+(`docs/guide/en/`, in Polish `docs/guide/pl/`: **Rozszerzenia**, **API rozszerzeń**, **Przepisy
+na rozszerzenia**; in German `docs/guide/de/`). Every ```` ```luau ```` example here and there is
+run by `rust/crates/brulion-extensions/tests/docs.rs`, which also checks that this document and the
+pages name every function of `brulion`, while `tests/scripts/tst_extensions_manifest.py` checks
+`tests/scripts/extensions-api-manifest.json` against the Rust engine and the running app's gaps.
 
 | To … | read |
 |---|---|
@@ -114,20 +115,21 @@ end, { label = "Count the runs" })
 
 ## Luau in Brulion
 
-Luau 0.743 (`3rdparty/luau`). It is Lua 5.1 plus: `continue`, `+=` and `..=`, `if … then … else …`
+Luau 0.748 (stock via `mlua` / `luau0-src` `0.24.1+luau748` in `rust/Cargo.lock`; see
+`rust/crates/brulion-extensions/src/lib.rs`). It is Lua 5.1 plus: `continue`, `+=` and `..=`, `if … then … else …`
 as an expression, string interpolation `` `Today: {brulion.today()}` `` (a literal brace is `\{`),
 `for i, v in list do` without `ipairs` / `pairs`, `//` (floor division) and optional type
-annotations (`local n: number = 0`).
+annotations (`local n: number = 0`). `src-tauri/src/main.rs` pins `LC_NUMERIC=C` at startup so
+numbers keep `.` regardless of system locale.
 
-* **Types are checked on save** (desktop and Android: "Types" below): a function of `brulion` that is
-  not there, an unknown global, a wrong count of arguments show as warnings with their line before
-  the code runs; `--!strict` checks the annotations too. The code runs whatever they say; in the
-  browser nothing checks them.
+* **Type checking is not active in the Rust build** ("Types" below): `brulion.d.luau` exists for
+  external Luau tooling, while the in-app checker uses `NoTypeChecker` until a Rust binding to
+  Luau's C++ Analysis library exists.
 * **Colours.** A ```` ```luau ```` (or ```` ```lua ````) block of any page — an extension page's
   code — is shown in Luau's colours, as edited and as read, and so is such a fence in the source
   mode: keywords, `nil` / `true` / `false`, the library's globals and `brulion` with its fields, the name
   a `function` statement defines, numbers, strings (an interpolation's braces apart) and comments
-  (the core module `syntax`, `syntax/luau.h`: a lexer of one line that carries long strings and
+  (`rust/crates/brulion-syntax/src/luau.rs`: a lexer of one line that carries long strings and
   comments to the next).
 * **The library**: `string`, `table`, `math`, `utf8`, `bit32`, `buffer`, `vector`, `coroutine`,
   `os.date` / `os.time` / `os.clock` / `os.difftime`, `debug.traceback` / `debug.info`, and the
@@ -151,34 +153,26 @@ annotations (`local n: number = 0`).
 
 ## Types
 
-Every time an extension page's code changes, Luau's own type checker (its Analysis library,
-`3rdparty/luau/Analysis`) reads it against the declarations of `brulion` (`src/core/extensions/builtin/brulion.d.luau`, the API of this
-document as Luau types) and says what is wrong before the code runs: a **warning** with the page's line, in the page's state line ("runs ·
-2 type warnings, line 14: Unknown global 'prnt'", with a button to that line), in Settings →
-Extensions and in the console. The code loads and runs whatever the warnings say — they point at
-mistakes, they never stop a page.
+The API declarations live in `rust/crates/brulion-extensions/builtin/brulion.d.luau` as Luau types.
+In the current pure-Rust build, Luau's C++ Analysis library has no Rust binding:
+`rust/crates/brulion-extensions/src/typecheck.rs` defines the `TypeChecker` trait and ships
+`NoTypeChecker` (`available() == false`), so saving a page or running `brulion.checkExtension`
+returns no type warnings and reports that no checker is active. External editors that understand
+Luau declarations can still use `brulion.d.luau`.
 
-* **Nonstrict** by default, as Luau checks code without annotations: unknown globals and
-  functions (`brulion.raed`, `brulion.ui.colum`), a call with a wrong count of arguments, a `nil` called.
+* **Nonstrict** by default when run under a Luau checker: unknown globals and functions
+  (`brulion.raed`, `brulion.ui.colum`), a call with a wrong count of arguments, a `nil` called.
   `--!strict` as the first line checks every annotation too (`local n: number = brulion.today()` is a
   warning there); `--!nocheck` turns it off for a page.
 * **Lints** that point at mistakes: code that cannot be reached, a local used before it has a
   value, a duplicate key of a table, a format string that does not fit its values, `a and b or c`
   that can mislead … (not the ones about style: unused locals, shadowing).
-* `brulion.checkExtension` and `brulion-cli extension check` give them too (`types`: `[{line, column,
-  message, kind}]`; `kind` "type" or the lint's name), so an AI writing an extension sees them.
-* **Bounded**: 2 s per check (then "ran out of time: the rest is not checked"), on a worker thread
-  of its own — never the GUI's —, at most 50 warnings; hostile code (nested thousands of times,
-  fifty thousand lines) ends the check, never the app (`tst_extensions_types`). The checker runs no
-  code: Luau's old solver, the default, has no user-defined type functions, and nothing is required.
-* **Where.** Built with `BRULION_LUAU_CHECK` (on by default, `src/core/extensions/CMakeLists.txt`):
-  in the desktop apps and the command line, and on Android. **Not in the browser**: the checker
-  reports its own trouble with C++ exceptions, which the browser's Qt cannot catch (a hostile page
-  would end the tab), and it would add 2.6 MB to the WebAssembly module (0.8 MB compressed) of a
-  download the browser has to fetch before anything shows. What it adds, measured on 2026-11-20 as
-  a small program with Luau's VM and compiler against the same with the checker linked in (`-O2`,
-  sections collected, stripped; the sizes compressed with `gzip -9`, as a download or an APK
-  stores them):
+* `brulion.checkExtension` and `brulion-cli extension check` reserve the `types` field
+  (`[{line, column, message, kind}]`), which is empty until a `TypeChecker` implementation is
+  wired in Rust.
+* **Where.** Not active in the current Rust desktop, Android, CLI, or browser builds. The table
+  below keeps the historical size measurement of Luau's C++ Analysis library from 2026-11-20 for
+  reference:
 
   | Platform | VM + compiler | with the type checker | added (compressed) |
   |---|---|---|---|
@@ -186,10 +180,8 @@ mistakes, they never stop a page.
   | Android (arm64, GCC's code as an estimate of the NDK's Clang) | 1.31 MB | 4.99 MB | 3.7 MB (1.6 MB) |
   | browser (wasm32, Emscripten, wasm exceptions) | 0.85 MB | 3.42 MB | 2.6 MB (0.8 MB) |
 
-  On the desktop and on Android that is a few per cent of the app, for warnings the code gets on
-  every save; in the browser the cost is a slower first load and a tab a hostile page could end,
-  so `BRULION_LUAU_CHECK` is off there (`typecheck_none.cpp`: no warnings, the code runs as
-  everywhere).
+  Those numbers were measured on the earlier C++ build; in the current pure-Rust build,
+  `NoTypeChecker` is used on every platform (no warnings, the code runs as everywhere).
 
 ## The API (`brulion`)
 
@@ -850,11 +842,10 @@ fold kept per device), drawn for the page or day on screen.
 
 ## Views drawn by Atrament
 
-The design of moving extension views from QML to Atrament, Brulion's own UI framework
-(docs/ATRAMENT.md, "Extension views (stream 8)" there for the steps and their state). Luau
-extensions get a typed element API instead of any scripting of the UI: `brulion.ui` is that API — a view
-returns data, the app draws it — and it stays what it is; what changes is what reads it and what
-draws it.
+Historical design note from the earlier plan to move extension views from QML to Atrament
+(both were superseded by the React renderer in `web/src/shell/ExtensionViewRenderer.tsx`; see
+`docs/DECISIONS.md`). The typed `brulion.ui` element API described below stayed intact: a view
+returns data, and the app draws it.
 
 **The elements.** A view describes a page as a tree of `brulion.ui` nodes, the kinds of "Views" above:
 
@@ -889,28 +880,22 @@ its place. Atrament keys each line's elements by its index and kind (a line of a
 new element), the QML list by its delegates (dataChanged).
 
 **The tree, typed.** The render function's result is parsed once, where it comes in from Luau,
-into a typed tree of lines (`src/core/extensions/viewtree.h`, `extensions::ui::parseView`): each
+into a typed tree of lines (`rust/crates/brulion-extensions/src/viewtree.rs`, `parse_view`): each
 line one kind with its own fields (a stepper's value, step and unit; a month's days, each with its
 state and its action), each tap a typed target — the view's action with its args, another view
 with its params, a command, a page at its line, a day's journal —, each tone and size one of its
 words. Whatever is none of them is left out there and only there: a node of a kind no one knows, a
 menu item without a target, a month that names no month, a picture without a source, more than
 2000 lines, 24 controls in a row, 8 pictures or stats, 104 columns of a heat map, 200 options of a
-select. Both drawers read that tree — nothing reads the Luau tables again:
+select.
 
-* the QML list (`ShellExtensionView.qml` over `ExtensionViewModel`'s roles), the default until
-  Atrament's passes its self-tests;
-* `ExtensionPageView` (`src/app/extensionviews/`), Atrament's, behind the switch of the views drawn by
-  Atrament (Settings → Editor, `AppSettings.viewsAtrament`) or `--atrament-views` for one run: every place a
-  view is shown — its route (`extension`, the gym, the flashcards, the habits), a ```` ```view ````
-  block, a panel —, embedded ones as tall as their lines. What opens over the page — a menu, a
-  select's options, a date's calendar — is still the QML host's, asked for with the point it opens
-  at, until Atrament has popups of its own.
+The React renderer (`web/src/shell/ExtensionViewRenderer.tsx`) draws that tree across desktop,
+Android, and the browser (the earlier QML and Atrament UI experiments were superseded; see
+`docs/DECISIONS.md`).
 
-**Pages of their own.** The built-in extensions' routes have parts drawn by QML around the view
-today (`GymView.qml`, `FlashcardsView.qml`, `HabitsView.qml`): a title with a line under it and a
-button, tabs between the views, the gym's rest timer. They become nodes, so any extension's page
-can have them and the built-ins need no QML of their own:
+**Pages of their own.** The built-in extensions' routes (`web/src/views/GymView.tsx`,
+`web/src/views/FlashcardsView.tsx`, `web/src/views/HabitsView.tsx`) have a header, tabs between views,
+and a timer. These nodes let any extension render the same page chrome without custom views:
 
 * `brulion.ui.header(title, { text?, button? })` — the page's title, `text` a muted line under it,
   `button` a `brulion.ui.button`, `brulion.ui.run` or `brulion.ui.open` node at its end (on a phone its icon alone).
@@ -920,27 +905,22 @@ can have them and the built-ins need no QML of their own:
   reader.
 * `brulion.ui.timer({ stop? })` — the extension's running timer (`brulion.timer`) on the page: its label, the
   time left, a bar and a button that stops it (`stop`: its label, "Skip" by default); nothing while
-  none runs. The app counts it down (the view is not drawn again each second), and the banner
-  under the top bar leaves out a timer that a view on screen shows.
+  none runs. Note: in the current desktop app, timers are not yet persistent across views (see
+  "Current app status and known gaps").
 * `brulion.ui.pager(title, { previous?, next?, reset? })` — a period's pager (the habits' month row):
   the title between ‹ and ›, a way back to the present at the line's end; each way the view drawn
   again with its params, ← / Page Up and → / Page Down the arrows'.
 
-**Migration.** An extension needs no change: the same nodes are drawn by either drawer, and when
-the QML one leaves the build (docs/ATRAMENT.md, M5) nothing changes for extensions. Views that
-drew a page's title with `heading` and `text` and tabs with `open`s keep working; `header` and
-`tabs` draw them as the built-ins do. The built-ins move in steps: the gym, the flashcards and the
-habits put their header, tabs and timer into their own views, their routes become the generic one
-(`ExtensionRouteView.qml`), drawn by Atrament with the setting.
+**Migration.** Extensions need no change: `brulion.ui` nodes are drawn by
+`web/src/shell/ExtensionViewRenderer.tsx` (hosted by `web/src/views/ExtensionHostView.tsx`). Views
+that drew a page's title with `heading` and `text` and tabs with `open`s keep working; `header` and
+`tabs` draw them as the built-ins do.
 
-**Types.** `brulion.d.luau` declares every node's function with its arguments: a node of `brulion.ui` that is
-not there (`brulion.ui.colum`) or a call with too few arguments is a warning when the page is saved, as
-an unknown function is ("Types" above); working code — every example of this document — stays
-without warnings (`tst_extensions_types`, `tst_extensions_docs`). The options are loose tables
-there: what the typed tree does not know is left out where the tree is parsed (a misspelt option
-draws as if it were not given). Options as Luau types (`ButtonOptions`, `Tone` …) would warn only
-in `--!strict` code — nonstrict code reports no mismatch of a table — and are not declared yet
-(docs/ATRAMENT.md, step 7).
+**Types.** `rust/crates/brulion-extensions/builtin/brulion.d.luau` declares every node's function
+with its arguments for external Luau checkers (`rust/crates/brulion-extensions/tests/docs.rs` checks
+the examples). The in-app Rust build currently ships `NoTypeChecker` ("Types" above). The options
+are loose tables there: what the typed tree does not know is left out where the tree is parsed (a
+misspelt option draws as if it were not given).
 
 ## Macros
 
@@ -985,7 +965,7 @@ end, { description = "Open tasks, of a tag or all of them", args = { "tag" }, ex
 ```
 
 * **Never waiting.** Drawing a page never runs Luau: the app keeps every macro's value
-  (`extensions/macros.h`, `MacroCache`) and shows it — "…" until the first one is there — while it
+  (`rust/crates/brulion-extensions/src/macros.rs`, `MacroCache`) and shows it — "…" until the first one is there — while it
   computes the macros asked for after the frame that asked, a slice of 25 ms at a time.
 * **Kept current.** A call is recorded with what it read of the notebook (`Reads`: the notes it
   read by name with `brulion.read`, `brulion.page`, `brulion.lines`, `brulion.blocks({ page = … })`, a page `brulion.require`
@@ -1691,8 +1671,8 @@ end, { label = "Ask my notes (AI)" })
     which the same letters are only letters — and its answer is read the same way.
   * **A model of one's own**: **Add a model file…** under the three models takes a GGUF file of
     any model llama.cpp runs (Qwen3, Llama 3, Gemma, Phi, Mistral, DeepSeek R1's distillations,
-    SmolLM …; `ai/ownmodels.h`, `LocalAi::addModelFile`). Its header is read first, with every
-    length and count checked against what is left of the file (`ai/gguf.h`: a file from anywhere
+    SmolLM …; `rust/crates/brulion-ai/src/ownmodels.rs`). Its header is read first, with every
+    length and count checked against what is left of the file (`rust/crates/brulion-ai/src/gguf.rs`: a file from anywhere
     never makes the app allocate what it claims; a chat template over 1 MB is not kept): its
     architecture, name, size, quantization, context length, chat template, parameters and the tags
     of its vocabulary. A file that is no model the app can run is refused with the reason — not a
@@ -1715,11 +1695,12 @@ end, { label = "Ask my notes (AI)" })
     2 048 and at most `ContextTokens`), and nothing about it is checked against a checksum: it is
     the user's own file.
   * **Chat formats**: a model of one's own is written in its own format, told from its chat template
-    the way llama.cpp's built-in templates tell them apart (`local::detectFormat`; without a
+    the way llama.cpp's built-in templates tell them apart (`rust/crates/brulion-ai/src/localformats.rs`; without a
     template, from the tags of its vocabulary): **ChatML** (Qwen, SmolLM, Hermes …), **Phi-3**,
     **Phi-4**, **Llama 3**, **Gemma**, **Mistral v7** and **DeepSeek 3 / R1** — a conversation
-    without tools exactly as llama.cpp writes it (`tst_ai_llama_formats` compares them letter for
-    letter), the first token of the vocabulary before it where its tokenizer adds one. A template
+    without tools matching llama.cpp's output (tested by `turns_as_llama_cpp_writes_them` in
+    `rust/crates/brulion-ai/tests/local.rs`; the live llama.cpp comparison test is not ported in
+    Rust, see `rust/crates/brulion-ai/src/lib.rs`), the first token of the vocabulary before it where its tokenizer adds one. A template
     that opens `<think>` makes the format a thinking one (`chatml+think`, `deepseek3+think`): its
     thoughts are the reply's `thoughts`, and `effort = "low"` gives it an empty block, so that it
     answers at once (Qwen3's `enable_thinking: false`). An LFM model's own template is LFM3's
@@ -1754,17 +1735,17 @@ end, { label = "Ask my notes (AI)" })
 * **Limits**: at most 200 000 characters and 8 pictures per request (a script cannot send the
   notebook by accident), 5 minutes per answer; only extensions approved with `ai` send anything,
   and what they send goes to the chosen provider — or, on the device, nowhere.
-* `src/core/ai`: `ai.h` — the request from brulion.ai's table, the HTTP request of each API and reading
-  the answer are pure functions; `ai::Client` sends through `sync::HttpTransport` and hands the
-  provider "local" to an `ai::LocalBackend`. `local.h` — the models the app knows, a request
-  written as a model's prompt and its answer read back (LFM3's chat format, compared in
-  `tests/core/ai` with what the model's own template gives), cutting a request to fit.
-  `localfiles.h` — the models' files. `gguf.h` / `ownmodels.h` — a model of the user's own: its
-  GGUF header read, what makes a file one. `localformats.cpp` — the other chat formats, the Hermes
-  convention and the grammars. `localrunner.h` / `llamarunner.h` — what runs a model:
-  llama.cpp, in a plugin the app loads on first use (`src/app/shell/localai.h`).
+* `rust/crates/brulion-ai`: `src/ai.rs` — the request from `brulion.ai`'s table, the HTTP request of
+  each API and reading the answer are pure functions; `ai::Client` sends through the HTTP transport
+  and hands the provider `"local"` to a local backend. `src/local.rs` — the models the app knows, a
+  request written as a model's prompt and its answer read back (LFM3's chat format, compared in
+  `rust/crates/brulion-ai/tests/local.rs` with what the model's own template gives), cutting a
+  request to fit. `src/localfiles.rs` — the models' files. `src/gguf.rs` / `src/ownmodels.rs` — a
+  model of the user's own: its GGUF header read, what makes a file one. `src/localformats.rs` — the
+  other chat formats, the Hermes convention and the grammars. `src/localrunner.rs` — local runner
+  abstractions.
 
-**The AI assistant** (built in, `src/core/extensions/builtin/asystent.luau`; Settings → AI, off by default) is an agent that the **AI chat** talks to (docs/UI.md "AI chat"): a
+**The AI assistant** (built in, `rust/crates/brulion-extensions/builtin/asystent.luau` and WASM plugin `plugins/asystent`; Settings → AI, off by default) is an agent that the **AI chat** talks to (docs/UI.md "AI chat"): a
 conversation is a page in `AI/` (docs/SYNTAX.md §14), and every message sent there runs one turn,
 its command `chat` (`palette = false, chat = true`: the palette does not offer it; run by hand it
 says to use the chat). The app gives it the conversation's messages (`ctx.messages`, the user's
@@ -1946,7 +1927,7 @@ shows there.
 or no model set up, as in `brulion-cli` — and the model trained on this very script (`trained`:
 Brulion Assistant 1.7B, docs/FINETUNE.md) get the tools, the system text and the results' 12 000
 characters described above, exactly as before: their requests are the same, byte for byte
-(`tst_extensions_assistant` compares them). Another model on the device gets the same tools and
+(`rust/crates/brulion-extensions/tests/assistant.rs` compares them). Another model on the device gets the same tools and
 system text, but a tool's result of at most 4 000 characters, cut at a whole letter and saying how
 much is left — "[… 6 120 more characters: read_page with from = 3 998 reads on.]" for a page, whose
 `read_page` takes a `from` (the character to start at; past the page's end the result says so),
@@ -2050,7 +2031,7 @@ the result's `app` instead of being made.
 
 ### Theme
 
-`brulion.app.theme({ … })` replaces tokens of the app's design system (`src/app/qml/theme/Theme.qml`)
+`brulion.app.theme({ … })` replaces tokens of the app's design system (`DESIGN.md`, `web/src/styles/tokens.css`, and `rust/crates/brulion-app-ui/src/palette.rs`)
 while the extension runs — Obsidian's CSS snippets, typed and checked. A token is a colour
 (`"#rgb"`, `"#rrggbb"`, `"#aarrggbb"` with alpha first), a size in pixels or a font family:
 
@@ -2597,37 +2578,25 @@ Emacs `config.org`). The page's properties (docs/SYNTAX.md §13), in English or 
 * **Line numbers**: the code is loaded with every other line of the page blanked, so an error names
   the page's own line ("Licznik słów:14: attempt to index nil") — in Settings, in the page's state
   line, in the console and the event log. The page's state line has a button to that line.
-* **Approval, per device.** Code can arrive from anywhere: a sync, an import, a shared folder. A
-  page's code runs on a device only after it was approved there (Settings → Extensions, or "Read
-  and run" on the page's state line) — like VS Code's workspace trust or Emacs' questions before
-  `eval` of a file's local variables. What is approved is the SHA-256 of the code and the
-  permissions, kept in the notebook's device state (`LocalStore` `extensions/approved`, never
-  synced; the newest 300); prose around the code needs no new approval.
-* **The version that was read.** "Read and run" first shows the code (ShellExtensionApproval): the
-  lines added and removed against the version approved here before — a sync changed three lines,
-  those three are marked —, all of it when it is new on this device, what a page that overrides a
-  built-in changed against the built-in's code; what it may do, and what it asks for beyond the
-  version before. **Run this version** approves the hash of what was shown
-  (`WorkspaceExtensions::approveVersion(path, hash)`): when the code changed while it was read (a
-  sync arrived), nothing is approved, the dialog says so and shows the new version only on "Show
-  the new version". The button also switches the extension on: `extensions.approveVersion` with
-  `enable` compares the hash of what was shown with the file again at that moment, and says which
-  of the two steps failed. The file is the one the extension's id names; a request whose `path` is
-  another one, or leads out of the notebook, is refused. In the browser edition, which cannot run Luau, the dialog shows the code
-  without the button. The code approved last of each extension is kept for that comparison
-  (`extensions/approvedCode/<id>`: its hash, permissions and code, up to 512 KB; longer code keeps
-  its hash and shows whole the next time). Code written on this device stays approved: when
-  the app's editor saves an approved page, the new code is approved too — unless it asks for more
-  permissions, and only when the save was made over the approved code (`savedByEditor()` is told
-  the text the editor writes over, `EditorHost::writeIfUnchanged`'s `expected`). A change that
-  reached the file a moment before the save is merged into it by the editor: code that was merged
-  in is not code somebody typed here, so such a save waits like any code from elsewhere. Code that
-  changes any other way (a sync, another program, an extension's `brulion.write`)
-  waits again, and until it is approved the extension does not run at all — neither the new code
-  nor the one before it (a page that overrides a built-in leaves the built-in code running
-  meanwhile). "New extension" and "Edit the code" of a built-in write pages that are approved at
-  once. The code is what the page shows as code: `luau` blocks after the frontmatter the parser
-  finds (`markdown::findFrontmatter`) — nothing a reader sees among the page's properties runs.
+* **Approval, per notebook.** Code can arrive from anywhere: a sync, an import, a shared folder. A
+  page's code runs only after it has been approved (Settings → Extensions, or "Read and run" on the
+  page's state line). In the current app, approvals are stored in `.brulion/ext-approvals.json`
+  inside the notebook (`rust/crates/brulion-app-shell/src/extensions_m9b.rs`), not in `LocalStore`;
+  the hash covers the entire page (so even changing prose around the code requires a new approval),
+  and saving a page in the app's own editor does not automatically re-approve it.
+* **The version that was read.** "Read and run" first shows the code (`web/src/shell/ShellExtensionApproval.tsx`):
+  the lines added and removed against the version approved before — or all of it when new, or what
+  a page overriding a built-in changes — plus the permissions it asks for. **Run this version**
+  approves the hash of what was shown (`extensions.approveVersion` with `enable`): if the file
+  changed while it was read, nothing is approved, the dialog says so and shows the new version only
+  on "Show the new version". A request whose `path` does not match the extension or leaves the
+  notebook is refused. In the browser edition, which does not run Luau (`src-wasm/Cargo.toml`),
+  the dialog shows the code without the button. Any change to the file (a sync, another program,
+  an extension's `brulion.write`, or an edit in the editor) waits for approval again, and until it
+  is approved the extension does not run at all — neither the new code nor the one before it (a page
+  that overrides a built-in leaves the built-in code running meanwhile). The code is what the page
+  shows as code: `luau` blocks after the frontmatter the parser finds — nothing among the page's
+  properties runs.
 * **Live.** Whenever a page changes, its code is loaded again (only that extension; while a
   question waits, after its answer); its commands and views follow, its variables start anew and
   its calls waiting for an answer are dropped. A save that does not load (a syntax error, an error
@@ -2792,7 +2761,7 @@ Home:7
 
 | Limit | |
 |---|---|
-| Time | 2 s per call, per load and per continuation after an answer |
+| Time | 5 s per call, load, and continuation in the app (`DEFAULT_VM_LIMITS`, `src-tauri/src/extensions_vm.rs`); 2 s in the console (`CONSOLE_VM_LIMITS`) |
 | Memory | 64 MB for all extensions of the notebook together |
 | A view | 2000 lines, 24 controls in a row, 32 levels of columns |
 | A macro | 250 ms a call (two timeouts in a row: not run again until the extension loads again), 32 pieces and 400 characters; 200 macros and 2 s of calls per note and round of changes; 256 macros (and as many template variables) per extension |
@@ -2827,193 +2796,131 @@ Home:7
   `brulion.insertBlock`, `brulion.removeBlock`, `brulion.setTask` and `brulion.setProperty` take only the ref of a line of a
   note the index knows. `brulion.attachments` lists the other files' paths and reads none of them. No function reads or writes another file of the
   notebook's folder — `.git/config`, `.brulion/config.json`, `.obsidian/`, the attachments —
-  whatever text a script passes as a name or a ref (`tst_extensions_host`: `refsNameNotesOnly`).
-* **Time**: 2 s per call (and per resume and load). The VM's interrupt callback runs on the
-  engine's own thread at loop back edges, calls, returns, every step of the pattern matcher and of
-  the plain string search; past the deadline the call's thread is yielded (a yield never unwinds
-  through `pcall`, so the script cannot catch it) and an error is raised wherever a yield is
-  impossible. No watchdog thread: the same in the browser.
+  whatever text a script passes as a name or a ref (`rust/crates/brulion-extensions/tests/host.rs`: `refs_name_notes_only`).
+* **Time**: 5 s per call (and per resume and load) in the app (`DEFAULT_VM_LIMITS`,
+  `src-tauri/src/extensions_vm.rs`); 2 s in the console (`CONSOLE_VM_LIMITS`). The VM's interrupt
+  callback runs on the engine's own thread at loop back edges, calls, returns, and every step of
+  the pattern matcher (the plain string search uses a linear search in
+  `rust/crates/brulion-extensions/src/search.rs`); past the deadline the call's thread is yielded
+  (a yield never unwinds through `pcall`, so the script cannot catch it) and an error is raised
+  wherever a yield is impossible.
 * **Memory**: 64 MB through the allocator; a refused allocation ends the call (sticky, not
   catchable either). After either limit the VM stays usable.
 * **Errors** name the extension and the line (`silownia:412: …`, a traceback); errors of the host's
   functions too (`brulion.replaceBlock: stale: …`).
-* **The browser too.** The same hostile extensions — loops for ever, in `pcall`, in an error
-  handler, a coroutine or a sort's comparator, backtracking patterns, a plain search for ever,
-  memory eaten, endless recursion, a module that never ends, modules in a cycle, a megabyte of
-  question, thousands of options or fields, a long timer label, a look for a way out, writes to the
-  library and to `brulion` — end as these limits say, in time, the engine working afterwards, on the
-  desktop (`tst_extensions_hostile`) and in the browser build, single-threaded with JavaScript's
-  clock (CI's smoke test in Chrome: `scripts/wasm-smoke.mjs --extensions`, `?selftest=extensions`,
-  `extensions::hostileSelfTest`), and in real browser windows: Chromium 158 (`--headed`) and
-  Firefox 157 (Gecko) passed them on 2026-11-28 (docs/WASM.md "Headless Chromium Playwright E2E Suite"). The
-  memory cases run with twenty times the time limit: they must end by the memory limit, and a
-  loaded machine (a browser at a load of 60 on 16 cores) once grew the table past the loops'
-  300 ms before it reached the 16 MB — a memory limit that does not hold still shows, as a timeout
-  (`tst_extensions_hostile` `memoryEndsByTheMemoryLimit`: a 5 ms limit).
-* Luau errors are `setjmp`/`longjmp` (`LUA_USE_LONGJMP=1`; the browser's Qt links without C++
-  exception catching): the engine's C functions never keep a C++ object alive when they raise or
-  yield — each is a thin wrapper around an implementation that returns first (`engine.cpp`).
-* Values cross as `QVariant`s and never run script code on the way (no metamethods): a whole
-  number arrives as an integer, a list as a `QVariantList`, a record as a `QVariantMap`.
+* **Hostile extensions**: loops forever, in `pcall`, in an error handler, a coroutine or a sort's
+  comparator, backtracking patterns, long plain searches, memory exhaustion, endless recursion, a
+  module that never ends, modules in a cycle, a megabyte of question, thousands of options or
+  fields, a long timer label, sandbox escape attempts, and writes to the library or to `brulion`
+  end within these limits with the engine still usable afterwards
+  (`rust/crates/brulion-extensions/tests/hostile.rs`, calling `hostile_self_test` from
+  `rust/crates/brulion-extensions/src/selftest.rs`). The browser edition does **not** run Luau
+  (`src-wasm/Cargo.toml` sets `mlua-sys` to `external` to skip building `luau0-src` on freestanding
+  `wasm32`). The memory cases run with twenty times the time limit so they must end by the memory
+  limit (`hostile.rs` `memory_ends_by_the_memory_limit`: a 5 ms limit).
+* Values cross between the host and Luau through `rust/crates/brulion-extensions/src/convert.rs`
+  (`Variant`, raw reads only — no metamethods run script code): a whole number arrives as an integer,
+  a sequence table as a list, any other table as a map, bounded at `MAX_DEPTH = 64`.
+* Rust crates under `rust/crates/brulion-*` enforce `#![forbid(unsafe_code)]`; `mlua` compiles the
+  vendored Luau VM via `luau0-src` (`rust/Cargo.toml`).
+
+## Current app status and known gaps
+
+The Rust extension engine (`brulion-extensions`) implements the full API described above, and
+`tests/scripts/extensions-api-manifest.json` (checked by `tests/scripts/tst_extensions_manifest.py`)
+tracks every function, `brulion.app` operation, `brulion.on` event, UI slot, and replaceable view
+against either a real desktop E2E test or an explicit gap tied to `TODO.md`.
+
+In the current desktop app (`src-tauri/src/extensions_vm.rs` + `web/src/`), the following gaps remain:
+
+| Area | Missing or partial items | Closing `TODO.md` item |
+|---|---|---|
+| **Reactions (`brulion.on`)** | `brulion.on` registers and counts handlers, but `run_hook` has no caller in `src-tauri`, `src-wasm`, or `brulion-app-shell`. Events never fire: `"save"`, `"change"`, `"task"`, `"journal"`, `"open"`, `"day"`, `"timer"`, `"route"`. | ``P2: extensions — reactions (`brulion.on`) never run`` |
+| **`brulion.app` operations** | `state` returns constant placeholders (`view = "extensions"`, `dark = false`, `width = 0`, `height = 0`, `narrow = false`, `sidePanel = false`, `route = {}`); `commands` is always empty; `settings` and `get` only know notebook settings from `.brulion/config.json` (not device settings like `theme`); `set`, `navigate`, `back`, and `run` append to unread `app_calls` and return `null`; `open` only attaches a toast button when `res.toast` is also non-empty; `toast` only shows the first notice with neutral tone and no button when the command returned no message. | ``P2: `brulion.app` — `set`, `navigate`, `run` and `back` do nothing and report no error, and the state is made up`` |
+| **Timers & notifications** | `brulion.timer` sets `last_timer` and `CallCapture::reset_call` never clears it (`src-tauri/src/extensions_vm.rs:1550`), so the VM keeps one timer across all extensions and hands its full duration to every later view until `brulion.stopTimer` runs (no global countdown banner, no end notification, no restart persistence). `brulion.ui.timer` renders only inside the Extensions preview. `brulion.notify` reports `true` without showing a system notification, formats `"{title}: {text}"` (`:2413`) into the fallback toast when the command returned no message, and ignores page link, rate limit, and the off switch. | ``P2: extensions — a timer shows no countdown and never ends, `brulion.notify` answers `true` and shows nothing`` |
+| **UI slots, `run`, context, icons & shortcuts** | Six slots are accepted by the engine but not rendered in `web/src/`: `toolbar`, `slash`, `tabMenu`, `folderMenu`, `bottomNav`, `share`. `statusbar`, `sidebar`, `pageMenu`, and `blockMenu` are verified rendered in desktop E2E; `keyboardToolbar` renders on phone width in `web/src/shell/MobileKeyboardBar.tsx` without a running-app test yet. The side rail (`railSlotIcon`, `web/src/shell/ShellContributionItems.tsx:53`) accepts every icon in `BRULION_ICONS`; `slotIcon` for the other slots maps only 4 icon names (`dumbbell`, `flame`, `layers`, `sparkles`). An item with `run = "go.tasks"` does not run the palette command and returns `ok: false` (“cannot be run here.”, `rust/crates/brulion-app-shell/src/shell.rs:8379`). Every command receives only `ctx.page`, always-empty `ctx.selection`, and `ctx.args` (`src-tauri/src/extensions_vm.rs:3754`) — `block`, `folder`, `path`, and `shared` are missing for all commands. `brulion.command` also ignores its `key` shortcut option. | `P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored` |
+| **Macros, template variables, view blocks & panels** | `brulion.macro` chips show the extension/macro names without calling `expandMacro`; `brulion.variable` stays unexpanded in `expand_template_text`; fenced ```` ```view ```` blocks with `extension/view` are treated as Obsidian bases; `brulion.view` `panel` views are not shown in the side panel. | `P2: extensions inside a note — a macro shows its name instead of its value, a view block never finishes, panels and template variables do nothing` |
+| **Input rules, tag styles & view replacement** | `brulion.app.inputRule` rules are collected but `evaluate_input_rule` runs only `default_input_rules()`; `brulion.app.tagStyle` is collected but unused in `web/src/`; `brulion.app.replaceView("journals", ...)` does not match `DestinationKind::Journal` (`"journal"`); replacement `params` are dropped from `ExtensionViewReplacementDto`. | `P2: extensions — input rules and tag styles are collected and never used, the journal cannot be replaced, a replaced view loses its parameters` |
+| **Other missing app features** | Also described above but missing in the desktop app: **New extension** in the palette, **Copy to another notebook** (only `brulion-cli`), **Run Luau block**, chat partners (`chat = true`), and settings of non-built-in extensions (`extension_settings_schema` in `extensions_m9b.rs` returns `unsupported`). | Untracked (proposed follow-up TODOs) |
+| **Status line** | `brulion.status` is not wired in `src-tauri/src/extensions_vm.rs` (`host_raw.on_status` is unset), so status updates are ignored in the desktop app. | Untracked (proposed follow-up TODO) |
+| **Type checking** | Luau's C++ Analysis library has no Rust binding (`NoTypeChecker` in `rust/crates/brulion-extensions/src/typecheck.rs`), so saving or checking a page emits no type warnings. | Not yet tracked (see "Types") |
 
 ## Layers
 
 | Where | What |
 |---|---|
-| `3rdparty/luau` | Luau 0.743: the VM and the compiler, and the type checker (Analysis, Config: `brulion_luau_analysis`, with `BRULION_LUAU_CHECK`); patched (see its CMakeLists.txt): the plain `string.find` honours the time limit; numbers are read and written with `.` whatever the C locale (Qt sets it from the environment — with a Polish locale Luau's own `strtod` rejected `82.5`) |
-| `src/core/extensions/engine.h` | `Engine`: one VM; extensions, their commands and views; calls, questions, limits; the UI items and themes of `brulion.app` (`contributions()`, `themes()`, `appRevision()`) |
-| `src/core/extensions/appapi.h` | `brulion.app`'s checks: the theme's tokens (`themeTokens()`, `themeLayerFrom()`, `mergedTheme()`), the slots and their items (`contributionSlots()`, `contributionLimits()`, `contributionFrom()`), the operations the host answers (`appOperations()`, `isAppChange()`) |
-| `src/core/extensions/host.h` | `Host`: what an extension may ask of the app (blocks and pages by tag and property, a query from an offset, attachments, the revision, writes — a page, a journal, a block's line, status and property, blocks inserted and removed —, today and now, the week's first day, languages, the timer, notifications (`NotifySpec`), the log) |
-| `src/core/extensions/notebookhost.h` | `NotebookHost`: the Host over a `Vault` and its `VaultIndex` — blocks from the index, content-preserving writes (`blockedit.h`, `notebook/journals.h`, `notebook/pages.h`, `markdown::setTaskStatus`), every ref resolved the same way (`resolveRef`: a note's line, stale when changed); a dry run that only computes them (`brulion-cli extension …`, `brulion-cli habit …`) |
-| `src/core/extensions/blockedit.h` | the pure edits behind the writes: a block's line replaced, lines inserted around a block or under it, a block removed, a property set, a line replaced, inserted or removed as written (`brulion.replaceLine` …); `plainWords` (a block's `plain`, `brulion.plain`) |
-| `src/core/extensions/sandbox.h` | `checkExtension()`, `checkExtensionPage()`: an extension loaded in an engine of its own over a dry-run `NotebookHost` — `brulion.checkExtension`, `brulion-cli extension check / write` |
-| `src/core/extensions/typecheck.h` | Luau's type checker over an extension's code against `builtin/brulion.d.luau` (`typeCheck`: warnings with the page's lines; `typecheck_none.cpp` in a build without it) |
-| `src/core/extensions/selftest.h` | hostile extensions against the engine where it runs (`hostileSelfTest`: the tests and the browser's `?selftest=extensions`) |
-| `src/core/extensions/events.h` | what the hooks hear of a burst of changes: `ChangeBatch` (each extension's `"change"`, `"task"` and `"journal"` events — never its own writes, a chain of hooks cut after `kMaxDepth` rounds), a note's tasks and the tasks whose status changed (`taskStates`, `changedTasks`), where a change came from (`Origin`) |
-| `src/core/extensions/share.h` | an extension copied into another notebook with the pages it requires (`copyExtension`, `requiredNames`), an approval written into a notebook's device state (`approveInStore`, `approvedCode`) |
-| `src/core/extensions/builtin.h` | the built-in extensions (resources `:/extensions/…`: `silownia.luau` with `exercises.json`, `nawyki.luau`, `fiszki.luau`, `asystent.luau`), `builtinFor()`: which one a page overrides; their data are `DataFile`s (`engine.h`): named, read when `brulion.data` first asks |
-| `src/cli/commands_habits.cpp` | `brulion-cli habit list / set / tick / skip`: `nawyki`'s commands `list` and `set` over a dry-run `NotebookHost`, the write it computed applied through the command line's own edit (its lock, `--dry-run`, `--diff`, hashes, exit codes) |
-| `src/cli/commands_cards.cpp` | `brulion-cli card list / due / show / review / stats`: `fiszki`'s commands the same way — a grade's writes (the card's note, the review log) each through the command line's edit |
-| `src/core/ai/ai.h` | AI for `brulion.ai`: the request from a script's table (pictures through an `ai::ImageLoader`), the HTTP requests of Anthropic's Messages API and of OpenAI-compatible chat APIs, reading their answers and errors; `ai::Client` over `sync::HttpTransport`, the provider "local" handed to an `ai::LocalBackend` |
-| `src/core/ai/local.h`, `localfiles.h`, `localrunner.h` | the model on the device: the models the app knows, LFM3's chat format (a request as pieces of text and control tokens, the answer read back, a long request cut), the models' files (downloads), what runs a model and the plugin with it (`llamarunner.h`: llama.cpp, only in builds with `BRULION_LOCAL_AI`) |
-| `src/app/shell/localai.h` | `AppController.localAi`: the chosen model, its download and removal, requests answered on a worker thread |
-| `src/core/extensions/pageextension.h` | extension pages: which pages are extensions, their id, their code with the page's line numbers, permissions, the hash an approval covers, the diff an approval shows (`codeDiff`, over `sync::diffLines`); the new-extension page and a built-in's source as a page |
-| `src/app/shell/appscripting.h` | `AppScripting` (QML `AppScripting`): `brulion.app`'s operations over the app (`call()`: the state, the palette, navigation, toasts), the registry of the device settings an extension may change (`settingSpecs()`), the extensions' and live clients' themes merged into `ui::ThemeOverrides` (Theme.qml reads them through `ThemeColors.overrides`: `pickText()`, `pickNumber()`), `activate()` of a UI item, the journal of live changes and `revert()` |
-| `src/app/shell/workspaceapp.cpp` | `WorkspaceExtensions`' part of it: the items of a slot as the shell shows them (`contributions()`), the "route" hooks, live code (`loadLive()`, `unloadLive()`, `evaluateFor()`) |
-| `src/app/shell/workspaceextensions.h` | `WorkspaceExtensions` (QML `Workspace.extensions`): the engine for the open notebook, the built-ins the settings switch on, the extension pages and their approval on this device (the version read: `approvalReview`, `approveVersion`), reloading a page's code when it or a page it requires changes, hooks and their events (`notesChanging` / `notesChanged` → `ChangeBatch`, "open", "day", "timer"), the console, questions, messages, the extensions' timers, settings, the editor's selection (`offerSelection`), copies to other notebooks; a turn of the AI chat (`runChat`: the conversation's partner — the assistant's `chat` or an extension's chat command —, its answer, failure and `brulion.status` as signals, its question named by `questionChat`, several turns at once), the app's own requests to the model (`sendAi`: the writing assistant) |
-| `src/app/shell/workspacechats.h` | `WorkspaceChats` (QML `Workspace.chats`): the AI chat's conversations as pages (core `chat`), a turn per conversation (`ChatTurn`; the model on the device's line), the partner of each, pictures, the camera and dictation, rename and delete, Stop, Try again (docs/UI.md "AI chat") |
-| `src/app/shell/writingsession.h` | `WritingSession`: the editor's AI assistant — a rewrite, a continuation or a summary through `WorkspaceExtensions::sendAi` (core `writing`; docs/UI.md "AI in the editor") |
-| `src/cli/commands_extensions.cpp` | `brulion-cli extension …` (docs/CLI.md "Extensions"): this reference (bundled), the extension pages and their state on the device, a sandbox for checks and runs, writing a page |
-| `src/app/shell/extensionmodels.h` | `ExtensionListModel` (Settings → Extensions), `ExtensionConsoleModel` (the console's lines) |
-| `src/app/shell/extensionviewmodel.h` | `ExtensionView` (QML): a view's node tree as a list (a ```` ```view ```` block's source, a note's params, `live`); `qml/shell/ShellExtensionView.qml` draws it — on its own or `embedded` in a page (`qml/editor/ViewBlockView.qml`) and in the side panel (`ContentSidePanel`) |
-| `src/core/markdown/macros.h` | the syntax: `findMacros` (`{{ext:…}}`), `macroArguments`, `findMacrosInNote` / `replaceMacros` (outside code), `parseViewBlock`, `MacroView` — what the renderer shows (`RenderContext::macro`) |
-| `src/core/extensions/macros.h` | `macroViewFrom` (a value as pieces, bounded), `variableTextFrom`, `MacroCache` (values with what their calls read, stale when that changes) |
-| `src/app/shell/workspacemacros.cpp` | `WorkspaceExtensions`' macros (the cache, the calls after the frame, the budgets, `macrosChanged`), template variables, panels, the views a block can show, what an export's documents and the clipboard's HTML show (`macroTexts`, `withMacroTexts`) |
-| `src/core/syntax/luau.h` | Luau's syntax colours: `lexLuauLine` (the editor's `MarkdownHighlighter`) |
-| `qml/shell/ShellMacroDialog.qml` | what a macro's (or a view block's) placeholder offers: run, switch on, the code, why |
-| `qml/views/ConsoleView.qml`, `qml/views/ExtensionRouteView.qml` | the Luau console (route `console`), an extension page's view (route `extension`) |
-| `qml/views/GymView.qml`, `qml/views/HabitsView.qml`, `qml/views/FlashcardsView.qml` | the built-ins' own views (routes `gym`, `habits`, `flashcards`): a header of QML — tabs, a month row, buttons — over `ShellExtensionView` |
-| `qml/shell/ShellExtensionQuestion.qml` | the dialog of `brulion.ask` / `brulion.choose` / `brulion.form` (number and text fields) |
-| `qml/shell/ShellExtensionApproval.qml` | "Read and run": the code against the version approved before (`BDiffView`), the permissions, the version shown approved (`approvalReview`, `approveVersion`) |
-| `qml/shell/ShellExtensionSettings.qml`, `ShellExtensionCopy.qml`, `ShellTimerBanner.qml` | an extension's settings (`settingsOf`, `setSetting`), "Copy to another notebook" (`copyToNotebook`), the extensions' timers under the top bar (`timers`) |
+| `mlua` + `luau0-src` (`rust/Cargo.lock`) | Stock Luau 0.748 VM and compiler built via `mlua` (`0.24.1+luau748`); `src-tauri/src/main.rs` pins `LC_NUMERIC=C` |
+| `rust/crates/brulion-extensions/src/engine/` | `Engine`: sandboxed VM (`mod.rs`, `env.rs`), `brulion.*` API (`api.rs`), `brulion.app.*` (`app.rs`), settings (`settings.rs`), Luau prelude (`src/prelude/*.luau`) |
+| `rust/crates/brulion-extensions/src/appapi.rs` | `brulion.app` validation: theme tokens, `contribution_slots()`, `replaceable_views()`, `app_operations()`, `is_app_change()`, input rules, tag styles |
+| `rust/crates/brulion-extensions/src/host.rs` | `Host` trait and `Variant` bridge values exchanged between extensions and the app |
+| `rust/crates/brulion-extensions/src/notebookhost.rs` | `NotebookHost`: `Host` over a `Vault` and `VaultIndex`, ref resolution, content-preserving edits, dry-run mode for CLI checks and edits |
+| `rust/crates/brulion-extensions/src/blockedit.rs` | Pure block and line edits (`replaceBlock`, `insertBlock`, `removeBlock`, `setTask`, `setProperty`, `replaceLine`, `plainWords`) |
+| `rust/crates/brulion-extensions/src/viewtree.rs` | Typed `parse_view` tree and field validation behind `brulion.ui` |
+| `rust/crates/brulion-extensions/src/convert.rs` | Raw value conversion between `Variant` and Luau values (`MAX_DEPTH = 64`, no metamethods) |
+| `rust/crates/brulion-extensions/src/sandbox.rs` | Dry-run `checkExtension` / `checkExtensionPage` loader in an isolated engine |
+| `rust/crates/brulion-extensions/src/typecheck.rs` | `TypeChecker` trait and `NoTypeChecker` (Analysis has no Rust binding yet); declarations live in `builtin/brulion.d.luau` |
+| `rust/crates/brulion-extensions/src/selftest.rs` | Hostile extension self-tests (`hostile_self_test`, invoked by `rust/crates/brulion-extensions/tests/hostile.rs`) |
+| `rust/crates/brulion-extensions/src/events.rs` | `ChangeBatch`, `Origin`, `task_states`, `changed_tasks`, echo suppression, and chain depth limit (`MAX_DEPTH`) |
+| `rust/crates/brulion-extensions/src/share.rs` | Copying extensions and required shared pages between notebooks and storing approvals |
+| `rust/crates/brulion-extensions/src/pageextension.rs` | Extension page detection, IDs, code block extraction, permissions, approval hashes, and diffs |
+| `rust/crates/brulion-extensions/src/macros.rs` | `macro_view_from`, `variable_text_from`, and `MacroCache` |
+| `rust/crates/brulion-extensions/src/builtin.rs` | Built-in Luau extension sources and bundled data under `rust/crates/brulion-extensions/builtin/` (`silownia.luau`, `nawyki.luau`, `fiszki.luau`, `asystent.luau`, `exercises.json`) |
+| `rust/crates/brulion-wasm-plugins/` & `plugins/` | Pure-Rust `wasmi` runtime (`engine.rs`, `host_dispatch.rs`, `builtin.rs`), guest SDK (`plugins/brulion-plugin-sdk`), and compiled built-in WASM plugins (`plugins/{nawyki,silownia,fiszki,asystent}`) |
+| `rust/crates/brulion-markdown/src/macros.rs` | Markdown syntax for `{{ext:…}}` macros, arguments, and fenced ```` ```view ```` blocks |
+| `rust/crates/brulion-syntax/src/luau.rs` | Luau syntax highlighting lexer |
+| `rust/crates/brulion-ai/` | Provider request/response formatting, HTTP client, local model metadata and chat formats |
+| `rust/crates/brulion-app-shell/src/` | Shared RPC contract and overlay (`ext_overlay.rs`, `ext_command.rs`, `ext_registry.rs`, `extensions_m9b.rs`, `protocol.rs`, `shell.rs`) — the live app layer |
+| `rust/crates/brulion-cli/src/commands/` | CLI subcommands: `extensions.rs`, `habits.rs`, `cards.rs`, `gym.rs` |
+| `src-tauri/src/extensions_vm.rs` & `src-tauri/src/extensions_ai.rs` | Dedicated desktop/Android VM worker actor hosting both Luau (`Engine`) and WASM (`WasmEngine`) plugins, console ring buffer, approvals, and AI provider execution |
+| `web/src/views/ExtensionsView.tsx` & `web/src/views/ExtensionHostView.tsx` | Settings → Extensions management screen and routed extension view host |
+| `web/src/views/{GymView,HabitsView,FlashcardsView}.tsx` | Built-in domain screens |
+| `web/src/shell/ExtensionViewRenderer.tsx` | React renderer for `brulion.ui` typed view trees |
+| `web/src/shell/ShellContributionItems.tsx` | `<ExtensionSlot>` / `<ShellContributionItems>` for contributed UI items |
+| `web/src/shell/ShellExtensionApproval.tsx`, `ShellExtensionQuestion.tsx`, `ShellExtensionSettings.tsx` | Approval diff modal, `ask`/`choose`/`form` dialog, and built-in extension settings dialog |
 
-A call is **recorded** while `Engine::startRecording()` is on: the read functions of `brulion` note
-what they read (`noteRead`, `noteReadAll`) into `Reads` — what makes a macro computed again.
+*(Note: `brulion-app-extensions`, `brulion-app-chats`, and `brulion-app-workspace-ops` exist in the
+workspace but are not linked by any shipping app; see `TODO.md`.)*
 
-A new function of `brulion`: its implementation in `engine.cpp` (a thin `api…` wrapper around an `…Impl`
-that returns before anything is raised), what it needs of the app in `Host` (`host.h`,
-`notebookhost.cpp`, the tests' fake hosts), a test in `tests/core/extensions`, and its line in the
-three references — this document and the documentation notebook's "Extension API" page in both
-languages; `tst_extensions_docs` fails until all three name it.
+A call is **recorded** while recording is on: the read functions of `brulion` note what they read
+into `Reads` — what makes a macro computed again.
+
+To add a new function to `brulion`: implement it in
+`rust/crates/brulion-extensions/src/engine/api.rs` (or `app.rs` / `prelude/ui.luau`), add any
+needed host method to `Host` (`src/host.rs`, `src/notebookhost.rs`, and fakes), declare it in
+`builtin/brulion.d.luau`, add unit tests in `rust/crates/brulion-extensions/tests/`, add it to
+`tests/scripts/extensions-api-manifest.json` (with a desktop test or honest gap), and document it
+here and in `docs/guide/{en,pl,de}/`. Both `rust/crates/brulion-extensions/tests/docs.rs` and
+`tests/scripts/tst_extensions_manifest.py` fail until everything stays in sync.
 
 **Why Luau**: of eleven languages measured with the same extensions, tests and hostile scripts (the
 extension language experiment, branch `experiment/extension-languages`), it was the only ready-made
-one whose sandbox, time limit and memory limit held without changes — also in the single-threaded
-browser build — and the fastest; its type checker (Analysis, vendored for the check on save:
-"Types") finds mistakes with line and column.
+one whose sandbox, time limit and memory limit held without changes — and the fastest.
 
 ## Tests
 
-`tests/core/extensions/tst_extensions_app.cpp`: `brulion.app` — the theme's tokens and their checks
-(colours, sizes, fonts, both modes, the nearest name in an error, too many), layers merged in their
-order and dropped with their extension, every slot's items and their fields (a misspelt one, two
-actions, an `insert` outside the slash menu, labels made one line, the limits per extension and
-slot — the bottom navigation's, the keyboard toolbar's and the share dialogs' own —, an icon the
-bottom navigation and the keyboard's toolbar need, a share action that only runs a command, the
-same id replaced in its place, the order), the app's operations as the host gets them,
-the permission `app`, what is refused at the top level and in macros, `brulion.app` read-only, the
-"route" event, a dry run's notes and a check's report, megabytes and loops of items.
+### Rust unit and integration tests
 
-`tests/core/extensions/tst_extensions_flashcards.cpp`: the flashcards (`fiszki.luau`) on a real
-notebook — FSRS-6 against py-fsrs's, ts-fsrs's and fsrs-rs's vectors (intervals, stability and
-difficulty step by step, the SM-2 conversion, the fuzz's range and generator), every card format of
-the Spaced Repetition plugin and of Logseq with Polish text and malformed lines, the state written
-and read back (FSRS and SM-2 segments, siblings, a comment on its own line, Logseq's properties,
-every other byte kept), the queue and its limits, the views' nodes, a grade and its undo, the
-review log; `tst_sync_cardmerge` the merge of two devices' reviews (`sync/cardmerge.h`).
+* `rust/crates/brulion-extensions/tests/`:
+  * `app.rs`: `brulion.app` theme tokens, layers, contribution slots and limits, operations, input rules, tag styles, view replacement, permissions, and hostile inputs.
+  * `api.rs`: reading/writing helpers, blocks/pages by property, `plain`, `path`, queries, attachments, links, revision, dates, recurrences, line edits, stale/forged refs, and permissions.
+  * `engine.rs`, `host.rs`, `hostile.rs`, `shared.rs`, `pages.rs`, `viewtree.rs`, `themes.rs`: VM sandbox escapes, limits, questions, views, hooks, evaluation, locales, shared code, approvals, settings, and typed view trees.
+  * `events.rs`: `ChangeBatch`, task matching across edits, echo suppression, chain depth cut-off, daily note events, and bursts.
+  * `macros.rs`: macros and template variables, read tracking, cache invalidation, bounds, timeouts, and denied mutations.
+  * `flashcards.rs`, `habits.rs`, `gym.rs`, `assistant.rs`, `samples.rs`: built-in extensions and sample extensions on real notebooks.
+  * `docs.rs`: executes every ```` ```luau ```` example in `docs/EXTENSIONS.md`, `docs/SYNTAX.md`, and `docs/guide/{en,pl,de}/`, checks example parity across all three languages, and verifies all four API references name every `brulion.*` function and hook event.
+* `rust/crates/brulion-markdown/tests/macros.rs` and `proptests_macros.rs`: macro and view-block syntax and property tests.
+* `rust/crates/brulion-syntax/tests/luau.rs`, `luau_edges.rs`, and `luau_proptests.rs`: Luau lexer highlighting.
+* `rust/crates/brulion-sync/tests/cardmerge.rs`: merging card review states across devices.
+* `rust/crates/brulion-wasm-plugins/tests/`: `runtime.rs`, `builtin_commands.rs`, `builtin_freshness.rs`, `nawyki_wasm.rs`, `silownia_wasm.rs`, `fiszki_wasm.rs`, `asystent_wasm.rs`.
+* `rust/crates/brulion-app-shell/tests/`: `extension_commands.rs`, `external_changes.rs`, `flashcards_occlusion_tracked.rs`, `flashcards_regression.rs`.
+* `rust/crates/brulion-ai/tests/`: `ai.rs`, `local.rs`, `localfiles.rs`, `gguf.rs`, `cpus.rs`, `proptests.rs`.
 
-`tests/core/extensions/tst_extensions_macros.cpp`: macros and template variables on a real
-notebook — their meta, the context, what a value shows (escaped, bounded), the time limit, writes
-and questions refused, what a call read, the cache going stale with a note read, a name made, the
-extension loaded again, giving up after timeouts, the per-page bound —, the new nodes of `brulion.ui`,
-panels, hostile extensions; `tests/core/markdown/tst_markdown_macros.cpp` the syntax (what is a
-macro and what stays text: Logseq's macros, template variables, code, comments, escapes, hostile
-input), the renderer's pieces and placeholders, view blocks, macros in a whole note and as
-Markdown; `tests/core/syntax/tst_syntax_luau.cpp` the Luau colours; the documentation's examples
-run their macros and variables too (`tst_extensions_docs`).
+### Manifest and documentation drift check
 
-`tests/core/extensions`: the engine (sandbox escapes, limits that cannot be caught, questions,
-views, hooks, evaluation, the locale), what the hooks hear (`tst_extensions_events`: a task found
-again after an edit — ticked, a Logseq keyword, a recurring one, one text twice, a text rewritten —,
-each extension's events of a burst without its own writes, chains cut, daily notes made, a flood of
-tasks), the samples' walls and the extension's own corner (`tst_extensions_shared`: pages of one
-name as two paths, shared code with a copy and the permissions of each user, a cycle, a page that
-is no extension or not approved, a module that fails or never ends, settings declared, kept, checked
-and refused, timers with their words, what a question may show, the diff of an approval), the type
-checker (`tst_extensions_types`: the mistakes it finds with the page's lines, none in code that works
-— every built-in, sample and documentation example —, the declarations naming every function of
-`brulion`, hostile code that ends the check in time), hostile extensions (`tst_extensions_hostile`, the
-same checks the browser runs: `selftest.h`), block edits, the API added for the habits on a real notebook
-(`tst_extensions_api`: blocks and pages by property, `plain`, `path`, a query's pages, attachments,
-the revision after a write, the date, name and recurrence helpers, `brulion.appendToPage`, inserting and
-removing blocks — the note's line endings and a last line without a break kept —, a task's status
-and a block's properties, stale and forged refs, the permission), extension pages (ids, code with the page's
-lines, fences in lists and in other fences, permissions, the hash, the new-extension page and the
-gym's source as a page running like the built-in), the notebook host (the dry run, refs that name
-notes only), the gym on a real notebook (writing lines back in Brulion's spelling, history, plans
-with progression, today's view and its actions, a stale line, the catalog, hostile lines, two
-years of workouts), the habits on a real notebook (`tst_extensions_habits`: schedules in both
-languages and the words they read back as, names and keys, definitions and checks, streaks and
-rates under every kind of schedule — skipped days, days without a note, a first period begun, DST,
-the week's first day —, the month grid, writing a check with every other byte kept, the month
-view's nodes, `set` with its Undo, `add`'s form asked again, `tick`, the empty state, 2000 daily
-notes × 8 habits within the time limit), the AI assistant as an agent (a turn of a conversation: its history, the page it
-is about, what it says it does), the documentation (`tst_extensions_docs`: every
-```` ```luau ```` example of this document, of docs/SYNTAX.md and of the documentation notebook's
-pages in every language (English, Polish, German) loads and runs on a real notebook — its commands
-with their questions and the model answered, its views and their actions, its hooks —, every
-language has the same examples, and the references name every function of `brulion`, of `brulion.ui` and every hook event), and
-**ten sample extensions** (`tests/core/extensions/samples/extensions`: pages as people write them,
-Polish and English — a word count, a task review, a mood log, expenses, a project index kept by
-hooks, a pomodoro timer, an extension that writes extensions, flashcards, a link check, action
-items by AI) at work on a notebook of their own, all in one engine (`tst_extensions_samples`:
-every command with its questions, every view held to what "Views" says a node is, every tap, the
-hooks, both languages, a notebook of two thousand pages, notes with lines of 100 000 characters
-and numbers that are none).
+* `tests/scripts/tst_extensions_manifest.py` (run by `.github/workflows/script-tests.yml`): parses the Rust engine (`api.rs`, `env.rs`, `app.rs`, `mod.rs`, `appapi.rs`, `prelude/ui.luau`) and fails if any function, `brulion.app` operation, hook event, UI slot, or replaceable view is missing or stale in `tests/scripts/extensions-api-manifest.json`, if a `"tested"` entry points to a missing test file or match, if a `"gap"` entry omits its `reason` / `TODO.md` link or is missing from `docs/EXTENSIONS.md` or `docs/guide/{en,pl,de}/`, if any backticked repo path in `docs/EXTENSIONS.md` (`## Sandbox and limits`, `## Layers`, `## Tests`) does not exist on disk, if developer internals leak into the user-facing guides, or if stale Qt/C++/QML references return to `docs/EXTENSIONS.md`.
 
-`tests/app/shell/tst_extensions.cpp` runs the same pages in the app's own class
-(`WorkspaceExtensions`, wired as the Workspace wires it): approval per device — of the version that
-was read, with the diff against the version before and a sync in between —, the questions the
-app shows, an extension's own writes that are no "change" and the user's edits that always are,
-another extension's writes that are (a tick in the review's view rewriting the project index),
-two extensions answering each other until the chain ends, "task", "journal", "open", "day" and
-"timer" hooks, settings set as the dialog sets them, shared code waiting while its page waits, the
-editor's selection, a copy to another notebook with its library and its conflict,
-code an extension writes waiting for approval, the editor's saves of an approved page;
-`tests/app/shell/tst_flashcards.cpp` (`tst_shell_flashcards`) the Flashcards view as the app draws
-it (decks, a session by its keys with Undo, Markdown as rich text, the due count);
-`tests/app/shell/tst_habits.cpp` (`tst_shell_habits`) the Habits view as the app draws it — an
-`ExtensionView` over the real `nawyki` (cards in the notebook's order with their menus, problems,
-another month, a tick through the view and its toast's Undo, a tick in the journal drawn again in
-place, the Add habit form, the extension off);
-`tests/app/content/tst_content_chat.cpp` the AI chat on a real Workspace with the model on the device
-played (a conversation's page and the journal's line, its turns, a change asked in it, Stop, a
-failure and Try again). The app's
-self-test: `checkGym` switches the gym on, writes a plan into today's note through the dialog and
-adds a set in the view; `checkHabits` opens Habits from the palette, adds a habit through the form's
-text fields (a schedule not understood asked again), ticks today's check and opens it again with
-real taps, presses the toast's Undo and ticks a past day of the grid; `checkFlashcards` writes a deck,
-opens Flashcards from the palette, studies it with Space, 3 and U (taps on a phone) and checks the
-card's line and the review log written and put back; `checkExtensionPages` writes an extension page as a sync would (it waits),
-approves it, opens its view from the palette, saves a change in the editor (it runs at once, still
-approved), saves a broken one (the error on its line, the previous version runs) and evaluates in
-the console; `checkExtensionMacros` opens a note with a macro and a ```` ```view ```` block of an
-extension that arrived as a sync would (the macro a placeholder), runs it from the block's button
-and the dialog with real taps, sees the macro's value, types into the view's text field and sees
-the macro follow the note the view's action wrote. `tests/app/shell/tst_macros.cpp`
-(`tst_shell_macros`) runs macros, template variables, view blocks, panels and the new controls in
-the app's classes and what copied blocks' HTML is made from, `tst_editor_controller` the editor's
-side (rendering, the rows drawn again, the `{{` completion, "View: …", a template's variables);
-macros in the other places that show a note's text: `tst_planning_macros` (the Tasks view's rows),
-`tst_editor_queryresults` (query results, a database view's cells), `tst_content_models` (the
-linked references and the clipboard's HTML on a real Workspace).
+### Desktop end-to-end tests (`tests/desktop/`, run by `desktop-e2e.yml`)
+
+* `tests/desktop/notebook-extensions.test.mjs`: approval flow ("Run this version" stale check), Restricted Mode, command palette commands and views, `brulion.ai` against a loopback OpenAI-compatible server, restart persistence, approval invalidation when the file changes on disk, `app load` / `app unload`, and built-in command cards.
+* `tests/desktop/extension-settings.test.mjs`: built-in settings dialog persistence in device state (`extensions/settings/<id>`), live unit changes in the desktop VM view, and live-loaded extensions without an Approve button.
+* `tests/desktop/extensions-api-smoke.test.mjs`: one approved extension page plus a shared helper page exercising every working `brulion.*`, `brulion.ui.*` (one rendered assertion per builder), and `brulion.app.*` registry API in the real app (notes/journals/blocks/lines verified on disk, rendered `statusbar`/`sidebar`/`pageMenu`/`blockMenu` slots, `ask`/`choose`/`form` dialogs, view action write, and navigation across all 7 supported replaceable views).

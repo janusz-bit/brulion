@@ -6,7 +6,10 @@
 //! crate over a [`MemoryClipboard`]; every step's dump — `editor_oracle.rs`'s (the page's and the
 //! file's bytes, the caret, the selection, the model's events, every row's roles) plus the
 //! selected rows, the clipboard's text and the operation's result — must be the same byte for
-//! byte. Positions in results are characters on both sides.
+//! byte. Positions in results are characters on both sides. [`WRONG_OUTLINES`] lists where the C++
+//! was wrong.
+
+mod oracle_common;
 
 use std::io::{BufRead, BufReader};
 use std::rc::Rc;
@@ -21,6 +24,7 @@ use brulion_app_editor::fake_host::FakeEditorHost;
 use brulion_app_editor::host::{EditorHost, HostEvent};
 use brulion_app_editor::model::ModelEvent;
 use brulion_text_offsets::utf16_offset;
+use oracle_common::{WrongOutline, assert_all_met, is_wrong_outline};
 
 const PATH: &str = "Notatki/Strona.md";
 const F: char = '\u{1f}';
@@ -435,6 +439,28 @@ fn difference(rust: &str, cpp: &str) -> String {
     format!("{} rows vs {}", rr.len() - 1, cr.len() - 1)
 }
 
+/// The page's text of a step's dump.
+fn page_text(step: &str) -> &str {
+    step.split([F, R]).next().unwrap_or("")
+}
+
+const WRONG_OUTLINES: &[WrongOutline] = &[
+    WrongOutline {
+        why: "a list item moved over a block outside the list became the child of the item it \
+              then came after",
+        at: &[(787, 10), (1317, 11), (1517, 9)],
+    },
+    WrongOutline {
+        why: "Tab on a heading and the list after it was refused: the heading had taken the \
+              deeper indented list as its children",
+        at: &[(1619, 6)],
+    },
+    WrongOutline {
+        why: "a code block was indented when a list item moved past it",
+        at: &[(1636, 10)],
+    },
+];
+
 #[test]
 fn selection_scripts_match_the_cpp() {
     // (One thread, the scripts in their order: the last cut and copy go on as in the C++ process.)
@@ -448,6 +474,7 @@ fn selection_scripts_match_the_cpp() {
     let mut scripts = 0;
     let mut steps = 0;
     let mut failures = Vec::new();
+    let mut wrong = Vec::new();
     for line in reader.lines() {
         let line = line.unwrap();
         let (script, answer) = line.split_once('\t').unwrap();
@@ -460,6 +487,10 @@ fn selection_scripts_match_the_cpp() {
         steps += expected.len();
         for (k, (g, e)) in got.iter().zip(&expected).enumerate() {
             if g != e {
+                if is_wrong_outline(WRONG_OUTLINES, scripts, k, page_text(e), page_text(g)) {
+                    wrong.push((scripts, k));
+                    break;
+                }
                 failures.push(format!(
                     "script {scripts} step {k} (after {:?}):\n  {}\n  ops: {:?}",
                     if k == 0 { "load" } else { ops[k] },
@@ -483,4 +514,5 @@ fn selection_scripts_match_the_cpp() {
                 .join("\n\n")
         );
     }
+    assert_all_met(WRONG_OUTLINES, &wrong);
 }
