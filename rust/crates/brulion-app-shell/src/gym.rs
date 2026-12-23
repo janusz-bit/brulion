@@ -1810,19 +1810,29 @@ fn parse_sets_spec(spec: &str, default_unit: GymUnit, target_unit: GymUnit) -> V
 
         // Comma-separated reps e.g. `5, 5, 4`, `3×5, 3`, or `5, 5, 4 3×8`
         let counted_before = counted;
-        counted = norm_reps.contains('x');
+        // (A group that is a remark or a single set leaves the load and how its sets were written.)
+        counted = norm_reps.contains('x') || (counted && weight.is_none() && !is_bw);
         if norm_reps.contains(',') {
             for part in norm_reps.split(',') {
+                // The first word ends the sets of a part (`, przerwa 3 min`), and so does a number
+                // with a unit of its own (`, 90 s`, `, 2 RIR`, `, 80 kg`): the rest is a remark.
                 let toks = split_weight_tokens(part);
                 let mut ti = 0usize;
                 while ti < toks.len() {
+                    if toks[ti] == "x" {
+                        ti += 1;
+                        continue;
+                    }
                     if ti + 2 < toks.len()
                         && toks[ti + 1] == "x"
                         && let (Ok(count), Ok(r)) =
                             (toks[ti].parse::<u32>(), toks[ti + 2].parse::<u32>())
-                        && r > 0
                     {
-                        for _ in 0..count.min(100) {
+                        if is_unit_word(toks.get(ti + 3)) {
+                            break;
+                        }
+                        let count = if r > 0 { count.min(100) } else { 0 };
+                        for _ in 0..count {
                             out.push(GymSetDto {
                                 weight,
                                 reps: Some(r),
@@ -1835,9 +1845,13 @@ fn parse_sets_spec(spec: &str, default_unit: GymUnit, target_unit: GymUnit) -> V
                         ti += 3;
                         continue;
                     }
-                    if let Ok(r) = toks[ti].parse::<u32>()
-                        && r > 0
-                    {
+                    let Ok(r) = toks[ti].parse::<u32>() else {
+                        break;
+                    };
+                    if is_unit_word(toks.get(ti + 1)) {
+                        break;
+                    }
+                    if r > 0 {
                         out.push(GymSetDto {
                             weight,
                             reps: Some(r),
@@ -2040,6 +2054,27 @@ fn split_weight_tokens(norm: &str) -> Vec<String> {
     out
 }
 
+/// Whether `token` says what the number before it measures, so that it counts no repetitions.
+fn is_unit_word(token: Option<&String>) -> bool {
+    token.is_some_and(|t| {
+        matches!(
+            t.trim_end_matches('.').to_ascii_lowercase().as_str(),
+            "s" | "sec"
+                | "sek"
+                | "min"
+                | "h"
+                | "m"
+                | "km"
+                | "kg"
+                | "lb"
+                | "lbs"
+                | "rir"
+                | "rpe"
+                | "%"
+        )
+    })
+}
+
 /// Extracts an unambiguous load written without `kg`/`lb`/`lbs` (`docs/SYNTAX.md` "Numbers"):
 /// - `<weight> [x] <sets> x <reps>` (e.g. `60 5×5`, `72,5 5×5`, `60 × 5×5`)
 /// - `<sets> x <reps> [x] <weight>` (e.g. `5×5 60`, `5 × 5 × 60`, `5×5 72,5`)
@@ -2142,7 +2177,9 @@ fn extract_unitless_weight_and_rest(
         } else {
             &toks[1..]
         };
-        if (tail.len() == 1 && is_pos_int(tail[0])) || is_comma_rep_list(tail) {
+        // `10,10 8,8` are repetitions in pairs, not 10,1 kg.
+        let pairs = toks[1] != "x" && tail[0].matches(',').count() == 1 && !tail[0].ends_with(',');
+        if (tail.len() == 1 && is_pos_int(tail[0])) || (!pairs && is_comma_rep_list(tail)) {
             return Some((convert(val), tail.join(" ")));
         }
     }

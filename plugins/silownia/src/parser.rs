@@ -878,15 +878,20 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
                         || max_rep_at_load == 0.0
                         || value > max_rep_at_load);
                 // (ii) `<decimal_weight> [x] <reps>` (e.g. `72,5 × 5, 5, 4`, `72,5 × 10`, `72,5 10`, `72,5 5,5,4`, `72,5 × 5,5`)
+                // but `10,10 8,8` are repetitions in pairs.
                 let decimal_before_reps = !is_integer(num_text) && {
-                    let tail = if next_ws < n && (bytes[next_ws] == b'x' || bytes[next_ws] == b'X')
-                    {
+                    let has_x = next_ws < n && (bytes[next_ws] == b'x' || bytes[next_ws] == b'X');
+                    let tail = if has_x {
                         skip_ws(bytes, next_ws + 1)
                     } else {
                         next_ws
                     };
                     if let Some((t_end, t_text)) = read_number(&src, tail) {
-                        let compact_list = t_text.contains(',');
+                        let compact_list = t_text.contains(',')
+                            && (has_x
+                                || (t_end < n
+                                    && bytes[t_end] == b','
+                                    && is_bare_rep_after(&src, bytes, t_end + 1)));
                         (compact_list || is_integer(t_text))
                             && !(t_end < n && bytes[t_end] == b':')
                             && !has_following_unit(bytes, t_end)
@@ -897,10 +902,8 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
                 let trailing_load = has_trailing_load_without_sets(&src, bytes, after);
                 let in_reserve = {
                     let end = read_alpha(bytes, next_ws);
-                    value < 10.0
-                        && is_integer(num_text)
-                        && (eq_ascii_ci(&bytes[next_ws..end], b"rir")
-                            || eq_ascii_ci(&bytes[next_ws..end], b"rpe"))
+                    eq_ascii_ci(&bytes[next_ws..end], b"rir")
+                        || eq_ascii_ci(&bytes[next_ws..end], b"rpe")
                 };
                 // (iii) retroactive `<sets>×<reps> [x] <weight>` (e.g. `5×5 60`, `5 × 5 × 60`, `5×5 72,5`)
                 let retroactive_weight = unloaded_group

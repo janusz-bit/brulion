@@ -1536,3 +1536,79 @@ fn round3_small_counts_and_comma_groups() {
         );
     }
 }
+
+/// A remark after a list of repetitions is no set: not in the view, not in the volume, and not in
+/// the plan's line that `gym.startPlan` writes into the day's note.
+#[test]
+fn remarks_after_a_comma_are_no_sets() {
+    /// A set's weight and repetitions.
+    type Set = (Option<f64>, u64);
+    let lines: &[(&str, &[Set])] = &[
+        (
+            "80 kg × 5, 5, 4, przerwa 3 min",
+            &[(Some(80.0), 5), (Some(80.0), 5), (Some(80.0), 4)],
+        ),
+        (
+            "60 kg 12, 10, 8, 90 s przerwy",
+            &[(Some(60.0), 12), (Some(60.0), 10), (Some(60.0), 8)],
+        ),
+        (
+            "60 kg × 10, 8, 6, następnym razem 65 kg",
+            &[(Some(60.0), 10), (Some(60.0), 8), (Some(60.0), 6)],
+        ),
+        ("MC × 10, 8, 6, 2 RIR", &[(None, 10), (None, 8), (None, 6)]),
+        ("MC 12, 5 z gumą 20", &[(None, 12), (None, 5)]),
+        (
+            "100 kg 3×5, 80 kg",
+            &[(Some(100.0), 5), (Some(100.0), 5), (Some(100.0), 5)],
+        ),
+        ("20 kg 10, 3×60 s", &[(Some(20.0), 10)]),
+        // The load and how its sets were written outlast a remark of its own.
+        (
+            "4 kg 2×12; przerwa 2 min; 2×10",
+            &[(Some(4.0), 12), (Some(4.0), 12), (None, 10), (None, 10)],
+        ),
+        // Repetitions in pairs are no decimal weight.
+        ("10,10 8,8", &[(None, 10), (None, 10), (None, 8), (None, 8)]),
+    ];
+    let mut journal = String::from("- Trening #trening\n");
+    for (i, (line, _)) in lines.iter().enumerate() {
+        journal.push_str(&format!("  - [x] [[R{i}]] {line}\n"));
+    }
+    let fs = make_fs(&[(TODAY_PATH, &journal)]);
+    let mut shell = open_shell(&fs, UiLanguage::Pl);
+    set_gym(&mut shell, "unit", json!("kg"));
+    let summary = rpc(&mut shell, "gym.summary", json!({}));
+    for (i, (line, want)) in lines.iter().enumerate() {
+        let sets: Vec<Set> = find_exercise(&summary, &format!("R{i}"))["sets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| (s["weight"].as_f64(), s["reps"].as_u64().unwrap()))
+            .collect();
+        assert_eq!(&sets, want, "{line}");
+    }
+
+    // The plugin's tidying: an effort is no weight, and pairs of repetitions stay what they are.
+    let journal = concat!(
+        "- Trening #trening\n",
+        "  - [x] [[P1]] 10,10 8,8\n",
+        "  - [x] [[P2]] 3×8 10 RPE\n",
+        "  - [x] [[P3]] 3×8 8,5 RPE\n",
+    );
+    let (plugin, host, plugin_fs) = open_silownia_plugin(&[(TODAY_PATH, journal)], "pl", "kg", 120);
+    for line_idx in 1..=3 {
+        let mut ctx = VariantMap::new();
+        ctx.insert("page".into(), vtext(TODAY_PATH));
+        ctx.insert("selection".into(), vtext(""));
+        ctx.insert(
+            "block".into(),
+            Variant::Map(host.borrow().block_at(TODAY_PATH, line_idx)),
+        );
+        let res = plugin.run_command("silownia", "tidy", &ctx);
+        assert!(res.ok(), "tidy line {line_idx}: {}", res.error);
+        let text = String::from_utf8(plugin_fs.file(TODAY_ABS).expect("journal")).expect("utf8");
+        let line = text.lines().nth(line_idx).unwrap();
+        assert!(!line.contains(" kg"), "a weight out of nothing: {line}");
+    }
+}
