@@ -44,6 +44,7 @@ Z klawiaturą tabela działa jak arkusz kalkulacyjny:
 - **Shift+strzałki** lub **Shift+kliknięcie** zaznaczają prostokąt komórek. **Ctrl+C** kopiuje je jako tekst dla arkusza (tabulatory między kolumnami, formuły jako ich wyniki), **Ctrl+X** wycina, **Delete** czyści, **Ctrl+V** wkleja. Menu pod prawym przyciskiem ma też **Kopiuj komórki jako Markdown**.
 - **Ctrl+V** w komórce przyjmuje tekst z arkusza (albo CSV, albo tabelę Markdown, albo zwykłe wiersze) i wypełnia nim komórki w dół i w prawo; brakujące wiersze na dole są dodawane, kolumny, które się nie mieszczą, pomijane. Jedna wartość wklejona na zaznaczenie wypełnia całe zaznaczenie. Każda zmiana to jeden krok **Ctrl+Z**.
 - Przy zaznaczonych komórkach **Enter** lub **F2** edytuje pierwszą z nich, a wpisany znak zastępuje jej tekst.
+- Gdy synchronizacja albo inny program zmieni plik, kiedy piszesz w komórce, Twój tekst i tak trafi do swojego wiersza. Jeśli zmieniła się też ta sama komórka, zostają oba: wiersz z pliku, a zaraz pod nim wiersz z Twoim tekstem.
 
 ## CSV: arkusze kalkulacyjne
 - **Kopiuj jako CSV** w menu tabeli kopiuje ją do schowka, a **Zapisz jako CSV…** zapisuje do pliku, który otworzysz w Excelu, LibreOffice albo Arkuszach Google. Formuły trafiają do pliku jako wyniki.

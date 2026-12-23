@@ -10,9 +10,10 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use brulion_app_editor::tableio::table_to_csv;
+use brulion_app_ui::diff::{DEFAULT_MAX_COST, DiffKind, diff_sequences};
 use brulion_calc::{
-    CalcLocale, PageCalc, SortOrder, TableAlign, TableSortOptions, evaluate_table, find_tables,
-    parse_table, replace_table, sort_table_text,
+    CalcLocale, PageCalc, SortOrder, TableAlign, TableModel, TableSortOptions, TableSpan,
+    evaluate_table, find_tables, parse_table, replace_table, sort_table_text,
 };
 use brulion_dates::{
     Date, DateSpec, clock_time, format_human, iso_date, occurrences_between, parse_iso_date,
@@ -35,8 +36,8 @@ use jiff::civil::{DateTime, Time};
 use crate::protocol::{
     JournalDayContextResult, JournalDayPlanItem, JournalDayTaskItem, JournalMissedReminderItem,
     JournalYearAgoItem, PageMetaEntry, PagesListMetaResult, RpcError, SavedSearchDto,
-    SearchSaveParams, SearchSavedListResult, TableExportCsvResult, TableOp, TagBlockPreviewDto,
-    TagsBlocksResult, UiLanguage,
+    SearchSaveParams, SearchSavedListResult, TableCells, TableExportCsvResult, TableOp,
+    TagBlockPreviewDto, TagsBlocksResult, UiLanguage,
 };
 use crate::unwritten::read_utf8_for_edit;
 
@@ -211,6 +212,14 @@ pub fn dismiss_journal_missed_reminders(
     newly_dismissed
 }
 
+/// A note's text after a [`TableOp`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableEdit {
+    pub content: String,
+    /// See [`crate::protocol::TableMutateResult::draft_kept_beside`].
+    pub draft_kept_beside: bool,
+}
+
 /// Applies a structured [`TableOp`] to the `table_index`-th GFM table in `content` and returns the
 /// rewritten Markdown document using the default Polish locale.
 #[cfg(test)]
@@ -220,28 +229,12 @@ pub fn mutate_markdown_table(
     op: &TableOp,
 ) -> Result<String, RpcError> {
     mutate_markdown_table_with_options(content, table_index, op, CalcLocale::Polish, None)
+        .map(|edit| edit.content)
 }
 
-/// Applies a structured [`TableOp`] to the `table_index`-th GFM table in `content` using explicit
-/// locale and current date for `SortByColumn` (delegated to [`brulion_calc::sort_table_text`]).
-pub fn mutate_markdown_table_with_options(
-    content: &str,
-    table_index: usize,
-    op: &TableOp,
-    locale: CalcLocale,
-    today: Option<Date>,
-) -> Result<String, RpcError> {
-    let spans = find_tables(content);
-    let span = spans
-        .get(table_index)
-        .ok_or_else(|| RpcError::not_found(format!("Table #{table_index} not found")))?;
-    let raw = content
-        .get(span.from..span.to)
-        .ok_or_else(|| RpcError::internal("Invalid table byte range"))?;
-    let mut model =
-        parse_table(raw).ok_or_else(|| RpcError::invalid_params("Failed to parse table"))?;
-
-    let mut cols = model
+/// Pads every row, the header and the alignments of `model` to one width, which it returns.
+fn square_table(model: &mut TableModel) -> usize {
+    let cols = model
         .header
         .len()
         .max(model.aligns.len())
@@ -252,9 +245,200 @@ pub fn mutate_markdown_table_with_options(
     for r in &mut model.rows {
         r.resize(cols, String::new());
     }
+    cols
+}
+
+fn same_cells(a: &[String], b: &[String]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.trim() == y.trim())
+}
+
+/// For each row of `base` the same row of `rows`, where there is one: rows with the same cells,
+/// in the same order.
+fn matching_rows(base: &[Vec<String>], rows: &[Vec<String>]) -> Vec<Option<usize>> {
+    let mut ids: HashMap<Vec<&str>, i32> = HashMap::new();
+    let mut numbered = Vec::with_capacity(2);
+    for table in [base, rows] {
+        let mut seq = Vec::with_capacity(table.len());
+        for row in table {
+            let next = i32::try_from(ids.len()).unwrap_or(i32::MAX);
+            seq.push(
+                *ids.entry(row.iter().map(|cell| cell.trim()).collect())
+                    .or_insert(next),
+            );
+        }
+        numbered.push(seq);
+    }
+    let mut out = vec![None; base.len()];
+    for op in diff_sequences(&numbered[0], &numbered[1], DEFAULT_MAX_COST) {
+        if op.kind == DiffKind::Equal
+            && let Some(old) = op.old_index
+        {
+            out[old] = op.new_index;
+        }
+    }
+    out
+}
+
+fn table_changed_error() -> RpcError {
+    RpcError::new("conflict", "The table was changed meanwhile")
+}
+
+/// Which table of `content` is the one read as `base` (the `table_index`-th one at the time):
+/// the one with the most lines in common, since a table may have been added or removed above it.
+/// Two tables of a note often have the same heading and empty rows, so those prove nothing: a row
+/// with text has to be there as it was. A table without one is only known when it is unchanged.
+fn table_read_as(content: &str, table_index: usize, base: &TableCells) -> Option<usize> {
+    let lines_in_common = |span: &TableSpan| -> usize {
+        let Some(mut model) = content.get(span.from..span.to).and_then(parse_table) else {
+            return 0;
+        };
+        square_table(&mut model);
+        let same_heading = same_cells(&model.header, &base.headers);
+        let rows = matching_rows(&base.rows, &model.rows);
+        let common = rows.iter().flatten().count() + usize::from(same_heading);
+        let has_text = |row: &[String]| row.iter().any(|cell| !cell.trim().is_empty());
+        let known = if base.rows.iter().any(|row| has_text(row)) {
+            rows.iter()
+                .zip(&base.rows)
+                .any(|(place, row)| place.is_some() && has_text(row))
+        } else {
+            same_heading && model.rows.len() == base.rows.len() && !rows.contains(&None)
+        };
+        if known { common } else { 0 }
+    };
+    find_tables(content)
+        .iter()
+        .map(lines_in_common)
+        .enumerate()
+        .filter(|(_, common)| *common > 0)
+        .max_by_key(|(index, common)| (*common, *index == table_index))
+        .map(|(index, _)| index)
+}
+
+/// `SetCell` with a `base`: writes `value` into the row it was typed in, wherever that row is by
+/// now, and only while its cell still reads as it did. Otherwise the row as it was shown, with
+/// what was typed in it, goes in right below the changed one (or where the missing one was), as
+/// the editor does with a block that changed under the typing. Returns whether it did that.
+fn set_cell_from_base(
+    model: &mut TableModel,
+    base: &TableCells,
+    row: i32,
+    col: usize,
+    value: &str,
+) -> Result<bool, RpcError> {
+    if base.headers.len() != model.header.len() || col >= model.header.len() {
+        return Err(table_changed_error());
+    }
+    let Ok(row) = usize::try_from(row) else {
+        // A header has no row beside it to keep the other text in.
+        let now = model.header[col].trim();
+        if now != base.headers[col].trim() && now != value {
+            return Err(table_changed_error());
+        }
+        value.clone_into(&mut model.header[col]);
+        return Ok(false);
+    };
+    // Another heading: another column took its place, or it means something else now.
+    if model.header[col].trim() != base.headers[col].trim() {
+        return Err(table_changed_error());
+    }
+    let typed_in = base
+        .rows
+        .get(row)
+        .filter(|cells| cells.len() == model.header.len())
+        .ok_or_else(|| RpcError::invalid_params("The row is not in the table it was read from"))?;
+
+    let places = matching_rows(&base.rows, &model.rows);
+    let after_kept = places[..row]
+        .iter()
+        .rev()
+        .find_map(|place| *place)
+        .map_or(0, |place| place + 1);
+    // The same cells in the same order, else a row moved past others: the only one left with
+    // these cells.
+    let moved = || {
+        let mut left = (0..model.rows.len())
+            .filter(|at| !places.contains(&Some(*at)))
+            .filter(|&at| same_cells(&model.rows[at], typed_in));
+        left.next().filter(|_| left.next().is_none())
+    };
+    let place = places[row].or_else(moved).or_else(|| {
+        // The row itself was changed. It is among the new rows between its unchanged neighbours,
+        // and is the one that kept the most of its other cells; a row that shares none, or two
+        // that share as many, are not taken for it.
+        let until = places[row + 1..]
+            .iter()
+            .find_map(|place| *place)
+            .unwrap_or(model.rows.len());
+        let kept = |cells: &[String]| {
+            (0..cells.len())
+                .filter(|&c| c != col && !cells[c].trim().is_empty())
+                .filter(|&c| cells[c].trim() == typed_in[c].trim())
+                .count()
+        };
+        let best = (after_kept..until).max_by_key(|&at| kept(&model.rows[at]))?;
+        let most = kept(&model.rows[best]);
+        let only = (after_kept..until)
+            .filter(|&at| kept(&model.rows[at]) == most)
+            .count()
+            == 1;
+        (most > 0 && only).then_some(best)
+    });
+
+    if let Some(at) = place {
+        let now = model.rows[at][col].trim();
+        if now == typed_in[col].trim() || now == value {
+            value.clone_into(&mut model.rows[at][col]);
+            return Ok(false);
+        }
+    }
+    let mut own = typed_in.clone();
+    value.clone_into(&mut own[col]);
+    model
+        .rows
+        .insert(place.map_or(after_kept, |at| at + 1), own);
+    Ok(true)
+}
+
+/// Applies a structured [`TableOp`] to the `table_index`-th GFM table in `content` using explicit
+/// locale and current date for `SortByColumn` (delegated to [`brulion_calc::sort_table_text`]).
+pub fn mutate_markdown_table_with_options(
+    content: &str,
+    table_index: usize,
+    op: &TableOp,
+    locale: CalcLocale,
+    today: Option<Date>,
+) -> Result<TableEdit, RpcError> {
+    let table_index = match op {
+        TableOp::SetCell {
+            base: Some(base), ..
+        } => table_read_as(content, table_index, base).ok_or_else(table_changed_error)?,
+        _ => table_index,
+    };
+    let mut draft_kept_beside = false;
+    let spans = find_tables(content);
+    let span = spans
+        .get(table_index)
+        .ok_or_else(|| RpcError::not_found(format!("Table #{table_index} not found")))?;
+    let raw = content
+        .get(span.from..span.to)
+        .ok_or_else(|| RpcError::internal("Invalid table byte range"))?;
+    let mut model =
+        parse_table(raw).ok_or_else(|| RpcError::invalid_params("Failed to parse table"))?;
+    let mut cols = square_table(&mut model);
 
     match op {
-        TableOp::SetCell { row, col, value } => {
+        TableOp::SetCell {
+            row,
+            col,
+            value,
+            base: Some(base),
+        } => {
+            draft_kept_beside = set_cell_from_base(&mut model, base, *row, *col, value.trim())?;
+        }
+        TableOp::SetCell {
+            row, col, value, ..
+        } => {
             if *col >= cols {
                 return Err(RpcError::invalid_params("Column index out of bounds"));
             }
@@ -350,13 +534,22 @@ pub fn mutate_markdown_table_with_options(
                 out.push_str(&content[..span.from]);
                 out.push_str(&sorted_raw);
                 out.push_str(&content[span.to..]);
-                return Ok(out);
+                return Ok(TableEdit {
+                    content: out,
+                    draft_kept_beside,
+                });
             }
-            return Ok(content.to_owned());
+            return Ok(TableEdit {
+                content: content.to_owned(),
+                draft_kept_beside,
+            });
         }
     }
 
-    Ok(replace_table(content, span, &model))
+    Ok(TableEdit {
+        content: replace_table(content, span, &model),
+        draft_kept_beside,
+    })
 }
 
 /// Evaluates formulas and exports the `table_index`-th Markdown table in `content` as RFC 4180 CSV.
@@ -1060,6 +1253,7 @@ mod tests {
                 row: 0,
                 col: 1,
                 value: "15".to_owned(),
+                base: None,
             },
         )
         .expect("set cell");
@@ -1071,6 +1265,247 @@ mod tests {
         assert_eq!(csv.cols, 2);
         assert!(csv.csv.contains("Item,Cost"));
         assert!(csv.csv.contains("Total,20"));
+    }
+
+    fn cells(rows: &[&[&str]]) -> TableCells {
+        let row = |cells: &[&str]| cells.iter().map(|c| (*c).to_owned()).collect();
+        TableCells {
+            headers: row(rows[0]),
+            rows: rows[1..].iter().map(|r| row(r)).collect(),
+        }
+    }
+
+    /// A table as text, aligned as `replace_table` writes it once anything is written.
+    fn table_md(rows: &[&[&str]]) -> String {
+        let table = cells(rows);
+        let mut out = format!("| {} |\n", table.headers.join(" | "));
+        out.push_str(&"| --- ".repeat(table.headers.len()));
+        out.push_str("|\n");
+        for row in &table.rows {
+            out.push_str(&format!("| {} |\n", row.join(" | ")));
+        }
+        out
+    }
+
+    fn tables_of(content: &str) -> Vec<TableCells> {
+        find_tables(content)
+            .iter()
+            .map(|span| {
+                let mut model = parse_table(&content[span.from..span.to]).expect("table");
+                square_table(&mut model);
+                TableCells {
+                    headers: model.header,
+                    rows: model.rows,
+                }
+            })
+            .collect()
+    }
+
+    /// Types `value` into `row`, `col` of the table shown as `shown`, over a note that holds
+    /// `now` by then. Returns the note's table and whether the text went into its own row.
+    fn type_over(
+        shown: &[&[&str]],
+        now: &[&[&str]],
+        (row, col): (i32, usize),
+        value: &str,
+    ) -> (TableCells, bool) {
+        let content = format!("# Żółty budżet\n\n{}\nkoniec\n", table_md(now));
+        let edit = type_into(&content, 0, cells(shown), (row, col), value).expect("set cell");
+        assert!(edit.content.starts_with("# Żółty budżet\n\n"));
+        assert!(edit.content.ends_with("\nkoniec\n"));
+        let mut tables = tables_of(&edit.content);
+        assert_eq!(tables.len(), 1);
+        (tables.remove(0), edit.draft_kept_beside)
+    }
+
+    fn type_into(
+        content: &str,
+        table_index: usize,
+        base: TableCells,
+        (row, col): (i32, usize),
+        value: &str,
+    ) -> Result<TableEdit, RpcError> {
+        let op = TableOp::SetCell {
+            row,
+            col,
+            value: value.to_owned(),
+            base: Some(base),
+        };
+        mutate_markdown_table_with_options(content, table_index, &op, CalcLocale::Polish, None)
+    }
+
+    const SHOWN: &[&[&str]] = &[
+        &["Rzecz", "Ile"],
+        &["Kawa", "12"],
+        &["Żółty ser", "5"],
+        &["", ""],
+    ];
+
+    #[test]
+    fn a_cell_follows_its_row_when_rows_above_it_were_added_removed_or_moved() {
+        let ok = |now: &[&[&str]], after: &[&[&str]]| {
+            assert_eq!(
+                type_over(SHOWN, now, (1, 1), "7"),
+                (cells(after), false),
+                "{now:?}"
+            );
+        };
+        // Nothing changed; a row above added (its cells empty, too), removed; the rows swapped.
+        ok(
+            SHOWN,
+            &[
+                &["Rzecz", "Ile"],
+                &["Kawa", "12"],
+                &["Żółty ser", "7"],
+                &["", ""],
+            ],
+        );
+        ok(
+            &[
+                &["Rzecz", "Ile"],
+                &["Źdźbło", "5"],
+                &["Kawa", "12"],
+                &["Żółty ser", "5"],
+            ],
+            &[
+                &["Rzecz", "Ile"],
+                &["Źdźbło", "5"],
+                &["Kawa", "12"],
+                &["Żółty ser", "7"],
+            ],
+        );
+        ok(
+            &[&["Rzecz", "Ile"], &["Żółty ser", "5"], &["", ""]],
+            &[&["Rzecz", "Ile"], &["Żółty ser", "7"], &["", ""]],
+        );
+        ok(
+            &[&["Rzecz", "Ile"], &["Żółty ser", "5"], &["Kawa", "12"]],
+            &[&["Rzecz", "Ile"], &["Żółty ser", "7"], &["Kawa", "12"]],
+        );
+    }
+
+    #[test]
+    fn an_empty_cell_is_not_taken_for_the_empty_cell_of_another_row() {
+        // Typed into the empty row at the end; another program added a row above with the same
+        // empty cell in it. The place alone would be that row.
+        let now: &[&[&str]] = &[
+            &["Rzecz", "Ile"],
+            &["Kawa", "12"],
+            &["Żółty ser", "5"],
+            &["Masło", ""],
+            &["", ""],
+        ];
+        let (table, beside) = type_over(SHOWN, now, (2, 1), "3");
+        assert!(!beside);
+        assert_eq!(table.rows[2], ["Masło", ""]);
+        assert_eq!(table.rows[3], ["", "3"]);
+
+        // The row typed in was replaced by another one: nothing there is it.
+        let shown: &[&[&str]] = &[&["Rzecz", "Ile"], &["Kawa", ""], &["Ser", "5"]];
+        let now: &[&[&str]] = &[&["Rzecz", "Ile"], &["Masło", ""], &["Ser", "5"]];
+        let (table, beside) = type_over(shown, now, (0, 1), "3");
+        assert!(beside);
+        assert_eq!(table.rows, [["Kawa", "3"], ["Masło", ""], ["Ser", "5"]]);
+    }
+
+    #[test]
+    fn a_cell_whose_row_changed_elsewhere_is_written_and_a_changed_cell_is_kept_beside() {
+        let ser: &[&str] = &["Ser", "5", "Łódź"];
+        let shown: &[&[&str]] = &[&["Rzecz", "Ile", "Gdzie"], &["Kawa", "12", "Łódź"], ser];
+        // Another cell of the row.
+        let now: &[&[&str]] = &[&["Rzecz", "Ile", "Gdzie"], &["Kawa", "12", "Gdańsk"], ser];
+        assert_eq!(
+            type_over(shown, now, (0, 1), "15"),
+            (cells(&[now[0], &["Kawa", "15", "Gdańsk"], ser]), false)
+        );
+        // The very cell: both stay.
+        let now: &[&[&str]] = &[&["Rzecz", "Ile", "Gdzie"], &["Kawa", "20", "Łódź"], ser];
+        assert_eq!(
+            type_over(shown, now, (0, 1), "15"),
+            (cells(&[now[0], now[1], &["Kawa", "15", "Łódź"], ser]), true)
+        );
+        // The very cell, to what was typed: nothing to keep.
+        assert_eq!(type_over(shown, now, (0, 1), " 20 "), (cells(now), false));
+    }
+
+    #[test]
+    fn a_removed_row_comes_back_with_what_was_typed_in_it() {
+        let now: &[&[&str]] = &[&["Rzecz", "Ile"], &["Kawa", "12"], &["", ""]];
+        assert_eq!(
+            type_over(SHOWN, now, (1, 1), "7"),
+            (cells(&[now[0], now[1], &["Żółty ser", "7"], now[2]]), true)
+        );
+    }
+
+    #[test]
+    fn a_cell_stays_in_its_table_when_another_one_came_above_it() {
+        let other: &[&[&str]] = &[&["Rzecz", "Ile"], &["Kawa", "1"], &["", ""]];
+        let content = format!("{}\n{}", table_md(other), table_md(SHOWN));
+        let edit = type_into(&content, 0, cells(SHOWN), (0, 1), "13").expect("set cell");
+        let tables = tables_of(&edit.content);
+        assert_eq!(tables[0], cells(other));
+        assert_eq!(tables[1].rows[0], ["Kawa", "13"]);
+        assert!(!edit.draft_kept_beside);
+
+        // Two tables that read the same: the one it was typed in.
+        let content = format!("{}\n{}", table_md(SHOWN), table_md(SHOWN));
+        let edit = type_into(&content, 1, cells(SHOWN), (0, 1), "13").expect("set cell");
+        assert_eq!(tables_of(&edit.content)[0], cells(SHOWN));
+        assert_eq!(tables_of(&edit.content)[1].rows[0], ["Kawa", "13"]);
+    }
+
+    #[test]
+    fn a_cell_never_goes_into_another_table_with_the_same_heading() {
+        let other = table_md(&[&["Rzecz", "Ile"], &["Herbata", "3"], &["", ""]]);
+        // The table typed in: gone, with a column more, with no row as it was.
+        let gone = other.clone();
+        let wider = table_md(&[&["Rzecz", "Sklep", "Ile"], &["Kawa", "", "12"]]);
+        let changed = table_md(&[&["Rzecz", "Ile"], &["Kawa", "20"]]);
+        let shown = &[&["Rzecz", "Ile"][..], &["Kawa", "12"], &["", ""]];
+        let blank = &[&["Rzecz", "Ile"][..], &["", ""]];
+        for content in [
+            gone.clone(),
+            format!("{wider}\n{other}"),
+            format!("{changed}\n{other}"),
+        ] {
+            for (base, row) in [(shown, 0), (shown, 1), (shown, -1)] {
+                let err =
+                    type_into(&content, 0, cells(base), (row, 1), "15").expect_err("conflict");
+                assert_eq!(err.code, "conflict", "{row}: {content}");
+            }
+        }
+        // Nothing in it yet, so nothing to know it by once the note's tables changed.
+        let err = type_into(&gone, 0, cells(blank), (0, 1), "15").expect_err("conflict");
+        assert_eq!(err.code, "conflict");
+        let edit = type_into(&table_md(blank), 0, cells(blank), (0, 1), "15").expect("unchanged");
+        assert_eq!(tables_of(&edit.content)[0].rows, [["", "15"]]);
+    }
+
+    #[test]
+    fn a_table_that_is_gone_or_has_other_columns_is_a_conflict() {
+        let conflict = |content: &str| {
+            let err = type_into(content, 0, cells(SHOWN), (0, 1), "13").expect_err("conflict");
+            assert_eq!(err.code, "conflict", "{content}");
+        };
+        conflict("# Bez tabeli\n");
+        conflict(&table_md(&[&["Inna"], &["tabela"]]));
+        conflict(&table_md(&[
+            &["Rzecz", "Gdzie", "Ile"],
+            &["Kawa", "Łódź", "12"],
+        ]));
+        // The column typed in has another heading.
+        conflict(&table_md(&[
+            &["Rzecz", "Uwagi"],
+            &["Kawa", "12"],
+            &["Żółty ser", "5"],
+        ]));
+        // A header has no row beside it.
+        let shown = cells(SHOWN);
+        let now = table_md(&[&["Rzecz", "Sztuk"], &["Kawa", "12"]]);
+        let err = type_into(&now, 0, shown.clone(), (-1, 1), "Liczba").expect_err("conflict");
+        assert_eq!(err.code, "conflict");
+        let edit = type_into(&table_md(SHOWN), 0, shown, (-1, 1), "Liczba").expect("header");
+        assert_eq!(tables_of(&edit.content)[0].headers, ["Rzecz", "Liczba"]);
     }
 
     #[test]

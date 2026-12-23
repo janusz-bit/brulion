@@ -5397,6 +5397,9 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const existingIdx = page.properties.findIndex(
           (prop) => normalizeForMatch(prop.key) === normalizeForMatch(key),
         );
+        if (p.onlyNew && existingIdx >= 0) {
+          throw new RpcCallError(`The note already has a property '${key}'`, 'exists');
+        }
         const nextProperties = [...page.properties];
         if (existingIdx >= 0) {
           nextProperties[existingIdx] = { key: nextProperties[existingIdx]!.key, value };
@@ -10313,6 +10316,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         }
         const op = p.op;
         if (op.type === 'setCell') {
+          // (Tables of the mock change by its own calls only: `op.base` is never out of date.)
           if (op.row < 0) header[op.col] = op.value;
           else if (rows[op.row]) rows[op.row]![op.col] = op.value;
         } else if (op.type === 'addRow') {

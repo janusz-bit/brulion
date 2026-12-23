@@ -44,6 +44,7 @@ Mit der Tastatur funktioniert eine Tabelle wie eine Tabellenkalkulation:
 - **Shift+Pfeiltasten** oder **Shift+Klick** wählen ein Rechteck aus Zellen aus. **Ctrl+C** kopiert sie als Text für eine Tabellenkalkulation (Tabulatoren zwischen den Spalten, Formeln als ihre Ergebnisse), **Ctrl+X** schneidet sie aus, **Delete** leert sie, **Ctrl+V** fügt ein. Das Kontextmenü hat außerdem **Zellen als Markdown kopieren**.
 - **Ctrl+V** in einer Zelle übernimmt Text aus einer Tabellenkalkulation (oder CSV, eine Markdown-Tabelle oder einfach Zeilen) und füllt damit die Zellen nach unten und nach rechts; fehlende Zeilen unten werden hinzugefügt, Spalten, die nicht hineinpassen, weggelassen. Ein einzelner Wert, der über eine Auswahl eingefügt wird, füllt sie ganz. Jede Änderung ist ein Schritt von **Ctrl+Z**.
 - Sind Zellen ausgewählt, bearbeitet **Enter** oder **F2** die erste von ihnen, und ein getipptes Zeichen ersetzt ihren Text.
+- Ändert eine Synchronisierung oder ein anderes Programm die Datei, während du in einer Zelle schreibst, landet dein Text trotzdem in seiner eigenen Zeile. Wurde genau diese Zelle auch geändert, bleibt beides: die Zeile aus der Datei und direkt darunter die Zeile mit deinem Text.
 
 ## CSV: Tabellenkalkulationen
 - **Als CSV kopieren** im Tabellenmenü kopiert die Tabelle in die Zwischenablage, und **Als CSV speichern…** speichert sie in eine Datei, die du in Excel, LibreOffice oder Google Sheets öffnest. Formeln kommen als ihre Ergebnisse in die Datei.

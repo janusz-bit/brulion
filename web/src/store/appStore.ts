@@ -1307,8 +1307,18 @@ export interface AppState {
   renamePage: (pageId: string, title: string) => Promise<void>;
   movePage: (pageId: string, folderId: string) => Promise<PageDetail | null>;
   togglePageFavorite: (pageId: string) => Promise<void>;
-  setPageProperty: (pageId: string, key: string, value: string, valueType?: string) => Promise<void>;
-  deletePageProperty: (pageId: string, key: string) => Promise<void>;
+  /**
+   * `baseValue`: the value the change was made from; another one in the note is a `conflict`.
+   * `onlyNew`: adds the property and changes none; a name the note has already is `exists`.
+   */
+  setPageProperty: (
+    pageId: string,
+    key: string,
+    value: string,
+    valueType?: string,
+    options?: { baseValue?: string; onlyNew?: boolean },
+  ) => Promise<void>;
+  deletePageProperty: (pageId: string, key: string, baseValue?: string) => Promise<void>;
   /**
    * Writes the page whole. With `options.baseContent` (the note's text `content` was made from)
    * the write is compare-and-swap: when the note no longer reads as that, nothing is written and
@@ -1792,6 +1802,7 @@ export interface AppState {
    * when the shell cannot be asked or fails, so the editor can say it kept the plain text.
    */
   pasteHtml: (html: string, text: string) => Promise<EditorPasteHtmlResult>;
+  /** Rejects when nothing was written, with the reason. */
   mutateTable: (
     pageId: string,
     tableIndex: number,
@@ -2374,6 +2385,17 @@ async function flushActiveEditorBeforeQuit(): Promise<void> {
   await settleWithin(flushActiveEdits(), 500);
 }
 
+/**
+ * What is typed and not saved yet goes to the shell while it still has the keys. The lock waits for
+ * the answers (the shell takes its calls in no fixed order), but not for long.
+ */
+async function flushActiveEditsBeforeLock(): Promise<void> {
+  await settleWithin(flushActiveEdits(), 1000);
+}
+
+/** When the shell last heard that the user is here: its idle lock counts from then. */
+let lastLockActivityAt = 0;
+
 function nextWidgetRevisionPatch(state: {
   isDocsVault: boolean;
   widgetRevision: number;
@@ -2705,8 +2727,8 @@ function locksEveryEncryptedNote(_pageId: string, encrypted: boolean): boolean {
 }
 
 /**
- * Whether a drawing made for this note holds a secret: the note is encrypted, or its encrypted
- * passages are unlocked now (a passage never unlocked shows nothing secret).
+ * Whether text of this note is a secret: the note is encrypted, or its encrypted passages are
+ * unlocked now (a passage never unlocked shows nothing secret).
  */
 export function noteIsSecret(state: AppState, pageId: string): boolean {
   if (state.lockStatus.locked) return false;
@@ -5532,7 +5554,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().refreshCoreData();
   },
 
-  setPageProperty: async (pageId, key, value, valueType) => {
+  setPageProperty: async (pageId, key, value, valueType, options) => {
     const { client } = get();
     if (!client) return;
     const res = await client.call('page.setProperty', {
@@ -5540,6 +5562,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       key,
       value,
       ...(valueType ? { valueType } : {}),
+      ...options,
     });
     set((state) => ({
       activePage:
@@ -5554,10 +5577,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().refreshCoreData();
   },
 
-  deletePageProperty: async (pageId, key) => {
+  deletePageProperty: async (pageId, key, baseValue) => {
     const { client } = get();
     if (!client) return;
-    const res = await client.call('page.deleteProperty', { pageId, key });
+    const res = await client.call('page.deleteProperty', {
+      pageId,
+      key,
+      ...(baseValue !== undefined ? { baseValue } : {}),
+    });
     set((state) => ({
       activePage:
         state.activePage && state.activePage.id === pageId
@@ -8845,6 +8872,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   lockVault: async () => {
     const { client } = get();
     if (!client) return;
+    await flushActiveEditsBeforeLock();
     const asked = askLock();
     const res = await client.call('lock.lock', {});
     set((state) => ({
@@ -8881,7 +8909,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       passphrase,
       ...(options?.biometricVerified ? { biometricVerified: true } : {}),
     });
-    if (res.unlocked) openedLock('unlocked', act);
+    if (res.unlocked) {
+      openedLock('unlocked', act);
+      lastLockActivityAt = Date.now();
+    }
     const asked = askLock();
     const status = await client.call('lock.status', {}).catch(() => null);
     const resume =
@@ -8923,7 +8954,19 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return;
     try {
-      const prevLocked = get().lockStatus.locked;
+      const { locked: prevLocked, idleTimeoutMinutes, lockOnBackground } = get().lockStatus;
+      if (event === 'activity' || event === 'foreground') lastLockActivityAt = Date.now();
+      // An app that locks in the background does so before it is in front again; a tick locks it
+      // when the user has been away for the time set. (A second's grace: the two clocks are not
+      // one.)
+      const idleMs = Date.now() - lastLockActivityAt;
+      if (
+        !prevLocked &&
+        ((event === 'background' && lockOnBackground) ||
+          (event === 'tick' && idleTimeoutMinutes > 0 && idleMs >= idleTimeoutMinutes * 60_000 - 1000))
+      ) {
+        await flushActiveEditsBeforeLock();
+      }
       const asked = askLock();
       const status = await client.call('lock.activity', { event });
       set((state) => {
@@ -8997,6 +9040,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   lockEncryptedNote: async (pageId) => {
     const { client } = get();
     if (!client) return;
+    await flushActiveEditsBeforeLock();
     const asked = askLock();
     const res = await client.call('encryption.lockNote', pageId ? { pageId } : {});
     const locks = pageId
@@ -10406,17 +10450,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   mutateTable: async (pageId, tableIndex, op) => {
     const { client } = get();
     if (!client) return null;
-    try {
-      const res = await client.call('table.mutate', { pageId, tableIndex, op });
-      set((s) => ({
-        activePage: s.activePage?.id === pageId ? res.page : s.activePage,
-        activePageRichBlocks: s.activePage?.id === pageId ? res.richBlocks : s.activePageRichBlocks,
-      }));
-      void get().refreshCoreData();
-      return res;
-    } catch {
-      return null;
-    }
+    const res = await client.call('table.mutate', { pageId, tableIndex, op });
+    set((s) => ({
+      activePage: s.activePage?.id === pageId ? res.page : s.activePage,
+      activePageRichBlocks: s.activePage?.id === pageId ? res.richBlocks : s.activePageRichBlocks,
+    }));
+    void get().refreshCoreData();
+    return res;
   },
 
   exportTableCsv: async (pageId, tableIndex, separator) => {
@@ -10559,15 +10599,16 @@ export const useAppStore = create<AppState>((set, get) => ({
           remaining.push(existing);
         }
       }
-      const overflow = remaining.length - (MAX_VISIBLE_TOASTS - 1);
-      if (overflow > 0) {
-        for (const evicted of remaining.slice(0, overflow)) {
-          clearToastTimer(evicted.id);
-        }
-      }
-      return {
-        toasts: [...remaining.slice(-(MAX_VISIBLE_TOASTS - 1)), toast],
-      };
+      // The oldest give way, but never one that waits to be closed (`durationMs: 0`): it holds
+      // what the user has to see, or a text that is nowhere else.
+      let overflow = remaining.length - (MAX_VISIBLE_TOASTS - 1);
+      const kept = remaining.filter((existing) => {
+        if (overflow <= 0 || existing.durationMs === 0) return true;
+        overflow -= 1;
+        clearToastTimer(existing.id);
+        return false;
+      });
+      return { toasts: [...kept, toast] };
     });
 
     const durationMs =

@@ -187,9 +187,9 @@ use crate::tracking_fs::TrackingFs;
 use crate::unwritten::{UnwrittenNotes, on_disk, utf8_for_edit};
 use crate::vault_ops::{
     ViewContext, build_backlinks, build_locked_encrypted_page_detail, build_page_detail,
-    build_tree, build_unlocked_encrypted_page_detail, delete_property_in_content,
-    folder_meta_for_path, load_favorites, resolve_create_folder, resolve_folder_path,
-    save_favorite, set_property_in_content, sync_vault_events_with_stats,
+    build_tree, build_unlocked_encrypted_page_detail, check_property_base, check_set_property,
+    delete_property_in_content, folder_meta_for_path, load_favorites, resolve_create_folder,
+    resolve_folder_path, save_favorite, set_property_in_content, sync_vault_events_with_stats,
     validate_relative_folder_input, vault_display_name,
 };
 use crate::views::{
@@ -4214,27 +4214,36 @@ impl AppShell {
                 let p: TableMutateParams = parse_params::<rpc_method::TableMutate>(method, params)?;
                 let locale = self.settings.language.to_dates_locale();
                 let today = Some(self.clock.now_local().date());
-                let current_content = {
-                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                    open.vault.read_text(&p.page_id).ok_or_else(|| {
-                        RpcError::not_found(format!("Page not found: {}", p.page_id))
-                    })?
-                };
-                let rewritten = crate::editor_views_m6b::mutate_markdown_table_with_options(
+                let norm = normalize_page_id(&p.page_id)?;
+                let (current_content, _) = self.page_text_for_write(&norm)?;
+                let edit = crate::editor_views_m6b::mutate_markdown_table_with_options(
                     &current_content,
                     p.table_index,
                     &p.op,
                     locale,
                     today,
-                )?;
+                )
+                .map_err(|err| match err.code.as_str() {
+                    "conflict" => {
+                        RpcError::page_conflict(&p.page_id, &current_content, err.message)
+                    }
+                    _ => err,
+                })?;
                 let page = self.page_write(&PageWriteParams {
                     page_id: p.page_id.clone(),
-                    content: rewritten,
+                    content: edit.content,
                     title: None,
-                    base_content: None,
+                    base_content: Some(current_content.clone()),
                 })?;
                 let rich_blocks = self.page_rich_blocks(&p.page_id)?;
-                reply::<rpc_method::TableMutate>(method, TableMutateResult { page, rich_blocks })
+                reply::<rpc_method::TableMutate>(
+                    method,
+                    TableMutateResult {
+                        page,
+                        rich_blocks,
+                        draft_kept_beside: edit.draft_kept_beside,
+                    },
+                )
             }
             "table.exportCsv" => {
                 let p: TableExportCsvParams =
@@ -6011,6 +6020,7 @@ impl AppShell {
                         "Encrypted note must be unlocked before editing",
                     )
                 })?;
+            check_set_property(&norm, &content, params)?;
             let (updated, properties) = set_property_in_content(
                 &content,
                 &params.key,
@@ -6038,6 +6048,7 @@ impl AppShell {
             .unwritten
             .read_utf8_or_start(&mut open.vault, &norm, &now, locale)?
             .text;
+        check_set_property(&norm, &content, params)?;
         let (updated, properties) = set_property_in_content(
             &content,
             &params.key,
@@ -6075,6 +6086,13 @@ impl AppShell {
                         "Encrypted note must be unlocked before editing",
                     )
                 })?;
+            check_property_base(
+                &norm,
+                &content,
+                &params.key,
+                params.base_value.as_deref(),
+                None,
+            )?;
             let (updated, properties) = delete_property_in_content(&content, &params.key)?;
             if updated != content {
                 let _ = self.encrypt_and_write_unlocked_note(&norm, &updated)?;
@@ -6097,6 +6115,13 @@ impl AppShell {
             .unwritten
             .read_utf8_or_start(&mut open.vault, &norm, &now, locale)?
             .text;
+        check_property_base(
+            &norm,
+            &content,
+            &params.key,
+            params.base_value.as_deref(),
+            None,
+        )?;
         let (updated, properties) = delete_property_in_content(&content, &params.key)?;
         if updated != content {
             if !open.vault.write_text(&norm, &updated, ChangeSource::User) {
