@@ -2994,6 +2994,9 @@ export function BlockOutliner({
         ) {
           rewrites.unshift({ row: visIdx, text: joinedLines[visIdx]! });
         }
+        // A block the note reads in another form than it was typed ("TODO …" makes a task, which
+        // reads without the marker), and the letters it lost at its start.
+        let reread: { id: string; lost: number } | null = null;
         for (const { row, text } of rewrites) {
           const target = visibleEntries[row]!.block;
           // With the text it was made from: a block that reads otherwise by now (a sync brought
@@ -3008,7 +3011,13 @@ export function BlockOutliner({
             baseText: (typed ? draftBasesRef.current.get(target.id) : undefined) ?? target.text,
           });
           if (!isCurrent()) return false;
-          if (!saved?.draftKeptAs) continue;
+          if (!saved?.draftKeptAs) {
+            const reads = saved?.blocks.find((b) => b.id === target.id)?.text ?? kept;
+            if (reads !== kept) {
+              reread = { id: target.id, lost: kept.endsWith(reads) ? kept.length - reads.length : 0 };
+            }
+            continue;
+          }
           sayDraftKeptBeside();
           setBlockSyncVersions((prev) => ({ ...prev, [target.id]: (prev[target.id] ?? 0) + 1 }));
           chooseVimBlock(saved.draftKeptAs, kept.length);
@@ -3060,8 +3069,11 @@ export function BlockOutliner({
           destId = rows[Math.min(rows.length - 1, res.line)]?.block.id;
         }
         // A key that left every line as it was (a motion, `i`, `a`, `Esc`) has nothing to
-        // re-sync, and a forced re-sync would overwrite what is typed right after it.
-        if (change.rewrites.length + inserted + deleted > 0) setDraftSyncVersion((v) => v + 1);
+        // re-sync, and a forced re-sync would overwrite what is typed right after it. A block the
+        // note reads otherwise has: its field would go on from a text the note does not hold.
+        if (reread !== null || change.rewrites.length + inserted + deleted > 0) {
+          setDraftSyncVersion((v) => v + 1);
+        }
 
         const line = Math.max(0, Math.min(nextLines.length - 1, res.line));
         onVimCursorChange?.({ line, column: res.column });
@@ -3084,7 +3096,9 @@ export function BlockOutliner({
         }
 
         if (!isCurrent()) return false;
-        if (destId) chooseVimBlock(destId, res.column);
+        if (destId) {
+          chooseVimBlock(destId, Math.max(0, res.column - (reread?.id === destId ? reread.lost : 0)));
+        }
         return true;
       };
 

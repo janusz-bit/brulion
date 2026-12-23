@@ -211,29 +211,14 @@ impl PageEditorSession {
                     .resolve_block_index(block_id)
                     .ok_or_else(|| RpcError::not_found(format!("Block not found: {block_id}")))?;
                 let before = self.doc.version();
-                // The block's text as an editor shows it (after a task's marker), and the marker.
-                let (marker, shown) = {
-                    let existing = &self.doc.at(idx).body;
-                    match match_task_marker(existing, 0) {
-                        Some(m) => (
-                            existing[..m.content_start].to_string(),
-                            existing[m.content_start..].to_string(),
-                        ),
-                        None => (String::new(), existing.clone()),
-                    }
-                };
-                // The typing began from `base_text`; the block reads otherwise by now, and not
-                // what was typed either: it was changed meanwhile (another program, a sync,
-                // another window). Neither text is written over the other — the block stays as
-                // it is and what was typed becomes a block of its own, after the block's
-                // subtree: the same kind of block, a task an open one.
-                if let Some(base) = base_text
-                    && shown != *base
-                    && shown != *text
-                {
+                // Changed meanwhile: neither text is written over the other. The block stays as it
+                // is and what was typed becomes a block of its own, after the block's subtree: the
+                // same kind of block, a task an open one.
+                let Some(new_body) = self.body_with_typed(idx, text, base_text.as_deref()) else {
                     let entry = self.doc.at(idx);
                     let (depth, list_item) = (entry.depth, entry.kind == BlockKind::ListItem);
-                    let body = format_new_block_body(text, !marker.is_empty());
+                    let is_task = !split_task_marker(&entry.body).0.is_empty();
+                    let body = format_new_block_body(text, is_task);
                     let placed = self.doc.insert_after(Some(idx), &body, depth, list_item);
                     let kept_as = placed
                         .focus
@@ -243,11 +228,6 @@ impl PageEditorSession {
                     let mut outcome = self.finish_outcome(changed);
                     outcome.draft_kept_as = kept_as;
                     return Ok(outcome);
-                }
-                let new_body = if !marker.is_empty() && match_task_marker(text, 0).is_none() {
-                    format!("{marker}{text}")
-                } else {
-                    text.clone()
                 };
                 self.doc.set_body(idx, &new_body);
                 let changed = self.record_delta(&before);
@@ -1062,6 +1042,43 @@ impl PageEditorSession {
         headings
     }
 
+    /// The body of block `idx` once `text` is typed into it, `base` being what the typing began
+    /// from. `None`: the block reads otherwise than `base` by now, and not as typed either, so it
+    /// was changed meanwhile (another program, a sync, another window).
+    ///
+    /// An editor holds a block's text as the block shows it, after its task marker. One that saved
+    /// "TODO kup" (or "- [ ] kup" in a paragraph) and stays open still holds the marker, though:
+    /// that text is what the block reads too. It can come a second time (a Vim key, a lock), and
+    /// what is typed on begins from it.
+    fn body_with_typed(&self, idx: usize, text: &str, base: Option<&str>) -> Option<String> {
+        let entry = self.doc.at(idx);
+        let (marker, shown) = split_task_marker(&entry.body);
+        if text == shown {
+            return Some(entry.body.clone());
+        }
+        let mut text = text;
+        if let Some(base) = base
+            && base != shown
+        {
+            let source = self.doc.block_source(idx);
+            if text == entry.body || text == source {
+                return Some(entry.body.clone());
+            }
+            if base != entry.body {
+                // (Typed on from "- [ ] kup": the "- " is the block's already.)
+                text = text
+                    .strip_prefix(entry.prefix.as_str())
+                    .filter(|_| base == source)?;
+            }
+        }
+        // A text without a task marker keeps the block's.
+        Some(if match_task_marker(text, 0).is_none() {
+            format!("{marker}{text}")
+        } else {
+            text.to_owned()
+        })
+    }
+
     /// `pasteMarkdown` (see [`EditorCommand::PasteMarkdown`]): the rules of the editor
     /// controller's `paste_text`, on the text the editor shows (after a task marker). `range` is
     /// in UTF-16 code units of `text`.
@@ -1080,32 +1097,21 @@ impl PageEditorSession {
         let before = self.doc.version();
         // The draft goes in first, as `updateBlock` puts it: a block changed meanwhile keeps its
         // text, and the draft, with the paste, becomes a block of its own below it.
-        let (marker, shown) = split_task_marker(&self.doc.at(target).body);
-        let (marker, shown) = (marker.to_owned(), shown.to_owned());
         let mut kept_as = None;
-        let idx = match base_text {
-            Some(base) if shown != base && shown != text => {
-                let entry = self.doc.at(target);
-                let (depth, list_item) = (entry.depth, entry.kind == BlockKind::ListItem);
-                let body = format_new_block_body(text, !marker.is_empty());
-                let placed = self.doc.insert_after(Some(target), &body, depth, list_item);
-                let Some(new) = placed.focus.filter(|&i| i < self.doc.count()) else {
-                    return Err(RpcError::internal("The pasted block could not be placed"));
-                };
-                kept_as = Some(format!("blk-{}", self.doc.at(new).uid));
-                new
-            }
-            _ => {
-                if shown != text {
-                    let body = if !marker.is_empty() && match_task_marker(text, 0).is_none() {
-                        format!("{marker}{text}")
-                    } else {
-                        text.to_owned()
-                    };
-                    self.doc.set_body(target, &body);
-                }
-                target
-            }
+        let idx = if let Some(body) = self.body_with_typed(target, text, base_text) {
+            self.doc.set_body(target, &body);
+            target
+        } else {
+            let entry = self.doc.at(target);
+            let (depth, list_item) = (entry.depth, entry.kind == BlockKind::ListItem);
+            let is_task = !split_task_marker(&entry.body).0.is_empty();
+            let body = format_new_block_body(text, is_task);
+            let placed = self.doc.insert_after(Some(target), &body, depth, list_item);
+            let Some(new) = placed.focus.filter(|&i| i < self.doc.count()) else {
+                return Err(RpcError::internal("The pasted block could not be placed"));
+            };
+            kept_as = Some(format!("blk-{}", self.doc.at(new).uid));
+            new
         };
         let from = utf16_to_byte_offset(text, range.0);
         let to = utf16_to_byte_offset(text, range.1.max(range.0));
@@ -2215,6 +2221,129 @@ mod tests {
             .unwrap();
         assert_eq!(forced.draft_kept_as, None);
         assert!(forced.source.contains("- [x] drugi nadpisany\n"));
+    }
+
+    /// The text a block shows, saved or pasted into, takes nothing of its marker.
+    #[test]
+    fn a_text_as_the_block_shows_it_leaves_the_block_as_it_is() {
+        let today = Date::new(2026, 12, 23).expect("valid date");
+        for (note, shown) in [
+            ("- TODO żółw\n", "żółw"),
+            ("- [x] TODO żółw\n", "TODO żółw"),
+        ] {
+            for base in [None, Some(shown), Some("coś innego")] {
+                let mut session = PageEditorSession::from_source(note);
+                let block = session.to_editor_blocks(None, today, UiLanguage::Pl)[0].clone();
+                assert_eq!(block.text, shown);
+                let command = EditorCommand::UpdateBlock {
+                    block_id: block.id.clone(),
+                    text: shown.to_string(),
+                    base_text: base.map(str::to_string),
+                };
+                let saved = session
+                    .apply_command(&command, NoteMode::Outline, today)
+                    .unwrap();
+                assert_eq!(saved.source, note);
+                assert_eq!(saved.draft_kept_as, None);
+                let end = shown.encode_utf16().count();
+                let pasted = session
+                    .paste_markdown(&block.id, base, shown, (end, end), " i ryba", false)
+                    .unwrap();
+                assert_eq!(pasted.source, note.replace("żółw", "żółw i ryba"));
+            }
+        }
+    }
+
+    /// An editor that stays open after a save holds the text as it was typed, with its marker.
+    #[test]
+    fn a_text_with_a_marker_that_comes_again_is_in_the_note_once() {
+        let today = Date::new(2026, 12, 23).expect("valid date");
+        for (note, mode, typed, saved) in [
+            ("- drugi\n", NoteMode::Outline, "TODO żółw", "- TODO żółw\n"),
+            ("- drugi\n", NoteMode::Outline, "[ ] żółw", "- [ ] żółw\n"),
+            ("- drugi\n", NoteMode::Outline, "DONE żółw", "- DONE żółw\n"),
+            ("- drugi\n", NoteMode::Outline, "żółw", "- żółw\n"),
+            ("- drugi\n", NoteMode::Outline, "## żółw", "- ## żółw\n"),
+            (
+                "- [ ] drugi\n",
+                NoteMode::Outline,
+                "[x] żółw",
+                "- [x] żółw\n",
+            ),
+            ("drugi\n", NoteMode::Document, "TODO żółw", "TODO żółw\n"),
+            ("drugi\n", NoteMode::Document, "- [ ] żółw", "- [ ] żółw\n"),
+            ("drugi\n", NoteMode::Document, "- żółw", "- żółw\n"),
+            ("drugi\n", NoteMode::Document, "## żółw", "## żółw\n"),
+            ("drugi\n", NoteMode::Document, "> żółw", "> żółw\n"),
+        ] {
+            // The base of the second save: the text before the first one (the editor was not told
+            // yet), the text saved, or another one still.
+            for base in ["drugi", typed, "coś innego"] {
+                let mut session = PageEditorSession::from_source(note);
+                let id = session.to_editor_blocks(None, today, UiLanguage::Pl)[0]
+                    .id
+                    .clone();
+                let mut save = |text: &str, base: &str| {
+                    let command = EditorCommand::UpdateBlock {
+                        block_id: id.clone(),
+                        text: text.to_string(),
+                        base_text: Some(base.to_string()),
+                    };
+                    session.apply_command(&command, mode, today).unwrap()
+                };
+                let first = save(typed, "drugi");
+                assert_eq!(first.source, saved, "{typed:?}");
+                let again = save(typed, base);
+                assert_eq!(again.source, saved, "{typed:?} again, from {base:?}");
+                assert_eq!(again.draft_kept_as, None, "{typed:?} again, from {base:?}");
+                assert!(!again.source_changed, "{typed:?} again, from {base:?}");
+                // Typed on from the text saved.
+                let longer = save(&format!("{typed} i ryba"), typed);
+                assert_eq!(longer.source, saved.replace("żółw", "żółw i ryba"));
+                assert_eq!(longer.draft_kept_as, None, "{typed:?} typed on");
+            }
+        }
+    }
+
+    #[test]
+    fn typing_on_from_a_text_with_a_marker_is_kept_beside_a_block_changed_meanwhile() {
+        let today = Date::new(2026, 12, 23).expect("valid date");
+        for (changed, kept) in [
+            ("- TODO kot\n", "- TODO kot\n- TODO żółw i ryba\n"),
+            ("- DONE żółw\n", "- DONE żółw\n- TODO żółw i ryba\n"),
+        ] {
+            let mut session = PageEditorSession::from_source("- TODO żółw\n");
+            let id = session.to_editor_blocks(None, today, UiLanguage::Pl)[0]
+                .id
+                .clone();
+            session.sync_from_source(changed);
+            let command = EditorCommand::UpdateBlock {
+                block_id: id,
+                text: "TODO żółw i ryba".to_string(),
+                base_text: Some("TODO żółw".to_string()),
+            };
+            let outcome = session
+                .apply_command(&command, NoteMode::Outline, today)
+                .unwrap();
+            assert_eq!(outcome.source, kept);
+            assert!(outcome.draft_kept_as.is_some());
+        }
+    }
+
+    #[test]
+    fn a_paste_into_a_text_with_a_marker_that_was_saved_is_in_the_note_once() {
+        let today = Date::new(2026, 12, 23).expect("valid date");
+        for base in ["", "TODO żółw"] {
+            let mut session = PageEditorSession::from_source("- TODO żółw\n");
+            let id = session.to_editor_blocks(None, today, UiLanguage::Pl)[0]
+                .id
+                .clone();
+            let outcome = session
+                .paste_markdown(&id, Some(base), "TODO żółw", (9, 9), " i ryba", false)
+                .unwrap();
+            assert_eq!(outcome.source, "- TODO żółw i ryba\n");
+            assert_eq!(outcome.draft_kept_as, None);
+        }
     }
 
     #[test]

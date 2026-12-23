@@ -7,7 +7,10 @@ import { useAppStore } from '@/store/appStore';
 
 const POLISH = 'ŻÓŁW ąćęłńóśźż';
 
-/** The mock transport, with every `editor.command` it receives written down. */
+/**
+ * The mock transport, with every `editor.command` it receives written down. A block typed as
+ * "TODO …" reads without the marker afterwards, as in the real shell.
+ */
 function recordingTransport() {
   const inner = createMockTransport();
   const commands: Array<Record<string, unknown>> = [];
@@ -19,6 +22,13 @@ function recordingTransport() {
       if (method === 'editor.command') {
         const cmd = (params as { command?: Record<string, unknown> }).command;
         if (cmd) commands.push(cmd);
+        if (cmd?.type === 'updateBlock' && String(cmd.text).startsWith('TODO ')) {
+          const command = { ...cmd, text: String(cmd.text).slice('TODO '.length) };
+          return (inner.call as (m: string, p: unknown) => Promise<unknown>)(method, {
+            ...(params as object),
+            command,
+          });
+        }
       }
       return (inner.call as (m: string, p: unknown) => Promise<unknown>)(method, params);
     }) as RpcTransport['call'],
@@ -77,6 +87,38 @@ describe('Vim insert mode keeps what was typed on Esc', () => {
       await waitFor(() => expect(field().value).toBe(typed));
     });
   }
+
+  it('shows a task typed with its marker as the note reads it, and types on in it', async () => {
+    const { field, commands } = await openPageWithVim();
+    const isWritten = async (text: string, baseText: string) => {
+      await waitFor(() =>
+        expect(commands.filter((c) => c.type === 'updateBlock')).toEqual([
+          { type: 'updateBlock', blockId: 'p-n2-3', text, baseText },
+        ]),
+      );
+      commands.length = 0;
+    };
+    const before = field().value;
+    fireEvent.keyDown(field(), { key: 'i' });
+    await waitFor(() => expect(useAppStore.getState().vimMode).toBe('insert'));
+    commands.length = 0;
+    fireEvent.change(field(), { target: { value: `TODO ${POLISH}` } });
+    field().setSelectionRange(9, 9);
+    fireEvent.keyDown(field(), { key: 'Escape' });
+    // The marker is the block's now, and the caret stays at its letter: Esc goes one back.
+    await waitFor(() => expect(field().value).toBe(POLISH));
+    await waitFor(() => expect(field().selectionStart).toBe(3));
+    await isWritten(`TODO ${POLISH}`, before);
+
+    fireEvent.keyDown(field(), { key: 'i' });
+    await waitFor(() => expect(useAppStore.getState().vimMode).toBe('insert'));
+    fireEvent.change(field(), { target: { value: `${POLISH} i ryba` } });
+    fireEvent.keyDown(field(), { key: 'Escape' });
+    await isWritten(`${POLISH} i ryba`, POLISH);
+    fireEvent.keyDown(field(), { key: 'j' });
+    await waitFor(() => expect(document.activeElement).not.toBe(field()));
+    expect(commands.filter((c) => c.type === 'updateBlock')).toEqual([]);
+  });
 
   it('does not write anything when nothing was typed in insert mode', async () => {
     const { field, commands } = await openPageWithVim();
