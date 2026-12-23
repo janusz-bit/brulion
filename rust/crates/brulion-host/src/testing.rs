@@ -32,6 +32,16 @@ impl FixedClock {
     /// Moves every clock on by `ms` (the local one too, as a wall clock would); a negative `ms`
     /// moves the wall clocks back and leaves the monotonic one where it is.
     pub fn advance(&self, ms: i64) {
+        self.go_on(ms, ms);
+    }
+
+    /// The device sleeps for `ms`: the wall clocks go on, the monotonic one stands still, as on
+    /// Linux and macOS.
+    pub fn sleep(&self, ms: i64) {
+        self.go_on(ms, 0);
+    }
+
+    fn go_on(&self, ms: i64, mono_ms: i64) {
         let mut local = self.local.lock().unwrap_or_else(|e| e.into_inner());
         *local = local
             .checked_add(jiff::SignedDuration::from_millis(ms))
@@ -44,10 +54,12 @@ impl FixedClock {
         // another advance, and the three clocks move together.
         let utc = self.utc_ms.load(Ordering::SeqCst);
         self.utc_ms.store(utc.saturating_add(ms), Ordering::SeqCst);
-        if ms > 0 {
+        if mono_ms > 0 {
             let mono = self.monotonic_ms.load(Ordering::SeqCst);
-            self.monotonic_ms
-                .store(mono.saturating_add(ms.unsigned_abs()), Ordering::SeqCst);
+            self.monotonic_ms.store(
+                mono.saturating_add(mono_ms.unsigned_abs()),
+                Ordering::SeqCst,
+            );
         }
     }
 }

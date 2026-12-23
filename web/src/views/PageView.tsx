@@ -813,6 +813,15 @@ export function PageView({
     null,
   );
   const [splitPageComments, setSplitPageComments] = useState<CommentListResult | null>(null);
+  const encryptionLockRevision = useAppStore((s) => s.encryptionLockRevision);
+
+  // Encrypted notes were locked: what this pane keeps for itself of their text goes at once.
+  useEffect(() => {
+    setSplitRichBlocks(null);
+    setSplitPageStats(null);
+    setSplitPageEncryption(null);
+    setSplitPageComments(null);
+  }, [encryptionLockRevision]);
 
   const reloadSplitPaneMeta = useCallback(async () => {
     if (!isSplitPane || !client || !page?.id) return;
@@ -848,7 +857,7 @@ export function PageView({
     return () => {
       cancelled = true;
     };
-  }, [isSplitPane, client, page?.id, page?.content]);
+  }, [isSplitPane, client, page?.id, page?.content, encryptionLockRevision]);
 
   const richBlocks = isSplitPane ? splitRichBlocks : storeRichBlocks;
   const activePageStats = isSplitPane ? splitPageStats : storePageStats;
@@ -2879,6 +2888,8 @@ export function PageView({
           delete next[spanIndex];
           return next;
         });
+        // (The store shows it in the main page; this pane keeps its passages itself.)
+        await reloadSplitPaneMeta();
       }
     } finally {
       setInlineBusyIndex(null);

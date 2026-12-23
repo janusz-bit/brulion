@@ -58,6 +58,7 @@ import { ShellTimerBanner } from './ShellTimerBanner';
 import { ShellUpdateBanner } from './ShellUpdateBanner';
 import { TrayCalendarPreviewModal } from './TrayCalendarPopup';
 import { WritingDialog } from './WritingDialog';
+import { useEncryptedNotesLock } from './useEncryptedNotesLock';
 import { useNativeAppEvents } from './useNativeAppEvents';
 import { useViewport } from './useViewport';
 import { useWebviewRecoveryNotice } from './useWebviewRecoveryNotice';
@@ -873,6 +874,8 @@ export function AppShell() {
     viewport.mode,
     viewport.usesPill,
   ]);
+
+  useEncryptedNotesLock();
 
   useEffect(() => {
     if (!ready || !pinConfigured || isLocked) return;

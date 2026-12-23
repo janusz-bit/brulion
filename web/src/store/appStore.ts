@@ -1228,6 +1228,8 @@ export interface AppState {
 
   // Wave 13A: Selection toolbar cross-view handoffs
   pendingCommentQuote: string | null;
+  /** Counts the locks of encrypted notes: a component drops its own copies of their text then. */
+  encryptionLockRevision: number;
   /** The block the next comment is about ("Comment on selection" in a block); the panel takes it. */
   pendingCommentBlock: PendingCommentBlock | null;
   /** The Comments panel lists only this block's threads (a block's comment badge was opened). */
@@ -1903,6 +1905,7 @@ const DEFAULT_LOCK_STATUS: LockStatus = {
   retryAfterMs: 0,
   failedAttempts: 0,
   keyringCount: 0,
+  encryptedNotesOpen: false,
 };
 
 function pad2(n: number): string {
@@ -2475,6 +2478,27 @@ async function flushActiveEditsBeforeLock(): Promise<void> {
 /** When the shell last heard that the user is here: its idle lock counts from then. */
 let lastLockActivityAt = 0;
 
+/** Settles once the last `encryption.locked` is on the screen: saved, then taken out. */
+let notesLockShown: Promise<void> = Promise.resolve();
+
+/**
+ * When the user last typed or moved in a window that shows an encrypted text, on both clocks: the
+ * wall clock can be set back, the other may stand still while the computer sleeps.
+ */
+let encryptedTextUsedAt: { wall: number; mono: number } | null = null;
+
+/** The user typed or moved in this window while it shows an encrypted text (told with each tick). */
+export function markEncryptedTextUsed(): void {
+  encryptedTextUsedAt = { wall: Date.now(), mono: performance.now() };
+}
+
+function encryptedTextUse(): { encryptedNotesUsedMsAgo?: number } {
+  if (!encryptedTextUsedAt) return {};
+  const { wall, mono } = encryptedTextUsedAt;
+  const ago = Math.max(0, Date.now() - wall, performance.now() - mono);
+  return { encryptedNotesUsedMsAgo: Math.round(ago) };
+}
+
 function nextWidgetRevisionPatch(state: {
   isDocsVault: boolean;
   widgetRevision: number;
@@ -2744,6 +2768,26 @@ function failedAiReplyText(language: UiLanguage, partialText: string, message: s
 const INITIAL_BORDERLESS_SHEET = readPersistedBorderlessSheet();
 syncBorderlessSheetAttribute(INITIAL_BORDERLESS_SHEET);
 
+/** Whether an encrypted note is shown with its text (`unlocked` is absent on older answers). */
+function isOpenEncryptedPage(page: PageDetail | null): boolean {
+  return Boolean(page?.encrypted) && page?.unlocked !== false;
+}
+
+/** A page that shows a locked note: no answer that was on its way puts the text back. */
+function isLockedEncryptedPage(page: PageDetail): boolean {
+  return Boolean(page.encrypted) && page.unlocked === false;
+}
+
+/** Whether the store holds decrypted text: of an encrypted note, or of a passage. */
+export function showsEncryptedText(state: AppState): boolean {
+  return (
+    isOpenEncryptedPage(state.activePage) ||
+    isOpenEncryptedPage(state.splitPage) ||
+    state.stackedPages.some((card) => card.encrypted && card.content !== '') ||
+    Boolean(state.activePageEncryption?.inlineSpans.some((s) => s.decryptedText !== undefined))
+  );
+}
+
 /** An encrypted note's page with all of its decrypted text taken out. */
 function blankLockedPage(page: PageDetail): PageDetail {
   return { ...page, unlocked: false, content: '', blocks: [], properties: [], tags: [] };
@@ -2754,7 +2798,8 @@ function blankLockedPage(page: PageDetail): PageDetail {
  * memory: for every page `locks` names, the active page and everything derived from it (outline,
  * rich blocks, backlinks' snippets, stats, comments, history, QR), the split pane and the sidebar
  * stack's card; and, when `spansLocked`, the active page's inline encrypted spans' text
- * (`keyringCount`: how many keys stay unlocked).
+ * (`keyringCount`: how many keys stay unlocked). What a component keeps for itself goes with
+ * `encryptionLockRevision`.
  */
 function scrubLockedNotes(
   state: AppState,
@@ -2768,6 +2813,9 @@ function scrubLockedNotes(
   const splitLocked = !!split && locks(split.id, !!split.encrypted);
   const encryption = state.activePageEncryption;
   return {
+    encryptionLockRevision: state.encryptionLockRevision + 1,
+    // (A quote waits here only until the comments panel takes it, so whose it is is not kept.)
+    ...(showsEncryptedText(state) ? { pendingCommentQuote: null, pendingCommentBlock: null } : {}),
     ...(activeLocked && active
       ? {
           activePage: blankLockedPage(active),
@@ -2902,6 +2950,15 @@ function openedLock(part: 'unlocked' | 'opened', asked: number): void {
 }
 
 /**
+ * The user opened an encrypted passage with question `asked`. It may be shown by the split pane
+ * alone, so the time it stays open is asked for here (`useEncryptedNotesLock` goes on with it).
+ */
+function openedPassage(get: () => AppState, asked: number): void {
+  openedLock('opened', asked);
+  void get().reportLockActivity('tick');
+}
+
+/**
  * `lockStatus` after the answer to question `asked`: a whole status, or the count of keys that the
  * encryption calls carry. The shell takes its calls in no fixed order, and an answer can arrive
  * long after it was given (with the slowest of the calls it was asked with). So a lock, or keys
@@ -2930,6 +2987,59 @@ function answeredLock(
     next = { ...next, keyringCount: answer.keyringCount };
   }
   return next;
+}
+
+/**
+ * Encrypted notes were locked — all of them, or one (`pageId`): takes their text out of the window
+ * at once and reads the locked pages back afterwards. A page that cannot be read stays blank rather
+ * than keeping what it showed while unlocked. `keys`: the answer (to question `asked`) that says how
+ * many keys are left.
+ */
+async function showNotesLocked(
+  get: () => AppState,
+  set: StoreSetter,
+  asked: number,
+  keys: { keyringCount: number } | null,
+  pageId?: string,
+): Promise<void> {
+  const before = get();
+  const { client, activePageId: activeId } = before;
+  const locks = pageId
+    ? (id: string, encrypted: boolean) => encrypted && id === pageId
+    : locksEveryEncryptedNote;
+  const spansLocked = !pageId || pageId === activeId;
+  const lockedId = (page: PageDetail | null) =>
+    page && locks(page.id, !!page.encrypted) ? page.id : null;
+  const activeReadId = lockedId(before.activePage);
+  const splitReadId = lockedId(before.splitPage);
+  if (!pageId) encryptedTextUsedAt = null;
+  set((state) => {
+    const lockStatus = answeredLock(state, asked, keys);
+    return {
+      ...scrubLockedNotes(state, locks, spansLocked, lockStatus.keyringCount),
+      ...forgetSecretDrafts(state, pageId),
+      lockStatus,
+    };
+  });
+  if (!client || (!activeReadId && !splitReadId && !(spansLocked && activeId))) return;
+  const statusAsked = askLock();
+  const [page, encStatus, splitPage] = await Promise.all([
+    activeReadId
+      ? client.call('page.read', { pageId: activeReadId }).catch(() => null)
+      : Promise.resolve(null),
+    spansLocked && activeId
+      ? client.call('encryption.status', { pageId: activeId }).catch(() => null)
+      : Promise.resolve(null),
+    splitReadId
+      ? client.call('page.read', { pageId: splitReadId }).catch(() => null)
+      : Promise.resolve(null),
+  ]);
+  set((state) => ({
+    ...(page && state.activePage?.id === activeReadId ? { activePage: page } : {}),
+    ...(encStatus && state.activePageId === activeId ? { activePageEncryption: encStatus } : {}),
+    ...(splitPage && state.splitPage?.id === splitReadId ? { splitPage } : {}),
+    lockStatus: answeredLock(state, statusAsked, encStatus),
+  }));
 }
 
 /** Shows a note that was just encrypted, or decrypted for good, and the keys that are open now. */
@@ -3804,6 +3914,7 @@ const INITIAL_DATA_STATE = {
   themePages: [] as ThemePageDto[],
   activeThemePath: null as string | null,
   drawingsList: [] as DrawingSummaryDto[],
+  encryptionLockRevision: 0,
   pendingCommentQuote: null as string | null,
   pendingCommentBlock: null as PendingCommentBlock | null,
   commentsBlockFilter: null as CommentsBlockFilter | null,
@@ -4055,6 +4166,15 @@ export const useAppStore = create<AppState>((set, get) => ({
               }
               void get().refreshCoreData();
             }
+            break;
+          }
+          case 'encryption.locked': {
+            const asked = askLock();
+            const { pageId } = event;
+            notesLockShown = flushActiveEditsBeforeLock().then(() => {
+              if (get().client !== client) return;
+              return showNotesLocked(get, set, asked, pageId ? null : { keyringCount: 0 }, pageId);
+            });
             break;
           }
           case 'extensions.changed': {
@@ -5664,11 +5784,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
     set((state) => ({
       activePage:
-        state.activePage && state.activePage.id === pageId
+        state.activePage?.id === pageId && !isLockedEncryptedPage(state.activePage)
           ? { ...state.activePage, properties: res.properties }
           : state.activePage,
       splitPage:
-        state.splitPage && state.splitPage.id === pageId
+        state.splitPage?.id === pageId && !isLockedEncryptedPage(state.splitPage)
           ? { ...state.splitPage, properties: res.properties }
           : state.splitPage,
     }));
@@ -5685,11 +5805,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
     set((state) => ({
       activePage:
-        state.activePage && state.activePage.id === pageId
+        state.activePage?.id === pageId && !isLockedEncryptedPage(state.activePage)
           ? { ...state.activePage, properties: res.properties }
           : state.activePage,
       splitPage:
-        state.splitPage && state.splitPage.id === pageId
+        state.splitPage?.id === pageId && !isLockedEncryptedPage(state.splitPage)
           ? { ...state.splitPage, properties: res.properties }
           : state.splitPage,
     }));
@@ -5864,7 +5984,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((state) => ({
       ...(sourceChanged ? nextWidgetRevisionPatch(state) : {}),
       activePage:
-        state.activePage && state.activePage.id === pageId
+        state.activePage?.id === pageId && !isLockedEncryptedPage(state.activePage)
           ? {
               ...state.activePage,
               mode: res.mode,
@@ -5874,7 +5994,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             }
           : state.activePage,
       splitPage:
-        state.splitPage && state.splitPage.id === pageId
+        state.splitPage?.id === pageId && !isLockedEncryptedPage(state.splitPage)
           ? {
               ...state.splitPage,
               mode: res.mode,
@@ -9143,7 +9263,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return;
     try {
-      const { locked: prevLocked, idleTimeoutMinutes, lockOnBackground } = get().lockStatus;
+      const {
+        locked: prevLocked,
+        pinConfigured,
+        idleTimeoutMinutes,
+        lockOnBackground,
+      } = get().lockStatus;
       if (event === 'activity' || event === 'foreground') lastLockActivityAt = Date.now();
       // An app that locks in the background does so before it is in front again; a tick locks it
       // when the user has been away for the time set. (A second's grace: the two clocks are not
@@ -9151,13 +9276,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       const idleMs = Date.now() - lastLockActivityAt;
       if (
         !prevLocked &&
+        pinConfigured &&
         ((event === 'background' && lockOnBackground) ||
           (event === 'tick' && idleTimeoutMinutes > 0 && idleMs >= idleTimeoutMinutes * 60_000 - 1000))
       ) {
         await flushActiveEditsBeforeLock();
       }
       const asked = askLock();
-      const status = await client.call('lock.activity', { event });
+      const status = await client.call('lock.activity', {
+        event,
+        ...encryptedTextUse(),
+      });
       set((state) => {
         const lockStatus = answeredLock(state, asked, status);
         return {
@@ -9171,6 +9300,14 @@ export const useAppStore = create<AppState>((set, get) => ({
             : {}),
         };
       });
+      // `encryption.locked` tells of a lock; an answer that was on its way then may have put a
+      // text back since. What the shell says is locked is not shown.
+      if (status.encryptedNotesOpen !== false) return;
+      await notesLockShown;
+      if (asked > lockOrder.opened && showsEncryptedText(get())) {
+        await flushActiveEditsBeforeLock();
+        await showNotesLocked(get, set, asked, status);
+      }
     } catch {
       // Best-effort idle/background activity reporting; never interrupt user input.
     }
@@ -9211,6 +9348,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       ]);
       set((state) => ({
         activePage: state.activePageId === pageId ? res.page! : state.activePage,
+        splitPage: state.splitPageId === pageId ? res.page! : state.splitPage,
         activePageOutline: state.activePageId === pageId ? outline.items : state.activePageOutline,
         activePageRichBlocks:
           state.activePageId === pageId ? richBlocks : state.activePageRichBlocks,
@@ -9232,40 +9370,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     await flushActiveEditsBeforeLock();
     const asked = askLock();
     const res = await client.call('encryption.lockNote', pageId ? { pageId } : {});
-    const locks = pageId
-      ? (id: string, encrypted: boolean) => encrypted && id === pageId
-      : locksEveryEncryptedNote;
-    const before = get();
-    const activeId = before.activePageId;
-    const spansLocked = !pageId || pageId === activeId;
-    const lockedId = (page: PageDetail | null) =>
-      page && locks(page.id, !!page.encrypted) ? page.id : null;
-    const activeReadId = lockedId(before.activePage);
-    const splitReadId = lockedId(before.splitPage);
-    // Take the decrypted text out at once; the locked pages are read back afterwards, and a page
-    // that cannot be read stays blank rather than keeping what it showed while unlocked.
-    set((state) => ({
-      ...scrubLockedNotes(state, locks, spansLocked, res.keyringCount),
-      ...forgetSecretDrafts(state, pageId),
-      lockStatus: answeredLock(state, asked, res),
-    }));
-    if (!activeReadId && !splitReadId && !(spansLocked && activeId)) return;
-    const [page, encStatus, splitPage] = await Promise.all([
-      activeReadId
-        ? client.call('page.read', { pageId: activeReadId }).catch(() => null)
-        : Promise.resolve(null),
-      spansLocked && activeId
-        ? client.call('encryption.status', { pageId: activeId }).catch(() => null)
-        : Promise.resolve(null),
-      splitReadId
-        ? client.call('page.read', { pageId: splitReadId }).catch(() => null)
-        : Promise.resolve(null),
-    ]);
-    set((state) => ({
-      ...(page && state.activePage?.id === activeReadId ? { activePage: page } : {}),
-      ...(encStatus && state.activePageId === activeId ? { activePageEncryption: encStatus } : {}),
-      ...(splitPage && state.splitPage?.id === splitReadId ? { splitPage } : {}),
-    }));
+    await showNotesLocked(get, set, asked, res, pageId);
   },
 
   encryptNote: async (pageId, password, hint) => {
@@ -9310,7 +9415,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const act = askLock();
     const res = await client.call('encryption.encryptInline', params);
     if (res.ok) {
-      openedLock('opened', act);
+      openedPassage(get, act);
       const asked = askLock();
       const encStatus = await client
         .call('encryption.status', { pageId: params.pageId })
@@ -9332,7 +9437,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const act = askLock();
     const res = await client.call('encryption.decryptInline', params);
     if (res.ok) {
-      openedLock('opened', act);
+      openedPassage(get, act);
       const asked = askLock();
       const encStatus = await client
         .call('encryption.status', { pageId: params.pageId })
@@ -10833,8 +10938,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 }));
 
-// The shell tells of keys that expired (`expire_keyring`) only by the keyring's count in its
-// answers: once none is left, no secret is open, and the drafts holding one go.
+// An answer that no key is left may come before `encryption.locked`, or without it (a notebook
+// that was closed): no secret is open then, and the drafts holding one go.
 useAppStore.subscribe((state, prev) => {
   if (prev.lockStatus.keyringCount > 0 && state.lockStatus.keyringCount === 0) {
     // The same answer may have locked the open note's passages: `prev` still knew them open.

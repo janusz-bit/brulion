@@ -93,7 +93,7 @@ pub fn normalize_encryption_key_timeout_minutes(raw: i32) -> i32 {
     if raw < 0 {
         return -1;
     }
-    const ALLOWED: [i32; 4] = [0, 5, 15, 60];
+    const ALLOWED: [i32; 5] = [0, 1, 5, 15, 60];
     if ALLOWED.contains(&raw) {
         return raw;
     }
@@ -1247,6 +1247,7 @@ mod tests {
         assert_eq!(normalize_background_lock_minutes(4), 5);
         assert_eq!(normalize_background_lock_minutes(0), 0);
         assert_eq!(normalize_encryption_key_timeout_minutes(-5), -1);
+        assert_eq!(normalize_encryption_key_timeout_minutes(1), 1);
         assert_eq!(normalize_encryption_key_timeout_minutes(12), 15);
         assert_eq!(
             normalize_ocr_formats(&["PNG".into(), ".jpeg".into(), "exe".into(), "pdf".into()]),

@@ -1352,7 +1352,7 @@ export function mockAppSettings(overrides: Partial<AppSettingsSnapshot> = {}): A
     biometricUnlock: false,
     screenSecurity: 'off',
     backgroundLockMinutes: 0,
-    encryptionKeyTimeoutMinutes: 15,
+    encryptionKeyTimeoutMinutes: 5,
     androidShareTargetMode: 'journal',
     androidShareImmediate: false,
     androidBackgroundCheckEnabled: true,
@@ -3712,6 +3712,8 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       failedAttempts,
       ...(lockHint ? { hint: lockHint } : {}),
       keyringCount: sessionKeyring.size,
+      encryptedNotesOpen:
+        sessionKeyring.size > 0 || unlockedNotes.size > 0 || revealedFragments.size > 0,
     };
   };
 
@@ -7634,6 +7636,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         } else {
           clearMockSessionSecrets();
         }
+        emit({ type: 'encryption.locked', ...(target ? { pageId: target } : {}) });
         return reply<'encryption.lockNote'>({ ok: true, keyringCount: sessionKeyring.size });
       }
 

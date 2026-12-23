@@ -283,9 +283,9 @@ and the `brulion-android` plugin).
 ### Shell Events
 
 * `brulion:event` — typed `brulion_app_shell::ShellEvent` push notifications tagged by `type`
-  (`vault.changed`, `theme.changed`, `settings.changed`, `extensions.changed`, `sync.status`,
-  `reminder.upcoming`, `agent.status`, `navigate`, `toast`); the frontend's `ShellEvent` type is
-  generated from the Rust enum (see [The RPC contract](#the-rpc-contract)).
+  (`vault.changed`, `theme.changed`, `settings.changed`, `extensions.changed`, `encryption.locked`,
+  `sync.status`, `reminder.upcoming`, `agent.status`, `navigate`, `toast`); the frontend's
+  `ShellEvent` type is generated from the Rust enum (see [The RPC contract](#the-rpc-contract)).
 * `brulion:sync-progress` — live file/byte synchronization progress `{ running, phase, done, total, path, bytesDone, changes, errors, elapsedMs }`.
 * `brulion://fs-events` — debounced (~300 ms) raw filesystem batches `{ root, events, rescan? }`.
 * `brulion://quit-requested` — emitted on desktop quit (no payload): flush pending edits, then call
@@ -356,7 +356,7 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 | `conflicts.list` / `conflicts.resolve` | Sync conflict sibling discovery and resolution (`local`, `remote`, `both`) |
 | `replace.preview` / `replace.apply` | Global literal/regex search-and-replace across vault notes with live `VaultIndex` refresh |
 | `attachments.list` | Vault attachment gallery (image/PDF/audio/other) with backlinks, PDF page counts, and filters |
-| `lock.status` / `lock.lock` / `lock.unlock` / `lock.configure` / `lock.activity` | Real cryptographic App Lock (`brulion-applock` + `brulion-crypto` PBKDF2-SHA512 PIN/passphrase hashing, exponential backoff, idle & background auto-lock persisted in `<device state>/applock.json`, "Device state") |
+| `lock.status` / `lock.lock` / `lock.unlock` / `lock.configure` / `lock.activity` | Real cryptographic App Lock (`brulion-applock` + `brulion-crypto` PBKDF2-SHA512 PIN/passphrase hashing, exponential backoff, idle & background auto-lock persisted in `<device state>/applock.json`, "Device state"). `lock.activity` also keeps the time of the encrypted notes ("Encrypted notes lock on time") |
 | `encryption.status` / `encryption.unlockNote` / `encryption.lockNote` / `encryption.encryptNote` / `encryption.decryptNotePermanently` / `encryption.encryptInline` / `encryption.decryptInline` | Real Meld Encrypt `.mdenc` full-note encryption and `%%🔐...🔐%%` inline encrypted fragments with session-only wiped `Keyring` via `brulion-encryption` |
 | `notifications.list` / `notifications.markAllRead` | Live notification center aggregating reminders, sync conflicts, agent threads, and backups |
 | `trash.list` / `trash.restore` / `trash.deletePermanent` / `trash.empty` | Vault trash inspection, one-click restore, permanent single-item deletion, and empty trash via `brulion-vault` |
@@ -453,6 +453,31 @@ the page, never the text (`useSayNotSaved`).
 
 Not covered: text typed since the last blur when the app's process ends (a crash, a kill) —
 docs/TAURI.md "When the page's process ends".
+
+### Encrypted notes lock on time
+
+What is open in a session — a remembered password, an open encrypted note, a revealed passage —
+locks once none was used for the time set (`encryptionKeyTimeoutMinutes`; with "Ask every time" no
+password is remembered and the time is 5 minutes). The shell keeps the time
+(`SecurityState::expire_secrets`) and looks at it before every request, so no answer holds a text
+whose time is over.
+
+* **What is a use:** opening and saving (the shell sees them), and a key, a click, a wheel or a
+  touch in a window that shows an encrypted text (`encryptedNotesUsedMsAgo` of `lock.activity`).
+  Reading a page is none: the window reads it by itself after a sync or another program's change.
+* **Who asks:** `web/src/shell/useEncryptedNotesLock.ts`, in the main window and in a page's own.
+  While something is open it sends `lock.activity` `tick` when the shell said to
+  (`encryptedNotesCheckInMs` of `LockStatus`), every 30 s at the latest, and at once when the window
+  comes back to the front. Sleep counts: the shell takes the longer of what the wall clock and the
+  monotonic one say.
+* **Then** every window gets `encryption.locked` (also after `encryption.lockNote`, then with its
+  `pageId`, and after the app's lock). It saves what is typed, takes the text out of every place
+  that shows it (`showNotesLocked` in `appStore.ts`; a component's own copies go with
+  `encryptionLockRevision`) and reads the locked pages back.
+* **The last saves:** for 10 s after the time was over the keys of the notes that were open are
+  kept for writing alone (`editor.command`, `page.write`, properties), so that what was typed before
+  is saved, whoever noticed the time first. They open nothing, and a lock by hand, the app's lock
+  or a closed notebook wipes them at once.
 
 ### Writing a whole note
 

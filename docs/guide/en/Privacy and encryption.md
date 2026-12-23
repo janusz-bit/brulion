@@ -26,7 +26,7 @@ A whole page can be encrypted too: the page's menu **…** → **Encrypt page…
 An encrypted page shows a lock until you type its password; then it opens in the editor like any other page, and everything you type is saved encrypted. The page's menu has **Change password…**, **Decrypt permanently…** and **Lock page**. An encrypted page is not exported, printed or shown as a QR code — decrypt it permanently first if you need that.
 
 ## Remembering passwords
-A password you typed is remembered for a while, so the next encrypted text or page with the same password opens without asking. After **5 minutes** without using encrypted notes (Settings → Privacy: 1 minute to 1 hour) every password is forgotten and open encrypted pages lock again — also when the app lock locks, when you close the notebook and with the command **Lock encrypted notes**. Passwords are never written anywhere.
+A password you typed is remembered for a while, so the next encrypted text or page with the same password opens without asking. After **5 minutes** without using encrypted notes (Settings → Privacy: 1 minute to 1 hour, or never; with **Ask every time** no password is remembered, and an open page locks after 5 minutes) every password is forgotten and open encrypted pages lock again — also when the app lock locks, when you close the notebook and with the command **Lock encrypted notes**. Passwords are never written anywhere.
 
 > [!warning] A forgotten password cannot be recovered
 > Nobody — not Brulion, not its author — can open the text without the password. Keep it somewhere safe.

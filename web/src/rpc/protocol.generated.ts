@@ -2946,6 +2946,12 @@ export type LinkedDeviceKind = 'desktop' | 'laptop' | 'phone';
 export type LockActivityEvent = 'activity' | 'background' | 'foreground' | 'tick';
 
 export interface LockActivityParams {
+  /**
+   * How long ago the user last typed or moved in a page that shows an encrypted note or
+   * passage. It counts as a use of the encrypted notes; reading a page does not, as the app
+   * reads it by itself too (a sync, another program's change).
+   */
+  encryptedNotesUsedMsAgo?: number;
   event: LockActivityEvent;
 }
 
@@ -2966,6 +2972,17 @@ export interface LockStatus {
   autoLockMinutes: number;
   configured: boolean;
   enabled: boolean;
+  /**
+   * When to send the next `lock.activity` `tick`: then the encrypted notes lock if nothing uses
+   * them until then, or the keys kept for the last saves into locked ones go. Absent when there
+   * is nothing to wait for (none is open, or they stay open until the notebook is locked).
+   */
+  encryptedNotesCheckInMs?: number;
+  /**
+   * Whether an encrypted note or passage, or a password of one, is open in this session. When
+   * none is, a window shows no text of any.
+   */
+  encryptedNotesOpen: boolean;
   encryptedVault: boolean;
   failedAttempts: number;
   hint?: string;
@@ -4000,6 +4017,10 @@ export type ShellEvent =
   | {
       type: 'extensions.changed';
       revision: number;
+    }
+  | {
+      type: 'encryption.locked';
+      pageId?: string;
     }
   | {
       type: 'sync.status';

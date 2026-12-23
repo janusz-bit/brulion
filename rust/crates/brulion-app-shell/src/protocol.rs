@@ -2999,7 +2999,7 @@ fn default_whisper_language() -> String {
 }
 
 fn default_encryption_key_timeout_minutes() -> i32 {
-    15
+    5
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -4645,6 +4645,15 @@ pub struct LockStatus {
     pub hint: Option<String>,
     #[serde(default)]
     pub keyring_count: usize,
+    /// Whether an encrypted note or passage, or a password of one, is open in this session. When
+    /// none is, a window shows no text of any.
+    #[serde(default)]
+    pub encrypted_notes_open: bool,
+    /// When to send the next `lock.activity` `tick`: then the encrypted notes lock if nothing uses
+    /// them until then, or the keys kept for the last saves into locked ones go. Absent when there
+    /// is nothing to wait for (none is open, or they stay open until the notebook is locked).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encrypted_notes_check_in_ms: Option<i64>,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -4743,6 +4752,11 @@ pub enum LockActivityEvent {
 #[serde(rename_all = "camelCase")]
 pub struct LockActivityParams {
     pub event: LockActivityEvent,
+    /// How long ago the user last typed or moved in a page that shows an encrypted note or
+    /// passage. It counts as a use of the encrypted notes; reading a page does not, as the app
+    /// reads it by itself too (a sync, another program's change).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encrypted_notes_used_ms_ago: Option<i64>,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -7398,6 +7412,14 @@ pub enum ShellEvent {
     SettingsChanged { settings: Box<AppSettingsSnapshot> },
     #[serde(rename = "extensions.changed", rename_all = "camelCase")]
     ExtensionsChanged { revision: u64 },
+    /// Encrypted notes were locked: by the user (`page_id`: this one alone), with the app, or as
+    /// they were not used for the time set. A window saves what is typed into them (after the time
+    /// was over it is taken for a few seconds more) and shows none of their text.
+    #[serde(rename = "encryption.locked", rename_all = "camelCase")]
+    EncryptionLocked {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page_id: Option<String>,
+    },
     #[serde(rename = "sync.status", rename_all = "camelCase")]
     SyncStatus { status: SyncStatus },
     #[serde(rename = "reminder.upcoming", rename_all = "camelCase")]

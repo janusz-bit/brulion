@@ -6,6 +6,8 @@
 // one shows the exact text; Search finds nothing in it while it is locked; permanent decryption
 // writes the original text back byte for byte. An inline passage (`%%🔐…🔐%%`) in a plain note
 // does the same: hidden on disk, a wrong password refused, revealed, then decrypted in place.
+// Neither stays on the screen once it was not used for the time set, with nothing touched, and
+// what was typed just before is saved.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -288,4 +290,63 @@ test('an encrypted inline passage stays off disk, refuses a wrong password, reve
   }, 'the passage is written in the clear');
   assert.ok(after.startsWith(NOTE), after);
   assert.equal(after.includes('🔐'), false, after);
+});
+
+test('an open note, and a passage beside it, leave the screen when their time is over, and what was typed is saved', async () => {
+  const app = await session.app();
+  await app.control.call('set', { key: 'encryptionKeyTimeoutMinutes', value: 1 });
+  const TYPED = 'dopisane przed blokadą: żaba 5209';
+  const PASSAGE = 'Szyfr do kłódki: 3306 ćma';
+  await app.writeNote('Skrytka.md', `- ${SECRET_LINE}\n`);
+  await app.writeNote('Kłódka.md', '- Obok: łąka\n');
+  const encFile = path.join(session.profile().vault, 'Skrytka.mdenc');
+
+  await openPage(app, 'Kłódka.md');
+  await openEncryptModal(app);
+  await app.click({ text: 'Fragment tekstu (%%🔐...🔐%%)', exact: true });
+  await app.waitFor({ objectName: 'enc-inline-text-input' });
+  await fill(app, 'enc-inline-text-input', PASSAGE);
+  await fill(app, 'enc-modal-password-input', PASSWORD);
+  await fill(app, 'enc-modal-confirm-input', PASSWORD);
+  await app.click({ objectName: 'enc-modal-submit-btn' });
+  await app.waitFor({ objectName: 'note-encryption-modal', gone: true });
+  assert.equal(await textOf(app, 'inline-span-revealed-0'), PASSAGE);
+
+  await openPage(app, 'Skrytka.md');
+  await app.waitFor({ text: SECRET_LINE, exact: true });
+  await openEncryptModal(app);
+  await fill(app, 'enc-modal-password-input', PASSWORD);
+  await fill(app, 'enc-modal-confirm-input', PASSWORD);
+  await app.click({ objectName: 'enc-modal-submit-btn' });
+  await app.waitFor({ route: { view: 'page', path: 'Skrytka.mdenc' } });
+  await app.waitFor({ objectName: 'encrypted-note-unlocked-banner' });
+
+  // Typed and left in the open field: nothing but the lock saves it.
+  await app.click({ text: SECRET_LINE, exact: true });
+  await app.key('End');
+  await app.type(`, ${TYPED}`);
+  const typedAt = Date.now();
+  const before = fs.readFileSync(encFile);
+  await new Promise((resolve) => setTimeout(resolve, 45_000));
+  assert.ok(await app.exists({ objectName: 'encrypted-note-unlocked-banner' }), 'still open');
+  assert.ok(fs.readFileSync(encFile).equals(before), 'the text is in the field alone');
+
+  await until(
+    () => app.exists({ objectName: 'encrypted-note-lock-card' }),
+    'the note locks by itself',
+    40_000,
+  );
+  assert.ok(Date.now() - typedAt >= 55_000, 'not before its time');
+  assert.equal(await shows(app, 'Zażółć'), false, 'the text left the screen');
+  assert.equal(await shows(app, 'żaba 5209'), false, 'so did what was typed');
+  assert.ok(!fs.readFileSync(encFile).equals(before), 'which was saved');
+
+  await openPage(app, 'Kłódka.md');
+  await app.waitFor({ objectName: 'inline-span-password-0' });
+  assert.equal(await shows(app, 'ćma'), false, 'the passage is locked with it');
+
+  await openPage(app, 'Skrytka.mdenc');
+  await fill(app, 'encrypted-note-unlock-input', PASSWORD);
+  await app.click({ objectName: 'encrypted-note-unlock-btn' });
+  await app.waitFor({ text: `${SECRET_LINE}, ${TYPED}`, exact: true });
 });

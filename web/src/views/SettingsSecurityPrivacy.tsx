@@ -39,7 +39,7 @@ export function SettingsSecurityPrivacy({
   const biometricUnlock = settings?.biometricUnlock ?? false;
   const screenSecurity = toUiCapture(settings?.screenSecurity);
   const backgroundLockMinutes = settings?.backgroundLockMinutes ?? 0;
-  const encTimeout = settings?.encryptionKeyTimeoutMinutes ?? 15;
+  const encTimeout = settings?.encryptionKeyTimeoutMinutes ?? 5;
   const encTimeoutValue = encTimeout < 0 ? 'never' : String(encTimeout);
 
   return (
@@ -135,6 +135,7 @@ export function SettingsSecurityPrivacy({
               }}
             >
               <option value="0">{t('privacyEncEveryTime')}</option>
+              <option value="1">{t('privacyDelayMinutes', { minutes: 1 })}</option>
               <option value="5">{t('privacyDelayMinutes', { minutes: 5 })}</option>
               <option value="15">{t('privacyDelayMinutes', { minutes: 15 })}</option>
               <option value="60">{t('privacyDelayHour')}</option>

@@ -772,7 +772,7 @@ describe('a lock', () => {
     });
     useAppStore.setState({
       client: { call } as never,
-      lockStatus: { ...lockStatus, lockOnBackground: true },
+      lockStatus: { ...lockStatus, pinConfigured: true, lockOnBackground: true },
     });
     try {
       const onSave = async () => {
@@ -803,6 +803,7 @@ describe('a lock', () => {
     const status = {
       ...lockStatus,
       locked: false,
+      pinConfigured: true,
       idleTimeoutMinutes: 5,
       lockOnBackground: false,
       unlocked: true,

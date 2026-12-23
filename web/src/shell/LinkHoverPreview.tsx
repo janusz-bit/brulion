@@ -12,6 +12,8 @@ export interface LinkPreviewData {
   tags: string[];
   backlinksCount: number;
   lines: string[];
+  /** An encrypted note: its text is shown while it is open, and never kept. */
+  encrypted: boolean;
 }
 
 interface CachedPreviewEntry {
@@ -93,6 +95,8 @@ export function LinkHoverPreview({
   const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
+  const encryptionLockRevision = useAppStore((s) => s.encryptionLockRevision);
+  const lockRevisionRef = useRef(encryptionLockRevision);
   const previews = useLatestWins();
 
   const clearTimers = useCallback(() => {
@@ -112,6 +116,15 @@ export function LinkHoverPreview({
     setOpen(false);
     setLoading(false);
   }, [clearTimers, previews]);
+
+  // Encrypted notes were locked: neither the preview of one nor one on its way is shown.
+  useEffect(() => {
+    if (encryptionLockRevision === lockRevisionRef.current) return;
+    lockRevisionRef.current = encryptionLockRevision;
+    if (preview !== null && !preview.encrypted) return;
+    closeImmediately();
+    setPreview(null);
+  }, [encryptionLockRevision, preview, closeImmediately]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -173,8 +186,9 @@ export function LinkHoverPreview({
         tags: page.tags,
         backlinksCount: backlinks.linked.length,
         lines: extractPreviewLines(page),
+        encrypted: Boolean(page.encrypted),
       };
-      previewCache.set(cacheKey, { data, fetchedAt: Date.now() });
+      if (!data.encrypted) previewCache.set(cacheKey, { data, fetchedAt: Date.now() });
       if (mountedRef.current && ticket.isCurrent()) {
         setPreview(data);
         setLoading(false);

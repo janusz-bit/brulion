@@ -162,8 +162,9 @@ use crate::protocol::{
 };
 use crate::rich_blocks::{RichBlocksContext, compute_page_rich_blocks};
 use crate::security::{
-    SecurityState, UnlockedNoteEntry, localized_encryption_failure, note_display_title,
-    password_required_message, read_encrypted_note_hint, strip_encrypted_extension,
+    Expired, Moment, SecurityState, UnlockedNoteEntry, localized_encryption_failure,
+    note_display_title, password_required_message, read_encrypted_note_hint,
+    strip_encrypted_extension,
 };
 use crate::settings_parity_m7::{
     get_extension_source, get_ui_layout, get_vault_config, list_customized_builtins,
@@ -682,12 +683,19 @@ impl AppShell {
         let default_tab = default_journal_tab(config.language);
         let active_tab_id = default_tab.id.clone();
         let mono_now = i64::try_from(clock.monotonic_ms()).unwrap_or(i64::MAX);
-        let security = SecurityState::new(
+        let mut security = SecurityState::new(
             mono_now,
             config.lock_enabled,
             config.lock_passphrase.as_deref(),
             config.auto_lock_minutes,
         );
+        // (Nothing is open yet: only the time set, which the default settings carry too.)
+        let started = Moment {
+            mono: mono_now,
+            wall: clock.now_utc_ms(),
+        };
+        let _ =
+            security.set_secrets_timeout_minutes(settings.encryption_key_timeout_minutes, started);
 
         let docs_base_dir = config
             .docs_base_dir
@@ -2315,6 +2323,9 @@ impl AppShell {
     }
 
     fn dispatch_rpc(&mut self, method: &str, params: JsonValue) -> Result<JsonValue, RpcError> {
+        if method != rpc_method::LockActivity::NAME {
+            self.expire_secrets();
+        }
         self.check_rpc_allowed(method)?;
         match method {
             "app.bootstrap" => reply::<rpc_method::AppBootstrap>(method, self.bootstrap()),
@@ -5191,7 +5202,10 @@ impl AppShell {
                     &ctx,
                 ));
             }
-            self.sessions.remove(&norm);
+            // (A note whose time was over a moment ago keeps its session for the last saves.)
+            if self.security.note_to_save(&norm).is_none() {
+                self.sessions.remove(&norm);
+            }
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
             let raw = open
                 .vault
@@ -5238,13 +5252,7 @@ impl AppShell {
     /// an empty note.
     fn page_text_for_write(&mut self, norm: &str) -> Result<(String, bool), RpcError> {
         if is_encrypted_note_path(norm) {
-            return match self.resolve_unlocked_encrypted_note(norm)? {
-                Some((plain, _)) => Ok((plain, false)),
-                None => Err(RpcError::new(
-                    "note_locked",
-                    "Encrypted note must be unlocked before editing",
-                )),
-            };
+            return Ok((self.encrypted_text_to_change(norm)?, false));
         }
         let (now, locale) = self.now_and_locale();
         let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
@@ -5385,15 +5393,26 @@ impl AppShell {
                     .entry(norm.clone())
                     .or_insert_with(|| PageEditorSession::from_source(&params.content));
                 session.sync_from_source(&params.content);
-                let detail = build_unlocked_encrypted_page_detail(
-                    &mut open.vault,
-                    session,
-                    &norm,
-                    &params.content,
-                    &hint,
-                    &open.favorites,
-                    &ctx,
-                );
+                let detail = if self.security.unlocked_note(&norm).is_some() {
+                    build_unlocked_encrypted_page_detail(
+                        &mut open.vault,
+                        session,
+                        &norm,
+                        &params.content,
+                        &hint,
+                        &open.favorites,
+                        &ctx,
+                    )
+                } else {
+                    // Saved after the time was over: the note is locked.
+                    build_locked_encrypted_page_detail(
+                        &mut open.vault,
+                        &norm,
+                        &hint,
+                        &open.favorites,
+                        &ctx,
+                    )
+                };
                 (open.vault.root_path().to_string(), detail)
             };
             if let Some((old_path, new_path, title)) = retarget {
@@ -6070,14 +6089,7 @@ impl AppShell {
     ) -> Result<PagePropertiesResult, RpcError> {
         let norm = normalize_page_id(&params.page_id)?;
         if is_encrypted_note_path(&norm) {
-            let (content, _) = self
-                .resolve_unlocked_encrypted_note(&norm)?
-                .ok_or_else(|| {
-                    RpcError::new(
-                        "note_locked",
-                        "Encrypted note must be unlocked before editing",
-                    )
-                })?;
+            let content = self.encrypted_text_to_change(&norm)?;
             check_set_property(&norm, &content, params)?;
             let (updated, properties) = set_property_in_content(
                 &content,
@@ -6136,14 +6148,7 @@ impl AppShell {
     ) -> Result<PagePropertiesResult, RpcError> {
         let norm = normalize_page_id(&params.page_id)?;
         if is_encrypted_note_path(&norm) {
-            let (content, _) = self
-                .resolve_unlocked_encrypted_note(&norm)?
-                .ok_or_else(|| {
-                    RpcError::new(
-                        "note_locked",
-                        "Encrypted note must be unlocked before editing",
-                    )
-                })?;
+            let content = self.encrypted_text_to_change(&norm)?;
             check_property_base(
                 &norm,
                 &content,
@@ -6369,14 +6374,7 @@ impl AppShell {
         let language = self.settings.language;
 
         if is_encrypted_note_path(&norm) {
-            let (existing, _) = self
-                .resolve_unlocked_encrypted_note(&norm)?
-                .ok_or_else(|| {
-                    RpcError::new(
-                        "note_locked",
-                        "Encrypted note must be unlocked before editing",
-                    )
-                })?;
+            let existing = self.encrypted_text_to_change(&norm)?;
             let dialect = dialect_config(self.require_vault()?.vault.config());
             let current_mode: NoteMode = resolve_note_mode(&existing, false, &dialect).mode.into();
             let outcome = {
@@ -8039,7 +8037,10 @@ impl AppShell {
         if let Some(key_mins) = patch.encryption_key_timeout_minutes {
             let norm = normalize_encryption_key_timeout_minutes(key_mins);
             self.settings.encryption_key_timeout_minutes = norm;
-            self.security.set_keyring_timeout_minutes(norm);
+            let now = self.moment();
+            if self.security.set_secrets_timeout_minutes(norm, now) {
+                self.emit(ShellEvent::EncryptionLocked { page_id: None });
+            }
         }
         if let Some(mode) = &patch.android_share_target_mode {
             self.settings.android_share_target_mode = normalize_android_share_mode(mode);
@@ -8968,15 +8969,13 @@ impl AppShell {
             .open
             .as_ref()
             .is_some_and(|o| detect_encrypted_vault(self.fs.as_ref(), &o.vault, &o.index));
-        let wall_now = self.wall_now();
-        let mono_now = self.mono_now();
-        self.security
-            .lock_status(wall_now, mono_now, encrypted_vault)
+        self.security.lock_status(self.moment(), encrypted_vault)
     }
 
     fn lock_now(&mut self) -> LockLockResult {
+        let held = self.security.holds_secrets();
         let locked = self.security.lock_now();
-        self.drop_encrypted_sessions();
+        self.encrypted_notes_locked(held);
         LockLockResult { locked }
     }
 
@@ -9023,8 +9022,15 @@ impl AppShell {
 
     fn lock_activity(&mut self, params: &LockActivityParams) -> LockStatus {
         let mono_now = self.mono_now();
+        // First what was used, then whose time is over (`dispatch_rpc` leaves it to this).
+        if let Some(ms_ago) = params.encrypted_notes_used_ms_ago {
+            let now = self.moment();
+            self.security.secrets_used_ago(ms_ago, now);
+        }
+        self.expire_secrets();
+        let held = self.security.holds_secrets();
         if self.security.handle_activity(params.event, mono_now) {
-            self.drop_encrypted_sessions();
+            self.encrypted_notes_locked(held);
         }
         self.lock_status()
     }
@@ -9033,10 +9039,7 @@ impl AppShell {
 
     fn encryption_status(&mut self, raw_page_id: &str) -> Result<EncryptionStatusResult, RpcError> {
         let norm = normalize_page_id(raw_page_id)?;
-        let mono_now = self.mono_now();
-        if self.security.expire_keyring(mono_now) {
-            self.drop_encrypted_sessions();
-        }
+        let moment = self.moment();
 
         // A journal day without a note answers too: nothing in it is encrypted yet.
         let (now, locale) = self.now_and_locale();
@@ -9054,7 +9057,7 @@ impl AppShell {
             if let Some((decrypted, hint)) = self.resolve_unlocked_encrypted_note(&norm)? {
                 let inline_spans = self
                     .security
-                    .collect_inline_spans(&norm, &decrypted, mono_now);
+                    .collect_inline_spans(&norm, &decrypted, moment);
                 return Ok(EncryptionStatusResult {
                     page_id: norm.clone(),
                     path: norm,
@@ -9089,9 +9092,7 @@ impl AppShell {
             .read_or_start(&mut open.vault, &norm, &now, locale)
             .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?
             .text;
-        let inline_spans = self
-            .security
-            .collect_inline_spans(&norm, &content, mono_now);
+        let inline_spans = self.security.collect_inline_spans(&norm, &content, moment);
         Ok(EncryptionStatusResult {
             page_id: norm.clone(),
             path: norm,
@@ -9133,10 +9134,10 @@ impl AppShell {
             });
         }
 
-        let mono_now = self.mono_now();
+        let now = self.moment();
         let decrypted = opened.text.to_string();
         let hint = opened.hint.clone();
-        self.security.remember_password(&norm, &pw, mono_now);
+        self.security.remember_password(&norm, &pw, now);
         self.security.store_unlocked_note(
             &norm,
             UnlockedNoteEntry {
@@ -9187,9 +9188,13 @@ impl AppShell {
             if is_encrypted_note_path(&norm) {
                 self.sessions.remove(&norm);
             }
+            self.emit(ShellEvent::EncryptionLocked {
+                page_id: Some(norm),
+            });
         } else {
+            let held = self.security.holds_secrets();
             self.security.clear_session_secrets();
-            self.drop_encrypted_sessions();
+            self.encrypted_notes_locked(held);
         }
         Ok(EncryptionLockNoteResult {
             ok: true,
@@ -9279,9 +9284,9 @@ impl AppShell {
             (open.vault.root_path().to_string(), detail)
         };
 
-        let mono_now = self.mono_now();
+        let now = self.moment();
         self.security.lock_page(&norm);
-        self.security.remember_password(&target_path, &pw, mono_now);
+        self.security.remember_password(&target_path, &pw, now);
         self.security.store_unlocked_note(
             &target_path,
             UnlockedNoteEntry {
@@ -9420,12 +9425,7 @@ impl AppShell {
         let is_enc = is_encrypted_note_path(&norm);
         let content = if is_enc {
             self.resolve_unlocked_encrypted_note(&norm)?
-                .ok_or_else(|| {
-                    RpcError::new(
-                        "note_locked",
-                        "Encrypted note must be unlocked before editing",
-                    )
-                })?
+                .ok_or_else(note_locked_error)?
                 .0
         } else {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
@@ -9465,8 +9465,8 @@ impl AppShell {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
             purge_page_history(&open.vault, &norm);
         }
-        let mono_now = self.mono_now();
-        self.security.remember_password(&norm, &pw, mono_now);
+        let now = self.moment();
+        self.security.remember_password(&norm, &pw, now);
         if let Some(span) = find_encrypted_fragments(&fragment).into_iter().next()
             && let Some(payload) = fragment.get(span.payload_from..span.payload_to)
         {
@@ -9489,10 +9489,7 @@ impl AppShell {
         params: &EncryptionDecryptInlineParams,
     ) -> Result<EncryptionDecryptInlineResult, RpcError> {
         let norm = normalize_page_id(&params.page_id)?;
-        let mono_now = self.mono_now();
-        if self.security.expire_keyring(mono_now) {
-            self.drop_encrypted_sessions();
-        }
+        let now = self.moment();
 
         let is_enc = is_encrypted_note_path(&norm);
         let content = if is_enc {
@@ -9526,7 +9523,7 @@ impl AppShell {
         let candidates: Vec<SecureBytes> =
             match params.password.as_deref().filter(|p| !p.is_empty()) {
                 Some(explicit) => vec![SecureBytes::from_utf8(explicit)],
-                None => self.security.candidates(&norm, mono_now),
+                None => self.security.candidates(&norm, now),
             };
         if candidates.is_empty() {
             return Ok(EncryptionDecryptInlineResult {
@@ -9541,7 +9538,7 @@ impl AppShell {
         for pw in candidates {
             match fragments::decrypt_fragment(&content, span, &pw) {
                 Ok(plain) => {
-                    self.security.remember_password(&norm, &pw, mono_now);
+                    self.security.remember_password(&norm, &pw, now);
                     if params.permanent == Some(true) {
                         let replaced =
                             fragments::decrypt_in_place(&content, span, &pw).map_err(|f| {
@@ -9734,10 +9731,7 @@ impl AppShell {
         &mut self,
         norm: &str,
     ) -> Result<Option<(String, String)>, RpcError> {
-        let mono_now = self.mono_now();
-        if self.security.expire_keyring(mono_now) {
-            self.drop_encrypted_sessions();
-        }
+        let now = self.moment();
         let raw_text = {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
             open.vault
@@ -9753,10 +9747,9 @@ impl AppShell {
                 if let Some(entry) = self.security.unlocked_note_mut(norm) {
                     entry.hint = opened.hint;
                 }
-                self.security.touch_keyring(mono_now);
                 return Ok(Some((plain, hint)));
             }
-            if let Some(pw) = self.security.password_for(norm, mono_now) {
+            if let Some(pw) = self.security.password_for(norm, now) {
                 let reopened = meld::open_note(&raw_text, &pw, None);
                 if reopened.ok() {
                     let plain = reopened.text.to_string();
@@ -9768,7 +9761,6 @@ impl AppShell {
                             hint: reopened.hint,
                         },
                     );
-                    self.security.touch_keyring(mono_now);
                     return Ok(Some((plain, hint)));
                 }
             }
@@ -9778,28 +9770,44 @@ impl AppShell {
         Ok(None)
     }
 
+    /// The text of an encrypted note for a change of it: an open note's, or the one of a note whose
+    /// time was over a moment ago, into which what was typed before is still saved.
+    fn encrypted_text_to_change(&mut self, norm: &str) -> Result<String, RpcError> {
+        if let Some((text, _)) = self.resolve_unlocked_encrypted_note(norm)? {
+            return Ok(text);
+        }
+        let key = self
+            .security
+            .note_to_save(norm)
+            .map(|e| e.key.clone())
+            .ok_or_else(note_locked_error)?;
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        let raw = open
+            .vault
+            .read_text(norm)
+            .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?;
+        let opened = meld::open_note_with_key(&raw, &key);
+        if opened.ok() {
+            Ok(opened.text.to_string())
+        } else {
+            Err(note_locked_error())
+        }
+    }
+
     fn encrypt_and_write_unlocked_note(
         &mut self,
         norm: &str,
         markdown: &str,
     ) -> Result<String, RpcError> {
-        let mono_now = self.mono_now();
-        if self.security.expire_keyring(mono_now) {
-            self.drop_encrypted_sessions();
-        }
+        let now = self.moment();
         let (key, hint) = self
             .security
-            .unlocked_note(norm)
+            .note_to_save(norm)
             .map(|e| (e.key.clone(), e.hint.clone()))
-            .ok_or_else(|| {
-                RpcError::new(
-                    "note_locked",
-                    "Encrypted note must be unlocked before editing",
-                )
-            })?;
+            .ok_or_else(note_locked_error)?;
         let ciphertext = meld::write_note_file_with_key(markdown, &key, &hint, None)
             .or_else(|| {
-                self.security.password_for(norm, mono_now).map(|pw| {
+                self.security.password_for(norm, now).map(|pw| {
                     meld::write_note_file(markdown, &pw, &hint, None, meld::DEFAULT_ITERATIONS)
                 })
             })
@@ -9814,7 +9822,7 @@ impl AppShell {
         }
         open.sync_events();
 
-        self.security.touch_keyring(mono_now);
+        self.security.secrets_written(now);
         Ok(hint)
     }
 
@@ -9824,6 +9832,37 @@ impl AppShell {
 
     fn wall_now(&self) -> i64 {
         self.clock.now_utc_ms()
+    }
+
+    fn moment(&self) -> Moment {
+        Moment {
+            mono: self.mono_now(),
+            wall: self.wall_now(),
+        }
+    }
+
+    /// Locks the encrypted notes whose time is over and says so (`encryption.locked`). Their
+    /// editor sessions stay for the last saves, whose blocks are named by them, and go with the
+    /// keys kept for those.
+    fn expire_secrets(&mut self) {
+        let now = self.moment();
+        match self.security.expire_secrets(now) {
+            Expired::Nothing => {}
+            Expired::Locked => self.emit(ShellEvent::EncryptionLocked { page_id: None }),
+            Expired::Closed(paths) => {
+                for path in paths {
+                    self.sessions.remove(&path);
+                }
+            }
+        }
+    }
+
+    /// Every encrypted note was just locked; the windows are told when something was open (`held`).
+    fn encrypted_notes_locked(&mut self, held: bool) {
+        self.drop_encrypted_sessions();
+        if held {
+            self.emit(ShellEvent::EncryptionLocked { page_id: None });
+        }
     }
 
     fn drop_encrypted_sessions(&mut self) {
@@ -10562,6 +10601,13 @@ fn is_rpc_allowed_while_locked(method: &str) -> bool {
             | "settings.get"
             | "vault.status"
             | "widgets.snapshot"
+    )
+}
+
+fn note_locked_error() -> RpcError {
+    RpcError::new(
+        "note_locked",
+        "Encrypted note must be unlocked before editing",
     )
 }
 

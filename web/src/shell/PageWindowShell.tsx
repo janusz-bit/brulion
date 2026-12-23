@@ -9,6 +9,7 @@ import { ViewErrorBoundary } from './ErrorBoundary';
 import { LockScreenOverlay } from './LockScreenOverlay';
 import { OverlayErrorBoundary } from './OverlayErrorBoundary';
 import { WritingDialog } from './WritingDialog';
+import { useEncryptedNotesLock } from './useEncryptedNotesLock';
 
 export interface PageWindowShellProps {
   initialPageId: string;
@@ -52,6 +53,8 @@ export function PageWindowShell({ initialPageId }: PageWindowShellProps) {
   const pendingNavIdRef = useRef<string | null>(initialPageId);
 
   const currentPageId = history[historyIdx] ?? initialPageId;
+
+  useEncryptedNotesLock();
 
   useEffect(() => {
     if (!ready || !client || !currentPageId) return;
