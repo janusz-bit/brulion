@@ -69,7 +69,7 @@ export function App({
       windowInitialTextOverride !== undefined
         ? windowInitialTextOverride
         : (params.get('text') ?? '');
-    return { kind, pageId, text };
+    return { kind, pageId, text, locked: params.get('locked') === '1' };
   }, [windowKindOverride, windowPageIdOverride, windowInitialTextOverride]);
 
   // Nothing translated may show before a dictionary is loaded, nor the app before its initial
@@ -87,7 +87,7 @@ export function App({
   }
 
   if (windowParams.kind === 'quick-capture') {
-    return <QuickCaptureWindow initialText={windowParams.text} />;
+    return <QuickCaptureWindow initialText={windowParams.text} startsLocked={windowParams.locked} />;
   }
   if (windowParams.kind === 'tray-calendar') {
     return <TrayCalendarWindow />;

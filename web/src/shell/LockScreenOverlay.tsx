@@ -5,6 +5,7 @@ import { trapTab } from '@/components/Modal';
 import { useI18n } from '@/i18n/useI18n';
 import { authenticateAndroidBiometric, isAndroidDeviceSecure } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { flushActiveEdits, settleWithin } from './draftFlush';
 import { useOverlay } from './overlayStack';
 
 type BiometricState =
@@ -16,6 +17,28 @@ type BiometricState =
   | 'lockout_permanent'
   | 'unavailable'
   | 'success';
+
+/** Runs `takeFocus`; the field behind the lock that loses the focus by it does not hear of that. */
+function withoutBlur(takeFocus: () => void): void {
+  const hush = (event: Event) => event.stopPropagation();
+  window.addEventListener('blur', hush, true);
+  window.addEventListener('focusout', hush, true);
+  try {
+    takeFocus();
+  } finally {
+    window.removeEventListener('blur', hush, true);
+    window.removeEventListener('focusout', hush, true);
+  }
+}
+
+/** The app is open again: `field`, left when the lock came (`withoutBlur`), hears of it now. */
+async function tellLeft(field: Element): Promise<void> {
+  // What the editors hold is saved first: the blur finds nothing to save a second time.
+  await settleWithin(flushActiveEdits(), 1000);
+  if (useAppStore.getState().lockStatus.locked || document.activeElement === field) return;
+  field.dispatchEvent(new FocusEvent('blur'));
+  field.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+}
 
 export function LockScreenOverlay() {
   const { t } = useI18n();
@@ -104,22 +127,26 @@ export function LockScreenOverlay() {
   // The lock holds the keyboard from the frame it is drawn in: a field behind it that takes the
   // focus — a view that has loaded, an answer of the shell, a page in an iframe, Tab — gives it
   // back before a key can reach it, and does not hear that it had it. Not one of those places has
-  // to know about the lock.
+  // to know about the lock. Nor has the field that was typed into when the lock came: a field saves
+  // what is typed when it is left, which the locked shell refuses, so it hears of it after the
+  // unlock.
   useLayoutEffect(() => {
     if (!lockStatus.locked) return;
     const takeBack = (event?: Event) => {
       if (overlayRef.current?.contains(document.activeElement)) return;
       event?.stopPropagation();
-      placeFocus();
+      withoutBlur(placeFocus);
     };
+    const left = document.activeElement;
     // (The overlay itself first: the field comes a frame later, when it is known which one.)
-    overlayRef.current?.focus();
+    withoutBlur(() => overlayRef.current?.focus());
     document.addEventListener('focusin', takeBack, true);
     // (An iframe that takes the focus only tells the window that it lost it.)
     window.addEventListener('blur', takeBack);
     return () => {
       document.removeEventListener('focusin', takeBack, true);
       window.removeEventListener('blur', takeBack);
+      if (left && !useAppStore.getState().lockStatus.locked) void tellLeft(left);
     };
   }, [lockStatus.locked]);
 
@@ -265,6 +292,7 @@ export function LockScreenOverlay() {
   };
 
   return (
+    // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a dialog handles its own keys
     <div
       ref={overlayRef}
       tabIndex={-1}
@@ -273,6 +301,15 @@ export function LockScreenOverlay() {
       aria-modal="true"
       aria-label={t('lockTitle')}
       data-testid="lock-screen-overlay"
+      onKeyDown={(event) => {
+        // A view behind the lock that listens on the window for its shortcut hears none. Escape
+        // and Tab are the overlay stack's, which keeps them for the lock.
+        if (event.key === 'Escape' || event.key === 'Tab') return;
+        event.stopPropagation();
+        // The WebView's own Find would search the note behind the lock.
+        const mod = event.ctrlKey || event.metaKey;
+        if (event.key === 'F3' || (mod && /^[fg]$/i.test(event.key))) event.preventDefault();
+      }}
     >
       <div className="lock-card">
         <div className="lock-card__brand">

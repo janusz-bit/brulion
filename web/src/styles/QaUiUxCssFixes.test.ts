@@ -43,6 +43,15 @@ describe('QA UI/UX CSS & Harness Regression Suite', () => {
     expect(pageTitle).toMatch(/text-overflow:\s*ellipsis/);
   });
 
+  it('scrolls the lock screen in a window lower than its card (quick capture) instead of cutting it', () => {
+    const app = css('app.css');
+    const overlay = rulesFor(app, '.lock-overlay');
+    expect(overlay).toMatch(/overflow:\s*auto/);
+    // Centred by these, a card too high for the window loses its top beyond the scroll's reach.
+    expect(overlay).not.toMatch(/align-items|justify-content/);
+    expect(rulesFor(app, '.lock-card')).toMatch(/margin:\s*auto/);
+  });
+
   it('P1-6: widens desktop framed margin gutter to fit PL/EN/DE labels without left-edge clipping', () => {
     const app = css('app.css');
     const blockRow = rulesFor(app, '.block-row,\n.block-append-row');

@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::Duration;
 
 use brulion_app_shell::{
-    AppSettingsSnapshot, ThemeMode, normalize_dark_surface, normalize_light_surface,
+    AppSettingsSnapshot, ThemeMode, UiLanguage, normalize_dark_surface, normalize_light_surface,
     shell_background_rgb,
 };
 use serde::{Deserialize, Serialize};
@@ -482,12 +482,13 @@ pub fn prepare_main_window_at_start<R: Runtime>(
     }
 }
 
-/// Creates the tray (desktop) once the notebook is open. A window started with `--hidden` is
+/// Creates the tray (desktop) once the notebook is open, its menu in the app's saved `language`: a
+/// window that is hidden or locked has none to tell yet. A window started with `--hidden` is
 /// shown after all when there is no tray to bring it back.
-pub fn setup<R: Runtime>(app: &AppHandle<R>) {
+pub fn setup<R: Runtime>(app: &AppHandle<R>, language: UiLanguage) {
     #[cfg(desktop)]
     {
-        let tray_ok = match create_tray(app) {
+        let tray_ok = match create_tray(app, language) {
             Ok(()) => true,
             Err(e) => {
                 log::warn!("tray icon unavailable, closing the window quits Brulion: {e}");
@@ -502,7 +503,7 @@ pub fn setup<R: Runtime>(app: &AppHandle<R>) {
         }
     }
     #[cfg(mobile)]
-    let _ = app;
+    let _ = (app, language);
 }
 
 /// Shared libraries libappindicator-sys (Tauri's Linux tray backend) tries, in its order
@@ -528,7 +529,7 @@ fn any_library_loads(names: &[&str]) -> bool {
 }
 
 #[cfg(desktop)]
-fn create_tray<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+fn create_tray<R: Runtime>(app: &AppHandle<R>, language: UiLanguage) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     if !any_library_loads(APPINDICATOR_LIBS) {
         return Err(format!(
@@ -536,7 +537,7 @@ fn create_tray<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
             APPINDICATOR_LIBS.join(", ")
         ));
     }
-    build_tray(app).map_err(|e| e.to_string())
+    build_tray(app, language).map_err(|e| e.to_string())
 }
 
 #[cfg(any(desktop, test))]
@@ -549,23 +550,23 @@ struct TrayLabels {
 }
 
 #[cfg(any(desktop, test))]
-fn tray_labels_for(lang: &str) -> TrayLabels {
-    match lang.trim().to_ascii_lowercase().as_str() {
-        "en" => TrayLabels {
+fn tray_labels_for(language: UiLanguage) -> TrayLabels {
+    match language {
+        UiLanguage::En => TrayLabels {
             show: "Show Brulion",
             calendar: "Calendar & Tasks",
             capture: "Quick Capture",
             sync_now: "Sync Now",
             quit: "Quit",
         },
-        "de" => TrayLabels {
+        UiLanguage::De => TrayLabels {
             show: "Brulion anzeigen",
             calendar: "Kalender & Aufgaben",
             capture: "Schnellerfassung",
             sync_now: "Jetzt synchronisieren",
             quit: "Beenden",
         },
-        _ => TrayLabels {
+        UiLanguage::Pl => TrayLabels {
             show: "Pokaż Brulion",
             calendar: "Kalendarz i zadania",
             capture: "Szybka notatka",
@@ -578,11 +579,11 @@ fn tray_labels_for(lang: &str) -> TrayLabels {
 #[cfg(desktop)]
 fn build_tray_menu<R: Runtime>(
     app: &AppHandle<R>,
-    lang: &str,
+    language: UiLanguage,
 ) -> tauri::Result<tauri::menu::Menu<R>> {
     use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 
-    let labels = tray_labels_for(lang);
+    let labels = tray_labels_for(language);
     let show = MenuItem::with_id(app, "show", labels.show, true, None::<&str>)?;
     let calendar = MenuItem::with_id(app, "calendar", labels.calendar, true, None::<&str>)?;
     let capture = MenuItem::with_id(app, "capture", labels.capture, true, None::<&str>)?;
@@ -595,23 +596,23 @@ fn build_tray_menu<R: Runtime>(
     )
 }
 
-/// Rebuilds the system tray menu in the requested UI language (`en` | `pl` | `de`).
+/// Rebuilds the system tray menu in the requested UI language.
 #[cfg(desktop)]
-pub fn update_tray_locale<R: Runtime>(app: &AppHandle<R>, lang: &str) {
+pub fn update_tray_locale<R: Runtime>(app: &AppHandle<R>, language: UiLanguage) {
     let Some(tray) = app.tray_by_id("brulion") else {
         return;
     };
-    if let Ok(menu) = build_tray_menu(app, lang) {
+    if let Ok(menu) = build_tray_menu(app, language) {
         let _ = tray.set_menu(Some(menu));
     }
 }
 
 #[cfg(desktop)]
-fn build_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+fn build_tray<R: Runtime>(app: &AppHandle<R>, language: UiLanguage) -> tauri::Result<()> {
     use tauri::Emitter;
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
-    let menu = build_tray_menu(app, "pl")?;
+    let menu = build_tray_menu(app, language)?;
 
     let mut builder = TrayIconBuilder::with_id("brulion")
         .tooltip("Brulion")
@@ -793,6 +794,39 @@ pub fn desktop_mark_first_paint<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The menu is made before any window can tell the language, and a locked notebook tells none.
+    #[test]
+    fn the_menu_speaks_the_saved_language_of_a_locked_start() {
+        let tmp = tempfile::tempdir().unwrap();
+        let open = || {
+            AppBackend::with_state_path_and_default_vault(
+                Some(tmp.path().join("shell-state.json")),
+                Some(tmp.path().join("Żółty notatnik")),
+            )
+        };
+        let menu = |backend: &AppBackend| tray_labels_for(backend.settings_snapshot().language);
+        let mut backend = open();
+        assert_eq!(menu(&backend).capture, "Szybka notatka");
+        for (method, params) in [
+            (
+                "settings.set",
+                serde_json::json!({ "patch": { "language": "de" } }),
+            ),
+            (
+                "lock.configure",
+                serde_json::json!({ "newPassphrase": "4829" }),
+            ),
+        ] {
+            backend.dispatch(method, params).unwrap();
+        }
+        drop(backend);
+
+        let started = open();
+        assert!(started.is_locked());
+        assert_eq!(menu(&started).capture, "Schnellerfassung");
+        assert_eq!(menu(&started).quit, "Beenden");
+    }
 
     #[test]
     fn hidden_flag_detection() {

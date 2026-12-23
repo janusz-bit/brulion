@@ -1188,16 +1188,25 @@ pub fn open_quick_capture_window<R: Runtime>(
         return Ok(());
     }
 
-    let url_path = match initial_text.filter(|t| !t.trim().is_empty()) {
-        Some(text) => format!(
-            "index.html?window=quick-capture&text={}",
-            url_encode_query_value(text)
-        ),
-        None => "index.html?window=quick-capture".to_owned(),
-    };
-    let win = build_quick_capture_window(app, url_path)?;
+    let locked = crate::ipc_server::backend_is_locked(app);
+    let win = build_quick_capture_window(app, quick_capture_url(initial_text, locked))?;
     let _ = win.set_focus();
     Ok(())
+}
+
+/// The page of a new Quick Capture window. The window takes keys before it can ask whether the app
+/// is `locked`, and what is typed into one made behind the lock is the PIN: it has no field then.
+#[cfg(any(desktop, test))]
+fn quick_capture_url(initial_text: Option<&str>, locked: bool) -> String {
+    let mut url = "index.html?window=quick-capture".to_owned();
+    if locked {
+        url.push_str("&locked=1");
+    }
+    if let Some(text) = initial_text.filter(|t| !t.trim().is_empty()) {
+        url.push_str("&text=");
+        url.push_str(&url_encode_query_value(text));
+    }
+    url
 }
 
 #[cfg(desktop)]
@@ -1420,7 +1429,10 @@ pub fn desktop_save_settings<R: Runtime>(
         cfg.tray_language = lang;
         cfg.normalize();
         #[cfg(desktop)]
-        crate::tray::update_tray_locale(&app, &cfg.tray_language);
+        crate::tray::update_tray_locale(
+            &app,
+            serde_json::from_value(cfg.tray_language.clone().into()).unwrap_or_default(),
+        );
     }
 
     cfg.normalize();
@@ -1690,7 +1702,7 @@ pub fn app_dismiss_update<R: Runtime>(
 }
 
 /// Initializes desktop platform settings at Tauri startup: autostart state, global shortcut,
-/// tray click action, tray locale, and initial CLI `brulion://` deep-link arguments.
+/// tray click action, and initial CLI `brulion://` deep-link arguments.
 pub fn setup<R: Runtime>(app: &AppHandle<R>) {
     let cfg = state_path_for(app)
         .map(|p| load_desktop_config(&p))
@@ -1699,11 +1711,6 @@ pub fn setup<R: Runtime>(app: &AppHandle<R>) {
     if let Some(c) = app.try_state::<CloseToTray>() {
         c.set_click_action(cfg.tray_click);
     }
-    #[cfg(desktop)]
-    if !cfg.tray_language.is_empty() {
-        crate::tray::update_tray_locale(app, &cfg.tray_language);
-    }
-
     #[cfg(desktop)]
     apply_global_shortcut(app, &cfg.global_capture_shortcut);
 
@@ -1723,6 +1730,22 @@ pub fn setup<R: Runtime>(app: &AppHandle<R>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_quick_capture_window_is_told_that_the_app_is_locked() {
+        assert_eq!(
+            quick_capture_url(None, false),
+            "index.html?window=quick-capture"
+        );
+        assert_eq!(
+            quick_capture_url(Some(" "), true),
+            "index.html?window=quick-capture&locked=1"
+        );
+        assert_eq!(
+            quick_capture_url(Some("żółw & 1"), true),
+            "index.html?window=quick-capture&locked=1&text=%C5%BC%C3%B3%C5%82w%20%26%201"
+        );
+    }
 
     #[test]
     fn deep_link_log_line_has_no_query_key_or_fragment() {

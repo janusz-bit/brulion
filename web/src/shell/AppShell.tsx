@@ -58,6 +58,7 @@ import { ShellTimerBanner } from './ShellTimerBanner';
 import { ShellUpdateBanner } from './ShellUpdateBanner';
 import { TrayCalendarPreviewModal } from './TrayCalendarPopup';
 import { WritingDialog } from './WritingDialog';
+import { useAppLockActivity } from './useAppLockActivity';
 import { useEncryptedNotesLock } from './useEncryptedNotesLock';
 import { useNativeAppEvents } from './useNativeAppEvents';
 import { useViewport } from './useViewport';
@@ -877,17 +878,11 @@ export function AppShell() {
 
   useEncryptedNotesLock();
 
-  useEffect(() => {
-    if (!ready || !pinConfigured || isLocked) return;
-    if (idleTimeoutMinutes <= 0 && !lockOnBackground) return;
+  const locksByItself = pinConfigured && (idleTimeoutMinutes > 0 || lockOnBackground);
+  useAppLockActivity(locksByItself);
 
-    let lastPing = 0;
-    const onUserActivity = () => {
-      const now = Date.now();
-      if (now - lastPing < 30_000) return;
-      lastPing = now;
-      void reportLockActivity('activity');
-    };
+  useEffect(() => {
+    if (!ready || !locksByItself || isLocked) return;
     const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
         void reportLockActivity('background');
@@ -896,8 +891,6 @@ export function AppShell() {
       }
     };
 
-    window.addEventListener('pointerdown', onUserActivity, { passive: true });
-    window.addEventListener('keydown', onUserActivity, { passive: true });
     document.addEventListener('visibilitychange', onVisibilityChange);
     const tickTimer =
       idleTimeoutMinutes > 0
@@ -907,14 +900,12 @@ export function AppShell() {
         : null;
 
     return () => {
-      window.removeEventListener('pointerdown', onUserActivity);
-      window.removeEventListener('keydown', onUserActivity);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       if (tickTimer !== null) {
         window.clearInterval(tickTimer);
       }
     };
-  }, [ready, pinConfigured, isLocked, idleTimeoutMinutes, lockOnBackground, reportLockActivity]);
+  }, [ready, locksByItself, isLocked, idleTimeoutMinutes, reportLockActivity]);
 
   // Warm deferred view/modal chunks once the shell is interactive so later
   // navigation feels instant without inflating the startup bundle: one chunk per idle

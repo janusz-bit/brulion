@@ -3724,6 +3724,14 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     if (held) emit({ type: 'encryption.locked' });
   };
 
+  /** The app locks or opens; the windows are told of a change. */
+  const setLocked = (locked: boolean) => {
+    const changed = isLocked !== locked;
+    isLocked = locked;
+    if (locked) lockEveryNote();
+    if (changed) emit({ type: 'lock.changed', locked });
+  };
+
   const buildLockStatus = (): LockStatus => {
     const now = Date.now();
     const retryAfterMs = retryUntilMs > now ? retryUntilMs - now : 0;
@@ -7518,8 +7526,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
       case 'lock.lock': {
         replaceUndo = null;
-        isLocked = true;
-        lockEveryNote();
+        setLocked(true);
         return reply<'lock.lock'>({ locked: true });
       }
 
@@ -7527,7 +7534,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const p = params as RpcParams<'lock.unlock'>;
         const now = Date.now();
         if (mockPassphrase === null) {
-          isLocked = false;
+          setLocked(false);
           failedAttempts = 0;
           retryUntilMs = 0;
           lastActivityMs = now;
@@ -7551,7 +7558,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           });
         }
         if (p.biometricVerified && settings.biometricUnlock) {
-          isLocked = false;
+          setLocked(false);
           failedAttempts = 0;
           retryUntilMs = 0;
           lastActivityMs = now;
@@ -7559,7 +7566,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         }
         const candidate = (p.passphrase ?? '').trim();
         if (candidate === mockPassphrase) {
-          isLocked = false;
+          setLocked(false);
           failedAttempts = 0;
           retryUntilMs = 0;
           lastActivityMs = now;
@@ -7651,8 +7658,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         } else if (p.event === 'foreground') {
           if (inBackground && mockPassphrase !== null && lockOnBackground) {
             inBackground = false;
-            isLocked = true;
-            lockEveryNote();
+            setLocked(true);
           } else {
             inBackground = false;
             lastActivityMs = now;
@@ -7664,8 +7670,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             autoLockMinutes > 0 &&
             now - lastActivityMs >= autoLockMinutes * 60_000
           ) {
-            isLocked = true;
-            lockEveryNote();
+            setLocked(true);
           }
         }
         return reply<'lock.activity'>(buildLockStatus());

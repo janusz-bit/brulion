@@ -3215,6 +3215,56 @@ function shownLockStatus(state: AppState, asked: number, answer: LockStatus): Pa
 }
 
 /**
+ * Asks the shell whether the app is locked, and shows it. A window that opens with the answer
+ * catches up with what the lock kept from it — once, whoever unlocked the app and however many
+ * answers say so.
+ */
+async function readAppLock(get: () => AppState, set: StoreSetter): Promise<void> {
+  const { client } = get();
+  if (!client) return;
+  const asked = askLock();
+  const status = await client.call('lock.status', {}).catch(() => null);
+  if (!status || get().client !== client) return;
+  const wasLocked = get().lockStatus.locked;
+  set((state) => shownLockStatus(state, asked, status));
+  if (!wasLocked || get().lockStatus.locked) return;
+  resumeDrawingBoard(get, 'app');
+  // Locked since the start: nothing of the notebook has been loaded yet (`bootstrap`).
+  if (!get().ready) {
+    void get().bootstrap();
+    return;
+  }
+  // What was typed here and not saved when another window locked the app was refused since.
+  flushActiveEdits();
+  // The page shows the notebook as it was when the app was locked.
+  get()
+    .refreshCoreData()
+    .catch((err: unknown) => {
+      const reason = normalizeRpcError(err).message;
+      void diagLogEvent('app', 'warning', `the notebook was not read after the unlock: ${reason}`);
+    });
+  void followConflicts(get);
+}
+
+/**
+ * `lock.changed`: the app was locked or unlocked, here or in another window. A lock is on the
+ * screen at once. The rest — the hint, the wait after wrong PINs, and that the app is open — is
+ * what the shell says when it is asked: two events may come in the other order.
+ */
+function followAppLock(get: () => AppState, set: StoreSetter, locked: boolean): void {
+  const asked = askLock();
+  if (locked) {
+    set((state) =>
+      shownLockStatus(state, asked, { ...state.lockStatus, locked: true, keyringCount: 0 }),
+    );
+  } else {
+    openedLock('unlocked', asked);
+    lastLockActivityAt = Date.now();
+  }
+  void readAppLock(get, set);
+}
+
+/**
  * What is typed and not saved yet goes to the shell before its notes lock (`pageId`: this one
  * alone). A window that shows none of their text has nothing to save for them: an unfinished text
  * of another note is left as it is.
@@ -4256,8 +4306,12 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
       }
 
+      // From here on another window may open the app, or lock it.
+      unsubscribe = client.onAny((event) => {
+        if (event.type === 'lock.changed') followAppLock(get, set, event.locked);
+      });
       // Asked before anything else of the notebook: a locked shell refuses all of it. The start
-      // ends at the lock screen then, and `unlockVault` starts again.
+      // ends at the lock screen then, and the unlock, in whichever window, starts again.
       const lockAsked = askLock();
       const lockRes = boot.vaultPath ? await client.call('lock.status', {}) : null;
       const locked = lockRes?.locked === true;
@@ -4299,11 +4353,21 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       if (locked) {
         const settings = await client.call('settings.get', {});
-        if (!myBootstrap.isCurrent()) return;
+        if (!myBootstrap.isCurrent()) {
+          unsubscribe();
+          return;
+        }
         const lockStatus = answeredLock(get(), lockAsked, lockRes);
+        if (!lockStatus.locked) {
+          // Another window opened the app while this one was starting.
+          unsubscribe();
+          await get().bootstrap();
+          return;
+        }
         set({
           // Another notebook was shown until now (one that is locked was restored from a file).
           ...(pageStarts ? {} : createVaultScopedResetState(boot.vaultPath)),
+          unsubscribe,
           nativeCleanup: isDesktopTauri(boot.platform)
             ? subscribeQuitRequested(() => Promise.resolve())
             : null,
@@ -4436,6 +4500,10 @@ export const useAppStore = create<AppState>((set, get) => ({
               if (get().client !== client) return;
               return showNotesLocked(get, set, asked, keys, timeOver ? 'hide' : 'drop', pageId);
             });
+            break;
+          }
+          case 'lock.changed': {
+            followAppLock(get, set, event.locked);
             break;
           }
           case 'extensions.changed': {
@@ -4573,6 +4641,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
       };
 
+      unsubscribe();
       unsubscribe = client.onAny(handleEvent);
 
       const subscribeSystemColorScheme = (): (() => void) => {
@@ -9545,24 +9614,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       openedLock('unlocked', act);
       lastLockActivityAt = Date.now();
     }
-    const asked = askLock();
-    const status = await client.call('lock.status', {}).catch(() => null);
-    set((state) => ({ lockStatus: answeredLock(state, asked, status) }));
-    if (res.unlocked) resumeDrawingBoard(get, 'app');
-    // Locked since the start: nothing of the notebook has been loaded yet (`bootstrap`).
-    // Else the page shows the notebook as it was when the app was locked.
-    if (res.unlocked) {
-      if (!get().ready) void get().bootstrap();
-      else {
-        get()
-          .refreshCoreData()
-          .catch((err: unknown) => {
-            const reason = normalizeRpcError(err).message;
-            void diagLogEvent('app', 'warning', `the notebook was not read after the unlock: ${reason}`);
-          });
-        void followConflicts(get);
-      }
-    }
+    await readAppLock(get, set);
     return res;
   },
 

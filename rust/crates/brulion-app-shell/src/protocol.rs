@@ -7558,6 +7558,9 @@ pub enum ShellEvent {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         time_over: bool,
     },
+    /// The app was locked or unlocked, in whichever window: each shows the lock, or opens with it.
+    #[serde(rename = "lock.changed", rename_all = "camelCase")]
+    LockChanged { locked: bool },
     #[serde(rename = "sync.status", rename_all = "camelCase")]
     SyncStatus { status: SyncStatus },
     #[serde(rename = "reminder.upcoming", rename_all = "camelCase")]

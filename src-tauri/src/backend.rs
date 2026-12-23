@@ -1032,20 +1032,28 @@ impl AppBackend {
     /// Dispatches a single typed JSON-RPC request via [`AppShell::handle_rpc`].
     ///
     /// Emitted [`ShellEvent`]s remain queued and can be retrieved with [`Self::drain_events`],
-    /// except that encrypted notes were locked: any request may find their time over, the windows
-    /// still show them, and what is typed there can be saved for a few seconds only.
+    /// except that encrypted notes were locked — any request may find their time over, the windows
+    /// still show them, and what is typed there can be saved for a few seconds only — and that the
+    /// app was: every window goes behind the lock then.
     pub fn dispatch(&mut self, method: &str, params: Value) -> Result<Value, RpcError> {
         let outcome = self.dispatch_with_effects(method, params);
         for event in outcome.events {
             match &self.tell_windows {
-                Some(tell) if matches!(event, ShellEvent::EncryptionLocked { .. }) => tell(event),
+                Some(tell)
+                    if matches!(
+                        event,
+                        ShellEvent::EncryptionLocked { .. } | ShellEvent::LockChanged { .. }
+                    ) =>
+                {
+                    tell(event);
+                }
                 _ => self.pending_events.push(event),
             }
         }
         outcome.result
     }
 
-    /// Whom [`Self::dispatch`] tells at once that encrypted notes were locked.
+    /// Whom [`Self::dispatch`] tells at once that encrypted notes, or the app, were locked.
     pub fn set_tell_windows(&mut self, tell: TellWindows) {
         self.tell_windows = Some(tell);
     }
@@ -2266,6 +2274,41 @@ mod tests {
                 .any(|e| matches!(e, ShellEvent::EncryptionLocked { .. })),
             "told once: {queued:?}"
         );
+    }
+
+    /// A lock that waited for a window's own next request would leave the note on its screen.
+    #[test]
+    fn the_windows_hear_at_once_that_the_app_was_locked_and_unlocked() {
+        use std::sync::Arc;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let mut backend = AppBackend::new();
+        backend
+            .dispatch(
+                "vault.open",
+                json!({ "path": tmp.path().to_string_lossy() }),
+            )
+            .unwrap();
+        backend
+            .dispatch("lock.configure", json!({ "newPassphrase": "źdźbło" }))
+            .unwrap();
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let tell = Arc::clone(&told);
+        backend.set_tell_windows(Box::new(move |event| tell.lock().unwrap().push(event)));
+        backend.drain_events();
+
+        backend.dispatch("lock.lock", json!({})).unwrap();
+        backend
+            .dispatch("lock.unlock", json!({ "passphrase": "źdźbło" }))
+            .unwrap();
+        assert_eq!(
+            *told.lock().unwrap(),
+            [
+                ShellEvent::LockChanged { locked: true },
+                ShellEvent::LockChanged { locked: false }
+            ]
+        );
+        assert!(backend.drain_events().is_empty(), "told once");
     }
 
     #[test]

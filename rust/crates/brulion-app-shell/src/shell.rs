@@ -2272,9 +2272,14 @@ impl AppShell {
 
     /// Dispatch a JSON-RPC request given a pre-parsed `serde_json::Value` payload.
     pub fn handle_rpc(&mut self, method: &str, params: JsonValue) -> Result<JsonValue, RpcError> {
+        let was_locked = self.security.is_locked();
         let result = self
             .dispatch_rpc(method, params)
             .map_err(|err| self.without_locked_text(err));
+        let locked = self.security.is_locked();
+        if locked != was_locked {
+            self.emit(ShellEvent::LockChanged { locked });
+        }
         self.follow_changed_agent_threads();
         // The request wrote a file in conflict, or a conflict copy: the list shown is another.
         if self.fs_tracker.take_watched_changed() {

@@ -29,6 +29,7 @@ import {
   type TaskItem,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { useAppLockActivity } from './useAppLockActivity';
 
 type TrayCaptureKind = 'task' | 'note';
 
@@ -790,6 +791,7 @@ export function TrayCalendarPreviewModal() {
 }
 
 export function TrayCalendarWindow() {
+  useAppLockActivity(true);
   return (
     <div
       className="window-root window-root--tray-calendar"

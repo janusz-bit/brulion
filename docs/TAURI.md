@@ -284,7 +284,7 @@ and the `brulion-android` plugin).
 
 * `brulion:event` — typed `brulion_app_shell::ShellEvent` push notifications tagged by `type`
   (`vault.changed`, `theme.changed`, `settings.changed`, `extensions.changed`, `encryption.locked`,
-  `sync.status`, `reminder.upcoming`, `agent.status`, `navigate`, `toast`); the frontend's
+  `lock.changed`, `sync.status`, `reminder.upcoming`, `agent.status`, `navigate`, `toast`); the frontend's
   `ShellEvent` type is generated from the Rust enum (see [The RPC contract](#the-rpc-contract)).
 * `brulion:sync-progress` — live file/byte synchronization progress `{ running, phase, done, total, path, bytesDone, changes, errors, elapsedMs }`.
 * `brulion://fs-events` — debounced (~300 ms) raw filesystem batches `{ root, events, rescan? }`.
@@ -524,6 +524,37 @@ whose time is over.
 * **What was sent to a chat is the chat's.** A passage the user gave to a chat ("Ask AI") is text of
   that chat, in its field or sent, and stays there when the note locks. One no chat has taken yet
   (`pendingAgentPrompt`) goes with the note.
+
+### App Lock in every window
+
+One lock is in front of the main window, a page's own, quick capture and the tray's calendar. Each is
+a page with a store of its own, so the shell tells them all: `AppShell::handle_rpc` emits
+`lock.changed` `{ locked }` when a request — of any window, or the shell's own — changed the lock,
+and the desktop passes it on at once (`AppBackend::dispatch`).
+
+* **A lock** is on the screen of every window with that event. Nothing behind it takes a key
+  (`LockScreenOverlay.tsx`), and a page's own window drops the note's name from its title, the
+  system's too.
+* **An unlock** in one window opens them all. Each asks `lock.status` first and catches up once
+  (`readAppLock` in `appStore.ts`): a window that was started locked loads the notebook, any other
+  saves what was being typed when the lock came and reads the notebook again. A page's window whose
+  note the lock kept from being read reads it then.
+* **What was being typed** when another window locked the app stays in its field: a field saves its
+  text when it is left, which the locked shell refuses, so the lock screen takes the focus without the
+  field hearing of it, and the field is told that it was left once the app is open (`withoutBlur`,
+  `tellLeft` in `LockScreenOverlay.tsx`). An encrypted note is the exception: its key and its text
+  leave every window with the lock (`encryption.locked` comes with `lock.changed`), and what was typed
+  into a block of it and not saved yet goes with them. The main window says so in a toast ("What is
+  typed is never dropped"); a page's own window has none. The Source editor's text waits, unseen, for
+  the note's unlock, as after any lock.
+* **Quick capture** made behind the lock is told so by the shell (`&locked=1` in its address,
+  `open_quick_capture_window`) and has no field before its lock screen, so that a PIN typed at once is
+  in no text. What is typed while the notebook loads, after the unlock too, is stored as the draft and
+  is in the field once that is there. An earlier draft stands before it, as before a text given with a
+  link; the window says so and offers to clear it.
+* **The idle time** counts a key or a click in any of these windows (`useAppLockActivity.ts`).
+* **The remote control** gives a script `state` without names and texts of notes, and refuses
+  everything else, also a request that was waiting when the lock came (docs/CLI.md "Remote control").
 
 ### Writing a whole note
 
@@ -904,8 +935,8 @@ notebook opens:
 3. Opening and indexing the notebook (`AppBackend::with_persisted_and_legacy`, the legacy Qt
    import when it is due) runs on the `brulion-startup` thread. The rest of the setup — managing
    every runtime state in the order it always had, the reminders, the webhook, MCP and hook
-   servers, the tray, the remote control and the deep links — follows on the main thread once the
-   notebook is open (`finish_setup`).
+   servers, the tray (its menu in the saved language), the remote control and the deep links —
+   follows on the main thread once the notebook is open (`finish_setup`).
 4. The startup gate (`src-tauri/src/startup.rs`) holds **every** IPC command that arrives before
    then: the app's invoke handler (`startup::gated_handler`) queues it and runs the queue in
    order on the main thread as the gate opens, so no command meets state that is not managed yet.
@@ -1229,8 +1260,12 @@ Each file starts the app with a new profile and notebook and stops it at its end
   note, added one and deleted one while the app was closed, exactly two notes are parsed and
   Search finds both.
 - `locked-start.test.mjs` — an app with a PIN (App Lock) that is started again shows its lock screen
-  in the language chosen before, and a script gets nothing but `state` and `quit`. The unlock itself
-  is tested in the browser edition (`tests/web/wasm-app.e2e.mjs`): no script can enter a PIN here.
+  in the language chosen before, and a script gets nothing but `quit` and a `state` without the open
+  note's name. On Linux quick capture is opened then, the PIN is typed into it with the keys of the X
+  display (no script can enter one), the main window opens with it, and what is typed next is in the
+  journal, the PIN not. A line typed in a note's own window when the main window locks the app is in
+  the note after the unlock. The unlock is tested in the browser edition too
+  (`tests/web/wasm-app.e2e.mjs`).
 - `damaged-store-files.test.mjs` — "Damaged files in `.brulion`" in the window: a cut-off file of
   habits is told in place of the figures and the list, N opens no form, "Spróbuj ponownie" says that
   the file still cannot be read, keeps the focus and leaves the file as it is, and shows the habits

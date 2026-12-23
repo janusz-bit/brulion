@@ -2,13 +2,20 @@ import { ChevronLeft, ChevronRight, CornerDownLeft } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Button, EmptyState, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import { desktopReturnToMain, isTauriRuntime, type PageDetail } from '@/rpc';
+import {
+  desktopReturnToMain,
+  diagLogEvent,
+  isTauriRuntime,
+  normalizeRpcError,
+  type PageDetail,
+} from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { PageView } from '@/views/PageView';
 import { ViewErrorBoundary } from './ErrorBoundary';
 import { LockScreenOverlay } from './LockScreenOverlay';
 import { OverlayErrorBoundary } from './OverlayErrorBoundary';
 import { WritingDialog } from './WritingDialog';
+import { useAppLockActivity } from './useAppLockActivity';
 import { useEncryptedNotesLock } from './useEncryptedNotesLock';
 
 export interface PageWindowShellProps {
@@ -22,6 +29,17 @@ async function closeCurrentOsWindow(): Promise<void> {
     await getCurrentWindow().close();
   } catch {
     window.close();
+  }
+}
+
+async function setCurrentOsWindowTitle(title: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    await getCurrentWindow().setTitle(title);
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    void diagLogEvent('app', 'warning', `the title of a note's window was not changed: ${reason}`);
   }
 }
 
@@ -55,9 +73,12 @@ export function PageWindowShell({ initialPageId }: PageWindowShellProps) {
   const currentPageId = history[historyIdx] ?? initialPageId;
 
   useEncryptedNotesLock();
+  useAppLockActivity(true);
 
+  // Nothing is read behind the lock. A note it kept from being read is read after the unlock.
+  const awaitsUnlock = isLocked && loading;
   useEffect(() => {
-    if (!ready || !client || !currentPageId) return;
+    if (!ready || !client || !currentPageId || awaitsUnlock) return;
     let cancelled = false;
     pendingNavIdRef.current = currentPageId;
     setLoading(true);
@@ -75,8 +96,9 @@ export function PageWindowShell({ initialPageId }: PageWindowShellProps) {
           setLoading(false);
         }
       })
-      .catch(() => {
-        if (!cancelled) {
+      .catch((err: unknown) => {
+        // (`lock.changed` is on its way: the note still loads.)
+        if (!cancelled && normalizeRpcError(err).code !== 'locked') {
           if (pendingNavIdRef.current === currentPageId) {
             pendingNavIdRef.current = null;
           }
@@ -88,7 +110,7 @@ export function PageWindowShell({ initialPageId }: PageWindowShellProps) {
     return () => {
       cancelled = true;
     };
-  }, [ready, client, currentPageId, openPage]);
+  }, [ready, client, currentPageId, openPage, awaitsUnlock]);
 
   // Keep synced with store edits to the open page
   useEffect(() => {
@@ -97,10 +119,16 @@ export function PageWindowShell({ initialPageId }: PageWindowShellProps) {
     }
   }, [activePage, currentPageId]);
 
+  // The system shows the title wherever it lists the windows: behind the lock it names no note.
+  const windowTitle = isLocked
+    ? t('appName')
+    : t('pageWindowTitle', { title: page?.title || t('untitledPage') });
+  // (Until the note is read, the system's title is the one the window was made with.)
+  const titleKnown = isLocked || page !== null;
   useEffect(() => {
-    const pageTitle = page?.title || t('untitledPage');
-    document.title = t('pageWindowTitle', { title: pageTitle });
-  }, [page?.title, t]);
+    document.title = windowTitle;
+    if (titleKnown) void setCurrentOsWindowTitle(windowTitle);
+  }, [windowTitle, titleKnown]);
 
   const canBack = historyIdx > 0;
   const canForward = historyIdx < history.length - 1;
@@ -131,6 +159,7 @@ export function PageWindowShell({ initialPageId }: PageWindowShellProps) {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (useAppStore.getState().lockStatus.locked) return;
       const mod = event.ctrlKey || event.metaKey;
       if (event.altKey && event.key === 'ArrowLeft') {
         event.preventDefault();

@@ -5539,14 +5539,15 @@ input[type='checkbox'].b-switch:focus-visible {
   inset: 0;
   z-index: var(--brulion-z-lock);
   display: flex;
-  align-items: center;
-  justify-content: center;
   padding: var(--brulion-space-6);
   background: var(--brulion-bg);
+  /* The quick capture window may be lower than the card. */
+  overflow: auto;
 }
 
 .lock-card {
   width: 100%;
+  margin: auto;
   max-width: 400px;
   display: flex;
   flex-direction: column;

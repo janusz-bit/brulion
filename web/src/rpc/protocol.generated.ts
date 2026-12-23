@@ -4170,6 +4170,10 @@ export type ShellEvent =
       timeOver?: boolean;
     }
   | {
+      type: 'lock.changed';
+      locked: boolean;
+    }
+  | {
       type: 'sync.status';
       status: SyncStatus;
     }

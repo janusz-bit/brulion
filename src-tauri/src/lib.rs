@@ -828,6 +828,7 @@ fn finish_setup<R: tauri::Runtime>(
     ipc_runtime: &ipc_server::IpcRuntime,
     remote_control: bool,
 ) {
+    let language = backend.settings_snapshot().language;
     let initial_vault =
         manage_runtime_state(app, backend, runtimes, reminders_store_dir, &mut timeline);
     let services_app = app.clone();
@@ -892,7 +893,7 @@ fn finish_setup<R: tauri::Runtime>(
         });
     after_ready.mark("background-threads");
 
-    tray::setup(app);
+    tray::setup(app, language);
     after_ready.mark("tray");
     platform_desktop::setup(app);
     after_ready.mark("platform");

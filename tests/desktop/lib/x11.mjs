@@ -13,8 +13,11 @@ const OPCODE_GET_IMAGE = 73;
 const OPCODE_QUERY_EXTENSION = 98;
 const XTEST_FAKE_INPUT = 2;
 
+const EVENT_KEY_PRESS = 2;
+const EVENT_KEY_RELEASE = 3;
 const EVENT_BUTTON_PRESS = 4;
 const EVENT_BUTTON_RELEASE = 5;
+const BUTTON_LEFT = 1;
 const BUTTON_WHEEL_DOWN = 5;
 
 const EVENT_MAP_NOTIFY = 19;
@@ -87,6 +90,16 @@ export function encodePng(width, height, rgba) {
     pngChunk('IEND', Buffer.alloc(0)),
   ]);
 }
+
+/** The codes of the keys the tests press, as every PC keyboard of the X server has them. */
+const KEY_CODES = {
+  ...Object.fromEntries([...'1234567890'].map((key, i) => [key, 10 + i])),
+  ...Object.fromEntries([...'qwertyuiop'].map((key, i) => [key, 24 + i])),
+  ...Object.fromEntries([...'asdfghjkl'].map((key, i) => [key, 38 + i])),
+  ...Object.fromEntries([...'zxcvbnm'].map((key, i) => [key, 52 + i])),
+  Enter: 36,
+  Control: 37,
+};
 
 /** Formats an RGB tuple as `#rrggbb`. */
 export function rgbToHex(r, g, b) {
@@ -463,11 +476,8 @@ export class X11Client {
     await this.queryPointer();
   }
 
-  /**
-   * Turns the mouse wheel down `clicks` notches where the pointer is, as a person's mouse would (the
-   * remote control's scrolling moves the content without it, and shows no overlay scrollbar).
-   */
-  async wheelDown(clicks) {
+  /** Plays input as the devices of a person would give it: `[event, detail]` pairs. */
+  async #fakeInput(events) {
     const name = Buffer.from('XTEST', 'ascii');
     const query = Buffer.alloc(8 + pad4(name.length));
     query[0] = OPCODE_QUERY_EXTENSION;
@@ -478,18 +488,56 @@ export class X11Client {
     if (reply[8] !== 1) {
       throw new Error('The display has no XTEST extension');
     }
-    for (let i = 0; i < clicks; i += 1) {
-      for (const event of [EVENT_BUTTON_PRESS, EVENT_BUTTON_RELEASE]) {
-        const req = Buffer.alloc(36);
-        req[0] = reply[9];
-        req[1] = XTEST_FAKE_INPUT;
-        req.writeUInt16LE(9, 2);
-        req[4] = event;
-        req[5] = BUTTON_WHEEL_DOWN;
-        await this.#send(req, false);
-      }
+    for (const [event, detail] of events) {
+      const req = Buffer.alloc(36);
+      req[0] = reply[9];
+      req[1] = XTEST_FAKE_INPUT;
+      req.writeUInt16LE(9, 2);
+      req[4] = event;
+      req[5] = detail;
+      await this.#send(req, false);
     }
     await this.queryPointer();
+  }
+
+  /**
+   * Turns the mouse wheel down `clicks` notches where the pointer is, as a person's mouse would (the
+   * remote control's scrolling moves the content without it, and shows no overlay scrollbar).
+   */
+  wheelDown(clicks) {
+    const notch = [
+      [EVENT_BUTTON_PRESS, BUTTON_WHEEL_DOWN],
+      [EVENT_BUTTON_RELEASE, BUTTON_WHEEL_DOWN],
+    ];
+    return this.#fakeInput(Array.from({ length: clicks }, () => notch).flat());
+  }
+
+  /** Clicks where the pointer is. */
+  click() {
+    return this.#fakeInput([
+      [EVENT_BUTTON_PRESS, BUTTON_LEFT],
+      [EVENT_BUTTON_RELEASE, BUTTON_LEFT],
+    ]);
+  }
+
+  /**
+   * Presses `keys` (`KEY_CODES`) one after another, or a chord like `Control+Enter`, in the window
+   * under the pointer: the display has no window manager to give the keyboard to another. (The
+   * remote control types in the main window alone, and not while the app is locked.)
+   */
+  pressKeys(...keys) {
+    return this.#fakeInput(
+      keys.flatMap((key) => {
+        const codes = key.split('+').map((part) => KEY_CODES[part]);
+        if (codes.includes(undefined)) {
+          throw new Error(`no code for the key ${key}`);
+        }
+        return [
+          ...codes.map((code) => [EVENT_KEY_PRESS, code]),
+          ...codes.toReversed().map((code) => [EVENT_KEY_RELEASE, code]),
+        ];
+      }),
+    );
   }
 
   /** Captures a rectangle from the root framebuffer (what is actually visible on screen). */
