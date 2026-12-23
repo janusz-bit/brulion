@@ -729,3 +729,91 @@ fn drawing_save_read_list_import_excalidraw_and_reject_path_traversal() {
             .is_err()
     );
 }
+
+/// What the line-wise Vim keys do to the lines the outliner feeds the engine (one per block): the
+/// outliner turns each change of the lines into block commands (`BlockOutliner`'s Vim handler,
+/// `vimLineDiff.ts`), so the shape of these answers is a contract.
+#[test]
+fn vim_feed_line_keys_change_the_lines_as_the_outliner_expects() {
+    fn press(shell: &mut AppShell, from: &VimFeedResult, key: &str) -> VimFeedResult {
+        rpc(
+            shell,
+            "vim.feed",
+            json!({
+                "text": from.text,
+                "line": from.line,
+                "column": from.column,
+                "mode": from.mode,
+                "key": key,
+            }),
+        )
+    }
+    fn keys(
+        shell: &mut AppShell,
+        text: &str,
+        line: usize,
+        column: usize,
+        seq: &[&str],
+    ) -> VimFeedResult {
+        let _: VimResetResult = rpc(shell, "vim.reset", json!({}));
+        let mut at: VimFeedResult = rpc(
+            shell,
+            "vim.feed",
+            json!({ "text": text, "line": line, "column": column, "key": "Escape" }),
+        );
+        for key in seq {
+            at = press(shell, &at, key);
+        }
+        at
+    }
+    let (mut shell, _fs) = make_shell();
+    let abc = "Wiersz A\nWiersz B\nWiersz C";
+
+    // `o` opens an empty line below and goes to Insert; `O` opens one above.
+    let o = keys(&mut shell, abc, 1, 0, &["o"]);
+    assert_eq!(
+        (o.text.as_str(), o.line, o.mode.as_str()),
+        ("Wiersz A\nWiersz B\n\nWiersz C", 2, "insert")
+    );
+    let big_o = keys(&mut shell, abc, 0, 0, &["O"]);
+    assert_eq!(
+        (big_o.text.as_str(), big_o.line, big_o.mode.as_str()),
+        ("\nWiersz A\nWiersz B\nWiersz C", 0, "insert")
+    );
+
+    // `yy` then `p` puts a copy of the line below the cursor; the cursor goes to the copy.
+    let p = keys(&mut shell, abc, 0, 0, &["y", "y", "p"]);
+    assert_eq!(
+        (p.text.as_str(), p.line),
+        ("Wiersz A\nWiersz A\nWiersz B\nWiersz C", 1)
+    );
+
+    // `dd` takes the line out and the cursor stays on the line that took its place; on the last
+    // line it moves up. `2dd` takes two.
+    let dd = keys(&mut shell, abc, 0, 0, &["d", "d"]);
+    assert_eq!((dd.text.as_str(), dd.line), ("Wiersz B\nWiersz C", 0));
+    let last = keys(&mut shell, abc, 2, 0, &["d", "d"]);
+    assert_eq!((last.text.as_str(), last.line), ("Wiersz A\nWiersz B", 1));
+    let two = keys(&mut shell, abc, 1, 0, &["2", "d", "d"]);
+    assert_eq!((two.text.as_str(), two.line), ("Wiersz A", 0));
+    let only = keys(&mut shell, "Jedyny", 0, 0, &["d", "d"]);
+    assert_eq!(only.text, "");
+
+    // `cc` and `S` empty the line and keep it.
+    let cc = keys(&mut shell, abc, 1, 0, &["c", "c"]);
+    assert_eq!(
+        (cc.text.as_str(), cc.mode.as_str()),
+        ("Wiersz A\n\nWiersz C", "insert")
+    );
+
+    // `J` joins the next line into this one.
+    let j = keys(&mut shell, abc, 0, 0, &["J"]);
+    assert_eq!(j.text, "Wiersz A Wiersz B\nWiersz C");
+
+    // `3o` opens one line (Vim repeats the typed text when Insert ends).
+    let three = keys(&mut shell, abc, 0, 0, &["3", "o"]);
+    assert_eq!(
+        (three.text.as_str(), three.line, three.mode.as_str()),
+        ("Wiersz A\n\nWiersz B\nWiersz C", 1, "insert")
+    );
+}

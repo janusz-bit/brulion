@@ -27,6 +27,7 @@ import type {
   DiffLineDto,
   DrawingSceneDto,
   DrawingSummaryDto,
+  BlockPaste,
   EditorBlock,
   ExtensionSummary,
   FlashcardItem,
@@ -1572,6 +1573,12 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
   const mockExtApprovals = new Map<string, { hash: string; source: string }>();
   const mockExtSettings = new Map<string, Record<string, unknown>>();
   let mockQuestionSerial = 1;
+  /** What the menu item of an extension waits to hear, as the shell's `ext_waiting_command`. */
+  let mockQuestion:
+    | { serial: number; asks: 'habit' }
+    | { serial: number; asks: 'exercise' }
+    | { serial: number; asks: 'set'; exercise: string }
+    | null = null;
   const mockUserMacros: Array<{
     id: string;
     name: string;
@@ -5510,6 +5517,73 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           const isUndoable = cmd.type !== 'toggleBlockFold' && cmd.type !== 'setMode';
           let mutated = false;
 
+          // Mock only: the common shapes of Rust's `PasteMarkdown` (`editor.rs`). Lines of the
+          // Markdown are blocks ("- " / "  - " list markers dropped, relative depth kept); one
+          // line goes in as text (behind other text a plain paste keeps its dash); the first
+          // joins the text before the caret, the text after it goes to the end of the last.
+          const pasteIntoBlock = (
+            idx: number,
+            textNow: string,
+            fromAt: number,
+            toAt: number,
+            markdown: string,
+            plain: boolean,
+          ) => {
+            const anchor = blocks[idx]!;
+            const from = Math.max(0, Math.min(textNow.length, fromAt));
+            const to = Math.max(from, Math.min(textNow.length, toAt));
+            const marker = /^(\s*)(?:[-*+]|\d{1,9}[.)])\s+(.*)$/;
+            // As the shell reads it: blank lines part paragraphs; lines with list markers are
+            // items; lines with none, with no blank line between them, are one text block.
+            const items: Array<{ depth: number; text: string; marked: boolean }> = [];
+            for (const chunk of markdown.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split(/\n[ \t]*\n/)) {
+              const lines = chunk.split('\n').filter((line) => line.trim().length > 0);
+              if (lines.length === 0) continue;
+              if (!lines.some((line) => marker.test(line))) {
+                items.push({ depth: 0, text: lines.join('\n'), marked: false });
+                continue;
+              }
+              for (const line of lines) {
+                const m = marker.exec(line);
+                items.push(
+                  m
+                    ? { depth: Math.floor(m[1]!.replace(/\t/g, '  ').length / 2), text: m[2]!, marked: true }
+                    : { depth: 0, text: line, marked: false },
+                );
+              }
+            }
+            const before = textNow.slice(0, from);
+            const after = textNow.slice(to);
+            if (items.length <= 1) {
+              const one = items[0];
+              const inserted = one ? (plain && one.marked && from > 0 ? markdown : one.text) : '';
+              blocks[idx] = { ...anchor, text: `${before}${inserted}${after}` };
+              pasteFocus = { blockId: anchor.id, offset: before.length + inserted.length };
+            } else {
+              blocks[idx] = { ...anchor, text: `${before}${items[0]!.text}` };
+              let at = idx;
+              for (const item of items.slice(1)) {
+                at += 1;
+                blocks.splice(at, 0, {
+                  id: nextId('blk'),
+                  indent: Math.min(6, anchor.indent + item.depth - items[0]!.depth),
+                  text: item.text,
+                  isTask: false,
+                  done: false,
+                });
+              }
+              const last = blocks[at]!;
+              pasteFocus = { blockId: last.id, offset: last.text.length };
+              blocks[at] = { ...last, text: `${last.text}${after}` };
+            }
+          };
+
+          const focusNewBlock = (idx: number, paste?: BlockPaste) => {
+            const { id, text: own } = blocks[idx]!;
+            pasteFocus = { blockId: id, offset: own.length };
+            if (paste) pasteIntoBlock(idx, own, paste.at, paste.at, paste.markdown, paste.plain === true);
+          };
+
           switch (cmd.type) {
             case 'appendBlock': {
               // As the shell: an empty text appends an empty block (a rich-text paste into the
@@ -5525,6 +5599,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
                   done: false,
                   ticks: [{ kind: 'edit', label: 'edytujesz', description: 'Editing this block' }],
                 });
+                focusNewBlock(blocks.length - 1, cmd.paste);
                 mutated = true;
               }
               break;
@@ -5571,6 +5646,22 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
                 isTask: cmd.isTask ?? false,
                 done: false,
               });
+              focusNewBlock(insertAt, cmd.paste);
+              mutated = true;
+              break;
+            }
+            case 'insertBlockBefore': {
+              const idx = blocks.findIndex((b) => b.id === cmd.beforeBlockId);
+              if (idx < 0) throw new Error(`Block not found: ${cmd.beforeBlockId}`);
+              pushUndoSnapshot(page);
+              blocks.splice(idx, 0, {
+                id: nextId('blk'),
+                indent: Math.max(0, Math.min(6, cmd.indent ?? blocks[idx]!.indent)),
+                text: cmd.text ?? '',
+                isTask: cmd.isTask ?? false,
+                done: false,
+              });
+              focusNewBlock(idx);
               mutated = true;
               break;
             }
@@ -5894,49 +5985,10 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               break;
             }
             case 'pasteMarkdown': {
-              // Mock only: the common shapes of Rust's `PasteMarkdown` (`editor.rs`). Lines of
-              // the Markdown are blocks ("- " / "  - " list markers dropped, relative depth
-              // kept); one line goes in as text; the first joins the text before the caret, the
-              // text after it goes to the end of the last.
               const idx = blocks.findIndex((b) => b.id === cmd.blockId);
               if (idx < 0) throw new Error(`Block not found: ${cmd.blockId}`);
               pushUndoSnapshot(page);
-              const anchor = blocks[idx]!;
-              const from = Math.max(0, Math.min(cmd.text.length, cmd.from));
-              const to = Math.max(from, Math.min(cmd.text.length, cmd.to));
-              const items = cmd.markdown
-                .replace(/\r\n?/g, '\n')
-                .split('\n')
-                .filter((line) => line.trim().length > 0)
-                .map((line) => {
-                  const m = /^(\s*)(?:[-*+]|\d{1,9}[.)])\s+(.*)$/.exec(line);
-                  return m
-                    ? { depth: Math.floor(m[1]!.replace(/\t/g, '  ').length / 2), text: m[2]! }
-                    : { depth: 0, text: line };
-                });
-              const before = cmd.text.slice(0, from);
-              const after = cmd.text.slice(to);
-              if (items.length <= 1) {
-                const inserted = items[0]?.text ?? '';
-                blocks[idx] = { ...anchor, text: `${before}${inserted}${after}` };
-                pasteFocus = { blockId: anchor.id, offset: before.length + inserted.length };
-              } else {
-                blocks[idx] = { ...anchor, text: `${before}${items[0]!.text}` };
-                let at = idx;
-                for (const item of items.slice(1)) {
-                  at += 1;
-                  blocks.splice(at, 0, {
-                    id: nextId('blk'),
-                    indent: Math.min(6, anchor.indent + item.depth - items[0]!.depth),
-                    text: item.text,
-                    isTask: false,
-                    done: false,
-                  });
-                }
-                const last = blocks[at]!;
-                pasteFocus = { blockId: last.id, offset: last.text.length };
-                blocks[at] = { ...last, text: `${last.text}${after}` };
-              }
+              pasteIntoBlock(idx, cmd.text, cmd.from, cmd.to, cmd.markdown, cmd.plain === true);
               mutated = true;
               break;
             }
@@ -6100,18 +6152,44 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       case 'search.query': {
         const p = params as RpcParams<'search.query'>;
         const trimmed = p.query.trim();
-        const norm = normalizeForMatch(trimmed);
+        const rawTokens = trimmed.split(/\s+/).filter(Boolean);
+        const compiledRegexes: RegExp[] = [];
+        const plainTerms: string[] = [];
+        const compileMockRegex = (pattern: string) => {
+          try {
+            return new RegExp(pattern, p.caseSensitive ? 'u' : 'iu');
+          } catch (err) {
+            const detail = err instanceof Error ? err.message : String(err);
+            throw new RpcCallError(`Invalid regular expression: ${detail}`, 'invalid_params');
+          }
+        };
+        for (const tok of rawTokens) {
+          const body = tok.startsWith('-') && tok.length > 1 ? tok.slice(1) : tok;
+          if (body.length >= 3 && body.startsWith('/') && body.endsWith('/')) {
+            compiledRegexes.push(compileMockRegex(body.slice(1, -1)));
+          } else if (p.regex) {
+            compiledRegexes.push(compileMockRegex(body));
+          } else {
+            const folded = normalizeForMatch(tok);
+            if (folded) plainTerms.push(folded);
+          }
+        }
         const results: SearchResult[] = [];
-        const terms = norm.split(/\s+/).filter(Boolean);
+        const hasConditions = compiledRegexes.length > 0 || plainTerms.length > 0;
 
         for (const page of pages.values()) {
-          const matchingBlocks = page.blocks.filter((b) => {
-            if (terms.length === 0) return false;
-            const hay = normalizeForMatch(`${page.title} ${b.text} ${(b.tags ?? []).join(' ')}`);
-            return terms.every((term) => hay.includes(term));
-          });
-          const titleMatches =
-            terms.length > 0 && terms.every((term) => normalizeForMatch(page.title).includes(term));
+          const matchesText = (rawText: string) => {
+            if (!hasConditions) return false;
+            const hay = p.caseSensitive ? rawText : normalizeForMatch(rawText);
+            return (
+              plainTerms.every((term) => hay.includes(term)) &&
+              compiledRegexes.every((re) => re.test(rawText))
+            );
+          };
+          const matchingBlocks = page.blocks.filter((b) =>
+            matchesText(`${page.title} ${b.text} ${(b.tags ?? []).join(' ')}`),
+          );
+          const titleMatches = matchesText(page.title);
           if (titleMatches || matchingBlocks.length > 0) {
             const first = matchingBlocks[0] ?? page.blocks[0];
             results.push({
@@ -6121,7 +6199,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               folderName: page.folderName,
               kind: page.folderId === 'folder-journals' ? 'journal' : first?.isTask ? 'task' : 'page',
               snippet: first?.text || page.title,
-              matchedTerms: trimmed.split(/\s+/).filter(Boolean),
+              matchedTerms: rawTokens,
               tags: page.tags,
               extraMatches: Math.max(0, matchingBlocks.length - 1),
             });
@@ -8672,11 +8750,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       case 'drawing.read': {
         const p = params as RpcParams<'drawing.read'>;
         if (p.path.includes('..') || p.path.startsWith('/')) {
-          throw new Error(`Invalid path: ${p.path}`);
+          throw new RpcCallError(`Invalid path: ${p.path}`, 'invalid_params');
         }
         const scene = mockDrawings.get(p.path);
         if (!scene) {
-          throw new Error(`Drawing not found: ${p.path}`);
+          throw new RpcCallError(`Drawing not found: ${p.path}`, 'not_found');
         }
         return reply<'drawing.read'>(cloneDrawingScene(scene));
       }
@@ -8687,7 +8765,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         let targetPath: string;
         if (rawPath) {
           if (rawPath.includes('..') || rawPath.startsWith('/') || !rawPath.startsWith('assets/')) {
-            throw new Error(`Invalid drawing path: ${rawPath}`);
+            throw new RpcCallError(`Invalid drawing path: ${rawPath}`, 'invalid_params');
           }
           targetPath = rawPath.endsWith('.svg') ? rawPath : `${rawPath}.svg`;
         } else {
@@ -8728,11 +8806,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       case 'drawing.importExcalidraw': {
         const p = params as RpcParams<'drawing.importExcalidraw'>;
         if (p.sourcePath.includes('..') || p.sourcePath.startsWith('/')) {
-          throw new Error(`Invalid path: ${p.sourcePath}`);
+          throw new RpcCallError(`Invalid path: ${p.sourcePath}`, 'invalid_params');
         }
         const src = mockDrawings.get(p.sourcePath);
         if (!src) {
-          throw new Error(`Excalidraw file not found: ${p.sourcePath}`);
+          throw new RpcCallError(`Excalidraw file not found: ${p.sourcePath}`, 'not_found');
         }
         const baseName =
           p.targetName?.trim() ||
@@ -8741,7 +8819,10 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             '',
           );
         const slug = baseName.replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'imported';
-        const targetPath = `assets/${slug}.svg`;
+        let targetPath = `assets/${slug}.svg`;
+        for (let n = 2; mockDrawings.has(targetPath); n += 1) {
+          targetPath = `assets/${slug} ${n}.svg`;
+        }
         mockDrawings.set(targetPath, {
           ...cloneDrawingScene(src),
           path: targetPath,
@@ -9538,6 +9619,12 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           (e) => e.name.toLowerCase() === p.exercise.trim().toLowerCase(),
         );
         const addedVol = (p.weight ?? 0) * (p.reps ?? 8) * setsN;
+        if (existingEx && !existingEx.done && (p.done ?? true)) {
+          // The first set done of a planned exercise: nobody did the sets it planned.
+          workout.totalSets -= existingEx.sets.length;
+          workout.totalVolume -= existingEx.volume;
+          Object.assign(existingEx, { done: true, sets: [], volume: 0 });
+        }
         if (existingEx) {
           existingEx.sets = [...existingEx.sets, ...newSets];
           existingEx.volume += addedVol;
@@ -10689,7 +10776,12 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             }
           });
         }
-        return reply<'tags.blocks'>({ items: items.slice(0, p.limit ?? 50) });
+        const offset = Math.max(0, p.offset ?? 0);
+        const limit = p.limit ?? 50;
+        return reply<'tags.blocks'>({
+          items: items.slice(offset, offset + limit),
+          total: items.length,
+        });
       }
 
       case 'search.savedList': {
@@ -11348,12 +11440,8 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           return found ? found.enabled : true;
         };
         const all = [
-          { extension: 'silownia', extensionTitle: 'Gym', id: 'quick-log-set', slot: 'sidebar' as const, label: 'Log workout set', icon: 'dumbbell', title: 'Gym' },
-          { extension: 'silownia', extensionTitle: 'Gym', id: 'insert-workout-set', slot: 'mobileBar' as const, label: 'Set', icon: 'dumbbell', title: 'Gym' },
-          { extension: 'nawyki', extensionTitle: 'Habits', id: 'quick-checkin', slot: 'pageMenu' as const, label: 'Check in habit', icon: 'flame', title: 'Habits' },
-          { extension: 'fiszki', extensionTitle: 'Flashcards', id: 'make-flashcard', slot: 'blockMenu' as const, label: 'Make flashcard', icon: 'layers', title: 'Flashcards' },
-          { extension: 'fiszki', extensionTitle: 'Flashcards', id: 'insert-cloze', slot: 'mobileBar' as const, label: 'Cloze', icon: 'layers', title: 'Flashcards' },
-          { extension: 'asystent', extensionTitle: 'Assistant', id: 'summarize-page', slot: 'pageMenu' as const, label: 'Summarize page', icon: 'sparkles', title: 'Assistant' },
+          { extension: 'silownia', extensionTitle: 'Gym', id: 'quick-log-set', slot: 'sidebar' as const, label: 'Log workout set', icon: 'dumbbell', title: 'Gym', actionKind: 'app', target: 'quick-log-set' },
+          { extension: 'nawyki', extensionTitle: 'Habits', id: 'quick-checkin', slot: 'pageMenu' as const, label: 'Check in habit', icon: 'flame', title: 'Habits', actionKind: 'command', target: 'tick' },
         ].filter((item) => isMockEnabled(item.extension));
         const items = p.slot ? all.filter((i) => i.slot === p.slot) : all;
         return reply<'extensions.contributions'>({ revision: mockQuestionSerial, items });
@@ -11390,76 +11478,82 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             message: `Extension ${foundExt.name} is disabled.`,
           });
         }
+        const item = `${targetCanonical}/${p.id}`;
+        if (item !== 'silownia/quick-log-set' && item !== 'nawyki/quick-checkin') {
+          throw new Error(`There is no command “${item}”.`);
+        }
+        const gym = targetCanonical === 'silownia';
+        const names = gym
+          ? mockGymWorkouts.toReversed().flatMap((w) => w.exercises.map((e) => e.name))
+          : habits.map((h) => h.name);
         mockQuestionSerial += 1;
-        if (p.id === 'quick-log-set') {
-          return reply<'extensions.activateContribution'>({
-            ok: true,
-            message: 'Opened workout set form',
-            question: {
-              serial: mockQuestionSerial,
-              extensionId: 'silownia',
-              extensionTitle: 'Gym',
-              kind: 'form',
-              title: 'Log workout set',
-              details: '',
-              placeholder: '',
-              options: [],
-              fields: [
-                { key: 'exercise', kind: 'text', label: 'Exercise', placeholder: 'Squat', unit: '', textValue: '', numberValue: 0, step: 1 },
-                { key: 'weight', kind: 'number', label: 'Weight', placeholder: '', unit: 'kg', textValue: '', numberValue: 60, step: 2.5, min: 0, max: 500 },
-                { key: 'reps', kind: 'number', label: 'Reps', placeholder: '', unit: '×', textValue: '', numberValue: 8, step: 1, min: 1, max: 100 },
-              ],
-            },
-          });
-        }
-        if (p.id === 'quick-checkin') {
-          return reply<'extensions.activateContribution'>({
-            ok: true,
-            message: 'Choose habit',
-            question: {
-              serial: mockQuestionSerial,
-              extensionId: 'nawyki',
-              extensionTitle: 'Habits',
-              kind: 'choose',
-              title: 'Choose a habit to check in',
-              details: p.pagePath ?? '',
-              placeholder: '',
-              options: ['Water / Hydration', 'Reading 20 min', 'Walk 8000 steps'],
-              fields: [],
-            },
-          });
-        }
-        if (p.id === 'make-flashcard') {
-          return reply<'extensions.activateContribution'>({
-            ok: true,
-            message: 'Ask flashcard prompt',
-            question: {
-              serial: mockQuestionSerial,
-              extensionId: 'fiszki',
-              extensionTitle: 'Flashcards',
-              kind: 'ask',
-              title: 'Front of flashcard',
-              details: p.pagePath ?? '',
-              placeholder: 'Question :: Answer',
-              options: [],
-              fields: [],
-            },
-          });
-        }
-        if (p.id === 'insert-cloze') {
-          return reply<'extensions.activateContribution'>({ ok: true, message: 'Inserted cloze', insertText: '==cloze==' });
-        }
-        if (p.id === 'insert-workout-set') {
-          return reply<'extensions.activateContribution'>({ ok: true, message: 'Inserted set', insertText: '60 kg × 8' });
-        }
-        return reply<'extensions.activateContribution'>({ ok: true, message: `Activated ${p.extension}/${p.id}` });
+        mockQuestion = { serial: mockQuestionSerial, asks: gym ? 'exercise' : 'habit' };
+        return reply<'extensions.activateContribution'>({
+          ok: true,
+          message: '',
+          question: {
+            serial: mockQuestionSerial,
+            extensionId: targetCanonical,
+            extensionTitle: gym ? 'Gym' : 'Habits',
+            kind: 'choose',
+            title: gym ? 'Choose an exercise' : 'Choose a habit',
+            details: '',
+            placeholder: '',
+            options: [...new Set(names)],
+            fields: [],
+          },
+        });
       }
 
       case 'extensions.answerQuestion': {
         const p = params as RpcParams<'extensions.answerQuestion'>;
+        const asked = mockQuestion;
+        if (!asked || asked.serial !== p.serial) {
+          throw new Error('This question is no longer waiting for an answer. Nothing was saved.');
+        }
+        mockQuestion = null;
+        if (p.cancelled) return reply<'extensions.answerQuestion'>({ ok: true, message: '' });
+        if (asked.asks === 'habit') {
+          const habit = habits.find((h) => h.name === p.choice);
+          if (!habit) throw new Error('No habit was chosen. Nothing was saved.');
+          if (!habit.completedToday) await call('habits.toggle', { habitId: habit.id });
+          return reply<'extensions.answerQuestion'>({ ok: true, message: `Done: ${habit.name}` });
+        }
+        if (asked.asks === 'exercise') {
+          const exercise = p.choice ?? '';
+          const last = mockGymWorkouts
+            .flatMap((w) => w.exercises)
+            .findLast((e) => e.name === exercise);
+          if (!last) throw new Error('No exercise was chosen. Nothing was saved.');
+          mockQuestionSerial += 1;
+          mockQuestion = { serial: mockQuestionSerial, asks: 'set', exercise };
+          const number = { kind: 'number' as const, placeholder: '', textValue: '', max: 1000 };
+          return reply<'extensions.answerQuestion'>({
+            ok: true,
+            message: '',
+            nextQuestion: {
+              serial: mockQuestionSerial,
+              extensionId: 'silownia',
+              extensionTitle: 'Gym',
+              kind: 'form',
+              title: `New set: ${exercise}`,
+              details: '',
+              placeholder: '',
+              options: [],
+              fields: [
+                { ...number, key: 'weight', label: 'Weight', unit: mockGymUnit(), numberValue: last.lastWeight ?? 0, step: 2.5, min: 0 },
+                { ...number, key: 'reps', label: 'Reps', unit: '', numberValue: last.lastReps ?? 8, step: 1, min: 1 },
+              ],
+            },
+          });
+        }
+        const weight = Number(p.formValues?.weight);
+        const reps = Number(p.formValues?.reps);
+        if (!(weight >= 0 && reps >= 1)) throw new Error('Nothing was saved.');
+        await call('gym.logSet', { exercise: asked.exercise, weight, reps });
         return reply<'extensions.answerQuestion'>({
           ok: true,
-          message: p.cancelled ? 'Cancelled' : p.choice ? `Selected ${p.choice}` : p.text ? `Saved: ${p.text}` : 'Submitted',
+          message: `Set logged: ${asked.exercise} ${weight} ${mockGymUnit()} × ${reps}`,
         });
       }
 

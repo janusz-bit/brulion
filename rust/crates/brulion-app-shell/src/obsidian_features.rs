@@ -3035,13 +3035,27 @@ fn contains_match(haystack: &str, needle: &str, case_sensitive: bool) -> bool {
     }
 }
 
-fn regex_match(haystack: &str, pattern: &str, case_sensitive: bool) -> bool {
-    RegexBuilder::new(pattern)
-        .case_insensitive(!case_sensitive)
-        .build()
-        .ok()
-        .and_then(|re| re.is_match(haystack).ok())
-        .unwrap_or(false)
+fn compile_search_regexes(
+    branches: &[Vec<SearchAtom>],
+    case_sensitive: bool,
+) -> Result<HashMap<String, fancy_regex::Regex>, RpcError> {
+    let mut compiled = HashMap::new();
+    for atoms in branches {
+        for atom in atoms {
+            if let SearchTerm::Regex(pat) = &atom.term
+                && !compiled.contains_key(pat)
+            {
+                let re = RegexBuilder::new(pat)
+                    .case_insensitive(!case_sensitive)
+                    .build()
+                    .map_err(|err| {
+                        RpcError::invalid_params(format!("Invalid regular expression: {err}"))
+                    })?;
+                compiled.insert(pat.clone(), re);
+            }
+        }
+    }
+    Ok(compiled)
 }
 
 fn explain_branches(branches: &[Vec<SearchAtom>], case_sensitive: bool) -> String {
@@ -3288,16 +3302,16 @@ pub fn run_obsidian_search(
     index: &VaultIndex,
     params: &SearchQueryParams,
     language: UiLanguage,
-) -> SearchQueryResult {
+) -> Result<SearchQueryResult, RpcError> {
     let trimmed = params.query.trim();
     if trimmed.is_empty() {
-        return SearchQueryResult {
+        return Ok(SearchQueryResult {
             query: params.query.clone(),
             total: 0,
             results: Vec::new(),
             explain: None,
             attachments_pending: None,
-        };
+        });
     }
 
     let case_sensitive = params.case_sensitive.unwrap_or(false);
@@ -3308,6 +3322,11 @@ pub fn run_obsidian_search(
 
     let use_operator_engine =
         case_sensitive || force_regex || has_obsidian_search_operators(trimmed);
+    let compiled_regexes = if use_operator_engine {
+        compile_search_regexes(&branches, case_sensitive)?
+    } else {
+        HashMap::new()
+    };
 
     let config = vault.config().clone();
     let mut results: Vec<(SearchResult, i64)> = Vec::new();
@@ -3492,9 +3511,10 @@ pub fn run_obsidian_search(
                             found_any || contains_match(&title, t, case_sensitive)
                         }
                         SearchTerm::Regex(pat) => {
+                            let re = compiled_regexes.get(pat);
                             let mut found_any = false;
                             for (li, l) in lines_vec.iter().enumerate() {
-                                if regex_match(l, pat, case_sensitive) {
+                                if re.is_some_and(|r| r.is_match(l).unwrap_or(false)) {
                                     if !atom.negated {
                                         if branch_line.is_none() {
                                             branch_line = Some(li);
@@ -3504,7 +3524,8 @@ pub fn run_obsidian_search(
                                     found_any = true;
                                 }
                             }
-                            found_any || regex_match(&content, pat, case_sensitive)
+                            found_any
+                                || re.is_some_and(|r| r.is_match(content.as_ref()).unwrap_or(false))
                         }
                         SearchTerm::Line(expr) => {
                             let parts: Vec<&str> = expr.split_whitespace().collect();
@@ -3722,13 +3743,13 @@ pub fn run_obsidian_search(
 
     let total = results.len();
     results.truncate(limit);
-    SearchQueryResult {
+    Ok(SearchQueryResult {
         query: params.query.clone(),
         total,
         results: results.into_iter().map(|(r, _)| r).collect(),
         explain,
         attachments_pending: None,
-    }
+    })
 }
 
 /// The most notes looked at when an `in:` filter lets only pages or only journals through (the
@@ -3756,13 +3777,13 @@ pub fn run_notebook_search(
     open_attachments: impl FnOnce(&Vault) -> AttachmentTextSearch,
     params: &SearchQueryParams,
     language: UiLanguage,
-) -> SearchQueryResult {
+) -> Result<SearchQueryResult, RpcError> {
     let filters = parse_search_filters(&params.query);
     let limit = params.limit.unwrap_or(50).max(1);
     let note_scopes = filters.scopes & NOTE_SCOPES;
 
     let mut result = if !filters.filtered {
-        run_obsidian_search(vault, index, params, language)
+        run_obsidian_search(vault, index, params, language)?
     } else if note_scopes == 0 {
         SearchQueryResult {
             query: params.query.clone(),
@@ -3782,7 +3803,7 @@ pub fn run_notebook_search(
             },
             ..params.clone()
         };
-        let mut found = run_obsidian_search(vault, index, &note_params, language);
+        let mut found = run_obsidian_search(vault, index, &note_params, language)?;
         found.query = params.query.clone();
         if only_one_kind {
             let journals = note_scopes & SCOPE_JOURNALS != 0;
@@ -3801,7 +3822,7 @@ pub fn run_notebook_search(
         && !params.regex.unwrap_or(false)
         && !has_obsidian_search_operators(text);
     if attachment_scopes == 0 || !words_only || text.is_empty() {
-        return result;
+        return Ok(result);
     }
 
     let search = attachments.get_or_insert_with(|| open_attachments(vault));
@@ -3826,7 +3847,7 @@ pub fn run_notebook_search(
     result.total += found;
     result.attachments_pending = (pending > 0).then_some(pending);
     if found == 0 {
-        return result;
+        return Ok(result);
     }
 
     // The notes came sorted; with the attachments among them the order is made again.
@@ -3847,7 +3868,7 @@ pub fn run_notebook_search(
         }
         _ => {}
     }
-    result
+    Ok(result)
 }
 
 // ---- Format Converter (`format.convert`) --------------------------------------------------------

@@ -585,7 +585,8 @@ for features that otherwise use native Tauri commands:
   [docs/WASM-PLUGINS.md](WASM-PLUGINS.md)). The built-ins' commands run the same way. A command
   that asks (`ask`, `choose`, `form`) comes back with its `question`; `extensions.answerQuestion`
   runs it again with the answers so far, and only a command that has ended writes into the
-  notebook (`rust/crates/brulion-app-shell/src/ext_command.rs`). Luau of the notebook does not run
+  notebook (`rust/crates/brulion-app-shell/src/ext_command.rs`). An answer to a question that no
+  command waits on is an error. Luau of the notebook does not run
   here: such an extension offers no commands or views, its row and its approval dialog say so, and
   `brulion.ai` of a plugin is an error, since the browser edition asks no model for extensions.
 

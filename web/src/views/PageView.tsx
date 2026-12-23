@@ -81,6 +81,7 @@ import { isFlashcardDeckPage, ReadOnlyTaskChips, taskDisplayText } from '@/shell
 import { BlockOutliner, type BlockOutlinerImageHandle } from '@/shell/BlockOutliner';
 import { FLUSH_ACTIVE_EDIT_EVENT, type FlushActiveEditDetail } from '@/shell/draftFlush';
 import { FindBar } from '@/shell/FindBar';
+import { focusIfAllowed } from '@/shell/focusGuard';
 import { foldText } from '@/shell/fuzzy';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import {
@@ -149,6 +150,7 @@ import { SlidesModal } from '@/shell/SlidesModal';
 import { useTypedField, type Typed } from '@/shell/typedField';
 import { countFullDocumentWords } from '@/shell/StatusBar';
 import { TableEditorModal } from '@/shell/TableEditorModal';
+import { useViewport } from '@/shell/useViewport';
 import {
   applySelectionFormat,
   SelectionToolbar,
@@ -1219,6 +1221,8 @@ export function PageView({
 
   // Wave 9 popovers: Split View note picker & Icon/Cover picker
   const [splitPickerOpen, setSplitPickerOpen] = useState(false);
+  // The split view is a wide window's (`AppShell` draws it there only).
+  const splitViewShown = useViewport().mode === 'desktop' && !focusMode;
   const [iconCoverPickerOpen, setIconCoverPickerOpen] = useState(false);
   const [coverPickerTab, setCoverPickerTab] = useState<'gradients' | 'vault'>('gradients');
   const [coverVaultSearch, setCoverVaultSearch] = useState('');
@@ -2610,8 +2614,7 @@ export function PageView({
       if (nextText !== sourceDraft) updateSourceDraft(nextText);
       requestAnimationFrame(() => {
         const el = sourceTextareaRef.current;
-        if (el) {
-          el.focus();
+        if (el && focusIfAllowed(el)) {
           if (
             typeof res.selectionStart === 'number' &&
             typeof res.selectionEnd === 'number' &&
@@ -2932,6 +2935,7 @@ export function PageView({
       ref={articleRef}
       className={canvasClass}
       data-testid={isSplitPane ? 'split-view-pane' : 'page-view'}
+      data-focus-scope="page"
       data-split-orientation={isSplitPane ? splitLayoutOrientation : undefined}
     >
       <input
@@ -3868,7 +3872,7 @@ export function PageView({
                           </div>
                         ) : null}
                       </div>
-                      {!isStandaloneWindow ? (
+                      {!isStandaloneWindow && splitViewShown ? (
                         <Button
                           variant="icon"
                           aria-label={t('splitViewButton')}
@@ -3971,7 +3975,9 @@ export function PageView({
           </div>
         ) : null}
 
-        {(compact ? mobilePropsExpanded : desktopPropsVisible) && !isLockedEncryptedNote ? (
+        {(compact ? mobilePropsExpanded : desktopPropsVisible) &&
+        !isLockedEncryptedNote &&
+        (!isReading || page.properties.length > 0) ? (
         <div className="page-meta-row">
           <div className="page-props" data-testid="page-properties">
             {!isReading ? (
@@ -4357,7 +4363,7 @@ export function PageView({
           </div>
         ) : null}
 
-        {splitPickerOpen && !isSplitPane ? (
+        {splitPickerOpen && !isSplitPane && splitViewShown ? (
           <div
             ref={splitPickerRef}
             className="split-view-picker"

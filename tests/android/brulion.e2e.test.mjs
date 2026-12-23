@@ -632,6 +632,9 @@ e2e('touch long-press drag moves a Bases board card and reschedules a Calendar t
   await app.waitForSelector(tid('mobile-drawer'));
   await app.tap(`${tid('mobile-drawer')} [data-destination="calendar"]`);
   await app.waitForSelector(tid('calendar-view'));
+  // The Calendar opens on the day it was left on, and the test before this one left it two months
+  // ahead: the task is in today's month.
+  await app.tap(tid('calendar-today-btn'));
 
   await app.tap(`.calendar-cell[data-date="${fromDate}"]`);
   await app.waitFor(

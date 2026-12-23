@@ -5,8 +5,22 @@ function box(top: number, height: number): DOMRect {
   return { top, bottom: top + height, left: 0, right: 100, width: 100, height, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
 }
 
-/** A scrolling list, one row and the card docked at the bottom, laid out by hand (jsdom has none). */
-function setup({ rowTop, cardTop, cardTopStyle = 'auto' }: { rowTop: number; cardTop: number; cardTopStyle?: string }) {
+/**
+ * A scrolling list, one row and the card docked at the bottom, laid out by hand (jsdom has none).
+ * `cardLacks`: how far the card runs past its place, because the list starts too low for it; it
+ * comes up with the list until it is there.
+ */
+function setup({
+  rowTop,
+  cardTop,
+  cardTopStyle = 'auto',
+  cardLacks = 0,
+}: {
+  rowTop: number;
+  cardTop: number;
+  cardTopStyle?: string;
+  cardLacks?: number;
+}) {
   const parent = document.createElement('div');
   parent.style.overflowY = 'auto';
   Object.defineProperty(parent, 'scrollHeight', { value: 5000, configurable: true });
@@ -15,6 +29,7 @@ function setup({ rowTop, cardTop, cardTopStyle = 'auto' }: { rowTop: number; car
   const row = document.createElement('div');
   const card = document.createElement('aside');
   card.style.top = cardTopStyle;
+  card.style.bottom = '8px';
   let scroll = 0;
   Object.defineProperty(parent, 'scrollTop', {
     get: () => scroll,
@@ -24,7 +39,7 @@ function setup({ rowTop, cardTop, cardTopStyle = 'auto' }: { rowTop: number; car
     configurable: true,
   });
   row.getBoundingClientRect = () => box(rowTop - scroll, 50);
-  card.getBoundingClientRect = () => box(cardTop, 360);
+  card.getBoundingClientRect = () => box(cardTop + Math.max(0, cardLacks - scroll), 352);
   parent.append(row);
   document.body.append(parent, card);
   return { parent, row, card };
@@ -56,6 +71,28 @@ describe('keepRowAboveCard', () => {
     const { row, card } = setup({ rowTop: 160, cardTop: 100 });
     const moved = keepRowAboveCard(row, card);
     expect(moved).toBe(52); // up to the list's top (100) plus the gap
+    expect(row.getBoundingClientRect().top).toBe(108);
+  });
+
+  it('brings a card that runs past the window up with the list, although the row is above it', () => {
+    // The list starts so low (the filters are open above it) that the card ends 19 px too low.
+    const { row, card } = setup({ rowTop: 380, cardTop: 440, cardLacks: 19 });
+    expect(keepRowAboveCard(row, card)).toBe(19);
+    // 8 px above the window's lower edge (100 + 700), its place.
+    expect(card.getBoundingClientRect().bottom).toBe(792);
+  });
+
+  it('then moves the row above the card as well, when the card covers it', () => {
+    const { row, card } = setup({ rowTop: 460, cardTop: 440, cardLacks: 19 });
+    // The row's bottom (510) plus the gap to the card's place (440).
+    expect(keepRowAboveCard(row, card)).toBe(78);
+    expect(card.getBoundingClientRect().bottom).toBe(792);
+    expect(row.getBoundingClientRect().bottom + 8).toBe(440);
+  });
+
+  it('keeps the row in the window where there is no room for both', () => {
+    const { row, card } = setup({ rowTop: 118, cardTop: 440, cardLacks: 60 });
+    expect(keepRowAboveCard(row, card)).toBe(10);
     expect(row.getBoundingClientRect().top).toBe(108);
   });
 

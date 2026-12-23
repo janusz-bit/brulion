@@ -14,8 +14,6 @@ const FOCUSABLE_SELECTOR = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(', ');
 
-let openModalCount = 0;
-
 export interface ModalProps {
   open: boolean;
   onClose: () => void;
@@ -25,6 +23,31 @@ export interface ModalProps {
   role?: 'dialog' | 'alertdialog';
   children: ReactNode;
   className?: string;
+}
+
+/** Keeps Tab and Shift+Tab inside `currentDialog` (`useOverlay`'s `onTab`). */
+export function trapTab(event: KeyboardEvent, currentDialog: HTMLElement | null): void {
+  if (!currentDialog) return;
+  const focusables = Array.from(
+    currentDialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+  ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+  if (focusables.length === 0) {
+    event.preventDefault();
+    currentDialog.focus();
+    return;
+  }
+  const first = focusables[0]!;
+  const last = focusables[focusables.length - 1]!;
+  const current = document.activeElement as HTMLElement | null;
+  if (event.shiftKey) {
+    if (!current || current === first || !currentDialog.contains(current)) {
+      event.preventDefault();
+      last.focus();
+    }
+  } else if (!current || current === last || !currentDialog.contains(current)) {
+    event.preventDefault();
+    first.focus();
+  }
 }
 
 export function Modal({
@@ -49,30 +72,7 @@ export function Modal({
     onCloseRef.current();
   }, []);
 
-  const handleTabTrap = useCallback((event: KeyboardEvent) => {
-    const currentDialog = dialogRef.current;
-    if (!currentDialog) return;
-    const focusables = Array.from(
-      currentDialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
-    ).filter((el) => el.offsetParent !== null || el === document.activeElement);
-    if (focusables.length === 0) {
-      event.preventDefault();
-      currentDialog.focus();
-      return;
-    }
-    const first = focusables[0]!;
-    const last = focusables[focusables.length - 1]!;
-    const current = document.activeElement as HTMLElement | null;
-    if (event.shiftKey) {
-      if (!current || current === first || !currentDialog.contains(current)) {
-        event.preventDefault();
-        last.focus();
-      }
-    } else if (!current || current === last || !currentDialog.contains(current)) {
-      event.preventDefault();
-      first.focus();
-    }
-  }, []);
+  const handleTabTrap = useCallback((event: KeyboardEvent) => trapTab(event, dialogRef.current), []);
 
   useAndroidBackHandler(open, BACK_PRIORITY.MODAL, handleEscapeOrBack);
   useOverlay(open, {
@@ -80,18 +80,6 @@ export function Modal({
     onEscape: handleEscapeOrBack,
     onTab: handleTabTrap,
   });
-
-  useEffect(() => {
-    if (!open || typeof document === 'undefined') return;
-    openModalCount += 1;
-    document.documentElement.dataset.modalOpen = 'true';
-    return () => {
-      openModalCount = Math.max(0, openModalCount - 1);
-      if (openModalCount === 0) {
-        delete document.documentElement.dataset.modalOpen;
-      }
-    };
-  }, [open]);
 
   // The focus goes back where it was when the dialog opened (`useFocusReturn`, shared with
   // `Popover`); it is recorded before the dialog moves the focus inside below.

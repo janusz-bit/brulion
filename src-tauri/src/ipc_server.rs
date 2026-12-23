@@ -5377,7 +5377,7 @@ fn dispatch_sync_method<R: Runtime>(
                 );
             } else {
                 let mut target = serde_json::json!({
-                    "destination": "page",
+                    "destination": resolved.view,
                     "pageId": resolved.path,
                 });
                 if let Some(block_id) = &resolved.block_id {
@@ -8622,6 +8622,90 @@ done
         assert_eq!(emitted[1]["action"], "open");
         assert_eq!(emitted[1]["path"], "canvases/Mapa.canvas");
         assert_eq!(emitted[1]["target"]["pageId"], "canvases/Mapa.canvas");
+    }
+
+    #[test]
+    fn ipc_open_emits_resolved_destination_for_pdf_drawing_attachments_and_encrypted_notes() {
+        use tauri::Listener;
+
+        let mut stage = Stage::new(Box::new(|_| None));
+        let vault_dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(vault_dir.path().join("zasoby")).unwrap();
+        std::fs::create_dir_all(vault_dir.path().join("assets")).unwrap();
+        std::fs::write(vault_dir.path().join("zasoby/raport.pdf"), b"%PDF-1.4\n").unwrap();
+        std::fs::write(vault_dir.path().join("zasoby/dane.geojson"), b"{}").unwrap();
+        std::fs::write(vault_dir.path().join("zasoby/kopia.7z"), b"7z").unwrap();
+        std::fs::write(
+            vault_dir.path().join("assets/logo.svg"),
+            b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>",
+        )
+        .unwrap();
+        std::fs::write(vault_dir.path().join("Sejf.mdenc"), b"BRL1").unwrap();
+
+        {
+            let state = stage.handle.state::<Mutex<AppBackend>>();
+            let mut backend = state.lock().unwrap();
+            backend
+                .dispatch(
+                    "vault.open",
+                    serde_json::json!({ "path": vault_dir.path().to_string_lossy() }),
+                )
+                .expect("open temp vault");
+            backend
+                .dispatch(
+                    "drawing.save",
+                    serde_json::json!({ "name": "szkic", "width": 800.0, "height": 600.0, "elements": [] }),
+                )
+                .expect("save drawing");
+        }
+
+        let actions: Arc<Mutex<Vec<serde_json::Value>>> = Arc::new(Mutex::new(Vec::new()));
+        let captured = Arc::clone(&actions);
+        stage._app.listen_any(IPC_ACTION_EVENT, move |event| {
+            let payload: serde_json::Value = serde_json::from_str(event.payload()).unwrap();
+            captured.lock().unwrap().push(payload);
+        });
+
+        assert!(
+            stage
+                .call("open", serde_json::json!({ "ref": "raport.pdf#page=3" }))
+                .ok
+        );
+        assert!(
+            stage
+                .call("open", serde_json::json!({ "ref": "szkic.svg" }))
+                .ok
+        );
+        assert!(
+            stage
+                .call("open", serde_json::json!({ "ref": "logo.svg" }))
+                .ok
+        );
+        assert!(
+            stage
+                .call("open", serde_json::json!({ "ref": "dane.geojson" }))
+                .ok
+        );
+        assert!(
+            stage
+                .call("open", serde_json::json!({ "ref": "kopia.7z" }))
+                .ok
+        );
+        assert!(
+            stage
+                .call("open", serde_json::json!({ "ref": "Sejf.mdenc" }))
+                .ok
+        );
+
+        let emitted = actions.lock().unwrap();
+        assert_eq!(emitted.len(), 6);
+        assert_eq!(emitted[0]["target"]["destination"], "pdf");
+        assert_eq!(emitted[0]["target"]["heading"], "page=3");
+        assert_eq!(emitted[1]["target"]["destination"], "drawing");
+        assert_eq!(emitted[2]["target"]["destination"], "attachments");
+        assert_eq!(emitted[3]["target"]["destination"], "attachments");
+        assert_eq!(emitted[4]["target"]["destination"], "attachments");
+        assert_eq!(emitted[5]["target"]["destination"], "page");
     }
 
     #[test]

@@ -6,7 +6,9 @@ import {
   automationUriExecute,
   automationUriPreview,
   automationUriStatus,
+  diagLogEvent,
   isTauriRuntime,
+  normalizeRpcError,
   publishAndroidWidgetSnapshot,
   refreshAndroidShortcuts,
   scheduleAndroidBackgroundCheck,
@@ -1018,7 +1020,9 @@ export function AndroidPlatformBridge() {
       if (view === 'search') {
         const query = typeof route.query === 'string' ? route.query.trim() : '';
         if (query) {
-          void useAppStore.getState().runSearch(query);
+          void useAppStore.getState().runSearch(query).catch((err) => {
+            void diagLogEvent('search', 'warning', `search.query failed: ${normalizeRpcError(err).message}`);
+          });
         }
         await navigate({ destination: 'search' });
         return;

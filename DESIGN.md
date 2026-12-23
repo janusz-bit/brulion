@@ -137,6 +137,12 @@ components:
     height: "34px"
     padding: "0 12px"
   field:
+    backgroundColor: "{colors.layer-2}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.md}"
+    height: "34px"
+    padding: "0 12px"
+  field-page:
     backgroundColor: "{colors.layer-3}"
     textColor: "{colors.ink}"
     rounded: "{rounded.md}"
@@ -266,9 +272,9 @@ every role on cool paper.
 - **Ground** (`#000000`; paper `#fbfcfd`): the note, the journal, the chat's transcript.
 - **Layer 0** (`#08080a`; `#e9ecf0`): rail, status bar.
 - **Layer 1** (`#0e0e11`; `#f0f2f5`): page tree, tab strip, the phone's app bar.
-- **Layer 2** (`#141417`; `#f0f2f5`): inspector, calculation and code blocks, the edited block's
-  wash, the nav pill, the composer.
-- **Layer 3** (`#1c1c20`; `#e3e7ec`): selected rows, the active tab, fields, chips, menus (on
+- **Layer 2** (`#141417`; `#f0f2f5`): inspector, calculation and code blocks, fields, the edited
+  block's wash, the nav pill, the composer.
+- **Layer 3** (`#1c1c20`; `#e3e7ec`): selected rows, the active tab, chips, menus (on
   paper, menus, cards and dialogs are white over the page with the Float shadow instead).
 - **Layer 4** (`#26262b`; `#d8dde4`): hover and pressed, the selected segment, dialogs over menus.
 - **Ink** (`#ededf0`; `#1f2430`) 18:1 / 15:1, **Ink muted** (`#a9a9b1`; `#4c5361`) ≥ 6.5:1,
@@ -688,7 +694,13 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   second lines beside one-line pills read as inconsistent; round 4: one-line titles "cut after 8 to
   12 characters"). The header's **Today** stays at full contrast; while today is shown it is the
   selected one (the hover fill, coral ink) — disabled, it "looks disabled".
-- **Fields:** Layer 3, no border at rest, the focus ring on focus, the error line below; search
+- **Fields** (`.b-field`): in a popover, a card and a dialog a Layer 2 track (`--brulion-bg-sunken`)
+  with a 1-px `--brulion-border-control` edge, which alone marks an empty field there and is ≥ 3:1
+  on every layer in both themes (a field in the colour of the menu it stood in could not be seen). A
+  field that lies on the page itself — a view's search or filter, the quick add of Tasks, a settings
+  block outside a card — carries `.b-field--page`: Layer 3, no edge at rest (the search of Settings
+  keeps its hairline). A field without the modifier has the edge, so one that was forgotten is seen.
+  Both: the edge is Focus Blue on focus and crimson with an error, whose line stands below; search
   fields as capsules with the key cap at their end on desktop.
 - **Bases table (a keyboard grid):** an Obsidian base's table is one grid (`role="grid"`, one Tab
   stop: the cursor's cell, the first cell before there is one) of the rows as drawn by the shown

@@ -406,7 +406,8 @@ function startWriting(app, rec, u, where, tryKeys, fallback, newLine = false) {
   app.idle();
   if (editing(app)) {
     rec.note(`the caret is ready in ${where}`);
-    if (newLine) u.key('Return');
+    // In the add-a-block field what is typed is a new block already: no Return for a new line.
+    if (newLine && app.state().focusedItem?.objectName !== 'outliner-append-input') u.key('Return');
     return;
   }
   tryKeys();

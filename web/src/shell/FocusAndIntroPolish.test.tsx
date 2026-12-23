@@ -362,7 +362,7 @@ describe('Focus management & Intro polish regressions', () => {
     expect(row).toHaveFocus();
   });
 
-  it('5a. Ctrl+J navigates to journal and focuses today’s journal entry control instead of leaving focus on body', async () => {
+  it('5a. Ctrl+J navigates to journal and puts the caret in a field of today', async () => {
     const client = new BrulionClient(createMockTransport());
     render(<App client={client} />);
     await screen.findByTestId('app-shell');
@@ -380,9 +380,12 @@ describe('Focus management & Intro polish regressions', () => {
 
     const todayAfterShortcut = await screen.findByTestId('journal-day-today');
     await waitFor(() => {
-      expect(document.activeElement).not.toBe(document.body);
-      expect(todayAfterShortcut.contains(document.activeElement)).toBe(true);
+      const active = document.activeElement as HTMLElement | null;
+      // A field with a caret — the add-a-block row's text area, not its button.
+      expect(active?.tagName).toBe('TEXTAREA');
+      expect(todayAfterShortcut.contains(active)).toBe(true);
     });
+    expect(document.activeElement).toHaveAttribute('data-testid', 'outliner-append-input');
 
     // When a blocking overlay (e.g. CommandPalette / modal) is active, pending journal focus must not steal focus
     const modalBtn = document.createElement('button');
@@ -400,7 +403,15 @@ describe('Focus management & Intro polish regressions', () => {
     }
   });
 
-  it('5b. Intro "Start writing" on desktop navigates to journal and focuses today’s journal entry control', async () => {
+  it.each([
+    ['a field, ready to type in', false, 'TEXTAREA'],
+    ['the add-a-block button on a touch screen: no soft keyboard comes up', true, 'BUTTON'],
+  ])('5b. Intro "Start writing" on desktop navigates to today’s journal and focuses %s', async (_, coarse, tag) => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: coarse && query.includes('coarse'),
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
     let onboardingCompleted = false;
     window.__TAURI_INTERNALS__ = {
       invoke: vi.fn(async (...args: unknown[]) => {
@@ -446,9 +457,10 @@ describe('Focus management & Intro polish regressions', () => {
     });
     const todayAfterIntro = await screen.findByTestId('journal-day-today');
     await waitFor(() => {
-      expect(document.activeElement).not.toBe(document.body);
+      expect(document.activeElement?.tagName).toBe(tag);
       expect(todayAfterIntro.contains(document.activeElement)).toBe(true);
     });
+    vi.unstubAllGlobals();
   });
 
   it('6. gives .intro-primary-kbd higher specificity than light-theme .b-kbd and >= 4.5:1 WCAG AA contrast in both dark and light themes', () => {

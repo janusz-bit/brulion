@@ -205,8 +205,9 @@ describe('HabitsView — table columns and the New habit modal', () => {
     expect(headCss).toMatch(/display:\s*flex/);
     expect(headCss).toMatch(/justify-content:\s*space-between/);
     expect(headCss).toMatch(/align-items:\s*center/);
-    const field = rulesFor(css, '.suite-modal .b-field');
-    expect(field).toMatch(/border:\s*1px solid var\(--brulion-border\)/);
+    // `.b-field` looks the same in a suite dialog as everywhere (styles/fieldEdge.test.ts).
+    const field = rulesFor(readCss('app.css'), '.b-field');
+    expect(field).toMatch(/border:\s*1px solid var\(--brulion-border-control\)/);
     expect(field).toMatch(/background:\s*var\(--brulion-bg-sunken\)/);
     // Radio-group segmented controls mark the choice with aria-checked, not aria-selected.
     expect(rulesFor(css, ".b-segmented__item[aria-checked='true']")).toMatch(/background:/);

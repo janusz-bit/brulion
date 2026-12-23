@@ -155,6 +155,7 @@ export function Tooltip({
 
   useOverlay(shown, {
     blocking: false,
+    passive: true,
     onEscape: () => {
       hide();
       return true;

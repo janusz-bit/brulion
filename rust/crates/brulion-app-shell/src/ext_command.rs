@@ -27,12 +27,22 @@ const NO_MODEL_HERE: &str =
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct AnsweredQuestion {
     question: JsonValue,
-    answer: JsonValue,
+    pub answer: JsonValue,
+}
+
+/// Who asked a question, and so goes on with its answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Asker {
+    /// The command of a plugin.
+    Plugin,
+    /// The Gym's menu item "Log workout set" (`crate::gym_set_item`).
+    GymSet,
 }
 
 /// A command that waits for the answer to its question `serial`.
 #[derive(Debug, Clone)]
 pub(crate) struct PendingCommand {
+    pub asker: Asker,
     pub serial: u64,
     pub vault_root: String,
     pub extension_id: String,
@@ -112,6 +122,7 @@ pub(crate) fn run_answering(
 /// The command waiting on `question`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn pending(
+    asker: Asker,
     serial: u64,
     vault_root: &str,
     extension_id: &str,
@@ -122,6 +133,7 @@ pub(crate) fn pending(
     question: JsonValue,
 ) -> PendingCommand {
     PendingCommand {
+        asker,
         serial,
         vault_root: vault_root.to_owned(),
         extension_id: extension_id.to_owned(),

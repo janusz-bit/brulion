@@ -23,6 +23,7 @@ Ein Training ist ein Eintrag mit dem Tag `#workout` (oder `#trening`) im Journal
 - `BW` (oder polnisch `MC`) — Körpergewicht, `BW+10 kg` mit Zusatzgewicht, `BW-20 kg` mit Unterstützung; `3×60 s`, `10 min` — Sätze auf Zeit; `5 km 27:30` — Strecke und Zeit; `@8` — RPE.
 - Auf dem Telefon darfst du tippen, wie es bequem ist: `100kg 3x5`, `× 5,5,4`, `4x8 60kg` werden verstanden, und **Training: Sätze aufräumen** (Palette, Cursor in der Zeile) schreibt die Zeile in Brulions Schreibweise. Kommentare bleiben: `(Knie tut weh)`, `— leichter`.
 - Eine erledigte Aufgabe oder ein einfacher Eintrag ist Verlauf; eine offene Aufgabe `[ ]` ist ein Plan für heute.
+- **Satz eintragen** in der Seitenleiste (dort, solange sie das Training selbst nicht zeigt) fragt nach der Übung und dem Satz, schlägt den letzten vor und trägt ihn ins heutige Training ein. Der erste solche Satz hakt eine geplante Übung ab, und ihr Plan bleibt als Kommentar stehen: `80 kg × 5 (Plan: 80 kg 3×5)`.
 
 Eine Übung ist die Seite, auf die sie verlinkt. Ihre Muskeln (für das Volumen) erkennt Brulion an einem englischen oder polnischen Namen aus dem Katalog; eine Übung mit deutschem Namen bekommt sie über `catalog::` oder `muscles::` auf ihrer Seite (siehe unten).
 

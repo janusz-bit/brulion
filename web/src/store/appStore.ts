@@ -248,7 +248,7 @@ import {
   type TableExportCsvResult,
   type TableMutateResult,
   type TableOp,
-  type TagBlockPreviewDto,
+  type TagsBlocksResult,
   type TagEntry,
   type TagsRenameResult,
   type TaskCounts,
@@ -1019,6 +1019,7 @@ export interface AppState {
   activeExtensionViewId: string | null;
   /** The PDF viewer's file as its target names it, `#page=N` included. */
   activeFilePath: string | null;
+  attachmentOpenRequest: { path: string; seq: number } | null;
   /** The web viewer's address as its target names it. */
   activeUrl: string | null;
   splitPageId: string | null;
@@ -1376,6 +1377,7 @@ export interface AppState {
     opts?: { caseSensitive?: boolean; regex?: boolean; sort?: string },
   ) => Promise<void>;
   searchExplain: string | null;
+  searchError: string | null;
   runCommand: (commandId: string, argument?: string) => Promise<void>;
   triggerSync: () => Promise<void>;
   cancelSync: () => Promise<void>;
@@ -1755,7 +1757,11 @@ export interface AppState {
   clearSidebarStack: () => void;
   parseNaturalDate: (phrase: string, locale?: UiLanguage) => Promise<DatesParseResult | null>;
   toggleVimMode: (enabled?: boolean) => Promise<void>;
-  feedVimKey: (params: VimFeedParams) => Promise<VimFeedResult | null>;
+  /** `isAwaited`: an answer that nobody waits for any more is ignored (it would set the mode). */
+  feedVimKey: (
+    params: VimFeedParams,
+    isAwaited?: () => boolean,
+  ) => Promise<VimFeedResult | null>;
   resetVimMode: (mode?: string) => Promise<void>;
   loadPageComments: (pageId: string) => Promise<void>;
   addPageComment: (params: CommentsAddParams) => Promise<void>;
@@ -1765,6 +1771,10 @@ export interface AppState {
   applyThemePage: (themePath?: string) => Promise<void>;
   setThemePagesModalOpen: (open: boolean) => void;
   loadDrawings: () => Promise<void>;
+  /**
+   * The drawing file at `path`; `null` when there is none. Rejects, with why in the error's
+   * `code`, when a file is there and cannot be read as a drawing.
+   */
   readDrawing: (path: string) => Promise<DrawingSceneDto | null>;
   saveDrawing: (params: DrawingSaveParams) => Promise<DrawingSaveResult | null>;
   importExcalidraw: (
@@ -1838,7 +1848,7 @@ export interface AppState {
   loadPagesMeta: (query?: string) => Promise<PageMetaEntry[]>;
   runPagesBulkAction: (params: PagesBulkActionParams) => Promise<PagesBulkActionResult | null>;
   renameTag: (oldTag: string, newTag: string) => Promise<TagsRenameResult | null>;
-  loadTagBlocks: (tag: string, limit?: number) => Promise<TagBlockPreviewDto[]>;
+  loadTagBlocks: (tag: string, limit?: number, offset?: number) => Promise<TagsBlocksResult>;
   loadSavedSearches: () => Promise<SavedSearchDto[]>;
   saveSearch: (params: SearchSaveParams) => Promise<SavedSearchDto[]>;
   deleteSavedSearch: (id: string) => Promise<SavedSearchDto[]>;
@@ -1958,6 +1968,36 @@ function stripPageTargetFragment(raw: string): string {
   return ((withoutAlias.split('#')[0] ?? '').split('^')[0] ?? '').trim();
 }
 
+const DRAWING_FILE_RE = /\.(?:svg|excalidraw|excalidraw\.md)$/i;
+
+function normalizeExactAttachmentPath(raw: string): string {
+  return raw.trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
+}
+
+function findExactAttachmentPath(
+  clean: string,
+  attachments: AttachmentItem[],
+): AttachmentItem | null {
+  const norm = normalizeExactAttachmentPath(clean);
+  if (!norm) return null;
+  const lower = norm.toLowerCase();
+  return (
+    attachments.find((a) => {
+      const p = normalizeExactAttachmentPath(a.path);
+      return p === norm || p.toLowerCase() === lower;
+    }) ?? null
+  );
+}
+
+/**
+ * Whether the board opens for a drawing that was not read, to say why: a damaged one and one the
+ * disk refuses. A picture without a scene, one too large and a missing one go to the viewer. (The
+ * shell's `resolve_open_ref` has the same rule.)
+ */
+function drawingErrorOpensBoard(code: string | undefined): boolean {
+  return code === 'drawing_damaged' || code === 'io_error';
+}
+
 function resolveSpecialFileRoute(
   rawPath: string,
   attachments: AttachmentItem[],
@@ -1971,6 +2011,27 @@ function resolveSpecialFileRoute(
   if (/\.canvas$/i.test(clean)) {
     const hit = findVaultAttachment(clean, attachments);
     return { destination: 'canvas', canvasId: hit ? hit.path : clean };
+  }
+  if (/\.pdf$/i.test(clean)) {
+    const hit = findVaultAttachment(clean, attachments);
+    const resolved = hit ? hit.path : clean;
+    const hashIdx = rawPath.indexOf('#');
+    const frag = hashIdx >= 0 ? rawPath.slice(hashIdx + 1) : '';
+    const pageMatch = /page=(\d+)/i.exec(frag);
+    return {
+      destination: 'pdf',
+      filePath: pageMatch ? `${resolved}#page=${pageMatch[1]}` : resolved,
+    };
+  }
+  if (!DRAWING_FILE_RE.test(clean)) {
+    if (NON_NOTE_FILE_RE.test(clean)) {
+      const hit = findVaultAttachment(clean, attachments);
+      return { destination: 'attachments', filePath: hit ? hit.path : clean };
+    }
+    const exactHit = findExactAttachmentPath(clean, attachments);
+    if (exactHit) {
+      return { destination: 'attachments', filePath: exactHit.path };
+    }
   }
   return null;
 }
@@ -2043,6 +2104,8 @@ function showsTarget(state: AppState, target: NavigateTarget): boolean {
 }
 
 const navGuard = createLatestWins();
+/** A drawing asked for later replaces one whose `drawing.read` has not answered yet. */
+const drawingOpenGuard = createLatestWins();
 const calendarLoadGuard = createLatestWins();
 const derivedRefreshGuard = createLatestWins();
 const androidReminderSyncGuard = createLatestWins();
@@ -2167,8 +2230,11 @@ const conflictsGuard = createLatestWins();
 const extensionsGuard = createLatestWins();
 const contributionsGuard = createLatestWins();
 
-/** The question of an extension whose answer is on its way: a second press answers nothing. */
-let answeringQuestionSerial: number | null = null;
+/**
+ * The questions of extensions whose answers are on their way: a second press answers nothing. The
+ * questions themselves, not their serials: the VM and the shell each count their own.
+ */
+const answeringQuestions = new WeakSet<ExtensionQuestionDto>();
 
 /** After this long without an end, a command or an answered question says that it goes on. */
 const EXTENSION_WORKING_MS = 900;
@@ -2962,6 +3028,7 @@ function createVaultScopedResetState(nextVaultPath: string) {
     lockStatus: keysGone ? { ...lockStatus, keyringCount: 0 } : lockStatus,
     activePageId: null as string | null,
     activeFilePath: null as string | null,
+    attachmentOpenRequest: null as { path: string; seq: number } | null,
     activeUrl: null as string | null,
     activePage: null as PageDetail | null,
     activePageBacklinks: {
@@ -3010,6 +3077,7 @@ function createVaultScopedResetState(nextVaultPath: string) {
     searchResults: [] as SearchResult[],
     searchAttachmentsPending: 0,
     searchExplain: null as string | null,
+    searchError: null as string | null,
     tags: [] as TagEntry[],
     graph: { nodes: [], edges: [] } as GraphDataResult,
     syncStatus: DEFAULT_SYNC_STATUS,
@@ -3603,6 +3671,7 @@ const INITIAL_DATA_STATE = {
   activeExtensionId: null as string | null,
   activeExtensionViewId: null as string | null,
   activeFilePath: null as string | null,
+  attachmentOpenRequest: null as { path: string; seq: number } | null,
   activeUrl: null as string | null,
   splitPageId: null as string | null,
   splitPage: null as PageDetail | null,
@@ -3713,6 +3782,7 @@ const INITIAL_DATA_STATE = {
   searchResults: [] as SearchResult[],
   searchAttachmentsPending: 0,
   searchExplain: null as string | null,
+  searchError: null as string | null,
   tags: [] as TagEntry[],
   graph: { nodes: [], edges: [] } as GraphDataResult,
   commands: [] as CommandEntry[],
@@ -5026,7 +5096,19 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
       void get().loadCanvas(target.canvasId ?? 'canvas-main');
     } else if (target.destination === 'attachments') {
-      void get().loadAttachments();
+      if (target.filePath) {
+        set((s) => ({
+          attachmentOpenRequest: {
+            path: target.filePath!,
+            seq: (s.attachmentOpenRequest?.seq ?? 0) + 1,
+          },
+          attachmentsHydrated: false,
+        }));
+        void get().loadAttachments('all', '');
+      } else {
+        set({ attachmentOpenRequest: null });
+        void get().loadAttachments();
+      }
     } else if (target.destination === 'settings') {
       void Promise.all([
         get().loadBackups(),
@@ -5148,11 +5230,59 @@ export const useAppStore = create<AppState>((set, get) => ({
             title: options.title,
           }
         : null;
+    const clean = stripPageTargetFragment(pageId);
+    if (DRAWING_FILE_RE.test(clean)) {
+      const hit = findVaultAttachment(clean, get().attachments);
+      const resolvedPath = hit ? hit.path : clean;
+      const client = get().client;
+      if (client) {
+        // The board opens over the page and replaces no navigation, so a page that is still
+        // loading goes on loading: a later navigation cancels the drawing, not the reverse.
+        const navTicket = navGuard.watch();
+        const drawingTicket = drawingOpenGuard.begin();
+        let openBoard = false;
+        try {
+          await client.call('drawing.read', { path: resolvedPath });
+          openBoard = true;
+        } catch (err) {
+          openBoard = drawingErrorOpensBoard(normalizeRpcError(err).code);
+        }
+        if (!navTicket.isCurrent() || !drawingTicket.isCurrent()) return;
+        if (openBoard) {
+          get().openDrawingBoard({ path: resolvedPath, insertIntoPageId: null });
+          return;
+        }
+      }
+      if (!/\.excalidraw\.md$/i.test(clean)) {
+        await get().navigate(
+          {
+            destination: 'attachments',
+            filePath: resolvedPath,
+            originTitle: options?.title,
+            originTarget: options?.target,
+          },
+          { arrivedFromPage },
+        );
+        return;
+      }
+    }
     const special = resolveSpecialFileRoute(pageId, get().attachments);
     if (special) {
+      let specialWithHeading = special;
+      if (
+        special.destination === 'pdf' &&
+        special.filePath &&
+        !special.filePath.includes('#page=') &&
+        options?.heading
+      ) {
+        const pageMatch = /^page=(\d+)$/i.exec(options.heading.trim());
+        if (pageMatch) {
+          specialWithHeading = { ...special, filePath: `${special.filePath}#page=${pageMatch[1]}` };
+        }
+      }
       await get().navigate(
         {
-          ...special,
+          ...specialWithHeading,
           originTitle: options?.title,
           originTarget: options?.target,
         },
@@ -5299,6 +5429,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (known) {
       await get().openPage(known.id, { ...options?.origin, heading: fragPart });
       return;
+    }
+    if (pagePart.includes('.') && !/\.(?:md|markdown|mdenc|encrypted)$/i.test(pagePart)) {
+      const attHit = get().attachmentsHydrated
+        ? findVaultAttachment(pagePart, get().attachments)
+        : await resolveOrRefreshAttachment(pagePart);
+      if (attHit) {
+        await get().navigate({ destination: 'attachments', filePath: attHit.path });
+        return;
+      }
     }
     const { client } = get();
     if (!client || NON_NOTE_FILE_RE.test(pagePart)) return;
@@ -6129,7 +6268,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     const nextSemantic = semantic ?? searchSemantic;
     set({ searchQuery: query, searchSemantic: nextSemantic });
     if (query.trim().length === 0) {
-      set({ searchResults: [], searchExplain: null, searchAttachmentsPending: 0 });
+      set({
+        searchResults: [],
+        searchExplain: null,
+        searchError: null,
+        searchAttachmentsPending: 0,
+      });
       return;
     }
     let res: SearchQueryResult;
@@ -6143,12 +6287,21 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
     } catch (error) {
       if (!ticket.isCurrent()) return;
+      const rpcErr = normalizeRpcError(error);
+      set({
+        searchResults: [],
+        searchExplain: null,
+        searchAttachmentsPending: 0,
+        searchError: rpcErr.message,
+      });
+      if (rpcErr.code === 'invalid_params') return;
       throw error;
     }
     if (!ticket.isCurrent()) return;
     set({
       searchResults: res.results,
       searchExplain: res.explain ?? null,
+      searchError: null,
       searchAttachmentsPending: res.attachmentsPending ?? 0,
     });
   },
@@ -7695,8 +7848,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
     if (extensionQuestionNative?.nativeVm) {
-      if (answeringQuestionSerial === extensionQuestion.serial) return;
-      answeringQuestionSerial = extensionQuestion.serial;
+      if (answeringQuestions.has(extensionQuestion)) return;
+      answeringQuestions.add(extensionQuestion);
       const answer = payload.cancelled
         ? undefined
         : payload.choice !== undefined
@@ -7725,7 +7878,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           closeIfShown,
         );
       } finally {
-        answeringQuestionSerial = null;
+        answeringQuestions.delete(extensionQuestion);
       }
       if (res.question) {
         set({
@@ -7768,17 +7921,35 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ extensionQuestion: null, extensionQuestionNative: null });
       return;
     }
-    const res = await client.call('extensions.answerQuestion', {
-      serial: extensionQuestion.serial,
-      ...payload,
-    });
-    set({ extensionQuestion: res.nextQuestion ?? null, extensionQuestionNative: null });
-    if (!payload.cancelled && res.message) {
-      pushToast({
-        id: `ext-q-${Date.now()}`,
-        message: res.message,
-        tone: res.ok ? 'success' : 'warning',
+    if (answeringQuestions.has(extensionQuestion)) return;
+    answeringQuestions.add(extensionQuestion);
+    let next: ExtensionQuestionDto | null = null;
+    try {
+      const res = await client.call('extensions.answerQuestion', {
+        serial: extensionQuestion.serial,
+        ...payload,
       });
+      next = res.nextQuestion ?? null;
+      if (!payload.cancelled && res.message) {
+        pushToast({
+          id: `ext-q-${Date.now()}`,
+          message: res.message,
+          tone: res.ok ? 'success' : 'warning',
+        });
+      }
+    } catch (err) {
+      // Nothing was written, and the shell waits for no answer to this question any more.
+      const message = err instanceof Error ? err.message : String(err);
+      if (payload.cancelled) {
+        void diagLogEvent('app', 'warning', `an extension's question: ${message}`);
+      } else {
+        pushToast({ id: `ext-q-err-${Date.now()}`, message, tone: 'danger' });
+      }
+    } finally {
+      answeringQuestions.delete(extensionQuestion);
+    }
+    if (get().extensionQuestion === extensionQuestion) {
+      set({ extensionQuestion: next, extensionQuestionNative: null });
     }
   },
   closeExtensionQuestion: () => {
@@ -7809,16 +7980,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   activateExtensionContribution: async (item, ctx) => {
-    const { client, pushToast, navigate, extensionOverlay } = get();
+    const { client, pushToast, navigate } = get();
     if (!client) return null;
     try {
-      // An item whose extension the app's VM runs: the shell has no engine for its command.
-      const target = item.target ?? item.id;
-      const declared = extensionOverlay?.contributions.some(
-        (known) => known.extension === item.extension && known.id === item.id,
-      );
-      if (declared && item.actionKind === 'command' && isTauriRuntime()) {
-        await get().runExtensionCommand(item.extension, target);
+      // The app's VM runs the commands of every extension, the built-in ones too.
+      if (item.actionKind === 'command' && isTauriRuntime()) {
+        await get().runExtensionCommand(item.extension, item.target ?? item.id);
         return null;
       }
       const res = await client.call('extensions.activateContribution', {
@@ -9733,8 +9900,15 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   // Wave 9: Split View, Natural Dates, Vim Mode, Comments, Custom Themes & Interactive SVG Drawings
   openInSplitPane: async (pageId) => {
-    const { client } = get();
+    const { client, attachments } = get();
     if (!client) return;
+    if (
+      DRAWING_FILE_RE.test(stripPageTargetFragment(pageId)) ||
+      resolveSpecialFileRoute(pageId, attachments) !== null
+    ) {
+      await get().openPage(pageId);
+      return;
+    }
     try {
       const page = await client.call('page.read', { pageId });
       set({ splitPageId: page.id, splitPage: page });
@@ -9880,11 +10054,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  feedVimKey: async (params) => {
+  feedVimKey: async (params, isAwaited) => {
     const { client } = get();
     if (!client) return null;
     try {
       const res = await client.call('vim.feed', params);
+      if (isAwaited && !isAwaited()) return null;
       set({
         vimMode: res.mode,
         vimStatusText: res.statusText,
@@ -10007,8 +10182,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) return null;
     try {
       return await client.call('drawing.read', { path });
-    } catch {
-      return null;
+    } catch (err) {
+      const error = normalizeRpcError(err);
+      if (error.code === 'not_found') return null;
+      throw error;
     }
   },
 
@@ -10645,15 +10822,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  loadTagBlocks: async (tag, limit = 50) => {
+  loadTagBlocks: async (tag, limit = 50, offset = 0) => {
     const { client } = get();
-    if (!client) return [];
-    try {
-      const res = await client.call('tags.blocks', { tag, limit });
-      return res.items;
-    } catch {
-      return [];
-    }
+    if (!client) return { items: [], total: 0 };
+    const res = await client.call('tags.blocks', { tag, limit, offset });
+    return {
+      items: res.items,
+      total: typeof res.total === 'number' ? res.total : res.items.length,
+    };
   },
 
   loadSavedSearches: async () => {

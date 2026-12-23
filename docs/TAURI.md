@@ -335,7 +335,7 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 | `page.followLink` | The note a clicked `[[link]]` opens: the one it resolves to (path, relative path, base name, alias), otherwise a new empty page where the unresolved link points (`newPagesFolder`). A link to a day without a note opens that day and makes nothing — docs/SYNTAX.md §2 |
 | `page.backlinks` / `page.outline` / `page.richBlocks` | Incoming links, unlinked mentions, parsed Markdown headings, and live rich note blocks (calc, inline `{=}`, formula tables, Dataview queries, `bases`, `footnotes`, Mermaid SVG, charts, transclusions, and X post embeds `xEmbeds`) |
 | `page.toggleFavorite` / `page.setProperty` / `page.deleteProperty` | Persistent favorites and YAML/Logseq page properties; with `baseValue` (the value the change was made from) a property changed meanwhile is not written over (`conflict`) |
-| `editor.open` / `editor.blocks` / `editor.command` | Outliner & document editor sessions (`appendBlock`, `insertBlockAfter`, `updateBlock` — with `baseText` it never writes over a block changed meanwhile, see "What is typed is never dropped" —, `splitBlock`, `mergeWithPrevious`, `deleteBlock`, `indentBlock`, `outdentBlock`, `moveBlock`, `toggleBlockTask`, `toggleBlockFold`, `setMode`, `replaceSource`, `undo`, `redo`) |
+| `editor.open` / `editor.blocks` / `editor.command` | Outliner & document editor sessions (`appendBlock`, `insertBlockAfter` and `insertBlockBefore` — all three answer with the block they made as `focus`; `appendBlock` and `insertBlockAfter` may carry a `paste` of Markdown into it, one undo step —, `updateBlock` — with `baseText` it never writes over a block changed meanwhile, see "What is typed is never dropped" —, `splitBlock`, `mergeWithPrevious`, `deleteBlock` (the block alone: its children stay, one level up; a folded block takes the children it hides), `indentBlock`, `outdentBlock`, `moveBlock`, `toggleBlockTask`, `toggleBlockFold`, `setMode`, `replaceSource`, `undo`, `redo`) |
 | `tasks.list` / `tasks.toggle` / `tasks.add` | Task listing/filtering, status toggling, and task capture into journals or pages; each `TaskItem` carries its dependency state (`dependsOn` per `⛔` id with the task it waits for, `blocked`, `blockingCount`, `dependencyMissing`, `dependencyCycle`), worked out once per list by `VaultIndex::task_dependency_overview` (docs/SYNTAX.md §5 "Dependencies") |
 | `calendar.range` | Date-range items via `brulion-reminders::calendar_items` |
 | `search.query` | Full-text BM25+ / prefix / fuzzy search with Polish diacritic folding over the notes and the text of the notebook's attachments: PDFs page by page (a pure-Rust reader, `brulion-app-shell`'s `pdf_text`), DOCX, PPTX, ODT, EPUB, XLSX, ODS, ODP, RTF, DOC and PPT by part, slide or sheet (`brulion-attachments`), pictures by name. A file found is a result of `kind: "attachment"` with `attachment: { path, format, page?, pageCount? }` (`page` 1-based, absent when only the name matched; `extraMatches` its other pages that match). The query's `in:` filters narrow the kinds (`in:pdf`, `in:documents`, `in:pictures`, `in:attachments`, `in:notes`, `in:pages`, `in:journals`; also `type:`, Polish `w:` / `typ:`); a query with operators, a regular expression or the case-sensitive option finds notes only. The files are read by the queries themselves, about 200 ms each (the shell starts no thread): `attachmentsPending` says how many are left, and the interface asks again until it is gone. What was read is cached by `brulion-app-attachments` in `<device state>/attachments/` (records by content hash, the notebook's manifest) — in memory on a host without a data folder (the browser build), never in the notebook |
@@ -370,7 +370,7 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 | `vim.feed` / `vim.reset` | Stateful modal Vim keystroke engine (Normal / Insert / Replace / Visual / Command-line) backed by `brulion-vim::Engine` |
 | `comments.list` / `comments.add` / `comments.resolve` / `comments.delete` | Threaded per-note comments persisted in `.brulion/comments/` via `brulion-comments::CommentStore`. A comment is on the page or on one of its blocks: `comments.add` takes an optional `blockId` (the block's `^id`, with or without the caret; anything that is no block id is refused), every `CommentItemDto` of a block's comment carries `blockId` (left out for the page's). `comments.add` writes the comment's file **once**, with its `block` and its `quote` (`CommentStore::add_with_extra`), so the notebook's history and a sync running meanwhile never hold a half-written comment |
 | `themes.list` / `themes.apply` | Custom `theme::` / `#theme` vault theme page discovery and live allowlisted `--brulion-*` CSS token override application via `brulion-extensions::themepage` |
-| `drawing.list` / `drawing.read` / `drawing.save` / `drawing.importExcalidraw` | Persistent interactive SVG drawings saved under `assets/` with lossless Excalidraw scene metadata and Obsidian `*.excalidraw.md` import via `brulion-drawing` |
+| `drawing.list` / `drawing.read` / `drawing.save` / `drawing.importExcalidraw` | Persistent interactive SVG drawings saved under `assets/` with lossless Excalidraw scene metadata and Obsidian `*.excalidraw.md` import via `brulion-drawing`. A file that is there and cannot be read as a drawing is never written over: `drawing.save` answers `drawing_unreadable`. `drawing.importExcalidraw` replaces no file at all: a taken name gets a number (`plan 2.svg`), with `targetName` too, and the answer's `path` says where the drawing went. `drawing.read` says why with its code: `not_found`, `drawing_damaged`, `drawing_too_large` (over 16 MiB), `not_a_drawing` (a picture or note without a scene) or `io_error` |
 
 ### Days without a note
 
@@ -405,8 +405,8 @@ the journal for today and to the day's page for any other day.
 
 ### What is typed is never dropped
 
-A block's text is saved when the caret leaves it (`editor.command` `updateBlock`). Three things
-used to take typed text away without a word, and no longer do:
+A block's text is saved when the caret leaves it (`editor.command` `updateBlock`). Two things used
+to take typed text away without a word, and no longer do:
 
 * **The editor going away without a blur.** A shortcut to another view (Ctrl+, Ctrl+J, Ctrl+W,
   Ctrl+Tab), a tray action, a notification or a link from outside closes the view with the caret
@@ -424,8 +424,6 @@ used to take typed text away without a word, and no longer do:
   goes on editing that block. A block removed under the typing (it has left the page, and no
   command of the outliner was running): what was typed is added as a new block after the
   nearest block before it that is still there, with a toast, and the typing goes on in it.
-* **Android making the window anew** (the navigation mode, a new system palette) with the caret still
-  in the block: the plugin has the old page send it (docs/ANDROID.md "A window made anew").
 
 The other open fields of a page (`useTypedField`, `web/src/shell/typedField.ts`) keep what is typed
 together with what they showed when the typing began, and as long as nothing is typed there is no
@@ -1076,6 +1074,9 @@ Each file starts the app with a new profile and notebook and stops it at its end
   is edited in place; after a restart there is no setup again and notes, language and theme are
   as they were left; started with `--size 412x915` the window has a phone's size and the app its
   phone layout.
+- `profile-web-storage.test.mjs` — the driver itself: what the page stores (`localStorage`: whether
+  the filters of Tasks are open) outlives a restart and does not reach another profile's app. On
+  macOS the profile sets `CFFIXED_USER_HOME` for that, because WebKit does not look at `HOME`.
 - `notebook-files.test.mjs` — a note written by another program shows up in the page tree, opens,
   and follows the file when it changes under the open page; an edit in the app changes that very
   file and nothing else in it; quick capture lands in today's journal while another page is
@@ -1159,6 +1160,11 @@ Each file starts the app with a new profile and notebook and stops it at its end
 - `spell-dictionaries.test.mjs` — copies the built app and its bundled `dictionaries/` folder into a
   path with Polish diacritics, runs with `BRULION_SPELL_BUNDLED_ONLY=1`, and checks that the bundled
   `en_US`, `pl_PL`, and `de_DE` dictionaries underline misspellings and leave valid words unmarked.
+- `extension-menu-items.test.mjs` — the built-in extensions have the two menu items that do
+  something and no other; "Check in habit" in a page's menu asks about the notebook's own habits
+  and the one chosen is ticked in today's journal file; with the Gym taken off the sidebar, "Log
+  workout set" there asks for one of the notebook's exercises and the set; a weight typed with a
+  decimal comma is in today's workout as it was typed, repetitions out of bounds keep the form open.
 - `code-preview.test.mjs` — exercises `code_open_preview_window` in Code mode (dedicated IPC-isolated
   desktop preview window, origin-scoped reuse, URL validation).
 - `block-comments.test.mjs` — a comment file that names a block (`block: k3f9ab`, as another
@@ -1326,7 +1332,7 @@ not carry. Besides the older geometry (`overflow`, `overflowing`, `renderError`,
 |---|---|---|
 | `contrast` | text ≥ 4.5:1, large text (24 px, or 18.66 px bold) ≥ 3:1; the background is resolved through transparent ancestors, a gradient/image/filter is counted as `unmeasured`, never passed | always |
 | `target-size` | an interactive target ≥ 44 px (`--brulion-touch-target` when the stylesheet defines it): the box it is drawn in. A smaller one passes only when a hit test finds it (padding, a `::after`) over an area of at least 44 px each way, centred on it or grown upwards from its bottom edge, to the ends of a wider control, and no other control's area reaches into it. A control is not judged only while an open window that does not hold it (what `openPopups` lists, with its scrim) lies over it: another control, its area or the phone's pill over it is no excuse. A pressed control (`:active`) is judged by its layout size, without the press scale. The check has its own time budget and says `targets.truncated` when cut | phone shell (`data-mobile-shell="true"`) |
-| `focus-lost` | the focus did not return when an overlay closed (a `focusin` + `MutationObserver` tracker started by the first remote-control request or the Android sweep; it hooks nothing in `overlayStack.ts`) | always, once tracking runs |
+| `focus-lost` | the focus did not return when an overlay closed (a `focusin`, `animationend` + `MutationObserver` tracker started by the first remote-control request or the Android sweep; it hooks nothing in `overlayStack.ts`) | always, once tracking runs |
 | `hover-only` | a control a stylesheet reveals on `:hover` alone | phone shell, or where `(hover: none)` |
 | `placeholder` | visible text, `aria-label`, `title`, `placeholder` or `alt` still holding `{name}` | always |
 
@@ -1408,17 +1414,11 @@ the previous one left:
 7. **Rotation and sizes**: landscape (`cmd window user-rotation lock 1`), then `wm size 720x1600` and `1800x1400`:
    no horizontal overflow (`scrollWidth <= clientWidth`), the entry visible, a tap still opens a new
    block.
-8. **Font size, display size, navigation mode**: with a block being typed, `settings put system
-   font_scale 1.15` and `wm density` up and down leave the page as it is, with the text, the caret, the
-   insets and the width of a page of that size. Another navigation mode (`cmd overlay
-   enable-exclusive`) makes the window anew in the same process: the text is on the page and in the
-   file, the bars' colours and Back work, the old page is gone, a permission question is answered, the
-   insets equal those of a fresh start, and a text shared meanwhile opens the share sheet.
-9. **Private device state & adoption**: opening a shared-storage notebook seeded with legacy
+8. **Private device state & adoption**: opening a shared-storage notebook seeded with legacy
    `<notebook>/.brulion/state` (Polish version history and `store.json`) adopts it into private
    `<app data>/vaults/<id>`, removes `.brulion/state`, keeps new history and App Lock out of the
    synced folder, and preserves both across `am force-stop` and relaunch.
-10. **Index cache on background & cold start**: seeds 220 Polish notes (above the 200-note cache
+9. **Index cache on background & cold start**: seeds 220 Polish notes (above the 200-note cache
    threshold) into a shared-storage notebook before a cold start, reads the start's `startup:
    index:` line (`cache absent`, from logcat or `diag_get_logs` through the WebView), sends the app
    to the background (`input keyevent KEYCODE_HOME`) so `WindowEvent::Suspended` saves
@@ -1429,7 +1429,7 @@ the previous one left:
    `KEYCODE_HOME` verify that `WindowEvent::Suspended` rewrites `index-cache.bin` immediately
    (without waiting for the 10-minute periodic dirty timer) and the next cold start still parses
    0 notes.
-11. **Mobile QA surface & pairwise option sweep**: seeds a kitchen-sink Polish/EN/DE QA vault
+10. **Mobile QA surface & pairwise option sweep**: seeds a kitchen-sink Polish/EN/DE QA vault
     (`tests/android/lib/qa-vault.mjs`), sweeps every reachable mobile destination, all 20 Android
     Settings sections, mobile chrome surfaces/overlays, and the 9-profile 2-way pairwise option
     matrix (`theme × language × density × borderlessSheet × editorMode × viewport`) via
@@ -1449,10 +1449,7 @@ the whole `logcat.txt`.
 - `adb.mjs` — `adb -s <serial>` for every call. The device is `BRULION_E2E_SERIAL` (or
   `ANDROID_SERIAL`), else the only running emulator; a phone is used only when named.
 - `cdp.mjs` — a small CDP client. `/json` on the forwarded port lists targets; the WebSocket opens
-  **without an `Origin` header** (Node sends none), as Chromium refuses unknown origins. The page is
-  the target whose `description` says `attached` and `visible`; `PageSession` looks before each
-  command and follows the app to a new page when Android made its window anew (the old WebView stays
-  listed for a while, detached but still "visible").
+  **without an `Origin` header** (Node sends none), as Chromium refuses unknown origins.
 - `index-cache.mjs` — parsing `startup: index:` lines from logcat (`RustStdoutStderr`, scoped by
   PID) or `diag_get_logs`, formatting/parsing cold-start diagnostics shared with `summary.mjs`, and
   inspecting private `<app data>/vaults/<id>` files (via direct root shell, `run-as`, `su`, or
@@ -1460,7 +1457,7 @@ the whole `logcat.txt`.
   (`node --test tests/android/unit/*.test.mjs`).
 - `app.mjs` — `BrulionApp`: `launch`, `forceStop`, `clearData`, `connect` (`pidof` →
   `adb forward tcp:<port> localabstract:webview_devtools_remote_<pid>` → `/json` →
-  `webSocketDebuggerUrl` of the `http://tauri.localhost` page on the screen), `evaluate`, `waitFor`,
+  `webSocketDebuggerUrl` of the `http://tauri.localhost` page), `evaluate`, `waitFor`,
   `waitForSelector`, `tap` (`Input.dispatchTouchEvent` at the element's centre), `click`
   (`Input.dispatchMouseEvent`), `insertText`, `press`, `systemBack`, `screenshot`, and `rpc(method,
   params)`, which calls the app's typed RPC from inside the page as its own frontend does:

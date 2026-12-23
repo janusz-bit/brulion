@@ -404,6 +404,21 @@ describe('a laid-out window', () => {
     expect((await ask('click', { x: 900, y: 10 })).errorCode).toBe('bad_params');
   });
 
+  it('scrolls again to an item the page moved away after the first scroll', async () => {
+    mount(`<button data-testid="moved">Zatwierdź żółwia</button>`);
+    const moved = byId('moved');
+    const at = (y: number) => new DOMRect(10, y, 100, 30);
+    const rects = new Map<Element, DOMRect>([[moved, at(1020)]]);
+    layOut(rects, () => moved);
+    // The rows above it are filled right after the first scroll.
+    moved.scrollIntoView = vi
+      .fn(() => void rects.set(moved, at(285)))
+      .mockImplementationOnce(() => void rects.set(moved, at(780)));
+
+    expect((await ok<{ y: number }>('click', { objectName: 'moved' })).y).toBe(300);
+    expect(moved.scrollIntoView).toHaveBeenCalledTimes(2);
+  });
+
   it('scrolls an item out from under a fixed bar (the phone’s pill) before it touches it', async () => {
     mount(`<button data-testid="low">Nisko żółć</button><div data-testid="pill"></div>`);
     const low = byId('low');
