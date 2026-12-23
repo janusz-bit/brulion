@@ -5,6 +5,9 @@ import { useI18n } from '@/i18n/useI18n';
 import type { ExtensionQuestionFieldDto } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 
+/** Gym set-form fields that accept whole numbers only (`gym_set_item.rs`). */
+const GYM_WHOLE_NUMBER_KEYS = new Set(['reps', 'hold', 'minutes', 'seconds']);
+
 /** A number as it is typed, with a decimal comma or point; `NaN` for any other text. */
 function typedNumber(text: string): number {
   const plain = text.trim().replace(',', '.');
@@ -24,7 +27,7 @@ export function ShellExtensionQuestion() {
   // Once a form was not sent for its numbers, each says what is wrong until it is right.
   const [formRefused, setFormRefused] = useState(false);
   const formId = useId();
-  const numberRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const fieldRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const askInputRef = useRef<HTMLInputElement | null>(null);
@@ -42,9 +45,10 @@ export function ShellExtensionQuestion() {
     }
     setFormState(initial);
     setFormRefused(false);
+    let timer: number | undefined;
     if (question.kind === 'ask') {
       askInputRef.current?.focus();
-      window.setTimeout(() => askInputRef.current?.focus(), 20);
+      timer = window.setTimeout(() => askInputRef.current?.focus(), 20);
     } else if (question.kind === 'choose') {
       const firstOption = optionRefs.current[0];
       if (firstOption) {
@@ -52,7 +56,19 @@ export function ShellExtensionQuestion() {
       } else {
         rootRef.current?.focus();
       }
+    } else if (question.kind === 'form') {
+      const firstField = question.fields[0];
+      const firstInput = firstField ? fieldRefs.current[firstField.key] : null;
+      if (firstInput) {
+        firstInput.focus();
+        timer = window.setTimeout(() => firstInput.focus(), 20);
+      } else {
+        rootRef.current?.focus();
+      }
     }
+    return () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
   }, [question]);
 
   const submitAsk = () => {
@@ -69,11 +85,20 @@ export function ShellExtensionQuestion() {
   const textOf = (field: ExtensionQuestionFieldDto) =>
     formState[field.key] ?? (field.kind === 'number' ? String(field.numberValue) : field.textValue);
 
+  const isWholeNumberField = (field: ExtensionQuestionFieldDto): boolean =>
+    question?.extensionId === 'silownia' &&
+    field.kind === 'number' &&
+    GYM_WHOLE_NUMBER_KEYS.has(field.key);
+
   /** What is wrong with a number of the form; `null` when it can be sent. */
   const numberProblem = (field: ExtensionQuestionFieldDto): string | null => {
     const value = typedNumber(textOf(field));
     const { min, max } = field;
     if (Number.isNaN(value)) return t('typedPropInvalidNumber');
+    // `web/src/i18n/*` is not touched here; reuse the existing invalid-number key.
+    if (isWholeNumberField(field) && !Number.isInteger(value)) {
+      return t('typedPropInvalidNumber');
+    }
     if ((min === undefined || value >= min) && (max === undefined || value <= max)) return null;
     const shown = (bound: number) => new Intl.NumberFormat(language).format(bound);
     if (min === undefined) return t('extQuestionMax', { max: shown(max!) });
@@ -86,7 +111,7 @@ export function ShellExtensionQuestion() {
     const wrong = fields.find((f) => f.kind === 'number' && numberProblem(f) !== null);
     if (wrong) {
       setFormRefused(true);
-      numberRefs.current[wrong.key]?.focus();
+      fieldRefs.current[wrong.key]?.focus();
       return;
     }
     const formValues = Object.fromEntries(
@@ -284,6 +309,9 @@ export function ShellExtensionQuestion() {
                     <div key={field.key} className="m9b-field">
                       <label className="m9b-field__label">{field.label}</label>
                       <input
+                        ref={(el) => {
+                          fieldRefs.current[field.key] = el;
+                        }}
                         className="b-field"
                         type="text"
                         value={textOf(field)}
@@ -317,11 +345,11 @@ export function ShellExtensionQuestion() {
                         </button>
                         <input
                           ref={(el) => {
-                            numberRefs.current[field.key] = el;
+                            fieldRefs.current[field.key] = el;
                           }}
                           className="b-field m9b-stepper__input"
                           type="text"
-                          inputMode="decimal"
+                          inputMode={isWholeNumberField(field) ? 'numeric' : 'decimal'}
                           role="spinbutton"
                           aria-label={field.label}
                           aria-valuemin={field.min}

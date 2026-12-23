@@ -71,7 +71,7 @@ pub(crate) fn own_exercises(
 ) -> (GymUnit, Vec<OwnExercise>) {
     let GymSettings { unit, rest_seconds } = gym_settings(vault);
     let workouts = collect_workouts(vault, index, unit, unit, rest_seconds, &[], &HashMap::new());
-    let plans = collect_plans(vault, index, unit, unit, rest_seconds, &workouts);
+    let plans = collect_plans_internal(vault, index, unit, unit, rest_seconds, &workouts);
     let today = iso_date(today);
     // An open line is a plan: today's comes next, one of a day gone by was never done. A line with
     // neither a link nor a set is a remark in the workout.
@@ -99,15 +99,8 @@ pub(crate) fn own_exercises(
         }))
         .chain(done.iter().rev().map(last_done))
         .chain(only_planned.map(|e| OwnExercise {
-            name: e.name.clone(),
-            last: Some(GymSetDto {
-                weight: e.suggested_weight,
-                reps: Some(e.target_reps),
-                rpe: None,
-                bodyweight: false,
-                duration_sec: None,
-                distance_km: None,
-            }),
+            name: e.dto.name.clone(),
+            last: e.template_set.clone(),
         }))
     {
         let place = *places.entry(fold_key(&exercise.name)).or_insert(own.len());
@@ -297,44 +290,24 @@ pub fn log_gym_set(
     // byte of the note stays as it was.
     let lines = split_lines(&existing);
 
-    // Find an existing `#trening` / `#workout` block in this daily note.
-    let workout_idx = lines
-        .iter()
-        .position(|line| is_workout_header_line(line.text));
+    // Choose the workout block: the last one that already has or plans this exercise; else the
+    // last one that is not a single-exercise line (e.g. `- [[Bieg]] 5 km 27:30 #trening`); else
+    // create a new workout block.
+    let target = find_workout_target(&lines, &path, unit, &ex_key);
 
-    let updated = if let Some(w_idx) = workout_idx {
-        let base_indent = leading_indent(lines[w_idx].text);
-        let mut end_idx = w_idx + 1;
-        let mut matched: Option<(usize, GymExerciseEntryDto)> = None;
-        while end_idx < lines.len() {
-            let l = lines[end_idx].text;
-            if l.trim().is_empty() {
-                break;
-            }
-            if leading_indent(l) <= base_indent {
-                break;
-            }
-            if let Some(parsed) =
-                parse_exercise_line(l, end_idx, &path, unit, unit, None, &HashMap::new())
-                && fold_key(&exercise_name(&parsed.name)) == ex_key
-            {
-                matched = Some((end_idx, parsed));
-            }
-            end_idx += 1;
-        }
-
+    let updated = if let Some(target) = target {
         let mut out = existing.clone();
-        if let Some((ex_idx, entry)) = matched {
+        if let Some((ex_idx, entry)) = target.matched {
             let line = lines[ex_idx];
             out.replace_range(
                 line.start..line.start + line.text.len(),
                 &with_set(line.text, &entry, &set_spec, done, ctx.language),
             );
         } else {
-            let child_indent = " ".repeat(base_indent + 2);
+            let child_indent = " ".repeat(target.base_indent + 2);
             let new_line = format!("{child_indent}- {check_mark} [[{exercise}]] {set_spec}");
-            let eol = preferred_eol(&lines, end_idx - 1).as_str();
-            match lines.get(end_idx) {
+            let eol = preferred_eol(&lines, target.end_idx - 1).as_str();
+            match lines.get(target.end_idx) {
                 Some(next) => out.insert_str(next.start, &format!("{new_line}{eol}")),
                 // The block ends a note without a trailing newline: it stays without one.
                 None => {
@@ -384,6 +357,88 @@ pub fn log_gym_set(
         ok: true,
         page_id: path,
         summary,
+    })
+}
+
+struct WorkoutTarget {
+    end_idx: usize,
+    base_indent: usize,
+    matched: Option<(usize, GymExerciseEntryDto)>,
+}
+
+/// Choose the workout block for `ex_key`: the last one that already has or plans the exercise
+/// (including a single-exercise header line such as `- [[Bieg]] 5 km 27:30 #trening`), else the
+/// last workout that is not a single-exercise line, else `None` (caller creates a new workout).
+fn find_workout_target(
+    lines: &[brulion_text::Line<'_>],
+    path: &str,
+    unit: GymUnit,
+    ex_key: &str,
+) -> Option<WorkoutTarget> {
+    struct ScannedWorkout {
+        end_idx: usize,
+        base_indent: usize,
+        matched: Option<(usize, GymExerciseEntryDto)>,
+        single_exercise: bool,
+    }
+
+    let mut workouts = Vec::new();
+    let mut i = 0usize;
+    while i < lines.len() {
+        let header = lines[i].text;
+        if !is_workout_header_line(header) {
+            i += 1;
+            continue;
+        }
+        let base_indent = leading_indent(header);
+        let mut end_idx = i + 1;
+        let mut has_children = false;
+        let mut matched: Option<(usize, GymExerciseEntryDto)> = None;
+        while end_idx < lines.len() {
+            let l = lines[end_idx].text;
+            if l.trim().is_empty() || leading_indent(l) <= base_indent {
+                break;
+            }
+            has_children = true;
+            if let Some(parsed) =
+                parse_exercise_line(l, end_idx, path, unit, unit, None, &HashMap::new())
+                && fold_key(&exercise_name(&parsed.name)) == ex_key
+            {
+                matched = Some((end_idx, parsed));
+            }
+            end_idx += 1;
+        }
+        let mut single_exercise = false;
+        if !has_children
+            && let Some(parsed) =
+                parse_exercise_line(header, i, path, unit, unit, None, &HashMap::new())
+            && (parsed.linked || !parsed.sets.is_empty())
+        {
+            single_exercise = true;
+            let header_starts_with_tag =
+                exercise_text(header).is_some_and(|(_, text)| text.trim_start().starts_with('#'));
+            if !header_starts_with_tag && fold_key(&exercise_name(&parsed.name)) == ex_key {
+                matched = Some((i, parsed));
+            }
+        }
+        workouts.push(ScannedWorkout {
+            end_idx,
+            base_indent,
+            matched,
+            single_exercise,
+        });
+        i = end_idx;
+    }
+
+    let chosen = workouts
+        .iter()
+        .rev()
+        .find(|w| w.matched.is_some())
+        .or_else(|| workouts.iter().rev().find(|w| !w.single_exercise))?;
+    Some(WorkoutTarget {
+        end_idx: chosen.end_idx,
+        base_indent: chosen.base_indent,
+        matched: chosen.matched.clone(),
     })
 }
 
@@ -456,27 +511,33 @@ pub fn start_gym_plan(
         .filter(|s| !s.is_empty())
         .and_then(parse_iso_date)
         .unwrap_or(today);
-    let unit = params.unit.unwrap_or_else(|| gym_settings(vault).unit);
+    let settings = gym_settings(vault);
+    let unit = params.unit.unwrap_or(settings.unit);
     let plan_norm = paths::normalize(params.plan_page_id.trim());
 
-    let pre_summary = build_gym_summary(
+    let weigh_ins = collect_weigh_ins(vault, index, settings.unit, unit);
+    let all_workouts = collect_workouts(
         vault,
         index,
-        &GymSummaryParams {
-            unit: Some(unit),
-            weeks: None,
-        },
-        today,
-        ctx.language,
+        settings.unit,
+        unit,
+        settings.rest_seconds,
+        &weigh_ins,
+        &HashMap::new(),
     );
-    let plan = pre_summary
-        .plans
-        .iter()
-        .find(|p| paths::normalize(&p.page_id) == plan_norm || p.page_id == params.plan_page_id)
-        .cloned()
-        .ok_or_else(|| {
-            RpcError::not_found(format!("Workout plan not found: {}", params.plan_page_id))
-        })?;
+    let plan = collect_plans_internal(
+        vault,
+        index,
+        settings.unit,
+        unit,
+        settings.rest_seconds,
+        &all_workouts,
+    )
+    .into_iter()
+    .find(|p| paths::normalize(&p.dto.page_id) == plan_norm || p.dto.page_id == params.plan_page_id)
+    .ok_or_else(|| {
+        RpcError::not_found(format!("Workout plan not found: {}", params.plan_page_id))
+    })?;
 
     let now = Now::new(ctx.now_local, ctx.tz.clone());
     let locale = ctx.language.to_dates_locale();
@@ -488,29 +549,45 @@ pub fn start_gym_plan(
     let path = ensured.path;
 
     let tag = workout_tag(ctx.language);
-    let unit_str = unit_label(unit);
     let plan_link = index
-        .link_target(&plan.page_id, &path)
-        .unwrap_or_else(|| plan.title.clone());
+        .link_target(&plan.dto.page_id, &path)
+        .unwrap_or_else(|| plan.dto.title.clone());
     let mut block_lines = vec![
-        format!("- {} {tag}", plan.title),
+        format!("- {} {tag}", plan.dto.title),
         format!("  plan:: [[{plan_link}]]"),
     ];
     for ex in &plan.exercises {
-        if let Some(w) = ex.suggested_weight {
-            block_lines.push(format!(
-                "  - [ ] [[{}]] {} {unit_str} {}×{}",
-                ex.name,
+        let spec = if let Some(template) = &ex.template_set {
+            format_set_fragment(
+                &GymLogSetParams {
+                    exercise: ex.dto.name.clone(),
+                    weight: template.weight,
+                    reps: template.reps,
+                    sets_count: Some(ex.dto.target_sets),
+                    rpe: None,
+                    bodyweight: template.bodyweight,
+                    duration_sec: template.duration_sec,
+                    distance_km: template.distance_km,
+                    unit: Some(unit),
+                    done: Some(false),
+                    workout_title: None,
+                    date: None,
+                },
+                unit,
+                ctx.language,
+            )
+        } else if let Some(w) = ex.dto.suggested_weight {
+            format!(
+                "{} {} {}×{}",
                 format_num(w, ctx.language),
-                ex.target_sets,
-                ex.target_reps
-            ));
+                unit_label(unit),
+                ex.dto.target_sets,
+                ex.dto.target_reps
+            )
         } else {
-            block_lines.push(format!(
-                "  - [ ] [[{}]] {}×{}",
-                ex.name, ex.target_sets, ex.target_reps
-            ));
-        }
+            format!("{}×{}", ex.dto.target_sets, ex.dto.target_reps)
+        };
+        block_lines.push(format!("  - [ ] [[{}]] {spec}", ex.dto.name));
     }
 
     let existing = read_utf8_for_edit(vault, &path)?;
@@ -1360,7 +1437,7 @@ fn parse_exercise_line(
             set.weight
         };
         if let Some(w) = set.weight {
-            last_weight = Some(round1(w));
+            last_weight = Some(round2(w));
         }
         if let Some(r) = set.reps {
             last_reps = Some(r);
@@ -2318,6 +2395,19 @@ fn parse_progression_step(raw: &str) -> Option<(f64, Option<GymUnit>)> {
     Some((val, unit))
 }
 
+struct PlannedExercise {
+    dto: GymPlanExerciseDto,
+    /// Full set template from the plan line (with progression applied only to non-bodyweight
+    /// strength exercises) so Log set and Start plan preserve time, distance, bodyweight, and
+    /// two decimal places without changing `GymPlanExerciseDto`.
+    template_set: Option<GymSetDto>,
+}
+
+struct CollectedPlan {
+    dto: GymPlanDto,
+    exercises: Vec<PlannedExercise>,
+}
+
 fn collect_plans(
     vault: &mut Vault,
     index: &VaultIndex,
@@ -2326,6 +2416,27 @@ fn collect_plans(
     default_rest_seconds: u32,
     workouts: &[GymWorkoutDto],
 ) -> Vec<GymPlanDto> {
+    collect_plans_internal(
+        vault,
+        index,
+        default_unit,
+        target_unit,
+        default_rest_seconds,
+        workouts,
+    )
+    .into_iter()
+    .map(|plan| plan.dto)
+    .collect()
+}
+
+fn collect_plans_internal(
+    vault: &mut Vault,
+    index: &VaultIndex,
+    default_unit: GymUnit,
+    target_unit: GymUnit,
+    default_rest_seconds: u32,
+    workouts: &[GymWorkoutDto],
+) -> Vec<CollectedPlan> {
     let default_step = match target_unit {
         GymUnit::Kg => 2.5,
         GymUnit::Lb => 5.0,
@@ -2369,7 +2480,7 @@ fn collect_plans(
         };
 
         let rest_seconds = note_rest_seconds(note, &content).unwrap_or(default_rest_seconds);
-        let mut exercises: Vec<GymPlanExerciseDto> = Vec::new();
+        let mut exercises: Vec<PlannedExercise> = Vec::new();
         let lines: Vec<&str> = content.lines().collect();
         for (idx, raw) in lines.iter().enumerate() {
             let trimmed = raw.trim();
@@ -2403,38 +2514,64 @@ fn collect_plans(
 
                 let target_sets = u32::try_from(parsed.sets.len()).unwrap_or(3).max(1);
                 let target_reps = parsed.last_reps.unwrap_or(8).max(1);
-                let suggested_weight = match last_perf.get(&fold_key(&parsed.name)) {
-                    Some(&(prev_w, prev_sets, prev_min_reps)) => {
-                        if prev_sets >= target_sets as usize && prev_min_reps >= target_reps {
-                            Some(round1(prev_w + step))
-                        } else {
-                            Some(round1(prev_w))
+                let raw_template = parsed.sets.last().cloned();
+                let is_timed_or_distance = raw_template
+                    .as_ref()
+                    .is_some_and(|s| s.duration_sec.is_some() || s.distance_km.is_some());
+                let is_bodyweight = raw_template.as_ref().is_some_and(|s| s.bodyweight);
+                let suggested_weight = if is_timed_or_distance || is_bodyweight {
+                    None
+                } else {
+                    match last_perf.get(&fold_key(&parsed.name)) {
+                        Some(&(prev_w, prev_sets, prev_min_reps)) => {
+                            if prev_sets >= target_sets as usize && prev_min_reps >= target_reps {
+                                Some(round2(prev_w + step))
+                            } else {
+                                Some(round2(prev_w))
+                            }
                         }
+                        None => parsed.last_weight.map(round2),
                     }
-                    None => parsed.last_weight,
                 };
+                let template_set = raw_template.map(|mut set| {
+                    set.rpe = None;
+                    if let Some(w) = set.weight {
+                        set.weight = Some(round2(w));
+                    }
+                    if let Some(d) = set.distance_km {
+                        set.distance_km = Some(round2(d));
+                    }
+                    if !is_timed_or_distance && !is_bodyweight && suggested_weight.is_some() {
+                        set.weight = suggested_weight;
+                    }
+                    set
+                });
 
-                exercises.push(GymPlanExerciseDto {
-                    name: parsed.name,
-                    target_sets,
-                    target_reps,
-                    suggested_weight,
-                    progression_step: round1(step),
+                exercises.push(PlannedExercise {
+                    dto: GymPlanExerciseDto {
+                        name: parsed.name,
+                        target_sets,
+                        target_reps,
+                        suggested_weight,
+                        progression_step: round2(step),
+                    },
+                    template_set,
                 });
             }
         }
 
         if !exercises.is_empty() {
-            plans.push(GymPlanDto {
+            let dto = GymPlanDto {
                 page_id: stat.path.clone(),
                 title,
                 rest_seconds,
-                exercises,
-            });
+                exercises: exercises.iter().map(|ex| ex.dto.clone()).collect(),
+            };
+            plans.push(CollectedPlan { dto, exercises });
         }
     }
 
-    plans.sort_by_key(|a| a.title.to_lowercase());
+    plans.sort_by_key(|a| a.dto.title.to_lowercase());
     plans
 }
 
@@ -3108,5 +3245,263 @@ mod tests {
                 "expected {other} NOT to match as workout plan tag"
             );
         }
+    }
+
+    #[test]
+    fn logs_sets_into_matching_or_last_non_single_exercise_workout() {
+        let ctx = PlanningContext {
+            now_local: date(2026, 12, 17).at(18, 0, 0, 0),
+            tz: TimeZone::UTC,
+            language: UiLanguage::Pl,
+            waiting_agents_count: 0,
+        };
+        let log_set = |day: &mut Day, params: GymLogSetParams| {
+            log_gym_set(
+                &mut day.vault,
+                &mut day.index,
+                &mut HashMap::new(),
+                &params,
+                &ctx,
+            )
+        };
+
+        // Order A: W1 has Przysiad, W2 has Wyciskanie.
+        let mut day_a = Day::new(
+            concat!(
+                "- Trening A #trening\n",
+                "  - [ ] [[Przysiad]] 60 kg 3×5\n",
+                "- Trening B #trening\n",
+                "  - [ ] [[Wyciskanie]] 50 kg 3×8\n",
+            )
+            .as_bytes(),
+        );
+        day_a.log("Przysiad", 65.0).expect("squat into W1");
+        day_a.log("Wyciskanie", 55.0).expect("bench into W2");
+        day_a.log("Martwy ciąg", 100.0).expect("new into W2");
+        assert_eq!(
+            day_a.text(),
+            concat!(
+                "- Trening A #trening\n",
+                "  - [x] [[Przysiad]] 65 kg × 5 (plan: 60 kg 3×5)\n",
+                "- Trening B #trening\n",
+                "  - [x] [[Wyciskanie]] 55 kg × 5 (plan: 50 kg 3×8)\n",
+                "  - [x] [[Martwy ciąg]] 100 kg × 5\n",
+            )
+        );
+
+        // Order B: W1 has Wyciskanie, W2 has Przysiad.
+        let mut day_b = Day::new(
+            concat!(
+                "- Trening B #trening\n",
+                "  - [ ] [[Wyciskanie]] 50 kg 3×8\n",
+                "- Trening A #trening\n",
+                "  - [ ] [[Przysiad]] 60 kg 3×5\n",
+            )
+            .as_bytes(),
+        );
+        day_b.log("Przysiad", 65.0).expect("squat into W2");
+        day_b.log("Wyciskanie", 55.0).expect("bench into W1");
+        day_b.log("Martwy ciąg", 100.0).expect("new into W2");
+        assert_eq!(
+            day_b.text(),
+            concat!(
+                "- Trening B #trening\n",
+                "  - [x] [[Wyciskanie]] 55 kg × 5 (plan: 50 kg 3×8)\n",
+                "- Trening A #trening\n",
+                "  - [x] [[Przysiad]] 65 kg × 5 (plan: 60 kg 3×5)\n",
+                "  - [x] [[Martwy ciąg]] 100 kg × 5\n",
+            )
+        );
+
+        // Single-line run before a planned workout: run stays a run, squat updates W2, new goes to W2, run appends to W1.
+        let mut run_first = Day::new(
+            concat!(
+                "- [[Bieg]] 5 km 27:30 #trening\n",
+                "- Trening siłowy #trening\n",
+                "  - [ ] [[Przysiad]] 60 kg 3×5\n",
+            )
+            .as_bytes(),
+        );
+        let after_squat = run_first.log("Przysiad", 60.0).expect("squat into W2");
+        assert_eq!(after_squat.summary.today_workouts.len(), 2);
+        assert_eq!(
+            after_squat.summary.today_workouts[0].exercises[0].name,
+            "Bieg"
+        );
+        assert_eq!(
+            after_squat.summary.today_workouts[0].exercises[0].sets[0].distance_km,
+            Some(5.0)
+        );
+        run_first.log("Martwy ciąg", 90.0).expect("new into W2");
+        log_set(
+            &mut run_first,
+            GymLogSetParams {
+                exercise: "Bieg".to_owned(),
+                distance_km: Some(6.0),
+                duration_sec: Some(1_800),
+                ..GymLogSetParams::default()
+            },
+        )
+        .expect("run into W1");
+        assert_eq!(
+            run_first.text(),
+            concat!(
+                "- [[Bieg]] 5 km 27:30; 6 km 30:00 #trening\n",
+                "- Trening siłowy #trening\n",
+                "  - [x] [[Przysiad]] 60 kg × 5 (plan: 60 kg 3×5)\n",
+                "  - [x] [[Martwy ciąg]] 90 kg × 5\n",
+            )
+        );
+
+        // Single-line run after a multi-line workout: unrelated exercise skips the run.
+        let mut run_last = Day::new(
+            concat!(
+                "- Trening siłowy #trening\n",
+                "  - [ ] [[Przysiad]] 60 kg 3×5\n",
+                "- [[Bieg]] 5 km 27:30 #trening\n",
+            )
+            .as_bytes(),
+        );
+        run_last.log("Wiosłowanie", 45.0).expect("skip run");
+        assert_eq!(
+            run_last.text(),
+            concat!(
+                "- Trening siłowy #trening\n",
+                "  - [ ] [[Przysiad]] 60 kg 3×5\n",
+                "  - [x] [[Wiosłowanie]] 45 kg × 5\n",
+                "- [[Bieg]] 5 km 27:30 #trening\n",
+            )
+        );
+
+        // Only a single-line run exists: unrelated exercise creates a new workout block.
+        let mut only_run = Day::new("- [[Bieg]] 5 km 27:30 #trening\n".as_bytes());
+        only_run.log("Przysiad", 60.0).expect("new workout block");
+        assert_eq!(
+            only_run.text(),
+            concat!(
+                "- [[Bieg]] 5 km 27:30 #trening\n",
+                "- Trening #trening\n",
+                "  - [x] [[Przysiad]] 60 kg × 5\n",
+            )
+        );
+    }
+
+    #[test]
+    fn plans_keep_time_distance_bodyweight_and_two_decimals() {
+        let mut day = Day::new("".as_bytes());
+        let plan_md = concat!(
+            "tags:: plan-treningowy\n\n",
+            "- [[Deska]] 3×60 s\n",
+            "- [[Bieg]] 5,25 km 27:30\n",
+            "- [[Wyciskanie]] 61,25 kg 3×5\n",
+            "  progresja:: +0,5 kg\n",
+            "- [[Podciąganie]] MC+10 kg 3×8\n",
+        );
+        assert!(
+            day.fs
+                .write_file("/vault/Plan.md", plan_md.as_bytes(), None)
+        );
+        assert!(day.vault.open().is_ok());
+        day.index.update("Plan.md", plan_md);
+        let ctx = PlanningContext {
+            now_local: date(2026, 12, 17).at(18, 0, 0, 0),
+            tz: TimeZone::UTC,
+            language: UiLanguage::Pl,
+            waiting_agents_count: 0,
+        };
+
+        // Log set form offers time for Deska, distance+clock for Bieg, 61.25 kg for Wyciskanie, added weight for Podciąganie.
+        let (unit, own) = super::own_exercises(&mut day.vault, &day.index, ctx.now_local.date());
+        assert_eq!(unit, GymUnit::Kg);
+        for (name, expected_fields, expected_written) in [
+            ("Deska", vec![("hold", 60.0)], "60 s"),
+            (
+                "Bieg",
+                vec![("distance", 5.25), ("minutes", 27.0), ("seconds", 30.0)],
+                "5,25 km 27:30",
+            ),
+            (
+                "Wyciskanie",
+                vec![("weight", 61.25), ("reps", 5.0)],
+                "61,25 kg × 5",
+            ),
+            (
+                "Podciąganie",
+                vec![("added", 10.0), ("reps", 8.0)],
+                "MC+10 kg × 8",
+            ),
+        ] {
+            let chosen = serde_json::json!(name);
+            let Ok(crate::gym_set_item::Step::Ask(form)) =
+                crate::gym_set_item::next(&own, unit, &[&chosen], UiLanguage::Pl)
+            else {
+                panic!("{name}: expected form");
+            };
+            let fields: Vec<(String, f64)> = form["fields"]
+                .as_array()
+                .expect("fields")
+                .iter()
+                .map(|f| {
+                    (
+                        f["key"].as_str().expect("key").to_owned(),
+                        f["value"].as_f64().expect("value"),
+                    )
+                })
+                .collect();
+            let expected: Vec<(String, f64)> = expected_fields
+                .into_iter()
+                .map(|(k, v)| (k.to_owned(), v))
+                .collect();
+            assert_eq!(fields, expected, "{name}");
+
+            let values = serde_json::Value::Object(
+                fields
+                    .iter()
+                    .map(|(k, v)| (k.clone(), serde_json::json!(v)))
+                    .collect(),
+            );
+            let Ok(crate::gym_set_item::Step::Log(set)) =
+                crate::gym_set_item::next(&own, unit, &[&chosen, &values], UiLanguage::Pl)
+            else {
+                panic!("{name}: expected logged set");
+            };
+            assert_eq!(
+                format_set_fragment(&set, unit, UiLanguage::Pl),
+                expected_written,
+                "{name}"
+            );
+        }
+
+        // Start plan writes the exact time, distance, 61,25 kg, and MC+10 kg lines.
+        let started = super::start_gym_plan(
+            &mut day.vault,
+            &mut day.index,
+            &mut HashMap::new(),
+            &crate::protocol::GymStartPlanParams {
+                plan_page_id: "Plan.md".to_owned(),
+                date: None,
+                unit: None,
+            },
+            &ctx,
+        )
+        .expect("start plan");
+        assert_eq!(
+            day.text(),
+            concat!(
+                "- Plan #trening\n",
+                "  plan:: [[Plan]]\n",
+                "  - [ ] [[Deska]] 3×60 s\n",
+                "  - [ ] [[Bieg]] 5,25 km 27:30\n",
+                "  - [ ] [[Wyciskanie]] 61,25 kg 3×5\n",
+                "  - [ ] [[Podciąganie]] MC+10 kg 3×8\n",
+            )
+        );
+        let bench = started.summary.plans[0]
+            .exercises
+            .iter()
+            .find(|e| e.name == "Wyciskanie")
+            .expect("Wyciskanie in plan");
+        assert_eq!(bench.suggested_weight, Some(61.25));
+        assert_eq!(bench.progression_step, 0.5);
     }
 }

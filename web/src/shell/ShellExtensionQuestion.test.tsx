@@ -125,4 +125,86 @@ describe('the form of an extension', () => {
       formValues: { weight: 100, reps: 8, any: 1, few: 3 },
     });
   });
+
+  it('focuses the first field when a form opens or replaces a choice', async () => {
+    ask(SET);
+    expect(input('weight')).toHaveFocus();
+    cleanup();
+
+    render(<ShellExtensionQuestion />);
+    act(() =>
+      useAppStore.getState().openExtensionQuestion({
+        serial: 1,
+        extensionId: 'silownia',
+        extensionTitle: 'Siłownia',
+        kind: 'choose',
+        title: 'Wybierz ćwiczenie',
+        details: '',
+        placeholder: '',
+        options: ['Deska', 'Przysiad'],
+        fields: [],
+      }),
+    );
+    expect(screen.getByTestId('ext-question-option-0')).toHaveFocus();
+
+    act(() =>
+      useAppStore.getState().openExtensionQuestion({
+        serial: 2,
+        extensionId: 'silownia',
+        extensionTitle: 'Siłownia',
+        kind: 'form',
+        title: 'Nowa seria: Deska',
+        details: '',
+        placeholder: '',
+        options: [],
+        fields: [field({ key: 'hold', label: 'Czas', numberValue: 60, min: 1, max: 86400, step: 5, unit: 's' })],
+      }),
+    );
+    expect(input('hold')).toHaveFocus();
+    cleanup();
+
+    ask([field({ key: 'note', kind: 'text', label: 'Uwaga', textValue: '' })]);
+    expect(input('note')).toHaveFocus();
+  });
+
+  it('refuses fractional values on whole-number Gym fields while allowing decimals on weight and distance', async () => {
+    ask([
+      field({ key: 'weight', numberValue: 61.25, min: 0, max: 1000, step: 2.5, unit: 'kg' }),
+      field({ key: 'reps', label: 'Powtórzenia', numberValue: 5, min: 1, max: 1000, step: 1 }),
+      field({ key: 'hold', label: 'Czas', numberValue: 60, min: 1, max: 86400, step: 5, unit: 's' }),
+      field({ key: 'distance', label: 'Dystans', numberValue: 5.25, min: 0.1, max: 1000, step: 0.5, unit: 'km' }),
+      field({ key: 'minutes', label: 'Minuty', numberValue: 27, min: 0, max: 1440, step: 1, unit: 'min' }),
+      field({ key: 'seconds', label: 'Sekundy', numberValue: 30, min: 0, max: 59, step: 5, unit: 's' }),
+    ]);
+
+    expect(input('weight')).toHaveAttribute('inputmode', 'decimal');
+    expect(input('distance')).toHaveAttribute('inputmode', 'decimal');
+    expect(input('reps')).toHaveAttribute('inputmode', 'numeric');
+    expect(input('hold')).toHaveAttribute('inputmode', 'numeric');
+    expect(input('minutes')).toHaveAttribute('inputmode', 'numeric');
+    expect(input('seconds')).toHaveAttribute('inputmode', 'numeric');
+
+    await retype('reps', '5,5');
+    await retype('hold', '60,5');
+    await retype('minutes', '27,5');
+    await retype('seconds', '30,5');
+    await save();
+    expect(sent).not.toHaveBeenCalled();
+    expect(input('reps')).toHaveFocus();
+    expect(input('reps')).toHaveAttribute('aria-invalid', 'true');
+    expect(input('hold')).toHaveAttribute('aria-invalid', 'true');
+    expect(input('minutes')).toHaveAttribute('aria-invalid', 'true');
+    expect(input('seconds')).toHaveAttribute('aria-invalid', 'true');
+    expect(input('weight')).not.toHaveAttribute('aria-invalid');
+    expect(input('distance')).not.toHaveAttribute('aria-invalid');
+
+    await retype('reps', '6');
+    await retype('hold', '60');
+    await retype('minutes', '27');
+    await retype('seconds', '30');
+    await save();
+    expect(sent).toHaveBeenCalledExactlyOnceWith({
+      formValues: { weight: 61.25, reps: 6, hold: 60, distance: 5.25, minutes: 27, seconds: 30 },
+    });
+  });
 });
