@@ -1430,11 +1430,16 @@ the previous one left:
    enable-exclusive`) makes the window anew in the same process: the text is on the page and in the
    file, the bars' colours and Back work, the old page is gone, a permission question is answered, the
    insets equal those of a fresh start, and a text shared meanwhile opens the share sheet.
-9. **Private device state & adoption**: opening a shared-storage notebook seeded with legacy
+9. **Windows made anew without end**: while the page asks twelve questions at a time, Android's bold
+   text (`settings put secure font_weight_adjustment`) changes again and again, two changes at a
+   time, and after each pair the new page gets an answer, in the same process
+   (`BRULION_E2E_WINDOW_CHANGES`: 40 changes on a pull request, 500 nightly and on demand;
+   docs/ANDROID.md "The copy of wry").
+10. **Private device state & adoption**: opening a shared-storage notebook seeded with legacy
    `<notebook>/.brulion/state` (Polish version history and `store.json`) adopts it into private
    `<app data>/vaults/<id>`, removes `.brulion/state`, keeps new history and App Lock out of the
    synced folder, and preserves both across `am force-stop` and relaunch.
-10. **Index cache on background & cold start**: seeds 220 Polish notes (above the 200-note cache
+11. **Index cache on background & cold start**: seeds 220 Polish notes (above the 200-note cache
    threshold) into a shared-storage notebook before a cold start, reads the start's `startup:
    index:` line (`cache absent`, from logcat or `diag_get_logs` through the WebView), sends the app
    to the background (`input keyevent KEYCODE_HOME`) so `WindowEvent::Suspended` saves
@@ -1445,7 +1450,7 @@ the previous one left:
    `KEYCODE_HOME` verify that `WindowEvent::Suspended` rewrites `index-cache.bin` immediately
    (without waiting for the 10-minute periodic dirty timer) and the next cold start still parses
    0 notes.
-11. **Mobile QA surface & pairwise option sweep**: seeds a kitchen-sink Polish/EN/DE QA vault
+12. **Mobile QA surface & pairwise option sweep**: seeds a kitchen-sink Polish/EN/DE QA vault
     (`tests/android/lib/qa-vault.mjs`), sweeps every reachable mobile destination, all 20 Android
     Settings sections, mobile chrome surfaces/overlays, and the 9-profile 2-way pairwise option
     matrix (`theme × language × density × borderlessSheet × editorMode × viewport`) via

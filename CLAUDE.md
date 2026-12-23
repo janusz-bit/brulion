@@ -105,7 +105,7 @@ work it covers:
 * `src-tauri/` — Tauri v2 desktop (Linux, Windows, macOS) and Android shell (own Cargo workspace
   with `plugins/brulion-android` Kotlin plugin), wiring `brulion-app-shell` to `StdFs`, system
   clock, recursive filesystem watcher, asset-protocol scoping, system tray, and Android native
-  reminders/alarms.
+  reminders/alarms. `vendor/wry` is wry with one patch (docs/ANDROID.md "The copy of wry").
 * `src-wasm/` — standalone `brulion-wasm` WebAssembly shell (own Cargo workspace), exposing
   `brulion-app-shell` over `MemFs` and `BrowserClock` via `wasm-bindgen`.
 * `web/` — thin React 19 + TypeScript + Vite frontend implementing Nocny 2 (`web/src/components`,
