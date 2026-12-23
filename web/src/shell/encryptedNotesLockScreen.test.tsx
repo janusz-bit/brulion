@@ -718,6 +718,81 @@ describe('a paste that finds the time over', () => {
   });
 });
 
+/**
+ * A key that saves the typed text and then changes the note is the first request after the time was
+ * over: the shell saves the text, and answers without it.
+ */
+describe('a key that finds the time over', () => {
+  const steps = {
+    // (After "głowa".)
+    Enter: { key: 'Enter', caret: 5 },
+    'Backspace at the start': { key: 'Backspace', caret: 0 },
+    Tab: { key: 'Tab', caret: 5 },
+  };
+  const cases = (Object.keys(steps) as Array<keyof typeof steps>).flatMap((step) =>
+    (['before', 'after'] as const).map((order) => ({ step, order })),
+  );
+
+  it.each(cases)('$step, told $order the answer: the text is saved once', async (typed) => {
+    await show(
+      <>
+        <Watcher />
+        <PageView />
+      </>,
+    );
+    await openNote();
+    // (Only the lock is told of here; the mock would read the page back as an open one.)
+    shell.hold('page.read');
+    const type = async () => {
+      // A block with another one above it.
+      fireEvent.click(document.querySelectorAll('[data-block-id] .block-content')[1]!);
+      await pass(0);
+      const field = document.querySelector<HTMLTextAreaElement>('textarea[data-block-input]')!;
+      fireEvent.change(field, { target: { value: 'głowa ogon' } });
+      return field;
+    };
+    const input = await type();
+    const { key, caret } = steps[typed.step];
+    input.setSelectionRange(caret, caret);
+    shell.calls.length = 0;
+    const sent = () =>
+      shell.calls.flatMap(({ method, params }) =>
+        method === 'editor.command' ? [(params as { command: object }).command] : [],
+      );
+    const lock = () => shell.emit({ type: 'encryption.locked', timeOver: true });
+    const answers: Array<() => void> = [];
+    shell.answers.set('editor.command', () => {
+      if (typed.order === 'before' && answers.length === 0) lock();
+      return new Promise((resolve) => {
+        answers.push(() =>
+          resolve({ pageId: NOTE, mode: 'outline', blocks: [], source: '', locked: true }),
+        );
+      });
+    });
+    const answerAll = () => run(() => answers.splice(0).forEach((answer) => answer()));
+    fireEvent.keyDown(input, { key });
+    await pass(5);
+    // The lock waits for the save: the note is still there.
+    expect(pageText()).toContain(NOTE_PHRASE);
+    await answerAll();
+    if (typed.order === 'after') await run(lock);
+    await answerAll();
+    await pass(5000);
+    expect(pageText()).not.toContain(NOTE_PHRASE);
+    const save = expect.objectContaining({ type: 'updateBlock', text: 'głowa ogon' });
+    expect(sent()).toEqual([save]);
+    expect(state().toasts).toEqual([]);
+
+    // The same text typed after the unlock, into a block that reads otherwise, is a new one.
+    shell.answers.delete('editor.command');
+    await run(() => shell.release('page.read'));
+    await unlockNote();
+    fireEvent.blur(await type());
+    await pass(0);
+    expect(sent()).toEqual([save, save]);
+  });
+});
+
 describe('an answer that comes after the lock', () => {
   /** What the store keeps of the note besides its text, made of the text. */
   const madeOfText = () => {

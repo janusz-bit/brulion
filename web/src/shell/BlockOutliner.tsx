@@ -933,7 +933,11 @@ export function BlockOutliner({
   const flushesRef = useRef(
     new Map<string, { count: number; base?: string; flushed?: string; orphaned?: string }>(),
   );
+  // The last save of each block's text while it is on its way, and after it when the note locked:
+  // that answer has no text, so the block's editor cannot tell that the draft is in the note.
+  const savesRef = useRef(new Map<string, { text: string; done: Promise<boolean> }>());
   const handleDraftBase = useCallback((blockId: string, base: string | null) => {
+    savesRef.current.delete(blockId);
     if (base === null) {
       draftBasesRef.current.delete(blockId);
       lastFlushedRef.current.delete(blockId);
@@ -971,17 +975,9 @@ export function BlockOutliner({
     });
   }, [pushToast, t]);
 
-  /**
-   * Saves `currentText` into the block when it differs from the block's text. `false` when the
-   * block had changed under the typing: the text is then in a new block below it (said in a
-   * toast, and — unless the editor is being left — that block is the one edited now), and the
-   * caller's own step on the block is not taken.
-   */
-  const flushTextIfDirty = useCallback(
-    async (blockId: string, currentText?: string, leaving = false): Promise<boolean> => {
-      if (currentText === undefined) return true;
-      const existing = blocks.find((b) => b.id === blockId);
-      if (!existing || existing.text === currentText) return true;
+  /** The save itself (`flushTextIfDirty`). */
+  const saveBlockText = useCallback(
+    async (blockId: string, currentText: string, leaving: boolean): Promise<boolean> => {
       if (ephemeralEmptyBlockIdRef.current === blockId && currentText.trim().length > 0) {
         ephemeralEmptyBlockIdRef.current = null;
       }
@@ -996,7 +992,7 @@ export function BlockOutliner({
       // The block will read `currentText` once this lands: what is typed next is made from it.
       draftBasesRef.current.set(blockId, currentText);
       lastFlushedRef.current.set(blockId, currentText);
-      let res: EditorStateResult | null;
+      let res: EditorStateResult | null = null;
       try {
         res = await runEditorCommand(pageId, {
           type: 'updateBlock',
@@ -1019,6 +1015,9 @@ export function BlockOutliner({
       } finally {
         landed.count -= 1;
         if (landed.count === 0) flushesRef.current.delete(blockId);
+        if (!res?.locked && savesRef.current.get(blockId)?.text === currentText) {
+          savesRef.current.delete(blockId);
+        }
       }
       const keptAs = res?.draftKeptAs;
       if (!keptAs) {
@@ -1033,7 +1032,7 @@ export function BlockOutliner({
             [blockId]: (prev[blockId] ?? 0) + 1,
           }));
         }
-        return true;
+        return !res?.locked;
       }
       sayDraftKeptBeside();
       if (!leaving) {
@@ -1042,7 +1041,33 @@ export function BlockOutliner({
       }
       return false;
     },
-    [blocks, pageId, runEditorCommand, sayDraftKeptBeside, sayTextNotSaved],
+    [pageId, runEditorCommand, sayDraftKeptBeside, sayTextNotSaved],
+  );
+
+  /**
+   * Saves `currentText` into the block when it differs from the block's text. `false` when the
+   * caller's own step on the block is not to be taken:
+   *
+   * * The block had changed under the typing: the text is in a new block below it (said in a
+   *   toast, and — unless the editor is being left — that block is the one edited now).
+   * * The note locked: the text is saved, and nothing else is sent into a note that is closing.
+   *
+   * A text is sent once: the lock (or a quit) that asks for it while it is on its way gets that
+   * save. Sent again after the caller's step (a split), or when the note holds it in another form
+   * ("TODO …" makes the block a task), it would come back as a second block.
+   */
+  const flushTextIfDirty = useCallback(
+    async (blockId: string, currentText?: string, leaving = false): Promise<boolean> => {
+      if (currentText === undefined) return true;
+      const existing = blocks.find((b) => b.id === blockId);
+      if (!existing || existing.text === currentText) return true;
+      const sent = savesRef.current.get(blockId);
+      if (sent?.text === currentText) return sent.done;
+      const done = saveBlockText(blockId, currentText, leaving);
+      savesRef.current.set(blockId, { text: currentText, done });
+      return done;
+    },
+    [blocks, saveBlockText],
   );
 
   /**
