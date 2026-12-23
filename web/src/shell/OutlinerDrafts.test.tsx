@@ -33,6 +33,8 @@ async function openPage() {
   const commands: EditorCommand[] = [];
   /** How many of the next commands fail before they reach the note. */
   const failing = { next: 0 };
+  /** The note locks: what is sent now is saved, and answered without the text. */
+  const locking = { now: false };
   const transport: RpcTransport = {
     kind: base.kind,
     call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
@@ -41,6 +43,10 @@ async function openPage() {
         if (failing.next > 0) {
           failing.next -= 1;
           return Promise.reject(new Error('dysk pełny'));
+        }
+        if (locking.now) {
+          const answer = { pageId: PAGE, mode: 'outline', blocks: [], source: '', locked: true };
+          return Promise.resolve(answer as unknown as RpcResult<M>);
         }
       }
       return base.call(method, params);
@@ -62,7 +68,7 @@ async function openPage() {
   };
   const texts = async () =>
     (await base.call('page.read', { pageId: PAGE })).blocks.map((block) => block.text);
-  return { pageView, commands, failing, fromOutside, texts };
+  return { pageView, commands, failing, locking, fromOutside, texts };
 }
 
 function blockInput(container: HTMLElement, blockId: string) {
@@ -90,6 +96,51 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   useAppStore.getState().dispose();
+});
+
+describe('what is typed into the row that adds a block', () => {
+  const typeRow = (text: string) => {
+    fireEvent.click(screen.getByTestId('outliner-append-trigger'));
+    fireEvent.change(row()!, { target: { value: text } });
+  };
+  const row = () => screen.queryByTestId<HTMLTextAreaElement>('outliner-append-input');
+  const save = () => {
+    let saves: Promise<unknown>[] = [];
+    act(() => {
+      saves = flushActiveEdits();
+    });
+    return saves;
+  };
+
+  it('is added once when the app saves it and the row is left after that', async () => {
+    const { commands, texts } = await openPage();
+    typeRow('Nowy wiersz — żółw');
+    const saves = save();
+    expect(saves).toHaveLength(1);
+    await act(async () => void (await Promise.allSettled(saves)));
+    fireEvent.blur(row()!);
+    await act(async () => {
+      await useAppStore.getState().navigate({ destination: 'tasks' });
+    });
+    expect(commands.filter((command) => command.type === 'appendBlock')).toHaveLength(1);
+    expect((await texts()).filter((text) => text === 'Nowy wiersz — żółw')).toHaveLength(1);
+  });
+
+  it('is in the row again when it could not be added, and is not put over what came since', async () => {
+    const { commands, failing } = await openPage();
+    typeRow(' Nowy wiersz — żółw ');
+    failing.next = 2;
+    const refused = save();
+    expect(row()).toHaveValue('');
+    await act(async () => void (await Promise.allSettled(refused)));
+    expect(row()).toHaveValue(' Nowy wiersz — żółw ');
+
+    const again = save();
+    fireEvent.change(row()!, { target: { value: 'Coś innego' } });
+    await act(async () => void (await Promise.allSettled(again)));
+    expect(row()).toHaveValue('Coś innego');
+    expect(commands).toHaveLength(2);
+  });
 });
 
 describe('what is typed into a block when its editor goes away without a blur', () => {
@@ -149,6 +200,46 @@ describe('what is typed into a block when its editor goes away without a blur', 
     expect(commands).toEqual([save, save]);
     // The failure was told, the save after it was not.
     expect(toastTexts()).toEqual(['dysk pełny']);
+  });
+
+  it('is saved by the next key after a save that failed, and that key does its step', async () => {
+    const { pageView, commands, failing, texts } = await openPage();
+    const input = typeInto(pageView, 'p-n2-5', 'Pisane dalej: żółw');
+    failing.next = 1;
+    await act(async () => void (await Promise.allSettled(flushActiveEdits())));
+    fireEvent.keyDown(input, { key: 'Tab' });
+    await waitFor(async () => expect(await texts()).toContain('Pisane dalej: żółw'));
+    await waitFor(() =>
+      expect(commands.map(({ type }) => type)).toEqual([
+        'updateBlock',
+        'updateBlock',
+        'indentBlock',
+      ]),
+    );
+  });
+
+  it('is saved again in a note that was locked and opened, as the text it was before', async () => {
+    const { pageView, commands, locking } = await openPage();
+    const input = typeInto(pageView, TYPED, 'Zapisane przy blokadzie: żółw');
+    locking.now = true;
+    fireEvent.keyDown(input, { key: 'Tab' });
+    await waitFor(() => expect(commands).toHaveLength(1));
+    // The lock takes the blocks away, the unlock brings them back: this one reads as before.
+    const show = (blocks: (typeof open)['blocks']) =>
+      act(async () => useAppStore.setState({ activePage: { ...open, blocks } }));
+    const open = useAppStore.getState().activePage!;
+    await show([]);
+    locking.now = false;
+    await show(open.blocks);
+    expect(commands).toHaveLength(1);
+
+    fireEvent.blur(typeInto(pageView, TYPED, 'Zapisane przy blokadzie: żółw'));
+    await waitFor(() => expect(commands).toHaveLength(2));
+    expect(commands[1]).toMatchObject({
+      type: 'updateBlock',
+      text: 'Zapisane przy blokadzie: żółw',
+      baseText: TYPED_TEXT,
+    });
   });
 
   it('is saved with the text of the note as its base after two saves at once that failed', async () => {

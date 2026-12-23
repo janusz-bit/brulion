@@ -345,6 +345,7 @@ describe('QA UI/UX Shell & Modal Regression Fixes', () => {
         autoLockMinutes: 0,
         lockOnBackground: false,
         keyringCount: 0,
+        encryptedNotesOpen: false,
         failedAttempts: 0,
         retryAfterMs: 0,
       },

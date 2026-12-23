@@ -12,6 +12,7 @@ import type {
 } from '@/rpc';
 import { destinationOwnsPrimaryAction } from '@/shell/destinations';
 import { useAppStore, type InspectorTab } from '@/store/appStore';
+import { EncryptedTextOnScreen } from './encryptedTextOnScreen';
 import { CommentsPanel } from './CommentsPanel';
 import { clozeAnswersOfLine, InlineMarkdown, useClozeKinds } from './InlineMarkdown';
 import { slugifyHeading } from './OfmBlocks';
@@ -940,6 +941,7 @@ export function Inspector() {
                           <span className="inspector-stack__loading">…</span>
                         ) : previewLines.length > 0 ? (
                           <div className="inspector-stack__lines">
+                            {card.encrypted ? <EncryptedTextOnScreen pageId={card.id} /> : null}
                             {previewLines.map((line, idx) => {
                               const openLink = (target: string) => {
                                 void followLink(target, { fromPageId: card.id });

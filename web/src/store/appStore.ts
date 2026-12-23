@@ -14,10 +14,13 @@ import {
   findDrawingDraftFor,
   forgetNotebookSessionDrafts,
   forgetSecretSessionDrafts,
+  hideSecretSessionDrafts,
+  showSecretSessionDrafts,
   getDrawingDraft,
   renameDrawingDraftTarget,
-  renamePageCommentDraft,
+  renamePageDrafts,
 } from '@/shell/sessionDrafts';
+import { encryptedTextOnScreen } from '@/shell/encryptedTextOnScreen';
 import { slugifyHeading } from '@/shell/OfmBlocks';
 import {
   canonicalExtensionId,
@@ -223,6 +226,7 @@ import {
   type PageMetaEntry,
   type PageQrResult,
   type PageRichBlocksResult,
+  type PagePropertiesResult,
   type PageStatsDto,
   type PagesBulkActionParams,
   type PagesBulkActionResult,
@@ -1094,6 +1098,8 @@ export interface AppState {
   writingPresets: WritingPresetDto[];
   writingDialog: {
     open: boolean;
+    /** The note `sourceText` is from: the dialog goes with a lock of it. */
+    pageId?: string;
     blockId?: string;
     sourceText: string;
     scope: 'block' | 'selection';
@@ -1230,6 +1236,8 @@ export interface AppState {
 
   // Wave 13A: Selection toolbar cross-view handoffs
   pendingCommentQuote: string | null;
+  /** Counts the locks of encrypted notes: a component drops its own copies of their text then. */
+  encryptionLockRevision: number;
   /** The block the next comment is about ("Comment on selection" in a block); the panel takes it. */
   pendingCommentBlock: PendingCommentBlock | null;
   /** The Comments panel lists only this block's threads (a block's comment badge was opened). */
@@ -1634,7 +1642,9 @@ export interface AppState {
     options?: { biometricVerified?: boolean },
   ) => Promise<LockUnlockResult>;
   configureAppLock: (params: LockConfigureParams) => Promise<{ ok: boolean; error?: string }>;
-  reportLockActivity: (event: LockActivityEvent) => Promise<void>;
+  reportLockActivity: (event: Exclude<LockActivityEvent, 'encryptedNotes'>) => Promise<void>;
+  /** Asks whether the open encrypted notes' time is over, and tells of their use here. */
+  askEncryptedNotesLock: () => Promise<void>;
   loadPageEncryptionStatus: (pageId: string) => Promise<void>;
   unlockEncryptedNote: (pageId: string, password: string) => Promise<EncryptionUnlockNoteResult>;
   lockEncryptedNote: (pageId?: string) => Promise<void>;
@@ -1757,9 +1767,12 @@ export interface AppState {
   clearSidebarStack: () => void;
   parseNaturalDate: (phrase: string, locale?: UiLanguage) => Promise<DatesParseResult | null>;
   toggleVimMode: (enabled?: boolean) => Promise<void>;
-  /** `isAwaited`: an answer that nobody waits for any more is ignored (it would set the mode). */
+  /**
+   * `pageId` says whose text it is: without it the engine takes it for an encrypted note's.
+   * `isAwaited`: an answer that nobody waits for any more is ignored (it would set the mode).
+   */
   feedVimKey: (
-    params: VimFeedParams,
+    params: VimFeedParams & { pageId: string },
     isAwaited?: () => boolean,
   ) => Promise<VimFeedResult | null>;
   resetVimMode: (mode?: string) => Promise<void>;
@@ -1806,6 +1819,7 @@ export interface AppState {
     options?: { signal?: AbortSignal },
   ) => Promise<AiWritingResultDto>;
   openWritingDialog: (opts: {
+    pageId?: string;
     blockId?: string;
     sourceText: string;
     scope: 'block' | 'selection';
@@ -1918,6 +1932,7 @@ const DEFAULT_LOCK_STATUS: LockStatus = {
   retryAfterMs: 0,
   failedAttempts: 0,
   keyringCount: 0,
+  encryptedNotesOpen: false,
 };
 
 function pad2(n: number): string {
@@ -2524,6 +2539,27 @@ async function followConflicts(get: () => AppState): Promise<void> {
   }
 }
 
+/** Settles once the last `encryption.locked` is on the screen: saved, then taken out. */
+let notesLockShown: Promise<void> = Promise.resolve();
+
+/**
+ * When the user last typed or moved in a window that shows an encrypted text, on both clocks: the
+ * wall clock can be set back, the other may stand still while the computer sleeps.
+ */
+let encryptedTextUsedAt: { wall: number; mono: number } | null = null;
+
+/** The user typed or moved in this window while it shows an encrypted text (told with each tick). */
+export function markEncryptedTextUsed(): void {
+  encryptedTextUsedAt = { wall: Date.now(), mono: performance.now() };
+}
+
+function encryptedTextUse(): { encryptedNotesIdleMs?: number } {
+  if (!encryptedTextUsedAt) return {};
+  const { wall, mono } = encryptedTextUsedAt;
+  const ago = Math.max(0, Date.now() - wall, performance.now() - mono);
+  return { encryptedNotesIdleMs: Math.round(ago) };
+}
+
 function nextWidgetRevisionPatch(state: {
   isDocsVault: boolean;
   widgetRevision: number;
@@ -2793,6 +2829,38 @@ function failedAiReplyText(language: UiLanguage, partialText: string, message: s
 const INITIAL_BORDERLESS_SHEET = readPersistedBorderlessSheet();
 syncBorderlessSheetAttribute(INITIAL_BORDERLESS_SHEET);
 
+/** Whether an encrypted note is shown with its text (`unlocked` is absent on older answers). */
+export function isOpenEncryptedPage(page: PageDetail | null): boolean {
+  return Boolean(page?.encrypted) && page?.unlocked !== false;
+}
+
+/** A page that shows a locked note: no answer that was on its way puts the text back. */
+function isLockedEncryptedPage(page: PageDetail): boolean {
+  return Boolean(page.encrypted) && page.unlocked === false;
+}
+
+/** The properties a change answered with, on the page if it is shown and was not locked since. */
+function shownProperties(
+  state: AppState,
+  pageId: string,
+  { properties, locked }: PagePropertiesResult,
+): Partial<AppState> {
+  if (locked) return {};
+  const shown = (page: PageDetail | null) =>
+    page?.id === pageId && !isLockedEncryptedPage(page) ? { ...page, properties } : page;
+  return { activePage: shown(state.activePage), splitPage: shown(state.splitPage) };
+}
+
+/** Whether the store holds decrypted text: of an encrypted note, or of a passage. */
+export function showsEncryptedText(state: AppState): boolean {
+  return (
+    isOpenEncryptedPage(state.activePage) ||
+    isOpenEncryptedPage(state.splitPage) ||
+    state.stackedPages.some((card) => card.encrypted && card.content !== '') ||
+    Boolean(state.activePageEncryption?.inlineSpans.some((s) => s.decryptedText !== undefined))
+  );
+}
+
 /** An encrypted note's page with all of its decrypted text taken out. */
 function blankLockedPage(page: PageDetail): PageDetail {
   return { ...page, unlocked: false, content: '', blocks: [], properties: [], tags: [] };
@@ -2803,7 +2871,8 @@ function blankLockedPage(page: PageDetail): PageDetail {
  * memory: for every page `locks` names, the active page and everything derived from it (outline,
  * rich blocks, backlinks' snippets, stats, comments, history, QR), the split pane and the sidebar
  * stack's card; and, when `spansLocked`, the active page's inline encrypted spans' text
- * (`keyringCount`: how many keys stay unlocked).
+ * (`keyringCount`: how many keys stay unlocked). What a component keeps for itself goes with
+ * `encryptionLockRevision`.
  */
 function scrubLockedNotes(
   state: AppState,
@@ -2816,7 +2885,19 @@ function scrubLockedNotes(
   const split = state.splitPage;
   const splitLocked = !!split && locks(split.id, !!split.encrypted);
   const encryption = state.activePageEncryption;
+  const ofLocked = (pageId: string | undefined) =>
+    pageId !== undefined &&
+    ((activeLocked && active?.id === pageId) || (splitLocked && split?.id === pageId));
   return {
+    encryptionLockRevision: state.encryptionLockRevision + 1,
+    vimMessage: null,
+    // (These wait here only until the comments panel or a chat takes them, so whose text it is is
+    // not kept. One that a chat took is the chat's.)
+    ...(showsEncryptedText(state)
+      ? { pendingCommentQuote: null, pendingCommentBlock: null, pendingAgentPrompt: null }
+      : {}),
+    ...(ofLocked(state.writingDialog?.pageId) ? { writingDialog: null } : {}),
+    ...(ofLocked(state.pendingInlineEncrypt?.pageId) ? { pendingInlineEncrypt: null } : {}),
     ...(activeLocked && active
       ? {
           activePage: blankLockedPage(active),
@@ -2872,6 +2953,11 @@ export function noteIsSecret(state: AppState, pageId: string): boolean {
   );
 }
 
+/** Whether this window has the note open and unlocked, or its passages. */
+export function secretIsOpen(state: AppState, pageId: string): boolean {
+  return openSecretPages(state).has(pageId);
+}
+
 const CLOSED_DRAWING_BOARD = {
   drawingBoardOpen: false,
   drawingDraftId: null as string | null,
@@ -2879,57 +2965,129 @@ const CLOSED_DRAWING_BOARD = {
   drawingInsertTargetPageId: null as string | null,
 };
 
-/** The board an app lock hid, opened again on its draft by the unlock. */
-let suspendedDrawingBoard: {
+interface SuspendedDrawingBoard {
   vaultPath: string;
   draftId: string | null;
   activeDrawingPath: string | null;
   drawingInsertTargetPageId: string | null;
-} | null = null;
+  /** What brings it back: the app's unlock, or that of the note it is drawn for. */
+  until: 'app' | 'note';
+}
+
+/** The board a lock hid, opened again on its draft by the unlock. */
+let suspendedDrawingBoard: SuspendedDrawingBoard | null = null;
+
+function suspendDrawingBoard(state: AppState, until: SuspendedDrawingBoard['until']): void {
+  suspendedDrawingBoard = {
+    vaultPath: state.vaultPath,
+    draftId: state.drawingDraftId,
+    activeDrawingPath: state.activeDrawingPath,
+    drawingInsertTargetPageId: state.drawingInsertTargetPageId,
+    until,
+  };
+}
+
+function resumeDrawingBoard(get: () => AppState, until: SuspendedDrawingBoard['until']): void {
+  const board = suspendedDrawingBoard;
+  if (board?.until !== until) return;
+  suspendedDrawingBoard = null;
+  if (board.vaultPath !== get().vaultPath) return;
+  get().openDrawingBoard({
+    draftId: board.draftId,
+    path: board.activeDrawingPath,
+    insertIntoPageId: board.drawingInsertTargetPageId,
+  });
+}
+
+/**
+ * What a lock of encrypted notes makes of the work that holds a secret and is not in a note yet: a
+ * comment being written, a drawing, a text that could not be saved. When the time was over it is
+ * hidden until the note is unlocked (`hide`): the user did nothing, and was told nothing. A lock by
+ * hand, and that of the app, drops it (`drop`).
+ */
+type SecretDrafts = 'hide' | 'drop';
 
 /**
  * Keys were taken away — all of them, or one note's (`pageId`): the drafts holding such a secret
- * go, and the drawing board of such a note leaves the screen, saved or not, and is not resumed.
+ * leave the screen, and so does the drawing board of such a note, saved or not.
  * `before`: the state in which the secret was open, when the lock is in `state` already.
  */
-function forgetSecretDrafts(
+function lockSecretDrafts(
+  drafts: SecretDrafts,
   state: AppState,
   pageId?: string,
   before: AppState = state,
 ): Partial<AppState> {
-  const dropped = forgetSecretSessionDrafts(
-    pageId === undefined ? undefined : { vaultPath: state.vaultPath, pageId },
-  );
+  const note = pageId === undefined ? undefined : { vaultPath: state.vaultPath, pageId };
+  const taken = drafts === 'hide' ? hideSecretSessionDrafts(note) : forgetSecretSessionDrafts(note);
   const holdsSecret = (draftId: string | null, target: string | null) =>
-    (draftId !== null && dropped.has(draftId)) ||
+    (draftId !== null && taken.has(draftId)) ||
     (target !== null &&
       (pageId === undefined
         ? noteIsSecret(state, target) || noteIsSecret(before, target)
         : target === pageId));
+  const suspended = suspendedDrawingBoard;
   if (
-    suspendedDrawingBoard &&
-    holdsSecret(suspendedDrawingBoard.draftId, suspendedDrawingBoard.drawingInsertTargetPageId)
+    drafts === 'drop' &&
+    suspended &&
+    ((suspended.until === 'note' && pageId === undefined) ||
+      holdsSecret(suspended.draftId, suspended.drawingInsertTargetPageId))
   ) {
     suspendedDrawingBoard = null;
   }
-  return state.drawingBoardOpen &&
-    holdsSecret(state.drawingDraftId, state.drawingInsertTargetPageId)
-    ? CLOSED_DRAWING_BOARD
-    : {};
+  const closesBoard =
+    state.drawingBoardOpen && holdsSecret(state.drawingDraftId, state.drawingInsertTargetPageId);
+  if (closesBoard && drafts === 'hide') suspendDrawingBoard(state, 'note');
+  return {
+    ...(closesBoard ? CLOSED_DRAWING_BOARD : {}),
+    ...(state.toasts.some((toast) => toast.secret)
+      ? { toasts: state.toasts.map((toast) => lockedToast(toast, drafts, pageId)) }
+      : {}),
+  };
+}
+
+/** A message that hands over a text of a locked note cannot do so, and then says so. */
+function lockedToast(toast: ToastItem, drafts: SecretDrafts, pageId?: string): ToastItem {
+  const { secret, actionLabel: _, onAction: __, ...rest } = toast;
+  if (!secret || (pageId !== undefined && secret.pageId !== pageId)) return toast;
+  return drafts === 'hide' ? { ...rest, secret } : { ...rest, message: secret.goneMessage };
+}
+
+/** The note was unlocked: what its lock hid is there again (`lockSecretDrafts`). */
+function showSecretDrafts(get: () => AppState, set: StoreSetter, pageId: string): void {
+  showSecretSessionDrafts({ vaultPath: get().vaultPath, pageId });
+  if (get().toasts.some((toast) => toast.secret?.pageId === pageId)) {
+    set((state) => ({
+      toasts: state.toasts.map((toast) =>
+        toast.secret?.pageId === pageId
+          ? { ...toast, actionLabel: toast.secret.actionLabel, onAction: toast.secret.onAction }
+          : toast,
+      ),
+    }));
+  }
+  if (suspendedDrawingBoard?.drawingInsertTargetPageId === pageId && !get().drawingBoardOpen) {
+    resumeDrawingBoard(get, 'note');
+  }
+}
+
+/** The notes whose decrypted text the store holds: the open pages, and one with open passages. */
+function openSecretPages(state: AppState): Set<string> {
+  const open = new Set<string>();
+  for (const page of [state.activePage, state.splitPage]) {
+    if (page && isOpenEncryptedPage(page)) open.add(page.id);
+  }
+  const passages = state.activePageEncryption;
+  if (passages?.inlineSpans.some((span) => span.decryptedText !== undefined)) {
+    open.add(passages.pageId);
+  }
+  return open;
 }
 
 /** The app locks: the secrets go, and an open board without one is hidden until the unlock. */
 function lockDrawingBoard(state: AppState): Partial<AppState> {
-  const closed = forgetSecretDrafts(state);
-  if (state.drawingBoardOpen && !('drawingBoardOpen' in closed)) {
-    suspendedDrawingBoard = {
-      vaultPath: state.vaultPath,
-      draftId: state.drawingDraftId,
-      activeDrawingPath: state.activeDrawingPath,
-      drawingInsertTargetPageId: state.drawingInsertTargetPageId,
-    };
-  }
-  return CLOSED_DRAWING_BOARD;
+  const closed = lockSecretDrafts('drop', state);
+  if (state.drawingBoardOpen && !('drawingBoardOpen' in closed)) suspendDrawingBoard(state, 'app');
+  return { ...closed, ...CLOSED_DRAWING_BOARD };
 }
 
 /**
@@ -2945,9 +3103,28 @@ function askLock(): number {
   return lockOrder.asked;
 }
 
+/** `read`, asked for with question `asked`, says locked of a note that was unlocked since then. */
+function unlockedSince(shown: PageDetail | null, read: PageDetail, asked: number): boolean {
+  return (
+    shown?.id === read.id &&
+    isOpenEncryptedPage(shown) &&
+    isLockedEncryptedPage(read) &&
+    asked < lockOrder.opened
+  );
+}
+
 /** What the user did with question `asked` opened the app, or a note's key: see `lockOrder`. */
 function openedLock(part: 'unlocked' | 'opened', asked: number): void {
   lockOrder[part] = Math.max(lockOrder[part], asked);
+}
+
+/**
+ * The user opened an encrypted passage with question `asked`. It may be shown by the split pane
+ * alone, so the time it stays open is asked for here (`useEncryptedNotesLock` goes on with it).
+ */
+function openedPassage(get: () => AppState, asked: number): void {
+  openedLock('opened', asked);
+  void get().askEncryptedNotesLock();
 }
 
 /**
@@ -2979,6 +3156,88 @@ function answeredLock(
     next = { ...next, keyringCount: answer.keyringCount };
   }
   return next;
+}
+
+/** The answer to question `asked` about the app's lock, and what a lock takes off the screen. */
+function shownLockStatus(state: AppState, asked: number, answer: LockStatus): Partial<AppState> {
+  const lockStatus = answeredLock(state, asked, answer);
+  return {
+    lockStatus,
+    ...(lockStatus.locked && !state.lockStatus.locked
+      ? {
+          ...scrubLockedNotes(state, locksEveryEncryptedNote, true, 0),
+          ...lockDrawingBoard(state),
+          appLockModalOpen: false,
+        }
+      : {}),
+  };
+}
+
+/**
+ * What is typed and not saved yet goes to the shell before its notes lock (`pageId`: this one
+ * alone). A window that shows none of their text has nothing to save for them: an unfinished text
+ * of another note is left as it is.
+ */
+function flushEditsOfLockedNotes(pageId?: string): Promise<void> {
+  return encryptedTextOnScreen(pageId) ? flushActiveEditsBeforeLock() : Promise.resolve();
+}
+
+/**
+ * Encrypted notes were locked — all of them, or one (`pageId`): takes their text out of the window
+ * at once and reads the locked pages back afterwards. A page that cannot be read stays blank rather
+ * than keeping what it showed while unlocked. `keys`: the answer (to question `asked`) that says how
+ * many keys are left.
+ */
+async function showNotesLocked(
+  get: () => AppState,
+  set: StoreSetter,
+  asked: number,
+  keys: { keyringCount: number } | null,
+  drafts: SecretDrafts,
+  pageId?: string,
+): Promise<void> {
+  const before = get();
+  const { client, activePageId: activeId } = before;
+  const locks = pageId
+    ? (id: string, encrypted: boolean) => encrypted && id === pageId
+    : locksEveryEncryptedNote;
+  const spansLocked = !pageId || pageId === activeId;
+  const lockedId = (page: PageDetail | null) =>
+    page && locks(page.id, !!page.encrypted) ? page.id : null;
+  const activeReadId = lockedId(before.activePage);
+  const splitReadId = lockedId(before.splitPage);
+  if (!pageId) encryptedTextUsedAt = null;
+  set((state) => {
+    const lockStatus = answeredLock(state, asked, keys);
+    return {
+      ...scrubLockedNotes(state, locks, spansLocked, lockStatus.keyringCount),
+      ...lockSecretDrafts(drafts, state, pageId),
+      lockStatus,
+    };
+  });
+  if (!client || (!activeReadId && !splitReadId && !(spansLocked && activeId))) return;
+  const statusAsked = askLock();
+  const [page, encStatus, splitPage] = await Promise.all([
+    activeReadId
+      ? client.call('page.read', { pageId: activeReadId }).catch(() => null)
+      : Promise.resolve(null),
+    spansLocked && activeId
+      ? client.call('encryption.status', { pageId: activeId }).catch(() => null)
+      : Promise.resolve(null),
+    splitReadId
+      ? client.call('page.read', { pageId: splitReadId }).catch(() => null)
+      : Promise.resolve(null),
+  ]);
+  // (A note, or its passages, that the user opened again since then stay open.)
+  const readsBack = (shown: PageDetail | null, read: PageDetail | null) =>
+    read !== null && shown?.id === read.id && !unlockedSince(shown, read, statusAsked);
+  const statusCounts = encStatus && statusAsked >= lockOrder.opened;
+  set((state) => ({
+    ...(page && readsBack(state.activePage, page) ? { activePage: page } : {}),
+    ...(statusCounts && state.activePageId === activeId ? { activePageEncryption: encStatus } : {}),
+    ...(splitPage && readsBack(state.splitPage, splitPage) ? { splitPage } : {}),
+    lockStatus: answeredLock(state, statusAsked, encStatus),
+  }));
 }
 
 /** Shows a note that was just encrypted, or decrypted for good, and the keys that are open now. */
@@ -3015,7 +3274,7 @@ function createVaultScopedResetState(nextVaultPath: string) {
   // The shell forgets every key when another notebook opens or this one closes, not when the same
   // one is opened again (`same_vault_refresh`). What held a secret goes with the keys, and an
   // answer about the lock asked for before is about the notebook that is left.
-  const { vaultPath, lockStatus } = useAppStore.getState();
+  const { vaultPath, lockStatus, toasts } = useAppStore.getState();
   const keysGone = nextVaultPath !== vaultPath;
   if (keysGone) {
     forgetSecretSessionDrafts();
@@ -3026,6 +3285,7 @@ function createVaultScopedResetState(nextVaultPath: string) {
   return {
     ...CLOSED_DRAWING_BOARD,
     lockStatus: keysGone ? { ...lockStatus, keyringCount: 0 } : lockStatus,
+    toasts: keysGone ? toasts.map((toast) => lockedToast(toast, 'drop')) : toasts,
     activePageId: null as string | null,
     activeFilePath: null as string | null,
     attachmentOpenRequest: null as { path: string; seq: number } | null,
@@ -3860,6 +4120,7 @@ const INITIAL_DATA_STATE = {
   themePages: [] as ThemePageDto[],
   activeThemePath: null as string | null,
   drawingsList: [] as DrawingSummaryDto[],
+  encryptionLockRevision: 0,
   pendingCommentQuote: null as string | null,
   pendingCommentBlock: null as PendingCommentBlock | null,
   commentsBlockFilter: null as CommentsBlockFilter | null,
@@ -4101,6 +4362,19 @@ export const useAppStore = create<AppState>((set, get) => ({
               // A locked shell answers nothing of the notebook: `unlockVault` reads it again.
               if (!get().lockStatus.locked) void get().refreshCoreData();
             }
+            break;
+          }
+          case 'encryption.locked': {
+            const asked = askLock();
+            const { pageId, timeOver } = event;
+            const keys = pageId ? null : { keyringCount: 0 };
+            // (Only then does the shell still take what is typed: after any other lock its keys are
+            // gone, and waiting for the refusal would leave the text on the screen.)
+            const saved = timeOver ? flushEditsOfLockedNotes(pageId) : Promise.resolve();
+            notesLockShown = saved.then(() => {
+              if (get().client !== client) return;
+              return showNotesLocked(get, set, asked, keys, timeOver ? 'hide' : 'drop', pageId);
+            });
             break;
           }
           case 'extensions.changed': {
@@ -4601,6 +4875,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     recentToastSignatures.clear();
     clearAllSessionDrafts();
     suspendedDrawingBoard = null;
+    encryptedTextUsedAt = null;
     unsubscribe?.();
     nativeCleanup?.();
     client?.dispose();
@@ -4766,7 +5041,9 @@ export const useAppStore = create<AppState>((set, get) => ({
           if (!epoch.isCurrent() || get().vaultPath !== expectedVaultPath) return;
           if (get().activeDestination !== 'page' || get().activePageId !== activePageId) return;
           const editorMutatedDuringPageRead =
-            !pageReadEditorTicket.isCurrent() || inFlightEditorCommands.length > 0;
+            !pageReadEditorTicket.isCurrent() ||
+            inFlightEditorCommands.length > 0 ||
+            unlockedSince(get().activePage, page, lockAsked);
           const derivedStaleDuringPageRead = !pageReadDerivedTicket.isCurrent();
           set((state) => ({
             ...(!editorMutatedDuringPageRead ? { activePage: page } : {}),
@@ -4790,11 +5067,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       const currentSplitId = get().splitPageId;
       if (currentSplitId) {
         const splitReadEditorTicket = editorMutationGuard.watch();
+        const splitLockAsked = askLock();
         try {
           const splitPage = await client.call('page.read', { pageId: currentSplitId });
           if (!epoch.isCurrent() || get().vaultPath !== expectedVaultPath) return;
           const editorMutatedDuringSplitRead =
-            !splitReadEditorTicket.isCurrent() || inFlightEditorCommands.length > 0;
+            !splitReadEditorTicket.isCurrent() ||
+            inFlightEditorCommands.length > 0 ||
+            unlockedSince(get().splitPage, splitPage, splitLockAsked);
           if (!editorMutatedDuringSplitRead && get().splitPageId === currentSplitId) {
             set({ splitPage });
           }
@@ -5599,7 +5879,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const updated = await client.call('page.rename', { pageId, title });
     if (updated.id !== pageId) {
       const vp = get().vaultPath;
-      renamePageCommentDraft(vp, pageId, updated.id);
+      renamePageDrafts(vp, pageId, updated.id);
       renameDrawingDraftTarget(vp, pageId, updated.id);
     }
     set((state) => ({
@@ -5639,7 +5919,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const updated = await client.call('page.move', { pageId, folderId });
       if (updated.id !== pageId) {
         const vp = get().vaultPath;
-        renamePageCommentDraft(vp, pageId, updated.id);
+        renamePageDrafts(vp, pageId, updated.id);
         renameDrawingDraftTarget(vp, pageId, updated.id);
       }
       set((state) => ({
@@ -5719,16 +5999,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...(valueType ? { valueType } : {}),
       ...options,
     });
-    set((state) => ({
-      activePage:
-        state.activePage && state.activePage.id === pageId
-          ? { ...state.activePage, properties: res.properties }
-          : state.activePage,
-      splitPage:
-        state.splitPage && state.splitPage.id === pageId
-          ? { ...state.splitPage, properties: res.properties }
-          : state.splitPage,
-    }));
+    set((state) => shownProperties(state, pageId, res));
     await get().refreshCoreData();
   },
 
@@ -5740,16 +6011,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       key,
       ...(baseValue !== undefined ? { baseValue } : {}),
     });
-    set((state) => ({
-      activePage:
-        state.activePage && state.activePage.id === pageId
-          ? { ...state.activePage, properties: res.properties }
-          : state.activePage,
-      splitPage:
-        state.splitPage && state.splitPage.id === pageId
-          ? { ...state.splitPage, properties: res.properties }
-          : state.splitPage,
-    }));
+    set((state) => shownProperties(state, pageId, res));
     await get().refreshCoreData();
   },
 
@@ -5783,7 +6045,11 @@ export const useAppStore = create<AppState>((set, get) => ({
           client.call('encryption.status', { pageId: updated.id }).catch(() => null),
         ] as const)
       : null;
-    if (followUps && stillMain()) {
+    if (followUps && unlockedSince(get().activePage, updated, lockAsked)) {
+      // The save's answer is from the lock, and the user opened the note again while the rest was
+      // read: the unlock read what is shown now.
+      set(nextWidgetRevisionPatch);
+    } else if (followUps && stillMain()) {
       const [backlinks, outline, richBlocks, statsRes, encStatus] = followUps;
       set((state) => ({
         ...nextWidgetRevisionPatch(state),
@@ -5899,6 +6165,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         inFlightEditorCommands.splice(idx, 1);
       }
     }
+    // Saved after the note's time was over: the answer has none of its text, and none is shown.
+    if (res.locked) return res;
 
     const sourceChanged =
       command.type !== 'toggleBlockFold' &&
@@ -5921,7 +6189,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((state) => ({
       ...(sourceChanged ? nextWidgetRevisionPatch(state) : {}),
       activePage:
-        state.activePage && state.activePage.id === pageId
+        state.activePage?.id === pageId && !isLockedEncryptedPage(state.activePage)
           ? {
               ...state.activePage,
               mode: res.mode,
@@ -5931,7 +6199,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             }
           : state.activePage,
       splitPage:
-        state.splitPage && state.splitPage.id === pageId
+        state.splitPage?.id === pageId && !isLockedEncryptedPage(state.splitPage)
           ? {
               ...state.splitPage,
               mode: res.mode,
@@ -9198,19 +9466,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     const asked = askLock();
     const status = await client.call('lock.status', {}).catch(() => null);
-    const resume =
-      res.unlocked && suspendedDrawingBoard?.vaultPath === get().vaultPath
-        ? suspendedDrawingBoard
-        : null;
-    if (res.unlocked) suspendedDrawingBoard = null;
     set((state) => ({ lockStatus: answeredLock(state, asked, status) }));
-    if (resume) {
-      get().openDrawingBoard({
-        draftId: resume.draftId,
-        path: resume.activeDrawingPath,
-        insertIntoPageId: resume.drawingInsertTargetPageId,
-      });
-    }
+    if (res.unlocked) resumeDrawingBoard(get, 'app');
     // Locked since the start: nothing of the notebook has been loaded yet (`bootstrap`).
     // Else the page shows the notebook as it was when the app was locked.
     if (res.unlocked) {
@@ -9264,21 +9521,34 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
       const asked = askLock();
       const status = await client.call('lock.activity', { event });
-      set((state) => {
-        const lockStatus = answeredLock(state, asked, status);
-        return {
-          lockStatus,
-          ...(lockStatus.locked && !prevLocked
-            ? {
-                ...scrubLockedNotes(state, locksEveryEncryptedNote, true, 0),
-                ...lockDrawingBoard(state),
-                appLockModalOpen: false,
-              }
-            : {}),
-        };
-      });
+      set((state) => shownLockStatus(state, asked, status));
     } catch {
       // Best-effort idle/background activity reporting; never interrupt user input.
+    }
+  },
+
+  askEncryptedNotesLock: async () => {
+    const { client } = get();
+    if (!client) return;
+    try {
+      const asked = askLock();
+      const status = await client.call('lock.activity', {
+        event: 'encryptedNotes',
+        ...encryptedTextUse(),
+      });
+      set((state) => shownLockStatus(state, asked, status));
+      // `encryption.locked` tells of a lock; an answer that was on its way then may have put a
+      // text back since. What the shell says is locked is not shown.
+      if (status.encryptedNotesOpen) return;
+      await notesLockShown;
+      if (asked > lockOrder.opened && showsEncryptedText(get())) {
+        await flushEditsOfLockedNotes();
+        await showNotesLocked(get, set, asked, status, 'hide');
+      }
+    } catch (err) {
+      // Asked again with the next use, or when the window comes to the front.
+      const reason = normalizeRpcError(err).message;
+      void diagLogEvent('app', 'warning', `the encrypted notes' time was not asked for: ${reason}`);
     }
   },
 
@@ -9317,6 +9587,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       ]);
       set((state) => ({
         activePage: state.activePageId === pageId ? res.page! : state.activePage,
+        splitPage: state.splitPageId === pageId ? res.page! : state.splitPage,
         activePageOutline: state.activePageId === pageId ? outline.items : state.activePageOutline,
         activePageRichBlocks:
           state.activePageId === pageId ? richBlocks : state.activePageRichBlocks,
@@ -9338,40 +9609,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     await flushActiveEditsBeforeLock();
     const asked = askLock();
     const res = await client.call('encryption.lockNote', pageId ? { pageId } : {});
-    const locks = pageId
-      ? (id: string, encrypted: boolean) => encrypted && id === pageId
-      : locksEveryEncryptedNote;
-    const before = get();
-    const activeId = before.activePageId;
-    const spansLocked = !pageId || pageId === activeId;
-    const lockedId = (page: PageDetail | null) =>
-      page && locks(page.id, !!page.encrypted) ? page.id : null;
-    const activeReadId = lockedId(before.activePage);
-    const splitReadId = lockedId(before.splitPage);
-    // Take the decrypted text out at once; the locked pages are read back afterwards, and a page
-    // that cannot be read stays blank rather than keeping what it showed while unlocked.
-    set((state) => ({
-      ...scrubLockedNotes(state, locks, spansLocked, res.keyringCount),
-      ...forgetSecretDrafts(state, pageId),
-      lockStatus: answeredLock(state, asked, res),
-    }));
-    if (!activeReadId && !splitReadId && !(spansLocked && activeId)) return;
-    const [page, encStatus, splitPage] = await Promise.all([
-      activeReadId
-        ? client.call('page.read', { pageId: activeReadId }).catch(() => null)
-        : Promise.resolve(null),
-      spansLocked && activeId
-        ? client.call('encryption.status', { pageId: activeId }).catch(() => null)
-        : Promise.resolve(null),
-      splitReadId
-        ? client.call('page.read', { pageId: splitReadId }).catch(() => null)
-        : Promise.resolve(null),
-    ]);
-    set((state) => ({
-      ...(page && state.activePage?.id === activeReadId ? { activePage: page } : {}),
-      ...(encStatus && state.activePageId === activeId ? { activePageEncryption: encStatus } : {}),
-      ...(splitPage && state.splitPage?.id === splitReadId ? { splitPage } : {}),
-    }));
+    await showNotesLocked(get, set, asked, res, 'drop', pageId);
   },
 
   encryptNote: async (pageId, password, hint) => {
@@ -9416,7 +9654,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const act = askLock();
     const res = await client.call('encryption.encryptInline', params);
     if (res.ok) {
-      openedLock('opened', act);
+      openedPassage(get, act);
       const asked = askLock();
       const encStatus = await client
         .call('encryption.status', { pageId: params.pageId })
@@ -9438,7 +9676,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const act = askLock();
     const res = await client.call('encryption.decryptInline', params);
     if (res.ok) {
-      openedLock('opened', act);
+      openedPassage(get, act);
       const asked = askLock();
       const encStatus = await client
         .call('encryption.status', { pageId: params.pageId })
@@ -10942,12 +11180,47 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 }));
 
-// The shell tells of keys that expired (`expire_keyring`) only by the keyring's count in its
-// answers: once none is left, no secret is open, and the drafts holding one go.
+// An encrypted note's text can leave the store, and come back, in more ways than one: an answer that
+// the note is locked may come before `encryption.locked` does, and another window may unlock it.
+// What is written about it goes and comes with the text, before the parts that show it are drawn.
+// (Whether it is dropped is said by the lock itself.)
 useAppStore.subscribe((state, prev) => {
-  if (prev.lockStatus.keyringCount > 0 && state.lockStatus.keyringCount === 0) {
-    // The same answer may have locked the open note's passages: `prev` still knew them open.
-    const closed = forgetSecretDrafts(state, undefined, prev);
-    if ('drawingBoardOpen' in closed) useAppStore.setState(closed);
+  const { getState: get, setState: set } = useAppStore;
+  const { activePage: page, lastPageRename: renamed } = state;
+  // The old name of a renamed page is free: a page shown under it is another one, and from there to
+  // the renamed page is a way between two pages.
+  if (renamed && [state.activePageId, state.splitPageId].includes(renamed.from)) {
+    set({ lastPageRename: null });
+  }
+  // What was made of a locked note's text can be on its way too (the outline after an edit, a QR
+  // code), and says itself nothing of the lock.
+  if (page && isLockedEncryptedPage(page)) {
+    const madeOfText = {
+      ...(state.activePageOutline.length > 0 ? { activePageOutline: [] } : {}),
+      ...(state.activePageRichBlocks ? { activePageRichBlocks: null } : {}),
+      ...(state.pageQr?.pageId === page.id ? { pageQr: null } : {}),
+    };
+    if (Object.keys(madeOfText).length > 0) set(madeOfText);
+  }
+  const hide = (pageId?: string) => {
+    const hidden = lockSecretDrafts('hide', state, pageId, prev);
+    if (Object.keys(hidden).length > 0) set(hidden);
+  };
+  if (prev.lockStatus.keyringCount > 0 && state.lockStatus.keyringCount === 0) hide();
+  if (
+    state.activePage === prev.activePage &&
+    state.splitPage === prev.splitPage &&
+    state.activePageEncryption === prev.activePageEncryption
+  ) {
+    return;
+  }
+  const open = openSecretPages(state);
+  const wasOpen = openSecretPages(prev);
+  for (const pageId of wasOpen) {
+    const isShown = state.activePage?.id === pageId || state.splitPage?.id === pageId;
+    if (!open.has(pageId) && isShown) hide(pageId);
+  }
+  for (const pageId of open) {
+    if (!wasOpen.has(pageId)) showSecretDrafts(get, set, pageId);
   }
 });

@@ -1567,6 +1567,11 @@ export interface EditorStateResult {
    * text) to edit next.
    */
   focus?: EditorFocus;
+  /**
+   * The note is encrypted and locked, so `blocks` and `source` are empty. After an
+   * `editor.command`: its time was over a moment ago, and the change is saved.
+   */
+  locked?: boolean;
   mode: NoteMode;
   pageId: string;
   source: string;
@@ -2984,9 +2989,20 @@ export interface LinkedDevice {
 
 export type LinkedDeviceKind = 'desktop' | 'laptop' | 'phone';
 
-export type LockActivityEvent = 'activity' | 'background' | 'foreground' | 'tick';
+export type LockActivityEvent =
+  | 'activity'
+  | 'background'
+  | 'foreground'
+  | 'tick'
+  | 'encryptedNotes';
 
 export interface LockActivityParams {
+  /**
+   * How long ago the user last typed or moved in a page that shows an encrypted note or
+   * passage. It counts as a use of the encrypted notes; reading a page does not, as the app
+   * reads it by itself too (a sync, another program's change).
+   */
+  encryptedNotesIdleMs?: number;
   event: LockActivityEvent;
 }
 
@@ -3007,6 +3023,17 @@ export interface LockStatus {
   autoLockMinutes: number;
   configured: boolean;
   enabled: boolean;
+  /**
+   * When to send the next `lock.activity` `tick`: then the encrypted notes lock if nothing uses
+   * them until then, or the keys kept for the last saves into locked ones go. Absent when there
+   * is nothing to wait for (none is open, or they stay open until the notebook is locked).
+   */
+  encryptedNotesCheckInMs?: number;
+  /**
+   * Whether an encrypted note or passage, or a password of one, is open in this session. When
+   * none is, a window shows no text of any.
+   */
+  encryptedNotesOpen: boolean;
   encryptedVault: boolean;
   failedAttempts: number;
   hint?: string;
@@ -3393,6 +3420,11 @@ export interface PageOutlineResult {
 }
 
 export interface PagePropertiesResult {
+  /**
+   * The note is encrypted and its time was over a moment ago: the change is saved, and
+   * `properties` is empty.
+   */
+  locked?: boolean;
   properties: PageProperty[];
 }
 
@@ -4076,6 +4108,11 @@ export type ShellEvent =
   | {
       type: 'extensions.changed';
       revision: number;
+    }
+  | {
+      type: 'encryption.locked';
+      pageId?: string;
+      timeOver?: boolean;
     }
   | {
       type: 'sync.status';
@@ -4931,6 +4968,11 @@ export interface VimFeedParams {
   key: string;
   line: number;
   mode?: string;
+  /**
+   * The page the text is of. The engine forgets what it holds when encrypted notes lock, if a
+   * key was pressed in one; without a page the text counts as one of theirs.
+   */
+  pageId?: string;
   shift?: boolean;
   text: string;
 }

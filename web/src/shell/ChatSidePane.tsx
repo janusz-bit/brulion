@@ -28,6 +28,7 @@ import {
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { ChatMarkdownBody } from '@/shell/ChatMarkdownBody';
 import { enterSends } from '@/shell/composerEnter';
+import { useSaveMadeFrom } from '@/shell/PropertiesModal';
 import { isAiConfigConfigured, useAppStore } from '@/store/appStore';
 import {
   ChatChanges,
@@ -59,7 +60,7 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
   const answerAiQuestion = useAppStore((s) => s.answerAiQuestion);
   const openAiReportDialog = useAppStore((s) => s.openAiReportDialog);
   const openPage = useAppStore((s) => s.openPage);
-  const savePageContent = useAppStore((s) => s.savePageContent);
+  const saveMadeFrom = useSaveMadeFrom();
   const navigate = useAppStore((s) => s.navigate);
   const openSettingsSection = useAppStore((s) => s.openSettingsSection);
   const pushToast = useAppStore((s) => s.pushToast);
@@ -206,7 +207,7 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
     const safeSvg = sanitizeSvgMarkup(drawing.svg);
     if (!safeSvg) return null;
     const block = `\n\n\`\`\`svg\n${safeSvg}\n\`\`\`\n`;
-    await savePageContent(activePage.id, `${activePage.content}${block}`, activePage.title);
+    await saveMadeFrom(activePage.id, `${activePage.content}${block}`, activePage.content);
     pushToast({
       id: `chat-drawing-saved-${Date.now()}`,
       message: t('aiChatDrawingSaved', { page: activePage.title }),

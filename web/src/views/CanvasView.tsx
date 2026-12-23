@@ -46,7 +46,8 @@ import type {
 } from '@/rpc';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import { useViewport } from '@/shell/useViewport';
-import { useAppStore } from '@/store/appStore';
+import { useEncryptedTextOnScreen } from '@/shell/encryptedTextOnScreen';
+import { isOpenEncryptedPage, useAppStore } from '@/store/appStore';
 import { resolveTokenColorForSvg } from '@/styles/theme';
 import { CanvasPortalCard, projectPortalInnerNodeRect } from './CanvasPortalCard';
 import { DrawingBoard } from './DrawingBoard';
@@ -695,14 +696,35 @@ export function CanvasView() {
 
   const fileNodePageIdsKey = fileNodePageIds.join('\u0000');
 
+  const openNoteIds = Object.entries(filePreviews).flatMap(([pageId, page]) =>
+    page !== 'missing' && isOpenEncryptedPage(page) ? [pageId] : [],
+  );
+  useEncryptedTextOnScreen(openNoteIds);
+  // Encrypted notes were locked: a card's text of one goes at once, and is read again as locked.
+  const encryptionLockRevision = useAppStore((s) => s.encryptionLockRevision);
+  const openNoteIdsRef = useRef(openNoteIds);
+  openNoteIdsRef.current = openNoteIds;
+  useEffect(() => {
+    const locked = new Set(openNoteIdsRef.current);
+    if (locked.size === 0) return;
+    for (const pageId of locked) fetchedFileIdsRef.current.delete(pageId);
+    setFilePreviews((prev) =>
+      Object.fromEntries(Object.entries(prev).filter(([pageId]) => !locked.has(pageId))),
+    );
+  }, [encryptionLockRevision]);
+
   useEffect(() => {
     if (!client || fileNodePageIds.length === 0) return;
     let cancelled = false;
+    const reading = new Set<string>();
+    const fetched = fetchedFileIdsRef.current;
     for (const pageId of fileNodePageIds) {
-      if (fetchedFileIdsRef.current.has(pageId)) continue;
-      fetchedFileIdsRef.current.add(pageId);
+      if (fetched.has(pageId)) continue;
+      fetched.add(pageId);
+      reading.add(pageId);
       void client
         .call('page.read', { pageId })
+        .finally(() => reading.delete(pageId))
         .then((detail) => {
           if (cancelled) return;
           if (detail && typeof detail.id === 'string') {
@@ -719,8 +741,10 @@ export function CanvasView() {
     }
     return () => {
       cancelled = true;
+      // What is still being read is dropped, so the next run reads it again.
+      for (const pageId of reading) fetched.delete(pageId);
     };
-  }, [client, fileNodePageIdsKey, fileNodePageIds]);
+  }, [client, fileNodePageIdsKey, fileNodePageIds, encryptionLockRevision]);
 
   const selectedNodeId = selectedNodeIds.length === 1 ? selectedNodeIds[0]! : null;
   const selectedNode = useMemo(

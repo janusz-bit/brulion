@@ -806,6 +806,7 @@ export function MobileKeyboardBar() {
     const end = field.selectionEnd ?? 0;
     const selected = end > start ? field.value.slice(start, end) : field.value;
     openWritingDialog({
+      pageId: activePage?.id,
       sourceText: selected,
       scope: end > start ? 'selection' : 'block',
       pageContext: activePage?.title,

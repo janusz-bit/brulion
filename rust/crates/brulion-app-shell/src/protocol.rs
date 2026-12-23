@@ -1419,6 +1419,10 @@ pub struct PageDeletePropertyParams {
 #[serde(rename_all = "camelCase")]
 pub struct PagePropertiesResult {
     pub properties: Vec<PageProperty>,
+    /// The note is encrypted and its time was over a moment ago: the change is saved, and
+    /// `properties` is empty.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
 }
 
 // ---- Editor Commands ----------------------------------------------------------------------------
@@ -1653,6 +1657,10 @@ pub struct EditorStateResult {
     /// text) to edit next.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub focus: Option<EditorFocus>,
+    /// The note is encrypted and locked, so `blocks` and `source` are empty. After an
+    /// `editor.command`: its time was over a moment ago, and the change is saved.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
 }
 
 /// Markdown to paste into a block just made (`appendBlock`, `insertBlockAfter`): the rules of
@@ -3039,7 +3047,7 @@ fn default_whisper_language() -> String {
 }
 
 fn default_encryption_key_timeout_minutes() -> i32 {
-    15
+    5
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -4727,6 +4735,15 @@ pub struct LockStatus {
     pub hint: Option<String>,
     #[serde(default)]
     pub keyring_count: usize,
+    /// Whether an encrypted note or passage, or a password of one, is open in this session. When
+    /// none is, a window shows no text of any.
+    #[serde(default)]
+    pub encrypted_notes_open: bool,
+    /// When to send the next `lock.activity` `tick`: then the encrypted notes lock if nothing uses
+    /// them until then, or the keys kept for the last saves into locked ones go. Absent when there
+    /// is nothing to wait for (none is open, or they stay open until the notebook is locked).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encrypted_notes_check_in_ms: Option<i64>,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -4812,12 +4829,15 @@ impl fmt::Debug for LockConfigureParams {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "camelCase")]
 pub enum LockActivityEvent {
     Activity,
     Background,
     Foreground,
     Tick,
+    /// Only about the encrypted notes ([`LockActivityParams::encrypted_notes_idle_ms`], and
+    /// whether their time is over): App Lock's own time neither starts again nor is looked at.
+    EncryptedNotes,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -4825,6 +4845,11 @@ pub enum LockActivityEvent {
 #[serde(rename_all = "camelCase")]
 pub struct LockActivityParams {
     pub event: LockActivityEvent,
+    /// How long ago the user last typed or moved in a page that shows an encrypted note or
+    /// passage. It counts as a use of the encrypted notes; reading a page does not, as the app
+    /// reads it by itself too (a sync, another program's change).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encrypted_notes_idle_ms: Option<i64>,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -5468,6 +5493,10 @@ pub struct VimFeedParams {
     pub alt: Option<bool>,
     #[serde(default)]
     pub shift: Option<bool>,
+    /// The page the text is of. The engine forgets what it holds when encrypted notes lock, if a
+    /// key was pressed in one; without a page the text counts as one of theirs.
+    #[serde(default)]
+    pub page_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -7483,6 +7512,17 @@ pub enum ShellEvent {
     SettingsChanged { settings: Box<AppSettingsSnapshot> },
     #[serde(rename = "extensions.changed", rename_all = "camelCase")]
     ExtensionsChanged { revision: u64 },
+    /// Encrypted notes were locked: by the user (`page_id`: this one alone), with the app or the
+    /// notebook, or as they were not used for the time set (`time_over`). A window shows none of
+    /// their text. After the time was over, what was typed is taken for a few seconds more, and
+    /// the window keeps what cannot be saved until the note is unlocked; a lock by hand drops it.
+    #[serde(rename = "encryption.locked", rename_all = "camelCase")]
+    EncryptionLocked {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page_id: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        time_over: bool,
+    },
     #[serde(rename = "sync.status", rename_all = "camelCase")]
     SyncStatus { status: SyncStatus },
     #[serde(rename = "reminder.upcoming", rename_all = "camelCase")]
