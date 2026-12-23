@@ -395,3 +395,229 @@ fn a_list_pasted_into_an_appended_empty_block_becomes_blocks() {
         assert_eq!(read(&fs, file), expected, "{file}");
     }
 }
+
+// ── Plain text on the clipboard (no `text/html`): a terminal, an editor, Source mode, Ctrl+Shift+V.
+// The outliner sends it through the same command as converted HTML (`readPlainBlockPaste`), so
+// these are the rules for what such a paste does; the web tests check that the outliner asks.
+
+/// The `- Element pierwszy` list of the QA report, in the shapes a clipboard brings it.
+const QA_LIST: &str = "- Element pierwszy\n  - Element zagnieżdżony żółw\n- Element trzeci";
+
+fn paste_into_empty_item(markdown: &str) -> String {
+    let (mut shell, fs) = shell_with("Plan.md", "- Pierwszy punkt\n- \n");
+    let empty = open(&mut shell, "Plan.md").blocks[1].id.clone();
+    paste(&mut shell, "Plan.md", &empty, "", (0, 0), markdown);
+    read(&fs, "Plan.md")
+}
+
+#[test]
+fn a_plain_text_markdown_list_with_nesting_keeps_its_shape_in_an_empty_item() {
+    let source = paste_into_empty_item(QA_LIST);
+    assert_eq!(
+        source,
+        "- Pierwszy punkt\n- Element pierwszy\n\t- Element zagnieżdżony żółw\n- Element trzeci\n"
+    );
+    assert!(!source.contains("- - "), "{source:?}");
+}
+
+#[test]
+fn a_plain_text_list_reads_back_as_it_was_shown() {
+    // What the file holds must open as the same blocks that were on screen.
+    let (mut shell, fs) = shell_with("Plan.md", "- Pierwszy punkt\n- \n");
+    let state = open(&mut shell, "Plan.md");
+    let empty = state.blocks[1].id.clone();
+    let shown = paste(&mut shell, "Plan.md", &empty, "", (0, 0), QA_LIST);
+    let shown: Vec<(String, u32)> = shown
+        .blocks
+        .iter()
+        .map(|b| (b.text.clone(), b.indent))
+        .collect();
+    let (mut again, _) = shell_with("Plan.md", &read(&fs, "Plan.md"));
+    let reread: Vec<(String, u32)> = open(&mut again, "Plan.md")
+        .blocks
+        .iter()
+        .map(|b| (b.text.clone(), b.indent))
+        .collect();
+    assert_eq!(shown, reread);
+}
+
+#[test]
+fn tabs_crlf_and_a_trailing_newline_paste_like_the_plain_list() {
+    let expected = paste_into_empty_item(QA_LIST);
+    for variant in [
+        "- Element pierwszy\n\t- Element zagnieżdżony żółw\n- Element trzeci",
+        "- Element pierwszy\r\n  - Element zagnieżdżony żółw\r\n- Element trzeci\r\n",
+        "- Element pierwszy\n  - Element zagnieżdżony żółw\n- Element trzeci\n",
+    ] {
+        assert_eq!(paste_into_empty_item(variant), expected, "{variant:?}");
+    }
+}
+
+#[test]
+fn numbered_and_task_lists_keep_their_markers() {
+    let numbered = paste_into_empty_item("1. Raz\n2. Dwa\n   - zagnieżdżone");
+    assert!(
+        numbered.contains("Raz") && numbered.contains("Dwa"),
+        "{numbered:?}"
+    );
+    assert!(!numbered.contains("- 1."), "{numbered:?}");
+    assert!(!numbered.contains("- - "), "{numbered:?}");
+
+    let tasks = paste_into_empty_item("- [ ] kupić mleko\n- [x] zażółć gęślą");
+    assert_eq!(
+        tasks,
+        "- Pierwszy punkt\n- [ ] kupić mleko\n- [x] zażółć gęślą\n"
+    );
+}
+
+#[test]
+fn several_paragraphs_become_blocks_and_a_poem_without_blank_lines_stays_one_block() {
+    let paragraphs = paste_into_empty_item("Pierwszy akapit.\n\nDrugi akapit.");
+    assert!(
+        paragraphs.contains("Pierwszy akapit.") && paragraphs.contains("Drugi akapit."),
+        "{paragraphs:?}"
+    );
+    // A log or a poem: lines with no blank between them are one paragraph, kept as typed.
+    let log = paste_into_empty_item("Raz, dwa\ntrzy, cztery\npięć");
+    assert_eq!(
+        log,
+        "- Pierwszy punkt\n- Raz, dwa\n  trzy, cztery\n  pięć\n"
+    );
+}
+
+#[test]
+fn one_line_that_starts_with_a_dash_brings_its_text_not_its_marker() {
+    assert_eq!(
+        paste_into_empty_item("- Wiersz ze strzałką"),
+        "- Pierwszy punkt\n- Wiersz ze strzałką\n"
+    );
+}
+
+#[test]
+fn a_list_pasted_into_a_nested_item_nests_under_it() {
+    let (mut shell, fs) = shell_with("Plan.md", "- Rodzic\n  - Dziecko\n");
+    let child = open(&mut shell, "Plan.md").blocks[1].id.clone();
+    paste(
+        &mut shell,
+        "Plan.md",
+        &child,
+        "Dziecko",
+        (7, 7),
+        "- ą\n  - ę\n- ł",
+    );
+    let source = read(&fs, "Plan.md");
+    assert!(!source.contains("- - "), "{source:?}");
+    let (mut again, _) = shell_with("Plan.md", &source);
+    let depths: Vec<(String, u32)> = open(&mut again, "Plan.md")
+        .blocks
+        .iter()
+        .map(|b| (b.text.clone(), b.indent))
+        .collect();
+    assert_eq!(
+        depths,
+        vec![
+            ("Rodzic".to_string(), 0),
+            ("Dzieckoą".to_string(), 1),
+            ("ę".to_string(), 2),
+            ("ł".to_string(), 1),
+        ]
+    );
+}
+
+#[test]
+fn a_fenced_code_block_pasted_into_an_empty_item_stays_one_code_block() {
+    let source = paste_into_empty_item("```rust\nfn main() {}\n```");
+    assert!(
+        source.contains("```rust\n") && source.contains("fn main() {}"),
+        "{source:?}"
+    );
+    assert!(!source.contains("- - "), "{source:?}");
+}
+
+/// `pasteMarkdown` with the clipboard's own text (`plain`).
+fn paste_plain(
+    shell: &mut AppShell,
+    page: &str,
+    block_id: &str,
+    text: &str,
+    range: (usize, usize),
+    markdown: &str,
+) -> EditorStateResult {
+    command(
+        shell,
+        page,
+        json!({
+            "type": "pasteMarkdown",
+            "blockId": block_id,
+            "text": text,
+            "from": range.0,
+            "to": range.1,
+            "markdown": markdown,
+            "plain": true,
+        }),
+    )
+}
+
+#[test]
+fn a_plain_dash_behind_text_stays_a_dash_and_properties_in_the_middle_do_not_split_the_block() {
+    // "- 5 degrees" from the clipboard's text is a list item only where the block starts.
+    let (mut shell, fs) = shell_with("Plan.md", "- Temp: \n");
+    let id = open(&mut shell, "Plan.md").blocks[0].id.clone();
+    paste_plain(&mut shell, "Plan.md", &id, "Temp: ", (6, 6), "- 5 degrees");
+    assert_eq!(read(&fs, "Plan.md"), "- Temp: - 5 degrees\n");
+
+    // At the start of an empty item the marker still goes.
+    let (mut shell, fs) = shell_with("Plan.md", "- \n");
+    let id = open(&mut shell, "Plan.md").blocks[0].id.clone();
+    paste_plain(&mut shell, "Plan.md", &id, "", (0, 0), "- 5 stopni");
+    assert_eq!(read(&fs, "Plan.md"), "- 5 stopni\n");
+
+    // Converted HTML keeps its rule: one item brings its text, also behind other text.
+    let (mut shell, fs) = shell_with("Plan.md", "- Temp: \n");
+    let id = open(&mut shell, "Plan.md").blocks[0].id.clone();
+    paste(&mut shell, "Plan.md", &id, "Temp: ", (6, 6), "- 5 stopni");
+    assert_eq!(read(&fs, "Plan.md"), "- Temp: 5 stopni\n");
+
+    // Lines `key:: value` pasted into the middle of a block stay in it.
+    let (mut shell, fs) = shell_with("Plan.md", "- Przed i po\n");
+    let id = open(&mut shell, "Plan.md").blocks[0].id.clone();
+    paste_plain(
+        &mut shell,
+        "Plan.md",
+        &id,
+        "Przed i po",
+        (6, 6),
+        "klucz:: wartość\ninny:: żółw",
+    );
+    assert_eq!(
+        read(&fs, "Plan.md"),
+        "- Przed klucz:: wartość\n  inny:: żółwi po\n"
+    );
+}
+
+#[test]
+fn a_list_pasted_with_the_row_paste_of_an_appended_block_is_one_undo_step() {
+    let (mut shell, fs) = shell_with("Plan.md", "- Pierwszy\n");
+    let before = read(&fs, "Plan.md");
+    let after = command(
+        &mut shell,
+        "Plan.md",
+        json!({ "type": "appendBlock", "text": "", "paste": { "markdown": "- ą\n  - ę\n- ł", "at": 0, "plain": true } }),
+    );
+    assert_eq!(read(&fs, "Plan.md"), "- Pierwszy\n- ą\n\t- ę\n- ł\n");
+    assert_eq!(focused(&after), ("ł".to_string(), 1));
+    let undone = command(&mut shell, "Plan.md", json!({ "type": "undo" }));
+    assert_eq!(undone.source, before, "one undo took it all back");
+    // After a given block (a zoomed outline's row), the same.
+    let (mut shell, fs) = shell_with("Plan.md", "- Pierwszy\n- Drugi\n");
+    let first = open(&mut shell, "Plan.md").blocks[0].id.clone();
+    command(
+        &mut shell,
+        "Plan.md",
+        json!({ "type": "insertBlockAfter", "afterBlockId": first, "text": "żółw ", "indent": 0,
+                 "paste": { "markdown": "- ą\n- ę", "at": 5 } }),
+    );
+    assert_eq!(read(&fs, "Plan.md"), "- Pierwszy\n- żółw ą\n- ę\n- Drugi\n");
+    let undone = command(&mut shell, "Plan.md", json!({ "type": "undo" }));
+    assert_eq!(undone.source, "- Pierwszy\n- Drugi\n");
+}

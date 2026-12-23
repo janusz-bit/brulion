@@ -398,6 +398,12 @@ export class App {
     }
     await this.waitFor({ objectName: 'intro-view', gone: true });
     await this.idle();
+    // The setup ends with the caret in today's add-a-block field. The tests that follow start
+    // from the row as it is when nothing is being written: its button, `outliner-append-trigger`.
+    if ((await this.state()).focusedItem?.objectName === 'outliner-append-input') {
+      await this.key('Escape');
+      await this.idle();
+    }
   }
 
   /** A PNG of the window where the app can take one; "" elsewhere. */

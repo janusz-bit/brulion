@@ -3920,6 +3920,7 @@ export const pl = {
   vimMsgWritten: 'Zapisano',
   vimMsgSubstituted: 'Zamieniono: {count}',
   vimMsgPatternNotFound: 'Nie znaleziono wzorca: {pattern}',
+  vimKeyFailed: 'Vim nie odpowiedział. Ostatnie klawisze pominięto: kliknij blok, aby pisać dalej.',
   vimMsgUnknownCommand: 'Nieznane polecenie: {command}',
   findPrevious: 'Poprzednie wystąpienie (Shift+Enter)',
   findNext: 'Następne wystąpienie (Enter)',

@@ -78,6 +78,7 @@ import { resolveNoteAssetUrl } from '@/shell/assetUrls';
 import { isFlashcardDeckPage, ReadOnlyTaskChips, taskDisplayText } from '@/shell/BlockItem';
 import { BlockOutliner, type BlockOutlinerImageHandle } from '@/shell/BlockOutliner';
 import { FindBar } from '@/shell/FindBar';
+import { focusIfAllowed } from '@/shell/focusGuard';
 import { foldText } from '@/shell/fuzzy';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import {
@@ -2589,8 +2590,7 @@ export function PageView({
       if (nextText !== sourceDraft) updateSourceDraft(nextText);
       requestAnimationFrame(() => {
         const el = sourceTextareaRef.current;
-        if (el) {
-          el.focus();
+        if (el && focusIfAllowed(el)) {
           if (
             typeof res.selectionStart === 'number' &&
             typeof res.selectionEnd === 'number' &&
@@ -2911,6 +2911,7 @@ export function PageView({
       ref={articleRef}
       className={canvasClass}
       data-testid={isSplitPane ? 'split-view-pane' : 'page-view'}
+      data-focus-scope="page"
       data-split-orientation={isSplitPane ? splitLayoutOrientation : undefined}
     >
       <input

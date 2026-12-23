@@ -8,6 +8,7 @@ import {
   PlainPasteArm,
   plainEdges,
   readHtmlPaste,
+  readPlainBlockPaste,
   requestHtmlPaste,
 } from './htmlPaste';
 
@@ -197,5 +198,62 @@ describe('plainEdges', () => {
   it('gives blank text to the lead alone', () => {
     expect(plainEdges('   ')).toEqual({ lead: 3, trail: 0 });
     expect(plainEdges('')).toEqual({ lead: 0, trail: 0 });
+  });
+});
+
+describe('readPlainBlockPaste', () => {
+  const plain = (text: string, extra: Record<string, string> = {}) =>
+    transfer({ 'text/plain': text, ...extra });
+
+  it('takes a Markdown list, with its nesting, tabs and CRLF line ends', () => {
+    expect(readPlainBlockPaste(plain('- Element pierwszy\n  - Element zagnieżdżony żółw\n- Element trzeci'), false)).toBe(
+      '- Element pierwszy\n  - Element zagnieżdżony żółw\n- Element trzeci',
+    );
+    expect(readPlainBlockPaste(plain('- a\r\n\t- b\r\n'), false)).toBe('- a\n\t- b\n');
+    expect(readPlainBlockPaste(plain('1. raz\n2. dwa'), false)).toBe('1. raz\n2. dwa');
+    expect(readPlainBlockPaste(plain('- [ ] zadanie\n- [x] zrobione'), false)).not.toBeNull();
+  });
+
+  it('takes several paragraphs, lines with no Markdown (a poem, a log) and a fence', () => {
+    expect(readPlainBlockPaste(plain('Akapit pierwszy.\n\nAkapit drugi.'), false)).not.toBeNull();
+    expect(readPlainBlockPaste(plain('Raz, dwa\ntrzy, cztery'), false)).not.toBeNull();
+    expect(readPlainBlockPaste(plain('```rust\nfn main() {}\n```'), false)).not.toBeNull();
+  });
+
+  it('takes one line that starts a block', () => {
+    expect(readPlainBlockPaste(plain('- Wiersz'), false)).toBe('- Wiersz');
+    expect(readPlainBlockPaste(plain('## Nagłówek'), false)).not.toBeNull();
+    expect(readPlainBlockPaste(plain('> cytat'), false)).not.toBeNull();
+  });
+
+  it('leaves one line of ordinary text to the browser, however it ends', () => {
+    expect(readPlainBlockPaste(plain('Zażółć gęślą jaźń'), false)).toBeNull();
+    expect(readPlainBlockPaste(plain('**Zażółć** [gęślą](https://example.pl)'), false)).toBeNull();
+    expect(readPlainBlockPaste(plain('2025. rok'), false)).not.toBeNull();
+    expect(readPlainBlockPaste(plain('a - b'), false)).toBeNull();
+  });
+
+  it('leaves blank text, pictures and clipboards without data to the browser', () => {
+    expect(readPlainBlockPaste(plain(' \n \n'), false)).toBeNull();
+    expect(readPlainBlockPaste(plain(''), false)).toBeNull();
+    expect(readPlainBlockPaste(null, false)).toBeNull();
+    expect(readPlainBlockPaste(undefined, true)).toBeNull();
+    const image = new File(['x'], 'a.png', { type: 'image/png' });
+    expect(readPlainBlockPaste(transfer({ 'text/plain': '- a\n- b' }, [image]), false)).toBeNull();
+  });
+
+  it('leaves a paste with HTML to the rich-text paste, unless it is a plain one', () => {
+    const both = { 'text/html': '<ul><li>a</li><li>b</li></ul>' };
+    expect(readPlainBlockPaste(plain('a\nb', both), false)).toBeNull();
+    expect(readPlainBlockPaste(plain('- a\n- b', both), true)).toBe('- a\n- b');
+    // Blank HTML is no HTML.
+    expect(readPlainBlockPaste(plain('- a\n- b', { 'text/html': ' \n' }), false)).toBe('- a\n- b');
+    // A plain paste of one line is still the browser's.
+    expect(readPlainBlockPaste(plain('a', both), true)).toBeNull();
+  });
+
+  it('leaves a paste past the size the editor handles to the browser', () => {
+    const big = `- ${'ą'.repeat(MAX_PASTE_HTML_BYTES)}\n- b`;
+    expect(readPlainBlockPaste(plain(big), false)).toBeNull();
   });
 });
