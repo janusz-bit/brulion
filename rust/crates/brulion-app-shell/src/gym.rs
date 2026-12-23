@@ -54,6 +54,51 @@ fn gym_settings(vault: &mut Vault) -> GymSettings {
     GymSettings { unit, rest_seconds }
 }
 
+/// An exercise of the notebook, with the set its next one starts from.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct OwnExercise {
+    pub name: String,
+    pub last: Option<GymSetDto>,
+}
+
+/// The notebook's own exercises and the unit of their weights: those of its workouts, the one
+/// done last first and with its last set, then those only a plan has, with the plan's set.
+pub(crate) fn own_exercises(vault: &mut Vault, index: &VaultIndex) -> (GymUnit, Vec<OwnExercise>) {
+    let GymSettings { unit, rest_seconds } = gym_settings(vault);
+    let workouts = collect_workouts(vault, index, unit, rest_seconds, &[], &HashMap::new());
+    let plans = collect_plans(vault, index, unit, rest_seconds, &workouts);
+    // A line without a set is a remark in the workout, not an exercise.
+    let done = workouts
+        .iter()
+        .rev()
+        .flat_map(|w| w.exercises.iter().rev())
+        .filter(|e| !e.sets.is_empty())
+        .map(|e| OwnExercise {
+            name: e.name.clone(),
+            last: e.sets.last().cloned(),
+        });
+    let planned = plans
+        .iter()
+        .flat_map(|p| &p.exercises)
+        .map(|e| OwnExercise {
+            name: e.name.clone(),
+            last: Some(GymSetDto {
+                weight: e.suggested_weight,
+                reps: Some(e.target_reps),
+                rpe: None,
+                bodyweight: false,
+                duration_sec: None,
+                distance_km: None,
+            }),
+        });
+    let mut seen = HashSet::new();
+    let own = done
+        .chain(planned)
+        .filter(|e| seen.insert(fold_key(&e.name)))
+        .collect();
+    (unit, own)
+}
+
 /// Build the complete `gym.summary` snapshot from daily notes (`#trening` / `#workout`, `#waga` /
 /// `#weight`) and workout plans (`#plan-treningowy` / `#workout-plan`).
 pub fn build_gym_summary(
@@ -591,7 +636,7 @@ fn round1(v: f64) -> f64 {
     (v * 10.0).round() / 10.0
 }
 
-fn format_num(v: f64, language: UiLanguage) -> String {
+pub(crate) fn format_num(v: f64, language: UiLanguage) -> String {
     let r = round1(v);
     let raw = if (r - r.round()).abs() < 1e-6 {
         format!("{}", r.round() as i64)
@@ -605,7 +650,12 @@ fn format_num(v: f64, language: UiLanguage) -> String {
     }
 }
 
-fn format_set_fragment(params: &GymLogSetParams, unit: GymUnit, language: UiLanguage) -> String {
+/// A set as it is written in the note: `100 kg × 5`, `MC+10 kg × 8`, `45 s`, `5 km 27:30`.
+pub(crate) fn format_set_fragment(
+    params: &GymLogSetParams,
+    unit: GymUnit,
+    language: UiLanguage,
+) -> String {
     let sets_n = params.sets_count.unwrap_or(1).clamp(1, 50);
     let mut out = if let Some(km) = params.distance_km.filter(|v| v.is_finite() && *v > 0.0) {
         let mut s = format!("{} km", format_num(km, language));

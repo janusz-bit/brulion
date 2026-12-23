@@ -1658,13 +1658,19 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
     params: { extension: 'silownia', id: 'quick-log-set', slot: 'sidebar' },
     validate: (res) => {
       expect(res.ok).toBe(true);
-      expect(res.question?.kind).toBe('form');
+      expect(res.question?.kind).toBe('choose');
     },
   },
   'extensions.answerQuestion': {
-    params: { serial: 1, text: 'Done' },
+    params: { serial: 0 },
+    prepare: async (client) => {
+      const item = { extension: 'silownia', id: 'quick-log-set', slot: 'sidebar' };
+      const { question } = await client.call('extensions.activateContribution', item);
+      return { serial: question!.serial, choice: question!.options[0]! };
+    },
     validate: (res) => {
       expect(res.ok).toBe(true);
+      expect(res.nextQuestion?.kind).toBe('form');
     },
   },
   'extensions.sandboxRenderView': {

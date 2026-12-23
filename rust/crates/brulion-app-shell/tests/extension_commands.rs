@@ -2,15 +2,17 @@
 //! built-in runs, with its questions (that the list is what the plugins register:
 //! `brulion-wasm-plugins/tests/builtin_commands.rs`); a notebook extension
 //! offers its own only while it is on and approved in the version on disk; "Run this version"
-//! approves and switches on exactly the version that was shown.
+//! approves and switches on exactly the version that was shown. The built-ins' menu items ask about
+//! the notebook's own habits and exercises and write into it.
 
 use std::sync::Arc;
 
 use brulion_app_shell::{
-    AppShell, ExtensionAnswerQuestionResult, ExtensionAppOverlayDto, ExtensionApprovalReviewResult,
-    ExtensionApproveVersionResult, ExtensionPaletteCommandDto, ExtensionQuestionDto,
-    ExtensionSummary, ExtensionsListResult, ExtensionsRunCommandResult, PlatformKind, ShellConfig,
-    ShellEvent, UiLanguage, one_line_label,
+    AppShell, ExtensionActivateContributionResult, ExtensionAnswerQuestionResult,
+    ExtensionAppOverlayDto, ExtensionApprovalReviewResult, ExtensionApproveVersionResult,
+    ExtensionContributionDto, ExtensionContributionsResult, ExtensionPaletteCommandDto,
+    ExtensionQuestionDto, ExtensionSandboxRenderViewResult, ExtensionSummary, ExtensionsListResult,
+    ExtensionsRunCommandResult, PlatformKind, ShellConfig, ShellEvent, UiLanguage, one_line_label,
 };
 use brulion_extensions::CommandInfo;
 use brulion_host::testing::FixedClock;
@@ -667,5 +669,374 @@ fn labels_of_extensions_are_one_clean_short_line() {
     assert_eq!(
         brulion_app_shell::palette_commands("x", "x", &many).len(),
         256
+    );
+}
+
+/// A notebook with habits, a workout and a journal of its own.
+fn trained_notebook() -> Arc<MemFs> {
+    let fs = Arc::new(MemFs::new());
+    fs.mkdir_p("/vault/journals");
+    for (path, note) in [
+        (
+            "/vault/Zdrowie.md",
+            "- Żółw i jaźń\n  habit:: codziennie\n- Picie wody\n  habit:: codziennie\n",
+        ),
+        (
+            "/vault/journals/2026-12-20.md",
+            "- Trening #trening\n  - [x] [[Przysiad]] 100 kg 3×5\n  - [x] [[Wyciskanie żołnierskie]] 42,5 kg × 8\n  - krótko, bo późno\n",
+        ),
+        (
+            "/vault/journals/2026-12-18.md",
+            "- Trening #trening\n  - [x] [[przysiad]] 95 kg 3×5\n",
+        ),
+        (
+            "/vault/Trening A.md",
+            "---\ntags: [plan-treningowy]\n---\n- [[Przysiad]] 3x5 80kg\n- [[Wiosłowanie]] 3x8 40kg\n",
+        ),
+        (JOURNAL, TODAY),
+    ] {
+        fs.write_file(path, note.as_bytes(), None);
+    }
+    fs
+}
+
+/// Today's journal before anything is ticked or logged: no newline at its end.
+const TODAY: &str = "- Zażółć gęślą jaźń  \n\t- wcięcie";
+
+/// Its exercises as the Gym's item offers them.
+const EXERCISES: [&str; 3] = ["Wyciskanie żołnierskie", "Przysiad", "Wiosłowanie"];
+
+fn menu_items(shell: &mut AppShell) -> Vec<ExtensionContributionDto> {
+    rpc::<ExtensionContributionsResult>(shell, "extensions.contributions", json!({})).items
+}
+
+fn activate(
+    shell: &mut AppShell,
+    item: &ExtensionContributionDto,
+) -> ExtensionActivateContributionResult {
+    rpc(
+        shell,
+        "extensions.activateContribution",
+        json!({ "extension": item.extension, "id": item.id, "slot": item.slot }),
+    )
+}
+
+fn answer(shell: &mut AppShell, answer: Value) -> ExtensionAnswerQuestionResult {
+    rpc(shell, "extensions.answerQuestion", answer)
+}
+
+#[test]
+fn every_menu_item_of_the_builtins_asks_about_the_notebook_and_writes_into_it() {
+    for (language, tag, workout, logged) in [
+        (
+            UiLanguage::Pl,
+            "#nawyk",
+            "- Trening #trening",
+            "Zapisano serię",
+        ),
+        (UiLanguage::En, "#habit", "- Workout #workout", "Set logged"),
+        (
+            UiLanguage::De,
+            "#habit",
+            "- Training #workout",
+            "Satz eingetragen",
+        ),
+    ] {
+        let fs = trained_notebook();
+        let mut shell = shell_of(&fs, PlatformKind::Web, language);
+        let items = menu_items(&mut shell);
+        let ids: Vec<_> = items
+            .iter()
+            .map(|i| (i.extension.as_str(), i.id.as_str(), i.slot.as_str()))
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                ("silownia", "quick-log-set", "sidebar"),
+                ("nawyki", "quick-checkin", "pageMenu"),
+            ],
+            "an item without a test here"
+        );
+
+        // Habits: the choice is the notebook's own, and the plugin's command ticks the one chosen.
+        let asked = activate(&mut shell, &items[1]).question.expect("a habit");
+        assert_eq!(asked.kind, "choose");
+        assert_eq!(asked.options, ["Żółw i jaźń", "Picie wody"]);
+        assert_eq!(text(&fs, JOURNAL), TODAY, "nothing before the answer");
+        let done = answer(
+            &mut shell,
+            json!({ "serial": asked.serial, "choice": "Żółw i jaźń" }),
+        );
+        assert!(done.ok && done.next_question.is_none(), "{}", done.message);
+        assert!(done.message.contains("Żółw i jaźń"), "{}", done.message);
+        let ticked = format!("{TODAY}\n- [x] Żółw i jaźń {tag} ✅ 2026-12-22\n");
+        assert_eq!(text(&fs, JOURNAL), ticked, "{language:?}");
+
+        // The Gym: the exercise done last comes first and those only a plan has come last; the
+        // last set fills the form in.
+        let asked = activate(&mut shell, &items[0])
+            .question
+            .expect("an exercise");
+        assert_eq!(asked.kind, "choose");
+        assert_eq!(asked.options, EXERCISES);
+        let form = answer(
+            &mut shell,
+            json!({ "serial": asked.serial, "choice": "Przysiad" }),
+        )
+        .next_question
+        .expect("the set");
+        assert_eq!(form.kind, "form");
+        assert!(form.title.ends_with(": Przysiad"), "{}", form.title);
+        let fields: Vec<_> = form
+            .fields
+            .iter()
+            .map(|f| (f.key.as_str(), f.number_value, f.unit.as_str()))
+            .collect();
+        assert_eq!(fields, [("weight", 100.0, "kg"), ("reps", 5.0, "")]);
+        assert_eq!(text(&fs, JOURNAL), ticked, "nothing before the last answer");
+        let done = answer(
+            &mut shell,
+            json!({ "serial": form.serial, "formValues": { "weight": 105, "reps": 3 } }),
+        );
+        assert!(done.ok && done.next_question.is_none(), "{}", done.message);
+        assert_eq!(done.message, format!("{logged}: Przysiad 105 kg × 3"));
+        assert_eq!(
+            text(&fs, JOURNAL),
+            format!("{ticked}{workout}\n  - [x] [[Przysiad]] 105 kg × 3\n"),
+            "{language:?}"
+        );
+    }
+}
+
+#[test]
+fn an_answer_to_a_question_nobody_asked_is_an_error() {
+    let fs = trained_notebook();
+    let mut shell = shell_of(&fs, PlatformKind::Linux, UiLanguage::Pl);
+    let refused = |shell: &mut AppShell, answer: Value| {
+        let error = shell
+            .handle_rpc("extensions.answerQuestion", answer.clone())
+            .expect_err(&format!("{answer} was accepted"));
+        assert_eq!(
+            (error.code.as_str(), error.message.as_str()),
+            (
+                "not_found",
+                "To pytanie nie czeka już na odpowiedź. Nic nie zapisano."
+            )
+        );
+    };
+    for asked in [
+        json!({ "serial": 0, "choice": "Picie wody" }),
+        json!({ "serial": 7, "text": "Picie wody" }),
+        json!({ "serial": 7, "formValues": { "weight": 60 } }),
+        json!({ "serial": 7 }),
+        json!({ "serial": 7, "cancelled": true }),
+    ] {
+        refused(&mut shell, asked);
+    }
+
+    let items = menu_items(&mut shell);
+    // The first question is given up for the second one.
+    let first = activate(&mut shell, &items[0]).question.expect("asked");
+    let second = activate(&mut shell, &items[1]).question.expect("asked");
+    assert_ne!(first.serial, second.serial);
+    refused(
+        &mut shell,
+        json!({ "serial": first.serial, "choice": "Przysiad" }),
+    );
+    // One answer each: a second one, and one after a cancel, comes to nothing.
+    let choice = json!({ "serial": second.serial, "choice": "Picie wody" });
+    assert!(answer(&mut shell, choice.clone()).ok);
+    let ticked = text(&fs, JOURNAL);
+    refused(&mut shell, choice);
+    for item in &items {
+        let asked = activate(&mut shell, item).question.expect("asked");
+        let cancelled = answer(
+            &mut shell,
+            json!({ "serial": asked.serial, "cancelled": true }),
+        );
+        assert!(cancelled.ok && cancelled.next_question.is_none());
+        refused(
+            &mut shell,
+            json!({ "serial": asked.serial, "choice": asked.options[0] }),
+        );
+    }
+    assert_eq!(text(&fs, JOURNAL), ticked);
+}
+
+#[test]
+fn an_item_that_is_not_there_is_an_error_and_a_switched_off_one_runs_nothing() {
+    let fs = trained_notebook();
+    let mut shell = shell_of(&fs, PlatformKind::Web, UiLanguage::Pl);
+    for (extension, id) in [
+        ("fiszki", "make-flashcard"),
+        ("fiszki", "insert-cloze"),
+        ("silownia", "insert-workout-set"),
+        ("asystent", "summarize-page"),
+        ("asystent", "ask-block"),
+        ("nawyki", "tick"),
+        ("page:Nie ma.md", "quick-checkin"),
+    ] {
+        let error = shell
+            .handle_rpc(
+                "extensions.activateContribution",
+                json!({ "extension": extension, "id": id, "slot": "pageMenu" }),
+            )
+            .expect_err(&format!("{extension}/{id} was accepted"));
+        assert_eq!(error.code, "not_found", "{}", error.message);
+    }
+
+    let items = menu_items(&mut shell);
+    let waiting = activate(&mut shell, &items[0]).question.expect("asked");
+    for id in ["silownia", "nawyki"] {
+        let _: Value = rpc(
+            &mut shell,
+            "extensions.toggle",
+            json!({ "id": id, "enabled": false }),
+        );
+    }
+    assert!(menu_items(&mut shell).is_empty());
+    // (By the older name of the Gym too.)
+    for extension in ["silownia", "ext-gym"] {
+        let off: ExtensionActivateContributionResult = rpc(
+            &mut shell,
+            "extensions.activateContribution",
+            json!({ "extension": extension, "id": "quick-log-set", "slot": "sidebar" }),
+        );
+        assert!(!off.ok && off.question.is_none(), "{extension}");
+        assert_eq!(off.message, "Rozszerzenie Siłownia jest wyłączone.");
+    }
+    // Switched off while it waited for the exercise.
+    let late = answer(
+        &mut shell,
+        json!({ "serial": waiting.serial, "choice": "Przysiad" }),
+    );
+    assert!(!late.ok && late.next_question.is_none());
+    assert_eq!(late.message, "Rozszerzenie Siłownia jest wyłączone.");
+    assert_eq!(text(&fs, JOURNAL), TODAY);
+}
+
+#[test]
+fn a_notebook_without_habits_or_exercises_is_told_so_or_asked_for_a_name() {
+    let fs = Arc::new(MemFs::new());
+    fs.mkdir_p("/vault/journals");
+    let mut shell = shell_of(&fs, PlatformKind::Web, UiLanguage::Pl);
+    let items = menu_items(&mut shell);
+
+    let none = activate(&mut shell, &items[1]);
+    assert!(none.question.is_none(), "{:?}", none.question);
+    assert!(!none.message.is_empty());
+    assert_eq!(text(&fs, JOURNAL), "");
+
+    let asked = activate(&mut shell, &items[0]).question.expect("a name");
+    assert_eq!(asked.kind, "ask");
+    let form = answer(
+        &mut shell,
+        json!({ "serial": asked.serial, "text": "  Martwy\n ciąg " }),
+    )
+    .next_question
+    .expect("the set");
+    // A number out of its bounds, or none, writes nothing.
+    let error = shell
+        .handle_rpc(
+            "extensions.answerQuestion",
+            json!({ "serial": form.serial, "formValues": { "weight": -5, "reps": 5 } }),
+        )
+        .expect_err("a negative weight");
+    assert_eq!(
+        error.message,
+        "„Ciężar” to liczba od 0 do 1000. Nic nie zapisano."
+    );
+    assert_eq!(text(&fs, JOURNAL), "");
+
+    let asked = activate(&mut shell, &items[0]).question.expect("a name");
+    let form = answer(
+        &mut shell,
+        json!({ "serial": asked.serial, "text": "Martwy ciąg" }),
+    )
+    .next_question
+    .expect("the set");
+    let done = answer(
+        &mut shell,
+        json!({ "serial": form.serial, "formValues": { "weight": 82.5, "reps": 5 } }),
+    );
+    assert!(done.ok, "{}", done.message);
+    assert!(
+        text(&fs, JOURNAL).ends_with("- Trening #trening\n  - [x] [[Martwy ciąg]] 82,5 kg × 5\n"),
+        "{}",
+        text(&fs, JOURNAL)
+    );
+}
+
+#[test]
+fn an_edited_builtin_offers_the_items_of_the_commands_it_has() {
+    let fs = trained_notebook();
+    let mut shell = shell_of(&fs, PlatformKind::Linux, UiLanguage::Pl);
+    let running = |commands: &[&str]| ExtensionAppOverlayDto {
+        running: vec!["nawyki".into()],
+        commands: commands
+            .iter()
+            .map(|id| palette_command("nawyki", id, "Moje polecenie"))
+            .collect(),
+        ..ExtensionAppOverlayDto::default()
+    };
+    let labels = |shell: &mut AppShell| -> Vec<String> {
+        menu_items(shell)
+            .into_iter()
+            .filter(|i| i.extension == "nawyki")
+            .map(|i| i.label)
+            .collect()
+    };
+    shell.set_host_extension_overlay(Some(running(&["moje"])));
+    assert!(
+        labels(&mut shell).is_empty(),
+        "no `tick` in the edited source"
+    );
+    shell.set_host_extension_overlay(Some(running(&["moje", "tick"])));
+    assert_eq!(labels(&mut shell), ["Odznacz nawyk"]);
+
+    // Its own item of the same id takes the place of the built-in one.
+    let own = ExtensionContributionDto {
+        label: "Moje odhaczanie".into(),
+        ..menu_items(&mut shell).pop().expect("the item")
+    };
+    shell.set_host_extension_overlay(Some(ExtensionAppOverlayDto {
+        contributions: vec![own],
+        ..running(&["moje", "tick"])
+    }));
+    assert_eq!(labels(&mut shell), ["Moje odhaczanie"]);
+}
+
+#[test]
+fn the_buttons_of_the_browser_views_run_the_same_items() {
+    let fs = trained_notebook();
+    let mut shell = shell_of(&fs, PlatformKind::Web, UiLanguage::Pl);
+    let press = |shell: &mut AppShell, extension: &str, action: &str| {
+        rpc::<ExtensionSandboxRenderViewResult>(
+            shell,
+            "extensions.sandboxRenderView",
+            json!({ "extensionId": extension, "action": action }),
+        )
+    };
+    let asked = press(&mut shell, "nawyki", "quick_checkin")
+        .question
+        .expect("a habit");
+    assert_eq!(asked.options, ["Żółw i jaźń", "Picie wody"]);
+    let done = answer(
+        &mut shell,
+        json!({ "serial": asked.serial, "choice": "Picie wody" }),
+    );
+    assert!(done.ok, "{}", done.message);
+    assert!(text(&fs, JOURNAL).contains("- [x] Picie wody #nawyk"));
+
+    let asked = press(&mut shell, "silownia", "log_set")
+        .question
+        .expect("an exercise");
+    assert_eq!(asked.options, EXERCISES);
+
+    let view = press(&mut shell, "fiszki", "make_flashcard");
+    assert!(!view.ok && view.question.is_none());
+    assert_eq!(
+        view.error.as_deref(),
+        Some("Ten widok nie ma akcji „make_flashcard”.")
     );
 }

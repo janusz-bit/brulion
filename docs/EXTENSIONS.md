@@ -2131,6 +2131,13 @@ them — the share's title (a web page's, the first file's name) and the readabl
 its name (also `ctx.page`). An item's label is the extension's own text: an extension that speaks
 two languages picks one by `brulion.app.state().language`.
 
+The built-in extensions have two items of their own. "Check in habit" in a page's menu runs the
+Habits plugin's command `tick`: it asks which of the notebook's habits and ticks it in today's
+journal (an edited Habits extension without `tick` has no such item). "Log workout set" in the
+sidebar (while the sidebar does not show the Gym itself) asks which of the notebook's exercises and
+the set, filled in with the last one, and writes it into today's workout
+(`rust/crates/brulion-app-shell/src/gym_set_item.rs`).
+
 A misspelt field (`comand`) is an error, not an item that does nothing; a `command` or `view` the
 extension does not have is an error after its top level (at the top level the command may come
 further down). Each extension has at most 16 items in a slot, all of them together 64 — except

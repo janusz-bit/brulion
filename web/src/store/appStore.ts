@@ -7715,17 +7715,35 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ extensionQuestion: null, extensionQuestionNative: null });
       return;
     }
-    const res = await client.call('extensions.answerQuestion', {
-      serial: extensionQuestion.serial,
-      ...payload,
-    });
-    set({ extensionQuestion: res.nextQuestion ?? null, extensionQuestionNative: null });
-    if (!payload.cancelled && res.message) {
-      pushToast({
-        id: `ext-q-${Date.now()}`,
-        message: res.message,
-        tone: res.ok ? 'success' : 'warning',
+    if (answeringQuestionSerial === extensionQuestion.serial) return;
+    answeringQuestionSerial = extensionQuestion.serial;
+    let next: ExtensionQuestionDto | null = null;
+    try {
+      const res = await client.call('extensions.answerQuestion', {
+        serial: extensionQuestion.serial,
+        ...payload,
       });
+      next = res.nextQuestion ?? null;
+      if (!payload.cancelled && res.message) {
+        pushToast({
+          id: `ext-q-${Date.now()}`,
+          message: res.message,
+          tone: res.ok ? 'success' : 'warning',
+        });
+      }
+    } catch (err) {
+      // Nothing was written, and the shell waits for no answer to this question any more.
+      const message = err instanceof Error ? err.message : String(err);
+      if (payload.cancelled) {
+        void diagLogEvent('app', 'warning', `an extension's question: ${message}`);
+      } else {
+        pushToast({ id: `ext-q-err-${Date.now()}`, message, tone: 'danger' });
+      }
+    } finally {
+      answeringQuestionSerial = null;
+    }
+    if (get().extensionQuestion === extensionQuestion) {
+      set({ extensionQuestion: next, extensionQuestionNative: null });
     }
   },
   closeExtensionQuestion: () => {
@@ -7756,16 +7774,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   activateExtensionContribution: async (item, ctx) => {
-    const { client, pushToast, navigate, extensionOverlay } = get();
+    const { client, pushToast, navigate } = get();
     if (!client) return null;
     try {
-      // An item whose extension the app's VM runs: the shell has no engine for its command.
-      const target = item.target ?? item.id;
-      const declared = extensionOverlay?.contributions.some(
-        (known) => known.extension === item.extension && known.id === item.id,
-      );
-      if (declared && item.actionKind === 'command' && isTauriRuntime()) {
-        await get().runExtensionCommand(item.extension, target);
+      // The app's VM runs the commands of every extension, the built-in ones too.
+      if (item.actionKind === 'command' && isTauriRuntime()) {
+        await get().runExtensionCommand(item.extension, item.target ?? item.id);
         return null;
       }
       const res = await client.call('extensions.activateContribution', {
