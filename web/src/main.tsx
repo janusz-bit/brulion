@@ -21,6 +21,7 @@ import './styles/pwa-web-m10b.css';
 import './styles/components.css';
 
 import { initPwaRuntime, initWebRuntime, installWasmAutoBoot, isTauriRuntime } from '@/rpc';
+import { hasWebKitGtkOverlayScrollbars, installCoveredScrollbars } from '@/shell/coveredScrollbars';
 import { revealDesktopWindowAfterFirstPaint } from '@/shell/desktopFirstPaint';
 import { installJsErrorLog } from '@/shell/jsErrorLog';
 import { installNativeAppFeel } from '@/shell/nativeFeel';
@@ -30,6 +31,7 @@ import { startApp } from './boot';
 // Capture uncaught JS errors and unhandled rejections from the earliest possible point in memory.
 installJsErrorLog();
 installNativeAppFeel();
+if (hasWebKitGtkOverlayScrollbars()) installCoveredScrollbars();
 hydrateCachedStartupTheme();
 
 const rootEl = document.getElementById('root');

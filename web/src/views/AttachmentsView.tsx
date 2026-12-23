@@ -34,7 +34,7 @@ import {
   type PdfOutlineEntryDto,
   type SpeechSegmentDto,
 } from '@/rpc';
-import { findVaultAttachment } from '@/shell/assetUrls';
+import { findVaultAttachment, joinVaultPath } from '@/shell/assetUrls';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import {
   copyNotebookImage,
@@ -138,14 +138,6 @@ function iconNameForKind(kind: AttachmentKind, path: string): BrulionIconName {
 
 function iconForKind(kind: AttachmentKind, path: string, size = 20) {
   return <BrulionIcon name={iconNameForKind(kind, path)} size={size} strokeWidth={1.75} />;
-}
-
-function joinVaultPath(vaultPath: string, relPath: string): string {
-  const vault = vaultPath.trim().replace(/[\\/]+$/, '');
-  const rel = relPath.trim().replace(/^(?:\.[\\/])+/, '').replace(/^[\\/]+/, '');
-  if (!vault) return rel;
-  const sep = vault.includes('\\') && !vault.includes('/') ? '\\' : '/';
-  return `${vault}${sep}${sep === '\\' ? rel.replaceAll('/', '\\') : rel}`;
 }
 
 export function AttachmentsView() {
@@ -335,9 +327,15 @@ export function AttachmentsView() {
     void navigate({ destination: 'pdf', filePath: target });
   };
 
-  const handleOpenPdfExternally = () => {
+  const handleOpenPdfExternally = async () => {
     if (!selectedItem) return;
-    void openExternalPath(joinVaultPath(vaultPath, selectedItem.path));
+    const file = joinVaultPath(vaultPath, selectedItem.path);
+    if (file && (await openExternalPath(file))) return;
+    pushToast({
+      id: `att-pdf-reveal-err-${Date.now()}`,
+      message: t('mediaImageRevealFailed'),
+      tone: 'danger',
+    });
   };
 
   const availablePages = useMemo(() => {
@@ -1272,7 +1270,7 @@ export function AttachmentsView() {
           <BrulionIcon name="search" size={15} className="attachments-search-icon" />
           <input
             type="search"
-            className="b-field b-field--capsule attachments-search-input"
+            className="b-field b-field--page b-field--capsule attachments-search-input"
             aria-label={t('attachmentsSearchPlaceholder')}
             placeholder={t('attachmentsSearchPlaceholder')}
             value={query}
@@ -1644,7 +1642,7 @@ export function AttachmentsView() {
                             size="sm"
                             data-testid="pdf-open-external"
                             icon={<BrulionIcon name="external-link" size={14} />}
-                            onClick={handleOpenPdfExternally}
+                            onClick={() => void handleOpenPdfExternally()}
                           >
                             {t('pdfPreviewOpenExternal')}
                           </Button>

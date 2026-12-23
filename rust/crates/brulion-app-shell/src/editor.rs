@@ -153,6 +153,7 @@ impl PageEditorSession {
                 text,
                 indent,
                 is_task,
+                paste,
             } => {
                 let before = self.doc.version();
                 let depth = usize::try_from(indent.unwrap_or(0)).unwrap_or(0);
@@ -168,34 +169,38 @@ impl PageEditorSession {
                     || depth > 0
                     || is_task.unwrap_or(false)
                     || anchor_is_list;
-                self.doc.insert_after(last_idx, &body, depth, list_item);
+                let placed = self.doc.insert_after(last_idx, &body, depth, list_item);
+                let focus = self.focus_new_block(placed.focus, paste.as_ref());
                 let changed = self.record_delta(&before);
-                Ok(self.finish_outcome(changed))
+                let mut outcome = self.finish_outcome(changed);
+                outcome.focus = focus;
+                Ok(outcome)
             }
             EditorCommand::InsertBlockAfter {
                 after_block_id,
                 text,
                 indent,
                 is_task,
+                paste,
             } => {
-                let idx = self.resolve_block_index(after_block_id).ok_or_else(|| {
-                    RpcError::not_found(format!("Block not found: {after_block_id}"))
-                })?;
-                let before = self.doc.version();
-                let depth = indent.map_or_else(
-                    || self.doc.at(idx).depth,
-                    |d| usize::try_from(d).unwrap_or(0),
-                );
-                let raw_text = text.as_deref().unwrap_or("");
-                let body = format_new_block_body(raw_text, is_task.unwrap_or(false));
-                let anchor_is_list = self.doc.at(idx).kind == BlockKind::ListItem;
-                let list_item = mode == NoteMode::Outline
-                    || depth > 0
-                    || is_task.unwrap_or(false)
-                    || anchor_is_list;
-                self.doc.insert_after(Some(idx), &body, depth, list_item);
-                let changed = self.record_delta(&before);
-                Ok(self.finish_outcome(changed))
+                let place = (after_block_id.as_str(), false);
+                self.insert_block(
+                    place,
+                    text.as_deref(),
+                    *indent,
+                    *is_task,
+                    paste.as_ref(),
+                    mode,
+                )
+            }
+            EditorCommand::InsertBlockBefore {
+                before_block_id,
+                text,
+                indent,
+                is_task,
+            } => {
+                let place = (before_block_id.as_str(), true);
+                self.insert_block(place, text.as_deref(), *indent, *is_task, None, mode)
             }
             EditorCommand::UpdateBlock {
                 block_id,
@@ -297,7 +302,15 @@ impl PageEditorSession {
                 from,
                 to,
                 markdown,
-            } => self.paste_markdown(block_id, base_text.as_deref(), text, (*from, *to), markdown),
+                plain,
+            } => self.paste_markdown(
+                block_id,
+                base_text.as_deref(),
+                text,
+                (*from, *to),
+                markdown,
+                plain.unwrap_or(false),
+            ),
             EditorCommand::SplitBlock { block_id, offset } => {
                 let idx = self
                     .resolve_block_index(block_id)
@@ -347,8 +360,12 @@ impl PageEditorSession {
                     .ok_or_else(|| RpcError::not_found(format!("Block not found: {block_id}")))?;
                 let before = self.doc.version();
                 let uid = self.doc.at(idx).uid;
-                let with_children = self.collapsed.contains(&uid);
-                self.doc.remove(idx, with_children);
+                if self.collapsed.contains(&uid) {
+                    self.doc.remove(idx, true);
+                } else {
+                    // The block alone: its children stay, one level up.
+                    self.doc.remove_lifting_children(idx);
+                }
                 self.collapsed.remove(&uid);
                 let changed = self.record_delta(&before);
                 Ok(self.finish_outcome(changed))
@@ -1055,6 +1072,7 @@ impl PageEditorSession {
         text: &str,
         range: (usize, usize),
         markdown: &str,
+        literal: bool,
     ) -> Result<CommandOutcome, RpcError> {
         let target = self
             .resolve_block_index(block_id)
@@ -1091,7 +1109,7 @@ impl PageEditorSession {
         };
         let from = utf16_to_byte_offset(text, range.0);
         let to = utf16_to_byte_offset(text, range.1.max(range.0));
-        let (row, caret) = self.paste_into(idx, from, to, markdown);
+        let (row, caret) = self.paste_into(idx, from, to, markdown, literal);
         let focus = EditorFocus {
             block_id: format!("blk-{}", self.doc.at(row).uid),
             offset: caret,
@@ -1103,9 +1121,78 @@ impl PageEditorSession {
         Ok(outcome)
     }
 
+    /// `insertBlockAfter` and `insertBlockBefore`: `place` is the block and whether the new one
+    /// goes above it.
+    fn insert_block(
+        &mut self,
+        place: (&str, bool),
+        text: Option<&str>,
+        indent: Option<u32>,
+        is_task: Option<bool>,
+        paste: Option<&crate::protocol::BlockPaste>,
+        mode: NoteMode,
+    ) -> Result<CommandOutcome, RpcError> {
+        let (block_id, above) = place;
+        let idx = self
+            .resolve_block_index(block_id)
+            .ok_or_else(|| RpcError::not_found(format!("Block not found: {block_id}")))?;
+        let before = self.doc.version();
+        let depth = indent.map_or_else(
+            || self.doc.at(idx).depth,
+            |d| usize::try_from(d).unwrap_or(0),
+        );
+        let body = format_new_block_body(text.unwrap_or(""), is_task.unwrap_or(false));
+        let list_item = mode == NoteMode::Outline
+            || depth > 0
+            || is_task.unwrap_or(false)
+            || self.doc.at(idx).kind == BlockKind::ListItem;
+        let placed = self
+            .doc
+            .insert_after(Some(idx), &body, depth, list_item)
+            .focus;
+        let focus = self.focus_new_block(placed, paste);
+        if above && let Some(new) = placed.filter(|&n| n < self.doc.count()) {
+            // Up over the block (and its subtree): the block itself is not touched.
+            self.doc.move_up(new);
+        }
+        let changed = self.record_delta(&before);
+        let mut outcome = self.finish_outcome(changed);
+        outcome.focus = focus;
+        Ok(outcome)
+    }
+
+    /// Where the caret goes in the block just made (`row`): the end of its text, or where the
+    /// `paste` into it says (`pasteMarkdown`'s rules, in the same undo step).
+    fn focus_new_block(
+        &mut self,
+        row: Option<usize>,
+        paste: Option<&crate::protocol::BlockPaste>,
+    ) -> Option<EditorFocus> {
+        let idx = row.filter(|&r| r < self.doc.count())?;
+        let (_, shown) = split_task_marker(&self.doc.at(idx).body);
+        let (row, offset) = match paste {
+            Some(paste) => {
+                let at = utf16_to_byte_offset(shown, paste.at);
+                self.paste_into(idx, at, at, &paste.markdown, paste.plain.unwrap_or(false))
+            }
+            None => (idx, shown.encode_utf16().count()),
+        };
+        Some(EditorFocus {
+            block_id: format!("blk-{}", self.doc.at(row).uid),
+            offset,
+        })
+    }
+
     /// Paste `markdown` over `from..to` (bytes, snapped to characters) of the shown text of block
     /// `idx`. The block and caret (UTF-16 code units of its shown text) to edit next.
-    fn paste_into(&mut self, idx: usize, from: usize, to: usize, markdown: &str) -> (usize, usize) {
+    fn paste_into(
+        &mut self,
+        idx: usize,
+        from: usize,
+        to: usize,
+        markdown: &str,
+        literal: bool,
+    ) -> (usize, usize) {
         let entry = self.doc.at(idx).clone();
         let (marker, shown) = split_task_marker(&entry.body);
         let (marker, shown) = (marker.to_owned(), shown.to_owned());
@@ -1147,15 +1234,26 @@ impl PageEditorSession {
                 }
                 let becomes_item =
                     whole && entry.kind == BlockKind::Paragraph && view == BlockView::Text;
-                if !becomes_item && (item_text || !markdown.contains('\n')) {
+                // The dash is the list's marker only where the item starts: behind other text
+                // ("Temp: - 5 degrees") it is part of what was written.
+                if (from == 0 || !literal)
+                    && !becomes_item
+                    && (item_text || !markdown.contains('\n'))
+                {
                     markdown = without_task_marker(item);
                 }
             }
         }
         let paste_doc = BlockDocument::new(&markdown);
         // One block goes in as text — unless it is a code block, table… pasted between other text.
-        let one_text_block = paste_doc.count() < 2
-            && (paste_doc.is_empty() || is_plain_text(paste_doc.at(0)) || whole);
+        // `key:: value` lines are text where they are pasted into the middle of a block: they
+        // would split it, and they are page properties only at the top of a note.
+        let properties_only = paste_doc.count() > 0
+            && (0..paste_doc.count())
+                .all(|k| shape_of(paste_doc.at(k)).view == BlockView::Frontmatter);
+        let one_text_block = properties_only
+            || (paste_doc.count() < 2
+                && (paste_doc.is_empty() || is_plain_text(paste_doc.at(0)) || whole));
         if !markdown.contains('\n') || !text_block || one_text_block {
             let pasted = format!("{}{markdown}{}", &shown[..from], &shown[to..]);
             self.doc.set_body(idx, &format!("{marker}{pasted}"));

@@ -62,9 +62,9 @@ use crate::editor_extras::{
 };
 use crate::ext_overlay::{ExtensionRuntimeState, one_line_label};
 use crate::ext_registry::{
-    canonical_extension_id, extension_disabled_error, filter_layout_for_extensions,
-    is_extension_enabled_for_vault, required_extension_for_command, required_extension_for_rpc,
-    set_extension_enabled_state,
+    builtin_extension_title, canonical_extension_id, extension_disabled_error,
+    filter_layout_for_extensions, is_extension_enabled_for_vault, required_extension_for_command,
+    required_extension_for_rpc, set_extension_enabled_state,
 };
 use crate::extensions_m9b::record_device_approval;
 use crate::external_changes::{self, ExternalChange, ExternalChangesApplied, FullReloadReason};
@@ -142,15 +142,15 @@ use crate::protocol::{
     PeriodicOpenParams, PeriodicOpenResult, PlatformKind, ProjectsListResult,
     PropertiesManageParams, QrEncodeParams, QrReceiveParams, QuickCaptureResult, RecentVault,
     RemindersDismissMissedParams, RemindersDismissMissedResult, RemindersSnoozeParams,
-    RemindersSnoozeResult, ReplaceApplyParams, ReplacePreviewParams, ResolvedOpenRef, RpcError,
-    SearchDeleteParams, SearchQueryParams, SearchSaveParams, SettingsSetParams, ShellEvent,
-    SnippetsDeleteParams, SnippetsSaveParams, SnippetsToggleParams, SpellCheckParams,
-    SpellSetConfigParams, SpellSuggestParams, SpellWordParams, StatsSummaryParams,
-    StatsSummaryResult, SyncStateKind, SyncStatus, TabIdParams, TabItem, TableExportCsvParams,
-    TableMutateParams, TableMutateResult, TabsOpenParams, TabsPinParams, TabsState,
-    TagsBlocksParams, TagsRenameParams, TagsRenameResult, TasksAddParams, TasksDeleteQueryParams,
-    TasksListParams, TasksSaveQueryParams, TasksTimeSummaryParams, TasksToggleParams,
-    TasksUpdateParams, TemplateCreatePageParams, TemplateCreatePageResult,
+    RemindersSnoozeResult, ReplaceApplyParams, ReplacePreviewParams, ReplaceUndoParams,
+    ResolvedOpenRef, RpcError, SearchDeleteParams, SearchQueryParams, SearchSaveParams,
+    SettingsSetParams, ShellEvent, SnippetsDeleteParams, SnippetsSaveParams, SnippetsToggleParams,
+    SpellCheckParams, SpellSetConfigParams, SpellSuggestParams, SpellWordParams,
+    StatsSummaryParams, StatsSummaryResult, SyncStateKind, SyncStatus, TabIdParams, TabItem,
+    TableExportCsvParams, TableMutateParams, TableMutateResult, TabsOpenParams, TabsPinParams,
+    TabsState, TagsBlocksParams, TagsRenameParams, TagsRenameResult, TasksAddParams,
+    TasksDeleteQueryParams, TasksListParams, TasksSaveQueryParams, TasksTimeSummaryParams,
+    TasksToggleParams, TasksUpdateParams, TemplateCreatePageParams, TemplateCreatePageResult,
     TemplateSaveFromPageParams, TemplateSaveFromPageResult, TemplatesInsertParams,
     ThemeGetCssVariablesParams, ThemeMode, ThemeResponse, ThemesApplyParams, ThemesApplyResult,
     ToastTone, TrashDeleteResult, TrashEmptyResult, TrashPathParams, TrashRestoreResult, UiDensity,
@@ -194,7 +194,7 @@ use crate::vault_ops::{
 };
 use crate::views::{
     BackupCreateContext, build_commands_list, build_extensions_list, build_io_export_plan,
-    build_io_formats, build_tags_list, create_vault_backup, delete_vault_backup,
+    build_io_formats, build_tags_list, builtin_commands, create_vault_backup, delete_vault_backup,
     effective_backups_folder, list_vault_backups, run_scheduled_vault_backup, update_backup_config,
 };
 use crate::widgets_bridge::{
@@ -202,9 +202,10 @@ use crate::widgets_bridge::{
     normalize_android_share_mode,
 };
 use crate::workspace_tools::{
-    NotificationFeedContext, apply_replace, build_notifications_list, conflict_original,
-    count_conflict_copies, detect_encrypted_vault, list_attachments, list_canvas_documents,
-    list_conflicts, preview_replace, read_canvas_document, resolve_conflict, save_canvas_document,
+    MAX_REPLACE_UNDO_BYTES, NotificationFeedContext, ReplaceUndo, apply_replace,
+    build_notifications_list, conflict_copies, conflict_original, detect_encrypted_vault,
+    list_attachments, list_canvas_documents, list_conflicts, preview_replace, read_canvas_document,
+    resolve_conflict, save_canvas_document, undo_replace,
 };
 
 /// Host-supplied configuration for constructing an [`AppShell`].
@@ -404,10 +405,16 @@ pub struct AppShell {
     sessions: HashMap<String, PageEditorSession>,
     /// What the journal days without a note start with (`crate::unwritten`).
     unwritten: UnwrittenNotes,
+    /// What `replace.undo` puts back; kept over a reload of the same notebook.
+    replace_undo: Option<ReplaceUndo>,
+    /// How many bytes of notes `replace_undo` may hold ([`MAX_REPLACE_UNDO_BYTES`]).
+    replace_undo_limit: usize,
     tabs: Vec<TabItem>,
     active_tab_id: String,
     recent_command_ids: Vec<String>,
     sync_status: SyncStatus,
+    /// The files the conflict copies counted last belong to.
+    conflict_originals: HashSet<String>,
     agent_threads: Vec<AgentThread>,
     /// Each thread's file in `.brulion/chats/` and what it held when last read or written, by
     /// the thread's id (`crate::agent_threads`).
@@ -734,9 +741,12 @@ impl AppShell {
             recent_vaults: Vec::new(),
             sessions: HashMap::new(),
             unwritten: UnwrittenNotes::default(),
+            replace_undo: None,
+            replace_undo_limit: MAX_REPLACE_UNDO_BYTES,
             tabs: vec![default_tab],
             active_tab_id,
             recent_command_ids: Vec::new(),
+            conflict_originals: HashSet::new(),
             sync_status: SyncStatus {
                 state: SyncStateKind::Local,
                 last_synced_at: String::new(),
@@ -878,7 +888,9 @@ impl AppShell {
     /// index, the full-text index, the statistics, the personal dictionary, the agents' threads
     /// and the app lock follow what changed. Pages' editor sessions stay, each brought up to its
     /// file when next used, as after a reload. Emits [`ShellEvent::VaultChanged`]
-    /// ([`VaultChangeReason::Pages`]) and [`ShellEvent::ExtensionsChanged`] as a reload does.
+    /// ([`VaultChangeReason::Pages`]) and [`ShellEvent::ExtensionsChanged`] as a reload does, and
+    /// [`ShellEvent::SyncStatus`] when a sync's conflict copy, or the file one belongs to, is
+    /// among what changed: a copy Syncthing wrote is announced without a sync of ours.
     ///
     /// The notebook is loaded again ([`Self::open_vault`]) when no path is named, when the
     /// notebook's settings or other app files in `.brulion/` changed, and when the vault cannot
@@ -957,6 +969,17 @@ impl AppShell {
             self.open_vault(&root)?;
             return Ok(ExternalChangesApplied::Reloaded(reason));
         }
+        let mut touched = changed_paths(&events);
+        for change in changes {
+            for path in std::iter::once(&change.path).chain(&change.old_path) {
+                touched.insert(paths::normalize(&path.replace('\\', "/")));
+            }
+        }
+        // A conflict copy, or a file one of the known ones belongs to: what the list of conflicts
+        // shows is another now.
+        let conflicts_touched = touched.iter().any(|path| {
+            self.conflict_originals.contains(path) || conflict_original(path).is_some()
+        });
         open.stats_cache.note_vault_events(&events);
         let _ = brulion_notebook::follow_events(&mut open.vault, &mut open.index, events);
         if plan.dictionary {
@@ -971,9 +994,6 @@ impl AppShell {
             let (disk_threads, files) = self.load_persisted_agent_threads(&root);
             self.merge_refreshed_agent_threads(disk_threads, files);
         }
-        // The sync conflict copies are not counted here (a reload counts them, walking every
-        // file): every reader of the count counts them again first (`sync.status`,
-        // `sync.trigger`).
         self.note_index_changes();
         let ext_rev = self.ext_runtime.bump_revision();
         self.emit(ShellEvent::VaultChanged {
@@ -981,6 +1001,11 @@ impl AppShell {
             reason: VaultChangeReason::Pages,
         });
         self.emit(ShellEvent::ExtensionsChanged { revision: ext_rev });
+        // The conflict copies are counted — a walk over every file the vault knows — only when
+        // the batch named one of them or a file one belongs to, not for every changed note.
+        if conflicts_touched {
+            self.emit_conflicts();
+        }
         Ok(ExternalChangesApplied::Incremental)
     }
 
@@ -1229,6 +1254,7 @@ impl AppShell {
             }
             self.sessions.clear();
             self.unwritten.clear();
+            self.replace_undo = None;
             self.agent_threads.clear();
             self.agent_thread_files.clear();
             self.recent_command_ids.clear();
@@ -1245,7 +1271,7 @@ impl AppShell {
             self.spell.on_vault_closed();
             self.active_theme_path = None;
             self.active_theme_layer = None;
-            self.sync_status.conflict_count = 0;
+            self.refresh_conflict_count();
             self.sync_status.state = SyncStateKind::Local;
             self.emit(ShellEvent::VaultChanged {
                 vault_path: prev_path,
@@ -1408,6 +1434,7 @@ impl AppShell {
             .on_vault_mounted(self.fs.as_ref(), &state_dir, mono_now, false);
         self.notebook_secrets_gone(held);
         self.drop_encrypted_sessions();
+        self.drop_texts_behind_lock();
     }
 
     /// Reads the open notebook's personal dictionary (`.brulion/dictionary.txt`) again, after
@@ -1975,19 +2002,9 @@ impl AppShell {
                     &DrawingReadParams { path: path.clone() },
                 ) {
                     Ok(_) => true,
-                    Err(err) => {
-                        let code = err.code.as_str();
-                        if matches!(
-                            code,
-                            "not_a_drawing" | "drawing_too_large" | "invalid_params" | "not_found"
-                        ) {
-                            false
-                        } else {
-                            // `fix/unreadable-drawing` adds `"io_error"` here once `not_a_drawing`
-                            // is split out of it; unknown codes stay non-drawings for now.
-                            matches!(code, "drawing_damaged")
-                        }
-                    }
+                    // The board says why it cannot show the file; the viewer would show a broken
+                    // picture.
+                    Err(err) => matches!(err.code.as_str(), "drawing_damaged" | "io_error"),
                 };
             let view = if path_lower.ends_with(".pdf") {
                 "pdf"
@@ -2262,6 +2279,10 @@ impl AppShell {
             .dispatch_rpc(method, params)
             .map_err(|err| self.without_locked_text(err));
         self.follow_changed_agent_threads();
+        // The request wrote a file in conflict, or a conflict copy: the list shown is another.
+        if self.fs_tracker.take_watched_changed() {
+            self.emit_conflicts();
+        }
         // The index cache learns that notes changed (one comparison; the write itself is the
         // host's, off this path): its save is due ten minutes after the first unsaved change.
         self.note_index_changes();
@@ -2940,44 +2961,24 @@ impl AppShell {
             "extensions.contributions" => {
                 let p: crate::protocol::ExtensionContributionsParams =
                     parse_params::<rpc_method::ExtensionsContributions>(method, params)?;
-                let overlay = self.current_extension_overlay(self.settings.dark);
-                let vault_root = self.open.as_ref().map(|o| o.vault.root_path());
-                let rev = self
-                    .ext_runtime
-                    .revision()
-                    .saturating_add(self.ext_question_serial);
-                reply::<rpc_method::ExtensionsContributions>(
-                    method,
-                    crate::extensions_m9b::extensions_contributions(
-                        &self.extension_enabled,
-                        vault_root,
-                        &overlay.contributions,
-                        &p,
-                        self.settings.language,
-                        rev,
-                    ),
-                )
+                let res = self.extension_contributions(&p);
+                reply::<rpc_method::ExtensionsContributions>(method, res)
             }
             "extensions.activateContribution" => {
                 let p: crate::protocol::ExtensionActivateContributionParams =
                     parse_params::<rpc_method::ExtensionsActivateContribution>(method, params)?;
-                self.ext_question_serial = self.ext_question_serial.saturating_add(1);
                 let res = self.extensions_activate_contribution_impl(&p)?;
                 reply::<rpc_method::ExtensionsActivateContribution>(method, res)
             }
             "extensions.answerQuestion" => {
                 let p: crate::protocol::ExtensionAnswerQuestionParams =
                     parse_params::<rpc_method::ExtensionsAnswerQuestion>(method, params)?;
-                let res = match self.answer_waiting_command(&p)? {
-                    Some(res) => res,
-                    None => crate::extensions_m9b::extensions_answer_question(&p),
-                };
+                let res = self.answer_waiting_command(&p)?;
                 reply::<rpc_method::ExtensionsAnswerQuestion>(method, res)
             }
             "extensions.sandboxRenderView" => {
                 let p: crate::protocol::ExtensionSandboxRenderViewParams =
                     parse_params::<rpc_method::ExtensionsSandboxRenderView>(method, params)?;
-                self.ext_question_serial = self.ext_question_serial.saturating_add(1);
                 let res = self.extensions_render_view_impl(&p);
                 reply::<rpc_method::ExtensionsSandboxRenderView>(method, res)
             }
@@ -3119,37 +3120,22 @@ impl AppShell {
             }
             "habits.summary" => {
                 let today = self.clock.now_local().date();
-                let language = self.settings.language;
                 let fs = Arc::clone(&self.fs);
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 reply::<rpc_method::HabitsSummary>(
                     method,
-                    build_habits_summary(
-                        fs.as_ref(),
-                        &mut open.vault,
-                        &open.index,
-                        today,
-                        language,
-                    ),
+                    build_habits_summary(fs.as_ref(), &mut open.vault, &open.index, today),
                 )
             }
             "habits.toggle" => {
                 let p: HabitsToggleParams =
                     parse_params::<rpc_method::HabitsToggle>(method, params)?;
                 let today = self.clock.now_local().date();
-                let language = self.settings.language;
                 let fs = Arc::clone(&self.fs);
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 reply::<rpc_method::HabitsToggle>(
                     method,
-                    toggle_habit(
-                        fs.as_ref(),
-                        &mut open.vault,
-                        &open.index,
-                        &p,
-                        today,
-                        language,
-                    )?,
+                    toggle_habit(fs.as_ref(), &mut open.vault, &open.index, &p, today)?,
                 )
             }
             "habits.create" => {
@@ -3176,19 +3162,11 @@ impl AppShell {
                 let p: HabitsUpdateParams =
                     parse_params::<rpc_method::HabitsUpdate>(method, params)?;
                 let today = self.clock.now_local().date();
-                let language = self.settings.language;
                 let fs = Arc::clone(&self.fs);
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 reply::<rpc_method::HabitsUpdate>(
                     method,
-                    update_habit(
-                        fs.as_ref(),
-                        &mut open.vault,
-                        &open.index,
-                        &p,
-                        today,
-                        language,
-                    )?,
+                    update_habit(fs.as_ref(), &mut open.vault, &open.index, &p, today)?,
                 )
             }
             "habits.delete" => {
@@ -3204,19 +3182,11 @@ impl AppShell {
             "habits.log" => {
                 let p: HabitsLogParams = parse_params::<rpc_method::HabitsLog>(method, params)?;
                 let today = self.clock.now_local().date();
-                let language = self.settings.language;
                 let fs = Arc::clone(&self.fs);
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 reply::<rpc_method::HabitsLog>(
                     method,
-                    log_habit(
-                        fs.as_ref(),
-                        &mut open.vault,
-                        &open.index,
-                        &p,
-                        today,
-                        language,
-                    )?,
+                    log_habit(fs.as_ref(), &mut open.vault, &open.index, &p, today)?,
                 )
             }
             "gym.summary" => {
@@ -3359,19 +3329,57 @@ impl AppShell {
             "replace.apply" => {
                 let p: ReplaceApplyParams =
                     parse_params::<rpc_method::ReplaceApply>(method, params)?;
-                let (result, vault_path) = {
+                let (mut result, written, vault_path) = {
                     let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                    let res =
-                        apply_replace(&mut open.vault, &mut open.index, &mut self.sessions, &p)?;
-                    (res, open.vault.root_path().to_string())
+                    let (res, written) = apply_replace(
+                        &mut open.vault,
+                        &mut open.index,
+                        &mut self.sessions,
+                        &p,
+                        self.replace_undo_limit,
+                    )?;
+                    if res.modified_pages > 0 {
+                        open.stats_cache.mark_reconcile();
+                    }
+                    (res, written, open.vault.root_path().to_string())
                 };
                 if result.modified_pages > 0 {
+                    // Only the last replace is undone; without `written` it was too large.
+                    self.replace_undo = None;
+                    if !written.is_empty() {
+                        let token = self.next_unique_id("replace");
+                        result.undo_token = Some(token.clone());
+                        self.replace_undo = Some(ReplaceUndo::new(token, written));
+                    }
                     self.emit(ShellEvent::VaultChanged {
                         vault_path,
                         reason: VaultChangeReason::Pages,
                     });
                 }
                 reply::<rpc_method::ReplaceApply>(method, result)
+            }
+            "replace.undo" => {
+                let p: ReplaceUndoParams = parse_params::<rpc_method::ReplaceUndo>(method, params)?;
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                let undo = self
+                    .replace_undo
+                    .as_mut()
+                    .filter(|undo| undo.token() == p.token)
+                    .ok_or_else(|| RpcError::not_found("This replace can no longer be undone"))?;
+                let result =
+                    undo_replace(&mut open.vault, &mut open.index, &mut self.sessions, undo);
+                let vault_path = open.vault.root_path().to_string();
+                if undo.is_empty() {
+                    self.replace_undo = None;
+                }
+                if result.restored_pages > 0 {
+                    open.stats_cache.mark_reconcile();
+                    self.emit(ShellEvent::VaultChanged {
+                        vault_path,
+                        reason: VaultChangeReason::Pages,
+                    });
+                }
+                reply::<rpc_method::ReplaceUndo>(method, result)
             }
             "attachments.list" => {
                 let p: AttachmentsListParams =
@@ -3416,10 +3424,9 @@ impl AppShell {
             "encryption.encryptNote" => {
                 let p: EncryptionEncryptNoteParams =
                     parse_params::<rpc_method::EncryptionEncryptNote>(method, params)?;
-                reply::<rpc_method::EncryptionEncryptNote>(
-                    method,
-                    self.encryption_encrypt_note(&p)?,
-                )
+                let result = self.encryption_encrypt_note(&p)?;
+                self.forget_replaced_text(&p.page_id);
+                reply::<rpc_method::EncryptionEncryptNote>(method, result)
             }
             "encryption.decryptNotePermanently" => {
                 let p: EncryptionDecryptNoteParams =
@@ -3432,10 +3439,9 @@ impl AppShell {
             "encryption.encryptInline" => {
                 let p: EncryptionEncryptInlineParams =
                     parse_params::<rpc_method::EncryptionEncryptInline>(method, params)?;
-                reply::<rpc_method::EncryptionEncryptInline>(
-                    method,
-                    self.encryption_encrypt_inline(&p)?,
-                )
+                let result = self.encryption_encrypt_inline(&p)?;
+                self.forget_replaced_text(&p.page_id);
+                reply::<rpc_method::EncryptionEncryptInline>(method, result)
             }
             "encryption.decryptInline" => {
                 let p: EncryptionDecryptInlineParams =
@@ -4863,6 +4869,7 @@ impl AppShell {
         if !same_vault_refresh {
             self.sessions.clear();
             self.unwritten.clear();
+            self.replace_undo = None;
             self.recent_command_ids.clear();
             self.vim_session = VimSession::new();
             self.ext_runtime.clear_vault_caches();
@@ -4924,6 +4931,7 @@ impl AppShell {
             self.agent_threads = disk_threads;
             self.agent_thread_files = files;
         }
+        let conflicts_before = self.sync_status.conflict_count;
         self.refresh_conflict_count();
         let ext_rev = self.ext_runtime.bump_revision();
         self.emit(ShellEvent::VaultChanged {
@@ -4931,6 +4939,12 @@ impl AppShell {
             reason,
         });
         self.emit(ShellEvent::ExtensionsChanged { revision: ext_rev });
+        // A notebook opened anew has its conflicts read with everything else of it.
+        if same_vault_refresh && (conflicts_before > 0 || self.sync_status.conflict_count > 0) {
+            self.emit(ShellEvent::SyncStatus {
+                status: self.sync_status.clone(),
+            });
+        }
 
         Ok(self.vault_status())
     }
@@ -8297,84 +8311,194 @@ impl AppShell {
         ))
     }
 
+    fn extension_contributions(
+        &mut self,
+        params: &crate::protocol::ExtensionContributionsParams,
+    ) -> crate::protocol::ExtensionContributionsResult {
+        let overlay = self.current_extension_overlay(self.settings.dark);
+        let lang = self.settings.language;
+        let ext_runtime = &self.ext_runtime;
+        crate::extensions_m9b::extensions_contributions(
+            &self.extension_enabled,
+            self.open.as_ref().map(|o| o.vault.root_path()),
+            &|extension, command| {
+                builtin_commands(ext_runtime, extension, lang)
+                    .iter()
+                    .any(|c| c.id == command)
+            },
+            &overlay.contributions,
+            params,
+            lang,
+            ext_runtime
+                .revision()
+                .saturating_add(self.ext_question_serial),
+        )
+    }
+
+    /// Runs an item the extensions have in the app's places now; one that is not there (any more)
+    /// is an error.
     fn extensions_activate_contribution_impl(
         &mut self,
         params: &crate::protocol::ExtensionActivateContributionParams,
     ) -> Result<crate::protocol::ExtensionActivateContributionResult, RpcError> {
-        let overlay = self.current_extension_overlay(self.settings.dark);
-        if let Some(contrib) = overlay
-            .contributions
-            .iter()
-            .find(|c| c.extension == params.extension && c.id == params.id)
-            .cloned()
-        {
-            match contrib.action_kind.as_deref() {
-                Some("command") => {
-                    let cmd_id = contrib.target.as_deref().unwrap_or(&contrib.id);
-                    let run = self.extensions_run_command(&ExtensionsRunCommandParams {
-                        extension_id: contrib.extension.clone(),
-                        command_id: cmd_id.to_string(),
-                        page: params
-                            .page_path
-                            .as_deref()
-                            .map(|path| brulion_util::paths::page_title(path).to_owned()),
-                    })?;
-                    return Ok(crate::protocol::ExtensionActivateContributionResult {
-                        ok: run.ok,
-                        message: run.message,
-                        open_destination: None,
-                        open_page_id: None,
-                        insert_text: None,
-                        question: run.question,
-                    });
-                }
-                Some("view") => {
-                    let view_id = contrib.target.as_deref().unwrap_or("main");
-                    return Ok(crate::protocol::ExtensionActivateContributionResult {
-                        ok: true,
-                        message: contrib.label,
-                        open_destination: Some(format!(
-                            "extension:{}:{}",
-                            contrib.extension, view_id
-                        )),
-                        open_page_id: None,
-                        insert_text: None,
-                        question: None,
-                    });
-                }
-                Some("page") => {
-                    return Ok(crate::protocol::ExtensionActivateContributionResult {
-                        ok: true,
-                        message: contrib.label,
-                        open_destination: None,
-                        open_page_id: contrib.target,
-                        insert_text: None,
-                        question: None,
-                    });
-                }
-                Some("insert") => {
-                    return Ok(crate::protocol::ExtensionActivateContributionResult {
-                        ok: true,
-                        message: contrib.label,
-                        open_destination: None,
-                        open_page_id: None,
-                        insert_text: contrib.target,
-                        question: None,
-                    });
-                }
-                _ => {}
+        let done =
+            |ok: bool, message: String| crate::protocol::ExtensionActivateContributionResult {
+                ok,
+                message,
+                open_destination: None,
+                open_page_id: None,
+                insert_text: None,
+                question: None,
+            };
+        let lang = self.settings.language;
+        let extension = canonical_extension_id(&params.extension);
+        let item = self
+            .extension_contributions(&crate::protocol::ExtensionContributionsParams::default())
+            .items
+            .into_iter()
+            .find(|c| {
+                (c.extension == params.extension || c.extension == extension) && c.id == params.id
+            });
+        let Some(item) = item else {
+            let switched_off = self
+                .extensions_list_result()
+                .extensions
+                .iter()
+                .any(|e| (e.id == params.extension || e.id == extension) && !e.enabled);
+            if switched_off {
+                return Ok(done(
+                    false,
+                    crate::extensions_m9b::extension_disabled_message(&params.extension, lang),
+                ));
             }
-        }
-        let vault_root = self.open.as_ref().map(|o| o.vault.root_path());
-        let index = self.open.as_ref().map(|o| &o.index);
-        Ok(crate::extensions_m9b::extensions_activate_contribution(
+            return Err(RpcError::not_found(match lang {
+                UiLanguage::Pl => format!("Nie ma polecenia „{}/{}”.", extension, params.id),
+                UiLanguage::De => {
+                    format!("Den Befehl „{}/{}“ gibt es nicht.", extension, params.id)
+                }
+                UiLanguage::En => format!("There is no command “{}/{}”.", extension, params.id),
+            }));
+        };
+        let ran = |run: ExtensionsRunCommandResult| {
+            crate::protocol::ExtensionActivateContributionResult {
+                question: run.question,
+                ..done(run.ok, run.message)
+            }
+        };
+        let target = item.target.clone().unwrap_or_default();
+        Ok(match item.action_kind.as_deref() {
+            Some("command") => ran(self.extensions_run_command(&ExtensionsRunCommandParams {
+                extension_id: item.extension,
+                command_id: if target.is_empty() { item.id } else { target },
+                page: params
+                    .page_path
+                    .as_deref()
+                    .map(|path| brulion_util::paths::page_title(path).to_owned()),
+            })?),
+            Some("app") => ran(self.run_gym_set_item(Vec::new())?),
+            Some("view") => crate::protocol::ExtensionActivateContributionResult {
+                open_destination: Some(format!(
+                    "extension:{}:{}",
+                    item.extension,
+                    if target.is_empty() { "main" } else { &target }
+                )),
+                ..done(true, item.label)
+            },
+            Some("page") => crate::protocol::ExtensionActivateContributionResult {
+                open_page_id: item.target,
+                ..done(true, item.label)
+            },
+            Some("insert") => crate::protocol::ExtensionActivateContributionResult {
+                insert_text: item.target,
+                ..done(true, item.label)
+            },
+            // (`run`, a command of the palette, is the window's to run; a text does nothing.)
+            _ => done(
+                false,
+                match lang {
+                    UiLanguage::Pl => format!("„{}” nie da się tu uruchomić.", item.label),
+                    UiLanguage::De => {
+                        format!("„{}“ kann hier nicht ausgeführt werden.", item.label)
+                    }
+                    UiLanguage::En => format!("“{}” cannot be run here.", item.label),
+                },
+            ),
+        })
+    }
+
+    /// The Gym's item "Log workout set" with the answers it has so far: its next question, or the
+    /// set written into today's journal.
+    fn run_gym_set_item(
+        &mut self,
+        answered: Vec<crate::ext_command::AnsweredQuestion>,
+    ) -> Result<ExtensionsRunCommandResult, RpcError> {
+        const EXTENSION: &str = "silownia";
+        let lang = self.settings.language;
+        let ctx = self.planning_context();
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        let vault_root = open.vault.root_path().to_string();
+        if !is_extension_enabled_for_vault(
             &self.extension_enabled,
-            vault_root,
-            index,
-            params,
-            self.ext_question_serial,
-            self.settings.language,
-        ))
+            Some(&vault_root),
+            EXTENSION,
+            Some(&open.index),
+        ) {
+            return Ok(ExtensionsRunCommandResult {
+                ok: false,
+                message: crate::extensions_m9b::extension_disabled_message(EXTENSION, lang),
+                question: None,
+            });
+        }
+        let (unit, exercises) =
+            crate::gym::own_exercises(&mut open.vault, &open.index, ctx.now_local.date());
+        let answers: Vec<&JsonValue> = answered.iter().map(|a| &a.answer).collect();
+        let set = match crate::gym_set_item::next(&exercises, unit, &answers, lang)? {
+            crate::gym_set_item::Step::Ask(question) => {
+                self.ext_question_serial = self.ext_question_serial.saturating_add(1);
+                let waiting = crate::ext_command::pending(
+                    crate::ext_command::Asker::GymSet,
+                    self.ext_question_serial,
+                    &vault_root,
+                    EXTENSION,
+                    "",
+                    "",
+                    ctx.now_local,
+                    answered,
+                    question,
+                );
+                let question = crate::ext_command::question_dto(
+                    &waiting,
+                    &builtin_extension_title(EXTENSION, lang),
+                );
+                self.ext_waiting_command = Some(waiting);
+                return Ok(ExtensionsRunCommandResult {
+                    ok: true,
+                    message: String::new(),
+                    question: Some(question),
+                });
+            }
+            crate::gym_set_item::Step::Log(set) => set,
+        };
+        log_gym_set(
+            &mut open.vault,
+            &mut open.index,
+            &mut self.sessions,
+            &set,
+            &ctx,
+        )?;
+        self.emit(ShellEvent::VaultChanged {
+            vault_path: vault_root,
+            reason: VaultChangeReason::Journal,
+        });
+        Ok(ExtensionsRunCommandResult {
+            ok: true,
+            message: crate::gym_set_item::logged(
+                &set.exercise,
+                &crate::gym::format_set_fragment(&set, unit, lang),
+                lang,
+            ),
+            question: None,
+        })
     }
 
     fn extensions_render_view_impl(
@@ -8416,6 +8540,29 @@ impl AppShell {
                 return res;
             }
         }
+        let item = params
+            .action
+            .as_deref()
+            .and_then(|a| crate::extensions_m9b::sandbox_action_item(&params.extension_id, a));
+        let ran = item.map(|id| {
+            self.extensions_activate_contribution_impl(
+                &crate::protocol::ExtensionActivateContributionParams {
+                    extension: params.extension_id.clone(),
+                    id: id.to_owned(),
+                    ..Default::default()
+                },
+            )
+            .unwrap_or_else(|error| {
+                crate::protocol::ExtensionActivateContributionResult {
+                    ok: false,
+                    message: error.message,
+                    open_destination: None,
+                    open_page_id: None,
+                    insert_text: None,
+                    question: None,
+                }
+            })
+        });
         let vault_root = self.open.as_ref().map(|o| o.vault.root_path());
         let index = self.open.as_ref().map(|o| &o.index);
         let date = self.clock.now_local().date();
@@ -8424,9 +8571,9 @@ impl AppShell {
             vault_root,
             index,
             params,
+            ran,
             self.settings.language,
             date,
-            self.ext_question_serial,
         )
     }
 
@@ -8445,23 +8592,32 @@ impl AppShell {
         )
     }
 
-    /// Goes on with the command that asked question `params.serial`; `None` when none did.
+    /// Goes on with the command that asked question `params.serial`; an error when none waits
+    /// for that answer.
     fn answer_waiting_command(
         &mut self,
         params: &crate::protocol::ExtensionAnswerQuestionParams,
-    ) -> Result<Option<crate::protocol::ExtensionAnswerQuestionResult>, RpcError> {
+    ) -> Result<crate::protocol::ExtensionAnswerQuestionResult, RpcError> {
         let Some(waiting) = self
             .ext_waiting_command
             .take_if(|w| w.serial == params.serial)
         else {
-            return Ok(None);
+            return Err(RpcError::not_found(match self.settings.language {
+                UiLanguage::Pl => "To pytanie nie czeka już na odpowiedź. Nic nie zapisano.",
+                UiLanguage::De => {
+                    "Diese Frage wartet nicht mehr auf eine Antwort. Nichts wurde gespeichert."
+                }
+                UiLanguage::En => {
+                    "This question is no longer waiting for an answer. Nothing was saved."
+                }
+            }));
         };
         let ended = |ok: bool, message: String| {
-            Ok(Some(crate::protocol::ExtensionAnswerQuestionResult {
+            Ok(crate::protocol::ExtensionAnswerQuestionResult {
                 ok,
                 message,
                 next_question: None,
-            }))
+            })
         };
         if params.cancelled {
             // (Nothing of the command was written yet.)
@@ -8497,18 +8653,21 @@ impl AppShell {
             JsonValue::Null
         };
         let answered = waiting.answered_with(answer);
-        let run = self.run_extension_command(
-            &waiting.extension_id,
-            &waiting.command_id,
-            &waiting.page,
-            waiting.started,
-            answered,
-        )?;
-        Ok(Some(crate::protocol::ExtensionAnswerQuestionResult {
+        let run = match waiting.asker {
+            crate::ext_command::Asker::Plugin => self.run_extension_command(
+                &waiting.extension_id,
+                &waiting.command_id,
+                &waiting.page,
+                waiting.started,
+                answered,
+            )?,
+            crate::ext_command::Asker::GymSet => self.run_gym_set_item(answered)?,
+        };
+        Ok(crate::protocol::ExtensionAnswerQuestionResult {
             ok: run.ok,
             message: run.message,
             next_question: run.question,
-        }))
+        })
     }
 
     /// Runs a command of a built-in extension or of a WASM plugin note, with the questions it
@@ -8734,6 +8893,7 @@ impl AppShell {
             crate::ext_command::CommandRun::Asks(question) => {
                 self.ext_question_serial = self.ext_question_serial.saturating_add(1);
                 let waiting = crate::ext_command::pending(
+                    crate::ext_command::Asker::Plugin,
                     self.ext_question_serial,
                     &vault_root,
                     &plugin.id,
@@ -8956,12 +9116,7 @@ impl AppShell {
         }
 
         if result.resolved {
-            self.sync_status.conflict_count = result.remaining;
-            self.sync_status.state = if result.remaining > 0 {
-                SyncStateKind::Conflict
-            } else {
-                SyncStateKind::Local
-            };
+            self.refresh_conflict_count();
             let status = self.sync_status.clone();
             self.emit(ShellEvent::VaultChanged {
                 vault_path,
@@ -9011,7 +9166,15 @@ impl AppShell {
         let held = self.security.windows_hold_secrets();
         let locked = self.security.lock_now();
         self.encrypted_notes_locked(held);
+        self.drop_texts_behind_lock();
         LockLockResult { locked }
+    }
+
+    /// What no locked app keeps readable in memory: the pages of encrypted notes, and the notes'
+    /// texts for an undo of the last replace.
+    fn drop_texts_behind_lock(&mut self) {
+        self.drop_encrypted_sessions();
+        self.replace_undo = None;
     }
 
     fn lock_unlock(&mut self, params: &LockUnlockParams) -> LockUnlockResult {
@@ -9066,6 +9229,7 @@ impl AppShell {
         let held = self.security.windows_hold_secrets();
         if self.security.handle_activity(params.event, mono_now) {
             self.encrypted_notes_locked(held);
+            self.drop_texts_behind_lock();
         }
         self.lock_status()
     }
@@ -10236,17 +10400,35 @@ impl AppShell {
     }
 
     fn refresh_conflict_count(&mut self) {
-        let count = self.open.as_mut().map_or(0, |o| {
-            let n = count_conflict_copies(&mut o.vault);
+        let copies = self.open.as_mut().map_or_else(Vec::new, |o| {
+            let copies = conflict_copies(&mut o.vault);
             o.sync_events();
-            n
+            copies
         });
+        let count = copies.len();
+        self.fs_tracker
+            .watch(self.open.as_ref().map_or_else(HashSet::new, |open| {
+                copies
+                    .iter()
+                    .flat_map(|(copy, original)| [copy, original])
+                    .map(|path| open.vault.absolute_path(path))
+                    .collect()
+            }));
+        self.conflict_originals = copies.into_iter().map(|(_, original)| original).collect();
         self.sync_status.conflict_count = count;
         if count > 0 {
             self.sync_status.state = SyncStateKind::Conflict;
         } else if self.sync_status.state == SyncStateKind::Conflict {
             self.sync_status.state = SyncStateKind::Local;
         }
+    }
+
+    /// Counts the conflict copies again and tells it ([`ShellEvent::SyncStatus`]).
+    fn emit_conflicts(&mut self) {
+        self.refresh_conflict_count();
+        self.emit(ShellEvent::SyncStatus {
+            status: self.sync_status.clone(),
+        });
     }
 
     fn recent_vaults_with_availability(&self) -> Vec<RecentVault> {
@@ -10357,6 +10539,16 @@ impl AppShell {
 
     fn emit(&mut self, event: ShellEvent) {
         self.events.push(event);
+    }
+
+    /// What is encrypted now is not kept readable for an undo of the last replace.
+    fn forget_replaced_text(&mut self, page_id: &str) {
+        if let Some(undo) = self.replace_undo.as_mut() {
+            undo.forget(page_id);
+            if undo.is_empty() {
+                self.replace_undo = None;
+            }
+        }
     }
 
     fn next_id(&mut self, prefix: &str) -> String {
@@ -11014,5 +11206,85 @@ mod conflict_toast_tests {
             assert_eq!(conflicts_detected_message(UiLanguage::En, count), en);
             assert_eq!(conflicts_detected_message(UiLanguage::De, count), de);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use brulion_host::testing::FixedClock;
+    use brulion_vault::MemFs;
+    use jiff::civil::date;
+    use serde_json::json;
+
+    use super::*;
+    use crate::protocol::{HistoryListResult, ReplaceApplyResult};
+
+    /// A replace of more text than the app keeps in memory: everything is written, no Undo is
+    /// offered (nor the one of the replace before it), and the History has the old versions.
+    #[test]
+    fn a_replace_over_the_limit_offers_no_undo_and_leaves_the_old_texts_in_the_history() {
+        let fs = MemFs::new();
+        fs.mkdir_p("/v");
+        let notes = ["Pierwsza.md", "Druga.md", "Trzecia.md"];
+        for note in notes {
+            fs.write_file(&format!("/v/{note}"), "- kot: źdźbło\n".as_bytes(), None);
+        }
+        let mut shell = AppShell::new(
+            Arc::new(fs.clone()),
+            Arc::new(FixedClock::new(
+                date(2026, 12, 22).at(9, 0, 0, 0),
+                1_797_930_000_000,
+            )),
+            ShellConfig {
+                vault_path: Some("/v".to_owned()),
+                time_zone: TimeZone::UTC,
+                ..ShellConfig::default()
+            },
+        );
+        let replace = |shell: &mut AppShell, find: &str, with: &str| -> ReplaceApplyResult {
+            let answer = shell
+                .handle_rpc("replace.apply", json!({ "find": find, "replace": with }))
+                .expect("replace.apply");
+            serde_json::from_value(answer).expect("a result")
+        };
+        let texts = |a: &str, b: &str| {
+            notes.len() * (format!("- {a}: źdźbło\n").len() + format!("- {b}: źdźbło\n").len())
+        };
+        shell.replace_undo_limit = texts("kot", "jeż");
+        let fits = replace(&mut shell, "kot", "jeż");
+        assert_eq!(fits.modified_pages, 3);
+        let token = fits.undo_token.expect("an undo at the limit");
+
+        shell.replace_undo_limit = texts("jeż", "ryś") - 1;
+        let over = replace(&mut shell, "jeż", "ryś");
+        assert_eq!((over.modified_pages, over.undo_token), (3, None));
+        assert!(over.changed.is_empty() && over.failed.is_empty());
+        for note in notes {
+            let text = fs.file(&format!("/v/{note}")).expect("the note");
+            assert_eq!(text, "- ryś: źdźbło\n".as_bytes(), "{note}");
+            let answer = shell
+                .handle_rpc("history.list", json!({ "pageId": note }))
+                .expect("history.list");
+            let history: HistoryListResult = serde_json::from_value(answer).expect("a list");
+            let versions: Vec<String> = history
+                .entries
+                .iter()
+                .map(|entry| {
+                    let params = json!({ "pageId": note, "snapshotId": entry.id });
+                    let read = shell
+                        .handle_rpc("history.read", params)
+                        .expect("history.read");
+                    read["content"].as_str().expect("content").to_owned()
+                })
+                .collect();
+            assert!(
+                versions.contains(&"- jeż: źdźbło\n".to_owned()),
+                "{note}: {versions:?}"
+            );
+        }
+        let gone = shell
+            .handle_rpc("replace.undo", json!({ "token": token }))
+            .expect_err("the replace before the last one");
+        assert_eq!(gone.code, "not_found");
     }
 }

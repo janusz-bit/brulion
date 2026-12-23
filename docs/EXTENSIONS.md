@@ -1141,9 +1141,11 @@ end)
 A form's field is a number, `{ key, label, value, step?, unit? }` (`step` 1 by default), or a text
 field, `{ key, label, kind = "text", value?, placeholder? }`: `value` is what it holds at first,
 `placeholder` the grey example while it is empty ("e.g. Meditation"); the first text field has the
-focus, and Enter in one answers. A prompt's first line is the dialog's title; further lines show
-under it as plain text (the AI assistant shows there what a change would write; the habits' **Add
-habit** asks again with what was wrong, "Not understood — try …", and with what was typed kept).
+focus, and Enter in one answers. A form with a text that is no number in a number's field is not
+answered: the dialog stays and says which field is wrong. A prompt's first line is the dialog's
+title; further lines show under it as plain text (the AI assistant shows there what a change would
+write; the habits' **Add habit** asks again with what was wrong, "Not understood — try …", and with
+what was typed kept).
 
 What a question shows has a limit: a prompt's first line is cut to 300 characters, the lines under
 it to 200 lines and 10 000 characters ("…" where it was cut); `brulion.choose` takes at most 500
@@ -2130,6 +2132,15 @@ them — the share's title (a web page's, the first file's name) and the readabl
 `{ name, title, text }`; a page shared from Brulion (`incoming = false`) its Markdown as stored and
 its name (also `ctx.page`). An item's label is the extension's own text: an extension that speaks
 two languages picks one by `brulion.app.state().language`.
+
+The built-in extensions have two items of their own. "Check in habit" in a page's menu runs the
+Habits plugin's command `tick`: it asks which of the notebook's habits and ticks it in today's
+journal (an edited Habits extension without `tick` has no such item). "Log workout set" in the
+sidebar (while the sidebar does not show the Gym itself) asks which of the notebook's exercises and
+the set, and writes it into today's workout (`rust/crates/brulion-app-shell/src/gym_set_item.rs`).
+It offers the exercise done last today first, then those today's workout still plans, then the
+others done, the latest first, then those only a plan has; the set comes filled in with the
+exercise's last one done, or with the one planned for today.
 
 A misspelt field (`comand`) is an error, not an item that does nothing; a `command` or `view` the
 extension does not have is an error after its top level (at the top level the command may come

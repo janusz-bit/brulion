@@ -632,6 +632,17 @@ export interface BasesSaveResult {
   path?: string;
 }
 
+/**
+ * Markdown to paste into a block just made (`appendBlock`, `insertBlockAfter`): the rules of
+ * `pasteMarkdown`, over the empty point `at` (UTF-16 code units of the block's `text`).
+ */
+export interface BlockPaste {
+  at: number;
+  markdown: string;
+  /** As `pasteMarkdown`'s `plain`. */
+  plain?: boolean;
+}
+
 export interface BookmarkItemDto {
   id: string;
   items?: BookmarkItemDto[];
@@ -1316,6 +1327,11 @@ export type EditorCommand =
       type: 'appendBlock';
       indent?: number;
       isTask?: boolean;
+      /**
+       * Markdown pasted into the new block, in the same command (one undo step): the add-a-block
+       * row's paste.
+       */
+      paste?: BlockPaste;
       text: string;
     }
   | {
@@ -1351,6 +1367,15 @@ export type EditorCommand =
       afterBlockId: string;
       indent?: number;
       isTask?: boolean;
+      /** As `appendBlock`'s `paste`. */
+      paste?: BlockPaste;
+      text?: string;
+    }
+  | {
+      type: 'insertBlockBefore';
+      beforeBlockId: string;
+      indent?: number;
+      isTask?: boolean;
       text?: string;
     }
   | {
@@ -1363,6 +1388,12 @@ export type EditorCommand =
       blockId: string;
       from: number;
       markdown: string;
+      /**
+       * The clipboard's own text, not the Markdown of converted HTML: a single list item
+       * behind other text keeps its dash (`Temp: - 5 degrees`), as it is only a marker where
+       * the block starts.
+       */
+      plain?: boolean;
       text: string;
       to: number;
     }
@@ -1530,7 +1561,11 @@ export interface EditorStateResult {
    * the new block that holds what was typed, right below the block left as it was.
    */
   draftKeptAs?: string;
-  /** After a `pasteMarkdown`: the block and caret (UTF-16 code units of its text) to edit next. */
+  /**
+   * After a `pasteMarkdown` and after a command that makes a block (`appendBlock`,
+   * `insertBlockAfter`, `insertBlockBefore`): the block and caret (UTF-16 code units of its
+   * text) to edit next.
+   */
   focus?: EditorFocus;
   /**
    * The note is encrypted and locked, so `blocks` and `source` are empty. After an
@@ -1739,6 +1774,12 @@ export interface ExtensionCommandRef {
 }
 
 export interface ExtensionContributionDto {
+  /**
+   * What it does: `"command"` runs the extension's command `target`, `"view"` opens its view,
+   * `"page"` a page, `"run"` a command of the palette, `"insert"` writes Markdown; `"app"` is
+   * asked and written by the shell itself (`extensions.activateContribution`), on every
+   * platform. None: it only shows its label.
+   */
   actionKind?: string;
   extension: string;
   extensionTitle: string;
@@ -2592,32 +2633,14 @@ export interface HabitEntry {
   bestStreak: number;
   completedDates: string[];
   completedToday: boolean;
-  /**
-   * Overall completion rate (0–100) since the habit's start (up to 3660 days), or `None` when
-   * no due day or period lies in the window (or the schedule is invalid).
-   */
-  completionRate: number | null;
-  /**
-   * Legacy-named overall completion rate (0–100) since the habit's start (up to 3660 days);
-   * `0` when no due day or period lies in the window (see `completion_rate` for the nullable
-   * form).
-   */
   completionRate30d: number;
   id: string;
   kind: HabitKind;
   last14Days: boolean[];
-  monthDay?: number;
   name: string;
-  scheduleInterval?: number;
   scheduleKind: HabitScheduleKind;
-  scheduleLabel?: string;
-  schedulePeriod?: HabitSchedulePeriod;
-  scheduleRaw?: string;
-  scheduleTimes?: number;
-  scheduledDates?: string[];
   skippedDates: string[];
   streak: number;
-  streakUnit?: HabitStreakUnit;
   targetPerWeek: number;
   targetValue?: number;
   todayValue?: number;
@@ -2630,18 +2653,7 @@ export type HabitKind = 'boolean' | 'numeric';
 
 export type HabitLogState = 'done' | 'skipped' | 'clear';
 
-export type HabitScheduleKind =
-  | 'daily'
-  | 'everyNDays'
-  | 'timesPerWeek'
-  | 'weekdays'
-  | 'monthDay'
-  | 'timesPerPeriod'
-  | 'invalid';
-
-export type HabitSchedulePeriod = 'week' | 'month' | 'year';
-
-export type HabitStreakUnit = 'days' | 'times' | 'weeks' | 'months' | 'years';
+export type HabitScheduleKind = 'daily' | 'timesPerWeek' | 'weekdays';
 
 export interface HabitsCreateParams {
   /** @default "boolean" */
@@ -3688,6 +3700,11 @@ export interface RemindersSnoozeResult {
 
 export interface ReplaceApplyParams {
   caseSensitive?: boolean;
+  /**
+   * `hash` of `replace.preview` by page: a page whose file holds something else by now is left
+   * alone and named in [`ReplaceApplyResult::changed`].
+   */
+  expectedHashes?: Record<string, string>;
   find: string;
   pageIds?: string[];
   regex?: boolean;
@@ -3695,15 +3712,32 @@ export interface ReplaceApplyParams {
 }
 
 export interface ReplaceApplyResult {
+  /** Left alone: changed or gone since the preview. */
+  changed: ReplacePageRef[];
+  /** Left alone: could not be read as UTF-8 text or written. */
+  failed: ReplacePageRef[];
   modifiedPages: number;
   replacedCount: number;
+  /**
+   * What `replace.undo` takes. `None` when nothing was written, and when `modified_pages` are
+   * more text than the app keeps in memory for an undo: their old versions are in the History.
+   */
+  undoToken: string | null;
 }
 
 export interface ReplaceFileMatch {
   count: number;
+  /** The file as previewed, for [`ReplaceApplyParams::expected_hashes`]. */
+  hash: string;
   pageId: string;
   pageTitle: string;
   samples: ReplaceSample[];
+}
+
+/** A page a replace, or its undo, left as it is. */
+export interface ReplacePageRef {
+  pageId: string;
+  pageTitle: string;
 }
 
 export interface ReplacePreviewParams {
@@ -3722,6 +3756,19 @@ export interface ReplaceSample {
   after: string;
   before: string;
   line: number;
+}
+
+export interface ReplaceUndoParams {
+  /** [`ReplaceApplyResult::undo_token`] of the last replace. */
+  token: string;
+}
+
+export interface ReplaceUndoResult {
+  /** Left alone: they no longer hold what the replace wrote. */
+  changed: ReplacePageRef[];
+  /** Could not be written; the same token tries these again. */
+  failed: ReplacePageRef[];
+  restoredPages: number;
 }
 
 export interface RichBaseBlock {
@@ -5247,6 +5294,7 @@ export interface RpcMethods {
   'reminders.snooze': { params: RemindersSnoozeParams; result: RemindersSnoozeResult };
   'replace.apply': { params: ReplaceApplyParams; result: ReplaceApplyResult };
   'replace.preview': { params: ReplacePreviewParams; result: ReplacePreviewResult };
+  'replace.undo': { params: ReplaceUndoParams; result: ReplaceUndoResult };
   'search.delete': { params: SearchDeleteParams; result: SearchSavedListResult };
   'search.query': { params: SearchQueryParams; result: SearchQueryResult };
   'search.save': { params: SearchSaveParams; result: SearchSavedListResult };
@@ -5479,6 +5527,7 @@ export const RPC_METHOD_NAMES = [
   'reminders.snooze',
   'replace.apply',
   'replace.preview',
+  'replace.undo',
   'search.delete',
   'search.query',
   'search.save',

@@ -190,7 +190,9 @@ export function ExtensionHostView({
             logs: res.logs,
             elapsedMs: res.durationMs,
           });
-          if (res.message) {
+          if (res.question) {
+            openExtensionQuestion(res.question);
+          } else if (res.message) {
             pushToast({
               id: `ext-act-msg-${Date.now()}`,
               message: res.message,

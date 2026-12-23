@@ -43,6 +43,7 @@ pub mod external_changes;
 mod gym;
 mod gym_catalog;
 mod gym_media;
+mod gym_set_item;
 pub mod html_paste;
 mod index_cache;
 pub mod io_bridge;

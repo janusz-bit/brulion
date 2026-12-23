@@ -1446,6 +1446,10 @@ pub enum EditorCommand {
         indent: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         is_task: Option<bool>,
+        /// Markdown pasted into the new block, in the same command (one undo step): the add-a-block
+        /// row's paste.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        paste: Option<BlockPaste>,
     },
     #[serde(rename_all = "camelCase")]
     UpdateBlock {
@@ -1483,6 +1487,22 @@ pub enum EditorCommand {
         indent: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         is_task: Option<bool>,
+        /// As `appendBlock`'s `paste`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        paste: Option<BlockPaste>,
+    },
+    /// A new block right above `beforeBlockId` (at its depth unless `indent` says another), in one
+    /// undo step: `insertBlockAfter` and a move up over the block, as Vim's `O` needs. The block
+    /// itself stays as it is (id, children, fold).
+    #[serde(rename_all = "camelCase")]
+    InsertBlockBefore {
+        before_block_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        indent: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        is_task: Option<bool>,
     },
     /// Markdown pasted into a block being edited (a converted `text/html` paste): `text` is the
     /// block's text as the editor holds it (its draft, as for `updateBlock`) and `markdown` goes
@@ -1501,6 +1521,11 @@ pub enum EditorCommand {
         from: usize,
         to: usize,
         markdown: String,
+        /// The clipboard's own text, not the Markdown of converted HTML: a single list item
+        /// behind other text keeps its dash (`Temp: - 5 degrees`), as it is only a marker where
+        /// the block starts.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plain: Option<bool>,
     },
     #[serde(rename_all = "camelCase")]
     SplitBlock {
@@ -1627,13 +1652,28 @@ pub struct EditorStateResult {
     /// the new block that holds what was typed, right below the block left as it was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft_kept_as: Option<String>,
-    /// After a `pasteMarkdown`: the block and caret (UTF-16 code units of its text) to edit next.
+    /// After a `pasteMarkdown` and after a command that makes a block (`appendBlock`,
+    /// `insertBlockAfter`, `insertBlockBefore`): the block and caret (UTF-16 code units of its
+    /// text) to edit next.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub focus: Option<EditorFocus>,
     /// The note is encrypted and locked, so `blocks` and `source` are empty. After an
     /// `editor.command`: its time was over a moment ago, and the change is saved.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub locked: bool,
+}
+
+/// Markdown to paste into a block just made (`appendBlock`, `insertBlockAfter`): the rules of
+/// `pasteMarkdown`, over the empty point `at` (UTF-16 code units of the block's `text`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct BlockPaste {
+    pub markdown: String,
+    pub at: usize,
+    /// As `pasteMarkdown`'s `plain`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plain: Option<bool>,
 }
 
 /// A caret in a block's text as the editor shows it (after any task marker).
@@ -4046,33 +4086,8 @@ pub struct FlashcardsFitResult {
 pub enum HabitScheduleKind {
     #[default]
     Daily,
-    EveryNDays,
     TimesPerWeek,
     Weekdays,
-    MonthDay,
-    TimesPerPeriod,
-    Invalid,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub enum HabitSchedulePeriod {
-    Week,
-    Month,
-    Year,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub enum HabitStreakUnit {
-    #[default]
-    Days,
-    Times,
-    Weeks,
-    Months,
-    Years,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -4108,18 +4123,6 @@ pub struct HabitEntry {
     pub schedule_kind: HabitScheduleKind,
     #[serde(default)]
     pub weekdays: Vec<u8>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub schedule_interval: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub month_day: Option<u8>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub schedule_period: Option<HabitSchedulePeriod>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub schedule_times: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub schedule_label: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub schedule_raw: Option<String>,
     #[serde(default)]
     pub kind: HabitKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4130,19 +4133,8 @@ pub struct HabitEntry {
     pub today_value: Option<f64>,
     #[serde(default)]
     pub best_streak: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub streak_unit: Option<HabitStreakUnit>,
-    /// Legacy-named overall completion rate (0–100) since the habit's start (up to 3660 days);
-    /// `0` when no due day or period lies in the window (see `completion_rate` for the nullable
-    /// form).
     #[serde(default)]
     pub completion_rate_30d: u32,
-    /// Overall completion rate (0–100) since the habit's start (up to 3660 days), or `None` when
-    /// no due day or period lies in the window (or the schedule is invalid).
-    #[serde(default)]
-    pub completion_rate: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scheduled_dates: Option<Vec<String>>,
     #[serde(default)]
     pub completed_dates: Vec<String>,
     #[serde(default)]
@@ -4517,6 +4509,8 @@ pub struct ReplaceFileMatch {
     pub page_id: String,
     pub page_title: String,
     pub count: usize,
+    /// The file as previewed, for [`ReplaceApplyParams::expected_hashes`].
+    pub hash: String,
     pub samples: Vec<ReplaceSample>,
 }
 
@@ -4552,6 +4546,19 @@ pub struct ReplaceApplyParams {
     pub regex: Option<bool>,
     #[serde(default)]
     pub page_ids: Option<Vec<String>>,
+    /// `hash` of `replace.preview` by page: a page whose file holds something else by now is left
+    /// alone and named in [`ReplaceApplyResult::changed`].
+    #[serde(default)]
+    pub expected_hashes: Option<BTreeMap<String, String>>,
+}
+
+/// A page a replace, or its undo, left as it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ReplacePageRef {
+    pub page_id: String,
+    pub page_title: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -4560,6 +4567,33 @@ pub struct ReplaceApplyParams {
 pub struct ReplaceApplyResult {
     pub replaced_count: usize,
     pub modified_pages: usize,
+    /// Left alone: changed or gone since the preview.
+    pub changed: Vec<ReplacePageRef>,
+    /// Left alone: could not be read as UTF-8 text or written.
+    pub failed: Vec<ReplacePageRef>,
+    /// What `replace.undo` takes. `None` when nothing was written, and when `modified_pages` are
+    /// more text than the app keeps in memory for an undo: their old versions are in the History.
+    #[serde(default)]
+    pub undo_token: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ReplaceUndoParams {
+    /// [`ReplaceApplyResult::undo_token`] of the last replace.
+    pub token: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ReplaceUndoResult {
+    pub restored_pages: usize,
+    /// Left alone: they no longer hold what the replace wrote.
+    pub changed: Vec<ReplacePageRef>,
+    /// Could not be written; the same token tries these again.
+    pub failed: Vec<ReplacePageRef>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -6451,6 +6485,9 @@ pub struct GymExerciseEntryDto {
     pub page_id: String,
     pub line: usize,
     pub done: bool,
+    /// Whether the line names it with a `[[link]]` (kept in the shell, not sent).
+    #[serde(skip)]
+    pub linked: bool,
     pub raw_summary: String,
     pub sets: Vec<GymSetDto>,
     pub volume: f64,
@@ -6661,7 +6698,7 @@ pub struct GymSummaryResult {
     pub exercise_media: Vec<GymExerciseMediaDto>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct GymLogSetParams {
@@ -8327,6 +8364,10 @@ pub struct ExtensionContributionDto {
     pub icon: String,
     #[serde(default)]
     pub title: String,
+    /// What it does: `"command"` runs the extension's command `target`, `"view"` opens its view,
+    /// `"page"` a page, `"run"` a command of the palette, `"insert"` writes Markdown; `"app"` is
+    /// asked and written by the shell itself (`extensions.activateContribution`), on every
+    /// platform. None: it only shows its label.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action_kind: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

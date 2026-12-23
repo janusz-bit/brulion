@@ -130,7 +130,7 @@ const SANDBOX_ROOTS: Record<BuiltinSandboxId, ExtNodeDto> = {
       {
         type: 'header',
         title: 'Fiszki FSRS',
-        text: 'Powtórki interwałowe i szybkie tworzenie fiszek z notatek.',
+        text: 'Powtórki interwałowe fiszek z notatek.',
       },
       {
         type: 'stats',
@@ -148,17 +148,6 @@ const SANDBOX_ROOTS: Record<BuiltinSandboxId, ExtNodeDto> = {
             type: 'row',
             bare: true,
             children: [
-              {
-                type: 'button',
-                label: 'Dodaj fiszkę',
-                actionId: 'make_flashcard',
-                payload: {},
-                primary: true,
-                tone: 'accent',
-                icon: '',
-                hint: '',
-                key: '',
-              },
               {
                 type: 'button',
                 label: 'Odśwież',
@@ -245,20 +234,12 @@ function createWasmSandboxTransport(
             ? SANDBOX_ROOTS[p.extensionId as BuiltinSandboxId]
             : SANDBOX_ROOTS.silownia;
         const withFeedback: ExtNodeDto =
-          p.action && root.type === 'stack'
+          p.action && p.action !== 'log_set' && root.type === 'stack'
             ? {
                 type: 'stack',
                 children: [
                   ...root.children,
-                  {
-                    type: 'alert',
-                    title: '',
-                    text:
-                      p.action === 'log_set'
-                        ? 'Otwarto formularz serii treningowej'
-                        : `Wykonano akcję ${p.action}`,
-                    tone: 'info',
-                  },
+                  { type: 'alert', title: '', text: 'Widok odświeżony', tone: 'info' },
                 ],
               }
             : root;
@@ -276,32 +257,20 @@ function createWasmSandboxTransport(
           durationMs: 1,
           ...(p.action === 'log_set'
             ? {
-                message: 'Otwarto formularz serii treningowej',
                 question: {
                   serial: 1,
                   extensionId: 'silownia',
                   extensionTitle: 'Siłownia',
-                  kind: 'form' as const,
-                  title: 'Zapisz serię treningową',
+                  kind: 'choose' as const,
+                  title: 'Wybierz ćwiczenie',
                   details: '',
                   placeholder: '',
-                  options: [],
-                  fields: [
-                    {
-                      key: 'exercise',
-                      kind: 'text' as const,
-                      label: 'Ćwiczenie',
-                      placeholder: 'Przysiad',
-                      unit: '',
-                      textValue: '',
-                      numberValue: 0,
-                      step: 1,
-                    },
-                  ],
+                  options: ['Wyciskanie żołnierskie', 'Przysiad'],
+                  fields: [],
                 },
               }
             : p.action
-              ? { message: `Wykonano akcję ${p.action}` }
+              ? { message: 'Widok odświeżony' }
               : {}),
         } as RpcResult<M>;
       }
@@ -366,8 +335,8 @@ describe('M11: WASM Sandbox Extension Live View rendering and actions', () => {
       heading: 'Fiszki FSRS',
       statLabel: 'Notatki',
       statValue: '5',
-      buttonLabel: 'Dodaj fiszkę',
-      expectedAction: 'make_flashcard',
+      buttonLabel: 'Odśwież',
+      expectedAction: 'refresh',
     },
     {
       extId: 'asystent',
@@ -486,9 +455,12 @@ describe('M11: WASM Sandbox Extension Live View rendering and actions', () => {
         }),
       );
     });
+    // It asks about the notebook's own exercises.
+    const question = await screen.findByTestId('ext-question');
     expect(
-      within(livePanel).getByText('Otwarto formularz serii treningowej'),
+      within(question).getByRole('option', { name: /Wyciskanie żołnierskie/ }),
     ).toBeInTheDocument();
+    act(() => useAppStore.setState({ extensionQuestion: null }));
 
     // Switching to Habits pill renders Habits Live View cleanly
     fireEvent.click(within(livePanel).getByRole('button', { name: 'Nawyki' }));

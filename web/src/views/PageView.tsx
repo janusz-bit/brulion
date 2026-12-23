@@ -75,10 +75,13 @@ import {
   type PageStatsDto,
   type RichInlineCalc,
 } from '@/rpc';
+import { diagLogEvent } from '@/rpc/nativeBridge';
 import { resolveNoteAssetUrl } from '@/shell/assetUrls';
 import { isFlashcardDeckPage, ReadOnlyTaskChips, taskDisplayText } from '@/shell/BlockItem';
 import { BlockOutliner, type BlockOutlinerImageHandle } from '@/shell/BlockOutliner';
+import { FLUSH_ACTIVE_EDIT_EVENT, type FlushActiveEditDetail } from '@/shell/draftFlush';
 import { FindBar } from '@/shell/FindBar';
+import { focusIfAllowed } from '@/shell/focusGuard';
 import { foldText } from '@/shell/fuzzy';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import {
@@ -144,7 +147,6 @@ import {
   TransclusionCard,
 } from '@/shell/RichPageBlocks';
 import { SlidesModal } from '@/shell/SlidesModal';
-import { FLUSH_ACTIVE_EDIT_EVENT, type FlushActiveEditDetail } from '@/shell/draftFlush';
 import { useEncryptedTextOnScreen } from '@/shell/encryptedTextOnScreen';
 import { useSayNotSaved, useTypedField, type Typed } from '@/shell/typedField';
 import { countFullDocumentWords } from '@/shell/StatusBar';
@@ -1182,6 +1184,28 @@ export function PageView({
     [cancelSourceDebounce, persistSourceContent],
   );
 
+  // Somebody needs what is typed in its file now (`flushActiveEdits`: a replace in the whole
+  // notebook or its undo, the app quitting or locking, the note locking), before the autosave
+  // would write it. The one who asks may never look at the answer, so a failure is told here; the
+  // text stays a draft.
+  useEffect(() => {
+    const flush = (event: Event) => {
+      const session = sourceSessionRef.current;
+      if (!session.pageId || (!session.dirty && session.inFlightCount === 0)) return;
+      (event as CustomEvent<FlushActiveEditDetail>).detail?.promises?.push(
+        flushSourceSave({ markSaved: false }).catch((err: unknown) => {
+          void diagLogEvent(
+            'app',
+            'warning',
+            `the page's Markdown source could not be saved: ${normalizeRpcError(err).message}`,
+          );
+        }),
+      );
+    };
+    window.addEventListener(FLUSH_ACTIVE_EDIT_EVENT, flush);
+    return () => window.removeEventListener(FLUSH_ACTIVE_EDIT_EVENT, flush);
+  }, [flushSourceSave]);
+
   // Inline property editor state
   const [addingProp, setAddingProp] = useState(false);
   const [editingPropKey, setEditingPropKey] = useState<string | null>(null);
@@ -1380,19 +1404,6 @@ export function PageView({
       }
     };
   }, [page?.id, cancelSourceDebounce, persistSourceContent]);
-
-  // The app quits or locks, or the note does: the text field saves what is typed at once.
-  useEffect(() => {
-    const onFlush = (event: Event) => {
-      if (!sourceSessionRef.current.dirty) return;
-      const saving = flushSourceSave({ markSaved: false }).catch(() => {
-        // Refused: the text stays in the field, unsaved, for the next save.
-      });
-      (event as CustomEvent<FlushActiveEditDetail | null>).detail?.promises.push(saving);
-    };
-    window.addEventListener(FLUSH_ACTIVE_EDIT_EVENT, onFlush);
-    return () => window.removeEventListener(FLUSH_ACTIVE_EDIT_EVENT, onFlush);
-  }, [flushSourceSave]);
 
   useLayoutEffect(() => {
     const nextPageId = page?.id ?? null;
@@ -2691,8 +2702,7 @@ export function PageView({
       if (nextText !== sourceDraft) updateSourceDraft(nextText);
       requestAnimationFrame(() => {
         const el = sourceTextareaRef.current;
-        if (el) {
-          el.focus();
+        if (el && focusIfAllowed(el)) {
           if (
             typeof res.selectionStart === 'number' &&
             typeof res.selectionEnd === 'number' &&
@@ -3015,6 +3025,7 @@ export function PageView({
       ref={articleRef}
       className={canvasClass}
       data-testid={isSplitPane ? 'split-view-pane' : 'page-view'}
+      data-focus-scope="page"
       data-split-orientation={isSplitPane ? splitLayoutOrientation : undefined}
     >
       <input
@@ -4054,7 +4065,9 @@ export function PageView({
           </div>
         ) : null}
 
-        {(compact ? mobilePropsExpanded : desktopPropsVisible) && !isLockedEncryptedNote ? (
+        {(compact ? mobilePropsExpanded : desktopPropsVisible) &&
+        !isLockedEncryptedNote &&
+        (!isReading || page.properties.length > 0) ? (
         <div className="page-meta-row">
           <div className="page-props" data-testid="page-properties">
             {!isReading ? (

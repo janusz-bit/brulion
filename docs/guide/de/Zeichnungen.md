@@ -136,6 +136,8 @@ Fügt jemand auf einem anderen Gerät der Zeichnung in excalidraw.com einen Rahm
 
 Hinterlässt **Syncthing** eine Konfliktkopie einer Zeichnung (`Zeichnung.sync-conflict-….svg`) — oder konnte Nextcloud eine Zeichnung nicht selbst zusammenführen, zum Beispiel eine mit einem Rahmen aus excalidraw.com —, siehst du unter **Synchronisierungszentrale → Konflikte** beide Versionen und das zusammengeführte Ergebnis, jeweils mit der Anzahl der Elemente. **Zeichnungen zusammenführen** vereint die Linien und Formen beider Versionen: Deine Version bleibt, wie sie war, und was nur in der Kopie ist, kommt hinzu. Linien, die nur auf einem Gerät radiert wurden, kommen zurück — radiere sie noch einmal. Die vorherige Version der Zeichnung bleibt im Versionsverlauf (auch eine sehr große, mit eingefügten Fotos), und die Kopie kommt in den Papierkorb, daher lässt sich alles rückgängig machen. Eine Zeichnung, die Brulion nicht zusammenführt (mit einem Rahmen oder einer eingebetteten Seite), behältst du in einer ihrer Versionen: **Meine behalten** oder **Kopie behalten**.
 
+Eine Zeichnungsdatei, die sich nicht lesen lässt — beschädigt, durch eine unterbrochene Synchronisierung abgeschnitten, größer als 16 MB oder ein SVG-Bild ohne Zeichnung darin — ersetzt Brulion nie. Es nennt sie und den Grund, und was du dann zeichnest, wird als neue Zeichnung gespeichert. Auch der Import einer Excalidraw-Datei ersetzt nichts: Ist der Name vergeben, bekommt die neue Zeichnung eine Nummer, z. B. „plan 2.svg“.
+
 ## Zeichnungen und andere Apps
 Eine Zeichnungsdatei ist ein SVG-Bild, in dem eine Excalidraw-Szene steckt:
 - **Obsidian**, **Logseq**, Webbrowser und Dateimanager zeigen sie als gewöhnliches Bild;

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { BrulionClient, createMockTransport } from '@/rpc';
 import { buildAutocompleteOptions, EditorAutocomplete } from '@/shell/EditorAutocomplete';
@@ -215,8 +215,62 @@ describe('Milestone 9B — Automations, User Macros, Extension UX, Contributions
 
     expect(screen.getByTestId('ext-contrib-sidebar')).toBeInTheDocument();
     expect(screen.getByTestId('ext-contrib-pageMenu')).toBeInTheDocument();
+    // The built-in extensions have an item only where a command of theirs does something.
+    expect(screen.queryByTestId('ext-contrib-blockMenu')).toBeNull();
+    expect(screen.queryByTestId('ext-contrib-mobileBar')).toBeNull();
+
+    const item = {
+      extension: 'nawyki',
+      extensionTitle: 'Nawyki',
+      label: 'Zapisz',
+      icon: 'puzzle',
+      title: 'Zapisz',
+      actionKind: 'command',
+      target: 'zapisz',
+    };
+    act(() =>
+      useAppStore.setState((s) => ({
+        extensionContributions: [
+          ...s.extensionContributions,
+          { ...item, id: 'blok', slot: 'blockMenu' },
+          { ...item, id: 'pasek', slot: 'keyboardToolbar' },
+        ],
+      })),
+    );
     expect(screen.getByTestId('ext-contrib-blockMenu')).toBeInTheDocument();
     expect(screen.getByTestId('ext-contrib-mobileBar')).toBeInTheDocument();
+  });
+
+  it('ticks a habit of the notebook from the page menu, and logs a set of its own exercise', async () => {
+    render(
+      <div>
+        <ShellContributionItems slot="sidebar" />
+        <ShellContributionItems slot="pageMenu" pagePath="notes/test.md" />
+        <ShellExtensionQuestion />
+      </div>,
+    );
+    const { client } = useAppStore.getState();
+    const habit = (await client!.call('habits.summary', {})).habits.find((h) => !h.completedToday)!;
+
+    fireEvent.click(screen.getByTestId('ext-contrib-pageMenu-quick-checkin'));
+    fireEvent.click((await screen.findByText(habit.name)).closest('button')!);
+    await waitFor(() => expect(useAppStore.getState().extensionQuestion).toBeNull());
+    const ticked = (await client!.call('habits.summary', {})).habits.find((h) => h.id === habit.id);
+    expect(ticked?.completedToday).toBe(true);
+
+    fireEvent.click(screen.getByTestId('ext-contrib-sidebar-quick-log-set'));
+    fireEvent.click(await screen.findByRole('option', { name: /Przysiad ze sztangą/ }));
+    // The form comes filled in with the exercise's last set.
+    const weight = (await screen.findByTestId('ext-question-field-weight')) as HTMLInputElement;
+    expect(weight.value).toBe('100');
+    fireEvent.click(screen.getByTestId('ext-question-inc-weight'));
+    fireEvent.click(screen.getByTestId('ext-question-ok'));
+    await waitFor(() => expect(useAppStore.getState().extensionQuestion).toBeNull());
+    const { todayWorkouts } = await client!.call('gym.summary', {});
+    expect(todayWorkouts[0]?.exercises[0]).toMatchObject({
+      name: 'Przysiad ze sztangą',
+      lastWeight: 102.5,
+    });
   });
 
   it('renders SettingsAutomationM9b and SettingsMcpSupervisorCard gracefully in web/browser mode', () => {

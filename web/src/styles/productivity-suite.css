@@ -965,17 +965,6 @@
   flex-shrink: 0;
 }
 
-.suite-modal .b-field {
-  border: 1px solid var(--brulion-border);
-  background: var(--brulion-bg-sunken);
-}
-
-.suite-modal .b-field:focus-visible {
-  outline: none;
-  border-color: var(--brulion-border-strong);
-  box-shadow: 0 0 0 2px var(--brulion-focus-ring);
-}
-
 /* A segmented control used as a radio group marks its choice with aria-checked, which the base
  * rule (aria-selected, tabs) does not cover — Schedule and Tracking showed no active option. */
 .b-segmented__item[aria-checked='true'] {

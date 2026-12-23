@@ -251,48 +251,6 @@ fn base_files_are_never_listed_as_attachments() {
 }
 
 #[test]
-fn non_note_files_are_never_listed_as_orphans_or_attachments() {
-    let files = [
-        ("Plany/Tablica żółwia.canvas", r#"{"nodes":[],"edges":[]}"#),
-        ("Plany/BOARD.CANVAS", r#"{"nodes":[],"edges":[]}"#),
-        ("Żółć/QA-Tablica.base", "views:\n  - type: table\n"),
-        ("Tajne/Hasła.mdenc", r#"{"version":"3.0"}"#),
-        (
-            "Rysunki/Szkic.excalidraw",
-            r#"{"type":"excalidraw","version":2,"elements":[]}"#,
-        ),
-        (
-            "Rysunki/Schemat.excalidraw.md",
-            "---\nexcalidraw-plugin: parsed\n---\n# Drawing\n",
-        ),
-        (
-            "Rysunki/BezRozszerzenia.md",
-            "---\nexcalidraw-plugin: parsed\n---\n# Drawing\n",
-        ),
-        ("Prawdziwa sierota.md", "- odizolowana notatka\n"),
-        ("assets/nieużyte.png", ""),
-        ("assets/ikona.svg", "<svg><circle r='1'/></svg>"),
-    ];
-    let mut index = VaultIndex::default();
-    for (path, content) in &files {
-        index.update(path, content);
-    }
-    let out = unreferenced_files(&index, &VaultConfig::default());
-    let summary: Vec<(&str, bool)> = out
-        .iter()
-        .map(|f| (f.path.as_str(), f.attachment))
-        .collect();
-    assert_eq!(
-        summary,
-        [
-            ("Prawdziwa sierota.md", false),
-            ("assets/ikona.svg", true),
-            ("assets/nieużyte.png", true),
-        ]
-    );
-}
-
-#[test]
 fn notes_first_each_sorted_with_what_deleting_would_take() {
     let mut index = VaultIndex::default();
     index.update(

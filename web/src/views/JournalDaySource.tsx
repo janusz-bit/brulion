@@ -39,7 +39,9 @@ export function JournalDaySource({ pageId, heading, revision }: JournalDaySource
   const draftRef = useRef('');
   // The day's text as it was last read or written here: what `draft` is made from.
   const savedRef = useRef('');
+  // Saves asked for and not done yet, and the text the one at work writes (`null` before it starts).
   const inFlightRef = useRef(0);
+  const writingRef = useRef<string | null>(null);
   const queueRef = useRef<Promise<void>>(Promise.resolve());
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
@@ -64,11 +66,20 @@ export function JournalDaySource({ pageId, heading, revision }: JournalDaySource
   const save = useCallback((): Promise<void> => {
     clearTimer();
     const targetPageId = pageIdRef.current;
-    if (draftRef.current === savedRef.current) {
-      if (inFlightRef.current === 0 && reloadPendingRef.current && mountedRef.current) {
-        reloadPendingRef.current = false;
-        setReloadTick((n) => n + 1);
+    if (inFlightRef.current === 0) {
+      if (draftRef.current === savedRef.current) {
+        if (reloadPendingRef.current && mountedRef.current) {
+          reloadPendingRef.current = false;
+          setReloadTick((n) => n + 1);
+        }
+        return queueRef.current;
       }
+    } else if (
+      inFlightRef.current > 1 ||
+      writingRef.current === null ||
+      writingRef.current === draftRef.current
+    ) {
+      // The save at work writes this very text, or one that waits will read it as it starts.
       return queueRef.current;
     }
     inFlightRef.current += 1;
@@ -77,6 +88,7 @@ export function JournalDaySource({ pageId, heading, revision }: JournalDaySource
         let toWrite = draftRef.current;
         for (let attempt = 0; ; attempt += 1) {
           if (toWrite === savedRef.current) return;
+          writingRef.current = toWrite;
           try {
             await savePageContent(targetPageId, toWrite, undefined, {
               baseContent: savedRef.current,
@@ -128,6 +140,7 @@ export function JournalDaySource({ pageId, heading, revision }: JournalDaySource
           tone: 'danger',
         });
       } finally {
+        writingRef.current = null;
         inFlightRef.current = Math.max(0, inFlightRef.current - 1);
         if (
           inFlightRef.current === 0 &&
@@ -199,14 +212,15 @@ export function JournalDaySource({ pageId, heading, revision }: JournalDaySource
     };
   }, [save]);
 
-  // The app quits or locks: what is typed is saved at once, not after its pause.
+  // Somebody needs what is typed in its file now (`flushActiveEdits`). A day with nothing typed
+  // and nothing on its way has nothing to give.
   useEffect(() => {
-    const onFlush = (event: Event) => {
-      if (draftRef.current === savedRef.current) return;
-      (event as CustomEvent<FlushActiveEditDetail>).detail.promises.push(save());
+    const flush = (event: Event) => {
+      if (inFlightRef.current === 0 && draftRef.current === savedRef.current) return;
+      (event as CustomEvent<FlushActiveEditDetail>).detail?.promises?.push(save());
     };
-    window.addEventListener(FLUSH_ACTIVE_EDIT_EVENT, onFlush);
-    return () => window.removeEventListener(FLUSH_ACTIVE_EDIT_EVENT, onFlush);
+    window.addEventListener(FLUSH_ACTIVE_EDIT_EVENT, flush);
+    return () => window.removeEventListener(FLUSH_ACTIVE_EDIT_EVENT, flush);
   }, [save]);
 
   // As tall as the text wraps to at this width (the stream scrolls, not each day's editor).

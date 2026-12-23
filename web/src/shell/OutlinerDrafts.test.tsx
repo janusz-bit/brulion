@@ -192,7 +192,8 @@ describe('what is typed into a block when its editor goes away without a blur', 
       baseText: TYPED_TEXT,
     };
     expect(commands).toEqual([save, save]);
-    expect(toastTexts()).toEqual([]);
+    // The failure was told, the save after it was not.
+    expect(toastTexts()).toEqual(['dysk pełny']);
   });
 
   it('is saved with the text of the note as its base after two saves at once that failed', async () => {
@@ -210,7 +211,7 @@ describe('what is typed into a block when its editor goes away without a blur', 
     await waitFor(async () => expect(await texts()).toContain(`${TYPED_TEXT} — żółw i jeż`));
     expect(commands).toHaveLength(3);
     expect(commands.at(-1)).toMatchObject({ baseText: TYPED_TEXT });
-    expect(toastTexts()).toEqual([]);
+    expect(toastTexts()).toEqual(['dysk pełny']);
   });
 
   it('is saved into its own page when the view shows another page', async () => {

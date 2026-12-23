@@ -1013,3 +1013,167 @@ fn a_task_block_does_not_take_the_words_of_a_task_that_was_on_its_line_before() 
     assert_eq!(state.blocks[0].text, "Odebrać żółwia");
     assert_ne!(state.blocks[0].task_text.as_deref(), Some("Kupić mąkę"));
 }
+
+// ── What the outliner's Vim keys (`o`, `O`, `dd`) ask of the shell ───────────────────────────────
+
+fn shell_with_note(file: &str, content: &str) -> (AppShell, MemFs) {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault");
+    fs.write_file(&format!("/vault/{file}"), content.as_bytes(), None);
+    let dt = jiff::civil::date(2026, 12, 22).at(9, 0, 0, 0);
+    let shell = AppShell::new(
+        Arc::new(fs.clone()),
+        Arc::new(FixedClock::new(dt, 1_797_930_000_000)),
+        ShellConfig {
+            platform: PlatformKind::Linux,
+            language: UiLanguage::Pl,
+            vault_path: Some("/vault".to_string()),
+            ..ShellConfig::default()
+        },
+    );
+    (shell, fs)
+}
+
+fn open_note(shell: &mut AppShell, file: &str) -> EditorStateResult {
+    serde_json::from_value(
+        shell
+            .handle_rpc("editor.open", json!({ "pageId": file }))
+            .unwrap(),
+    )
+    .unwrap()
+}
+
+fn source_of(fs: &MemFs, file: &str) -> String {
+    String::from_utf8(fs.file(&format!("/vault/{file}")).unwrap()).unwrap()
+}
+
+/// `O` (Vim) on a block: `insertBlockBefore` puts a block right above it in one undo step. The
+/// block stays what it was (id, children, fold), whatever kind of block it is and with or without
+/// a title heading above it.
+#[test]
+fn insert_block_before_lands_above_the_block_in_one_undo_step() {
+    for (file, content, target, expected) in [
+        (
+            "Plan.md",
+            "- Wiersz A\n\t- dziecko\n- Wiersz B\n",
+            "Wiersz A",
+            "- Nad żółw\n- Wiersz A\n\t- dziecko\n- Wiersz B\n",
+        ),
+        (
+            "Plan.md",
+            "# Plan\n\n- Wiersz A\n- Wiersz B\n",
+            "Wiersz A",
+            "# Plan\n\n- Nad żółw\n- Wiersz A\n- Wiersz B\n",
+        ),
+        (
+            "Plan.md",
+            "---\nmode: outline\n---\n# Plan\n\n- Wiersz A\n- Wiersz B\n",
+            "Wiersz B",
+            "---\nmode: outline\n---\n# Plan\n\n- Wiersz A\n- Nad żółw\n- Wiersz B\n",
+        ),
+        (
+            "Dok.md",
+            "Akapit pierwszy\n\nAkapit drugi\n",
+            "Akapit pierwszy",
+            "Nad żółw\n\nAkapit pierwszy\n\nAkapit drugi\n",
+        ),
+    ] {
+        let (mut shell, fs) = shell_with_note(file, content);
+        let opened = open_note(&mut shell, file);
+        let block = opened
+            .blocks
+            .iter()
+            .find(|b| b.text == target)
+            .unwrap()
+            .clone();
+        let added = run_editor_cmd(
+            &mut shell,
+            file,
+            json!({
+                "type": "insertBlockBefore",
+                "beforeBlockId": block.id,
+                "text": "Nad żółw",
+                "indent": block.indent,
+                "isTask": false,
+            }),
+        );
+        assert_eq!(source_of(&fs, file), expected, "{file}");
+        let at = added.blocks.iter().position(|b| b.id == block.id).unwrap();
+        assert_eq!(
+            added.blocks[at].text, block.text,
+            "{file}: the block is untouched"
+        );
+        let focus = added.focus.unwrap();
+        assert_eq!(
+            (focus.block_id, focus.offset),
+            (added.blocks[at - 1].id.clone(), 8),
+            "{file}: the caret goes to the end of the new block, right above it"
+        );
+        let undone = run_editor_cmd(&mut shell, file, json!({ "type": "undo" }));
+        assert_eq!(undone.source, content, "{file}: one undo takes it back");
+    }
+}
+
+/// `dd` takes one block out and lifts its children one level; the file says it exactly and reads
+/// back as it was shown. A folded block takes the children it hides. One undo brings it back.
+#[test]
+fn deleting_one_block_lifts_its_children_and_a_folded_one_takes_them_along() {
+    let source = "- Rodzic\n\t- Dziecko 1\n\t\t- Wnuk\n\t- Dziecko 2\n- Drugi\n";
+    let (mut shell, fs) = shell_with_note("Plan.md", source);
+    let parent = open_note(&mut shell, "Plan.md").blocks[0].id.clone();
+    let deleted = run_editor_cmd(
+        &mut shell,
+        "Plan.md",
+        json!({ "type": "deleteBlock", "blockId": parent }),
+    );
+    let expected = "- Dziecko 1\n\t- Wnuk\n- Dziecko 2\n- Drugi\n";
+    assert_eq!(source_of(&fs, "Plan.md"), expected);
+    let shown: Vec<(String, u32)> = deleted
+        .blocks
+        .iter()
+        .map(|b| (b.text.clone(), b.indent))
+        .collect();
+    assert_eq!(
+        shown,
+        vec![
+            ("Dziecko 1".to_string(), 0),
+            ("Wnuk".to_string(), 1),
+            ("Dziecko 2".to_string(), 0),
+            ("Drugi".to_string(), 0)
+        ]
+    );
+    let (mut again, _) = shell_with_note("Plan.md", expected);
+    let reread: Vec<(String, u32)> = open_note(&mut again, "Plan.md")
+        .blocks
+        .iter()
+        .map(|b| (b.text.clone(), b.indent))
+        .collect();
+    assert_eq!(shown, reread);
+    let undone = run_editor_cmd(&mut shell, "Plan.md", json!({ "type": "undo" }));
+    assert_eq!(undone.source, source);
+
+    // A parent that has a block before it: its children do not become that block's.
+    let (mut shell, fs) = shell_with_note("Plan.md", "- Przed\n- Rodzic\n\t- Dziecko\n- Po\n");
+    let parent = open_note(&mut shell, "Plan.md").blocks[1].id.clone();
+    run_editor_cmd(
+        &mut shell,
+        "Plan.md",
+        json!({ "type": "deleteBlock", "blockId": parent }),
+    );
+    assert_eq!(source_of(&fs, "Plan.md"), "- Przed\n- Dziecko\n- Po\n");
+
+    // Folded: the hidden children go with it.
+    let (mut shell, fs) = shell_with_note("Plan.md", source);
+    let parent = open_note(&mut shell, "Plan.md").blocks[0].id.clone();
+    run_editor_cmd(
+        &mut shell,
+        "Plan.md",
+        json!({ "type": "toggleBlockFold", "blockId": parent }),
+    );
+    run_editor_cmd(
+        &mut shell,
+        "Plan.md",
+        json!({ "type": "deleteBlock", "blockId": parent }),
+    );
+    assert_eq!(source_of(&fs, "Plan.md"), "- Drugi\n");
+}

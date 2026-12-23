@@ -4,6 +4,7 @@ import {
   BrulionClient,
   createMockTransport,
   type IpcActionPayload,
+  RpcCallError,
   type RpcMethodName,
   type RpcParams,
   type RpcResult,
@@ -52,6 +53,12 @@ function NativeEventsHost() {
 describe('app open <attachment> and encrypted notes route to the right viewer', () => {
   let pageReadCalls: string[];
   let readableDrawings: Set<string>;
+  /** Why the shell reads no drawing from a file (`read_drawing_at`). */
+  const UNREADABLE: Record<string, string> = {
+    'zasoby/pusty.excalidraw': 'drawing_damaged',
+    'assets/zamknięty szkic.svg': 'io_error',
+    'zasoby/ogromny.excalidraw': 'drawing_too_large',
+  };
 
   beforeEach(async () => {
     window.localStorage.clear();
@@ -87,7 +94,7 @@ describe('app open <attachment> and encrypted notes route to the right viewer', 
         if (method === 'drawing.read') {
           const path = (params as RpcParams<'drawing.read'>).path;
           if (!readableDrawings.has(path)) {
-            throw new Error(`Not a Brulion drawing: ${path}`);
+            throw new RpcCallError(`No drawing: ${path}`, UNREADABLE[path] ?? 'not_a_drawing');
           }
           return {
             path,
@@ -498,13 +505,22 @@ describe('app open <attachment> and encrypted notes route to the right viewer', 
     expect(useAppStore.getState().activeDestination).toBe('page');
     expect(useAppStore.getState().activePageId).toBe('schemat.excalidraw.md');
 
-    // 2. `.excalidraw` without a drawing scene goes to Attachments.
+    // 2. A damaged drawing, and one the disk refuses, opens in the board, which says why; one too
+    // large to be read goes to Attachments.
+    for (const path of ['zasoby/pusty.excalidraw', 'assets/zamknięty szkic.svg']) {
+      await act(async () => {
+        await useAppStore.getState().openPage(path);
+      });
+      expect(useAppStore.getState().drawingBoardOpen).toBe(true);
+      expect(useAppStore.getState().activeDrawingPath).toBe(path);
+      act(() => useAppStore.getState().closeDrawingBoard());
+    }
     await act(async () => {
-      await useAppStore.getState().openPage('zasoby/pusty.excalidraw');
+      await useAppStore.getState().openPage('zasoby/ogromny.excalidraw');
     });
     expect(useAppStore.getState().drawingBoardOpen).toBe(false);
     expect(useAppStore.getState().activeDestination).toBe('attachments');
-    expect(useAppStore.getState().activeFilePath).toBe('zasoby/pusty.excalidraw');
+    expect(useAppStore.getState().activeFilePath).toBe('zasoby/ogromny.excalidraw');
 
     // 3. Late `drawing.read` answer must not open the board over a page navigated to meanwhile.
     const firstPage = useAppStore.getState().tree!.folders.flatMap((f) => f.pages)[0]!;

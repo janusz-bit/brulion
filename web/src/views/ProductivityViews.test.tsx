@@ -139,7 +139,7 @@ describe('Phase 9 M3 Productivity Views: Flashcards, Habits, Canvas & DrawingBoa
     const view = await screen.findByTestId('habits-view');
 
     expect(within(view).getByTestId('habits-today-summary')).toHaveTextContent('2 / 4 dziś');
-    expect(within(view).getByTestId('habit-streak-hab-gym')).toHaveTextContent('2 tygodnie');
+    expect(within(view).getByTestId('habit-streak-hab-gym')).toHaveTextContent('2 d');
 
     const gymCheckbox = within(view).getByRole('checkbox', {
       name: 'Trening siłowy (Push / Pull / Legs)',
@@ -149,7 +149,7 @@ describe('Phase 9 M3 Productivity Views: Flashcards, Habits, Canvas & DrawingBoa
     fireEvent.click(gymCheckbox);
     await waitFor(() => {
       expect(gymCheckbox).toHaveAttribute('aria-checked', 'true');
-      expect(within(view).getByTestId('habit-streak-hab-gym')).toHaveTextContent('3 tygodnie');
+      expect(within(view).getByTestId('habit-streak-hab-gym')).toHaveTextContent('3 d');
       expect(within(view).getByTestId('habits-today-summary')).toHaveTextContent('3 / 4 dziś');
     });
 
@@ -157,7 +157,7 @@ describe('Phase 9 M3 Productivity Views: Flashcards, Habits, Canvas & DrawingBoa
     fireEvent.click(gymCheckbox);
     await waitFor(() => {
       expect(gymCheckbox).toHaveAttribute('aria-checked', 'false');
-      expect(within(view).getByTestId('habit-streak-hab-gym')).toHaveTextContent('2 tygodnie');
+      expect(within(view).getByTestId('habit-streak-hab-gym')).toHaveTextContent('2 d');
     });
   });
 

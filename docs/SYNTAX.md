@@ -1033,6 +1033,52 @@ stay as written (`[[A]]`, `#b`), any other item becomes `[[item]]` (a text `a, b
 properties go; removing one takes it out of every property holding it and removes a property
 whose list becomes empty.
 
+### Two versions of a note kept in one
+
+"Keep both" of a sync conflict (the app's conflict window, `brulion-cli conflict resolve --choice
+both`; `brulion-markdown`'s `versions`) merges the two files over their common version from the
+history when that leaves nothing open. Otherwise the note gets **one frontmatter with the
+properties of both**, then both texts, this device's first, with a `---` rule between them:
+
+````markdown
+---
+tags: [dom, remont]
+status: otwarte
+termin: 2027-01-10
+---
+
+The text of this device.
+
+---
+
+```yaml
+status: w toku
+```
+
+The text of the other device.
+````
+
+* Keys are one property in any letter case. This device's frontmatter keeps its lines, comments and
+  order; a key only the other version has is added below them with its lines and the comments right
+  above it as written.
+* **One key with two values:** this device's value stays, and the other version's lines stand in a
+  ` ```yaml ` block at the head of its text — code, so it is no property, tag or task of the note.
+  Its comments that found no place in the frontmatter stand there too. No block: nothing was set
+  aside.
+* **Lists of texts, `tags` and `aliases`** get the items of both, this device's first, in the style
+  this device's list is written in. An empty value (`key:`, `[]`) gives way to one that is not.
+* Only one version has a frontmatter: it stands at the top, over both texts. Two texts that say the
+  same are kept once.
+* Each text keeps its bytes and line endings; what is written between them ends as this device's
+  lines do. A byte order mark stands only at the start of the file.
+* A frontmatter that is no plain mapping — an unclosed quote or bracket, a key twice, an anchor or
+  tag, `a: b: c`, text between two rules — is not taken apart: both files stand whole, byte for
+  byte, with the rule between them. When this device's text starts with a `---` rule that nothing
+  closed, one empty line stands before it, so that the rule makes no frontmatter of it.
+* A file that is not a Markdown note (`.txt`, `.csv`, …) has no frontmatter: the two texts are
+  joined. A file that is not UTF-8 is not joined at all ("Keep local" and "Keep remote" take its
+  bytes as they are); canvases, drawings, the settings and agents' threads have merges of their own.
+
 ### Page icon and cover
 
 A page's icon and cover are page properties (`markdown/pagelook.h`), in the keys that Obsidian's
@@ -1322,8 +1368,6 @@ as an extension page ("Edit the code", §13).
   habit is listed with a problem and has no statistics. `when done` / `po wykonaniu` is ignored.
 * `start::` (or `od::`): the first day counted (`2026-10-05`, `[[2026-10-05]]`, a YAML date);
   without it, the habit's first recorded day (a check of any state), else today.
-* A habit's definition in a note is the source of truth for its schedule and `start::`, unless
-  the schedule was explicitly changed in the habit form.
 
 **Check** — in a daily note, a task tagged `#nawyk` or `#habit` (the block's own tags) whose name
 (the same rule as above) is the habit's; a Logseq keyword task counts too:
@@ -1411,6 +1455,9 @@ are **exercise lines**. A tagged line without children is a workout of one exerc
   tasks: the blocks under a workout block (`#trening` / `#workout` in a daily note, any depth) are
   left out of `type:tasks` — the Tasks view, task queries (§10), the widgets — unless the query
   asks for the tag (`tag:trening`). The tagged line itself stays a task (`- [ ] Siłownia #trening`).
+  The first set logged as done to an open line (`gym.logSet`, "Log workout set") ticks it; the sets
+  it planned, which that does not count as done, stay behind as a comment, and further sets go
+  before it: `- [x] [[Przysiad]] 80 kg × 5; 80 kg × 5 (plan: 80 kg 3×5)`.
 * **Plans**: a page tagged `plan-treningowy` (`workout-plan`: `tags:: plan-treningowy`) whose top-level
   blocks are exercise lines, usually without weights (`[[Przysiad]] 3×5`); `progresja:: +5 kg`
   (`progression::`) under a line sets its step (default 2,5 kg, 5 lb), `przerwa:: 3 min` (`rest::`)

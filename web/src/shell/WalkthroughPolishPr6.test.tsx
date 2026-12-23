@@ -210,7 +210,7 @@ describe('v0.44 walkthrough polish (PR 6)', () => {
       expect(selectors).toContain('.b-modal select:not([class])');
       expect(selectors).toContain('.b-modal textarea:not([class])');
       const body = app.slice(open + 1, app.indexOf('}', open));
-      expect(body).toMatch(/border:\s*1px solid var\(--brulion-border-strong\)/);
+      expect(body).toMatch(/border:\s*1px solid var\(--brulion-border-control\)/);
       expect(body).toMatch(/background:\s*var\(--brulion-bg-sunken\)/);
       expect(ruleBody(app, '.b-modal .b-field:focus,')).toMatch(
         /border-color:\s*var\(--brulion-focus\)/,

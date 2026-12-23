@@ -1,8 +1,8 @@
-import { AlertTriangle, Check, ChevronLeft, ChevronRight, Flame, Minus, Pencil, Plus } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Flame, Minus, Pencil, Plus } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Badge, Button, Chip, EmptyState, SegmentedControl } from '@/components';
+import { Button, Chip, EmptyState, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { HabitEntry, HabitLogState, HabitStreakUnit } from '@/rpc';
+import type { HabitEntry, HabitLogState } from '@/rpc';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { useAppStore } from '@/store/appStore';
 import { HabitFormModal, type HabitFormPayload } from './HabitFormModal';
@@ -61,13 +61,6 @@ function formatNum(n: number): string {
   return Number.isInteger(n) ? String(n) : Number(n.toFixed(2)).toString();
 }
 
-function resolveCompletionRate(habit: HabitEntry): number | null {
-  if (habit.completionRate !== undefined) {
-    return habit.completionRate;
-  }
-  return habit.completionRate30d;
-}
-
 function getShortWeekdays(locale: string): string[] {
   const fmt = new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone: 'UTC' });
   return Array.from({ length: 7 }, (_, i) => fmt.format(new Date(Date.UTC(2024, 0, 1 + i))));
@@ -84,7 +77,7 @@ interface ValuePopoverState {
 }
 
 export function HabitsView() {
-  const { t, tp, language } = useI18n();
+  const { t, language } = useI18n();
   const locale = language === 'pl' ? 'pl-PL' : language === 'de' ? 'de-DE' : 'en-US';
   const habits = useAppStore((s) => s.habits);
   const storeToday = useAppStore((s) => s.habitsToday);
@@ -173,50 +166,24 @@ export function HabitsView() {
   const weekdayShort = useMemo(() => getShortWeekdays(locale), [locale]);
   const weekdayNarrow = useMemo(() => getNarrowWeekdays(locale), [locale]);
 
-  const formatStreak = useCallback(
-    (count: number, unit?: HabitStreakUnit): string => {
-      switch (unit) {
-        case 'times':
-          return tp('habitsStreakTime', count);
-        case 'weeks':
-          return tp('habitsStreakWeek', count);
-        case 'months':
-          return tp('habitsStreakMonth', count);
-        case 'years':
-          return tp('habitsStreakYear', count);
-        case 'days':
-        default:
-          return tp('habitsStreakDay', count);
-      }
-    },
-    [tp],
-  );
-
   const formatScheduleSubtitle = useCallback(
     (habit: HabitEntry): string => {
-      if (habit.scheduleKind === 'invalid') {
-        return t('habitsScheduleNotUnderstood', { schedule: habit.scheduleRaw ?? '' });
-      }
       const parts: string[] = [];
-      if (habit.scheduleLabel) {
-        parts.push(habit.scheduleLabel);
+      const sched = habit.scheduleKind ?? (habit.targetPerWeek >= 7 ? 'daily' : 'timesPerWeek');
+      if (sched === 'daily') {
+        parts.push(t('habitsScheduleDaily'));
+      } else if (sched === 'weekdays' && habit.weekdays && habit.weekdays.length > 0) {
+        parts.push(
+          [...habit.weekdays]
+            .sort((a, b) => a - b)
+            .map((d) => weekdayShort[d - 1] ?? String(d))
+            .join(' · '),
+        );
       } else {
-        const sched = habit.scheduleKind ?? (habit.targetPerWeek >= 7 ? 'daily' : 'timesPerWeek');
-        if (sched === 'daily') {
-          parts.push(t('habitsScheduleDaily'));
-        } else if (sched === 'weekdays' && habit.weekdays && habit.weekdays.length > 0) {
-          parts.push(
-            [...habit.weekdays]
-              .sort((a, b) => a - b)
-              .map((d) => weekdayShort[d - 1] ?? String(d))
-              .join(' · '),
-          );
-        } else {
-          parts.push(t('habitsSchedulePerWeek', { count: habit.targetPerWeek }));
-        }
+        parts.push(t('habitsSchedulePerWeek', { count: habit.targetPerWeek }));
       }
       if (habit.kind === 'numeric' && habit.targetValue != null) {
-        if (habit.scheduleKind === 'daily' && !habit.scheduleLabel) {
+        if (sched === 'daily') {
           return t('habitsSchedulePerDay', {
             target: formatNum(habit.targetValue),
             unit: habit.unit ?? '',
@@ -300,36 +267,23 @@ export function HabitsView() {
   }, [pluginDisabled, formOpen, valuePopover, paletteOpen, switcherOpen, shortcutsOpen, mode, shiftMonth]);
 
   const stats = useMemo(() => {
-    const validHabits = habits.filter((h) => h.scheduleKind !== 'invalid');
-    const doneToday = validHabits.filter((h) => h.completedToday).length;
-    let bestStreak = 0;
-    let bestStreakUnit: HabitStreakUnit = 'days';
-    for (const h of validHabits) {
-      const candidate = h.bestStreak ?? h.streak;
-      if (candidate > bestStreak) {
-        bestStreak = candidate;
-        bestStreakUnit = h.streakUnit ?? 'days';
-      }
-    }
-    const ratios: number[] = [];
-    for (const h of validHabits) {
-      if (h.targetPerWeek > 0) {
-        const last7 = h.last14Days.slice(-7).filter(Boolean).length;
-        ratios.push(Math.min(1, last7 / h.targetPerWeek));
-      } else {
-        const rate = resolveCompletionRate(h);
-        if (rate !== null) {
-          ratios.push(Math.min(1, rate / 100));
-        }
-      }
-    }
+    const doneToday = habits.filter((h) => h.completedToday).length;
+    const bestStreak = habits.reduce(
+      (max, h) => Math.max(max, h.bestStreak ?? h.streak),
+      0,
+    );
     const weeklyPct =
-      validHabits.length === 0
+      habits.length === 0
         ? 0
-        : ratios.length === 0
-          ? null
-          : Math.round((ratios.reduce((acc, r) => acc + r, 0) / ratios.length) * 100);
-    return { doneToday, bestStreak, bestStreakUnit, weeklyPct, totalValid: validHabits.length };
+        : Math.round(
+            (habits.reduce((acc, h) => {
+              const last7 = h.last14Days.slice(-7).filter(Boolean).length;
+              return acc + Math.min(1, last7 / Math.max(1, h.targetPerWeek));
+            }, 0) /
+              habits.length) *
+              100,
+          );
+    return { doneToday, bestStreak, weeklyPct };
   }, [habits]);
 
   const handleOpenCreate = () => {
@@ -350,9 +304,9 @@ export function HabitsView() {
         const updated = await updateHabit({
           habitId: editingHabit.id,
           name: payload.name,
-          ...(payload.scheduleKind !== undefined ? { scheduleKind: payload.scheduleKind } : {}),
-          ...(payload.targetPerWeek !== undefined ? { targetPerWeek: payload.targetPerWeek } : {}),
-          ...(payload.weekdays !== undefined ? { weekdays: payload.weekdays } : {}),
+          scheduleKind: payload.scheduleKind,
+          targetPerWeek: payload.targetPerWeek,
+          weekdays: payload.weekdays,
           kind: payload.kind,
           targetValue: payload.targetValue,
           unit: payload.unit,
@@ -364,9 +318,9 @@ export function HabitsView() {
       } else {
         const created = await createHabit({
           name: payload.name,
-          scheduleKind: payload.scheduleKind ?? 'daily',
-          targetPerWeek: payload.targetPerWeek ?? 7,
-          weekdays: payload.weekdays ?? [],
+          scheduleKind: payload.scheduleKind,
+          targetPerWeek: payload.targetPerWeek,
+          weekdays: payload.weekdays,
           kind: payload.kind,
           targetValue: payload.targetValue,
           unit: payload.unit,
@@ -560,9 +514,9 @@ export function HabitsView() {
         </div>
         <div className="habits-header-controls">
           <span className="voice-meta view-count-summary">{today}</span>
-          <Chip kind={stats.doneToday === stats.totalValid && stats.totalValid > 0 ? 'done' : 'accent'}>
+          <Chip kind={stats.doneToday === habits.length && habits.length > 0 ? 'done' : 'accent'}>
             <span className="voice-meta" data-testid="habits-today-summary">
-              {t('habitsCompletedSummary', { done: stats.doneToday, total: stats.totalValid })}
+              {t('habitsCompletedSummary', { done: stats.doneToday, total: habits.length })}
             </span>
           </Chip>
           {habits.length > 0 ? (
@@ -598,20 +552,18 @@ export function HabitsView() {
         <div className="habits-kpi">
           <span className="habits-kpi__label">{t('habitsStatToday')}</span>
           <span className="habits-kpi__value voice-meta">
-            {stats.doneToday}/{stats.totalValid}
+            {stats.doneToday}/{habits.length}
           </span>
         </div>
         <div className="habits-kpi">
           <span className="habits-kpi__label">{t('habitsStatBestStreak')}</span>
           <span className="habits-kpi__value voice-meta">
-            {formatStreak(stats.bestStreak, stats.bestStreakUnit)}
+            {t('habitsStreakDays', { count: stats.bestStreak })}
           </span>
         </div>
         <div className="habits-kpi">
           <span className="habits-kpi__label">{t('habitsStatWeeklyAvg')}</span>
-          <span className="habits-kpi__value voice-meta">
-            {stats.weeklyPct === null ? '—' : `${stats.weeklyPct}%`}
-          </span>
+          <span className="habits-kpi__value voice-meta">{stats.weeklyPct}%</span>
         </div>
       </div>
 
@@ -640,15 +592,11 @@ export function HabitsView() {
           </div>
 
           {habits.map((habit, index) => {
-            const isInvalid = habit.scheduleKind === 'invalid';
-            const hasWeeklyTarget = habit.targetPerWeek > 0;
             const last7Done = habit.last14Days.slice(-7).filter(Boolean).length;
-            const rate = resolveCompletionRate(habit);
-            const progressRatio = hasWeeklyTarget
-              ? Math.min(100, Math.round((last7Done / habit.targetPerWeek) * 100))
-              : rate === null
-                ? 0
-                : Math.min(100, rate);
+            const weeklyRatio = Math.min(
+              100,
+              Math.round((last7Done / Math.max(1, habit.targetPerWeek)) * 100),
+            );
             const isNumeric = habit.kind === 'numeric';
             const step = niceNumericStep(habit.targetValue);
             const todayVal = habit.todayValue ?? habit.valuesByDate?.[today] ?? 0;
@@ -659,16 +607,9 @@ export function HabitsView() {
             return (
               <div key={habit.id} data-habit-id={habit.id}>
                 {index > 0 ? <div className="sheet-divider" /> : null}
-                <div
-                  className={`habit-row habit-row--with-edit ${isInvalid ? 'habit-row--problem' : ''}`.trim()}
-                  data-testid={isInvalid ? `habit-problem-${habit.id}` : undefined}
-                >
+                <div className="habit-row habit-row--with-edit">
                   <div className="habit-row__name-cell">
-                    {isInvalid ? (
-                      <span className="habit-row__problem-icon" aria-hidden="true">
-                        <AlertTriangle size={15} />
-                      </span>
-                    ) : isNumeric ? (
+                    {isNumeric ? (
                       <div
                         className={`suite-stepper habit-numeric ${metNumeric ? 'habit-numeric--met' : ''}`.trim()}
                         data-testid={`habit-numeric-${habit.id}`}
@@ -686,7 +627,7 @@ export function HabitsView() {
                           <input
                             type="text"
                             inputMode="decimal"
-                            className="b-field voice-meta habit-numeric__input"
+                            className="b-field b-field--page voice-meta habit-numeric__input"
                             data-testid={`habit-numeric-input-${habit.id}`}
                             value={inlineNumericVal}
                             // oxlint-disable-next-line jsx-a11y/no-autofocus -- an inline editor the user has just opened: focus moves into it (WAI-ARIA APG)
@@ -748,25 +689,19 @@ export function HabitsView() {
                     )}
 
                     <div className="habit-row__title-wrap">
-                      {isInvalid ? (
-                        <span className="habit-row__title habit-row__title--problem">
-                          {habit.name}
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          className={`habit-row__title ${habit.completedToday ? 'habit-row__title--done' : ''}`.trim()}
-                          onClick={() =>
-                            isNumeric
-                              ? openNumericPopover(habit, today)
-                              : void toggleHabit(habit.id)
-                          }
-                        >
-                          {habit.name}
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        className={`habit-row__title ${habit.completedToday ? 'habit-row__title--done' : ''}`.trim()}
+                        onClick={() =>
+                          isNumeric
+                            ? openNumericPopover(habit, today)
+                            : void toggleHabit(habit.id)
+                        }
+                      >
+                        {habit.name}
+                      </button>
                       <span
-                        className={`habit-row__schedule ${isInvalid ? 'habit-row__schedule--error' : ''}`.trim()}
+                        className="habit-row__schedule"
                         data-testid={`habit-schedule-${habit.id}`}
                       >
                         {formatScheduleSubtitle(habit)}
@@ -774,96 +709,81 @@ export function HabitsView() {
                     </div>
                   </div>
 
-                  {isInvalid ? (
-                    <div className="habit-row__problem-badge">
-                      <Badge kind="danger">{t('habitsScheduleProblemBadge')}</Badge>
-                    </div>
-                  ) : (
-                    <>
+                  <div
+                    className="habit-heatmap"
+                    data-testid={`habit-heatmap-${habit.id}`}
+                    role="group"
+                    aria-label={`${habit.name} — ${t('habitsColHeatmap')}`}
+                  >
+                    {habit.last14Days.map((done, dayIdx) => {
+                      const iso = dateForDayIndex(today, dayIdx, habit.last14Days.length);
+                      const isToday = dayIdx === habit.last14Days.length - 1;
+                      const isSkipped = skippedSet.has(iso);
+                      const dayVal = habit.valuesByDate?.[iso] ?? 0;
+                      const isPartial = isNumeric && !done && dayVal > 0;
+                      const statusText = done
+                        ? t('habitsStatusDone')
+                        : isSkipped
+                          ? t('habitsStatusSkipped')
+                          : isPartial
+                            ? `${formatNum(dayVal)} / ${formatNum(targetVal)}`
+                            : t('habitsStatusMissed');
+                      const label = t('habitsToggleDayAria', {
+                        name: habit.name,
+                        date: iso,
+                        status: statusText,
+                      });
+                      const dotClass = isSkipped
+                        ? 'habit-heatmap__dot--skipped'
+                        : done
+                          ? isToday
+                            ? 'habit-heatmap__dot--today'
+                            : 'habit-heatmap__dot--done'
+                          : isPartial
+                            ? 'habit-heatmap__dot--partial'
+                            : isToday
+                              ? 'habit-heatmap__dot--today-empty'
+                              : '';
+                      return (
+                        <button
+                          key={iso}
+                          type="button"
+                          className={`habit-heatmap__dot ${dotClass}`.trim()}
+                          title={label}
+                          aria-label={label}
+                          aria-pressed={done}
+                          onClick={() =>
+                            isNumeric
+                              ? openNumericPopover(habit, iso)
+                              : void toggleHabit(habit.id, iso)
+                          }
+                        />
+                      );
+                    })}
+                  </div>
+
+                  <div className="habit-row__weekly">
+                    <div className="habit-weekly-bar" aria-hidden="true">
                       <div
-                        className="habit-heatmap"
-                        data-testid={`habit-heatmap-${habit.id}`}
-                        role="group"
-                        aria-label={`${habit.name} — ${t('habitsColHeatmap')}`}
-                      >
-                        {habit.last14Days.map((done, dayIdx) => {
-                          const iso = dateForDayIndex(today, dayIdx, habit.last14Days.length);
-                          const isToday = dayIdx === habit.last14Days.length - 1;
-                          const isSkipped = skippedSet.has(iso);
-                          const dayVal = habit.valuesByDate?.[iso] ?? 0;
-                          const isPartial = isNumeric && !done && dayVal > 0;
-                          const statusText = done
-                            ? t('habitsStatusDone')
-                            : isSkipped
-                              ? t('habitsStatusSkipped')
-                              : isPartial
-                                ? `${formatNum(dayVal)} / ${formatNum(targetVal)}`
-                                : t('habitsStatusMissed');
-                          const label = t('habitsToggleDayAria', {
-                            name: habit.name,
-                            date: iso,
-                            status: statusText,
-                          });
-                          const dotClass = isSkipped
-                            ? 'habit-heatmap__dot--skipped'
-                            : done
-                              ? isToday
-                                ? 'habit-heatmap__dot--today'
-                                : 'habit-heatmap__dot--done'
-                              : isPartial
-                                ? 'habit-heatmap__dot--partial'
-                                : isToday
-                                  ? 'habit-heatmap__dot--today-empty'
-                                  : '';
-                          return (
-                            <button
-                              key={iso}
-                              type="button"
-                              className={`habit-heatmap__dot ${dotClass}`.trim()}
-                              title={label}
-                              aria-label={label}
-                              aria-pressed={done}
-                              onClick={() =>
-                                isNumeric
-                                  ? openNumericPopover(habit, iso)
-                                  : void toggleHabit(habit.id, iso)
-                              }
-                            />
-                          );
-                        })}
-                      </div>
+                        className={`habit-weekly-bar__fill ${last7Done >= habit.targetPerWeek ? 'habit-weekly-bar__fill--met' : ''}`.trim()}
+                        style={{ width: `${weeklyRatio}%` }}
+                      />
+                    </div>
+                    <span className="voice-meta habit-row__weekly-text">
+                      {t('habitsWeeklyProgress', { done: last7Done, target: habit.targetPerWeek })}
+                    </span>
+                  </div>
 
-                      <div className="habit-row__weekly">
-                        <div className="habit-weekly-bar" aria-hidden="true">
-                          <div
-                            className={`habit-weekly-bar__fill ${(hasWeeklyTarget ? last7Done >= habit.targetPerWeek : rate !== null && rate >= 100) ? 'habit-weekly-bar__fill--met' : ''}`.trim()}
-                            style={{ width: `${progressRatio}%` }}
-                          />
-                        </div>
-                        <span className="voice-meta habit-row__weekly-text">
-                          {hasWeeklyTarget
-                            ? t('habitsWeeklyProgress', {
-                                done: last7Done,
-                                target: habit.targetPerWeek,
-                              })
-                            : rate === null
-                              ? '—'
-                              : `${rate}%`}
-                        </span>
-                      </div>
-
-                      <div className="habit-row__streak">
-                        <Chip
-                          kind={habit.completedToday && habit.streak > 0 ? 'accent' : 'neutral'}
-                          icon={<Flame size={12} />}
-                        >
-                          <span className="voice-meta" data-testid={`habit-streak-${habit.id}`}>
-                            {formatStreak(habit.streak, habit.streakUnit)}
-                          </span>
-                        </Chip>
-                      </div>
-                    </>
-                  )}
+                  <div className="habit-row__streak">
+                    <Chip
+                      kind={habit.completedToday && habit.streak > 0 ? 'accent' : 'neutral'}
+                      icon={<Flame size={12} />}
+                    >
+                      <span className="voice-meta" data-testid={`habit-streak-${habit.id}`}>
+                        {t('habitsStreakDays', { count: habit.streak })}
+                      </span>
+                    </Chip>
+                  </div>
 
                   <button
                     type="button"
@@ -927,80 +847,37 @@ export function HabitsView() {
 
           <div className="habits-month-grid">
             {habits.map((habit) => {
-              const isInvalid = habit.scheduleKind === 'invalid';
-              const isTimesHabit =
-                habit.scheduleKind === 'timesPerWeek' || habit.scheduleKind === 'timesPerPeriod';
               const doneSet = new Set(habit.completedDates ?? []);
               const skippedSet = new Set(habit.skippedDates ?? []);
-              const scheduledSet =
-                !isTimesHabit && habit.scheduledDates !== undefined
-                  ? new Set(habit.scheduledDates)
-                  : null;
               const isNumeric = habit.kind === 'numeric';
               const targetVal = habit.targetValue ?? 1;
-              const daysInMonth = monthMeta.cells.filter(Boolean).length;
-              const monthDayTarget =
-                habit.scheduleKind === 'monthDay'
-                  ? (habit.monthDay ?? 0) === 0
-                    ? daysInMonth
-                    : Math.min(habit.monthDay!, daysInMonth)
-                  : null;
-              const plannedDays = isTimesHabit
-                ? []
-                : monthMeta.cells.filter((c) => {
-                    if (!c || c.isFuture) return false;
-                    if (scheduledSet !== null) {
-                      return scheduledSet.has(c.iso);
-                    }
-                    if (habit.scheduleKind === 'weekdays' && habit.weekdays?.length) {
-                      return habit.weekdays.includes(c.weekday);
-                    }
-                    if (monthDayTarget !== null) {
-                      return c.day === monthDayTarget;
-                    }
-                    return true;
-                  });
+              const plannedDays = monthMeta.cells.filter((c) => {
+                if (!c || c.isFuture) return false;
+                if (habit.scheduleKind === 'weekdays' && habit.weekdays?.length) {
+                  return habit.weekdays.includes(c.weekday);
+                }
+                return true;
+              });
               const doneCount = monthMeta.cells.filter((c) => c && doneSet.has(c.iso)).length;
-              const monthScoreText = isTimesHabit
-                ? habit.scheduleKind === 'timesPerPeriod' &&
-                  habit.schedulePeriod === 'month' &&
-                  (habit.scheduleInterval ?? 1) === 1 &&
-                  (habit.scheduleTimes ?? 0) > 0
-                  ? t('habitsMonthScore', { done: doneCount, planned: habit.scheduleTimes! })
-                  : tp('habitsStreakTime', doneCount)
-                : plannedDays.length === 0
-                  ? doneCount > 0
-                    ? tp('habitsStreakTime', doneCount)
-                    : '—'
-                  : t('habitsMonthScore', {
-                      done: doneCount,
-                      planned: Math.max(doneCount, plannedDays.length),
-                    });
 
               return (
                 <section
                   key={habit.id}
                   className="habit-month-card"
-                  data-testid={isInvalid ? `habit-problem-${habit.id}` : `habit-month-card-${habit.id}`}
+                  data-testid={`habit-month-card-${habit.id}`}
                 >
                   <div className="habit-month-card__head">
                     <div className="habit-row__title-wrap">
                       <strong>{habit.name}</strong>
-                      <span
-                        className={`habit-row__schedule ${isInvalid ? 'habit-row__schedule--error' : ''}`.trim()}
-                        data-testid={`habit-schedule-${habit.id}`}
-                      >
-                        {formatScheduleSubtitle(habit)}
-                      </span>
+                      <span className="habit-row__schedule">{formatScheduleSubtitle(habit)}</span>
                     </div>
                     <div className="habit-month-card__score">
-                      {isInvalid ? (
-                        <Badge kind="danger">{t('habitsScheduleProblemBadge')}</Badge>
-                      ) : (
-                        <span className="voice-meta" data-testid={`habit-month-score-${habit.id}`}>
-                          {monthScoreText}
-                        </span>
-                      )}
+                      <span className="voice-meta">
+                        {t('habitsMonthScore', {
+                          done: doneCount,
+                          planned: Math.max(doneCount, plannedDays.length),
+                        })}
+                      </span>
                       <button
                         type="button"
                         className="habit-row__edit"
@@ -1013,84 +890,78 @@ export function HabitsView() {
                     </div>
                   </div>
 
-                  {isInvalid ? null : (
-                    <div className="habit-month" role="grid" aria-label={habit.name}>
-                      {weekdayNarrow.map((w, idx) => (
-                        <div key={idx} className="habit-month__weekday" aria-hidden="true">
-                          {w}
-                        </div>
-                      ))}
-                      {monthMeta.cells.map((cell, idx) => {
-                        if (!cell) {
-                          return (
-                            <div
-                              key={`pad-${idx}`}
-                              className="habit-month__cell habit-month__cell--pad"
-                              aria-hidden="true"
-                            />
-                          );
-                        }
-                        const isDone = doneSet.has(cell.iso);
-                        const isSkipped = skippedSet.has(cell.iso);
-                        const val = habit.valuesByDate?.[cell.iso] ?? 0;
-                        const isPartial = isNumeric && !isDone && val > 0;
-                        const isToday = cell.iso === today;
-                        const isOffday = isTimesHabit
-                          ? false
-                          : scheduledSet !== null
-                            ? !scheduledSet.has(cell.iso)
-                            : (habit.scheduleKind === 'weekdays' &&
-                                Boolean(habit.weekdays?.length) &&
-                                !habit.weekdays?.includes(cell.weekday)) ||
-                              (monthDayTarget !== null && cell.day !== monthDayTarget);
-                        const classes = [
-                          'habit-month__cell',
-                          'voice-meta',
-                          isDone ? 'habit-month__cell--done' : '',
-                          isSkipped ? 'habit-month__cell--skipped' : '',
-                          isPartial ? 'habit-month__cell--partial' : '',
-                          isToday ? 'habit-month__cell--today' : '',
-                          isOffday ? 'habit-month__cell--offday' : '',
-                          cell.isFuture ? 'habit-month__cell--future' : '',
-                        ]
-                          .filter(Boolean)
-                          .join(' ');
-                        const statusText = isDone
-                          ? t('habitsStatusDone')
-                          : isSkipped
-                            ? t('habitsStatusSkipped')
-                            : isPartial
-                              ? `${formatNum(val)} / ${formatNum(targetVal)}`
-                              : t('habitsStatusMissed');
-                        const aria = t('habitsToggleDayAria', {
-                          name: habit.name,
-                          date: cell.iso,
-                          status: statusText,
-                        });
+                  <div className="habit-month" role="grid" aria-label={habit.name}>
+                    {weekdayNarrow.map((w, idx) => (
+                      <div key={idx} className="habit-month__weekday" aria-hidden="true">
+                        {w}
+                      </div>
+                    ))}
+                    {monthMeta.cells.map((cell, idx) => {
+                      if (!cell) {
                         return (
-                          <button
-                            key={cell.iso}
-                            type="button"
-                            disabled={cell.isFuture}
-                            className={classes}
-                            data-testid={`habit-month-cell-${habit.id}-${cell.iso}`}
-                            title={aria}
-                            aria-label={aria}
-                            onClick={() => {
-                              if (cell.isFuture) return;
-                              if (isNumeric) {
-                                openNumericPopover(habit, cell.iso);
-                              } else {
-                                void cycleBooleanCell(habit, cell.iso);
-                              }
-                            }}
-                          >
-                            {isSkipped ? '–' : cell.day}
-                          </button>
+                          <div
+                            key={`pad-${idx}`}
+                            className="habit-month__cell habit-month__cell--pad"
+                            aria-hidden="true"
+                          />
                         );
-                      })}
-                    </div>
-                  )}
+                      }
+                      const isDone = doneSet.has(cell.iso);
+                      const isSkipped = skippedSet.has(cell.iso);
+                      const val = habit.valuesByDate?.[cell.iso] ?? 0;
+                      const isPartial = isNumeric && !isDone && val > 0;
+                      const isToday = cell.iso === today;
+                      const isOffday =
+                        habit.scheduleKind === 'weekdays' &&
+                        Boolean(habit.weekdays?.length) &&
+                        !habit.weekdays?.includes(cell.weekday);
+                      const classes = [
+                        'habit-month__cell',
+                        'voice-meta',
+                        isDone ? 'habit-month__cell--done' : '',
+                        isSkipped ? 'habit-month__cell--skipped' : '',
+                        isPartial ? 'habit-month__cell--partial' : '',
+                        isToday ? 'habit-month__cell--today' : '',
+                        isOffday ? 'habit-month__cell--offday' : '',
+                        cell.isFuture ? 'habit-month__cell--future' : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' ');
+                      const statusText = isDone
+                        ? t('habitsStatusDone')
+                        : isSkipped
+                          ? t('habitsStatusSkipped')
+                          : isPartial
+                            ? `${formatNum(val)} / ${formatNum(targetVal)}`
+                            : t('habitsStatusMissed');
+                      const aria = t('habitsToggleDayAria', {
+                        name: habit.name,
+                        date: cell.iso,
+                        status: statusText,
+                      });
+                      return (
+                        <button
+                          key={cell.iso}
+                          type="button"
+                          disabled={cell.isFuture}
+                          className={classes}
+                          data-testid={`habit-month-cell-${habit.id}-${cell.iso}`}
+                          title={aria}
+                          aria-label={aria}
+                          onClick={() => {
+                            if (cell.isFuture) return;
+                            if (isNumeric) {
+                              openNumericPopover(habit, cell.iso);
+                            } else {
+                              void cycleBooleanCell(habit, cell.iso);
+                            }
+                          }}
+                        >
+                          {isSkipped ? '–' : cell.day}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </section>
               );
             })}
@@ -1099,44 +970,29 @@ export function HabitsView() {
       ) : (
         <div className="habits-year-list" data-testid="habits-year-view">
           {habits.map((habit, index) => {
-            const isInvalid = habit.scheduleKind === 'invalid';
             const doneSet = new Set(habit.completedDates ?? []);
             const skippedSet = new Set(habit.skippedDates ?? []);
             const isNumeric = habit.kind === 'numeric';
             const targetVal = habit.targetValue ?? 1;
             const best = habit.bestStreak ?? habit.streak;
-            const rate = resolveCompletionRate(habit);
+            const rate30 = habit.completionRate30d ?? 0;
 
             return (
               <div key={habit.id}>
                 {index > 0 ? <div className="sheet-divider" /> : null}
-                <section
-                  className="habit-year"
-                  data-testid={isInvalid ? `habit-problem-${habit.id}` : `habit-year-${habit.id}`}
-                >
+                <section className="habit-year" data-testid={`habit-year-${habit.id}`}>
                   <div className="habit-year__head">
                     <div className="habit-row__title-wrap">
                       <strong>{habit.name}</strong>
-                      <span
-                        className={`habit-row__schedule ${isInvalid ? 'habit-row__schedule--error' : ''}`.trim()}
-                        data-testid={`habit-schedule-${habit.id}`}
-                      >
-                        {formatScheduleSubtitle(habit)}
-                      </span>
+                      <span className="habit-row__schedule">{formatScheduleSubtitle(habit)}</span>
                     </div>
                     <div className="habit-year__stats">
-                      {isInvalid ? (
-                        <Badge kind="danger">{t('habitsScheduleProblemBadge')}</Badge>
-                      ) : (
-                        <>
-                          <span className="voice-meta" data-testid={`habit-year-best-streak-${habit.id}`}>
-                            {t('habitsYearBestStreak')}: {formatStreak(best, habit.streakUnit)}
-                          </span>
-                          <span className="voice-meta" data-testid={`habit-year-rate30-${habit.id}`}>
-                            {t('habitsYearRate')}: {rate === null ? '—' : `${rate}%`}
-                          </span>
-                        </>
-                      )}
+                      <span className="voice-meta" data-testid={`habit-year-best-streak-${habit.id}`}>
+                        {t('habitsYearBestStreak')}: {t('habitsStreakDays', { count: best })}
+                      </span>
+                      <span className="voice-meta" data-testid={`habit-year-rate30-${habit.id}`}>
+                        {t('habitsYearRate30')}: {rate30}%
+                      </span>
                       <button
                         type="button"
                         className="habit-row__edit"
@@ -1149,78 +1005,74 @@ export function HabitsView() {
                     </div>
                   </div>
 
-                  {isInvalid ? null : (
-                    <>
-                      <div
-                        className="habit-year__scroll"
-                        ref={(el) => {
-                          if (el) yearScrollRefs.current.set(habit.id, el);
-                          else yearScrollRefs.current.delete(habit.id);
-                        }}
-                      >
-                        <div className="habit-year__grid" role="grid" aria-label={habit.name}>
-                          {yearDays.map((day) => {
-                            const isDone = doneSet.has(day.iso);
-                            const isSkipped = skippedSet.has(day.iso);
-                            const val = habit.valuesByDate?.[day.iso] ?? 0;
-                            let levelClass = 'habit-year__cell--l0';
-                            if (isSkipped) {
-                              levelClass = 'habit-year__cell--skipped';
-                            } else if (isNumeric && targetVal > 0) {
-                              const pct = val / targetVal;
-                              if (pct >= 1 || isDone) levelClass = 'habit-year__cell--l4';
-                              else if (pct >= 0.75) levelClass = 'habit-year__cell--l3';
-                              else if (pct >= 0.5) levelClass = 'habit-year__cell--l2';
-                              else if (pct > 0) levelClass = 'habit-year__cell--l1';
-                            } else if (isDone) {
-                              levelClass = 'habit-year__cell--l4';
-                            }
-                            const statusText = isDone
-                              ? t('habitsStatusDone')
-                              : isSkipped
-                                ? t('habitsStatusSkipped')
-                                : val > 0
-                                  ? `${formatNum(val)} / ${formatNum(targetVal)}`
-                                  : t('habitsStatusMissed');
-                            const title = t('habitsToggleDayAria', {
-                              name: habit.name,
-                              date: day.iso,
-                              status: statusText,
-                            });
-                            return (
-                              <button
-                                key={day.iso}
-                                type="button"
-                                disabled={day.isFuture}
-                                className={`habit-year__cell ${levelClass}`.trim()}
-                                data-testid={`habit-year-cell-${habit.id}-${day.iso}`}
-                                title={title}
-                                aria-label={title}
-                                onClick={() => {
-                                  if (day.isFuture) return;
-                                  if (isNumeric) {
-                                    openNumericPopover(habit, day.iso);
-                                  } else {
-                                    void cycleBooleanCell(habit, day.iso);
-                                  }
-                                }}
-                              />
-                            );
-                          })}
-                        </div>
-                      </div>
+                  <div
+                    className="habit-year__scroll"
+                    ref={(el) => {
+                      if (el) yearScrollRefs.current.set(habit.id, el);
+                      else yearScrollRefs.current.delete(habit.id);
+                    }}
+                  >
+                    <div className="habit-year__grid" role="grid" aria-label={habit.name}>
+                      {yearDays.map((day) => {
+                        const isDone = doneSet.has(day.iso);
+                        const isSkipped = skippedSet.has(day.iso);
+                        const val = habit.valuesByDate?.[day.iso] ?? 0;
+                        let levelClass = 'habit-year__cell--l0';
+                        if (isSkipped) {
+                          levelClass = 'habit-year__cell--skipped';
+                        } else if (isNumeric && targetVal > 0) {
+                          const pct = val / targetVal;
+                          if (pct >= 1 || isDone) levelClass = 'habit-year__cell--l4';
+                          else if (pct >= 0.75) levelClass = 'habit-year__cell--l3';
+                          else if (pct >= 0.5) levelClass = 'habit-year__cell--l2';
+                          else if (pct > 0) levelClass = 'habit-year__cell--l1';
+                        } else if (isDone) {
+                          levelClass = 'habit-year__cell--l4';
+                        }
+                        const statusText = isDone
+                          ? t('habitsStatusDone')
+                          : isSkipped
+                            ? t('habitsStatusSkipped')
+                            : val > 0
+                              ? `${formatNum(val)} / ${formatNum(targetVal)}`
+                              : t('habitsStatusMissed');
+                        const title = t('habitsToggleDayAria', {
+                          name: habit.name,
+                          date: day.iso,
+                          status: statusText,
+                        });
+                        return (
+                          <button
+                            key={day.iso}
+                            type="button"
+                            disabled={day.isFuture}
+                            className={`habit-year__cell ${levelClass}`.trim()}
+                            data-testid={`habit-year-cell-${habit.id}-${day.iso}`}
+                            title={title}
+                            aria-label={title}
+                            onClick={() => {
+                              if (day.isFuture) return;
+                              if (isNumeric) {
+                                openNumericPopover(habit, day.iso);
+                              } else {
+                                void cycleBooleanCell(habit, day.iso);
+                              }
+                            }}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
 
-                      <div className="habit-year__legend" aria-hidden="true">
-                        <span>{t('habitsYearLegendLess')}</span>
-                        <span className="habit-year__cell habit-year__cell--l0" />
-                        <span className="habit-year__cell habit-year__cell--l1" />
-                        <span className="habit-year__cell habit-year__cell--l2" />
-                        <span className="habit-year__cell habit-year__cell--l3" />
-                        <span className="habit-year__cell habit-year__cell--l4" />
-                        <span>{t('habitsYearLegendMore')}</span>
-                      </div>
-                    </>
-                  )}
+                  <div className="habit-year__legend" aria-hidden="true">
+                    <span>{t('habitsYearLegendLess')}</span>
+                    <span className="habit-year__cell habit-year__cell--l0" />
+                    <span className="habit-year__cell habit-year__cell--l1" />
+                    <span className="habit-year__cell habit-year__cell--l2" />
+                    <span className="habit-year__cell habit-year__cell--l3" />
+                    <span className="habit-year__cell habit-year__cell--l4" />
+                    <span>{t('habitsYearLegendMore')}</span>
+                  </div>
                 </section>
               </div>
             );

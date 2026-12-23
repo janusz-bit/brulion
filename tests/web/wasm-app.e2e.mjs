@@ -2644,10 +2644,7 @@ test('disabling extensions removes them from every navigation menu, blocks RPCs,
     const raw = await window.__BRULION_WASM__.rpc('extensions.contributions', '{}');
     return JSON.parse(raw).items.map((item) => `${item.extension}:${item.id}`);
   });
-  expect(contribsBefore).toContain('silownia:quick-log-set');
-  expect(contribsBefore).toContain('nawyki:quick-checkin');
-  expect(contribsBefore).toContain('fiszki:make-flashcard');
-  expect(contribsBefore).toContain('asystent:summarize-page');
+  expect(contribsBefore).toEqual(['silownia:quick-log-set', 'nawyki:quick-checkin']);
 
   // Navigate to Extensions and disable Siłownia, Nawyki, and Fiszki.
   await navigateViaChrome(page, isMobile, extensionsDest);
@@ -2675,15 +2672,12 @@ test('disabling extensions removes them from every navigation menu, blocks RPCs,
     await expect(drawer).toHaveCount(0);
   }
 
-  // Disabled extensions' contributions are immediately removed from the WASM runtime while Asystent stays active.
+  // Disabled extensions' contributions are immediately removed from the WASM runtime.
   const contribsAfter = await page.evaluate(async () => {
     const raw = await window.__BRULION_WASM__.rpc('extensions.contributions', '{}');
     return JSON.parse(raw).items.map((item) => `${item.extension}:${item.id}`);
   });
-  expect(contribsAfter).not.toContain('silownia:quick-log-set');
-  expect(contribsAfter).not.toContain('nawyki:quick-checkin');
-  expect(contribsAfter).not.toContain('fiszki:make-flashcard');
-  expect(contribsAfter).toContain('asystent:summarize-page');
+  expect(contribsAfter).toEqual([]);
 
   // Live View omits disabled extensions and shows only enabled Asystent AI.
   const liveTab = extView.getByRole('tab', { name: 'Widok na żywo', exact: true });
@@ -5296,6 +5290,63 @@ test("the event log's search keeps its field when the phone's keyboard makes the
   await expect(search).toBeFocused();
   await page.keyboard.type('zolw');
   await expect(search).toHaveValue('zolw');
+  errors.assertClean();
+});
+
+// A phone has no way to put a page on the inspector's stack (a Shift+click follows the link there),
+// but a window that gets narrow — a foldable closed, a desktop window made small — brings its stack.
+test("a window made narrow keeps the inspector's stack, and a finger can use every button on it", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name === 'mobile', 'the pages are stacked in a wide window');
+  const errors = attachErrorCollectors(page);
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+
+  for (const [title, content] of [
+    ['Żaby', '---\ntags: [a, staw]\n---\n- Pierwsza żaba\n'],
+    ['Gady', '- Sąsiedzi: [[Żaby]]\n'],
+  ]) {
+    const created = await wasmRpc(page, 'page.create', { title });
+    await wasmRpc(page, 'page.write', { pageId: created.id, content });
+  }
+  await openPageFromAllPages(page, false, 'Gady');
+  await page
+    .getByTestId('page-view')
+    .getByRole('button', { name: 'Żaby', exact: true })
+    .click({ modifiers: ['Shift'] });
+  const stack = page.getByTestId('inspector-stack-panel');
+  await expect(stack).toContainText('Pierwsza żaba');
+
+  await page.setViewportSize({ width: 412, height: 915 });
+  await expect(stack).toHaveCount(0);
+  await page.getByTestId('mobile-inspector-btn').click();
+  await expect(stack).toContainText('Pierwsza żaba');
+
+  // A button is 44 px large, or the whole 44 px square around its middle is its own.
+  const missed = () =>
+    stack.evaluate((panel) =>
+      Array.from(panel.querySelectorAll('button'))
+        .filter((button) => {
+          button.scrollIntoView({ block: 'nearest' });
+          const box = button.getBoundingClientRect();
+          if (box.width >= 44 && box.height >= 44) return false;
+          const x = box.left + box.width / 2;
+          const y = box.top + box.height / 2;
+          return [
+            [x - 21, y - 21],
+            [x + 21, y - 21],
+            [x - 21, y + 21],
+            [x + 21, y + 21],
+          ].some(([left, top]) => !button.contains(document.elementFromPoint(left, top)));
+        })
+        .map((button) => button.getAttribute('aria-label') ?? button.textContent),
+    );
+  // (The drawer slides in: polled until it stands.)
+  await expect.poll(missed).toEqual([]);
+
+  await page.getByTestId('inspector-stack-clear').click();
+  await expect(stack).not.toContainText('Pierwsza żaba');
   errors.assertClean();
 });
 

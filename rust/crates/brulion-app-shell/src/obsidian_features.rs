@@ -2654,14 +2654,14 @@ pub fn build_enhanced_graph_data(
         .include_attachments
         .unwrap_or(config.show_attachments);
 
-    let raw = index.graph(include_tags, include_missing);
+    let raw = index.graph(include_missing, include_tags);
     let mut raw_nodes: Vec<(String, String, String, usize)> = raw
         .nodes
         .into_iter()
         .map(|n| {
-            let kind = if n.is_tag {
+            let kind = if n.id.starts_with('#') || n.id.starts_with("tag:") {
                 "tag"
-            } else if n.is_missing {
+            } else if index.note(&n.id).is_none() {
                 "missing"
             } else {
                 "note"

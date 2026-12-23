@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use brulion_app_shell::{
     AppShell, ConflictsListResult, ConflictsResolveResult, ExternalChange, ExternalChangeKind,
-    PlatformKind, ShellConfig, TrashListResult, UiLanguage,
+    PlatformKind, ShellConfig, ShellEvent, TrashListResult, UiLanguage,
 };
 use brulion_canvas::read_canvas;
 use brulion_drawing::drawingfile::{FileFormat, read_drawing_file, write_drawing_file};
@@ -217,6 +217,61 @@ fn markdown_both_without_a_base_keeps_both_versions_and_trashes_the_copy() {
     assert!(merged.contains("Pszczoły na koniczynie."), "{merged}");
     assert!(merged.contains("Żuraw nad stawem."), "{merged}");
     assert_copy_in_trash(&mut shell, &fs, &copy, theirs.as_bytes());
+}
+
+#[test]
+fn markdown_both_gives_one_frontmatter_with_the_properties_of_both() {
+    let note = "Remont łazienki.md";
+    let copy = format!("Remont łazienki.{STAMP}.md");
+    let mine = "\u{feff}---\r\ntags: [dom]\r\nstatus: otwarte\r\n---\r\n\r\nKupić farbę.\r\n";
+    let theirs =
+        "---\ntags: [remont]\nstatus: w toku\ntermin: 2027-01-10\n---\n\nZadzwonić do płytkarza.\n";
+    let (mut shell, fs) = open_shell(&[(note, mine.as_bytes())]);
+    add_copy(&mut shell, &fs, &copy, theirs.as_bytes());
+
+    assert!(resolve(&mut shell, &copy, "both").resolved);
+    assert_eq!(
+        read_mem_text(&fs, &abs(note)),
+        concat!(
+            "\u{feff}---\r\ntags: [dom, remont]\r\nstatus: otwarte\r\ntermin: 2027-01-10\r\n---\r\n",
+            "\r\nKupić farbę.\r\n",
+            "\r\n---\r\n\r\n```yaml\r\nstatus: w toku\r\n```\r\n",
+            "\nZadzwonić do płytkarza.\n",
+        ),
+        "one frontmatter, the other status readable, each text with its own line ends"
+    );
+    assert_copy_in_trash(&mut shell, &fs, &copy, theirs.as_bytes());
+    let page = shell
+        .handle_rpc("page.read", json!({ "pageId": note }))
+        .expect("page.read");
+    assert_eq!(page["tags"], json!(["dom", "remont"]), "{page}");
+}
+
+/// The resolver reads both files as text, with U+FFFD for what is not UTF-8.
+#[test]
+fn a_version_that_is_not_utf8_is_never_written_back_decoded() {
+    let note = "Żółw.md";
+    let copy = format!("Żółw.{STAMP}.md");
+    let cp1250: &[u8] = b"\xaf\xf3\xb3w \x9cpi.\r\n";
+    let utf8 = "Żółw śpi pod łopianem.\n".as_bytes();
+    for (mine, theirs) in [(utf8, cp1250), (cp1250, utf8)] {
+        let (mut shell, fs) = open_shell(&[(note, mine)]);
+        add_copy(&mut shell, &fs, &copy, theirs);
+
+        let refused = shell
+            .handle_rpc(
+                "conflicts.resolve",
+                json!({ "conflictId": copy, "choice": "both" }),
+            )
+            .expect_err("both");
+        assert_eq!(refused.code, "invalid_params", "{refused:?}");
+        assert_eq!(read_mem(&fs, &abs(note)).as_deref(), Some(mine));
+        assert_eq!(read_mem(&fs, &abs(&copy)).as_deref(), Some(theirs));
+
+        assert!(resolve(&mut shell, &copy, "remote").resolved);
+        assert_eq!(read_mem(&fs, &abs(note)).as_deref(), Some(theirs));
+        assert_copy_in_trash(&mut shell, &fs, &copy, theirs);
+    }
 }
 
 #[test]
@@ -428,4 +483,148 @@ fn excalidraw_markdown_both_with_different_notes_merges_the_strokes_and_keeps_th
 
     assert!(resolve(&mut shell, &copy, "local").resolved);
     assert_copy_in_trash(&mut shell, &fs, &copy, &theirs_bytes);
+}
+
+// ---- announced when they appear --------------------------------------------------------------------
+
+/// The conflict counts the shell announced since the last look.
+fn announced(shell: &mut AppShell) -> Vec<usize> {
+    shell
+        .drain_events()
+        .into_iter()
+        .filter_map(|event| match event {
+            ShellEvent::SyncStatus { status } => Some(status.conflict_count),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_conflict_copy_that_appears_changes_or_goes_is_announced_and_no_other_change_is() {
+    let note = "Dziennik łąki.md";
+    let copy = format!("Dziennik łąki.{STAMP}.md");
+    let (mut shell, fs) = open_shell(&[
+        (note, "Pszczoły.\n".as_bytes()),
+        ("Inne.md", "Nic.\n".as_bytes()),
+    ]);
+
+    edit_outside(&mut shell, &fs, "Inne.md", "Nadal nic.\n".as_bytes());
+    assert_eq!(announced(&mut shell), [0; 0], "a note without a conflict");
+
+    add_copy(&mut shell, &fs, &copy, "Żuraw.\n".as_bytes());
+    assert_eq!(announced(&mut shell), [1], "Syncthing wrote a copy");
+    edit_outside(&mut shell, &fs, "Inne.md", "Dalej nic.\n".as_bytes());
+    assert_eq!(
+        announced(&mut shell),
+        [0; 0],
+        "a note beside an open conflict"
+    );
+    edit_outside(&mut shell, &fs, note, "Pszczoły i trzmiele.\n".as_bytes());
+    assert_eq!(announced(&mut shell), [1], "the note in conflict changed");
+
+    // Syncthing itself renames the note away and puts the other version in its place.
+    let second = "Inne.sync-conflict-20261214-111500-HIJKLMN.md";
+    assert!(fs.rename(&abs("Inne.md"), &abs(second)));
+    write_mem(&fs, &abs("Inne.md"), "Coś.\n".as_bytes());
+    shell
+        .apply_external_changes(&[
+            ExternalChange::renamed("Inne.md", second),
+            ExternalChange::new(ExternalChangeKind::Created, "Inne.md"),
+        ])
+        .expect("apply_external_changes");
+    assert_eq!(announced(&mut shell), [2]);
+
+    // Resolved on another device: the copies go.
+    assert!(fs.remove_file(&abs(&copy)) && fs.remove_file(&abs(second)));
+    shell
+        .apply_external_changes(&[
+            ExternalChange::new(ExternalChangeKind::Removed, copy.as_str()),
+            ExternalChange::new(ExternalChangeKind::Removed, second),
+        ])
+        .expect("apply_external_changes");
+    assert_eq!(announced(&mut shell), [0]);
+
+    // The copies of the settings and of a shared comment are conflicts too.
+    for path in [
+        ".brulion/config.sync-conflict-20261214-101500-ABCDEFG.json",
+        ".brulion/comments/c1.sync-conflict-20261214-101500-ABCDEFG.md",
+    ] {
+        write_mem(&fs, &abs(path), b"{}");
+        shell
+            .apply_external_changes(&[ExternalChange::new(ExternalChangeKind::Created, path)])
+            .expect("apply_external_changes");
+        assert_eq!(announced(&mut shell), [1], "{path}");
+        assert!(fs.remove_file(&abs(path)));
+        shell
+            .apply_external_changes(&[ExternalChange::new(ExternalChangeKind::Removed, path)])
+            .expect("apply_external_changes");
+        assert_eq!(announced(&mut shell), [0], "{path} removed");
+    }
+}
+
+/// A host without named paths (the browser, Android) loads the notebook again.
+#[test]
+fn a_notebook_loaded_again_announces_its_conflicts() {
+    let (mut shell, fs) = open_shell(&[("Plan.md", "a\n".as_bytes())]);
+    shell.apply_external_changes(&[]).expect("loaded again");
+    assert_eq!(announced(&mut shell), [0; 0], "none before, none now");
+    write_mem(&fs, &abs(&format!("Plan.{STAMP}.md")), "ż\n".as_bytes());
+    shell.apply_external_changes(&[]).expect("loaded again");
+    assert_eq!(announced(&mut shell), [1]);
+    assert!(fs.remove_file(&abs(&format!("Plan.{STAMP}.md"))));
+    shell.apply_external_changes(&[]).expect("loaded again");
+    assert_eq!(announced(&mut shell), [0]);
+}
+
+/// The app's own writes: a note in conflict changed here is told once, another note never — the
+/// list of conflicts is read again only when it is another one.
+#[test]
+fn an_own_write_is_announced_only_when_it_touches_a_conflict() {
+    let note = "Projekty/Dom.md";
+    let copy = format!("Projekty/Dom.{STAMP}.md");
+    let (mut shell, fs) = open_shell(&[
+        (note, "Dach kot.\n".as_bytes()),
+        ("Inne.md", "Nic, kot.\n".as_bytes()),
+    ]);
+    let write = |shell: &mut AppShell, page: &str, content: &str| {
+        let _: Value = rpc(
+            shell,
+            "page.write",
+            json!({ "pageId": page, "content": content }),
+        );
+    };
+    write(&mut shell, note, "Dach, kot.\n");
+    assert_eq!(announced(&mut shell), [0; 0], "no conflict yet");
+    add_copy(&mut shell, &fs, &copy, "Okna, kot.\n".as_bytes());
+    assert_eq!(announced(&mut shell), [1]);
+
+    write(&mut shell, "Inne.md", "Nadal nic, kot.\n");
+    let _: Value = rpc(&mut shell, "conflicts.list", json!({}));
+    let _: Value = rpc(&mut shell, "tree.list", json!({}));
+    assert_eq!(announced(&mut shell), [0; 0], "another note, and reading");
+    write(&mut shell, note, "Dach i okna, kot.\n");
+    assert_eq!(announced(&mut shell), [1], "the note in conflict");
+    let _: Value = rpc(&mut shell, "tree.list", json!({}));
+    assert_eq!(announced(&mut shell), [0; 0], "told once");
+    let _: Value = rpc(
+        &mut shell,
+        "replace.apply",
+        json!({ "find": "kot", "replace": "pies" }),
+    );
+    assert_eq!(announced(&mut shell), [1], "a replace over both notes");
+
+    // The copy deleted as a page, and brought back from the trash.
+    let _: Value = rpc(&mut shell, "page.delete", json!({ "pageId": copy }));
+    assert_eq!(announced(&mut shell), [0], "the copy deleted here");
+    let trash: TrashListResult = rpc(&mut shell, "trash.list", json!({}));
+    let _: Value = rpc(
+        &mut shell,
+        "trash.restore",
+        json!({ "trashPath": trash.items[0].trash_path }),
+    );
+    assert_eq!(announced(&mut shell), [1], "and restored");
+
+    // A decision tells the new count itself, once.
+    assert!(resolve(&mut shell, &copy, "local").resolved);
+    assert_eq!(announced(&mut shell), [0]);
 }

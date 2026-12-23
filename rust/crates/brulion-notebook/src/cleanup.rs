@@ -3,12 +3,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use brulion_drawing::excalidrawmd::looks_like_excalidraw_markdown;
 use brulion_index::query::{QueryFilterKind, find_query_names};
 use brulion_index::{SharedPath, VaultIndex};
-use brulion_markdown::{TaskStatus, is_encrypted_note_path};
+use brulion_markdown::TaskStatus;
 use brulion_periodic::{Period, periodic_note_from_path, template_path};
-use brulion_qt::{ends_with_ignoring_case, to_percent_encoding};
+use brulion_qt::to_percent_encoding;
 use brulion_util::paths;
 use brulion_util::unicode::{is_letter_or_number, to_lower};
 use brulion_vault::VaultPath;
@@ -188,16 +187,7 @@ pub fn unreferenced_files(index: &VaultIndex, config: &VaultConfig) -> Vec<Unref
 
     let mut out = Vec::new();
     for path in index.paths().iter() {
-        // The index holds canvases alongside Markdown notes so their cards are searchable and
-        // linked, and Obsidian Excalidraw drawings (`*.excalidraw.md` or notes with the plugin's
-        // frontmatter key) are drawings, not notes to offer as orphan pages.
-        if !left(path)
-            || !paths::is_markdown(path)
-            || ends_with_ignoring_case(path, ".excalidraw.md")
-            || index
-                .content(path)
-                .is_some_and(|c| looks_like_excalidraw_markdown(c.as_bytes()))
-        {
+        if !left(path) {
             continue;
         }
         let tasks = index.tasks_of(path);
@@ -214,18 +204,12 @@ pub fn unreferenced_files(index: &VaultIndex, config: &VaultConfig) -> Vec<Unref
         });
     }
 
-    // The index knows standalone Bases, encrypted notes and standalone `.excalidraw` drawings by
-    // name among the attachments (so links resolve to them), but they are notebook views/notes/
-    // drawings, never attachments to clean up.
+    // The index knows a standalone Base by name among the attachments (so links resolve to it),
+    // but it is a database view of the notebook, not an attachment to clean up.
     let attachments: Vec<String> = index
         .attachments()
         .iter()
-        .filter(|p| {
-            left(p)
-                && !paths::is_base_path(p)
-                && !is_encrypted_note_path(p)
-                && !ends_with_ignoring_case(p, ".excalidraw")
-        })
+        .filter(|p| left(p) && !paths::is_base_path(p))
         .map(|p| p.to_string())
         .collect();
     let named = attachments_named_in_text(index, &attachments);
