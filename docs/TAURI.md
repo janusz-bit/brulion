@@ -350,13 +350,13 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 | `io.formats` / `io.exportPlan` / `io.analyzeCsv` / `io.importFiles` / `io.exportPage` | All 19 import formats (including in-memory/WASM & dry-run), CSV column mapping analysis, and 12+ export formats including native vector PDF and `BRL1` password-protected single HTML via `brulion-io` + `brulion-publish` |
 | `projects.list` | Code project summaries |
 | `flashcards.due` / `flashcards.review` | Spaced-repetition flashcards extracted from notes and scheduled with FSRS-6 via `brulion-fsrsfit` |
-| `habits.summary` / `habits.toggle` | Habit streaks and 14-day check-in grids persisted in `.brulion/habits.json` with Markdown `habit::`/`nawyk::` discovery (`completionRate` / legacy-named `completionRate30d` hold the overall completion rate since the habit's start, up to 3660 days) |
+| `habits.summary` / `habits.toggle` | Habit streaks and 14-day check-in grids persisted in `.brulion/habits.json` with Markdown `habit::`/`nawyk::` discovery (`completionRate` / legacy-named `completionRate30d` hold the overall completion rate since the habit's start, up to 3660 days); a file that cannot be read: "Damaged files in `.brulion`" |
 | `gym.exercises` | The full bundled exercise catalog (879 exercises of `brulion-extensions/builtin/exercises.json` with their Polish/English instructions and free-exercise-db `pictures`): `{ query?, muscles?, muscleGroup?, equipment?, locale?, limit? }` → `{ total, locale, muscles, equipment, items }`, case- and diacritic-folded matching of ids, names and aliases (exact, then prefix, then words), primary-muscle and equipment filters (any of each), no notebook needed; the Gym view's Catalog tab on every platform |
 | `canvas.read` / `canvas.save` | JSON Canvas 1.0 `.canvas` read/write via `brulion-canvas` |
 | `conflicts.list` / `conflicts.resolve` | Sync conflict sibling discovery and resolution (`local`, `remote`, `both`, `merged`); `both` gives a note one frontmatter with the properties of both versions (docs/SYNTAX.md "Two versions of a note kept in one") and refuses a file that is not UTF-8 (`invalid_params`). A conflict copy, or the file it is of, that is written, changed or removed is announced with the event `sync.status` after `vault.changed`, also when a call of the app's own did it |
 | `replace.preview` / `replace.apply` / `replace.undo` | Global literal/regex search-and-replace across vault notes with live `VaultIndex` refresh. `replace.preview` gives each page's `hash`; `replace.apply` with `expectedHashes` (page → hash) leaves a page alone whose file holds something else by now, and answers `{ replacedCount, modifiedPages, changed, failed, undoToken }` (`changed`, `failed`: `{ pageId, pageTitle }` of the pages left alone). `replace.undo` `{ token }` → `{ restoredPages, changed, failed }` puts back the files that still hold what was written; the texts are in memory until the next replace that writes, another notebook or the app lock, then `not_found`; a replace whose texts (before and after) are over 64 MiB is written with `undoToken: null`, and the version history has the old ones. Encrypted fragments are never searched |
 | `attachments.list` | Vault attachment gallery (image/PDF/audio/other) with backlinks, PDF page counts, and filters |
-| `lock.status` / `lock.lock` / `lock.unlock` / `lock.configure` / `lock.activity` | Real cryptographic App Lock (`brulion-applock` + `brulion-crypto` PBKDF2-SHA512 PIN/passphrase hashing, exponential backoff, idle & background auto-lock persisted in `<device state>/applock.json`, "Device state"). `lock.activity` `encryptedNotes` is about the time of the open encrypted notes alone ("Encrypted notes lock on time") |
+| `lock.status` / `lock.lock` / `lock.unlock` / `lock.configure` / `lock.activity` | Real cryptographic App Lock (`brulion-applock` + `brulion-crypto` PBKDF2-SHA512 PIN/passphrase hashing, exponential backoff, idle & background auto-lock persisted in `<device state>/applock.json`, "Device state"); a file that cannot be read: "Damaged files in `.brulion`". `lock.activity` `encryptedNotes` is about the time of the open encrypted notes alone ("Encrypted notes lock on time") |
 | `encryption.status` / `encryption.unlockNote` / `encryption.lockNote` / `encryption.encryptNote` / `encryption.decryptNotePermanently` / `encryption.encryptInline` / `encryption.decryptInline` | Real Meld Encrypt `.mdenc` full-note encryption and `%%🔐...🔐%%` inline encrypted fragments with session-only wiped `Keyring` via `brulion-encryption` |
 | `notifications.list` / `notifications.markAllRead` | Live notification center aggregating reminders, sync conflicts, agent threads, and backups |
 | `trash.list` / `trash.restore` / `trash.deletePermanent` / `trash.empty` | Vault trash inspection, one-click restore, permanent single-item deletion, and empty trash via `brulion-vault` |
@@ -846,6 +846,46 @@ bookkeeping, the backups' folder, flashcard schedules, saved task queries, favou
   moved is logged and tried again at the next open; `.brulion/state/` is removed once it is empty.
   `brulion-cli` never moves that folder: an app of an earlier version may still be using it.
 
+### Damaged files in `.brulion`
+
+The ticks of the habits (`.brulion/habits.json`), the user's macros (`.brulion/macros.json`) and
+the approvals of extensions (`.brulion/ext-approvals.json`) are written nowhere else, so
+`brulion-app-shell` reads them through one module (`store_file.rs`) that never takes a damaged file
+for one that is not there:
+
+* **No file, or an empty one**, is an empty store.
+* **A file that cannot be read** — cut off, no JSON, another shape, over the size limit, refused by
+  the file system — stays as it is. `habits.summary` answers with no habits and `macros.list` with
+  the built-in macros alone, each with `fileProblem`: what to tell the user, in the interface's
+  language. Every change of it is refused (`store_unreadable`, the same words), and so is
+  `extensions.approvalReview`; nothing counts as approved. A file whose `lstat` fails as well is
+  taken for a missing one only when the listing of its folder does not have it. The Habits view and
+  the Macros window show the message in place of an empty list, with "Try again"; a macro that is
+  open in the window stays there as it was last read, with what was typed into it.
+* **One value that is not understood** — a hand edit, a newer Brulion on another device — costs that
+  value: its habit, macro or approval has the default there (the schedule of a habit defined in a
+  note is the note's), and an entry without what it needs is left out. Both are written back as they
+  were until that value is changed here.
+* **A change** replaces the file whole or not at all (a temporary file, then a rename), and only the
+  file it was made to: one that another program wrote in between (a sync) is read again and the
+  change made to that, once; when it changed again, the change is refused (`store_changed`).
+* **What is written can be read again**: a change that would take the file past its size limit
+  (4 MiB for the habits, 2 MiB for the others) is refused (`store_too_large`). Of the approvals only
+  the hashes must have room: the approved code, which the next version is compared with, is kept up
+  to 1 MiB in all, each version once and the newest first; an extension whose code had no room is
+  shown whole when it changes, and the dialog says why (`approvedCodeGone`).
+
+This device's `applock.json` is read through the same module, but one with nothing in it, or without
+its `enabled` or `pinHash`, is a damaged one too: Brulion writes both also when there is no PIN. When
+the file cannot be read the notebook opens without a PIN, as nothing could unlock it, and
+`lock.status` answers with `fileProblem` — state, not an event, as the events of a start are dropped
+before the interface listens — until there is a new PIN or the file can be read. The interface shows
+it once each time such a notebook opens, as a toast that stays until it is closed or the App Lock
+window is opened, which says the same. Only a new PIN takes the file's place: any other
+`lock.configure` is refused (`store_unreadable`). A refresh of the open notebook keeps the PIN it
+has. Of the other values one that is not understood has its default and is not written back; that of
+`lockOnStart` is to lock.
+
 ## The cold start
 
 `.setup(...)` (`src-tauri/src/lib.rs`) is kept short so the window and its WebView load while the
@@ -1191,6 +1231,12 @@ Each file starts the app with a new profile and notebook and stops it at its end
 - `locked-start.test.mjs` — an app with a PIN (App Lock) that is started again shows its lock screen
   in the language chosen before, and a script gets nothing but `state` and `quit`. The unlock itself
   is tested in the browser edition (`tests/web/wasm-app.e2e.mjs`): no script can enter a PIN here.
+- `damaged-store-files.test.mjs` — "Damaged files in `.brulion`" in the window: a cut-off file of
+  habits is told in place of the figures and the list, N opens no form, "Spróbuj ponownie" says that
+  the file still cannot be read, keeps the focus and leaves the file as it is, and shows the habits
+  once the file is out of the way; the Macros window tells of its file above both panes; an app
+  whose `applock.json` was cut off between two starts says in a toast that it opened without a PIN,
+  and then in the App Lock window, until a new PIN is set.
 - `dates.test.mjs` — the app runs 14 hours from UTC (`TZ`, Linux and macOS): a reminder is on its
   day of the calendar and is the side panel's next alarm at the wall-clock time written.
 - `journal-days.test.mjs` — a day gone to and written in gets its own file and no other day one;

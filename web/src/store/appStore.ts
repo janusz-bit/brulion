@@ -239,6 +239,7 @@ import {
   type ReplaceUndoResult,
   type ReplacePreviewResult,
   type RpcParams,
+  type RpcResult,
   type SavedSearchDto,
   type SavedTaskQuery,
   type ScheduleListDto,
@@ -1198,6 +1199,8 @@ export interface AppState {
   flashcardsSettings: FlashcardsSettingsDto | null;
   habits: HabitEntry[];
   habitsToday: string;
+  /** Why the file of the habits' ticks cannot be read: no habit is shown and none is changed. */
+  habitsFileProblem: string | null;
   gymSummary: GymSummaryResult | null;
   gymUnit: GymUnit;
   activeCanvas: CanvasDocument | null;
@@ -1496,6 +1499,8 @@ export interface AppState {
   stopDictation: () => void;
   // Milestone 9B: User Macros & Plugin/Extension UX
   userMacros: UserMacroEntry[];
+  /** Why the file of the user's macros cannot be read: only the built-in ones are listed. */
+  macrosFileProblem: string | null;
   loadUserMacros: () => Promise<UserMacroEntry[]>;
   saveUserMacro: (params: MacrosSaveParams) => Promise<UserMacroEntry | null>;
   deleteUserMacro: (id: string) => Promise<boolean>;
@@ -3320,7 +3325,9 @@ function createVaultScopedResetState(nextVaultPath: string) {
   conflictsGuard.invalidate();
   return {
     ...CLOSED_DRAWING_BOARD,
-    lockStatus: keysGone ? { ...lockStatus, keyringCount: 0 } : lockStatus,
+    lockStatus: keysGone
+      ? { ...lockStatus, keyringCount: 0, fileProblem: undefined }
+      : lockStatus,
     toasts: keysGone ? toasts.map((toast) => lockedToast(toast, 'drop')) : toasts,
     activePageId: null as string | null,
     activeFilePath: null as string | null,
@@ -3397,6 +3404,9 @@ function createVaultScopedResetState(nextVaultPath: string) {
     flashcardsStats: null as FlashcardsStatsResult | null,
     flashcardsSettings: null as FlashcardsSettingsDto | null,
     habits: [] as HabitEntry[],
+    habitsFileProblem: null as string | null,
+    // Its macros are those of the notebook that is left, and so would be what it saves.
+    macroDialog: null as AppState['macroDialog'],
     gymSummary: null as GymSummaryResult | null,
     gymUnit: 'kg' as GymUnit,
     activeCanvas: null as CanvasDocument | null,
@@ -3432,6 +3442,18 @@ function createVaultScopedResetState(nextVaultPath: string) {
     userMacros: [] as UserMacroEntry[],
     // Its matches and its question are those of the notebook that is left.
     globalReplaceOpen: false,
+    macrosFileProblem: null as string | null,
+  };
+}
+
+/** The state after a `habits.summary`. */
+function habitsPatch(
+  res: RpcResult<'habits.summary'>,
+): Pick<AppState, 'habits' | 'habitsToday' | 'habitsFileProblem'> {
+  return {
+    habits: res.habits,
+    habitsToday: res.today,
+    habitsFileProblem: res.fileProblem ?? null,
   };
 }
 
@@ -3602,7 +3624,7 @@ async function hydrateBootstrapData(args: {
       },
     ),
     settle(client.call('habits.summary', {}), (res) => {
-      set({ habits: res.habits, habitsToday: res.today });
+      set(habitsPatch(res));
     }),
     settle(client.call('flashcards.due', {}), (res) => {
       set({
@@ -3679,7 +3701,7 @@ async function reloadVaultSecondaryData(
   if (get().vaultPath !== expectedVaultPath) return;
   set((state) => ({
     ...(cmdList ? { commands: cmdList.commands, recentCommandIds: cmdList.recentIds } : {}),
-    ...(habitsRes ? { habits: habitsRes.habits, habitsToday: habitsRes.today } : {}),
+    ...(habitsRes ? habitsPatch(habitsRes) : {}),
     ...(flashcardsRes
       ? {
           flashcards: flashcardsRes.cards,
@@ -3886,7 +3908,7 @@ async function refreshLocalizedData(
     ...(dayCtxRes ? { journalDayContext: dayCtxRes } : {}),
     ...(pagesMetaRes ? { pagesMeta: pagesMetaRes.pages } : {}),
     ...(periodicRes ? { periodicNotes: periodicRes } : {}),
-    ...(habitsRes ? { habits: habitsRes.habits, habitsToday: habitsRes.today } : {}),
+    ...(habitsRes ? habitsPatch(habitsRes) : {}),
     ...(flashcardsRes
       ? {
           flashcards: flashcardsRes.cards,
@@ -4124,6 +4146,7 @@ const INITIAL_DATA_STATE = {
   flashcardsSettings: null as FlashcardsSettingsDto | null,
   habits: [] as HabitEntry[],
   habitsToday: '2026-12-07',
+  habitsFileProblem: null,
   gymSummary: null as GymSummaryResult | null,
   gymUnit: 'kg' as GymUnit,
   activeCanvas: null as CanvasDocument | null,
@@ -4174,6 +4197,7 @@ const INITIAL_DATA_STATE = {
   dictationOpen: false,
   dictationTarget: 'editor' as 'editor' | 'chat',
   userMacros: [] as UserMacroEntry[],
+  macrosFileProblem: null as string | null,
   macroDialog: null as AppState['macroDialog'],
   extensionApprovalTarget: null as { extensionId: string; path?: string } | null,
   extensionQuestion: null as ExtSuspendedQuestionDto | null,
@@ -8064,7 +8088,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       const res = await client.call('macros.list', {});
       if (!ticket.isCurrent()) return get().userMacros;
-      set({ userMacros: res.macros });
+      set({ userMacros: res.macros, macrosFileProblem: res.fileProblem ?? null });
       return res.macros;
     } catch {
       return get().userMacros;
@@ -8076,7 +8100,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) return null;
     const ticket = macrosGuard.begin();
     const res = await client.call('macros.save', params);
-    if (ticket.isCurrent()) set({ userMacros: res.macros });
+    if (ticket.isCurrent()) set({ userMacros: res.macros, macrosFileProblem: null });
     // A list asked for meanwhile may have been read before the save, or may have failed.
     else void get().loadUserMacros();
     return res.macro;
@@ -8087,7 +8111,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) return false;
     const ticket = macrosGuard.begin();
     const res = await client.call('macros.delete', { id });
-    if (ticket.isCurrent()) set({ userMacros: res.macros });
+    if (ticket.isCurrent()) set({ userMacros: res.macros, macrosFileProblem: null });
     else void get().loadUserMacros();
     return res.deleted;
   },
@@ -8653,11 +8677,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   loadHabits: async () => {
-    const { client, extensions } = get();
+    const { client, extensions, vaultPath: expectedVaultPath } = get();
     if (!client || !isExtensionEnabled(extensions, 'nawyki')) return;
     try {
       const res = await client.call('habits.summary', {});
-      set({ habits: res.habits, habitsToday: res.today });
+      if (get().vaultPath !== expectedVaultPath) return;
+      set(habitsPatch(res));
     } catch {
       // Extension disabled.
     }
@@ -11289,5 +11314,28 @@ useAppStore.subscribe((state, prev) => {
   }
   for (const pageId of open) {
     if (!wasOpen.has(pageId)) showSecretDrafts(get, set, pageId);
+  }
+});
+
+let unreadAppLockToast = '';
+
+// A notebook that opened without the PIN it may have says so once, whichever answer brings it
+// first (the start's, or that of another notebook opened): it is state in the shell, as an event
+// of the start would find nobody listening. The toast stays until it is closed, no longer true, or
+// in the way: the App Lock window says the same, and on a phone the toast lies on its buttons.
+useAppStore.subscribe((state, prev) => {
+  const { fileProblem } = state.lockStatus;
+  if (fileProblem && !prev.lockStatus.fileProblem) {
+    unreadAppLockToast = `app-lock-unread-${Date.now()}`;
+    state.pushToast({
+      id: unreadAppLockToast,
+      message: fileProblem,
+      tone: 'warning',
+      durationMs: 0,
+    });
+  } else if (unreadAppLockToast && (!fileProblem || state.appLockModalOpen)) {
+    const told = unreadAppLockToast;
+    unreadAppLockToast = '';
+    state.dismissToast(told);
   }
 });

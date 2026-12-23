@@ -1,0 +1,1134 @@
+//! The files Brulion keeps beside the notes — `.brulion/habits.json`, `macros.json`,
+//! `ext-approvals.json` and this device's `applock.json` — when they are damaged: a file that is
+//! there and cannot be read is never taken for one that is not there, so nothing is written over
+//! it, and the user is told. One value that is not understood costs that value alone.
+
+use std::io::Read;
+use std::sync::{Arc, Mutex};
+
+use brulion_app_shell::{
+    AppShell, ExtensionApprovalReviewResult, ExtensionApproveVersionResult, ExtensionsListResult,
+    HabitScheduleKind, HabitsSummaryResult, HabitsToggleResult, LockStatus, LockUnlockResult,
+    MacrosDeleteResult, MacrosExpandResult, MacrosListResult, MacrosSaveResult, PlatformKind,
+    RpcError, ShellConfig, UiLanguage,
+};
+use brulion_host::testing::FixedClock;
+use brulion_vault::{CreateError, FsWriter, MemFs, Meta, Replaced, VaultFs};
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+const HABITS: &str = "/vault/.brulion/habits.json";
+const MACROS: &str = "/vault/.brulion/macros.json";
+const APPROVALS: &str = "/vault/.brulion/ext-approvals.json";
+const APPLOCK: &str = "/vault/.brulion/state/applock.json";
+
+const PLUGIN: &str = "wasm:Plugins/Żółw.md";
+const PLUGIN_NOTE: &str = concat!(
+    "tags:: #plugin\n\n# Żółw\n\n```wat\n(module\n  (memory (export \"memory\") 1)\n",
+    "  (func (export \"brulion_abi_version\") (result i32) (i32.const 1)))\n```\n",
+);
+
+fn notebook() -> MemFs {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault/.brulion/state");
+    fs.write_file(
+        "/vault/Nawyki.md",
+        "- Medytacja\n  habit:: codziennie\n".as_bytes(),
+        None,
+    );
+    fs.write_file("/vault/Plugins/Żółw.md", PLUGIN_NOTE.as_bytes(), None);
+    fs
+}
+
+/// The app started with the notebook of `fs`, as it opens the last one at every start: Monday
+/// 2026-12-07, 10:30.
+fn start(fs: Arc<dyn VaultFs>) -> AppShell {
+    let dt = jiff::civil::date(2026, 12, 7).at(10, 30, 0, 0);
+    AppShell::new(
+        fs,
+        Arc::new(FixedClock::new(dt, 1_796_639_400_000)),
+        ShellConfig {
+            platform: PlatformKind::Linux,
+            language: UiLanguage::Pl,
+            vault_path: Some("/vault".to_owned()),
+            ..ShellConfig::default()
+        },
+    )
+}
+
+fn open(fs: &MemFs) -> AppShell {
+    start(Arc::new(fs.clone()))
+}
+
+/// [`MemFs`] with what can happen to one file between two steps of the app.
+struct Meanwhile {
+    fs: MemFs,
+    /// The file system refuses this file and its `lstat` (a folder that may not be searched, a
+    /// network folder that is gone for a moment), until the app writes.
+    refused: Mutex<Option<&'static str>>,
+    /// The file another program (a sync) writes, and with what, before each of the app's next
+    /// writes: after the app has read it.
+    synced: Mutex<Option<(&'static str, Vec<Value>)>>,
+}
+
+impl Meanwhile {
+    fn new(fs: &MemFs) -> Arc<Self> {
+        Arc::new(Self {
+            fs: fs.clone(),
+            refused: Mutex::new(None),
+            synced: Mutex::new(None),
+        })
+    }
+    fn sync_before_writes(&self, path: &'static str, mut contents: Vec<Value>) {
+        contents.reverse();
+        *self.synced.lock().unwrap() = Some((path, contents));
+    }
+    fn refuses(&self, path: &str) -> bool {
+        *self.refused.lock().unwrap() == Some(path)
+    }
+}
+
+impl VaultFs for Meanwhile {
+    fn metadata(&self, path: &str) -> Option<Meta> {
+        if self.refuses(path) {
+            return None;
+        }
+        self.fs.metadata(path)
+    }
+    fn canonical_path(&self, path: &str) -> Option<String> {
+        self.fs.canonical_path(path)
+    }
+    fn read_dir(&self, path: &str) -> Result<Vec<String>, String> {
+        self.fs.read_dir(path)
+    }
+    fn read(&self, path: &str, limit: u64) -> Result<Option<Vec<u8>>, String> {
+        if self.refuses(path) {
+            return Err("Permission denied".to_owned());
+        }
+        self.fs.read(path, limit)
+    }
+    fn open_read(&self, path: &str) -> Result<Box<dyn Read + Send>, String> {
+        self.fs.open_read(path)
+    }
+    fn create_new(&self, path: &str) -> Result<Box<dyn FsWriter>, CreateError> {
+        self.fs.create_new(path)
+    }
+    fn create_truncate(&self, path: &str) -> Result<Box<dyn FsWriter>, String> {
+        self.fs.create_truncate(path)
+    }
+    fn sync_file(&self, path: &str) -> Result<(), String> {
+        self.fs.sync_file(path)
+    }
+    fn copy_permissions(&self, from: &str, to: &str) {
+        self.fs.copy_permissions(from, to);
+    }
+    fn rename(&self, from: &str, to: &str) -> bool {
+        self.fs.rename(from, to)
+    }
+    fn replace(&self, from: &str, to: &str) -> Replaced {
+        self.fs.replace(from, to)
+    }
+    fn remove_file(&self, path: &str) -> bool {
+        self.fs.remove_file(path)
+    }
+    fn remove_dir(&self, path: &str) -> bool {
+        self.fs.remove_dir(path)
+    }
+    fn remove_dir_all(&self, path: &str) -> bool {
+        self.fs.remove_dir_all(path)
+    }
+    fn create_dir(&self, path: &str) -> bool {
+        self.fs.create_dir(path)
+    }
+    fn create_dir_all(&self, path: &str) -> bool {
+        // The first step of every write of these files.
+        *self.refused.lock().unwrap() = None;
+        if let Some((synced, contents)) = self.synced.lock().unwrap().as_mut()
+            && synced.rsplit_once('/').is_some_and(|(dir, _)| dir == path)
+            && let Some(content) = contents.pop()
+        {
+            self.fs
+                .write_file(synced, content.to_string().as_bytes(), None);
+        }
+        self.fs.create_dir_all(path)
+    }
+    fn storage_id(&self, path: &str) -> String {
+        self.fs.storage_id(path)
+    }
+    fn syncs(&self) -> bool {
+        self.fs.syncs()
+    }
+    fn monotonic_ns(&self) -> u64 {
+        self.fs.monotonic_ns()
+    }
+    fn sleep_ms(&self, ms: u64) {
+        self.fs.sleep_ms(ms);
+    }
+}
+
+fn call<T: DeserializeOwned>(shell: &mut AppShell, method: &str, params: Value) -> T {
+    let value = shell
+        .handle_rpc(method, params)
+        .unwrap_or_else(|e| panic!("{method} failed: {e:?}"));
+    serde_json::from_value(value).unwrap_or_else(|e| panic!("{method}: unexpected result: {e}"))
+}
+
+fn fails(shell: &mut AppShell, method: &str, params: Value) -> RpcError {
+    shell
+        .handle_rpc(method, params)
+        .expect_err("the call should have been refused")
+}
+
+fn json_of(fs: &MemFs, path: &str) -> Value {
+    serde_json::from_slice(&fs.file(path).expect("the file is there")).expect("the file is JSON")
+}
+
+/// What a file can be damaged to: its first half, no JSON, and JSON of another shape.
+fn damaged(whole: &[u8], list: &str) -> Vec<(&'static str, Vec<u8>)> {
+    vec![
+        ("cut off", whole[..whole.len() / 2].to_vec()),
+        (
+            "not JSON",
+            b"\0\0\0\0 za\xc5\xbc\xc3\xb3\xc5\x82\xc4\x87".to_vec(),
+        ),
+        (
+            "another shape",
+            format!(r#"{{ "{list}": "wszystkie" }}"#).into_bytes(),
+        ),
+        ("no object", b"[1, 2]".to_vec()),
+    ]
+}
+
+fn assert_told(problem: Option<&str>, file: &str, what: &str) {
+    let problem = problem.unwrap_or_else(|| panic!("{what}: the view is told nothing"));
+    assert!(problem.contains(file), "{what}: {problem}");
+}
+
+fn ticks(shell: &mut AppShell, name: &str) -> Vec<String> {
+    let summary: HabitsSummaryResult = call(shell, "habits.summary", json!({}));
+    assert_eq!(summary.file_problem, None);
+    summary
+        .habits
+        .into_iter()
+        .find(|h| h.name == name)
+        .unwrap_or_else(|| panic!("no habit {name}"))
+        .completed_dates
+}
+
+// ---- Habits -------------------------------------------------------------------------------------
+
+#[test]
+fn a_damaged_file_of_habits_is_told_and_never_written_over() {
+    let fs = notebook();
+    let mut shell = open(&fs);
+    let summary: HabitsSummaryResult = call(&mut shell, "habits.summary", json!({}));
+    let id = summary.habits[0].id.clone();
+    let _: HabitsToggleResult = call(&mut shell, "habits.toggle", json!({ "habitId": &id }));
+    let whole = fs.file(HABITS).expect("the tick is stored");
+
+    for (what, bytes) in damaged(&whole, "habits") {
+        fs.write_file(HABITS, &bytes, None);
+
+        let summary: HabitsSummaryResult = call(&mut shell, "habits.summary", json!({}));
+        assert_told(
+            summary.file_problem.as_deref(),
+            ".brulion/habits.json",
+            what,
+        );
+        assert!(
+            summary.habits.is_empty(),
+            "{what}: a habit shown without its ticks looks like a lost history"
+        );
+
+        for (method, params) in [
+            ("habits.toggle", json!({ "habitId": &id })),
+            ("habits.log", json!({ "habitId": &id, "state": "done" })),
+            (
+                "habits.create",
+                json!({ "name": "Spacer", "writeToMarkdown": true }),
+            ),
+            ("habits.update", json!({ "habitId": &id, "name": "Joga" })),
+            ("habits.delete", json!({ "habitId": &id })),
+        ] {
+            let refused = fails(&mut shell, method, params);
+            assert_eq!(refused.code, "store_unreadable", "{what}, {method}");
+            assert!(
+                refused.message.contains("habits.json"),
+                "{}",
+                refused.message
+            );
+        }
+        assert_eq!(fs.file(HABITS), Some(bytes), "{what}: the bytes stay");
+        assert!(
+            !String::from_utf8(fs.file("/vault/Nawyki.md").unwrap())
+                .unwrap()
+                .contains("Spacer"),
+            "{what}: a habit that was refused is not written into the note either"
+        );
+    }
+
+    // The file as it was, and with it the tick.
+    fs.write_file(HABITS, &whole, None);
+    assert_eq!(ticks(&mut shell, "Medytacja"), ["2026-12-07"]);
+}
+
+#[test]
+fn a_file_of_habits_that_cannot_be_read_now_is_not_written_over() {
+    let fs = notebook();
+    let stored = json!({ "habits": [
+        { "id": "hab-1", "name": "Bieganie", "completedDates": ["2026-12-01"] },
+    ] })
+    .to_string();
+    fs.write_file(HABITS, stored.as_bytes(), None);
+    fs.set_permissions(HABITS, false, true, false);
+    let mut shell = open(&fs);
+
+    let summary: HabitsSummaryResult = call(&mut shell, "habits.summary", json!({}));
+    assert_told(
+        summary.file_problem.as_deref(),
+        ".brulion/habits.json",
+        "no permission",
+    );
+    let refused = fails(&mut shell, "habits.toggle", json!({ "habitId": "hab-1" }));
+    assert_eq!(refused.code, "store_unreadable");
+
+    fs.set_permissions(HABITS, true, true, false);
+    assert_eq!(fs.file(HABITS).as_deref(), Some(stored.as_bytes()));
+    assert_eq!(ticks(&mut shell, "Bieganie"), ["2026-12-01"]);
+}
+
+/// A file whose `lstat` fails too is not one that is not there.
+#[test]
+fn a_file_of_habits_the_file_system_says_nothing_about_is_not_written_over() {
+    let fs = notebook();
+    let stored = json!({ "habits": [
+        { "id": "hab-1", "name": "Bieganie", "completedDates": ["2026-12-01"] },
+    ] })
+    .to_string();
+    fs.write_file(HABITS, stored.as_bytes(), None);
+    let meanwhile = Meanwhile::new(&fs);
+    let mut shell = start(meanwhile.clone());
+    let summary: HabitsSummaryResult = call(&mut shell, "habits.summary", json!({}));
+    let of_the_note = summary.habits.iter().find(|h| h.name == "Medytacja");
+    let id = of_the_note.expect("the note's habit").id.clone();
+
+    *meanwhile.refused.lock().unwrap() = Some(HABITS);
+    let summary: HabitsSummaryResult = call(&mut shell, "habits.summary", json!({}));
+    assert_told(
+        summary.file_problem.as_deref(),
+        ".brulion/habits.json",
+        "no answer",
+    );
+    let refused = fails(&mut shell, "habits.toggle", json!({ "habitId": id }));
+    assert_eq!(refused.code, "store_unreadable");
+    assert_eq!(fs.file(HABITS).as_deref(), Some(stored.as_bytes()));
+
+    // Nor is a folder that is not there one that refuses.
+    let fresh = MemFs::new();
+    fresh.mkdir_p("/vault");
+    let summary: HabitsSummaryResult = call(&mut open(&fresh), "habits.summary", json!({}));
+    assert_eq!(summary.file_problem, None);
+}
+
+#[test]
+fn ticks_a_sync_brings_between_the_read_and_the_write_stay() {
+    let running = |ticks: &[&str]| {
+        json!({ "habits": [
+            { "id": "hab-1", "name": "Bieganie", "completedDates": ticks },
+        ] })
+    };
+    // The file is there already, or the sync brings the first one.
+    for (before, ticked) in [
+        (Some(running(&["2026-12-01"])), "Bieganie"),
+        (None, "Medytacja"),
+    ] {
+        let fs = notebook();
+        if let Some(before) = &before {
+            fs.write_file(HABITS, before.to_string().as_bytes(), None);
+        }
+        let meanwhile = Meanwhile::new(&fs);
+        let mut shell = start(meanwhile.clone());
+        let summary: HabitsSummaryResult = call(&mut shell, "habits.summary", json!({}));
+        let habit = summary.habits.iter().find(|h| h.name == ticked);
+        let params = json!({ "habitId": &habit.expect("the habit").id });
+
+        let synced = running(&["2026-12-01", "2026-12-05", "2026-12-06"]);
+        meanwhile.sync_before_writes(HABITS, vec![synced]);
+        let _: HabitsToggleResult = call(&mut shell, "habits.toggle", params.clone());
+        let kept = ticks(&mut shell, "Bieganie");
+        assert_eq!(
+            kept[..3],
+            ["2026-12-01", "2026-12-05", "2026-12-06"],
+            "{ticked}"
+        );
+        assert_eq!(ticks(&mut shell, ticked).last().unwrap(), "2026-12-07");
+
+        // A file that keeps changing is left to the program that changes it.
+        let last = running(&["2026-12-03"]);
+        meanwhile.sync_before_writes(HABITS, vec![running(&["2026-12-02"]), last.clone()]);
+        let refused = fails(&mut shell, "habits.toggle", params);
+        assert_eq!(refused.code, "store_changed", "{ticked}");
+        assert_eq!(json_of(&fs, HABITS), last, "{ticked}");
+    }
+}
+
+#[test]
+fn every_change_of_the_habits_is_made_to_what_a_sync_brought() {
+    let running = json!({ "id": "hab-1", "name": "Bieganie", "completedDates": [] });
+    let brought = json!({ "id": "hab-2", "name": "Z telefonu", "completedDates": ["2026-12-05"] });
+    for (method, params) in [
+        ("habits.toggle", json!({ "habitId": "hab-1" })),
+        (
+            "habits.log",
+            json!({ "habitId": "hab-1", "state": "skipped" }),
+        ),
+        ("habits.create", json!({ "name": "Spacer" })),
+        (
+            "habits.update",
+            json!({ "habitId": "hab-1", "name": "Joga" }),
+        ),
+        ("habits.delete", json!({ "habitId": "hab-1" })),
+    ] {
+        let fs = notebook();
+        let before = json!({ "habits": [&running] }).to_string();
+        fs.write_file(HABITS, before.as_bytes(), None);
+        let meanwhile = Meanwhile::new(&fs);
+        let mut shell = start(meanwhile.clone());
+        let synced = json!({ "habits": [&running, &brought] });
+        meanwhile.sync_before_writes(HABITS, vec![synced.clone()]);
+        shell
+            .handle_rpc(method, params)
+            .unwrap_or_else(|e| panic!("{method}: {e:?}"));
+        assert_ne!(json_of(&fs, HABITS), synced, "{method} is made");
+        assert_eq!(ticks(&mut shell, "Z telefonu"), ["2026-12-05"], "{method}");
+    }
+}
+
+/// Two entries with one id are what a file can hold (an earlier Brulion gave the same id twice).
+#[test]
+fn what_is_kept_of_a_habit_stays_with_it_and_not_with_its_id() {
+    let fs = notebook();
+    let stored = json!({ "habits": [
+        { "id": "hab-1", "name": "Woda", "colour": "żółty",
+          "completedDates": ["2026-12-01", 20_261_202] },
+        { "id": "hab-1", "name": "Woda", "colour": "blue", "completedDates": ["2026-12-03"] },
+        { "id": "hab-2", "name": "Bieganie" },
+    ] });
+    fs.write_file(HABITS, stored.to_string().as_bytes(), None);
+    let mut shell = open(&fs);
+    let _: HabitsToggleResult = call(&mut shell, "habits.toggle", json!({ "habitId": "hab-2" }));
+
+    let file = json_of(&fs, HABITS);
+    for at in [0, 1] {
+        for key in ["id", "colour", "completedDates"] {
+            assert_eq!(
+                file["habits"][at][key], stored["habits"][at][key],
+                "{at}, {key}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_new_habit_has_an_id_of_its_own() {
+    let create = |shell: &mut AppShell| -> String {
+        let new: HabitsToggleResult = call(shell, "habits.create", json!({ "name": "Woda" }));
+        new.habit.id
+    };
+    let fs = notebook();
+    let mut shell = open(&fs);
+    let first = create(&mut shell);
+    let second = create(&mut shell);
+    let third = create(&mut shell);
+    let _: HabitsToggleResult = call(&mut shell, "habits.toggle", json!({ "habitId": &third }));
+    let delete = |shell: &mut AppShell, id: &str| {
+        shell
+            .handle_rpc("habits.delete", json!({ "habitId": id }))
+            .expect("deleted");
+    };
+    delete(&mut shell, &second);
+    let newest = create(&mut shell);
+    assert!(
+        ![&first, &second, &third].contains(&&newest),
+        "{newest} is the id of another habit"
+    );
+
+    // Deleted, it takes no other one with it.
+    delete(&mut shell, &newest);
+    let summary: HabitsSummaryResult = call(&mut shell, "habits.summary", json!({}));
+    let left: Vec<_> = summary.habits.iter().filter(|h| h.name == "Woda").collect();
+    assert_eq!(left.len(), 2);
+    assert_eq!(left[0].id, first);
+    assert_eq!(left[1].id, third);
+    assert_eq!(left[1].completed_dates, ["2026-12-07"]);
+
+    // The id of an entry that could not be read is not free either.
+    let fs = notebook();
+    let unread = json!({ "habits": [{ "id": &first, "name": { "pl": "Woda" } }] });
+    fs.write_file(HABITS, unread.to_string().as_bytes(), None);
+    assert_ne!(create(&mut open(&fs)), first);
+}
+
+#[test]
+fn a_value_of_a_habit_that_is_not_understood_costs_that_value_alone() {
+    let fs = notebook();
+    // As a later Brulion on another device might write it, and a hand might edit it.
+    let stored = json!({
+        "schemaVersion": 7,
+        "habits": [
+            {
+                "id": "hab-1", "name": "Pełnia księżyca", "scheduleKind": "fullMoon",
+                "colour": "żółty", "targetPerWeek": "siedem",
+                "completedDates": ["2026-12-01", 20_261_202, "2026-12-03"],
+                "valuesByDate": { "2026-12-01": 2.5, "2026-12-02": "dużo" },
+            },
+            { "id": "hab-2", "name": "Bieganie", "completedDates": ["2026-12-05"] },
+            { "name": "Bez identyfikatora", "completedDates": ["2026-12-04"] },
+            "ślad",
+        ],
+        "deletedIds": ["hab-9", 9],
+    });
+    fs.write_file(HABITS, stored.to_string().as_bytes(), None);
+    let mut shell = open(&fs);
+
+    assert_eq!(
+        ticks(&mut shell, "Pełnia księżyca"),
+        ["2026-12-01", "2026-12-03"]
+    );
+    assert_eq!(ticks(&mut shell, "Bieganie"), ["2026-12-05"]);
+
+    // A tick of one habit leaves whatever was not understood as it was.
+    let _: HabitsToggleResult = call(&mut shell, "habits.toggle", json!({ "habitId": "hab-2" }));
+    let file = json_of(&fs, HABITS);
+    let habit = |file: &Value, id: &str| {
+        let habits = file["habits"].as_array().expect("habits").clone();
+        habits
+            .into_iter()
+            .find(|h| h["id"] == id)
+            .expect("the habit")
+    };
+    assert_eq!(
+        habit(&file, "hab-2")["completedDates"],
+        json!(["2026-12-05", "2026-12-07"])
+    );
+    let moon = habit(&file, "hab-1");
+    for key in [
+        "scheduleKind",
+        "colour",
+        "targetPerWeek",
+        "completedDates",
+        "valuesByDate",
+    ] {
+        assert_eq!(moon[key], stored["habits"][0][key], "{key}");
+    }
+    assert_eq!(file["schemaVersion"], 7);
+    // (The list also has where the schedule of the note's habit comes from.)
+    let deleted = file["deletedIds"].as_array().unwrap();
+    for id in stored["deletedIds"].as_array().unwrap() {
+        assert!(deleted.contains(id), "{id} is gone from {file}");
+    }
+    let habits = file["habits"].as_array().unwrap();
+    for unread in &stored["habits"].as_array().unwrap()[2..] {
+        assert!(habits.contains(unread), "{unread} is gone from {file}");
+    }
+
+    // What is changed here is written as it is here.
+    let _: HabitsToggleResult = call(&mut shell, "habits.toggle", json!({ "habitId": "hab-1" }));
+    let moon = habit(&json_of(&fs, HABITS), "hab-1");
+    assert_eq!(
+        moon["completedDates"],
+        json!(["2026-12-01", "2026-12-03", "2026-12-07"])
+    );
+    assert_eq!(moon["scheduleKind"], "fullMoon");
+}
+
+/// What stands in for a schedule that is not understood is no choice made in the habit form, and
+/// a choice stays one although it is not understood.
+#[test]
+fn a_schedule_that_is_not_understood_was_not_chosen_here() {
+    let fs = notebook();
+    let note = "- Medytacja\n  habit:: 3 razy w tygodniu\n";
+    fs.write_file("/vault/Nawyki.md", note.as_bytes(), None);
+    let mut shell = open(&fs);
+    let habit = |shell: &mut AppShell| {
+        let summary: HabitsSummaryResult = call(shell, "habits.summary", json!({}));
+        summary.habits[0].clone()
+    };
+    let tick = json!({ "habitId": habit(&mut shell).id });
+    let _: HabitsToggleResult = call(&mut shell, "habits.toggle", tick.clone());
+    let whole = json_of(&fs, HABITS);
+    let with = |values: &Value| {
+        let mut file = whole.clone();
+        for (key, value) in values.as_object().unwrap() {
+            file["habits"][0][key] = value.clone();
+        }
+        file.to_string()
+    };
+
+    for values in [
+        json!({ "scheduleKind": "fullMoon", "targetPerWeek": 7 }),
+        json!({ "targetPerWeek": "trzy" }),
+        json!({ "scheduleKind": "weekdays", "weekdays": "pełnia" }),
+    ] {
+        fs.write_file(HABITS, with(&values).as_bytes(), None);
+        let habit = habit(&mut shell);
+        assert_eq!(
+            (habit.schedule_kind, habit.target_per_week),
+            (HabitScheduleKind::TimesPerWeek, 3),
+            "{values}: the note's schedule"
+        );
+    }
+
+    // Chosen in the form of a later version, instead of what the note says: both stay.
+    let chosen = json!({
+        "scheduleKind": "fullMoon", "targetPerWeek": 7, "scheduleEdited": true,
+    });
+    fs.write_file(HABITS, with(&chosen).as_bytes(), None);
+    let note = note.replace("3 razy w tygodniu", "codziennie");
+    fs.write_file("/vault/Nawyki.md", note.as_bytes(), None);
+    shell.open_vault("/vault").expect("read again");
+    let _: HabitsToggleResult = call(&mut shell, "habits.toggle", tick);
+    let habit = &json_of(&fs, HABITS)["habits"][0];
+    for (key, value) in chosen.as_object().unwrap() {
+        assert_eq!(&habit[key], value, "{key}");
+    }
+}
+
+#[test]
+fn no_file_of_habits_and_an_empty_one_are_an_empty_store() {
+    for bytes in [None, Some(&b""[..]), Some(&b"\n"[..]), Some(&b"{}"[..])] {
+        let fs = notebook();
+        if let Some(bytes) = bytes {
+            fs.write_file(HABITS, bytes, None);
+        }
+        let mut shell = open(&fs);
+        let summary: HabitsSummaryResult = call(&mut shell, "habits.summary", json!({}));
+        assert_eq!(summary.file_problem, None, "{bytes:?}");
+        assert_eq!(summary.habits.len(), 1, "{bytes:?}: the note's habit");
+        let id = &summary.habits[0].id;
+        let _: HabitsToggleResult = call(&mut shell, "habits.toggle", json!({ "habitId": id }));
+        assert_eq!(ticks(&mut shell, "Medytacja"), ["2026-12-07"], "{bytes:?}");
+    }
+}
+
+// ---- Macros -------------------------------------------------------------------------------------
+
+fn save_macro(shell: &mut AppShell, name: &str) -> MacrosSaveResult {
+    call(
+        shell,
+        "macros.save",
+        json!({ "name": name, "body": "Zażółć {{date}}", "description": "" }),
+    )
+}
+
+fn custom_macros(list: &MacrosListResult) -> Vec<&str> {
+    let custom = list.macros.iter().filter(|m| !m.built_in);
+    custom.map(|m| m.name.as_str()).collect()
+}
+
+#[test]
+fn a_damaged_file_of_macros_is_told_and_never_written_over() {
+    let fs = notebook();
+    let mut shell = open(&fs);
+    let saved = save_macro(&mut shell, "Podpis");
+    let whole = fs.file(MACROS).expect("the macro is stored");
+
+    for (what, bytes) in damaged(&whole, "macros") {
+        fs.write_file(MACROS, &bytes, None);
+
+        let list: MacrosListResult = call(&mut shell, "macros.list", json!({}));
+        assert_told(list.file_problem.as_deref(), ".brulion/macros.json", what);
+        assert!(custom_macros(&list).is_empty(), "{what}");
+        assert!(
+            !list.macros.is_empty(),
+            "{what}: the built-in macros work on"
+        );
+
+        let expanded: MacrosExpandResult = call(
+            &mut shell,
+            "macros.expand",
+            json!({ "source": "{{podpis}}" }),
+        );
+        assert!(!expanded.ok, "{what}");
+        assert_told(expanded.message.as_deref(), ".brulion/macros.json", what);
+
+        let new = json!({ "name": "Nowe", "body": "x", "description": "" });
+        assert_eq!(
+            fails(&mut shell, "macros.save", new).code,
+            "store_unreadable",
+            "{what}"
+        );
+        let delete = json!({ "id": &saved.entry.id });
+        assert_eq!(
+            fails(&mut shell, "macros.delete", delete).code,
+            "store_unreadable",
+            "{what}"
+        );
+        assert_eq!(fs.file(MACROS), Some(bytes), "{what}: the bytes stay");
+    }
+
+    fs.write_file(MACROS, &whole, None);
+    let list: MacrosListResult = call(&mut shell, "macros.list", json!({}));
+    assert_eq!(list.file_problem, None);
+    assert_eq!(custom_macros(&list), ["Podpis"]);
+}
+
+/// What is written can be read again: the file never grows past what is read of it.
+#[test]
+fn a_macro_the_file_has_no_room_for_is_refused_and_the_others_stay() {
+    let fs = notebook();
+    let mut shell = open(&fs);
+    let saved = save_macro(&mut shell, "Podpis");
+    let whole = fs.file(MACROS).expect("the macro is stored");
+
+    let huge = json!({ "name": "Ogromne", "body": "ż".repeat(1024 * 1024), "description": "" });
+    let refused = fails(&mut shell, "macros.save", huge);
+    assert_eq!(refused.code, "store_too_large");
+    assert!(
+        refused.message.contains(".brulion/macros.json"),
+        "{}",
+        refused.message
+    );
+    assert_eq!(fs.file(MACROS).as_deref(), Some(whole.as_slice()));
+    let list: MacrosListResult = call(&mut shell, "macros.list", json!({}));
+    assert_eq!(list.file_problem, None);
+    assert_eq!(custom_macros(&list), ["Podpis"]);
+    let delete = json!({ "id": &saved.entry.id });
+    let deleted: MacrosDeleteResult = call(&mut shell, "macros.delete", delete);
+    assert!(deleted.deleted);
+
+    // One that is too large already (an earlier Brulion wrote it): what to do about it is said.
+    fs.write_file(MACROS, &vec![b' '; 2 * 1024 * 1024 + 1], None);
+    let list: MacrosListResult = call(&mut shell, "macros.list", json!({}));
+    let problem = list.file_problem.expect("told");
+    assert!(problem.contains("zmień jego nazwę"), "{problem}");
+}
+
+#[test]
+fn a_macro_a_sync_brings_between_the_read_and_the_write_stays() {
+    let fs = notebook();
+    let meanwhile = Meanwhile::new(&fs);
+    let mut shell = start(meanwhile.clone());
+    let synced = json!({ "macros": [
+        { "id": "m-1", "name": "Z telefonu", "trigger": "z-telefonu", "body": "śliwki" },
+    ] });
+
+    meanwhile.sync_before_writes(MACROS, vec![synced.clone()]);
+    let saved = save_macro(&mut shell, "Podpis");
+    let list: MacrosListResult = call(&mut shell, "macros.list", json!({}));
+    assert_eq!(custom_macros(&list), ["Podpis", "Z telefonu"]);
+
+    let mut two = json_of(&fs, MACROS);
+    let another = json!({ "id": "m-2", "name": "Drugie", "trigger": "drugie", "body": "x" });
+    two["macros"].as_array_mut().unwrap().push(another);
+    meanwhile.sync_before_writes(MACROS, vec![two]);
+    let delete = json!({ "id": &saved.entry.id });
+    let _: MacrosDeleteResult = call(&mut shell, "macros.delete", delete);
+    let list: MacrosListResult = call(&mut shell, "macros.list", json!({}));
+    assert_eq!(custom_macros(&list), ["Z telefonu", "Drugie"]);
+}
+
+/// Some keep files of `.brulion` as links into a folder of their own.
+#[test]
+fn a_file_that_is_a_link_is_read_and_can_be_changed() {
+    let fs = notebook();
+    let stored = json!({ "macros": [
+        { "id": "m-1", "name": "Podpis", "trigger": "podpis", "body": "Zofia" },
+    ] });
+    fs.mkdir_p("/dom");
+    fs.write_file("/dom/macros.json", stored.to_string().as_bytes(), None);
+    assert!(fs.symlink("/dom/macros.json", MACROS));
+    let mut shell = open(&fs);
+    save_macro(&mut shell, "Nowe");
+    let list: MacrosListResult = call(&mut shell, "macros.list", json!({}));
+    assert_eq!(custom_macros(&list), ["Nowe", "Podpis"]);
+}
+
+#[test]
+fn a_macro_that_is_not_understood_stays_in_the_file() {
+    let fs = notebook();
+    let stored = json!({ "macros": [
+        { "id": "m-1", "name": "Podpis", "trigger": "podpis", "body": "Zofia",
+          "updatedAtMs": "wczoraj", "shortcut": "Ctrl+P" },
+        { "id": "m-2", "name": "Bez treści", "trigger": "pusty" },
+    ] });
+    fs.write_file(MACROS, stored.to_string().as_bytes(), None);
+    let mut shell = open(&fs);
+
+    let list: MacrosListResult = call(&mut shell, "macros.list", json!({}));
+    assert_eq!(list.file_problem, None);
+    assert_eq!(custom_macros(&list), ["Podpis"]);
+
+    let saved = save_macro(&mut shell, "Nowe");
+    let file = json_of(&fs, MACROS);
+    let macros = file["macros"].as_array().unwrap();
+    for raw in stored["macros"].as_array().unwrap() {
+        for (key, value) in raw.as_object().unwrap() {
+            assert!(
+                macros
+                    .iter()
+                    .any(|m| m["id"] == raw["id"] && &m[key] == value),
+                "{key}"
+            );
+        }
+    }
+
+    let deleted: MacrosDeleteResult = call(
+        &mut shell,
+        "macros.delete",
+        json!({ "id": &saved.entry.id }),
+    );
+    assert!(deleted.deleted);
+    assert_eq!(json_of(&fs, MACROS)["macros"].as_array().unwrap().len(), 2);
+}
+
+// ---- Approvals of extensions --------------------------------------------------------------------
+
+fn approve(hash: &str) -> Value {
+    json!({ "id": PLUGIN, "expectedHash": hash, "enable": true })
+}
+
+fn trusts(shell: &mut AppShell, id: &str) -> bool {
+    let list: ExtensionsListResult = call(shell, "extensions.list", json!({}));
+    let ext = list.extensions.iter().find(|e| e.id == id);
+    ext.expect("the plugin is listed").trusted
+}
+
+fn is_trusted(shell: &mut AppShell) -> bool {
+    trusts(shell, PLUGIN)
+}
+
+fn review_of(shell: &mut AppShell, id: &str) -> ExtensionApprovalReviewResult {
+    call(shell, "extensions.approvalReview", json!({ "id": id }))
+}
+
+#[test]
+fn a_damaged_file_of_approvals_approves_nothing_and_is_never_written_over() {
+    let fs = notebook();
+    let mut shell = open(&fs);
+    let review: ExtensionApprovalReviewResult = call(
+        &mut shell,
+        "extensions.approvalReview",
+        json!({ "id": PLUGIN }),
+    );
+    let params = approve(&review.hash);
+    let approved: ExtensionApproveVersionResult =
+        call(&mut shell, "extensions.approveVersion", params.clone());
+    assert_eq!(approved.outcome, "ok", "{}", approved.message);
+    assert!(is_trusted(&mut shell));
+    let whole = fs.file(APPROVALS).expect("the approval is stored");
+
+    for (what, bytes) in damaged(&whole, "approvals") {
+        fs.write_file(APPROVALS, &bytes, None);
+        assert!(!is_trusted(&mut shell), "{what}");
+
+        let review = fails(
+            &mut shell,
+            "extensions.approvalReview",
+            json!({ "id": PLUGIN }),
+        );
+        assert_eq!(review.code, "store_unreadable", "{what}");
+        assert_told(Some(&review.message), ".brulion/ext-approvals.json", what);
+        let refused = fails(&mut shell, "extensions.approveVersion", params.clone());
+        assert_eq!(refused.code, "store_unreadable", "{what}");
+        // Saving a built-in's own source approves it on the way.
+        let source = json!({ "id": "nawyki", "source": "-- moje nawyki\n" });
+        assert_eq!(
+            fails(&mut shell, "extensions.saveSource", source).code,
+            "store_unreadable",
+            "{what}"
+        );
+        assert_eq!(
+            fs.files_below("/vault/.brulion/extensions"),
+            Vec::<String>::new(),
+            "{what}: no source is saved that nothing would run"
+        );
+        assert_eq!(fs.file(APPROVALS), Some(bytes), "{what}: the bytes stay");
+    }
+
+    fs.write_file(APPROVALS, &whole, None);
+    assert!(is_trusted(&mut shell));
+}
+
+#[test]
+fn an_approval_that_is_not_understood_leaves_the_others() {
+    let fs = notebook();
+    let mut shell = open(&fs);
+    let review: ExtensionApprovalReviewResult = call(
+        &mut shell,
+        "extensions.approvalReview",
+        json!({ "id": PLUGIN }),
+    );
+    let params = approve(&review.hash);
+    let _: ExtensionApproveVersionResult =
+        call(&mut shell, "extensions.approveVersion", params.clone());
+
+    let mut stored = json_of(&fs, APPROVALS);
+    stored["approvals"]["page:Inne.md"] = json!({ "hash": 5, "source": "x" });
+    stored["approvals"][PLUGIN]["approvedAtMs"] = json!("wczoraj");
+    fs.write_file(APPROVALS, stored.to_string().as_bytes(), None);
+    assert!(is_trusted(&mut shell));
+
+    let source = json!({ "id": "nawyki", "source": "-- moje nawyki\n" });
+    shell
+        .handle_rpc("extensions.saveSource", source)
+        .expect("saved");
+    let file = json_of(&fs, APPROVALS);
+    assert!(file["approvals"]["nawyki"]["hash"].is_string());
+    for key in ["page:Inne.md", PLUGIN] {
+        assert_eq!(file["approvals"][key], stored["approvals"][key], "{key}");
+    }
+}
+
+#[test]
+fn an_approval_a_sync_brings_between_the_read_and_the_write_stays() {
+    let fs = notebook();
+    let meanwhile = Meanwhile::new(&fs);
+    let mut shell = start(meanwhile.clone());
+    let brought = |key: &str| {
+        let approval =
+            json!({ "hash": "abc", "source": "x", "permissions": [], "approvedAtMs": 1 });
+        json!({ "approvals": { key: approval } })
+    };
+    let hash = review_of(&mut shell, PLUGIN).hash;
+    meanwhile.sync_before_writes(APPROVALS, vec![brought("page:Pierwsze.md")]);
+    let _: ExtensionApproveVersionResult =
+        call(&mut shell, "extensions.approveVersion", approve(&hash));
+    assert!(is_trusted(&mut shell));
+    let mut stored = json_of(&fs, APPROVALS);
+    assert_eq!(stored["approvals"]["page:Pierwsze.md"]["hash"], "abc");
+
+    stored["approvals"]["page:Drugie.md"] = brought("x")["approvals"]["x"].clone();
+    meanwhile.sync_before_writes(APPROVALS, vec![stored]);
+    let source = json!({ "id": "nawyki", "source": "-- moje nawyki\n" });
+    shell
+        .handle_rpc("extensions.saveSource", source)
+        .expect("saved");
+    let stored = json_of(&fs, APPROVALS);
+    for key in ["page:Pierwsze.md", "page:Drugie.md", PLUGIN, "nawyki"] {
+        assert!(stored["approvals"][key]["hash"].is_string(), "{key}");
+    }
+}
+
+/// The code of large plugins is not what keeps the next one from being approved.
+#[test]
+fn approvals_never_outgrow_what_is_read_of_their_file() {
+    let fs = notebook();
+    let large = |name: &str, line: &str| {
+        let padding = format!("<!-- {line} -->\n").repeat(620 * 1024 / 100);
+        let path = format!("/vault/Plugins/{name}.md");
+        let text = format!("{PLUGIN_NOTE}{name}\n{padding}");
+        fs.write_file(&path, text.as_bytes(), None);
+        format!("wasm:Plugins/{name}.md")
+    };
+    let line = "ż".repeat(45);
+    let ids: Vec<String> = ["Pierwszy", "Drugi", "Trzeci"]
+        .iter()
+        .map(|name| large(name, &line))
+        .collect();
+    let mut shell = open(&fs);
+    for id in std::iter::once(PLUGIN).chain(ids.iter().map(String::as_str)) {
+        let hash = review_of(&mut shell, id).hash;
+        let params = json!({ "id": id, "expectedHash": hash });
+        let approved: ExtensionApproveVersionResult =
+            call(&mut shell, "extensions.approveVersion", params);
+        assert_eq!(approved.outcome, "ok", "{id}: {}", approved.message);
+    }
+    for id in std::iter::once(PLUGIN).chain(ids.iter().map(String::as_str)) {
+        assert!(trusts(&mut shell, id), "{id}");
+        let review = review_of(&mut shell, id);
+        assert!(review.approved && review.before, "{id}");
+        assert_eq!((review.added, review.removed), (0, 0), "{id}");
+    }
+
+    // The small one still has the code it is compared with; the large one is shown whole.
+    fs.write_file(
+        "/vault/Plugins/Żółw.md",
+        format!("{PLUGIN_NOTE}nowe\n").as_bytes(),
+        None,
+    );
+    let review = review_of(&mut shell, PLUGIN);
+    assert!(review.before && !review.approved && !review.approved_code_gone);
+    assert_eq!((review.added, review.removed), (1, 0));
+    large("Pierwszy", &"ź".repeat(45));
+    let review = review_of(&mut shell, &ids[0]);
+    assert!(!review.before && !review.approved);
+    assert_eq!(review.added, review.diff_lines.len());
+    assert!(review.approved_code_gone, "it is no new code");
+}
+
+#[test]
+fn approved_code_is_kept_once_and_found_by_the_path_and_by_the_id() {
+    // In a folder of a small letter the path sorts behind the id, which begins with "wasm:".
+    for (folder, count, kib) in [("Plugins", 4, 150), ("wtyczki", 1, 600)] {
+        let fs = notebook();
+        let write = |n: usize, more: &str| {
+            let padding = "<!-- zażółć gęślą jaźń -->\n".repeat(kib * 1024 / 36);
+            let text = format!("{PLUGIN_NOTE}{n}\n{padding}{more}");
+            fs.write_file(&format!("/vault/{folder}/P{n}.md"), text.as_bytes(), None);
+            format!("wasm:{folder}/P{n}.md")
+        };
+        let ids: Vec<String> = (0..count).map(|n| write(n, "")).collect();
+        let mut shell = open(&fs);
+        for id in &ids {
+            let hash = review_of(&mut shell, id).hash;
+            let params = json!({ "id": id, "expectedHash": hash });
+            let approved: ExtensionApproveVersionResult =
+                call(&mut shell, "extensions.approveVersion", params);
+            assert_eq!(approved.outcome, "ok", "{id}: {}", approved.message);
+        }
+        let stored = fs.file("/vault/.brulion/ext-approvals.json").unwrap();
+        assert!(stored.len() < count * kib * 1024 * 5 / 4, "{folder}: once");
+
+        for (n, id) in ids.iter().enumerate() {
+            write(n, "nowe\n");
+            let review = review_of(&mut shell, id);
+            assert!(review.before && !review.approved, "{id}");
+            assert!(!review.approved_code_gone, "{id}");
+            assert_eq!((review.added, review.removed), (1, 0), "{id}");
+        }
+    }
+}
+
+// ---- The app lock -------------------------------------------------------------------------------
+
+fn lock_status(shell: &mut AppShell) -> LockStatus {
+    call(shell, "lock.status", json!({}))
+}
+
+fn set_pin(shell: &mut AppShell, pin: &str) {
+    let _: LockStatus = call(shell, "lock.configure", json!({ "newPassphrase": pin }));
+}
+
+/// The file of a notebook with the PIN 4829.
+fn applock_file(fs: &MemFs) -> Vec<u8> {
+    set_pin(&mut open(fs), "4829");
+    fs.file(APPLOCK).expect("the PIN is stored")
+}
+
+/// `whole` damaged, also to nothing at all and to a file without its PIN, which are not "no PIN".
+fn damaged_applock(whole: &[u8]) -> Vec<(&'static str, Vec<u8>)> {
+    let mut half_a_hash: Value = serde_json::from_slice(whole).unwrap();
+    half_a_hash["pinHash"] = json!("pbkdf2-sha512$210000$obcięte");
+    let mut cases = damaged(whole, "pinHash");
+    cases.extend([
+        ("half a hash", half_a_hash.to_string().into_bytes()),
+        ("empty", Vec::new()),
+        ("a line", b"\n".to_vec()),
+        ("no values", b"{}".to_vec()),
+        ("no hash", br#"{ "version": 1, "enabled": true }"#.to_vec()),
+        (
+            "an empty hash",
+            br#"{ "enabled": true, "pinHash": "" }"#.to_vec(),
+        ),
+        ("a hash alone", {
+            let hash = &half_a_hash["pinHash"];
+            json!({ "pinHash": hash }).to_string().into_bytes()
+        }),
+    ]);
+    cases
+}
+
+#[test]
+fn a_damaged_file_of_the_app_lock_is_told_after_the_start() {
+    let fs = notebook();
+    let whole = applock_file(&fs);
+
+    for (what, bytes) in damaged_applock(&whole) {
+        // The notebook that is open keeps its PIN and stays locked.
+        fs.write_file(APPLOCK, &whole, None);
+        let mut running = open(&fs);
+        assert!(lock_status(&mut running).locked);
+        fs.write_file(APPLOCK, &bytes, None);
+        running.open_vault("/vault").expect("read again");
+        let status = lock_status(&mut running);
+        assert!(status.pin_configured && status.locked, "{what}");
+        assert_eq!(status.file_problem, None, "{what}");
+
+        let mut started = open(&fs);
+        let status = lock_status(&mut started);
+        assert!(!status.locked && !status.pin_configured, "{what}");
+        assert_told(status.file_problem.as_deref(), "PIN-u", what);
+        assert_eq!(
+            fs.file(APPLOCK),
+            Some(bytes),
+            "{what}: looking changes nothing"
+        );
+
+        // A new PIN takes the file's place.
+        set_pin(&mut started, "1234");
+        assert_eq!(lock_status(&mut started).file_problem, None, "{what}");
+        let status = lock_status(&mut open(&fs));
+        assert!(status.pin_configured && status.locked, "{what}");
+        assert_eq!(status.file_problem, None, "{what}");
+    }
+
+    // A notebook without a PIN is not one with a damaged file, without a file and with one.
+    let fresh = notebook();
+    assert_eq!(lock_status(&mut open(&fresh)).file_problem, None);
+    let mut shell = open(&fresh);
+    set_pin(&mut shell, "4829");
+    let remove = json!({ "removePin": true, "currentPassphrase": "4829" });
+    let _: LockStatus = call(&mut shell, "lock.configure", remove);
+    let status = lock_status(&mut open(&fresh));
+    assert!(!status.pin_configured && !status.locked);
+    assert_eq!(status.file_problem, None);
+}
+
+#[test]
+fn a_lock_call_without_a_new_pin_writes_nothing_over_a_file_that_could_not_be_read() {
+    let fs = notebook();
+    let whole = applock_file(&fs);
+    let try_all = |shell: &mut AppShell, what: &str| {
+        for params in [
+            json!({ "idleTimeoutMinutes": 7 }),
+            json!({ "removePin": true }),
+        ] {
+            let refused = fails(shell, "lock.configure", params);
+            assert_eq!(refused.code, "store_unreadable", "{what}");
+            assert!(
+                refused.message.contains("PIN"),
+                "{what}: {}",
+                refused.message
+            );
+        }
+        let _: LockUnlockResult = call(shell, "lock.unlock", json!({ "biometricVerified": true }));
+        assert_told(lock_status(shell).file_problem.as_deref(), "PIN-u", what);
+    };
+    for (what, bytes) in damaged_applock(&whole) {
+        fs.write_file(APPLOCK, &bytes, None);
+        try_all(&mut open(&fs), what);
+        assert_eq!(fs.file(APPLOCK), Some(bytes), "{what}");
+    }
+
+    // Refused by the file system at the start alone: the PIN is there again with the file.
+    fs.write_file(APPLOCK, &whole, None);
+    fs.set_permissions(APPLOCK, false, true, false);
+    let mut shell = open(&fs);
+    fs.set_permissions(APPLOCK, true, true, false);
+    try_all(&mut shell, "a moment without permission");
+    assert_eq!(fs.file(APPLOCK), Some(whole));
+    shell
+        .handle_rpc("vault.open", json!({ "path": "/vault" }))
+        .unwrap();
+    let status = lock_status(&mut shell);
+    assert!(status.pin_configured);
+    assert_eq!(status.file_problem, None);
+}
+
+/// One value of a later version does not open the notebook.
+#[test]
+fn a_value_of_the_app_lock_that_is_not_understood_leaves_the_notebook_locked() {
+    let fs = notebook();
+    let whole: Value = serde_json::from_slice(&applock_file(&fs)).unwrap();
+    let mut cases = vec![("idleTimeoutMinutes", json!("nigdy"))];
+    cases.extend([json!("always"), json!(1), Value::Null].map(|value| ("lockOnStart", value)));
+    for (key, value) in cases {
+        let mut later = whole.clone();
+        later[key] = value.clone();
+        fs.write_file(APPLOCK, later.to_string().as_bytes(), None);
+        let status = lock_status(&mut open(&fs));
+        assert!(status.pin_configured && status.locked, "{key}: {value}");
+        assert_eq!(status.file_problem, None, "{key}: {value}");
+    }
+}

@@ -4679,6 +4679,42 @@ mod tests {
         assert_eq!(status.recent_vaults.len(), 2);
     }
 
+    /// The events of a start are dropped before the interface listens, so what became of the PIN is
+    /// asked for (`lock.status`), in the language of the saved settings.
+    #[test]
+    fn a_pin_that_cannot_be_read_at_the_start_is_told_when_asked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = tmp.path().join("Notes");
+        let state_file = tmp.path().join("config").join("shell-state.json");
+        let start = || AppBackend::with_state_path(Some(state_file.clone()));
+        let applock = {
+            let mut backend = start();
+            for (method, params) in [
+                (
+                    "vault.create",
+                    json!({ "name": "Notes", "path": vault.to_str().unwrap() }),
+                ),
+                ("settings.set", json!({ "patch": { "language": "de" } })),
+                ("lock.configure", json!({ "newPassphrase": "4829" })),
+            ] {
+                backend.dispatch(method, params).unwrap();
+            }
+            Path::new(backend.device_state_dir().unwrap()).join("applock.json")
+        };
+        let status = |backend: &mut AppBackend| -> LockStatus {
+            serde_json::from_value(backend.dispatch("lock.status", json!({})).unwrap()).unwrap()
+        };
+        let whole = status(&mut start());
+        assert!(whole.locked && whole.file_problem.is_none(), "{whole:?}");
+
+        let bytes = std::fs::read(&applock).unwrap();
+        std::fs::write(&applock, &bytes[..bytes.len() / 2]).unwrap();
+        let cut = status(&mut start());
+        assert!(!cut.locked && !cut.pin_configured, "{cut:?}");
+        let told = cut.file_problem.expect("the interface is told");
+        assert!(told.contains("ohne PIN"), "{told}");
+    }
+
     #[test]
     fn page_created_by_a_followed_link_is_an_own_write_not_an_external_change() {
         let tmp = tempfile::tempdir().unwrap();

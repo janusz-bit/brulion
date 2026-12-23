@@ -14,7 +14,6 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::io::Write;
 
 use brulion_applock::{Attempts, LockState, Method, Policy, hash_pin, is_valid_pin, verify_pin};
 use brulion_crypto::{
@@ -30,10 +29,16 @@ use crate::protocol::{
     InlineEncryptedSpanDto, LockActivityEvent, LockConfigureParams, LockStatus, LockUnlockResult,
     RpcError, UiLanguage,
 };
+use crate::store_file::{
+    StoreFile, StoreProblem, UnreadStore, read_store, understand_store, write_store,
+};
 use crate::utf16::byte_to_utf16_offset;
 
 const APPLOCK_SCHEMA_VERSION: u32 = 1;
-const MAX_APPLOCK_FILE_READ: u64 = 64 * 1024;
+const APPLOCK_FILE: StoreFile = StoreFile {
+    rel: "applock.json",
+    limit: 64 * 1024,
+};
 const MIN_LOCK_SECRET_CHARS: usize = 4;
 const MAX_LOCK_SECRET_CHARS: usize = 256;
 const MAX_IDLE_TIMEOUT_MINUTES: u32 = 24 * 60;
@@ -49,20 +54,22 @@ const KEYRING_KEEPS: i64 = i64::MAX / 4;
 /// Persisted App Lock state inside `<device state>/applock.json`.
 /// Holds ONLY the salted PBKDF2-SHA512 hash, policy flags, optional user hint, and failure
 /// counters — NEVER any plaintext PIN or passphrase.
+///
+/// `enabled` and `pin_hash` have no default: every file Brulion writes has both, and one without
+/// them is a damaged one, not a notebook without a PIN.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PersistedAppLock {
     #[serde(default = "default_schema_version")]
     version: u32,
-    #[serde(default)]
     enabled: bool,
-    #[serde(default)]
     pin_hash: String,
     #[serde(default)]
     idle_timeout_minutes: u32,
     #[serde(default)]
     lock_on_background: bool,
-    #[serde(default)]
+    /// Every PIN set in Brulion locks the start, so a value that is not understood does too.
+    #[serde(default = "locks_on_start")]
     lock_on_start: bool,
     #[serde(default)]
     hint: String,
@@ -74,6 +81,10 @@ struct PersistedAppLock {
 
 const fn default_schema_version() -> u32 {
     APPLOCK_SCHEMA_VERSION
+}
+
+const fn locks_on_start() -> bool {
+    true
 }
 
 /// Session-only unlocked `.mdenc` note key and hint (wiped automatically on drop).
@@ -136,6 +147,8 @@ pub struct SecurityState {
     lock_state: LockState,
     pin_hash: Option<String>,
     loaded_from_vault: bool,
+    /// The app lock's file is there, could not be read, and no PIN is known without it.
+    file_unread: bool,
     hint: Option<String>,
     idle_timeout_minutes: u32,
     background_lock_minutes: i32,
@@ -202,6 +215,7 @@ impl SecurityState {
             lock_state,
             pin_hash,
             loaded_from_vault: false,
+            file_unread: false,
             hint: None,
             idle_timeout_minutes,
             background_lock_minutes: 0,
@@ -242,6 +256,10 @@ impl SecurityState {
     ///
     /// When `same_vault_refresh` is `true` (e.g. external filesystem watcher refresh of the
     /// already-open vault), active session keys and unlocked state are preserved.
+    ///
+    /// A file that is there and cannot be read opens the notebook without a PIN — locked with it,
+    /// nothing would ever open it again —, which [`Self::lock_status`] says until there is a new
+    /// PIN or the file can be read. A refresh keeps the PIN it has.
     pub fn on_vault_mounted(
         &mut self,
         fs: &dyn VaultFs,
@@ -253,7 +271,9 @@ impl SecurityState {
             self.clear_session_secrets();
         }
 
-        let Some(persisted) = load_applock_file(fs, state_dir) else {
+        let loaded = load_applock_file(fs, state_dir);
+        let unread = loaded.is_err();
+        let Ok(Some(persisted)) = loaded else {
             if !same_vault_refresh && self.loaded_from_vault {
                 self.pin_hash = None;
                 self.loaded_from_vault = false;
@@ -262,12 +282,12 @@ impl SecurityState {
                 self.lock_on_start = false;
                 self.lock_state.disable();
             }
+            self.file_unread = unread && self.pin_hash.is_none();
             return;
         };
+        self.file_unread = false;
 
-        let valid_hash = (!persisted.pin_hash.is_empty()
-            && parse_secret_hash(&persisted.pin_hash).is_some())
-        .then_some(persisted.pin_hash);
+        let valid_hash = (!persisted.pin_hash.is_empty()).then_some(persisted.pin_hash);
         let has_pin = valid_hash.is_some();
         let enabled = has_pin && persisted.enabled;
 
@@ -297,6 +317,7 @@ impl SecurityState {
     /// Clear all in-memory note keys and plaintexts when the vault closes.
     pub fn on_vault_closed(&mut self) {
         self.clear_session_secrets();
+        self.file_unread = false;
         if self.loaded_from_vault {
             self.pin_hash = None;
             self.loaded_from_vault = false;
@@ -307,8 +328,19 @@ impl SecurityState {
         }
     }
 
+    /// The app lock's file may hold a PIN that nobody was asked for: told in
+    /// [`Self::lock_status`], and only a new PIN is written over it.
+    fn pin_unread(&self) -> bool {
+        self.file_unread && self.pin_hash.is_none()
+    }
+
     /// Build the current [`LockStatus`] DTO.
-    pub fn lock_status(&self, now: Moment, encrypted_vault: bool) -> LockStatus {
+    pub fn lock_status(
+        &self,
+        now: Moment,
+        encrypted_vault: bool,
+        language: UiLanguage,
+    ) -> LockStatus {
         // (No `observe_wall_clock` here: the anchor moves only where it is stored at once — the
         // PIN checks; a clock set back shows the full wait until then.)
         let pin_configured = self.pin_hash.is_some();
@@ -330,6 +362,7 @@ impl SecurityState {
             keyring_count: self.keyring.len(),
             encrypted_notes_open: self.holds_secrets(),
             encrypted_notes_check_in_ms: self.secrets_due_in(now),
+            file_problem: self.pin_unread().then(|| unread_applock_message(language)),
         }
     }
 
@@ -375,7 +408,7 @@ impl SecurityState {
             };
         };
 
-        self.observe_wall_clock(wall_now, mono_now, persist_ctx);
+        self.observe_wall_clock(wall_now, mono_now, language, persist_ctx);
         if !self.lock_state.attempt_allowed(wall_now, mono_now) {
             let wait_ms = self.retry_after_ms(wall_now, mono_now);
             let msg = retry_wait_message(wait_ms, language);
@@ -391,7 +424,7 @@ impl SecurityState {
         if verify_lock_secret(&stored_hash, passphrase) {
             self.lock_state.unlocked(mono_now);
             if let Some((fs, state_dir)) = persist_ctx {
-                let _ = self.persist(fs, state_dir);
+                let _ = self.persist(fs, state_dir, language);
             }
             LockUnlockResult {
                 unlocked: true,
@@ -403,7 +436,7 @@ impl SecurityState {
         } else {
             self.lock_state.failed_attempt(wall_now, mono_now);
             if let Some((fs, state_dir)) = persist_ctx {
-                let _ = self.persist(fs, state_dir);
+                let _ = self.persist(fs, state_dir, language);
             }
             let wait_ms = self.retry_after_ms(wall_now, mono_now);
             let failed_attempts = self.lock_state.attempts().failures;
@@ -434,7 +467,7 @@ impl SecurityState {
         language: UiLanguage,
         persist_ctx: Option<(&dyn VaultFs, &str)>,
     ) -> LockUnlockResult {
-        self.observe_wall_clock(wall_now, mono_now, persist_ctx);
+        self.observe_wall_clock(wall_now, mono_now, language, persist_ctx);
         if !self.lock_state.attempt_allowed(wall_now, mono_now) {
             let wait_ms = self.retry_after_ms(wall_now, mono_now);
             let msg = retry_wait_message(wait_ms, language);
@@ -449,7 +482,7 @@ impl SecurityState {
         if !biometric_allowed {
             self.lock_state.failed_attempt(wall_now, mono_now);
             if let Some((fs, state_dir)) = persist_ctx {
-                let _ = self.persist(fs, state_dir);
+                let _ = self.persist(fs, state_dir, language);
             }
             let wait_ms = self.retry_after_ms(wall_now, mono_now);
             let failed_attempts = self.lock_state.attempts().failures;
@@ -468,7 +501,7 @@ impl SecurityState {
         }
         self.lock_state.unlocked(mono_now);
         if let Some((fs, state_dir)) = persist_ctx {
-            let _ = self.persist(fs, state_dir);
+            let _ = self.persist(fs, state_dir, language);
         }
         LockUnlockResult {
             unlocked: true,
@@ -499,11 +532,17 @@ impl SecurityState {
 
         let wants_remove = params.remove_pin == Some(true);
         let new_secret = params.new_passphrase.as_deref().filter(|s| !s.is_empty());
+        if self.pin_unread() && (wants_remove || new_secret.is_none()) {
+            return Err(RpcError::new(
+                "store_unreadable",
+                unread_applock_message(language),
+            ));
+        }
 
         if (wants_remove || new_secret.is_some())
             && let Some(stored_hash) = self.pin_hash.clone()
         {
-            self.observe_wall_clock(wall_now, mono_now, persist_ctx);
+            self.observe_wall_clock(wall_now, mono_now, language, persist_ctx);
             if !self.lock_state.attempt_allowed(wall_now, mono_now) {
                 let wait_ms = self.retry_after_ms(wall_now, mono_now);
                 return Err(RpcError::new(
@@ -515,7 +554,7 @@ impl SecurityState {
             if !verify_lock_secret(&stored_hash, provided) {
                 self.lock_state.failed_attempt(wall_now, mono_now);
                 if let Some((fs, state_dir)) = persist_ctx {
-                    let _ = self.persist(fs, state_dir);
+                    let _ = self.persist(fs, state_dir, language);
                 }
                 return Err(RpcError::new(
                     "invalid_passphrase",
@@ -557,7 +596,7 @@ impl SecurityState {
         }
 
         if let Some((fs, state_dir)) = persist_ctx {
-            self.persist(fs, state_dir)?;
+            self.persist(fs, state_dir, language)?;
             self.loaded_from_vault = true;
         }
         Ok(())
@@ -885,16 +924,25 @@ impl SecurityState {
         &mut self,
         wall_now: i64,
         mono_now: i64,
+        language: UiLanguage,
         persist_ctx: Option<(&dyn VaultFs, &str)>,
     ) {
         if self.lock_state.observe_wall_clock(wall_now, mono_now)
             && let Some((fs, state_dir)) = persist_ctx
         {
-            let _ = self.persist(fs, state_dir);
+            let _ = self.persist(fs, state_dir, language);
         }
     }
 
-    fn persist(&self, fs: &dyn VaultFs, state_dir: &str) -> Result<(), RpcError> {
+    fn persist(
+        &mut self,
+        fs: &dyn VaultFs,
+        state_dir: &str,
+        language: UiLanguage,
+    ) -> Result<(), RpcError> {
+        if self.pin_unread() {
+            return Ok(());
+        }
         let attempts = self.lock_state.attempts();
         let file = PersistedAppLock {
             version: APPLOCK_SCHEMA_VERSION,
@@ -907,7 +955,9 @@ impl SecurityState {
             failed_attempts: attempts.failures,
             last_failure_ms: attempts.last_failure,
         };
-        save_applock_file(fs, state_dir, &file)
+        write_store(fs, state_dir, APPLOCK_FILE, None, &file, language)?;
+        self.file_unread = false;
+        Ok(())
     }
 }
 
@@ -1049,33 +1099,47 @@ pub fn password_required_message(language: UiLanguage) -> String {
 
 // ---- VaultFs Persistence for `<device state>/applock.json` --------------------------------------
 
-fn applock_file_path(state_dir: &str) -> String {
-    format!("{}/applock.json", state_dir.trim_end_matches('/'))
-}
-
-fn load_applock_file(fs: &dyn VaultFs, state_dir: &str) -> Option<PersistedAppLock> {
-    let path = applock_file_path(state_dir);
-    let bytes = fs.read(&path, MAX_APPLOCK_FILE_READ).ok().flatten()?;
-    serde_json::from_slice::<PersistedAppLock>(&bytes).ok()
-}
-
-fn save_applock_file(
+/// The app lock's file; `None` only when there is no such file. Without `enabled` and a PIN that
+/// can be checked it is not to be read — a file with nothing in it is one that was cut off —; any
+/// other value this version does not understand is taken as the default.
+fn load_applock_file(
     fs: &dyn VaultFs,
     state_dir: &str,
-    data: &PersistedAppLock,
-) -> Result<(), RpcError> {
-    if !fs.create_dir_all(state_dir) {
-        return Err(RpcError::io(format!(
-            "Could not create device state folder: {state_dir}"
-        )));
+) -> Result<Option<PersistedAppLock>, UnreadStore> {
+    let damaged = |why: &str| UnreadStore {
+        rel: APPLOCK_FILE.rel,
+        problem: StoreProblem::Damaged(why.to_owned()),
+    };
+    let read = read_store(fs, state_dir, APPLOCK_FILE)?;
+    if read.absent {
+        return Ok(None);
     }
-    let path = applock_file_path(state_dir);
-    let bytes = serde_json::to_vec_pretty(data)
-        .map_err(|e| RpcError::internal(format!("Failed to serialize App Lock state: {e}")))?;
-    let mut writer = fs.create_truncate(&path).map_err(RpcError::io)?;
-    writer
-        .write_all(&bytes)
-        .map_err(|e| RpcError::io(format!("Failed writing App Lock state: {e}")))?;
-    writer.sync().map_err(RpcError::io)?;
-    Ok(())
+    let json = read.json.ok_or_else(|| damaged("nothing in it"))?;
+    let (file, _): (PersistedAppLock, _) =
+        understand_store(APPLOCK_FILE, &json, &["enabled", "pinHash"])?;
+    let no_pin = !file.enabled && file.pin_hash.is_empty();
+    if !no_pin && parse_secret_hash(&file.pin_hash).is_none() {
+        return Err(damaged("the PIN's hash is not one"));
+    }
+    Ok(Some(file))
+}
+
+/// What the user is told of a notebook that opened without a PIN because the app lock's file, which
+/// is there, cannot be read; also when a change that sets no PIN would write over it.
+fn unread_applock_message(language: UiLanguage) -> String {
+    match language {
+        UiLanguage::En => {
+            "The app lock file on this device cannot be read, so the notebook opened without a \
+             PIN. Set the PIN again in Settings."
+        }
+        UiLanguage::Pl => {
+            "Nie udało się odczytać pliku blokady aplikacji na tym urządzeniu, więc notes otworzył \
+             się bez PIN-u. Ustaw PIN ponownie w Ustawieniach."
+        }
+        UiLanguage::De => {
+            "Die Datei der App-Sperre auf diesem Gerät kann nicht gelesen werden, deshalb wurde das \
+             Notizbuch ohne PIN geöffnet. Lege die PIN in den Einstellungen neu fest."
+        }
+    }
+    .to_owned()
 }

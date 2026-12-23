@@ -4197,6 +4197,10 @@ pub struct HabitEntry {
 pub struct HabitsSummaryResult {
     pub today: String,
     pub habits: Vec<HabitEntry>,
+    /// Why `.brulion/habits.json` could not be read, in the user's words; `habits` is empty then
+    /// and every change is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_problem: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -4744,6 +4748,11 @@ pub struct LockStatus {
     /// is nothing to wait for (none is open, or they stay open until the notebook is locked).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub encrypted_notes_check_in_ms: Option<i64>,
+    /// Why the notebook is open without a PIN although it may have one, in the user's words: this
+    /// device's `applock.json` is there and cannot be read. Gone with a new PIN, or once the file
+    /// can be read; until then only `lock.configure` with a new PIN writes over it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_problem: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -8221,6 +8230,10 @@ pub struct UserMacroEntry {
 #[serde(rename_all = "camelCase")]
 pub struct MacrosListResult {
     pub macros: Vec<UserMacroEntry>,
+    /// Why `.brulion/macros.json` could not be read, in the user's words; `macros` holds the
+    /// built-in ones only then and every change is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_problem: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -8325,7 +8338,12 @@ pub struct ExtensionApprovalReviewResult {
     pub path: String,
     pub title: String,
     pub hash: String,
+    /// There is an earlier version to compare with: the approved one, or the built-in it replaces.
     pub before: bool,
+    /// An earlier version was approved, but its code had no room in the store: `before` is false
+    /// and all of the code is in `diff_lines`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub approved_code_gone: bool,
     pub builtin: String,
     pub added: usize,
     pub removed: usize,

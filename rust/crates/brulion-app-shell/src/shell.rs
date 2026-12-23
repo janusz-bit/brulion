@@ -66,7 +66,7 @@ use crate::ext_registry::{
     filter_layout_for_extensions, is_extension_enabled_for_vault, required_extension_for_command,
     required_extension_for_rpc, set_extension_enabled_state,
 };
-use crate::extensions_m9b::record_device_approval;
+use crate::extensions_m9b::{SavedSource, approvals_can_be_written, record_device_approval};
 use crate::external_changes::{self, ExternalChange, ExternalChangesApplied, FullReloadReason};
 use crate::gym::{
     build_gym_summary, log_gym_set, log_gym_weight, start_gym_plan, toggle_gym_exercise,
@@ -167,13 +167,15 @@ use crate::security::{
     strip_encrypted_extension,
 };
 use crate::settings_parity_m7::{
-    get_extension_source, get_ui_layout, get_vault_config, list_customized_builtins,
-    media_model_action, media_models_status, normalize_background_lock_minutes,
-    normalize_editor_font_size, normalize_editor_line_spacing, normalize_editor_width,
-    normalize_encryption_key_timeout_minutes, normalize_interface_scale, normalize_ocr_formats,
-    reset_ui_layout, restore_builtin_extension, restore_vault_prefs_on_mount, sanitize_font_name,
-    save_extension_source, set_ui_layout, set_vault_config,
+    builtin_override_rel_path, get_extension_source, get_ui_layout, get_vault_config,
+    list_customized_builtins, media_model_action, media_models_status,
+    normalize_background_lock_minutes, normalize_editor_font_size, normalize_editor_line_spacing,
+    normalize_editor_width, normalize_encryption_key_timeout_minutes, normalize_interface_scale,
+    normalize_ocr_formats, reset_ui_layout, restore_builtin_extension,
+    restore_vault_prefs_on_mount, sanitize_font_name, save_extension_source, set_ui_layout,
+    set_vault_config,
 };
+use crate::store_file::with_newest;
 use crate::study::{
     build_flashcards_due, build_flashcards_stats, build_habits_summary, create_habit, delete_habit,
     fit_flashcards_fsrs, get_flashcards_settings, log_habit, note_with_occlusion_masks,
@@ -2746,6 +2748,12 @@ impl AppShell {
                     parse_params::<rpc_method::ExtensionsSaveSource>(method, params)?;
                 let fs = Arc::clone(&self.fs);
                 let lang = self.settings.language;
+                // Saved here is approved here: not saved when that cannot be written down.
+                if let Some(open) = &self.open
+                    && builtin_override_rel_path(p.id.trim()).is_some()
+                {
+                    approvals_can_be_written(fs.as_ref(), open.vault.root_path(), lang)?;
+                }
                 let res = {
                     let vault = self.open.as_mut().map(|o| &mut o.vault);
                     save_extension_source(fs.as_ref(), vault, &p, lang)?
@@ -2756,15 +2764,20 @@ impl AppShell {
                 {
                     let now_ms = self.clock.now_utc_ms();
                     let index = self.open.as_ref().map(|o| &o.index);
-                    record_device_approval(
-                        fs.as_ref(),
-                        &root,
-                        rel,
-                        &res.id,
-                        &res.source,
-                        index,
-                        now_ms,
-                    )?;
+                    with_newest(|| {
+                        record_device_approval(
+                            fs.as_ref(),
+                            &root,
+                            SavedSource {
+                                rel_path: rel,
+                                id: &res.id,
+                                source: &res.source,
+                            },
+                            index,
+                            now_ms,
+                            lang,
+                        )
+                    })?;
                 }
                 if let Some(open) = self.open.as_mut() {
                     open.sync_events();
@@ -2810,13 +2823,15 @@ impl AppShell {
                 let now_ms = self.clock.now_utc_ms();
                 reply::<rpc_method::MacrosSave>(
                     method,
-                    crate::extensions_m9b::macros_save(
-                        self.fs.as_ref(),
-                        &root,
-                        &p,
-                        self.settings.language,
-                        now_ms,
-                    )?,
+                    with_newest(|| {
+                        crate::extensions_m9b::macros_save(
+                            self.fs.as_ref(),
+                            &root,
+                            &p,
+                            self.settings.language,
+                            now_ms,
+                        )
+                    })?,
                 )
             }
             "macros.delete" => {
@@ -2829,12 +2844,14 @@ impl AppShell {
                     .ok_or_else(RpcError::vault_not_open)?;
                 reply::<rpc_method::MacrosDelete>(
                     method,
-                    crate::extensions_m9b::macros_delete(
-                        self.fs.as_ref(),
-                        &root,
-                        &p,
-                        self.settings.language,
-                    )?,
+                    with_newest(|| {
+                        crate::extensions_m9b::macros_delete(
+                            self.fs.as_ref(),
+                            &root,
+                            &p,
+                            self.settings.language,
+                        )
+                    })?,
                 )
             }
             "macros.expand" => {
@@ -3137,14 +3154,16 @@ impl AppShell {
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 reply::<rpc_method::HabitsToggle>(
                     method,
-                    toggle_habit(
-                        fs.as_ref(),
-                        &mut open.vault,
-                        &open.index,
-                        &p,
-                        today,
-                        language,
-                    )?,
+                    with_newest(|| {
+                        toggle_habit(
+                            fs.as_ref(),
+                            &mut open.vault,
+                            &open.index,
+                            &p,
+                            today,
+                            language,
+                        )
+                    })?,
                 )
             }
             "habits.create" => {
@@ -3154,14 +3173,16 @@ impl AppShell {
                 let language = self.settings.language;
                 let fs = Arc::clone(&self.fs);
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                let result = create_habit(
-                    fs.as_ref(),
-                    &mut open.vault,
-                    &open.index,
-                    &p,
-                    today,
-                    language,
-                )?;
+                let result = with_newest(|| {
+                    create_habit(
+                        fs.as_ref(),
+                        &mut open.vault,
+                        &open.index,
+                        &p,
+                        today,
+                        language,
+                    )
+                })?;
                 if p.write_to_markdown {
                     open.sync_events();
                 }
@@ -3176,24 +3197,29 @@ impl AppShell {
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 reply::<rpc_method::HabitsUpdate>(
                     method,
-                    update_habit(
-                        fs.as_ref(),
-                        &mut open.vault,
-                        &open.index,
-                        &p,
-                        today,
-                        language,
-                    )?,
+                    with_newest(|| {
+                        update_habit(
+                            fs.as_ref(),
+                            &mut open.vault,
+                            &open.index,
+                            &p,
+                            today,
+                            language,
+                        )
+                    })?,
                 )
             }
             "habits.delete" => {
                 let p: HabitsDeleteParams =
                     parse_params::<rpc_method::HabitsDelete>(method, params)?;
+                let language = self.settings.language;
                 let fs = Arc::clone(&self.fs);
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 reply::<rpc_method::HabitsDelete>(
                     method,
-                    delete_habit(fs.as_ref(), &mut open.vault, &open.index, &p)?,
+                    with_newest(|| {
+                        delete_habit(fs.as_ref(), &mut open.vault, &open.index, &p, language)
+                    })?,
                 )
             }
             "habits.log" => {
@@ -3204,14 +3230,16 @@ impl AppShell {
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 reply::<rpc_method::HabitsLog>(
                     method,
-                    log_habit(
-                        fs.as_ref(),
-                        &mut open.vault,
-                        &open.index,
-                        &p,
-                        today,
-                        language,
-                    )?,
+                    with_newest(|| {
+                        log_habit(
+                            fs.as_ref(),
+                            &mut open.vault,
+                            &open.index,
+                            &p,
+                            today,
+                            language,
+                        )
+                    })?,
                 )
             }
             "gym.summary" => {
@@ -8305,14 +8333,16 @@ impl AppShell {
             title = one_line_label(&name, &id);
             params.id = id;
         }
-        let approved = crate::extensions_m9b::extensions_approve_version(
-            self.fs.as_ref(),
-            &root,
-            self.open.as_ref().map(|o| &o.index),
-            &params,
-            lang,
-            now_ms,
-        )?;
+        let approved = with_newest(|| {
+            crate::extensions_m9b::extensions_approve_version(
+                self.fs.as_ref(),
+                &root,
+                self.open.as_ref().map(|o| &o.index),
+                &params,
+                lang,
+                now_ms,
+            )
+        })?;
         if approved.outcome != "ok" || params.enable != Some(true) {
             let rev = self.ext_runtime.bump_revision();
             self.emit(ShellEvent::ExtensionsChanged { revision: rev });
@@ -9194,7 +9224,8 @@ impl AppShell {
             .open
             .as_ref()
             .is_some_and(|o| detect_encrypted_vault(self.fs.as_ref(), &o.vault, &o.index));
-        self.security.lock_status(self.moment(), encrypted_vault)
+        self.security
+            .lock_status(self.moment(), encrypted_vault, self.settings.language)
     }
 
     fn lock_now(&mut self) -> LockLockResult {

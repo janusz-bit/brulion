@@ -2,8 +2,9 @@ import { AlertTriangle, Check, ChevronLeft, ChevronRight, Flame, Minus, Pencil, 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, Chip, EmptyState, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { HabitEntry, HabitLogState, HabitStreakUnit } from '@/rpc';
+import { normalizeRpcError, type HabitEntry, type HabitLogState, type HabitStreakUnit } from '@/rpc';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
+import { ReadAgainButton } from '@/shell/ReadAgainButton';
 import { useAppStore } from '@/store/appStore';
 import { HabitFormModal, type HabitFormPayload } from './HabitFormModal';
 import '@/styles/views/HabitsView.css';
@@ -91,6 +92,8 @@ export function HabitsView() {
   const today = useMemo(() => validTodayIso(storeToday), [storeToday]);
   const extensions = useAppStore((s) => s.extensions);
   const toggleExtension = useAppStore((s) => s.toggleExtension);
+  const fileProblem = useAppStore((s) => s.habitsFileProblem);
+  const loadHabits = useAppStore((s) => s.loadHabits);
   const toggleHabit = useAppStore((s) => s.toggleHabit);
   const createHabit = useAppStore((s) => s.createHabit);
   const updateHabit = useAppStore((s) => s.updateHabit);
@@ -123,6 +126,7 @@ export function HabitsView() {
   const [popoverInput, setPopoverInput] = useState('');
   const [popoverError, setPopoverError] = useState<string | null>(null);
   const valuePopoverRef = useRef<HTMLDivElement | null>(null);
+  const titleRef = useRef<HTMLHeadingElement | null>(null);
 
   useAndroidBackHandler(Boolean(valuePopover), BACK_PRIORITY.POPOVER, () => {
     setValuePopover(null);
@@ -278,6 +282,8 @@ export function HabitsView() {
         return;
       }
       if (event.key === 'n' || event.key === 'N') {
+        // No new habit can be written to a file that cannot be read: the button is not there either.
+        if (fileProblem) return;
         event.preventDefault();
         setEditingHabit(null);
         setFormOpen(true);
@@ -297,7 +303,17 @@ export function HabitsView() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pluginDisabled, formOpen, valuePopover, paletteOpen, switcherOpen, shortcutsOpen, mode, shiftMonth]);
+  }, [
+    pluginDisabled,
+    fileProblem,
+    formOpen,
+    valuePopover,
+    paletteOpen,
+    switcherOpen,
+    shortcutsOpen,
+    mode,
+    shiftMonth,
+  ]);
 
   const stats = useMemo(() => {
     const validHabits = habits.filter((h) => h.scheduleKind !== 'invalid');
@@ -332,6 +348,26 @@ export function HabitsView() {
     return { doneToday, bestStreak, bestStreakUnit, weeklyPct, totalValid: validHabits.length };
   }, [habits]);
 
+  // A change that the file of the habits refused (`store_unreadable`, `store_too_large`,
+  // `store_changed`) says so in the shell's words; the view then shows what is in the file.
+  const sayNotSaved = (err?: unknown) => {
+    const refused = err === undefined ? null : normalizeRpcError(err);
+    pushToast({
+      id: `habit-err-${Date.now()}`,
+      message: refused?.code?.startsWith('store_') ? refused.message : t('habitsSaveFailed'),
+      tone: 'warning',
+    });
+    if (refused) void loadHabits();
+  };
+
+  const tickHabit = async (habitId: string, date?: string) => {
+    try {
+      await toggleHabit(habitId, date);
+    } catch (err) {
+      sayNotSaved(err);
+    }
+  };
+
   const handleOpenCreate = () => {
     setEditingHabit(null);
     setFormOpen(true);
@@ -344,8 +380,6 @@ export function HabitsView() {
 
   const handleSaveHabit = async (payload: HabitFormPayload): Promise<boolean> => {
     try {
-      const notifyError = () =>
-        pushToast({ id: `habit-err-${Date.now()}`, message: t('habitsSaveFailed'), tone: 'warning' });
       if (editingHabit) {
         const updated = await updateHabit({
           habitId: editingHabit.id,
@@ -358,7 +392,7 @@ export function HabitsView() {
           unit: payload.unit,
         });
         if (!updated) {
-          notifyError();
+          sayNotSaved();
           return false;
         }
       } else {
@@ -373,14 +407,14 @@ export function HabitsView() {
           writeToMarkdown: true,
         });
         if (!created) {
-          notifyError();
+          sayNotSaved();
           return false;
         }
       }
       pushToast({ id: `habit-saved-${Date.now()}`, message: t('habitFormSavedToast'), tone: 'success' });
       return true;
-    } catch {
-      pushToast({ id: `habit-err-${Date.now()}`, message: t('habitsSaveFailed'), tone: 'warning' });
+    } catch (err) {
+      sayNotSaved(err);
       return false;
     }
   };
@@ -395,11 +429,11 @@ export function HabitsView() {
           tone: 'neutral',
         });
       } else {
-        pushToast({ id: `habit-err-${Date.now()}`, message: t('habitsSaveFailed'), tone: 'warning' });
+        sayNotSaved();
       }
       return ok;
-    } catch {
-      pushToast({ id: `habit-err-${Date.now()}`, message: t('habitsSaveFailed'), tone: 'warning' });
+    } catch (err) {
+      sayNotSaved(err);
       return false;
     }
   };
@@ -415,10 +449,10 @@ export function HabitsView() {
         value: next,
       });
       if (!res) {
-        pushToast({ id: `habit-err-${Date.now()}`, message: t('habitsSaveFailed'), tone: 'warning' });
+        sayNotSaved();
       }
-    } catch {
-      pushToast({ id: `habit-err-${Date.now()}`, message: t('habitsSaveFailed'), tone: 'warning' });
+    } catch (err) {
+      sayNotSaved(err);
     }
   };
 
@@ -434,10 +468,10 @@ export function HabitsView() {
         value: parsed,
       });
       if (!res) {
-        pushToast({ id: `habit-err-${Date.now()}`, message: t('habitsSaveFailed'), tone: 'warning' });
+        sayNotSaved();
       }
-    } catch {
-      pushToast({ id: `habit-err-${Date.now()}`, message: t('habitsSaveFailed'), tone: 'warning' });
+    } catch (err) {
+      sayNotSaved(err);
     }
   };
 
@@ -452,10 +486,10 @@ export function HabitsView() {
     try {
       const res = await logHabit({ habitId: habit.id, date, state: nextState });
       if (!res) {
-        pushToast({ id: `habit-err-${Date.now()}`, message: t('habitsSaveFailed'), tone: 'warning' });
+        sayNotSaved();
       }
-    } catch {
-      pushToast({ id: `habit-err-${Date.now()}`, message: t('habitsSaveFailed'), tone: 'warning' });
+    } catch (err) {
+      sayNotSaved(err);
     }
   };
 
@@ -480,10 +514,10 @@ export function HabitsView() {
     try {
       const res = await logHabit({ habitId: habit.id, date, state, value });
       if (!res) {
-        pushToast({ id: `habit-err-${Date.now()}`, message: t('habitsSaveFailed'), tone: 'warning' });
+        sayNotSaved();
       }
-    } catch {
-      pushToast({ id: `habit-err-${Date.now()}`, message: t('habitsSaveFailed'), tone: 'warning' });
+    } catch (err) {
+      sayNotSaved(err);
     }
   };
 
@@ -555,16 +589,23 @@ export function HabitsView() {
     <div className="view-container view-container--wide" data-testid="habits-view">
       <header className="view-header">
         <div>
-          <h1 className="view-title">{t('navHabits')}</h1>
+          <h1 ref={titleRef} className="view-title" tabIndex={-1}>
+            {t('navHabits')}
+          </h1>
           <p className="view-subtitle">{t('habitsSubtitle')}</p>
         </div>
         <div className="habits-header-controls">
           <span className="voice-meta view-count-summary">{today}</span>
-          <Chip kind={stats.doneToday === stats.totalValid && stats.totalValid > 0 ? 'done' : 'accent'}>
-            <span className="voice-meta" data-testid="habits-today-summary">
-              {t('habitsCompletedSummary', { done: stats.doneToday, total: stats.totalValid })}
-            </span>
-          </Chip>
+          {/* Of a file that cannot be read nothing is known: no "0 of 0", here and below. */}
+          {fileProblem ? null : (
+            <Chip
+              kind={stats.doneToday === stats.totalValid && stats.totalValid > 0 ? 'done' : 'accent'}
+            >
+              <span className="voice-meta" data-testid="habits-today-summary">
+                {t('habitsCompletedSummary', { done: stats.doneToday, total: stats.totalValid })}
+              </span>
+            </Chip>
+          )}
           {habits.length > 0 ? (
             <SegmentedControl<HabitsMode>
               role="tablist"
@@ -580,42 +621,56 @@ export function HabitsView() {
               ]}
             />
           ) : null}
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            className="habits-add-btn"
-            data-testid="habits-add-btn"
-            icon={<Plus size={15} />}
-            onClick={handleOpenCreate}
-          >
-            {t('habitsAddBtn')}
-          </Button>
+          {fileProblem ? null : (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="habits-add-btn"
+              data-testid="habits-add-btn"
+              icon={<Plus size={15} />}
+              onClick={handleOpenCreate}
+            >
+              {t('habitsAddBtn')}
+            </Button>
+          )}
         </div>
       </header>
 
-      <div className="habits-kpi-strip" data-testid="habits-kpi-strip">
-        <div className="habits-kpi">
-          <span className="habits-kpi__label">{t('habitsStatToday')}</span>
-          <span className="habits-kpi__value voice-meta">
-            {stats.doneToday}/{stats.totalValid}
-          </span>
+      {fileProblem ? null : (
+        <div className="habits-kpi-strip" data-testid="habits-kpi-strip">
+          <div className="habits-kpi">
+            <span className="habits-kpi__label">{t('habitsStatToday')}</span>
+            <span className="habits-kpi__value voice-meta">
+              {stats.doneToday}/{stats.totalValid}
+            </span>
+          </div>
+          <div className="habits-kpi">
+            <span className="habits-kpi__label">{t('habitsStatBestStreak')}</span>
+            <span className="habits-kpi__value voice-meta">
+              {formatStreak(stats.bestStreak, stats.bestStreakUnit)}
+            </span>
+          </div>
+          <div className="habits-kpi">
+            <span className="habits-kpi__label">{t('habitsStatWeeklyAvg')}</span>
+            <span className="habits-kpi__value voice-meta">
+              {stats.weeklyPct === null ? '—' : `${stats.weeklyPct}%`}
+            </span>
+          </div>
         </div>
-        <div className="habits-kpi">
-          <span className="habits-kpi__label">{t('habitsStatBestStreak')}</span>
-          <span className="habits-kpi__value voice-meta">
-            {formatStreak(stats.bestStreak, stats.bestStreakUnit)}
-          </span>
-        </div>
-        <div className="habits-kpi">
-          <span className="habits-kpi__label">{t('habitsStatWeeklyAvg')}</span>
-          <span className="habits-kpi__value voice-meta">
-            {stats.weeklyPct === null ? '—' : `${stats.weeklyPct}%`}
-          </span>
-        </div>
-      </div>
+      )}
 
-      {habits.length === 0 ? (
+      {fileProblem ? (
+        <div className="habits-empty-wrap" role="alert" data-testid="habits-file-problem">
+          <EmptyState message={fileProblem} />
+          <ReadAgainButton
+            read={loadHabits}
+            isUnread={() => useAppStore.getState().habitsFileProblem !== null}
+            focusWhenRead={titleRef}
+            testId="habits-file-retry-btn"
+          />
+        </div>
+      ) : habits.length === 0 ? (
         <div className="habits-empty-wrap" data-testid="habits-empty-state">
           <EmptyState message={t('habitsEmpty')} />
           <Button
@@ -737,7 +792,7 @@ export function HabitsView() {
                         aria-checked={habit.completedToday}
                         aria-label={habit.name}
                         className="task-check-btn"
-                        onClick={() => void toggleHabit(habit.id)}
+                        onClick={() => void tickHabit(habit.id)}
                       >
                         <span
                           className={`task-box ${habit.completedToday ? 'task-box--done' : ''}`.trim()}
@@ -759,7 +814,7 @@ export function HabitsView() {
                           onClick={() =>
                             isNumeric
                               ? openNumericPopover(habit, today)
-                              : void toggleHabit(habit.id)
+                              : void tickHabit(habit.id)
                           }
                         >
                           {habit.name}
@@ -826,7 +881,7 @@ export function HabitsView() {
                               onClick={() =>
                                 isNumeric
                                   ? openNumericPopover(habit, iso)
-                                  : void toggleHabit(habit.id, iso)
+                                  : void tickHabit(habit.id, iso)
                               }
                             />
                           );

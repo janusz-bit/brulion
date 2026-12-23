@@ -195,6 +195,13 @@ export function AppLockModal() {
           </Button>
         </div>
 
+        {lockStatus.fileProblem ? (
+          <div className="lock-form__error" role="alert" data-testid="applock-file-problem">
+            <AlertCircle size={14} aria-hidden="true" />
+            <span>{lockStatus.fileProblem}</span>
+          </div>
+        ) : null}
+
         <form className="applock-form" onSubmit={(e) => void handleSave(e)}>
           {lockStatus.pinConfigured ? (
             <label className="applock-field">

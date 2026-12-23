@@ -52,6 +52,6 @@ You choose when Brulion locks: when it starts, after you leave it (at once, afte
 - reminders say only “Reminder” and the time (**Hide the note's text in notifications**);
 - on Android, the home-screen widgets say “Brulion is locked” (quick add still works) and Brulion's screen is left out of the recent apps' preview; **Hide Brulion's screen** → **Always** also blocks screenshots and screen recording.
 
-After five wrong PINs Brulion makes you wait — 30 seconds, then longer, up to 15 minutes. A forgotten PIN can only be removed by clearing Brulion's settings on that device; your notes are not affected. In the browser only a PIN is available.
+After five wrong PINs Brulion makes you wait — 30 seconds, then longer, up to 15 minutes. A forgotten PIN can only be removed by clearing Brulion's settings on that device; your notes are not affected. If the app lock's file on the device is damaged, Brulion opens without a PIN and tells you to set it again. In the browser only a PIN is available.
 
 See also: [[Sync|Sync]], [[Backups|Backups]], [[File format|File format]].

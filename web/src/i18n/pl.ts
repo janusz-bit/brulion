@@ -2494,6 +2494,7 @@ export const pl = {
   drawingStashDiskChanged: 'Rysunek zmienił się na dysku · Przywróć szkic',
   commonUndo: 'Cofnij',
   commonRetry: 'Spróbuj ponownie',
+  commonFileStillUnread: 'Nadal nie udało się odczytać pliku',
   commonToday: 'Dziś',
   commonCopied: 'Skopiowano',
   commonUnavailableInBuild: 'Niedostępne w tej wersji',
@@ -5596,6 +5597,8 @@ export const pl = {
   extReviewAria: 'Przegląd kodu rozszerzenia',
   extReviewNew: 'Nowy kod — jeszcze nigdy nie działał na tym urządzeniu.',
   extReviewModified: 'Zmienione od Twojej ostatniej zgody',
+  extReviewModifiedWhole:
+    'Zmienione od Twojej ostatniej zgody. Zatwierdzony kod nie jest już zapisany, więc widać cały kod.',
   extReviewReplaces: 'Zastępuje wbudowane rozszerzenie „{name}”.',
   extReviewStale: 'Kod zmienił się, gdy go czytałeś',
   extReviewShowNew: 'Pokaż nową wersję',

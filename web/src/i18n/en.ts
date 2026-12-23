@@ -2466,6 +2466,7 @@ export const en: TranslationDict = {
   drawingStashDiskChanged: 'The drawing changed on disk · Restore draft',
   commonUndo: 'Undo',
   commonRetry: 'Try again',
+  commonFileStillUnread: 'Still could not read the file',
   commonToday: 'Today',
   commonCopied: 'Copied',
   commonUnavailableInBuild: 'Not available in this version',
@@ -5566,6 +5567,8 @@ export const en: TranslationDict = {
   extReviewAria: 'Review the extension’s code',
   extReviewNew: 'New code — it has never run on this device.',
   extReviewModified: 'Changed since you approved it',
+  extReviewModifiedWhole:
+    'Changed since you approved it. The code you approved is no longer stored, so all of the code is shown.',
   extReviewReplaces: 'Replaces the built-in extension “{name}”.',
   extReviewStale: 'Code changed while you were reading',
   extReviewShowNew: 'Show new version',

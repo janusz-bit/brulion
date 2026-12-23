@@ -7,7 +7,6 @@
 #![forbid(unsafe_code)]
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::Write;
 
 use brulion_dates::iso_date;
 use brulion_extensions::builtin::{builtin_extension, builtin_extensions};
@@ -35,44 +34,24 @@ use crate::protocol::{
     MacrosExpandResult, MacrosListResult, MacrosSaveParams, MacrosSaveResult, RpcError, UiLanguage,
     UserMacroEntry,
 };
+use crate::store_file::{
+    Kept, StoreFile, Stored, UnreadStore, read_store, understand_store, write_store, written,
+};
 
-const MACROS_FILE_PATH: &str = ".brulion/macros.json";
-const EXT_APPROVALS_PATH: &str = ".brulion/ext-approvals.json";
+const MACROS_FILE: StoreFile = StoreFile {
+    rel: ".brulion/macros.json",
+    limit: 2 * 1024 * 1024,
+};
+const EXT_APPROVALS_FILE: StoreFile = StoreFile {
+    rel: ".brulion/ext-approvals.json",
+    limit: 2 * 1024 * 1024,
+};
 const EXTENSIONS_OVERRIDE_DIR: &str = ".brulion/extensions";
 
-// ---- VaultFs JSON helpers ----------------------------------------------------------------------
-
-fn read_vault_json<T: for<'de> Deserialize<'de>>(
-    fs: &dyn VaultFs,
-    vault_root: &str,
-    rel: &str,
-) -> Option<T> {
-    let full = format!("{}/{}", vault_root.trim_end_matches('/'), rel);
-    let bytes = fs.read(&full, 2 * 1024 * 1024).ok().flatten()?;
-    serde_json::from_slice(&bytes).ok()
-}
-
-fn write_vault_json<T: Serialize>(
-    fs: &dyn VaultFs,
-    vault_root: &str,
-    rel: &str,
-    val: &T,
-) -> Result<(), RpcError> {
-    let root = vault_root.trim_end_matches('/');
-    let full = format!("{root}/{rel}");
-    if let Some((parent, _)) = full.rsplit_once('/') {
-        let _ = fs.create_dir_all(parent);
-    }
-    let bytes = serde_json::to_vec_pretty(val)
-        .map_err(|e| RpcError::new("serialize_error", e.to_string()))?;
-    let mut writer = fs
-        .create_truncate(&full)
-        .map_err(|e| RpcError::new("io_error", format!("Cannot write {rel}: {e}")))?;
-    writer
-        .write_all(&bytes)
-        .map_err(|e| RpcError::new("io_error", format!("Cannot write {rel}: {e}")))?;
-    Ok(())
-}
+/// How many bytes of approved code are kept, each version once. The code is there to be compared
+/// with the next version alone: what approves is its hash, and those must all have room in the
+/// file.
+const MAX_APPROVED_SOURCES: usize = 1024 * 1024;
 
 /// Cryptographic SHA-256 hex digest for approval version tracking (pure Rust, WASM-safe).
 pub fn source_fingerprint(source: &str) -> String {
@@ -138,22 +117,33 @@ pub(crate) fn resolve_companion_wasm_bytes(
     }
 }
 
+/// The source of an extension as it was saved here: its path in the notebook, id and text.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SavedSource<'a> {
+    pub rel_path: &'a str,
+    pub id: &'a str,
+    pub source: &'a str,
+}
+
 /// Records an explicit approval snapshot on this device (used after local `extensions.saveSource`),
 /// hashing both the source text and any referenced companion `.wasm` binary identically to
 /// [`is_extension_approved`].
 pub(crate) fn record_device_approval(
     fs: &dyn VaultFs,
     vault_root: &str,
-    rel_path: &str,
-    id: &str,
-    source: &str,
+    saved: SavedSource<'_>,
     index: Option<&VaultIndex>,
     now_ms: i64,
+    lang: UiLanguage,
 ) -> Result<(), RpcError> {
+    let SavedSource {
+        rel_path,
+        id,
+        source,
+    } = saved;
     let companion_bytes = resolve_companion_wasm_bytes(fs, vault_root, rel_path, source, index);
     let digest = approval_fingerprint_bytes(source, companion_bytes.as_deref());
-    let mut file = read_vault_json::<PersistedApprovalsFile>(fs, vault_root, EXT_APPROVALS_PATH)
-        .unwrap_or_default();
+    let mut file = load_approvals(fs, vault_root).map_err(|e| e.refusal(lang))?;
     let snap = ApprovedSnapshot {
         hash: digest,
         source: source.to_owned(),
@@ -162,7 +152,7 @@ pub(crate) fn record_device_approval(
     };
     file.approvals.insert(rel_path.to_owned(), snap.clone());
     file.approvals.insert(id.to_owned(), snap);
-    write_vault_json(fs, vault_root, EXT_APPROVALS_PATH, &file)
+    save_approvals(fs, vault_root, file, lang)
 }
 
 fn normalize_macro_slug(raw: &str) -> String {
@@ -186,11 +176,54 @@ fn normalize_macro_slug(raw: &str) -> String {
 
 // ---- 1. User Macros (`macros.*`) ---------------------------------------------------------------
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PersistedMacrosFile {
-    #[serde(default)]
-    macros: Vec<UserMacroEntry>,
+/// `.brulion/macros.json`: the user's macros, and what of it this version could not read.
+#[derive(Debug, Clone, Default)]
+struct MacrosStore {
+    macros: Vec<Stored<UserMacroEntry>>,
+    kept: Kept,
+}
+
+/// The file as it is written, with a macro as `M`.
+#[derive(Debug, Serialize, Deserialize)]
+struct MacrosFileJson<M> {
+    #[serde(default = "Vec::new")]
+    macros: Vec<M>,
+}
+
+/// The user's macros; an empty store only when there is no such file.
+fn load_macros(fs: &dyn VaultFs, vault_root: &str) -> Result<MacrosStore, UnreadStore> {
+    let read = read_store(fs, vault_root, MACROS_FILE)?;
+    let mut store = MacrosStore::default();
+    store.kept.mark = read.mark;
+    let Some(json) = read.json else {
+        return Ok(store);
+    };
+    let (file, unread): (MacrosFileJson<JsonValue>, _) =
+        understand_store(MACROS_FILE, &json, &["macros"])?;
+    store.kept.file = unread;
+    store.macros = store
+        .kept
+        .read_list(file.macros, &["id", "name", "trigger", "body"]);
+    Ok(store)
+}
+
+fn save_macros(
+    fs: &dyn VaultFs,
+    vault_root: &str,
+    store: &MacrosStore,
+    lang: UiLanguage,
+) -> Result<(), RpcError> {
+    let file = MacrosFileJson {
+        macros: store.kept.write_list(&store.macros),
+    };
+    write_store(
+        fs,
+        vault_root,
+        MACROS_FILE,
+        store.kept.mark.as_ref(),
+        &written(&file, &store.kept.file),
+        lang,
+    )
 }
 
 fn builtin_user_macros(lang: UiLanguage) -> Vec<UserMacroEntry> {
@@ -312,15 +345,26 @@ fn builtin_user_macros(lang: UiLanguage) -> Vec<UserMacroEntry> {
     }
 }
 
-pub fn load_all_macros(
+/// The notebook's macros with the built-in ones; the built-in ones alone, and why, when its file
+/// cannot be read.
+fn load_all_macros(
     fs: &dyn VaultFs,
     vault_root: Option<&str>,
     lang: UiLanguage,
+) -> (Vec<UserMacroEntry>, Option<UnreadStore>) {
+    let (custom, unread) = match vault_root.map(|root| load_macros(fs, root)) {
+        Some(Ok(store)) => (store.macros, None),
+        Some(Err(unread)) => (Vec::new(), Some(unread)),
+        None => (Vec::new(), None),
+    };
+    (with_builtin_macros(custom, lang), unread)
+}
+
+fn with_builtin_macros(
+    custom: Vec<Stored<UserMacroEntry>>,
+    lang: UiLanguage,
 ) -> Vec<UserMacroEntry> {
-    let mut custom = vault_root
-        .and_then(|root| read_vault_json::<PersistedMacrosFile>(fs, root, MACROS_FILE_PATH))
-        .map(|f| f.macros)
-        .unwrap_or_default();
+    let mut custom: Vec<UserMacroEntry> = custom.into_iter().map(Stored::into_entry).collect();
     let custom_triggers: HashSet<String> = custom.iter().map(|m| m.trigger.clone()).collect();
     for preset in builtin_user_macros(lang) {
         if !custom_triggers.contains(&preset.trigger) {
@@ -335,8 +379,10 @@ pub fn macros_list(
     vault_root: Option<&str>,
     lang: UiLanguage,
 ) -> MacrosListResult {
+    let (macros, unread) = load_all_macros(fs, vault_root, lang);
     MacrosListResult {
-        macros: load_all_macros(fs, vault_root, lang),
+        macros,
+        file_problem: unread.map(|e| e.message(lang)),
     }
 }
 
@@ -362,8 +408,7 @@ pub fn macros_save(
         return Err(RpcError::invalid_params("Macro template body is required"));
     }
 
-    let mut file = read_vault_json::<PersistedMacrosFile>(fs, vault_root, MACROS_FILE_PATH)
-        .unwrap_or_default();
+    let mut file = load_macros(fs, vault_root).map_err(|e| e.refusal(lang))?;
     let existing_idx = params
         .id
         .as_deref()
@@ -385,14 +430,14 @@ pub fn macros_save(
     };
 
     if let Some(idx) = existing_idx {
-        file.macros[idx] = entry.clone();
+        *file.macros[idx] = entry.clone();
     } else {
-        file.macros.insert(0, entry.clone());
+        file.macros.insert(0, entry.clone().into());
     }
-    write_vault_json(fs, vault_root, MACROS_FILE_PATH, &file)?;
+    save_macros(fs, vault_root, &file, lang)?;
     Ok(MacrosSaveResult {
         entry,
-        macros: load_all_macros(fs, Some(vault_root), lang),
+        macros: with_builtin_macros(file.macros, lang),
     })
 }
 
@@ -402,19 +447,18 @@ pub fn macros_delete(
     params: &MacrosDeleteParams,
     lang: UiLanguage,
 ) -> Result<MacrosDeleteResult, RpcError> {
-    let mut file = read_vault_json::<PersistedMacrosFile>(fs, vault_root, MACROS_FILE_PATH)
-        .unwrap_or_default();
+    let mut file = load_macros(fs, vault_root).map_err(|e| e.refusal(lang))?;
     let before = file.macros.len();
     file.macros
         .retain(|m| m.id != params.id && m.trigger != params.id);
     let deleted = file.macros.len() != before;
     if deleted {
-        write_vault_json(fs, vault_root, MACROS_FILE_PATH, &file)?;
+        save_macros(fs, vault_root, &file, lang)?;
     }
     Ok(MacrosDeleteResult {
         deleted,
         id: params.id.clone(),
-        macros: load_all_macros(fs, Some(vault_root), lang),
+        macros: with_builtin_macros(file.macros, lang),
     })
 }
 
@@ -557,7 +601,7 @@ pub fn macros_expand(
     let args_str = split.next().unwrap_or("").trim();
     let slug = normalize_macro_slug(head);
 
-    let all = load_all_macros(fs, vault_root, lang);
+    let (all, unread) = load_all_macros(fs, vault_root, lang);
     if let Some(found) = all
         .iter()
         .find(|m| m.trigger == slug || m.name.eq_ignore_ascii_case(head))
@@ -584,7 +628,11 @@ pub fn macros_expand(
         extension_title: None,
         extension_path: None,
         built_in: false,
-        message: Some(format!("Unknown macro '{head}'")),
+        // The macro may well be in the file.
+        message: Some(unread.map_or_else(
+            || format!("Unknown macro '{head}'"),
+            |unread| unread.message(lang),
+        )),
     }
 }
 
@@ -632,6 +680,8 @@ fn eval_builtin_extension_macro(
 #[serde(rename_all = "camelCase")]
 struct ApprovedSnapshot {
     hash: String,
+    /// The approved code, empty when it had no room ([`MAX_APPROVED_SOURCES`]) or when another
+    /// approval of the same version has it ([`ApprovalsStore::approved_code`]).
     source: String,
     #[serde(default)]
     permissions: Vec<String>,
@@ -639,11 +689,95 @@ struct ApprovedSnapshot {
     approved_at_ms: i64,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PersistedApprovalsFile {
-    #[serde(default)]
+/// `.brulion/ext-approvals.json`: the approved versions, by the extension's path and by its id,
+/// and what of the file this version could not read.
+#[derive(Debug, Clone, Default)]
+struct ApprovalsStore {
     approvals: BTreeMap<String, ApprovedSnapshot>,
+    kept: Kept,
+}
+
+impl ApprovalsStore {
+    /// The code of an approved version, when it is still in the file: an approval is stored by the
+    /// extension's path and by its id, the code by one of the two.
+    fn approved_code<'a>(&'a self, approved: &'a ApprovedSnapshot) -> Option<&'a str> {
+        std::iter::once(approved)
+            .chain(self.approvals.values())
+            .find(|snap| snap.hash == approved.hash && !snap.source.is_empty())
+            .map(|snap| snap.source.as_str())
+    }
+}
+
+/// The file as it is written, with an approval as `S`.
+#[derive(Debug, Serialize, Deserialize)]
+struct ApprovalsFileJson<S> {
+    #[serde(default = "BTreeMap::new")]
+    approvals: BTreeMap<String, S>,
+}
+
+/// The approvals of this device; an empty store only when there is no such file.
+fn load_approvals(fs: &dyn VaultFs, vault_root: &str) -> Result<ApprovalsStore, UnreadStore> {
+    let read = read_store(fs, vault_root, EXT_APPROVALS_FILE)?;
+    let mut store = ApprovalsStore::default();
+    store.kept.mark = read.mark;
+    let Some(json) = read.json else {
+        return Ok(store);
+    };
+    let (file, unread): (ApprovalsFileJson<JsonValue>, _) =
+        understand_store(EXT_APPROVALS_FILE, &json, &["approvals"])?;
+    store.kept.file = unread;
+    store.approvals = store.kept.read_map(file.approvals, &["hash", "source"]);
+    Ok(store)
+}
+
+fn save_approvals(
+    fs: &dyn VaultFs,
+    vault_root: &str,
+    mut store: ApprovalsStore,
+    lang: UiLanguage,
+) -> Result<(), RpcError> {
+    drop_sources_without_room(&mut store.approvals);
+    let file = ApprovalsFileJson {
+        approvals: store.kept.write_map(&store.approvals),
+    };
+    write_store(
+        fs,
+        vault_root,
+        EXT_APPROVALS_FILE,
+        store.kept.mark.as_ref(),
+        &written(&file, &store.kept.file),
+        lang,
+    )
+}
+
+/// Leaves the approvals the code that fits in [`MAX_APPROVED_SOURCES`], each version once and the
+/// newest ones first.
+fn drop_sources_without_room(approvals: &mut BTreeMap<String, ApprovedSnapshot>) {
+    let mut newest: Vec<_> = approvals
+        .values_mut()
+        .filter(|snap| !snap.source.is_empty())
+        .collect();
+    newest.sort_by_key(|snap| std::cmp::Reverse(snap.approved_at_ms));
+    let mut room = MAX_APPROVED_SOURCES;
+    let mut stored = std::collections::BTreeSet::new();
+    for snap in newest {
+        let left = room.checked_sub(snap.source.len());
+        match left {
+            Some(left) if stored.insert(snap.hash.clone()) => room = left,
+            _ => snap.source.clear(),
+        }
+    }
+}
+
+/// Whether an approval can be written down; asked before the change that needs one.
+pub(crate) fn approvals_can_be_written(
+    fs: &dyn VaultFs,
+    vault_root: &str,
+    lang: UiLanguage,
+) -> Result<(), RpcError> {
+    load_approvals(fs, vault_root)
+        .map(|_| ())
+        .map_err(|e| e.refusal(lang))
 }
 
 fn find_extension_note_path(index: Option<&VaultIndex>, id: &str) -> Option<String> {
@@ -1148,8 +1282,10 @@ pub(crate) fn is_extension_approved(
     let src = String::from_utf8_lossy(&bytes);
     let companion_bytes = resolve_companion_wasm_bytes(fs, vault_root, rel, &src, index);
     let current_hash = approval_fingerprint_bytes(&src, companion_bytes.as_deref());
-    let file = read_vault_json::<PersistedApprovalsFile>(fs, vault_root, EXT_APPROVALS_PATH)
-        .unwrap_or_default();
+    // Without the file nothing is known to be approved.
+    let Ok(file) = load_approvals(fs, vault_root) else {
+        return false;
+    };
     let candidates = [
         rel.to_string(),
         format!("wasm:{rel}"),
@@ -1196,21 +1332,35 @@ pub fn extensions_approval_review(
     });
     let current_hash = approval_fingerprint_bytes(&current_src, companion_bytes.as_deref());
     let current_perms = parse_declared_permissions(&current_src);
-    let approvals = vault_root
-        .and_then(|root| read_vault_json::<PersistedApprovalsFile>(fs, root, EXT_APPROVALS_PATH))
-        .unwrap_or_default();
+    let approvals = match vault_root {
+        Some(root) => load_approvals(fs, root).map_err(|e| e.refusal(lang))?,
+        None => ApprovalsStore::default(),
+    };
     let prev = approvals
         .approvals
         .get(&resolved_path)
         .or_else(|| approvals.approvals.get(&resolved_id));
 
+    let mut approved_code_gone = false;
     let (base_src, before, prev_perms, approved) = match prev {
-        Some(snap) => (
-            snap.source.as_str(),
+        Some(snap) if snap.hash == current_hash => (
+            current_src.as_str(),
             true,
             snap.permissions.as_slice(),
-            snap.hash == current_hash,
+            true,
         ),
+        // Without the code that was approved there is nothing to compare with: all of it is shown,
+        // and that it was approved before is said.
+        Some(snap) => {
+            let code = approvals.approved_code(snap);
+            approved_code_gone = code.is_none();
+            (
+                code.unwrap_or_default(),
+                code.is_some(),
+                snap.permissions.as_slice(),
+                false,
+            )
+        }
         None if !builtin_src.is_empty() && builtin_src != current_src => {
             (builtin_src.as_str(), true, &[][..], false)
         }
@@ -1230,6 +1380,7 @@ pub fn extensions_approval_review(
         title: title.clone(),
         hash: current_hash,
         before,
+        approved_code_gone,
         builtin: if !builtin_src.is_empty() && builtin_src != current_src {
             title
         } else {
@@ -1295,8 +1446,7 @@ pub fn extensions_approve_version(
         });
     }
 
-    let mut file = read_vault_json::<PersistedApprovalsFile>(fs, vault_root, EXT_APPROVALS_PATH)
-        .unwrap_or_default();
+    let mut file = load_approvals(fs, vault_root).map_err(|e| e.refusal(lang))?;
     let snap = ApprovedSnapshot {
         hash: live_hash.clone(),
         source: current_src.clone(),
@@ -1305,7 +1455,7 @@ pub fn extensions_approve_version(
     };
     file.approvals.insert(resolved_path, snap.clone());
     file.approvals.insert(resolved_id, snap);
-    write_vault_json(fs, vault_root, EXT_APPROVALS_PATH, &file)?;
+    save_approvals(fs, vault_root, file, lang)?;
 
     let message = match lang {
         UiLanguage::Pl => format!("Zatwierdzono „{title}” na tym urządzeniu."),
@@ -2726,7 +2876,8 @@ fn eval_sandbox_expr(
         return serde_json::to_string_pretty(&tasks).unwrap_or_else(|_| "[]".into());
     }
     if e == "brulion.macros()" {
-        let names: Vec<String> = load_all_macros(fs, vault_root, lang)
+        let (macros, _) = load_all_macros(fs, vault_root, lang);
+        let names: Vec<String> = macros
             .into_iter()
             .map(|m| format!("{{{{{}}}}}", m.trigger))
             .collect();
@@ -3403,11 +3554,14 @@ mod tests {
         record_device_approval(
             &fs,
             "/vault",
-            "Plugins/Companion.md",
-            "wasm:Plugins/Companion.md",
-            &note_md,
+            SavedSource {
+                rel_path: "Plugins/Companion.md",
+                id: "wasm:Plugins/Companion.md",
+                source: &note_md,
+            },
             None,
             1_797_156_000_000,
+            UiLanguage::En,
         )
         .expect("record device approval");
 

@@ -2469,6 +2469,7 @@ export const de: TranslationDict = {
   drawingStashDiskChanged: 'Die Zeichnung wurde auf der Festplatte geändert · Entwurf wiederherstellen',
   commonUndo: 'Rückgängig',
   commonRetry: 'Erneut versuchen',
+  commonFileStillUnread: 'Datei konnte weiterhin nicht gelesen werden',
   commonToday: 'Heute',
   commonCopied: 'Kopiert',
   commonUnavailableInBuild: 'In dieser Version nicht verfügbar',
@@ -5577,6 +5578,8 @@ export const de: TranslationDict = {
   extReviewAria: 'Code der Erweiterung prüfen',
   extReviewNew: 'Neuer Code — er lief auf diesem Gerät noch nie.',
   extReviewModified: 'Seit deiner Freigabe geändert',
+  extReviewModifiedWhole:
+    'Seit deiner Freigabe geändert. Der freigegebene Code ist nicht mehr gespeichert, deshalb siehst du den ganzen Code.',
   extReviewReplaces: 'Ersetzt die eingebaute Erweiterung „{name}“.',
   extReviewStale: 'Der Code hat sich beim Lesen geändert',
   extReviewShowNew: 'Neue Version anzeigen',

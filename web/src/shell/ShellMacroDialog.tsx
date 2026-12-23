@@ -15,6 +15,7 @@ import { useI18n } from '@/i18n/useI18n';
 import type { UserMacroEntry } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { InlineConfirm } from '@/views/SettingsM7Primitives';
+import { ReadAgainButton } from './ReadAgainButton';
 import { DiscardConfirm, useDiscardConfirm } from './useDiscardConfirm';
 
 const TEMPLATE_VARS: Array<{ token: string; key: 'date' | 'time' | 'title' | 'arg1' | 'args' | 'selection' }> = [
@@ -76,6 +77,8 @@ export function ShellMacroDialog({
   const dialog = useAppStore((s) => s.macroDialog);
   const closeMacroDialog = useAppStore((s) => s.closeMacroDialog);
   const userMacros = useAppStore((s) => s.userMacros);
+  const macrosFileProblem = useAppStore((s) => s.macrosFileProblem);
+  const loadUserMacros = useAppStore((s) => s.loadUserMacros);
   const saveUserMacro = useAppStore((s) => s.saveUserMacro);
   const deleteUserMacro = useAppStore((s) => s.deleteUserMacro);
   const activePage = useAppStore((s) => s.activePage);
@@ -85,7 +88,7 @@ export function ShellMacroDialog({
   const pushToast = useAppStore((s) => s.pushToast);
 
   const [query, setQuery] = useState('');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selected, setSelected] = useState<UserMacroEntry | null>(null);
   const [creatingNew, setCreatingNew] = useState(false);
   const [mobilePane, setMobilePane] = useState<'list' | 'editor'>('list');
   const [name, setName] = useState('');
@@ -96,6 +99,7 @@ export function ShellMacroDialog({
 
   const templateRef = useRef<HTMLTextAreaElement | null>(null);
   const cancelActionRef = useRef<HTMLButtonElement | null>(null);
+  const titleRef = useRef<HTMLHeadingElement | null>(null);
 
   const isManage = dialog?.mode === 'manage';
   const isExt = dialog?.mode === 'extension';
@@ -111,14 +115,14 @@ export function ShellMacroDialog({
         ? current.find((m) => m.id === dialog.initialMacroId || m.trigger === dialog.initialMacroId)
         : null) ?? current[0] ?? null;
     if (initial) {
-      setSelectedId(initial.id);
+      setSelected(initial);
       setCreatingNew(false);
       setName(initial.name);
       setDescription(initial.description);
       setBody(initial.body);
       setMobilePane(dialog.initialMacroId ? 'editor' : 'list');
     } else {
-      setSelectedId(null);
+      setSelected(null);
       setCreatingNew(false);
       setName('');
       setDescription('');
@@ -147,9 +151,11 @@ export function ShellMacroDialog({
   const customMacros = useMemo(() => filtered.filter((m) => !m.builtIn), [filtered]);
   const builtInMacros = useMemo(() => filtered.filter((m) => m.builtIn), [filtered]);
 
+  // The one that is open stays as it was last read, with what was typed into it, when a list read
+  // meanwhile does not have it: of a damaged file only the built-in macros are listed.
   const selectedMacro: UserMacroEntry | null = useMemo(
-    () => (creatingNew ? null : userMacros.find((m) => m.id === selectedId) ?? null),
-    [creatingNew, selectedId, userMacros],
+    () => (creatingNew ? null : (userMacros.find((m) => m.id === selected?.id) ?? selected)),
+    [creatingNew, selected, userMacros],
   );
 
   // A built-in macro cannot be edited, so its fields are the macro itself: they follow the list
@@ -192,7 +198,7 @@ export function ShellMacroDialog({
   });
 
   const selectMacro = (m: UserMacroEntry) => {
-    setSelectedId(m.id);
+    setSelected(m);
     setCreatingNew(false);
     setName(m.name);
     setDescription(m.description);
@@ -203,7 +209,7 @@ export function ShellMacroDialog({
   };
 
   const startNew = (seed?: { name: string; description: string; body: string }) => {
-    setSelectedId(null);
+    setSelected(null);
     setCreatingNew(true);
     setName(seed?.name ?? '');
     setDescription(seed?.description ?? '');
@@ -243,7 +249,7 @@ export function ShellMacroDialog({
         body,
       });
       if (saved) {
-        setSelectedId(saved.id);
+        setSelected(saved);
         setCreatingNew(false);
         pushToast({ id: `macro-save-${Date.now()}`, message: t('userMacroSaved'), tone: 'success' });
       }
@@ -253,6 +259,8 @@ export function ShellMacroDialog({
         message: err instanceof Error ? err.message : String(err),
         tone: 'danger',
       });
+      // The refusal may be about the file: the window then says so for longer than the toast.
+      void loadUserMacros();
     } finally {
       setSaving(false);
     }
@@ -261,19 +269,19 @@ export function ShellMacroDialog({
   const handleDelete = async () => {
     if (!selectedMacro || selectedMacro.builtIn) return;
     try {
-      const ok = await deleteUserMacro(selectedMacro.id);
-      if (ok) {
-        setConfirmDelete(false);
-        setSelectedId(null);
-        setCreatingNew(false);
-        setMobilePane('list');
-      }
+      // (One that is open here and was deleted on another device meanwhile is gone as well.)
+      await deleteUserMacro(selectedMacro.id);
+      setConfirmDelete(false);
+      setSelected(null);
+      setCreatingNew(false);
+      setMobilePane('list');
     } catch (err) {
       pushToast({
         id: `macro-delete-err-${Date.now()}`,
         message: err instanceof Error ? err.message : String(err),
         tone: 'danger',
       });
+      void loadUserMacros();
     }
   };
 
@@ -490,7 +498,9 @@ export function ShellMacroDialog({
                 <span>{t('userMacroBack')}</span>
               </Button>
             ) : null}
-            <h2 className="b-modal-title">{t('userMacroDialogTitle')}</h2>
+            <h2 ref={titleRef} className="b-modal-title" tabIndex={-1}>
+              {t('userMacroDialogTitle')}
+            </h2>
           </div>
           <Button
             variant="icon"
@@ -501,6 +511,19 @@ export function ShellMacroDialog({
             <X size={16} />
           </Button>
         </div>
+
+        {/* Above both panes: a phone shows one of them at a time. */}
+        {macrosFileProblem ? (
+          <div className="sp-inline-error m9b-macros__problem" role="alert" data-testid="macro-file-problem">
+            <span>{macrosFileProblem}</span>
+            <ReadAgainButton
+              read={loadUserMacros}
+              isUnread={() => useAppStore.getState().macrosFileProblem !== null}
+              focusWhenRead={titleRef}
+              testId="macro-file-retry-btn"
+            />
+          </div>
+        ) : null}
 
         <div className="m9b-macros__body">
           <div className="m9b-macros__side">
@@ -537,7 +560,7 @@ export function ShellMacroDialog({
                       key={m.id}
                       type="button"
                       role="option"
-                      aria-selected={!creatingNew && selectedId === m.id}
+                      aria-selected={!creatingNew && selected?.id === m.id}
                       className="m9b-macro-item"
                       onClick={() => selectMacro(m)}
                       data-testid={`macro-item-${m.id}`}
@@ -556,7 +579,7 @@ export function ShellMacroDialog({
                       key={m.id}
                       type="button"
                       role="option"
-                      aria-selected={!creatingNew && selectedId === m.id}
+                      aria-selected={!creatingNew && selected?.id === m.id}
                       className="m9b-macro-item"
                       onClick={() => selectMacro(m)}
                       data-testid={`macro-item-${m.id}`}
@@ -576,15 +599,18 @@ export function ShellMacroDialog({
 
           <div className="m9b-macros__editor">
             {!creatingNew && !selectedMacro ? (
-              <EmptyState
-                message={t('userMacroEmpty')}
-                action={
-                  <Button variant="secondary" size="sm" onClick={() => startNew()}>
-                    <Plus size={14} />
-                    <span>{t('userMacroNew')}</span>
-                  </Button>
-                }
-              />
+              // Of a file that cannot be read nobody knows whether it has macros.
+              macrosFileProblem ? null : (
+                <EmptyState
+                  message={t('userMacroEmpty')}
+                  action={
+                    <Button variant="secondary" size="sm" onClick={() => startNew()}>
+                      <Plus size={14} />
+                      <span>{t('userMacroNew')}</span>
+                    </Button>
+                  }
+                />
+              )
             ) : (
               <>
                 {isReadOnly ? <p className="sp-hint">{t('userMacroReadOnly')}</p> : null}

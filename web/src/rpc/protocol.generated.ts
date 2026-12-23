@@ -1762,6 +1762,12 @@ export interface ExtensionApprovalReviewParams {
 export interface ExtensionApprovalReviewResult {
   added: number;
   approved: boolean;
+  /**
+   * An earlier version was approved, but its code had no room in the store: `before` is false
+   * and all of the code is in `diff_lines`.
+   */
+  approvedCodeGone?: boolean;
+  /** There is an earlier version to compare with: the approved one, or the built-in it replaces. */
   before: boolean;
   builtin: string;
   diffLines: ExtensionDiffLineDto[];
@@ -2747,6 +2753,11 @@ export interface HabitsLogParams {
 }
 
 export interface HabitsSummaryResult {
+  /**
+   * Why `.brulion/habits.json` could not be read, in the user's words; `habits` is empty then
+   * and every change is refused.
+   */
+  fileProblem?: string;
   habits: HabitEntry[];
   today: string;
 }
@@ -3069,6 +3080,12 @@ export interface LockStatus {
   encryptedNotesOpen: boolean;
   encryptedVault: boolean;
   failedAttempts: number;
+  /**
+   * Why the notebook is open without a PIN although it may have one, in the user's words: this
+   * device's `applock.json` is there and cannot be read. Gone with a new PIN, or once the file
+   * can be read; until then only `lock.configure` with a new PIN writes over it.
+   */
+  fileProblem?: string;
   hint?: string;
   idleTimeoutMinutes: number;
   keyringCount: number;
@@ -3125,6 +3142,11 @@ export interface MacrosExpandResult {
 }
 
 export interface MacrosListResult {
+  /**
+   * Why `.brulion/macros.json` could not be read, in the user's words; `macros` holds the
+   * built-in ones only then and every change is refused.
+   */
+  fileProblem?: string;
   macros: UserMacroEntry[];
 }
 
