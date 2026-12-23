@@ -216,6 +216,30 @@
   border-radius: var(--brulion-radius-lg);
   background: var(--brulion-bg-well);
   border: 1px solid var(--brulion-border-subtle);
+  /* Beside the list the card keeps within the window too: in a low one (a phone on its side, a
+     short window) its buttons would be out of reach. What is left out is what the shell takes above
+     and below the list: the bars, the phone's pill, the system's insets and the keyboard. */
+  --task-card-bars: 7rem;
+  --task-card-below: calc(
+    var(--mobile-pill-clearance, 0px) +
+      max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom, 0px))
+  );
+  max-height: calc(
+    100vh - max(env(safe-area-inset-top, 0px), var(--brulion-safe-top, 0px)) -
+      var(--task-card-below) - var(--brulion-ime-bottom, 0px) - var(--task-card-bars)
+  );
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* On its side a phone has a lower app bar and no height to give away. */
+:root[data-landscape-phone='true'] .task-detail-card {
+  --task-card-bars: 4.5rem;
+}
+
+/* The keyboard hides the pill and lies over the system's bar. */
+:root.mobile-keyboard-open .task-detail-card {
+  --task-card-below: 0px;
 }
 
 .task-detail-card__head {
@@ -276,15 +300,80 @@
   border-top: 1px solid var(--brulion-border-subtle);
 }
 
-/* Narrower than 760 px the list would get less than ~430 px beside the 310 px card: the card goes
-   below the list, as one column. */
+/* Narrower than 760 px the list would get less than ~430 px beside the 310 px card, so the two do
+   not share a row. The card does not go below the list either (thousands of pixels down, where a
+   click on a row would seem to do nothing): it docks to the bottom edge of the window, over the end
+   of the list, as the phone's sheets do, and scrolls inside itself when it is taller than its
+   share of the window. The rows keep their place and their width. The workspace stops being a
+   grid here: a sticky element stays within its grid area, which is only the card's own row. */
 @container tasks-workspace (max-width: 759.98px) {
   .tasks-workspace--with-detail {
-    grid-template-columns: minmax(0, 1fr);
+    display: block;
   }
   .task-detail-card {
-    position: static;
+    position: sticky;
+    top: auto;
+    /* The pill's clearance leaves the system's inset out. */
+    bottom: calc(
+      var(--mobile-pill-clearance, 0px) +
+        max(env(safe-area-inset-bottom, 0px), var(--brulion-safe-bottom, 0px)) + var(--brulion-space-2)
+    );
+    z-index: var(--brulion-z-sticky);
+    margin-top: var(--brulion-space-3);
+    max-height: min(calc((100vh - var(--brulion-ime-bottom, 0px)) * 0.46), 26rem);
+    background: var(--brulion-bg-elevated);
+    box-shadow: var(--brulion-shadow-float);
   }
+  /* The keyboard hides the pill, and the app's shell already ends above the keyboard. */
+  :root.mobile-keyboard-open .task-detail-card {
+    bottom: var(--brulion-space-2);
+  }
+}
+
+/* In a card that scrolls, a date popover opens in the flow, not under what is cut off. */
+.task-detail-card .task-date-popover {
+  position: static;
+  flex: 1 0 100%;
+}
+.task-detail-card .task-detail-card__value-wrap {
+  flex-wrap: wrap;
+}
+
+.task-detail-card__row--stacked {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--brulion-space-1);
+}
+
+.task-detail-card__chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.task-detail-card__problem {
+  margin: 0;
+  font-size: var(--brulion-text-margin);
+  color: var(--brulion-danger-text);
+}
+
+/* A `⛔` chip carries the text of the task it waits for: one line, cut with an ellipsis. */
+.task-dep-chip-wrap {
+  display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.task-dep-chip {
+  max-width: min(100%, 18rem);
+  min-width: 0;
+}
+
+.task-dep-chip > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ==========================================================================

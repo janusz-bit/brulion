@@ -127,6 +127,29 @@ describe('UI primitives', () => {
     expect(onDismissToast).toHaveBeenCalledWith('t1');
   });
 
+  it('announces aria-pressed only for a Chip that is a toggle, and reads ariaLabel', () => {
+    render(
+      <>
+        <Chip onClick={() => {}} ariaLabel="Czeka na „Żółw”">
+          Żółw
+        </Chip>
+        <Chip onClick={() => {}} active={false} data-testid="off">
+          filtr
+        </Chip>
+        <Chip onClick={() => {}} ariaPressed data-testid="on">
+          wybór
+        </Chip>
+        <Chip ariaLabel="Brak zadania x">x?</Chip>
+      </>,
+    );
+    expect(screen.getByRole('button', { name: 'Czeka na „Żółw”' })).not.toHaveAttribute(
+      'aria-pressed',
+    );
+    expect(screen.getByTestId('off')).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('on')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('img', { name: 'Brak zadania x' })).toHaveTextContent('x?');
+  });
+
   it('renders static and interactive Chip across semantic kinds with aria-pressed and icons', () => {
     const kinds: ChipKind[] = [
       'neutral',

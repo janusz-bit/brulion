@@ -21,18 +21,21 @@ export interface ChipProps {
   title?: string;
   className?: string;
   ariaPressed?: boolean;
+  /** What a screen reader says instead of the visible words (and of `title`, which it may skip). */
+  ariaLabel?: string;
   'data-testid'?: string;
 }
 
 export function Chip({
   kind = 'neutral',
-  active = false,
+  active,
   icon,
   children,
   onClick,
   title,
   className = '',
   ariaPressed,
+  ariaLabel,
   'data-testid': testId,
 }: ChipProps) {
   const classes = [
@@ -52,7 +55,9 @@ export function Chip({
         className={classes}
         onClick={onClick}
         title={title}
+        // Only a toggle (one given `active` or `ariaPressed`) is announced as pressed or not.
         aria-pressed={ariaPressed ?? active}
+        aria-label={ariaLabel}
         data-testid={testId}
       >
         {icon}
@@ -62,7 +67,14 @@ export function Chip({
   }
 
   return (
-    <span className={classes} title={title} data-testid={testId}>
+    <span
+      className={classes}
+      title={title}
+      data-testid={testId}
+      // A plain span's `aria-label` is not read: as an image of its words it is.
+      role={ariaLabel ? 'img' : undefined}
+      aria-label={ariaLabel}
+    >
       {icon}
       <span>{children}</span>
     </span>
