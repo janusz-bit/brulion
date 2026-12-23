@@ -8,7 +8,7 @@
 
 use std::os::fd::AsRawFd;
 use std::sync::Arc;
-use std::sync::mpsc;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::Duration;
 
@@ -25,9 +25,17 @@ const MORE_THAN_A_PIPE: usize = 70_000;
 /// would otherwise hold the whole test run.
 fn in_time<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
     let (done, wait) = mpsc::channel();
-    thread::spawn(move || done.send(work()));
-    wait.recv_timeout(Duration::from_secs(30))
-        .expect("the thread that empties the queue waits for itself")
+    let worker = thread::spawn(move || done.send(work()));
+    match wait.recv_timeout(Duration::from_secs(30)) {
+        Ok(result) => result,
+        Err(RecvTimeoutError::Timeout) => {
+            panic!("the thread that empties the queue waits for itself")
+        }
+        // `work` failed: its own message, not this one's.
+        Err(RecvTimeoutError::Disconnected) => {
+            std::panic::resume_unwind(worker.join().expect_err("only a panic drops the sender"))
+        }
+    }
 }
 
 fn readable<T>(queue: &MainQueue<T>, timeout_ms: i32) -> bool {

@@ -54,8 +54,10 @@ impl<T> MainQueue<T> {
     // Never refused: the receiver lives as long as `self`.
     if self.sender.send(message).is_ok() {
       // A pipe without room holds bytes the looper has yet to see, and it takes every message
-      // waiting for the first of them.
-      unsafe { libc::write(self.wake_writer.as_raw_fd(), [0u8].as_ptr().cast(), 1) };
+      // waiting for the first of them. A signal can end the write before the byte is in: again.
+      while unsafe { libc::write(self.wake_writer.as_raw_fd(), [0u8].as_ptr().cast(), 1) } == -1
+        && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted
+      {}
     }
   }
 
