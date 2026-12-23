@@ -19,9 +19,10 @@
 //! would otherwise merge (e.g. a paragraph inserted after a list item), renumbering of an affected
 //! ordered list, the final line break when the last block changes, removing the indentation of a
 //! non-list block that follows a list item (it would continue the item), the indentation of a list
-//! that follows a block made an item (it would come under that item), a blank line before a `---`
-//! rule that becomes the first line (it would open YAML frontmatter), and a blank line after a
-//! block with a `$$` line that opens a display formula it does not close, when a later line that
+//! that would come under the item now before it (a block that Tab or `convert_to_list` made an
+//! item; one moved there, when the list stands four columns in or more), a blank line before a
+//! `---` rule that becomes the first line (it would open YAML frontmatter), and a blank line after
+//! a block with a `$$` line that opens a display formula it does not close, when a later line that
 //! is only `$$` would close it.
 //!
 //! Every operation returns an [`EditResult`]: ordered row changes (for a list model's begin/end
@@ -52,9 +53,9 @@
 //!   index out of range changes nothing, as in the C++.
 //! * [`Delta::size`] counts bytes (the C++: UTF-16 units).
 //! * `revert` / `reapply` return `None` where the C++ sets `*ok` to false.
-//! * An indent, an outdent, a move and a list item made a paragraph write the C++'s indentation only
-//!   where it reads back as the outline shown; else the lines go by their columns
-//!   (`keep_outline`).
+//! * An indent, an outdent, a move, a block made a list item and a list item made a paragraph write
+//!   the C++'s indentation only where it reads back as the outline shown; else the lines go by
+//!   their columns (`keep_outline`).
 //! * `adopt_uids` does not assert that uids stay unique (the C++ does in debug builds).
 
 use std::borrow::Cow;
@@ -82,6 +83,9 @@ use crate::tasks::{TaskMarkerKind, keyword_for, match_task_marker};
 use crate::types::{BlockKind, ParsedNote, TaskStatus, VaultConfig};
 
 const BYTE_ORDER_MARK: char = '\u{FEFF}';
+
+/// From this column on a top-level list item is code to other Markdown readers.
+const CODE_COLUMN: usize = 4;
 
 /// One block (one row of the block editor).
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -2140,7 +2144,8 @@ impl BlockDocument {
     /// else are written anew from their old ones, by columns: a tab is worth fewer columns behind
     /// spaces, and siblings need not be indented alike, so a row can have come out beside its
     /// parent or under its sibling, or a line of it outside its list. The row after the moved ones
-    /// is written only when a list has joined the one before it.
+    /// is written only when a list has joined the one before it: it then comes out to that one,
+    /// with all that is under it.
     fn keep_outline(&mut self, shown: &[ShownRow], moved: Range<usize>) {
         // Siblings of the row after the moved ones: not before its column, or it would be a child
         // of the last of them.
@@ -2179,15 +2184,18 @@ impl BlockDocument {
                 let column = |r: usize| self.items[r].marker_col.unwrap_or(0);
                 let parent = depth.checked_sub(1).map(|d| path[d]);
                 let before = path.get(depth).copied();
+                let was = indent_of(&shown[i].own).col;
+                // (A top-level item that is no code to others must not become it for the sake of
+                // the list after it, nor hand such an indentation on to the next one it passes.)
                 let after = next
                     .filter(|&(from, d)| in_moved && i >= from && depth == d)
-                    .map(|_| moved.end);
+                    .map(|_| moved.end)
+                    .filter(|&r| depth > 0 || column(r) < CODE_COLUMN || column(r) <= was);
                 let mut want = col;
                 if let Some(p) = parent
                     && col <= column(p)
                 {
                     // As far under its parent as it was.
-                    let was = indent_of(&shown[i].own).col;
                     let step = was.saturating_sub(indent_of(&shown[p].own).col);
                     want = column(p) + step.max(1);
                 }
@@ -2207,8 +2215,15 @@ impl BlockDocument {
                     });
                     indent_to(want, leading_blanks(&shown[i].own), from, to)
                 };
-                joined |= want != col && !in_moved;
                 let root = if depth == 0 { want } else { column(path[0]) };
+                if want != col && !in_moved {
+                    joined = true;
+                    let from = self.leading_whitespace(i).to_string();
+                    let under = (i + 1..self.count())
+                        .take_while(|&k| self.is_list_item(k) && shown[k].depth > depth)
+                        .count();
+                    self.shift_indent(i + 1, i + 1 + under, &from, &ws);
+                }
                 if want != col
                     || ((in_moved || joined) && !self.wrapped_lines_read_as(i, &shown[i].own, root))
                 {
@@ -2933,6 +2948,15 @@ impl BlockDocument {
         self.finish(before, focus, cursor)
     }
 
+    /// The non-list block `i` as a top-level list item. (It can join the lists before and after it
+    /// into one.)
+    fn become_list_item(&mut self, i: usize) {
+        let own = as_list_item(&self.items[i].own);
+        self.set_own(i, &own);
+        let shown = self.shown_rows();
+        self.keep_outline(&shown, i..i + 1);
+    }
+
     /// Turn a non-list block (paragraph, heading, quote, code, …) into a top-level list item
     /// "- …" (continuation lines indented). Frontmatter and rules cannot be converted.
     pub fn convert_to_list(&mut self, i: usize) -> EditResult {
@@ -2943,8 +2967,7 @@ impl BlockDocument {
             return EditResult::default();
         }
         let before = self.snapshot();
-        let own = as_list_item(&self.items[i].own);
-        self.set_own(i, &own);
+        self.become_list_item(i);
         self.recompute();
         self.renumber_children(None, 0);
         self.ensure_separated(i.checked_sub(1));
@@ -3014,11 +3037,7 @@ impl BlockDocument {
             if matches!(self.at(i).kind, BlockKind::Frontmatter | BlockKind::Rule) {
                 return EditResult::default();
             }
-            let own = as_list_item(&self.items[i].own);
-            self.set_own(i, &own);
-            // It can join the lists before and after it into one.
-            let shown = self.shown_rows();
-            self.keep_outline(&shown, i..i + 1);
+            self.become_list_item(i);
             self.recompute();
             self.ensure_separated(i.checked_sub(1));
             self.ensure_separated(Some(i));

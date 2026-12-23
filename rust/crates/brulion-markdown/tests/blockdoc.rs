@@ -2762,7 +2762,7 @@ fn blocks_keep_their_parents_when_tabs_and_spaces_are_mixed() {
             "indent: a quote made an item does not take the list after it",
             |d| d.indent(1),
             "- A\n\n> cytat ąę\n\n\t- B\n\t\t- C\n",
-            "- A\n\n\t\t- > cytat ąę\n\n- B\n\t\t- C\n",
+            "- A\n\n\t- > cytat ąę\n\n- B\n\t- C\n",
         ),
         (
             "indent: nor does that list, indented less now, take the paragraph after it",
@@ -2771,10 +2771,45 @@ fn blocks_keep_their_parents_when_tabs_and_spaces_are_mixed() {
             "- A\n\n\t- > cytat\n\n- B\n\nakapit źż\n",
         ),
         (
-            "move: below a heading, before a list indented deeper",
+            "to an item: a quote made an item does not take the list after it",
+            |d| d.convert_to_list(2),
+            "- A\n\t- Ą\n\n> cytat ąę\n\n\t- B\n\t\t- C\n",
+            "- A\n\t- Ą\n\n- > cytat ąę\n\n- B\n\t- C\n",
+        ),
+        (
+            "to an item: nor does the first one take a tab from it",
+            |d| d.convert_to_list(0),
+            "> cytat ąę\n\n\t- B\n",
+            "- > cytat ąę\n\n- B\n",
+        ),
+        (
+            "indent: neither does it with Tab",
+            |d| d.indent(0),
+            "> cytat ąę\n\n\t- B\n",
+            "- > cytat ąę\n\n- B\n",
+        ),
+        (
+            "move: below a heading, before a list indented a little deeper",
             |d| d.move_down(0),
-            "- Zakupy\n\n# Święta\n\n\t- chleb\n",
-            "# Święta\n\n\t- Zakupy\n\n\t- chleb\n",
+            "- Zakupy\n\n# Święta\n\n  - chleb\n",
+            "# Święta\n\n  - Zakupy\n\n  - chleb\n",
+        ),
+        (
+            "move: before a list a tab in, which is code to others, the list comes out",
+            |d| d.move_down(0),
+            "- Zakupy\n\n# Święta\n\n\t- chleb\n\t\t- żytni\n\t\t  razowy\n    - mąka\n",
+            "# Święta\n\n- Zakupy\n\n- chleb\n\t- żytni\n\t  razowy\n- mąka\n",
+        ),
+        (
+            "move: past that list to one below the next heading, which stays as it is",
+            |d| {
+                for row in 0..3 {
+                    assert!(d.move_down(row).changed());
+                }
+                d.move_down(3)
+            },
+            "- Zakupy\n\n# Święta\n\n\t- chleb\n\n# Praca\n\n- raport\n",
+            "# Święta\n\n- chleb\n\n# Praca\n\n- raport\n\n- Zakupy\n",
         ),
         (
             "move: above a heading, after a list indented less",
@@ -2793,6 +2828,12 @@ fn blocks_keep_their_parents_when_tabs_and_spaces_are_mixed() {
             |d| d.convert_to_paragraph(0),
             "- A\n  - B\n\t- Gęś\n",
             "A\n\n- B\n  - Gęś\n",
+        ),
+        (
+            "to a paragraph: children indented unalike stay beside the item after them",
+            |d| d.convert_to_paragraph(0),
+            "\t- A\n\t\t\t- B\n\t\t- Ć\n\t- D\n",
+            "A\n\n\t- B\n\t- Ć\n\t- D\n",
         ),
         (
             "to a paragraph: a second paragraph shown with its last child stays in the list",

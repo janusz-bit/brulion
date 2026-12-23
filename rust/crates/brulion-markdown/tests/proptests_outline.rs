@@ -1,8 +1,9 @@
 //! Property tests of the edits that change a block's place in the outline — indent, outdent, a
-//! move up or down, each of one block and of a range, and a list item turned into a paragraph —
-//! over notes whose levels are written with tabs, with spaces and with both: after the edit every
-//! block has the parent, the order and the text the outline showed, in the document and in the
-//! file read again, and the lines of the blocks the edit does not move keep their bytes.
+//! move up or down, each of one block and of a range, a list item turned into a paragraph and
+//! another block into an item — over notes whose levels are written with tabs, with spaces and
+//! with both: after the edit every block has the parent, the order and the text the outline
+//! showed, in the document and in the file read again, the lines of the blocks the edit does not
+//! move keep their bytes, and no top-level item becomes code to other Markdown readers.
 //!
 //! What the outline shows after an edit is worked out here on a plain list of rows (depths and
 //! texts, no columns), not taken from the document.
@@ -159,14 +160,22 @@ fn tops(rows: &[Row], first: usize, last: usize) -> Vec<usize> {
     out
 }
 
-/// Tab on one row; whether it went a level deeper.
-fn show_indent(rows: &mut [Row], i: usize) -> bool {
-    if !is_item(&rows[i]) {
-        if matches!(rows[i].kind, BlockKind::Frontmatter | BlockKind::Rule) {
+/// A block made a list item; whether it is one.
+fn show_to_item(row: &mut Row) -> bool {
+    if !is_item(row) {
+        if matches!(row.kind, BlockKind::Frontmatter | BlockKind::Rule) {
             return false;
         }
-        rows[i].kind = BlockKind::ListItem;
-        rows[i].made_item = true;
+        row.kind = BlockKind::ListItem;
+        row.made_item = true;
+    }
+    true
+}
+
+/// Tab on one row; whether it went a level deeper.
+fn show_indent(rows: &mut [Row], i: usize) -> bool {
+    if !show_to_item(&mut rows[i]) {
+        return false;
     }
     match previous_sibling(rows, i) {
         Some(s) if is_item(&rows[s]) => {
@@ -214,6 +223,7 @@ enum Edit {
     MoveRangeUp,
     MoveRangeDown,
     ToParagraph,
+    ToItem,
 }
 
 const EDITS: &[Edit] = &[
@@ -226,6 +236,7 @@ const EDITS: &[Edit] = &[
     Edit::MoveRangeUp,
     Edit::MoveRangeDown,
     Edit::ToParagraph,
+    Edit::ToItem,
 ];
 
 fn apply(doc: &mut BlockDocument, edit: Edit, first: usize, last: usize) -> EditResult {
@@ -239,6 +250,7 @@ fn apply(doc: &mut BlockDocument, edit: Edit, first: usize, last: usize) -> Edit
         Edit::MoveRangeUp => doc.move_range_up(first, last),
         Edit::MoveRangeDown => doc.move_range_down(first, last),
         Edit::ToParagraph => doc.convert_to_paragraph(first),
+        Edit::ToItem => doc.convert_to_list(first),
     }
 }
 
@@ -301,6 +313,11 @@ fn shown_after(before: &[Row], edit: Edit, first: usize, last: usize) -> (Vec<Ro
             for row in &mut rows[first + 1..end] {
                 row.depth -= 1;
             }
+            (rows, moved)
+        }
+        Edit::ToItem => {
+            show_to_item(&mut rows[first]);
+            let moved = vec![rows[first].uid];
             (rows, moved)
         }
     }
@@ -432,12 +449,28 @@ fn check(text: &str, edit: Edit, first: usize, last: usize) -> Result<(), TestCa
             context
         );
     }
-    // A paragraph made an item joins the list after it to the one before: that list can need the
-    // other's indentation.
-    let joined: Vec<u64> = before[last..]
+    // The list after the moved rows comes out to the item that is now before it when it would come
+    // under that one: after a block made an item, and after a moved item where it is code to
+    // others.
+    let far = |r: &Row| is_item(r) && r.depth == 0 && column(&r.source) >= 4;
+    let after = before.iter().rposition(|r| moved.contains(&r.uid));
+    let after = after.map_or(before.len(), |k| k + 1);
+    let came_before = before.get(after).is_some_and(|next| {
+        let item = now[..after].iter().rfind(|r| r.depth == 0);
+        match edit {
+            Edit::Indent | Edit::IndentRange | Edit::ToItem => {
+                before[first..=last].iter().any(|r| !is_item(r))
+            }
+            Edit::MoveUp | Edit::MoveDown | Edit::MoveRangeUp | Edit::MoveRangeDown => {
+                far(next)
+                    && item.is_some_and(|r| is_item(r) && column(&r.source) < column(&next.source))
+            }
+            _ => false,
+        }
+    });
+    let joined: Vec<u64> = before[after..]
         .iter()
-        .skip_while(|r| moved.contains(&r.uid) || before[last].uid == r.uid)
-        .take_while(|r| is_item(r) && before[first..=last].iter().any(|r| !is_item(r)))
+        .take_while(|r| came_before && is_item(r))
         .map(|r| r.uid)
         .collect();
     for row in &before {
@@ -445,6 +478,14 @@ fn check(text: &str, edit: Edit, first: usize, last: usize) -> Result<(), TestCa
             let kept = now.iter().find(|r| r.uid == row.uid).map(source_of);
             prop_assert_eq!(kept, Some(source_of(row)), "{}", context);
         }
+    }
+    // (Two items that change places also change their indentations: the count stays.)
+    if matches!(
+        edit,
+        Edit::Indent | Edit::MoveUp | Edit::MoveDown | Edit::ToItem
+    ) {
+        let count = |rows: &[Row]| rows.iter().filter(|r| far(r)).count();
+        prop_assert!(count(&now) <= count(&before), "code to others, {}", context);
     }
     Ok(())
 }

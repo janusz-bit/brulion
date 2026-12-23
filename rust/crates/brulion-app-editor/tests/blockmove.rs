@@ -1,7 +1,8 @@
 //! `tst_editor_blockmove.cpp` (5 test functions, 7 with the two `_data()`; 19 `move` rows and 15
 //! `refused` rows — the row "a negative depth" is the type here: a `usize` depth cannot be
-//! negative): moving blocks to a place between two rows at a depth, the plan's steps applied to
-//! the document as content in → content out, every byte the move does not touch kept.
+//! negative; the last `move` row is new): moving blocks to a place between two rows at a depth, the
+//! plan's steps applied to the document as content in → content out, every byte the move does not
+//! touch kept.
 
 use brulion_app_editor::blockmove::{
     BlockPlace, MoveStep, PlaceTarget, apply_move_step, place_target, plan_block_move,
@@ -186,6 +187,14 @@ fn move_() {
             2,
             at(1, 0),
             "---\ntytuł: Zakupy\n---\n- chleb\n- mleko\n",
+        ),
+        (
+            "past a list a tab in, whose tab no other list takes",
+            "- Zakupy\n\n# Święta\n\n\t- chleb\n\n# Praca\n\n- raport\n",
+            0,
+            0,
+            at(5, 0),
+            "# Święta\n\n- chleb\n\n# Praca\n\n- raport\n\n- Zakupy\n",
         ),
     ];
     for &(name, content, first, last, place, expected) in rows {

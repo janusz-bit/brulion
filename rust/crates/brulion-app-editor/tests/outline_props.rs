@@ -1,6 +1,7 @@
 //! Property tests of the editor's own ways to change a block's level — a block dragged to a place
-//! (`plan_block_move`) and Vim's `>>` / `<<` — over notes with tabs, spaces and both: every block
-//! has the parent the outline shows, in the document and in the text read again.
+//! (`plan_block_move`), also over headings to another list, and Vim's `>>` / `<<` — over notes with
+//! tabs, spaces and both: every block has the parent the outline shows, in the document and in the
+//! text read again.
 
 use std::rc::Rc;
 
@@ -9,7 +10,7 @@ use brulion_app_editor::controller::PageController;
 use brulion_app_editor::fake_host::FakeEditorHost;
 use brulion_app_editor::host::EditorHost;
 use brulion_app_editor::vimsession::VimSession;
-use brulion_markdown::BlockDocument;
+use brulion_markdown::{BlockDocument, BlockKind};
 use proptest::prelude::*;
 
 /// A list whose levels are written with tabs, with spaces and with both.
@@ -31,6 +32,22 @@ fn mixed_list() -> impl Strategy<Value = String> {
                     String::new()
                 };
                 format!("{ws}{marker}Gęś {k}\n{more}")
+            })
+            .collect()
+    })
+}
+
+/// Such lists, each below a heading.
+fn mixed_note() -> impl Strategy<Value = String> {
+    proptest::collection::vec(mixed_list(), 1..4).prop_map(|lists| {
+        lists
+            .into_iter()
+            .enumerate()
+            .map(|(n, list)| {
+                format!(
+                    "## Łąka {n}\n\n{}\n",
+                    list.replace("Gęś ", &format!("Gęś {n}."))
+                )
             })
             .collect()
     })
@@ -60,14 +77,16 @@ proptest! {
 
     #[test]
     fn a_dragged_block_lands_where_the_place_says(
-        text in mixed_list(),
-        row in 0usize..10,
-        gap in 0usize..11,
+        text in mixed_note(),
+        row in 0usize..30,
+        gap in 0usize..31,
         depth in 0usize..5,
     ) {
         let mut doc = BlockDocument::new(&text);
         let before = rows(&doc);
-        let row = row % before.len();
+        let items: Vec<usize> =
+            (0..doc.count()).filter(|&i| doc.at(i).kind == BlockKind::ListItem).collect();
+        let row = items[row % items.len()];
         let end = end(&before, row);
         let place = BlockPlace { gap: gap % (before.len() + 1), depth };
         let uid = doc.at(row).uid;
