@@ -1009,5 +1009,20 @@ describe('HabitsView — invalid and monthly schedules', () => {
 
     expect(failingToggle).toHaveBeenCalledTimes(1);
     expect(pushToast).toHaveBeenCalledWith(expect.objectContaining({ tone: 'warning' }));
+
+    // The habit's name and a day of its heatmap say so, too.
+    const name = screen.getByRole('button', { name: 'Książka' });
+    const heatmap = screen.getAllByTestId(/^habit-heatmap-/).find((h) => name.closest('.habit-row')?.contains(h))!;
+    for (const [calls, button] of [
+      [2, name],
+      [3, heatmap.querySelectorAll('button')[3]!],
+    ] as const) {
+      fireEvent.click(button);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(failingToggle).toHaveBeenCalledTimes(calls);
+      expect(pushToast).toHaveBeenCalledTimes(calls);
+    }
   });
 });

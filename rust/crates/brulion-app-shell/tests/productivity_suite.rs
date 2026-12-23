@@ -2006,7 +2006,7 @@ fn habit_journal_edits_and_deletions_reflect_in_view_and_legacy_habits_json_surv
         None,
     );
 
-    // Journal overrides 12-02 (cleared to [ ]) and 12-03 (skipped to [-]), and adds 12-05 ([x]).
+    // Journal overrides 12-03 (skipped to [-]) and adds 12-05 ([x]).
     fs.mkdir_p("/vault/journals");
     fs.write_file(
         "/vault/journals/2026-12-02.md",
@@ -2031,13 +2031,15 @@ fn habit_journal_edits_and_deletions_reflect_in_view_and_legacy_habits_json_surv
         serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
     let med = &merged.habits[0];
     assert!(med.completed_dates.contains(&"2026-12-01".to_string()));
-    assert!(!med.completed_dates.contains(&"2026-12-02".to_string()));
+    // An open check takes no tick of the old file: a journal template that lists the habits puts
+    // one into every day, also into those ticked in an older version, which wrote no notes.
+    assert!(med.completed_dates.contains(&"2026-12-02".to_string()));
     assert!(!med.skipped_dates.contains(&"2026-12-02".to_string()));
     assert!(!med.completed_dates.contains(&"2026-12-03".to_string()));
     assert!(med.skipped_dates.contains(&"2026-12-03".to_string()));
     assert!(med.completed_dates.contains(&"2026-12-05".to_string()));
 
-    // Tick 2026-12-06 from the view: stored in the journal, NOT duplicated into habits.json.
+    // Tick 2026-12-06 from the view: stored in the journal, its copy in habits.json marked as one.
     shell
         .handle_rpc(
             "habits.toggle",
@@ -2057,7 +2059,11 @@ fn habit_journal_edits_and_deletions_reflect_in_view_and_legacy_habits_json_surv
     .unwrap();
     let stored_done = raw_store["habits"][0]["completedDates"].as_array().unwrap();
     assert!(stored_done.iter().any(|d| d == "2026-12-01"));
-    assert!(!stored_done.iter().any(|d| d == "2026-12-06"));
+    assert!(stored_done.iter().any(|d| d == "2026-12-06"));
+    assert_eq!(
+        raw_store["habits"][0]["journalDates"],
+        json!({ "2026-12": "03 05 06" })
+    );
 
     // Deleting the check line in the journal removes 2026-12-06 from the view while legacy 12-01 stays.
     fs.write_file("/vault/journals/2026-12-06.md", b"- Just notes\n", None);
@@ -2138,7 +2144,7 @@ fn habit_check_clear_updates_all_daily_notes_for_same_day() {
 }
 
 #[test]
-fn habit_tick_refuses_encrypted_daily_note_without_writing_plaintext() {
+fn habit_tick_of_an_encrypted_day_writes_no_plaintext_note() {
     let (mut shell, fs) = make_shell_with_vault_on(UiLanguage::Pl, date(2026, 12, 9));
     fs.write_file(
         "/vault/Nawyki.md",
@@ -2156,28 +2162,25 @@ fn habit_tick_refuses_encrypted_daily_note_without_writing_plaintext() {
         serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
     let med_id = summary.habits[0].id.clone();
 
-    for (day, expected_name) in [
-        ("2026-12-09", "2026-12-09.mdenc"),
-        ("2026-12-07", "2026_12_07.encrypted"),
-    ] {
-        let err = shell
+    for day in ["2026-12-09", "2026-12-07"] {
+        shell
             .handle_rpc(
                 "habits.log",
                 json!({ "habitId": &med_id, "date": day, "state": "done" }),
             )
-            .unwrap_err();
-        assert!(
-            err.message.contains("encrypted") && err.message.contains(expected_name),
-            "unexpected error for {day}: {err:?}"
-        );
+            .unwrap();
         assert!(
             fs.file(&format!("/vault/journals/{day}.md")).is_none(),
             "must never write plaintext beside encrypted daily note for {day}"
         );
     }
-    assert!(
-        fs.file("/vault/.brulion/habits.json").is_none(),
-        "habits.json must stay untouched when journal write is refused"
+    // The day is ticked all the same, in habits.json as before: whoever encrypts each evening
+    // would otherwise lose the view, and an older tick of such a day could not be taken back.
+    let stored: serde_json::Value =
+        serde_json::from_slice(&fs.file("/vault/.brulion/habits.json").unwrap()).unwrap();
+    assert_eq!(
+        stored["habits"][0]["completedDates"],
+        json!(["2026-12-07", "2026-12-09"])
     );
 }
 

@@ -175,8 +175,9 @@ use crate::settings_parity_m7::{
 };
 use crate::study::{
     build_flashcards_due, build_flashcards_stats, build_habits_summary, create_habit, delete_habit,
-    fit_flashcards_fsrs, get_flashcards_settings, log_habit, note_with_occlusion_masks,
-    review_flashcard, save_flashcards_settings, toggle_habit, update_habit, utc_offset_ms,
+    fit_flashcards_fsrs, get_flashcards_settings, keep_habit_days_of, log_habit,
+    note_with_occlusion_masks, review_flashcard, save_flashcards_settings, toggle_habit,
+    update_habit, utc_offset_ms,
 };
 use crate::theme::{
     build_theme_response, compute_css_variables_full, normalize_dark_surface,
@@ -3122,7 +3123,6 @@ impl AppShell {
                 let ctx = self.planning_context();
                 let fs = Arc::clone(&self.fs);
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                let vault_path = open.vault.root_path().to_string();
                 let (result, modified) = toggle_habit(
                     fs.as_ref(),
                     &mut open.vault,
@@ -3132,17 +3132,7 @@ impl AppShell {
                     &ctx.tz,
                     ctx.language,
                 )?;
-                for (path, updated) in &modified {
-                    if let Some(session) = self.sessions.get_mut(path) {
-                        session.sync_from_source(updated);
-                    }
-                }
-                if !modified.is_empty() {
-                    self.emit(ShellEvent::VaultChanged {
-                        vault_path,
-                        reason: VaultChangeReason::Journal,
-                    });
-                }
+                self.follow_habit_check(&modified);
                 reply::<rpc_method::HabitsToggle>(method, result)
             }
             "habits.create" => {
@@ -3199,7 +3189,6 @@ impl AppShell {
                 let ctx = self.planning_context();
                 let fs = Arc::clone(&self.fs);
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                let vault_path = open.vault.root_path().to_string();
                 let (result, modified) = log_habit(
                     fs.as_ref(),
                     &mut open.vault,
@@ -3209,17 +3198,7 @@ impl AppShell {
                     &ctx.tz,
                     ctx.language,
                 )?;
-                for (path, updated) in &modified {
-                    if let Some(session) = self.sessions.get_mut(path) {
-                        session.sync_from_source(updated);
-                    }
-                }
-                if !modified.is_empty() {
-                    self.emit(ShellEvent::VaultChanged {
-                        vault_path,
-                        reason: VaultChangeReason::Journal,
-                    });
-                }
+                self.follow_habit_check(&modified);
                 reply::<rpc_method::HabitsLog>(method, result)
             }
             "gym.summary" => {
@@ -9454,8 +9433,10 @@ impl AppShell {
             .ok_or_else(|| RpcError::internal("Failed to encrypt note"))?;
 
         let ctx = self.view_context();
+        let fs = Arc::clone(&self.fs);
         let (vault_path, detail) = {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            keep_habit_days_of(fs.as_ref(), &mut open.vault, &open.index, &norm)?;
             if !open
                 .vault
                 .write_text(&target_path, &encrypted_json, ChangeSource::User)
@@ -10288,6 +10269,24 @@ impl AppShell {
             today: self.clock.now_local().date(),
             tz: self.time_zone.clone(),
             language: self.settings.language,
+        }
+    }
+
+    /// The daily notes a habit's check has changed: their open editors follow, the windows hear.
+    fn follow_habit_check(&mut self, modified: &[(String, String)]) {
+        for (path, text) in modified {
+            if let Some(session) = self.sessions.get_mut(path) {
+                session.sync_from_source(text);
+            }
+        }
+        if let Some(open) = &self.open
+            && !modified.is_empty()
+        {
+            let vault_path = open.vault.root_path().to_string();
+            self.emit(ShellEvent::VaultChanged {
+                vault_path,
+                reason: VaultChangeReason::Journal,
+            });
         }
     }
 
