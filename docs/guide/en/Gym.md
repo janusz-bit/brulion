@@ -21,7 +21,7 @@ A workout is an item tagged `#workout` (or `#trening`) in a day's journal, with 
 
 - `100 kg 5×5` — 5 sets of 5 at 100 kg; `80 kg × 5, 5, 4` — three sets with their reps; groups at different weights go after `;`.
 - `BW` (or Polish `MC`) — bodyweight, `BW+10 kg` with a weight, `BW-20 kg` assisted; `3×60 s`, `10 min` — timed sets; `5 km 27:30` — distance and time; `@8` — RPE.
-- Typing on a phone is fine: `100kg 3x5`, `× 5,5,4`, `4x8 60kg` are understood, and **Gym: tidy the sets** (palette, the cursor on the line) writes the line in Brulion's spelling. Comments stay: `(knee hurts)`, `— lighter`. Without a unit, `60 5×5`, `5×5 60`, `72,5 × 5`, and `60 × 5, 5` (when the first number is larger than every rep) are read as a weight, whereas `60 × 5` is still 60 sets of 5.
+- Typing on a phone is fine: `100kg 3x5`, `× 5,5,4`, `4x8 60kg` are understood, and **Gym: tidy the sets** (palette, the cursor on the line) writes the line in Brulion's spelling. Comments stay: `(knee hurts)`, `— lighter`. Without a unit, `60 5×5`, `5×5 60`, `72,5 × 5`, `60 × 5, 5` (when the first number is larger than every rep), and a new `;` group after a weight (`72,5 × 5; 75 × 5`) are read as a weight; with no weight yet, `60 × 5` is still 60 sets of 5.
 - A done task or a plain item is history; an open task `[ ]` is a plan for today.
 
 ## Plans

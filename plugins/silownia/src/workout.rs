@@ -271,8 +271,14 @@ pub fn next_entry(
     let days = days_from(&sessions_of(sessions, &item.exercise)?);
     let last = days.last();
     let planned = &item.sets;
-    let mut weight = planned.first().and_then(|s| s.weight);
-    let mut unit = planned.first().and_then(|s| s.unit.clone());
+    let mut weight = planned
+        .first()
+        .filter(|s| !s.bodyweight)
+        .and_then(|s| s.weight);
+    let mut unit = planned
+        .first()
+        .filter(|s| !s.bodyweight)
+        .and_then(|s| s.unit.clone());
 
     if let Some(last_day) = last {
         let mut top: Option<(f64, f64, Option<String>)> = None;
@@ -914,6 +920,20 @@ mod tests {
         let bw = [session("2026-11-02", "Podciąganie MC 3×8")];
         let next = next_entry(&pullups, None, "kg", &bw).unwrap();
         assert!(next.sets.iter().all(|s| s.bodyweight && s.weight.is_none()));
+
+        // Weighted/assisted bodyweight plans (`MC-20 3×8`, `MC+10 3×8`) keep bodyweight with no history.
+        let assisted = parse_entry("[[Wspomagane]] MC-20 3×8").unwrap();
+        let next_assisted = next_entry(&assisted, None, "kg", &[]).unwrap();
+        assert_eq!(
+            format_entry(&next_assisted, &WRITTEN_PL, "kg", true),
+            "[[Wspomagane]] MC-20 kg 3×8"
+        );
+        let weighted_bw = parse_entry("[[Dipy]] MC+10 3×8").unwrap();
+        let next_weighted_bw = next_entry(&weighted_bw, None, "kg", &[]).unwrap();
+        assert_eq!(
+            format_entry(&next_weighted_bw, &WRITTEN_PL, "kg", true),
+            "[[Dipy]] MC+10 kg 3×8"
+        );
     }
 
     #[test]

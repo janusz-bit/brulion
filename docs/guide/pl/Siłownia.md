@@ -21,7 +21,7 @@ Trening to punkt z tagiem `#trening` (albo `#workout`) w notatce dnia, a ćwicze
 
 - `100 kg 5×5` — 5 serii po 5 powtórzeń ze 100 kg; `80 kg × 5, 5, 4` — trzy serie z ich powtórzeniami; grupy z innym ciężarem po `;`.
 - `MC` — masa ciała, `MC+10 kg` z obciążeniem, `MC-20 kg` z odciążeniem; `3×60 s`, `10 min` — serie na czas; `5 km 27:30` — dystans i czas; `@8` — RPE.
-- Na telefonie pisz, jak wygodnie: `100kg 3x5`, `× 5,5,4`, `4x8 60kg` też działają, a **Siłownia: popraw zapis serii** (paleta, kursor w wierszu) przepisze wiersz w pisowni Brulionu. Komentarze zostają: `(kolano boli)`, `— lżej`. Bez jednostki zapisy `60 5×5`, `5×5 60`, `72,5 × 5` i `60 × 5, 5` (gdy pierwsza liczba jest większa od wszystkich powtórzeń) znaczą ciężar, natomiast `60 × 5` to nadal 60 serii po 5 powtórzeń.
+- Na telefonie pisz, jak wygodnie: `100kg 3x5`, `× 5,5,4`, `4x8 60kg` też działają, a **Siłownia: popraw zapis serii** (paleta, kursor w wierszu) przepisze wiersz w pisowni Brulionu. Komentarze zostają: `(kolano boli)`, `— lżej`. Bez jednostki zapisy `60 5×5`, `5×5 60`, `72,5 × 5`, `60 × 5, 5` (gdy pierwsza liczba jest większa od wszystkich powtórzeń) i kolejna grupa po `;` po ciężarze (`72,5 × 5; 75 × 5`) znaczą ciężar; bez wcześniejszego ciężaru `60 × 5` to nadal 60 serii po 5 powtórzeń.
 - Odhaczone zadanie albo zwykły punkt to historia; otwarte zadanie `[ ]` to plan na dziś.
 
 ## Plany

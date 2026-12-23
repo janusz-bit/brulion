@@ -333,14 +333,118 @@ fn largest_listed_rep(src: &str, bytes: &[u8], mut pos: usize) -> Option<f64> {
     }
 }
 
-/// Whether sets follow a load that ends at `pos` (`60 kg × 5`), as opposed to its RPE, a note or
-/// the end of its group (`5×5, 60 kg`).
-fn has_own_sets(bytes: &[u8], pos: usize) -> bool {
+/// Whether sets follow a load that ends at `pos` (`60 kg × 5`), as opposed to its RPE, a note,
+/// a time/percent/date, or the end of its group (`5×5, 60 kg 3 min przerwy`).
+fn has_own_sets(src: &str, bytes: &[u8], pos: usize) -> bool {
+    let n = bytes.len();
     let mut p = skip_ws(bytes, pos);
-    if p < bytes.len() && matches!(bytes[p], b'x' | b'X') {
+    let saw_x = p < n && matches!(bytes[p], b'x' | b'X');
+    if saw_x {
         p = skip_ws(bytes, p + 1);
     }
-    p < bytes.len() && bytes[p].is_ascii_digit()
+    let Some((num_end, num_text)) = read_number(src, p) else {
+        return false;
+    };
+    if !is_integer(num_text) {
+        return false;
+    }
+    if num_end < n && matches!(bytes[num_end], b':' | b'%' | b'/' | b'-' | b'.') {
+        return false;
+    }
+    if has_following_unit(bytes, num_end) {
+        return false;
+    }
+    let after_num = skip_ws(bytes, num_end);
+    if after_num < n && matches!(bytes[after_num], b'x' | b'X') {
+        let m_start = skip_ws(bytes, after_num + 1);
+        if let Some((m_end, m_text)) = read_number(src, m_start)
+            && is_integer(m_text)
+        {
+            return !(has_following_unit(bytes, m_end)
+                || (m_end < n && matches!(bytes[m_end], b':' | b'%' | b'/' | b'-')));
+        }
+        return false;
+    }
+    saw_x
+        || after_num == n
+        || matches!(bytes[after_num], b',' | b';' | b'@')
+        || bytes[after_num].is_ascii_digit()
+}
+
+/// Whether a load with an explicit unit (or `MC`/`BW`) without sets of its own follows `pos`,
+/// scanning only over numbers, `x`, `,`, `@` RPE, and spaces (stopping at any other word or `;`).
+fn has_trailing_load_without_sets(src: &str, bytes: &[u8], mut pos: usize) -> bool {
+    let n = bytes.len();
+    while pos < n {
+        if is_ascii_ws(bytes[pos]) || bytes[pos] == b',' {
+            pos += 1;
+            continue;
+        }
+        if bytes[pos] == b'@' {
+            let p_rpe = skip_ws(bytes, pos + 1);
+            if let Some((rpe_end, _)) = read_number(src, p_rpe) {
+                pos = rpe_end;
+                continue;
+            }
+            return false;
+        }
+        if bytes[pos].is_ascii_alphabetic() {
+            let word_end = read_alpha(bytes, pos);
+            let word = &bytes[pos..word_end];
+            if is_bodyweight_word(word) {
+                let mut end = word_end;
+                let p_sign = skip_ws(bytes, end);
+                if p_sign < n && matches!(bytes[p_sign], b'+' | b'-') {
+                    let p_num = skip_ws(bytes, p_sign + 1);
+                    if let Some((num_end, _)) = read_number(src, p_num) {
+                        let p_u = skip_ws(bytes, num_end);
+                        let u_end = read_alpha(bytes, p_u);
+                        if u_end > p_u && weight_unit(&bytes[p_u..u_end]).is_some() {
+                            end = u_end;
+                        } else if p_num == p_sign + 1
+                            && (num_end == n
+                                || is_ascii_ws(bytes[num_end])
+                                || matches!(bytes[num_end], b',' | b';' | b'@' | b'x' | b'X'))
+                        {
+                            end = num_end;
+                        }
+                    }
+                }
+                return !has_own_sets(src, bytes, end);
+            }
+            if eq_ascii_ci(word, b"x") {
+                pos = word_end;
+                continue;
+            }
+            return false;
+        }
+        if let Some((num_end, _)) = read_number(src, pos) {
+            let p_u = skip_ws(bytes, num_end);
+            let u_end = read_alpha(bytes, p_u);
+            if u_end > p_u {
+                let unit_bytes = &bytes[p_u..u_end];
+                if weight_unit(unit_bytes).is_some() {
+                    return !has_own_sets(src, bytes, u_end);
+                }
+                if duration_unit(unit_bytes).is_some() || distance_unit(unit_bytes).is_some() {
+                    return false;
+                }
+            }
+            if num_end < n && bytes[num_end] == b':' {
+                return false;
+            }
+            pos = num_end;
+            continue;
+        }
+        return false;
+    }
+    false
+}
+
+/// Whether an integer `a` in a new `;` group `a × b` should be read as a weight because a
+/// non-bodyweight load `prev_w` is already in force on the line (e.g. `72,5 × 5; 75 × 5`).
+fn is_pyramid_weight(prev_w: f64, a: f64, b: f64) -> bool {
+    prev_w > 0.0 && (a >= prev_w || (a >= prev_w * 0.5 && a > b && a >= 20.0))
 }
 
 fn starts_sets_x_reps(src: &str, bytes: &[u8], pos: usize) -> bool {
@@ -387,9 +491,14 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
     let mut new_group = true;
     // Only what follows the waiting sets at once is their bare weight, no number in the notes.
     let mut noted = false;
+    // Largest bare/set rep count emitted at the current load (prevents `100 kg 5, 5, 4 3×8` splitting).
+    let mut max_rep_at_load = 0.0_f64;
     let mut pos = 0usize;
 
-    let add = |set: Set, sets: &mut Vec<Set>, group: &mut Vec<usize>| {
+    let add = |set: Set, sets: &mut Vec<Set>, group: &mut Vec<usize>, max_rep: &mut f64| {
+        if let Some(r) = set.reps {
+            *max_rep = max_rep.max(r as f64);
+        }
         let idx = sets.len();
         sets.push(set);
         group.push(idx);
@@ -399,7 +508,8 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
                     sets: &mut Vec<Set>,
                     group: &mut Vec<usize>,
                     unloaded_group: &mut bool,
-                    load: &mut Option<Set>| {
+                    load: &mut Option<Set>,
+                    max_rep: &mut f64| {
         if *unloaded_group && !group.is_empty() {
             for &idx in group.iter() {
                 sets[idx].weight = new_load.weight;
@@ -408,6 +518,7 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
             }
         } else {
             group.clear();
+            *max_rep = 0.0;
         }
         *unloaded_group = false;
         *load = Some(new_load);
@@ -425,10 +536,11 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
             pos += 1;
             continue;
         }
+        let glued_comma = pos > 0 && bytes[pos - 1] == b',';
         let may_reload = load.is_none() || after_sep;
         let may_start = load.is_none() || new_group;
         let separated = std::mem::take(&mut after_sep);
-        new_group = false;
+        let starting_semicolon_group = std::mem::take(&mut new_group);
 
         // MC / BW (bodyweight), optionally "+10 kg" / "-15 kg" or compact "+10" / "-15"
         if bytes[pos].is_ascii_alphabetic() {
@@ -453,7 +565,9 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
                             bw.unit = Some(wu.to_string());
                             pos = u_end;
                         } else if p_num == p_sign + 1
-                            && (num_end == n || is_ascii_ws(bytes[num_end]))
+                            && (num_end == n
+                                || is_ascii_ws(bytes[num_end])
+                                || matches!(bytes[num_end], b',' | b';' | b'@' | b'x' | b'X'))
                         {
                             // Without a unit: the gym's setting (docs/SYNTAX.md "Numbers").
                             bw.weight = Some(added);
@@ -461,8 +575,15 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
                         }
                     }
                 }
-                unloaded_group &= !(separated && has_own_sets(bytes, pos));
-                set_load(bw, &mut sets, &mut group, &mut unloaded_group, &mut load);
+                unloaded_group &= !(separated && has_own_sets(&src, bytes, pos));
+                set_load(
+                    bw,
+                    &mut sets,
+                    &mut group,
+                    &mut unloaded_group,
+                    &mut load,
+                    &mut max_rep_at_load,
+                );
                 continue;
             }
             // "× 5, 5, 4": standalone x before reps
@@ -521,7 +642,7 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
                     } else {
                         let mut set = Set::empty(load.as_ref());
                         set.seconds = Some(secs);
-                        add(set, &mut sets, &mut group);
+                        add(set, &mut sets, &mut group, &mut max_rep_at_load);
                     }
                     continue;
                 }
@@ -545,14 +666,19 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
                             for _ in 0..count {
                                 let mut set = Set::empty(load.as_ref());
                                 set.seconds = Some(secs);
-                                add(set, &mut sets, &mut group);
+                                add(set, &mut sets, &mut group, &mut max_rep_at_load);
                             }
                             pos = u_end;
                             continue;
-                        } else if q_text.contains(',')
-                            && let Some(top) = largest_listed_rep(&src, bytes, x_end)
-                        {
-                            if may_start && value > top {
+                        } else if q_text.contains(',') {
+                            let list_top = largest_listed_rep(&src, bytes, x_end);
+                            let before_next_x = q_end < n && matches!(bytes[q_end], b'x' | b'X');
+                            if let Some(top) = list_top
+                                && !glued_comma
+                                && may_start
+                                && value > top
+                                && !has_trailing_load_without_sets(&src, bytes, p_x + 1)
+                            {
                                 unloaded_group &= !separated;
                                 let mut new_load = Set::empty(None);
                                 new_load.weight = Some(value);
@@ -562,11 +688,13 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
                                     &mut group,
                                     &mut unloaded_group,
                                     &mut load,
+                                    &mut max_rep_at_load,
                                 );
                                 pos = p_x + 1;
                                 continue;
                             }
-                            if let Some((first_reps, _)) = q_text.split_once(',')
+                            if (list_top.is_some() || before_next_x)
+                                && let Some((first_reps, _)) = q_text.split_once(',')
                                 && is_integer(first_reps)
                             {
                                 if may_start {
@@ -582,39 +710,37 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
                                 for _ in 0..count {
                                     let mut set = Set::empty(load.as_ref());
                                     set.reps = Some(reps);
-                                    add(set, &mut sets, &mut group);
+                                    add(set, &mut sets, &mut group, &mut max_rep_at_load);
                                 }
                                 pos = x_end + first_reps.len();
                                 continue;
                             }
                         } else if is_integer(q_text) {
+                            let q_val = to_number(q_text);
+                            let trailing_load =
+                                has_trailing_load_without_sets(&src, bytes, p_x + 1);
                             // Check unitless `<weight> × <rep1>, <rep2>...` (e.g. `60 × 5, 5, 4`).
-                            let comma_rep_list = may_start
+                            let comma_rep_list = !glued_comma
+                                && !trailing_load
+                                && may_start
                                 && q_end < n
                                 && bytes[q_end] == b','
                                 && is_bare_rep_after(&src, bytes, q_end + 1)
                                 && largest_listed_rep(&src, bytes, x_end)
                                     .is_some_and(|top| value > top);
+                            let has_third_x = p_u < n && (bytes[p_u] == b'x' || bytes[p_u] == b'X');
                             // Check unitless `<weight> × <sets>×<reps>` (e.g. `60 × 5×5`, `60 × 5 × 5`, `60x5x5`),
                             // deciding by which `x` has no spaces beside it, and falling back to `a > c`.
                             let ab_attached = p_x == after && x_end == p_x + 1;
-                            let bc_attached = p_u == q_end
-                                && p_u < n
-                                && (bytes[p_u] == b'x' || bytes[p_u] == b'X')
-                                && {
-                                    let r_start = skip_ws(bytes, p_u + 1);
-                                    r_start == p_u + 1
-                                        && read_number(&src, r_start).is_some_and(
-                                            |(r_end, r_text)| {
-                                                is_integer(r_text)
-                                                    && !has_following_unit(bytes, r_end)
-                                            },
-                                        )
-                                };
-                            let same_attach_weight_first = ab_attached == bc_attached
-                                && p_u < n
-                                && (bytes[p_u] == b'x' || bytes[p_u] == b'X')
-                                && {
+                            let bc_attached = p_u == q_end && has_third_x && {
+                                let r_start = skip_ws(bytes, p_u + 1);
+                                r_start == p_u + 1
+                                    && read_number(&src, r_start).is_some_and(|(r_end, r_text)| {
+                                        is_integer(r_text) && !has_following_unit(bytes, r_end)
+                                    })
+                            };
+                            let same_attach_weight_first =
+                                ab_attached == bc_attached && has_third_x && {
                                     let r_start = skip_ws(bytes, p_u + 1);
                                     if let Some((r_end, r_text)) = read_number(&src, r_start) {
                                         is_integer(r_text)
@@ -624,8 +750,21 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
                                         false
                                     }
                                 };
+                            // Unitless pyramid after `;` when a weight is already in force (`72,5 × 5; 75 × 5`).
+                            let pyramid_weight = !glued_comma
+                                && !trailing_load
+                                && !has_third_x
+                                && starting_semicolon_group
+                                && load.as_ref().is_some_and(|l| {
+                                    !l.bodyweight
+                                        && l.weight
+                                            .is_some_and(|pw| is_pyramid_weight(pw, value, q_val))
+                                });
                             if comma_rep_list
-                                || (may_start
+                                || pyramid_weight
+                                || (!glued_comma
+                                    && !trailing_load
+                                    && may_start
                                     && ((bc_attached && !ab_attached) || same_attach_weight_first))
                             {
                                 unloaded_group &= !separated;
@@ -637,6 +776,7 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
                                     &mut group,
                                     &mut unloaded_group,
                                     &mut load,
+                                    &mut max_rep_at_load,
                                 );
                                 pos = p_x + 1;
                                 continue;
@@ -651,11 +791,11 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
                             } else {
                                 0
                             };
-                            let reps = to_number(q_text) as i64;
+                            let reps = q_val as i64;
                             for _ in 0..count {
                                 let mut set = Set::empty(load.as_ref());
                                 set.reps = Some(reps);
-                                add(set, &mut sets, &mut group);
+                                add(set, &mut sets, &mut group, &mut max_rep_at_load);
                             }
                             pos = q_end;
                             continue;
@@ -673,13 +813,14 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
                     let mut new_load = Set::empty(None);
                     new_load.weight = Some(value);
                     new_load.unit = Some(wu.to_string());
-                    unloaded_group &= !(separated && has_own_sets(bytes, u_end));
+                    unloaded_group &= !(separated && has_own_sets(&src, bytes, u_end));
                     set_load(
                         new_load,
                         &mut sets,
                         &mut group,
                         &mut unloaded_group,
                         &mut load,
+                        &mut max_rep_at_load,
                     );
                     pos = u_end;
                     continue;
@@ -693,27 +834,35 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
                     } else {
                         let mut set = Set::empty(load.as_ref());
                         set.seconds = Some(secs);
-                        add(set, &mut sets, &mut group);
+                        add(set, &mut sets, &mut group, &mut max_rep_at_load);
                     }
                     pos = u_end;
                     continue;
                 } else if let Some(mult) = distance_unit(unit_bytes) {
                     let mut set = Set::empty(load.as_ref());
                     set.meters = Some(value * mult);
-                    add(set, &mut sets, &mut group);
+                    add(set, &mut sets, &mut group, &mut max_rep_at_load);
                     pos = u_end;
                     continue;
                 }
             }
 
             // Unambiguous unitless weight (`docs/SYNTAX.md` "Numbers"):
-            // Skip compact comma lists like `5,5,4` where `after` points at `,`.
+            // Skip compact comma lists like `5,5,4` where `after` points at `,`, and numbers
+            // glued directly to a preceding comma (`5,5,4,3x8`).
             let in_compact_list = after < n && bytes[after] == b',';
-            if !in_compact_list {
+            if !in_compact_list && !glued_comma {
                 let next_ws = skip_ws(bytes, after);
                 // (i) `<weight> <sets>×<reps>` (e.g. `60 5×5`, `72,5 5×5`)
-                let before_sets_x_reps =
-                    next_ws > after && starts_sets_x_reps(&src, bytes, next_ws);
+                // After a comma with a load in force, a bare integer before `N×M` only reloads
+                // when it is larger than the reps already listed at that load.
+                let before_sets_x_reps = next_ws > after
+                    && starts_sets_x_reps(&src, bytes, next_ws)
+                    && (!is_integer(num_text)
+                        || load.is_none()
+                        || starting_semicolon_group
+                        || max_rep_at_load == 0.0
+                        || value > max_rep_at_load);
                 // (ii) `<decimal_weight> [x] <reps>` (e.g. `72,5 × 5, 5, 4`, `72,5 × 10`, `72,5 10`, `72,5 5,5,4`)
                 let decimal_before_reps = !is_integer(num_text) && {
                     let tail = if next_ws < n && (bytes[next_ws] == b'x' || bytes[next_ws] == b'X')
@@ -734,15 +883,18 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
                         false
                     }
                 };
+                let trailing_load = has_trailing_load_without_sets(&src, bytes, after);
                 // (iii) retroactive `<sets>×<reps> [x] <weight>` (e.g. `5×5 60`, `5 × 5 × 60`, `5×5 72,5`)
                 let retroactive_weight = unloaded_group
                     && !group.is_empty()
                     && !separated
                     && !noted
+                    && !trailing_load
                     && (after == n
                         || is_ascii_ws(bytes[after])
                         || matches!(bytes[after], b';' | b'@'));
-                if (may_reload && (before_sets_x_reps || decimal_before_reps)) || retroactive_weight
+                if (!trailing_load && may_reload && (before_sets_x_reps || decimal_before_reps))
+                    || retroactive_weight
                 {
                     unloaded_group &= retroactive_weight;
                     let mut new_load = Set::empty(None);
@@ -753,6 +905,7 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
                         &mut group,
                         &mut unloaded_group,
                         &mut load,
+                        &mut max_rep_at_load,
                     );
                     pos = after;
                     continue;
@@ -767,7 +920,7 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
             let reps = to_number(&src[pos..int_end]) as i64;
             let mut set = Set::empty(load.as_ref());
             set.reps = Some(reps);
-            add(set, &mut sets, &mut group);
+            add(set, &mut sets, &mut group, &mut max_rep_at_load);
             pos = int_end;
             continue;
         }
@@ -883,6 +1036,96 @@ pub fn parse_entry(text: &str) -> Option<Entry> {
         sets,
         notes,
     })
+}
+
+/// Returns `true` when an explicit weight with a unit (`kg`/`lb`/`lbs`) or `MC`/`BW` in the
+/// sets portion of `text` (outside comments, tags, and metadata) ended up in no set of `entry`.
+/// Used by `cmd_tidy` so an unexpected spelling never silently erases a written weight.
+pub fn loses_explicit_weight(text: &str, entry: &Entry) -> bool {
+    let (cleaned, _tags) = strip_meta_and_tags(text);
+    let t = trim_ascii(&cleaned);
+    let rest_owned: String;
+    let rest: &str = if let Some(after_open) = t.strip_prefix("[[")
+        && let Some(first_close) = after_open.find(']')
+        && after_open.as_bytes().get(first_close + 1) == Some(&b']')
+    {
+        &after_open[first_close + 2..]
+    } else {
+        let words: Vec<&str> = t.split(' ').collect();
+        let mut i = 0;
+        while i < words.len() && !starts_sets(words[i]) {
+            i += 1;
+        }
+        rest_owned = words[i..].join(" ");
+        &rest_owned
+    };
+    let (_comment, body) = split_comment(rest);
+    let bytes = body.as_bytes();
+    let n = bytes.len();
+    let mut pos = 0usize;
+    let mut saw_bw = false;
+    while pos < n {
+        if bytes[pos].is_ascii_alphabetic() {
+            let prev_ok = pos == 0 || !bytes[pos - 1].is_ascii_alphanumeric();
+            let word_end = read_alpha(bytes, pos);
+            if prev_ok && is_bodyweight_word(&bytes[pos..word_end]) {
+                saw_bw = true;
+                let mut end = word_end;
+                let p_sign = skip_ws(bytes, end);
+                if p_sign < n && matches!(bytes[p_sign], b'+' | b'-') {
+                    let sign = if bytes[p_sign] == b'-' { -1.0 } else { 1.0 };
+                    let p_num = skip_ws(bytes, p_sign + 1);
+                    if let Some((num_end, num_text)) = read_number(body, p_num) {
+                        let p_u = skip_ws(bytes, num_end);
+                        let u_end = read_alpha(bytes, p_u);
+                        if u_end > p_u
+                            && let Some(wu) = weight_unit(&bytes[p_u..u_end])
+                        {
+                            let val = to_number(num_text) * sign;
+                            let kept = entry.sets.iter().any(|s| {
+                                s.bodyweight
+                                    && s.unit.as_deref() == Some(wu)
+                                    && s.weight.is_some_and(|w| (w - val).abs() < 1e-6)
+                            });
+                            if !kept {
+                                return true;
+                            }
+                            end = u_end;
+                        }
+                    }
+                }
+                pos = end;
+                continue;
+            }
+            pos = word_end;
+            continue;
+        }
+        if bytes[pos].is_ascii_digit()
+            && (pos == 0 || (!bytes[pos - 1].is_ascii_alphanumeric() && bytes[pos - 1] != b'@'))
+            && let Some((num_end, num_text)) = read_number(body, pos)
+        {
+            let p_u = skip_ws(bytes, num_end);
+            let u_end = read_alpha(bytes, p_u);
+            if u_end > p_u
+                && let Some(wu) = weight_unit(&bytes[p_u..u_end])
+            {
+                let val = to_number(num_text);
+                let kept = entry.sets.iter().any(|s| {
+                    s.unit.as_deref() == Some(wu)
+                        && s.weight.is_some_and(|w| (w - val).abs() < 1e-6)
+                });
+                if !kept {
+                    return true;
+                }
+                pos = u_end;
+                continue;
+            }
+            pos = num_end;
+            continue;
+        }
+        pos += 1;
+    }
+    saw_bw && !entry.sets.iter().any(|s| s.bodyweight)
 }
 
 /// Note words, the comment and the tags, one space apart (an empty part adds no space).
@@ -1819,6 +2062,183 @@ mod tests {
             && s.weight == Some(20.0)
             && s.unit.is_none()
             && s.reps == Some(8)));
+
+        // Item 13: compact MC±n before `,`, `;`, `@`, `×`.
+        let e = entry("Dipy 3×8 MC+20; 3×6 MC+25");
+        assert_eq!(e.sets.len(), 6);
+        assert!(
+            e.sets[..3]
+                .iter()
+                .all(|s| s.bodyweight && s.weight == Some(20.0) && s.reps == Some(8))
+        );
+        assert!(
+            e.sets[3..]
+                .iter()
+                .all(|s| s.bodyweight && s.weight == Some(25.0) && s.reps == Some(6))
+        );
+        let e = entry("Dipy MC+20, 3×8");
+        assert_eq!(e.sets.len(), 3);
+        assert!(
+            e.sets
+                .iter()
+                .all(|s| s.bodyweight && s.weight == Some(20.0) && s.reps == Some(8))
+        );
+        let e = entry("Dipy 3×8 MC+20@8");
+        assert_eq!(e.sets.len(), 3);
+        assert!(
+            e.sets
+                .iter()
+                .all(|s| s.bodyweight && s.weight == Some(20.0) && s.rpe == Some(8.0))
+        );
+    }
+
+    #[test]
+    fn round2_review_blockers_and_pyramids() {
+        // Blocker 1: bare number before trailing explicit weight / MC stays reps.
+        let e = entry("A 10×5, 3 60 kg");
+        assert_eq!(e.sets.len(), 11);
+        assert!(
+            e.sets
+                .iter()
+                .all(|s| s.weight == Some(60.0) && s.unit.as_deref() == Some("kg"))
+        );
+        assert_eq!(e.sets[10].reps, Some(3));
+
+        for (text, want_w, want_unit, want_len, want_last_rep) in [
+            ("A 5x3, 2 100kg", 100.0, "kg", 6, 2),
+            ("A 6×4, 3 80 kg", 80.0, "kg", 7, 3),
+        ] {
+            let e = entry(text);
+            assert_eq!(e.sets.len(), want_len, "{text}: {:?}", e.sets);
+            assert!(
+                e.sets
+                    .iter()
+                    .all(|s| s.weight == Some(want_w) && s.unit.as_deref() == Some(want_unit)),
+                "{text}: {:?}",
+                e.sets
+            );
+            assert_eq!(e.sets[want_len - 1].reps, Some(want_last_rep), "{text}");
+        }
+
+        let e = entry("A 10×5, 3 MC");
+        assert_eq!(e.sets.len(), 11);
+        assert!(e.sets.iter().all(|s| s.bodyweight && s.weight.is_none()));
+        assert_eq!(e.sets[10].reps, Some(3));
+
+        // Stopping at a prose word keeps `60` as the weight.
+        let e = entry("A 60 × 5, 5 next time 65 kg");
+        assert_eq!(e.sets.len(), 2);
+        assert!(
+            e.sets
+                .iter()
+                .all(|s| s.weight == Some(60.0) && s.reps == Some(5))
+        );
+
+        // Blocker 2: non-set numbers after a trailing load do not steal it from waiting sets.
+        for (text, want_len, want_w) in [
+            ("A 5×5, 100 kg 3 min przerwy", 5, Some(100.0)),
+            ("A 5×5, 100 kg 2 RIR", 5, Some(100.0)),
+            ("A 3x8, 60kg 2 min rest", 3, Some(60.0)),
+            ("A 5×5, 100 kg 80%", 5, Some(100.0)),
+            ("A 5×5, 100 kg 18:30", 5, Some(100.0)),
+        ] {
+            let e = entry(text);
+            assert!(
+                e.sets[..want_len].iter().all(|s| s.weight == want_w),
+                "{text}: {:?}",
+                e.sets
+            );
+        }
+        let e = entry("A 5×5, MC 10 s");
+        assert!(
+            e.sets[..5]
+                .iter()
+                .all(|s| s.bodyweight && s.reps == Some(5))
+        );
+
+        // Blocker 3: comma-glued reps and reps before `N×M` never become a weight.
+        let e = entry("A 100 kg 5,5,4,3x8");
+        assert_eq!(
+            reps(&e.sets),
+            vec![Some(5), Some(5), Some(4), Some(8), Some(8), Some(8)]
+        );
+        assert!(
+            e.sets
+                .iter()
+                .all(|s| s.weight == Some(100.0) && s.unit.as_deref() == Some("kg"))
+        );
+
+        let e = entry("A 100 kg 5, 5, 4 3×8");
+        assert_eq!(
+            reps(&e.sets),
+            vec![Some(5), Some(5), Some(4), Some(8), Some(8), Some(8)]
+        );
+        assert!(
+            e.sets
+                .iter()
+                .all(|s| s.weight == Some(100.0) && s.unit.as_deref() == Some("kg"))
+        );
+
+        let e = entry("A MC 10, 8 3x5");
+        assert_eq!(
+            reps(&e.sets),
+            vec![Some(10), Some(8), Some(5), Some(5), Some(5)]
+        );
+        assert!(e.sets.iter().all(|s| s.bodyweight && s.weight.is_none()));
+
+        let e = entry("A 3x8,2x10");
+        assert_eq!(
+            reps(&e.sets),
+            vec![Some(8), Some(8), Some(8), Some(10), Some(10)]
+        );
+        assert!(e.sets.iter().all(|s| s.weight.is_none()));
+
+        // `100 kg 3×5, 82,5 5×5` still splits.
+        let e = entry("A 100 kg 3×5, 82,5 5×5");
+        assert_eq!(e.sets.len(), 8);
+        assert!(
+            e.sets[..3]
+                .iter()
+                .all(|s| s.weight == Some(100.0) && s.unit.as_deref() == Some("kg"))
+        );
+        assert!(
+            e.sets[3..]
+                .iter()
+                .all(|s| s.weight == Some(82.5) && s.unit.is_none())
+        );
+
+        // Item 4: unitless pyramids after `;` once a weight is in force.
+        let e = entry("A 72,5 × 5; 75 × 5; 77,5 × 5");
+        assert_eq!(e.sets.len(), 3);
+        assert_eq!(weights(&e.sets), vec![Some(72.5), Some(75.0), Some(77.5)]);
+        assert_eq!(reps(&e.sets), vec![Some(5), Some(5), Some(5)]);
+
+        let e = entry("A 12,5 × 10; 15 × 8; 17,5 × 6");
+        assert_eq!(e.sets.len(), 3);
+        assert_eq!(weights(&e.sets), vec![Some(12.5), Some(15.0), Some(17.5)]);
+        assert_eq!(reps(&e.sets), vec![Some(10), Some(8), Some(6)]);
+
+        // Guard helper `loses_explicit_weight` protects unparsed weights in `cmd_tidy`.
+        for lost in ["A 10,8,6 60kg", "A 5×5 @8 100 kg", "A 3x8 60kg, 3x8 70kg"] {
+            let e = entry(lost);
+            assert!(
+                loses_explicit_weight(lost, &e),
+                "should flag lost weight: {lost}"
+            );
+        }
+        for kept in [
+            "A 100 kg 5×5",
+            "A 5×5 100 kg (before 90 kg)",
+            "A 5×5, 100 kg 3 min przerwy",
+            "A MC+10 kg 3×8",
+            "A 60 5×5",
+        ] {
+            let e = entry(kept);
+            assert!(
+                !loses_explicit_weight(kept, &e),
+                "false positive on: {kept}"
+            );
+        }
     }
 
     #[test]
