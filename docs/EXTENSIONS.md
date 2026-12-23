@@ -2878,8 +2878,8 @@ In the current desktop app (`src-tauri/src/extensions_vm.rs` + `web/src/`), the 
 | `web/src/shell/ShellContributionItems.tsx` | `<ExtensionSlot>` / `<ShellContributionItems>` for contributed UI items |
 | `web/src/shell/ShellExtensionApproval.tsx`, `ShellExtensionQuestion.tsx`, `ShellExtensionSettings.tsx` | Approval diff modal, `ask`/`choose`/`form` dialog, and built-in extension settings dialog |
 
-*(Note: `brulion-app-extensions`, `brulion-app-chats`, and `brulion-app-workspace-ops` exist in the
-workspace but are not linked by any shipping app; see `TODO.md`.)*
+*(Note: `brulion-app-extensions` exists in the workspace but is not linked by any shipping app;
+see `TODO.md`.)*
 
 A call is **recorded** while recording is on: the read functions of `brulion` note what they read
 into `Reads` — what makes a macro computed again.
