@@ -18,9 +18,10 @@
 //! neighbours are the ones Markdown needs to keep the structure: a blank line between blocks that
 //! would otherwise merge (e.g. a paragraph inserted after a list item), renumbering of an affected
 //! ordered list, the final line break when the last block changes, removing the indentation of a
-//! non-list block that follows a list item (it would continue the item), a blank line before a
-//! `---` rule that becomes the first line (it would open YAML frontmatter), and a blank line after
-//! a block with a `$$` line that opens a display formula it does not close, when a later line that
+//! non-list block that follows a list item (it would continue the item), the indentation of a list
+//! that follows a block made an item (it would come under that item), a blank line before a `---`
+//! rule that becomes the first line (it would open YAML frontmatter), and a blank line after a
+//! block with a `$$` line that opens a display formula it does not close, when a later line that
 //! is only `$$` would close it.
 //!
 //! Every operation returns an [`EditResult`]: ordered row changes (for a list model's begin/end
@@ -51,11 +52,15 @@
 //!   index out of range changes nothing, as in the C++.
 //! * [`Delta::size`] counts bytes (the C++: UTF-16 units).
 //! * `revert` / `reapply` return `None` where the C++ sets `*ok` to false.
+//! * An indent, an outdent, a move and a list item made a paragraph write the C++'s indentation only
+//!   where it reads back as the outline shown; else the lines go by their columns
+//!   (`keep_outline`).
 //! * `adopt_uids` does not assert that uids stay unique (the C++ does in debug builds).
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 
@@ -71,7 +76,7 @@ use crate::lines::{
 };
 use crate::parse::{ParseOptions, parse_note_with};
 use crate::structure::{
-    ListMarker, StructureOptions, match_list_marker, parse_structure, pre_order,
+    ListMarker, Structure, StructureOptions, match_list_marker, parse_structure, pre_order,
 };
 use crate::tasks::{TaskMarkerKind, keyword_for, match_task_marker};
 use crate::types::{BlockKind, ParsedNote, TaskStatus, VaultConfig};
@@ -548,6 +553,28 @@ fn count_line_breaks(s: &str) -> usize {
     line_feeds + carriage_returns - pairs
 }
 
+/// The first lines of the blocks: top-level blocks and list items nested in top-level lists
+/// (callouts and quotes are one block with everything inside them).
+fn block_starts(st: &Structure<'_>) -> Vec<usize> {
+    let mut included = vec![false; st.nodes.len()];
+    let mut starts: Vec<usize> = Vec::new();
+    for (n, parent) in pre_order(st) {
+        let node = &st.nodes[n];
+        let list_child = parent.is_some_and(|p| {
+            node.kind == BlockKind::ListItem
+                && st.nodes[p].kind == BlockKind::ListItem
+                && included[p]
+        });
+        if parent.is_none() || list_child {
+            included[n] = true;
+            starts.push(node.line);
+        }
+    }
+    starts.sort_unstable();
+    starts.dedup();
+    starts
+}
+
 /// "\r\n" and "\r" become "\n".
 fn normalize_newlines(text: &str) -> Cow<'_, str> {
     if !text.contains('\r') {
@@ -637,6 +664,10 @@ fn trim_start_blanks(s: &str) -> &str {
     &s[indent_of(s).chars..]
 }
 
+fn leading_blanks(s: &str) -> &str {
+    &s[..indent_of(s).chars]
+}
+
 /// A non-list block's text as a top-level list item: "- " before its first line, two spaces
 /// before the others (blank lines stay as they are).
 fn as_list_item(own: &str) -> String {
@@ -674,27 +705,97 @@ fn reindent_line(line: &str, from: &str, to: &str) -> String {
     line.to_string()
 }
 
-/// One line of a list item that is lifted from indentation `from` to `to` (`own`: the column the
-/// line's own text starts at). It meets its new column exactly, also when tabs and spaces are
-/// mixed: the column decides whose it is. What stands behind that column is the text's (a tab of
-/// code) and stays as it is.
-fn lift_line(line: &str, from: &str, to: &str, own: usize) -> String {
-    let cut = columns_of(from).saturating_sub(columns_of(to));
-    let ws = &line[..chars_for_columns(line, own)];
-    let text = &line[ws.len()..];
-    // (A line indented less than its item's text stays where it is, but not behind that text.)
-    let want = columns_of(ws).min(own.saturating_sub(cut));
+/// Whitespace up to column `want` for a line whose own is `ws`, when the item it belongs to goes
+/// from indentation `from` to `to`: the line's own where that gives the column, else `to` filled
+/// up with spaces. (A tab covers the columns left to its tab stop: behind other spaces, or
+/// dropped whole, it is worth another number of them.)
+fn indent_to(want: usize, ws: &str, from: &str, to: &str) -> String {
     let moved = ws.strip_prefix(from).map(|rest| format!("{to}{rest}"));
-    // A tab can cover more columns than go: dropped whole, a tab-indented grandchild under a
-    // child indented with two spaces would end up beside it.
+    let cut = columns_of(from).saturating_sub(columns_of(to));
     let kept = &ws[chars_for_columns(ws, cut)..];
-    let fits = [moved.as_deref().unwrap_or(ws), ws, kept]
+    let fits = [ws, moved.as_deref().unwrap_or(ws), kept]
         .into_iter()
         .find(|s| columns_of(s) == want);
-    match fits {
-        Some(ws) => format!("{ws}{text}"),
-        None => format!("{}{text}", " ".repeat(want)),
+    if let Some(fits) = fits {
+        return fits.to_string();
     }
+    let base = if columns_of(to) <= want { to } else { "" };
+    format!("{base}{}", " ".repeat(want - columns_of(base)))
+}
+
+/// The first of a list item's own lines that is an ancestor's text, shown as this block's last
+/// lines: on its own the block ends before it.
+fn ancestors_text(own: &str) -> Option<usize> {
+    let marker_col = indent_of(own).col;
+    let shallow = |l: &Line<'_>| !is_blank(l.text) && indent_of(l.text).col <= marker_col;
+    if !split_lines(own)[1..].iter().any(shallow) {
+        return None;
+    }
+    // (It starts with a list item: no frontmatter, no page properties.)
+    let read = block_starts(&parse_structure(own, StructureOptions::default()));
+    read.get(1).copied()
+}
+
+/// A list item's own lines with its marker behind indentation `to`. The lines after the first go
+/// by their columns: text at the item's text column stays there, and what stands behind that
+/// column is the text's (a tab of code). A line before it goes deeper with the item and otherwise
+/// stays, but never behind that column. The lines of an ancestor's text keep their places to each
+/// other and stay in the list (deeper than `root`, the column of its outermost item); with no
+/// `root` they go like the item's own.
+fn place_item(own: &str, to: &str, root: Option<usize>) -> String {
+    let lines = split_lines(own);
+    let Some(old) = match_list_marker(first_line(own)) else {
+        return own.to_string();
+    };
+    let from = &own[..old.indent.chars];
+    let first = format!("{to}{}", &lines[0].text[old.indent.chars..]);
+    let text_col = match_list_marker(&first).map_or(old.content_col, |lm| lm.content_col);
+    let deeper = columns_of(to).saturating_sub(old.indent.col);
+    let ancestors = root.and_then(|_| ancestors_text(own));
+    // Where the text begins, before and after.
+    let (mut was, mut is) = (old.content_col, text_col);
+    let mut out = String::with_capacity(own.len() + 8);
+    out.push_str(&first);
+    out.push_str(lines[0].eol.as_str());
+    for (k, l) in lines.iter().enumerate().skip(1) {
+        if is_blank(l.text) {
+            out.push_str(l.text);
+            out.push_str(l.eol.as_str());
+            continue;
+        }
+        if ancestors == Some(k) {
+            was = indent_of(l.text).col;
+            is = Some((was + deeper).min(text_col))
+                .filter(|&col| Some(col) > root)
+                .unwrap_or(text_col);
+        }
+        let ws = &l.text[..chars_for_columns(l.text, was)];
+        let col = columns_of(ws);
+        let want = if col >= was {
+            is
+        } else {
+            (col + deeper).min(is)
+        };
+        out.push_str(&indent_to(want, ws, from, to));
+        out.push_str(&l.text[ws.len()..]);
+        out.push_str(l.eol.as_str());
+    }
+    out
+}
+
+/// A list item's lines after the first without their indentation: up to the item's text column,
+/// from line `ancestors` on ([`ancestors_text`]) up to that line's own column.
+fn wrapped_texts(own: &str, ancestors: Option<usize>) -> Vec<&str> {
+    let mut text_col = match_list_marker(first_line(own)).map_or(0, |lm| lm.content_col);
+    let mut out = Vec::new();
+    for (k, l) in split_lines(own).iter().enumerate().skip(1) {
+        if ancestors == Some(k) {
+            text_col = indent_of(l.text).col;
+        }
+        let text = &l.text[chars_for_columns(l.text, text_col)..];
+        out.push(if is_blank(text) { "" } else { text });
+    }
+    out
 }
 
 /// Does a block of kind `b` directly after a block of kind `a` need a blank line between them to
@@ -742,6 +843,15 @@ struct Item {
     /// A `$$` line of the block's text opens a display formula its text does not close:
     /// separate_display_math() keeps it from later blocks.
     display_math_open: bool,
+}
+
+/// A row as the outline shows it, for an edit that moves rows to other indentations.
+#[derive(Debug, Clone)]
+struct ShownRow {
+    /// Its own text before the edit.
+    own: Arc<str>,
+    /// How deep the edit puts it.
+    depth: usize,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -871,24 +981,7 @@ impl BlockDocument {
         let lines = &st.lines;
         let line_count = lines.len();
 
-        // Block starts: top-level blocks and list items nested in top-level lists (callouts and
-        // quotes are one block with everything inside them).
-        let mut included = vec![false; st.nodes.len()];
-        let mut starts: Vec<usize> = Vec::new();
-        for (n, parent) in pre_order(&st) {
-            let node = &st.nodes[n];
-            let list_child = parent.is_some_and(|p| {
-                node.kind == BlockKind::ListItem
-                    && st.nodes[p].kind == BlockKind::ListItem
-                    && included[p]
-            });
-            if parent.is_none() || list_child {
-                included[n] = true;
-                starts.push(node.line);
-            }
-        }
-        starts.sort_unstable();
-        starts.dedup();
+        let mut starts = block_starts(&st);
 
         // Lines before the first block: blank lines are kept aside; text there (a comment)
         // becomes a paragraph block so it stays editable.
@@ -1926,8 +2019,7 @@ impl BlockDocument {
         if !self.is_list_item(i) {
             return "";
         }
-        let own = &self.items[i].own;
-        &own[..indent_of(own).chars]
+        leading_blanks(&self.items[i].own)
     }
 
     fn indent_unit(&self) -> String {
@@ -2021,25 +2113,133 @@ impl BlockDocument {
         }
     }
 
-    /// Lift the list item `first` and its subtree (up to `end`) to indentation `to`.
+    /// Lift the list item `first` and its subtree (up to `end`) to indentation `to`, every line by
+    /// its columns.
     fn lift_subtree(&mut self, first: usize, end: usize, to: &str) {
         let from = self.leading_whitespace(first).to_string();
+        let cut = columns_of(&from).saturating_sub(columns_of(to));
         for i in first..end {
-            let item = &self.items[i];
-            let marker = item.marker_col.unwrap_or(0);
-            let content = columns_of(&item.entry.prefix);
-            let mut out = String::with_capacity(item.own.len() + 8);
-            for (k, l) in split_lines(&item.own).iter().enumerate() {
-                if is_blank(l.text) {
-                    out.push_str(l.text);
-                } else {
-                    let own = if k == 0 { marker } else { content };
-                    out.push_str(&lift_line(l.text, &from, to, own));
-                }
-                out.push_str(l.eol.as_str());
-            }
-            self.set_own(i, &out);
+            let want = self.items[i].marker_col.unwrap_or(0).saturating_sub(cut);
+            let ws = indent_to(want, self.leading_whitespace(i), &from, to);
+            let placed = place_item(&self.items[i].own, &ws, None);
+            self.set_own(i, &placed);
         }
+    }
+
+    /// The rows as the outline shows them, for keep_outline().
+    fn shown_rows(&self) -> Vec<ShownRow> {
+        let row = |it: &Item| ShownRow {
+            own: it.own.clone(),
+            depth: it.entry.depth,
+        };
+        self.items.iter().map(row).collect()
+    }
+
+    /// An edit has written the rows `moved` at their new indentations; `shown` is every row in its
+    /// new order, at the depth the outline gives it. Rows whose new bytes read back as something
+    /// else are written anew from their old ones, by columns: a tab is worth fewer columns behind
+    /// spaces, and siblings need not be indented alike, so a row can have come out beside its
+    /// parent or under its sibling, or a line of it outside its list. The row after the moved ones
+    /// is written only when a list has joined the one before it.
+    fn keep_outline(&mut self, shown: &[ShownRow], moved: Range<usize>) {
+        // Siblings of the row after the moved ones: not before its column, or it would be a child
+        // of the last of them.
+        let next = (moved.end < self.count() && self.is_list_item(moved.end)).then(|| {
+            let depth = shown[moved.end].depth;
+            let from = (moved.start..moved.end)
+                .rev()
+                .take_while(|&k| self.is_list_item(k) && shown[k].depth >= depth)
+                .last();
+            (from.unwrap_or(moved.end), depth)
+        });
+        let mut path: Vec<usize> = Vec::new(); // the last row at each depth, to the row before
+        let mut joined = false;
+        for i in 0..self.count() {
+            let in_moved = moved.contains(&i);
+            let Some(col) = self.items[i].marker_col else {
+                // (Only lists have an indentation to give and take.)
+                if in_moved {
+                    self.set_own(i, &shown[i].own);
+                }
+                // An indented block after a list whose items moved out would continue the last one.
+                let list = path.first().and_then(|&r| self.items[r].marker_col);
+                if i >= moved.start
+                    && list.is_some_and(|col| indent_of(&self.items[i].own).col > col)
+                {
+                    self.ensure_separated(Some(i - 1));
+                }
+                if i >= moved.end {
+                    break; // the list ends, and with it what depends on the moved rows
+                }
+                path.clear();
+                continue;
+            };
+            let depth = shown[i].depth.min(path.len());
+            if i >= moved.start {
+                let column = |r: usize| self.items[r].marker_col.unwrap_or(0);
+                let parent = depth.checked_sub(1).map(|d| path[d]);
+                let before = path.get(depth).copied();
+                let after = next
+                    .filter(|&(from, d)| in_moved && i >= from && depth == d)
+                    .map(|_| moved.end);
+                let mut want = col;
+                if let Some(p) = parent
+                    && col <= column(p)
+                {
+                    // As far under its parent as it was.
+                    let was = indent_of(&shown[i].own).col;
+                    let step = was.saturating_sub(indent_of(&shown[p].own).col);
+                    want = column(p) + step.max(1);
+                }
+                want = after.map_or(want, |r| want.max(column(r)));
+                want = before.map_or(want, |r| want.min(column(r)));
+                let ws = if want == col {
+                    self.leading_whitespace(i).to_string()
+                } else if let Some(r) = [before, after]
+                    .into_iter()
+                    .flatten()
+                    .find(|&r| column(r) == want)
+                {
+                    self.leading_whitespace(r).to_string()
+                } else {
+                    let (from, to) = parent.map_or(("", ""), |p| {
+                        (leading_blanks(&shown[p].own), self.leading_whitespace(p))
+                    });
+                    indent_to(want, leading_blanks(&shown[i].own), from, to)
+                };
+                joined |= want != col && !in_moved;
+                let root = if depth == 0 { want } else { column(path[0]) };
+                if want != col
+                    || ((in_moved || joined) && !self.wrapped_lines_read_as(i, &shown[i].own, root))
+                {
+                    self.set_own(i, &place_item(&shown[i].own, &ws, Some(root)));
+                }
+            }
+            path.truncate(depth);
+            path.push(i);
+        }
+    }
+
+    /// The lines of list item `i` after its first one read back as they did in `shown`, its text
+    /// before an edit: the same texts, and all of them this block's (`root`: the column of the
+    /// outermost item of its list, its own for a top-level one).
+    fn wrapped_lines_read_as(&self, i: usize, shown: &str, root: usize) -> bool {
+        let own = &*self.items[i].own;
+        if !own.contains(['\n', '\r']) {
+            return true;
+        }
+        if ancestors_text(own).is_some() {
+            // (Read below the outermost item: any item between them takes the same lines.)
+            let mut text = " ".repeat(root);
+            text.push_str("- x\n");
+            text.push_str(own);
+            let read = block_starts(&parse_structure(&text, StructureOptions::default()));
+            if root >= indent_of(own).col || read != [0, 1] {
+                return false;
+            }
+        }
+        let ancestors = ancestors_text(shown);
+        wrapped_texts(own, ancestors) == wrapped_texts(shown, ancestors)
     }
 
     /// What renumber_children() writes: (block, number) for every ordered item among the children
@@ -2307,6 +2507,8 @@ impl BlockDocument {
         let eol_a = self.items[last_a].eol;
         self.items[last_a].eol = self.items[last_b].eol;
         self.items[last_b].eol = eol_a;
+        let mut shown = self.shown_rows();
+        shown[a0..b1].rotate_left(b0 - a0);
         self.items[a0..b1].rotate_left(b0 - a0);
         // Keep each position's indentation so siblings stay siblings.
         let nb = b1 - b0;
@@ -2314,6 +2516,7 @@ impl BlockDocument {
             self.shift_indent(a0, a0 + nb, &ws_b, &ws_a);
             self.shift_indent(a0 + nb, b1, &ws_a, &ws_b);
         }
+        self.keep_outline(&shown, a0..b1);
     }
 
     // --- operations ------------------------------------------------------------------------------
@@ -2765,6 +2968,10 @@ impl BlockDocument {
         let uid = self.at(i).uid;
         // The children move one level out: to the indentation of the item itself.
         let end = self.subtree_end(i);
+        let mut shown = self.shown_rows();
+        for row in &mut shown[i + 1..end] {
+            row.depth -= 1;
+        }
         if end > i + 1 {
             let from = self.leading_whitespace(i + 1).to_string();
             let to = self.leading_whitespace(i).to_string();
@@ -2784,6 +2991,7 @@ impl BlockDocument {
             .join(eol);
         self.set_own(i, &own);
         self.touch(i);
+        self.keep_outline(&shown, i + 1..end);
         self.recompute();
         self.renumber_children(None, 0);
         let ni = self.index_of_uid(uid);
@@ -2808,6 +3016,9 @@ impl BlockDocument {
             }
             let own = as_list_item(&self.items[i].own);
             self.set_own(i, &own);
+            // It can join the lists before and after it into one.
+            let shown = self.shown_rows();
+            self.keep_outline(&shown, i..i + 1);
             self.recompute();
             self.ensure_separated(i.checked_sub(1));
             self.ensure_separated(Some(i));
@@ -2824,7 +3035,12 @@ impl BlockDocument {
             };
             let old_ws = self.leading_whitespace(i).to_string();
             let end = self.subtree_end(i);
+            let mut shown = self.shown_rows();
+            for row in &mut shown[i..end] {
+                row.depth += 1;
+            }
             self.shift_indent(i, end, &old_ws, &new_ws);
+            self.keep_outline(&shown, i..end);
             self.recompute();
             let old_parent = if old_parent_uid != 0 {
                 self.index_of_uid(old_parent_uid)
@@ -2860,7 +3076,12 @@ impl BlockDocument {
         let new_ws = self.leading_whitespace(p).to_string();
         let old_ws = self.leading_whitespace(i).to_string();
         let end = self.subtree_end(i);
+        let mut shown = self.shown_rows();
+        for row in &mut shown[i..end] {
+            row.depth -= 1;
+        }
         self.shift_indent(i, end, &old_ws, &new_ws);
+        self.keep_outline(&shown, i..end);
         self.recompute();
         let parent = self.index_of_uid(parent_uid);
         self.renumber_children(parent, 0);

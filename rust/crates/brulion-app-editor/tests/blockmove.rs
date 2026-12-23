@@ -285,11 +285,11 @@ fn place_of_blocks_moved_here() {
     assert_eq!(t.parent, doc.at(0).uid);
 }
 
-/// Found by the oracle, kept as the C++ has it: on an outline that skips a level, a plan can end
-/// with a step the document refuses (here the last Tab: the C++ plans "OOUUI" too, and the same
-/// step changes nothing there) — `arrived` already holds before it. 8 of the oracle's 1903 plans.
+/// In the C++ the last Tab of this plan ("OOUUI" there too) changed nothing: the move over the
+/// heading had put the tab-indented item under the one above it already, not beside it. 8 of the
+/// oracle's 1903 plans held such a step.
 #[test]
-fn a_plan_can_hold_a_step_that_changes_nothing() {
+fn every_step_of_a_plan_changes_something() {
     let content = "- [x] [[Dom]]\n# Nagłówek\n\n\t* warzywa\n\t\t1. [ ] DONE zrobione\n\t\t\t\t* seler\n\t\t\t\t  ciąg dalszy";
     let mut doc = BlockDocument::new(content);
     let steps = plan_block_move(&doc, 4, 4, at(1, 1)).unwrap();
@@ -304,16 +304,21 @@ fn a_plan_can_hold_a_step_that_changes_nothing() {
         ]
     );
     let celery = doc.at(4).uid;
-    let changed: Vec<bool> = steps
+    let depths: Vec<(bool, usize)> = steps
         .iter()
-        .map(|&s| apply_move_step(&mut doc, celery, celery, s).changed())
+        .map(|&s| {
+            let changed = apply_move_step(&mut doc, celery, celery, s).changed();
+            let row = (0..doc.count()).find(|&i| doc.at(i).uid == celery);
+            (changed, doc.at(row.unwrap()).depth)
+        })
         .collect();
-    assert_eq!(changed, [true, true, true, true, false]);
     assert_eq!(
-        doc.text(),
-        "- [x] [[Dom]]\n\t* seler\n\t  ciąg dalszy\n\n# Nagłówek\n\t* warzywa\n\t\t1. [ ] DONE zrobione"
+        depths,
+        [(true, 1), (true, 0), (true, 0), (true, 0), (true, 1)]
     );
-    assert_eq!(moved(content, 4, 4, at(1, 1)), "(a step changed nothing)");
+    let after = "- [x] [[Dom]]\n\t* seler\n\t  ciąg dalszy\n\n# Nagłówek\n\t* warzywa\n\t\t1. [ ] DONE zrobione";
+    assert_eq!(doc.text(), after);
+    assert_eq!(moved(content, 4, 4, at(1, 1)), after);
 }
 
 #[test]

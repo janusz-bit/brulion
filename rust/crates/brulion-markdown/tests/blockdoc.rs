@@ -2716,6 +2716,113 @@ fn move_renumbers() {
     assert_eq!(doc.to_string(), "1. drugi\n2. pierwszy\n");
 }
 
+/// Every edit that changes a block's place, in notes that mix tabs and spaces: the note reads back
+/// as the outline the document shows, and bytes that already did stay as they were.
+#[test]
+fn blocks_keep_their_parents_when_tabs_and_spaces_are_mixed() {
+    type Edit = fn(&mut BlockDocument) -> EditResult;
+    let cases: &[(&str, Edit, &str, &str)] = &[
+        (
+            "outdent: a tab below two spaces is worth two columns",
+            |d| d.outdent(1),
+            "- A\n  - B\n\t- Gęś\n\t  dalej\n",
+            "- A\n- B\n  - Gęś\n    dalej\n",
+        ),
+        (
+            "outdent: a second paragraph and code go with their item, a tab of the code stays",
+            |d| d.outdent(1),
+            "- A\n  - B\n\t- C\n\n\t  drugi akapit źż\n\t  ```\n\t  \tkod\n\t  ```\n",
+            "- A\n- B\n  - C\n\n    drugi akapit źż\n    ```\n    \tkod\n    ```\n",
+        ),
+        (
+            "outdent: the sibling that comes under the block is no child of its last child",
+            |d| d.outdent(1),
+            "1. A\n   - B\n     - C\n   - Żółw\n",
+            "1. A\n- B\n   - C\n   - Żółw\n",
+        ),
+        (
+            "outdent: levels in one style each keep their bytes",
+            |d| d.outdent(1),
+            "- A\n\t- B\n\t    - C\n\t\t- Ć\n",
+            "- A\n- B\n    - C\n\t- Ć\n",
+        ),
+        (
+            "indent: a tab below two spaces stays below them",
+            |d| d.indent(2),
+            "- A\n  - B\n  - C\n\t- Gęś\n",
+            "- A\n  - B\n    - C\n      - Gęś\n",
+        ),
+        (
+            "indent: siblings indented otherwise stay siblings",
+            |d| d.indent(1),
+            "- A\n- B\n\t- C\n  - Ć\n\t- D\n",
+            "- A\n\t- B\n\t\t- C\n\t  - Ć\n\t\t- D\n",
+        ),
+        (
+            "indent: a quote made an item does not take the list after it",
+            |d| d.indent(1),
+            "- A\n\n> cytat ąę\n\n\t- B\n\t\t- C\n",
+            "- A\n\n\t\t- > cytat ąę\n\n- B\n\t\t- C\n",
+        ),
+        (
+            "indent: nor does that list, indented less now, take the paragraph after it",
+            |d| d.indent(1),
+            "- A\n\n> cytat\n\n\t- B\n\n  akapit źż\n",
+            "- A\n\n\t- > cytat\n\n- B\n\nakapit źż\n",
+        ),
+        (
+            "move: below a heading, before a list indented deeper",
+            |d| d.move_down(0),
+            "- Zakupy\n\n# Święta\n\n\t- chleb\n",
+            "# Święta\n\n\t- Zakupy\n\n\t- chleb\n",
+        ),
+        (
+            "move: above a heading, after a list indented less",
+            |d| d.move_up(2),
+            "- Zakupy\n\n# Święta\n\n\t- chleb\n\t  razowy\n",
+            "- Zakupy\n\n- chleb\n  razowy\n\n# Święta\n",
+        ),
+        (
+            "move: a block between the items of a range has no indentation to take",
+            |d| d.move_range_up(1, 3),
+            "    - Ą\n- B\n# Święta\n\n- C\n",
+            "    - B\n# Święta\n\n    - C\n- Ą\n",
+        ),
+        (
+            "to a paragraph: the children come a level out by their columns",
+            |d| d.convert_to_paragraph(0),
+            "- A\n  - B\n\t- Gęś\n",
+            "A\n\n- B\n  - Gęś\n",
+        ),
+        (
+            "to a paragraph: a second paragraph shown with its last child stays in the list",
+            |d| d.convert_to_paragraph(0),
+            "- A\n\t\t- B\n\n  drugi akapit źż\n",
+            "A\n\n- B\n\n  drugi akapit źż\n",
+        ),
+        (
+            "to a paragraph: and so does its code, with the code's own indentation",
+            |d| d.convert_to_paragraph(0),
+            "- A\n\t- B\n\n\t```\n\traz\n\t    dwa\n\t```\n",
+            "A\n\n- B\n\n  ```\n  raz\n      dwa\n  ```\n",
+        ),
+    ];
+    let outline = |doc: &BlockDocument| -> Vec<(BlockKind, usize, String)> {
+        (0..doc.count())
+            .map(|i| (doc.at(i).kind, doc.at(i).depth, doc.at(i).body.clone()))
+            .collect()
+    };
+    for (what, edit, source, expected) in cases {
+        for eol in ["\n", "\r\n"] {
+            let mut doc = BlockDocument::new(&source.replace('\n', eol));
+            assert!(edit(&mut doc).changed(), "{what}");
+            assert_eq!(doc.to_string(), expected.replace('\n', eol), "{what}");
+            let read = BlockDocument::new(&doc.to_string());
+            assert_eq!(outline(&read), outline(&doc), "{what}");
+        }
+    }
+}
+
 #[test]
 fn move_mixed_top_level_blocks() {
     let mut doc = BlockDocument::new("# Tytuł\n\n- a\n- b\n\nAkapit\n");
