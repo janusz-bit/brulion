@@ -33,7 +33,7 @@
       "match": "brulion.app.contribute",
       "partialGap": {
         "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
-        "reason": "Only 5 of 11 slots render (statusbar, sidebar, pageMenu, blockMenu, keyboardToolbar); railSlotIcon supports all BRULION_ICONS while slotIcon for the other slots maps only 4 icons; items with `run` do nothing and return fake 'Activated ...' ok:true."
+        "reason": "Only 5 of 11 slots render (statusbar, sidebar, pageMenu, blockMenu, keyboardToolbar); railSlotIcon supports all BRULION_ICONS while slotIcon for the other slots maps only 4 icons; items with `run` do not run the palette command and return ok:false ('cannot be run here.')."
       }
     },
     {
@@ -781,7 +781,7 @@
       "match": "ext-contrib-statusbar-smoke-status",
       "partialGap": {
         "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
-        "reason": "slotIcon maps only 4 icon names (dumbbell, flame, layers, sparkles), and items with `run` fall through to fake 'Activated ...' with ok:true."
+        "reason": "slotIcon maps only 4 icon names (dumbbell, flame, layers, sparkles), and items with `run` do not run the palette command and return ok:false ('cannot be run here.')."
       }
     },
     {
@@ -791,7 +791,7 @@
       "match": "ext-contrib-sidebar-smoke-side",
       "partialGap": {
         "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
-        "reason": "Side rail accepts every icon in BRULION_ICONS (railSlotIcon), but items with `run` fall through to fake 'Activated ...' with ok:true."
+        "reason": "Side rail accepts every icon in BRULION_ICONS (railSlotIcon), but items with `run` do not run the palette command and return ok:false ('cannot be run here.')."
       }
     },
     {
@@ -801,7 +801,7 @@
       "match": "ext-contrib-pageMenu-smoke-page",
       "partialGap": {
         "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
-        "reason": "slotIcon maps only 4 icon names (dumbbell, flame, layers, sparkles), and items with `run` fall through to fake 'Activated ...' with ok:true."
+        "reason": "slotIcon maps only 4 icon names (dumbbell, flame, layers, sparkles), and items with `run` do not run the palette command and return ok:false ('cannot be run here.')."
       }
     },
     {
