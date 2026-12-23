@@ -264,6 +264,26 @@ interface DragState {
   invalid: boolean;
 }
 
+/** What the "add a block" row holds, and where it goes. */
+interface AppendRowText {
+  text: string;
+  indent: number;
+  isTask: boolean;
+  /** The block it goes after; `null`: the end of the page. */
+  afterBlockId: string | null;
+}
+
+/** A paste into the "add a block" row that is on its way to the note. */
+interface AppendRowPaste {
+  pageId: string;
+  /** The row's text, the paste in it. */
+  row: AppendRowText;
+  /** Whether the note has it now. */
+  placed: Promise<boolean>;
+  /** What those who asked for a save meanwhile wait for. */
+  saving: Promise<void> | null;
+}
+
 interface PendingSplitSession {
   token: number;
   pageId: string;
@@ -571,8 +591,8 @@ export function BlockOutliner({
   const appendTextareaRef = useRef<HTMLTextAreaElement>(null);
   const bulkBtnRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const skipAppendBlurCommitRef = useRef(false);
-  // The row's text while a rich-text paste turns it into blocks (`pasteMarkdownFromAppendRow`).
-  const appendPastingRef = useRef<string | null>(null);
+  // The row's paste that is on its way to the note (`pasteMarkdownFromAppendRow`).
+  const appendPastingRef = useRef<AppendRowPaste | null>(null);
   /** The row's paste is on its way: the row is read-only until the answer (`pasteMarkdownFromAppendRow`). */
   const [appendPasting, setAppendPasting] = useState(false);
   // A caret/selection the append row's textarea must take once React has written the matching
@@ -1029,7 +1049,8 @@ export function BlockOutliner({
    * The Markdown of a rich-text paste with blocks (`BlockItem`'s `onPasteMarkdown`): the block's
    * draft and the paste are saved by one `pasteMarkdown` (one undo step), and the caret goes where
    * the shell says. The block's text as saved, or null when the command failed (said in a toast;
-   * the plain text stays in the editor).
+   * the plain text stays in the editor). A paste saved as the note locked is answered without its
+   * text: it is in the note, so the draft without it comes back and nothing is left to save.
    */
   const handlePasteMarkdown = useCallback(
     async (
@@ -1058,12 +1079,13 @@ export function BlockOutliner({
         return null;
       }
       if (!res) return null;
+      if (res.draftKeptAs) sayDraftKeptBeside();
+      if (res.locked) return text;
       const saved = res.blocks.find((b) => b.id === blockId)?.text ?? null;
       if (saved !== null) {
         draftBasesRef.current.set(blockId, saved);
         lastFlushedRef.current.set(blockId, saved);
       }
-      if (res.draftKeptAs) sayDraftKeptBeside();
       // (Not when the person has gone to another field meanwhile.)
       if (res.focus && document.activeElement?.getAttribute('data-block-input') === blockId) {
         setFocusedBlockId(res.focus.blockId);
@@ -1156,12 +1178,7 @@ export function BlockOutliner({
 
   // The "add a block" row's text as last shown, saved when the view goes away under it or shows
   // another page (there is no blur then, and what was typed there would be dropped).
-  const appendPendingRef = useRef<{
-    text: string;
-    indent: number;
-    isTask: boolean;
-    afterBlockId: string | null;
-  } | null>(null);
+  const appendPendingRef = useRef<AppendRowText | null>(null);
 
   const commitAppendDraft = useCallback(
     async (text: string, indent: number, isTask: boolean) => {
@@ -1212,42 +1229,68 @@ export function BlockOutliner({
         : null;
   });
   useEffect(() => {
-    const flushPendingAppend = (event?: Event) => {
-      const pending = appendPendingRef.current;
+    const rowIsHere = () => {
+      const given = givenPageIdRef.current;
+      return (
+        isMountedRef.current &&
+        appendActiveRef.current &&
+        (given === pageId || wasRenamed(pageId, given))
+      );
+    };
+    // The row stays open for more: what is on its way to the note is not in it any more, or
+    // leaving the row would add it again.
+    const emptyRow = () => {
       appendPendingRef.current = null;
-      if (!pending) return;
+      appendDraftRef.current = '';
+      setAppendDraft('');
+      setAppendCaret(0);
+    };
+    const saveRow = (pending: AppendRowText): Promise<void> => {
       const { text: draft, indent, isTask, afterBlockId } = pending;
       const text = draft.trim();
-      // The row stays open for more: what is on its way to the note is not in it any more, or
-      // leaving the row would add it again.
-      setAppendDraft('');
-      appendDraftRef.current = '';
-      setAppendCaret(0);
-      const promise = runStoreEditorCommand(
+      return runStoreEditorCommand(
         pageId,
         afterBlockId
           ? { type: 'insertBlockAfter', afterBlockId, text, indent, isTask }
           : { type: 'appendBlock', text, indent, isTask },
-      ).catch((err: unknown) => {
-        // Not saved: the row has it again, unless it is gone (closed, or with its page), or
-        // something else is typed there by now.
-        const given = givenPageIdRef.current;
-        const rowIsHere =
-          isMountedRef.current &&
-          appendActiveRef.current &&
-          (given === pageId || wasRenamed(pageId, given));
-        if (rowIsHere && appendDraftRef.current === '') {
-          // (At once in the refs too: the next lock or clean-up may come before the row is drawn.)
-          appendPendingRef.current = pending;
-          appendDraftRef.current = draft;
-          setAppendDraft(draft);
-        } else {
-          sayTextNotSaved(err, draft, true);
-        }
-      });
+      ).then(
+        () => undefined,
+        (err: unknown) => {
+          // Not saved: the row has it again, unless it is gone (closed, or with its page), or
+          // something else is typed there by now.
+          if (rowIsHere() && appendDraftRef.current === '') {
+            // (At once in the refs too: the next lock or clean-up may come before the row is drawn.)
+            appendPendingRef.current = pending;
+            appendDraftRef.current = draft;
+            setAppendDraft(draft);
+          } else {
+            sayTextNotSaved(err, draft, true);
+          }
+        },
+      );
+    };
+    const flushPendingAppend = (event?: Event) => {
+      const paste = appendPastingRef.current;
+      let saving: Promise<void>;
+      if (paste && (paste.pageId === pageId || wasRenamed(paste.pageId, pageId))) {
+        // The paste saves the row's text: who asks waits for it. Only when it fails is the text
+        // saved as it is, once for all who asked.
+        paste.saving ??= paste.placed.then((placed) => {
+          if (placed) return undefined;
+          // (It may be another page's row by now.)
+          if (rowIsHere()) emptyRow();
+          return saveRow(paste.row);
+        });
+        saving = paste.saving;
+      } else {
+        const pending = appendPendingRef.current;
+        if (!pending) return;
+        emptyRow();
+        saving = saveRow(pending);
+      }
       if (event) {
         const detail = (event as CustomEvent<{ promises?: Promise<unknown>[] }>).detail;
-        detail?.promises?.push(promise);
+        detail?.promises?.push(saving);
       }
     };
     if (typeof window !== 'undefined') {
@@ -3711,7 +3754,7 @@ export function BlockOutliner({
       skipAppendBlurCommitRef.current = false;
       return;
     }
-    if (appendPastingRef.current !== null && appendPastingRef.current === appendDraft) {
+    if (appendPastingRef.current?.row.text === appendDraft) {
       // Its text is being pasted into a block (`pasteMarkdownFromAppendRow`), which empties it.
       return;
     }
@@ -4200,7 +4243,8 @@ export function BlockOutliner({
    * text with block structure): the row's text becomes a block (`appendBlock`, or after the
    * zoomed block's last child) with the paste in it — one command, so one undo step, which also
    * says where the caret goes — and the row empties. Until then the row keeps its text: when no
-   * block could be added (or the shell refuses) it stays there, and the failure is said.
+   * block could be added (or the shell refuses) it stays there, and the failure is said. (Asked to
+   * save meanwhile, `flushPendingAppend` waits for the answer.)
    */
   const pasteMarkdownFromAppendRow = async (
     rowText: string,
@@ -4211,17 +4255,27 @@ export function BlockOutliner({
   ) => {
     const indent = Math.max(minAppendIndent, Math.min(maxAppendIndent, appendIndent));
     const paste = { markdown, at, ...(plain ? { plain: true } : {}) };
+    const afterBlockId = zoomBlockId && lastVisibleEntry ? lastVisibleEntry.block.id : null;
     // A blur meanwhile must not save the row's plain text as a block of its own as well, and the
     // row is read-only until the answer: what it holds is what the answer takes away.
-    appendPastingRef.current = rowText;
+    let isPlaced = false;
+    let answered = () => {};
+    appendPastingRef.current = {
+      pageId,
+      row: { text: rowText, indent, isTask: appendIsTask, afterBlockId },
+      placed: new Promise((resolve) => {
+        answered = () => resolve(isPlaced);
+      }),
+      saving: null,
+    };
     setAppendPasting(true);
     try {
       const created = await runEditorCommand(
         pageId,
-        zoomBlockId && lastVisibleEntry
+        afterBlockId
           ? {
               type: 'insertBlockAfter',
-              afterBlockId: lastVisibleEntry.block.id,
+              afterBlockId,
               text: rest,
               indent,
               isTask: appendIsTask,
@@ -4229,11 +4283,17 @@ export function BlockOutliner({
             }
           : { type: 'appendBlock', text: rest, indent, isTask: appendIsTask, paste },
       );
-      const focus = created?.focus;
-      if (!focus) {
+      // (Saved as the note locked: no block of it is there to put the caret into.)
+      const isLocked = created?.locked === true;
+      const focus = isLocked ? undefined : created?.focus;
+      if (!focus && !isLocked) {
         // Nothing was added: the row keeps its text.
         return;
       }
+      isPlaced = true;
+      // (The row is another page's by now, with a text of its own.)
+      const given = givenPageIdRef.current;
+      if (given !== pageId && !wasRenamed(pageId, given)) return;
       // The row's text is in the block now (it was read-only meanwhile): the row empties, and
       // the caret goes to the block unless the person has gone to another field.
       const stillHere = document.activeElement === appendTextareaRef.current;
@@ -4241,11 +4301,14 @@ export function BlockOutliner({
         skipAppendBlurCommitRef.current = true;
         appendTextareaRef.current?.blur();
       }
+      // (At once in the refs too: a flush may come before the row is drawn.)
+      appendPendingRef.current = null;
+      appendDraftRef.current = '';
       setAppendDraft('');
       setAppendCaret(0);
       setAppendIsTask(false);
       setAppendActive(false);
-      if (stillHere) {
+      if (stillHere && focus) {
         setFocusedBlockId(focus.blockId);
         setPendingCaret(focus);
       }
@@ -4254,6 +4317,7 @@ export function BlockOutliner({
     } finally {
       appendPastingRef.current = null;
       setAppendPasting(false);
+      answered();
     }
   };
 

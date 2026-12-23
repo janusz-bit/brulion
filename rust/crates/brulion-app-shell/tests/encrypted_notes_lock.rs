@@ -564,6 +564,87 @@ fn vim_keeps_nothing_of_the_note_after_a_lock() {
     }
 }
 
+/// A window sends Vim the text it still shows. The key that finds the time over, one that comes
+/// after it and one that was on its way at a lock by hand leave nothing of it either.
+#[test]
+fn vim_keeps_nothing_of_a_key_that_comes_after_the_time() {
+    let secret = format!("{SECRET}\n{SECRET}");
+    let time_over = |app: &mut App| app.clock.advance(5 * MINUTE);
+    let locked = |app: &mut App| {
+        app.clock.advance(5 * MINUTE);
+        app.tick(None);
+    };
+    let by_hand = |app: &mut App| {
+        let _: Value = app.rpc("encryption.lockNote", json!({}));
+    };
+    let cases = [
+        ("finds the time over", Some(NOTE), time_over as fn(&mut App)),
+        ("finds the time over, no page", None, time_over),
+        ("after the time", Some(NOTE), locked),
+        ("after a lock by hand", Some(NOTE), by_hand),
+    ];
+    for (name, page, lock) in cases {
+        for key in ["D", "x", "o", "*"] {
+            let mut app = App::with_open_note();
+            lock(&mut app);
+            // The key itself still works: the window saves what it made of the text.
+            let answer = app.vim_in(page, &secret, &[key]);
+            assert_eq!(answer.text == secret, key == "*", "{name}: {key}");
+            assert_vim_is_empty(&mut app, &format!("{name}: {key}"));
+        }
+    }
+}
+
+/// A key that names no page may come after the lock too. Whose text it is nobody knows, so it stays
+/// while the last saves are waited for, and goes with their keys.
+#[test]
+fn vim_keeps_nothing_of_a_key_without_a_page_once_the_last_saves_are_over() {
+    let mut app = App::with_open_note();
+    app.clock.advance(5 * MINUTE);
+    app.tick(None);
+    assert_eq!(app.vim(SECRET, &["D"]).text, "");
+    app.clock.advance(SAVE_AFTER_LOCK);
+    app.tick(None);
+    assert_vim_is_empty(&mut app, "no page");
+}
+
+/// What a key brings while the note is open stays: also in one opened again at once, when the keys
+/// of another one go.
+#[test]
+fn vim_keeps_the_text_of_an_open_note() {
+    let mut app = App::with_open_note();
+    let _: Value = app.rpc(
+        "encryption.encryptNote",
+        json!({ "pageId": "Zwykła.md", "password": PASSWORD }),
+    );
+    app.clock.advance(5 * MINUTE);
+    app.tick(None);
+    app.unlock();
+    let cut = app.vim_in(Some(NOTE), SECRET, &["D"]);
+    app.clock.advance(SAVE_AFTER_LOCK);
+    app.tick(None);
+    assert_eq!(app.vim_in(Some(NOTE), &cut.text, &["p"]).text, SECRET);
+}
+
+/// Neither a register, the last search and change nor an undo puts the note's text elsewhere.
+fn assert_vim_is_empty(app: &mut App, name: &str) {
+    let plain = Some("Zwykła.md");
+    let other = "- nic tajnego";
+    app.vim_in(plain, other, &["Escape"]);
+    for keys in [
+        &["u"][..],
+        &["p"],
+        &["\"", "-", "p"],
+        &["\"", "/", "p"],
+        &["n"],
+        &["."],
+    ] {
+        let answer = app.vim_in(plain, other, keys);
+        assert_eq!(answer.text, other, "{name}: {keys:?}");
+        assert!(!format!("{answer:?}").contains("ażół"), "{name}: {keys:?}");
+    }
+}
+
 /// A line cut in a plain note can be put back after a lock, unless Vim was used in a note that was
 /// open: its registers do not say what is from where.
 #[test]

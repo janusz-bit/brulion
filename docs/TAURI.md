@@ -497,6 +497,12 @@ whose time is over.
   searches and last change go with the next lock (`VimSession::forget_text`), with what other notes
   put there since: a register does not say where it is from. `vim.feed` names the page (`pageId`);
   a key without one counts as the note's. The mode stays: somebody may be typing in another note.
+  A key of a note that is locked (the one that finds the time over, one on its way at the lock) is
+  answered, and the engine forgets the text it brought at once; one without a page after the lock,
+  with the keys of the last saves.
+* **A paste is saved once.** While a paste with blocks is on its way, who asks for what is typed
+  (`flushActiveEdits`: a lock, a quit) waits for it, and only a paste that fails is saved as the
+  text it is. An answer with `locked: true` says that it is in the note.
 * **What is not in the note yet** — a comment, a drawing or a table (the table editor) being made, a
   text the shell refused — is hidden when the time is over and is there again once the note is
   unlocked: the user did nothing and was asked nothing. A lock by hand, the app's lock and another

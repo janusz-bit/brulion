@@ -633,6 +633,91 @@ describe('a block or a new one that is not saved when the note locks', () => {
   });
 });
 
+/**
+ * The paste is the first request after the time was over: the shell saves it with the key kept for
+ * that, answers without its text, and the lock is told before the answer or right after it.
+ */
+describe('a paste that finds the time over', () => {
+  const LIST = '- żółw\n- gęś';
+  const clipboard = (html: boolean) => ({
+    clipboardData: {
+      types: html ? ['text/html', 'text/plain'] : ['text/plain'],
+      getData: (type: string) => (type === 'text/html' ? (html ? '<ul>…</ul>' : '') : LIST),
+      files: [],
+      items: [],
+    },
+  });
+  const field = {
+    'a block': async () => {
+      fireEvent.click(document.querySelector('[data-block-id] .block-content')!);
+      await pass(0);
+      const input = document.querySelector<HTMLTextAreaElement>('textarea[data-block-input]')!;
+      fireEvent.change(input, { target: { value: 'dopisane: ' } });
+      input.setSelectionRange(10, 10);
+      return input;
+    },
+    'the row': async () => {
+      fireEvent.click(screen.getByTestId('outliner-append-trigger'));
+      await pass(0);
+      return screen.getByTestId<HTMLTextAreaElement>('outliner-append-input');
+    },
+  };
+  const cases = (['a block', 'the row'] as const).flatMap((place) =>
+    [false, true].flatMap((html) =>
+      ['before', 'after'].map((order) => ({ place, order, clip: html ? 'HTML' : 'plain', html })),
+    ),
+  );
+
+  it.each(cases)('$place, $clip, told $order the answer: saved once', async (paste) => {
+    await show(
+      <>
+        <Watcher />
+        <PageView />
+      </>,
+    );
+    await openNote();
+    shell.answers.set('editor.pasteHtml', () => ({
+      outcome: 'converted',
+      markdown: LIST,
+      droppedImages: 0,
+    }));
+    // (Only the lock is told of here; the mock would read the page back as an open one.)
+    shell.hold('page.read');
+    const input = await field[paste.place]();
+    shell.calls.length = 0;
+    const sent = () =>
+      shell.calls.flatMap(({ method, params }) =>
+        method === 'editor.command' ? [(params as { command: object }).command] : [],
+      );
+    const lock = () => shell.emit({ type: 'encryption.locked', timeOver: true });
+    let answer = () => {};
+    shell.answers.set('editor.command', () => {
+      if (paste.order === 'before') lock();
+      return new Promise((resolve) => {
+        answer = () =>
+          resolve({ pageId: NOTE, mode: 'outline', blocks: [], source: '', locked: true });
+      });
+    });
+    fireEvent.paste(input, clipboard(paste.html));
+    await pass(5);
+    expect(sent()).toHaveLength(1);
+    // The lock waits for the paste: its text is still there.
+    expect(pageText()).toContain(NOTE_PHRASE);
+    await run(() => answer());
+    if (paste.order === 'after') await run(lock);
+    await pass(5000);
+    expect(pageText()).not.toContain(NOTE_PHRASE);
+    expect(sent()).toEqual([
+      expect.objectContaining(
+        paste.place === 'a block'
+          ? { type: 'pasteMarkdown', text: 'dopisane: ', markdown: LIST }
+          : { type: 'appendBlock', paste: expect.objectContaining({ markdown: LIST }) },
+      ),
+    ]);
+    expect(state().toasts).toEqual([]);
+  });
+});
+
 describe('an answer that comes after the lock', () => {
   /** What the store keeps of the note besides its text, made of the text. */
   const madeOfText = () => {

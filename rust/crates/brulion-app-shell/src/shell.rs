@@ -2350,9 +2350,8 @@ impl AppShell {
     }
 
     fn dispatch_rpc(&mut self, method: &str, params: JsonValue) -> Result<JsonValue, RpcError> {
-        if method != rpc_method::LockActivity::NAME {
-            self.expire_secrets();
-        }
+        // (`lock.activity` first tells what was used.)
+        let notes_just_locked = method != rpc_method::LockActivity::NAME && self.expire_secrets();
         self.check_rpc_allowed(method)?;
         match method {
             "app.bootstrap" => reply::<rpc_method::AppBootstrap>(method, self.bootstrap()),
@@ -3565,7 +3564,11 @@ impl AppShell {
             }
             "vim.feed" => {
                 let p: VimFeedParams = parse_params::<rpc_method::VimFeed>(method, params)?;
-                reply::<rpc_method::VimFeed>(method, self.vim_session.feed(&p))
+                let answer = self.vim_session.feed(&p);
+                if self.is_key_of_locked_note(&p, notes_just_locked) {
+                    self.vim_session.forget_text();
+                }
+                reply::<rpc_method::VimFeed>(method, answer)
             }
             "vim.reset" => {
                 let p: VimResetParams =
@@ -10054,17 +10057,41 @@ impl AppShell {
 
     /// Locks the encrypted notes whose time is over and says so (`encryption.locked`). Their
     /// editor sessions stay for the last saves, whose blocks are named by them, and go with the
-    /// keys kept for those.
-    fn expire_secrets(&mut self) {
+    /// keys kept for those. Returns whether it locked them now.
+    fn expire_secrets(&mut self) -> bool {
         let now = self.moment();
         match self.security.expire_secrets(now) {
-            Expired::Nothing => {}
-            Expired::Locked => self.encrypted_notes_time_over(),
+            Expired::Nothing => false,
+            Expired::Locked => {
+                self.encrypted_notes_time_over();
+                true
+            }
             Expired::Closed(paths) => {
                 for path in paths {
                     self.sessions.remove(&path);
                 }
+                // What a key without a page brought since the lock. (With a note open again, the
+                // text goes with the next lock.)
+                if !self.security.holds_secrets() {
+                    self.vim_session.forget_text();
+                }
+                false
             }
+        }
+    }
+
+    /// Whether a key brought Vim the text of an encrypted note that is locked: a window sends the
+    /// text it still shows, and that key may be what finds the time over (`notes_just_locked`). No
+    /// later lock would take the text out again.
+    fn is_key_of_locked_note(&self, params: &VimFeedParams, notes_just_locked: bool) -> bool {
+        match params.page_id.as_deref() {
+            Some(page) => {
+                is_encrypted_note_path(page)
+                    && normalize_page_id(page)
+                        .is_ok_and(|norm| self.security.unlocked_note(&norm).is_none())
+            }
+            // Nothing says whose text it is. Later ones may be somebody typing in another note.
+            None => notes_just_locked,
         }
     }
 
