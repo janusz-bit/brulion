@@ -28,7 +28,10 @@ export interface Clip {
 /** What lies over the control and does not scroll with it. */
 interface Bar {
   box: Area;
-  /** Whether a scroll along the axis moves the control and not the bar. */
+  /**
+   * Whether every scroll along the axis moves the control and not the bar: of a list in a list, the
+   * outer one takes the bars of the inner one along. (True where nothing scrolls: no moves either.)
+   */
   x: boolean;
   y: boolean;
 }
@@ -38,9 +41,7 @@ type Moves = { from: number; to: number } | null;
 
 type Axis = 'x' | 'y';
 
-const SCROLLS = /^(auto|scroll|overlay)$/;
-/** More bars than ever lie over one area. */
-const MAX_BARS = 4;
+const SCROLLS = /^(auto|scroll)$/;
 
 /** What an element shows of its content: its box without borders and scroll bars. */
 function portOf(el: Element): Area {
@@ -50,18 +51,15 @@ function portOf(el: Element): Area {
   return { left, top, right: left + el.clientWidth, bottom: top + el.clientHeight };
 }
 
-/** Whether `bar` is sticky and at the edge of `scroller` that holds it: elsewhere it scrolls along. */
+/** Whether the sticky `bar` is at the edge of `scroller` that holds it: elsewhere it scrolls along. */
 function isHeld(bar: Element, scroller: Element, axis: Axis): boolean {
   const style = window.getComputedStyle(bar);
-  if (style.position !== 'sticky') {
-    return false;
-  }
   const box = bar.getBoundingClientRect();
   const port = portOf(scroller);
   const around = window.getComputedStyle(scroller);
   const sides = axis === 'x' ? (['left', 'right'] as const) : (['top', 'bottom'] as const);
   return sides.some((side, end) => {
-    const padding = Number.parseFloat(around.getPropertyValue(`padding-${side}`)) || 0;
+    const padding = Number.parseFloat(around.getPropertyValue(`padding-${side}`));
     // (`auto`: not a number, and so not held at that side.)
     const gap = (end === 0 ? 1 : -1) * (box[side] - port[side]) - Number.parseFloat(style[side]);
     // (Engines count from the edge of the padding or of what is inside it.)
@@ -94,9 +92,7 @@ export function clipsAround(target: Element): Clip[] {
     const port = portOf(around);
     const room = (overflow: string, axis: Axis, px: number): number =>
       // (A pixel is rounding, not something to scroll: the remote control has it so, too.)
-      px > 1 && SCROLLS.test(overflow) && !sticky.some((bar) => isHeld(bar, around, axis))
-        ? Math.floor(px)
-        : 0;
+      px > 1 && SCROLLS.test(overflow) && !sticky.some((bar) => isHeld(bar, around, axis)) ? px : 0;
     clips.push({
       element: around,
       box: {
@@ -112,7 +108,10 @@ export function clipsAround(target: Element): Clip[] {
         bottom: room(overflowY, 'y', around.scrollTop),
       },
     });
-    sticky = [];
+    if (overflowX !== 'clip' && overflowY !== 'clip') {
+      // (`clip` cuts and holds nothing: a sticky box in it sticks to the area around.)
+      sticky = [];
+    }
   }
   const { width, height } = windowSize();
   clips.push({
@@ -203,7 +202,8 @@ function staysAt(point: Point, target: Element, scroller: Element, axis: Axis): 
   let bar: Element | null = null;
   for (let node = hit; node && !node.contains(target); node = node.parentElement) {
     const { position, pointerEvents } = window.getComputedStyle(node);
-    if (inside ? position === 'fixed' || isHeld(node, scroller, axis) : pointerEvents !== 'none') {
+    const held = position === 'sticky' && isHeld(node, scroller, axis);
+    if (inside ? position === 'fixed' || held : pointerEvents !== 'none') {
       bar = node;
     }
   }
@@ -253,7 +253,7 @@ class HiddenPart {
     if (!box) {
       return false;
     }
-    this.bars.push({ box, x: x.some(Boolean), y: y.some(Boolean) });
+    this.bars.push({ box, x: x.every(Boolean), y: y.every(Boolean) });
     return true;
   }
 
@@ -262,12 +262,14 @@ class HiddenPart {
     return this.clears(
       movesInto(this.clips, this.area, 'left', 'right'),
       movesInto(this.clips, this.area, 'top', 'bottom'),
-      MAX_BARS,
     );
   }
 
-  /** Whether one of the moves leaves the area clear; round a bar in the way it goes on any side. */
-  private clears(x: Moves, y: Moves, bars: number): boolean {
+  /**
+   * Whether one of the moves leaves the area clear; round a bar in the way it goes on any side. It
+   * ends: the moves left are clear of that bar, so no bar comes twice.
+   */
+  private clears(x: Moves, y: Moves): boolean {
     if (!x || !y) {
       return false;
     }
@@ -278,13 +280,12 @@ class HiddenPart {
     const { box } = bar;
     const { area } = this;
     return (
-      bars > 0 &&
-      ((bar.y &&
-        (this.clears(x, within(y, -Infinity, box.top - area.bottom), bars - 1) ||
-          this.clears(x, within(y, box.bottom - area.top, Infinity), bars - 1))) ||
-        (bar.x &&
-          (this.clears(within(x, -Infinity, box.left - area.right), y, bars - 1) ||
-            this.clears(within(x, box.right - area.left, Infinity), y, bars - 1))))
+      (bar.y &&
+        (this.clears(x, within(y, -Infinity, box.top - area.bottom)) ||
+          this.clears(x, within(y, box.bottom - area.top, Infinity)))) ||
+      (bar.x &&
+        (this.clears(within(x, -Infinity, box.left - area.right), y) ||
+          this.clears(within(x, box.right - area.left, Infinity), y)))
     );
   }
 
@@ -304,7 +305,7 @@ class HiddenPart {
       const all = [...(dx === 0 ? [] : x), ...(dy === 0 ? [] : y)];
       const box = all[0];
       if (box && all.every(Boolean)) {
-        const bar = { box, x: x.some(Boolean), y: y.some(Boolean) };
+        const bar = { box, x: x.every(Boolean), y: y.every(Boolean) };
         this.bars.push(bar);
         return bar;
       }
@@ -325,10 +326,7 @@ export function meetsAt(
   clips: readonly Clip[],
   points: readonly Point[],
 ): 'whole' | 'cut' | 'no' {
-  const missed = points.filter(({ x, y }) => {
-    const hit = document.elementFromPoint(x, y);
-    return hit === null || !target.contains(hit);
-  });
+  const missed = points.filter(({ x, y }) => !target.contains(document.elementFromPoint(x, y)));
   if (missed.length === 0) {
     return 'whole';
   }
