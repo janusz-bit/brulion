@@ -251,6 +251,15 @@
   font-size: var(--brulion-text-meta);
   white-space: nowrap;
 }
+/* A narrow row: the title goes under its date and breaks inside its own box, never over the badge. */
+.calendar-agenda__lead {
+  flex-wrap: wrap;
+}
+.calendar-agenda__title {
+  flex: 1 1 12ch;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .calendar-week {
   --cal-gutter: 52px;
   --cal-days: 7;
