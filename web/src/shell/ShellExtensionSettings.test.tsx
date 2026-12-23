@@ -170,6 +170,7 @@ describe('ExtensionsView: extensions without approval or settings to offer', () 
                 commands: [],
                 views: [],
                 errors: [],
+                live: 'Claude',
               },
               {
                 id: 'page:Rozszerzenia/Notatnik.md',

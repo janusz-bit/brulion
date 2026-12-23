@@ -246,6 +246,16 @@ export function MobileChrome({ title }: { title: string }) {
     [],
   );
 
+  // The drawers live in the store and this chrome only in the phone shell: a window that grows out
+  // of it closes them, or they would open by themselves once it is narrow again.
+  useEffect(
+    () => () => {
+      setMobileDrawerOpen(false);
+      setMobileInspectorOpen(false);
+    },
+    [setMobileDrawerOpen, setMobileInspectorOpen],
+  );
+
   useOverlay(mobileDrawerOpen, {
     blocking: true,
     onEscape: () => setMobileDrawerOpen(false),

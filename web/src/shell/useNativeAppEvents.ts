@@ -15,7 +15,9 @@ import {
   type IpcActionPayload,
   type PlatformKind,
 } from '@/rpc';
+import { translate } from '@/i18n';
 import { useAppStore } from '@/store/appStore';
+import { getExtensionCommands, getPluginDestinations } from './destinations';
 import { startIpcToastLog } from './ipcToastLog';
 import { handleIpcUiRequest } from './ipcUiRequests';
 import { executeUiPaletteAction } from './uiPaletteActions';
@@ -184,6 +186,48 @@ function ipcActionSeq(payload: IpcActionPayload): number {
   return typeof payload.seq === 'number' && payload.seq > 0 ? payload.seq : 0;
 }
 
+/**
+ * `app command ext.<extension>.<name>` or `extview.…`: the command or view of an extension, only
+ * when the palette offers it too (Restricted mode is the window's own setting).
+ */
+async function runOfferedExtension(payload: IpcActionPayload): Promise<void> {
+  const extensionId = payload.params?.extensionId;
+  const commandId = payload.params?.commandId;
+  const viewId = payload.params?.viewId;
+  if (typeof extensionId !== 'string') return;
+  // The list as it is now: what `app load` brought may be on its way to the window.
+  await useAppStore.getState().refreshExtensionList();
+  const store = useAppStore.getState();
+  const offered = {
+    overlay: store.extensionOverlay,
+    extensions: store.extensions,
+    restrictedMode: store.restrictedMode,
+  };
+  const report = (err: unknown) =>
+    store.pushToast({
+      id: `ext-ipc-err-${Date.now()}`,
+      message: err instanceof Error ? err.message : String(err),
+      tone: 'danger',
+    });
+  if (
+    typeof commandId === 'string' &&
+    getExtensionCommands(offered).some(
+      (cmd) => cmd.extension === extensionId && cmd.commandId === commandId,
+    )
+  ) {
+    void store.runExtensionCommand(extensionId, commandId).catch(report);
+  } else if (
+    typeof viewId === 'string' &&
+    getPluginDestinations(offered).some(
+      (dest) => dest.extension === extensionId && dest.viewId === viewId,
+    )
+  ) {
+    void store.navigate({ destination: 'extension', extensionId, viewId }).catch(report);
+  } else {
+    report(translate(store.language, 'extCommandNotOffered', { id: payload.id ?? extensionId }));
+  }
+}
+
 /** What a client of the control socket asked the window to do (`navigate`, `open`, …). */
 function handleIpcAction(payload: IpcActionPayload): void {
   const store = useAppStore.getState();
@@ -295,6 +339,8 @@ function handleIpcAction(payload: IpcActionPayload): void {
     if (!executeUiPaletteAction(payload.id, { arg, fromIpc: true })) {
       void store.runCommand(payload.id, arg);
     }
+  } else if (payload.action === 'extension') {
+    void runOfferedExtension(payload);
   } else if (payload.action === 'quick-capture') {
     store.openQuickCapture(typeof payload.params?.text === 'string' ? payload.params.text : '');
   } else if (payload.action === 'logs') {

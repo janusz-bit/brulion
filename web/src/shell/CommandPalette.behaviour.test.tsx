@@ -5,6 +5,7 @@ import {
   BrulionClient,
   createMockTransport,
   type CommandEntry,
+  type ExtensionAppOverlayDto,
   type ExtensionSummary,
   type RpcMethodName,
   type RpcParams,
@@ -61,6 +62,37 @@ const TREE: TreeListResult = {
   ],
 };
 
+/** What the shell tells of the notebook's extensions that may run. */
+function overlayOf(parts: Partial<ExtensionAppOverlayDto> = {}): ExtensionAppOverlayDto {
+  return {
+    commands: [],
+    contributions: [],
+    destinations: [],
+    inputRules: [],
+    live: [],
+    replaced: [],
+    revision: 1,
+    tagStyles: [],
+    themeVars: {},
+    viewReplacements: [],
+    ...parts,
+  };
+}
+
+const WAVE = {
+  extension: 'ext.hello',
+  extensionTitle: 'Hello Plugin',
+  commandId: 'say-hi',
+  label: 'Wave at me',
+};
+const BOARD = {
+  extension: 'ext.hello',
+  extensionTitle: 'Hello Plugin',
+  icon: 'puzzle',
+  label: 'Hello board',
+  viewId: 'board',
+};
+
 const EXTENSIONS: ExtensionSummary[] = [
   {
     id: 'ext.hello',
@@ -105,7 +137,8 @@ function setup(overrides: Partial<ReturnType<typeof useAppStore.getState>> = {})
     recentCommandIds: [],
     tree: TREE,
     extensions: EXTENSIONS,
-    extensionOverlay: null,
+    extensionOverlay: overlayOf({ commands: [WAVE] }),
+    refreshExtensionList: () => Promise.resolve(),
     restrictedMode: false,
     activePageId: null,
     activePage: null,
@@ -327,30 +360,14 @@ describe('Command palette: executeOption routing', () => {
   it('an extension command closes the palette before it runs', () => {
     const { input, seenOpen } = setup();
     type(input, 'wave at me');
-    fireEvent.click(within(listbox()).getByRole('option', { name: /Hello Plugin: Wave at me/ }));
+    fireEvent.click(within(listbox()).getByRole('option', { name: /Wave at me.*Extension: Hello Plugin/ }));
     expect(actions.runExtensionCommand).toHaveBeenCalledWith('ext.hello', 'say-hi');
     expect(seenOpen.runExtensionCommand).toBe(false);
   });
 
   it('an extension view navigates to it, after closing the palette', () => {
     const { input, seenOpen } = setup({
-      extensionOverlay: {
-        contributions: [],
-        destinations: [
-          {
-            extension: 'ext.hello',
-            extensionTitle: 'Hello Plugin',
-            icon: 'puzzle',
-            label: 'Hello board',
-            viewId: 'board',
-          },
-        ],
-        inputRules: [],
-        revision: 1,
-        tagStyles: [],
-        themeVars: {},
-        viewReplacements: [],
-      },
+      extensionOverlay: overlayOf({ destinations: [BOARD] }),
     });
     type(input, 'hello board');
     fireEvent.click(within(listbox()).getByRole('option', { name: /Hello board/ }));
@@ -360,6 +377,79 @@ describe('Command palette: executeOption routing', () => {
       viewId: 'board',
     });
     expect(seenOpen.navigate).toBe(false);
+  });
+
+  describe('what extensions are offered', () => {
+    const offered = (overrides: Parameters<typeof setup>[0]) => {
+      const { input } = setup(overrides);
+      type(input, 'hello');
+      const names = options()
+        .map((o) => o.textContent ?? '')
+        .filter((text) => text.includes('Extension: '));
+      cleanup();
+      return names;
+    };
+    const overlay = overlayOf({ commands: [WAVE], destinations: [BOARD] });
+    const hello = EXTENSIONS[0]!;
+
+    it('names the extension each command and view comes from', () => {
+      const names = offered({ extensionOverlay: overlay });
+      expect(names).toHaveLength(2);
+      expect(names).toContainEqual(
+        expect.stringMatching(/Hello board.*Extension: Hello Plugin/),
+      );
+      expect(names).toContainEqual(expect.stringMatching(/Wave at me.*Extension: Hello Plugin/));
+    });
+
+    it('offers nothing of one switched off, no longer approved, or not listed', () => {
+      for (const extensions of [
+        [{ ...hello, enabled: false }],
+        [{ ...hello, trusted: false }],
+        [],
+      ]) {
+        expect(offered({ extensionOverlay: overlay, extensions })).toEqual([]);
+      }
+    });
+
+    it('offers nothing of the notebook in Restricted mode, the built-ins still', () => {
+      const gym: ExtensionSummary = {
+        id: 'silownia',
+        name: 'Hello Gym',
+        description: '',
+        builtIn: true,
+        enabled: true,
+        trusted: true,
+        commands: [{ id: 'start', title: 'Start a workout' }],
+      };
+      const state = { extensionOverlay: overlay, extensions: [hello, gym] };
+      expect(offered({ ...state, restrictedMode: true })).toEqual([
+        expect.stringMatching(/Start a workout.*Extension: Hello Gym/),
+      ]);
+      expect(offered(state)).toHaveLength(3);
+      // A page that took the gym's place is the notebook's own code, too.
+      const replaced = { ...state, extensionOverlay: { ...overlay, replaced: ['silownia'] } };
+      expect(offered({ ...replaced, restrictedMode: true })).toEqual([]);
+      expect(offered(replaced)).toHaveLength(3);
+    });
+
+    it('offers what was loaded for this run of the app, which no list switches on', () => {
+      const live = { ...overlay, live: ['ext.hello'] };
+      expect(offered({ extensionOverlay: live, extensions: [] })).toHaveLength(2);
+    });
+
+    it('lists them without a query too, after the commands of the app', () => {
+      setup({ extensionOverlay: overlay });
+      const all = options().map((o) => o.textContent ?? '');
+      const wave = all.findIndex((text) => text.includes('Wave at me'));
+      expect(wave).toBeGreaterThan(all.findIndex((text) => text.includes('Sync now')));
+      expect(all.some((text) => text.includes('Hello board'))).toBe(true);
+    });
+
+    it('asks for the extensions again when it opens: a changed page has lost its approval', () => {
+      const refreshExtensionList = vi.fn(() => Promise.resolve());
+      setup({ extensionOverlay: overlay, refreshExtensionList });
+      expect(refreshExtensionList).toHaveBeenCalledTimes(1);
+    });
   });
 
   it.each([

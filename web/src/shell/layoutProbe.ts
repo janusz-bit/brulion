@@ -11,7 +11,8 @@
  *  - `contrast`    — text ≥ 4.5:1, large text ≥ 3:1 (the background is resolved through the
  *                    transparent ancestors; what cannot be resolved is counted, never passed);
  *  - `target-size` — an interactive target under the touch-target size at phone width
- *                    (`data-mobile-shell="true"`);
+ *                    (`data-mobile-shell="true"`): the box it is drawn in, or else the area a hit
+ *                    test finds it on; a control under an open window is not judged;
  *  - `focus-lost`  — the focus did not come back when an overlay closed (`focusReturnTracker.ts`);
  *  - `hover-only`  — a control a stylesheet shows on `:hover` alone, on a screen without hover;
  *  - `placeholder` — visible text that still holds a `{placeholder}`.
@@ -33,6 +34,7 @@ import {
   onScreen,
   POPUP_ACTION_SELECTOR,
   POPUP_HEALTH_SELECTOR,
+  POPUPS,
   roleOf,
   textOf,
   typeOf,
@@ -91,7 +93,10 @@ export interface LayoutFinding {
 export interface LayoutProbeOptions {
   /** The most text elements the contrast check measures (default 2000). */
   maxTextElements?: number;
-  /** The longest the whole probe may run (default 250 ms); the contrast check stops there. */
+  /**
+   * The longest the whole probe may run (default 250 ms); the contrast check stops there. The
+   * target check has as long again, so that a long contrast scan does not cut it to nothing.
+   */
   budgetMs?: number;
   /** The most findings of each kind kept (default 200). */
   maxFindingsPerKind?: number;
@@ -134,7 +139,7 @@ export interface LayoutHealth {
       unmeasuredReasons: Record<string, number>;
       truncated: boolean;
     };
-    targets: { scanned: number } | { skipped: string };
+    targets: { scanned: number; truncated: boolean } | { skipped: string };
     hoverOnly:
       | { mode: 'touch-device' | 'phone-shell'; rules: number; scanned: number; unreadableSheets: number }
       | { skipped: string };
@@ -561,46 +566,257 @@ function isInlineLink(el: Element): boolean {
   return hasSurroundingText(proseHost, el);
 }
 
-/** The box a finger meets: a checkbox's label, not the box inside it. */
-function targetBox(el: Element): DOMRect {
+/** What a finger meets: a checkbox's label, not the box inside it. */
+function targetElement(el: Element): Element {
   if (el instanceof HTMLInputElement && ['checkbox', 'radio', 'file'].includes(el.type)) {
     const label = el.labels?.[0] ?? el.closest('label');
     if (label) {
       const own = el.getBoundingClientRect();
       const around = label.getBoundingClientRect();
       if (around.width * around.height > own.width * own.height) {
-        return around;
+        return label;
       }
     }
   }
-  return el.getBoundingClientRect();
+  return el;
 }
 
-function checkTargets(ctx: Context): { scanned: number } {
+interface Area {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** The box, widened around its middle to at least `px` in each direction. */
+function claimedArea(box: DOMRect, px: number): Area {
+  const x = box.left + box.width / 2;
+  const y = box.top + box.height / 2;
+  const halfWidth = Math.max(box.width, px) / 2;
+  const halfHeight = Math.max(box.height, px) / 2;
+  return { left: x - halfWidth, top: y - halfHeight, right: x + halfWidth, bottom: y + halfHeight };
+}
+
+/**
+ * How much smaller the press draws a control now (`--brulion-press-scale`, or a step on the way to
+ * it), 1 for one that is not pressed or that any other transform changes.
+ */
+function pressScale(target: Element): number {
+  if (!target.matches(':active')) {
+    return 1;
+  }
+  const least = Number.parseFloat(
+    window.getComputedStyle(document.documentElement).getPropertyValue('--brulion-press-scale'),
+  );
+  const parts = /^matrix\(([^)]+)\)$/
+    .exec(window.getComputedStyle(target).transform)?.[1]
+    ?.split(',')
+    .map(Number);
+  const [a = 1, b, c, d] = parts ?? [];
+  return b === 0 && c === 0 && a === d && a < 1 && a >= least - 0.001 ? a : 1;
+}
+
+/** The size a control is judged by: its box, without what a press takes from it. */
+function judgedSize(target: Element, box: DOMRect): { width: number; height: number } {
+  const scale = pressScale(target);
+  return { width: box.width / scale, height: box.height / scale };
+}
+
+/** One control as a finger meets it; what is read from the page is read once. */
+interface TouchTarget {
+  el: Element;
+  target: Element;
+  box: DOMRect;
+  size: { width: number; height: number };
+  /** Under the target size either way. */
+  small: boolean;
+  /** An open window lies over it (`isUnderOverlay`). */
+  covered?: boolean;
+  /** The areas of at least the target size a hit test finds it on (`ownedAreas`). */
+  owned?: Area[];
+}
+
+function contains(rect: DOMRect, x: number, y: number): boolean {
+  return x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom;
+}
+
+/**
+ * Whether what a hit test found at (x, y) belongs to the open window `overlay`, which does not hold
+ * the control: the window itself, or the scrim it brings (the element around it, or the one just
+ * before it that is hidden from assistive technology).
+ */
+function liesOver(overlay: Element, hit: Element, control: Element, x: number, y: number): boolean {
+  if (overlay.contains(control)) {
+    return false;
+  }
+  if (overlay.contains(hit)) {
+    // (Not what only spills out of it, such as an enlarged area of one of its controls.)
+    return contains(overlay.getBoundingClientRect(), x, y);
+  }
+  return (
+    !hit.contains(control) &&
+    (hit === overlay.parentElement ||
+      (hit === overlay.previousElementSibling && hit.getAttribute('aria-hidden') === 'true'))
+  );
+}
+
+/**
+ * Whether only open windows (what `uiState().openPopups` lists) lie over the control, at its middle
+ * and the middles of its edges: then no finger is meant to reach it. Anything else over it — another
+ * control, its enlarged area, the phone's pill — leaves it to be judged.
+ */
+function isUnderOverlay(item: TouchTarget, overlays: readonly Element[]): boolean {
+  if (item.covered !== undefined) {
+    return item.covered;
+  }
+  const { box, target } = item;
+  const x = box.left + box.width / 2;
+  const y = box.top + box.height / 2;
+  let hits = 0;
+  item.covered =
+    overlays.length > 0 &&
+    [
+      [x, y],
+      [box.left + 1, y],
+      [box.right - 1, y],
+      [x, box.top + 1],
+      [x, box.bottom - 1],
+    ].every(([column, row]) => {
+      const hit = document.elementFromPoint(column!, row!);
+      if (hit === null) {
+        return true;
+      }
+      hits += 1;
+      return !target.contains(hit) && overlays.some((o) => liesOver(o, hit, target, column!, row!));
+    }) &&
+    hits > 0;
+  return item.covered;
+}
+
+/**
+ * The points tested along one side of an area: its two ends and, around its middle, the `px` in
+ * whole pixels (engines hit-test those).
+ */
+function pointsAlong(from: number, to: number, px: number): number[] {
+  const middle = (from + to) / 2;
+  return [
+    ...new Set([
+      Math.ceil(from),
+      Math.ceil(middle - px / 2),
+      Math.floor(middle),
+      Math.floor(middle + px / 2) - 1,
+      Math.floor(to) - 1,
+    ]),
+  ];
+}
+
+/**
+ * The areas a control drawn under `px` is found on by a hit test (its padding or `::after`): the
+ * one centred on it, and the one grown upwards only from its bottom edge (a control at the bottom
+ * of its line, with text under it).
+ */
+function ownedAreas(item: TouchTarget, px: number): Area[] {
+  if (item.owned !== undefined) {
+    return item.owned;
+  }
+  const centred = claimedArea(item.box, px);
+  const areas = [centred];
+  if (item.box.height < px) {
+    areas.push({ ...centred, top: item.box.bottom - px, bottom: item.box.bottom });
+  }
+  item.owned = areas.filter((area) => {
+    const rows = pointsAlong(area.top, area.bottom, px);
+    return pointsAlong(area.left, area.right, px).every((column) =>
+      rows.every((row) => {
+        const hit = document.elementFromPoint(column, row);
+        return hit !== null && item.target.contains(hit);
+      }),
+    );
+  });
+  return item.owned;
+}
+
+/** The area a control takes: its box, or around it what it needs and (if it has it) owns. */
+function areaOf(item: TouchTarget, px: number): Area {
+  if (!item.small) {
+    return item.box;
+  }
+  return ownedAreas(item, px)[0] ?? claimedArea(item.box, px);
+}
+
+/**
+ * Whether a control drawn under `px` still gives a finger that much: it owns such an area
+ * (`ownedAreas`) into which no other control's area reaches — two targets never share one.
+ */
+function hasHitArea(
+  item: TouchTarget,
+  px: number,
+  all: readonly TouchTarget[],
+  overlays: readonly Element[],
+): boolean {
+  return ownedAreas(item, px).some((area) =>
+    all.every((other) => {
+      if (item.target.contains(other.target) || other.target.contains(item.target)) {
+        return true;
+      }
+      // (No hit test for one whose area cannot come near.)
+      if (
+        other.box.right + px < area.left ||
+        other.box.left - px > area.right ||
+        other.box.bottom + px < area.top ||
+        other.box.top - px > area.bottom
+      ) {
+        return true;
+      }
+      const theirs = areaOf(other, px);
+      const shared =
+        Math.min(area.right, theirs.right) - Math.max(area.left, theirs.left) > 1 &&
+        Math.min(area.bottom, theirs.bottom) - Math.max(area.top, theirs.top) > 1;
+      return !shared || isUnderOverlay(other, overlays);
+    }),
+  );
+}
+
+function checkTargets(ctx: Context, budgetMs: number): { scanned: number; truncated: boolean } {
+  const startedAt = now();
   const { px } = touchTargetPx();
   const visuallyHidden = new Map<Element, boolean>();
-  let scanned = 0;
-  for (const el of document.querySelectorAll(INTERACTIVE_SELECTOR)) {
-    if (
-      el.closest(NOT_ENABLED_SELECTOR) !== null ||
-      !isSeen(el, visuallyHidden) ||
-      !onScreen(el) ||
-      window.getComputedStyle(el).pointerEvents === 'none' ||
-      isInlineLink(el)
-    ) {
-      continue;
+  const controls: TouchTarget[] = Array.from(document.querySelectorAll(INTERACTIVE_SELECTOR))
+    .filter(
+      (el) =>
+        el.closest(NOT_ENABLED_SELECTOR) === null &&
+        isSeen(el, visuallyHidden) &&
+        onScreen(el) &&
+        window.getComputedStyle(el).pointerEvents !== 'none' &&
+        !isInlineLink(el),
+    )
+    .map((el) => {
+      const target = targetElement(el);
+      const box = target.getBoundingClientRect();
+      const size = judgedSize(target, box);
+      return { el, target, box, size, small: targetTooSmall(size.width, size.height, px) };
+    });
+  const hitTests = hasLayout() && typeof document.elementFromPoint === 'function';
+  const overlays = hitTests ? Array.from(document.querySelectorAll(POPUPS)).filter(isShown) : [];
+  const result = { scanned: 0, truncated: false };
+  for (const item of controls) {
+    if (result.scanned % 25 === 0 && now() - startedAt > budgetMs) {
+      result.truncated = true;
+      break;
     }
-    scanned += 1;
-    const box = targetBox(el);
-    if (targetTooSmall(box.width, box.height, px)) {
-      addFinding(ctx, 'target-size', el, {
-        width: round(box.width, 1),
-        height: round(box.height, 1),
+    result.scanned += 1;
+    if (
+      item.small &&
+      !(hitTests && (isUnderOverlay(item, overlays) || hasHitArea(item, px, controls, overlays)))
+    ) {
+      addFinding(ctx, 'target-size', item.el, {
+        width: round(item.size.width, 1),
+        height: round(item.size.height, 1),
         min: px,
       });
     }
   }
-  return { scanned };
+  return result;
 }
 
 // ---- Hover-only controls -------------------------------------------------------------------------
@@ -1057,7 +1273,9 @@ export function collectLayoutHealth(options: LayoutProbeOptions = {}): LayoutHea
   };
   const contrast = checkContrast(ctx, startedAt, options.maxTextElements ?? 2000, options.budgetMs ?? 250);
   const { px, source } = touchTargetPx();
-  const targets = isPhoneShell() ? checkTargets(ctx) : { skipped: 'not the phone layout' };
+  const targets = isPhoneShell()
+    ? checkTargets(ctx, options.budgetMs ?? 1000)
+    : { skipped: 'not the phone layout' };
   const hoverOnly = checkHoverOnly(ctx);
   const placeholders = checkPlaceholders(ctx);
   const focusReturn = focusTrackingStats();
