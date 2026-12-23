@@ -2759,6 +2759,13 @@ describe('appStore native bridge lifecycle', () => {
         { projectId: 'proj_abc123', query: '@lib', limit: 50 },
         undefined,
       );
+      expect(files.files[0]!.isFolder).toBe(false);
+      await codeFilesList('proj_abc123', { query: 'src', limit: 8, folders: true });
+      expect(harness.invoke).toHaveBeenCalledWith(
+        'code_files_list',
+        { projectId: 'proj_abc123', query: 'src', limit: 8, folders: true },
+        undefined,
+      );
 
       const content = await codeFileRead('proj_abc123', 'src/lib.rs');
       expect(content.content).toContain('pub fn hello');

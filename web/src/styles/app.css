@@ -2869,6 +2869,7 @@ button.inline-link,
   font-family: var(--brulion-font-ui);
   font-size: var(--brulion-text-transcript);
   line-height: 1.5;
+  white-space: pre-wrap;
 }
 
 .agent-msg-assistant {

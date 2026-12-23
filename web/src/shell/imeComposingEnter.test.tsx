@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BrulionClient, createMockTransport, type RichTableBlock } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { readStylesheet } from '@/test/stylesheets';
 import { ChatSidePane } from './ChatSidePane';
 import { CommandPalette } from './CommandPalette';
 import { FindBar } from './FindBar';
@@ -58,6 +59,24 @@ describe('ChatSidePane: Enter during an IME composition', () => {
     });
     expect(sendAgentMessage).toHaveBeenCalledTimes(1);
     expect(sendAgentMessage).toHaveBeenCalledWith(expect.objectContaining({ message: POLISH }));
+  });
+
+  it('starts a new line on Enter in the phone shell, where the button sends', async () => {
+    const width = window.innerWidth;
+    window.innerWidth = 412;
+    try {
+      // Its line breaks are kept in the sent message (`.agent-msg-user`).
+      expect(readStylesheet('app.css')).toMatch(/\n\.agent-msg-user \{[^}]*white-space: pre-wrap;/);
+      const { input, sendAgentMessage } = renderPane();
+      expect(fireEvent.keyDown(input, { key: 'Enter' })).toBe(true);
+      expect(sendAgentMessage).not.toHaveBeenCalled();
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('chat-send'));
+      });
+      expect(sendAgentMessage).toHaveBeenCalledTimes(1);
+    } finally {
+      window.innerWidth = width;
+    }
   });
 });
 

@@ -4191,6 +4191,8 @@ export interface CodeFileEntryDto {
   language: string;
   score: number;
   sizeBytes: number;
+  /** A folder: only when folders were asked for. */
+  isFolder: boolean;
 }
 
 export interface CodeFilesListDto {
@@ -4508,14 +4510,19 @@ export async function codeGitCheckpoint(
 
 export async function codeFilesList(
   projectId: string,
-  options?: { query?: string; limit?: number },
+  options?: { query?: string; limit?: number; folders?: boolean },
 ): Promise<CodeFilesListDto> {
   if (!isTauriRuntime()) {
     return { files: [], totalCount: 0, truncated: false };
   }
-  const args: { projectId: string; query?: string; limit?: number } = { projectId };
+  const args: { projectId: string; query?: string; limit?: number; folders?: boolean } = {
+    projectId,
+  };
   if (typeof options?.query === 'string' && options.query.trim().length > 0) {
     args.query = options.query.trim();
+  }
+  if (options?.folders) {
+    args.folders = true;
   }
   if (typeof options?.limit === 'number' && Number.isFinite(options.limit) && options.limit > 0) {
     args.limit = Math.floor(options.limit);
@@ -4530,6 +4537,7 @@ export async function codeFilesList(
           language: typeof f.language === 'string' ? f.language : '',
           score: typeof f.score === 'number' ? f.score : 0,
           sizeBytes: typeof f.sizeBytes === 'number' ? Math.max(0, Math.floor(f.sizeBytes)) : 0,
+          isFolder: f.isFolder === true,
         }))
     : [];
   return {

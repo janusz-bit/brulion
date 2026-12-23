@@ -387,6 +387,7 @@ export const pl = {
   agentsDevicesGroup: 'Urządzenia',
   agentsNewThread: 'Nowa rozmowa',
   agentsComposerPlaceholder: 'Napisz, co agent ma zrobić…',
+  agentsFileMentionsAria: 'Pliki i foldery',
   agentsSend: 'Wyślij',
   agentsAllowOnce: 'Zezwól raz',
   agentsAlwaysAllow: 'Zawsze',

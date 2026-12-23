@@ -3,7 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadLanguage } from '@/i18n';
 import type { CodeProjectDto, CodeScriptEntryDto } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
-import { CodeCloneDialog, CodeProjectHeader, type CodeProjectHeaderProps } from './CodeModals';
+import { listStylesheets, readRawStylesheet } from '@/test/stylesheets';
+import {
+  CodeCloneDialog,
+  CodePrDialog,
+  CodeProjectHeader,
+  CodeScriptsModal,
+  type CodeProjectHeaderProps,
+} from './CodeModals';
 
 const rpcMock = vi.hoisted(() => ({
   cloneResolve: null as ((proj: CodeProjectDto) => void) | null,
@@ -14,7 +21,31 @@ vi.mock('@/rpc', async (importOriginal) => {
   return {
     ...actual,
     codeGitStash: vi.fn(async () => ({ stashes: [] })),
-    codeGitWorktrees: vi.fn(async () => ({ worktrees: [] })),
+    codeGitWorktrees: vi.fn(async () => ({
+      worktrees: [
+        { path: '/tmp/żółw', branch: 'main', isMain: true },
+        { path: '/tmp/żółw-poprawka', branch: 'poprawka/jaźń', isMain: false },
+      ],
+    })),
+    codeGitPr: vi.fn(async () => ({
+      pullRequests: [
+        {
+          number: 7,
+          title: 'Popraw żółwia',
+          state: 'OPEN',
+          isDraft: false,
+          headRef: 'poprawka/jaźń',
+          baseRef: 'main',
+          url: 'https://example.com/7',
+        },
+      ],
+    })),
+    codeScriptsLoad: vi.fn(async () => ({
+      scripts: [
+        { id: 'c1', name: 'serwer', command: 'npm run dev', source: 'project', previewUrl: '' },
+        { id: 'p1', name: 'build', command: 'vite build', source: 'package.json' },
+      ],
+    })),
     codeGitClone: vi.fn(
       () =>
         new Promise<CodeProjectDto>((resolve) => {
@@ -185,5 +216,102 @@ describe('CodeCloneDialog progress', () => {
       expect(onCloned).toHaveBeenCalledTimes(1);
     });
     expect(screen.queryByTestId('code-clone-progress')).toBeNull();
+  });
+});
+
+describe('The dialogs of Code mode', () => {
+  /** Class names that no stylesheet has a rule for. */
+  function classesWithoutRule(root: HTMLElement): string[] {
+    const css = listStylesheets().map(readRawStylesheet).join('\n');
+    const names = new Set<string>();
+    for (const el of [root, ...root.querySelectorAll<HTMLElement>('*')]) {
+      for (const name of el.classList) if (/^(cide|m10a|ink)-/.test(name)) names.add(name);
+    }
+    return [...names].filter((name) => !new RegExp(`\\.${name}(?![\\w-])`).test(css)).sort();
+  }
+
+  /** Every field has the shared look and a name of its own. */
+  function expectSharedFields(root: HTMLElement) {
+    const fields = [
+      ...root.querySelectorAll<HTMLInputElement>('input:not([type=checkbox]), select, textarea'),
+    ];
+    expect(fields.length).toBeGreaterThan(0);
+    for (const field of fields) {
+      expect(field).toHaveClass('b-field');
+      expect(field.labels?.[0]?.textContent).toBeTruthy();
+    }
+  }
+
+  const noop = () => {};
+
+  it('clone and worktrees: shared title row, fields and rows, closed by its button', async () => {
+    const onClose = vi.fn();
+    render(
+      <CodeCloneDialog
+        open
+        projectId="p1"
+        branches={['main']}
+        onClose={onClose}
+        onCloned={noop}
+        onOpenWorktree={noop}
+        onWorktreesChanged={noop}
+      />,
+    );
+    const dialog = screen.getByRole('dialog');
+    expectSharedFields(dialog);
+    expect(screen.getByLabelText('Repository URL')).toBe(screen.getByTestId('code-clone-url-input'));
+    expect(classesWithoutRule(dialog)).toEqual([]);
+
+    fireEvent.click(screen.getByTestId('code-clone-tabs-worktrees'));
+    expect(await screen.findByText('/tmp/żółw-poprawka')).toBeInTheDocument();
+    expectSharedFields(dialog);
+    expect(classesWithoutRule(dialog)).toEqual([]);
+    fireEvent.click(screen.getByTestId('code-clone-close'));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('pull requests: every tab has the shared look', async () => {
+    const onClose = vi.fn();
+    render(
+      <CodePrDialog
+        open
+        projectId="p1"
+        projectName="Żółw"
+        currentBranch="poprawka/jaźń"
+        branches={['main']}
+        hasRemote
+        onClose={onClose}
+        onSwitchBranch={noop}
+      />,
+    );
+    const dialog = screen.getByRole('dialog');
+    expectSharedFields(dialog);
+    expect(classesWithoutRule(dialog)).toEqual([]);
+
+    fireEvent.click(screen.getByTestId('code-pr-tabs-open'));
+    expect(await screen.findByText('Popraw żółwia')).toBeInTheDocument();
+    expect(classesWithoutRule(dialog)).toEqual([]);
+
+    fireEvent.click(screen.getByTestId('code-pr-tabs-publish'));
+    expect(screen.getByLabelText('Repository name')).toHaveValue('Żółw');
+    expectSharedFields(dialog);
+    fireEvent.click(screen.getByTestId('code-pr-close'));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('project scripts: the list and the JSON have the shared look', async () => {
+    const onClose = vi.fn();
+    render(<CodeScriptsModal open projectId="p1" onClose={onClose} onRunScript={noop} />);
+    const dialog = screen.getByRole('dialog');
+    expect(await screen.findByDisplayValue('npm run dev')).toBeInTheDocument();
+    expect(screen.getByText('vite build')).toBeInTheDocument();
+    expectSharedFields(dialog);
+    expect(classesWithoutRule(dialog)).toEqual([]);
+
+    fireEvent.click(screen.getByTestId('code-scripts-raw-toggle'));
+    expectSharedFields(dialog);
+    expect(classesWithoutRule(dialog)).toEqual([]);
+    fireEvent.click(screen.getByTestId('code-scripts-close'));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

@@ -373,6 +373,7 @@ export const en: TranslationDict = {
   agentsDevicesGroup: 'Devices',
   agentsNewThread: 'New thread',
   agentsComposerPlaceholder: 'What should the agent do?',
+  agentsFileMentionsAria: 'Files and folders',
   agentsSend: 'Send',
   agentsAllowOnce: 'Allow once',
   agentsAlwaysAllow: 'Always allow',
