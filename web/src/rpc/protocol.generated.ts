@@ -3132,6 +3132,11 @@ export interface PageCreateUniqueParams {
 }
 
 export interface PageDeletePropertyParams {
+  /**
+   * The value the caller deletes. When the note holds another one by now, the property stays
+   * and the call fails with code `conflict`.
+   */
+  baseValue?: string;
   key: string;
   pageId: string;
 }
@@ -3327,7 +3332,17 @@ export interface PageSaveAttachmentResult {
 }
 
 export interface PageSetPropertyParams {
+  /**
+   * The property's value (`PageProperty::value`) that `value` was made from. When the note
+   * holds another one by now, nothing is written and the call fails with code `conflict`.
+   */
+  baseValue?: string;
   key: string;
+  /**
+   * Adds a property and never changes one that is there: when the note has one of this name,
+   * nothing is written and the call fails with code `exists`.
+   */
+  onlyNew?: boolean;
   pageId: string;
   value: string;
   valueType?: string;
@@ -4050,6 +4065,12 @@ export interface TabItem {
   title: string;
 }
 
+/** A table's cells as written in the note, as [`RichTableBlock`] gave them. */
+export interface TableCells {
+  headers: string[];
+  rows: string[][];
+}
+
 export interface TableExportCsvParams {
   pageId: string;
   separator?: string;
@@ -4069,6 +4090,11 @@ export interface TableMutateParams {
 }
 
 export interface TableMutateResult {
+  /**
+   * After a `setCell` with a `base`: the cell had changed under the typing (or its row was
+   * gone), so what was typed is in a new row of its own.
+   */
+  draftKeptBeside?: boolean;
   page: PageDetail;
   richBlocks: PageRichBlocksResult;
 }
@@ -4076,6 +4102,16 @@ export interface TableMutateResult {
 export type TableOp =
   | {
       type: 'setCell';
+      /**
+       * The table as it was shown when the typing began; `row` and `col` are places in it.
+       * The value goes to that very row, wherever it is by now. A cell that reads otherwise
+       * is not written over, and a row that is gone is not guessed: what was typed goes into
+       * a row of its own (`TableMutateResult::draft_kept_beside`), or, when the table itself
+       * is no longer there (no row is as it was) or the column has another heading, the call
+       * fails with code `conflict`. Without it the value is written at `row` and `col` as
+       * they are.
+       */
+      base?: TableCells;
       col: number;
       /** `-1` edits a header cell; `0..` edits a body row cell. */
       row: number;

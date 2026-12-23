@@ -97,12 +97,19 @@ function parseMarkdownTableFallback(text: string, index: number): RichTableBlock
   if (lines.length < 2) return null;
   if (!lines[0]!.includes('|')) return null;
   if (!/^\|?[\s:|-]+\|[\s:|-]*$/.test(lines[1]!)) return null;
-  const splitRow = (line: string) =>
-    line
-      .replace(/^\|/, '')
-      .replace(/\|$/, '')
-      .split('|')
-      .map((cell) => cell.trim());
+  // As the shell splits a row: `\|` is a pipe in the cell's text.
+  const splitRow = (line: string) => {
+    const cells: string[] = [];
+    let isEscaped = false;
+    for (const part of line.split('|')) {
+      if (isEscaped) cells.push(`${cells.pop()!.slice(0, -1)}|${part}`);
+      else cells.push(part);
+      isEscaped = part.endsWith('\\');
+    }
+    if (cells[0] === '') cells.shift();
+    if (cells.at(-1) === '') cells.pop();
+    return cells.map((cell) => cell.trim());
+  };
   const headers = splitRow(lines[0]!);
   const sepCells = splitRow(lines[1]!);
   const alignments = headers.map((_, ci) => {
@@ -288,12 +295,21 @@ export function detectInlineRichBlock(
   if (trimmed.includes('\n') && trimmed.startsWith('|')) {
     const fallback = parseMarkdownTableFallback(trimmed, occurrenceIndex);
     if (fallback) {
+      const alike = (richBlocks?.tables ?? []).filter(
+        (tbl) =>
+          tbl.headers.length === fallback.headers.length &&
+          tbl.headers.every((h, idx) => h.trim() === fallback.headers[idx]?.trim()),
+      );
+      // Of tables with the same header, this block's: the one at its place, else the one with
+      // its rows (a table outside the outline's blocks moves the places).
+      const cells = JSON.stringify(fallback.rows);
+      const withRows = alike.filter((tbl) => JSON.stringify(tbl.rows) === cells);
       const matched =
-        richBlocks?.tables.find(
-          (tbl) =>
-            tbl.headers.length === fallback.headers.length &&
-            tbl.headers.every((h, idx) => h.trim() === fallback.headers[idx]?.trim()),
-        ) ?? fallback;
+        withRows.find((tbl) => tbl.index === occurrenceIndex) ??
+        withRows[0] ??
+        alike.find((tbl) => tbl.index === occurrenceIndex) ??
+        alike[0] ??
+        fallback;
       return {
         kind: 'table',
         body: trimmed,

@@ -36,8 +36,9 @@ pub struct RpcError {
     pub code: String,
     pub message: String,
     /// With code `conflict` (a `page.write` whose `baseContent` is no longer the note's text, a
-    /// `page.unappend` whose appended text was changed): the note as it is now, so the caller
-    /// can show it and diff again instead of writing over it.
+    /// `page.unappend` whose appended text was changed, a property or a table cell that is no
+    /// longer the one the change was made from): the note as it is now, so the caller can show
+    /// it and diff again instead of writing over it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conflict: Option<PageConflict>,
 }
@@ -1391,6 +1392,14 @@ pub struct PageSetPropertyParams {
     pub value: String,
     #[serde(default)]
     pub value_type: Option<String>,
+    /// The property's value (`PageProperty::value`) that `value` was made from. When the note
+    /// holds another one by now, nothing is written and the call fails with code `conflict`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_value: Option<String>,
+    /// Adds a property and never changes one that is there: when the note has one of this name,
+    /// nothing is written and the call fails with code `exists`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub only_new: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1399,6 +1408,10 @@ pub struct PageSetPropertyParams {
 pub struct PageDeletePropertyParams {
     pub page_id: String,
     pub key: String,
+    /// The value the caller deletes. When the note holds another one by now, the property stays
+    /// and the call fails with code `conflict`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_value: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -7327,6 +7340,15 @@ pub enum ShellEvent {
 // Milestone 6B: Interactive Tables, Journal Context, AllPages Meta, Tags & Saved Searches
 // ---------------------------------------------------------------------------
 
+/// A table's cells as written in the note, as [`RichTableBlock`] gave them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct TableCells {
+    pub headers: Vec<String>,
+    pub rows: Vec<Vec<String>>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -7337,6 +7359,15 @@ pub enum TableOp {
         row: i32,
         col: usize,
         value: String,
+        /// The table as it was shown when the typing began; `row` and `col` are places in it.
+        /// The value goes to that very row, wherever it is by now. A cell that reads otherwise
+        /// is not written over, and a row that is gone is not guessed: what was typed goes into
+        /// a row of its own (`TableMutateResult::draft_kept_beside`), or, when the table itself
+        /// is no longer there (no row is as it was) or the column has another heading, the call
+        /// fails with code `conflict`. Without it the value is written at `row` and `col` as
+        /// they are.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<TableCells>,
     },
     #[serde(rename_all = "camelCase")]
     AddRow {
@@ -7383,6 +7414,10 @@ pub struct TableMutateParams {
 pub struct TableMutateResult {
     pub page: PageDetail,
     pub rich_blocks: PageRichBlocksResult,
+    /// After a `setCell` with a `base`: the cell had changed under the typing (or its row was
+    /// gone), so what was typed is in a new row of its own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub draft_kept_beside: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

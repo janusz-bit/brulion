@@ -13,7 +13,7 @@ use brulion_app_shell::{
     AppShell, EditorStateResult, EncryptionStatusResult, JournalDayPageResult, JournalListResult,
     PageBacklinksResult, PageDetail, PageFollowLinkResult, PageOutlineResult, PagePropertiesResult,
     PageRichBlocksResult, PeriodicListResult, PeriodicOpenResult, PlatformKind, RpcError,
-    ShellConfig, ShellEvent, StatsSummaryResult, UiLanguage,
+    ShellConfig, ShellEvent, StatsSummaryResult, TableMutateResult, UiLanguage,
 };
 use brulion_host::testing::FixedClock;
 use brulion_vault::MemFs;
@@ -288,6 +288,34 @@ fn a_property_and_the_source_are_first_changes_too() {
         json!({ "pageId": "journals/2026-12-03.md", "key": "nastrój" }),
     );
     assert_eq!(file(&fs, "/vault/journals/2026-12-03.md"), None);
+}
+
+#[test]
+fn a_table_cell_of_the_template_is_a_first_change_too() {
+    let (mut shell, fs, _clock) = make_shell();
+    use_template(
+        &mut shell,
+        &fs,
+        "- Nawyki\n\n| Co | Ile |\n| --- | --- |\n| Źdźbło | 1 |\n",
+    );
+    let path = "journals/2026-12-01.md";
+    let result: TableMutateResult = call(
+        &mut shell,
+        "table.mutate",
+        json!({
+            "pageId": path,
+            "tableIndex": 0,
+            "op": {
+                "type": "setCell", "row": 0, "col": 1, "value": "7",
+                "base": { "headers": ["Co", "Ile"], "rows": [["Źdźbło", "1"]] },
+            },
+        }),
+    );
+    assert_eq!(result.page.unwritten, None);
+    assert_eq!(result.rich_blocks.tables[0].rows, [["Źdźbło", "7"]]);
+    let text = file(&fs, "/vault/journals/2026-12-01.md").expect("the day is written");
+    assert!(text.starts_with("- Nawyki\n"), "{text}");
+    assert!(text.contains("| Źdźbło | 7"), "{text}");
 }
 
 #[test]
