@@ -2477,6 +2477,11 @@ export interface GymSummaryResult {
   plans: GymPlanDto[];
   progress: GymExerciseProgressDto[];
   recentWorkouts: GymWorkoutDto[];
+  /**
+   * The gym's rest time between sets (the extension's `rest` setting): what a workout or a
+   * plan without a `rest::` of its own rests.
+   */
+  restSeconds: number;
   today: string;
   todayWorkouts: GymWorkoutDto[];
   unit: GymUnit;

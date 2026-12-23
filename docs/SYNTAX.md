@@ -1414,7 +1414,8 @@ are **exercise lines**. A tagged line without children is a workout of one exerc
 * **Plans**: a page tagged `plan-treningowy` (`workout-plan`: `tags:: plan-treningowy`) whose top-level
   blocks are exercise lines, usually without weights (`[[Przysiad]] 3×5`); `progresja:: +5 kg`
   (`progression::`) under a line sets its step (default 2,5 kg, 5 lb), `przerwa:: 3 min` (`rest::`)
-  on the plan page or the workout the rest timer (default 2 min). "Start a workout" appends to today's
+  on the plan page or the workout the rest timer (else the gym's **Rest between sets** setting, 2 min
+  by default). "Start a workout" appends to today's
   note `- <plan> #trening`, `plan:: [[<plan>]]` and the plan's lines as open tasks, each at the last
   session's top weight — one step heavier when every planned set was done there with the planned
   reps.
@@ -1422,7 +1423,7 @@ are **exercise lines**. A tagged line without children is a workout of one exerc
   reps; a bodyweight set's volume is the logged body weight (below) of its day — the last weigh-in
   on or before it, else the first after it — plus or minus its added weight, none without
   weigh-ins; it has no one-rep max. Shown in the gym's **Weight unit** setting (kg or lb, per
-  device); a line without a unit is in it too.
+  device; the Gym view's kg / lb switch is the same setting); a line without a unit is in it too.
 * **Muscles** (the weekly volume): an exercise's page's `miesnie::` (`muscles::`: the primary
   muscles) and `miesnie-pomocnicze::` (`secondary-muscles::`), names in either language or the
   catalog's (`klatka piersiowa`, `chest`, `przednie aktony barków` → shoulders); else the catalog's

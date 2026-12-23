@@ -1575,7 +1575,7 @@ fn extension_settings_schema(
 
 /// The values stored for `cid` on this device (`LocalStore` `extensions/settings/<id>`), read
 /// again from disk first: a plugin may have changed them with `brulion.setSetting`.
-fn stored_extension_settings(vault: &mut Vault, cid: &str) -> Map<String, JsonValue> {
+pub(crate) fn stored_extension_settings(vault: &mut Vault, cid: &str) -> Map<String, JsonValue> {
     let store = vault.store();
     store.reload();
     let value = store.get(&settings_store_key(cid));
