@@ -111,7 +111,8 @@ To test deployment under a subpath, copy `dist-wasm-web/site/` into `site/brulio
 - **`src-wasm/src/clock.rs`** — `BrowserClock` implementing `brulion_host::Clock` using
   `js_sys::Date` on `wasm32` and `std::time::SystemTime` (or fixed injected timestamps) on native
   hosts. Its monotonic time is the longer of what `Date` and `performance.now()` say has passed
-  (`LiveTime`): the first can be set back, the second may stand still while the computer sleeps.
+  (`LiveTime`): the first can be set back, the second may stand still while the computer sleeps. It
+  is counted in steps from where the two part (`PassedTime`), so that neither hides the other later.
 - **`src-wasm/src/demo.rs`** — Seeds a localized Polish or English starter notebook at
   `/brulion-web` with today's and yesterday's journals, welcome/architecture notes, frontmatter
   properties, tasks with due dates and alarms, nested `#tags`, `[[wikilinks]]`, and a daily
