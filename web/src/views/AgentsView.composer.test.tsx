@@ -245,6 +245,268 @@ describe('AgentsView thread composer and IME composition', () => {
   });
 });
 
+describe('AgentsView composer in the phone shell', () => {
+  it('starts a new line on Enter and sends with the button or Ctrl+Enter', async () => {
+    window.innerWidth = 412;
+    installTauri(nativeStub);
+    const thread = makeThread();
+    await bootstrap([thread], thread.id);
+    const send = vi.fn(async () => {});
+    useAppStore.setState({ sendAgentMessage: send } as never);
+    render(<AgentsView compact />);
+    const input = await screen.findByTestId('chat-composer-input');
+    fireEvent.change(input, { target: { value: POLISH } });
+
+    // `fireEvent` answers false when the key was taken from the field (no line break).
+    expect(fireEvent.keyDown(input, { key: 'Enter' })).toBe(true);
+    expect(send).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('chat-send'));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ message: POLISH }));
+
+    fireEvent.change(input, { target: { value: 'Klawiatura' } });
+    fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe('AgentsView composer: "@" and the files of the project', () => {
+  const FILES = [
+    { path: 'docs', name: 'docs', language: '', score: 90, sizeBytes: 0, isFolder: true },
+    {
+      path: 'docs/Zażółć gęślą.md',
+      name: 'Zażółć gęślą.md',
+      language: 'markdown',
+      score: 80,
+      sizeBytes: 12,
+      isFolder: false,
+    },
+    {
+      path: 'src/main.rs',
+      name: 'main.rs',
+      language: 'rust',
+      score: 70,
+      sizeBytes: 12,
+      isFolder: false,
+    },
+  ];
+  const PROJECT = {
+    id: 'spizarnia',
+    name: 'Spiżarnia',
+    rootPath: '/tmp/spizarnia',
+    addedAt: '2026-12-22 10:00',
+    isGitRepo: true,
+    currentBranch: 'main',
+    dirtyCount: 0,
+  };
+
+  async function openProjectComposer(
+    threadOverrides: Partial<AgentThread> = {},
+    listFiles: (query: unknown) => unknown = () => ({
+      files: FILES,
+      totalCount: 2,
+      truncated: false,
+    }),
+  ) {
+    const calls = installTauri((cmd, args) => {
+      if (cmd === 'code_projects_list') return [PROJECT];
+      if (cmd === 'code_files_list') return listFiles(args.query);
+      return nativeStub(cmd);
+    });
+    const thread = makeThread({ project: PROJECT.name, mode: 'build', ...threadOverrides });
+    await bootstrap([thread], thread.id);
+    const send = vi.fn(async () => {});
+    useAppStore.setState({ sendAgentMessage: send } as never);
+    render(<AgentsView initialScope="projects" />);
+    const input = await screen.findByTestId<HTMLTextAreaElement>('chat-composer-input');
+    await waitFor(() => expect(calls.some((c) => c.cmd === 'code_projects_list')).toBe(true));
+    input.focus();
+    const type = (value: string) => fireEvent.change(input, { target: { value } });
+    const mentionCalls = () =>
+      calls.filter((c) => c.cmd === 'code_files_list' && c.args.folders === true);
+    return { input, send, type, mentionCalls };
+  }
+
+  it('offers files and folders, and Enter in the list writes the path instead of sending', async () => {
+    const { input, send, type, mentionCalls } = await openProjectComposer();
+    type('Popraw @zaz');
+    const list = await screen.findByRole('listbox', { name: 'Files and folders' });
+    expect(mentionCalls().at(-1)?.args).toEqual({
+      projectId: PROJECT.id,
+      query: 'zaz',
+      limit: 8,
+      folders: true,
+    });
+    const options = within(list).getAllByRole('option');
+    expect(options.map((o) => o.textContent)).toEqual([
+      'docs/',
+      'Zażółć gęślą.mddocs',
+      'main.rssrc',
+    ]);
+    expect(input).toHaveAttribute('aria-activedescendant', options[0]!.id);
+    expect(input).toHaveFocus();
+
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(options[1]).toHaveAttribute('aria-selected', 'true');
+    // An Enter that confirms an IME candidate picks nothing.
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+    expect(input).toHaveValue('Popraw @zaz');
+
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(input).toHaveValue('Popraw @"docs/Zażółć gęślą.md" ');
+    expect(input.selectionStart).toBe(input.value.length);
+    expect(screen.queryByRole('listbox', { name: 'Files and folders' })).toBeNull();
+    expect(send).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'Popraw @"docs/Zażółć gęślą.md" ' }),
+    );
+  });
+
+  it('writes a path with Tab and with a click, and Escape closes the list for this "@"', async () => {
+    const { input, type } = await openProjectComposer();
+    type('@d');
+    await screen.findByTestId('agents-file-mentions');
+    fireEvent.keyDown(input, { key: 'Tab' });
+    expect(input).toHaveValue('@docs/ ');
+
+    type('@docs/ @m');
+    fireEvent.click(await screen.findByTestId('agents-file-mention-2'));
+    expect(input).toHaveValue('@docs/ @src/main.rs ');
+
+    type('@s');
+    await screen.findByTestId('agents-file-mentions');
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(screen.queryByTestId('agents-file-mentions')).toBeNull();
+    type('@sr');
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 120));
+    });
+    expect(screen.queryByTestId('agents-file-mentions')).toBeNull();
+    expect(input).toHaveValue('@sr');
+  });
+
+  it('sends on Enter when nothing matches, and says why the files cannot be read', async () => {
+    let fail = false;
+    const { input, send, type, mentionCalls } = await openProjectComposer({}, () => {
+      if (fail) throw new Error('Folder projektu zniknął');
+      return { files: [], totalCount: 0, truncated: false };
+    });
+    type('Napisz do @ala');
+    await waitFor(() => expect(mentionCalls()).toHaveLength(1));
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+
+    fail = true;
+    type('@src');
+    await waitFor(() =>
+      expect(useAppStore.getState().toasts.map((toast) => toast.message)).toContain(
+        'Folder projektu zniknął',
+      ),
+    );
+  });
+
+  it('never writes a row that an earlier query found', async () => {
+    const late = deferred<unknown>();
+    const { input, send, type } = await openProjectComposer({}, (query) =>
+      query === 'nie-ma' ? late.promise : { files: FILES, totalCount: 2, truncated: false },
+    );
+    type('@d');
+    await screen.findByTestId('agents-file-mentions');
+    type('@nie-ma');
+    expect(screen.queryByTestId('agents-file-mentions')).toBeNull();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ message: '@nie-ma' }));
+
+    // The next message's "@" stands where this one's did, and gets its list.
+    type('@');
+    expect(await screen.findByTestId('agents-file-mentions')).toBeInTheDocument();
+  });
+
+  it('closes with Escape a list still on its way, and leaves the running turn alone', async () => {
+    const answers: Array<ReturnType<typeof deferred<unknown>>> = [];
+    const { input, type } = await openProjectComposer({ state: 'working' }, (query) => {
+      if (!query) return { files: [], totalCount: 0, truncated: false };
+      const answer = deferred<unknown>();
+      answers.push(answer);
+      return answer.promise;
+    });
+    const stop = vi.fn(async () => {});
+    act(() =>
+      useAppStore.setState({
+        cancelActiveAiStream: stop,
+        activeAiStream: {
+          streamId: 's1',
+          threadId: 'thread-notes-1',
+          messageId: 'm2',
+          status: 'streaming',
+          text: 'Piszę…',
+          thinking: '',
+          toolSteps: [],
+          proposedChanges: [],
+          drawings: [],
+          startedAtMs: 0,
+        },
+      }),
+    );
+    type('@src');
+    fireEvent.keyDown(input, { key: 'Escape' });
+    await act(async () => {
+      for (const answer of answers) answer.resolve({ files: FILES, totalCount: 2, truncated: false });
+    });
+    expect(answers).toHaveLength(1);
+    expect(screen.queryByTestId('agents-file-mentions')).toBeNull();
+    expect(stop).not.toHaveBeenCalled();
+    // With no list to close Escape is the composer's again.
+    fireEvent.keyDown(input, { key: 'Escape' });
+    await waitFor(() => expect(stop).toHaveBeenCalledTimes(1));
+  });
+
+  it('opens no list once the focus has left the field', async () => {
+    const answer = deferred<unknown>();
+    const { input, type, mentionCalls } = await openProjectComposer({}, (query) =>
+      query ? answer.promise : { files: [], totalCount: 0, truncated: false },
+    );
+    type('@src');
+    expect(mentionCalls()).toHaveLength(1);
+    // Tab is the browser's while there is no list: the focus goes on.
+    expect(fireEvent.keyDown(input, { key: 'Tab' })).toBe(true);
+    act(() => screen.getByTestId('chat-send').focus());
+    await act(async () => {
+      answer.resolve({ files: FILES, totalCount: 2, truncated: false });
+    });
+    expect(screen.queryByTestId('agents-file-mentions')).toBeNull();
+    expect(input).toHaveValue('@src');
+  });
+
+  it.each([
+    ['a note thread', { project: 'Notes', mode: 'notes' as const }],
+    ['a scratch thread', { project: 'scratch', worktreePath: '/tmp/scratch/a' }],
+    ['a thread of another device', { targetDeviceId: 'laptop' }],
+  ])('offers nothing in %s', async (_label, threadOverrides) => {
+    const message = {
+      id: 'm1',
+      role: 'user' as const,
+      text: 'Cześć',
+      timestamp: '10:00',
+    };
+    const { type, mentionCalls } = await openProjectComposer({
+      messages: [message],
+      ...threadOverrides,
+    });
+    type('@src');
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 150));
+    });
+    expect(mentionCalls()).toHaveLength(0);
+    expect(screen.queryByTestId('agents-file-mentions')).toBeNull();
+  });
+});
+
 describe('AgentsView unified composer draft preservation', () => {
   async function openUnifiedComposer(sendImpl: ReturnType<typeof vi.fn>) {
     installTauri(nativeStub);

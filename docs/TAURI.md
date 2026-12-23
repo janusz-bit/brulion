@@ -120,13 +120,14 @@ and the `brulion-android` plugin).
 | `automation_uri_build` | `{ input }` | `{ uri, redactedUri }`; builds a properly encoded `brulion://` automation URI via `brulion_automation::build_uri` |
 | `automation_uri_preview` | `{ uri }` | `AutomationUriPreviewDto`; parses, policy-checks, and previews a `brulion://` URI via `brulion_automation::plan` and `planned` without writing |
 | `automation_uri_execute` | `{ uri, confirmed }` | `AutomationUriExecuteDto`; executes a planned `brulion://` URI via `brulion_automation::execute` and refreshes `AppBackend` |
-| `ext_vm_list` | `{ locale? }` | `{ available, vmVersion, extensions: [{ id, name, description, builtin, enabled, permissions, path?, commands, views, errors }], activeVaultPath }`; loads or reloads compiled built-in WebAssembly plugins (`silownia`, `nawyki`, `fiszki`, `asystent`) plus special-folder WASM plugin notes (`Plugins/` / `Wtyczki/` / `Erweiterungen/`) in `brulion-wasm-plugins` (`wasmi`), alongside vault `.luau` / `#extension` pages in `brulion-extensions::Engine` |
+| `ext_vm_list` | `{ locale? }` | `{ available, vmVersion, extensions: [{ id, name, description, builtin, enabled, permissions, path?, commands, views, errors, live? }], activeVaultPath }`; loads or reloads compiled built-in WebAssembly plugins (`silownia`, `nawyki`, `fiszki`, `asystent`) plus special-folder WASM plugin notes (`Plugins/` / `Wtyczki/` / `Erweiterungen/`) in `brulion-wasm-plugins` (`wasmi`), alongside vault `.luau` / `#extension` pages in `brulion-extensions::Engine`. While App Lock is engaged this and every other `ext_vm_*` command runs nothing and is refused with an error that begins with `locked: ` |
 | `ext_vm_render_view` | `{ extensionId, viewId?, locale?, theme?, params? }` | `{ extensionId, viewId, title, root, logs, elapsedMs, timer?, error? }`; renders a WASM or Luau extension's live declarative view through `brulion_extensions::viewtree::parse_view` into a safe `ExtNodeDto` AST |
 | `ext_vm_dispatch_action` | `{ extensionId, viewId?, actionId, payload?, formState? }` | `{ ok, view, toast?, toastTone?, mutatedPaths, openPage?, error? }`; dispatches an interactive view action inside `WasmEngine` or `Engine`, flushes `NotebookHost` vault writes, refreshes `AppBackend` and emits `vault.changed` when files changed, and returns the freshly re-rendered view |
-| `ext_vm_run_command` | `{ extensionId, commandId, args? }` | `{ ok, output, value, logs, toast?, mutatedPaths, elapsedMs, error? }`; executes a named WASM or Luau plugin command in the sandboxed runtime, refreshing `AppBackend` and emitting `vault.changed` if vault notes were mutated |
+| `ext_vm_run_command` | `{ extensionId, commandId, args?, page? }` | `{ ok, output, value, logs, toast?, toastTone?, openPage?, mutatedPaths, elapsedMs, question?, error? }`; executes a named WASM or Luau plugin command in the sandboxed runtime, refreshing `AppBackend` and emitting `vault.changed` if vault notes were mutated. `page` is `ctx.page`, the name of the page on screen. A `brulion.ai` of the call is answered by the provider of Settings → AI off the VM's thread (`src-tauri/src/extensions_ai.rs`), so this command, `ext_vm_dispatch_action` and `ext_vm_answer_question` come back only once the model has, up to 5 minutes an answer, while the VM serves other calls |
 | `ext_vm_eval_console` | `{ code, extensionId? }` | `{ ok, status, output, value, logs, elapsedMs, mutatedPaths, error? }`; evaluates an ad-hoc Luau snippet in the sandboxed Interactive Luau Console with timeout and memory limits and live vault `brulion` API access |
 | `ext_vm_eval_macro` | `{ extensionId, macroName, arguments?, pagePath? }` | `{ ok, text, state, error? }`; evaluates an extension macro (`{{ext:id/name args}}`) inside the native Luau / WASM VM |
 | `ext_vm_answer_question` | `{ callId, isWasm?, cancelled?, answer? }` | `ExtCommandResultDto`; resumes or cancels a suspended interactive extension prompt (`brulion.ask`, `choose`, `form`) |
+| `ext_vm_unload_live` | `{ id }` | `boolean`; takes an extension loaded for this run (`brulion-cli app load`) out again by the id of its `ext_vm_list` row (`live` says who sent it): the page or built-in it shadowed runs again. `false` when none was loaded |
 | `ext_vm_exercises_search` | `{ query?, muscleGroup?, locale?, limit? }` | `{ total, locale, muscles, equipment, items }` when the built-in `silownia` extension is switched on (an error otherwise): the `gym.exercises` RPC's search (`brulion-app-shell`'s `search_gym_exercises`, the same as the browser build's) — offline, diacritic-folded, over the bundled Gym Log `exercises.json` catalog with localized Polish/English instructions; an absent locale is Polish; each item's `pictures` are its free-exercise-db start and end frames (`https://`, absent when none) |
 | `mcp_supervisor_status` | – | `McpSupervisorStatusDto`; reports Remote MCP Server Supervisor (`brulion_app_services::mcpserver`) state, endpoint, read-only mode, failure backoff, and bounded log |
 | `mcp_supervisor_configure` | `{ input }` | Updated `McpSupervisorStatusDto`; saves and applies Remote MCP Server settings (port, public URL, read-only, sign-in password) |
@@ -333,9 +334,9 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 | `page.append` / `page.unappend` | `{ pageId, text, separator: "blankLine" \| "line" }` → `{ page, created, undo }`: appends to the note as it is in the backend (read and written in one step), in the note's own line ending; a journal day without a note starts from its template and `created` says so; a note that cannot be read is never written. `page.unappend` takes the `undo` back and removes only that text, keeping what was typed since (see "Writing a whole note") |
 | `page.followLink` | The note a clicked `[[link]]` opens: the one it resolves to (path, relative path, base name, alias), otherwise a new empty page where the unresolved link points (`newPagesFolder`). A link to a day without a note opens that day and makes nothing — docs/SYNTAX.md §2 |
 | `page.backlinks` / `page.outline` / `page.richBlocks` | Incoming links, unlinked mentions, parsed Markdown headings, and live rich note blocks (calc, inline `{=}`, formula tables, Dataview queries, `bases`, `footnotes`, Mermaid SVG, charts, transclusions, and X post embeds `xEmbeds`) |
-| `page.toggleFavorite` / `page.setProperty` / `page.deleteProperty` | Persistent favorites and YAML/Logseq page properties |
+| `page.toggleFavorite` / `page.setProperty` / `page.deleteProperty` | Persistent favorites and YAML/Logseq page properties; with `baseValue` (the value the change was made from) a property changed meanwhile is not written over (`conflict`) |
 | `editor.open` / `editor.blocks` / `editor.command` | Outliner & document editor sessions (`appendBlock`, `insertBlockAfter` and `insertBlockBefore` — all three answer with the block they made as `focus`; `appendBlock` and `insertBlockAfter` may carry a `paste` of Markdown into it, one undo step —, `updateBlock` — with `baseText` it never writes over a block changed meanwhile, see "What is typed is never dropped" —, `splitBlock`, `mergeWithPrevious`, `deleteBlock` (the block alone: its children stay, one level up; a folded block takes the children it hides), `indentBlock`, `outdentBlock`, `moveBlock`, `toggleBlockTask`, `toggleBlockFold`, `setMode`, `replaceSource`, `undo`, `redo`) |
-| `tasks.list` / `tasks.toggle` / `tasks.add` | Task listing/filtering, status toggling, and task capture into journals or pages |
+| `tasks.list` / `tasks.toggle` / `tasks.add` | Task listing/filtering, status toggling, and task capture into journals or pages; each `TaskItem` carries its dependency state (`dependsOn` per `⛔` id with the task it waits for, `blocked`, `blockingCount`, `dependencyMissing`, `dependencyCycle`), worked out once per list by `VaultIndex::task_dependency_overview` (docs/SYNTAX.md §5 "Dependencies") |
 | `calendar.range` | Date-range items via `brulion-reminders::calendar_items` |
 | `search.query` | Full-text BM25+ / prefix / fuzzy search with Polish diacritic folding over the notes and the text of the notebook's attachments: PDFs page by page (a pure-Rust reader, `brulion-app-shell`'s `pdf_text`), DOCX, PPTX, ODT, EPUB, XLSX, ODS, ODP, RTF, DOC and PPT by part, slide or sheet (`brulion-attachments`), pictures by name. A file found is a result of `kind: "attachment"` with `attachment: { path, format, page?, pageCount? }` (`page` 1-based, absent when only the name matched; `extraMatches` its other pages that match). The query's `in:` filters narrow the kinds (`in:pdf`, `in:documents`, `in:pictures`, `in:attachments`, `in:notes`, `in:pages`, `in:journals`; also `type:`, Polish `w:` / `typ:`); a query with operators, a regular expression or the case-sensitive option finds notes only. The files are read by the queries themselves, about 200 ms each (the shell starts no thread): `attachmentsPending` says how many are left, and the interface asks again until it is gone. What was read is cached by `brulion-app-attachments` in `<device state>/attachments/` (records by content hash, the notebook's manifest) — in memory on a host without a data folder (the browser build), never in the notebook |
 | `tags.list` / `graph.data` | Hierarchical tag index and link graph nodes/edges |
@@ -424,6 +425,32 @@ to take typed text away without a word, and no longer do:
   command of the outliner was running): what was typed is added as a new block after the
   nearest block before it that is still there, with a toast, and the typing goes on in it.
 
+The other open fields of a page (`useTypedField`, `web/src/shell/typedField.ts`) keep what is typed
+together with what they showed when the typing began, and as long as nothing is typed there is no
+draft: leaving such a field writes nothing, whatever another program changed meanwhile. The typed
+text belongs to its field: it is handed over as soon as that field is not shown any more (its row
+was removed or filtered out, the property got another type, the view is closed), when the app quits
+and before a lock, while the notes' keys are still there. A text that could not be written is in a
+toast that stays until it is closed, with "Copy"; for an encrypted note the toast names the field and
+the page, never the text (`useSayNotSaved`).
+
+* **A table cell or the formula bar** sends the table it was typed in (`table.mutate`, `setCell`
+  with `base`). The shell finds the table and the row by their cells, so a row or a table added
+  above moves nothing into a neighbour. A cell that reads otherwise by now stays, and the row as it
+  was shown, with what was typed, goes in below it (`draftKeptBeside`, a toast); so does a row that
+  was removed. A table is known by a row with text that is still as it was, never by its heading
+  alone. When there is none, or the cell's column is gone or has another heading, the call fails
+  with `conflict` and nothing is written.
+* **A property** sends the value it was made from (`page.setProperty`, `page.deleteProperty`,
+  `baseValue`); one changed meanwhile stays. A rename adds the new name with `onlyNew`: a name the
+  note has already is refused (`exists`), not written over.
+* **The page title** is a rename of the page it was typed for, also when another page is opened
+  over it.
+* **The Source editors** (a page, a journal day, the properties as YAML) send the text the draft was
+  made from ("Writing a whole note") and merge an outside change into it.
+  The YAML is also saved when its editor goes away without "Apply"; Escape and "Revert" drop it. A locked note shows neither its
+  properties nor their editor.
+
 Not covered: text typed since the last blur when the app's process ends (a crash, a kill) —
 docs/TAURI.md "When the page's process ends".
 
@@ -439,8 +466,8 @@ writes are guarded like block edits are (`baseText`, above):
   aside — nothing is written and the call fails with code `conflict`; the error carries
   `conflict: { pageId, currentContent }` (`RpcError::page_conflict`, `PageConflict`), so the
   caller can show the note as it is and diff again. Without `baseContent` the write stays
-  unconditional (the editor's own saves, `table.mutate`, bulk actions, which read and write in
-  one step of the backend). The web client's `RpcCallError` keeps the payload
+  unconditional (the editor's own saves, `table.mutate` without a `base`, bulk actions, which read
+  and write in one step of the backend). The web client's `RpcCallError` keeps the payload
   (`error.conflict`, `rpcConflictOf`).
 * **Appending** — `page.append` reads the note and writes it back with the text added, in one
   step under the backend's lock: nothing typed in the meantime is lost and no stale copy from
@@ -1083,6 +1110,9 @@ Each file starts the app with a new profile and notebook and stops it at its end
   from the cache (`0 parsed`) and Search finds a note's text; after another program changed one
   note, added one and deleted one while the app was closed, exactly two notes are parsed and
   Search finds both.
+- `locked-start.test.mjs` — an app with a PIN (App Lock) that is started again shows its lock screen
+  in the language chosen before, and a script gets nothing but `state` and `quit`. The unlock itself
+  is tested in the browser edition (`tests/web/wasm-app.e2e.mjs`): no script can enter a PIN here.
 - `dates.test.mjs` — the app runs 14 hours from UTC (`TZ`, Linux and macOS): a reminder is on its
   day of the calendar and is the side panel's next alarm at the wall-clock time written.
 - `journal-days.test.mjs` — a day gone to and written in gets its own file and no other day one;
@@ -1100,6 +1130,9 @@ Each file starts the app with a new profile and notebook and stops it at its end
   when the very block typed into changed, both texts are kept (the block as it was changed, the
   typing right below) and a toast says so; when it was removed, the typing is kept as a new
   block and goes on there.
+- `open-field-outside-change.test.mjs` — a page's file rewritten by another program while a table
+  cell, a property or the title has the focus: leaving the field writes nothing, a typed cell goes
+  to its own row, and one that was changed meanwhile keeps both.
 - `typing-is-saved.test.mjs` — what is typed reaches the file when the view is closed with the
   caret still in the block: by a shortcut (Ctrl+,), from outside (the remote control's
   `navigate`, as a tray action does), and for the "Dodaj blok…" row.
@@ -1290,7 +1323,7 @@ not carry. Besides the older geometry (`overflow`, `overflowing`, `renderError`,
 | Kind | Rule | Runs |
 |---|---|---|
 | `contrast` | text ≥ 4.5:1, large text (24 px, or 18.66 px bold) ≥ 3:1; the background is resolved through transparent ancestors, a gradient/image/filter is counted as `unmeasured`, never passed | always |
-| `target-size` | an interactive target ≥ 44 px (`--brulion-touch-target` when the stylesheet defines it) | phone shell (`data-mobile-shell="true"`) |
+| `target-size` | an interactive target ≥ 44 px (`--brulion-touch-target` when the stylesheet defines it): the box it is drawn in. A smaller one passes only when a hit test finds it (padding, a `::after`) over an area of at least 44 px each way, centred on it or grown upwards from its bottom edge, to the ends of a wider control, and no other control's area reaches into it. A control is not judged only while an open window that does not hold it (what `openPopups` lists, with its scrim) lies over it: another control, its area or the phone's pill over it is no excuse. A pressed control (`:active`) is judged by its layout size, without the press scale. The check has its own time budget and says `targets.truncated` when cut | phone shell (`data-mobile-shell="true"`) |
 | `focus-lost` | the focus did not return when an overlay closed (a `focusin` + `MutationObserver` tracker started by the first remote-control request or the Android sweep; it hooks nothing in `overlayStack.ts`) | always, once tracking runs |
 | `hover-only` | a control a stylesheet reveals on `:hover` alone | phone shell, or where `(hover: none)` |
 | `placeholder` | visible text, `aria-label`, `title`, `placeholder` or `alt` still holding `{name}` | always |

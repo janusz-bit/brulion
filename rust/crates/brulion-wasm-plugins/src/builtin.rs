@@ -6,11 +6,13 @@
 //! `exercise-instructions-pl.json`, `EXTENSIONS.md`) are reused directly from
 //! `brulion_extensions::builtin` so zero binary payload is duplicated.
 
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::sync::OnceLock;
 
 use brulion_extensions::builtin::{builtin_extension, builtin_for};
 use flate2::read::DeflateDecoder;
+use serde::Deserialize;
 
 use crate::engine::WasmPlugin;
 
@@ -136,4 +138,48 @@ pub fn builtin_wasm_plugins() -> Vec<BuiltinWasmPlugin> {
 /// Returns whether a built-in plugin `id` has a compiled WASM binary embedded in this build.
 pub fn has_builtin_wasm(id: &str) -> bool {
     builtin_wasm_plugin(id).is_some()
+}
+
+/// A command of a built-in plugin as a list of commands shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuiltinCommand {
+    pub name: String,
+    pub label: String,
+}
+
+/// `builtin/commands.json`: plugin id → its offered commands in order, each with its labels.
+type CommandLists = BTreeMap<String, Vec<ListedCommand>>;
+
+#[derive(Debug, Deserialize)]
+struct ListedCommand {
+    name: String,
+    /// By interface language: "en", "pl", "de".
+    labels: BTreeMap<String, String>,
+}
+
+/// The commands the built-in plugin `id` registers for lists to offer
+/// (`brulion_extensions::CommandInfo::is_offered`), in the interface language `lang`.
+///
+/// Read from `builtin/commands.json`, which is written from the plugins' own manifests and which
+/// `tests/builtin_commands.rs` compares with them: starting the app must not compile the plugins
+/// only to name their commands.
+pub fn builtin_plugin_commands(id: &str, lang: &str) -> Vec<BuiltinCommand> {
+    static LISTS: OnceLock<CommandLists> = OnceLock::new();
+    let lists = LISTS.get_or_init(|| {
+        serde_json::from_str(include_str!("../builtin/commands.json")).unwrap_or_default()
+    });
+    lists
+        .get(id)
+        .into_iter()
+        .flatten()
+        .map(|c| BuiltinCommand {
+            label: c
+                .labels
+                .get(lang)
+                .or_else(|| c.labels.get("en"))
+                .unwrap_or(&c.name)
+                .clone(),
+            name: c.name.clone(),
+        })
+        .collect()
 }

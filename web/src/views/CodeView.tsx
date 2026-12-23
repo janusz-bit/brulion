@@ -75,6 +75,7 @@ import {
   type SnoozePreset,
 } from '@/views/m10a/code/CodeModals';
 import { EnhancedCodeTerminalPanel } from '@/views/m10a/code/CodeTerminalPanel';
+import { fileMentionToken } from '@/views/m10a/code/fileMentions';
 import { M10aFindBar, M10aInlineConfirm } from '@/views/m10a/shared/M10aPrimitives';
 import {
   detectInvisibleChars,
@@ -218,10 +219,6 @@ function formatError(err: unknown): string {
     return err;
   }
   return 'Operation failed';
-}
-
-function formatMentionToken(path: string): string {
-  return path.includes(' ') ? `@"${path}"` : `@${path}`;
 }
 
 function formatCommitDate(unixSeconds: number): string {
@@ -1163,7 +1160,7 @@ export function useCodeWorkspace() {
   };
 
   const handleCopyMention = async (relativePath: string) => {
-    const token = formatMentionToken(relativePath);
+    const token = fileMentionToken(relativePath);
     try {
       if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(token);
@@ -2007,6 +2004,12 @@ export function CodeFilesPanel({
   const activeFindLine =
     fileFindMatches.length > 0 ? (fileFindMatches[fileFindIdx] ?? null) : null;
 
+  // In the narrow dock the viewer stands under the list: an opened file comes into view.
+  const fileViewerRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (openedFile) fileViewerRef.current?.scrollIntoView?.({ block: 'start' });
+  }, [openedFile]);
+
   useEffect(() => {
     const lineToFocus = targetLine ?? activeFindLine;
     if (!lineToFocus || !openedFile) return;
@@ -2092,7 +2095,7 @@ export function CodeFilesPanel({
         )}
       </div>
 
-      <div className="code-file-viewer" data-testid="code-file-viewer">
+      <div ref={fileViewerRef} className="code-file-viewer" data-testid="code-file-viewer">
         {fileReadLoading ? (
           <div className="code-center-state">
             <Spinner size={18} />

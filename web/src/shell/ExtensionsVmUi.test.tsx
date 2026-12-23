@@ -136,7 +136,6 @@ describe('Wave 10: Live Luau Extensions VM, Gym Log, ViewRenderer & Console UI',
                 builtin: true,
                 enabled: true,
                 permissions: ['write'],
-                // The WASM plugin's manifest has no `log-workout`: `start` is its quick action.
                 commands: [
                   { id: 'add-set', label: 'Dodaj serię' },
                   { id: 'start', label: 'Siłownia: zacznij trening' },
@@ -181,7 +180,7 @@ describe('Wave 10: Live Luau Extensions VM, Gym Log, ViewRenderer & Console UI',
     });
     expect(invoke).not.toHaveBeenCalledWith(
       'ext_vm_run_command',
-      expect.objectContaining({ commandId: expect.stringMatching(/log-workout|silownia\//) }),
+      expect.objectContaining({ commandId: expect.stringMatching(/add-set|silownia\//) }),
       undefined,
     );
   });

@@ -7,11 +7,23 @@ import { createNewPage as createNewPageRpc } from '@/rpc/createNewPage';
 import { createLatestWins, type LatestTicket } from '@/utils/latestWins';
 import { findVaultAttachment } from '@/shell/assetUrls';
 import { flushActiveEdits, settleWithin } from '@/shell/draftFlush';
+import {
+  allocateDrawingDraftId,
+  clearAllSessionDrafts,
+  findDrawingDraftFor,
+  forgetNotebookSessionDrafts,
+  forgetSecretSessionDrafts,
+  getDrawingDraft,
+  renameDrawingDraftTarget,
+  renamePageCommentDraft,
+} from '@/shell/sessionDrafts';
 import { slugifyHeading } from '@/shell/OfmBlocks';
 import {
   canonicalExtensionId,
   isDestinationEnabled,
   isExtensionEnabled,
+  isExtensionRunnable,
+  luauExtensionsKey,
 } from '@/shell/destinations';
 import { NON_NOTE_FILE_RE, resolvePageByWikilink, wikiLinkPagePart } from '@/shell/fuzzy';
 import {
@@ -43,8 +55,10 @@ import {
   DEFAULT_WEBHOOK_LIST,
   desktopGetSettings,
   desktopSaveSettings,
+  diagLogEvent,
   extVmAnswerQuestion,
   extVmEvalMacro,
+  extVmList,
   extVmRunCommand,
   fetchAndroidCaldavAlarms,
   getAiConfig,
@@ -1044,6 +1058,7 @@ export interface AppState {
   appLockModalOpen: boolean;
   themePagesModalOpen: boolean;
   drawingBoardOpen: boolean;
+  drawingDraftId: string | null;
   activeDrawingPath: string | null;
   drawingInsertTargetPageId: string | null;
   scanViewOpen: boolean;
@@ -1149,6 +1164,8 @@ export interface AppState {
   settings: AppSettingsSnapshot | null;
   extensions: ExtensionSummary[];
   extensionOverlay: ExtensionAppOverlayDto | null;
+  /** Goes up with every `extensions.changed`: what is known of the VM is asked for again. */
+  extensionsRevision: number;
   bypassedViewReplacements: Record<string, boolean>;
   projects: CodeProjectSummary[];
   backupsInfo: BackupsListResult | null;
@@ -1295,8 +1312,18 @@ export interface AppState {
   renamePage: (pageId: string, title: string) => Promise<void>;
   movePage: (pageId: string, folderId: string) => Promise<PageDetail | null>;
   togglePageFavorite: (pageId: string) => Promise<void>;
-  setPageProperty: (pageId: string, key: string, value: string, valueType?: string) => Promise<void>;
-  deletePageProperty: (pageId: string, key: string) => Promise<void>;
+  /**
+   * `baseValue`: the value the change was made from; another one in the note is a `conflict`.
+   * `onlyNew`: adds the property and changes none; a name the note has already is `exists`.
+   */
+  setPageProperty: (
+    pageId: string,
+    key: string,
+    value: string,
+    valueType?: string,
+    options?: { baseValue?: string; onlyNew?: boolean },
+  ) => Promise<void>;
+  deletePageProperty: (pageId: string, key: string, baseValue?: string) => Promise<void>;
   /**
    * Writes the page whole. With `options.baseContent` (the note's text `content` was made from)
    * the write is compare-and-swap: when the note no longer reads as that, nothing is written and
@@ -1507,6 +1534,14 @@ export interface AppState {
     ctx?: { pagePath?: string; line?: number },
   ) => Promise<string | null>;
   loadExtensions: () => Promise<void>;
+  /** `loadExtensions` for a caller that goes on with the list it has when that fails. */
+  refreshExtensionList: () => Promise<void>;
+  /**
+   * Has the app's Luau VM follow the notebook's extensions when it has to: the palette's commands
+   * and views, the items and the theme of a page's code are known only once the VM ran it.
+   * `changed`: something of them changed though the same ones are on.
+   */
+  followLuauExtensions: (options?: { changed?: boolean }) => void;
   toggleExtension: (id: string, enabled: boolean) => Promise<void>;
   bypassViewReplacement: (builtin: string) => void;
   runExtensionCommand: (extensionId: string, commandId: string) => Promise<void>;
@@ -1536,8 +1571,10 @@ export interface AppState {
   updateHabit: (params: HabitsUpdateParams) => Promise<HabitEntry | null>;
   deleteHabit: (habitId: string) => Promise<boolean>;
   logHabit: (params: HabitsLogParams) => Promise<HabitEntry | null>;
-  loadGymSummary: (unit?: GymUnit, weeks?: number) => Promise<void>;
+  loadGymSummary: (weeks?: number) => Promise<void>;
+  /** The unit and rest time are the extension's `unit` and `rest` settings on this device. */
   setGymUnit: (unit: GymUnit) => Promise<void>;
+  setGymRest: (seconds: number) => Promise<void>;
   logGymSet: (params: GymLogSetParams) => Promise<GymMutationResult | null>;
   startGymPlan: (params: GymStartPlanParams) => Promise<GymMutationResult | null>;
   toggleGymExercise: (params: GymToggleExerciseParams) => Promise<GymMutationResult | null>;
@@ -1731,7 +1768,12 @@ export interface AppState {
     sourcePath: string,
     targetName?: string,
   ) => Promise<DrawingImportExcalidrawResult | null>;
-  openDrawingBoard: (options?: { path?: string; insertIntoPageId?: string }) => void;
+  openDrawingBoard: (options?: {
+    path?: string | null;
+    insertIntoPageId?: string | null;
+    draftId?: string | null;
+    fresh?: boolean;
+  }) => void;
   closeDrawingBoard: () => void;
   openScanView: (options?: { insertIntoPageId?: string }) => void;
   closeScanView: () => void;
@@ -1778,6 +1820,7 @@ export interface AppState {
    * when the shell cannot be asked or fails, so the editor can say it kept the plain text.
    */
   pasteHtml: (html: string, text: string) => Promise<EditorPasteHtmlResult>;
+  /** Rejects when nothing was written, with the reason. */
   mutateTable: (
     pageId: string,
     tableIndex: number,
@@ -1960,13 +2003,13 @@ function currentTargetFromState(state: AppState): NavigateTarget {
  * (built-in or the user's) may not.
  */
 function targetIsEnabled(
-  state: Pick<AppState, 'extensions' | 'platform'>,
+  state: Pick<AppState, 'extensions' | 'extensionOverlay' | 'platform'>,
   target: NavigateTarget,
 ): boolean {
   if (
     target.destination === 'extension' &&
     target.extensionId &&
-    !isExtensionEnabled(state.extensions, target.extensionId)
+    !isExtensionRunnable(state.extensions, state.extensionOverlay, target.extensionId)
   ) {
     return false;
   }
@@ -2109,6 +2152,65 @@ let coreRefreshQueuedResolve: (() => void) | null = null;
  * invalidate every ticket, so an answer for the notebook that was left never lands in the next.
  */
 const macrosGuard = createLatestWins();
+/**
+ * The same for the extensions with their overlay, and for the items they add to the interface:
+ * two lists, each with the newest request's answer, and none of a notebook that was left.
+ */
+const extensionsGuard = createLatestWins();
+const contributionsGuard = createLatestWins();
+
+/** The question of an extension whose answer is on its way: a second press answers nothing. */
+let answeringQuestionSerial: number | null = null;
+
+/** After this long without an end, a command or an answered question says that it goes on. */
+const EXTENSION_WORKING_MS = 900;
+
+/**
+ * Runs `work`, and while it takes longer than a moment (a command that waits for an AI model may
+ * take minutes) shows a toast that `name` is still working, until it has ended.
+ */
+export async function whileExtensionWorks<T>(
+  get: () => AppState,
+  name: string,
+  work: () => Promise<T>,
+  onSlow?: () => void,
+): Promise<T> {
+  const id = `ext-working-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  let shown = false;
+  const timer = setTimeout(() => {
+    shown = true;
+    onSlow?.();
+    get().pushToast({
+      id,
+      message: translate(get().language, 'extCommandWorking', { name }),
+      tone: 'neutral',
+      durationMs: 0,
+    });
+  }, EXTENSION_WORKING_MS);
+  try {
+    return await work();
+  } finally {
+    clearTimeout(timer);
+    if (shown) get().dismissToast(id);
+  }
+}
+
+/** Opens the page an extension's message names (`button = { page = … }`), by its title. */
+function openExtensionPage(get: () => AppState, name: string): void {
+  const pages = get().tree?.folders.flatMap((folder) => folder.pages) ?? [];
+  void get().openPage(resolvePageByWikilink(pages, name)?.id ?? name);
+}
+
+/** A tone as an extension writes it (docs/EXTENSIONS.md "Commands"), as a toast has it. */
+export function extensionToastTone(tone: string | undefined, ok: boolean): ToastItem['tone'] {
+  if (!ok || tone === 'error' || tone === 'danger') return 'danger';
+  if (tone === 'success' || tone === 'warning') return tone;
+  return 'neutral';
+}
+
+/** What the VM was last asked to follow (`followLuauExtensions`), and whether any Luau ran then. */
+let luauFollowed = { key: '', ran: false };
+
 const disabledTabsReconcileGuard = createLatestWins();
 let disabledTabsReconcileInFlight: Promise<void> | null = null;
 
@@ -2159,7 +2261,11 @@ async function runDisabledExtensionReconcilePass(
     const nextForward = state.historyForward.filter((entry) => targetIsEnabled(state, entry));
     const shouldCloseQuestion =
       state.extensionQuestion !== null &&
-      !isExtensionEnabled(state.extensions, state.extensionQuestion.extensionId);
+      !isExtensionRunnable(
+        state.extensions,
+        state.extensionOverlay,
+        state.extensionQuestion.extensionId,
+      );
     if (
       nextBack.length === state.historyBack.length &&
       nextForward.length === state.historyForward.length &&
@@ -2299,6 +2405,17 @@ function consumeOwnEditorVaultEvent(vaultPath: string, reason: string): boolean 
 async function flushActiveEditorBeforeQuit(): Promise<void> {
   await settleWithin(flushActiveEdits(), 500);
 }
+
+/**
+ * What is typed and not saved yet goes to the shell while it still has the keys. The lock waits for
+ * the answers (the shell takes its calls in no fixed order), but not for long.
+ */
+async function flushActiveEditsBeforeLock(): Promise<void> {
+  await settleWithin(flushActiveEdits(), 1000);
+}
+
+/** When the shell last heard that the user is here: its idle lock counts from then. */
+let lastLockActivityAt = 0;
 
 function nextWidgetRevisionPatch(state: {
   isDocsVault: boolean;
@@ -2630,10 +2747,177 @@ function locksEveryEncryptedNote(_pageId: string, encrypted: boolean): boolean {
   return encrypted;
 }
 
-function createVaultScopedResetState() {
-  // The list below is emptied: an answer still on its way is for the notebook that is left.
+/**
+ * Whether text of this note is a secret: the note is encrypted, or its encrypted passages are
+ * unlocked now (a passage never unlocked shows nothing secret).
+ */
+export function noteIsSecret(state: AppState, pageId: string): boolean {
+  if (state.lockStatus.locked) return false;
+  const encryption = state.activePageEncryption;
+  return (
+    (state.activePage?.id === pageId && Boolean(state.activePage.encrypted)) ||
+    (state.splitPage?.id === pageId && Boolean(state.splitPage.encrypted)) ||
+    state.pagesMeta.some((e) => e.id === pageId && e.encrypted) ||
+    Boolean(state.tree?.folders.some((f) => f.pages.some((p) => p.id === pageId && p.encrypted))) ||
+    (state.activePageId === pageId &&
+      encryption?.pageId === pageId &&
+      (encryption.isUnlocked || encryption.inlineSpans.some((s) => s.decryptedText !== undefined)))
+  );
+}
+
+const CLOSED_DRAWING_BOARD = {
+  drawingBoardOpen: false,
+  drawingDraftId: null as string | null,
+  activeDrawingPath: null as string | null,
+  drawingInsertTargetPageId: null as string | null,
+};
+
+/** The board an app lock hid, opened again on its draft by the unlock. */
+let suspendedDrawingBoard: {
+  vaultPath: string;
+  draftId: string | null;
+  activeDrawingPath: string | null;
+  drawingInsertTargetPageId: string | null;
+} | null = null;
+
+/**
+ * Keys were taken away — all of them, or one note's (`pageId`): the drafts holding such a secret
+ * go, and the drawing board of such a note leaves the screen, saved or not, and is not resumed.
+ * `before`: the state in which the secret was open, when the lock is in `state` already.
+ */
+function forgetSecretDrafts(
+  state: AppState,
+  pageId?: string,
+  before: AppState = state,
+): Partial<AppState> {
+  const dropped = forgetSecretSessionDrafts(
+    pageId === undefined ? undefined : { vaultPath: state.vaultPath, pageId },
+  );
+  const holdsSecret = (draftId: string | null, target: string | null) =>
+    (draftId !== null && dropped.has(draftId)) ||
+    (target !== null &&
+      (pageId === undefined
+        ? noteIsSecret(state, target) || noteIsSecret(before, target)
+        : target === pageId));
+  if (
+    suspendedDrawingBoard &&
+    holdsSecret(suspendedDrawingBoard.draftId, suspendedDrawingBoard.drawingInsertTargetPageId)
+  ) {
+    suspendedDrawingBoard = null;
+  }
+  return state.drawingBoardOpen &&
+    holdsSecret(state.drawingDraftId, state.drawingInsertTargetPageId)
+    ? CLOSED_DRAWING_BOARD
+    : {};
+}
+
+/** The app locks: the secrets go, and an open board without one is hidden until the unlock. */
+function lockDrawingBoard(state: AppState): Partial<AppState> {
+  const closed = forgetSecretDrafts(state);
+  if (state.drawingBoardOpen && !('drawingBoardOpen' in closed)) {
+    suspendedDrawingBoard = {
+      vaultPath: state.vaultPath,
+      draftId: state.drawingDraftId,
+      activeDrawingPath: state.activeDrawingPath,
+      drawingInsertTargetPageId: state.drawingInsertTargetPageId,
+    };
+  }
+  return CLOSED_DRAWING_BOARD;
+}
+
+/**
+ * The order of the questions about the lock: how many were asked; up to which one an answer that
+ * the app is open (`status`), or that keys are (`keys`), is too old to count; and up to which one
+ * an answer "locked" (`unlocked`) or "no keys" (`opened`) is, as the user opened them since.
+ */
+const lockOrder = { asked: 0, status: 0, keys: 0, unlocked: 0, opened: 0 };
+
+/** Numbers a question whose answer goes through `answeredLock`; called as the question is sent. */
+function askLock(): number {
+  lockOrder.asked += 1;
+  return lockOrder.asked;
+}
+
+/** What the user did with question `asked` opened the app, or a note's key: see `lockOrder`. */
+function openedLock(part: 'unlocked' | 'opened', asked: number): void {
+  lockOrder[part] = Math.max(lockOrder[part], asked);
+}
+
+/**
+ * `lockStatus` after the answer to question `asked`: a whole status, or the count of keys that the
+ * encryption calls carry. The shell takes its calls in no fixed order, and an answer can arrive
+ * long after it was given (with the slowest of the calls it was asked with). So a lock, or keys
+ * that are gone, count whatever was answered before them, unless the user opened them since the
+ * question; and from then on no answer still on its way can say that they are open. Any other
+ * answer counts if none to a later question has. The state and the keys are ordered apart: a note
+ * unlocked meanwhile does not void what the answer says of the app lock.
+ */
+function answeredLock(
+  state: AppState,
+  asked: number,
+  answer: LockStatus | { keyringCount: number } | null,
+): LockStatus {
+  let next = state.lockStatus;
+  if (!answer) return next;
+  if (
+    'locked' in answer &&
+    asked > (answer.locked ? lockOrder.unlocked : lockOrder.status)
+  ) {
+    lockOrder.status = answer.locked ? lockOrder.asked : asked;
+    next = { ...answer, keyringCount: next.keyringCount };
+  }
+  const noKeys = answer.keyringCount === 0;
+  if (asked > (noKeys ? lockOrder.opened : lockOrder.keys)) {
+    lockOrder.keys = noKeys ? lockOrder.asked : asked;
+    next = { ...next, keyringCount: answer.keyringCount };
+  }
+  return next;
+}
+
+/** Shows a note that was just encrypted, or decrypted for good, and the keys that are open now. */
+async function showConvertedNote(
+  client: BrulionClient,
+  res: EncryptionNoteTransformResult,
+  get: () => AppState,
+  set: StoreSetter,
+): Promise<void> {
+  const { page } = res;
+  if (!res.ok || !page) return;
+  const asked = askLock();
+  const [encStatus, status] = await Promise.all([
+    client.call('encryption.status', { pageId: res.pageId }).catch(() => null),
+    client.call('lock.status', {}).catch(() => null),
+  ]);
+  set((state) => ({
+    activePageId: res.pageId,
+    activePage: page,
+    activePageEncryption: encStatus,
+    lockStatus: answeredLock(state, asked, status),
+  }));
+  await get().refreshCoreData();
+}
+
+/** What a notebook takes with it when the one at `nextVaultPath` (`''`: none) opens. */
+function createVaultScopedResetState(nextVaultPath: string) {
+  // The lists below are emptied: an answer still on its way is for the notebook that is left.
   macrosGuard.invalidate();
+  extensionsGuard.invalidate();
+  contributionsGuard.invalidate();
+  luauFollowed = { key: '', ran: false };
+  suspendedDrawingBoard = null;
+  // The shell forgets every key when another notebook opens or this one closes, not when the same
+  // one is opened again (`same_vault_refresh`). What held a secret goes with the keys, and an
+  // answer about the lock asked for before is about the notebook that is left.
+  const { vaultPath, lockStatus } = useAppStore.getState();
+  const keysGone = nextVaultPath !== vaultPath;
+  if (keysGone) {
+    forgetSecretSessionDrafts();
+    const { asked } = lockOrder;
+    Object.assign(lockOrder, { status: asked, keys: asked, unlocked: asked, opened: asked });
+  }
   return {
+    ...CLOSED_DRAWING_BOARD,
+    lockStatus: keysGone ? { ...lockStatus, keyringCount: 0 } : lockStatus,
     activePageId: null as string | null,
     activeFilePath: null as string | null,
     activeUrl: null as string | null,
@@ -2696,6 +2980,7 @@ function createVaultScopedResetState() {
     waitingAgentsCount: 0,
     runningAgentsCount: 0,
     extensions: [] as ExtensionSummary[],
+    extensionOverlay: null as ExtensionAppOverlayDto | null,
     extensionContributions: [] as ExtensionContributionDto[],
     backupsInfo: null as BackupsListResult | null,
     ioExportPlan: null as IoExportPlanResult | null,
@@ -2707,6 +2992,7 @@ function createVaultScopedResetState() {
     flashcardsSettings: null as FlashcardsSettingsDto | null,
     habits: [] as HabitEntry[],
     gymSummary: null as GymSummaryResult | null,
+    gymUnit: 'kg' as GymUnit,
     activeCanvas: null as CanvasDocument | null,
     canvasRequestedId: null as string | null,
     activeBasePath: null as string | null,
@@ -2947,6 +3233,7 @@ async function reloadVaultSecondaryData(
   // Reading `canvas-main` of the notebook just opened supersedes any board read or save still on
   // its way from the previous notebook; a board read or save started after this one wins.
   const canvasTicket = canvasLoadGuard.begin();
+  const lockAsked = askLock();
   set({ canvasRequestedId: null });
   const [
     cmdList,
@@ -3021,7 +3308,7 @@ async function reloadVaultSecondaryData(
         }
       : {}),
     attachmentsHydrated: true,
-    ...(lockRes ? { lockStatus: lockRes } : {}),
+    lockStatus: answeredLock(state, lockAsked, lockRes),
     ...(canvasRes && canvasTicket.isCurrent() ? { activeCanvas: canvasRes } : {}),
     ...(periodicRes ? { periodicNotes: periodicRes } : {}),
     ...(templatesRes ? { templates: templatesRes.templates } : {}),
@@ -3069,7 +3356,6 @@ async function refreshLocalizedData(
     journalDays,
     todaySummary,
     activePageId,
-    gymUnit,
   } = get();
 
   const hasVault = expectedVaultPath.length > 0;
@@ -3136,7 +3422,7 @@ async function refreshLocalizedData(
     hasVault ? client.call('periodic.list', {}).catch(() => null) : Promise.resolve(null),
     hasVault ? client.call('habits.summary', {}).catch(() => null) : Promise.resolve(null),
     hasVault ? client.call('flashcards.due', {}).catch(() => null) : Promise.resolve(null),
-    hasVault ? client.call('gym.summary', { unit: gymUnit }).catch(() => null) : Promise.resolve(null),
+    hasVault ? client.call('gym.summary', {}).catch(() => null) : Promise.resolve(null),
     hasVault ? client.call('templates.list', {}).catch(() => null) : Promise.resolve(null),
   ]);
 
@@ -3202,6 +3488,7 @@ async function refreshLocalizedData(
   }));
 
   if (hasVault && activePageId) {
+    const lockAsked = askLock();
     const [page, backlinks, outline, richBlocks, statsRes, encStatus, commentsRes] =
       await Promise.all([
         client.call('page.read', { pageId: activePageId }).catch(() => null),
@@ -3220,6 +3507,7 @@ async function refreshLocalizedData(
       ...(richBlocks ? { activePageRichBlocks: richBlocks } : {}),
       ...(statsRes ? { activePageStats: statsRes.page ?? null, vaultStats: statsRes.vault } : {}),
       ...(encStatus ? { activePageEncryption: encStatus } : {}),
+      lockStatus: answeredLock(state, lockAsked, encStatus),
       ...(commentsRes ? { activePageComments: commentsRes } : {}),
       ...(state.activePage ? {} : {}),
     }));
@@ -3306,6 +3594,7 @@ const INITIAL_DATA_STATE = {
   appLockModalOpen: false,
   themePagesModalOpen: false,
   drawingBoardOpen: false,
+  drawingDraftId: null as string | null,
   activeDrawingPath: null as string | null,
   drawingInsertTargetPageId: null as string | null,
   scanViewOpen: false,
@@ -3405,6 +3694,7 @@ const INITIAL_DATA_STATE = {
   settings: null as AppSettingsSnapshot | null,
   extensions: [] as ExtensionSummary[],
   extensionOverlay: null as ExtensionAppOverlayDto | null,
+  extensionsRevision: 0,
   bypassedViewReplacements: {} as Record<string, boolean>,
   projects: [] as CodeProjectSummary[],
   backupsInfo: null as BackupsListResult | null,
@@ -3499,6 +3789,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ unsubscribe: null, nativeCleanup: null, loading: true, error: null });
     }
 
+    let unsubscribe: (() => void) | null = null;
     try {
       const client = providedClient ?? get().client ?? (await initWebRuntime()).client;
       if (get().client !== client) {
@@ -3525,10 +3816,16 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
       }
 
+      // Asked before anything else of the notebook: a locked shell refuses all of it. The start
+      // ends at the lock screen then, and `unlockVault` starts again.
+      const lockAsked = askLock();
+      const lockRes = boot.vaultPath ? await client.call('lock.status', {}) : null;
+      const locked = lockRes?.locked === true;
+
       const initialThemeMode: ThemeMode = boot.themeMode ?? 'system';
       if (initialThemeMode === 'system') {
         const osDark = systemPrefersDark();
-        if (osDark !== null && osDark !== boot.dark) {
+        if (!locked && osDark !== null && osDark !== boot.dark) {
           const synced = await client.call('theme.setAppearance', {
             themeMode: 'system',
             dark: osDark,
@@ -3558,6 +3855,35 @@ export const useAppStore = create<AppState>((set, get) => ({
       syncBorderlessSheetAttribute(borderlessSheet);
       if (typeof document !== 'undefined') {
         document.documentElement.lang = boot.language;
+      }
+
+      if (locked) {
+        const settings = await client.call('settings.get', {});
+        if (!myBootstrap.isCurrent()) return;
+        const lockStatus = answeredLock(get(), lockAsked, lockRes);
+        set({
+          // Another notebook was shown until now (one that is locked was restored from a file).
+          ...(pageStarts ? {} : createVaultScopedResetState(boot.vaultPath)),
+          nativeCleanup: isDesktopTauri(boot.platform)
+            ? subscribeQuitRequested(() => Promise.resolve())
+            : null,
+          ready: false,
+          loading: false,
+          error: null,
+          platform: boot.platform,
+          language: boot.language,
+          dark: boot.dark,
+          themeMode: boot.themeMode ?? 'system',
+          newLook: boot.newLook,
+          borderlessSheet,
+          accent: boot.accent,
+          themeCssVars: boot.themeCssVars,
+          vaultPath: boot.vaultPath,
+          vaultName: boot.vaultName || 'Brulion',
+          settings,
+          lockStatus,
+        });
+        return;
       }
 
       const handleEvent = (event: ShellEvent) => {
@@ -3657,6 +3983,10 @@ export const useAppStore = create<AppState>((set, get) => ({
             break;
           }
           case 'vault.changed': {
+            if (event.reason === 'deleted' || event.reason === 'created') {
+              // A notebook deleted, or made anew at a path, starts without the drafts kept there.
+              forgetNotebookSessionDrafts(event.vaultPath);
+            }
             if (event.reason !== 'closed' && get().vaultPath) {
               if (consumeOwnEditorVaultEvent(event.vaultPath, event.reason)) {
                 break;
@@ -3666,15 +3996,21 @@ export const useAppStore = create<AppState>((set, get) => ({
             break;
           }
           case 'extensions.changed': {
+            const extensionsTicket = extensionsGuard.begin();
+            const contributionsTicket = contributionsGuard.begin();
+            // (The commands and the layout belong to the notebook that is open now, too.)
+            const notebook = get().vaultPath;
+            set((state) => ({ extensionsRevision: state.extensionsRevision + 1 }));
             void Promise.all([
               client.call('extensions.list', {}).catch(() => null),
               client.call('commands.list', {}).catch(() => null),
               client.call('layout.get', {}).catch(() => null),
               client.call('extensions.contributions', {}).catch(() => null),
             ]).then(([extRes, cmdsRes, layoutRes, contribRes]) => {
-              if (get().client !== client) return;
+              if (get().client !== client || get().vaultPath !== notebook) return;
+              const newest = extensionsTicket.isCurrent();
               set((state) => ({
-                ...(extRes
+                ...(extRes && newest
                   ? {
                       extensions: extRes.extensions,
                       extensionOverlay: extRes.overlay ?? null,
@@ -3687,12 +4023,17 @@ export const useAppStore = create<AppState>((set, get) => ({
                     }
                   : {}),
                 ...(layoutRes ? { uiLayout: layoutRes } : {}),
-                ...(contribRes ? { extensionContributions: contribRes.items } : {}),
+                ...(contribRes && contributionsTicket.isCurrent()
+                  ? { extensionContributions: contribRes.items }
+                  : {}),
                 bypassedViewReplacements: state.bypassedViewReplacements,
               }));
-              if (extRes) {
+              if (extRes && newest) {
                 void reconcileDisabledExtensionState(client, get, set);
+                get().followLuauExtensions({ changed: true });
               }
+              // "Settings of Gym" changed the unit or the rest time the shown summary is in.
+              if (get().gymSummary) void get().loadGymSummary(8);
             });
             break;
           }
@@ -3789,7 +4130,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
       };
 
-      const unsubscribe = client.onAny(handleEvent);
+      unsubscribe = client.onAny(handleEvent);
 
       const subscribeSystemColorScheme = (): (() => void) => {
         if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -3834,7 +4175,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
         const todayIso = currentIsoDate();
         set({
-          ...createVaultScopedResetState(),
+          ...createVaultScopedResetState(''),
           ready: true,
           loading: false,
           error: null,
@@ -3883,12 +4224,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       // First phase: only what the first frame — the journal or the tab that was selected, and
       // the shell around it — is drawn from. Every call here waits behind the one before it in
       // the shell, so the rest (the data of the other views) is asked for after `ready`.
-      const [tree, journal, tabsRes, settingsRes, lockRes, layoutRes] = await Promise.all([
+      const [tree, journal, tabsRes, settingsRes, layoutRes] = await Promise.all([
         client.call('tree.list', {}),
         client.call('journal.list', {}),
         client.call('tabs.state', {}),
         client.call('settings.get', {}),
-        client.call('lock.status', {}),
         client.call('layout.get', {}).catch(() => null),
       ]);
       // A tab of a user extension is enabled only once the extension list is known; without it
@@ -3977,7 +4317,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           : {}),
         uiLayout: layoutRes ?? null,
         ...(layoutRes?.sidebarHidden ? { sidebarOpen: false } : {}),
-        lockStatus: lockRes,
+        lockStatus: answeredLock(get(), lockAsked, lockRes),
       });
 
       // The shell outlives the page. When the page is loaded again within one run of the app
@@ -4119,10 +4459,19 @@ export const useAppStore = create<AppState>((set, get) => ({
       await restoringView;
       await hydrating;
     } catch (err) {
+      unsubscribe?.();
+      if (!myBootstrap.isCurrent()) return;
+      const failure = normalizeRpcError(err);
+      if (failure.code === 'locked') {
+        // The lock was taken while the notebook was loading (the phone put away right after the
+        // unlock): the next start asks for it first and ends at the lock screen.
+        await get().bootstrap();
+        return;
+      }
       set({
         ready: false,
         loading: false,
-        error: normalizeRpcError(err).message,
+        error: failure.message,
       });
     }
   },
@@ -4132,12 +4481,17 @@ export const useAppStore = create<AppState>((set, get) => ({
     bootstrapGuard.invalidate();
     aiConfigLoadGuard.invalidate();
     macrosGuard.invalidate();
+    extensionsGuard.invalidate();
+    contributionsGuard.invalidate();
+    luauFollowed = { key: '', ran: false };
     docsVaultTransitionInFlight = false;
     cleanupActiveAcpThreadStream();
     resetCoreRefreshCoordination();
     clearAllToastTimers();
     cancelScrollToFragment();
     recentToastSignatures.clear();
+    clearAllSessionDrafts();
+    suspendedDrawingBoard = null;
     unsubscribe?.();
     nativeCleanup?.();
     client?.dispose();
@@ -4288,6 +4642,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       ) {
         const pageReadEditorTicket = editorMutationGuard.watch();
         const pageReadDerivedTicket = derivedRefreshGuard.watch();
+        const lockAsked = askLock();
         try {
           const [page, backlinks, outline, richBlocks, statsRes, encStatus, commentsRes] =
             await Promise.all([
@@ -4316,6 +4671,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                 }
               : {}),
             activePageEncryption: encStatus,
+            lockStatus: answeredLock(state, lockAsked, encStatus),
             activePageComments: commentsRes,
           }));
         } catch {
@@ -4499,6 +4855,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     let tabTitle: string | undefined;
     if (target.destination === 'page' && target.pageId) {
+      const lockAsked = askLock();
       try {
         const [page, backlinks, outline, richBlocks, statsRes, encStatus, commentsRes] =
           await Promise.all([
@@ -4527,6 +4884,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           activePageStats: statsRes?.page ?? null,
           vaultStats: statsRes?.vault ?? get().vaultStats,
           activePageEncryption: encStatus,
+          lockStatus: answeredLock(get(), lockAsked, encStatus),
           activePageComments: commentsRes,
         });
       } catch (err) {
@@ -5051,6 +5409,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return;
     const updated = await client.call('page.rename', { pageId, title });
+    if (updated.id !== pageId) {
+      const vp = get().vaultPath;
+      renamePageCommentDraft(vp, pageId, updated.id);
+      renameDrawingDraftTarget(vp, pageId, updated.id);
+    }
     set((state) => ({
       // In the same update as the page's new id, so the views that show it see both at once.
       lastPageRename:
@@ -5058,6 +5421,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       activePage:
         state.activePage && state.activePage.id === pageId ? updated : state.activePage,
       activePageId: state.activePageId === pageId ? updated.id : state.activePageId,
+      drawingInsertTargetPageId:
+        state.drawingInsertTargetPageId === pageId
+          ? updated.id
+          : state.drawingInsertTargetPageId,
       splitPage:
         state.splitPage && state.splitPage.id === pageId ? updated : state.splitPage,
       splitPageId: state.splitPageId === pageId ? updated.id : state.splitPageId,
@@ -5082,12 +5449,21 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) return null;
     try {
       const updated = await client.call('page.move', { pageId, folderId });
+      if (updated.id !== pageId) {
+        const vp = get().vaultPath;
+        renamePageCommentDraft(vp, pageId, updated.id);
+        renameDrawingDraftTarget(vp, pageId, updated.id);
+      }
       set((state) => ({
         activePage:
           state.activePage && (state.activePage.id === pageId || state.activePageId === pageId)
             ? updated
             : state.activePage,
         activePageId: state.activePageId === pageId ? updated.id : state.activePageId,
+        drawingInsertTargetPageId:
+          state.drawingInsertTargetPageId === pageId
+            ? updated.id
+            : state.drawingInsertTargetPageId,
         splitPage:
           state.splitPage && (state.splitPage.id === pageId || state.splitPageId === pageId)
             ? updated
@@ -5145,7 +5521,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().refreshCoreData();
   },
 
-  setPageProperty: async (pageId, key, value, valueType) => {
+  setPageProperty: async (pageId, key, value, valueType, options) => {
     const { client } = get();
     if (!client) return;
     const res = await client.call('page.setProperty', {
@@ -5153,6 +5529,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       key,
       value,
       ...(valueType ? { valueType } : {}),
+      ...options,
     });
     set((state) => ({
       activePage:
@@ -5167,10 +5544,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().refreshCoreData();
   },
 
-  deletePageProperty: async (pageId, key) => {
+  deletePageProperty: async (pageId, key, baseValue) => {
     const { client } = get();
     if (!client) return;
-    const res = await client.call('page.deleteProperty', { pageId, key });
+    const res = await client.call('page.deleteProperty', {
+      pageId,
+      key,
+      ...(baseValue !== undefined ? { baseValue } : {}),
+    });
     set((state) => ({
       activePage:
         state.activePage && state.activePage.id === pageId
@@ -5204,6 +5585,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...(options?.baseContent !== undefined ? { baseContent: options.baseContent } : {}),
     });
     const journalDayAfterWrite = get().journalDays.find((day) => day.pageId === pageId);
+    const lockAsked = askLock();
     const followUps = stillMain()
       ? await Promise.all([
           client.call('page.backlinks', { pageId: updated.id }),
@@ -5225,6 +5607,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         activePageStats: statsRes?.page ?? state.activePageStats,
         vaultStats: statsRes?.vault ?? state.vaultStats,
         activePageEncryption: encStatus,
+        lockStatus: answeredLock(state, lockAsked, encStatus),
         splitPage:
           state.splitPage && state.splitPage.id === pageId ? updated : state.splitPage,
         stackedPages: state.stackedPages.map((card) =>
@@ -5825,7 +6208,6 @@ export const useAppStore = create<AppState>((set, get) => ({
         globalReplaceOpen: false,
         notificationsOpen: false,
         themePagesModalOpen: false,
-        drawingBoardOpen: false,
       });
       await get().lockVault();
       return;
@@ -7264,6 +7646,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
     if (extensionQuestionNative?.nativeVm) {
+      if (answeringQuestionSerial === extensionQuestion.serial) return;
+      answeringQuestionSerial = extensionQuestion.serial;
       const answer = payload.cancelled
         ? undefined
         : payload.choice !== undefined
@@ -7271,12 +7655,29 @@ export const useAppStore = create<AppState>((set, get) => ({
           : payload.text !== undefined
             ? payload.text
             : payload.formValues;
-      const res = await extVmAnswerQuestion({
-        callId: extensionQuestion.serial,
-        isWasm: extensionQuestionNative.isWasm,
-        cancelled: Boolean(payload.cancelled),
-        ...(answer !== undefined ? { answer } : {}),
-      });
+      const closeIfShown = () => {
+        if (get().extensionQuestion === extensionQuestion) {
+          set({ extensionQuestion: null, extensionQuestionNative: null });
+        }
+      };
+      let res: ExtCommandResultDto;
+      try {
+        res = await whileExtensionWorks(
+          get,
+          extensionQuestion.extensionTitle || extensionQuestion.extensionId,
+          () =>
+            extVmAnswerQuestion({
+              callId: extensionQuestion.serial,
+              isWasm: extensionQuestionNative.isWasm,
+              cancelled: Boolean(payload.cancelled),
+              ...(answer !== undefined ? { answer } : {}),
+            }),
+          // The command went on to something long: its question is answered and goes.
+          closeIfShown,
+        );
+      } finally {
+        answeringQuestionSerial = null;
+      }
       if (res.question) {
         set({
           extensionQuestion: res.question,
@@ -7287,13 +7688,21 @@ export const useAppStore = create<AppState>((set, get) => ({
         });
         return;
       }
-      set({ extensionQuestion: null, extensionQuestionNative: null });
+      closeIfShown();
       if (!payload.cancelled) {
         if (res.toast) {
+          const { openPage } = res;
           pushToast({
             id: `ext-q-${Date.now()}`,
             message: res.toast,
-            tone: res.ok ? 'success' : 'warning',
+            tone: res.toastTone
+              ? extensionToastTone(res.toastTone, res.ok)
+              : res.ok
+                ? 'success'
+                : 'warning',
+            ...(openPage
+              ? { actionLabel: openPage, onAction: () => openExtensionPage(get, openPage) }
+              : {}),
           });
         } else if (res.error) {
           pushToast({
@@ -7339,8 +7748,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   loadExtensionContributions: async () => {
     const { client } = get();
     if (!client) return get().extensionContributions;
+    const ticket = contributionsGuard.begin();
     try {
       const res = await client.call('extensions.contributions', {});
+      if (!ticket.isCurrent()) return get().extensionContributions;
       set({ extensionContributions: res.items });
       return res.items;
     } catch {
@@ -7349,9 +7760,18 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   activateExtensionContribution: async (item, ctx) => {
-    const { client, pushToast, navigate } = get();
+    const { client, pushToast, navigate, extensionOverlay } = get();
     if (!client) return null;
     try {
+      // An item whose extension the app's VM runs: the shell has no engine for its command.
+      const target = item.target ?? item.id;
+      const declared = extensionOverlay?.contributions.some(
+        (known) => known.extension === item.extension && known.id === item.id,
+      );
+      if (declared && item.actionKind === 'command' && isTauriRuntime()) {
+        await get().runExtensionCommand(item.extension, target);
+        return null;
+      }
       const res = await client.call('extensions.activateContribution', {
         extension: item.extension,
         id: item.id,
@@ -7396,8 +7816,38 @@ export const useAppStore = create<AppState>((set, get) => ({
   loadExtensions: async () => {
     const { client } = get();
     if (!client) return;
+    const ticket = extensionsGuard.begin();
     const res = await client.call('extensions.list', {});
+    if (!ticket.isCurrent()) return;
     set({ extensions: res.extensions, extensionOverlay: res.overlay ?? null });
+  },
+
+  refreshExtensionList: async () => {
+    try {
+      await get().loadExtensions();
+    } catch (err) {
+      // The list there is stays: running what it offers is checked again by the VM and the shell.
+      void diagLogEvent(
+        'app',
+        'warning',
+        `extensions could not be listed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  },
+
+  followLuauExtensions: (options) => {
+    const { vaultPath, language, restrictedMode, activeDestination, extensions } = get();
+    // Restricted mode offers nothing of the notebook's, so there is nothing to know.
+    if (!isTauriRuntime() || !vaultPath || restrictedMode) return;
+    const wanted = luauExtensionsKey(extensions);
+    const key = `${vaultPath}\n${language}\n${wanted}`;
+    // A notebook without Luau of its own never starts the VM, which would read all its notes.
+    if (!wanted && !luauFollowed.ran) return;
+    if (!options?.changed && key === luauFollowed.key) return;
+    luauFollowed = { key, ran: wanted !== '' };
+    // What it registers comes back in `extensions.list` after an `extensions.changed`, which the
+    // VM's answer brings when it is news. (The Extensions page asks the VM itself.)
+    if (activeDestination !== 'extensions') void extVmList(language);
   },
 
   bypassViewReplacement: (builtin) => {
@@ -7429,6 +7879,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           : {}),
       };
     });
+    const ticket = extensionsGuard.begin();
     const [extList, cmdsRes, layoutRes] = await Promise.all([
       client.call('extensions.list', {}).catch(() => null),
       client.call('commands.list', {}).catch(() => null),
@@ -7436,7 +7887,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       get().loadExtensionContributions(),
     ]);
     set((state) => ({
-      ...(extList
+      ...(extList && ticket.isCurrent()
         ? {
             extensions: extList.extensions,
             extensionOverlay: extList.overlay ?? null,
@@ -7457,48 +7908,55 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   runExtensionCommand: async (extensionId, commandId) => {
-    if (isTauriRuntime()) {
-      try {
-        const vmRes = await extVmRunCommand({ extensionId, commandId });
-        if (vmRes.question) {
-          get().openExtensionQuestion(vmRes.question, {
-            nativeVm: true,
-            isWasm: Boolean(vmRes.question.isWasm),
-            onResolved: (resolved) => {
-              if (resolved.mutatedPaths.length > 0) {
-                void get().refreshCoreData();
-              }
-            },
-          });
-          return;
-        }
-        if (vmRes.ok || vmRes.toast || vmRes.output) {
-          if (vmRes.mutatedPaths.length > 0) {
-            await get().refreshCoreData();
-          }
-          const msg = vmRes.toast || vmRes.output || vmRes.error;
-          if (msg) {
-            get().pushToast({
-              id: `ext-${extensionId}-${commandId}-${Date.now()}`,
-              message: msg,
-              tone: vmRes.ok ? 'success' : 'warning',
-            });
-          }
-          return;
-        }
-      } catch {
-        // Fall through to RPC extensions.runCommand if native VM command is unavailable.
-      }
-    }
-    const { client } = get();
-    if (!client) return;
-    const res = await client.call('extensions.runCommand', { extensionId, commandId });
-    if (res.message) {
+    const { client, activeDestination, activePage, extensions, extensionOverlay } = get();
+    // `ctx.page`: the page on screen, none in a view that is no page.
+    const page = activeDestination === 'page' ? activePage?.title : undefined;
+    const name =
+      extensions.find((ext) => ext.id === extensionId)?.name ??
+      extensionOverlay?.commands?.find((cmd) => cmd.extension === extensionId)?.extensionTitle ??
+      extensionId;
+    const say = (message: string, tone: ToastItem['tone'], openPage?: string) =>
       get().pushToast({
         id: `ext-${extensionId}-${commandId}-${Date.now()}`,
-        message: res.message,
-        tone: res.ok ? 'success' : 'warning',
+        message,
+        tone,
+        ...(openPage
+          ? { actionLabel: openPage, onAction: () => openExtensionPage(get, openPage) }
+          : {}),
       });
+
+    if (isTauriRuntime()) {
+      // The app's VM runs every extension; what it answers is the answer, an error too.
+      const res = await whileExtensionWorks(get, name, () =>
+        extVmRunCommand({ extensionId, commandId, ...(page ? { page } : {}) }),
+      );
+      if (res.mutatedPaths.length > 0) await get().refreshCoreData();
+      if (res.question) {
+        get().openExtensionQuestion(res.question, {
+          nativeVm: true,
+          isWasm: Boolean(res.question.isWasm),
+          onResolved: (resolved) => {
+            if (resolved.mutatedPaths.length > 0) void get().refreshCoreData();
+          },
+        });
+      } else if (!res.ok) {
+        say(res.error ?? translate(get().language, 'extCommandFailed', { name }), 'danger');
+      } else if (res.toast) {
+        say(res.toast, extensionToastTone(res.toastTone, true), res.openPage);
+      }
+      return;
+    }
+
+    if (!client) return;
+    const res = await client.call('extensions.runCommand', {
+      extensionId,
+      commandId,
+      ...(page ? { page } : {}),
+    });
+    if (res.question) {
+      get().openExtensionQuestion(res.question);
+    } else if (res.message) {
+      say(res.message, res.ok ? 'success' : 'warning');
     }
   },
 
@@ -7730,15 +8188,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     return res.habit;
   },
 
-  loadGymSummary: async (unit, weeks) => {
-    const { client, gymUnit, extensions } = get();
+  loadGymSummary: async (weeks) => {
+    const { client, extensions } = get();
     if (!client || !isExtensionEnabled(extensions, 'silownia')) return;
-    const targetUnit = unit ?? gymUnit;
     try {
-      const res = await client.call('gym.summary', {
-        unit: targetUnit,
-        ...(weeks !== undefined ? { weeks } : {}),
-      });
+      const res = await client.call('gym.summary', weeks !== undefined ? { weeks } : {});
       set({ gymSummary: res, gymUnit: res.unit });
     } catch {
       // Extension disabled.
@@ -7746,23 +8200,40 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   setGymUnit: async (unit) => {
-    set({ gymUnit: unit });
-    await get().loadGymSummary(unit);
+    const { client } = get();
+    if (!client) return;
+    await client.call('extensions.setSetting', {
+      extensionId: 'silownia',
+      key: 'unit',
+      value: unit,
+    });
+    await get().loadGymSummary(8);
+  },
+
+  setGymRest: async (seconds) => {
+    const { client } = get();
+    if (!client) return;
+    await client.call('extensions.setSetting', {
+      extensionId: 'silownia',
+      key: 'rest',
+      value: seconds,
+    });
+    await get().loadGymSummary(8);
   },
 
   logGymSet: async (params) => {
-    const { client, gymUnit } = get();
+    const { client } = get();
     if (!client) return null;
-    const res = await client.call('gym.logSet', { unit: gymUnit, ...params });
-    set({ gymSummary: res.summary });
+    const res = await client.call('gym.logSet', params);
+    set({ gymSummary: res.summary, gymUnit: res.summary.unit });
     return res;
   },
 
   startGymPlan: async (params) => {
-    const { client, gymUnit } = get();
+    const { client } = get();
     if (!client) return null;
-    const res = await client.call('gym.startPlan', { unit: gymUnit, ...params });
-    set({ gymSummary: res.summary });
+    const res = await client.call('gym.startPlan', params);
+    set({ gymSummary: res.summary, gymUnit: res.summary.unit });
     return res;
   },
 
@@ -7770,15 +8241,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return null;
     const res = await client.call('gym.toggleExercise', params);
-    set({ gymSummary: res.summary });
+    set({ gymSummary: res.summary, gymUnit: res.summary.unit });
     return res;
   },
 
   logGymWeight: async (params) => {
-    const { client, gymUnit } = get();
+    const { client } = get();
     if (!client) return null;
-    const res = await client.call('gym.logWeight', { unit: gymUnit, ...params });
-    set({ gymSummary: res.summary });
+    const res = await client.call('gym.logWeight', params);
+    set({ gymSummary: res.summary, gymUnit: res.summary.unit });
     return res;
   },
 
@@ -8094,7 +8565,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   refreshExtensions: async () => {
     const { client } = get();
     if (!client) return;
+    const ticket = extensionsGuard.begin();
     const res = await client.call('extensions.list', {});
+    if (!ticket.isCurrent()) return;
     set({ extensions: res.extensions, extensionOverlay: res.overlay ?? null });
     await reconcileDisabledExtensionState(client, get, set);
   },
@@ -8206,7 +8679,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const dayTicket = calendarPickGuard.begin();
     const prevVaultPath = get().vaultPath;
     set({
-      ...createVaultScopedResetState(),
+      ...createVaultScopedResetState(status.path),
       vaultPath: status.path,
       vaultName: status.name,
       recentVaults: status.recentVaults,
@@ -8234,7 +8707,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const status = await client.call('vault.create', { name, path });
     const dayTicket = calendarPickGuard.begin();
     set({
-      ...createVaultScopedResetState(),
+      ...createVaultScopedResetState(status.path),
       vaultPath: status.path,
       vaultName: status.name,
       recentVaults: status.recentVaults,
@@ -8258,10 +8731,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     const needsFullHydration = get().settings === null;
     const prevActive = get().vaultPath;
     const res = await client.call('vault.delete', { path, deleteFiles });
+    forgetNotebookSessionDrafts(res.deletedPath);
     const status = res.status;
     if (!status.open || !status.path) {
       set({
-        ...createVaultScopedResetState(),
+        ...createVaultScopedResetState(''),
         vaultPath: '',
         vaultName: 'Brulion',
         recentVaults: status.recentVaults,
@@ -8274,7 +8748,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     const activeChanged = status.path !== prevActive;
     set({
-      ...(activeChanged ? createVaultScopedResetState() : {}),
+      ...(activeChanged ? createVaultScopedResetState(status.path) : {}),
       vaultPath: status.path,
       vaultName: status.name,
       recentVaults: status.recentVaults,
@@ -8315,7 +8789,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (!status.open || !status.path) {
         resetCoreRefreshCoordination();
         set({
-          ...createVaultScopedResetState(),
+          ...createVaultScopedResetState(''),
           vaultPath: '',
           vaultName: 'Brulion',
           recentVaults: status.recentVaults,
@@ -8333,7 +8807,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const dayTicket = calendarPickGuard.begin();
       const prevVaultPath = get().vaultPath;
       set({
-        ...createVaultScopedResetState(),
+        ...createVaultScopedResetState(status.path),
         vaultPath: status.path,
         vaultName: status.name,
         recentVaults: status.recentVaults,
@@ -8434,17 +8908,25 @@ export const useAppStore = create<AppState>((set, get) => ({
   loadLockStatus: async () => {
     const { client } = get();
     if (!client) return;
+    const asked = askLock();
     const status = await client.call('lock.status', {});
-    set({ lockStatus: status });
+    set((state) => ({ lockStatus: answeredLock(state, asked, status) }));
   },
 
   lockVault: async () => {
     const { client } = get();
     if (!client) return;
+    await flushActiveEditsBeforeLock();
+    const asked = askLock();
     const res = await client.call('lock.lock', {});
     set((state) => ({
       ...scrubLockedNotes(state, locksEveryEncryptedNote, true, 0),
-      lockStatus: { ...state.lockStatus, locked: res.locked, keyringCount: 0 },
+      ...(res.locked ? lockDrawingBoard(state) : {}),
+      lockStatus: answeredLock(state, asked, {
+        ...state.lockStatus,
+        locked: res.locked,
+        keyringCount: 0,
+      }),
       paletteOpen: false,
       switcherOpen: false,
       shortcutsOpen: false,
@@ -8466,14 +8948,32 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) {
       return { unlocked: false, retryAfterMs: 0, failedAttempts: 0 };
     }
+    const act = askLock();
     const res = await client.call('lock.unlock', {
       passphrase,
       ...(options?.biometricVerified ? { biometricVerified: true } : {}),
     });
-    const status = await client.call('lock.status', {}).catch(() => null);
-    if (status) {
-      set({ lockStatus: status });
+    if (res.unlocked) {
+      openedLock('unlocked', act);
+      lastLockActivityAt = Date.now();
     }
+    const asked = askLock();
+    const status = await client.call('lock.status', {}).catch(() => null);
+    const resume =
+      res.unlocked && suspendedDrawingBoard?.vaultPath === get().vaultPath
+        ? suspendedDrawingBoard
+        : null;
+    if (res.unlocked) suspendedDrawingBoard = null;
+    set((state) => ({ lockStatus: answeredLock(state, asked, status) }));
+    if (resume) {
+      get().openDrawingBoard({
+        draftId: resume.draftId,
+        path: resume.activeDrawingPath,
+        insertIntoPageId: resume.drawingInsertTargetPageId,
+      });
+    }
+    // Locked since the start: nothing of the notebook has been loaded yet (`bootstrap`).
+    if (res.unlocked && !get().ready) void get().bootstrap();
     return res;
   },
 
@@ -8481,8 +8981,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return { ok: false, error: 'Client not ready' };
     try {
+      const asked = askLock();
+      // (No `openedLock`: the shell refuses this while it is locked, so it never opens the app.)
       const status = await client.call('lock.configure', params);
-      set({ lockStatus: status });
+      set((state) => ({ lockStatus: answeredLock(state, asked, status) }));
+      // An answer to a later question came first, and may not know of this change yet.
+      if (asked < lockOrder.status) await get().loadLockStatus();
       return { ok: true };
     } catch (err) {
       const norm = normalizeRpcError(err);
@@ -8494,17 +8998,34 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return;
     try {
-      const prevLocked = get().lockStatus.locked;
+      const { locked: prevLocked, idleTimeoutMinutes, lockOnBackground } = get().lockStatus;
+      if (event === 'activity' || event === 'foreground') lastLockActivityAt = Date.now();
+      // An app that locks in the background does so before it is in front again; a tick locks it
+      // when the user has been away for the time set. (A second's grace: the two clocks are not
+      // one.)
+      const idleMs = Date.now() - lastLockActivityAt;
+      if (
+        !prevLocked &&
+        ((event === 'background' && lockOnBackground) ||
+          (event === 'tick' && idleTimeoutMinutes > 0 && idleMs >= idleTimeoutMinutes * 60_000 - 1000))
+      ) {
+        await flushActiveEditsBeforeLock();
+      }
+      const asked = askLock();
       const status = await client.call('lock.activity', { event });
-      set((state) => ({
-        lockStatus: status,
-        ...(status.locked && !prevLocked
-          ? {
-              ...scrubLockedNotes(state, locksEveryEncryptedNote, true, 0),
-              appLockModalOpen: false,
-            }
-          : {}),
-      }));
+      set((state) => {
+        const lockStatus = answeredLock(state, asked, status);
+        return {
+          lockStatus,
+          ...(lockStatus.locked && !prevLocked
+            ? {
+                ...scrubLockedNotes(state, locksEveryEncryptedNote, true, 0),
+                ...lockDrawingBoard(state),
+                appLockModalOpen: false,
+              }
+            : {}),
+        };
+      });
     } catch {
       // Best-effort idle/background activity reporting; never interrupt user input.
     }
@@ -8514,11 +9035,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return;
     try {
+      const asked = askLock();
       const status = await client.call('encryption.status', { pageId });
       if (get().activePageId === pageId) {
         set((state) => ({
           activePageEncryption: status,
-          lockStatus: { ...state.lockStatus, keyringCount: status.keyringCount },
+          lockStatus: answeredLock(state, asked, status),
         }));
       }
     } catch {
@@ -8531,8 +9053,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   unlockEncryptedNote: async (pageId, password) => {
     const { client } = get();
     if (!client) return { ok: false, keyringCount: 0, error: 'Client not ready' };
+    const act = askLock();
     const res = await client.call('encryption.unlockNote', { pageId, password });
+    if (res.ok) openedLock('opened', act);
     if (res.ok && res.page) {
+      const asked = askLock();
       const [outline, richBlocks, statsRes, encStatus] = await Promise.all([
         client.call('page.outline', { pageId }).catch(() => ({ items: [] })),
         client.call('page.richBlocks', { pageId }).catch(() => null),
@@ -8550,7 +9075,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             : state.activePageStats,
         activePageEncryption:
           state.activePageId === pageId ? encStatus : state.activePageEncryption,
-        lockStatus: { ...state.lockStatus, keyringCount: res.keyringCount },
+        lockStatus: answeredLock(state, asked, encStatus ?? res),
       }));
     }
     return res;
@@ -8559,6 +9084,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   lockEncryptedNote: async (pageId) => {
     const { client } = get();
     if (!client) return;
+    await flushActiveEditsBeforeLock();
+    const asked = askLock();
     const res = await client.call('encryption.lockNote', pageId ? { pageId } : {});
     const locks = pageId
       ? (id: string, encrypted: boolean) => encrypted && id === pageId
@@ -8574,7 +9101,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     // that cannot be read stays blank rather than keeping what it showed while unlocked.
     set((state) => ({
       ...scrubLockedNotes(state, locks, spansLocked, res.keyringCount),
-      lockStatus: { ...state.lockStatus, keyringCount: res.keyringCount },
+      ...forgetSecretDrafts(state, pageId),
+      lockStatus: answeredLock(state, asked, res),
     }));
     if (!activeReadId && !splitReadId && !(spansLocked && activeId)) return;
     const [page, encStatus, splitPage] = await Promise.all([
@@ -8601,24 +9129,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       return { ok: false, pageId, path: pageId, error: 'Client not ready' };
     }
     try {
+      const act = askLock();
       const res = await client.call('encryption.encryptNote', {
         pageId,
         password,
         ...(hint?.trim() ? { hint: hint.trim() } : {}),
       });
-      if (res.ok && res.page) {
-        const [encStatus, lockStatus] = await Promise.all([
-          client.call('encryption.status', { pageId: res.pageId }).catch(() => null),
-          client.call('lock.status', {}).catch(() => get().lockStatus),
-        ]);
-        set({
-          activePageId: res.pageId,
-          activePage: res.page,
-          activePageEncryption: encStatus,
-          lockStatus,
-        });
-        await get().refreshCoreData();
-      }
+      if (res.ok) openedLock('opened', act);
+      await showConvertedNote(client, res, get, set);
       return res;
     } catch (err) {
       const norm = normalizeRpcError(err);
@@ -8633,19 +9151,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     try {
       const res = await client.call('encryption.decryptNotePermanently', { pageId, password });
-      if (res.ok && res.page) {
-        const [encStatus, lockStatus] = await Promise.all([
-          client.call('encryption.status', { pageId: res.pageId }).catch(() => null),
-          client.call('lock.status', {}).catch(() => get().lockStatus),
-        ]);
-        set({
-          activePageId: res.pageId,
-          activePage: res.page,
-          activePageEncryption: encStatus,
-          lockStatus,
-        });
-        await get().refreshCoreData();
-      }
+      await showConvertedNote(client, res, get, set);
       return res;
     } catch (err) {
       const norm = normalizeRpcError(err);
@@ -8656,8 +9162,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   encryptInlinePassage: async (params) => {
     const { client } = get();
     if (!client) return null;
+    const act = askLock();
     const res = await client.call('encryption.encryptInline', params);
     if (res.ok) {
+      openedLock('opened', act);
+      const asked = askLock();
       const encStatus = await client
         .call('encryption.status', { pageId: params.pageId })
         .catch(() => null);
@@ -8665,9 +9174,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         activePage: state.activePageId === params.pageId ? res.page : state.activePage,
         activePageEncryption:
           state.activePageId === params.pageId ? encStatus : state.activePageEncryption,
-        lockStatus: encStatus
-          ? { ...state.lockStatus, keyringCount: encStatus.keyringCount }
-          : state.lockStatus,
+        lockStatus: answeredLock(state, asked, encStatus),
       }));
       await get().refreshCoreData();
     }
@@ -8677,8 +9184,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   decryptInlinePassage: async (params) => {
     const { client } = get();
     if (!client) return { ok: false, error: 'Client not ready' };
+    const act = askLock();
     const res = await client.call('encryption.decryptInline', params);
     if (res.ok) {
+      openedLock('opened', act);
+      const asked = askLock();
       const encStatus = await client
         .call('encryption.status', { pageId: params.pageId })
         .catch(() => null);
@@ -8686,9 +9196,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         activePage: res.page && state.activePageId === params.pageId ? res.page : state.activePage,
         activePageEncryption:
           state.activePageId === params.pageId ? encStatus : state.activePageEncryption,
-        lockStatus: encStatus
-          ? { ...state.lockStatus, keyringCount: encStatus.keyringCount }
-          : state.lockStatus,
+        lockStatus: answeredLock(state, asked, encStatus),
       }));
       if (res.page) {
         await get().refreshCoreData();
@@ -8970,6 +9478,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       // Ignore storage quota or private-mode restrictions.
     }
     set({ restrictedMode: enabled });
+    get().followLuauExtensions();
   },
   setInspectorTab: (tab) => set({ inspectorTab: tab }),
   toggleFocusMode: () => set((s) => ({ focusMode: !s.focusMode })),
@@ -9450,32 +9959,52 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   openDrawingBoard: (options) => {
-    set((s) => ({
-      drawingBoardOpen: true,
-      activeDrawingPath: options?.path ?? null,
-      drawingInsertTargetPageId: options?.insertIntoPageId ?? s.activePageId,
-      paletteOpen: false,
-      switcherOpen: false,
-      shortcutsOpen: false,
-      componentGalleryOpen: false,
-      conflictModalOpen: false,
-      vaultSwitcherOpen: false,
-      globalReplaceOpen: false,
-      notificationsOpen: false,
-      maintenanceModalOpen: false,
-      templatePickerOpen: false,
-      appLockModalOpen: false,
-      themePagesModalOpen: false,
-    }));
+    suspendedDrawingBoard = null;
+    set((s) => {
+      const path = options?.path ?? null;
+      const pageId =
+        options && 'insertIntoPageId' in options
+          ? (options.insertIntoPageId ?? null)
+          : path
+            ? null
+            : s.activePageId;
+      const named = options?.draftId ? getDrawingDraft(options.draftId) : null;
+      // An id without a draft is a board that was clean when it was hidden (the unlock).
+      const cleanId = options?.draftId && !named ? options.draftId : null;
+      // A draft comes back whole, with its own file and note, whether it is named or found by
+      // what the board is opened for; one of another notebook is not opened.
+      const draft =
+        named?.vaultPath === s.vaultPath
+          ? named
+          : cleanId || options?.fresh
+            ? null
+            : findDrawingDraftFor(s.vaultPath, path, pageId);
+      return {
+        drawingBoardOpen: true,
+        drawingDraftId: draft?.draftId ?? cleanId ?? allocateDrawingDraftId(),
+        activeDrawingPath: draft ? draft.activeDrawingPath : path,
+        drawingInsertTargetPageId: draft ? draft.insertTargetPageId : pageId,
+        paletteOpen: false,
+        switcherOpen: false,
+        shortcutsOpen: false,
+        componentGalleryOpen: false,
+        conflictModalOpen: false,
+        vaultSwitcherOpen: false,
+        globalReplaceOpen: false,
+        notificationsOpen: false,
+        maintenanceModalOpen: false,
+        templatePickerOpen: false,
+        appLockModalOpen: false,
+        themePagesModalOpen: false,
+      };
+    });
     void get().loadDrawings();
   },
 
-  closeDrawingBoard: () =>
-    set({
-      drawingBoardOpen: false,
-      activeDrawingPath: null,
-      drawingInsertTargetPageId: null,
-    }),
+  closeDrawingBoard: () => {
+    suspendedDrawingBoard = null;
+    set(CLOSED_DRAWING_BOARD);
+  },
 
   openScanView: (options) =>
     set((s) => ({
@@ -9960,17 +10489,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   mutateTable: async (pageId, tableIndex, op) => {
     const { client } = get();
     if (!client) return null;
-    try {
-      const res = await client.call('table.mutate', { pageId, tableIndex, op });
-      set((s) => ({
-        activePage: s.activePage?.id === pageId ? res.page : s.activePage,
-        activePageRichBlocks: s.activePage?.id === pageId ? res.richBlocks : s.activePageRichBlocks,
-      }));
-      void get().refreshCoreData();
-      return res;
-    } catch {
-      return null;
-    }
+    const res = await client.call('table.mutate', { pageId, tableIndex, op });
+    set((s) => ({
+      activePage: s.activePage?.id === pageId ? res.page : s.activePage,
+      activePageRichBlocks: s.activePage?.id === pageId ? res.richBlocks : s.activePageRichBlocks,
+    }));
+    void get().refreshCoreData();
+    return res;
   },
 
   exportTableCsv: async (pageId, tableIndex, separator) => {
@@ -10114,15 +10639,16 @@ export const useAppStore = create<AppState>((set, get) => ({
           remaining.push(existing);
         }
       }
-      const overflow = remaining.length - (MAX_VISIBLE_TOASTS - 1);
-      if (overflow > 0) {
-        for (const evicted of remaining.slice(0, overflow)) {
-          clearToastTimer(evicted.id);
-        }
-      }
-      return {
-        toasts: [...remaining.slice(-(MAX_VISIBLE_TOASTS - 1)), toast],
-      };
+      // The oldest give way, but never one that waits to be closed (`durationMs: 0`): it holds
+      // what the user has to see, or a text that is nowhere else.
+      let overflow = remaining.length - (MAX_VISIBLE_TOASTS - 1);
+      const kept = remaining.filter((existing) => {
+        if (overflow <= 0 || existing.durationMs === 0) return true;
+        overflow -= 1;
+        clearToastTimer(existing.id);
+        return false;
+      });
+      return { toasts: [...kept, toast] };
     });
 
     const durationMs =
@@ -10156,3 +10682,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
   },
 }));
+
+// The shell tells of keys that expired (`expire_keyring`) only by the keyring's count in its
+// answers: once none is left, no secret is open, and the drafts holding one go.
+useAppStore.subscribe((state, prev) => {
+  if (prev.lockStatus.keyringCount > 0 && state.lockStatus.keyringCount === 0) {
+    // The same answer may have locked the open note's passages: `prev` still knew them open.
+    const closed = forgetSecretDrafts(state, undefined, prev);
+    if ('drawingBoardOpen' in closed) useAppStore.setState(closed);
+  }
+});

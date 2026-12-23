@@ -1420,6 +1420,21 @@ const JOURNAL_TAB_TITLE: Record<UiLanguage, string> = {
   de: 'Tagebuch',
 };
 
+/**
+ * What a locked shell answers (`is_rpc_allowed_while_locked` in the shell's `shell.rs`), besides
+ * `widgets.snapshot` when its locked form is asked for.
+ */
+const ANSWERED_WHILE_LOCKED: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>([
+  'lock.status',
+  'lock.unlock',
+  'lock.lock',
+  'lock.activity',
+  'app.bootstrap',
+  'theme.getCssVariables',
+  'settings.get',
+  'vault.status',
+]);
+
 export function createMockTransport(options: MockTransportOptions = {}): RpcTransport {
   const listeners = new Set<(event: ShellEvent) => void>();
 
@@ -2413,9 +2428,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       enabled: true,
       builtIn: true,
       trusted: true,
+      // As the plugins register them (rust/crates/brulion-wasm-plugins/builtin/commands.json).
       commands: [
-        { id: 'log-workout', title: 'Dodaj dzisiejszy trening' },
-        { id: 'weekly-summary', title: 'Podsumowanie tygodnia' },
+        { id: 'start', title: 'Siłownia: zacznij trening' },
+        { id: 'from-catalog', title: 'Siłownia: ćwiczenie z katalogu' },
+        { id: 'weight', title: 'Siłownia: zapisz masę ciała' },
       ],
     },
     {
@@ -2426,8 +2443,8 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       builtIn: true,
       trusted: true,
       commands: [
-        { id: 'check-today', title: 'Odhacz nawyki na dziś' },
-        { id: 'streak-report', title: 'Raport ciągłości' },
+        { id: 'tick', title: 'Nawyki: odhacz nawyk' },
+        { id: 'add', title: 'Nawyki: dodaj nawyk' },
       ],
     },
     {
@@ -2437,10 +2454,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       enabled: true,
       builtIn: true,
       trusted: true,
-      commands: [
-        { id: 'start-review', title: 'Rozpocznij powtórkę (12 kart)' },
-        { id: 'scan-cards', title: 'Przeskanuj notatki' },
-      ],
+      commands: [],
     },
     {
       id: 'ext-assistant',
@@ -2449,10 +2463,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       enabled: true,
       builtIn: true,
       trusted: true,
-      commands: [
-        { id: 'daily-brief', title: 'Wygeneruj skrót dnia' },
-        { id: 'extract-tasks', title: 'Wyciągnij zadania ze strony' },
-      ],
+      commands: [],
     },
     {
       id: 'ext-notebook-scripts',
@@ -2950,7 +2961,10 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     ],
   };
   let savedTaskQueries: SavedTaskQuery[] = [];
-  let gymUnitState: GymUnit = 'kg';
+  // The gym's unit and rest time: the extension's settings, as in the shell.
+  const mockGymUnit = (): GymUnit =>
+    mockExtSettings.get('silownia')?.unit === 'lb' ? 'lb' : 'kg';
+  const mockGymRest = (): number => Number(mockExtSettings.get('silownia')?.rest ?? 120);
   const mockGymCatalog: GymCatalogExerciseDto[] = [
     {
       id: 'back-squat',
@@ -3066,12 +3080,13 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     },
   ];
 
-  const buildMockGymSummary = (unit: GymUnit = gymUnitState): GymSummaryResult => {
+  const buildMockGymSummary = (unit: GymUnit = mockGymUnit()): GymSummaryResult => {
     const todayIso = '2026-12-07';
     const todayWorkouts = mockGymWorkouts.filter((w) => w.date === todayIso);
     return {
       today: todayIso,
       unit,
+      restSeconds: mockGymRest(),
       todayWorkouts: todayWorkouts.map((w) => ({
         ...w,
         exercises: w.exercises.map((e) => ({ ...e, sets: [...e.sets], muscles: [...e.muscles] })),
@@ -4535,6 +4550,14 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     // that method's generated result type, then handed back as the generic `RpcResult<M>`.
     const reply = <K extends RpcMethodName>(value: RpcResult<K>): RpcResult<M> =>
       value as unknown as RpcResult<M>;
+    const lockedWidgets =
+      method === 'widgets.snapshot' && (params as RpcParams<'widgets.snapshot'>).locked === true;
+    if (isLocked && !lockedWidgets && !ANSWERED_WHILE_LOCKED.has(method)) {
+      throw new RpcCallError(
+        'Application is locked. Unlock before accessing vault data or changing settings.',
+        'locked',
+      );
+    }
     switch (method) {
       case 'app.bootstrap': {
         const result: RpcResult<'app.bootstrap'> = {
@@ -5375,6 +5398,9 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const existingIdx = page.properties.findIndex(
           (prop) => normalizeForMatch(prop.key) === normalizeForMatch(key),
         );
+        if (p.onlyNew && existingIdx >= 0) {
+          throw new RpcCallError(`The note already has a property '${key}'`, 'exists');
+        }
         const nextProperties = [...page.properties];
         if (existingIdx >= 0) {
           nextProperties[existingIdx] = { key: nextProperties[existingIdx]!.key, value };
@@ -6828,6 +6854,18 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           overlay: {
             revision: 1,
             destinations: [],
+            commands: extensions
+              .filter((ext) => !ext.builtIn && ext.enabled && ext.trusted)
+              .flatMap((ext) =>
+                ext.commands.map((c) => ({
+                  extension: ext.id,
+                  extensionTitle: ext.name,
+                  commandId: c.id,
+                  label: c.title,
+                })),
+              ),
+            live: [],
+            replaced: [],
             contributions: [],
             themeVars: {},
             inputRules: [],
@@ -9450,14 +9488,13 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
       case 'gym.summary': {
         const p = params as RpcParams<'gym.summary'>;
-        if (p.unit) gymUnitState = p.unit;
-        return reply<'gym.summary'>(buildMockGymSummary(gymUnitState));
+        return reply<'gym.summary'>(buildMockGymSummary(p.unit ?? mockGymUnit()));
       }
 
       case 'gym.logSet': {
         const p = params as RpcParams<'gym.logSet'>;
         const todayIso = p.date ?? '2026-12-07';
-        const unit = p.unit ?? gymUnitState;
+        const unit = p.unit ?? mockGymUnit();
         const setsN = p.setsCount ?? 1;
         const newSets = Array.from({ length: setsN }, () => ({
           weight: p.weight,
@@ -9471,7 +9508,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             date: todayIso,
             pageId: `journal-${todayIso}`,
             title: p.workoutTitle ?? 'Trening',
-            restSeconds: 120,
+            restSeconds: mockGymRest(),
             exercises: [],
             totalSets: 0,
             totalVolume: 0,
@@ -9533,7 +9570,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             pageId: `journal-${todayIso}`,
             line: idx + 3,
             done: false,
-            rawSummary: `${ex.suggestedWeight ?? 60} ${gymUnitState} ${ex.targetSets}×${ex.targetReps}`,
+            rawSummary: `${ex.suggestedWeight ?? 60} ${mockGymUnit()} ${ex.targetSets}×${ex.targetReps}`,
             sets: Array.from({ length: ex.targetSets }, () => ({
               weight: ex.suggestedWeight ?? 60,
               reps: ex.targetReps,
@@ -9555,7 +9592,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         return reply<'gym.startPlan'>({
           ok: true,
           pageId: workout.pageId,
-          summary: buildMockGymSummary(p.unit ?? gymUnitState),
+          summary: buildMockGymSummary(p.unit ?? mockGymUnit()),
         });
       }
 
@@ -9572,7 +9609,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         return reply<'gym.toggleExercise'>({
           ok: true,
           pageId: p.pageId,
-          summary: buildMockGymSummary(gymUnitState),
+          summary: buildMockGymSummary(),
         });
       }
 
@@ -9595,7 +9632,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         return reply<'gym.logWeight'>({
           ok: true,
           pageId: entry.pageId,
-          summary: buildMockGymSummary(p.unit ?? gymUnitState),
+          summary: buildMockGymSummary(p.unit ?? mockGymUnit()),
         });
       }
 
@@ -10310,6 +10347,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         }
         const op = p.op;
         if (op.type === 'setCell') {
+          // (Tables of the mock change by its own calls only: `op.base` is never out of date.)
           if (op.row < 0) header[op.col] = op.value;
           else if (rows[op.row]) rows[op.row]![op.col] = op.value;
         } else if (op.type === 'addRow') {
@@ -11229,10 +11267,14 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           });
         }
         mockExtApprovals.set(p.id, { hash: liveHash, source: src });
+        extensions = extensions.map((e) =>
+          e.id === p.id ? { ...e, trusted: true, enabled: p.enable ? true : e.enabled } : e,
+        );
+        emit({ type: 'extensions.changed', revision: Date.now() });
         return reply<'extensions.approveVersion'>({
           outcome: 'ok',
           hash: liveHash,
-          state: 'running',
+          state: p.enable ? 'on' : 'approved',
           message: `Approved ${ext?.name ?? p.id}`,
         });
       }

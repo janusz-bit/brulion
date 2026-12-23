@@ -36,8 +36,9 @@ pub struct RpcError {
     pub code: String,
     pub message: String,
     /// With code `conflict` (a `page.write` whose `baseContent` is no longer the note's text, a
-    /// `page.unappend` whose appended text was changed): the note as it is now, so the caller
-    /// can show it and diff again instead of writing over it.
+    /// `page.unappend` whose appended text was changed, a property or a table cell that is no
+    /// longer the one the change was made from): the note as it is now, so the caller can show
+    /// it and diff again instead of writing over it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conflict: Option<PageConflict>,
 }
@@ -1391,6 +1392,14 @@ pub struct PageSetPropertyParams {
     pub value: String,
     #[serde(default)]
     pub value_type: Option<String>,
+    /// The property's value (`PageProperty::value`) that `value` was made from. When the note
+    /// holds another one by now, nothing is written and the call fails with code `conflict`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_value: Option<String>,
+    /// Adds a property and never changes one that is there: when the note has one of this name,
+    /// nothing is written and the call fails with code `exists`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub only_new: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1399,6 +1408,10 @@ pub struct PageSetPropertyParams {
 pub struct PageDeletePropertyParams {
     pub page_id: String,
     pub key: String,
+    /// The value the caller deletes. When the note holds another one by now, the property stays
+    /// and the call fails with code `conflict`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_value: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1772,6 +1785,53 @@ pub struct TaskItem {
     pub clocked_seconds: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clock_running: Option<bool>,
+    /// The task's `🆔` (docs/SYNTAX.md "Dependencies"), when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dependency_id: Option<String>,
+    /// The tasks it waits for, one per `⛔ id`, in the order written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub depends_on: Vec<TaskDependencyRef>,
+    /// Open, and waiting for a task that is not done or cancelled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<bool>,
+    /// How many open tasks wait for this one (absent when none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocking_count: Option<usize>,
+    /// Open, and waiting for an id no task carries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dependency_missing: Option<bool>,
+    /// On a cycle of `⛔` ids through tasks that are not done or cancelled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dependency_cycle: Option<bool>,
+}
+
+/// How one `⛔ id` of a task stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum TaskDependencyState {
+    /// A task carrying the `🆔` is not done or cancelled: it blocks.
+    Open,
+    /// The tasks carrying it are done or cancelled.
+    Closed,
+    /// No task carries the `🆔`.
+    Missing,
+}
+
+/// One `⛔ id` of a task and the task it waits for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct TaskDependencyRef {
+    pub id: String,
+    pub state: TaskDependencyState,
+    /// The text of the task shown for the id (the first other open one, else the first other
+    /// one), as the note writes it. Absent for a missing id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// Its `TaskItem::id`, to select or open it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -3372,6 +3432,8 @@ pub struct ExtensionSummary {
     pub trusted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub customized: Option<bool>,
+    /// The commands lists offer of a built-in or a WASM plugin that may run. Of a Luau page or
+    /// file only the app's VM knows them: `ExtensionAppOverlayDto::commands`.
     pub commands: Vec<ExtensionCommandRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub views: Option<Vec<ExtensionViewRef>>,
@@ -3423,6 +3485,19 @@ pub struct ExtensionDestinationDto {
     pub icon: String,
 }
 
+/// A command of a notebook extension as the command palette offers it. The two texts are the
+/// extension's own and untrusted: one line, no control characters, cut to length
+/// (`ext_overlay::one_line_label`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionPaletteCommandDto {
+    pub extension: String,
+    pub extension_title: String,
+    pub command_id: String,
+    pub label: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -3442,6 +3517,24 @@ pub struct ExtensionAppOverlayDto {
     pub view_replacements: Vec<ExtensionViewReplacementDto>,
     #[serde(default)]
     pub destinations: Vec<ExtensionDestinationDto>,
+    /// The commands the palette offers of the notebook's extensions that may run: switched on
+    /// and approved in the version on disk, or loaded for this run (`live`). The built-ins'
+    /// are in `ExtensionSummary::commands`.
+    #[serde(default)]
+    pub commands: Vec<ExtensionPaletteCommandDto>,
+    /// The extensions loaded for this run of the app over the remote control
+    /// (`brulion-cli app load`), by id: they have no page to switch on or to approve.
+    #[serde(default)]
+    pub live: Vec<String>,
+    /// The built-ins in whose place other code runs: a page's with `overrides:`, or one loaded for
+    /// this run. Their commands are that code's, so Restricted mode offers none of them.
+    #[serde(default)]
+    pub replaced: Vec<String>,
+    /// Told by the desktop and Android VM only: every extension it runs whose commands the shell
+    /// cannot know (its Luau, and a WASM note in a built-in's place), by the id of
+    /// `extensions.list`. Never sent to the window.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub running: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -3474,14 +3567,21 @@ pub struct ExtensionsToggleResult {
 pub struct ExtensionsRunCommandParams {
     pub extension_id: String,
     pub command_id: String,
+    /// The name of the page on screen (`ctx.page`); none when the view on screen is no page.
+    #[serde(default)]
+    pub page: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionsRunCommandResult {
     pub ok: bool,
     pub message: String,
+    /// The command asks something (`brulion.ask`, `choose`, `form`): `extensions.answerQuestion`
+    /// with its `serial` goes on with it. Nothing is written before the command has ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<ExtensionQuestionDto>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -6509,6 +6609,9 @@ pub struct GymSummaryParams {
 pub struct GymSummaryResult {
     pub today: String,
     pub unit: GymUnit,
+    /// The gym's rest time between sets (the extension's `rest` setting): what a workout or a
+    /// plan without a `rest::` of its own rests.
+    pub rest_seconds: u32,
     pub today_workouts: Vec<GymWorkoutDto>,
     pub recent_workouts: Vec<GymWorkoutDto>,
     pub plans: Vec<GymPlanDto>,
@@ -7317,6 +7420,15 @@ pub enum ShellEvent {
 // Milestone 6B: Interactive Tables, Journal Context, AllPages Meta, Tags & Saved Searches
 // ---------------------------------------------------------------------------
 
+/// A table's cells as written in the note, as [`RichTableBlock`] gave them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct TableCells {
+    pub headers: Vec<String>,
+    pub rows: Vec<Vec<String>>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -7327,6 +7439,15 @@ pub enum TableOp {
         row: i32,
         col: usize,
         value: String,
+        /// The table as it was shown when the typing began; `row` and `col` are places in it.
+        /// The value goes to that very row, wherever it is by now. A cell that reads otherwise
+        /// is not written over, and a row that is gone is not guessed: what was typed goes into
+        /// a row of its own (`TableMutateResult::draft_kept_beside`), or, when the table itself
+        /// is no longer there (no row is as it was) or the column has another heading, the call
+        /// fails with code `conflict`. Without it the value is written at `row` and `col` as
+        /// they are.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<TableCells>,
     },
     #[serde(rename_all = "camelCase")]
     AddRow {
@@ -7373,6 +7494,10 @@ pub struct TableMutateParams {
 pub struct TableMutateResult {
     pub page: PageDetail,
     pub rich_blocks: PageRichBlocksResult,
+    /// After a `setCell` with a `base`: the cell had changed under the typing (or its row was
+    /// gone), so what was typed is in a new row of its own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub draft_kept_beside: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -8055,15 +8180,22 @@ pub struct ExtensionApproveVersionParams {
     #[serde(default)]
     pub path: Option<String>,
     pub expected_hash: String,
+    /// Also switch the extension on, when what is on disk is still the version of
+    /// `expected_hash` (which must then be given).
+    #[serde(default)]
+    pub enable: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionApproveVersionResult {
-    /// `"ok" | "changed" | "not_found"`
+    /// `"ok" | "changed" | "not_found" | "not_enabled"` (approved, but it could not be switched
+    /// on: `message` says why)
     pub outcome: String,
     pub hash: String,
+    /// `"approval"`: waits for approval; `"approved"`: approved, its switch as it was; `"on"`:
+    /// approved and switched on; `"off"`: approved, but not switched on; `"unknown"`.
     pub state: String,
     pub message: String,
 }
