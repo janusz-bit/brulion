@@ -28,6 +28,7 @@ pub mod commands;
 pub mod diagnostics;
 #[cfg(feature = "e2e")]
 pub mod e2e_control;
+mod extensions_ai;
 pub mod extensions_vm;
 pub mod gym_photo_cache;
 pub mod image_actions;
@@ -308,6 +309,7 @@ pub fn run() {
                 extensions_vm::ext_vm_eval_console,
                 extensions_vm::ext_vm_eval_macro,
                 extensions_vm::ext_vm_answer_question,
+                extensions_vm::ext_vm_unload_live,
                 extensions_vm::ext_vm_exercises_search,
                 services::mcp_supervisor_status,
                 services::mcp_supervisor_configure,

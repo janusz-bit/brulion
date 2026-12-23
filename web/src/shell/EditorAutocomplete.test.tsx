@@ -147,7 +147,7 @@ describe('EditorAutocomplete ([[ wikilinks, # tags, / slash commands)', () => {
     fireEvent.change(input, { target: { value: q, selectionStart: q.length } });
     const popup = await screen.findByTestId('editor-autocomplete');
     expect(
-      within(popup).getByRole('option', { name: /Siłownia: Dodaj dzisiejszy trening/ }),
+      within(popup).getByRole('option', { name: /Siłownia: zacznij trening/ }),
     ).toBeInTheDocument();
 
     fireEvent.keyDown(input, { key: 'Enter' });

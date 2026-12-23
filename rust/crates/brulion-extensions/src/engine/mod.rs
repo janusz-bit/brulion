@@ -326,6 +326,15 @@ pub struct CommandInfo {
     pub chat: bool,
 }
 
+impl CommandInfo {
+    /// Whether a list of commands (the palette, the Extensions page) offers it: not one its
+    /// extension keeps for its own views and callers (`palette = false`), and not one that works
+    /// on the block under the caret (`block = true`), which such a list has none of to give it.
+    pub fn is_offered(&self) -> bool {
+        self.palette && !self.needs_block
+    }
+}
+
 /// A view an extension registered (`brulion.view`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ViewInfo {

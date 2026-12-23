@@ -2427,9 +2427,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       enabled: true,
       builtIn: true,
       trusted: true,
+      // As the plugins register them (rust/crates/brulion-wasm-plugins/builtin/commands.json).
       commands: [
-        { id: 'log-workout', title: 'Dodaj dzisiejszy trening' },
-        { id: 'weekly-summary', title: 'Podsumowanie tygodnia' },
+        { id: 'start', title: 'Siłownia: zacznij trening' },
+        { id: 'from-catalog', title: 'Siłownia: ćwiczenie z katalogu' },
+        { id: 'weight', title: 'Siłownia: zapisz masę ciała' },
       ],
     },
     {
@@ -2440,8 +2442,8 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       builtIn: true,
       trusted: true,
       commands: [
-        { id: 'check-today', title: 'Odhacz nawyki na dziś' },
-        { id: 'streak-report', title: 'Raport ciągłości' },
+        { id: 'tick', title: 'Nawyki: odhacz nawyk' },
+        { id: 'add', title: 'Nawyki: dodaj nawyk' },
       ],
     },
     {
@@ -2451,10 +2453,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       enabled: true,
       builtIn: true,
       trusted: true,
-      commands: [
-        { id: 'start-review', title: 'Rozpocznij powtórkę (12 kart)' },
-        { id: 'scan-cards', title: 'Przeskanuj notatki' },
-      ],
+      commands: [],
     },
     {
       id: 'ext-assistant',
@@ -2463,10 +2462,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       enabled: true,
       builtIn: true,
       trusted: true,
-      commands: [
-        { id: 'daily-brief', title: 'Wygeneruj skrót dnia' },
-        { id: 'extract-tasks', title: 'Wyciągnij zadania ze strony' },
-      ],
+      commands: [],
     },
     {
       id: 'ext-notebook-scripts',
@@ -6812,6 +6808,18 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           overlay: {
             revision: 1,
             destinations: [],
+            commands: extensions
+              .filter((ext) => !ext.builtIn && ext.enabled && ext.trusted)
+              .flatMap((ext) =>
+                ext.commands.map((c) => ({
+                  extension: ext.id,
+                  extensionTitle: ext.name,
+                  commandId: c.id,
+                  label: c.title,
+                })),
+              ),
+            live: [],
+            replaced: [],
             contributions: [],
             themeVars: {},
             inputRules: [],
@@ -11213,10 +11221,14 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           });
         }
         mockExtApprovals.set(p.id, { hash: liveHash, source: src });
+        extensions = extensions.map((e) =>
+          e.id === p.id ? { ...e, trusted: true, enabled: p.enable ? true : e.enabled } : e,
+        );
+        emit({ type: 'extensions.changed', revision: Date.now() });
         return reply<'extensions.approveVersion'>({
           outcome: 'ok',
           hash: liveHash,
-          state: 'running',
+          state: p.enable ? 'on' : 'approved',
           message: `Approved ${ext?.name ?? p.id}`,
         });
       }
