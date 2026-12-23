@@ -2644,10 +2644,7 @@ test('disabling extensions removes them from every navigation menu, blocks RPCs,
     const raw = await window.__BRULION_WASM__.rpc('extensions.contributions', '{}');
     return JSON.parse(raw).items.map((item) => `${item.extension}:${item.id}`);
   });
-  expect(contribsBefore).toContain('silownia:quick-log-set');
-  expect(contribsBefore).toContain('nawyki:quick-checkin');
-  expect(contribsBefore).toContain('fiszki:make-flashcard');
-  expect(contribsBefore).toContain('asystent:summarize-page');
+  expect(contribsBefore).toEqual(['silownia:quick-log-set', 'nawyki:quick-checkin']);
 
   // Navigate to Extensions and disable Siłownia, Nawyki, and Fiszki.
   await navigateViaChrome(page, isMobile, extensionsDest);
@@ -2675,15 +2672,12 @@ test('disabling extensions removes them from every navigation menu, blocks RPCs,
     await expect(drawer).toHaveCount(0);
   }
 
-  // Disabled extensions' contributions are immediately removed from the WASM runtime while Asystent stays active.
+  // Disabled extensions' contributions are immediately removed from the WASM runtime.
   const contribsAfter = await page.evaluate(async () => {
     const raw = await window.__BRULION_WASM__.rpc('extensions.contributions', '{}');
     return JSON.parse(raw).items.map((item) => `${item.extension}:${item.id}`);
   });
-  expect(contribsAfter).not.toContain('silownia:quick-log-set');
-  expect(contribsAfter).not.toContain('nawyki:quick-checkin');
-  expect(contribsAfter).not.toContain('fiszki:make-flashcard');
-  expect(contribsAfter).toContain('asystent:summarize-page');
+  expect(contribsAfter).toEqual([]);
 
   // Live View omits disabled extensions and shows only enabled Asystent AI.
   const liveTab = extView.getByRole('tab', { name: 'Widok na żywo', exact: true });

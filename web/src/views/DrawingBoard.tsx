@@ -17,6 +17,7 @@ import {
   type DrawingElementDto,
   type DrawingPointDto,
 } from '@/rpc';
+import { drawingSaveError } from '@/shell/drawingErrors';
 import { useAppStore } from '@/store/appStore';
 import { resolveTokenColorForSvg } from '@/styles/theme';
 import {
@@ -522,6 +523,12 @@ export function DrawingBoard() {
           tone: 'success',
         });
       }
+    } catch (err) {
+      pushToast({
+        id: `sketch-save-err-${Date.now()}`,
+        message: drawingSaveError(t, err),
+        tone: 'danger',
+      });
     } finally {
       setSaving(false);
     }

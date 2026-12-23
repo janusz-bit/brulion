@@ -531,6 +531,116 @@ describe('running a command', () => {
     expect(toasts()).toEqual(['Z paska']);
   });
 
+  it('runs the command of a built-in extension’s item in the VM, which has its habits', async () => {
+    const { native, shell } = run(() => ({
+      ...done,
+      question: {
+        serial: 3,
+        kind: 'choose',
+        extensionId: 'nawyki',
+        extensionTitle: 'Nawyki',
+        title: 'Co odhaczyć?',
+        options: ['Picie wody'],
+      },
+    }));
+    const [item] = (await useAppStore.getState().loadExtensionContributions()).filter(
+      (known) => known.id === 'quick-checkin',
+    );
+    await useAppStore.getState().activateExtensionContribution(item!);
+    expect(native.calls('ext_vm_run_command')[0]?.[1]).toMatchObject({
+      extensionId: 'nawyki',
+      commandId: 'tick',
+    });
+    expect(shell.count('extensions.activateContribution')).toBe(0);
+    expect(useAppStore.getState().extensionQuestionNative?.nativeVm).toBe(true);
+    expect(useAppStore.getState().extensionQuestion?.options).toEqual(['Picie wody']);
+  });
+
+  it('asks the shell for an item the shell itself carries out, and answers it once', async () => {
+    const { native, shell } = run(() => done);
+    const [item] = (await useAppStore.getState().loadExtensionContributions()).filter(
+      (known) => known.id === 'quick-log-set',
+    );
+    await useAppStore.getState().activateExtensionContribution(item!);
+    const asked = useAppStore.getState().extensionQuestion!;
+    expect(asked.options).toEqual(['Przysiad ze sztangą']);
+
+    const answer = useAppStore.getState().answerExtensionQuestion;
+    await Promise.all([answer({ choice: asked.options[0]! }), answer({ choice: asked.options[0]! })]);
+    expect(shell.count('extensions.answerQuestion')).toBe(1);
+    expect(useAppStore.getState().extensionQuestion?.kind).toBe('form');
+    await answer({ formValues: { weight: 105, reps: 3 } });
+    expect(useAppStore.getState().extensionQuestion).toBeNull();
+    expect(toasts()).toEqual(['Set logged: Przysiad ze sztangą 105 kg × 3']);
+    expect(native.calls('ext_vm_answer_question')).toHaveLength(0);
+  });
+
+  it('answers a question of the shell while the VM still works on the answer to one of its own', async () => {
+    let serial = 0;
+    const answers: Array<(value: unknown) => void> = [];
+    const { shell } = run((cmd) => {
+      if (cmd === 'ext_vm_answer_question') return new Promise((resolve) => answers.push(resolve));
+      const question = { serial, kind: 'ask', extensionId: PAGE, extensionTitle: 'Żółw', title: '?' };
+      return { ...done, question };
+    });
+    const store = useAppStore.getState();
+    const asked = () => useAppStore.getState().extensionQuestion;
+    const [item] = (await store.loadExtensionContributions()).filter(
+      (known) => known.id === 'quick-log-set',
+    );
+    // The VM and the shell each count their own questions: here both come to the same number.
+    await store.activateExtensionContribution(item!);
+    serial = asked()!.serial + 1;
+    await store.answerExtensionQuestion({ cancelled: true });
+    await store.runExtensionCommand(PAGE, 'pytaj');
+    const answering = store.answerExtensionQuestion({ text: 'o żółwiach' });
+    await waitFor(() => expect(asked()).toBeNull(), { timeout: 3000 });
+
+    await store.activateExtensionContribution(item!);
+    expect(asked()?.serial).toBe(serial);
+    await store.answerExtensionQuestion({ choice: 'Przysiad ze sztangą' });
+    expect(asked()?.kind).toBe('form');
+    store.closeExtensionQuestion();
+    await waitFor(() => expect(asked()).toBeNull());
+    expect(shell.count('extensions.answerQuestion')).toBe(3);
+
+    answers[0]!({ ...done, toast: 'Gotowe' });
+    await answering;
+    expect(toasts()).toEqual(['Gotowe']);
+  });
+
+  it('closes a question the shell does not wait for any more, and says that nothing was saved', async () => {
+    const { shell } = run(() => done);
+    const stale = {
+      serial: 99,
+      kind: 'choose',
+      extensionId: 'silownia',
+      extensionTitle: 'Siłownia',
+      title: 'Wybierz ćwiczenie',
+      details: '',
+      placeholder: '',
+      options: ['Przysiad ze sztangą'],
+      fields: [],
+    };
+    useAppStore.getState().openExtensionQuestion(stale);
+    await useAppStore.getState().answerExtensionQuestion({ choice: 'Przysiad ze sztangą' });
+    expect(useAppStore.getState().extensionQuestion).toBeNull();
+    expect(useAppStore.getState().toasts).toMatchObject([
+      {
+        message: 'This question is no longer waiting for an answer. Nothing was saved.',
+        tone: 'danger',
+      },
+    ]);
+
+    // Closing such a dialog is no news to anybody.
+    useAppStore.setState({ toasts: [] });
+    useAppStore.getState().openExtensionQuestion(stale);
+    await useAppStore.getState().answerExtensionQuestion({ cancelled: true });
+    expect(useAppStore.getState().extensionQuestion).toBeNull();
+    expect(toasts()).toEqual([]);
+    expect(shell.count('extensions.answerQuestion')).toBe(2);
+  });
+
   it('says that it is working while the model takes its time, and goes when it has ended', async () => {
     let finish: (value: unknown) => void = () => undefined;
     run(() => new Promise((resolve) => (finish = resolve)));

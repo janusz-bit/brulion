@@ -1372,6 +1372,13 @@ as an extension page ("Edit the code", §13).
   habit is listed with a problem and has no statistics. `when done` / `po wykonaniu` is ignored.
 * `start::` (or `od::`): the first day counted (`2026-10-05`, `[[2026-10-05]]`, a YAML date);
   without it, the habit's first recorded day (a check of any state), else today.
+* A habit's definition in a note is the source of truth for its schedule and `start::`, unless
+  another schedule was chosen in the habit form: that one counts until both are the same again.
+  The choice is kept in `.brulion/habits.json`, also when a synced device with Brulion 0.53.0
+  writes that file. 0.53.0 did not say there where a schedule came from, so one that is not what
+  it read in the note counts as chosen. The file is written at a tick or a change in the Habits
+  view, not by looking at it: a note edited between two of them is compared with what the last one
+  left.
 
 **Check** — in a daily note, a task tagged `#nawyk` or `#habit` (the block's own tags) whose name
 (the same rule as above) is the habit's; a Logseq keyword task counts too:
@@ -1459,6 +1466,9 @@ are **exercise lines**. A tagged line without children is a workout of one exerc
   tasks: the blocks under a workout block (`#trening` / `#workout` in a daily note, any depth) are
   left out of `type:tasks` — the Tasks view, task queries (§10), the widgets — unless the query
   asks for the tag (`tag:trening`). The tagged line itself stays a task (`- [ ] Siłownia #trening`).
+  The first set logged as done to an open line (`gym.logSet`, "Log workout set") ticks it; the sets
+  it planned, which that does not count as done, stay behind as a comment, and further sets go
+  before it: `- [x] [[Przysiad]] 80 kg × 5; 80 kg × 5 (plan: 80 kg 3×5)`.
 * **Plans**: a page tagged `plan-treningowy` (`workout-plan`: `tags:: plan-treningowy`) whose top-level
   blocks are exercise lines, usually without weights (`[[Przysiad]] 3×5`); `progresja:: +5 kg`
   (`progression::`) under a line sets its step (default 2,5 kg, 5 lb), `przerwa:: 3 min` (`rest::`)
