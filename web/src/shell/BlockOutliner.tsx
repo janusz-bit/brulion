@@ -616,16 +616,18 @@ export function BlockOutliner({
   });
 
   useEffect(() => {
-    const onToggleMobileSelect = () => {
-      setMobileSelectionMode((prev) => {
-        const next = !prev;
-        if (!next) setSelectionRange(null);
-        return next;
-      });
+    const onSetMobileSelect = (event: Event) => {
+      const { on } = (event as CustomEvent<{ on: boolean }>).detail;
+      setMobileSelectionMode(on);
+      if (!on) setSelectionRange(null);
     };
-    window.addEventListener('brulion:toggle-mobile-select', onToggleMobileSelect);
-    return () => window.removeEventListener('brulion:toggle-mobile-select', onToggleMobileSelect);
+    window.addEventListener('brulion:set-mobile-select', onSetMobileSelect);
+    return () => window.removeEventListener('brulion:set-mobile-select', onSetMobileSelect);
   }, []);
+  // The keyboard bar's button reads this state from the outliner's class.
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent('brulion:mobile-select-changed'));
+  }, [mobileSelectionMode]);
 
   // Reset zoom, focus, selection, and overlays when switching pages. A page that only got a new
   // name is the same page under a new id (its path): what is typed into it — the title's Enter

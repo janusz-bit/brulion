@@ -205,6 +205,9 @@ interface PictureTarget {
   vaultPath: string | null;
 }
 
+/** How long the bar waits for the focus to come back to a block that was drawn anew. */
+const FOCUS_RETURN_MS = 100;
+
 export function MobileKeyboardBar() {
   const { t } = useI18n();
   const activePage = useAppStore((s) => s.activePage);
@@ -233,23 +236,45 @@ export function MobileKeyboardBar() {
   const barRef = useRef<HTMLDivElement | null>(null);
   const toolsRef = useRef<HTMLDivElement | null>(null);
   const activeEditorRef = useRef<EditableField | null>(null);
+  // The field the bar and the pill's hiding stand for, while one does.
+  const editedFieldRef = useRef<HTMLElement | null>(null);
   const nextCellLongPressRef = useRef<number | null>(null);
   const nextCellLongPressFiredRef = useRef<boolean>(false);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const pictureTargetRef = useRef<PictureTarget | null>(null);
 
   useEffect(() => {
+    // "Select blocks" is the outliner's own state: the button shows that of the edited one.
+    const readSelectMode = () => {
+      setSelectActive(
+        Boolean(activeEditorRef.current?.closest('.block-outliner--selection-mode')),
+      );
+    };
+
+    let focusCheck = 0;
+    let focusReturn = 0;
+    /** The bar follows `field` now: what was planned for the one before it is void. */
+    const follow = (field: HTMLElement | null) => {
+      editedFieldRef.current = field;
+      window.cancelAnimationFrame(focusCheck);
+      window.clearTimeout(focusReturn);
+      focusCheck = 0;
+      focusReturn = 0;
+    };
     const evaluateActiveElement = (candidate: EventTarget | null) => {
       const mobile = getIsMobileViewport();
       setIsMobile(mobile);
       setVisualKeyboardOffset(getVisualKeyboardOffset());
       if (!mobile) {
+        follow(null);
         setEditorFocused(false);
         setOtherTextareaFocused(false);
         return;
       }
       if (isNoteEditorElement(candidate)) {
         activeEditorRef.current = candidate;
+        follow(candidate);
+        readSelectMode();
         setEditorFocused(true);
         const val = candidate.value ?? '';
         const isTable =
@@ -264,9 +289,10 @@ export function MobileKeyboardBar() {
         activeEditorRef.current = null;
         setEditorFocused(false);
         // Also hide the bottom pill while typing in non-note textareas (e.g. Agents composer)
-        setOtherTextareaFocused(
-          candidate instanceof HTMLTextAreaElement && isAnyTextInputElement(candidate),
-        );
+        const textarea =
+          candidate instanceof HTMLTextAreaElement && isAnyTextInputElement(candidate);
+        follow(textarea ? candidate : null);
+        setOtherTextareaFocused(textarea);
       }
     };
 
@@ -325,14 +351,32 @@ export function MobileKeyboardBar() {
       ) {
         return;
       }
-      activeEditorRef.current = null;
-      setEditorFocused(false);
-      setOtherTextareaFocused(
-        Boolean(
-          currentActive instanceof HTMLTextAreaElement && isAnyTextInputElement(currentActive),
-        ),
-      );
+      evaluateActiveElement(currentActive);
     };
+
+    // A field that leaves the page (undo, another view, a note rewritten from outside) sends no
+    // `focusout` in every engine: each change of the tree is held against the focus itself.
+    const lostField = () => {
+      const field = editedFieldRef.current;
+      if (!field) return false;
+      const active = document.activeElement;
+      return !(field.isConnected && (active === field || barRef.current?.contains(active)));
+    };
+    const followFocus = new MutationObserver(() => {
+      if (!editedFieldRef.current || focusCheck || focusReturn) return;
+      focusCheck = window.requestAnimationFrame(() => {
+        focusCheck = 0;
+        if (!lostField()) return;
+        // A block drawn anew under another id takes the focus back some frames later: the bar
+        // stays for it, and is not drawn anew under the finger.
+        focusReturn = window.setTimeout(() => {
+          focusReturn = 0;
+          if (!lostField()) return;
+          const active = document.activeElement;
+          evaluateActiveElement(barRef.current?.contains(active) ? null : active);
+        }, FOCUS_RETURN_MS);
+      });
+    });
 
     setNativeInsets(readAndroidInsets());
     syncViewport();
@@ -341,6 +385,8 @@ export function MobileKeyboardBar() {
     document.addEventListener('focusin', onFocusIn);
     document.addEventListener('focus', onFocusIn, true);
     document.addEventListener('focusout', onFocusOut);
+    window.addEventListener('brulion:mobile-select-changed', readSelectMode);
+    followFocus.observe(document.body, { childList: true, subtree: true });
 
     const vv = window.visualViewport;
     vv?.addEventListener('resize', syncViewport);
@@ -352,6 +398,10 @@ export function MobileKeyboardBar() {
       document.removeEventListener('focusin', onFocusIn);
       document.removeEventListener('focus', onFocusIn, true);
       document.removeEventListener('focusout', onFocusOut);
+      window.removeEventListener('brulion:mobile-select-changed', readSelectMode);
+      followFocus.disconnect();
+      window.cancelAnimationFrame(focusCheck);
+      window.clearTimeout(focusReturn);
       vv?.removeEventListener('resize', syncViewport);
       vv?.removeEventListener('scroll', syncViewport);
     };
@@ -565,7 +615,9 @@ export function MobileKeyboardBar() {
       activeEditorRef.current = document.activeElement;
       return document.activeElement;
     }
-    return activeEditorRef.current;
+    // A field that has left the page takes nothing any more, also while the bar still waits for
+    // the focus to come back.
+    return activeEditorRef.current?.isConnected ? activeEditorRef.current : null;
   };
 
   const dispatchBlockKey = (init: KeyboardEventInit): boolean => {
@@ -713,8 +765,9 @@ export function MobileKeyboardBar() {
   };
 
   const handleToggleSelectMode = () => {
-    setSelectActive((v) => !v);
-    window.dispatchEvent(new CustomEvent('brulion:toggle-mobile-select'));
+    window.dispatchEvent(
+      new CustomEvent('brulion:set-mobile-select', { detail: { on: !selectActive } }),
+    );
   };
 
   const handleInsertImage = () => {
@@ -748,15 +801,15 @@ export function MobileKeyboardBar() {
 
   const handleOpenAi = () => {
     const field = getActiveField();
-    const start = field?.selectionStart ?? 0;
-    const end = field?.selectionEnd ?? 0;
-    const selected = field && end > start ? field.value.slice(start, end) : field?.value ?? '';
+    if (!field) return;
+    const start = field.selectionStart ?? 0;
+    const end = field.selectionEnd ?? 0;
+    const selected = end > start ? field.value.slice(start, end) : field.value;
     openWritingDialog({
       sourceText: selected,
       scope: end > start ? 'selection' : 'block',
       pageContext: activePage?.title,
       onApplyReplace: (next) => {
-        if (!field) return;
         if (end > start) {
           setNativeFieldValue(field, field.value.slice(0, start) + next + field.value.slice(end));
         } else {
@@ -764,7 +817,6 @@ export function MobileKeyboardBar() {
         }
       },
       onApplyInsertBelow: (next) => {
-        if (!field) return;
         setNativeFieldValue(field, `${field.value}\n${next}`);
       },
     });
@@ -1122,9 +1174,8 @@ export function MobileKeyboardBar() {
             slot="mobileBar"
             pagePath={activePage?.id}
             onInsertText={(snippet) => {
-              if (activeEditorRef.current) {
-                insertAtCaret(activeEditorRef.current, snippet);
-              }
+              const field = getActiveField();
+              if (field) insertAtCaret(field, snippet);
             }}
           />
 
