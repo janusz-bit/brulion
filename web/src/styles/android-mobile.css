@@ -1316,7 +1316,10 @@ input[type='search']::-webkit-search-decoration {
 /* ---- Controls drawn small: the finger's area grows, the control does not --------------------
    A centred, unpainted 44 px square around the control (never smaller than the control itself).
    Where two such squares would meet, the rules below move the controls apart: two targets never
-   share an area (the layout probe fails both ways; docs/TAURI.md "Layout-health probe"). */
+   share an area (the layout probe fails both ways; docs/TAURI.md "Layout-health probe").
+   Placed by `inset`, not by a `translate(-50%)`: WebKit rounds the size that percentage is of to
+   whole pixels, so the area of a control 44.2 px wide lay 0.1 px beside it, and macOS 15 does not
+   find it at the control's own left edge. */
 :root[data-mobile-shell='true']
   :is(
     .pdf-preview-zoom-chip,
@@ -1346,11 +1349,7 @@ input[type='search']::-webkit-search-decoration {
   )::after {
   content: '';
   position: absolute;
-  top: 50%;
-  left: 50%;
-  width: max(100%, var(--brulion-touch-target));
-  height: max(100%, var(--brulion-touch-target));
-  transform: translate(-50%, -50%);
+  inset: min(0px, 50% - var(--brulion-touch-target) / 2);
 }
 
 /* A task's state name has the task's own text under it: its area grows upwards and to the sides,
@@ -1362,11 +1361,8 @@ input[type='search']::-webkit-search-decoration {
 :root[data-mobile-shell='true'] .task-state-badge::after {
   content: '';
   position: absolute;
-  bottom: 0;
-  left: 50%;
-  width: max(100%, var(--brulion-touch-target));
+  inset: auto min(0px, 50% - var(--brulion-touch-target) / 2) 0;
   height: var(--brulion-touch-target);
-  transform: translateX(-50%);
 }
 
 /* The PDF preview's zoom steps and a view's tabs stand side by side: each is as wide as its area. */

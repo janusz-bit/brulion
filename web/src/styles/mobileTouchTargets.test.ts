@@ -3,7 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { collectLayoutHealth, type LayoutFinding } from '@/shell/layoutProbe';
-import { readStylesheet } from '@/test/stylesheets';
+import { listStylesheets, readRawStylesheet, readStylesheet } from '@/test/stylesheets';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 
@@ -294,6 +294,19 @@ describe('Mobile touch-target CSS & layoutProbe floor (>= 44 px)', () => {
     const calBody = matchingBlocks(calendar, '.calendar-event-dialog__body').join(';');
     expect(calBody).toContain('overflow-y: auto');
     expect(calBody).toContain('min-height: 0');
+  });
+
+  it("places a small control's finger area by its edges, never by a translate of itself", () => {
+    // WebKit rounds the box a `translate(-50%)` counts from to whole pixels: around a control
+    // 44.2 px wide the area lay 0.1 px beside it, where macOS 15 did not find it at its left edge.
+    const areas = listStylesheets().flatMap((name) =>
+      [...stripComments(readRawStylesheet(name)).matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+        .filter(([, selector, body]) => /::(?:after|before)/.test(selector!) && body!.includes('--brulion-touch-target'))
+        .map(([, selector, body]) => ({ rule: `${name}: ${selector!.trim().replace(/\s+/g, ' ')}`, body: body! })),
+    );
+    expect(areas.some(({ rule }) => rule.includes('.intro-accent-btn'))).toBe(true);
+    expect(areas.some(({ rule }) => rule.includes('.task-state-badge::after'))).toBe(true);
+    expect(areas.filter(({ body }) => /translate/.test(body)).map(({ rule }) => rule)).toEqual([]);
   });
 
   it('flags controls under 44 px via collectLayoutHealth() when phone touch-target sizing is absent', () => {

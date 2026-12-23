@@ -272,6 +272,36 @@ test('the tracker reports an allow entry nothing matched, on a full run', () => 
   assert.deepEqual(partial.report().staleAllowEntries, []);
 });
 
+test('a target read partly out of view is no finding and is named in the report', async () => {
+  const tracker = createLayoutTracker({ list: list(), platform: 'android', fullRun: false });
+  const health = {
+    findings: [],
+    checks: {
+      targets: {
+        scanned: 9,
+        truncated: false,
+        byArea: [{ objectName: 'x', text: 'Żółw' }],
+        cut: [{ objectName: 'intro-accent-red', text: 'Czerwień | ąćę' }],
+      },
+    },
+  };
+  assert.deepEqual(tracker.read('overlays/intro', health), []);
+  assert.deepEqual(tracker.read('overlays/intro', health), [], 'the same reading again');
+  assert.deepEqual(tracker.read('overlays/other', health, { kinds: ['focus-lost'] }), []);
+  const layout = tracker.report();
+  assert.deepEqual(layout.newFindings, []);
+  assert.deepEqual(layout.unjudgedTargets, [
+    { surface: 'overlays/intro', objectName: 'intro-accent-red', text: 'Czerwień | ąćę' },
+  ]);
+  const report = evaluateCoverage(manifest, {}, { layout });
+  const markdown = renderCoverageReportMarkdown(report);
+  assert.match(markdown, /### Touch targets not judged: read partly out of view \(1\)\n\n- `overlays\/intro`: intro-accent-red\n/);
+  assert.doesNotMatch(
+    renderCoverageReportMarkdown(evaluateCoverage(manifest, {}, { layout: { ...layout, unjudgedTargets: [] } })),
+    /not judged/,
+  );
+});
+
 test('a focus loss is counted once, however many reads carry it; a kinds filter limits a read', () => {
   const tracker = createLayoutTracker({ list: list(), platform: 'desktop', fullRun: false });
   const lost = {

@@ -107,10 +107,10 @@ test('Escape gives the focus back after the start screen', async () => {
   await app.assertNoJsErrors();
 });
 
-/** The window of the app on the display nobody else uses: Xvfb has no window manager, GTK centres it. */
+/** The window of the app on the display nobody else uses. */
 async function windowOnScreen(app, x11) {
-  const { width } = (await app.state()).window;
-  return { x: Math.round((x11.width - width) / 2), y: 0 };
+  const { width, height } = (await app.state()).window;
+  return x11.positionOfWindow(width, height);
 }
 
 test('the preview of a link stays inside the window and leaves when a menu opens', async (t) => {

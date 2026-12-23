@@ -6,6 +6,8 @@
 //  2. 360×800: a long title of an agenda row stays clear of its badge.
 //  3. 844×390: every language of the introduction can be scrolled clear of its footer and chosen.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { after, afterEach, test } from 'node:test';
 import { App, Profile, until, useApp } from './lib/app.mjs';
 
@@ -104,13 +106,17 @@ test('360×800: the title of an agenda row does not run over its badge', async (
     'Spotkanie zespołu o jedenastej',
     'Konstantynopolitańczykowianeczkatysiącletnia',
   ];
-  const wide = await atSize('1200x800', 1200);
-  const today = await wide.today();
-  await wide.writeNote(
-    'Terminy.md',
+  const app = await atSize('360x800', 360);
+  const today = await app.today();
+  // (Not `writeNote`: that waits for the page tree, which a phone's window does not draw.)
+  fs.writeFileSync(
+    path.join(await app.vault(), 'Terminy.md'),
     `# Terminy\n\n${titles.map((title, i) => `- ${title} ⏰ ${today} 1${i}:00`).join('\n')}\n`,
   );
-  const app = await atSize('360x800', 360);
+  await until(async () => {
+    await app.control.call('open', { ref: 'Terminy' });
+    return true;
+  }, 'the watcher indexes the note');
   await app.control.call('navigate', { route: 'calendar' });
   await app.waitFor({ text: 'Agenda', exact: true });
   await app.click({ text: 'Agenda', exact: true });

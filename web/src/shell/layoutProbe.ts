@@ -12,7 +12,8 @@
  *                    transparent ancestors; what cannot be resolved is counted, never passed);
  *  - `target-size` — an interactive target under the touch-target size at phone width
  *                    (`data-mobile-shell="true"`): the box it is drawn in, or else the area a hit
- *                    test finds it on; a control under an open window is not judged;
+ *                    test finds it on; a control under an open window is not judged, and one whose
+ *                    area a scroll brings into view is judged there (`checks.targets.cut`);
  *  - `focus-lost`  — the focus did not come back when an overlay closed (`focusReturnTracker.ts`);
  *  - `hover-only`  — a control a stylesheet shows on `:hover` alone, on a screen without hover;
  *  - `placeholder` — visible text that still holds a `{placeholder}`.
@@ -61,6 +62,7 @@ import {
   targetTooSmall,
   type Rgba,
 } from './layoutMetrics';
+import { clipsAround, cutTo, meetsAt, type Area, type Clip } from './scrollReach';
 
 export { focusFindingsSince, startFocusTracking };
 
@@ -139,7 +141,7 @@ export interface LayoutHealth {
       unmeasuredReasons: Record<string, number>;
       truncated: boolean;
     };
-    targets: { scanned: number; truncated: boolean } | { skipped: string };
+    targets: TargetsCheck | { skipped: string };
     hoverOnly:
       | { mode: 'touch-device' | 'phone-shell'; rules: number; scanned: number; unreadableSheets: number }
       | { skipped: string };
@@ -147,6 +149,24 @@ export interface LayoutHealth {
     focusReturn: FocusTrackingStats;
   };
   probeMs: number;
+}
+
+/** What the target check measured; the names are the findings' own (`objectName`, `text`). */
+export interface TargetsCheck {
+  scanned: number;
+  truncated: boolean;
+  /** Controls drawn under the target size that pass: a hit test finds them on an area of that size. */
+  byArea: TargetName[];
+  /**
+   * Controls drawn under the target size that were not judged: a part of their area is past the edge
+   * of a scrolling area or under a bar over it, and a scroll brings it into view. Read again there.
+   */
+  cut: TargetName[];
+}
+
+export interface TargetName {
+  objectName: string;
+  text: string;
 }
 
 // ---- Helpers -------------------------------------------------------------------------------------
@@ -581,13 +601,6 @@ function targetElement(el: Element): Element {
   return el;
 }
 
-interface Area {
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-}
-
 /** The box, widened around its middle to at least `px` in each direction. */
 function claimedArea(box: DOMRect, px: number): Area {
   const x = box.left + box.width / 2;
@@ -632,8 +645,17 @@ interface TouchTarget {
   small: boolean;
   /** An open window lies over it (`isUnderOverlay`). */
   covered?: boolean;
-  /** The areas of at least the target size a hit test finds it on (`ownedAreas`). */
-  owned?: Area[];
+  /** How a hit test finds it on an area of the target size (`fingerAreas`). */
+  areas?: FingerAreas;
+  /** What cuts it off (`clipsOf`). */
+  clips?: Clip[];
+}
+
+interface FingerAreas {
+  /** The areas that are its own. */
+  owned: Area[];
+  /** Those of which a part is hidden, as much as is in view being its own (`scrollReach.ts`). */
+  cut: Area[];
 }
 
 function contains(rect: DOMRect, x: number, y: number): boolean {
@@ -710,43 +732,56 @@ function pointsAlong(from: number, to: number, px: number): number[] {
   ];
 }
 
+function clipsOf(item: TouchTarget): Clip[] {
+  item.clips ??= clipsAround(item.target);
+  return item.clips;
+}
+
 /**
  * The areas a control drawn under `px` is found on by a hit test (its padding or `::after`): the
  * one centred on it, and the one grown upwards only from its bottom edge (a control at the bottom
  * of its line, with text under it).
  */
-function ownedAreas(item: TouchTarget, px: number): Area[] {
-  if (item.owned !== undefined) {
-    return item.owned;
+function fingerAreas(item: TouchTarget, px: number): FingerAreas {
+  if (item.areas !== undefined) {
+    return item.areas;
   }
   const centred = claimedArea(item.box, px);
   const areas = [centred];
   if (item.box.height < px) {
     areas.push({ ...centred, top: item.box.bottom - px, bottom: item.box.bottom });
   }
-  item.owned = areas.filter((area) => {
+  item.areas = { owned: [], cut: [] };
+  for (const area of areas) {
+    const columns = pointsAlong(area.left, area.right, px);
     const rows = pointsAlong(area.top, area.bottom, px);
-    return pointsAlong(area.left, area.right, px).every((column) =>
-      rows.every((row) => {
-        const hit = document.elementFromPoint(column, row);
-        return hit !== null && item.target.contains(hit);
-      }),
+    const met = meetsAt(
+      item.target,
+      clipsOf(item),
+      columns.flatMap((x) => rows.map((y) => ({ x, y }))),
     );
-  });
-  return item.owned;
+    if (met !== 'no') {
+      item.areas[met === 'whole' ? 'owned' : 'cut'].push(area);
+    }
+  }
+  return item.areas;
 }
 
-/** The area a control takes: its box, or around it what it needs and (if it has it) owns. */
+/**
+ * The area a control takes: its box, or around it what it needs and (if it has it) owns, without
+ * what the edge of a scrolling area cuts off.
+ */
 function areaOf(item: TouchTarget, px: number): Area {
   if (!item.small) {
-    return item.box;
+    return cutTo(clipsOf(item), item.box);
   }
-  return ownedAreas(item, px)[0] ?? claimedArea(item.box, px);
+  const { owned, cut } = fingerAreas(item, px);
+  return cutTo(clipsOf(item), owned[0] ?? cut[0] ?? claimedArea(item.box, px));
 }
 
 /**
  * Whether a control drawn under `px` still gives a finger that much: it owns such an area
- * (`ownedAreas`) into which no other control's area reaches — two targets never share one.
+ * (`fingerAreas`) into which no other control's area reaches — two targets never share one.
  */
 function hasHitArea(
   item: TouchTarget,
@@ -754,7 +789,7 @@ function hasHitArea(
   all: readonly TouchTarget[],
   overlays: readonly Element[],
 ): boolean {
-  return ownedAreas(item, px).some((area) =>
+  return fingerAreas(item, px).owned.some((area) =>
     all.every((other) => {
       if (item.target.contains(other.target) || other.target.contains(item.target)) {
         return true;
@@ -777,7 +812,7 @@ function hasHitArea(
   );
 }
 
-function checkTargets(ctx: Context, budgetMs: number): { scanned: number; truncated: boolean } {
+function checkTargets(ctx: Context, budgetMs: number): TargetsCheck {
   const startedAt = now();
   const { px } = touchTargetPx();
   const visuallyHidden = new Map<Element, boolean>();
@@ -798,23 +833,33 @@ function checkTargets(ctx: Context, budgetMs: number): { scanned: number; trunca
     });
   const hitTests = hasLayout() && typeof document.elementFromPoint === 'function';
   const overlays = hitTests ? Array.from(document.querySelectorAll(POPUPS)).filter(isShown) : [];
-  const result = { scanned: 0, truncated: false };
+  const result: TargetsCheck = { scanned: 0, truncated: false, byArea: [], cut: [] };
+  const name = ({ el }: TouchTarget): TargetName => ({ objectName: locatorOf(el), text: textFor(el) });
   for (const item of controls) {
     if (result.scanned % 25 === 0 && now() - startedAt > budgetMs) {
       result.truncated = true;
       break;
     }
     result.scanned += 1;
-    if (
-      item.small &&
-      !(hitTests && (isUnderOverlay(item, overlays) || hasHitArea(item, px, controls, overlays)))
-    ) {
-      addFinding(ctx, 'target-size', item.el, {
-        width: round(item.size.width, 1),
-        height: round(item.size.height, 1),
-        min: px,
-      });
+    if (!item.small || (hitTests && isUnderOverlay(item, overlays))) {
+      continue;
     }
+    if (hitTests && hasHitArea(item, px, controls, overlays)) {
+      result.byArea.push(name(item));
+      continue;
+    }
+    if (hitTests) {
+      const { owned, cut } = fingerAreas(item, px);
+      if (owned.length === 0 && cut.length > 0) {
+        result.cut.push(name(item));
+        continue;
+      }
+    }
+    addFinding(ctx, 'target-size', item.el, {
+      width: round(item.size.width, 1),
+      height: round(item.size.height, 1),
+      min: px,
+    });
   }
   return result;
 }
