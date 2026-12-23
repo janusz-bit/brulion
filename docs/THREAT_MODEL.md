@@ -26,7 +26,7 @@ The following components are trusted to enforce Brulion's security boundaries:
 
 ### Audited `unsafe` Boundaries
 
-Outside third-party dependencies, `unsafe` exists in only **two** places in the entire repository:
+Outside third-party dependencies (among them the patched copy of wry in `src-tauri/vendor/wry`, `docs/ANDROID.md` "The copy of wry") and the test of its queue (`src-tauri/tests/wry_main_queue.rs`), `unsafe` exists in only **two** places in the entire repository:
 
 1. **Tauri host OS/FFI boundaries (4 files, 10 `unsafe` blocks and 3 `unsafe fn`s, every block annotated with `SAFETY:`):**
    * `src-tauri/src/main.rs` — pins `LC_NUMERIC=C` once at process start before GTK3 or any worker threads spawn so non-English comma-decimal locales (`pl_PL.UTF-8`) do not break Luau's `strtod` numeric lexer.

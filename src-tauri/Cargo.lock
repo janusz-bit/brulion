@@ -462,9 +462,11 @@ dependencies = [
  "brulion-webhook",
  "brulion-webpicture",
  "brulion-writing",
+ "crossbeam-channel",
  "futures-lite",
  "gtk",
  "jiff 1.1.0",
+ "libc",
  "libloading",
  "log",
  "notify",
@@ -7629,8 +7631,6 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 [[package]]
 name = "wry"
 version = "0.57.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2c7bdc0b007462dd8a6cdb598e131e6899efa7eec16afdab4ee94b33f344c705"
 dependencies = [
  "base64 0.23.1",
  "block2",

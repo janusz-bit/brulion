@@ -13,6 +13,8 @@
 //   BRULION_E2E_APK      APK to install first (default: drive the installed app)
 //   BRULION_E2E_OUT      screenshots and logs (default: dist-android-e2e/)
 //   BRULION_E2E_PORT     local port for the forwarded DevTools socket (default: random 9300–9799)
+//   BRULION_E2E_WINDOW_CHANGES  how often the window is made anew by the loop that does nothing
+//                        else (default: 40; the nightly run: 500)
 
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -970,6 +972,60 @@ e2e('the page goes on through a change of font and display size, and works in a 
     // The sweep below counts the journal's blocks.
     await app.rpc('page.write', { pageId: journalBefore.id, content: journalBefore.content });
     await app.rpc('theme.setAppearance', { themeMode, dark: themeMode === 'dark' });
+  }
+});
+
+e2e('a window made anew again and again while the page keeps asking never hangs the app', async (t) => {
+  // wry hands the answers to the page's calls to Android's main thread, and making or ending a
+  // window hands over more, from the main thread itself: with wry's own queue of eight messages it
+  // could wait for itself for good (docs/ANDROID.md "The copy of wry"). MainActivity takes a change
+  // of the font and the display size in by itself; after a change of the weight of all text
+  // (Android's "Bold text") Android makes the window anew.
+  const pairs = Math.ceil(Number(process.env.BRULION_E2E_WINDOW_CHANGES || 40) / 2);
+  assert.ok(pairs > 0, 'BRULION_E2E_WINDOW_CHANGES is a number of changes');
+  const weights = [100, 200, 300];
+  const weigh = (n) => `settings put secure font_weight_adjustment ${weights[n % weights.length]}`;
+  /** Leaves twelve questions in the air until the page goes. */
+  const keepAsking = () =>
+    app.evaluate(() => {
+      window.__brulionOldWindow = true;
+      const ask = () => {
+        const again = () => setTimeout(ask, 0);
+        window.__TAURI_INTERNALS__.invoke('rpc', { method: 'app.bootstrap', params: {} }).then(again, again);
+      };
+      for (let i = 0; i < 12; i += 1) ask();
+    });
+
+  await app.launch();
+  await app.waitForSelector(tid('journal-day-today'));
+  const pid = app.pid;
+  const started = Date.now();
+  let slowest = 0;
+  try {
+    for (let pair = 0; pair < pairs; pair += 1) {
+      await keepAsking();
+      const changed = Date.now();
+      // The second change meets the window the first one is making.
+      await adb.shell(`${weigh(2 * pair)}; sleep 0.${pair % 5}; ${weigh(2 * pair + 1)}`);
+      await app.waitFor(
+        async () =>
+          !window.__brulionOldWindow &&
+          !!window.__TAURI_INTERNALS__ &&
+          !!(await window.__TAURI_INTERNALS__.invoke('rpc', { method: 'app.bootstrap', params: {} })),
+        { timeoutMs: 45_000, message: `an answer in the new window after ${2 * (pair + 1)} changes` },
+      );
+      slowest = Math.max(slowest, Date.now() - changed);
+    }
+    assert.equal(await adb.pidOf(), pid, 'the app went on in the same process');
+    await app.waitForSelector(tid('journal-day-today'), { timeoutMs: 30_000 });
+    t.diagnostic(
+      `${2 * pairs} changes in ${Math.round((Date.now() - started) / 1000)} s; the slowest answer after ${slowest} ms`,
+    );
+  } finally {
+    await app.forceStop();
+    await adb.shell('settings delete secure font_weight_adjustment');
+    await app.launch();
+    await app.waitForSelector(tid('journal-day-today'), { timeoutMs: 60_000 });
   }
 });
 
