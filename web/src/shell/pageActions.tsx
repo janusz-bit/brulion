@@ -4,6 +4,7 @@ import type { MenuItemEntry } from '@/components';
 import type { TranslationKey } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
 import { useAppStore } from '@/store/appStore';
+import { readCurrentViewport } from './useViewport';
 
 type Translate = (key: TranslationKey, params?: Record<string, string | number>) => string;
 
@@ -55,6 +56,14 @@ export function copyPageLink(
 }
 
 /**
+ * Whether the window has a split view and a side panel beside the view: `AppShell` draws both only
+ * in a wide window outside focus mode, so nothing offers them elsewhere.
+ */
+export function hasSidePanes(): boolean {
+  return readCurrentViewport().mode === 'desktop' && !useAppStore.getState().focusMode;
+}
+
+/**
  * The actions a page already has wherever it is listed: open it (at a line of a search hit),
  * Shift-click's side panel, Alt-click's split pane and the page tree's "Copy link". Used by
  * the context menus of a search result and of a `[[wiki link]]`.
@@ -65,14 +74,7 @@ export function pageOpenEntries(
   deps: PageActionDeps,
 ): MenuItemEntry[] {
   const { t } = deps;
-  return [
-    {
-      id: 'open',
-      label: t('ctxOpen'),
-      icon: <FileText size={15} />,
-      run: () =>
-        void deps.openPage(page.id, options.line !== undefined ? { line: options.line } : undefined),
-    },
+  const beside: MenuItemEntry[] = [
     {
       id: 'side-panel',
       label: t('layoutSetMoreSidePanel'),
@@ -85,6 +87,16 @@ export function pageOpenEntries(
       icon: <Columns2 size={15} />,
       run: () => void deps.openInSplitPane(page.id),
     },
+  ];
+  return [
+    {
+      id: 'open',
+      label: t('ctxOpen'),
+      icon: <FileText size={15} />,
+      run: () =>
+        void deps.openPage(page.id, options.line !== undefined ? { line: options.line } : undefined),
+    },
+    ...(hasSidePanes() ? beside : []),
     {
       id: 'copy-link',
       label: t('treeCtxCopyLink'),

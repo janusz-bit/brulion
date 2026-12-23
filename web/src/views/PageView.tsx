@@ -147,6 +147,7 @@ import { SlidesModal } from '@/shell/SlidesModal';
 import { useTypedField, type Typed } from '@/shell/typedField';
 import { countFullDocumentWords } from '@/shell/StatusBar';
 import { TableEditorModal } from '@/shell/TableEditorModal';
+import { useViewport } from '@/shell/useViewport';
 import {
   applySelectionFormat,
   SelectionToolbar,
@@ -1196,6 +1197,8 @@ export function PageView({
 
   // Wave 9 popovers: Split View note picker & Icon/Cover picker
   const [splitPickerOpen, setSplitPickerOpen] = useState(false);
+  // The split view is a wide window's (`AppShell` draws it there only).
+  const splitViewShown = useViewport().mode === 'desktop' && !focusMode;
   const [iconCoverPickerOpen, setIconCoverPickerOpen] = useState(false);
   const [coverPickerTab, setCoverPickerTab] = useState<'gradients' | 'vault'>('gradients');
   const [coverVaultSearch, setCoverVaultSearch] = useState('');
@@ -3845,7 +3848,7 @@ export function PageView({
                           </div>
                         ) : null}
                       </div>
-                      {!isStandaloneWindow ? (
+                      {!isStandaloneWindow && splitViewShown ? (
                         <Button
                           variant="icon"
                           aria-label={t('splitViewButton')}
@@ -4334,7 +4337,7 @@ export function PageView({
           </div>
         ) : null}
 
-        {splitPickerOpen && !isSplitPane ? (
+        {splitPickerOpen && !isSplitPane && splitViewShown ? (
           <div
             ref={splitPickerRef}
             className="split-view-picker"
