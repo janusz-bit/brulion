@@ -323,7 +323,11 @@ pub struct AppBackend {
     pending_events: Vec<ShellEvent>,
     own_write_echoes: Vec<OwnWriteEcho>,
     external_refreshes: ExternalRefreshCounts,
+    tell_windows: Option<TellWindows>,
 }
+
+/// Sends an event to the windows at once.
+pub type TellWindows = Box<dyn Fn(ShellEvent) + Send>;
 
 /// How the watcher's batches of other programs' changes were followed (see
 /// [`AppBackend::on_watcher_events`]).
@@ -633,6 +637,7 @@ impl AppBackend {
             pending_events: Vec::new(),
             own_write_echoes: Vec::new(),
             external_refreshes: ExternalRefreshCounts::default(),
+            tell_windows: None,
         };
         timeline.mark("default-notebook");
         if should_persist_state {
@@ -1026,11 +1031,23 @@ impl AppBackend {
 
     /// Dispatches a single typed JSON-RPC request via [`AppShell::handle_rpc`].
     ///
-    /// Emitted [`ShellEvent`]s remain queued and can be retrieved with [`Self::drain_events`].
+    /// Emitted [`ShellEvent`]s remain queued and can be retrieved with [`Self::drain_events`],
+    /// except that encrypted notes were locked: any request may find their time over, the windows
+    /// still show them, and what is typed there can be saved for a few seconds only.
     pub fn dispatch(&mut self, method: &str, params: Value) -> Result<Value, RpcError> {
         let outcome = self.dispatch_with_effects(method, params);
-        self.pending_events.extend(outcome.events);
+        for event in outcome.events {
+            match &self.tell_windows {
+                Some(tell) if matches!(event, ShellEvent::EncryptionLocked { .. }) => tell(event),
+                _ => self.pending_events.push(event),
+            }
+        }
         outcome.result
+    }
+
+    /// Whom [`Self::dispatch`] tells at once that encrypted notes were locked.
+    pub fn set_tell_windows(&mut self, tell: TellWindows) {
+        self.tell_windows = Some(tell);
     }
 
     /// Dispatches one JSON-RPC request and returns its result, all drained [`ShellEvent`]s, and
@@ -2202,6 +2219,52 @@ mod tests {
             timeline
                 .summary("startup: backend")
                 .starts_with("startup: backend: legacy-import ")
+        );
+    }
+
+    /// A request of the background thread, the remote control or an agent may be the one that
+    /// locks the notes. The windows hear of it then, not with their own next request.
+    #[test]
+    fn the_windows_hear_at_once_that_encrypted_notes_were_locked() {
+        use std::sync::Arc;
+
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join("Sejf.md"), "- Zażółć gęślą jaźń\n").unwrap();
+        let mut backend = AppBackend::new();
+        backend
+            .dispatch(
+                "vault.open",
+                json!({ "path": tmp.path().to_string_lossy() }),
+            )
+            .unwrap();
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let tell = Arc::clone(&told);
+        backend.set_tell_windows(Box::new(move |event| tell.lock().unwrap().push(event)));
+        backend.drain_events();
+
+        backend
+            .dispatch(
+                "encryption.encryptNote",
+                json!({ "pageId": "Sejf.md", "password": "Źdźbło trawy" }),
+            )
+            .unwrap();
+        assert!(told.lock().unwrap().is_empty(), "the rest waits as before");
+        assert!(!backend.drain_events().is_empty());
+
+        backend.dispatch("encryption.lockNote", json!({})).unwrap();
+        assert!(matches!(
+            told.lock().unwrap().as_slice(),
+            [ShellEvent::EncryptionLocked {
+                page_id: None,
+                time_over: false
+            }]
+        ));
+        let queued = backend.drain_events();
+        assert!(
+            !queued
+                .iter()
+                .any(|e| matches!(e, ShellEvent::EncryptionLocked { .. })),
+            "told once: {queued:?}"
         );
     }
 

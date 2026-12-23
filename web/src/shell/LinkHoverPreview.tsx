@@ -7,6 +7,7 @@ import { useI18n } from '@/i18n/useI18n';
 import type { PageDetail, TreeListResult } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { useLatestWins } from '@/utils/latestWins';
+import { useEncryptedTextOnScreen } from './encryptedTextOnScreen';
 import { NON_NOTE_FILE_RE, resolvePageByWikilink, wikiLinkPagePart } from './fuzzy';
 import { hasOpenPopup, onOverlayOpen } from './overlayStack';
 
@@ -16,6 +17,8 @@ export interface LinkPreviewData {
   tags: string[];
   backlinksCount: number;
   lines: string[];
+  /** An encrypted note: its text is shown while it is open, and never kept. */
+  encrypted: boolean;
 }
 
 interface CachedPreviewEntry {
@@ -104,6 +107,8 @@ export function LinkHoverPreview({
   const anchorRef = useRef<HTMLSpanElement | null>(null);
   const previewRef = useRef<HTMLSpanElement | null>(null);
   const stopWatchingRef = useRef<(() => void) | null>(null);
+  const encryptionLockRevision = useAppStore((s) => s.encryptionLockRevision);
+  const lockRevisionRef = useRef(encryptionLockRevision);
   const previews = useLatestWins();
 
   const clearTimers = useCallback(() => {
@@ -122,6 +127,8 @@ export function LinkHoverPreview({
     stopWatchingRef.current = null;
   }, []);
 
+  useEncryptedTextOnScreen(open && preview?.encrypted && preview.lines.length > 0 ? [preview.pageId] : []);
+
   const closeImmediately = useCallback(() => {
     previews.invalidate();
     clearTimers();
@@ -129,6 +136,15 @@ export function LinkHoverPreview({
     setOpen(false);
     setLoading(false);
   }, [clearTimers, previews, stopWatching]);
+
+  // Encrypted notes were locked: neither the preview of one nor one on its way is shown.
+  useEffect(() => {
+    if (encryptionLockRevision === lockRevisionRef.current) return;
+    lockRevisionRef.current = encryptionLockRevision;
+    if (preview !== null && !preview.encrypted) return;
+    closeImmediately();
+    setPreview(null);
+  }, [encryptionLockRevision, preview, closeImmediately]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -193,8 +209,9 @@ export function LinkHoverPreview({
         tags: page.tags,
         backlinksCount: backlinks.linked.length,
         lines: extractPreviewLines(page),
+        encrypted: Boolean(page.encrypted),
       };
-      previewCache.set(cacheKey, { data, fetchedAt: Date.now() });
+      if (!data.encrypted) previewCache.set(cacheKey, { data, fetchedAt: Date.now() });
       if (mountedRef.current && ticket.isCurrent()) {
         setPreview(data);
         setLoading(false);

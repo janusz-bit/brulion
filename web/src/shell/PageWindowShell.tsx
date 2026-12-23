@@ -9,6 +9,7 @@ import { ViewErrorBoundary } from './ErrorBoundary';
 import { LockScreenOverlay } from './LockScreenOverlay';
 import { OverlayErrorBoundary } from './OverlayErrorBoundary';
 import { WritingDialog } from './WritingDialog';
+import { useEncryptedNotesLock } from './useEncryptedNotesLock';
 
 export interface PageWindowShellProps {
   initialPageId: string;
@@ -53,6 +54,8 @@ export function PageWindowShell({ initialPageId }: PageWindowShellProps) {
 
   const currentPageId = history[historyIdx] ?? initialPageId;
 
+  useEncryptedNotesLock();
+
   useEffect(() => {
     if (!ready || !client || !currentPageId) return;
     let cancelled = false;
@@ -66,7 +69,9 @@ export function PageWindowShell({ initialPageId }: PageWindowShellProps) {
           if (pendingNavIdRef.current === currentPageId) {
             pendingNavIdRef.current = null;
           }
-          setPage(loaded);
+          // The store's page is the newer one: a note may have been locked since this was read.
+          const { activePage: shown } = useAppStore.getState();
+          setPage(shown?.id === currentPageId ? shown : loaded);
           setLoading(false);
         }
       })

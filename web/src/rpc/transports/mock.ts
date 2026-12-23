@@ -1363,7 +1363,7 @@ export function mockAppSettings(overrides: Partial<AppSettingsSnapshot> = {}): A
     biometricUnlock: false,
     screenSecurity: 'off',
     backgroundLockMinutes: 0,
-    encryptionKeyTimeoutMinutes: 15,
+    encryptionKeyTimeoutMinutes: 5,
     androidShareTargetMode: 'journal',
     androidShareImmediate: false,
     androidBackgroundCheckEnabled: true,
@@ -3708,10 +3708,16 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     return found;
   };
 
-  const clearMockSessionSecrets = () => {
+  const holdsSecrets = () =>
+    sessionKeyring.size > 0 || unlockedNotes.size > 0 || revealedFragments.size > 0;
+
+  /** Every encrypted note locks; the windows are told when one was open. */
+  const lockEveryNote = () => {
+    const held = holdsSecrets();
     unlockedNotes.clear();
     sessionKeyring.clear();
     revealedFragments.clear();
+    if (held) emit({ type: 'encryption.locked' });
   };
 
   const buildLockStatus = (): LockStatus => {
@@ -3731,6 +3737,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       failedAttempts,
       ...(lockHint ? { hint: lockHint } : {}),
       keyringCount: sessionKeyring.size,
+      encryptedNotesOpen: holdsSecrets(),
     };
   };
 
@@ -5117,6 +5124,9 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         // A day without a note is written by this, its first change.
         const { unwritten: wasUnwritten, ...page } = getPageOrUnwrittenDay(p.pageId);
         const enc = encryptedNotes.get(page.id);
+        if (enc && !unlockedNotes.has(page.id)) {
+          throw new RpcCallError('Encrypted note must be unlocked before editing', 'note_locked');
+        }
         if (p.baseContent !== undefined) {
           const current = enc ? enc.plaintext : page.content;
           if (!sameNoteText(p.baseContent, current)) {
@@ -5128,9 +5138,6 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           }
         }
         if (enc) {
-          if (!unlockedNotes.has(page.id)) {
-            throw new Error('Encrypted note must be unlocked before editing');
-          }
           enc.plaintext = p.content;
           const updatedBlocks = recomputeBlockMeta(markdownToBlocks(page.id, p.content));
           const updated: PageDetail = {
@@ -7508,7 +7515,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       case 'lock.lock': {
         replaceUndo = null;
         isLocked = true;
-        clearMockSessionSecrets();
+        lockEveryNote();
         return reply<'lock.lock'>({ locked: true });
       }
 
@@ -7641,7 +7648,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           if (inBackground && mockPassphrase !== null && lockOnBackground) {
             inBackground = false;
             isLocked = true;
-            clearMockSessionSecrets();
+            lockEveryNote();
           } else {
             inBackground = false;
             lastActivityMs = now;
@@ -7654,7 +7661,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             now - lastActivityMs >= autoLockMinutes * 60_000
           ) {
             isLocked = true;
-            clearMockSessionSecrets();
+            lockEveryNote();
           }
         }
         return reply<'lock.activity'>(buildLockStatus());
@@ -7749,8 +7756,9 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             }
           }
         } else {
-          clearMockSessionSecrets();
+          lockEveryNote();
         }
+        if (target) emit({ type: 'encryption.locked', pageId: target });
         return reply<'encryption.lockNote'>({ ok: true, keyringCount: sessionKeyring.size });
       }
 

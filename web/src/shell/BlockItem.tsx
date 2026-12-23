@@ -338,7 +338,7 @@ export interface BlockItemProps {
   onRunExtensionCommand?: (extensionId: string, commandId: string) => void | Promise<void>;
   vimModeEnabled?: boolean;
   vimMode?: string;
-  onVimFeed?: (params: VimFeedParams) => Promise<VimFeedResult | null>;
+  onVimFeed?: (params: Omit<VimFeedParams, 'pageId'>) => Promise<VimFeedResult | null>;
   onCrossBlockVimKey?: (
     blockId: string,
     event: KeyboardEvent<HTMLTextAreaElement>,
@@ -878,8 +878,11 @@ export function BlockItem({
   const editorWrapRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const skipBlurCommitRef = useRef(false);
-  /** A block paste is on its way to the shell: the field is read-only until the answer. */
-  const pastingRef = useRef(false);
+  /**
+   * A block paste is on its way to the shell: the field is read-only until the answer. Resolves
+   * once the draft holds only what the answer left unsaved.
+   */
+  const pastingRef = useRef<Promise<void> | null>(null);
   const [pasting, setPasting] = useState(false);
   const pendingProgrammaticSelectionRef = useRef<{
     expectedDraft: string;
@@ -1020,21 +1023,29 @@ export function BlockItem({
     if (typeof window === 'undefined') return;
     // The save an earlier request started: a second one waits for it, and sends nothing twice.
     let saving: { text: string; done: Promise<void> } | null = null;
-    const handleFlushOnQuit = (event: Event) => {
+    const saveTyped = (): Promise<void> | undefined => {
       const typed = splitCompBaseRef.current ?? draftRef.current;
       // (A draft equal to its base holds nothing typed.)
       if (typed !== baseRef.current && saving?.text !== typed) {
         const done = saveDraft(typed);
-        if (!done) return;
+        if (!done) return undefined;
         const settled = () => {
           if (saving?.done === done) saving = null;
         };
         done.then(settled, settled);
         saving = { text: typed, done };
       }
-      if (!saving) return;
+      return saving?.done;
+    };
+    const handleFlushOnQuit = (event: Event) => {
+      // A paste on its way saves the draft with it: only what it leaves is saved after it.
+      // (Settled, not failed: `saveDraft` told of a failure.)
+      const done = pastingRef.current
+        ? pastingRef.current.then(() => Promise.allSettled([saveTyped()]))
+        : saveTyped();
+      if (!done) return;
       const detail = (event as CustomEvent<{ promises?: Promise<unknown>[] }>).detail;
-      detail?.promises?.push(saving.done);
+      detail?.promises?.push(done);
     };
     window.addEventListener('brulion:flush-active-edit', handleFlushOnQuit);
     return () => {
@@ -1047,10 +1058,15 @@ export function BlockItem({
   useEffect(() => {
     const blockId = block.id;
     return () => {
-      const typed = splitCompBaseRef.current ?? draftRef.current;
-      if (typed !== baseRef.current) {
-        onDraftOrphanedRef.current?.(blockId, typed, baseRef.current);
-      }
+      const handOver = () => {
+        const typed = splitCompBaseRef.current ?? draftRef.current;
+        if (typed !== baseRef.current) {
+          onDraftOrphanedRef.current?.(blockId, typed, baseRef.current);
+        }
+      };
+      // (A paste on its way has the draft: what it leaves is handed over after its answer.)
+      if (pastingRef.current) void pastingRef.current.then(handOver);
+      else handOver();
       onDraftBaseRef.current?.(blockId, null);
       onLiveDraftChangeRef.current?.(blockId, null);
     };
@@ -1758,33 +1774,45 @@ export function BlockItem({
    * draft without what the paste replaces). The block is saved with the paste, in one step: a
    * blur meanwhile saves nothing over it. Until the answer is there (some milliseconds) the field
    * is read-only and takes no keys: a key typed then is lost, never put where the answer will
-   * write. Resolves to whether the paste was saved.
+   * write. When it was not saved, `keepPlain` puts its text into the draft.
    */
   const pasteBlocks = async (
     rest: string,
     at: number,
     markdown: string,
     plain = false,
-  ): Promise<boolean> => {
-    if (!onPasteMarkdown || pastingRef.current) return false;
+    keepPlain?: () => void,
+  ): Promise<void> => {
+    if (!onPasteMarkdown || pastingRef.current) {
+      keepPlain?.();
+      return;
+    }
     skipBlurCommitRef.current = true;
-    pastingRef.current = true;
+    let settle = () => {};
+    pastingRef.current = new Promise((resolve) => {
+      settle = resolve;
+    });
     setPasting(true);
+    let isSaved = false;
     try {
       const saved = await onPasteMarkdown(block.id, rest, at, at, markdown, plain);
-      if (saved === null) return false;
+      if (saved === null) return;
+      isSaved = true;
       baseRef.current = saved;
+      // (Here too for an editor that is gone: nothing draws the new draft any more.)
+      draftRef.current = saved;
       lastCommittedRef.current = saved;
       onDraftBaseRef.current?.(block.id, saved);
       flushSync(() => {
         setDraft(saved);
       });
-      return true;
     } finally {
       // Writable again in every case, errors included.
       skipBlurCommitRef.current = false;
-      pastingRef.current = false;
+      pastingRef.current = null;
       setPasting(false);
+      if (!isSaved) keepPlain?.();
+      settle();
     }
   };
 
@@ -1812,8 +1840,7 @@ export function BlockItem({
     const start = el.selectionStart ?? current.length;
     const end = Math.max(start, el.selectionEnd ?? start);
     const rest = `${current.slice(0, start)}${current.slice(end)}`;
-    void pasteBlocks(rest, start, markdown, true).then((saved) => {
-      if (saved) return;
+    void pasteBlocks(rest, start, markdown, true, () => {
       const caretAfter = start + markdown.length;
       commitProgrammaticDraft(`${rest.slice(0, start)}${markdown}${rest.slice(start)}`, caretAfter, caretAfter, {
         focus: true,

@@ -16,10 +16,11 @@ import {
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Badge, Button, Kbd, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type {
-  AgentDrawingPreview,
-  AgentProposedChange,
-  AgentQuestionCard,
+import {
+  normalizeRpcError,
+  type AgentDrawingPreview,
+  type AgentProposedChange,
+  type AgentQuestionCard,
 } from '@/rpc';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { useAppStore, type ActiveAiToolStep } from '@/store/appStore';
@@ -884,6 +885,7 @@ export function ChatDrawingPreview({
   onSaveToNote?: (drawing: AgentDrawingPreview) => Promise<string | null> | void;
 }) {
   const { t } = useI18n();
+  const pushToast = useAppStore((s) => s.pushToast);
   const [expanded, setExpanded] = useState(false);
   const [savedPage, setSavedPage] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -919,6 +921,12 @@ export function ChatDrawingPreview({
     try {
       const target = await onSaveToNote(drawing);
       if (target) setSavedPage(target);
+    } catch (err) {
+      pushToast({
+        id: `drawing-save-failed-${Date.now()}`,
+        message: normalizeRpcError(err).message,
+        tone: 'danger',
+      });
     } finally {
       setSaving(false);
     }

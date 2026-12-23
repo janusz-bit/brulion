@@ -9,7 +9,8 @@
 //!   `VaultFs` (working identically on desktop, Android, and browser WASM).
 //! * Unlocked `.mdenc` note keys/plaintexts and revealed inline fragments live strictly in wiped
 //!   session memory (`Keyring`, `SecureBytes`, `Plaintext`) and are cleared automatically on
-//!   `lock.lock`, vault switch/close, `encryption.lockNote`, or keyring inactivity expiry.
+//!   `lock.lock`, vault switch/close, `encryption.lockNote`, or when they were not used for the
+//!   time set ([`SecurityState::expire_secrets`]).
 
 use std::collections::HashMap;
 use std::fmt;
@@ -37,6 +38,13 @@ const MIN_LOCK_SECRET_CHARS: usize = 4;
 const MAX_LOCK_SECRET_CHARS: usize = 256;
 const MAX_IDLE_TIMEOUT_MINUTES: u32 = 24 * 60;
 const KEYRING_CANDIDATE_LIMIT: usize = 2;
+/// How long encrypted notes stay open without being used, until the settings say otherwise, and
+/// with "Every time", which remembers no password but cannot lock a note while it is read.
+const DEFAULT_SECRETS_TIMEOUT_MS: i64 = 5 * 60_000;
+/// How long after the time was over a note still takes a save of what was typed into it before.
+const SAVE_AFTER_LOCK_MS: i64 = 10_000;
+/// The keyring's own timeout: none. [`SecurityState::expire_secrets`] alone decides.
+const KEYRING_KEEPS: i64 = i64::MAX / 4;
 
 /// Persisted App Lock state inside `<device state>/applock.json`.
 /// Holds ONLY the salted PBKDF2-SHA512 hash, policy flags, optional user hint, and failure
@@ -83,6 +91,46 @@ impl fmt::Debug for UnlockedNoteEntry {
     }
 }
 
+/// A moment on both clocks. A computer that slept is told by the wall clock (Linux and macOS stop
+/// the monotonic one), a wall clock set back by the monotonic one.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Moment {
+    pub mono: i64,
+    pub wall: i64,
+}
+
+impl Moment {
+    /// The time since `earlier`: the longer of what the two clocks say.
+    fn since(self, earlier: Self) -> i64 {
+        let mono = self.mono.saturating_sub(earlier.mono);
+        mono.max(self.wall.saturating_sub(earlier.wall)).max(0)
+    }
+
+    fn ago(self, ms: i64) -> Self {
+        Self {
+            mono: self.mono.saturating_sub(ms.max(0)),
+            wall: self.wall.saturating_sub(ms.max(0)),
+        }
+    }
+}
+
+/// A note whose time was over at `since`. Nobody reads it any more; what was typed into it before is
+/// still saved ([`SAVE_AFTER_LOCK_MS`]).
+struct ClosingNote {
+    entry: UnlockedNoteEntry,
+    since: Moment,
+}
+
+/// What [`SecurityState::expire_secrets`] did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Expired {
+    Nothing,
+    /// The time was over: every encrypted note and passage is locked.
+    Locked,
+    /// The time to save into these locked notes is over: nothing of them is left.
+    Closed(Vec<String>),
+}
+
 /// Complete session security state owned by [`crate::AppShell`].
 pub struct SecurityState {
     lock_state: LockState,
@@ -96,6 +144,15 @@ pub struct SecurityState {
     keyring: Keyring,
     unlocked_notes: HashMap<String, UnlockedNoteEntry>,
     decrypted_fragments: HashMap<(String, String), Plaintext>,
+    /// `None`: never by themselves.
+    secrets_timeout_ms: Option<i64>,
+    /// When encrypted notes were last used: opened, written, or typed and moved in.
+    secrets_used: Moment,
+    /// By path; a note opened again is not in it any more.
+    closing: HashMap<String, ClosingNote>,
+    /// The time was over since the last lock of everything: the windows keep, hidden, what could
+    /// not be saved into the notes, until such a lock tells them to drop it.
+    kept_in_windows: bool,
 }
 
 impl fmt::Debug for SecurityState {
@@ -150,9 +207,13 @@ impl SecurityState {
             background_lock_minutes: 0,
             lock_on_background: false,
             lock_on_start: false,
-            keyring: Keyring::default(),
+            keyring: Keyring::new(KEYRING_KEEPS),
             unlocked_notes: HashMap::new(),
             decrypted_fragments: HashMap::new(),
+            secrets_timeout_ms: Some(DEFAULT_SECRETS_TIMEOUT_MS),
+            secrets_used: Moment::default(),
+            closing: HashMap::new(),
+            kept_in_windows: false,
         }
     }
 
@@ -247,18 +308,12 @@ impl SecurityState {
     }
 
     /// Build the current [`LockStatus`] DTO.
-    pub fn lock_status(
-        &mut self,
-        wall_now: i64,
-        mono_now: i64,
-        encrypted_vault: bool,
-    ) -> LockStatus {
-        self.expire_keyring(mono_now);
+    pub fn lock_status(&self, now: Moment, encrypted_vault: bool) -> LockStatus {
         // (No `observe_wall_clock` here: the anchor moves only where it is stored at once — the
         // PIN checks; a clock set back shows the full wait until then.)
         let pin_configured = self.pin_hash.is_some();
         let locked = self.lock_state.locked();
-        let retry_after_ms = self.retry_after_ms(wall_now, mono_now);
+        let retry_after_ms = self.retry_after_ms(now.wall, now.mono);
         let failed_attempts = self.lock_state.attempts().failures;
         LockStatus {
             enabled: pin_configured || self.lock_state.policy().enabled || locked,
@@ -273,6 +328,8 @@ impl SecurityState {
             failed_attempts,
             hint: self.hint.clone(),
             keyring_count: self.keyring.len(),
+            encrypted_notes_open: self.holds_secrets(),
+            encrypted_notes_check_in_ms: self.secrets_due_in(now),
         }
     }
 
@@ -510,7 +567,6 @@ impl SecurityState {
     /// Returns `true` when the event transitioned the shell into a locked state (and wiped the
     /// session keyring).
     pub fn handle_activity(&mut self, event: LockActivityEvent, mono_now: i64) -> bool {
-        self.expire_keyring(mono_now);
         let has_pin = self.pin_hash.is_some();
         let locked_now = match event {
             LockActivityEvent::Activity => {
@@ -532,6 +588,7 @@ impl SecurityState {
                 }
             }
             LockActivityEvent::Tick => has_pin && self.lock_state.tick(mono_now),
+            LockActivityEvent::EncryptedNotes => false,
         };
         if locked_now {
             self.clear_session_secrets();
@@ -546,45 +603,130 @@ impl SecurityState {
         self.keyring.clear();
         self.unlocked_notes.clear();
         self.decrypted_fragments.clear();
+        self.closing.clear();
+        self.kept_in_windows = false;
     }
 
-    /// Expire the session keyring when its inactivity timeout has elapsed.
-    pub fn expire_keyring(&mut self, mono_now: i64) -> bool {
-        if self.keyring.expire(mono_now) {
-            self.unlocked_notes.clear();
-            self.decrypted_fragments.clear();
-            return true;
+    /// Whether a password, an open note or a revealed passage is held in memory.
+    pub fn holds_secrets(&self) -> bool {
+        !(self.keyring.is_empty()
+            && self.unlocked_notes.is_empty()
+            && self.decrypted_fragments.is_empty())
+    }
+
+    /// Whether the windows have something to drop when everything is locked: what is open here, or
+    /// what they kept when the time was over.
+    pub fn windows_hold_secrets(&self) -> bool {
+        self.holds_secrets() || self.kept_in_windows
+    }
+
+    /// Locks every encrypted note once none was used for the time set, and later forgets the keys
+    /// kept for the last saves. Asked before every request, so no answer holds a text whose time is
+    /// over.
+    pub fn expire_secrets(&mut self, now: Moment) -> Expired {
+        if let Some(limit) = self.secrets_timeout_ms
+            && self.holds_secrets()
+            && now.since(self.secrets_used) >= limit
+        {
+            self.close_secrets(now);
+            return Expired::Locked;
         }
-        false
+        let over: Vec<String> = self
+            .closing
+            .iter()
+            .filter(|(_, note)| now.since(note.since) >= SAVE_AFTER_LOCK_MS)
+            .map(|(path, _)| path.clone())
+            .collect();
+        for path in &over {
+            self.closing.remove(path);
+        }
+        if over.is_empty() {
+            Expired::Nothing
+        } else {
+            Expired::Closed(over)
+        }
+    }
+
+    /// Locks every note and passage for reading; a save on its way still finds its key.
+    fn close_secrets(&mut self, now: Moment) {
+        self.kept_in_windows = true;
+        self.keyring.clear();
+        self.decrypted_fragments.clear();
+        for (path, entry) in self.unlocked_notes.drain() {
+            self.closing.insert(path, ClosingNote { entry, since: now });
+        }
+    }
+
+    /// Encrypted notes were used at `at`. A use after their time was over does not count.
+    fn use_secrets(&mut self, at: Moment) {
+        let in_time = self
+            .secrets_timeout_ms
+            .is_none_or(|limit| at.since(self.secrets_used) < limit);
+        if in_time && at.mono > self.secrets_used.mono {
+            self.secrets_used = at;
+        }
+    }
+
+    /// The user typed or moved in a page that shows an encrypted text, `ms_ago` before `now`.
+    pub fn secrets_used_ago(&mut self, ms_ago: i64, now: Moment) {
+        if self.holds_secrets() {
+            self.use_secrets(now.ago(ms_ago));
+        }
+    }
+
+    /// How long until [`Self::expire_secrets`] has something to do.
+    fn secrets_due_in(&self, now: Moment) -> Option<i64> {
+        let left = |limit: i64, since: Moment| (limit - now.since(since)).max(0);
+        let lock = self
+            .secrets_timeout_ms
+            .filter(|_| self.holds_secrets())
+            .map(|limit| left(limit, self.secrets_used));
+        let forget = self
+            .closing
+            .values()
+            .map(|note| left(SAVE_AFTER_LOCK_MS, note.since));
+        lock.into_iter().chain(forget).min()
     }
 
     pub fn keyring_len(&self) -> usize {
         self.keyring.len()
     }
 
-    pub fn remember_password(&mut self, path: &str, password: &SecureBytes, mono_now: i64) {
-        self.keyring.remember(path, password, mono_now);
+    /// The user opened something of `path` with `password`.
+    pub fn remember_password(&mut self, path: &str, password: &SecureBytes, now: Moment) {
+        self.secrets_used = now;
+        self.keyring.remember(path, password, now.mono);
     }
 
-    pub fn password_for(&self, path: &str, mono_now: i64) -> Option<SecureBytes> {
-        self.keyring.password_for(path, mono_now)
+    pub fn password_for(&self, path: &str, now: Moment) -> Option<SecureBytes> {
+        self.keyring.password_for(path, now.mono)
     }
 
-    pub fn candidates(&self, path: &str, mono_now: i64) -> Vec<SecureBytes> {
+    pub fn candidates(&self, path: &str, now: Moment) -> Vec<SecureBytes> {
         self.keyring
-            .candidates(path, mono_now, KEYRING_CANDIDATE_LIMIT)
+            .candidates(path, now.mono, KEYRING_CANDIDATE_LIMIT)
     }
 
-    pub fn touch_keyring(&mut self, mono_now: i64) {
-        self.keyring.touch(mono_now);
+    /// An open note was written.
+    pub fn secrets_written(&mut self, now: Moment) {
+        self.use_secrets(now);
     }
 
     pub fn store_unlocked_note(&mut self, path: &str, entry: UnlockedNoteEntry) {
+        self.closing.remove(path);
         self.unlocked_notes.insert(path.to_string(), entry);
     }
 
     pub fn unlocked_note(&self, path: &str) -> Option<&UnlockedNoteEntry> {
         self.unlocked_notes.get(path)
+    }
+
+    /// The key a save into the note is encrypted with: the open note's, or the one of a note whose
+    /// time was over a moment ago.
+    pub fn note_to_save(&self, path: &str) -> Option<&UnlockedNoteEntry> {
+        self.unlocked_notes
+            .get(path)
+            .or_else(|| self.closing.get(path).map(|note| &note.entry))
     }
 
     pub fn unlocked_note_mut(&mut self, path: &str) -> Option<&mut UnlockedNoteEntry> {
@@ -608,6 +750,7 @@ impl SecurityState {
     pub fn lock_page(&mut self, path: &str) {
         self.keyring.forget(path);
         self.unlocked_notes.remove(path);
+        self.closing.remove(path);
         self.decrypted_fragments.retain(|(p, _), _| p != path);
     }
 
@@ -618,6 +761,9 @@ impl SecurityState {
         self.keyring.renamed(old_path, new_path);
         if let Some(entry) = self.unlocked_notes.remove(old_path) {
             self.unlocked_notes.insert(new_path.to_string(), entry);
+        }
+        if let Some(note) = self.closing.remove(old_path) {
+            self.closing.insert(new_path.to_string(), note);
         }
         let moved_frags: Vec<(String, Plaintext)> = self
             .decrypted_fragments
@@ -634,20 +780,19 @@ impl SecurityState {
 
     /// Inspect inline `%%🔐...🔐%%` Meld Encrypt fragments in `content`, opportunistically
     /// returning already-cached or keyring-decryptable plaintexts (bounded to at most 2 keyring
-    /// candidates per fragment).
+    /// candidates per fragment). That is no use of them: the app asks by itself after a sync too.
     pub fn collect_inline_spans(
         &mut self,
         path: &str,
         content: &str,
-        mono_now: i64,
+        now: Moment,
     ) -> Vec<InlineEncryptedSpanDto> {
         let spans = find_encrypted_fragments(content);
         if spans.is_empty() {
             return Vec::new();
         }
-        let candidates = self.candidates(path, mono_now);
+        let candidates = self.candidates(path, now);
         let mut out = Vec::with_capacity(spans.len());
-        let mut used_keyring = false;
 
         for (index, span) in spans.into_iter().enumerate() {
             let payload = content
@@ -660,7 +805,6 @@ impl SecurityState {
                 let mut found: Option<String> = None;
                 for candidate in &candidates {
                     if let Ok(plain) = fragments::decrypt_fragment(content, &span, candidate) {
-                        used_keyring = true;
                         found = Some(plain.to_string());
                         self.decrypted_fragments.insert(cache_key.clone(), plain);
                         break;
@@ -682,9 +826,6 @@ impl SecurityState {
             });
         }
 
-        if used_keyring {
-            self.keyring.touch(mono_now);
-        }
         out
     }
 
@@ -697,19 +838,23 @@ impl SecurityState {
         self.apply_policy(enabled);
     }
 
-    /// Configure the encrypted-note session keyring inactivity timeout in minutes.
-    /// `0` disables caching and clears immediately; `< 0` (`-1`) keeps keys until vault close/lock.
-    pub fn set_keyring_timeout_minutes(&mut self, minutes: i32) {
-        if minutes == 0 {
-            self.keyring.set_timeout(0);
-            self.unlocked_notes.clear();
-            self.decrypted_fragments.clear();
-        } else if minutes < 0 {
-            self.keyring.set_timeout(i64::MAX / 4);
-        } else {
-            self.keyring
-                .set_timeout(i64::from(minutes).saturating_mul(60_000));
+    /// How long encrypted notes stay open without being used, in minutes. `0`: no password is
+    /// remembered, what is open is locked now, and a note opened later locks after the default
+    /// time; `< 0` (`-1`): they stay open until the notebook is closed or locked. Returns whether
+    /// something was locked.
+    pub fn set_secrets_timeout_minutes(&mut self, minutes: i32, now: Moment) -> bool {
+        self.secrets_timeout_ms = match minutes {
+            0 => Some(DEFAULT_SECRETS_TIMEOUT_MS),
+            1.. => Some(i64::from(minutes) * 60_000),
+            _ => None,
+        };
+        let locks = minutes == 0 && self.keyring.timeout() != 0 && self.holds_secrets();
+        if locks {
+            self.close_secrets(now);
         }
+        self.keyring
+            .set_timeout(if minutes == 0 { 0 } else { KEYRING_KEEPS });
+        locks
     }
 
     fn apply_policy(&mut self, enabled: bool) {
