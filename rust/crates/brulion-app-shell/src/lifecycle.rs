@@ -392,7 +392,11 @@ fn split_diff_lines(text: &str) -> Vec<&str> {
 
 // ---- Vault Cleanup ------------------------------------------------------------------------------
 
-pub fn scan_vault_cleanup(vault: &mut Vault, index: &VaultIndex) -> CleanupScanResult {
+pub fn scan_vault_cleanup(
+    vault: &mut Vault,
+    index: &VaultIndex,
+    favorites: &HashSet<String>,
+) -> CleanupScanResult {
     let config = vault.config().clone();
     let settings_note = paths::normalize(vault.settings_note());
     let unreferenced = unreferenced_files(index, &config);
@@ -401,7 +405,8 @@ pub fn scan_vault_cleanup(vault: &mut Vault, index: &VaultIndex) -> CleanupScanR
     let mut total_bytes: u64 = 0;
 
     for entry in unreferenced {
-        if is_encrypted_note_path(&entry.path) {
+        // Nobody links to a favourite on purpose, be it a note or an attachment.
+        if is_encrypted_note_path(&entry.path) || favorites.contains(&entry.path) {
             continue;
         }
         if entry.attachment {

@@ -23,6 +23,7 @@ use brulion_qt::simplified;
 use brulion_qtjson::{JsonString, Value as QtJsonValue};
 use brulion_text::{fnv1a64_hex, fold_key};
 use brulion_util::paths;
+use brulion_util::unicode::is_mark;
 use brulion_vault::config::{FlashcardsConfig, normalize_flashcard_tags};
 use brulion_vault::{ChangeSource, Vault, VaultFs};
 use jiff::civil::DateTime;
@@ -3260,15 +3261,16 @@ fn skip_frontmatter(lines: &[&str]) -> usize {
     0
 }
 
+/// A line that reads as `key:: value` to a person: letters of any language, unlike the ASCII keys
+/// of `docs/SYNTAX.md` §4, so that a `powód::` hides no property around it and names no habit.
 fn is_property_line_syntax(trimmed: &str) -> bool {
     let Some((key, _)) = trimmed.split_once("::") else {
         return false;
     };
     !key.is_empty()
-        && !key.contains(' ')
         && key
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            .chars()
+            .all(|c| c.is_alphanumeric() || is_mark(c) || c == '-' || c == '_')
 }
 
 fn strip_bullet_prefix(trimmed: &str) -> &str {
@@ -4389,7 +4391,9 @@ struct HabitsStoreFile {
     #[serde(default)]
     habits: Vec<StoredHabit>,
     /// Tombstones of deleted habits (canonical IDs and folded names) so Markdown-discovered habits
-    /// (`#nawyk` / `#habit` journal check-ins) never resurrect after deletion.
+    /// (`#nawyk` / `#habit` journal check-ins) never resurrect after deletion. It also holds what
+    /// [`remember_schedule`] writes: Brulion 0.53.0 drops every field it does not know when it
+    /// saves this file, but carries this list along as it is.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     deleted_ids: BTreeSet<String>,
 }
@@ -4573,6 +4577,9 @@ pub fn create_habit(
     };
 
     let projected = project_habit_entry(&new_habit, today, language, week_start);
+    if params.write_to_markdown {
+        remember_schedule(&mut store.deleted_ids, &new_habit);
+    }
     store.habits.push(new_habit.clone());
     save_habits_store(fs, vault.root_path(), &store)?;
 
@@ -4728,6 +4735,7 @@ pub fn update_habit(
         );
         if after_schedule != before_schedule {
             habit.schedule_edited = true;
+            remember_schedule(&mut store.deleted_ids, habit);
         }
     }
 
@@ -4777,6 +4785,10 @@ pub fn delete_habit(
         }
     }
     store.habits.retain(|h| h.id != params.habit_id);
+    let memory = schedule_memory_prefix(&params.habit_id);
+    store
+        .deleted_ids
+        .retain(|entry| !entry.starts_with(&memory));
     let deleted = store.habits.len() < before;
     if deleted {
         save_habits_store(fs, vault.root_path(), &store)?;
@@ -5137,7 +5149,7 @@ fn load_merged_habits(fs: &dyn VaultFs, vault: &mut Vault, index: &VaultIndex) -
     let initial_len = store.habits.len();
     let mut matched = vec![false; initial_len];
 
-    for candidate in discovered {
+    for (candidate, read_by_053) in discovered {
         let candidate_key = fold_key(&candidate.name);
         if store.deleted_ids.contains(&candidate.id)
             || store.deleted_ids.contains(&format!("name:{candidate_key}"))
@@ -5153,9 +5165,11 @@ fn load_merged_habits(fs: &dyn VaultFs, vault: &mut Vault, index: &VaultIndex) -
             if idx < matched.len() {
                 matched[idx] = true;
             }
-            // The note is the source of truth for `start::` and (unless explicitly changed in
+            // The note is the source of truth for `start::` and (unless another one was chosen in
             // the habit form) for the schedule. Never merge journal ticks back in, so a tick
             // cleared in the view stays cleared.
+            existing.schedule_edited =
+                schedule_chosen_in_form(existing, &candidate, &read_by_053, &store.deleted_ids);
             existing.start_date = candidate.start_date;
             if !existing.schedule_edited {
                 existing.target_per_week = candidate.target_per_week;
@@ -5167,7 +5181,9 @@ fn load_merged_habits(fs: &dyn VaultFs, vault: &mut Vault, index: &VaultIndex) -
                 existing.schedule_times = candidate.schedule_times;
                 existing.schedule_raw = candidate.schedule_raw;
             }
+            remember_schedule(&mut store.deleted_ids, existing);
         } else {
+            remember_schedule(&mut store.deleted_ids, &candidate);
             store.habits.push(candidate);
         }
     }
@@ -5209,7 +5225,71 @@ fn load_merged_habits(fs: &dyn VaultFs, vault: &mut Vault, index: &VaultIndex) -
     store
 }
 
-fn discover_markdown_habits(vault: &mut Vault, index: &VaultIndex) -> Vec<StoredHabit> {
+/// A habit's schedule as `.brulion/habits.json` holds it for Brulion 0.53.0, which knows three
+/// kinds ([`save_habits_store`] writes `daily` for the others).
+fn schedule_in_file(kind: HabitScheduleKind, target_per_week: u32, weekdays: &[u8]) -> String {
+    match kind {
+        HabitScheduleKind::TimesPerWeek => format!("{target_per_week}x"),
+        HabitScheduleKind::Weekdays => weekdays
+            .iter()
+            .map(u8::to_string)
+            .collect::<Vec<_>>()
+            .join(","),
+        _ => "daily".to_string(),
+    }
+}
+
+/// The start of the entry [`remember_schedule`] keeps for a habit; no tombstone starts like it.
+fn schedule_memory_prefix(habit_id: &str) -> String {
+    format!("schedule:{habit_id}:")
+}
+
+/// Keep beside the tombstones where the schedule of `habit` comes from: `form`, or, as the note
+/// gave it, what is written in the file. A record that comes back from a device with 0.53.0 has
+/// lost `scheduleEdited`; with this a choice made here is not undone by it, and a schedule chosen
+/// there is told from an older one of the note.
+fn remember_schedule(deleted_ids: &mut BTreeSet<String>, habit: &StoredHabit) {
+    let prefix = schedule_memory_prefix(&habit.id);
+    let source = if habit.schedule_edited {
+        "form".to_string()
+    } else {
+        schedule_in_file(habit.schedule_kind, habit.target_per_week, &habit.weekdays)
+    };
+    deleted_ids.retain(|entry| !entry.starts_with(&prefix));
+    deleted_ids.insert(format!("{prefix}{source}"));
+}
+
+/// Whether the schedule stored for a habit was chosen in the habit form and is another one than
+/// the note's (`candidate`). A record this version has never written says nothing about that:
+/// there, a schedule that is not what 0.53.0 read in the note (`read_by_053`) was chosen.
+fn schedule_chosen_in_form(
+    stored: &StoredHabit,
+    candidate: &StoredHabit,
+    read_by_053: &str,
+    deleted_ids: &BTreeSet<String>,
+) -> bool {
+    let of = |h: &StoredHabit| schedule_in_file(h.schedule_kind, h.target_per_week, &h.weekdays);
+    let in_file = of(stored);
+    if stored.schedule_kind == candidate.schedule_kind
+        && stored.schedule_interval == candidate.schedule_interval
+        && in_file == of(candidate)
+    {
+        return false;
+    }
+    let prefix = schedule_memory_prefix(&stored.id);
+    let from_note = deleted_ids
+        .iter()
+        .find_map(|entry| entry.strip_prefix(&prefix))
+        .unwrap_or(read_by_053);
+    // Brulion 0.43.0 and older had no form and stored the times a week alone, read as `daily`.
+    let before_the_form = stored.schedule_kind == HabitScheduleKind::Daily
+        && stored.target_per_week != default_target_per_week();
+    stored.schedule_edited || (in_file != from_note && !before_the_form)
+}
+
+/// The habits defined in notes, each with the schedule Brulion 0.53.0 read in its text
+/// ([`schedule_in_file`]).
+fn discover_markdown_habits(vault: &mut Vault, index: &VaultIndex) -> Vec<(StoredHabit, String)> {
     let mut files = vault.markdown_files();
     files.sort_by(|a, b| a.path.cmp(&b.path));
 
@@ -5361,7 +5441,7 @@ fn discover_markdown_habits(vault: &mut Vault, index: &VaultIndex) -> Vec<Stored
                     // statistics for invalid schedules.
                     let completed_dates = journal_checks.get(&key).cloned().unwrap_or_default();
                     let skipped_dates = journal_skips.get(&key).cloned().unwrap_or_default();
-                    out.push(StoredHabit {
+                    let habit = StoredHabit {
                         id: format!("hab-{}", fnv1a64_hex(key.as_bytes())),
                         name,
                         target_per_week: parsed.target_per_week,
@@ -5380,7 +5460,9 @@ fn discover_markdown_habits(vault: &mut Vault, index: &VaultIndex) -> Vec<Stored
                         completed_dates,
                         skipped_dates,
                         values_by_date: BTreeMap::new(),
-                    });
+                    };
+                    let (kind, target, weekdays) = parse_habit_schedule_053(schedule);
+                    out.push((habit, schedule_in_file(kind, target, &weekdays)));
                 }
             } else if !is_property_line_syntax(trimmed) {
                 let label = strip_bullet_prefix(trimmed)
@@ -5807,6 +5889,54 @@ fn parse_habit_schedule(schedule: &str) -> ParsedHabitSchedule {
     ParsedHabitSchedule::invalid(schedule)
 }
 
+/// The schedule parser of Brulion 0.44.0 to 0.53.0, unchanged. Its records do not say whether a
+/// schedule was read in the note or chosen in the form; [`schedule_chosen_in_form`] compares.
+fn parse_habit_schedule_053(schedule: &str) -> (HabitScheduleKind, u32, Vec<u8>) {
+    let folded = fold_key(schedule);
+    if folded.is_empty()
+        || folded.contains("codziennie")
+        || folded.contains("every day")
+        || folded.contains("daily")
+        || folded.contains("taglich")
+    {
+        return (HabitScheduleKind::Daily, 7, Vec::new());
+    }
+
+    if folded.contains("tygodn") || folded.contains("week") || folded.contains("woche") {
+        for tok in folded.split(|c: char| !c.is_ascii_digit()) {
+            if let Ok(n) = tok.parse::<u32>()
+                && n > 0
+            {
+                return (HabitScheduleKind::TimesPerWeek, n.clamp(1, 7), Vec::new());
+            }
+        }
+    }
+
+    let mut days: BTreeSet<u8> = BTreeSet::new();
+    for tok in folded.split(|c: char| !c.is_ascii_alphanumeric()) {
+        let day_num = match tok {
+            "pn" | "pon" | "mon" | "monday" | "mo" => Some(1),
+            "wt" | "tue" | "tuesday" | "di" => Some(2),
+            "sr" | "wed" | "wednesday" | "mi" => Some(3),
+            "czw" | "thu" | "thursday" | "do" => Some(4),
+            "pt" | "fri" | "friday" | "fr" => Some(5),
+            "sob" | "sat" | "saturday" | "sa" => Some(6),
+            "nd" | "sun" | "sunday" | "so" => Some(7),
+            _ => None,
+        };
+        if let Some(d) = day_num {
+            days.insert(d);
+        }
+    }
+    if !days.is_empty() {
+        let list: Vec<u8> = days.into_iter().collect();
+        let count = u32::try_from(list.len()).unwrap_or(1).clamp(1, 7);
+        return (HabitScheduleKind::Weekdays, count, list);
+    }
+
+    (HabitScheduleKind::Daily, 7, Vec::new())
+}
+
 fn strip_habit_tags(text: &str) -> String {
     text.split_whitespace()
         .filter(|tok| {
@@ -5974,7 +6104,12 @@ fn compute_times_per_period_stats(
             .completed_dates
             .range(range_start.clone()..=range_end.clone())
             .count() as i64;
-        let skipped = habit.skipped_dates.range(range_start..=range_end).count() as i64;
+        // Done wins over skipped on one day.
+        let skipped = habit
+            .skipped_dates
+            .range(range_start..=range_end)
+            .filter(|d| !habit.completed_dates.contains(*d))
+            .count() as i64;
         let target = (times - skipped).max(0);
         let met = done > 0 && done >= target;
         let excused = !met && target == 0;
@@ -6155,7 +6290,7 @@ fn project_habit_entry(
     let skipped_dates: Vec<String> = habit
         .skipped_dates
         .iter()
-        .filter(|d| d.as_str() >= cutoff_365.as_str())
+        .filter(|d| d.as_str() >= cutoff_365.as_str() && !habit.completed_dates.contains(*d))
         .cloned()
         .collect();
     let values_by_date: BTreeMap<String, f64> = habit

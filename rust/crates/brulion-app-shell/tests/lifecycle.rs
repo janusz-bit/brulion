@@ -446,6 +446,52 @@ fn cleanup_scan_never_offers_an_unreadable_svg_file() {
 }
 
 #[test]
+fn cleanup_scan_never_offers_favorites() {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault/assets");
+    for name in ["Ulubiona żaba", "Zwykła"] {
+        fs.write_file(
+            &format!("/vault/{name}.md"),
+            "Notatka bez linków.\n".as_bytes(),
+            None,
+        );
+    }
+    for name in ["ulubiony-żółw", "zwykły"] {
+        fs.write_file(
+            &format!("/vault/assets/{name}.png"),
+            b"\x89PNG-UNUSED",
+            None,
+        );
+    }
+    let mut shell = new_shell(&fs, "/vault");
+    let offered = |shell: &mut AppShell| {
+        let scan: CleanupScanResult =
+            serde_json::from_value(shell.handle_rpc("cleanup.scan", json!({})).unwrap()).unwrap();
+        let mut paths: Vec<String> = scan.items.into_iter().map(|i| i.path).collect();
+        paths.sort();
+        paths
+    };
+    assert_eq!(offered(&mut shell).len(), 4);
+
+    let favorites = ["Ulubiona żaba.md", "assets/ulubiony-żółw.png"];
+    for path in favorites {
+        shell
+            .handle_rpc("page.toggleFavorite", json!({ "pageId": path }))
+            .unwrap();
+    }
+    assert_eq!(offered(&mut shell), ["Zwykła.md", "assets/zwykły.png"]);
+    // Also after the notebook is opened again; a favourite no more is offered again.
+    let mut shell = new_shell(&fs, "/vault");
+    assert_eq!(offered(&mut shell), ["Zwykła.md", "assets/zwykły.png"]);
+    for path in favorites {
+        shell
+            .handle_rpc("page.toggleFavorite", json!({ "pageId": path }))
+            .unwrap();
+    }
+    assert_eq!(offered(&mut shell).len(), 4);
+}
+
+#[test]
 fn periodic_weekly_and_monthly_list_and_open() {
     let fs = MemFs::new();
     fs.mkdir_p("/vault/templates");

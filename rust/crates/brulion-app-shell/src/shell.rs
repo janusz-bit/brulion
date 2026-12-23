@@ -3545,7 +3545,7 @@ impl AppShell {
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 reply::<rpc_method::CleanupScan>(
                     method,
-                    scan_vault_cleanup(&mut open.vault, &open.index),
+                    scan_vault_cleanup(&mut open.vault, &open.index, &open.favorites),
                 )
             }
             "cleanup.trash" => {

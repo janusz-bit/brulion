@@ -1038,6 +1038,421 @@ fn a_habit_in_the_first_line_of_its_block_takes_no_start_from_the_block_above() 
     assert_eq!(run.completion_rate, None);
 }
 
+/// The habits of the notebook opened again, by name: kind, times a week, weekdays, interval.
+fn schedules_after_opening(shell: &mut AppShell) -> Vec<(String, String)> {
+    shell
+        .handle_rpc("vault.open", json!({ "path": "/vault" }))
+        .unwrap();
+    let summary: HabitsSummaryResult =
+        serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
+    let mut out: Vec<(String, String)> = summary
+        .habits
+        .into_iter()
+        .map(|h| {
+            let schedule = format!(
+                "{:?} {}x {:?} {:?}",
+                h.schedule_kind, h.target_per_week, h.weekdays, h.schedule_interval
+            );
+            (h.name, schedule)
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+fn tick(shell: &mut AppShell, name: &str) {
+    let summary: HabitsSummaryResult =
+        serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
+    let habit = summary.habits.iter().find(|h| h.name == name).unwrap();
+    shell
+        .handle_rpc("habits.toggle", json!({ "habitId": habit.id }))
+        .unwrap();
+}
+
+/// `.brulion/habits.json` written by a synced device with Brulion 0.53.0 after `change`: only the
+/// fields that version knows are left of a habit, `deletedIds` stays as it was.
+fn saved_by_0_53_0(fs: &MemFs, change: impl Fn(&mut serde_json::Value)) {
+    let raw = fs
+        .read("/vault/.brulion/habits.json", 1_000_000)
+        .unwrap()
+        .unwrap();
+    let mut store: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    for habit in store["habits"].as_array_mut().unwrap() {
+        habit.as_object_mut().unwrap().retain(|field, _| {
+            [
+                "id",
+                "name",
+                "targetPerWeek",
+                "scheduleKind",
+                "weekdays",
+                "kind",
+                "targetValue",
+                "unit",
+                "completedDates",
+                "skippedDates",
+                "valuesByDate",
+            ]
+            .contains(&field.as_str())
+        });
+        change(habit);
+    }
+    store
+        .as_object_mut()
+        .unwrap()
+        .retain(|field, _| field == "habits" || field == "deletedIds");
+    fs.write_file(
+        "/vault/.brulion/habits.json",
+        &serde_json::to_vec_pretty(&store).unwrap(),
+        None,
+    );
+}
+
+fn expect_schedules(expected: &[(&str, &str)]) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = expected
+        .iter()
+        .map(|(name, schedule)| ((*name).to_string(), (*schedule).to_string()))
+        .collect();
+    out.sort();
+    out
+}
+
+#[test]
+fn a_schedule_chosen_in_the_form_of_0_53_0_survives_the_update() {
+    // The note's text, what 0.53.0 (the last one: 0.43.0) kept for it, what counts now.
+    let cases = [
+        // Chosen in the form: 0.53.0 changed habits.json alone.
+        (
+            "Joga",
+            "codziennie",
+            ("weekdays", 3, json!([1, 3, 5])),
+            "Weekdays 3x [1, 3, 5] None",
+        ),
+        (
+            "Bieg żółwia",
+            "pn, śr, pt",
+            ("daily", 7, json!([])),
+            "Daily 7x [] None",
+        ),
+        // (0.53.0 read "3 times a week" there.)
+        (
+            "Gęśla",
+            "co 3 tygodnie",
+            ("daily", 7, json!([])),
+            "Daily 7x [] None",
+        ),
+        // Made in the form, with the same schedule in the note.
+        (
+            "Pływanie",
+            "3 razy w tygodniu",
+            ("timesPerWeek", 3, json!([])),
+            "TimesPerWeek 3x [] None",
+        ),
+        // Found in the note and misread: the note counts, now that it is understood.
+        (
+            "Podlewanie",
+            "co 2 dni",
+            ("daily", 7, json!([])),
+            "EveryNDays 0x [] Some(2)",
+        ),
+        (
+            "Śmieci",
+            "co 2 tygodnie w poniedziałek",
+            ("timesPerWeek", 2, json!([])),
+            "Weekdays 0x [1] Some(2)",
+        ),
+        (
+            "Okna",
+            "co 3 tygodnie",
+            ("timesPerWeek", 3, json!([])),
+            "TimesPerPeriod 0x [] Some(3)",
+        ),
+        (
+            "Źle zapisane",
+            "every other Tuesday",
+            ("weekdays", 1, json!([2])),
+            "Invalid 0x [] None",
+        ),
+        (
+            "Czytanie",
+            "2 razy w tygodniu",
+            ("daily", 2, json!([])),
+            "TimesPerWeek 2x [] None",
+        ),
+    ];
+    let (mut shell, fs) = make_shell_with_vault(UiLanguage::Pl);
+    let note: String = cases
+        .iter()
+        .map(|(name, text, ..)| format!("- {name}\n  habit:: {text}\n"))
+        .collect();
+    fs.write_file("/vault/Nawyki.md", note.as_bytes(), None);
+    let habits: Vec<serde_json::Value> = cases
+        .iter()
+        .enumerate()
+        .map(|(i, (name, _, (kind, target, weekdays), _))| {
+            json!({
+                "id": format!("hab-{i}"),
+                "name": name,
+                "targetPerWeek": target,
+                "scheduleKind": kind,
+                "weekdays": weekdays,
+                "kind": "boolean",
+                "targetValue": null,
+                "unit": null,
+                "completedDates": ["2026-12-07"],
+                "skippedDates": [],
+                "valuesByDate": {}
+            })
+        })
+        .collect();
+    fs.mkdir_p("/vault/.brulion");
+    fs.write_file(
+        "/vault/.brulion/habits.json",
+        &serde_json::to_vec_pretty(&json!({ "habits": habits })).unwrap(),
+        None,
+    );
+    let expected: Vec<(&str, &str)> = cases.iter().map(|c| (c.0, c.3)).collect();
+    let expected = expect_schedules(&expected);
+
+    assert_eq!(schedules_after_opening(&mut shell), expected);
+    tick(&mut shell, "Joga");
+    assert_eq!(schedules_after_opening(&mut shell), expected);
+    // A synced device that still has 0.53.0 ticks too, again and again.
+    for _ in 0..2 {
+        saved_by_0_53_0(&fs, |_| {});
+        assert_eq!(schedules_after_opening(&mut shell), expected);
+        tick(&mut shell, "Joga");
+        assert_eq!(schedules_after_opening(&mut shell), expected);
+    }
+    let after = fs.read("/vault/Nawyki.md", 1_000_000).unwrap().unwrap();
+    assert_eq!(after, note.as_bytes());
+}
+
+#[test]
+fn a_synced_0_53_0_undoes_neither_a_choice_in_the_form_nor_a_change_in_the_note() {
+    let (mut shell, fs) = make_shell_with_vault(UiLanguage::Pl);
+    let write_note = |jogging: &str| {
+        let note = format!(
+            "- Źle zapisane\n  habit:: every other Tuesday\n- Podlewanie\n  habit:: co 2 dni\n- Bieg żółwia\n  habit:: {jogging}\n"
+        );
+        fs.write_file("/vault/Nawyki.md", note.as_bytes(), None);
+    };
+    write_note("codziennie");
+    shell
+        .handle_rpc("vault.open", json!({ "path": "/vault" }))
+        .unwrap();
+    let summary: HabitsSummaryResult =
+        serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
+    let id = |name: &str| {
+        let habit = summary.habits.iter().find(|h| h.name == name).unwrap();
+        habit.id.clone()
+    };
+    let (wrong, watering, jogging) = (id("Źle zapisane"), id("Podlewanie"), id("Bieg żółwia"));
+
+    // Chosen here: what 0.53.0 itself reads in these texts, so only the choice tells them apart.
+    let choose = |shell: &mut AppShell, id: &str, kind: &str, weekdays: serde_json::Value| {
+        shell
+            .handle_rpc(
+                "habits.update",
+                json!({ "habitId": id, "scheduleKind": kind, "weekdays": weekdays }),
+            )
+            .unwrap();
+    };
+    choose(&mut shell, &wrong, "weekdays", json!([2]));
+    choose(&mut shell, &watering, "daily", json!([]));
+    let tuesday = ("Źle zapisane", "Weekdays 1x [2] None");
+    let every_day = ("Podlewanie", "Daily 7x [] None");
+    saved_by_0_53_0(&fs, |_| {});
+    assert_eq!(
+        schedules_after_opening(&mut shell),
+        expect_schedules(&[tuesday, every_day, ("Bieg żółwia", "Daily 7x [] None")])
+    );
+
+    // The note is changed while the record of the other device still has its old schedule.
+    write_note("pn, śr, pt");
+    let changed = expect_schedules(&[
+        tuesday,
+        every_day,
+        ("Bieg żółwia", "Weekdays 3x [1, 3, 5] None"),
+    ]);
+    assert_eq!(schedules_after_opening(&mut shell), changed);
+    tick(&mut shell, "Bieg żółwia");
+    saved_by_0_53_0(&fs, |_| {});
+    assert_eq!(schedules_after_opening(&mut shell), changed);
+
+    // Chosen in the form of the other device.
+    saved_by_0_53_0(&fs, |habit| {
+        if habit["id"] == jogging.as_str() {
+            habit["scheduleKind"] = json!("timesPerWeek");
+            habit["targetPerWeek"] = json!(2);
+            habit["weekdays"] = json!([]);
+        }
+    });
+    let twice = expect_schedules(&[
+        tuesday,
+        every_day,
+        ("Bieg żółwia", "TimesPerWeek 2x [] None"),
+    ]);
+    assert_eq!(schedules_after_opening(&mut shell), twice);
+    tick(&mut shell, "Bieg żółwia");
+    write_note("co 2 dni");
+    assert_eq!(schedules_after_opening(&mut shell), twice);
+
+    // The same as in the note again: from here on the note counts.
+    write_note("wt, czw");
+    choose(&mut shell, &jogging, "weekdays", json!([2, 4]));
+    let note_again = expect_schedules(&[
+        tuesday,
+        every_day,
+        ("Bieg żółwia", "Weekdays 2x [2, 4] None"),
+    ]);
+    assert_eq!(schedules_after_opening(&mut shell), note_again);
+    tick(&mut shell, "Bieg żółwia");
+    write_note("co 2 dni");
+    assert_eq!(
+        schedules_after_opening(&mut shell),
+        expect_schedules(&[
+            tuesday,
+            every_day,
+            ("Bieg żółwia", "EveryNDays 0x [] Some(2)")
+        ])
+    );
+
+    // A deleted habit leaves only its tombstones.
+    shell
+        .handle_rpc("habits.delete", json!({ "habitId": jogging }))
+        .unwrap();
+    let raw = fs
+        .read("/vault/.brulion/habits.json", 1_000_000)
+        .unwrap()
+        .unwrap();
+    let store: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    let mut left = [
+        jogging,
+        "name:bieg zolwia".to_string(),
+        format!("schedule:{watering}:form"),
+        format!("schedule:{wrong}:form"),
+    ];
+    left.sort();
+    assert_eq!(store["deletedIds"], json!(left));
+}
+
+#[test]
+fn a_habit_made_in_the_form_follows_its_note_from_the_start() {
+    let (mut shell, fs) = make_shell_with_vault(UiLanguage::Pl);
+    shell
+        .handle_rpc("vault.open", json!({ "path": "/vault" }))
+        .unwrap();
+    shell
+        .handle_rpc(
+            "habits.create",
+            json!({ "name": "Gęśla jaźń", "scheduleKind": "daily", "writeToMarkdown": true }),
+        )
+        .unwrap();
+    // Changed in the note before anything else is written to habits.json.
+    let made = fs.read("/vault/Nawyki.md", 1_000_000).unwrap().unwrap();
+    let note = String::from_utf8(made).unwrap();
+    assert!(note.contains("- Gęśla jaźń\n  habit:: codziennie"));
+    fs.write_file(
+        "/vault/Nawyki.md",
+        note.replace("codziennie", "3 razy w tygodniu").as_bytes(),
+        None,
+    );
+    let followed = ("Gęśla jaźń", "TimesPerWeek 3x [] None");
+    assert_eq!(
+        schedules_after_opening(&mut shell),
+        expect_schedules(&[followed])
+    );
+
+    // Made in the form alone: a definition written later does not take its schedule away.
+    shell
+        .handle_rpc(
+            "habits.create",
+            json!({ "name": "Łyżwy", "scheduleKind": "weekdays", "weekdays": [6, 7] }),
+        )
+        .unwrap();
+    fs.write_file(
+        "/vault/Zima.md",
+        "- Łyżwy\n  habit:: codziennie\n".as_bytes(),
+        None,
+    );
+    assert_eq!(
+        schedules_after_opening(&mut shell),
+        expect_schedules(&[followed, ("Łyżwy", "Weekdays 2x [6, 7] None")])
+    );
+}
+
+#[test]
+fn a_property_with_polish_letters_hides_no_start() {
+    // "powód" also as macOS writes it, the accent as a letter of its own.
+    for reason in ["powód", "powo\u{301}d", "größe"] {
+        for note in [
+            format!("- Bieganie\n  habit:: co 2 dni\n  {reason}:: zdrowie\n  start:: 2026-12-16\n"),
+            format!("- Bieganie\n  start:: 2026-12-16\n  {reason}:: zdrowie\n  habit:: co 2 dni\n"),
+        ] {
+            let (mut shell, fs) = make_shell_with_vault_on(UiLanguage::Pl, date(2026, 12, 23));
+            fs.write_file("/vault/Nawyki.md", note.as_bytes(), None);
+            fs.mkdir_p("/vault/journals");
+            for day in [19, 21, 23] {
+                fs.write_file(
+                    &format!("/vault/journals/2026-12-{day}.md"),
+                    b"- [x] Bieganie #nawyk\n",
+                    None,
+                );
+            }
+            shell
+                .handle_rpc("vault.open", json!({ "path": "/vault" }))
+                .unwrap();
+            let summary: HabitsSummaryResult =
+                serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap())
+                    .unwrap();
+            assert_eq!(summary.habits.len(), 1, "{note}");
+            let run = &summary.habits[0];
+            // As the plugin counts it: due on 16, 18, 20 and 22 December, never done then.
+            assert_eq!(
+                (run.name.as_str(), run.streak, run.completion_rate),
+                ("Bieganie", 0, Some(0)),
+                "{note}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_day_with_a_done_and_a_skipped_check_is_a_done_day_only() {
+    let (mut shell, fs) = make_shell_with_vault_on(UiLanguage::Pl, date(2026, 12, 23));
+    fs.write_file(
+        "/vault/Nawyki.md",
+        "- Żeglarstwo\n  habit:: 2 razy w tygodniu\n  start:: 2026-12-07\n".as_bytes(),
+        None,
+    );
+    fs.mkdir_p("/vault/journals");
+    for day in ["08", "15"] {
+        fs.write_file(
+            &format!("/vault/journals/2026-12-{day}.md"),
+            "- [x] Żeglarstwo #nawyk\n- [-] Żeglarstwo #nawyk\n".as_bytes(),
+            None,
+        );
+    }
+    fs.write_file(
+        "/vault/journals/2026-12-22.md",
+        "- [-] Żeglarstwo #nawyk\n".as_bytes(),
+        None,
+    );
+    shell
+        .handle_rpc("vault.open", json!({ "path": "/vault" }))
+        .unwrap();
+    let summary: HabitsSummaryResult =
+        serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
+    let sail = &summary.habits[0];
+    // Two weeks with one of the two times each: both missed.
+    assert_eq!(
+        (sail.streak, sail.best_streak, sail.completion_rate),
+        (0, 0, Some(0))
+    );
+    assert_eq!(sail.completed_dates, ["2026-12-08", "2026-12-15"]);
+    assert_eq!(sail.skipped_dates, ["2026-12-22"]);
+}
+
 #[test]
 fn flashcards_settings_review_log_stats_and_fsrs_fit() {
     let (mut shell, _fs) = make_shell_with_vault(UiLanguage::En);
