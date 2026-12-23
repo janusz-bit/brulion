@@ -788,7 +788,7 @@
       "name": "sidebar",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "contribute(\"sidebar\"",
+      "match": "ext-contrib-sidebar-smoke-side",
       "partialGap": {
         "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
         "reason": "slotIcon only maps 4 icon names (dumbbell, flame, layers, sparkles)."
@@ -798,7 +798,7 @@
       "name": "pageMenu",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "contribute(\"pageMenu\"",
+      "match": "ext-contrib-pageMenu-smoke-page",
       "partialGap": {
         "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
         "reason": "slotIcon only maps 4 icon names (dumbbell, flame, layers, sparkles)."
@@ -808,7 +808,7 @@
       "name": "blockMenu",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "contribute(\"blockMenu\"",
+      "match": "ext-contrib-blockMenu-smoke-block",
       "partialGap": {
         "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
         "reason": "Commands invoked from blockMenu receive ctx.block = nil (shell.rs drops the block line), and slotIcon only maps 4 icon names."
@@ -840,13 +840,9 @@
     },
     {
       "name": "keyboardToolbar",
-      "status": "tested",
-      "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "contribute(\"keyboardToolbar\"",
-      "partialGap": {
-        "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
-        "reason": "slotIcon only maps 4 icon names (dumbbell, flame, layers, sparkles)."
-      }
+      "status": "gap",
+      "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
+      "reason": "Rendered only on phone width in web/src/shell/MobileKeyboardBar.tsx; not yet exercised by a running-app test, and slotIcon only maps 4 icon names."
     },
     {
       "name": "share",
@@ -866,7 +862,7 @@
       "name": "tasks",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "replaceView",
+      "match": "replaceView(\"tasks\"",
       "partialGap": {
         "todo": "P2: extensions — input rules and tag styles are collected and never used, the journal cannot be replaced, a replaced view loses its parameters",
         "reason": "Replacement params are dropped from ExtensionViewReplacementDto, so the replacement view receives empty params."
@@ -876,7 +872,7 @@
       "name": "calendar",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "replaceView",
+      "match": "replaceView(\"calendar\"",
       "partialGap": {
         "todo": "P2: extensions — input rules and tag styles are collected and never used, the journal cannot be replaced, a replaced view loses its parameters",
         "reason": "Replacement params are dropped from ExtensionViewReplacementDto, so the replacement view receives empty params."
@@ -886,7 +882,7 @@
       "name": "habits",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "replaceView",
+      "match": "replaceView(\"habits\"",
       "partialGap": {
         "todo": "P2: extensions — input rules and tag styles are collected and never used, the journal cannot be replaced, a replaced view loses its parameters",
         "reason": "Replacement params are dropped from ExtensionViewReplacementDto, so the replacement view receives empty params."
@@ -896,7 +892,7 @@
       "name": "graph",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "replaceView",
+      "match": "replaceView(\"graph\"",
       "partialGap": {
         "todo": "P2: extensions — input rules and tag styles are collected and never used, the journal cannot be replaced, a replaced view loses its parameters",
         "reason": "Replacement params are dropped from ExtensionViewReplacementDto, so the replacement view receives empty params."
@@ -906,7 +902,7 @@
       "name": "allPages",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "replaceView",
+      "match": "replaceView(\"allPages\"",
       "partialGap": {
         "todo": "P2: extensions — input rules and tag styles are collected and never used, the journal cannot be replaced, a replaced view loses its parameters",
         "reason": "Replacement params are dropped from ExtensionViewReplacementDto, so the replacement view receives empty params."
@@ -916,7 +912,7 @@
       "name": "tags",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "replaceView",
+      "match": "replaceView(\"tags\"",
       "partialGap": {
         "todo": "P2: extensions — input rules and tag styles are collected and never used, the journal cannot be replaced, a replaced view loses its parameters",
         "reason": "Replacement params are dropped from ExtensionViewReplacementDto, so the replacement view receives empty params."
@@ -926,7 +922,7 @@
       "name": "search",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "replaceView",
+      "match": "replaceView(\"search\"",
       "partialGap": {
         "todo": "P2: extensions — input rules and tag styles are collected and never used, the journal cannot be replaced, a replaced view loses its parameters",
         "reason": "Replacement params are dropped from ExtensionViewReplacementDto, so the replacement view receives empty params."

@@ -56,6 +56,12 @@ STALE_QT_PATTERNS = [
     r"\bQVariant\b",
     r"\bTheme\.qml\b",
     r"\bLUA_USE_LONGJMP\b",
+    r"\bBRULION_LUAU_CHECK\b",
+    r"\btypecheck_none\.cpp\b",
+    r"\bextensions/macros\.h\b",
+    r"\bai/(?:ownmodels|gguf)\.h\b",
+    r"\blocal::detectFormat\b",
+    r"\b(?:tst_extensions_(?:host|assistant|types|docs|app|habits|flashcards|macros|shared|api|samples|events)|tst_ai_llama_formats)\b",
 ]
 
 failed = 0

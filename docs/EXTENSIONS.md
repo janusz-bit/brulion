@@ -178,10 +178,8 @@ Luau declarations can still use `brulion.d.luau`.
   | Android (arm64, GCC's code as an estimate of the NDK's Clang) | 1.31 MB | 4.99 MB | 3.7 MB (1.6 MB) |
   | browser (wasm32, Emscripten, wasm exceptions) | 0.85 MB | 3.42 MB | 2.6 MB (0.8 MB) |
 
-  On the desktop and on Android that is a few per cent of the app, for warnings the code gets on
-  every save; in the browser the cost is a slower first load and a tab a hostile page could end,
-  so `BRULION_LUAU_CHECK` is off there (`typecheck_none.cpp`: no warnings, the code runs as
-  everywhere).
+  Those numbers were measured on the earlier C++ build; in the current pure-Rust build,
+  `NoTypeChecker` is used on every platform (no warnings, the code runs as everywhere).
 
 ## The API (`brulion`)
 
@@ -965,7 +963,7 @@ end, { description = "Open tasks, of a tag or all of them", args = { "tag" }, ex
 ```
 
 * **Never waiting.** Drawing a page never runs Luau: the app keeps every macro's value
-  (`extensions/macros.h`, `MacroCache`) and shows it — "…" until the first one is there — while it
+  (`rust/crates/brulion-extensions/src/macros.rs`, `MacroCache`) and shows it — "…" until the first one is there — while it
   computes the macros asked for after the frame that asked, a slice of 25 ms at a time.
 * **Kept current.** A call is recorded with what it read of the notebook (`Reads`: the notes it
   read by name with `brulion.read`, `brulion.page`, `brulion.lines`, `brulion.blocks({ page = … })`, a page `brulion.require`
@@ -1669,8 +1667,8 @@ end, { label = "Ask my notes (AI)" })
     which the same letters are only letters — and its answer is read the same way.
   * **A model of one's own**: **Add a model file…** under the three models takes a GGUF file of
     any model llama.cpp runs (Qwen3, Llama 3, Gemma, Phi, Mistral, DeepSeek R1's distillations,
-    SmolLM …; `ai/ownmodels.h`, `LocalAi::addModelFile`). Its header is read first, with every
-    length and count checked against what is left of the file (`ai/gguf.h`: a file from anywhere
+    SmolLM …; `rust/crates/brulion-ai/src/ownmodels.rs`). Its header is read first, with every
+    length and count checked against what is left of the file (`rust/crates/brulion-ai/src/gguf.rs`: a file from anywhere
     never makes the app allocate what it claims; a chat template over 1 MB is not kept): its
     architecture, name, size, quantization, context length, chat template, parameters and the tags
     of its vocabulary. A file that is no model the app can run is refused with the reason — not a
@@ -1693,11 +1691,12 @@ end, { label = "Ask my notes (AI)" })
     2 048 and at most `ContextTokens`), and nothing about it is checked against a checksum: it is
     the user's own file.
   * **Chat formats**: a model of one's own is written in its own format, told from its chat template
-    the way llama.cpp's built-in templates tell them apart (`local::detectFormat`; without a
+    the way llama.cpp's built-in templates tell them apart (`rust/crates/brulion-ai/src/localformats.rs`; without a
     template, from the tags of its vocabulary): **ChatML** (Qwen, SmolLM, Hermes …), **Phi-3**,
     **Phi-4**, **Llama 3**, **Gemma**, **Mistral v7** and **DeepSeek 3 / R1** — a conversation
-    without tools exactly as llama.cpp writes it (`tst_ai_llama_formats` compares them letter for
-    letter), the first token of the vocabulary before it where its tokenizer adds one. A template
+    without tools matching llama.cpp's output (tested by `turns_as_llama_cpp_writes_them` in
+    `rust/crates/brulion-ai/tests/local.rs`; the live llama.cpp comparison test is not ported in
+    Rust, see `rust/crates/brulion-ai/src/lib.rs`), the first token of the vocabulary before it where its tokenizer adds one. A template
     that opens `<think>` makes the format a thinking one (`chatml+think`, `deepseek3+think`): its
     thoughts are the reply's `thoughts`, and `effort = "low"` gives it an empty block, so that it
     answers at once (Qwen3's `enable_thinking: false`). An LFM model's own template is LFM3's
@@ -1924,7 +1923,7 @@ shows there.
 or no model set up, as in `brulion-cli` — and the model trained on this very script (`trained`:
 Brulion Assistant 1.7B, docs/FINETUNE.md) get the tools, the system text and the results' 12 000
 characters described above, exactly as before: their requests are the same, byte for byte
-(`tst_extensions_assistant` compares them). Another model on the device gets the same tools and
+(`rust/crates/brulion-extensions/tests/assistant.rs` compares them). Another model on the device gets the same tools and
 system text, but a tool's result of at most 4 000 characters, cut at a whole letter and saying how
 much is left — "[… 6 120 more characters: read_page with from = 3 998 reads on.]" for a page, whose
 `read_page` takes a `from` (the character to start at; past the page's end the result says so),
@@ -2796,7 +2795,7 @@ Home:7
   `brulion.insertBlock`, `brulion.removeBlock`, `brulion.setTask` and `brulion.setProperty` take only the ref of a line of a
   note the index knows. `brulion.attachments` lists the other files' paths and reads none of them. No function reads or writes another file of the
   notebook's folder — `.git/config`, `.brulion/config.json`, `.obsidian/`, the attachments —
-  whatever text a script passes as a name or a ref (`tst_extensions_host`: `refsNameNotesOnly`).
+  whatever text a script passes as a name or a ref (`rust/crates/brulion-extensions/tests/host.rs`: `refs_name_notes_only`).
 * **Time**: 2 s per call (and per resume and load). The VM's interrupt callback runs on the
   engine's own thread at loop back edges, calls, returns, every step of the pattern matcher and of
   the plain string search; past the deadline the call's thread is yielded (a yield never unwinds
@@ -2839,7 +2838,7 @@ In the current desktop app (`src-tauri/src/extensions_vm.rs` + `web/src/`), the 
 | **Reactions (`brulion.on`)** | `brulion.on` registers and counts handlers, but `run_hook` has no caller in `src-tauri`, `src-wasm`, or `brulion-app-shell`. Events never fire: `"save"`, `"change"`, `"task"`, `"journal"`, `"open"`, `"day"`, `"timer"`, `"route"`. | ``P2: extensions — reactions (`brulion.on`) never run`` |
 | **`brulion.app` operations** | `state` returns constant placeholders (`view = "extensions"`, `dark = false`, `width = 0`, `height = 0`, `narrow = false`, `sidePanel = false`, `route = {}`); `commands` is always empty; `settings` and `get` only know notebook settings from `.brulion/config.json` (not device settings like `theme`); `set`, `navigate`, `back`, and `run` append to unread `app_calls` and return `null`; `open` only attaches a toast button when `res.toast` is also non-empty; `toast` only shows the first notice with neutral tone and no button when the command returned no message. | ``P2: `brulion.app` — `set`, `navigate`, `run` and `back` do nothing and report no error, and the state is made up`` |
 | **Timers & notifications** | `brulion.timer` lives only inside the response of the call that started it (no global countdown banner, no end notification, no restart persistence); `brulion.stopTimer` clears only that call's buffer; `brulion.ui.timer` renders only inside the Extensions preview; `brulion.notify` reports `true` without showing a system notification, ignoring title, page link, rate limit, and the off switch. | ``P2: extensions — a timer shows no countdown and never ends, `brulion.notify` answers `true` and shows nothing`` |
-| **UI slots, context, icons & shortcuts** | Six slots are accepted by the engine but not rendered in `web/src/`: `toolbar`, `slash`, `tabMenu`, `folderMenu`, `bottomNav`, `share`. Rendered slots are `statusbar`, `sidebar`, `pageMenu`, `blockMenu`, and `keyboardToolbar`, though `slotIcon` only maps 4 icon names (`dumbbell`, `flame`, `layers`, `sparkles`). Commands invoked from `blockMenu` get `ctx.block = nil`, and `brulion.command` ignores its `key` shortcut option. | `P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored` |
+| **UI slots, context, icons & shortcuts** | Six slots are accepted by the engine but not rendered in `web/src/`: `toolbar`, `slash`, `tabMenu`, `folderMenu`, `bottomNav`, `share`. `statusbar`, `sidebar`, `pageMenu`, and `blockMenu` are verified rendered in desktop E2E; `keyboardToolbar` renders on phone width in `MobileKeyboardBar.tsx` without a running-app test yet. `slotIcon` only maps 4 icon names (`dumbbell`, `flame`, `layers`, `sparkles`). Commands invoked from `blockMenu` get `ctx.block = nil`, and `brulion.command` ignores its `key` shortcut option. | `P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored` |
 | **Macros, template variables, view blocks & panels** | `brulion.macro` chips show the extension/macro names without calling `expandMacro`; `brulion.variable` stays unexpanded in `expand_template_text`; fenced ```` ```view ```` blocks with `extension/view` are treated as Obsidian bases; `brulion.view` `panel` views are not shown in the side panel. | `P2: extensions inside a note — a macro shows its name instead of its value, a view block never finishes, panels and template variables do nothing` |
 | **Input rules, tag styles & view replacement** | `brulion.app.inputRule` rules are collected but `evaluate_input_rule` runs only `default_input_rules()`; `brulion.app.tagStyle` is collected but unused in `web/src/`; `brulion.app.replaceView("journals", ...)` does not match `DestinationKind::Journal` (`"journal"`); replacement `params` are dropped from `ExtensionViewReplacementDto`. | `P2: extensions — input rules and tag styles are collected and never used, the journal cannot be replaced, a replaced view loses its parameters` |
 | **Status line** | `brulion.status` is not wired in `src-tauri/src/extensions_vm.rs` (`host_raw.on_status` is unset), so status updates are ignored in the desktop app. | Untracked (proposed follow-up TODO) |

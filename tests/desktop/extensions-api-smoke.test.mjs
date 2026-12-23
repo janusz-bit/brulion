@@ -72,6 +72,12 @@ brulion.app.contribute("keyboardToolbar", { id = "smoke-kbd", label = "Dymny kbd
 brulion.app.inputRule({ match = "zolw", replace = "żółw", word = true })
 brulion.app.tagStyle({ tag = "pilne", tint = "danger" })
 brulion.app.replaceView("graph", "dymny")
+brulion.app.replaceView("tasks", "dymny")
+brulion.app.replaceView("calendar", "dymny")
+brulion.app.replaceView("habits", "dymny")
+brulion.app.replaceView("allPages", "dymny")
+brulion.app.replaceView("tags", "dymny")
+brulion.app.replaceView("search", "dymny")
 
 local function assertOk(cond, label)
     if not cond then
@@ -323,11 +329,33 @@ test('working brulion and brulion.app registry APIs execute in the running app',
     30_000,
   );
 
-  // Verify rendered UI contribution slot item appears in status bar.
+  // Verify rendered UI contribution slot items appear in status bar and sidebar rail.
   await app.waitFor({ objectName: 'ext-contrib-statusbar-smoke-status' }, 20_000);
+  await app.waitFor({ objectName: 'ext-contrib-sidebar-smoke-side' }, 20_000);
 
   await app.control.call('open', { ref: 'Dom' });
   await app.waitFor({ route: 'page' }, 15_000);
+
+  // Verify pageMenu slot renders when the desktop page menu opens.
+  await app.waitFor({ objectName: 'page-desktop-more-btn' }, 20_000);
+  await app.click({ objectName: 'page-desktop-more-btn' });
+  await app.waitFor({ objectName: 'ext-contrib-pageMenu-smoke-page' }, 20_000);
+  await app.key('Escape');
+  await app.waitFor({ objectName: 'ext-contrib-pageMenu-smoke-page', gone: true }, 10_000);
+
+  // Verify blockMenu slot renders when a block's context menu opens.
+  await app.waitFor({ text: 'Zapłacić czynsz' }, 20_000);
+  await app.click({ text: 'Zapłacić czynsz', exact: false });
+  const [pageView] = await app.find({ objectName: 'page-view' });
+  const actionBtn = await until(async () => {
+    const btns = await app.find({ type: 'button', within: pageView?.handle, limit: 200 });
+    return btns.find((b) => b.objectName.startsWith('block-actions-')) ?? null;
+  }, 'block-actions-* trigger on focused block');
+  await app.click({ handle: actionBtn.handle });
+  await app.waitFor({ objectName: 'ext-contrib-blockMenu-smoke-block' }, 20_000);
+  await app.key('Escape');
+  await app.waitFor({ objectName: 'ext-contrib-blockMenu-smoke-block', gone: true }, 10_000);
+
   await app.control.call('command', { id: `ext.${SMOKE_ID}.smoke` });
   await toastWith(app, 'Raport zapisany');
 
@@ -346,7 +374,7 @@ test('working brulion and brulion.app registry APIs execute in the running app',
   assert.match(report, /^app_contributions=1$/m);
   assert.match(report, /^app_inputRules=1$/m);
   assert.match(report, /^app_tagStyles=1$/m);
-  assert.match(report, /^app_replacedViews=1$/m);
+  assert.match(report, /^app_replacedViews=7$/m);
   assert.match(report, /^ctx_page=Dom$/m);
 
   assert.match(await app.read('Dopisana.md'), /- pierwszy\n- drugi/);
@@ -396,5 +424,13 @@ test('brulion.view renders every working brulion.ui component and runs its actio
   await toastWith(app, 'Akcja zapisana');
   const actionOut = await until(async () => (await app.read('Akcja.md')) || null, 'Akcja.md written');
   assert.equal(actionOut.trim(), 'ok:ok');
+
+  // Verify each of the 7 supported replaceable built-in views opens the extension view.
+  for (const route of ['graph', 'tasks', 'calendar', 'habits', 'allPages', 'tags', 'search']) {
+    await app.control.call('navigate', { route });
+    await app.waitFor({ route }, 20_000);
+    await app.waitFor({ objectName: 'ext-replace-use-builtin' }, 20_000);
+    await app.waitFor({ text: 'Widok dymny' }, 20_000);
+  }
   await app.assertNoJsErrors();
 });
