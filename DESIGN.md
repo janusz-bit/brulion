@@ -331,7 +331,7 @@ both). Every stylesheet and component reads `var(--brulion-…)` and holds no co
 (`web/src/styles/tokenHygiene.test.ts`).
 
 The colours are computed in Rust. `rust/crates/brulion-app-ui/src/palette.rs` gives the looks
-`nocny2` (dark) and `papier2` (light) when "Nowy wygląd" is on (the setting `ui/newLook`),
+`nocny2` (dark) and `papier2` (light) when "Nowy wygląd" is on (the setting `newLook`),
 whatever backgrounds are chosen. `ThemeColors::css_variables()` exports every key of the palette
 as `--brulion-<kebab-case>` (`bgSunken` is `--brulion-bg-sunken`); the app sends the map with
 `app.bootstrap`, `theme.getCssVariables` and the event `theme.changed`, and `applyThemeCssVars`
@@ -361,7 +361,7 @@ selection, hover, the chips' and states' tints, the diff) come as the look's bui
 (`new_look_tokens()`), under a theme page's or an extension's own. The Layer 0 and Layer 1 roles
 exist in every look (in the old ones `--brulion-bg-rail` = `--brulion-bg-pane` =
 `--brulion-bg-sunken`, the ticks the state colours), so a view never asks which look is on. The
-outline style "Linie" is the setting `ui/outlineStyle`, in CSS `:root[data-outline-style='lines']`.
+outline style "Linie" is the setting `outlineStyle`, in CSS `:root[data-outline-style='lines']`.
 The accent presets stay (a user's accent replaces coral in every coral role, `palette.rs` derives
 its readable shades on the look's surfaces); the job colours do not follow the accent.
 `rust/crates/brulion-app-ui/tests/palette.rs` checks every text colour here on every layer.

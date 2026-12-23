@@ -16,7 +16,6 @@ use flate2::read::DeflateDecoder;
 use crate::protocol::UiLanguage;
 
 /// `LocalStore` key recording content hashes of documentation pages written by Brulion.
-/// Shared with `brulion_app_settings::demovault::DOCS_RECORD_KEY`.
 pub const DOCS_RECORD_KEY: &str = "docs/written";
 
 /// Default base directory used when the host does not supply an OS app-data directory (e.g. WASM).
@@ -261,4 +260,91 @@ fn read_slice<'a>(buf: &'a [u8], pos: &mut usize, len: usize) -> Option<&'a [u8]
     let slice = buf.get(*pos..end)?;
     *pos = end;
     Some(slice)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use brulion_vault::{MemFs, SystemClock};
+
+    use super::*;
+
+    fn pages(list: &[(&str, &str)]) -> Vec<EmbeddedGuidePage> {
+        list.iter()
+            .map(|(path, content)| EmbeddedGuidePage {
+                path: (*path).to_owned(),
+                content: (*content).to_owned(),
+            })
+            .collect()
+    }
+
+    fn open(fs: &MemFs) -> Vault {
+        let mut vault = Vault::new(
+            "/app/Dokumentacja Brulionu",
+            "/app/stan",
+            Arc::new(fs.clone()),
+            Arc::new(SystemClock),
+        );
+        vault.open().expect("the documentation notebook opens");
+        vault
+    }
+
+    /// A new version updates the pages nobody touched, keeps the edited ones, does not bring back
+    /// the deleted ones and takes away (to the trash) what is no longer in the guide.
+    #[test]
+    fn a_new_version_updates_only_what_nobody_touched() {
+        let v1 = pages(&[
+            ("Spis treści.md", "# Spis treści\n- [[Zadania]]\n"),
+            ("Zadania.md", "- [ ] zadanie\n"),
+            ("Obliczenia.md", "```calc\n2 + 2\n```\n"),
+            ("Stara strona.md", "stara\n"),
+            ("Żółw.md", "żółw\n"),
+        ]);
+        let v2 = pages(&[
+            (
+                "Spis treści.md",
+                "# Spis treści\n- [[Zadania]]\n- [[Wzory]]\n",
+            ),
+            ("Zadania.md", "- [ ] zadanie ⏫\n"),
+            ("Obliczenia.md", "```calc\n2 + 3\n```\n"),
+            ("Wzory.md", "$x^2$\n"),
+        ]);
+        let fs = MemFs::new();
+        {
+            let mut vault = open(&fs);
+            assert_eq!(sync_docs_vault(&mut vault, &v1).added, 5);
+            assert!(vault.write_text("Zadania.md", "- [ ] moje\n", ChangeSource::User));
+            assert!(vault.write_text("Żółw.md", "mój żółw\n", ChangeSource::User));
+            assert!(vault.remove_permanently("Obliczenia.md", ChangeSource::User));
+            vault.store().flush();
+        }
+        {
+            let mut vault = open(&fs);
+            let sync = sync_docs_vault(&mut vault, &v2);
+            assert_eq!(
+                sync,
+                DocsSyncOutcome {
+                    added: 1,
+                    updated: 1,
+                    removed: 1,
+                    kept: 1,
+                    ok: true
+                }
+            );
+            let mut text = |path: &str| vault.read_text(path);
+            assert_eq!(text("Spis treści.md").as_ref(), Some(&v2[0].content));
+            assert_eq!(text("Zadania.md").as_deref(), Some("- [ ] moje\n"));
+            assert_eq!(text("Wzory.md").as_ref(), Some(&v2[3].content));
+            assert_eq!(text("Żółw.md").as_deref(), Some("mój żółw\n"));
+            assert!(!vault.exists("Obliczenia.md") && !vault.exists("Stara strona.md"));
+            assert_eq!(vault.trash().len(), 1);
+            vault.store().flush();
+        }
+        let mut vault = open(&fs);
+        assert!(vault.remove_permanently("Wzory.md", ChangeSource::User));
+        let again = sync_docs_vault(&mut vault, &v2);
+        assert_eq!((again.added, again.updated, again.removed), (0, 0, 0));
+        assert!(!vault.exists("Wzory.md"));
+    }
 }

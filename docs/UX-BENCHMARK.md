@@ -72,8 +72,8 @@ files, prompt `\W $`), so a screenshot shows nothing of the machine.
 The same content in the three apps (`scripts/ux-bench/prepare.sh`):
 
 * **The notebook**: Brulion's English sample notebook, written by `scripts/ux-bench/lib/
-  sample-notebook.mjs` from the Rust core's texts (`rust/crates/brulion-app-settings/src/
-  demovault_content.rs`, the paths and dates of `demo_vault_files()`) at the round's clock
+  sample-notebook.mjs` from `scripts/ux-bench/lib/sample-notebook-en.json` (the paths and dates
+  mirrored from the retired `demo_vault_files()`) at the round's clock
   (`UXB_NOW`, default today at 10:00: the Tauri app runs on the real clock, so the notes' "today"
   is the day of the round), and the same files as plain Markdown for Obsidian (no `.brulion/`;
   daily notes in `journals/` as `YYYY-MM-DD`, the sample's journal template). Obsidian's clock is

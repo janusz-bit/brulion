@@ -76,7 +76,6 @@ on:
       - rust/crates/brulion-app-ui/**
       - rust/crates/brulion-app-terminal/tests/view.rs
       - rust/crates/brulion-codefiles/src/highlight.rs
-      - rust/crates/brulion-app-settings/src/appsettings.rs
       - web/src/**
       - src-tauri/src/**
       - src-tauri/plugins/**
@@ -149,7 +148,6 @@ on:
       - rust/crates/brulion-app-ui/**
       - rust/crates/brulion-app-terminal/tests/view.rs
       - rust/crates/brulion-codefiles/src/highlight.rs
-      - rust/crates/brulion-app-settings/src/appsettings.rs
       - web/src/**
       - src-tauri/src/**
       - src-tauri/plugins/**

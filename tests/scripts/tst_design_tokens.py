@@ -51,7 +51,6 @@ WATCHED_PATHS = (
     "rust/crates/brulion-app-ui/tests/palette.rs",
     "rust/crates/brulion-app-terminal/tests/view.rs",
     "rust/crates/brulion-codefiles/src/highlight.rs",
-    "rust/crates/brulion-app-settings/src/appsettings.rs",
 )
 
 BASE_BLOCK = ":root, :root[data-theme='dark']"
@@ -350,10 +349,10 @@ REPO_TABLES = Tables(
             "web/src/styles/theme.ts",
             "export function applyEditorSettingsToDom(",
         ),
-        "ui/newLook": ("rust/crates/brulion-app-settings/src/appsettings.rs", '"ui/newLook"'),
-        "ui/outlineStyle": (
-            "rust/crates/brulion-app-settings/src/appsettings.rs",
-            '"ui/outlineStyle"',
+        "newLook": ("web/src/rpc/protocol.generated.ts", "newLook: boolean;"),
+        "outlineStyle": (
+            "web/src/rpc/protocol.generated.ts",
+            "outlineStyle: OutlineStyle;",
         ),
         "app.bootstrap": ("web/src/rpc/protocol.generated.ts", "'app.bootstrap'"),
         "theme.getCssVariables": ("web/src/rpc/protocol.generated.ts", "'theme.getCssVariables'"),
