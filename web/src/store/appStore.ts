@@ -3175,10 +3175,14 @@ async function showNotesLocked(
       ? client.call('page.read', { pageId: splitReadId }).catch(() => null)
       : Promise.resolve(null),
   ]);
+  // (A note, or its passages, that the user opened again since then stay open.)
+  const readsBack = (shown: PageDetail | null, read: PageDetail | null) =>
+    read !== null && shown?.id === read.id && !unlockedSince(shown, read, statusAsked);
+  const statusCounts = encStatus && statusAsked >= lockOrder.opened;
   set((state) => ({
-    ...(page && state.activePage?.id === activeReadId ? { activePage: page } : {}),
-    ...(encStatus && state.activePageId === activeId ? { activePageEncryption: encStatus } : {}),
-    ...(splitPage && state.splitPage?.id === splitReadId ? { splitPage } : {}),
+    ...(page && readsBack(state.activePage, page) ? { activePage: page } : {}),
+    ...(statusCounts && state.activePageId === activeId ? { activePageEncryption: encStatus } : {}),
+    ...(splitPage && readsBack(state.splitPage, splitPage) ? { splitPage } : {}),
     lockStatus: answeredLock(state, statusAsked, encStatus),
   }));
 }
@@ -4314,7 +4318,10 @@ export const useAppStore = create<AppState>((set, get) => ({
             const asked = askLock();
             const { pageId, timeOver } = event;
             const keys = pageId ? null : { keyringCount: 0 };
-            notesLockShown = flushEditsOfLockedNotes(pageId).then(() => {
+            // (Only then does the shell still take what is typed: after any other lock its keys are
+            // gone, and waiting for the refusal would leave the text on the screen.)
+            const saved = timeOver ? flushEditsOfLockedNotes(pageId) : Promise.resolve();
+            notesLockShown = saved.then(() => {
               if (get().client !== client) return;
               return showNotesLocked(get, set, asked, keys, timeOver ? 'hide' : 'drop', pageId);
             });

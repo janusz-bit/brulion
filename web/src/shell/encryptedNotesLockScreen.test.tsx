@@ -253,26 +253,49 @@ describe('what is typed and not saved yet when the notes lock', () => {
     fireEvent.change(source(), { target: { value: `${source().value}\ndopisane: żółw\n` } });
   };
 
-  it('goes from the text field to the shell at once', async () => {
+  /** Types into the text field right before the time is over: `LEFT_MS` later it is. */
+  const LEFT_MS = 200;
+  const typeLast = async () => {
     await openSource();
+    await pass(5 * MINUTE - LEFT_MS);
+    shell.calls.length = 0;
+    fireEvent.change(source(), { target: { value: `${source().value}na koniec: gęś\n` } });
     expect(writes()).toEqual([]);
-    // The shell still takes it: the note's time was over a moment ago.
+  };
+
+  it('goes from the text field to the shell at once when the time is over', async () => {
+    await typeLast();
+    // The shell still takes it: it keeps the keys for the last saves.
     shell.answers.set('page.write', () => ({ ok: true }));
     shell.hold('page.write');
-    await run(() => shell.lock());
-    expect(writes()).toEqual([expect.stringContaining('dopisane: żółw')]);
+    await pass(LEFT_MS);
+    expect(writes()).toEqual([expect.stringContaining('na koniec: gęś')]);
     // Its text stays until the answer: a refusal would leave nothing to save again.
     expect(pageText()).toContain(NOTE_PHRASE);
     await run(() => shell.release('page.write'));
     expect(pageText()).not.toContain(NOTE_PHRASE);
   });
 
-  it('is saved from the text field after the unlock when the lock came first', async () => {
+  it('stays with no text on the screen when the lock was by hand: its keys are gone', async () => {
     await openSource();
+    shell.hold('page.write');
+    await run(() => shell.lock());
+    expect(writes()).toEqual([]);
+    expect(onScreen()).not.toContain(NOTE_PHRASE);
+    expect(pageText()).not.toContain(NOTE_PHRASE);
+    await run(() => shell.release('page.write'));
+    await unlockNote();
+    await pass(5000);
+    expect(writes()).toEqual([expect.stringContaining('dopisane: żółw')]);
+    expect(source().value).toContain('dopisane: żółw');
+  });
+
+  it('is saved from the text field after the unlock when the lock came first', async () => {
+    await typeLast();
     shell.answers.set('page.write', () => {
       throw new RpcCallError('locked', 'note_locked');
     });
-    await run(() => shell.lock());
+    await pass(LEFT_MS);
     await pass(5000);
     // Refused once, and not tried again while it is locked.
     expect(writes()).toHaveLength(1);
@@ -283,8 +306,8 @@ describe('what is typed and not saved yet when the notes lock', () => {
     expect(writes()).toHaveLength(1);
     await unlockNote();
     await pass(5000);
-    expect(writes().slice(1)).toEqual([expect.stringContaining('dopisane: żółw')]);
-    expect(source().value).toContain('dopisane: żółw');
+    expect(writes().slice(1)).toEqual([expect.stringContaining('na koniec: gęś')]);
+    expect(source().value).toContain('na koniec: gęś');
   });
 
   it('is told of when the locked note is left with it', async () => {
@@ -649,6 +672,25 @@ describe('an answer that comes after the lock', () => {
       expect(madeOfText()).toEqual(NOTHING);
       await unlockNote();
     }
+  });
+});
+
+describe('an answer from before the unlock', () => {
+  it('locks nothing on the screen again', async () => {
+    await show(<Watcher />);
+    await openNote();
+    await run(() => state().openInSplitPane(NOTE));
+    const inSplit = () => JSON.stringify(state().splitPage);
+    expect(inSplit()).toContain(NOTE_PHRASE);
+    // The locked page is read back slowly; the note is open again before it comes.
+    shell.hold('page.read');
+    await timeOver();
+    expect(pageText()).not.toContain(NOTE_PHRASE);
+    await unlockNote();
+    await run(() => shell.release('page.read'));
+    expect(pageText()).toContain(NOTE_PHRASE);
+    expect(inSplit()).toContain(NOTE_PHRASE);
+    expect(state().activePageEncryption?.isUnlocked).toBe(true);
   });
 });
 

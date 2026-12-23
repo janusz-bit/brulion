@@ -477,12 +477,14 @@ whose time is over.
   with it. Sleep counts: the shell takes the longer of what the wall clock and the monotonic one say.
 * **Then** every window gets `encryption.locked`: with `timeOver` when the time was over; without it
   after `encryption.lockNote` (with its `pageId`, if it had one), after the app's lock and when the
-  notebook was closed. A window that shows such a text saves what is typed; every window takes the
+  notebook was closed. When the time was over, a window that shows such a text saves what is typed
+  first (after any other lock the keys are gone, and the text goes at once); every window takes the
   text out of each place that shows it (`showNotesLocked` in `appStore.ts`; a component's own copies
   go with `encryptionLockRevision`, a dialog made from the text is closed) and reads the locked pages
-  back. An answer still on its way then (the outline after an edit, a QR code) puts nothing back.
-  The desktop tells its windows at once, also when a request that is not the window's (an asset, the
-  tray, the remote control) found the time over (`AppBackend::dispatch`).
+  back. An answer still on its way then (the outline after an edit, a QR code) puts nothing back,
+  and one from before the unlock locks nothing again. The desktop tells its windows at once, also
+  when a request that is not the window's (an asset, the tray, the remote control) found the time
+  over (`AppBackend::dispatch`).
 * **The last saves:** for 10 s after the time was over the keys of the notes that were open are
   kept for writing alone (`editor.command`, `page.write`, properties), so that what was typed before
   is saved, whoever noticed the time first. The answer has `locked: true` and no text. They open
