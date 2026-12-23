@@ -462,11 +462,11 @@ password is remembered and the time is 5 minutes). The shell keeps the time
 (`SecurityState::expire_secrets`) and looks at it before every request, so no answer holds a text
 whose time is over.
 
-* **What is a use:** opening and saving (the shell sees them), and a key, a click, a wheel or a
-  touch in a window while an encrypted text is on its screen (`encryptedNotesUsedMsAgo`). Every part
-  of the window that draws such a text says so (`web/src/shell/encryptedTextOnScreen.ts`), so typing
-  in another note is none. Reading a page is none either: the window reads it by itself after a sync
-  or another program's change.
+* **What is a use:** opening with a password and saving (the shell sees them), and a key, a click, a
+  wheel or a touch in a window while an encrypted text is on its screen (`encryptedNotesUsedMsAgo`).
+  Every part of the window that draws such a text says so (`web/src/shell/encryptedTextOnScreen.ts`),
+  so typing in another note is none. Reading a page is none either, also when a remembered password
+  opens a passage in it: the window reads it by itself after a sync or another program's change.
 * **Who asks:** `web/src/shell/useEncryptedNotesLock.ts`, in the main window and in a page's own.
   While something is open, in whichever window, it sends `lock.activity` `encryptedNotes` when the
   shell said to (`encryptedNotesCheckInMs` of `LockStatus`), every 30 s at the latest, and at once
@@ -475,15 +475,22 @@ whose time is over.
   Sleep counts: the shell takes the longer of what the wall clock and the monotonic one say.
 * **Then** every window gets `encryption.locked`: with `timeOver` when the time was over; without it
   after `encryption.lockNote` (with its `pageId`, if it had one), after the app's lock and when the
-  notebook was closed. A window that shows such a text saves what is typed; every window takes the
+  notebook was closed, also when the time was over before that: the windows still keep what is below.
+  A window that shows such a text saves what is typed; every window takes the
   text out of each place that shows it (`showNotesLocked` in `appStore.ts`; a component's own copies
   go with `encryptionLockRevision`, a dialog made from the text is closed) and reads the locked pages
   back. The desktop tells its windows at once, also when a request that is not the window's (an
   asset, the tray, the remote control) found the time over (`AppBackend::dispatch`).
 * **The last saves:** for 10 s after the time was over the keys of the notes that were open are
   kept for writing alone (`editor.command`, `page.write`, properties), so that what was typed before
-  is saved, whoever noticed the time first. The answer has `locked: true` and no text. They open
-  nothing, and a lock by hand, the app's lock or a closed notebook wipes them at once.
+  is saved, whoever noticed the time first. The answer has `locked: true` and no text. A text for the
+  whole note is taken only with the `baseContent` it was made of: made of the empty page a window has
+  by then (a dictation, a template), it would replace all the note holds. So `page.write` without it
+  and `replaceSource` are refused with `note_locked`. The keys open nothing, and a lock by hand, the
+  app's lock or a closed notebook wipes them at once.
+* **Vim:** the engine's text, undo, registers, last searches and last change go with every lock
+  (`VimSession::forget_text`), those of other notes too, as no key says which note it was pressed in.
+  Its mode stays: somebody may be typing in another note.
 * **What is not in the note yet** — a comment or a drawing being made, a text the shell refused — is
   hidden when the time is over and is there again once the note is unlocked: the user did nothing and
   was asked nothing. A lock by hand and the app's lock drop it (`lockSecretDrafts`).
@@ -501,7 +508,8 @@ writes are guarded like block edits are (`baseText`, above):
   `conflict: { pageId, currentContent }` (`RpcError::page_conflict`, `PageConflict`), so the
   caller can show the note as it is and diff again. Without `baseContent` the write stays
   unconditional (the editor's own saves, `table.mutate` without a `base`, bulk actions, which read
-  and write in one step of the backend). The web client's `RpcCallError` keeps the payload
+  and write in one step of the backend), but for an encrypted note that is locked: `note_locked`
+  ("Encrypted notes lock on time", "The last saves"). The web client's `RpcCallError` keeps the payload
   (`error.conflict`, `rpcConflictOf`).
 * **Appending** — `page.append` reads the note and writes it back with the text added, in one
   step under the backend's lock: nothing typed in the meantime is lost and no stale copy from

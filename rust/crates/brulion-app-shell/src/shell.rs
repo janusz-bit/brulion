@@ -110,7 +110,7 @@ use crate::protocol::{
     CommandsListParams, CommandsRunParams, CommentsAddParams, CommentsDeleteParams,
     CommentsResolveParams, ConflictResolutionChoice, ConflictsResolveParams,
     ConflictsResolveResult, DatesParseParams, DestinationKind, DrawingImportExcalidrawParams,
-    DrawingReadParams, DrawingSaveParams, EditorBlocksParams, EditorCommandParams,
+    DrawingReadParams, DrawingSaveParams, EditorBlocksParams, EditorCommand, EditorCommandParams,
     EditorHeadingsParams, EditorInputRuleParams, EditorOpenParams, EditorPasteHtmlParams,
     EditorStateResult, EncryptionDecryptInlineParams, EncryptionDecryptInlineResult,
     EncryptionDecryptNoteParams, EncryptionEncryptInlineParams, EncryptionEncryptInlineResult,
@@ -1239,7 +1239,7 @@ impl AppShell {
             let default_tab = default_journal_tab(self.settings.language);
             self.active_tab_id = default_tab.id.clone();
             self.tabs = vec![default_tab];
-            let held = self.security.holds_secrets();
+            let held = self.security.windows_hold_secrets();
             self.security.on_vault_closed();
             self.notebook_secrets_gone(held);
             self.spell.on_vault_closed();
@@ -1403,7 +1403,7 @@ impl AppShell {
             return;
         };
         let mono_now = self.mono_now();
-        let held = self.security.holds_secrets();
+        let held = self.security.windows_hold_secrets();
         self.security
             .on_vault_mounted(self.fs.as_ref(), &state_dir, mono_now, false);
         self.notebook_secrets_gone(held);
@@ -4913,7 +4913,7 @@ impl AppShell {
             attachments,
             store_saves,
         });
-        let held = self.security.holds_secrets();
+        let held = self.security.windows_hold_secrets();
         self.security
             .on_vault_mounted(self.fs.as_ref(), &state_dir, mono_now, same_vault_refresh);
         self.notebook_secrets_gone(held);
@@ -5364,6 +5364,9 @@ impl AppShell {
                 .exists(&norm);
             if !exists {
                 return Err(RpcError::not_found(format!("Page not found: {norm}")));
+            }
+            if params.base_content.is_none() {
+                self.refuse_whole_text_when_locked(&norm)?;
             }
             let hint = self.encrypt_and_write_unlocked_note(&norm, &params.content)?;
             let mut retarget: Option<(String, String, String)> = None;
@@ -6395,6 +6398,9 @@ impl AppShell {
 
         if is_encrypted_note_path(&norm) {
             let existing = self.encrypted_text_to_change(&norm)?;
+            if matches!(params.command, EditorCommand::ReplaceSource { .. }) {
+                self.refuse_whole_text_when_locked(&norm)?;
+            }
             let dialect = dialect_config(self.require_vault()?.vault.config());
             let current_mode: NoteMode = resolve_note_mode(&existing, false, &dialect).mode.into();
             let outcome = {
@@ -9002,7 +9008,7 @@ impl AppShell {
     }
 
     fn lock_now(&mut self) -> LockLockResult {
-        let held = self.security.holds_secrets();
+        let held = self.security.windows_hold_secrets();
         let locked = self.security.lock_now();
         self.encrypted_notes_locked(held);
         LockLockResult { locked }
@@ -9057,7 +9063,7 @@ impl AppShell {
             self.security.secrets_used_ago(ms_ago, now);
         }
         self.expire_secrets();
-        let held = self.security.holds_secrets();
+        let held = self.security.windows_hold_secrets();
         if self.security.handle_activity(params.event, mono_now) {
             self.encrypted_notes_locked(held);
         }
@@ -9217,12 +9223,13 @@ impl AppShell {
             if is_encrypted_note_path(&norm) {
                 self.sessions.remove(&norm);
             }
+            self.vim_session.forget_text();
             self.emit(ShellEvent::EncryptionLocked {
                 page_id: Some(norm),
                 time_over: false,
             });
         } else {
-            let held = self.security.holds_secrets();
+            let held = self.security.windows_hold_secrets();
             self.security.clear_session_secrets();
             self.encrypted_notes_locked(held);
         }
@@ -9824,6 +9831,16 @@ impl AppShell {
         }
     }
 
+    /// Refuses a text for the whole note that does not say what it was made of, once the note's
+    /// time is over: a window has the empty page of a locked note by then, and a text made of that
+    /// one (a dictation, a template) would replace all the note holds.
+    fn refuse_whole_text_when_locked(&self, norm: &str) -> Result<(), RpcError> {
+        match self.security.unlocked_note(norm) {
+            Some(_) => Ok(()),
+            None => Err(note_locked_error()),
+        }
+    }
+
     fn encrypt_and_write_unlocked_note(
         &mut self,
         norm: &str,
@@ -9912,10 +9929,12 @@ impl AppShell {
         if is_locked { note_locked_error() } else { err }
     }
 
-    /// Every encrypted note was just locked; the windows are told when something was open (`held`).
+    /// Every encrypted note was just locked; the windows are told when they had something to drop
+    /// (`held`, `SecurityState::windows_hold_secrets` before the lock).
     fn encrypted_notes_locked(&mut self, held: bool) {
         self.drop_encrypted_sessions();
         if held {
+            self.vim_session.forget_text();
             self.emit(ShellEvent::EncryptionLocked {
                 page_id: None,
                 time_over: false,
@@ -9926,12 +9945,13 @@ impl AppShell {
     /// Another notebook was opened, or this one closed: its open notes went with it, and every
     /// window drops what it keeps of them. (The same notebook opened again keeps them open.)
     fn notebook_secrets_gone(&mut self, held: bool) {
-        if held && !self.security.holds_secrets() {
+        if held && !self.security.windows_hold_secrets() {
             self.encrypted_notes_locked(true);
         }
     }
 
     fn encrypted_notes_time_over(&mut self) {
+        self.vim_session.forget_text();
         self.emit(ShellEvent::EncryptionLocked {
             page_id: None,
             time_over: true,

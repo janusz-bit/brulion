@@ -150,6 +150,9 @@ pub struct SecurityState {
     secrets_used: Moment,
     /// By path; a note opened again is not in it any more.
     closing: HashMap<String, ClosingNote>,
+    /// The time was over since the last lock of everything: the windows keep, hidden, what could
+    /// not be saved into the notes, until such a lock tells them to drop it.
+    kept_in_windows: bool,
 }
 
 impl fmt::Debug for SecurityState {
@@ -210,6 +213,7 @@ impl SecurityState {
             secrets_timeout_ms: Some(DEFAULT_SECRETS_TIMEOUT_MS),
             secrets_used: Moment::default(),
             closing: HashMap::new(),
+            kept_in_windows: false,
         }
     }
 
@@ -600,6 +604,7 @@ impl SecurityState {
         self.unlocked_notes.clear();
         self.decrypted_fragments.clear();
         self.closing.clear();
+        self.kept_in_windows = false;
     }
 
     /// Whether a password, an open note or a revealed passage is held in memory.
@@ -607,6 +612,12 @@ impl SecurityState {
         !(self.keyring.is_empty()
             && self.unlocked_notes.is_empty()
             && self.decrypted_fragments.is_empty())
+    }
+
+    /// Whether the windows have something to drop when everything is locked: what is open here, or
+    /// what they kept when the time was over.
+    pub fn windows_hold_secrets(&self) -> bool {
+        self.holds_secrets() || self.kept_in_windows
     }
 
     /// Locks every encrypted note once none was used for the time set, and later forgets the keys
@@ -638,6 +649,7 @@ impl SecurityState {
 
     /// Locks every note and passage for reading; a save on its way still finds its key.
     fn close_secrets(&mut self, now: Moment) {
+        self.kept_in_windows = true;
         self.keyring.clear();
         self.decrypted_fragments.clear();
         for (path, entry) in self.unlocked_notes.drain() {
@@ -768,7 +780,7 @@ impl SecurityState {
 
     /// Inspect inline `%%🔐...🔐%%` Meld Encrypt fragments in `content`, opportunistically
     /// returning already-cached or keyring-decryptable plaintexts (bounded to at most 2 keyring
-    /// candidates per fragment).
+    /// candidates per fragment). That is no use of them: the app asks by itself after a sync too.
     pub fn collect_inline_spans(
         &mut self,
         path: &str,
@@ -781,7 +793,6 @@ impl SecurityState {
         }
         let candidates = self.candidates(path, now);
         let mut out = Vec::with_capacity(spans.len());
-        let mut opened = false;
 
         for (index, span) in spans.into_iter().enumerate() {
             let payload = content
@@ -794,7 +805,6 @@ impl SecurityState {
                 let mut found: Option<String> = None;
                 for candidate in &candidates {
                     if let Ok(plain) = fragments::decrypt_fragment(content, &span, candidate) {
-                        opened = true;
                         found = Some(plain.to_string());
                         self.decrypted_fragments.insert(cache_key.clone(), plain);
                         break;
@@ -816,9 +826,6 @@ impl SecurityState {
             });
         }
 
-        if opened {
-            self.use_secrets(now);
-        }
         out
     }
 

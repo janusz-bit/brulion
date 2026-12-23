@@ -251,6 +251,15 @@ impl VimSession {
         }
     }
 
+    /// An encrypted note was locked: nothing of the text edited so far stays, in a register, a
+    /// search or an undo. No key says which note it was pressed in, so what came from other notes
+    /// goes too; the mode stays, as somebody may be typing in one of them.
+    pub fn forget_text(&mut self) {
+        self.engine.forget_text(&mut self.buffer);
+        self.buffer.forget();
+        self.shared = VimSharedSnapshot::default();
+    }
+
     /// Reset Vim engine back to Normal (or requested Insert) mode.
     pub fn reset(&mut self, params: &VimResetParams) -> VimResetResult {
         self.engine.reset(&mut self.buffer);
