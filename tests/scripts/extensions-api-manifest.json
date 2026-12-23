@@ -1,0 +1,936 @@
+{
+  "schemaVersion": 1,
+  "description": "Machine-checked inventory of every function, brulion.app operation, brulion.on event, UI slot, and replaceable view defined by the Rust extension engine, paired with either the running-app test that covers it or the honest gap and its TODO.md item.",
+  "functions": [
+    {
+      "name": "brulion.addDays",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.addDays"
+    },
+    {
+      "name": "brulion.addMonths",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.addMonths"
+    },
+    {
+      "name": "brulion.ai",
+      "status": "tested",
+      "test": "tests/desktop/notebook-extensions.test.mjs",
+      "match": "brulion.ai"
+    },
+    {
+      "name": "brulion.aiModel",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.aiModel"
+    },
+    {
+      "name": "brulion.app.contribute",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.app.contribute",
+      "partialGap": {
+        "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
+        "reason": "Only 5 of 11 slots render (statusbar, sidebar, pageMenu, blockMenu, keyboardToolbar); slotIcon only maps 4 icon names."
+      }
+    },
+    {
+      "name": "brulion.app.contributions",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.app.contributions"
+    },
+    {
+      "name": "brulion.app.inputRule",
+      "status": "gap",
+      "todo": "P2: extensions — input rules and tag styles are collected and never used, the journal cannot be replaced, a replaced view loses its parameters",
+      "reason": "Rules are collected into the engine overlay but evaluate_input_rule in rust/crates/brulion-app-shell/src/spell_writing.rs only runs default_input_rules()."
+    },
+    {
+      "name": "brulion.app.inputRules",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.app.inputRules"
+    },
+    {
+      "name": "brulion.app.remove",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.app.remove"
+    },
+    {
+      "name": "brulion.app.replaceView",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.app.replaceView",
+      "partialGap": {
+        "todo": "P2: extensions — input rules and tag styles are collected and never used, the journal cannot be replaced, a replaced view loses its parameters",
+        "reason": "`replaceView(\"journals\", ...)` does not match DestinationKind `journal`, and replacement `params` are dropped from ExtensionViewReplacementDto."
+      }
+    },
+    {
+      "name": "brulion.app.replacedViews",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.app.replacedViews"
+    },
+    {
+      "name": "brulion.app.tagStyle",
+      "status": "gap",
+      "todo": "P2: extensions — input rules and tag styles are collected and never used, the journal cannot be replaced, a replaced view loses its parameters",
+      "reason": "Tag styles are collected into the engine overlay, but tagStyles is not read anywhere in web/src rendering."
+    },
+    {
+      "name": "brulion.app.tagStyles",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.app.tagStyles"
+    },
+    {
+      "name": "brulion.app.theme",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.app.theme"
+    },
+    {
+      "name": "brulion.appendToJournal",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.appendToJournal"
+    },
+    {
+      "name": "brulion.appendToPage",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.appendToPage"
+    },
+    {
+      "name": "brulion.ask",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.ask"
+    },
+    {
+      "name": "brulion.attachments",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.attachments"
+    },
+    {
+      "name": "brulion.blocks",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.blocks"
+    },
+    {
+      "name": "brulion.checkExtension",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.checkExtension"
+    },
+    {
+      "name": "brulion.choose",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.choose"
+    },
+    {
+      "name": "brulion.command",
+      "status": "tested",
+      "test": "tests/desktop/notebook-extensions.test.mjs",
+      "match": "brulion.command",
+      "partialGap": {
+        "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
+        "reason": "The shortcut option `key` is ignored (ExtensionCommandRef does not carry it), and blockMenu commands receive ctx.block = nil."
+      }
+    },
+    {
+      "name": "brulion.data",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.data"
+    },
+    {
+      "name": "brulion.daysBetween",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.daysBetween"
+    },
+    {
+      "name": "brulion.fold",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.fold"
+    },
+    {
+      "name": "brulion.form",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.form"
+    },
+    {
+      "name": "brulion.formatNumber",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.formatNumber"
+    },
+    {
+      "name": "brulion.formatRecurrence",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.formatRecurrence"
+    },
+    {
+      "name": "brulion.fromUtc",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.fromUtc"
+    },
+    {
+      "name": "brulion.insertBlock",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.insertBlock"
+    },
+    {
+      "name": "brulion.insertLine",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.insertLine"
+    },
+    {
+      "name": "brulion.lang",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.lang"
+    },
+    {
+      "name": "brulion.lines",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.lines"
+    },
+    {
+      "name": "brulion.links",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.links"
+    },
+    {
+      "name": "brulion.log",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.log"
+    },
+    {
+      "name": "brulion.lower",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.lower"
+    },
+    {
+      "name": "brulion.macro",
+      "status": "gap",
+      "todo": "P2: extensions inside a note — a macro shows its name instead of its value, a view block never finishes, panels and template variables do nothing",
+      "reason": "Inline macros ({{ext:...}}) show their names instead of values; nothing in the note renderer calls expandMacro."
+    },
+    {
+      "name": "brulion.monthName",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.monthName"
+    },
+    {
+      "name": "brulion.notify",
+      "status": "gap",
+      "todo": "P2: extensions — a timer shows no countdown and never ends, `brulion.notify` answers `true` and shows nothing",
+      "reason": "Returns true without showing a system notification; text is only kept as a fallback toast when the command returns no message, ignoring title/page/rate limit."
+    },
+    {
+      "name": "brulion.now",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.now"
+    },
+    {
+      "name": "brulion.on",
+      "status": "gap",
+      "todo": "P2: extensions — reactions (`brulion.on`) never run",
+      "reason": "Hooks are registered and counted in src-tauri/src/extensions_vm.rs, but run_hook has no caller in src-tauri, src-wasm, or brulion-app-shell."
+    },
+    {
+      "name": "brulion.page",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.page"
+    },
+    {
+      "name": "brulion.pages",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.pages"
+    },
+    {
+      "name": "brulion.parseRecurrence",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.parseRecurrence"
+    },
+    {
+      "name": "brulion.parseWeekdays",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.parseWeekdays"
+    },
+    {
+      "name": "brulion.plain",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.plain"
+    },
+    {
+      "name": "brulion.query",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.query"
+    },
+    {
+      "name": "brulion.read",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.read"
+    },
+    {
+      "name": "brulion.removeBlock",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.removeBlock"
+    },
+    {
+      "name": "brulion.removeLine",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.removeLine"
+    },
+    {
+      "name": "brulion.replaceBlock",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.replaceBlock"
+    },
+    {
+      "name": "brulion.replaceLine",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.replaceLine"
+    },
+    {
+      "name": "brulion.require",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.require"
+    },
+    {
+      "name": "brulion.revision",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.revision"
+    },
+    {
+      "name": "brulion.search",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.search"
+    },
+    {
+      "name": "brulion.setProperties",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.setProperties"
+    },
+    {
+      "name": "brulion.setProperty",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.setProperty"
+    },
+    {
+      "name": "brulion.setSetting",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.setSetting"
+    },
+    {
+      "name": "brulion.setTask",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.setTask"
+    },
+    {
+      "name": "brulion.setting",
+      "status": "tested",
+      "test": "tests/desktop/extension-settings.test.mjs",
+      "match": "brulion.setting"
+    },
+    {
+      "name": "brulion.settings",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.settings"
+    },
+    {
+      "name": "brulion.sorted",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.sorted"
+    },
+    {
+      "name": "brulion.status",
+      "status": "gap",
+      "todo": "untracked",
+      "reason": "host_raw.on_status is not wired in src-tauri/src/extensions_vm.rs, so status line updates are silently ignored in the desktop app."
+    },
+    {
+      "name": "brulion.stopTimer",
+      "status": "gap",
+      "todo": "P2: extensions — a timer shows no countdown and never ends, `brulion.notify` answers `true` and shows nothing",
+      "reason": "Only clears last_timer inside the single call's capture buffer; there is no persistent running timer to stop."
+    },
+    {
+      "name": "brulion.timer",
+      "status": "gap",
+      "todo": "P2: extensions — a timer shows no countdown and never ends, `brulion.notify` answers `true` and shows nothing",
+      "reason": "Timers live only inside the ephemeral answer of the call that started them; no global countdown banner, completion, or restart persistence exists."
+    },
+    {
+      "name": "brulion.toUtc",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.toUtc"
+    },
+    {
+      "name": "brulion.today",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.today"
+    },
+    {
+      "name": "brulion.ui.button",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.ui.button"
+    },
+    {
+      "name": "brulion.ui.card",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.ui.card"
+    },
+    {
+      "name": "brulion.ui.chart",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.ui.chart"
+    },
+    {
+      "name": "brulion.ui.check",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.ui.check"
+    },
+    {
+      "name": "brulion.ui.column",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.ui.column"
+    },
+    {
+      "name": "brulion.ui.date",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.ui.date"
+    },
+    {
+      "name": "brulion.ui.divider",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.ui.divider"
+    },
+    {
+      "name": "brulion.ui.empty",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.ui.empty"
+    },
+    {
+      "name": "brulion.ui.header",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.ui.header"
+    },
+    {
+      "name": "brulion.ui.heading",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.ui.heading"
+    },
+    {
+      "name": "brulion.ui.heatmap",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.ui.heatmap"
+    },
+    {
+      "name": "brulion.ui.input",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.ui.input"
+    },
+    {
+      "name": "brulion.ui.link",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.ui.link"
+    },
+    {
+      "name": "brulion.ui.markdown",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.ui.markdown"
+    },
+    {
+      "name": "brulion.ui.menu",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.ui.menu"
+    },
+    {
+      "name": "brulion.ui.month",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.ui.month"
+    },
+    {
+      "name": "brulion.ui.open",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.ui.open"
+    },
+    {
+      "name": "brulion.ui.pager",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.ui.pager"
+    },
+    {
+      "name": "brulion.ui.pictures",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.ui.pictures"
+    },
+    {
+      "name": "brulion.ui.progress",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.ui.progress"
+    },
+    {
+      "name": "brulion.ui.row",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.ui.row"
+    },
+    {
+      "name": "brulion.ui.run",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.ui.run"
+    },
+    {
+      "name": "brulion.ui.select",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.ui.select"
+    },
+    {
+      "name": "brulion.ui.slider",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.ui.slider"
+    },
+    {
+      "name": "brulion.ui.stats",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.ui.stats"
+    },
+    {
+      "name": "brulion.ui.stepper",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.ui.stepper"
+    },
+    {
+      "name": "brulion.ui.table",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.ui.table"
+    },
+    {
+      "name": "brulion.ui.tabs",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.ui.tabs"
+    },
+    {
+      "name": "brulion.ui.text",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.ui.text"
+    },
+    {
+      "name": "brulion.ui.timer",
+      "status": "gap",
+      "todo": "P2: extensions — a timer shows no countdown and never ends, `brulion.notify` answers `true` and shows nothing",
+      "reason": "Only renders inside the preview when an ephemeral call returns last_timer; no live timer banner or countdown exists."
+    },
+    {
+      "name": "brulion.ui.toggle",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.ui.toggle"
+    },
+    {
+      "name": "brulion.uiLang",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.uiLang"
+    },
+    {
+      "name": "brulion.variable",
+      "status": "gap",
+      "todo": "P2: extensions inside a note — a macro shows its name instead of its value, a view block never finishes, panels and template variables do nothing",
+      "reason": "Template variables ({{extension/variable}}) are left unexpanded by expand_template_text in rust/crates/brulion-app-shell/src/obsidian_features.rs."
+    },
+    {
+      "name": "brulion.view",
+      "status": "tested",
+      "test": "tests/desktop/notebook-extensions.test.mjs",
+      "match": "brulion.view",
+      "partialGap": {
+        "todo": "P2: extensions inside a note — a macro shows its name instead of its value, a view block never finishes, panels and template variables do nothing",
+        "reason": "Side-panel views (panel) are never rendered, and fenced ```view blocks with extension/view are treated as Obsidian bases."
+      }
+    },
+    {
+      "name": "brulion.weekStart",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.weekStart"
+    },
+    {
+      "name": "brulion.weekday",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.weekday"
+    },
+    {
+      "name": "brulion.weekdayName",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.weekdayName"
+    },
+    {
+      "name": "brulion.write",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "brulion.write"
+    },
+    {
+      "name": "print",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "print(\"smoke"
+    }
+  ],
+  "appOperations": [
+    {
+      "name": "state",
+      "status": "gap",
+      "todo": "P2: `brulion.app` — `set`, `navigate`, `run` and `back` do nothing and report no error, and the state is made up",
+      "reason": "Returns constant placeholder values (view='extensions', dark=false, width=0, height=0, narrow=false, sidePanel=false, route={}) in src-tauri/src/extensions_vm.rs."
+    },
+    {
+      "name": "commands",
+      "status": "gap",
+      "todo": "P2: `brulion.app` — `set`, `navigate`, `run` and `back` do nothing and report no error, and the state is made up",
+      "reason": "Always returns an empty list in src-tauri/src/extensions_vm.rs."
+    },
+    {
+      "name": "settings",
+      "status": "gap",
+      "todo": "P2: `brulion.app` — `set`, `navigate`, `run` and `back` do nothing and report no error, and the state is made up",
+      "reason": "Returns notebook settings from .brulion/config.json only; device settings such as theme are omitted."
+    },
+    {
+      "name": "get",
+      "status": "gap",
+      "todo": "P2: `brulion.app` — `set`, `navigate`, `run` and `back` do nothing and report no error, and the state is made up",
+      "reason": "Reads notebook settings from .brulion/config.json only; device settings such as get('theme') fail as unknown."
+    },
+    {
+      "name": "set",
+      "status": "gap",
+      "todo": "P2: `brulion.app` — `set`, `navigate`, `run` and `back` do nothing and report no error, and the state is made up",
+      "reason": "Appends to unread app_calls and returns null without changing any setting."
+    },
+    {
+      "name": "navigate",
+      "status": "gap",
+      "todo": "P2: `brulion.app` — `set`, `navigate`, `run` and `back` do nothing and report no error, and the state is made up",
+      "reason": "Appends to unread app_calls and returns null without navigating."
+    },
+    {
+      "name": "open",
+      "status": "gap",
+      "todo": "P2: `brulion.app` — `set`, `navigate`, `run` and `back` do nothing and report no error, and the state is made up",
+      "reason": "Only returns open_page as a toast action button when res.toast is also non-empty; never navigates directly and drops the request when no message is returned."
+    },
+    {
+      "name": "back",
+      "status": "gap",
+      "todo": "P2: `brulion.app` — `set`, `navigate`, `run` and `back` do nothing and report no error, and the state is made up",
+      "reason": "Appends to unread app_calls and returns null without going back."
+    },
+    {
+      "name": "run",
+      "status": "gap",
+      "todo": "P2: `brulion.app` — `set`, `navigate`, `run` and `back` do nothing and report no error, and the state is made up",
+      "reason": "Appends to unread app_calls and returns null without running the palette command."
+    },
+    {
+      "name": "toast",
+      "status": "gap",
+      "todo": "P2: `brulion.app` — `set`, `navigate`, `run` and `back` do nothing and report no error, and the state is made up",
+      "reason": "Pushes into notices, so only the first notice displays with neutral tone and no button, and only when the command returned no message."
+    }
+  ],
+  "events": [
+    {
+      "name": "save",
+      "status": "gap",
+      "todo": "P2: extensions — reactions (`brulion.on`) never run",
+      "reason": "Event \"save\" is accepted by brulion.on, but run_hook is never called in src-tauri, src-wasm, or brulion-app-shell."
+    },
+    {
+      "name": "change",
+      "status": "gap",
+      "todo": "P2: extensions — reactions (`brulion.on`) never run",
+      "reason": "Event \"change\" is accepted by brulion.on, but run_hook is never called in src-tauri, src-wasm, or brulion-app-shell."
+    },
+    {
+      "name": "task",
+      "status": "gap",
+      "todo": "P2: extensions — reactions (`brulion.on`) never run",
+      "reason": "Event \"task\" is accepted by brulion.on, but run_hook is never called in src-tauri, src-wasm, or brulion-app-shell."
+    },
+    {
+      "name": "journal",
+      "status": "gap",
+      "todo": "P2: extensions — reactions (`brulion.on`) never run",
+      "reason": "Event \"journal\" is accepted by brulion.on, but run_hook is never called in src-tauri, src-wasm, or brulion-app-shell."
+    },
+    {
+      "name": "open",
+      "status": "gap",
+      "todo": "P2: extensions — reactions (`brulion.on`) never run",
+      "reason": "Event \"open\" is accepted by brulion.on, but run_hook is never called in src-tauri, src-wasm, or brulion-app-shell."
+    },
+    {
+      "name": "day",
+      "status": "gap",
+      "todo": "P2: extensions — reactions (`brulion.on`) never run",
+      "reason": "Event \"day\" is accepted by brulion.on, but run_hook is never called in src-tauri, src-wasm, or brulion-app-shell."
+    },
+    {
+      "name": "timer",
+      "status": "gap",
+      "todo": "P2: extensions — reactions (`brulion.on`) never run",
+      "reason": "Event \"timer\" is accepted by brulion.on, but run_hook is never called in src-tauri, src-wasm, or brulion-app-shell."
+    },
+    {
+      "name": "route",
+      "status": "gap",
+      "todo": "P2: extensions — reactions (`brulion.on`) never run",
+      "reason": "Event \"route\" is accepted by brulion.on, but run_hook is never called in src-tauri, src-wasm, or brulion-app-shell."
+    }
+  ],
+  "slots": [
+    {
+      "name": "toolbar",
+      "status": "gap",
+      "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
+      "reason": "No component in web/src renders <ExtensionSlot slot=\"toolbar\" /> / <ShellContributionItems slot=\"toolbar\" />."
+    },
+    {
+      "name": "statusbar",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "ext-contrib-statusbar-smoke-status",
+      "partialGap": {
+        "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
+        "reason": "slotIcon only maps 4 icon names (dumbbell, flame, layers, sparkles)."
+      }
+    },
+    {
+      "name": "sidebar",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "contribute(\"sidebar\"",
+      "partialGap": {
+        "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
+        "reason": "slotIcon only maps 4 icon names (dumbbell, flame, layers, sparkles)."
+      }
+    },
+    {
+      "name": "pageMenu",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "contribute(\"pageMenu\"",
+      "partialGap": {
+        "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
+        "reason": "slotIcon only maps 4 icon names (dumbbell, flame, layers, sparkles)."
+      }
+    },
+    {
+      "name": "blockMenu",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "contribute(\"blockMenu\"",
+      "partialGap": {
+        "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
+        "reason": "Commands invoked from blockMenu receive ctx.block = nil (shell.rs drops the block line), and slotIcon only maps 4 icon names."
+      }
+    },
+    {
+      "name": "slash",
+      "status": "gap",
+      "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
+      "reason": "No component in web/src renders <ExtensionSlot slot=\"slash\" /> / <ShellContributionItems slot=\"slash\" />."
+    },
+    {
+      "name": "tabMenu",
+      "status": "gap",
+      "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
+      "reason": "No component in web/src renders <ExtensionSlot slot=\"tabMenu\" /> / <ShellContributionItems slot=\"tabMenu\" />."
+    },
+    {
+      "name": "folderMenu",
+      "status": "gap",
+      "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
+      "reason": "No component in web/src renders <ExtensionSlot slot=\"folderMenu\" /> / <ShellContributionItems slot=\"folderMenu\" />."
+    },
+    {
+      "name": "bottomNav",
+      "status": "gap",
+      "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
+      "reason": "No component in web/src renders <ExtensionSlot slot=\"bottomNav\" /> / <ShellContributionItems slot=\"bottomNav\" />."
+    },
+    {
+      "name": "keyboardToolbar",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "contribute(\"keyboardToolbar\"",
+      "partialGap": {
+        "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
+        "reason": "slotIcon only maps 4 icon names (dumbbell, flame, layers, sparkles)."
+      }
+    },
+    {
+      "name": "share",
+      "status": "gap",
+      "todo": "P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored",
+      "reason": "No component in web/src renders <ExtensionSlot slot=\"share\" /> / <ShellContributionItems slot=\"share\" />."
+    }
+  ],
+  "replaceableViews": [
+    {
+      "name": "journals",
+      "status": "gap",
+      "todo": "P2: extensions — input rules and tag styles are collected and never used, the journal cannot be replaced, a replaced view loses its parameters",
+      "reason": "replaceView(\"journals\", ...) is accepted by the engine, but DestinationKind and destinations.ts use singular \"journal\"."
+    },
+    {
+      "name": "tasks",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "replaceView",
+      "partialGap": {
+        "todo": "P2: extensions — input rules and tag styles are collected and never used, the journal cannot be replaced, a replaced view loses its parameters",
+        "reason": "Replacement params are dropped from ExtensionViewReplacementDto, so the replacement view receives empty params."
+      }
+    },
+    {
+      "name": "calendar",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "replaceView",
+      "partialGap": {
+        "todo": "P2: extensions — input rules and tag styles are collected and never used, the journal cannot be replaced, a replaced view loses its parameters",
+        "reason": "Replacement params are dropped from ExtensionViewReplacementDto, so the replacement view receives empty params."
+      }
+    },
+    {
+      "name": "habits",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "replaceView",
+      "partialGap": {
+        "todo": "P2: extensions — input rules and tag styles are collected and never used, the journal cannot be replaced, a replaced view loses its parameters",
+        "reason": "Replacement params are dropped from ExtensionViewReplacementDto, so the replacement view receives empty params."
+      }
+    },
+    {
+      "name": "graph",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "replaceView",
+      "partialGap": {
+        "todo": "P2: extensions — input rules and tag styles are collected and never used, the journal cannot be replaced, a replaced view loses its parameters",
+        "reason": "Replacement params are dropped from ExtensionViewReplacementDto, so the replacement view receives empty params."
+      }
+    },
+    {
+      "name": "allPages",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "replaceView",
+      "partialGap": {
+        "todo": "P2: extensions — input rules and tag styles are collected and never used, the journal cannot be replaced, a replaced view loses its parameters",
+        "reason": "Replacement params are dropped from ExtensionViewReplacementDto, so the replacement view receives empty params."
+      }
+    },
+    {
+      "name": "tags",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "replaceView",
+      "partialGap": {
+        "todo": "P2: extensions — input rules and tag styles are collected and never used, the journal cannot be replaced, a replaced view loses its parameters",
+        "reason": "Replacement params are dropped from ExtensionViewReplacementDto, so the replacement view receives empty params."
+      }
+    },
+    {
+      "name": "search",
+      "status": "tested",
+      "test": "tests/desktop/extensions-api-smoke.test.mjs",
+      "match": "replaceView",
+      "partialGap": {
+        "todo": "P2: extensions — input rules and tag styles are collected and never used, the journal cannot be replaced, a replaced view loses its parameters",
+        "reason": "Replacement params are dropped from ExtensionViewReplacementDto, so the replacement view receives empty params."
+      }
+    }
+  ]
+}
