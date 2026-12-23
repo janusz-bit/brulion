@@ -85,6 +85,7 @@ import { InlineMarkdown, type ParsedFileLink } from '@/shell/InlineMarkdown';
 import { resolveProjectFileLink } from '@/shell/markdownLinks';
 import { enterSends } from '@/shell/composerEnter';
 import { hasBlockingOverlay, useOverlay } from '@/shell/overlayStack';
+import { useSaveMadeFrom } from '@/shell/PropertiesModal';
 import { useFileMentions } from '@/views/m10a/code/useFileMentions';
 import { useAppStore } from '@/store/appStore';
 import {
@@ -542,7 +543,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const openAiReportDialog = useAppStore((s) => s.openAiReportDialog);
   const openPage = useAppStore((s) => s.openPage);
   const activePage = useAppStore((s) => s.activePage);
-  const savePageContent = useAppStore((s) => s.savePageContent);
+  const saveMadeFrom = useSaveMadeFrom();
   const captureToToday = useAppStore((s) => s.captureToToday);
   const pendingPairOffer = useAppStore((s) => s.pendingPairOffer);
   const setPendingPairOffer = useAppStore((s) => s.setPendingPairOffer);
@@ -1257,7 +1258,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     if (!safeSvg) return null;
     const block = `\n\n\`\`\`svg\n${safeSvg}\n\`\`\`\n`;
     if (activePage) {
-      await savePageContent(activePage.id, `${activePage.content}${block}`, activePage.title);
+      await saveMadeFrom(activePage.id, `${activePage.content}${block}`, activePage.content);
       pushToast({
         id: `agents-drawing-saved-${Date.now()}`,
         message: t('aiChatDrawingSaved', { page: activePage.title }),

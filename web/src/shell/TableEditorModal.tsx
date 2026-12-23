@@ -3,9 +3,16 @@ import { useCallback, useEffect, useState } from 'react';
 import { Button, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { UiLanguage } from '@/rpc';
+import { useAppStore } from '@/store/appStore';
+import { clearTableDraft, getTableDraft, setTableDraft } from './sessionDrafts';
 
 export interface TableEditorModalProps {
   open: boolean;
+  /**
+   * The page the table is for. What is typed waits for it as a draft when the editor goes without
+   * having been closed: over a locked note, or with its page.
+   */
+  page?: { id: string; encrypted?: boolean };
   onInsert: (markdownTable: string) => void;
   onClose: () => void;
 }
@@ -16,47 +23,65 @@ function defaultColumnPrefix(language: UiLanguage): string {
   return 'Column';
 }
 
-export function TableEditorModal({ open, onInsert, onClose }: TableEditorModalProps) {
+const emptyRows = (): string[][] => [
+  ['', '', ''],
+  ['', '', ''],
+];
+
+export function TableEditorModal({ open, page, onInsert, onClose }: TableEditorModalProps) {
   const { t, language } = useI18n();
+  const vaultPath = useAppStore((s) => s.vaultPath);
+  const pageId = page?.id;
   const buildDefaultHeaders = useCallback(() => {
     const prefix = defaultColumnPrefix(language);
     return [`${prefix} 1`, `${prefix} 2`, `${prefix} 3`];
   }, [language]);
 
   const [headers, setHeaders] = useState<string[]>(() => buildDefaultHeaders());
-  const [rows, setRows] = useState<string[][]>([
-    ['', '', ''],
-    ['', '', ''],
-  ]);
+  const [rows, setRows] = useState<string[][]>(emptyRows);
 
+  // (A closed editor holds nothing: it may be closed because its note was locked.)
   useEffect(() => {
-    if (!open) return;
-    setHeaders(buildDefaultHeaders());
-    setRows([
-      ['', '', ''],
-      ['', '', ''],
-    ]);
-  }, [open, buildDefaultHeaders]);
+    const kept = open ? getTableDraft(vaultPath, pageId) : null;
+    setHeaders(kept?.headers ?? buildDefaultHeaders());
+    setRows(kept?.rows ?? emptyRows());
+  }, [open, buildDefaultHeaders, vaultPath, pageId]);
 
-  const addColumn = () => {
-    const prefix = defaultColumnPrefix(language);
-    setHeaders((prev) => [...prev, `${prefix} ${prev.length + 1}`]);
-    setRows((prev) => prev.map((r) => [...r, '']));
+  const change = (nextHeaders: string[], nextRows: string[][]) => {
+    setHeaders(nextHeaders);
+    setRows(nextRows);
+    if (!page) return;
+    const draft = { headers: nextHeaders, rows: nextRows, secret: Boolean(page.encrypted) };
+    setTableDraft(vaultPath, page.id, draft);
   };
+
+  const close = () => {
+    if (pageId) clearTableDraft(vaultPath, pageId);
+    onClose();
+  };
+
+  const addColumn = () =>
+    change(
+      [...headers, `${defaultColumnPrefix(language)} ${headers.length + 1}`],
+      rows.map((r) => [...r, '']),
+    );
 
   const removeColumn = (colIdx: number) => {
     if (headers.length <= 1) return;
-    setHeaders((prev) => prev.filter((_, i) => i !== colIdx));
-    setRows((prev) => prev.map((r) => r.filter((_, i) => i !== colIdx)));
+    change(
+      headers.filter((_, i) => i !== colIdx),
+      rows.map((r) => r.filter((_, i) => i !== colIdx)),
+    );
   };
 
-  const addRow = () => {
-    setRows((prev) => [...prev, headers.map(() => '')]);
-  };
+  const addRow = () => change(headers, [...rows, headers.map(() => '')]);
 
   const removeRow = (rowIdx: number) => {
     if (rows.length <= 1) return;
-    setRows((prev) => prev.filter((_, i) => i !== rowIdx));
+    change(
+      headers,
+      rows.filter((_, i) => i !== rowIdx),
+    );
   };
 
   const handleInsert = () => {
@@ -65,11 +90,11 @@ export function TableEditorModal({ open, onInsert, onClose }: TableEditorModalPr
     const sepLine = `| ${headers.map(() => '---').join(' | ')} |`;
     const bodyLines = rows.map((r) => `| ${r.map(cleanCell).join(' | ')} |`);
     onInsert([headLine, sepLine, ...bodyLines].join('\n'));
-    onClose();
+    close();
   };
 
   return (
-    <Modal open={open} onClose={onClose} ariaLabel={t('tableEditorTitle')}>
+    <Modal open={open} onClose={close} ariaLabel={t('tableEditorTitle')}>
       <div className="applock-modal obsidian-modal-stack" data-testid="table-editor-modal">
         <div className="applock-modal__header">
           <div className="applock-modal__heading">
@@ -80,7 +105,7 @@ export function TableEditorModal({ open, onInsert, onClose }: TableEditorModalPr
             variant="icon"
             aria-label={t('close')}
             icon={<X size={16} />}
-            onClick={onClose}
+            onClick={close}
           />
         </div>
 
@@ -106,7 +131,10 @@ export function TableEditorModal({ open, onInsert, onClose }: TableEditorModalPr
                         aria-label={t('tableEditorColumnAria', { n: ci + 1 })}
                         value={h}
                         onChange={(e) =>
-                          setHeaders((prev) => prev.map((x, i) => (i === ci ? e.target.value : x)))
+                          change(
+                            headers.map((x, i) => (i === ci ? e.target.value : x)),
+                            rows,
+                          )
                         }
                       />
                       {headers.length > 1 ? (
@@ -136,8 +164,9 @@ export function TableEditorModal({ open, onInsert, onClose }: TableEditorModalPr
                         aria-label={t('tableEditorCellAria', { row: ri + 1, col: ci + 1 })}
                         value={cell}
                         onChange={(e) =>
-                          setRows((prev) =>
-                            prev.map((row, rj) =>
+                          change(
+                            headers,
+                            rows.map((row, rj) =>
                               rj === ri
                                 ? row.map((val, cj) => (cj === ci ? e.target.value : val))
                                 : row,

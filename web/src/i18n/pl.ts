@@ -5275,6 +5275,7 @@ export const pl = {
   dictationLangAuto: 'Auto',
   dictationInsert: 'Wstaw',
   dictationInserted: 'Wstawiono podyktowany tekst',
+  dictationPageLocked: 'Ta strona jest zablokowana. Odblokuj ją, a potem wstaw podyktowany tekst.',
   dictationStop: 'Zatrzymaj',
   dictationDiscardConfirm: 'Odrzucić podyktowany tekst?',
   dictationDiscard: 'Odrzuć',

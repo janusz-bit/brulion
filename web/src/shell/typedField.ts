@@ -121,6 +121,7 @@ export interface NotSaved {
 export function useSayNotSaved(): (err: unknown, notSaved: NotSaved) => void {
   const { t } = useI18n();
   const pushToast = useAppStore((s) => s.pushToast);
+  const vaultPath = useAppStore((s) => s.vaultPath);
   return (err, { field, text, pageId, secret = false }) => {
     const error = normalizeRpcError(err);
     const state = useAppStore.getState();
@@ -147,8 +148,8 @@ export function useSayNotSaved(): (err: unknown, notSaved: NotSaved) => void {
       const id = pageId ?? '';
       const page = id.split('/').at(-1)?.replace(/\.[^.]*$/, '') ?? '';
       const goneMessage = t('draftNotSavedSecretToast', { field, page });
-      if (state.lockStatus.locked) {
-        // The app's lock drops what holds a secret, and this came after it.
+      if (state.lockStatus.locked || state.vaultPath !== vaultPath) {
+        // The app's lock, or the end of its notebook, drops what holds a secret; this came after it.
         pushToast({ ...toast, message: goneMessage });
         return;
       }

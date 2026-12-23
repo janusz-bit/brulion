@@ -5101,6 +5101,9 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         // A day without a note is written by this, its first change.
         const { unwritten: wasUnwritten, ...page } = getPageOrUnwrittenDay(p.pageId);
         const enc = encryptedNotes.get(page.id);
+        if (enc && !unlockedNotes.has(page.id)) {
+          throw new RpcCallError('Encrypted note must be unlocked before editing', 'note_locked');
+        }
         if (p.baseContent !== undefined) {
           const current = enc ? enc.plaintext : page.content;
           if (!sameNoteText(p.baseContent, current)) {
@@ -5112,9 +5115,6 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           }
         }
         if (enc) {
-          if (!unlockedNotes.has(page.id)) {
-            throw new Error('Encrypted note must be unlocked before editing');
-          }
           enc.plaintext = p.content;
           const updatedBlocks = recomputeBlockMeta(markdownToBlocks(page.id, p.content));
           const updated: PageDetail = {

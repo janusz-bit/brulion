@@ -28,8 +28,13 @@ function setDesktopViewport() {
  * The mock notebook behaving as the real one does on a rename: `page.rename` answers only when
  * the test lets it, and from then on the page is known by `RENAMED` (the mock keeps one id for
  * a page's whole life). `emptyPage` shows the page without blocks, as a page just made is.
+ * `nameTakenBy`: the page of the mock that is known by the name the renamed one had, from then on.
  */
-function renamingTransport(options: { emptyPage?: boolean } = {}) {
+interface ServerOptions {
+  emptyPage?: boolean;
+  nameTakenBy?: string;
+}
+function renamingTransport(options: ServerOptions = {}) {
   const base = createMockTransport();
   const appended: Array<{ pageId: string; text: string }> = [];
   let renamed = false;
@@ -40,8 +45,11 @@ function renamingTransport(options: { emptyPage?: boolean } = {}) {
       : (JSON.parse(
           JSON.stringify(value).split(JSON.stringify(from)).join(JSON.stringify(to)),
         ) as T);
-  const toMock = <T,>(value: T): T => (renamed ? swap(value, RENAMED, PAGE) : value);
-  const toShown = <T,>(value: T): T => (renamed ? swap(value, PAGE, RENAMED) : value);
+  const taker = options.nameTakenBy ?? PAGE;
+  const toMock = <T,>(value: T): T =>
+    renamed ? swap(swap(value, PAGE, taker), RENAMED, PAGE) : value;
+  const toShown = <T,>(value: T): T =>
+    renamed ? swap(swap(value, PAGE, RENAMED), taker, PAGE) : value;
   const withoutBlocks = <T,>(method: string, value: T): T => {
     if (!options.emptyPage || (method !== 'page.read' && method !== 'page.rename')) return value;
     const page = value as { id?: string; blocks?: unknown[]; content?: string };
@@ -77,7 +85,7 @@ function renamingTransport(options: { emptyPage?: boolean } = {}) {
   };
 }
 
-async function openPage(options: { emptyPage?: boolean } = {}) {
+async function openPage(options: ServerOptions = {}) {
   setDesktopViewport();
   const server = renamingTransport(options);
   render(<App client={new BrulionClient(server.transport)} />);
@@ -158,6 +166,32 @@ describe('a page renamed from its title keeps what is typed into it', () => {
       await useAppStore.getState().navigate({ destination: 'journal' });
     });
     expect(server.appended()).toEqual([{ pageId: RENAMED, text: TYPED }]);
+  }, 20_000);
+
+  it('takes no text of another page that got the old name', async () => {
+    const server = await openPage({ nameTakenBy: 'page-tauri' });
+    const store = () => useAppStore.getState();
+    let renaming: Promise<void> | undefined;
+    await act(async () => {
+      renaming = store().renamePage(PAGE, 'Nocny 2 — nowa nazwa');
+    });
+    await waitFor(() => expect(server.renameWaits()).toBe(true));
+    await act(async () => {
+      server.letRenameArrive();
+      await renaming;
+    });
+    expect(store().activePageId).toBe(RENAMED);
+
+    await act(() => store().openPage(PAGE));
+    fireEvent.click(await screen.findByTestId('outliner-append-trigger'));
+    fireEvent.change(await screen.findByTestId('outliner-append-input'), {
+      target: { value: TYPED },
+    });
+    await act(() => store().openPage(RENAMED));
+    expect(store().activePageId).toBe(RENAMED);
+
+    await waitFor(() => expect(server.appended()).toEqual([{ pageId: PAGE, text: TYPED }]));
+    expect(screen.queryByTestId<HTMLTextAreaElement>('outliner-append-input')?.value ?? '').toBe('');
   }, 20_000);
 
   it('still starts clean on another page', async () => {

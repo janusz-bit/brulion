@@ -5245,6 +5245,7 @@ export const en: TranslationDict = {
   dictationLangAuto: 'Auto',
   dictationInsert: 'Insert',
   dictationInserted: 'Dictation inserted',
+  dictationPageLocked: 'This page is locked. Unlock it, then insert the dictated text.',
   dictationStop: 'Stop',
   dictationDiscardConfirm: 'Discard the dictated text?',
   dictationDiscard: 'Discard',

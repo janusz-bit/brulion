@@ -9,6 +9,7 @@ import {
   type RpcResult,
   type RpcTransport,
 } from '@/rpc';
+import { flushActiveEdits } from '@/shell/draftFlush';
 import { useAppStore } from '@/store/appStore';
 
 /** Settings → Editor → Source mode (`editorSourceMode`) in the screens it is about. */
@@ -202,6 +203,22 @@ describe('Source mode setting in the journal', () => {
     );
     const after = await useAppStore.getState().client!.call('page.read', { pageId });
     expect(after.content).toBe(typed);
+  });
+
+  it('saves what is typed at once when the app quits or locks', async () => {
+    const calls = await startApp();
+    await setSourceMode(true);
+    const pageId = 'journal-2026-12-04';
+    const source = (await screen.findByTestId(`journal-day-source-${pageId}`)) as HTMLTextAreaElement;
+    await waitFor(() => expect(source).not.toBeDisabled());
+    const written = () => calls.flatMap(([m, p]) => (m === 'page.write' ? [p] : []));
+
+    await act(async () => void (await Promise.all(flushActiveEdits())));
+    expect(written()).toEqual([]);
+    const typed = `${source.value}\n- przed wyjściem: żółw`;
+    fireEvent.change(source, { target: { value: typed } });
+    await act(async () => void (await Promise.all(flushActiveEdits())));
+    expect(written()).toEqual([expect.objectContaining({ pageId, content: typed })]);
   });
 
   it('writes nothing for a day that was only looked at', async () => {

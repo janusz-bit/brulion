@@ -90,6 +90,7 @@ import {
   type TaskMenuAnchor,
   type TaskPriorityValue,
 } from './TaskStatusMenu';
+import { useSayNotSaved } from './typedField';
 import { useViewport } from './useViewport';
 import { mapKeyboardEventToVimKey } from './vimHelpers';
 
@@ -295,6 +296,8 @@ export interface BlockOutlinerProps {
    * bullets, lists drawn as Markdown lists; clicking a block still edits its Markdown in place.
    */
   documentMode?: boolean;
+  /** The page is an encrypted note: a text of it that is not saved is not put into the message. */
+  secret?: boolean;
   /** Registers an imperative image-insertion handle for PageView / JournalView toolbar controls. */
   onImageHandleChange?: (handle: BlockOutlinerImageHandle | null) => void;
 }
@@ -337,6 +340,7 @@ export function BlockOutliner({
   refLinks,
   onClickFootnote,
   documentMode = false,
+  secret = false,
   onImageHandleChange,
 }: BlockOutlinerProps) {
   const { t } = useI18n();
@@ -848,8 +852,11 @@ export function BlockOutliner({
   // away right after a save does not save the same text again (`handleDraftOrphaned`).
   const draftBasesRef = useRef(new Map<string, string>());
   const lastFlushedRef = useRef(new Map<string, string>());
-  // What both held before the saves of a block that are on their way, for one that fails.
-  const flushesRef = useRef(new Map<string, { count: number; base?: string; flushed?: string }>());
+  // What both held before the saves of a block that are on their way, for one that fails; and the
+  // text of the last one, once the block's editor is gone (`orphaned`).
+  const flushesRef = useRef(
+    new Map<string, { count: number; base?: string; flushed?: string; orphaned?: string }>(),
+  );
   const handleDraftBase = useCallback((blockId: string, base: string | null) => {
     if (base === null) {
       draftBasesRef.current.delete(blockId);
@@ -858,6 +865,26 @@ export function BlockOutliner({
       draftBasesRef.current.set(blockId, base);
     }
   }, []);
+
+  /**
+   * A text typed here was not saved, and no editor holds it any more — the view is closed, or the
+   * note was locked: it is said, and handed over ("Copy").
+   */
+  const sayNotSaved = useSayNotSaved();
+  const sayNotSavedRef = useRef(sayNotSaved);
+  sayNotSavedRef.current = sayNotSaved;
+  const tRef = useRef(t);
+  tRef.current = t;
+  const sayTextNotSaved = useCallback(
+    (err: unknown, text: string, inRow = false) =>
+      sayNotSavedRef.current(err, {
+        field: tRef.current(inRow ? 'outlinerAppendBlockAria' : 'lifecycleQrBlockLabel'),
+        text,
+        pageId,
+        secret,
+      }),
+    [pageId, secret],
+  );
 
   const sayDraftKeptBeside = useCallback(() => {
     pushToast({
@@ -911,6 +938,7 @@ export function BlockOutliner({
           if (before === undefined) ref.current.delete(blockId);
           else ref.current.set(blockId, before);
         }
+        if (landed.orphaned === currentText) sayTextNotSaved(err, currentText);
         throw err;
       } finally {
         landed.count -= 1;
@@ -938,7 +966,7 @@ export function BlockOutliner({
       }
       return false;
     },
-    [blocks, pageId, runEditorCommand, sayDraftKeptBeside],
+    [blocks, pageId, runEditorCommand, sayDraftKeptBeside, sayTextNotSaved],
   );
 
   /**
@@ -997,28 +1025,31 @@ export function BlockOutliner({
    * `onDraftOrphaned`): there was no blur.
    *
    * * The view was closed, or shows another page now — a shortcut to another view, a tab, a
-   *   link from outside: the text is saved into its block, as a blur would have saved it.
+   *   link from outside, the lock of an encrypted note: the text is saved into its block, as a
+   *   blur would have saved it.
    * * The block left this page. Taken away by a command of this outliner, its text went with
    *   it. Taken away by another program, what was typed is kept as a new block where the block
    *   was, and a toast says so.
    */
   const handleDraftOrphaned = useCallback(
     (blockId: string, text: string, itemBase: string) => {
-      if (lastFlushedRef.current.get(blockId) === text) return;
+      const shown = shownRef.current;
+      const leftThePage = shown.pageId === pageId && !shown.blocks.some((b) => b.id === blockId);
+      if (lastFlushedRef.current.get(blockId) === text) {
+        const onItsWay = flushesRef.current.get(blockId);
+        if (onItsWay && !leftThePage) onItsWay.orphaned = text;
+        return;
+      }
       const index = blocks.findIndex((b) => b.id === blockId);
       const block = blocks[index];
       if (!block || block.text === text) return;
       const base = draftBasesRef.current.get(blockId) ?? itemBase;
-      const shown = shownRef.current;
-      const leftThePage = shown.pageId === pageId && !shown.blocks.some((b) => b.id === blockId);
       if (!leftThePage) {
         void runStoreEditorCommand(pageId, { type: 'updateBlock', blockId, text, baseText: base })
           .then((res) => {
             if (res?.draftKeptAs) sayDraftKeptBeside();
           })
-          .catch(() => {
-            // The block is gone as well: there is nothing to save into.
-          });
+          .catch((err: unknown) => sayTextNotSaved(err, text));
         return;
       }
       if (ownCommandsRef.current > 0 || text.trim().length === 0) return;
@@ -1049,11 +1080,19 @@ export function BlockOutliner({
             setPendingCaret({ blockId: created.id, offset: text.length });
           }
         })
-        .catch(() => {
-          // The block before it went too while this ran: the next change shows what is left.
-        });
+        // (The block before it may have gone too while this ran.)
+        .catch((err: unknown) => sayTextNotSaved(err, text));
     },
-    [blocks, pageId, pushToast, runEditorCommand, runStoreEditorCommand, sayDraftKeptBeside, t],
+    [
+      blocks,
+      pageId,
+      pushToast,
+      runEditorCommand,
+      runStoreEditorCommand,
+      sayDraftKeptBeside,
+      sayTextNotSaved,
+      t,
+    ],
   );
 
   // The "add a block" row's text as last shown, saved when the view goes away under it or shows
@@ -1092,6 +1131,13 @@ export function BlockOutliner({
     [lastVisibleEntry, maxAppendIndent, minAppendIndent, pageId, runEditorCommand, zoomBlockId],
   );
 
+  /** The row was left with `text`, or is empty for more: a save that fails hands the text over. */
+  const addRowText = useCallback(
+    (saving: Promise<unknown>, text: string) =>
+      void saving.catch((err: unknown) => sayTextNotSaved(err, text, true)),
+    [sayTextNotSaved],
+  );
+
   // (The page the outliner is given: a clean-up sees by it whether the page changed or went away.)
   const givenPageIdRef = useRef(pageId);
   givenPageIdRef.current = pageId;
@@ -1116,17 +1162,28 @@ export function BlockOutliner({
       // The row stays open for more: what is on its way to the note is not in it any more, or
       // leaving the row would add it again.
       setAppendDraft('');
+      appendDraftRef.current = '';
       setAppendCaret(0);
       const promise = runStoreEditorCommand(
         pageId,
         afterBlockId
           ? { type: 'insertBlockAfter', afterBlockId, text, indent, isTask }
           : { type: 'appendBlock', text, indent, isTask },
-      ).catch(() => {
-        // Not saved: the row has it again, unless something else is typed there by now.
+      ).catch((err: unknown) => {
+        // Not saved: the row has it again, unless it is gone (closed, or with its page), or
+        // something else is typed there by now.
         const given = givenPageIdRef.current;
-        if (given === pageId || wasRenamed(pageId, given)) {
-          setAppendDraft((typed) => typed || draft);
+        const rowIsHere =
+          isMountedRef.current &&
+          appendActiveRef.current &&
+          (given === pageId || wasRenamed(pageId, given));
+        if (rowIsHere && appendDraftRef.current === '') {
+          // (At once in the refs too: the next lock or clean-up may come before the row is drawn.)
+          appendPendingRef.current = pending;
+          appendDraftRef.current = draft;
+          setAppendDraft(draft);
+        } else {
+          sayTextNotSaved(err, draft, true);
         }
       });
       if (event) {
@@ -1144,7 +1201,7 @@ export function BlockOutliner({
       // A page that only got a new name keeps the row, and what is typed into it.
       if (!wasRenamed(pageId, givenPageIdRef.current)) flushPendingAppend();
     };
-  }, [pageId, runStoreEditorCommand]);
+  }, [pageId, runStoreEditorCommand, sayTextNotSaved]);
 
   // Jump-to-line handoff (search matches, Android reminder activation, backlinks)
   useEffect(() => {
@@ -1285,7 +1342,7 @@ export function BlockOutliner({
         setAppendDraft('');
         setAppendIsTask(false);
         if (pendingText.trim().length > 0) {
-          runSafely(commitAppendDraft(pendingText, pendingIndent, pendingTask));
+          addRowText(commitAppendDraft(pendingText, pendingIndent, pendingTask), pendingText);
         }
       }
       setFocusedBlockId(blockId);
@@ -1297,7 +1354,7 @@ export function BlockOutliner({
       appendIndent,
       appendIsTask,
       commitAppendDraft,
-      runSafely,
+      addRowText,
     ],
   );
 
@@ -3310,7 +3367,7 @@ export function BlockOutliner({
         setAppendCaret(0);
         setAppendDismissedTriggerKey(null);
         setAppendSlashSubPicker(null);
-        runSafely(
+        addRowText(
           commitAppendDraft(text, indent, isTask).then(() => {
             requestAnimationFrame(() => {
               const el = appendTextareaRef.current;
@@ -3320,6 +3377,7 @@ export function BlockOutliner({
               }
             });
           }),
+          text,
         );
         return;
       }
@@ -3377,7 +3435,7 @@ export function BlockOutliner({
         setAppendDraft('');
         setAppendIsTask(false);
         if (text.trim().length > 0) {
-          runSafely(commitAppendDraft(text, indent, isTask));
+          addRowText(commitAppendDraft(text, indent, isTask), text);
         }
         setFocusedBlockId(lastVisibleEntry.block.id);
         setPendingCaret({
@@ -3416,7 +3474,7 @@ export function BlockOutliner({
     setAppendIsTask(false);
     setAppendCaret(0);
     if (text.trim().length > 0) {
-      runSafely(commitAppendDraft(text, indent, isTask));
+      addRowText(commitAppendDraft(text, indent, isTask), text);
     }
   };
 

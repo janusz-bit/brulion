@@ -26,7 +26,7 @@ export const SWALLOWED_ERRORS_BASELINE: Readonly<Record<string, readonly [number
   "shell/AppLockModal.tsx": [0, 1],
   "shell/AppShell.tsx": [0, 1],
   "shell/AudioRecorderModal.tsx": [1, 0],
-  "shell/BlockOutliner.tsx": [2, 5],
+  "shell/BlockOutliner.tsx": [2, 3],
   "shell/ChatSidePane.tsx": [1, 1],
   "shell/CommentsPanel.tsx": [0, 1],
   "shell/ConflictResolverModal.tsx": [2, 0],
