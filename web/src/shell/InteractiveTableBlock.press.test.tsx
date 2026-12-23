@@ -71,4 +71,15 @@ describe('a press on a cell of a table', () => {
     act(() => second.focus());
     expect(screen.getByTestId('itable-cellref')).toHaveTextContent('B1');
   });
+
+  it('leaves the focus from the keyboard selecting the cell after a press that gave none', async () => {
+    render(<InteractiveTableBlock table={TABLE} pageId="page-nocny2" />);
+
+    // A press can end without the focus, as a finger that goes on to scroll does.
+    fireEvent.mouseDown(screen.getByTestId('itable-cell-0-0'));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+    act(() => screen.getByTestId('itable-cell-0-1').focus());
+    expect(screen.getByTestId('itable-cellref')).toHaveTextContent('B1');
+  });
 });

@@ -1106,6 +1106,11 @@ export function InteractiveTableBlock({
                         onMouseDown={(e) => {
                           // With the focus in it already, the cell gets none by the press.
                           isCellPressed.current = !e.currentTarget.contains(document.activeElement);
+                          // The focus of a press comes with it. One that comes later is another's,
+                          // the keyboard's too, also when this press gave the cell none.
+                          setTimeout(() => {
+                            isCellPressed.current = false;
+                          }, 0);
                         }}
                         onClick={() => {
                           if (isSelected && canEdit) {
