@@ -91,12 +91,19 @@ export interface PopoverProps {
   triggerRef?: RefObject<HTMLElement | null>;
   /** Close on a window resize or blur too (a menu at a right-click's point). */
   closeOnWindowChange?: boolean;
+  /**
+   * Close when something outside it scrolls (default). `false` for a list that belongs to a text
+   * field: it moves with its anchor, and an answer being written above does not take it away.
+   */
+  closeOnScroll?: boolean;
   look?: PopoverLook;
   /** Classes on the surface in both forms (popover and phone sheet). */
   className?: string;
   /** Classes on the surface only while it is a popover (a look's own surface classes). */
   popoverClassName?: string;
   testId?: string;
+  /** The surface's id, for a field that names it (`aria-controls`). */
+  id?: string;
   /** Recorded in `app state`'s QA coverage when it opens. */
   qaName?: string;
   /** Size used to place it before it is first measured. */
@@ -125,10 +132,12 @@ export function Popover({
   returnFocusTo,
   triggerRef,
   closeOnWindowChange = false,
+  closeOnScroll = true,
   look = 'editor',
   className = '',
   popoverClassName = '',
   testId,
+  id,
   qaName,
   estimatedSize = { width: 240, height: 320 },
   surfaceRef: externalSurfaceRef,
@@ -148,7 +157,7 @@ export function Popover({
   const order = useDismissable(live, surfaceRef, onClose, {
     triggerRef,
     closeOnWindowChange,
-    closeOnScroll: !asSheet,
+    closeOnScroll: closeOnScroll && !asSheet,
   });
   useFocusReturn(live, surfaceRef, returnFocusTo);
   const position = useAnchoredPosition(
@@ -248,6 +257,7 @@ export function Popover({
     // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- a dialog/menu/listbox popover contains its own keys so React portal events do not leak to the owner; oxlint does not narrow dynamic role props
     <div
       ref={surfaceRef}
+      id={id}
       className={surfaceClass.replace(/\s+/g, ' ').trim()}
       role={role}
       aria-label={ariaLabel}
