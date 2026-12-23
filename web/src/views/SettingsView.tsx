@@ -3670,7 +3670,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
               <input
                 ref={searchInputRef}
                 type="search"
-                className="b-field settings-search-input"
+                className="b-field b-field--page settings-search-input"
                 data-testid="settings-search-input"
                 placeholder={t('settingsSearchPlaceholder')}
                 aria-label={t('settingsSearchPlaceholder')}

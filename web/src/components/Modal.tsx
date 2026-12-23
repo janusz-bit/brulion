@@ -14,8 +14,6 @@ const FOCUSABLE_SELECTOR = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(', ');
 
-let openModalCount = 0;
-
 export interface ModalProps {
   open: boolean;
   onClose: () => void;
@@ -82,18 +80,6 @@ export function Modal({
     onEscape: handleEscapeOrBack,
     onTab: handleTabTrap,
   });
-
-  useEffect(() => {
-    if (!open || typeof document === 'undefined') return;
-    openModalCount += 1;
-    document.documentElement.dataset.modalOpen = 'true';
-    return () => {
-      openModalCount = Math.max(0, openModalCount - 1);
-      if (openModalCount === 0) {
-        delete document.documentElement.dataset.modalOpen;
-      }
-    };
-  }, [open]);
 
   // The focus goes back where it was when the dialog opened (`useFocusReturn`, shared with
   // `Popover`); it is recorded before the dialog moves the focus inside below.

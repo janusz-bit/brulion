@@ -3975,7 +3975,9 @@ export function PageView({
           </div>
         ) : null}
 
-        {(compact ? mobilePropsExpanded : desktopPropsVisible) && !isLockedEncryptedNote ? (
+        {(compact ? mobilePropsExpanded : desktopPropsVisible) &&
+        !isLockedEncryptedNote &&
+        (!isReading || page.properties.length > 0) ? (
         <div className="page-meta-row">
           <div className="page-props" data-testid="page-properties">
             {!isReading ? (

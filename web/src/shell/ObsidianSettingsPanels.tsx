@@ -352,21 +352,21 @@ export function ObsidianSettingsPanels() {
         <div className="obsidian-settings-grid">
           <input
             type="text"
-            className="b-field"
+            className="b-field b-field--page"
             placeholder={t('obsidianFontReadingPlaceholder')}
             value={fontReading}
             onChange={(e) => handleCustomFont('reading', e.target.value)}
           />
           <input
             type="text"
-            className="b-field"
+            className="b-field b-field--page"
             placeholder={t('obsidianFontUiPlaceholder')}
             value={fontUi}
             onChange={(e) => handleCustomFont('ui', e.target.value)}
           />
           <input
             type="text"
-            className="b-field"
+            className="b-field b-field--page"
             placeholder={t('obsidianFontMonoPlaceholder')}
             value={fontMono}
             onChange={(e) => handleCustomFont('mono', e.target.value)}
@@ -493,7 +493,7 @@ export function ObsidianSettingsPanels() {
         <div className="obsidian-settings-inline">
           <input
             type="text"
-            className="b-field"
+            className="b-field b-field--page"
             placeholder={t('workspacesNamePlaceholder')}
             data-testid="workspaces-name-input"
             value={workspaceName}

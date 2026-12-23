@@ -19,6 +19,8 @@ export interface OverlayEntry {
   id: string;
   /** True when the overlay obscures the workspace (e.g. Intro, Start screen, Modal). */
   blocking: boolean;
+  /** Names the control under it and takes no focus (a tooltip): nothing has to give way to it. */
+  passive?: boolean;
   /** Optional Escape handler; return `true` to indicate Escape was handled/consumed. */
   onEscape?: () => boolean | void;
   /** Optional Tab handler (focus trap) invoked only when this overlay is on top. */
@@ -26,6 +28,7 @@ export interface OverlayEntry {
 }
 
 const stack: OverlayEntry[] = [];
+const openListeners = new Set<() => void>();
 let listenerInstalled = false;
 
 function handleWindowKeyDown(event: KeyboardEvent): void {
@@ -78,6 +81,9 @@ export function pushOverlay(entry: OverlayEntry): () => void {
     stack.splice(idx, 1);
   }
   stack.push(entry);
+  if (!entry.passive) {
+    for (const listener of openListeners) listener();
+  }
   return () => {
     const pos = stack.findIndex((item) => item.id === entry.id);
     if (pos >= 0) {
@@ -96,6 +102,24 @@ export function hasBlockingOverlay(): boolean {
   return stack.some((entry) => entry.blocking);
 }
 
+/** Whether a menu or a popover is open above whatever dialog there is. */
+export function hasOpenPopup(): boolean {
+  for (let i = stack.length - 1; i >= 0; i -= 1) {
+    const entry = stack[i]!;
+    if (entry.blocking) return false;
+    if (!entry.passive) return true;
+  }
+  return false;
+}
+
+/** Calls `listener` whenever an overlay (not a tooltip) opens; returns the unsubscribe. */
+export function onOverlayOpen(listener: () => void): () => void {
+  openListeners.add(listener);
+  return () => {
+    openListeners.delete(listener);
+  };
+}
+
 /** Whether `id` is currently the topmost entry on the overlay stack. */
 export function isTopOverlay(id: string): boolean {
   return stack.length > 0 && stack[stack.length - 1]?.id === id;
@@ -111,6 +135,7 @@ export function useOverlay(
   open: boolean,
   options: {
     blocking?: boolean;
+    passive?: boolean;
     onEscape?: () => boolean | void;
     onTab?: (event: KeyboardEvent) => void;
   } = {},
@@ -121,6 +146,7 @@ export function useOverlay(
   onEscapeRef.current = options.onEscape;
   onTabRef.current = options.onTab;
   const blocking = options.blocking ?? true;
+  const passive = options.passive ?? false;
   const hasOnTab = options.onTab !== undefined;
 
   useEffect(() => {
@@ -128,6 +154,7 @@ export function useOverlay(
     return pushOverlay({
       id,
       blocking,
+      passive,
       onEscape: () => {
         if (!onEscapeRef.current) return false;
         return onEscapeRef.current();
@@ -138,7 +165,7 @@ export function useOverlay(
           }
         : undefined,
     });
-  }, [open, id, blocking, hasOnTab]);
+  }, [open, id, blocking, passive, hasOnTab]);
 
   return id;
 }

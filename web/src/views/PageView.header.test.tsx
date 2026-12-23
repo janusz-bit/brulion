@@ -106,6 +106,19 @@ describe('c1: compact desktop page header', () => {
     expect(within(pageView).queryByTestId('page-properties')).not.toBeInTheDocument();
   });
 
+  it('shows no empty Properties card in Reading mode on a page without properties', async () => {
+    const { pageView } = await openPageInApp();
+    fireEvent.click(within(pageView).getByTestId('page-properties-toggle'));
+    expect(within(pageView).getByTestId('page-properties')).toBeInTheDocument();
+    const page = useAppStore.getState().activePage!;
+    act(() => useAppStore.setState({ activePage: { ...page, properties: [] } }));
+    // The outline keeps it: a property is added there.
+    expect(within(pageView).getByTestId('page-properties')).toBeInTheDocument();
+    fireEvent.click(within(pageView).getByRole('tab', { name: 'Reading' }));
+    await within(pageView).findByTestId('page-reading-view');
+    expect(within(pageView).queryByTestId('page-properties')).not.toBeInTheDocument();
+  });
+
   it('calms the toolbar down in Reading mode', async () => {
     const { pageView } = await openPageInApp();
     fireEvent.click(within(pageView).getByRole('tab', { name: 'Reading' }));

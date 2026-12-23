@@ -1753,7 +1753,7 @@ export function GymView() {
                 <input
                   ref={progressSearchRef}
                   type="search"
-                  className="b-field b-field--capsule"
+                  className="b-field b-field--page b-field--capsule"
                   data-testid="gym-progress-search"
                   placeholder={t('gymProgressSearch')}
                   value={progressSearch}
@@ -2317,7 +2317,7 @@ export function GymView() {
             <input
               ref={catalogSearchRef}
               type="search"
-              className="b-field b-field--capsule"
+              className="b-field b-field--page b-field--capsule"
               data-testid="gym-catalog-search"
               placeholder={t('gymCatalogSearch')}
               value={catalogSearch}
