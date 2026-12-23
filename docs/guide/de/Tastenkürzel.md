@@ -45,7 +45,7 @@ Mehrere Seiten können gleichzeitig geöffnet sein, jede in ihrem eigenen Tab. J
 
 * **Neuer Tab**: Ctrl+T oder „+“ in der Tableiste. Eine Seite aus der Seitenleiste, der Liste aller Seiten, den Suchergebnissen oder den Rückverweisen öffnest du mit der **mittleren Maustaste** oder mit **Ctrl+Klick** in einem neuen Tab. Einen Link in einer Notiz — mit der mittleren Taste oder über das Linkmenü (Rechtsklick): „In neuem Tab öffnen“ (im Editor wählt Ctrl+Klick Blöcke aus).
 * Die **Tableiste** erscheint, sobald mindestens zwei Tabs offen sind. Tabs lassen sich ziehen, die mittlere Taste oder × schließt einen Tab, und ein Rechtsklick öffnet sein Menü.
-* **Geteilte Ansicht**: *Mehr* → *Öffnen in* → „Aufteilen“ (oder die Befehlspalette) zeigt eine zweite Seite neben der ersten — klicke in die Hälfte des Fensters, in der du arbeiten willst. „Geteilte Ansicht schließen“ kehrt zu einer einzigen Ansicht zurück.
+* **Geteilte Ansicht** (in einem breiten Fenster): *Mehr* → *Öffnen in* → „Aufteilen“ (oder die Befehlspalette) zeigt eine zweite Seite neben der ersten — klicke in die Hälfte des Fensters, in der du arbeiten willst. „Geteilte Ansicht schließen“ kehrt zu einer einzigen Ansicht zurück.
 * **Eigenes Fenster** (Computer): „In neuem Fenster öffnen“ aus dem Linkmenü, dem Menü der Seite im Baum oder *Mehr* → *Öffnen in* → „Fenster“. Änderungen in einem Fenster erscheinen sofort im anderen. „In das Hauptfenster verschieben“ macht aus dem Fenster wieder einen Tab.
 * **Auf dem Telefon** gibt es keine Tableiste: Sind mehrere Tabs offen, erscheint in der oberen Leiste ein kleines Quadrat mit ihrer Anzahl — tippe darauf, um den Tab zu wechseln oder die anderen zu schließen.
 
