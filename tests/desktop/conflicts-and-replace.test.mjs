@@ -191,7 +191,7 @@ test('the Undo leaves a page typed into since, saved or not yet', async () => {
 
   await app.control.call('open', { ref: 'Otwarta' });
   await app.waitFor({ route: { view: 'page', path: 'Otwarta.md' } });
-  await app.click({ text: 'sikorka pierwsza', exact: true });
+  await app.openBlock({ text: 'sikorka pierwsza', exact: true });
   await app.key('End');
   await app.type(' — dopisane: źdźbło');
   // The caret is still in the block: the text is in no file yet.

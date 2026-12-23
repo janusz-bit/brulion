@@ -98,15 +98,12 @@ export function WritingDialog() {
   };
   useEffect(() => abortRequest, []);
 
-  // Every opening of the dialog starts from nothing: `writingDialog` is a new object for each
+  // A dialog that is closed keeps nothing (a lock closes it over a text that is a secret), and
+  // every opening of it starts from nothing: `writingDialog` is a new object for each
   // (another block with the very same text included), so neither a running answer nor a
   // suggestion goes over to it.
   useEffect(() => {
     abortRequest();
-    if (!open) {
-      generations.invalidate();
-      return;
-    }
     generations.invalidate();
     setMode('rewrite');
     setPreset(null);

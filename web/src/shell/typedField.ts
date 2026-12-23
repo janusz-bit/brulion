@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useI18n } from '@/i18n/useI18n';
 import { normalizeRpcError } from '@/rpc';
-import { noteIsSecret, useAppStore } from '@/store/appStore';
+import { noteIsSecret, secretIsOpen, useAppStore } from '@/store/appStore';
 import { FLUSH_ACTIVE_EDIT_EVENT, type FlushActiveEditDetail } from './draftFlush';
 
 /** What is typed into an open field, and what the field showed when the typing began. */
@@ -115,12 +115,13 @@ export interface NotSaved {
 
 /**
  * Says that a text was not written, and why. The text is in the message, with "Copy", and the
- * message stays until it is closed. The text of an encrypted note is not: the message would outlive
- * the note's lock.
+ * message stays until it is closed. The text of an encrypted note is not in it, and "Copy" is there
+ * only while the note is open (`ToastItem.secret`): the message outlives the note's lock.
  */
 export function useSayNotSaved(): (err: unknown, notSaved: NotSaved) => void {
   const { t } = useI18n();
   const pushToast = useAppStore((s) => s.pushToast);
+  const vaultPath = useAppStore((s) => s.vaultPath);
   return (err, { field, text, pageId, secret = false }) => {
     const error = normalizeRpcError(err);
     const state = useAppStore.getState();
@@ -130,11 +131,6 @@ export function useSayNotSaved(): (err: unknown, notSaved: NotSaved) => void {
       tone: error.code === 'conflict' ? ('warning' as const) : ('danger' as const),
       durationMs: 0,
     };
-    if (secret || (pageId !== undefined && noteIsSecret(state, pageId))) {
-      const page = pageId?.split('/').at(-1)?.replace(/\.[^.]*$/, '') ?? '';
-      pushToast({ ...toast, message: t('draftNotSavedSecretToast', { field, page }) });
-      return;
-    }
     const copy = async () => {
       try {
         await navigator.clipboard.writeText(text);
@@ -147,14 +143,31 @@ export function useSayNotSaved(): (err: unknown, notSaved: NotSaved) => void {
         });
       }
     };
+    const action = { actionLabel: t('blockMenuGroupCopy'), onAction: () => void copy() };
+    if (secret || (pageId !== undefined && noteIsSecret(state, pageId))) {
+      const id = pageId ?? '';
+      const page = id.split('/').at(-1)?.replace(/\.[^.]*$/, '') ?? '';
+      const goneMessage = t('draftNotSavedSecretToast', { field, page });
+      if (state.lockStatus.locked || state.vaultPath !== vaultPath) {
+        // The app's lock, or the end of its notebook, drops what holds a secret; this came after it.
+        pushToast({ ...toast, message: goneMessage });
+        return;
+      }
+      pushToast({
+        ...toast,
+        ...(secretIsOpen(state, id) ? action : {}),
+        message: t('draftNotSavedSecretCopyToast', { field, page }),
+        secret: { ...action, pageId: id, goneMessage },
+      });
+      return;
+    }
     pushToast({
       ...toast,
+      ...action,
       message:
         error.code === 'conflict'
           ? t('draftNotSavedChangedToast', { field, text })
           : t('draftNotSavedToast', { field, text, error: error.message }),
-      actionLabel: t('blockMenuGroupCopy'),
-      onAction: () => void copy(),
     });
   };
 }

@@ -283,9 +283,9 @@ and the `brulion-android` plugin).
 ### Shell Events
 
 * `brulion:event` — typed `brulion_app_shell::ShellEvent` push notifications tagged by `type`
-  (`vault.changed`, `theme.changed`, `settings.changed`, `extensions.changed`, `sync.status`,
-  `reminder.upcoming`, `agent.status`, `navigate`, `toast`); the frontend's `ShellEvent` type is
-  generated from the Rust enum (see [The RPC contract](#the-rpc-contract)).
+  (`vault.changed`, `theme.changed`, `settings.changed`, `extensions.changed`, `encryption.locked`,
+  `sync.status`, `reminder.upcoming`, `agent.status`, `navigate`, `toast`); the frontend's
+  `ShellEvent` type is generated from the Rust enum (see [The RPC contract](#the-rpc-contract)).
 * `brulion:sync-progress` — live file/byte synchronization progress `{ running, phase, done, total, path, bytesDone, changes, errors, elapsedMs }`.
 * `brulion://fs-events` — debounced (~300 ms) raw filesystem batches `{ root, events, rescan? }`.
 * `brulion://quit-requested` — emitted on desktop quit (no payload): flush pending edits, then call
@@ -356,7 +356,7 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 | `conflicts.list` / `conflicts.resolve` | Sync conflict sibling discovery and resolution (`local`, `remote`, `both`, `merged`); `both` gives a note one frontmatter with the properties of both versions (docs/SYNTAX.md "Two versions of a note kept in one") and refuses a file that is not UTF-8 (`invalid_params`). A conflict copy, or the file it is of, that is written, changed or removed is announced with the event `sync.status` after `vault.changed`, also when a call of the app's own did it |
 | `replace.preview` / `replace.apply` / `replace.undo` | Global literal/regex search-and-replace across vault notes with live `VaultIndex` refresh. `replace.preview` gives each page's `hash`; `replace.apply` with `expectedHashes` (page → hash) leaves a page alone whose file holds something else by now, and answers `{ replacedCount, modifiedPages, changed, failed, undoToken }` (`changed`, `failed`: `{ pageId, pageTitle }` of the pages left alone). `replace.undo` `{ token }` → `{ restoredPages, changed, failed }` puts back the files that still hold what was written; the texts are in memory until the next replace that writes, another notebook or the app lock, then `not_found`; a replace whose texts (before and after) are over 64 MiB is written with `undoToken: null`, and the version history has the old ones. Encrypted fragments are never searched |
 | `attachments.list` | Vault attachment gallery (image/PDF/audio/other) with backlinks, PDF page counts, and filters |
-| `lock.status` / `lock.lock` / `lock.unlock` / `lock.configure` / `lock.activity` | Real cryptographic App Lock (`brulion-applock` + `brulion-crypto` PBKDF2-SHA512 PIN/passphrase hashing, exponential backoff, idle & background auto-lock persisted in `<device state>/applock.json`, "Device state") |
+| `lock.status` / `lock.lock` / `lock.unlock` / `lock.configure` / `lock.activity` | Real cryptographic App Lock (`brulion-applock` + `brulion-crypto` PBKDF2-SHA512 PIN/passphrase hashing, exponential backoff, idle & background auto-lock persisted in `<device state>/applock.json`, "Device state"). `lock.activity` `encryptedNotes` is about the time of the open encrypted notes alone ("Encrypted notes lock on time") |
 | `encryption.status` / `encryption.unlockNote` / `encryption.lockNote` / `encryption.encryptNote` / `encryption.decryptNotePermanently` / `encryption.encryptInline` / `encryption.decryptInline` | Real Meld Encrypt `.mdenc` full-note encryption and `%%🔐...🔐%%` inline encrypted fragments with session-only wiped `Keyring` via `brulion-encryption` |
 | `notifications.list` / `notifications.markAllRead` | Live notification center aggregating reminders, sync conflicts, agent threads, and backups |
 | `trash.list` / `trash.restore` / `trash.deletePermanent` / `trash.empty` | Vault trash inspection, one-click restore, permanent single-item deletion, and empty trash via `brulion-vault` |
@@ -412,7 +412,8 @@ to take typed text away without a word, and no longer do:
   Ctrl+Tab), a tray action, a notification or a link from outside closes the view with the caret
   still in the block. The block's editor hands its text over when it is unmounted
   (`BlockItem`'s `onDraftOrphaned`), and the outliner saves it into the block of the page it was
-  typed for; the "add a block" row's text is saved the same way (`BlockOutliner`).
+  typed for; the "add a block" row's text is saved the same way (`BlockOutliner`). When that save is
+  refused and no editor holds the text any more, a toast hands it over (`useSayNotSaved`, below).
 * **The block changing under the typing.** `PageEditorSession::sync_from_source` keeps the ids
   of the blocks a change from outside left alone and of the ones it changed where they stand
   (`kept_blocks`), so the block edited is still that block and its editor stays open. The editor
@@ -421,9 +422,13 @@ to take typed text away without a word, and no longer do:
   typed was changed meanwhile: the shell leaves it as it is and puts what was typed into a new
   block after its subtree — the same kind of block, a task an open one — and names it in the
   result (`draftKeptAs`); the window says so in a toast and, unless the editor was being left,
-  goes on editing that block. A block removed under the typing (it has left the page, and no
-  command of the outliner was running): what was typed is added as a new block after the
-  nearest block before it that is still there, with a toast, and the typing goes on in it.
+  goes on editing that block. An editor that stays open after a save (a Vim key, a lock) still
+  holds a task as it was typed ("TODO kup"), while the block shows "kup": such a text, sent again
+  or typed on from, is taken for what the block reads, marker included
+  (`PageEditorSession::body_with_typed`), not for a change made meanwhile. A block removed under
+  the typing (it has left the page, and no command of the outliner was running): what was typed is
+  added as a new block after the nearest block before it that is still there, with a toast, and
+  the typing goes on in it.
 * **Android making the window anew** (the navigation mode, a new system palette) with the caret still
   in the block: the plugin has the old page send it (docs/ANDROID.md "A window made anew").
 
@@ -456,6 +461,70 @@ the page, never the text (`useSayNotSaved`).
 Not covered: text typed since the last blur when the app's process ends (a crash, a kill) —
 docs/TAURI.md "When the page's process ends".
 
+### Encrypted notes lock on time
+
+What is open in a session — a remembered password, an open encrypted note, a revealed passage —
+locks once none was used for the time set (`encryptionKeyTimeoutMinutes`; with "Ask every time" no
+password is remembered and the time is 5 minutes). The shell keeps the time
+(`SecurityState::expire_secrets`) and looks at it before every request, so no answer holds a text
+whose time is over.
+
+* **What is a use:** opening with a password and saving (the shell sees them), and a key, a click, a
+  wheel or a touch in a window while an encrypted text is on its screen (`encryptedNotesIdleMs`).
+  Every part of the window that draws such a text says so (`web/src/shell/encryptedTextOnScreen.ts`),
+  so typing in another note is none. Reading a page is none either, also when a remembered password
+  opens a passage in it: the window reads it by itself after a sync or another program's change.
+* **Who asks:** `web/src/shell/useEncryptedNotesLock.ts`, in the main window and in a page's own.
+  While something is open, in whichever window, it sends `lock.activity` `encryptedNotes` when the
+  shell said to (`encryptedNotesCheckInMs` of `LockStatus`), every 30 s at the latest, and at once
+  when the window comes back to the front. A use is told within 5 s and before the time is over, as
+  another window may ask first. After the lock it asks once more, when the keys kept for the last
+  saves go (below). The event is about the notes alone: App Lock's idle time neither starts nor ends
+  with it. Sleep counts: the shell takes the longer of what the wall clock and the monotonic one say.
+* **Then** every window gets `encryption.locked`: with `timeOver` when the time was over; without it
+  after `encryption.lockNote` (with its `pageId`, if it had one), after the app's lock and when the
+  notebook was closed, also when the time was over before that: the windows still keep what is below.
+  When the time was over, a window that shows such a text saves what is typed first (after any other
+  lock the keys are gone, and the text goes at once); every window takes the
+  text out of each place that shows it (`showNotesLocked` in `appStore.ts`; a component's own copies
+  go with `encryptionLockRevision`, a dialog made from the text is closed) and reads the locked pages
+  back. An answer still on its way then (the outline after an edit, a QR code) puts nothing back,
+  and one from before the unlock locks nothing again. The desktop tells its windows at once, also
+  when a request that is not the window's (an asset, the tray, the remote control) found the time
+  over (`AppBackend::dispatch`).
+* **The last saves:** for 10 s after the time was over the keys of the notes that were open are
+  kept for writing alone (`editor.command`, `page.write`, properties), so that what was typed before
+  is saved, whoever noticed the time first. The answer has `locked: true` and no text. A text for the
+  whole note is taken only with the `baseContent` it was made of: made of the empty page a window has
+  by then (a dictation, a template), it would replace all the note holds. So `page.write` without it
+  and `replaceSource` are refused with `note_locked`. The keys open nothing, and a lock by hand, the
+  app's lock or a closed notebook wipes them at once.
+* **Vim:** once a key was pressed in an encrypted note, the engine's text, undo, registers, last
+  searches and last change go with the next lock (`VimSession::forget_text`), with what other notes
+  put there since: a register does not say where it is from. `vim.feed` names the page (`pageId`);
+  a key without one counts as the note's. The mode stays: somebody may be typing in another note.
+  A key of a note that is locked (the one that finds the time over, one on its way at the lock) is
+  answered, and the engine forgets the text it brought at once; one without a page after the lock,
+  with the keys of the last saves.
+* **A paste is saved once.** While a paste with blocks is on its way, who asks for what is typed
+  (`flushActiveEdits`: a lock, a quit) waits for it, and only a paste that fails is saved as the
+  text it is. An answer with `locked: true` says that it is in the note.
+* **So is what is typed in a block** when Enter, Backspace, Tab or another key that saves it first
+  finds the time over: with `locked: true` it is in the note, the key's own step (a split, a merge) is
+  not sent into the note that is closing, and the lock does not send the same text again, also when it
+  is told within the request that saves (the browser's shell calls its listeners before it answers).
+* **What is not in the note yet** — a comment, a drawing or a table (the table editor) being made, a
+  text the shell refused — is hidden when the time is over and is there again once the note is
+  unlocked: the user did nothing and was asked nothing. A lock by hand, the app's lock and another
+  notebook drop it (`lockSecretDrafts`). A text that is refused only after the lock can be copied
+  once the note is unlocked, whichever lock it was; the app's lock drops that too.
+* **A whole text is made from the one shown.** What adds to a page (a dictated line, a template, a
+  drawing from a chat) sends the text it was made from (`useSaveMadeFrom`), and over a locked page
+  adds nothing: dictation keeps its text in the bar, the template picker offers a new page only.
+* **What was sent to a chat is the chat's.** A passage the user gave to a chat ("Ask AI") is text of
+  that chat, in its field or sent, and stays there when the note locks. One no chat has taken yet
+  (`pendingAgentPrompt`) goes with the note.
+
 ### Writing a whole note
 
 `page.write` replaces a note's text. A caller that computed the new text from an earlier read
@@ -469,7 +538,8 @@ writes are guarded like block edits are (`baseText`, above):
   `conflict: { pageId, currentContent }` (`RpcError::page_conflict`, `PageConflict`), so the
   caller can show the note as it is and diff again. Without `baseContent` the write stays
   unconditional (the editor's own saves, `table.mutate` without a `base`, bulk actions, which read
-  and write in one step of the backend). The web client's `RpcCallError` keeps the payload
+  and write in one step of the backend), but for an encrypted note that is locked: `note_locked`
+  ("Encrypted notes lock on time", "The last saves"). The web client's `RpcCallError` keeps the payload
   (`error.conflict`, `rpcConflictOf`).
 * **Appending** — `page.append` reads the note and writes it back with the text added, in one
   step under the backend's lock: nothing typed in the meantime is lost and no stale copy from
@@ -1199,6 +1269,14 @@ profile, starting and stopping the app, `find` / `click` / `type` / `key` / `wai
 (validates and formats `state.jsErrors` for teardown checks), `png.mjs`
 (reads a screenshot far enough to tell its size and that it is not blank).
 
+A view is drawn in steps, and a slow machine shows it: a button that needs an answer of the backend
+comes after its toolbar, and a note's word count, once counted, moves the blocks down. So a test
+names what it clicks: `app.click({ text | objectName | type })` waits for the item (15 s at most) and
+clicks it where it is then. `app.openBlock({ text })` clicks a block and waits until its editor has
+the keyboard; use it before typing. A click beside an item, or on a part of it, takes its place from
+`app.restingBox(…)`, which reads it once the page is idle, and never from a `find` before that
+(`tests/desktop/driver-clicks.test.mjs`).
+
 - **Linux, macOS** — the binary as shipped, started with `--remote-control`: the tests connect to
   its socket. The profile is a temporary folder the app is pointed at through its environment
   (`HOME`, `XDG_*`; `BRULION_APP_INSTANCE` names the socket).
@@ -1435,11 +1513,16 @@ the previous one left:
    enable-exclusive`) makes the window anew in the same process: the text is on the page and in the
    file, the bars' colours and Back work, the old page is gone, a permission question is answered, the
    insets equal those of a fresh start, and a text shared meanwhile opens the share sheet.
-9. **Private device state & adoption**: opening a shared-storage notebook seeded with legacy
+9. **Windows made anew without end**: while the page asks twelve questions at a time, Android's bold
+   text (`settings put secure font_weight_adjustment`) changes again and again, two changes at a
+   time, and after each pair the new page gets an answer, in the same process
+   (`BRULION_E2E_WINDOW_CHANGES`: 40 changes on a pull request, 500 nightly and on demand;
+   docs/ANDROID.md "The copy of wry").
+10. **Private device state & adoption**: opening a shared-storage notebook seeded with legacy
    `<notebook>/.brulion/state` (Polish version history and `store.json`) adopts it into private
    `<app data>/vaults/<id>`, removes `.brulion/state`, keeps new history and App Lock out of the
    synced folder, and preserves both across `am force-stop` and relaunch.
-10. **Index cache on background & cold start**: seeds 220 Polish notes (above the 200-note cache
+11. **Index cache on background & cold start**: seeds 220 Polish notes (above the 200-note cache
    threshold) into a shared-storage notebook before a cold start, reads the start's `startup:
    index:` line (`cache absent`, from logcat or `diag_get_logs` through the WebView), sends the app
    to the background (`input keyevent KEYCODE_HOME`) so `WindowEvent::Suspended` saves
@@ -1450,7 +1533,7 @@ the previous one left:
    `KEYCODE_HOME` verify that `WindowEvent::Suspended` rewrites `index-cache.bin` immediately
    (without waiting for the 10-minute periodic dirty timer) and the next cold start still parses
    0 notes.
-11. **Mobile QA surface & pairwise option sweep**: seeds a kitchen-sink Polish/EN/DE QA vault
+12. **Mobile QA surface & pairwise option sweep**: seeds a kitchen-sink Polish/EN/DE QA vault
     (`tests/android/lib/qa-vault.mjs`), sweeps every reachable mobile destination, all 20 Android
     Settings sections, mobile chrome surfaces/overlays, and the 9-profile 2-way pairwise option
     matrix (`theme × language × density × borderlessSheet × editorMode × viewport`) via

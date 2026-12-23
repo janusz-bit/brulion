@@ -68,8 +68,7 @@ async function focusAfterEscape(app, objectName, open) {
 
 /** The tracker judges a close only when it knows what had the focus before. */
 async function focusThePage(app) {
-  await app.click({ text: 'Zwykły wiersz notatki', exact: true });
-  await until(async () => (await app.state()).focusedItem?.type === 'textbox', 'the block is edited');
+  await app.openBlock({ text: 'Zwykły wiersz notatki', exact: true });
 }
 
 test('Escape gives the focus back after the menus opened with the right button', async () => {

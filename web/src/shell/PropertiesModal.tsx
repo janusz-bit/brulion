@@ -18,8 +18,12 @@ export interface PropertiesModalProps {
   onClose: () => void;
 }
 
-/** Saves a note with its new front matter; one changed meanwhile keeps both changes. */
-export function useApplyFrontmatter(): (
+/**
+ * Saves a note's whole text that was made from `base`, the text this window shows of it (new front
+ * matter, a dictated line, a template); a note changed meanwhile keeps both changes. The base also
+ * tells a note that is locked, whose text this window does not have, from an empty one.
+ */
+export function useSaveMadeFrom(): (
   pageId: string,
   next: string,
   base: string,
@@ -62,7 +66,7 @@ export function PropertiesModal({ open, onClose }: PropertiesModalProps) {
   const tree = useAppStore((s) => s.tree);
   const setPageProperty = useAppStore((s) => s.setPageProperty);
   const deletePageProperty = useAppStore((s) => s.deletePageProperty);
-  const applyFrontmatter = useApplyFrontmatter();
+  const saveMadeFrom = useSaveMadeFrom();
   const refreshCoreData = useAppStore((s) => s.refreshCoreData);
   const pushToast = useAppStore((s) => s.pushToast);
 
@@ -180,7 +184,7 @@ export function PropertiesModal({ open, onClose }: PropertiesModalProps) {
             pageId={activePage.id}
             content={activePage.content}
             onApplyContent={async (nextContent, baseContent) => {
-              await applyFrontmatter(activePage.id, nextContent, baseContent);
+              await saveMadeFrom(activePage.id, nextContent, baseContent);
               await refresh();
             }}
           />

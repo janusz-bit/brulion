@@ -11,7 +11,7 @@ resolver = "3"
 members = ["crates/brulion-*"]
 
 [workspace.package]
-version = "0.53.0"
+version = "0.54.0"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
@@ -94,34 +94,18 @@ brulion-pdfoutline = { path = "crates/brulion-pdfoutline" }
 brulion-cloudimport = { path = "crates/brulion-cloudimport" }
 brulion-caldav = { path = "crates/brulion-caldav" }
 brulion-app-planning = { path = "crates/brulion-app-planning" }
-brulion-app-content = { path = "crates/brulion-app-content" }
 brulion-app-code = { path = "crates/brulion-app-code" }
-brulion-app-background = { path = "crates/brulion-app-background" }
 brulion-app-attachments = { path = "crates/brulion-app-attachments" }
-brulion-app-extensionviews = { path = "crates/brulion-app-extensionviews" }
-brulion-app-qr = { path = "crates/brulion-app-qr" }
 brulion-app-scan = { path = "crates/brulion-app-scan" }
 brulion-app-widgets = { path = "crates/brulion-app-widgets" }
 brulion-app-terminal = { path = "crates/brulion-app-terminal" }
 brulion-app-diag = { path = "crates/brulion-app-diag" }
 brulion-app-editor = { path = "crates/brulion-app-editor" }
-brulion-app-entry = { path = "crates/brulion-app-entry" }
-brulion-app-drawing = { path = "crates/brulion-app-drawing" }
-brulion-app-navigation = { path = "crates/brulion-app-navigation" }
-brulion-app-canvas = { path = "crates/brulion-app-canvas" }
 brulion-app-notify = { path = "crates/brulion-app-notify" }
 brulion-app-pdf = { path = "crates/brulion-app-pdf" }
 brulion-app-ui = { path = "crates/brulion-app-ui" }
-brulion-app-media = { path = "crates/brulion-app-media" }
 brulion-app-settings = { path = "crates/brulion-app-settings" }
-brulion-app-projects = { path = "crates/brulion-app-projects" }
-brulion-app-chats = { path = "crates/brulion-app-chats" }
-brulion-app-workspace-ops = { path = "crates/brulion-app-workspace-ops" }
-brulion-app-ai-devices = { path = "crates/brulion-app-ai-devices" }
-brulion-app-calendars = { path = "crates/brulion-app-calendars" }
-brulion-app-sync = { path = "crates/brulion-app-sync" }
 brulion-app-services = { path = "crates/brulion-app-services" }
-brulion-app-workspace = { path = "crates/brulion-app-workspace" }
 brulion-app-extensions = { path = "crates/brulion-app-extensions" }
 brulion-app-io = { path = "crates/brulion-app-io" }
 brulion-app-shell = { path = "crates/brulion-app-shell" }

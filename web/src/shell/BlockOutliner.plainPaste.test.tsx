@@ -19,6 +19,7 @@ import { useAppStore } from '@/store/appStore';
 import { withoutTitleHeading } from '@/views/PageView';
 import { BlockItem } from './BlockItem';
 import { BlockOutliner } from './BlockOutliner';
+import { flushActiveEdits } from './draftFlush';
 
 const PAGE = 'page-nocny2';
 const TITLE = 'Nocny 2';
@@ -26,7 +27,14 @@ const TITLE = 'Nocny 2';
 const QA_LIST = '- Element pierwszy\n  - Element zagnieżdżony żółw\n- Element trzeci';
 const QA_LIST_LF = QA_LIST;
 
-function createRecordingClient(options: { failPasteMarkdown?: string } = {}) {
+interface ClientOptions {
+  /** Every paste is refused with this message; */
+  failPasteMarkdown?: string;
+  /** and every other command of the editor with this one. */
+  failOthers?: string;
+}
+
+function createRecordingClient(options: ClientOptions = {}) {
   const calls: Array<{ method: string; params: unknown }> = [];
   /** While `held` is set the answers to a paste wait for `release()`. */
   const gate = { held: false, waiting: [] as Array<() => void> };
@@ -39,13 +47,14 @@ function createRecordingClient(options: { failPasteMarkdown?: string } = {}) {
     kind: 'mock',
     async call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
       calls.push({ method, params });
-      if (
-        method === 'editor.command' &&
-        options.failPasteMarkdown &&
-        ((params as RpcParams<'editor.command'>).command.type === 'pasteMarkdown' ||
-          'paste' in (params as RpcParams<'editor.command'>).command)
-      ) {
-        throw new Error(options.failPasteMarkdown);
+      if (method === 'editor.command') {
+        const { command } = params as RpcParams<'editor.command'>;
+        const isPaste = command.type === 'pasteMarkdown' || 'paste' in command;
+        const failure = isPaste ? options.failPasteMarkdown : options.failOthers;
+        if (failure) {
+          if (gate.held) await new Promise<void>((go) => gate.waiting.push(go));
+          throw new Error(failure);
+        }
       }
       const answer = await base.call(method, params);
       if (
@@ -65,12 +74,12 @@ function createRecordingClient(options: { failPasteMarkdown?: string } = {}) {
 }
 
 /** What `PageView` does: the outliner is given the blocks without the title heading. */
-function PageLikeOutliner() {
-  const page = useAppStore((s) => (s.activePage?.id === PAGE ? s.activePage : null));
+function PageLikeOutliner({ pageId = PAGE }: { pageId?: string }) {
+  const page = useAppStore((s) => (s.activePage?.id === pageId ? s.activePage : null));
   const blocks: EditorBlock[] = page ? withoutTitleHeading(page.blocks, TITLE) : [];
   return (
     <BlockOutliner
-      pageId={PAGE}
+      pageId={pageId}
       pageTitle={TITLE}
       blocks={blocks}
       resolveAssetUrl={(target) => `/${target}`}
@@ -100,7 +109,8 @@ describe('plain-text paste with block structure', () => {
     vi.restoreAllMocks();
   });
 
-  async function mount(source: string, options: { failPasteMarkdown?: string } = {}) {
+  async function mount(source: string, refusals: ClientOptions = {}) {
+    const options: ClientOptions = {};
     const { client, calls, gate, release } = createRecordingClient(options);
     await useAppStore.getState().bootstrap(client);
     await useAppStore.getState().openPage(PAGE);
@@ -114,7 +124,9 @@ describe('plain-text paste with block structure', () => {
     }
     const view = render(<PageLikeOutliner />);
     calls.length = 0;
-    return { calls, container: view.container, gate, release };
+    Object.assign(options, refusals);
+    const { container, unmount, rerender } = view;
+    return { calls, container, unmount, rerender, gate, release };
   }
 
   const stored = () => useAppStore.getState().activePage!.blocks;
@@ -485,6 +497,198 @@ describe('plain-text paste with block structure', () => {
       await waitFor(() => expect(screen.queryByTestId('outliner-append-input')).toBeNull());
       expect(shapes()).toEqual([...before, 'raz', 'dwa']);
       expect(commands(calls).map((c) => c.type)).toEqual(['appendBlock']);
+    });
+  });
+
+  /** A lock, a quit or a replace in the notebook asks for what is typed (`flushActiveEdits`). */
+  describe('what is typed is asked for while the paste is on its way', () => {
+    const LIST = '- żółw\n- gęś';
+    /** Asks, and says whether what it waits for is there. */
+    const ask = () => {
+      const asked = { count: 0, done: false };
+      act(() => {
+        const saves = flushActiveEdits();
+        asked.count = saves.length;
+        void Promise.allSettled(saves).then(() => {
+          asked.done = true;
+        });
+      });
+      return asked;
+    };
+    const settle = () => act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+
+    async function pasteIntoRow(refusals: ClientOptions = {}) {
+      const app = await mount(PAGE_SOURCE, refusals);
+      fireEvent.click(screen.getByTestId('outliner-append-trigger'));
+      const row = await screen.findByTestId<HTMLTextAreaElement>('outliner-append-input');
+      app.gate.held = true;
+      paste(row, plain(LIST));
+      return { ...app, row, sent: () => commands(app.calls).map((c) => c.type) };
+    }
+
+    /** Into a block with something typed in front of it that is not saved yet. */
+    async function pasteIntoTypedBlock(refusals: ClientOptions = {}) {
+      const app = await mount(PAGE_SOURCE, refusals);
+      const { input, block } = edit(app.container, 'Pierwszy');
+      fireEvent.change(input, { target: { value: 'Pierwszy ąę ' } });
+      input.setSelectionRange(12, 12);
+      app.gate.held = true;
+      paste(input, plain(LIST));
+      return { ...app, input, block, sent: () => commands(app.calls).map((c) => c.type) };
+    }
+
+    it('the row: it waits for the paste, which adds the text once', async () => {
+      const { release, sent } = await pasteIntoRow();
+      const before = texts().length;
+      const asked = [ask(), ask()];
+      await settle();
+      expect(asked).toEqual([
+        { count: 1, done: false },
+        { count: 1, done: false },
+      ]);
+      expect(sent()).toEqual(['appendBlock']);
+      await act(async () => release());
+      await settle();
+      expect(asked.map(({ done }) => done)).toEqual([true, true]);
+      expect(sent()).toEqual(['appendBlock']);
+      expect(texts().slice(-2)).toEqual(['żółw', 'gęś']);
+      expect(texts()).toHaveLength(before + 2);
+      // Nothing of it is left to be saved by the next one.
+      expect(ask().count).toBe(0);
+    });
+
+    it('the row: a paste that fails is saved as the text it is, once', async () => {
+      const { calls, release, sent } = await pasteIntoRow({ failPasteMarkdown: 'Dysk pełny' });
+      const asked = [ask(), ask()];
+      await act(async () => release());
+      await settle();
+      expect(asked.map(({ done }) => done)).toEqual([true, true]);
+      expect(sent()).toEqual(['appendBlock', 'appendBlock']);
+      expect(commands(calls)[1]).toEqual({
+        type: 'appendBlock',
+        text: LIST,
+        indent: 0,
+        isTask: false,
+      });
+      expect(screen.getByTestId('outliner-append-input')).toHaveValue('');
+    });
+
+    it('the row: it keeps the text when that is refused too', async () => {
+      const { row, release, sent } = await pasteIntoRow({
+        failPasteMarkdown: 'Dysk pełny',
+        failOthers: 'Dysk pełny',
+      });
+      const asked = ask();
+      await act(async () => release());
+      await settle();
+      expect(asked.done).toBe(true);
+      expect(sent()).toEqual(['appendBlock', 'appendBlock']);
+      expect(row).toHaveValue(LIST);
+      expect(row).not.toHaveAttribute('readonly');
+      expect(ask().count).toBe(1);
+    });
+
+    it.each([
+      ['works', {}, 1],
+      ['fails', { failPasteMarkdown: 'Dysk pełny' }, 2],
+    ])('the row of a view that is closed meanwhile, and the paste %s', async (_, refusals, count) => {
+      const { calls, unmount, release, sent } = await pasteIntoRow(refusals);
+      unmount();
+      await act(async () => release());
+      await settle();
+      expect(sent()).toHaveLength(count);
+      // (The mock's paste is already in the page when its answer is held.)
+      if (count === 2) expect(commands(calls)[1]).toMatchObject({ text: LIST });
+      expect(texts().join('\n')).toContain('gęś');
+    });
+
+    describe('the row of a page that is left meanwhile', () => {
+      const OTHER = 'page-tauri';
+      const TYPED = 'na drugiej: łoś';
+      async function typeOnTheNextPage(refusals: ClientOptions) {
+        const app = await pasteIntoRow(refusals);
+        await act(async () => useAppStore.getState().openPage(OTHER));
+        app.rerender(<PageLikeOutliner pageId={OTHER} />);
+        fireEvent.click(screen.getByTestId('outliner-append-trigger'));
+        const row = await screen.findByTestId<HTMLTextAreaElement>('outliner-append-input');
+        fireEvent.change(row, { target: { value: TYPED } });
+        /** What went out after the paste. */
+        const added = () =>
+          app.calls
+            .filter((c) => c.method === 'editor.command')
+            .slice(1)
+            .map((c) => c.params);
+        return { ...app, added };
+      }
+      const asText = (pageId: string, text: string) => ({
+        pageId,
+        command: { type: 'appendBlock', text, indent: 0, isTask: false },
+      });
+
+      const FAILS = { failPasteMarkdown: 'Dysk pełny' };
+
+      it.each([
+        ['works', {}, []],
+        ['fails', FAILS, [asText(PAGE, LIST)]],
+      ])('is saved into its page when the paste %s, and the next one keeps its own', async (_, refusals, saved) => {
+        const { release, added } = await typeOnTheNextPage(refusals);
+        await act(async () => release());
+        await settle();
+        expect(screen.getByTestId('outliner-append-input')).toHaveValue(TYPED);
+        expect(added()).toEqual(saved);
+      });
+
+      it('does not keep the next one waiting', async () => {
+        const { release, added } = await typeOnTheNextPage(FAILS);
+        ask();
+        expect(added()).toEqual([asText(OTHER, TYPED)]);
+        await act(async () => release());
+        await settle();
+        expect(added()).toEqual([asText(OTHER, TYPED), asText(PAGE, LIST)]);
+      });
+    });
+
+    it('a block: what is typed in front of the paste goes with it, once', async () => {
+      const { release, sent } = await pasteIntoTypedBlock();
+      const asked = ask();
+      await settle();
+      expect(asked).toEqual({ count: 1, done: false });
+      await act(async () => release());
+      await settle();
+      expect(asked.done).toBe(true);
+      expect(sent()).toEqual(['pasteMarkdown']);
+      expect(texts().filter((text) => text.includes('ąę'))).toHaveLength(1);
+      expect(ask().count).toBe(0);
+    });
+
+    it('a block: a paste that fails is saved with what is typed, as the text it is', async () => {
+      const { calls, release, sent, block } = await pasteIntoTypedBlock({
+        failPasteMarkdown: 'Dysk pełny',
+      });
+      const asked = ask();
+      await act(async () => release());
+      await settle();
+      expect(asked.done).toBe(true);
+      expect(sent()).toEqual(['pasteMarkdown', 'updateBlock']);
+      expect(commands(calls)[1]).toMatchObject({
+        blockId: block.id,
+        text: `Pierwszy ąę ${LIST}`,
+        baseText: 'Pierwszy',
+      });
+    });
+
+    it.each([
+      ['works', {}, ['pasteMarkdown']],
+      ['fails', { failPasteMarkdown: 'Dysk pełny' }, ['pasteMarkdown', 'updateBlock']],
+    ])('a block of a view that is closed meanwhile, and the paste %s', async (_, refusals, all) => {
+      const { calls, unmount, release, sent } = await pasteIntoTypedBlock(refusals);
+      unmount();
+      await act(async () => release());
+      await settle();
+      expect(sent()).toEqual(all);
+      if (all.length === 2) {
+        expect(commands(calls)[1]).toMatchObject({ text: `Pierwszy ąę ${LIST}` });
+      }
     });
   });
 

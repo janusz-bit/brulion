@@ -93,6 +93,16 @@ impl TextBuffer {
         self.redo.clear();
     }
 
+    /// Empties it, and leaves nothing of the text to undo: a change in progress ends without a step
+    /// of its own.
+    pub fn forget(&mut self) {
+        self.set_text("");
+        self.depth = 0;
+        self.open_before.clear();
+        self.open_ids.clear();
+        self.open_changed = false;
+    }
+
     fn fresh_id(&mut self) -> u64 {
         self.next_id += 1;
         self.next_id - 1

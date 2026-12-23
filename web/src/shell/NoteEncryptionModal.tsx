@@ -39,13 +39,13 @@ export function NoteEncryptionModal({
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  // (A closed dialog stays mounted: the passwords and the text do not stay in it.)
   useEffect(() => {
-    if (!open) return;
     setActiveMode(mode);
     setPassword('');
     setConfirmPassword('');
     setHint('');
-    setInlineText(initialInlineText);
+    setInlineText(open ? initialInlineText : '');
     setInlineHidden(true);
     setError(null);
     setSubmitting(false);

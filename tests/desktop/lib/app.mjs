@@ -83,6 +83,60 @@ export async function until(check, what, ms = 15_000) {
   }
 }
 
+/** What names an item by what it is, not by a handle or a place (docs/CLI.md "Remote control"). */
+const SELECTOR_KEYS = ['text', 'objectName', 'type', 'exact'];
+
+/**
+ * Clicks `target`: an item (`{ text | objectName | type, exact }` or `{ handle }`) or a point of the
+ * window (`{ x, y }`).
+ *
+ * An item named by what it is, is waited for while the window shows none, `ms` at most: a view is
+ * drawn in steps, and a button that needs an answer of the backend comes after the toolbar it
+ * stands in. The rest is the app's part (web/src/shell/ipcDomBridge.ts): it plays the click once
+ * the page has settled, on the item where that is then, and says so when it cannot reach it.
+ *
+ * A handle and a point are clicked at once. An item that is gone does not come back under its
+ * handle; and a point is always there, whatever is under it by now: see `restingBox`. A test of the
+ * app's refusal asks for the click itself: `app.control.call('click', …)`.
+ */
+export async function clickWhenShown(control, target, options = {}, ms = 15_000) {
+  const params = { ...target, ...options };
+  const named = params.handle === undefined && params.x === undefined && params.y === undefined;
+  const end = Date.now() + ms;
+  for (;;) {
+    try {
+      return await control.call('click', params);
+    } catch (err) {
+      if (!named || !(err instanceof ControlError) || err.code !== 'not_found') {
+        throw err;
+      }
+      const selector = Object.fromEntries(
+        SELECTOR_KEYS.filter((key) => params[key] !== undefined).map((key) => [key, params[key]]),
+      );
+      const left = end - Date.now();
+      let shown = false;
+      if (left > 0) {
+        try {
+          await control.call('waitFor', { ...selector, ms: left }, left + 10_000);
+          shown = true;
+        } catch (late) {
+          if (!(late instanceof ControlError) || late.code !== 'timeout') {
+            throw late;
+          }
+        }
+      }
+      if (!shown) {
+        // (Thrown here and not by the socket, it names the test's line.)
+        throw new ControlError('click', {
+          code: err.code,
+          message: `${JSON.stringify(selector)} was not shown within ${ms} ms`,
+          details: err.details,
+        });
+      }
+    }
+  }
+}
+
 /**
  * Ends a process that does not go by itself, by force after 5 s, and lets go of its output once
  * what it wrote last has been read.
@@ -334,8 +388,60 @@ export class App {
     return (await this.find(selector)).length > 0;
   }
 
+  /** A click on an item, waited for when it is named by a selector, or on a point (`clickWhenShown`). */
   click(target, options = {}) {
-    return this.control.call('click', { ...target, ...options });
+    return clickWhenShown(this.control, target, options);
+  }
+
+  /**
+   * Opens a block for typing: clicks what it shows (`target`, a selector) and waits until its
+   * editor has the keyboard; the editor. `source`: the block's Markdown, where it is not the text
+   * looked for (`blockEditor`).
+   *
+   * The click falls on the middle of the item. A line whose middle is a link is opened by a click
+   * at a place without one (`restingBox`, then `blockEditor`).
+   */
+  async openBlock(target, source = target.text) {
+    await this.click(target);
+    return this.blockEditor(source);
+  }
+
+  /**
+   * The editor of the block whose Markdown is `source` (as the app tells an item's text: no space
+   * at its ends), once it has the keyboard. Keys that come when no block is open are typed into
+   * nothing, and the test would fail much later, over what they should have brought up.
+   */
+  blockEditor(source, ms = 15_000) {
+    return until(
+      async () => {
+        const item = (await this.state()).focusedItem;
+        // (The row that adds a block is a field of its own.)
+        if (item?.tag === 'textarea' && item.objectName !== 'outliner-append-input' && item.text === source) {
+          return item;
+        }
+        const { type, objectName, text } = item ?? {};
+        throw new Error(`the keyboard is ${item ? `in ${JSON.stringify({ type, objectName, text })}` : 'in no item'}`);
+      },
+      `the block ${JSON.stringify(source)} is open for typing`,
+      ms,
+    );
+  }
+
+  /**
+   * The rectangle of the one shown item that matches `selector`, for a click beside it or on a part
+   * of it (an item as a whole is clicked by its selector). Read once the page is idle: a page goes
+   * on moving after its text is drawn — a note's word count comes with an answer of its own, takes
+   * a line of the toolbar and moves the blocks down —, and a click at the place an item had a
+   * moment ago falls on something else.
+   */
+  async restingBox(selector) {
+    await this.waitFor(selector);
+    await this.idle();
+    const items = await this.find(selector);
+    if (items.length !== 1) {
+      throw new Error(`${items.length} shown items match ${JSON.stringify(selector)}, not one`);
+    }
+    return items[0].geometry;
   }
 
   type(text) {

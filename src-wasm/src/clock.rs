@@ -136,8 +136,70 @@ struct FixedTime {
 pub struct BrowserClock {
     fixed: Option<FixedTime>,
     zone: ZoneSource,
-    start_utc_ms: i64,
+    passed: Mutex<PassedTime>,
     monotonic_ms: AtomicU64,
+}
+
+/// A moment on both clocks a browser has: the wall clock, which can be set back, and the time the
+/// page has run (`performance.now()`), which may stand still while the computer sleeps.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LiveTime {
+    pub utc_ms: i64,
+    pub run_ms: f64,
+}
+
+impl LiveTime {
+    /// The milliseconds since `start`: the longer of what the two clocks say.
+    pub fn since(self, start: Self) -> u64 {
+        self.wall_since(start).max(self.run_since(start))
+    }
+
+    fn wall_since(self, start: Self) -> u64 {
+        u64::try_from(self.utc_ms.saturating_sub(start.utc_ms)).unwrap_or(0)
+    }
+
+    fn run_since(self, start: Self) -> u64 {
+        // (A float cast saturates, and gives 0 for a negative number and a NaN.)
+        (self.run_ms - start.run_ms) as u64
+    }
+}
+
+/// How far the two clocks may be apart before one of them counts as set or stopped; less is their
+/// rounding, which would add up if every reading were a step of its own.
+const CLOCKS_AGREE_MS: u64 = 1_000;
+
+/// The time that has passed, counted in steps: a new one starts where the clocks part. Measured
+/// from the start alone, the hours a computer slept (told by the wall clock) would hide a wall
+/// clock set back after them.
+#[derive(Debug)]
+struct PassedTime {
+    step_from: LiveTime,
+    before_ms: u64,
+}
+
+impl PassedTime {
+    fn starting(at: LiveTime) -> Self {
+        Self {
+            step_from: at,
+            before_ms: 0,
+        }
+    }
+
+    /// The milliseconds from the start until `now`.
+    fn until(&mut self, now: LiveTime) -> u64 {
+        let passed = self.before_ms.saturating_add(now.since(self.step_from));
+        if now
+            .wall_since(self.step_from)
+            .abs_diff(now.run_since(self.step_from))
+            > CLOCKS_AGREE_MS
+        {
+            *self = Self {
+                step_from: now,
+                before_ms: passed,
+            };
+        }
+        passed
+    }
 }
 
 impl Default for BrowserClock {
@@ -152,7 +214,7 @@ impl BrowserClock {
         Self {
             fixed: None,
             zone: live_zone_source(),
-            start_utc_ms: live_utc_ms(),
+            passed: Mutex::new(PassedTime::starting(live_time())),
             monotonic_ms: AtomicU64::new(0),
         }
     }
@@ -169,7 +231,10 @@ impl BrowserClock {
         Self {
             fixed: Some(FixedTime { local, utc_ms }),
             zone: ZoneSource::Static(time_zone),
-            start_utc_ms: utc_ms,
+            passed: Mutex::new(PassedTime::starting(LiveTime {
+                utc_ms,
+                run_ms: 0.0,
+            })),
             monotonic_ms: AtomicU64::new(0),
         }
     }
@@ -223,7 +288,11 @@ impl Clock for BrowserClock {
         if self.fixed.is_some() {
             return self.monotonic_ms.load(Ordering::Relaxed);
         }
-        let elapsed = u64::try_from(live_utc_ms().saturating_sub(self.start_utc_ms)).unwrap_or(0);
+        let elapsed = self
+            .passed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .until(live_time());
         let prev = self.monotonic_ms.fetch_max(elapsed, Ordering::Relaxed);
         prev.max(elapsed)
     }
@@ -234,6 +303,39 @@ fn utc_ms_to_datetime(epoch_ms: i64, tz: &TimeZone) -> DateTime {
         |_| jiff::civil::date(2026, 1, 1).at(0, 0, 0, 0),
         |ts| tz.to_datetime(ts),
     )
+}
+
+fn live_time() -> LiveTime {
+    LiveTime {
+        utc_ms: live_utc_ms(),
+        run_ms: live_run_ms(),
+    }
+}
+
+/// `performance.now()` of the page or worker, 0 where there is none.
+#[cfg(target_arch = "wasm32")]
+fn live_run_ms() -> f64 {
+    use js_sys::{Function, Reflect, global};
+    use wasm_bindgen::JsCast;
+
+    Reflect::get(&global(), &"performance".into())
+        .and_then(|performance| {
+            Reflect::get(&performance, &"now".into())?
+                .dyn_into::<Function>()?
+                .call0(&performance)
+        })
+        .ok()
+        .and_then(|now| now.as_f64())
+        .unwrap_or(0.0)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn live_run_ms() -> f64 {
+    use std::sync::OnceLock;
+    use std::time::Instant;
+
+    static STARTED: OnceLock<Instant> = OnceLock::new();
+    STARTED.get_or_init(Instant::now).elapsed().as_secs_f64() * 1000.0
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -595,6 +697,61 @@ mod tests {
         assert!(clock.monotonic_ms() >= ahead);
     }
 
+    /// Each reading goes on from the last one by what is given for the two clocks.
+    fn readings(steps: &[(i64, f64)]) -> Vec<u64> {
+        let mut at = LiveTime {
+            utc_ms: 1_796_652_000_000,
+            run_ms: 20.0,
+        };
+        let mut passed = PassedTime::starting(at);
+        steps
+            .iter()
+            .map(|&(wall, run)| {
+                at.utc_ms += wall;
+                at.run_ms += run;
+                passed.until(at)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_wall_clock_set_back_never_holds_the_time_still_a_sleep_before_or_after_it() {
+        const MINUTE: i64 = 60_000;
+        const HOUR: i64 = 60 * MINUTE;
+        let minute = (MINUTE, 60_000.0);
+        // Asleep for eight hours, then the wall clock is set back one hour.
+        assert_eq!(
+            readings(&[(8 * HOUR, 5.0), minute, (-HOUR, 60_000.0), minute]),
+            [
+                8 * HOUR,
+                8 * HOUR + MINUTE,
+                8 * HOUR + 2 * MINUTE,
+                8 * HOUR + 3 * MINUTE
+            ]
+            .map(|ms| ms as u64)
+        );
+        // Set back first: the sleep after it is still told by the wall clock.
+        assert_eq!(
+            readings(&[(-HOUR, 60_000.0), (HOUR / 2, 5.0), minute]),
+            [MINUTE, 31 * MINUTE, 32 * MINUTE].map(|ms| ms as u64)
+        );
+    }
+
+    #[test]
+    fn asking_often_does_not_make_the_time_run_faster() {
+        // Browsers round their clocks: here the wall clock moves with every second reading alone.
+        let told = readings(&[(0, 50.0), (100, 50.0)].repeat(100));
+        assert_eq!(told.last(), Some(&10_000));
+    }
+
+    /// A start only the wall clock can be measured from: the page's own time stands still.
+    fn wall_only(utc_ms: i64) -> Mutex<PassedTime> {
+        Mutex::new(PassedTime::starting(LiveTime {
+            utc_ms,
+            run_ms: f64::MAX,
+        }))
+    }
+
     #[test]
     fn live_monotonic_ms_holds_when_the_wall_clock_steps_backwards() {
         // A clock started "an hour from now" sees the wall clock an hour behind its start: what
@@ -603,7 +760,7 @@ mod tests {
         let stepped_back = BrowserClock {
             fixed: None,
             zone: ZoneSource::Static(TimeZone::UTC),
-            start_utc_ms: now + 3_600_000,
+            passed: wall_only(now + 3_600_000),
             monotonic_ms: AtomicU64::new(0),
         };
         assert_eq!(stepped_back.monotonic_ms(), 0);
@@ -619,13 +776,13 @@ mod tests {
         let started_earlier = BrowserClock {
             fixed: None,
             zone: ZoneSource::Static(TimeZone::UTC),
-            start_utc_ms: now - 60_000,
+            passed: wall_only(now - 60_000),
             monotonic_ms: AtomicU64::new(0),
         };
         let first = started_earlier.monotonic_ms();
         assert!(first >= 60_000, "{first}");
         let rewound = BrowserClock {
-            start_utc_ms: now + 60_000,
+            passed: wall_only(now + 60_000),
             ..started_earlier
         };
         assert!(
@@ -638,7 +795,7 @@ mod tests {
             let clock = BrowserClock {
                 fixed: None,
                 zone: ZoneSource::Static(TimeZone::UTC),
-                start_utc_ms: start,
+                passed: wall_only(start),
                 monotonic_ms: AtomicU64::new(0),
             };
             let a = clock.monotonic_ms();

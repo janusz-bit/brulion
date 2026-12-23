@@ -88,8 +88,7 @@ test('"Comment on selection" in a block writes the block\'s id into the note and
   const noteFile = path.join(vault, ...NOTE.split('/'));
 
   // The whole text of the block without an id is selected and commented.
-  await app.click({ text: PIETRO_TEXT, exact: true });
-  await until(async () => (await app.state()).focusedItem?.text === PIETRO_TEXT, 'the block is being written');
+  await app.openBlock({ text: PIETRO_TEXT, exact: true });
   await app.key('Ctrl+A');
   await app.waitFor({ objectName: 'selection-toolbar-comment' });
   await app.click({ objectName: 'selection-toolbar-comment' });

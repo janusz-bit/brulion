@@ -14,16 +14,11 @@ test("the focused block editor's selection follows the caret, in UTF-16 units", 
   await app.writeNote('Zaznaczenie.md', `- ${TEXT}\n`);
   await app.control.call('open', { ref: 'Zaznaczenie' });
   await app.waitFor({ route: { view: 'page', path: 'Zaznaczenie.md' } });
-  await app.waitFor({ text: TEXT, exact: true });
 
   // A click past the end of the block's text opens its editor with the caret at the end.
-  const [shown] = await app.find({ text: TEXT, exact: true, type: 'span' });
-  assert.ok(shown, 'the block shows its text');
-  const box = shown.geometry;
+  const box = await app.restingBox({ text: TEXT, exact: true, type: 'span' });
   await app.click({ x: box.x + box.width + 24, y: box.y + Math.round(box.height / 2) });
-  let focused = (await app.state()).focusedItem;
-  assert.equal(focused?.tag, 'textarea', 'the click opened the block editor');
-  assert.equal(focused.text, TEXT);
+  let focused = await app.blockEditor(TEXT);
   assert.equal(TEXT.length, 20);
   assert.deepEqual(focused.selection, { start: 20, end: 20 });
 

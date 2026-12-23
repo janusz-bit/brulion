@@ -136,7 +136,7 @@ import { PageHistoryModal } from '@/shell/PageHistoryModal';
 import { PageQrModal } from '@/shell/PageQrModal';
 import { ShellContributionItems } from '@/shell/ShellContributionItems';
 import { ContentExportDialog } from './ContentExportDialog';
-import { PropertiesModal, useApplyFrontmatter } from '@/shell/PropertiesModal';
+import { PropertiesModal, useSaveMadeFrom } from '@/shell/PropertiesModal';
 import {
   CalcBlockCard,
   ChartBlockCard,
@@ -147,9 +147,11 @@ import {
   TransclusionCard,
 } from '@/shell/RichPageBlocks';
 import { SlidesModal } from '@/shell/SlidesModal';
-import { useTypedField, type Typed } from '@/shell/typedField';
+import { useEncryptedTextOnScreen } from '@/shell/encryptedTextOnScreen';
+import { useSayNotSaved, useTypedField, type Typed } from '@/shell/typedField';
 import { countFullDocumentWords } from '@/shell/StatusBar';
 import { TableEditorModal } from '@/shell/TableEditorModal';
+import { getTableDraft } from '@/shell/sessionDrafts';
 import { useViewport } from '@/shell/useViewport';
 import {
   applySelectionFormat,
@@ -817,6 +819,15 @@ export function PageView({
     null,
   );
   const [splitPageComments, setSplitPageComments] = useState<CommentListResult | null>(null);
+  const encryptionLockRevision = useAppStore((s) => s.encryptionLockRevision);
+
+  // Encrypted notes were locked: what this pane keeps for itself of their text goes at once.
+  useEffect(() => {
+    setSplitRichBlocks(null);
+    setSplitPageStats(null);
+    setSplitPageEncryption(null);
+    setSplitPageComments(null);
+  }, [encryptionLockRevision]);
 
   const reloadSplitPaneMeta = useCallback(async () => {
     if (!isSplitPane || !client || !page?.id) return;
@@ -852,12 +863,20 @@ export function PageView({
     return () => {
       cancelled = true;
     };
-  }, [isSplitPane, client, page?.id, page?.content]);
+  }, [isSplitPane, client, page?.id, page?.content, encryptionLockRevision]);
 
   const richBlocks = isSplitPane ? splitRichBlocks : storeRichBlocks;
   const activePageStats = isSplitPane ? splitPageStats : storePageStats;
   const activePageEncryption = isSplitPane ? splitPageEncryption : storePageEncryption;
   const activePageComments = isSplitPane ? splitPageComments : storePageComments;
+  const isPageLocked = Boolean(page?.encrypted && !page.unlocked);
+  const showsSecret = Boolean(
+    page &&
+      ((page.encrypted && page.unlocked) ||
+        (activePageEncryption?.pageId === page.id &&
+          activePageEncryption.inlineSpans.some((span) => span.decryptedText !== undefined))),
+  );
+  useEncryptedTextOnScreen(page && showsSecret ? [page.id] : []);
   const splitPageId = useAppStore((s) => s.splitPageId);
   const splitDirection = useAppStore((s) => s.splitDirection);
   const toggleSplitDirection = useAppStore((s) => s.toggleSplitDirection);
@@ -885,7 +904,9 @@ export function PageView({
   const togglePageFavorite = useAppStore((s) => s.togglePageFavorite);
   const setPageProperty = useAppStore((s) => s.setPageProperty);
   const deletePageProperty = useAppStore((s) => s.deletePageProperty);
-  const applyFrontmatter = useApplyFrontmatter();
+  const saveMadeFrom = useSaveMadeFrom();
+  const saveMadeFromRef = useRef(saveMadeFrom);
+  saveMadeFromRef.current = saveMadeFrom;
   const savePageContent = useAppStore((s) => s.savePageContent);
   const deletePage = useAppStore((s) => s.deletePage);
   const runEditorCommand = useAppStore((s) => s.runEditorCommand);
@@ -936,6 +957,9 @@ export function PageView({
   );
   const tRef = useRef(t);
   tRef.current = t;
+  const sayNotSaved = useSayNotSaved();
+  const sayNotSavedRef = useRef(sayNotSaved);
+  sayNotSavedRef.current = sayNotSaved;
 
   // A title on its way to the shell, shown until the page carries it.
   const [titleSent, setTitleSent] = useState<{ pageId: string; title: string } | null>(null);
@@ -1161,8 +1185,9 @@ export function PageView({
   );
 
   // Somebody needs what is typed in its file now (`flushActiveEdits`: a replace in the whole
-  // notebook or its undo, the app quitting), before the autosave would write it. The one who asks
-  // may never look at the answer, so a failure is told here; the text stays a draft.
+  // notebook or its undo, the app quitting or locking, the note locking), before the autosave
+  // would write it. The one who asks may never look at the answer, so a failure is told here; the
+  // text stays a draft.
   useEffect(() => {
     const flush = (event: Event) => {
       const session = sourceSessionRef.current;
@@ -1353,6 +1378,8 @@ export function PageView({
   // before any key can be typed into it. The flush of the page left comes first, as a clean-up.
   useLayoutEffect(() => {
     const activePageId = page?.id ?? null;
+    // (Of this page's notebook: another one may be open when the save is answered.)
+    const say = sayNotSavedRef.current;
     return () => {
       cancelSourceDebounce();
       const session = sourceSessionRef.current;
@@ -1364,9 +1391,16 @@ export function PageView({
         const draftToFlush = session.draft;
         session.dirty = false;
         session.lastSubmittedContent = draftToFlush;
-        void persistSourceContent(activePageId, draftToFlush, { markSaved: false }).catch(
-          () => undefined,
-        );
+        void persistSourceContent(activePageId, draftToFlush, { markSaved: false }).catch((err) => {
+          // The note was locked before its last lines were saved, and nobody unlocked it here.
+          if (normalizeRpcError(err).code !== 'note_locked') return;
+          say(err, {
+            field: tRef.current('modeSource'),
+            text: draftToFlush,
+            pageId: activePageId,
+            secret: true,
+          });
+        });
       }
     };
   }, [page?.id, cancelSourceDebounce, persistSourceContent]);
@@ -1445,7 +1479,8 @@ export function PageView({
   });
 
   useEffect(() => {
-    if (!page?.id || editorView !== 'source') {
+    // (A locked note takes no save. Once it is unlocked, what was left unsaved is on its way.)
+    if (!page?.id || editorView !== 'source' || isPageLocked) {
       cancelSourceDebounce();
       return;
     }
@@ -1469,7 +1504,14 @@ export function PageView({
     return () => {
       cancelSourceDebounce();
     };
-  }, [editorView, page?.id, sourceDraft, cancelSourceDebounce, persistSourceContent]);
+  }, [
+    editorView,
+    page?.id,
+    isPageLocked,
+    sourceDraft,
+    cancelSourceDebounce,
+    persistSourceContent,
+  ]);
 
   useEffect(() => {
     setEditorView(editorSourceModeRef.current ? 'source' : 'outline');
@@ -1497,11 +1539,39 @@ export function PageView({
     setUnlockError(null);
     setInlinePasswords({});
     setInlineErrors({});
+    // (It may name a word looked for in the note that was here.)
+    setVimMessage('');
+    setVimMessageError(false);
     if (page?.id && !isSplitPane) {
       void loadStatsSummary(page.id);
       void loadPageEncryptionStatus(page.id);
     }
   }, [page?.id, isSplitPane, loadStatsSummary, loadPageEncryptionStatus]);
+
+  // The open note was locked: no dialog made from its text stays over it. (That of its properties
+  // is drawn from the note itself, so it is empty now and has them again after the unlock.)
+  useEffect(() => {
+    if (!isPageLocked) return;
+    setEncModalMode(null);
+    setEncModalInitialText('');
+    setHistoryOpen(false);
+    setQrOpen(false);
+    setExportOpen(false);
+    setSlidesModalOpen(false);
+    setComposerModalOpen(false);
+    setLightboxState(null);
+    setReadingSelection('');
+    setVimPromptKind(null);
+    setVimSearchPattern('');
+  }, [isPageLocked]);
+
+  // The table editor belongs to its page: it goes with it, or over its lock, and what is typed in
+  // it is there again with the page.
+  const pageId = page?.id;
+  useEffect(() => {
+    if (isSplitPane) return;
+    setTableEditorOpen(!isPageLocked && getTableDraft(vaultPath, pageId) !== null);
+  }, [isSplitPane, isPageLocked, vaultPath, pageId]);
 
   useEffect(() => {
     if (!pendingInlineEncrypt || !page?.id || isSplitPane) return;
@@ -1738,16 +1808,33 @@ export function PageView({
       if (!detail?.text || detail.target !== 'editor' || detail.handled || ev.defaultPrevented) {
         return;
       }
+      if (isPageLocked) {
+        // Its text is not here to add a line to; the bar keeps what was dictated for the unlock.
+        pushToast({
+          id: 'dictation-page-locked',
+          message: tRef.current('dictationPageLocked'),
+          tone: 'warning',
+        });
+        return;
+      }
       detail.handled = true;
       ev.preventDefault();
+      const { text } = detail;
+      const say = sayNotSavedRef.current;
       const nextContent = page.content.endsWith('\n')
-        ? `${page.content}${detail.text}\n`
-        : `${page.content}\n${detail.text}\n`;
-      void savePageContent(page.id, nextContent, page.title);
+        ? `${page.content}${text}\n`
+        : `${page.content}\n${text}\n`;
+      void saveMadeFromRef.current(page.id, nextContent, page.content).catch((err) => {
+        say(err, {
+          field: tRef.current('dictationBarAria'),
+          text,
+          pageId: page.id,
+        });
+      });
     };
     window.addEventListener('brulion:dictation-insert', onDictationInsert);
     return () => window.removeEventListener('brulion:dictation-insert', onDictationInsert);
-  }, [isSplitPane, page, savePageContent]);
+  }, [isSplitPane, page, isPageLocked, pushToast]);
 
   // Keyboard shortcuts routed from the shell: Ctrl+E / Ctrl+Shift+E switch the page's mode and
   // Ctrl+N / F2 / Rename page hand the focus to the active page's title.
@@ -2603,6 +2690,7 @@ export function PageView({
       ctrl: event.ctrlKey,
       alt: event.altKey,
       shift: event.shiftKey,
+      pageId: page.id,
     }).then((res) => {
       if (!res) return;
       const nextText = res.text;
@@ -2903,6 +2991,8 @@ export function PageView({
           delete next[spanIndex];
           return next;
         });
+        // (The store shows it in the main page; this pane keeps its passages itself.)
+        await reloadSplitPaneMeta();
       }
     } finally {
       setInlineBusyIndex(null);
@@ -4000,7 +4090,7 @@ export function PageView({
                     } else {
                       await saveQueueRef.current;
                     }
-                    await applyFrontmatter(page.id, nextContent, baseContent);
+                    await saveMadeFrom(page.id, nextContent, baseContent);
                   }}
                 />
               </div>
@@ -4596,6 +4686,7 @@ export function PageView({
             pageTitle={page.title}
             blocks={blocksWithoutTitle}
             documentMode={page.mode === 'document'}
+            secret={isEncryptedNote}
             enableCanvasSpacer
             focusFirstTrigger={focusFirstBlockTick}
             onOpenLink={openLinkedTitle}
@@ -5218,7 +5309,8 @@ export function PageView({
             onClose={() => setAudioRecorderOpen(false)}
           />
           <TableEditorModal
-            open={tableEditorOpen}
+            open={tableEditorOpen && !isPageLocked}
+            page={page}
             onInsert={(md) => void handleInsertMarkdownSnippet(md)}
             onClose={() => setTableEditorOpen(false)}
           />

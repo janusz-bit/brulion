@@ -7,6 +7,62 @@ brulion: document
 
 Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.54.0 — 23. Dezember 2026
+
+**Text und Daten gehen nicht verloren**
+- **Zeitplan der Lernkarten, Favoriten und gespeicherte Abfragen** — sie kamen erst beim ordnungsgemäßen Schließen des Notizbuchs auf die Festplatte und konnten bei einem Neustart verloren gehen. Jetzt wird jede Änderung sofort gespeichert, auch unter Android.
+- **Änderungen durch eine Synchronisierung oder ein anderes Programm** — ein offener Block, eine Tabellenzelle, eine Eigenschaft, ein Titel oder die Ansicht „Quelltext“ konnte den alten Text über eine solche Änderung schreiben. Jetzt schreibt ein Feld, in das du nichts getippt hast, auch nichts, und wenn du getippt hast, verschwindet keiner der beiden Texte ohne Hinweis.
+- **Vim-Tasten und eingefügte Listen** — nach `o`, `O` oder `i` getippter Text konnte verschwinden, und `dd` leerte den Block nur. Beides funktioniert jetzt, und eine als reiner Text eingefügte Liste behält ihre Form.
+- **Die ersten Buchstaben** — was du direkt nach dem Öffnen der Befehlspalette tippst, wird nicht mehr gelöscht, und Enter führt dort die gewählte Zeile aus, nicht die unter dem ruhenden Mauszeiger. Ctrl+J setzt den Cursor in das heutige Journal, sodass du gleich tippen kannst.
+- **Eine Frage, bevor Arbeit verworfen wird** — das Zeichenbrett, ein neuer Kalendertermin, die Meldung einer KI-Antwort und der Schreibassistent fragen, bevor sie sich mit ungespeicherter Arbeit schließen. Kommentare und PDF-Notizen behalten ihre Entwürfe, solange Brulion läuft.
+- **Unterblöcke** — in einer Notiz, die Tabs und Leerzeichen mischt, konnte das Ausrücken oder Verschieben eines Blocks ändern, welcher Block unter welchem steht. Jetzt steht in der Datei die Gliederung, die du siehst; dafür kann Brulion die Einrückung der betroffenen Blöcke neu schreiben.
+- **Konflikte** — **Beide behalten** setzte die Eigenschaften der anderen Version mitten in den Text; jetzt hat die Notiz nur einen Satz Eigenschaften und beide Texte. Eine neue Konfliktkopie meldet Brulion sofort.
+- **Alle ersetzen** — Brulion fragt zuerst und überspringt Seiten, die sich seit der Vorschau geändert haben; das Ersetzen lässt sich rückgängig machen.
+
+**Verschlüsselte Notizen und App-Sperre**
+- **Eine PIN sperrt dich nicht mehr aus** — nach einem Neustart zeigte eine App mit PIN einen Fehler statt des Sperrbildschirms. Im Browser öffnete ein Neuladen der Seite das Notizbuch ohne die PIN; beides ist behoben.
+- **Android-Widgets** — sie zeigen keine Aufgaben und Titel mehr, solange Brulion gesperrt ist.
+- **Verschlüsselte Notizen sperren sich rechtzeitig** — eine offene verschlüsselte Notiz konnte nach Ablauf ihrer Zeit auf dem Bildschirm bleiben. Jetzt wird sie nach 5 Minuten ohne Nutzung oder nach der Zeit, die du wählst, gespeichert und ausgeblendet, auch wenn der Computer inzwischen im Ruhezustand war. Eine früher eingestellte Zeit bleibt; auch 1 Minute lässt sich jetzt wählen.
+
+**Zeichnungen, PDFs und Anhänge**
+- **Beschädigte Zeichnungen** — eine Zeichnungsdatei, die sich nicht lesen ließ, öffnete sich als leere Seite, und das Speichern ersetzte sie. Jetzt nennt Brulion die Datei und den Grund, lässt sie unverändert und speichert, was du zeichnest, als neue Zeichnung.
+- **Import aus Excalidraw** — ein zweiter Import derselben Datei ersetzt die Zeichnung nicht mehr, die du seitdem bearbeitet hast.
+- **Aufräumen und Bases** — **Aufräumen** bietet `.base`-Dateien nicht mehr als ungenutzte Anhänge an.
+- **Aufräumen und andere Dateien** — auch Canvas-Dateien, Zeichnungen, verschlüsselte Notizen und Favoriten bietet es nicht mehr an.
+- **PDF-Seiten** — Seiten im Hochformat sind nicht mehr gestaucht, und PDFs, Zeichnungen und andere Anhänge öffnen sich in ihren eigenen Ansichten.
+
+**Erweiterungen**
+- **Menüeinträge, die funktionieren** — **Gewohnheit abhaken** und **Satz eintragen** schreiben jetzt wirklich in deine Notizen. Einträge, die nichts taten (etwa zum Erstellen einer Lernkarte und „Cloze“), sind weg.
+- **Einstellungen und Befehle** — die Einstellungen der eingebauten Erweiterungen wirken, Befehle, die es nicht gibt, werden nicht mehr angeboten, und die Befehlspalette enthält auch die Befehle deiner eigenen Erweiterungen, wenn der **Eingeschränkte Modus** aus ist. **Diese Version ausführen** schaltet die Erweiterung ein, und in den Apps für Computer und Android antwortet `brulion.ai` über den Anbieter aus **Einstellungen → KI**.
+- **Seite „Erweiterungs-API“** — diese Anleitung sagt jetzt, welche Teile der API die App noch nicht hat.
+
+**Training, Gewohnheiten und Lernkarten**
+- **Eine Einheit und eine Pausenzeit** — die Ansicht „Training“ ignorierte die Einheit und die Pausenzeit aus ihren Einstellungen; jetzt stellen beide Stellen dasselbe ein. Das Abhaken eines Satzes rechnet sein Gewicht nicht mehr um.
+- **Gewichte ohne Einheit** — eine Zeile wie `60 5×5` wird in der Einheit des Trainings gelesen, ein Training übernimmt die Pausenzeit seines Plans (`rest::`), und ein Steigerungsschritt in kg oder lb wird richtig umgerechnet.
+- **Zeitpläne von Gewohnheiten** — Zeitpläne wie `alle 2 Tage` oder `jeden Monat am 15.` zählten als täglich. Jetzt werden sie so gelesen, wie sie dastehen, und einer, den Brulion nicht versteht, ist als Problem markiert. Die Erfüllung zählt ab dem Beginn der Gewohnheit, und zusätzliche Häkchen verlängern keine Serie, deshalb können sich deine Zahlen ändern.
+- **Lernkarten** — die Schalter **Antwort eingeben** und **Ordner als Stapel** lassen sich anklicken, und jede Zeile `Q :: A` eines Blocks wird als eigene Karte angezeigt.
+
+**Aufgaben, Suche und Schreiben**
+- **Abhängigkeiten von Aufgaben** — die Aufgabenansicht zeigt, worauf eine Aufgabe wartet, und markiert eine fehlende Aufgabe oder eine zyklische Abhängigkeit. Die Details einer Aufgabe bleiben im Fenster, statt sich unter der ganzen Liste zu öffnen.
+- **Graph** — der Schalter **Tags** fügt Tags hinzu und keine fehlenden Seiten mehr.
+- **Suche, Tags und Kalender** — ein fehlerhafter regulärer Ausdruck wird gemeldet, statt keine Ergebnisse zu zeigen, die Seite eines Tags kann mehr als die ersten Blöcke zeigen, und ein Monatswechsel nimmt auch den ausgewählten Tag mit.
+- **Rechtschreibprüfung** — eine Notiz mit vielen unbekannten Wörtern lässt die App nicht mehr einfrieren, und eine Korrektur ändert das angeklickte Wort und nicht ein anderes Vorkommen.
+- **Schreibassistent** — die Stil-Schaltflächen lassen sich anklicken, und Stil, Sprache und deine Anweisung kommen alle beim Modell an.
+- **Agenten** — `@` in einer Nachricht im Thread eines Projekts bietet dessen Dateien und Ordner an.
+
+**Android und kleine Bildschirme**
+- **Tippen und Berühren** — die Leiste über der Tastatur folgt dem Feld, das du bearbeitest, Enter beginnt auf dem Telefon in Chats eine neue Zeile, kleine Schaltflächen sind leichter zu treffen, und **Alle Seiten** hat eine Schaltfläche **Auswählen**.
+- **Erinnerungen** — die Einstellungen zeigen, ob die Akkuoptimierung von Android sie verzögern kann, mit einer Schaltfläche, um das zu ändern.
+- **Schrift- und Anzeigegröße** — wurden sie in Android bei geöffnetem Brulion geändert, lag die Seite unter der Statusleiste, der gerade getippte Text ging verloren, und „Zurück“ schloss die App statt eines offenen Fensters. Das passiert nicht mehr. Der erste Tipp oder Klick auf eine Tabellenzelle öffnet sie jetzt, auch am Computer.
+- **Ein seltenes Einfrieren** — Brulion konnte aufhören zu reagieren, während Android sein Fenster neu erstellte. Diese Ursache ist beseitigt.
+
+**Fenster, Menüs und Einfügen**
+- **Menüs per Rechtsklick** — Tabs, Links, Suchergebnisse, Kalendertermine und Agenten-Threads haben jetzt ein eigenes Menü, auch per langem Drücken oder mit der Menütaste.
+- **Formatierter Text** — von einer Webseite oder aus einem Dokument kopierter Text wird als Markdown eingefügt; Ctrl+Shift+V fügt ihn als reinen Text ein.
+- **Tastatur und kleine Fenster** — nach dem Schließen eines Menüs oder Dialogs kehrt der Tastaturfokus dorthin zurück, wo er war, und Menüs bleiben im Fenster. Der Fokusmodus (F8) drückt den Text nicht mehr in einen schmalen Streifen, und die Einstellung **Quelltextmodus** wirkt.
+- **Start und Tastenkürzel** — das Fenster öffnet sich ohne Aufblitzen in deinem Design, und unter Windows laden Browser-Tastenkürzel wie F5 Brulion nicht mehr neu.
+- **macOS 13.3 oder neuer** — die Oberfläche braucht eine neuere Web-Engine, als ältere macOS-Versionen haben, deshalb ist das angegebene Minimum von macOS 11 gestiegen.
+
 ## 0.53.0 — 20. Dezember 2026
 
 **Vereinheitlichter Agenten-Arbeitsbereich & mobile UX**

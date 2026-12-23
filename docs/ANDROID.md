@@ -882,14 +882,42 @@ builds (`Binaries:`) are configured so F-Droid verifies and redistributes the re
   python3 tests/scripts/tst_pages_workflows.py .
   ```
 
+### The copy of wry
+
+`src-tauri/vendor/wry` is [wry](https://github.com/tauri-apps/wry) 0.57.4, the crate that makes
+Tauri's WebViews, with one change (`src-tauri/vendor/wry.patch`). `[patch.crates-io]` in
+`src-tauri/Cargo.toml` takes it for every system; only its Android part differs.
+
+wry hands its work to Android's main thread through a queue of eight messages
+(`src/android/main_pipe.rs`), and a thread that sends into a full one waits. The main thread, which
+alone empties the queue, sends into it too: when an activity is made or its WebView is destroyed.
+With eight messages waiting then (answers to the page's calls, events) it waited for itself, and the
+app hung until it was killed. In the copy the queue has no limit and the pipe that wakes the main
+thread is written without waiting, so nobody who sends ever waits. wry has the same queue in 0.58.2
+and on its `dev` branch (looked at on 2026-12-23).
+
+* `scripts/vendor-wry.sh` makes the copy from the package of crates.io (its checksum stands in the
+  script); `--check` compares. `tests/scripts/tst_vendor_wry.sh` does so in CI: a change belongs in
+  the patch, never in the copy alone.
+* `src-tauri/tests/wry_main_queue.rs` tests the queue on any Unix, without Android.
+* The emulator's test "a window made anew again and again while the page keeps asking never hangs the
+  app" makes the window anew, two changes at a time, while the page has twelve questions in the air:
+  40 changes on a pull request, 500 nightly and by hand (docs/TAURI.md "Android end-to-end tests").
+* `cargo deny` does not match advisories against a crate taken from a folder. Look at wry's releases
+  and at RustSec when Tauri is brought up to date.
+* It goes when a wry that Tauri takes no longer waits there: delete `src-tauri/vendor`,
+  `[patch.crates-io]`, `exclude`, the script, its test and the queue's test, and run
+  `cargo update -p wry`.
+
 ### End-to-end emulator tests (`tests/android/`)
 
 `tests/android/brulion.e2e.test.mjs` drives the real Tauri v2 Android APK on an API 34 `x86_64`
 emulator via `adb` and the WebView's Chrome DevTools Protocol (`tests/android/lib/{adb,cdp,app}.mjs`),
 verifying first-run setup, journal typing with Polish diacritics, cold-start persistence, Share
 intake, System Back, `AlarmManager` scheduling, rotation/viewport resizing, changes of font and
-display size, and a window made anew by the navigation mode. For local commands, agent automation
-snippets, and E2E build details (`BRULION_ANDROID_E2E=1`), see
+display size, a window made anew by the navigation mode, and one made anew again and again while the
+page keeps asking. For local commands, agent automation snippets, and E2E build details
+(`BRULION_ANDROID_E2E=1`), see
 [docs/TAURI.md](TAURI.md#android-end-to-end-tests).
 
 ### CI workflows

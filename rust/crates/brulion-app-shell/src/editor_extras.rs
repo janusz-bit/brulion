@@ -227,6 +227,8 @@ pub struct VimSession {
     engine: Engine,
     buffer: TextBuffer,
     shared: VimSharedSnapshot,
+    /// A key was pressed in an encrypted note since the text was last forgotten.
+    holds_encrypted_text: bool,
 }
 
 impl Default for VimSession {
@@ -250,7 +252,20 @@ impl VimSession {
             engine: Engine::new(),
             buffer: TextBuffer::new(""),
             shared: VimSharedSnapshot::default(),
+            holds_encrypted_text: false,
         }
+    }
+
+    /// An encrypted note was locked: when a key was pressed in one, nothing of the text edited so
+    /// far stays, in a register, a search or an undo. A register does not say where it is from, so
+    /// what came from other notes goes too; the mode stays, as somebody may be typing in one.
+    pub fn forget_text(&mut self) {
+        if !std::mem::take(&mut self.holds_encrypted_text) {
+            return;
+        }
+        self.engine.forget_text(&mut self.buffer);
+        self.buffer.forget();
+        self.shared = VimSharedSnapshot::default();
     }
 
     /// Reset Vim engine back to Normal (or requested Insert) mode.
@@ -271,6 +286,7 @@ impl VimSession {
 
     /// Feed a keystroke into the stateful `brulion_vim::Engine` over `TextBuffer`.
     pub fn feed(&mut self, params: &VimFeedParams) -> VimFeedResult {
+        self.holds_encrypted_text |= params.page_id.as_deref().is_none_or(is_encrypted_note_path);
         let mut shared = self.shared.to_shared();
 
         if self.buffer.text() != params.text {

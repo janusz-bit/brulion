@@ -46,7 +46,7 @@ impl Default for TagStyle {
 /// The styles by tag: the tag in lower case (NFC, without '#').
 #[expect(
     clippy::disallowed_types,
-    reason = "public hash-only lookup table passed by brulion-app-editor and brulion-app-workspace; tag_style_of only performs key lookups and never iterates it"
+    reason = "public hash-only lookup table passed by brulion-app-editor; tag_style_of only performs key lookups and never iterates it"
 )]
 pub type TagStyles = std::collections::HashMap<String, TagStyle>;
 

@@ -149,7 +149,7 @@ test('the page loaded again shows the view of the selected tab, not the journal 
   assert.equal(await app.exists({ objectName: 'journal-view' }), false);
 
   // The page is the one the app edits: what is typed reaches its file.
-  await app.click({ text: 'Pchnąć w tę łódź jeża', exact: true });
+  await app.openBlock({ text: 'Pchnąć w tę łódź jeża', exact: true });
   await app.key('End');
   await app.type(' i ósmy skrzyń fig');
   await app.key('Escape');

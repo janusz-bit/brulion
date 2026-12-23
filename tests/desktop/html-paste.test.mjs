@@ -48,9 +48,8 @@ async function editBlock(app, label) {
   }
   await app.control.call('open', { ref: 'Wklejanie' });
   await app.waitFor({ route: { view: 'page', path: NOTE_FILE } });
-  await app.click({ text: label, exact: true });
+  await app.openBlock({ text: label, exact: true });
   await app.key('End');
-  assert.equal(await editedText(app), label);
 }
 
 async function fileHas(app, text) {

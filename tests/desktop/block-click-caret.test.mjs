@@ -21,9 +21,6 @@ async function openNote(app, name) {
   const file = await app.writeNote(`${name}.md`, NOTE);
   await app.control.call('open', { ref: name });
   await app.waitFor({ route: { view: 'page', path: `${name}.md` } });
-  await app.waitFor({ text: PLAIN, exact: true });
-  // What is measured next is where it stays: the page's other parts have been drawn as well.
-  await app.idle();
   return file;
 }
 
@@ -31,23 +28,12 @@ async function openNote(app, name) {
  * The rectangle of the rendered item of `type` that shows exactly `text`: an inline box, the
  * text's own. (The type keeps it to the note: the inspector lists the page's blocks as buttons.)
  */
-async function boxOf(app, text, type = 'span') {
-  const items = await app.find({ text, exact: true, type });
-  assert.equal(items.length, 1, `one ${type} shows "${text}"`);
-  return items[0].geometry;
+function boxOf(app, text, type = 'span') {
+  return app.restingBox({ text, exact: true, type });
 }
 
 async function editedText(app) {
   return (await app.state()).focusedItem?.text;
-}
-
-/** The block with `text` is edited: a click that lands beside it never makes it so. */
-async function blockOpens(app, text, what) {
-  try {
-    await until(async () => (await editedText(app)) === text, what);
-  } finally {
-    assert.equal(await editedText(app), text, what);
-  }
 }
 
 async function fileBecomes(file, expected, what) {
@@ -64,7 +50,7 @@ test('a click past the end of a block\'s text puts the caret at its end', async 
   const box = await boxOf(app, PLAIN);
 
   await app.click({ x: box.x + box.width + 24, y: box.y + Math.round(box.height / 2) });
-  await blockOpens(app, PLAIN, 'the click opened the block');
+  await app.blockEditor(PLAIN);
   await app.type(' — dopisane na końcu');
   assert.equal(await editedText(app), `${PLAIN} — dopisane na końcu`);
 
@@ -79,7 +65,7 @@ test('a click in the middle of a block\'s text puts the caret between the letter
 
   // Between the 7th and the 8th letter.
   await app.click({ x: Math.round(box.x + (box.width * 7) / 20), y: box.y + Math.round(box.height / 2) });
-  await blockOpens(app, ROW, 'the click opened the block');
+  await app.blockEditor(ROW);
   await app.type('X');
   const expected = `${'ż'.repeat(7)}X${'ż'.repeat(13)}`;
   assert.equal(await editedText(app), expected);
@@ -95,7 +81,7 @@ test('a click in formatted text counts the markers the source writes it with', a
   // Inside the bold word: the caret is between its letters, past the `**` before them.
   const bold = await boxOf(app, 'łączny', 'strong');
   await app.click({ x: bold.x + Math.round(bold.width / 2), y: bold.y + Math.round(bold.height / 2) });
-  await blockOpens(app, FORMATTED, 'the click opened the block');
+  await app.blockEditor(FORMATTED);
   await app.type('X');
   const typed = await editedText(app);
   assert.match(typed, /^Budżet \*\*ł[ączn]*X[ączn]*y\*\* `100 zł`\.$/);
@@ -106,7 +92,7 @@ test('a click in formatted text counts the markers the source writes it with', a
   // Past the end of the line: after everything, the code span's closing mark included.
   const line = await boxOf(app, typed.replaceAll('*', '').replaceAll('`', ''));
   await app.click({ x: line.x + line.width + 24, y: line.y + Math.round(line.height / 2) });
-  await blockOpens(app, typed, 'the click opened the block again');
+  await app.blockEditor(typed);
   await app.type('!');
   assert.equal(await editedText(app), `${typed}!`);
   await app.key('Escape');
@@ -122,7 +108,7 @@ test('a click on a link in a block still follows the link, and beside it edits t
   // its brackets, which are not drawn — beside the space that follows it.
   const link = await boxOf(app, 'tamże', 'button');
   await app.click({ x: link.x + link.width + 2, y: link.y + Math.round(link.height / 2) });
-  await blockOpens(app, LINKED, 'the click beside the link opened the block');
+  await app.blockEditor(LINKED);
   await app.type('X');
   const typed = await editedText(app);
   assert.match(typed, /^Zobacz \[\[Cel kursora\|tamże\]\](?:X | X)i resztę zdania$/);

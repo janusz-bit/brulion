@@ -296,10 +296,29 @@ impl Engine {
     /// far (an insert in progress ends its change there).
     pub fn buffer_changed(&mut self, old: &mut dyn Buffer) {
         self.reset(old);
+        self.forget_places();
+    }
+
+    fn forget_places(&mut self) {
         self.marks.clear();
         self.jumps.clear();
         self.jump_index = 0;
         self.has_last_visual = false;
+    }
+
+    /// The text edited so far is to leave no trace: what the engine keeps of it (the characters
+    /// Replace mode wrote over, the macro being recorded, the last message) and its places in it go.
+    /// The mode stays, as the next text may be typed in already, but for a visual one, whose
+    /// selection goes with the text.
+    pub fn forget_text(&mut self, buffer: &mut dyn Buffer) {
+        if self.mode.is_visual() {
+            self.reset(buffer);
+        }
+        self.replaced.clear();
+        self.recording = None;
+        self.recorded.clear();
+        self.clear_message();
+        self.forget_places();
     }
 
     /// Back to normal mode with nothing pending (a page changed under it, the editor lost the

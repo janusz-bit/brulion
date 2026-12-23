@@ -45,7 +45,7 @@ test('typing is saved when the app is told from outside to show another view', a
   const app = await session.app();
   const journal = await app.journalFile();
   await showJournal(app);
-  await app.click({ text: 'Pierwsze zdanie: żółw', exact: true });
+  await app.openBlock({ text: 'Pierwsze zdanie: żółw', exact: true });
   await app.key('End');
   await app.type(' — dopisane');
   assert.equal((await app.state()).focusedItem.text, 'Pierwsze zdanie: żółw — dopisane');

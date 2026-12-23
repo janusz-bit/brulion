@@ -549,6 +549,7 @@ describe('QA UI/UX Views & i18n regression fixes', () => {
         failedAttempts: 0,
         idleTimeoutMinutes: 15,
         keyringCount: 0,
+        encryptedNotesOpen: false,
         lockOnBackground: false,
         autoLockMinutes: 15,
         retryAfterMs: 0,
