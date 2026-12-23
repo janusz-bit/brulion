@@ -565,7 +565,7 @@ impl AppBackend {
         let mut shell = AppShell::new(fs, clock, config);
         timeline.mark("open-notebook");
         if let Some(saved_settings) = persisted.settings.as_ref() {
-            if let Err(e) = shell.handle_rpc("settings.set", json!({ "patch": saved_settings })) {
+            if let Err(e) = shell.restore_settings_snapshot(saved_settings.clone()) {
                 log::warn!("cannot restore persisted settings: {e}");
             }
             let _ = shell.drain_events();
@@ -805,6 +805,25 @@ impl AppBackend {
     ) -> Vec<ShellEvent> {
         self.shell.set_host_extension_overlay(overlay);
         self.drain_events()
+    }
+
+    /// As [`Self::set_host_extension_overlay`], but the overlay told before is no news: no event.
+    pub fn update_host_extension_overlay(
+        &mut self,
+        overlay: Option<ExtensionAppOverlayDto>,
+    ) -> Vec<ShellEvent> {
+        self.shell.update_host_extension_overlay(overlay);
+        self.drain_events()
+    }
+
+    /// Whether App Lock is engaged ([`AppShell::is_locked`]).
+    pub fn is_locked(&self) -> bool {
+        self.shell.is_locked()
+    }
+
+    /// Whether the extension `id` of `extensions.list` is switched on for the open notebook.
+    pub fn is_extension_enabled(&self, id: &str) -> bool {
+        self.shell.is_extension_enabled(id)
     }
 
     /// Quick-captures `text` into today's journal, recording our own-write echo and returning
@@ -1469,7 +1488,8 @@ impl AppBackend {
             "theme.setAppearance" | "theme.resetLook" => {
                 self.sync_and_persist_settings();
             }
-            "extensions.toggle" => {
+            // ("Run this version" approves and switches on: `enable`.)
+            "extensions.toggle" | "extensions.approveVersion" => {
                 self.persisted.extension_enabled = self.shell.extension_enabled_snapshot();
                 self.persist_state();
             }
@@ -2934,7 +2954,7 @@ mod tests {
             call(
                 &mut backend,
                 "extensions.runCommand",
-                json!({ "extensionId": "silownia", "commandId": "log-workout" }),
+                json!({ "extensionId": "silownia", "commandId": "start" }),
             )
             .result
             .unwrap(),
@@ -5188,6 +5208,66 @@ mod tests {
         assert!(welcome_starter_content(UiLanguage::De).contains("Willkommen bei Brulion"));
     }
 
+    #[test]
+    fn a_locked_start_keeps_the_saved_settings() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state_path = tmp.path().join("config").join("shell-state.json");
+        let vault = tmp.path().join("Żółty notatnik");
+        let open = || {
+            AppBackend::with_state_path_and_default_vault(
+                Some(state_path.clone()),
+                Some(vault.clone()),
+            )
+        };
+        let settings = |backend: &mut AppBackend| -> AppSettingsSnapshot {
+            serde_json::from_value(backend.dispatch("settings.get", json!({})).unwrap()).unwrap()
+        };
+        {
+            let mut backend = open();
+            backend
+                .dispatch(
+                    "settings.set",
+                    json!({ "patch": { "language": "de", "editorFontSize": 21, "reduceMotion": true } }),
+                )
+                .unwrap();
+            backend
+                .dispatch("lock.configure", json!({ "newPassphrase": "4829" }))
+                .unwrap();
+        }
+
+        // The lock screen speaks the person's language in their look …
+        let mut backend = open();
+        let lock: LockStatus =
+            serde_json::from_value(backend.dispatch("lock.status", json!({})).unwrap()).unwrap();
+        assert!(lock.locked, "{lock:?}");
+        let boot: BootstrapResult =
+            serde_json::from_value(backend.dispatch("app.bootstrap", json!({})).unwrap()).unwrap();
+        assert_eq!(boot.language, UiLanguage::De);
+        assert!(boot.reduce_motion);
+        assert_eq!(settings(&mut backend).editor_font_size, 21);
+        // … and gives nothing else away, nor lets a setting be changed.
+        for (method, params) in [
+            ("tree.list", json!({})),
+            ("settings.set", json!({ "patch": { "language": "en" } })),
+        ] {
+            let refused = backend.dispatch(method, params).unwrap_err();
+            assert_eq!(refused.code, "locked", "{method}: {refused:?}");
+        }
+
+        // One setting changed after the unlock is saved beside the others, not over them.
+        backend
+            .dispatch("lock.unlock", json!({ "passphrase": "4829" }))
+            .unwrap();
+        backend
+            .dispatch("settings.set", json!({ "patch": { "vimMode": true } }))
+            .unwrap();
+        drop(backend);
+        let saved = load_vault_state(&state_path).settings.unwrap();
+        assert_eq!(saved.language, UiLanguage::De);
+        assert_eq!(saved.editor_font_size, 21);
+        assert!(saved.reduce_motion && saved.vim_mode, "{saved:?}");
+    }
+
     /// Today's journal of a fresh notebook, read through the backend.
     fn today_journal_text(backend: &mut AppBackend) -> (String, String) {
         let journal: JournalListResult = serde_json::from_value(
@@ -5553,6 +5633,47 @@ mod tests {
             .unwrap();
             assert!(checked.marks.is_empty());
         }
+    }
+
+    #[test]
+    fn run_this_version_persists_the_switch_across_backend_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let state_path = dir.path().join("shell-state.json");
+        let vault_dir = dir.path().join("vault");
+        std::fs::create_dir_all(&vault_dir).unwrap();
+        std::fs::write(
+            vault_dir.join("Żółw.md"),
+            "---\ntags: [extension]\n---\n\n```luau\nprint('żółw')\n```\n",
+        )
+        .unwrap();
+        let id = "page:Żółw.md";
+        {
+            let mut backend =
+                AppBackend::with_paths(Some(state_path.clone()), Some(vault_dir.clone()), None);
+            let hash = backend
+                .dispatch("extensions.approvalReview", json!({ "id": id }))
+                .unwrap()["hash"]
+                .clone();
+            let approved = backend
+                .dispatch(
+                    "extensions.approveVersion",
+                    json!({ "id": id, "expectedHash": hash, "enable": true }),
+                )
+                .unwrap();
+            assert_eq!(approved["outcome"], "ok", "{approved}");
+        }
+        let mut restarted = AppBackend::with_paths(Some(state_path), Some(vault_dir), None);
+        let listed = restarted.dispatch("extensions.list", json!({})).unwrap();
+        let ext = listed["extensions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["id"] == id)
+            .expect("the extension is listed");
+        assert_eq!(
+            (&ext["enabled"], &ext["trusted"]),
+            (&json!(true), &json!(true))
+        );
     }
 
     #[test]

@@ -12,7 +12,9 @@ import {
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Button, Menu } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { PageProperty, TagEntry, TreePageRef } from '@/rpc';
+import { normalizeRpcError, type PageProperty, type TagEntry, type TreePageRef } from '@/rpc';
+import { noteIsSecret, useAppStore } from '@/store/appStore';
+import { useSayNotSaved, useTypedField, type Typed } from './typedField';
 
 export type TypedPropKind =
   | 'text'
@@ -98,10 +100,22 @@ function renderKindIcon(kind: TypedPropKind) {
 
 export interface TypedPropertyRowProps {
   property: PageProperty;
+  /** The note the property is of. */
+  pageId: string;
   readOnly?: boolean;
   vaultTags?: TagEntry[];
   vaultPages?: TreePageRef[];
-  onSave: (key: string, value: string, valueType: TypedPropKind) => void | Promise<void>;
+  /** `baseValue`: the value `value` was made from. Rejects when nothing was written. */
+  onSave: (
+    key: string,
+    value: string,
+    valueType: TypedPropKind,
+    baseValue: string,
+  ) => void | Promise<void>;
+  /**
+   * Rejects when the property does not carry the new name alone; with code `exists` when another
+   * one has that name.
+   */
   onRenameKey?: (oldKey: string, newKey: string, value: string, valueType: TypedPropKind) => void | Promise<void>;
   onDelete: (key: string) => void | Promise<void>;
   onOpenLink?: (title: string) => void;
@@ -109,6 +123,7 @@ export interface TypedPropertyRowProps {
 
 export function TypedPropertyRow({
   property,
+  pageId,
   readOnly = false,
   vaultTags = [],
   vaultPages = [],
@@ -119,12 +134,14 @@ export function TypedPropertyRow({
 }: TypedPropertyRowProps) {
   const { t } = useI18n();
   const kind = normalizePropKind(property.valueType, property.key);
-  const [draft, setDraft] = useState(property.value);
+  // A value handed over to be saved is shown until the note's own follows (`over`: the one it
+  // replaces), so that the next change is made from it.
+  const [sent, setSent] = useState<{ value: string; over: string } | null>(null);
+  const value = sent?.over === property.value ? sent.value : property.value;
   const [error, setError] = useState<string | null>(null);
   const [typeMenuOpen, setTypeMenuOpen] = useState(false);
   const [editingScalar, setEditingScalar] = useState(false);
   const [renamingKey, setRenamingKey] = useState(false);
-  const [keyDraft, setKeyDraft] = useState(property.key);
 
   // Chip list state for tags / list / links / aliases
   const [chipInput, setChipInput] = useState('');
@@ -134,11 +151,83 @@ export function TypedPropertyRow({
   const rowRef = useRef<HTMLDivElement>(null);
   const typeBtnRef = useRef<HTMLButtonElement>(null);
 
-  useEffect(() => {
-    setDraft(property.value);
-    setKeyDraft(property.key);
-    setError(null);
-  }, [property.key, property.value, property.valueType]);
+  const pushToast = useAppStore((s) => s.pushToast);
+  const sayNotSaved = useSayNotSaved();
+  const save = async (
+    next: string,
+    base: string,
+    nextKind: TypedPropKind = kind,
+    secret = noteIsSecret(useAppStore.getState(), pageId),
+  ) => {
+    const mine = { value: next, over: property.value };
+    setSent(mine);
+    try {
+      await onSave(property.key, next, nextKind, base);
+    } catch (err) {
+      sayNotSaved(err, { field: property.key, text: next, pageId, secret });
+    } finally {
+      setSent((cur) => (cur === mine ? null : cur));
+    }
+  };
+
+  /** A typed value as it is written, or why it cannot be. */
+  const readScalar = (text: string, as: TypedPropKind): { value: string; problem?: string } => {
+    if (as === 'number') {
+      const cleaned = text.trim().replace(',', '.');
+      return cleaned !== '' && !Number.isFinite(Number(cleaned))
+        ? { value: text, problem: t('typedPropInvalidNumber') }
+        : { value: cleaned };
+    }
+    return as === 'date' && text.trim() !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(text.trim())
+      ? { value: text, problem: t('typedPropInvalidDate') }
+      : { value: text };
+  };
+  const saveScalar = async ({
+    text,
+    base,
+    secret,
+  }: Typed<{ value: string; kind: TypedPropKind }>) => {
+    const next = readScalar(text, base.kind);
+    if (next.problem) {
+      sayNotSaved(new Error(next.problem), { field: property.key, text, pageId, secret });
+    } else if (next.value !== base.value) {
+      await save(next.value, base.value, base.kind, secret);
+    }
+  };
+  const {
+    typed: typedValue,
+    type: typeValue,
+    take: takeValue,
+  } = useTypedField({
+    pageId,
+    // A property of another type has another field.
+    shown: `value:${kind}`,
+    handOver: saveScalar,
+  });
+  const draft = typedValue?.text ?? value;
+
+  const saveKey = async ({ text, secret }: Typed<null>) => {
+    const newKey = text.trim();
+    if (!onRenameKey || !newKey || newKey === property.key) return;
+    try {
+      await onRenameKey(property.key, newKey, value, kind);
+    } catch (err) {
+      if (normalizeRpcError(err).code === 'exists') {
+        pushToast({
+          id: `property-name-taken-${property.key}`,
+          message: t('propertyNameTakenToast', { key: property.key }),
+          tone: 'warning',
+        });
+        return;
+      }
+      sayNotSaved(err, { field: property.key, text: newKey, pageId, secret });
+    }
+  };
+  const {
+    typed: typedKey,
+    type: typeKey,
+    take: takeKey,
+  } = useTypedField({ pageId, shown: 'key', handOver: saveKey });
 
   useEffect(() => {
     if (!suggestOpen) return;
@@ -174,7 +263,7 @@ export function TypedPropertyRow({
     }
   };
 
-  const chipItems = useMemo(() => parseChipItems(draft), [draft]);
+  const chipItems = useMemo(() => parseChipItems(value), [value]);
 
   const suggestions = useMemo(() => {
     if (kind !== 'tags' && kind !== 'links') return [];
@@ -194,30 +283,17 @@ export function TypedPropertyRow({
     return filtered;
   }, [kind, chipInput, chipItems, vaultTags, vaultPages]);
 
-  const commitScalar = (nextVal: string) => {
+  const commitScalar = () => {
     if (readOnly) return;
-    if (kind === 'number') {
-      const cleaned = nextVal.trim().replace(',', '.');
-      if (cleaned !== '' && !Number.isFinite(Number(cleaned))) {
-        setError(t('typedPropInvalidNumber'));
-        return;
-      }
-      setError(null);
-      setEditingScalar(false);
-      if (cleaned !== property.value) {
-        void onSave(property.key, cleaned, kind);
-      }
-      return;
-    }
-    if (kind === 'date' && nextVal.trim() !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(nextVal.trim())) {
-      setError(t('typedPropInvalidDate'));
+    const problem = typedValue ? readScalar(typedValue.text, kind).problem : undefined;
+    if (problem) {
+      setError(problem);
       return;
     }
     setError(null);
     setEditingScalar(false);
-    if (nextVal !== property.value) {
-      void onSave(property.key, nextVal, kind);
-    }
+    const taken = takeValue();
+    if (taken) void saveScalar(taken);
   };
 
   const addChip = (rawItem: string) => {
@@ -230,32 +306,22 @@ export function TypedPropertyRow({
       return;
     }
     const next = [...chipItems, formatted];
-    const serialized = serializeChipItems(next);
-    setDraft(serialized);
     setChipInput('');
     setSuggestOpen(false);
     setFocusedChipIdx(null);
-    void onSave(property.key, serialized, kind);
+    void save(serializeChipItems(next), value);
   };
 
   const removeChip = (idx: number) => {
     const next = chipItems.filter((_, i) => i !== idx);
-    const serialized = serializeChipItems(next);
-    setDraft(serialized);
     setFocusedChipIdx(null);
-    void onSave(property.key, serialized, kind);
+    void save(serializeChipItems(next), value);
   };
 
   const commitRenameKey = () => {
     setRenamingKey(false);
-    const trimmed = keyDraft.trim();
-    if (!trimmed || trimmed === property.key) {
-      setKeyDraft(property.key);
-      return;
-    }
-    if (onRenameKey) {
-      void onRenameKey(property.key, trimmed, draft, kind);
-    }
+    const taken = takeKey();
+    if (taken) void saveKey(taken);
   };
 
   const isChipKind =
@@ -367,10 +433,10 @@ export function TypedPropertyRow({
             type="text"
             className="tp-input"
             aria-label={t('typedPropRenameAria', { key: property.key })}
-            value={keyDraft}
+            value={typedKey?.text ?? property.key}
             // oxlint-disable-next-line jsx-a11y/no-autofocus -- an inline editor the user has just opened: focus moves into it (WAI-ARIA APG)
             autoFocus
-            onChange={(e) => setKeyDraft(e.target.value)}
+            onChange={(e) => typeKey(e.target.value, null)}
             onBlur={commitRenameKey}
             onKeyDown={(e) => {
               // Enter or Escape inside an IME composition belongs to the composition.
@@ -378,7 +444,7 @@ export function TypedPropertyRow({
               if (e.key === 'Enter') commitRenameKey();
               if (e.key === 'Escape') {
                 e.preventDefault();
-                setKeyDraft(property.key);
+                takeKey();
                 setRenamingKey(false);
               }
             }}
@@ -425,7 +491,8 @@ export function TypedPropertyRow({
             checked: option === kind,
             icon: renderKindIcon(option),
             run: () => {
-              void onSave(property.key, draft, option);
+              const taken = takeValue();
+              void save(taken?.text ?? value, taken?.base.value ?? value, option, taken?.secret);
             },
           }))}
         />
@@ -437,15 +504,13 @@ export function TypedPropertyRow({
             <button
               type="button"
               role="switch"
-              aria-checked={draft.toLowerCase() === 'true'}
+              aria-checked={value.toLowerCase() === 'true'}
               aria-label={property.key}
-              className={`b-switch${draft.toLowerCase() === 'true' ? ' b-switch--on' : ''}`}
+              className={`b-switch${value.toLowerCase() === 'true' ? ' b-switch--on' : ''}`}
               data-testid={`typed-prop-switch-${property.key}`}
               disabled={readOnly}
               onClick={() => {
-                const next = draft.toLowerCase() === 'true' ? 'false' : 'true';
-                setDraft(next);
-                void onSave(property.key, next, 'checkbox');
+                void save(value.toLowerCase() === 'true' ? 'false' : 'true', value);
               }}
             >
               <span className="b-switch__track" aria-hidden="true">
@@ -588,7 +653,7 @@ export function TypedPropertyRow({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                commitScalar(draft);
+                commitScalar();
               }}
             >
               <input
@@ -608,14 +673,14 @@ export function TypedPropertyRow({
                 autoFocus
                 value={draft}
                 onChange={(e) => {
-                  setDraft(e.target.value);
+                  typeValue(e.target.value, { value, kind });
                   if (error) setError(null);
                 }}
-                onBlur={() => commitScalar(draft)}
+                onBlur={() => commitScalar()}
                 onKeyDown={(e) => {
                   if (e.key === 'Escape') {
                     e.preventDefault();
-                    setDraft(property.value);
+                    takeValue();
                     setError(null);
                     setEditingScalar(false);
                   }
@@ -746,42 +811,147 @@ export function PropertiesFrontmatterToggle({
   );
 }
 
+/** One save of the front matter as YAML. */
+interface YamlSave {
+  over: string;
+  /** The note's text the YAML was typed over, and that text with the YAML in it. */
+  base: string;
+  next: string;
+  isWritten: Promise<boolean>;
+}
+
 export interface FrontmatterEditorProps {
+  /** The note the text is of. */
+  pageId: string;
   content: string;
   readOnly?: boolean;
-  onApplyContent: (nextContent: string) => void | Promise<void>;
+  /**
+   * `baseContent`: the note's text `nextContent` was made from. Also called when the editor is gone
+   * already, or another note open.
+   */
+  onApplyContent: (nextContent: string, baseContent: string) => void | Promise<void>;
 }
 
 export function FrontmatterEditor({
+  pageId,
   content,
   readOnly = false,
   onApplyContent,
 }: FrontmatterEditorProps) {
   const { t } = useI18n();
-  const initialYaml = useMemo(() => extractFrontmatterYaml(content), [content]);
-  const [yamlDraft, setYamlDraft] = useState(initialYaml);
   const [status, setStatus] = useState<{ error: boolean; text: string } | null>(null);
-
   useEffect(() => {
-    setYamlDraft(initialYaml);
     setStatus(null);
-  }, [initialYaml]);
+  }, [content]);
 
-  const handleApply = async () => {
-    const check = validateSimpleYaml(yamlDraft);
-    if (!check.valid) {
-      setStatus({
-        error: true,
-        text: t('propertiesFrontmatterInvalid', {
+  const problemOf = (yaml: string): string | null => {
+    const check = validateSimpleYaml(yaml);
+    return check.valid
+      ? null
+      : t('propertiesFrontmatterInvalid', {
           line: check.line ?? 1,
           message: check.message ?? 'Syntax error',
-        }),
+        });
+  };
+
+  // A save on its way: the note counts as written (`next`) until its answer, so what is typed
+  // meanwhile is made from that. `over` is the note shown when it was sent.
+  const [sending, setSending] = useState<YamlSave | null>(null);
+  const lastSaveRef = useRef<YamlSave | null>(null);
+  const live = sending?.over === content ? sending.next : content;
+  const initialYaml = useMemo(() => extractFrontmatterYaml(live), [live]);
+
+  /** Writes `yaml`, typed over `madeFrom`, after the save on its way. Rejects when it failed. */
+  const save = async (yaml: string, madeFrom: string): Promise<void> => {
+    const before = lastSaveRef.current;
+    const mine: YamlSave = {
+      over: content,
+      base: madeFrom,
+      next: replaceFrontmatterYaml(madeFrom, yaml),
+      isWritten: Promise.resolve(true),
+    };
+    const write = async () => {
+      // Typed over a text that did not reach the note: it was made from what that one was.
+      if (before && madeFrom === before.next && !(await before.isWritten)) mine.base = before.base;
+      await onApplyContent(replaceFrontmatterYaml(mine.base, yaml), mine.base);
+    };
+    const writing = write();
+    mine.isWritten = writing.then(
+      () => true,
+      () => false,
+    );
+    lastSaveRef.current = mine;
+    setSending(mine);
+    try {
+      await writing;
+    } finally {
+      setSending((cur) => (cur === mine ? null : cur));
+    }
+  };
+
+  // What is typed stays with the note it was typed over: another program's change neither takes it
+  // away nor is written over by it.
+  const sayNotSaved = useSayNotSaved();
+  const { typed, type, take } = useTypedField<string>({
+    pageId,
+    shown: 'yaml',
+    handOver: async ({ text, base, secret }) => {
+      if (text === extractFrontmatterYaml(base)) return;
+      try {
+        const problem = problemOf(text);
+        if (problem) throw new Error(problem);
+        await save(text, base);
+      } catch (err) {
+        sayNotSaved(err, { field: t('propertiesViewTabFrontmatter'), text, pageId, secret });
+      }
+    },
+  });
+  const yamlDraft = typed?.text ?? initialYaml;
+  // For the answer of a save: what is typed by then, and whether the editor is still there.
+  const typedNowRef = useRef(typed);
+  typedNowRef.current = typed;
+  const isOpenRef = useRef(true);
+  useEffect(() => {
+    isOpenRef.current = true;
+    return () => {
+      isOpenRef.current = false;
+    };
+  }, []);
+
+  const handleApply = async () => {
+    const problem = problemOf(yamlDraft);
+    if (problem) {
+      setStatus({ error: true, text: problem });
+      return;
+    }
+    const secret = typed?.secret ?? noteIsSecret(useAppStore.getState(), pageId);
+    const text = yamlDraft;
+    const base = typed?.base ?? live;
+    // Taken before the answer: what is typed until then is newer, and an editor that goes away
+    // meanwhile does not hand the same text over again.
+    take();
+    const saving = save(text, base);
+    const mine = lastSaveRef.current;
+    try {
+      await saving;
+    } catch (err) {
+      if (lastSaveRef.current !== mine) return; // A newer text, with this one in it, is on its way.
+      if (!isOpenRef.current) {
+        sayNotSaved(err, { field: t('propertiesViewTabFrontmatter'), text, pageId, secret });
+        return;
+      }
+      const newer = take();
+      if (!newer) type(text, mine?.base ?? base);
+      else type(newer.text, newer.base === mine?.next ? mine.base : newer.base);
+      setStatus({
+        error: true,
+        text: t('pageSourceSaveFailed', { error: normalizeRpcError(err).message }),
       });
       return;
     }
-    const nextContent = replaceFrontmatterYaml(content, yamlDraft);
-    await onApplyContent(nextContent);
-    setStatus({ error: false, text: t('propertiesFrontmatterValid') });
+    if (!typedNowRef.current) {
+      setStatus({ error: false, text: t('propertiesFrontmatterValid') });
+    }
   };
 
   return (
@@ -795,13 +965,24 @@ export function FrontmatterEditor({
         readOnly={readOnly}
         value={yamlDraft}
         onChange={(e) => {
-          setYamlDraft(e.target.value);
+          type(e.target.value, live);
           if (status) setStatus(null);
         }}
         onKeyDown={(e) => {
           if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !readOnly) {
             e.preventDefault();
             void handleApply();
+          }
+          // Escape drops what is typed, as in the other fields; the next one is the dialog's. One
+          // inside an IME composition is the composition's alone.
+          if (e.key !== 'Escape') return;
+          if (e.nativeEvent.isComposing || e.keyCode === 229) {
+            e.stopPropagation();
+          } else if (typed) {
+            e.preventDefault();
+            e.stopPropagation();
+            take();
+            setStatus(null);
           }
         }}
       />
@@ -822,7 +1003,7 @@ export function FrontmatterEditor({
             size="sm"
             data-testid="properties-frontmatter-revert"
             onClick={() => {
-              setYamlDraft(initialYaml);
+              take();
               setStatus(null);
             }}
           >

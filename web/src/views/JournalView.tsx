@@ -6,8 +6,8 @@ import { normalizeRpcError, type MarginTick } from '@/rpc';
 import { resolveNoteAssetUrl } from '@/shell/assetUrls';
 import { BlockOutliner, type BlockOutlinerImageHandle } from '@/shell/BlockOutliner';
 import { collectLightboxGallery, ImageLightbox, type LightboxImageItem } from '@/shell/OfmBlocks';
-import { hasBlockingOverlay } from '@/shell/overlayStack';
 import { markdownToPreviewText } from '@/shell/plainText';
+import { mayTakeFocus } from '@/shell/focusGuard';
 import { useAppStore } from '@/store/appStore';
 import { JournalDaySource } from './JournalDaySource';
 import { useJournalRichBlocks } from './journalRichBlocks';
@@ -48,26 +48,68 @@ export interface JournalViewProps {
 }
 
 const JOURNAL_TODAY_FOCUS_TTL_MS = 5_000;
-let pendingJournalTodayFocusUntil = 0;
 
-function hasPendingJournalTodayFocus(): boolean {
-  if (pendingJournalTodayFocusUntil === 0) return false;
-  if (Date.now() > pendingJournalTodayFocusUntil) {
-    pendingJournalTodayFocusUntil = 0;
-    return false;
-  }
-  return true;
+/** A request for the caret in today's journal that is not carried out yet (`requestJournalTodayFocus`). */
+let todayFocus: { until: number; editable: boolean; opened: boolean; watch: AbortController } | null = null;
+
+/** Gives up a request for today's field, for good. */
+export function cancelJournalTodayFocus(): void {
+  todayFocus?.watch.abort();
+  todayFocus = null;
 }
 
 /**
- * Asks the journal view to place keyboard focus on today's write entry point (active editor,
- * append trigger, or empty-day block) as soon as the journal stream is interactive.
+ * Asks the journal view to place keyboard focus on today's write entry point as soon as the
+ * journal stream is interactive. Without `editable` that is the add-a-block button (active
+ * editor, append trigger, or empty-day block): no soft keyboard comes up on a phone for it.
+ * With `editable` — a keyboard shortcut, so a keyboard is there — it is a field with a caret
+ * (today's add-a-block field in Outline, its source in Source).
+ *
+ * Nothing typed before the field is there is held for it: the field left behind gives the focus
+ * up at once, and the keys until the new one has it go nowhere. The focus is placed only if it
+ * may be at that moment (`mayTakeFocus`), and whatever else the person does first ends the request
+ * for good: a click, Esc, the window left or hidden, the lock, another view or notebook.
  */
-export function requestJournalTodayFocus(): void {
-  pendingJournalTodayFocusUntil = Date.now() + JOURNAL_TODAY_FOCUS_TTL_MS;
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('brulion:focus-journal-today'));
+export function requestJournalTodayFocus({ editable = false } = {}): void {
+  cancelJournalTodayFocus();
+  if (useAppStore.getState().lockStatus.locked) return;
+  const watch = new AbortController();
+  todayFocus = { until: Date.now() + JOURNAL_TODAY_FOCUS_TTL_MS, editable, opened: false, watch };
+  const active = document.activeElement;
+  if (
+    editable &&
+    active instanceof HTMLElement &&
+    !active.closest('[data-testid="journal-day-today"], [aria-modal="true"]')
+  ) {
+    active.blur();
   }
+  const options = { capture: true, signal: watch.signal };
+  window.addEventListener('pointerdown', cancelJournalTodayFocus, options);
+  window.addEventListener('keydown', (event) => event.key === 'Escape' && cancelJournalTodayFocus(), options);
+  // (The window itself: a field's own `blur` passes here too.)
+  window.addEventListener('blur', (event) => event.target instanceof Node || cancelJournalTodayFocus(), options);
+  document.addEventListener('visibilitychange', cancelJournalTodayFocus, options);
+  const unsubscribe = useAppStore.subscribe((state, prev) => {
+    const left =
+      state.activeDestination !== prev.activeDestination && state.activeDestination !== 'journal';
+    // (The introduction asks while it still makes the notebook: that is no change of notebook.)
+    const otherNotebook = prev.vaultPath !== null && state.vaultPath !== prev.vaultPath;
+    if (state.lockStatus.locked || left || otherNotebook) cancelJournalTodayFocus();
+  });
+  watch.signal.addEventListener('abort', unsubscribe);
+  window.dispatchEvent(new CustomEvent('brulion:focus-journal-today'));
+}
+
+/**
+ * Whether a keyboard is the way of typing here, so that a field (and the soft keyboard with it)
+ * is wanted where a finger may have asked (the end of the introduction): not a touch screen, not
+ * the phone's shell.
+ */
+export function journalFieldFocusWanted(): boolean {
+  return (
+    document.documentElement.dataset.mobileShell !== 'true' &&
+    window.matchMedia?.('(pointer: coarse)').matches !== true
+  );
 }
 
 function splitDayHeading(heading: string): { weekday: string; dateText: string } {
@@ -163,10 +205,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
   const todayIso = days.find((d) => d.isToday)?.date;
 
   useEffect(() => {
-    const onFocusToday = () => {
-      pendingJournalTodayFocusUntil = Date.now() + JOURNAL_TODAY_FOCUS_TTL_MS;
-      setJournalFocusTick((n) => n + 1);
-    };
+    const onFocusToday = () => setJournalFocusTick((n) => n + 1);
     window.addEventListener('brulion:focus-journal-today', onFocusToday);
     return () => {
       window.removeEventListener('brulion:focus-journal-today', onFocusToday);
@@ -174,60 +213,82 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
   }, []);
 
   useEffect(() => {
-    if (!hasPendingJournalTodayFocus() || introOpen || startScreenOpen) return;
-    if (hasBlockingOverlay()) {
-      pendingJournalTodayFocusUntil = 0;
-      return;
-    }
+    if (!todayFocus || introOpen || startScreenOpen) return;
+    const attempt = () => {
+      if (!todayFocus) return;
+      if (Date.now() > todayFocus.until) {
+        cancelJournalTodayFocus();
+        return;
+      }
+      const stream = streamRef.current;
+      if (!stream) return;
+      const todaySection = stream.querySelector<HTMLElement>('[data-testid="journal-day-today"]');
+      if (!todaySection) return;
+      // Asked at the moment the focus would move, not when it was requested: the lock, a window,
+      // a field the person went to meanwhile (a password, a search) or a hidden window end the
+      // request for good.
+      if (!mayTakeFocus(todaySection)) {
+        cancelJournalTodayFocus();
+        return;
+      }
+
+      /** Gives `el` the focus; done when it is in today's day then. */
+      const place = (el: HTMLElement | null | undefined): boolean => {
+        el?.focus();
+        if (!el || !todaySection.contains(document.activeElement)) return false;
+        cancelJournalTodayFocus();
+        return true;
+      };
+
+      const activeInput = todaySection.querySelector<HTMLTextAreaElement>(
+        '[data-testid="outliner-append-input"], textarea.block-input, textarea.journal-day__source:not(:disabled)',
+      );
+      const wasFocused = document.activeElement === activeInput;
+      if (place(activeInput)) {
+        // Today's Markdown source opens with the caret at its start: the journal's end is where
+        // the next line goes (a field that already had the focus keeps its caret).
+        if (!wasFocused && activeInput?.classList.contains('journal-day__source')) {
+          activeInput.setSelectionRange(activeInput.value.length, activeInput.value.length);
+        }
+        return;
+      }
+
+      const appendTrigger = todaySection.querySelector<HTMLElement>(
+        '[data-testid="outliner-append-trigger"]',
+      );
+      if (todayFocus.editable) {
+        // The button is no place to type: a click opens its field (once per request), and the
+        // stream's change brings the next attempt, which finds it. A day that has neither yet
+        // (its source is still disabled, its outliner not mounted) is waited for.
+        if (appendTrigger && !todayFocus.opened) {
+          todayFocus.opened = true;
+          appendTrigger.click();
+        }
+        return;
+      }
+      if (place(appendTrigger)) return;
+
+      const lastClickable = Array.from(
+        todaySection.querySelectorAll<HTMLElement>('.block-content--clickable'),
+      ).at(-1);
+      lastClickable?.click();
+      if (lastClickable && place(todaySection.querySelector<HTMLElement>('textarea.block-input'))) return;
+      place(todaySection.querySelector<HTMLElement>('button:not([disabled]), [tabindex]:not([tabindex="-1"])'));
+    };
+    attempt();
     const stream = streamRef.current;
-    if (!stream) return;
-    const todaySection = stream.querySelector<HTMLElement>('[data-testid="journal-day-today"]');
-    if (!todaySection) return;
-
-    const activeInput = todaySection.querySelector<HTMLElement>(
-      '[data-testid="outliner-append-input"], textarea.block-input, textarea.journal-day__source:not(:disabled)',
-    );
-    if (activeInput) {
-      activeInput.focus();
-      if (todaySection.contains(document.activeElement)) {
-        pendingJournalTodayFocusUntil = 0;
-        return;
-      }
-    }
-
-    const appendTrigger = todaySection.querySelector<HTMLElement>(
-      '[data-testid="outliner-append-trigger"]',
-    );
-    if (appendTrigger) {
-      appendTrigger.focus();
-      if (todaySection.contains(document.activeElement)) {
-        pendingJournalTodayFocusUntil = 0;
-        return;
-      }
-    }
-
-    const clickableBlocks = todaySection.querySelectorAll<HTMLElement>('.block-content--clickable');
-    const lastClickable =
-      clickableBlocks.length > 0 ? clickableBlocks[clickableBlocks.length - 1] : null;
-    if (lastClickable) {
-      lastClickable.click();
-      const mountedInput = todaySection.querySelector<HTMLElement>('textarea.block-input');
-      mountedInput?.focus();
-      if (todaySection.contains(document.activeElement)) {
-        pendingJournalTodayFocusUntil = 0;
-        return;
-      }
-    }
-
-    const fallbackControl = todaySection.querySelector<HTMLElement>(
-      'button:not([disabled]), [tabindex]:not([tabindex="-1"])',
-    );
-    if (fallbackControl) {
-      fallbackControl.focus();
-      if (todaySection.contains(document.activeElement)) {
-        pendingJournalTodayFocusUntil = 0;
-      }
-    }
+    if (!stream || !todayFocus) return;
+    // Not placed yet — the journal is still loading, its field still disabled or not mounted:
+    // try again as the stream changes (the request ends by itself after a few seconds, by a
+    // click, or when the caret is placed).
+    const observer = new MutationObserver(attempt);
+    observer.observe(stream, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['disabled'],
+    });
+    return () => observer.disconnect();
   }, [days, journalFocusTick, introOpen, startScreenOpen]);
 
   useEffect(() => {
@@ -558,6 +619,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
             className={`journal-day${day.isToday ? ' journal-day--today' : ''}`}
             aria-label={day.heading}
             data-testid={day.isToday ? 'journal-day-today' : `journal-day-${day.date}`}
+            data-focus-scope="day"
           >
             <div className="journal-day__head">
               {compact ? (

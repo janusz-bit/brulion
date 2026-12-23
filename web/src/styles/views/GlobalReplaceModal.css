@@ -175,9 +175,35 @@
   align-items: center;
   gap: var(--brulion-space-2);
 }
+.replace-confirm__body {
+  display: grid;
+  gap: var(--brulion-space-2);
+  padding: var(--brulion-space-3) var(--brulion-space-4) var(--brulion-space-4);
+}
+.replace-confirm__body p {
+  margin: 0;
+}
+/* The words typed can be long, or one word without a break. */
+.replace-confirm__texts {
+  max-height: 9em;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.replace-confirm__note {
+  color: var(--brulion-fg-muted);
+  font-size: var(--brulion-text-label);
+}
 
 :root[data-mobile-shell='true'] .replace-file-card__head,
 :root[data-mobile-shell='true'] .replace-file-card__left {
   min-height: var(--brulion-touch-target);
 }
 
+/* The window stays open after a replace and its toasts stay for half a minute. With a list as tall
+   as the window they would stand on "Close" and "Replace all" in the right corner, so they stand
+   in the left one while the window is open (the phone's stand above the buttons as they are). */
+:root:not([data-mobile-shell='true']):has(.replace-modal) .b-toast-stack {
+  right: auto;
+  left: var(--brulion-space-4);
+  max-width: calc(50vw - 2 * var(--brulion-space-4));
+}

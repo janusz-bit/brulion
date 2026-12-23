@@ -16,7 +16,7 @@ import {
   Timer,
   Trophy,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, Chip, EmptyState, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
@@ -184,6 +184,16 @@ export function formatGymExerciseLine(
   return `${indent}${bullet}${box} ${nameToken}${spec ? ` ${spec}` : ''}${trailingMeta}`;
 }
 
+/** `line` with its task box ticked or not, everything else as written. */
+function setGymExerciseBox(line: string, done: boolean): string {
+  const start = /^(\s*[-*]\s+)(?:(\[[xX\s-]\])\s+)?/.exec(line);
+  if (!start) return line;
+  const [whole, bullet, box] = start;
+  // As gym.rs reads it: a line without a box is done.
+  if ((box === undefined || box === '[x]' || box === '[X]') === done) return line;
+  return `${bullet}${done ? '[x]' : '[ ]'} ${line.slice(whole.length)}`;
+}
+
 /**
  * Set writes of one page, one after another. Each write rewrites one exercise line of the whole
  * workout note (read, edit the line, save), so two overlapping writes would both start from the
@@ -228,11 +238,13 @@ export function replaceContentLine(
 export function GymView() {
   const { t, tp, language } = useI18n();
   const summary = useAppStore((s) => s.gymSummary);
+  const vaultPath = useAppStore((s) => s.vaultPath);
   const unit = useAppStore((s) => s.gymUnit);
   const extensions = useAppStore((s) => s.extensions);
   const toggleExtension = useAppStore((s) => s.toggleExtension);
   const loadGymSummary = useAppStore((s) => s.loadGymSummary);
   const setGymUnit = useAppStore((s) => s.setGymUnit);
+  const setGymRest = useAppStore((s) => s.setGymRest);
   const logGymSet = useAppStore((s) => s.logGymSet);
   const startGymPlan = useAppStore((s) => s.startGymPlan);
   const toggleGymExercise = useAppStore((s) => s.toggleGymExercise);
@@ -254,8 +266,8 @@ export function GymView() {
   const [busy, setBusy] = useState(false);
 
   // Rest timer (timestamp-based so tab sleep does not drift)
-  const [restPreset, setRestPreset] = useState<number>(90);
-  const [restDuration, setRestDuration] = useState<number>(90);
+  const restPreset = summary?.restSeconds ?? 120;
+  const [restDuration, setRestDuration] = useState<number>(0);
   const [restRemaining, setRestRemaining] = useState<number>(0);
   const [restEndAt, setRestEndAt] = useState<number | null>(null);
   const [restState, setRestState] = useState<'idle' | 'running' | 'paused' | 'done'>('idle');
@@ -310,21 +322,18 @@ export function GymView() {
   );
   const pluginDisabled = gymExtension !== null && !gymExtension.enabled;
 
-  const refresh = useCallback(
-    async (nextUnit?: GymUnit) => {
-      setErrorMsg(null);
-      try {
-        await loadGymSummary(nextUnit ?? unit, 8);
-      } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : String(err));
-      }
-    },
-    [loadGymSummary, unit],
-  );
+  const refresh = useCallback(async () => {
+    setErrorMsg(null);
+    try {
+      await loadGymSummary(8);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
+  }, [loadGymSummary]);
 
   useEffect(() => {
     void refresh();
-  }, [refresh]);
+  }, [refresh, vaultPath]);
 
   // The full bundled catalog (879 exercises with instructions and photos), searched and filtered
   // by the shell's `gym.exercises` on every platform: Tauri desktop and mobile, the browser build.
@@ -382,7 +391,6 @@ export function GymView() {
   const startRestTimer = useCallback(
     (seconds?: number, subject?: string) => {
       const dur = seconds ?? restPreset;
-      setRestPreset(dur);
       setRestDuration(dur);
       setRestRemaining(dur);
       setRestEndAt(Date.now() + dur * 1000);
@@ -475,29 +483,47 @@ export function GymView() {
   const persistTimersRef = useRef<
     Map<string, { timer: ReturnType<typeof setTimeout>; flush: () => void }>
   >(new Map());
+  // Exercises whose weights or reps were changed here and are not yet written, each with the
+  // number of its last change. Only these have their sets rewritten: a tick changes the box.
+  const unsavedSetsRef = useRef<Map<string, number>>(new Map());
+  const editCountRef = useRef(0);
 
-  useEffect(() => {
+  /** Starts every write still waiting; resolves once the writes of all pages have landed. */
+  const flushPendingSets = useCallback(async (): Promise<void> => {
     const pending = persistTimersRef.current;
-    return () => {
-      // Leaving the view writes the last edits instead of dropping them.
-      const flushes = [...pending.values()];
-      pending.clear();
-      for (const { timer, flush } of flushes) {
-        clearTimeout(timer);
-        flush();
-      }
-    };
+    const flushes = [...pending.values()];
+    pending.clear();
+    for (const { timer, flush } of flushes) {
+      clearTimeout(timer);
+      flush();
+    }
+    await Promise.all(pageWriteChains.values());
   }, []);
 
-  const hasEditedSets = useCallback((ex: GymExerciseEntryDto, rows: LocalSetRow[]): boolean => {
-    if (rows.length !== Math.max(1, ex.sets.length)) return true;
-    return rows.some((row, idx) => {
-      const orig = ex.sets[idx];
-      const origWeight = orig?.weight ?? ex.lastWeight ?? 0;
-      const origReps = orig?.reps ?? ex.lastReps ?? 8;
-      return Math.abs(row.weight - origWeight) > 1e-6 || row.reps !== origReps;
-    });
-  }, []);
+  useEffect(
+    // Leaving the view writes the last edits instead of dropping them.
+    () => () => void flushPendingSets(),
+    [flushPendingSets],
+  );
+
+  // The drafts are numbers of one unit in one notebook. With another unit, what still waits is
+  // written in the unit it was made in; in another notebook it is dropped, not written there.
+  const draftsOfRef = useRef({ unit: summary?.unit ?? unit, vaultPath });
+  useLayoutEffect(() => {
+    const of = draftsOfRef.current;
+    const shownUnit = summary?.unit ?? unit;
+    draftsOfRef.current = { unit: shownUnit, vaultPath };
+    if (of.vaultPath !== vaultPath) {
+      for (const { timer } of persistTimersRef.current.values()) clearTimeout(timer);
+      persistTimersRef.current.clear();
+    } else if (of.unit !== shownUnit) {
+      void flushPendingSets();
+    } else {
+      return;
+    }
+    unsavedSetsRef.current.clear();
+    setSetDrafts({});
+  }, [summary?.unit, unit, vaultPath, flushPendingSets]);
 
   const persistExerciseSets = useCallback(
     async (
@@ -513,19 +539,24 @@ export function GymView() {
       }
       if (!client) return false;
       const targetDone = doneOverride ?? ex.done;
+      const edit = unsavedSetsRef.current.get(ex.id);
       return enqueuePageWrite(ex.pageId, async () => {
         try {
           // Read inside the queue: the content the writes before this one left.
           const page = await client.call('page.read', { pageId: ex.pageId });
           if (!page || typeof page.content !== 'string') return false;
           const next = replaceContentLine(page.content, ex.line, (line) =>
-            formatGymExerciseLine(line, ex.name, rows, activeUnit, targetDone),
+            edit === undefined
+              ? setGymExerciseBox(line, targetDone)
+              : formatGymExerciseLine(line, ex.name, rows, activeUnit, targetDone),
           );
           if (next === null) return false;
           if (next !== page.content) {
             await savePageContent(ex.pageId, next);
-            await loadGymSummary(activeUnit, 8);
           }
+          // A change made while this one was being written is still to be written.
+          if (unsavedSetsRef.current.get(ex.id) === edit) unsavedSetsRef.current.delete(ex.id);
+          if (next !== page.content) await loadGymSummary(8);
           return true;
         } catch (err) {
           setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -565,6 +596,10 @@ export function GymView() {
   ) => {
     const base = setDrafts[ex.id] ?? getExerciseSets(ex);
     const next = base.map((row, idx) => (idx === setIdx ? { ...row, ...patch } : row));
+    if (patch.weight !== undefined || patch.reps !== undefined) {
+      editCountRef.current += 1;
+      unsavedSetsRef.current.set(ex.id, editCountRef.current);
+    }
     setSetDrafts((prev) => ({ ...prev, [ex.id]: next }));
     const allSetsDone = next.length > 0 && next.every((r) => r.done);
     const nextDone = patch.done !== undefined ? allSetsDone : ex.done;
@@ -589,8 +624,7 @@ export function GymView() {
     setBusy(true);
     setErrorMsg(null);
     try {
-      const edited = hasEditedSets(ex, updatedRows);
-      if (edited) {
+      if (unsavedSetsRef.current.has(ex.id)) {
         const persisted = await persistExerciseSets(ex, updatedRows, nextDone);
         if (!persisted) {
           await toggleExerciseQueued({ pageId: ex.pageId, line: ex.line, done: nextDone });
@@ -684,14 +718,13 @@ export function GymView() {
         weight: Number.isFinite(weightNum) && weightNum > 0 ? weightNum : undefined,
         reps: Number.isFinite(repsNum) && repsNum > 0 ? repsNum : 8,
         setsCount: Number.isFinite(setsNum) && setsNum > 0 ? setsNum : 3,
-        unit: activeUnit,
         done: false,
       });
       if (res?.ok) {
         setLogExercise('');
         setShowAddExerciseForm(false);
         if (autoRest) {
-          startRestTimer();
+          startRestTimer(res.summary.todayWorkouts[0]?.restSeconds);
         }
       }
     } catch (err) {
@@ -706,7 +739,7 @@ export function GymView() {
     setBusy(true);
     setErrorMsg(null);
     try {
-      await startGymPlan({ planPageId, unit: activeUnit });
+      await startGymPlan({ planPageId });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -720,7 +753,7 @@ export function GymView() {
     setBusy(true);
     setErrorMsg(null);
     try {
-      if (hasEditedSets(ex, rows)) {
+      if (unsavedSetsRef.current.has(ex.id)) {
         await persistExerciseSets(ex, rows, ex.done);
       }
       const res = await logGymSet({
@@ -728,12 +761,25 @@ export function GymView() {
         weight: last.weight > 0 ? last.weight : undefined,
         reps: last.reps > 0 ? last.reps : 8,
         setsCount: 1,
-        unit: activeUnit,
         done: ex.done,
       });
       if (res?.ok && autoRest) {
-        startRestTimer();
+        startRestTimer(res.summary.todayWorkouts[0]?.restSeconds);
       }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUnitChange = async (next: GymUnit) => {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      // Weights still waiting are numbers of the unit left.
+      await flushPendingSets();
+      await setGymUnit(next);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -748,8 +794,7 @@ export function GymView() {
     try {
       for (const ex of allExercises) {
         const rows = getExerciseSets(ex);
-        const edited = hasEditedSets(ex, rows);
-        if (edited) {
+        if (unsavedSetsRef.current.has(ex.id)) {
           const persisted = await persistExerciseSets(ex, rows, true);
           if (!persisted && !ex.done) {
             await toggleExerciseQueued({ pageId: ex.pageId, line: ex.line, done: true });
@@ -840,7 +885,6 @@ export function GymView() {
     try {
       const res = await logGymWeight({
         weight: parsedWeight,
-        unit: activeUnit,
         bodyFatPct: Number.isFinite(parsedFat) && parsedFat > 0 ? parsedFat : undefined,
         note: weighNote.trim() || undefined,
       });
@@ -933,7 +977,6 @@ export function GymView() {
         exercise: item.name,
         reps: 10,
         setsCount: 3,
-        unit: activeUnit,
         done: false,
       });
       if (res?.ok) {
@@ -993,11 +1036,7 @@ export function GymView() {
             testIdPrefix="gym-unit"
             ariaLabel={t('gymUnitAria')}
             value={activeUnit}
-            onChange={(next) => {
-              void setGymUnit(next).catch((err) => {
-                setErrorMsg(err instanceof Error ? err.message : String(err));
-              });
-            }}
+            onChange={(next) => void handleUnitChange(next)}
             options={[
               { value: 'kg', label: 'kg' },
               { value: 'lb', label: 'lb' },
@@ -1084,7 +1123,13 @@ export function GymView() {
                 type="button"
                 className={`b-chip b-chip--interactive ${restPreset === sec ? 'b-chip--active' : ''}`.trim()}
                 data-testid={`gym-rest-preset-${sec}`}
-                onClick={() => startRestTimer(sec)}
+                aria-pressed={restPreset === sec}
+                onClick={() => {
+                  startRestTimer(sec);
+                  void setGymRest(sec).catch((err) => {
+                    setErrorMsg(err instanceof Error ? err.message : String(err));
+                  });
+                }}
               >
                 {t('gymRestPresetSeconds', { count: sec })}
               </button>
@@ -1708,7 +1753,7 @@ export function GymView() {
                 <input
                   ref={progressSearchRef}
                   type="search"
-                  className="b-field b-field--capsule"
+                  className="b-field b-field--page b-field--capsule"
                   data-testid="gym-progress-search"
                   placeholder={t('gymProgressSearch')}
                   value={progressSearch}
@@ -2272,7 +2317,7 @@ export function GymView() {
             <input
               ref={catalogSearchRef}
               type="search"
-              className="b-field b-field--capsule"
+              className="b-field b-field--page b-field--capsule"
               data-testid="gym-catalog-search"
               placeholder={t('gymCatalogSearch')}
               value={catalogSearch}

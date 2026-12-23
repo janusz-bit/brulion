@@ -2352,6 +2352,22 @@ fn handle_client_events<R: Runtime>(
     }
 }
 
+/// Most files a message's @-mentions hand to the agent as links (docs/CODE-FILES.md).
+const MAX_MENTIONED_FILES: usize = 10;
+
+/// Links to the files of a code thread's `folder` the prompt names with "@": the text keeps the
+/// "@path" itself.
+fn mentioned_file_blocks(folder: &str, prompt: &str) -> Vec<Block> {
+    crate::code_mode::mentioned_project_files(Path::new(folder), prompt, MAX_MENTIONED_FILES)
+        .into_iter()
+        .filter_map(|relative| {
+            let uri = crate::remote_threads::notebook_file_uri(Some(folder), &relative);
+            let name = relative.rsplit('/').next().unwrap_or(&relative);
+            (!uri.is_empty()).then(|| Block::link(&uri, name, ""))
+        })
+        .collect()
+}
+
 /// A prompt's blocks: its text, then its pictures.
 fn prompt_blocks(prompt: &str, pictures: &[AcpPromptPicture]) -> Vec<Block> {
     let mut blocks = vec![Block::text_block(prompt)];
@@ -2422,9 +2438,11 @@ fn build_prompt_turn_input(
     turn_id: &str,
     prompt: &str,
     pictures: &[AcpPromptPicture],
+    mentions: Vec<Block>,
     mode: Option<&str>,
 ) -> TurnInput {
-    let blocks = prompt_blocks(prompt, pictures);
+    let mut blocks = prompt_blocks(prompt, pictures);
+    blocks.extend(mentions);
     let prefix = first_prompt_context
         .map(str::trim)
         .filter(|s| !s.is_empty());
@@ -2477,6 +2495,17 @@ fn dispatch_prompt_turn<R: Runtime>(
     mode: Option<String>,
 ) -> Result<(), String> {
     let session_already_open = !client.session_id(&ctx.session_id).is_empty();
+    // A project's thread of this computer: a paired device's files are not here, and a thread of
+    // the notes has no project folder.
+    let in_project = {
+        let guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+        !guard.project.is_empty()
+    };
+    let mentions = if in_project && ctx.remote_transport.is_none() {
+        mentioned_file_blocks(&ctx.working_dir, &prompt)
+    } else {
+        Vec::new()
+    };
     let mut input = build_prompt_turn_input(
         &ctx.working_dir,
         &ctx.mcp_servers,
@@ -2488,6 +2517,7 @@ fn dispatch_prompt_turn<R: Runtime>(
         &turn_id,
         &prompt,
         &pictures,
+        mentions,
         mode.as_deref(),
     );
     apply_bool_config(&mut input.config, &ctx.initial_bool_config);
@@ -9851,6 +9881,7 @@ mod tests {
             "t1",
             "User prompt",
             &[],
+            Vec::new(),
             Some("plan"),
         );
         assert_eq!(before_open.resume, "sess_resume_1");
@@ -9876,6 +9907,7 @@ mod tests {
             "t2",
             "User prompt",
             &[],
+            Vec::new(),
             None,
         );
         assert!(after_open_fresh.resume.is_empty());
@@ -9898,6 +9930,7 @@ mod tests {
             "t3",
             "Follow up",
             &[],
+            Vec::new(),
             None,
         );
         assert_eq!(after_open_resumed.prompt.len(), 1);
@@ -9915,6 +9948,46 @@ mod tests {
         assert_eq!(cfg.get("auto_approve"), Some(&QtValue::Bool(false)));
         assert_eq!(cfg.get("model"), Some(&QtValue::from("gemini-2.5-pro")));
         assert!(!cfg.contains_key("  "));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_prompt_links_the_project_files_it_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("mój projekt");
+        fs::create_dir_all(folder.join("docs")).unwrap();
+        fs::write(folder.join("docs/żółw a.md"), "x").unwrap();
+        let folder = folder.to_string_lossy().into_owned();
+
+        let prompt = "Popraw @\"docs/żółw a.md\" i @docs/brak.md";
+        let links = mentioned_file_blocks(&folder, prompt);
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].name, "żółw a.md");
+        assert!(
+            links[0]
+                .uri
+                .ends_with("/m%C3%B3j%20projekt/docs/%C5%BC%C3%B3%C5%82w%20a.md"),
+            "{}",
+            links[0].uri
+        );
+
+        let input = build_prompt_turn_input(
+            &folder,
+            &[],
+            true,
+            true,
+            None,
+            None,
+            &BTreeMap::new(),
+            "t1",
+            prompt,
+            &[],
+            links.clone(),
+            None,
+        );
+        assert_eq!(input.prompt[0].text, prompt);
+        assert_eq!(input.prompt[1..], links[..]);
+        assert_eq!(input.first_prompt, input.prompt);
     }
 
     #[cfg(unix)]

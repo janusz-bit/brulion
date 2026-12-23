@@ -1793,7 +1793,8 @@
   background: var(--brulion-bg-hover);
   color: var(--brulion-fg);
 }
-.agents-unified-diff .code-changes-layout {
+.agents-unified-diff .code-changes-layout,
+.agents-unified-diff .code-files-layout {
   grid-template-columns: minmax(0, 1fr);
 }
 .code-mode-view--embedded {
@@ -3461,6 +3462,22 @@
 .cide-pr__body { min-height: 140px; resize: vertical; font-family: var(--brulion-font-ui); }
 .cide-scripts__row { display: grid; grid-template-columns: minmax(96px, 180px) minmax(0, 1fr) auto; align-items: center; gap: var(--brulion-space-2); min-height: 40px; padding: 2px var(--brulion-space-2); border-radius: var(--brulion-radius-sm); }
 .cide-scripts__row:hover { background: var(--brulion-bg-hover); }
+.cide-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--brulion-space-2); min-width: 0; }
+.cide-row--end { align-items: flex-end; }
+.cide-row > .b-field-group { flex: 1 1 180px; }
+.cide-mono { font-family: var(--brulion-font-mono); }
+/* The dialogs of Code mode: the shared title row over a body that scrolls. */
+.cide-dialog { gap: 0; }
+.cide-dialog > .m10a-dialog__body { padding: var(--brulion-space-4); }
+.cide-dialog__section { display: flex; flex-direction: column; gap: var(--brulion-space-3); }
+.cide-dialog__section > .m10a-label { margin: 0; }
+.cide-dialog__section > .b-btn { align-self: flex-start; }
+.cide-dialog .m10a-list__row { flex-wrap: wrap; }
+.cide-dialog .m10a-list__row > .m10a-list__main { flex: 1 1 220px; }
+.cide-scripts__preview { padding: 2px var(--brulion-space-2); }
+/* (No entrance: the list is made anew at every key.) */
+.agents-file-mentions { width: min(420px, calc(100vw - 2 * var(--brulion-space-4))); animation: none; }
+:root[data-mobile-shell='true'] .agents-file-mentions .cide-picker__row { min-height: var(--brulion-touch-target); }
 .cide-scripts__raw { min-height: 220px; width: 100%; padding: var(--brulion-space-3); border: 0; border-radius: var(--brulion-radius-md); background: var(--brulion-bg-sunken); color: var(--brulion-fg); font: 400 var(--brulion-text-margin) / 1.5 var(--brulion-font-mono); resize: vertical; }
 .cide-scripts__raw:focus-visible { outline: 2px solid var(--brulion-focus-ring); outline-offset: 1px; }
 .cide-threads__group-head { display: flex; align-items: center; gap: var(--brulion-space-2); margin: 0 0 var(--brulion-space-1); color: var(--brulion-fg); font: 600 var(--brulion-text-body) / 1.25 var(--brulion-font-ui); }
@@ -3493,6 +3510,11 @@
   .cide-hunk__actions .m10a-iconbtn__label { display: none; }
   .cide-term__panes { min-height: 220px; }
   .cide-scripts__row { grid-template-columns: minmax(0, 1fr) auto; }
+  .cide-scripts__row--edit { grid-template-columns: minmax(0, 1fr); }
+  /* The tabs go under the title: three of them do not fit beside it. */
+  .cide-dialog > .b-modal-header { flex-wrap: wrap; }
+  .cide-dialog > .b-modal-header > h2 { flex: 1; }
+  .cide-dialog > .b-modal-header > .b-segmented { order: 1; flex: 1 1 100%; }
   .m10a-drawer { width: 100vw; }
 }
 @media (pointer: coarse) {

@@ -25,6 +25,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -45,6 +46,7 @@ import {
   isTauriRuntime,
   normalizeRpcError,
   type SavedTaskQuery,
+  type TaskDependencyRef,
   type TaskFilter,
   type TaskGroupBy,
   type TaskItem,
@@ -60,6 +62,8 @@ import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import { markdownToPreviewText } from '@/shell/plainText';
 import { useAppStore } from '@/store/appStore';
+import { keepRowAboveCard } from './keepRowAboveCard';
+import { TaskDependencyChips } from './TaskDependencyChips';
 import { TasksQueryDialog } from './TasksQueryDialog';
 import { TasksTimeDialog } from './TasksTimeDialog';
 import { useTaskDependencies } from './useTaskDependencies';
@@ -71,6 +75,17 @@ const FILTER_PANEL_STORAGE_KEY = 'brulion:tasks:filterPanelOpen';
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
+}
+
+/** Puts the focus on the checkbox of the task's row. */
+function focusTaskCheckbox(task: TaskItem) {
+  const boxes = document.querySelectorAll<HTMLElement>('.task-check-btn[data-task-id]');
+  for (const box of boxes) {
+    if (box.dataset.taskId === task.id) {
+      box.focus();
+      return;
+    }
+  }
 }
 
 export function computeOneHourAheadSpec(nowMs: number = Date.now()): string {
@@ -223,6 +238,7 @@ export function TasksView() {
   } | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const workspaceRef = useRef<HTMLDivElement | null>(null);
   const touchStartRef = useRef<{ taskId: string; x: number; y: number; active: boolean } | null>(
     null,
   );
@@ -325,6 +341,46 @@ export function TasksView() {
       selectedTaskId ? allDisplayedTasks.find((item) => item.id === selectedTaskId) ?? null : null,
     [selectedTaskId, allDisplayedTasks],
   );
+
+  // A `⛔` chip leads to the task it waits for: its card when the list shows it, else its note.
+  const openDependency = useCallback(
+    (dependency: TaskDependencyRef) => {
+      const target = dependency.taskId;
+      if (!target) return;
+      if (allDisplayedTasks.some((item) => item.id === target)) {
+        setSelectedTaskId(target);
+        setActivePopover(null);
+        return;
+      }
+      const line = target.lastIndexOf('#L');
+      if (line >= 0) void openPage(target.slice(0, line));
+    },
+    [allDisplayedTasks, openPage],
+  );
+
+  // The card docked at the bottom of a narrow column lies over the lower rows: a row picked there is
+  // scrolled up just above it, so the click shows the task and the row stays in view. A card beside
+  // the list is brought into view in a window too low for it.
+  const selectedPresent = selectedTask !== null;
+  useLayoutEffect(() => {
+    if (!selectedTaskId || !selectedPresent) return;
+    const workspace = workspaceRef.current;
+    const card = workspace?.querySelector('[data-testid="task-detail-card"]');
+    if (!workspace || !card) return;
+    const rowId = `task-row-${selectedTaskId}`;
+    const row = Array.from(workspace.querySelectorAll('[data-testid^="task-row-"]')).find(
+      (el) => el.getAttribute('data-testid') === rowId,
+    );
+    if (row) keepRowAboveCard(row, card);
+  }, [selectedTaskId, selectedPresent]);
+
+  // The card scrolls inside itself: a date popover opened in it is brought into view.
+  useLayoutEffect(() => {
+    if (!activePopover) return;
+    workspaceRef.current
+      ?.querySelector('[data-testid="task-date-popover"]')
+      ?.scrollIntoView?.({ block: 'nearest' });
+  }, [activePopover, selectedTaskId]);
 
   useEffect(() => {
     if (selectedTaskId && !selectedTask) {
@@ -525,12 +581,34 @@ export function TasksView() {
     [getTasksTimeSummary],
   );
 
+  // Closing the card or one of its popovers gives the focus back to what it came from: what was
+  // focused goes with them and would leave it on <body>.
+  const closeCard = useCallback(() => {
+    setSelectedTaskId(null);
+    setActivePopover(null);
+    if (selectedTask) focusTaskCheckbox(selectedTask);
+  }, [selectedTask]);
+  const closePopover = useCallback(() => {
+    const button = workspaceRef.current?.querySelector<HTMLElement>(
+      `[data-testid="task-detail-${activePopover}-btn"]`,
+    );
+    setActivePopover(null);
+    button?.focus();
+  }, [activePopover]);
+
   // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (queryDialogOpen || timeDialogOpen) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
+      // Esc in the card, also in a date or time field of its popovers.
+      if (e.key === 'Escape' && target?.closest?.('[data-testid="task-detail-card"]')) {
+        e.preventDefault();
+        if (activePopover) closePopover();
+        else closeCard();
+        return;
+      }
       if (
         target &&
         (target.tagName === 'INPUT' ||
@@ -557,6 +635,7 @@ export function TasksView() {
         setTimeDialogOpen(true);
       } else if (e.key === 'Escape') {
         if (activePopover) setActivePopover(null);
+        else if (target === document.body) closeCard();
         else if (selectedTaskId) setSelectedTaskId(null);
       } else if (selectedTask && e.key.toLowerCase() === 't' && !e.shiftKey) {
         e.preventDefault();
@@ -577,6 +656,8 @@ export function TasksView() {
     toggleFilterPanel,
     handleMoveToTomorrow,
     handleToggleClock,
+    closeCard,
+    closePopover,
   ]);
 
   const handleSyncCaldavTasks = async () => {
@@ -771,15 +852,6 @@ export function TasksView() {
   // The status menu's "Dependencies…" edits the task's blockers in `TaskDependencyDialog`. The
   // dialog gives the focus back to where it was when it opened, and the menu that opened it is
   // gone by then, so the task's checkbox takes it first.
-  const focusTaskCheckbox = useCallback((task: TaskItem) => {
-    const boxes = document.querySelectorAll<HTMLElement>('.task-check-btn[data-task-id]');
-    for (const box of boxes) {
-      if (box.dataset.taskId === task.id) {
-        box.focus();
-        return;
-      }
-    }
-  }, []);
   const taskDependencies = useTaskDependencies(statusMenuTask, focusTaskCheckbox);
 
   useAndroidBackHandler(activePopover !== null, BACK_PRIORITY.POPOVER, () => {
@@ -897,7 +969,7 @@ export function TasksView() {
         <form className="task-add-bar" onSubmit={(e) => void handleAdd(e)}>
           <input
             type="text"
-            className="b-field"
+            className="b-field b-field--page"
             placeholder={t('tasksQuickAddPlaceholder')}
             aria-label={t('tasksQuickAddPlaceholder')}
             value={newTaskText}
@@ -1275,7 +1347,7 @@ export function TasksView() {
         </div>
       ) : null}
 
-      <div className="tasks-workspace-host" data-testid="tasks-workspace-host">
+      <div className="tasks-workspace-host" data-testid="tasks-workspace-host" ref={workspaceRef}>
         <div
           className={`tasks-workspace ${selectedTask ? 'tasks-workspace--with-detail' : ''}`.trim()}
         >
@@ -1502,6 +1574,8 @@ export function TasksView() {
 
                                     {item.priority ? renderPriorityChip(item.priority) : null}
 
+                                    <TaskDependencyChips task={item} onOpenDependency={openDependency} />
+
                                     {item.tags.map((tag) => (
                                       <span role="presentation" key={tag} onClick={(e) => e.stopPropagation()}>
                                         <Chip
@@ -1587,6 +1661,8 @@ export function TasksView() {
 
           {selectedTask ? (
             <aside
+              // Another task's card starts at its top, not where the last one was scrolled to.
+              key={selectedTask.id}
               className="task-detail-card"
               data-testid="task-detail-card"
               aria-label={t('tasksDetailTitle')}
@@ -1600,10 +1676,7 @@ export function TasksView() {
                   aria-label={t('close')}
                   data-testid="task-detail-close"
                   icon={<X size={15} />}
-                  onClick={() => {
-                    setSelectedTaskId(null);
-                    setActivePopover(null);
-                  }}
+                  onClick={closeCard}
                 />
               </div>
 
@@ -1914,6 +1987,35 @@ export function TasksView() {
                     </Button>
                   </div>
                 </div>
+
+                {(selectedTask.dependsOn?.length ?? 0) > 0 || selectedTask.dependencyCycle ? (
+                  <div
+                    className="task-detail-card__row task-detail-card__row--stacked"
+                    data-testid="task-detail-dependencies"
+                  >
+                    <span className="task-detail-card__key">{t('tasksDetailWaitsFor')}</span>
+                    <div className="task-detail-card__chips">
+                      <TaskDependencyChips task={selectedTask} onOpenDependency={openDependency} />
+                    </div>
+                  </div>
+                ) : null}
+
+                {selectedTask.dependencyMissing ? (
+                  <p
+                    className="task-detail-card__problem"
+                    role="status"
+                    data-testid="task-detail-dependency-missing"
+                  >
+                    {t('tasksDepMissing')}
+                  </p>
+                ) : null}
+
+                {selectedTask.blockingCount ? (
+                  <div className="task-detail-card__row" data-testid="task-detail-blocks">
+                    <span className="task-detail-card__key">{t('tasksDetailBlocks')}</span>
+                    <span className="voice-meta">{selectedTask.blockingCount}</span>
+                  </div>
+                ) : null}
 
                 <div className="task-detail-card__row">
                   <span className="task-detail-card__key">{t('tasksDetailRecurrence')}</span>

@@ -1,10 +1,7 @@
 import { BookPlus, EyeOff, MoreHorizontal } from 'lucide-react';
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
-import { useFocusReturn } from '@/components/overlay/useFocusReturn';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { Popover } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
-import { recordQaMenu } from './qaCoverage';
-import { useViewport } from './useViewport';
 
 export interface SpellPopoverProps {
   open: boolean;
@@ -43,9 +40,6 @@ export function SpellPopover({
   onClose,
 }: SpellPopoverProps) {
   const { t } = useI18n();
-  const viewport = useViewport();
-  const isMobile = viewport.mode === 'phone';
-  const menuRef = useRef<HTMLDivElement | null>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   // The item the keyboard is on, by what it is rather than where: suggestions arriving above the
   // actions must not move it (`null`: the menu itself, as it opens).
@@ -59,22 +53,8 @@ export function SpellPopover({
   const keys = [...visibleSuggestions.map((_, idx) => `suggestion-${idx}`), 'add', 'ignore', 'more'];
   const activeIndex = activeKey === null ? -1 : keys.indexOf(activeKey);
 
-  useAndroidBackHandler(open && isMobile, BACK_PRIORITY.MODAL, onClose);
-
-  useFocusReturn(open, menuRef);
-
   useEffect(() => {
-    if (!open) return;
-    recordQaMenu('spell-popover');
-    setActiveKey(null);
-    // The menu takes the focus, not its first item: until the suggestions are there that would
-    // be "Add to notebook dictionary", one Enter away from keeping a typo.
-    const frame = window.requestAnimationFrame(() => {
-      const menu = menuRef.current;
-      // An arrow pressed before this frame has already put the focus on an item.
-      if (menu && !menu.contains(document.activeElement)) menu.focus();
-    });
-    return () => window.cancelAnimationFrame(frame);
+    if (open) setActiveKey(null);
   }, [open, word]);
 
   useEffect(() => {
@@ -103,29 +83,8 @@ export function SpellPopover({
     itemRefs.current[index]?.focus();
   };
 
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
-        onClose();
-      }
-    };
-    const onScroll = (event: Event) => {
-      if (menuRef.current && menuRef.current.contains(event.target as Node)) return;
-      onClose();
-    };
-    window.addEventListener('pointerdown', onPointerDown, true);
-    window.addEventListener('scroll', onScroll, true);
-    return () => {
-      window.removeEventListener('pointerdown', onPointerDown, true);
-      window.removeEventListener('scroll', onScroll, true);
-    };
-  }, [open, onClose]);
-
-  if (!open) return null;
-
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === 'Escape' || event.key === 'Tab') {
+    if (event.key === 'Tab') {
       event.preventDefault();
       event.stopPropagation();
       onClose();
@@ -152,31 +111,26 @@ export function SpellPopover({
     }
   };
 
-  const style: CSSProperties | undefined =
-    !isMobile && anchor
-      ? {
-          left: Math.max(8, Math.min(anchor.x, (typeof window !== 'undefined' ? window.innerWidth : 1200) - 270)),
-          top: Math.max(8, Math.min(anchor.y, (typeof window !== 'undefined' ? window.innerHeight : 800) - 300)),
-        }
-      : undefined;
-
   const addIdx = visibleSuggestions.length;
   const ignoreIdx = visibleSuggestions.length + 1;
   const moreIdx = visibleSuggestions.length + 2;
 
-  const content = (
-    <div
-      tabIndex={-1}
-      ref={menuRef}
-      className={isMobile ? 'eo-sheet spell-popover' : 'eo-popover spell-popover'}
+  return (
+    <Popover
+      open={open}
+      onClose={onClose}
+      anchor={anchor}
       role="menu"
       aria-label={t('spellPopoverAria', { word })}
-      data-testid="spell-popover"
-      style={style}
+      // The menu takes the focus, not its first item: until the suggestions are there that would
+      // be "Add to notebook dictionary", one Enter away from keeping a typo.
+      initialFocus="surface"
+      className="spell-popover"
+      testId="spell-popover"
+      qaName="spell-popover"
+      estimatedSize={{ width: 262, height: 300 }}
       onKeyDown={handleKeyDown}
     >
-      {isMobile ? <div className="eo-sheet__grabber" aria-hidden="true" /> : null}
-
       <div className="spell-popover__word" data-testid="spell-word">
         {word}
       </div>
@@ -289,22 +243,6 @@ export function SpellPopover({
           <span className="eo-menu__text">{t('spellMoreBlockActions')}</span>
         </button>
       </div>
-    </div>
+    </Popover>
   );
-
-  if (isMobile) {
-    return (
-      <div
-        role="presentation"
-        className="eo-sheet-backdrop"
-        onClick={(e) => {
-          if (e.target === e.currentTarget) onClose();
-        }}
-      >
-        {content}
-      </div>
-    );
-  }
-
-  return content;
 }

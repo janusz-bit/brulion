@@ -1318,7 +1318,7 @@ impl TaskReconciler {
                 if r.target != 0
                     && let Some(i) = doc.index_of_uid(r.target)
                 {
-                    doc.remove(i, false);
+                    doc.remove_lifting_children(i);
                 }
             }
             let text = doc.text();

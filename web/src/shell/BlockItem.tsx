@@ -51,6 +51,7 @@ import type {
 } from '@/rpc';
 import { diagLogEvent } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { focusIfAllowed } from './focusGuard';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import type { DateChipKind } from './DateChipMenu';
 import {
@@ -70,7 +71,11 @@ import { resolvePageByWikilink } from './fuzzy';
 import { InlineMarkdown, type SpellWordTrigger } from './InlineMarkdown';
 import {
   isPlainPasteKey,
+  MAX_PASTE_HTML_BYTES,
   needsBlockPaste,
+  readPlainBlockPaste,
+  plainBlockMarkdown,
+  isTooLargePlainBlockPaste,
   PlainPasteArm,
   plainEdges,
   readHtmlPaste,
@@ -361,6 +366,8 @@ export interface BlockItemProps {
     from: number,
     to: number,
     markdown: string,
+    /** The clipboard's own text, not converted HTML (`pasteMarkdown`'s `plain`). */
+    plain?: boolean,
   ) => Promise<string | null>;
   onEncryptSelection?: (text: string) => void;
   /** "Comment on selection": the selected text and the block (its editor id) it was selected in. */
@@ -871,6 +878,9 @@ export function BlockItem({
   const editorWrapRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const skipBlurCommitRef = useRef(false);
+  /** A block paste is on its way to the shell: the field is read-only until the answer. */
+  const pastingRef = useRef(false);
+  const [pasting, setPasting] = useState(false);
   const pendingProgrammaticSelectionRef = useRef<{
     expectedDraft: string;
     start: number;
@@ -928,6 +938,8 @@ export function BlockItem({
   onDraftBaseRef.current = onDraftBase;
   const onDraftOrphanedRef = useRef(onDraftOrphaned);
   onDraftOrphanedRef.current = onDraftOrphaned;
+  const onBlurBlockRef = useRef(onBlurBlock);
+  onBlurBlockRef.current = onBlurBlock;
   const onLiveDraftChangeRef = useRef(onLiveDraftChange);
   onLiveDraftChangeRef.current = onLiveDraftChange;
 
@@ -986,15 +998,21 @@ export function BlockItem({
     }
   }, [block.id, draft, isFocused, splitCapture]);
 
-  /** Hands `text` to the shell as the block's own; after a save that failed it is a draft again. */
+  /**
+   * Hands `text` to the shell as the block's own; after a save that failed it is a draft again.
+   * Most callers do not wait for the answer: the outliner tells the user, the log keeps the reason.
+   */
   const saveDraft = (text: string): Promise<void> | undefined => {
     const commit = onCommitTextRef.current;
     if (!commit) return undefined;
     lastCommittedRef.current = text;
-    return new Promise<void>((resolve) => resolve(commit(block.id, text))).catch((err: unknown) => {
+    const saved = new Promise<void>((resolve) => resolve(commit(block.id, text)));
+    saved.catch((err: unknown) => {
       if (lastCommittedRef.current === text) lastCommittedRef.current = null;
-      throw err;
+      const reason = err instanceof Error ? err.message : String(err);
+      void diagLogEvent('app', 'warning', `a typed block could not be saved yet: ${reason}`);
     });
+    return saved;
   };
 
   // Flush dirty drafts synchronously when Tauri requests a clean shutdown.
@@ -1006,15 +1024,12 @@ export function BlockItem({
       const typed = splitCompBaseRef.current ?? draftRef.current;
       // (A draft equal to its base holds nothing typed.)
       if (typed !== baseRef.current && saving?.text !== typed) {
-        const done = saveDraft(typed)?.finally(() => {
-          if (saving?.done === done) saving = null;
-        });
+        const done = saveDraft(typed);
         if (!done) return;
-        // Not everyone who asks waits for the answer (`ErrorBoundary`). The text stays a draft.
-        done.catch((err: unknown) => {
-          const reason = err instanceof Error ? err.message : String(err);
-          void diagLogEvent('app', 'warning', `a typed block could not be saved yet: ${reason}`);
-        });
+        const settled = () => {
+          if (saving?.done === done) saving = null;
+        };
+        done.then(settled, settled);
         saving = { text: typed, done };
       }
       if (!saving) return;
@@ -1105,8 +1120,12 @@ export function BlockItem({
     }
     const el = textareaRef.current;
     if (!el) return;
-    if (document.activeElement !== el) {
-      el.focus();
+    // The answer that chose this block may come after the lock, a window or another field took
+    // the keyboard: they keep it, and the block is not the one edited any more.
+    if (document.activeElement !== el && !focusIfAllowed(el)) {
+      onConsumePendingCaret?.();
+      onBlurBlockRef.current?.(block.id);
+      return;
     }
     // A caret the outliner asks for (keys, a split, a merge) comes before the click's.
     const clickCaret = clickCaretRef.current;
@@ -1629,6 +1648,15 @@ export function BlockItem({
       .then((raw) => {
         if (textareaRef.current !== el || !raw) return;
         const text = raw.replace(/\r\n?/g, '\n');
+        // The same rules as a paste event's: a list is blocks, never "- - a" in one block.
+        const blocks = canPlacePlainBlocks() ? plainBlockMarkdown(text) : null;
+        if (blocks !== null) {
+          placePlainBlocks(el, blocks);
+          return;
+        }
+        if (text.length > MAX_PASTE_HTML_BYTES && needsBlockPaste(text)) {
+          pushToast({ id: 'paste-html-tooLarge', message: t('pasteHtmlTooLarge'), tone: 'warning' });
+        }
         const current = el.value;
         const start = el.selectionStart ?? current.length;
         const end = Math.max(start, el.selectionEnd ?? start);
@@ -1720,23 +1748,93 @@ export function BlockItem({
     const current = el ? el.value : null;
     const located = current !== null ? editLog.locate(mark, span, current) : null;
     editLog.close(mark);
-    if (!el || current === null || !located || !onPasteMarkdown || composingRef.current) return;
+    if (!el || current === null || !located || composingRef.current) return;
     const rest = `${current.slice(0, located.from)}${current.slice(located.to)}`;
-    // The block is saved with the paste by the outliner: a blur meanwhile saves nothing over it.
+    void pasteBlocks(rest, located.from, markdown);
+  };
+
+  /**
+   * Pastes `markdown` into the block with the outliner's block rules, at `at` of `rest` (the
+   * draft without what the paste replaces). The block is saved with the paste, in one step: a
+   * blur meanwhile saves nothing over it. Until the answer is there (some milliseconds) the field
+   * is read-only and takes no keys: a key typed then is lost, never put where the answer will
+   * write. Resolves to whether the paste was saved.
+   */
+  const pasteBlocks = async (
+    rest: string,
+    at: number,
+    markdown: string,
+    plain = false,
+  ): Promise<boolean> => {
+    if (!onPasteMarkdown || pastingRef.current) return false;
     skipBlurCommitRef.current = true;
-    void onPasteMarkdown(block.id, rest, located.from, located.from, markdown)
-      .then((saved) => {
-        if (saved === null) return;
-        baseRef.current = saved;
-        lastCommittedRef.current = saved;
-        onDraftBaseRef.current?.(block.id, saved);
-        flushSync(() => {
-          setDraft(saved);
-        });
-      })
-      .finally(() => {
-        skipBlurCommitRef.current = false;
+    pastingRef.current = true;
+    setPasting(true);
+    try {
+      const saved = await onPasteMarkdown(block.id, rest, at, at, markdown, plain);
+      if (saved === null) return false;
+      baseRef.current = saved;
+      lastCommittedRef.current = saved;
+      onDraftBaseRef.current?.(block.id, saved);
+      flushSync(() => {
+        setDraft(saved);
       });
+      return true;
+    } finally {
+      // Writable again in every case, errors included.
+      skipBlurCommitRef.current = false;
+      pastingRef.current = false;
+      setPasting(false);
+    }
+  };
+
+  /**
+   * A paste of plain text only (`readPlainBlockPaste`: a list, several lines, a line that starts
+   * a block) goes through the same block rules as converted HTML, so that a Markdown list lands
+   * as list items and not as "- - a" inside one. Not into a code, HTML or table block (their
+   * text is source), while a split is pending, during an IME composition or in Vim's normal
+   * mode: the browser's own paste goes on there. When the editor cannot place it, the text goes
+   * in as the browser would have put it. Returns whether the paste was taken.
+   */
+  const canPlacePlainBlocks = () =>
+    Boolean(onPasteMarkdown) &&
+    block.kind !== 'code' &&
+    block.kind !== 'html' &&
+    block.kind !== 'table' &&
+    !splitCapture?.isCapturing(block.id) &&
+    !composingRef.current &&
+    !pastingRef.current &&
+    !(vimModeEnabled && vimMode === 'normal');
+
+  /** Puts `markdown` (plain text with block structure) over the selection of `el` by the block rules. */
+  const placePlainBlocks = (el: HTMLTextAreaElement, markdown: string) => {
+    const current = el.value;
+    const start = el.selectionStart ?? current.length;
+    const end = Math.max(start, el.selectionEnd ?? start);
+    const rest = `${current.slice(0, start)}${current.slice(end)}`;
+    void pasteBlocks(rest, start, markdown, true).then((saved) => {
+      if (saved) return;
+      const caretAfter = start + markdown.length;
+      commitProgrammaticDraft(`${rest.slice(0, start)}${markdown}${rest.slice(start)}`, caretAfter, caretAfter, {
+        focus: true,
+        edit: { start, removed: end - start, inserted: markdown.length },
+      });
+    });
+  };
+
+  const pastePlainBlocks = (event: ClipboardEvent<HTMLTextAreaElement>, plain: boolean): boolean => {
+    if (!canPlacePlainBlocks()) return false;
+    const markdown = readPlainBlockPaste(event.clipboardData, plain);
+    if (markdown === null) {
+      if (isTooLargePlainBlockPaste(event.clipboardData, plain)) {
+        pushToast({ id: 'paste-html-tooLarge', message: t('pasteHtmlTooLarge'), tone: 'warning' });
+      }
+      return false;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    placePlainBlocks(event.currentTarget, markdown);
+    return true;
   };
 
   const handleCompositionStart = () => {
@@ -1791,6 +1889,11 @@ export function BlockItem({
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    // A block paste is on its way: no key acts on the text the answer is about to replace.
+    if (pastingRef.current) {
+      event.preventDefault();
+      return;
+    }
     // Escape dismisses open slash sub-pickers and autocomplete popovers even if an Android IME
     // (Gboard) still reports `isComposing` on the word before the trigger.
     if (event.key === 'Escape' && slashSubPicker !== null) {
@@ -2011,10 +2114,7 @@ export function BlockItem({
             }
             requestAnimationFrame(() => {
               const el = textareaRef.current;
-              if (el) {
-                el.focus();
-                el.setSelectionRange(nextOffset, nextOffset);
-              }
+              if (el && focusIfAllowed(el)) el.setSelectionRange(nextOffset, nextOffset);
             });
           });
           return;
@@ -2316,9 +2416,7 @@ export function BlockItem({
     const el = textareaRef.current;
     if (!el || el.value !== pending.expectedDraft) return;
     pendingProgrammaticSelectionRef.current = null;
-    if (pending.focus && document.activeElement !== el) {
-      el.focus();
-    }
+    if (pending.focus && document.activeElement !== el && !focusIfAllowed(el)) return;
     el.setSelectionRange(pending.start, pending.end);
     setCaret(pending.start);
     onCaretPositionChangeRef.current?.(block.id, pending.start);
@@ -2761,10 +2859,16 @@ export function BlockItem({
                 }
                 data-block-input={block.id}
                 placeholder={t('emptyBlockPlaceholder')}
+                readOnly={pasting}
+                aria-busy={pasting || undefined}
                 value={draft}
                 onChange={(e) => handleDraftChange(e.target.value, e.target)}
                 onPaste={(e: ClipboardEvent<HTMLTextAreaElement>) => {
                   if (!editable) return;
+                  if (pastingRef.current) {
+                    e.preventDefault();
+                    return;
+                  }
                   // Ctrl/Cmd+Shift+V: plain text, as the engine pastes it.
                   const plain = plainPasteArm.consume();
                   const imageFiles = onPasteImageFiles
@@ -2778,6 +2882,7 @@ export function BlockItem({
                     onPasteImageFiles(block.id, imageFiles, start, end, draft);
                     return;
                   }
+                  if (pastePlainBlocks(e, plain)) return;
                   if (!plain) pasteRichText(e);
                 }}
                 onCompositionStart={handleCompositionStart}
@@ -2801,11 +2906,11 @@ export function BlockItem({
                     onOpenDatePicker={() => setSlashSubPicker('date')}
                     onCloseDatePicker={() => {
                       setSlashSubPicker(null);
-                      requestAnimationFrame(() => textareaRef.current?.focus());
+                      requestAnimationFrame(() => focusIfAllowed(textareaRef.current));
                     }}
                     onCloseSubPicker={() => {
                       setSlashSubPicker(null);
-                      requestAnimationFrame(() => textareaRef.current?.focus());
+                      requestAnimationFrame(() => focusIfAllowed(textareaRef.current));
                     }}
                     onInsertDateToken={insertDateTokenFromSlash}
                     onInsertEmbedMarkdown={insertEmbedMarkdownFromSlash}

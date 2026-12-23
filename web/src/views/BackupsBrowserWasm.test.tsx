@@ -226,8 +226,44 @@ describe('Browser WASM backups: Download ZIP and browser snapshot JSON', () => {
     });
     expect(bridge.importSnapshot).toHaveBeenLastCalledWith(before);
     expect(snapshot).toBe(before);
-    expect(bootstrap).not.toHaveBeenCalled();
+    // The page starts anew with what was put back: with a PIN that is locked.
+    expect(bootstrap).toHaveBeenCalledTimes(1);
     expect(window.localStorage.getItem('brulion:wasm:snapshot:v1')).toBeNull();
+  });
+
+  it('leaves the open notebook alone when the shell refused the file before it changed anything', async () => {
+    installBridge({ ...bridge, persistenceRevision: () => 7 });
+    await openSettingsBackups();
+    const bootstrap = vi.fn(async () => {});
+    act(() => useAppStore.setState({ bootstrap }));
+
+    pickFile(JSON.stringify({ version: 999 }));
+
+    await waitFor(() => {
+      expect(toastMessages().some((m) => m.includes('snapshot has no files'))).toBe(true);
+    });
+    // Put in place again it would be locked, under a page that shows it as open.
+    expect(bridge.importSnapshot).toHaveBeenCalledTimes(1);
+    expect(bootstrap).not.toHaveBeenCalled();
+  });
+
+  it('starts anew with the imported notebook also when it cannot be saved', async () => {
+    installBridge(bridge);
+    await openSettingsBackups();
+    const bootstrap = vi.fn(async () => {});
+    act(() => useAppStore.setState({ bootstrap }));
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Brak miejsca', 'QuotaExceededError');
+    });
+    const imported = JSON.stringify({ version: 1, files: { 'Gęś.md': '# Gęś' } });
+
+    pickFile(imported);
+
+    await waitFor(() => {
+      expect(toastMessages().some((m) => m.includes('Brak miejsca'))).toBe(true);
+    });
+    expect(snapshot).toBe(imported);
+    expect(bootstrap).toHaveBeenCalledTimes(1);
   });
 
   describe('notebooks set aside by "Start fresh"', () => {
@@ -422,7 +458,8 @@ describe('Browser WASM backups: Download ZIP and browser snapshot JSON', () => {
     });
 
     it('keeps the current notebook when the shell rejects the copy', async () => {
-      installBridge(bridge);
+      // The shell refuses another version before it changes anything.
+      installBridge({ ...bridge, persistenceRevision: () => 3 });
       seed();
       render(<BackupsView initialTab="backups" />);
       const bootstrap = vi.fn(async () => {});
@@ -435,8 +472,8 @@ describe('Browser WASM backups: Download ZIP and browser snapshot JSON', () => {
       await waitFor(() => {
         expect(toastMessages().some((m) => m.includes('snapshot has no files'))).toBe(true);
       });
+      expect(bridge.importSnapshot).toHaveBeenCalledTimes(1);
       expect(bridge.importSnapshot).toHaveBeenCalledWith(older);
-      expect(bridge.importSnapshot).toHaveBeenLastCalledWith(before);
       expect(snapshot).toBe(before);
       expect(bootstrap).not.toHaveBeenCalled();
       expect(window.localStorage.getItem(ACTIVE_KEY)).toBeNull();

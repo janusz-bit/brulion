@@ -694,7 +694,7 @@ fn slice_indent(raw: &str, n: usize) -> &str {
 }
 
 /// The block scalar header `^([|>])([+-]?)(\d?)([+-]?)[ \t]*(?:#.*)?$`: the chomping indicator.
-fn block_scalar_header(rest: &str) -> Option<&str> {
+pub(crate) fn block_scalar_header(rest: &str) -> Option<&str> {
     let b = rest.as_bytes();
     let at = |i: usize| b.get(i).copied().unwrap_or(0);
     if !matches!(at(0), b'|' | b'>') {

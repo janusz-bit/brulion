@@ -27,6 +27,7 @@ import type {
   DiffLineDto,
   DrawingSceneDto,
   DrawingSummaryDto,
+  BlockPaste,
   EditorBlock,
   ExtensionSummary,
   FlashcardItem,
@@ -62,6 +63,7 @@ import type {
   QrPartDto,
   RecentVault,
   ReplaceFileMatch,
+  ReplacePageRef,
   RichBaseBlock,
   RichCalcBlock,
   RichCalcLine,
@@ -1084,6 +1086,15 @@ function computeMockRichBlocks(
   };
 }
 
+/** Another text, another hash: what `replace.apply` compares a page with. */
+function mockContentHash(content: string): string {
+  let hash = 0;
+  for (let i = 0; i < content.length; i += 1) {
+    hash = (hash * 31 + content.charCodeAt(i)) >>> 0;
+  }
+  return `${content.length}-${hash.toString(16)}`;
+}
+
 function compileReplaceRegex(
   find: string,
   caseSensitive: boolean,
@@ -1419,6 +1430,21 @@ const JOURNAL_TAB_TITLE: Record<UiLanguage, string> = {
   de: 'Tagebuch',
 };
 
+/**
+ * What a locked shell answers (`is_rpc_allowed_while_locked` in the shell's `shell.rs`), besides
+ * `widgets.snapshot` when its locked form is asked for.
+ */
+const ANSWERED_WHILE_LOCKED: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>([
+  'lock.status',
+  'lock.unlock',
+  'lock.lock',
+  'lock.activity',
+  'app.bootstrap',
+  'theme.getCssVariables',
+  'settings.get',
+  'vault.status',
+]);
+
 export function createMockTransport(options: MockTransportOptions = {}): RpcTransport {
   const listeners = new Set<(event: ShellEvent) => void>();
 
@@ -1740,6 +1766,8 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
   }
   const undoStacks = new Map<string, UndoSnapshot[]>();
   const redoStacks = new Map<string, UndoSnapshot[]>();
+
+  let replaceUndo: { token: string; pages: { before: PageDetail; after: string }[] } | null = null;
 
   const pushUndoSnapshot = (page: PageDetail) => {
     const stack = undoStacks.get(page.id) ?? [];
@@ -2412,9 +2440,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       enabled: true,
       builtIn: true,
       trusted: true,
+      // As the plugins register them (rust/crates/brulion-wasm-plugins/builtin/commands.json).
       commands: [
-        { id: 'log-workout', title: 'Dodaj dzisiejszy trening' },
-        { id: 'weekly-summary', title: 'Podsumowanie tygodnia' },
+        { id: 'start', title: 'Siłownia: zacznij trening' },
+        { id: 'from-catalog', title: 'Siłownia: ćwiczenie z katalogu' },
+        { id: 'weight', title: 'Siłownia: zapisz masę ciała' },
       ],
     },
     {
@@ -2425,8 +2455,8 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       builtIn: true,
       trusted: true,
       commands: [
-        { id: 'check-today', title: 'Odhacz nawyki na dziś' },
-        { id: 'streak-report', title: 'Raport ciągłości' },
+        { id: 'tick', title: 'Nawyki: odhacz nawyk' },
+        { id: 'add', title: 'Nawyki: dodaj nawyk' },
       ],
     },
     {
@@ -2436,10 +2466,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       enabled: true,
       builtIn: true,
       trusted: true,
-      commands: [
-        { id: 'start-review', title: 'Rozpocznij powtórkę (12 kart)' },
-        { id: 'scan-cards', title: 'Przeskanuj notatki' },
-      ],
+      commands: [],
     },
     {
       id: 'ext-assistant',
@@ -2448,10 +2475,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       enabled: true,
       builtIn: true,
       trusted: true,
-      commands: [
-        { id: 'daily-brief', title: 'Wygeneruj skrót dnia' },
-        { id: 'extract-tasks', title: 'Wyciągnij zadania ze strony' },
-      ],
+      commands: [],
     },
     {
       id: 'ext-notebook-scripts',
@@ -2949,7 +2973,10 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     ],
   };
   let savedTaskQueries: SavedTaskQuery[] = [];
-  let gymUnitState: GymUnit = 'kg';
+  // The gym's unit and rest time: the extension's settings, as in the shell.
+  const mockGymUnit = (): GymUnit =>
+    mockExtSettings.get('silownia')?.unit === 'lb' ? 'lb' : 'kg';
+  const mockGymRest = (): number => Number(mockExtSettings.get('silownia')?.rest ?? 120);
   const mockGymCatalog: GymCatalogExerciseDto[] = [
     {
       id: 'back-squat',
@@ -3065,12 +3092,13 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     },
   ];
 
-  const buildMockGymSummary = (unit: GymUnit = gymUnitState): GymSummaryResult => {
+  const buildMockGymSummary = (unit: GymUnit = mockGymUnit()): GymSummaryResult => {
     const todayIso = '2026-12-07';
     const todayWorkouts = mockGymWorkouts.filter((w) => w.date === todayIso);
     return {
       today: todayIso,
       unit,
+      restSeconds: mockGymRest(),
       todayWorkouts: todayWorkouts.map((w) => ({
         ...w,
         exercises: w.exercises.map((e) => ({ ...e, sets: [...e.sets], muscles: [...e.muscles] })),
@@ -4536,6 +4564,14 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     // that method's generated result type, then handed back as the generic `RpcResult<M>`.
     const reply = <K extends RpcMethodName>(value: RpcResult<K>): RpcResult<M> =>
       value as unknown as RpcResult<M>;
+    const lockedWidgets =
+      method === 'widgets.snapshot' && (params as RpcParams<'widgets.snapshot'>).locked === true;
+    if (isLocked && !lockedWidgets && !ANSWERED_WHILE_LOCKED.has(method)) {
+      throw new RpcCallError(
+        'Application is locked. Unlock before accessing vault data or changing settings.',
+        'locked',
+      );
+    }
     switch (method) {
       case 'app.bootstrap': {
         const result: RpcResult<'app.bootstrap'> = {
@@ -4738,6 +4774,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       }
 
       case 'vault.open': {
+        replaceUndo = null;
         const p = params as RpcParams<'vault.open'>;
         if (isDocsVault && savedUserPages) {
           pages.clear();
@@ -4779,6 +4816,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       }
 
       case 'vault.create': {
+        replaceUndo = null;
         const p = params as RpcParams<'vault.create'>;
         if (isDocsVault && savedUserPages) {
           pages.clear();
@@ -4817,6 +4855,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       }
 
       case 'vault.close': {
+        replaceUndo = null;
         vaultOpen = false;
         emit({ type: 'vault.changed', vaultPath, reason: 'closed' });
         return reply<'vault.close'>({ closed: true });
@@ -4871,6 +4910,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       }
 
       case 'vault.openDocs': {
+        replaceUndo = null;
         const p = (params ?? {}) as RpcParams<'vault.openDocs'>;
         if (p.toggle && isDocsVault) {
           if (savedUserPages) {
@@ -5347,7 +5387,9 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       case 'page.outline': {
         const p = params as RpcParams<'page.outline'>;
         const page = getPageOrUnwrittenDay(p.pageId);
-        return reply<'page.outline'>({ items: extractHeadings(page) });
+        // As the shell: a locked note has no headings to show.
+        const locked = encryptedNotes.has(page.id) && !unlockedNotes.has(page.id);
+        return reply<'page.outline'>({ items: locked ? [] : extractHeadings(page) });
       }
 
       case 'page.richBlocks': {
@@ -5376,6 +5418,9 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const existingIdx = page.properties.findIndex(
           (prop) => normalizeForMatch(prop.key) === normalizeForMatch(key),
         );
+        if (p.onlyNew && existingIdx >= 0) {
+          throw new RpcCallError(`The note already has a property '${key}'`, 'exists');
+        }
         const nextProperties = [...page.properties];
         if (existingIdx >= 0) {
           nextProperties[existingIdx] = { key: nextProperties[existingIdx]!.key, value };
@@ -5468,6 +5513,73 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           const isUndoable = cmd.type !== 'toggleBlockFold' && cmd.type !== 'setMode';
           let mutated = false;
 
+          // Mock only: the common shapes of Rust's `PasteMarkdown` (`editor.rs`). Lines of the
+          // Markdown are blocks ("- " / "  - " list markers dropped, relative depth kept); one
+          // line goes in as text (behind other text a plain paste keeps its dash); the first
+          // joins the text before the caret, the text after it goes to the end of the last.
+          const pasteIntoBlock = (
+            idx: number,
+            textNow: string,
+            fromAt: number,
+            toAt: number,
+            markdown: string,
+            plain: boolean,
+          ) => {
+            const anchor = blocks[idx]!;
+            const from = Math.max(0, Math.min(textNow.length, fromAt));
+            const to = Math.max(from, Math.min(textNow.length, toAt));
+            const marker = /^(\s*)(?:[-*+]|\d{1,9}[.)])\s+(.*)$/;
+            // As the shell reads it: blank lines part paragraphs; lines with list markers are
+            // items; lines with none, with no blank line between them, are one text block.
+            const items: Array<{ depth: number; text: string; marked: boolean }> = [];
+            for (const chunk of markdown.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split(/\n[ \t]*\n/)) {
+              const lines = chunk.split('\n').filter((line) => line.trim().length > 0);
+              if (lines.length === 0) continue;
+              if (!lines.some((line) => marker.test(line))) {
+                items.push({ depth: 0, text: lines.join('\n'), marked: false });
+                continue;
+              }
+              for (const line of lines) {
+                const m = marker.exec(line);
+                items.push(
+                  m
+                    ? { depth: Math.floor(m[1]!.replace(/\t/g, '  ').length / 2), text: m[2]!, marked: true }
+                    : { depth: 0, text: line, marked: false },
+                );
+              }
+            }
+            const before = textNow.slice(0, from);
+            const after = textNow.slice(to);
+            if (items.length <= 1) {
+              const one = items[0];
+              const inserted = one ? (plain && one.marked && from > 0 ? markdown : one.text) : '';
+              blocks[idx] = { ...anchor, text: `${before}${inserted}${after}` };
+              pasteFocus = { blockId: anchor.id, offset: before.length + inserted.length };
+            } else {
+              blocks[idx] = { ...anchor, text: `${before}${items[0]!.text}` };
+              let at = idx;
+              for (const item of items.slice(1)) {
+                at += 1;
+                blocks.splice(at, 0, {
+                  id: nextId('blk'),
+                  indent: Math.min(6, anchor.indent + item.depth - items[0]!.depth),
+                  text: item.text,
+                  isTask: false,
+                  done: false,
+                });
+              }
+              const last = blocks[at]!;
+              pasteFocus = { blockId: last.id, offset: last.text.length };
+              blocks[at] = { ...last, text: `${last.text}${after}` };
+            }
+          };
+
+          const focusNewBlock = (idx: number, paste?: BlockPaste) => {
+            const { id, text: own } = blocks[idx]!;
+            pasteFocus = { blockId: id, offset: own.length };
+            if (paste) pasteIntoBlock(idx, own, paste.at, paste.at, paste.markdown, paste.plain === true);
+          };
+
           switch (cmd.type) {
             case 'appendBlock': {
               // As the shell: an empty text appends an empty block (a rich-text paste into the
@@ -5483,6 +5595,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
                   done: false,
                   ticks: [{ kind: 'edit', label: 'edytujesz', description: 'Editing this block' }],
                 });
+                focusNewBlock(blocks.length - 1, cmd.paste);
                 mutated = true;
               }
               break;
@@ -5529,6 +5642,22 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
                 isTask: cmd.isTask ?? false,
                 done: false,
               });
+              focusNewBlock(insertAt, cmd.paste);
+              mutated = true;
+              break;
+            }
+            case 'insertBlockBefore': {
+              const idx = blocks.findIndex((b) => b.id === cmd.beforeBlockId);
+              if (idx < 0) throw new Error(`Block not found: ${cmd.beforeBlockId}`);
+              pushUndoSnapshot(page);
+              blocks.splice(idx, 0, {
+                id: nextId('blk'),
+                indent: Math.max(0, Math.min(6, cmd.indent ?? blocks[idx]!.indent)),
+                text: cmd.text ?? '',
+                isTask: cmd.isTask ?? false,
+                done: false,
+              });
+              focusNewBlock(idx);
               mutated = true;
               break;
             }
@@ -5852,49 +5981,10 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               break;
             }
             case 'pasteMarkdown': {
-              // Mock only: the common shapes of Rust's `PasteMarkdown` (`editor.rs`). Lines of
-              // the Markdown are blocks ("- " / "  - " list markers dropped, relative depth
-              // kept); one line goes in as text; the first joins the text before the caret, the
-              // text after it goes to the end of the last.
               const idx = blocks.findIndex((b) => b.id === cmd.blockId);
               if (idx < 0) throw new Error(`Block not found: ${cmd.blockId}`);
               pushUndoSnapshot(page);
-              const anchor = blocks[idx]!;
-              const from = Math.max(0, Math.min(cmd.text.length, cmd.from));
-              const to = Math.max(from, Math.min(cmd.text.length, cmd.to));
-              const items = cmd.markdown
-                .replace(/\r\n?/g, '\n')
-                .split('\n')
-                .filter((line) => line.trim().length > 0)
-                .map((line) => {
-                  const m = /^(\s*)(?:[-*+]|\d{1,9}[.)])\s+(.*)$/.exec(line);
-                  return m
-                    ? { depth: Math.floor(m[1]!.replace(/\t/g, '  ').length / 2), text: m[2]! }
-                    : { depth: 0, text: line };
-                });
-              const before = cmd.text.slice(0, from);
-              const after = cmd.text.slice(to);
-              if (items.length <= 1) {
-                const inserted = items[0]?.text ?? '';
-                blocks[idx] = { ...anchor, text: `${before}${inserted}${after}` };
-                pasteFocus = { blockId: anchor.id, offset: before.length + inserted.length };
-              } else {
-                blocks[idx] = { ...anchor, text: `${before}${items[0]!.text}` };
-                let at = idx;
-                for (const item of items.slice(1)) {
-                  at += 1;
-                  blocks.splice(at, 0, {
-                    id: nextId('blk'),
-                    indent: Math.min(6, anchor.indent + item.depth - items[0]!.depth),
-                    text: item.text,
-                    isTask: false,
-                    done: false,
-                  });
-                }
-                const last = blocks[at]!;
-                pasteFocus = { blockId: last.id, offset: last.text.length };
-                blocks[at] = { ...last, text: `${last.text}${after}` };
-              }
+              pasteIntoBlock(idx, cmd.text, cmd.from, cmd.to, cmd.markdown, cmd.plain === true);
               mutated = true;
               break;
             }
@@ -6058,18 +6148,44 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       case 'search.query': {
         const p = params as RpcParams<'search.query'>;
         const trimmed = p.query.trim();
-        const norm = normalizeForMatch(trimmed);
+        const rawTokens = trimmed.split(/\s+/).filter(Boolean);
+        const compiledRegexes: RegExp[] = [];
+        const plainTerms: string[] = [];
+        const compileMockRegex = (pattern: string) => {
+          try {
+            return new RegExp(pattern, p.caseSensitive ? 'u' : 'iu');
+          } catch (err) {
+            const detail = err instanceof Error ? err.message : String(err);
+            throw new RpcCallError(`Invalid regular expression: ${detail}`, 'invalid_params');
+          }
+        };
+        for (const tok of rawTokens) {
+          const body = tok.startsWith('-') && tok.length > 1 ? tok.slice(1) : tok;
+          if (body.length >= 3 && body.startsWith('/') && body.endsWith('/')) {
+            compiledRegexes.push(compileMockRegex(body.slice(1, -1)));
+          } else if (p.regex) {
+            compiledRegexes.push(compileMockRegex(body));
+          } else {
+            const folded = normalizeForMatch(tok);
+            if (folded) plainTerms.push(folded);
+          }
+        }
         const results: SearchResult[] = [];
-        const terms = norm.split(/\s+/).filter(Boolean);
+        const hasConditions = compiledRegexes.length > 0 || plainTerms.length > 0;
 
         for (const page of pages.values()) {
-          const matchingBlocks = page.blocks.filter((b) => {
-            if (terms.length === 0) return false;
-            const hay = normalizeForMatch(`${page.title} ${b.text} ${(b.tags ?? []).join(' ')}`);
-            return terms.every((term) => hay.includes(term));
-          });
-          const titleMatches =
-            terms.length > 0 && terms.every((term) => normalizeForMatch(page.title).includes(term));
+          const matchesText = (rawText: string) => {
+            if (!hasConditions) return false;
+            const hay = p.caseSensitive ? rawText : normalizeForMatch(rawText);
+            return (
+              plainTerms.every((term) => hay.includes(term)) &&
+              compiledRegexes.every((re) => re.test(rawText))
+            );
+          };
+          const matchingBlocks = page.blocks.filter((b) =>
+            matchesText(`${page.title} ${b.text} ${(b.tags ?? []).join(' ')}`),
+          );
+          const titleMatches = matchesText(page.title);
           if (titleMatches || matchingBlocks.length > 0) {
             const first = matchingBlocks[0] ?? page.blocks[0];
             results.push({
@@ -6079,7 +6195,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               folderName: page.folderName,
               kind: page.folderId === 'folder-journals' ? 'journal' : first?.isTask ? 'task' : 'page',
               snippet: first?.text || page.title,
-              matchedTerms: trimmed.split(/\s+/).filter(Boolean),
+              matchedTerms: rawTokens,
               tags: page.tags,
               extraMatches: Math.max(0, matchingBlocks.length - 1),
             });
@@ -6784,6 +6900,18 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           overlay: {
             revision: 1,
             destinations: [],
+            commands: extensions
+              .filter((ext) => !ext.builtIn && ext.enabled && ext.trusted)
+              .flatMap((ext) =>
+                ext.commands.map((c) => ({
+                  extension: ext.id,
+                  extensionTitle: ext.name,
+                  commandId: c.id,
+                  label: c.title,
+                })),
+              ),
+            live: [],
+            replaced: [],
             contributions: [],
             themeVars: {},
             inputRules: [],
@@ -7240,6 +7368,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               pageId: page.id,
               pageTitle: page.title,
               count: pageMatches,
+              hash: mockContentHash(page.content),
               samples,
             });
           }
@@ -7252,8 +7381,16 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const p = params as RpcParams<'replace.apply'>;
         const re = compileReplaceRegex(p.find, Boolean(p.caseSensitive), Boolean(p.regex));
         if (!re) {
-          return reply<'replace.apply'>({ replacedCount: 0, modifiedPages: 0 });
+          return reply<'replace.apply'>({
+            replacedCount: 0,
+            modifiedPages: 0,
+            changed: [],
+            failed: [],
+            undoToken: null,
+          });
         }
+        const changed: ReplacePageRef[] = [];
+        const replaced: NonNullable<typeof replaceUndo>['pages'] = [];
         const allowedIds = p.pageIds !== undefined ? new Set(p.pageIds) : null;
         let replacedCount = 0;
         let modifiedPages = 0;
@@ -7273,6 +7410,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             };
           });
 
+          const expected = p.expectedHashes?.[page.id];
+          if (expected !== undefined && expected !== mockContentHash(page.content)) {
+            changed.push({ pageId: page.id, pageTitle: page.title });
+            continue;
+          }
           if (pageHits > 0) {
             pushUndoSnapshot(page);
             const normalized = recomputeBlockMeta(nextBlocks);
@@ -7283,6 +7425,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               updatedAt: 'teraz',
             };
             pages.set(page.id, updated);
+            replaced.push({ before: page, after: updated.content });
             replacedCount += pageHits;
             modifiedPages += 1;
           }
@@ -7292,7 +7435,38 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
         }
 
-        return reply<'replace.apply'>({ replacedCount, modifiedPages });
+        if (replaced.length > 0) {
+          replaceUndo = { token: nextId('replace'), pages: replaced };
+        }
+        return reply<'replace.apply'>({
+          replacedCount,
+          modifiedPages,
+          changed,
+          failed: [],
+          undoToken: replaced.length > 0 ? (replaceUndo?.token ?? null) : null,
+        });
+      }
+
+      case 'replace.undo': {
+        const p = params as RpcParams<'replace.undo'>;
+        if (!replaceUndo || replaceUndo.token !== p.token) {
+          throw new RpcCallError('This replace can no longer be undone', 'not_found');
+        }
+        const left: ReplacePageRef[] = [];
+        let restoredPages = 0;
+        for (const { before, after } of replaceUndo.pages) {
+          if (pages.get(before.id)?.content === after) {
+            pages.set(before.id, before);
+            restoredPages += 1;
+          } else {
+            left.push({ pageId: before.id, pageTitle: before.title });
+          }
+        }
+        replaceUndo = null;
+        if (restoredPages > 0) {
+          emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        }
+        return reply<'replace.undo'>({ restoredPages, changed: left, failed: [] });
       }
 
       case 'attachments.list': {
@@ -7326,6 +7500,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       }
 
       case 'lock.lock': {
+        replaceUndo = null;
         isLocked = true;
         clearMockSessionSecrets();
         return reply<'lock.lock'>({ locked: true });
@@ -9413,14 +9588,13 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
       case 'gym.summary': {
         const p = params as RpcParams<'gym.summary'>;
-        if (p.unit) gymUnitState = p.unit;
-        return reply<'gym.summary'>(buildMockGymSummary(gymUnitState));
+        return reply<'gym.summary'>(buildMockGymSummary(p.unit ?? mockGymUnit()));
       }
 
       case 'gym.logSet': {
         const p = params as RpcParams<'gym.logSet'>;
         const todayIso = p.date ?? '2026-12-07';
-        const unit = p.unit ?? gymUnitState;
+        const unit = p.unit ?? mockGymUnit();
         const setsN = p.setsCount ?? 1;
         const newSets = Array.from({ length: setsN }, () => ({
           weight: p.weight,
@@ -9434,7 +9608,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             date: todayIso,
             pageId: `journal-${todayIso}`,
             title: p.workoutTitle ?? 'Trening',
-            restSeconds: 120,
+            restSeconds: mockGymRest(),
             exercises: [],
             totalSets: 0,
             totalVolume: 0,
@@ -9496,7 +9670,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             pageId: `journal-${todayIso}`,
             line: idx + 3,
             done: false,
-            rawSummary: `${ex.suggestedWeight ?? 60} ${gymUnitState} ${ex.targetSets}×${ex.targetReps}`,
+            rawSummary: `${ex.suggestedWeight ?? 60} ${mockGymUnit()} ${ex.targetSets}×${ex.targetReps}`,
             sets: Array.from({ length: ex.targetSets }, () => ({
               weight: ex.suggestedWeight ?? 60,
               reps: ex.targetReps,
@@ -9518,7 +9692,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         return reply<'gym.startPlan'>({
           ok: true,
           pageId: workout.pageId,
-          summary: buildMockGymSummary(p.unit ?? gymUnitState),
+          summary: buildMockGymSummary(p.unit ?? mockGymUnit()),
         });
       }
 
@@ -9535,7 +9709,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         return reply<'gym.toggleExercise'>({
           ok: true,
           pageId: p.pageId,
-          summary: buildMockGymSummary(gymUnitState),
+          summary: buildMockGymSummary(),
         });
       }
 
@@ -9558,7 +9732,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         return reply<'gym.logWeight'>({
           ok: true,
           pageId: entry.pageId,
-          summary: buildMockGymSummary(p.unit ?? gymUnitState),
+          summary: buildMockGymSummary(p.unit ?? mockGymUnit()),
         });
       }
 
@@ -10273,6 +10447,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         }
         const op = p.op;
         if (op.type === 'setCell') {
+          // (Tables of the mock change by its own calls only: `op.base` is never out of date.)
           if (op.row < 0) header[op.col] = op.value;
           else if (rows[op.row]) rows[op.row]![op.col] = op.value;
         } else if (op.type === 'addRow') {
@@ -10595,7 +10770,12 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             }
           });
         }
-        return reply<'tags.blocks'>({ items: items.slice(0, p.limit ?? 50) });
+        const offset = Math.max(0, p.offset ?? 0);
+        const limit = p.limit ?? 50;
+        return reply<'tags.blocks'>({
+          items: items.slice(offset, offset + limit),
+          total: items.length,
+        });
       }
 
       case 'search.savedList': {
@@ -11192,10 +11372,14 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           });
         }
         mockExtApprovals.set(p.id, { hash: liveHash, source: src });
+        extensions = extensions.map((e) =>
+          e.id === p.id ? { ...e, trusted: true, enabled: p.enable ? true : e.enabled } : e,
+        );
+        emit({ type: 'extensions.changed', revision: Date.now() });
         return reply<'extensions.approveVersion'>({
           outcome: 'ok',
           hash: liveHash,
-          state: 'running',
+          state: p.enable ? 'on' : 'approved',
           message: `Approved ${ext?.name ?? p.id}`,
         });
       }

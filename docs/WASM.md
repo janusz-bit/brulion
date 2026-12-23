@@ -1,7 +1,7 @@
 # Brulion Browser WebAssembly Shell (`src-wasm/`)
 
 `src-wasm/` builds the standalone **`brulion-wasm`** crate (`cdylib` + `rlib`), wrapping Brulion's
-shared pure-Rust `brulion-app-shell` crate (all **228 typed JSON-RPC methods** and **9 `ShellEvent`
+shared pure-Rust `brulion-app-shell` crate (all **229 typed JSON-RPC methods** and **9 `ShellEvent`
 variants**, identical to `src-tauri/` and `web/src/rpc/protocol.ts`) over `wasm-bindgen` as
 Brulion's sole browser runtime (without a native Tauri host), including multi-notebook
 creation/deletion and the embedded offline **Brulion Documentation** (`docs/guide/{en,pl,de}`).
@@ -582,7 +582,12 @@ for features that otherwise use native Tauri commands:
   Rust, zero C/C++ dependencies), enabling live discovery and sandboxed execution of WebAssembly
   plugins stored as special-folder Markdown notes (`Plugins/`, `Wtyczki/`, `Erweiterungen/`) via
   `extensions.list` and `extensions.runCommand` directly inside the browser over `MemFs` (see
-  [docs/WASM-PLUGINS.md](WASM-PLUGINS.md)).
+  [docs/WASM-PLUGINS.md](WASM-PLUGINS.md)). The built-ins' commands run the same way. A command
+  that asks (`ask`, `choose`, `form`) comes back with its `question`; `extensions.answerQuestion`
+  runs it again with the answers so far, and only a command that has ended writes into the
+  notebook (`rust/crates/brulion-app-shell/src/ext_command.rs`). Luau of the notebook does not run
+  here: such an extension offers no commands or views, its row and its approval dialog say so, and
+  `brulion.ai` of a plugin is an error, since the browser edition asks no model for extensions.
 
 ### Local time zone
 

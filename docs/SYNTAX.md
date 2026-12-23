@@ -1033,6 +1033,52 @@ stay as written (`[[A]]`, `#b`), any other item becomes `[[item]]` (a text `a, b
 properties go; removing one takes it out of every property holding it and removes a property
 whose list becomes empty.
 
+### Two versions of a note kept in one
+
+"Keep both" of a sync conflict (the app's conflict window, `brulion-cli conflict resolve --choice
+both`; `brulion-markdown`'s `versions`) merges the two files over their common version from the
+history when that leaves nothing open. Otherwise the note gets **one frontmatter with the
+properties of both**, then both texts, this device's first, with a `---` rule between them:
+
+````markdown
+---
+tags: [dom, remont]
+status: otwarte
+termin: 2027-01-10
+---
+
+The text of this device.
+
+---
+
+```yaml
+status: w toku
+```
+
+The text of the other device.
+````
+
+* Keys are one property in any letter case. This device's frontmatter keeps its lines, comments and
+  order; a key only the other version has is added below them with its lines and the comments right
+  above it as written.
+* **One key with two values:** this device's value stays, and the other version's lines stand in a
+  ` ```yaml ` block at the head of its text — code, so it is no property, tag or task of the note.
+  Its comments that found no place in the frontmatter stand there too. No block: nothing was set
+  aside.
+* **Lists of texts, `tags` and `aliases`** get the items of both, this device's first, in the style
+  this device's list is written in. An empty value (`key:`, `[]`) gives way to one that is not.
+* Only one version has a frontmatter: it stands at the top, over both texts. Two texts that say the
+  same are kept once.
+* Each text keeps its bytes and line endings; what is written between them ends as this device's
+  lines do. A byte order mark stands only at the start of the file.
+* A frontmatter that is no plain mapping — an unclosed quote or bracket, a key twice, an anchor or
+  tag, `a: b: c`, text between two rules — is not taken apart: both files stand whole, byte for
+  byte, with the rule between them. When this device's text starts with a `---` rule that nothing
+  closed, one empty line stands before it, so that the rule makes no frontmatter of it.
+* A file that is not a Markdown note (`.txt`, `.csv`, …) has no frontmatter: the two texts are
+  joined. A file that is not UTF-8 is not joined at all ("Keep local" and "Keep remote" take its
+  bytes as they are); canvases, drawings, the settings and agents' threads have merges of their own.
+
 ### Page icon and cover
 
 A page's icon and cover are page properties (`markdown/pagelook.h`), in the keys that Obsidian's
@@ -1414,7 +1460,8 @@ are **exercise lines**. A tagged line without children is a workout of one exerc
 * **Plans**: a page tagged `plan-treningowy` (`workout-plan`: `tags:: plan-treningowy`) whose top-level
   blocks are exercise lines, usually without weights (`[[Przysiad]] 3×5`); `progresja:: +5 kg`
   (`progression::`) under a line sets its step (default 2,5 kg, 5 lb), `przerwa:: 3 min` (`rest::`)
-  on the plan page or the workout the rest timer (default 2 min). "Start a workout" appends to today's
+  on the plan page or the workout the rest timer (else the gym's **Rest between sets** setting, 2 min
+  by default). "Start a workout" appends to today's
   note `- <plan> #trening`, `plan:: [[<plan>]]` and the plan's lines as open tasks, each at the last
   session's top weight — one step heavier when every planned set was done there with the planned
   reps.
@@ -1422,7 +1469,7 @@ are **exercise lines**. A tagged line without children is a workout of one exerc
   reps; a bodyweight set's volume is the logged body weight (below) of its day — the last weigh-in
   on or before it, else the first after it — plus or minus its added weight, none without
   weigh-ins; it has no one-rep max. Shown in the gym's **Weight unit** setting (kg or lb, per
-  device); a line without a unit is in it too.
+  device; the Gym view's kg / lb switch is the same setting); a line without a unit is in it too.
 * **Muscles** (the weekly volume): an exercise's page's `miesnie::` (`muscles::`: the primary
   muscles) and `miesnie-pomocnicze::` (`secondary-muscles::`), names in either language or the
   catalog's (`klatka piersiowa`, `chest`, `przednie aktony barków` → shoulders); else the catalog's
@@ -1499,15 +1546,23 @@ are **exercise lines**. A tagged line without children is a workout of one exerc
 * An id no task carries does not block; it is flagged (the `⛔` chip shows `⛔ id?`, the Tasks view
   "Missing dependency"). A **cycle** (`A ⛔ b`, `B ⛔ a`, or longer, through tasks that are not done or
   cancelled) is flagged too ("Dependency cycle"); both tasks stay blocked until one of them is
-  done or cancelled. Only direct dependencies decide blocking, so a cycle never loops.
+  done or cancelled. Only direct dependencies decide blocking, so a cycle never loops. In the Tasks
+  view a task that is done or cancelled is never blocked and flags no cycle or missing id (nothing
+  is left to fix); its `⛔` chips still show what it waited for.
 * An id stops at the first other character: `🆔 zadanie-ąę` is the id `zadanie-` followed by text.
 * Brulion writes them in Obsidian Tasks' order: description, `🆔`, `⛔`, priority, `🔁`, dates — a
   new `🆔` before the first metadata token of the line (at its end, before a block id, when it has
   none), a new `⛔ id` right after the `🆔` (or where it would go), a further id appended to an
   existing `⛔` as `,id`. Generated ids are 6 characters `[a-z0-9]` unused in the notebook.
 * The editor, query results and Tasks show `⛔` as a chip per id with the text of the task it waits
-  for (red while it is open), a link to that task. Queries filter with `is:blocked` /
-  `is:blocking` (§10).
+  for (red while it is open, green once it is done or cancelled), a link to that task: in Tasks a
+  click selects it in the list, or opens its note when the list does not show it. A missing id is
+  the red chip `id?`, and the task's card in Tasks says "Missing dependency"; a task on a cycle
+  carries a "Dependency cycle" chip and the card shows how many open tasks it blocks. A task's own
+  id that no other task carries has no chip (the cycle flag says it). The state of every task
+  is worked out once per list (`tasks.list`: linear in the tasks and their ids, no recursion, so a chain
+  of thousands is one pass; `brulion-cli task list` reads the same answer for an open task), also after a change made on disk.
+  Queries filter with `is:blocked` / `is:blocking` (§10).
 
 ### Subtasks
 

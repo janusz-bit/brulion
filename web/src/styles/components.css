@@ -161,7 +161,7 @@
 }
 
 .b-field-group--error .b-field {
-  box-shadow: inset 0 0 0 1px var(--brulion-danger);
+  border-color: var(--brulion-danger);
 }
 
 /* Phone shell touch-target floor (DESIGN.md: interactive controls >= 44 px on mobile). */

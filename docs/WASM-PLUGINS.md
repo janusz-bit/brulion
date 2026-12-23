@@ -426,7 +426,16 @@ WASM).
 ### Freshness verification and CI
 
 Whenever you edit anything under `plugins/`, re-run `./scripts/build-wasm-plugins.sh` and commit
-both the rebuilt `.wasm` binaries and the updated `builtin/SOURCE_SHA256`.
+both the rebuilt `.wasm` binaries and the updated `builtin/SOURCE_SHA256`. When a plugin's commands
+or their labels changed, also rewrite `builtin/commands.json`, the list of the commands the app
+offers of each built-in (it is read at start instead of compiling the plugins):
+
+```bash
+(cd rust && BRULION_WRITE_BUILTIN_COMMANDS=1 cargo test -p brulion-wasm-plugins --test builtin_commands)
+```
+
+That test, run without the variable, fails when the file is not what the plugins' own manifests
+register, in every interface language.
 
 * **Local freshness check:**
   ```bash

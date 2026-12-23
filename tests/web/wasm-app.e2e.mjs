@@ -3275,6 +3275,40 @@ test('Backups lists the notebook "Start fresh" set aside: download, a refused re
   expect(pageErrors, `Unexpected uncaught pageerror(s):\n${pageErrors.join('\n')}`).toEqual([]);
 });
 
+test('a notebook with a PIN opens at the lock screen after a reload, and is back after the PIN', async ({ page }) => {
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+  const note = 'Zażółć gęślą jaźń za blokadą';
+  const { todayPageId } = await wasmRpc(page, 'journal.list', { limit: 1 }).then((journal) => ({
+    todayPageId: journal.days.find((day) => day.isToday).pageId,
+  }));
+  await wasmRpc(page, 'page.write', { pageId: todayPageId, content: `- ${note}\n` });
+  await wasmRpc(page, 'settings.set', { patch: { language: 'de' } });
+  await wasmRpc(page, 'lock.configure', { newPassphrase: '4829' });
+  await expect
+    .poll(async () => JSON.stringify(await readPersistedSnapshot(page)).includes('applock.json'), {
+      timeout: 15_000,
+    })
+    .toBe(true);
+
+  await page.reload();
+  const lock = page.getByTestId('lock-screen-overlay');
+  await expect(lock).toBeVisible();
+  await expect(page.getByTestId('app-shell-error')).toHaveCount(0);
+  await expect(page.locator('html')).toHaveAttribute('lang', 'de');
+  await expect(page.getByText(note)).toHaveCount(0);
+
+  await lock.locator('input').fill('0000');
+  await lock.locator('input').press('Enter');
+  await expect(page.getByTestId('lock-error')).toBeVisible();
+
+  await lock.locator('input').fill('4829');
+  await lock.locator('input').press('Enter');
+  await expect(lock).toHaveCount(0);
+  await waitForWasmAppBoot(page);
+  await expect(page.getByTestId('journal-view').getByText(note)).toBeVisible();
+});
+
 test('two tabs: the second is paused, takes over, and both notes survive a reload', async ({
   context,
   page: tabA,
@@ -5262,6 +5296,63 @@ test("the event log's search keeps its field when the phone's keyboard makes the
   await expect(search).toBeFocused();
   await page.keyboard.type('zolw');
   await expect(search).toHaveValue('zolw');
+  errors.assertClean();
+});
+
+// A phone has no way to put a page on the inspector's stack (a Shift+click follows the link there),
+// but a window that gets narrow — a foldable closed, a desktop window made small — brings its stack.
+test("a window made narrow keeps the inspector's stack, and a finger can use every button on it", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name === 'mobile', 'the pages are stacked in a wide window');
+  const errors = attachErrorCollectors(page);
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await waitForWasmAppBoot(page);
+
+  for (const [title, content] of [
+    ['Żaby', '---\ntags: [a, staw]\n---\n- Pierwsza żaba\n'],
+    ['Gady', '- Sąsiedzi: [[Żaby]]\n'],
+  ]) {
+    const created = await wasmRpc(page, 'page.create', { title });
+    await wasmRpc(page, 'page.write', { pageId: created.id, content });
+  }
+  await openPageFromAllPages(page, false, 'Gady');
+  await page
+    .getByTestId('page-view')
+    .getByRole('button', { name: 'Żaby', exact: true })
+    .click({ modifiers: ['Shift'] });
+  const stack = page.getByTestId('inspector-stack-panel');
+  await expect(stack).toContainText('Pierwsza żaba');
+
+  await page.setViewportSize({ width: 412, height: 915 });
+  await expect(stack).toHaveCount(0);
+  await page.getByTestId('mobile-inspector-btn').click();
+  await expect(stack).toContainText('Pierwsza żaba');
+
+  // A button is 44 px large, or the whole 44 px square around its middle is its own.
+  const missed = () =>
+    stack.evaluate((panel) =>
+      Array.from(panel.querySelectorAll('button'))
+        .filter((button) => {
+          button.scrollIntoView({ block: 'nearest' });
+          const box = button.getBoundingClientRect();
+          if (box.width >= 44 && box.height >= 44) return false;
+          const x = box.left + box.width / 2;
+          const y = box.top + box.height / 2;
+          return [
+            [x - 21, y - 21],
+            [x + 21, y - 21],
+            [x - 21, y + 21],
+            [x + 21, y + 21],
+          ].some(([left, top]) => !button.contains(document.elementFromPoint(left, top)));
+        })
+        .map((button) => button.getAttribute('aria-label') ?? button.textContent),
+    );
+  // (The drawer slides in: polled until it stands.)
+  await expect.poll(missed).toEqual([]);
+
+  await page.getByTestId('inspector-stack-clear').click();
+  await expect(stack).not.toContainText('Pierwsza żaba');
   errors.assertClean();
 });
 

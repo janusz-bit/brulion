@@ -15,6 +15,7 @@ import { useAppStore, type InspectorTab } from '@/store/appStore';
 import { CommentsPanel } from './CommentsPanel';
 import { clozeAnswersOfLine, InlineMarkdown, useClozeKinds } from './InlineMarkdown';
 import { slugifyHeading } from './OfmBlocks';
+import { hasSidePanes } from './pageActions';
 import { isFlashcardDeckTags, markdownToPreviewText, textHasFlashcardTag } from './plainText';
 import { useViewport } from './useViewport';
 
@@ -881,7 +882,7 @@ export function Inspector() {
                         className="inspector-stack__title"
                         title={card.title}
                         onClick={(e) => {
-                          if (e.altKey) {
+                          if (e.altKey && hasSidePanes()) {
                             e.preventDefault();
                             void openInSplitPane(card.id);
                             return;
