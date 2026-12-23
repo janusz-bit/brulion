@@ -209,6 +209,10 @@ in_instance() {
     "BRULION_APP_INSTANCE=$instance"
     "BRULION_ISOLATED_PROFILE=1"
   )
+  if [[ $system == Darwin ]]; then
+    # Where WebKit keeps the page's storage: it asks the system for the home folder, not HOME.
+    vars+=("CFFIXED_USER_HOME=$home")
+  fi
   if [[ $system == Linux ]]; then
     vars+=(
       "DISPLAY=$display"
@@ -348,7 +352,7 @@ case $command in
     ;;
 
   env)
-    in_instance env | grep -E '^(HOME|XDG_(CONFIG|DATA|CACHE|STATE)_HOME|XDG_RUNTIME_DIR|BRULION_APP_INSTANCE|BRULION_ISOLATED_PROFILE|DISPLAY|GDK_BACKEND|WEBKIT_DISABLE_DMABUF_RENDERER|LIBGL_ALWAYS_SOFTWARE|NO_AT_BRIDGE)=' |
+    in_instance env | grep -E '^(HOME|CFFIXED_USER_HOME|XDG_(CONFIG|DATA|CACHE|STATE)_HOME|XDG_RUNTIME_DIR|BRULION_APP_INSTANCE|BRULION_ISOLATED_PROFILE|DISPLAY|GDK_BACKEND|WEBKIT_DISABLE_DMABUF_RENDERER|LIBGL_ALWAYS_SOFTWARE|NO_AT_BRIDGE)=' |
       sed -e "s/'/'\\\\''/g" -e "s/^\([^=]*\)=\(.*\)$/export \1='\2'/"
     ;;
 
