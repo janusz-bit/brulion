@@ -4892,6 +4892,11 @@ export interface VimFeedParams {
   key: string;
   line: number;
   mode?: string;
+  /**
+   * The page the text is of. The engine forgets what it holds when encrypted notes lock, if a
+   * key was pressed in one; without a page the text counts as one of theirs.
+   */
+  pageId?: string;
   shift?: boolean;
   text: string;
 }

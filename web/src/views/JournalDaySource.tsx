@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { flushSync } from 'react-dom';
 import { useI18n } from '@/i18n/useI18n';
 import { normalizeRpcError, rpcConflictOf } from '@/rpc';
+import { FLUSH_ACTIVE_EDIT_EVENT, type FlushActiveEditDetail } from '@/shell/draftFlush';
 import { useAppStore } from '@/store/appStore';
 import { mergeSourceDraft } from './PageView';
 
@@ -196,6 +197,16 @@ export function JournalDaySource({ pageId, heading, revision }: JournalDaySource
       mountedRef.current = false;
       void save();
     };
+  }, [save]);
+
+  // The app quits or locks: what is typed is saved at once, not after its pause.
+  useEffect(() => {
+    const onFlush = (event: Event) => {
+      if (draftRef.current === savedRef.current) return;
+      (event as CustomEvent<FlushActiveEditDetail>).detail.promises.push(save());
+    };
+    window.addEventListener(FLUSH_ACTIVE_EDIT_EVENT, onFlush);
+    return () => window.removeEventListener(FLUSH_ACTIVE_EDIT_EVENT, onFlush);
   }, [save]);
 
   // As tall as the text wraps to at this width (the stream scrolls, not each day's editor).

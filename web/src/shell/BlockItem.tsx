@@ -333,7 +333,7 @@ export interface BlockItemProps {
   onRunExtensionCommand?: (extensionId: string, commandId: string) => void | Promise<void>;
   vimModeEnabled?: boolean;
   vimMode?: string;
-  onVimFeed?: (params: VimFeedParams) => Promise<VimFeedResult | null>;
+  onVimFeed?: (params: Omit<VimFeedParams, 'pageId'>) => Promise<VimFeedResult | null>;
   onCrossBlockVimKey?: (
     blockId: string,
     event: KeyboardEvent<HTMLTextAreaElement>,

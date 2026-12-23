@@ -15,6 +15,8 @@ import { useAppStore } from '@/store/appStore';
 /** The mock's shell with the time the real one keeps of its open encrypted notes. */
 
 export const MINUTE = 60_000;
+/** How long the shell keeps the keys for the last saves of notes whose time is over. */
+export const LAST_SAVES_MS = 10_000;
 /** The mock's encrypted note, a line of its text, and the password of every secret in it. */
 export const NOTE = 'page-secret.mdenc';
 export const NOTE_PHRASE = 'BRULION-VAULT-2026';
@@ -30,6 +32,7 @@ export class TimedShell {
   private used = 0;
   private open = false;
   private timeOver = false;
+  private keysGoneAt = 0;
   private readonly base = createMockTransport({ language: 'pl' });
   private readonly listeners = new Set<(ev: ShellEvent) => void>();
   /** Holds back the answers of these methods until `release`. */
@@ -95,6 +98,7 @@ export class TimedShell {
     if (!this.open || this.limit === null || Date.now() - this.used < this.limit) return;
     this.open = false;
     this.timeOver = true;
+    this.keysGoneAt = Date.now() + LAST_SAVES_MS;
     await this.base.call('encryption.lockNote', {});
     this.timeOver = false;
   }
@@ -124,8 +128,9 @@ export class TimedShell {
       const status = this.hasPin
         ? (res as LockStatus)
         : { ...(res as LockStatus), pinConfigured: false, idleTimeoutMinutes: 0 };
-      return this.open && this.limit !== null
-        ? { ...status, encryptedNotesCheckInMs: Math.max(0, this.used + this.limit - Date.now()) }
+      const due = this.open ? this.limit !== null && this.used + this.limit : this.keysGoneAt;
+      return due !== false && (this.open || due > Date.now())
+        ? { ...status, encryptedNotesCheckInMs: Math.max(0, due - Date.now()) }
         : status;
     }
     return res;

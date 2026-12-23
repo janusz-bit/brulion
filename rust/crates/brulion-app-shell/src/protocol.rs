@@ -5411,6 +5411,10 @@ pub struct VimFeedParams {
     pub alt: Option<bool>,
     #[serde(default)]
     pub shift: Option<bool>,
+    /// The page the text is of. The engine forgets what it holds when encrypted notes lock, if a
+    /// key was pressed in one; without a page the text counts as one of theirs.
+    #[serde(default)]
+    pub page_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

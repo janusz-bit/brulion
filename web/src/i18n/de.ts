@@ -5256,6 +5256,7 @@ export const de: TranslationDict = {
   dictationLangAuto: 'Auto',
   dictationInsert: 'Einfügen',
   dictationInserted: 'Diktat eingefügt',
+  dictationPageLocked: 'Diese Seite ist gesperrt. Entsperre sie und füge das Diktat dann ein.',
   dictationStop: 'Stopp',
   dictationDiscardConfirm: 'Diktierten Text verwerfen?',
   dictationDiscard: 'Verwerfen',

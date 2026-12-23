@@ -127,15 +127,23 @@ impl App {
     }
 
     /// The keys pressed one after another at the start of `text`; the last answer.
+    /// Keys that do not say of which page the text is.
     fn vim(&mut self, text: &str, keys: &[&str]) -> VimFeedResult {
+        self.vim_in(None, text, keys)
+    }
+
+    fn vim_in(&mut self, page: Option<&str>, text: &str, keys: &[&str]) -> VimFeedResult {
         let mut at: VimFeedResult = self.rpc(
             "vim.feed",
-            json!({ "text": text, "line": 0, "column": 0, "key": keys[0] }),
+            json!({ "text": text, "line": 0, "column": 0, "key": keys[0], "pageId": page }),
         );
         for key in &keys[1..] {
             at = self.rpc(
                 "vim.feed",
-                json!({ "text": at.text, "line": at.line, "column": at.column, "key": key }),
+                json!({
+                    "text": at.text, "line": at.line, "column": at.column, "key": key,
+                    "pageId": page,
+                }),
             );
         }
         at
@@ -552,6 +560,39 @@ fn vim_keeps_nothing_of_the_note_after_a_lock() {
                 !format!("{answer:?}").contains("Zażółć"),
                 "{name}: {keys:?}"
             );
+        }
+    }
+}
+
+/// A line cut in a plain note can be put back after a lock, unless Vim was used in a note that was
+/// open: its registers do not say what is from where.
+#[test]
+fn a_lock_leaves_vim_what_is_from_plain_notes_alone() {
+    let plain = Some("Strony/Zwykła.md");
+    let text = "pierwszy\ndrugi\ntrzeci";
+    let lock = |app: &mut App| {
+        app.clock.advance(5 * MINUTE);
+        app.tick(None);
+        assert_eq!(app.locked_events(), 1);
+    };
+    let mut app = App::with_open_note();
+    let cut = app.vim_in(plain, text, &["d", "d"]);
+    assert_eq!(cut.text, "drugi\ntrzeci");
+    lock(&mut app);
+    assert_eq!(
+        app.vim_in(plain, &cut.text, &["p"]).text,
+        "drugi\npierwszy\ntrzeci"
+    );
+
+    for page in [Some(NOTE), None] {
+        let mut app = App::with_open_note();
+        app.vim_in(page, SECRET, &["y", "y"]);
+        // The plain note came last, and its text is over the note's in most places.
+        let cut = app.vim_in(plain, text, &["\"", "a", "d", "d"]);
+        lock(&mut app);
+        for keys in [&["p"][..], &["\"", "0", "p"], &["\"", "a", "p"], &["u"]] {
+            let after = app.vim_in(plain, &cut.text, keys);
+            assert_eq!(after.text, cut.text, "{page:?} {keys:?}");
         }
     }
 }

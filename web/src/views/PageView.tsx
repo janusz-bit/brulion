@@ -133,7 +133,7 @@ import { PageHistoryModal } from '@/shell/PageHistoryModal';
 import { PageQrModal } from '@/shell/PageQrModal';
 import { ShellContributionItems } from '@/shell/ShellContributionItems';
 import { ContentExportDialog } from './ContentExportDialog';
-import { PropertiesModal, useApplyFrontmatter } from '@/shell/PropertiesModal';
+import { PropertiesModal, useSaveMadeFrom } from '@/shell/PropertiesModal';
 import {
   CalcBlockCard,
   ChartBlockCard,
@@ -149,6 +149,7 @@ import { useEncryptedTextOnScreen } from '@/shell/encryptedTextOnScreen';
 import { useSayNotSaved, useTypedField, type Typed } from '@/shell/typedField';
 import { countFullDocumentWords } from '@/shell/StatusBar';
 import { TableEditorModal } from '@/shell/TableEditorModal';
+import { getTableDraft } from '@/shell/sessionDrafts';
 import { useViewport } from '@/shell/useViewport';
 import {
   applySelectionFormat,
@@ -901,7 +902,9 @@ export function PageView({
   const togglePageFavorite = useAppStore((s) => s.togglePageFavorite);
   const setPageProperty = useAppStore((s) => s.setPageProperty);
   const deletePageProperty = useAppStore((s) => s.deletePageProperty);
-  const applyFrontmatter = useApplyFrontmatter();
+  const saveMadeFrom = useSaveMadeFrom();
+  const saveMadeFromRef = useRef(saveMadeFrom);
+  saveMadeFromRef.current = saveMadeFrom;
   const savePageContent = useAppStore((s) => s.savePageContent);
   const deletePage = useAppStore((s) => s.deletePage);
   const runEditorCommand = useAppStore((s) => s.runEditorCommand);
@@ -1351,6 +1354,8 @@ export function PageView({
   // before any key can be typed into it. The flush of the page left comes first, as a clean-up.
   useLayoutEffect(() => {
     const activePageId = page?.id ?? null;
+    // (Of this page's notebook: another one may be open when the save is answered.)
+    const say = sayNotSavedRef.current;
     return () => {
       cancelSourceDebounce();
       const session = sourceSessionRef.current;
@@ -1365,7 +1370,7 @@ export function PageView({
         void persistSourceContent(activePageId, draftToFlush, { markSaved: false }).catch((err) => {
           // The note was locked before its last lines were saved, and nobody unlocked it here.
           if (normalizeRpcError(err).code !== 'note_locked') return;
-          sayNotSavedRef.current(err, {
+          say(err, {
             field: tRef.current('modeSource'),
             text: draftToFlush,
             pageId: activePageId,
@@ -1523,6 +1528,9 @@ export function PageView({
     setUnlockError(null);
     setInlinePasswords({});
     setInlineErrors({});
+    // (It may name a word looked for in the note that was here.)
+    setVimMessage('');
+    setVimMessageError(false);
     if (page?.id && !isSplitPane) {
       void loadStatsSummary(page.id);
       void loadPageEncryptionStatus(page.id);
@@ -1542,7 +1550,17 @@ export function PageView({
     setComposerModalOpen(false);
     setLightboxState(null);
     setReadingSelection('');
+    setVimPromptKind(null);
+    setVimSearchPattern('');
   }, [isPageLocked]);
+
+  // The table editor belongs to its page: it goes with it, or over its lock, and what is typed in
+  // it is there again with the page.
+  const pageId = page?.id;
+  useEffect(() => {
+    if (isSplitPane) return;
+    setTableEditorOpen(!isPageLocked && getTableDraft(vaultPath, pageId) !== null);
+  }, [isSplitPane, isPageLocked, vaultPath, pageId]);
 
   useEffect(() => {
     if (!pendingInlineEncrypt || !page?.id || isSplitPane) return;
@@ -1779,16 +1797,33 @@ export function PageView({
       if (!detail?.text || detail.target !== 'editor' || detail.handled || ev.defaultPrevented) {
         return;
       }
+      if (isPageLocked) {
+        // Its text is not here to add a line to; the bar keeps what was dictated for the unlock.
+        pushToast({
+          id: 'dictation-page-locked',
+          message: tRef.current('dictationPageLocked'),
+          tone: 'warning',
+        });
+        return;
+      }
       detail.handled = true;
       ev.preventDefault();
+      const { text } = detail;
+      const say = sayNotSavedRef.current;
       const nextContent = page.content.endsWith('\n')
-        ? `${page.content}${detail.text}\n`
-        : `${page.content}\n${detail.text}\n`;
-      void savePageContent(page.id, nextContent, page.title);
+        ? `${page.content}${text}\n`
+        : `${page.content}\n${text}\n`;
+      void saveMadeFromRef.current(page.id, nextContent, page.content).catch((err) => {
+        say(err, {
+          field: tRef.current('dictationBarAria'),
+          text,
+          pageId: page.id,
+        });
+      });
     };
     window.addEventListener('brulion:dictation-insert', onDictationInsert);
     return () => window.removeEventListener('brulion:dictation-insert', onDictationInsert);
-  }, [isSplitPane, page, savePageContent]);
+  }, [isSplitPane, page, isPageLocked, pushToast]);
 
   // Keyboard shortcuts routed from the shell: Ctrl+E / Ctrl+Shift+E switch the page's mode and
   // Ctrl+N / F2 / Rename page hand the focus to the active page's title.
@@ -2644,6 +2679,7 @@ export function PageView({
       ctrl: event.ctrlKey,
       alt: event.altKey,
       shift: event.shiftKey,
+      pageId: page.id,
     }).then((res) => {
       if (!res) return;
       const nextText = res.text;
@@ -4041,7 +4077,7 @@ export function PageView({
                     } else {
                       await saveQueueRef.current;
                     }
-                    await applyFrontmatter(page.id, nextContent, baseContent);
+                    await saveMadeFrom(page.id, nextContent, baseContent);
                   }}
                 />
               </div>
@@ -4637,6 +4673,7 @@ export function PageView({
             pageTitle={page.title}
             blocks={blocksWithoutTitle}
             documentMode={page.mode === 'document'}
+            secret={isEncryptedNote}
             enableCanvasSpacer
             focusFirstTrigger={focusFirstBlockTick}
             onOpenLink={openLinkedTitle}
@@ -5259,7 +5296,8 @@ export function PageView({
             onClose={() => setAudioRecorderOpen(false)}
           />
           <TableEditorModal
-            open={tableEditorOpen}
+            open={tableEditorOpen && !isPageLocked}
+            page={page}
             onInsert={(md) => void handleInsertMarkdownSnippet(md)}
             onClose={() => setTableEditorOpen(false)}
           />

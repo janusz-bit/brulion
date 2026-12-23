@@ -2,7 +2,7 @@ import { cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WritingDialog } from '@/shell/WritingDialog';
 import { ToastStack } from '@/components';
-import { RpcCallError, type PageDetail } from '@/rpc';
+import { RpcCallError, type AgentMessage, type PageDetail } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import {
   MINUTE,
@@ -20,13 +20,16 @@ import {
   unlockNote,
   Watcher,
 } from '@/test/timedShell';
+import { AgentsView } from '@/views/AgentsView';
 import { CanvasView } from '@/views/CanvasView';
 import { GraphView } from '@/views/GraphView';
 import { PageView } from '@/views/PageView';
 import { AppShell } from './AppShell';
+import { ChatSidePane } from './ChatSidePane';
 import { CommentsPanel } from './CommentsPanel';
 import { FLUSH_ACTIVE_EDIT_EVENT } from './draftFlush';
 import { clearLinkPreviewCache, LinkHoverPreview } from './LinkHoverPreview';
+import { TemplatePickerModal } from './TemplatePickerModal';
 import { useSayNotSaved } from './typedField';
 
 /**
@@ -250,26 +253,49 @@ describe('what is typed and not saved yet when the notes lock', () => {
     fireEvent.change(source(), { target: { value: `${source().value}\ndopisane: żółw\n` } });
   };
 
-  it('goes from the text field to the shell at once', async () => {
+  /** Types into the text field right before the time is over: `LEFT_MS` later it is. */
+  const LEFT_MS = 200;
+  const typeLast = async () => {
     await openSource();
+    await pass(5 * MINUTE - LEFT_MS);
+    shell.calls.length = 0;
+    fireEvent.change(source(), { target: { value: `${source().value}na koniec: gęś\n` } });
     expect(writes()).toEqual([]);
-    // The shell still takes it: the note's time was over a moment ago.
+  };
+
+  it('goes from the text field to the shell at once when the time is over', async () => {
+    await typeLast();
+    // The shell still takes it: it keeps the keys for the last saves.
     shell.answers.set('page.write', () => ({ ok: true }));
     shell.hold('page.write');
-    await run(() => shell.lock());
-    expect(writes()).toEqual([expect.stringContaining('dopisane: żółw')]);
+    await pass(LEFT_MS);
+    expect(writes()).toEqual([expect.stringContaining('na koniec: gęś')]);
     // Its text stays until the answer: a refusal would leave nothing to save again.
     expect(pageText()).toContain(NOTE_PHRASE);
     await run(() => shell.release('page.write'));
     expect(pageText()).not.toContain(NOTE_PHRASE);
   });
 
-  it('is saved from the text field after the unlock when the lock came first', async () => {
+  it('stays with no text on the screen when the lock was by hand: its keys are gone', async () => {
     await openSource();
+    shell.hold('page.write');
+    await run(() => shell.lock());
+    expect(writes()).toEqual([]);
+    expect(onScreen()).not.toContain(NOTE_PHRASE);
+    expect(pageText()).not.toContain(NOTE_PHRASE);
+    await run(() => shell.release('page.write'));
+    await unlockNote();
+    await pass(5000);
+    expect(writes()).toEqual([expect.stringContaining('dopisane: żółw')]);
+    expect(source().value).toContain('dopisane: żółw');
+  });
+
+  it('is saved from the text field after the unlock when the lock came first', async () => {
+    await typeLast();
     shell.answers.set('page.write', () => {
       throw new RpcCallError('locked', 'note_locked');
     });
-    await run(() => shell.lock());
+    await pass(LEFT_MS);
     await pass(5000);
     // Refused once, and not tried again while it is locked.
     expect(writes()).toHaveLength(1);
@@ -280,8 +306,8 @@ describe('what is typed and not saved yet when the notes lock', () => {
     expect(writes()).toHaveLength(1);
     await unlockNote();
     await pass(5000);
-    expect(writes().slice(1)).toEqual([expect.stringContaining('dopisane: żółw')]);
-    expect(source().value).toContain('dopisane: żółw');
+    expect(writes().slice(1)).toEqual([expect.stringContaining('na koniec: gęś')]);
+    expect(source().value).toContain('na koniec: gęś');
   });
 
   it('is told of when the locked note is left with it', async () => {
@@ -426,5 +452,404 @@ describe('what is not in the note yet when it locks', () => {
     expect(after.secret).toBeUndefined();
     await unlockNote();
     expect(copy()).toBeNull();
+  });
+
+  it('is a refused text that goes with its notebook', async () => {
+    await refuse();
+    await timeOver();
+    const id = state().toasts.find((toast) => toast.secret)!.id;
+    await run(() => state().openVault('/home/user/Drugi'));
+    const toast = state().toasts.find((item) => item.id === id)!;
+    expect(toast.secret).toBeUndefined();
+    expect(toast.onAction).toBeUndefined();
+    // A note of the same name in the other notebook brings nothing of it back.
+    await openNote();
+    expect(copy()).toBeNull();
+  });
+
+  it('is a text refused only after its notebook was left', async () => {
+    let sayNotSaved!: ReturnType<typeof useSayNotSaved>;
+    const Field = () => {
+      sayNotSaved = useSayNotSaved();
+      return null;
+    };
+    await show(<Field />);
+    await openNote();
+    const sayOfThisNotebook = sayNotSaved;
+    await run(() => state().openVault('/home/user/Drugi'));
+    await run(() =>
+      sayOfThisNotebook(new RpcCallError('odmowa', 'io_error'), {
+        field: 'YAML',
+        text: `hasło: ${NOTE_PHRASE}`,
+        pageId: NOTE,
+        secret: true,
+      }),
+    );
+    const toast = state().toasts.at(-1)!;
+    expect(toast.message).toContain('YAML');
+    expect(toast.secret).toBeUndefined();
+    expect(toast.onAction).toBeUndefined();
+  });
+
+  describe('is a table in the table editor', () => {
+    const cell = () => screen.queryByLabelText<HTMLInputElement>('Wiersz 1, kolumna 1');
+    const typeTable = async () => {
+      await show(
+        <>
+          <Watcher />
+          <PageView />
+        </>,
+      );
+      await openNote();
+      await openTable();
+      fireEvent.change(cell()!, { target: { value: 'PIN do sejfu 4711' } });
+    };
+    const openTable = async () => {
+      fireEvent.click(screen.getByTestId('page-desktop-more-btn'));
+      await pass(0);
+      fireEvent.click(screen.getByTestId('page-table-editor-btn'));
+      await pass(0);
+    };
+
+    it('that is there again after the unlock', async () => {
+      await typeTable();
+      await timeOver();
+      expect(onScreen()).not.toContain('4711');
+      expect(screen.queryByTestId('table-editor-modal')).toBeNull();
+      await unlockNote();
+      expect(cell()?.value).toBe('PIN do sejfu 4711');
+
+      // Closed by the user, it is done with.
+      fireEvent.keyDown(window, { key: 'Escape' });
+      await pass(1000);
+      expect(cell()).toBeNull();
+      await openTable();
+      expect(cell()?.value).toBe('');
+    });
+
+    it('that waits for its page, and is not over another one', async () => {
+      await typeTable();
+      await run(() => state().openPage(PLAIN_PAGE));
+      expect(onScreen()).not.toContain('4711');
+      await timeOver();
+      await run(() => state().openPage(NOTE));
+      expect(onScreen()).not.toContain('4711');
+      await unlockNote();
+      expect(cell()?.value).toBe('PIN do sejfu 4711');
+    });
+
+    it.each([
+      ['by hand', () => Promise.resolve()],
+      ['by hand after its time was over', timeOver],
+    ])('that is gone after a lock %s', async (_, before) => {
+      await typeTable();
+      await before();
+      await lockByHand();
+      expect(onScreen()).not.toContain('4711');
+      await unlockNote();
+      expect(screen.queryByTestId('table-editor-modal')).toBeNull();
+      await openTable();
+      expect(cell()?.value).toBe('');
+    });
+  });
+});
+
+describe('a block or a new one that is not saved when the note locks', () => {
+  const TYPED = 'dopisane do sejfu: żółw 4711';
+  /** The block that is edited, or the row below the last one. */
+  const places = {
+    'a block': async () => {
+      fireEvent.click(document.querySelector('[data-block-id] .block-content')!);
+      await pass(0);
+      return document.querySelector<HTMLTextAreaElement>('textarea[data-block-input]')!;
+    },
+    'the row': async () => {
+      fireEvent.click(screen.getByTestId('outliner-append-trigger'));
+      await pass(0);
+      return screen.getByTestId<HTMLTextAreaElement>('outliner-append-input');
+    },
+  };
+  const type = async (place: keyof typeof places) => {
+    await show(
+      <>
+        <Watcher />
+        <PageView />
+      </>,
+    );
+    await openNote();
+    const field = await places[place]();
+    fireEvent.change(field, { target: { value: TYPED } });
+  };
+  const refused = (code: string) => () => {
+    throw new RpcCallError('odmowa', code);
+  };
+  const told = () => state().toasts.filter((toast) => toast.secret);
+  const copied = async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    await run(() => told()[0]?.onAction?.());
+    return writeText.mock.calls.flat();
+  };
+
+  it.each(['a block', 'the row'] as const)('%s: the refusal is said once', async (place) => {
+    await type(place);
+    shell.answers.set('editor.command', refused('io_error'));
+    await timeOver();
+    await pass(5000);
+    expect(onScreen()).not.toContain(TYPED);
+    expect(told()).toHaveLength(1);
+    expect(told()[0]!.message).not.toContain(TYPED);
+    expect(told()[0]!.onAction).toBeUndefined();
+    await unlockNote();
+    expect(await copied()).toEqual([TYPED]);
+  });
+
+  it.each(['a block', 'the row'] as const)('%s: also one that comes late', async (place) => {
+    await type(place);
+    shell.answers.set(
+      'editor.command',
+      () =>
+        new Promise((_, reject) => {
+          setTimeout(() => reject(new RpcCallError('locked', 'note_locked')), 12_000);
+        }),
+    );
+    await timeOver();
+    expect(state().activePage?.unlocked).toBe(false);
+    await pass(30_000);
+    expect(told()).toHaveLength(1);
+    await unlockNote();
+    expect(await copied()).toEqual([TYPED]);
+  });
+
+  it.each(['a block', 'the row'] as const)('%s: a save that works says nothing', async (place) => {
+    await type(place);
+    await run(() => state().openPage(PLAIN_PAGE));
+    await pass(5000);
+    expect(state().toasts).toEqual([]);
+    const sent = shell.calls.filter(({ method }) => method === 'editor.command');
+    expect(sent.map(({ params }) => params)).toEqual([
+      expect.objectContaining({ pageId: NOTE, command: expect.objectContaining({ text: TYPED }) }),
+    ]);
+  });
+});
+
+describe('an answer that comes after the lock', () => {
+  /** What the store keeps of the note besides its text, made of the text. */
+  const madeOfText = () => {
+    const { activePageOutline, activePageRichBlocks, pageQr } = state();
+    return { outline: activePageOutline.length, rich: activePageRichBlocks, qr: pageQr };
+  };
+  const NOTHING = { outline: 0, rich: null, qr: null };
+
+  it.each(['stats.summary', 'tags.list'] as const)(
+    'brings no outline back after an edit (%s was slow)',
+    async (slow) => {
+      await openNote();
+      expect(madeOfText().outline).toBeGreaterThan(0);
+      shell.hold(slow);
+      await run(() => {
+        void state().runEditorCommand(NOTE, { type: 'appendBlock', text: '# Żółw' } as never);
+      });
+      await lockByHand();
+      expect(madeOfText()).toEqual(NOTHING);
+      await run(() => shell.release(slow));
+      expect(madeOfText()).toEqual(NOTHING);
+    },
+  );
+
+  it('brings back no rich blocks and no QR code of the text', async () => {
+    await openNote();
+    for (const [method, ask] of [
+      ['page.richBlocks', () => state().loadPageRichBlocks(NOTE)],
+      ['page.qr', () => state().loadPageQr(NOTE)],
+    ] as const) {
+      shell.hold(method);
+      await run(() => {
+        void ask();
+      });
+      await lockByHand();
+      await run(() => shell.release(method));
+      expect(madeOfText()).toEqual(NOTHING);
+      await unlockNote();
+    }
+  });
+});
+
+describe('an answer from before the unlock', () => {
+  it('locks nothing on the screen again', async () => {
+    await show(<Watcher />);
+    await openNote();
+    await run(() => state().openInSplitPane(NOTE));
+    const inSplit = () => JSON.stringify(state().splitPage);
+    expect(inSplit()).toContain(NOTE_PHRASE);
+    // The locked page is read back slowly; the note is open again before it comes.
+    shell.hold('page.read');
+    await timeOver();
+    expect(pageText()).not.toContain(NOTE_PHRASE);
+    await unlockNote();
+    await run(() => shell.release('page.read'));
+    expect(pageText()).toContain(NOTE_PHRASE);
+    expect(inSplit()).toContain(NOTE_PHRASE);
+    expect(state().activePageEncryption?.isUnlocked).toBe(true);
+  });
+
+  it('nor does the answer of the last save, when what is read after it comes late', async () => {
+    await show(<Watcher />);
+    await openNote();
+    const open = state().activePage!;
+    // The save is taken with the key kept for it, and answers with the locked page.
+    const locked = { ...open, unlocked: false, content: '', blocks: [], properties: [] };
+    shell.answers.set('page.write', () => locked);
+    let answerLate = () => {};
+    shell.answers.set('stats.summary', () => {
+      shell.answers.delete('stats.summary');
+      return new Promise((resolve) => {
+        answerLate = () => resolve(null);
+      });
+    });
+    await timeOver();
+    const saved = state().savePageContent(NOTE, `${open.content}\nostatnie zdanie`, undefined, {
+      baseContent: open.content,
+    });
+    await pass(0);
+    expect(pageText()).not.toContain(NOTE_PHRASE);
+    await unlockNote();
+    await run(() => {
+      answerLate();
+      return saved;
+    });
+    expect(pageText()).toContain(NOTE_PHRASE);
+    expect(state().activePageEncryption?.isUnlocked).toBe(true);
+  });
+});
+
+describe('a passage for the chat', () => {
+  it('that no chat took yet goes with the note', async () => {
+    await show(<Watcher />);
+    await openNote();
+    await run(() => state().setPendingAgentPrompt(`zapytaj o ${NOTE_PHRASE}`));
+    await timeOver();
+    expect(state().pendingAgentPrompt).toBeNull();
+  });
+});
+
+describe('over the page of a locked note', () => {
+  const writes = () => shell.calls.filter(({ method }) => method === 'page.write');
+
+  it('dictation keeps its text for the unlock', async () => {
+    await show(
+      <>
+        <Watcher />
+        <PageView />
+      </>,
+    );
+    await openNote();
+    const insert = () => {
+      const detail = { text: 'podyktowane', target: 'editor', handled: false };
+      window.dispatchEvent(
+        new CustomEvent('brulion:dictation-insert', { detail, cancelable: true }),
+      );
+      return detail.handled;
+    };
+    await timeOver();
+    let handled = insert();
+    await pass(0);
+    expect(handled).toBe(false);
+    expect(writes()).toEqual([]);
+    expect(state().toasts.at(-1)?.message).toBe(
+      'Ta strona jest zablokowana. Odblokuj ją, a potem wstaw podyktowany tekst.',
+    );
+
+    await unlockNote();
+    handled = insert();
+    await pass(0);
+    expect(handled).toBe(true);
+    expect(writes()).toHaveLength(1);
+    // Made from the text shown here, which the shell compares: a lock meanwhile replaces nothing.
+    expect(writes()[0]!.params).toMatchObject({
+      pageId: NOTE,
+      content: expect.stringContaining(NOTE_PHRASE),
+      baseContent: expect.stringContaining(NOTE_PHRASE),
+    });
+    expect(pageText()).toContain('podyktowane');
+  });
+
+  it('a dictated text that is refused is handed over', async () => {
+    await show(<PageView />);
+    await openNote();
+    shell.answers.set('page.write', () => {
+      throw new RpcCallError('locked', 'note_locked');
+    });
+    const detail = { text: 'podyktowane', target: 'editor' };
+    window.dispatchEvent(new CustomEvent('brulion:dictation-insert', { detail, cancelable: true }));
+    await pass(0);
+    const toast = state().toasts.find((item) => item.secret);
+    expect(toast?.message).not.toContain('podyktowane');
+    expect(toast?.onAction).toBeDefined();
+  });
+
+  it.each([
+    ['the chat beside it', <ChatSidePane key="pane" />],
+    ['the agents view', <AgentsView key="view" />],
+  ])('%s saves no drawing, and says so', async (_, view) => {
+    await openNote();
+    await run(() => state().setChatSidePaneOpen(true));
+    const [thread] = state().agentThreads;
+    const drawing = { id: 'd', title: 'Rysunek', svg: '<svg><circle r="3" /></svg>', caption: '' };
+    const message: AgentMessage = {
+      id: 'odpowiedź',
+      role: 'assistant',
+      text: 'Rysunek:',
+      timestamp: '10:00',
+      drawings: [drawing],
+    };
+    useAppStore.setState({
+      agentThreads: [{ ...thread!, messages: [message] }],
+      activeThreadId: thread!.id,
+    });
+    await show(view);
+    await lockByHand();
+    const save = () => run(() => fireEvent.click(screen.getByTestId('chat-drawing-save')));
+    await save();
+    expect(state().toasts.map((toast) => toast.id)).toEqual([
+      expect.stringContaining('drawing-save-failed'),
+    ]);
+
+    await unlockNote();
+    shell.calls.length = 0;
+    await save();
+    expect(writes().map(({ params }) => params)).toEqual([
+      expect.objectContaining({
+        content: expect.stringMatching(new RegExp(`${NOTE_PHRASE}[^]*<circle`)),
+        baseContent: expect.stringContaining(NOTE_PHRASE),
+      }),
+    ]);
+    // (The mock's own threads are read again after a save, so the card is not there to look at.)
+    expect(state().toasts.map((toast) => toast.id)).toContainEqual(
+      expect.stringContaining('drawing-saved'),
+    );
+  });
+
+  it('the template picker has no page to add to', async () => {
+    await show(
+      <>
+        <Watcher />
+        <TemplatePickerModal />
+      </>,
+    );
+    await openNote();
+    await run(() => state().setTemplatePickerOpen(true));
+    const add = () => screen.queryByTestId('template-insert-current-btn');
+    expect(add()).toBeInTheDocument();
+    await timeOver();
+    expect(screen.getByTestId('template-picker-modal')).toBeInTheDocument();
+    expect(add()).toBeNull();
+
+    await unlockNote();
+    await run(() => fireEvent.click(add()!));
+    expect(writes()).toHaveLength(1);
+    expect(writes()[0]!.params).toMatchObject({
+      baseContent: expect.stringContaining(NOTE_PHRASE),
+    });
   });
 });

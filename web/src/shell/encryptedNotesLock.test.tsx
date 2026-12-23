@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { showsEncryptedText, useAppStore } from '@/store/appStore';
 import {
+  LAST_SAVES_MS,
   MINUTE,
   NOTE,
   NOTE_PHRASE,
@@ -156,6 +157,36 @@ describe('the time of an open encrypted note', () => {
     expect(shell.asked()).toHaveLength(before + 1);
   });
 
+  it('is told of the last use before it is over, whatever window asks when it is', async () => {
+    await openNote();
+    await showNote();
+    // (The last question before the time is over, and a use right after it.)
+    await pass(4 * MINUTE + 30_000);
+    const before = shell.asked().length;
+    await pass(1000);
+    fireEvent.wheel(document.body);
+    await pass(4000);
+    expect(shell.asked().slice(before)).toEqual([4000]);
+    await pass(25_000);
+    // Another window's question, at the moment every window has for it.
+    await run(() => state().client!.call('lock.status', {}));
+    expect(pageText()).toContain(NOTE_PHRASE);
+  });
+
+  it('is asked for once more after the lock, when the last keys go, and then no more', async () => {
+    await show(<Watcher />);
+    await openNote();
+    await pass(5 * MINUTE);
+    expect(state().activePage?.unlocked).toBe(false);
+    const asked = shell.asked().length;
+    await pass(LAST_SAVES_MS - 1000);
+    expect(shell.asked()).toHaveLength(asked);
+    await pass(1000);
+    expect(shell.asked()).toHaveLength(asked + 1);
+    await pass(60 * MINUTE);
+    expect(shell.asked()).toHaveLength(asked + 1);
+  });
+
   it('is asked for at once when the window comes back to the front', async () => {
     await show(<Watcher />);
     await openNote();
@@ -172,6 +203,7 @@ describe('the time of an open encrypted note', () => {
   it('is not longer when the clock is set back', async () => {
     await openNote();
     await showNote();
+    await pass(5000);
     fireEvent.keyDown(document.body, { key: 'a' });
     vi.setSystemTime(Date.now() - 60 * MINUTE);
     await pass(MINUTE);

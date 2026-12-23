@@ -17,7 +17,7 @@ import {
   showSecretSessionDrafts,
   getDrawingDraft,
   renameDrawingDraftTarget,
-  renamePageCommentDraft,
+  renamePageDrafts,
 } from '@/shell/sessionDrafts';
 import { encryptedTextOnScreen } from '@/shell/encryptedTextOnScreen';
 import { slugifyHeading } from '@/shell/OfmBlocks';
@@ -1760,7 +1760,8 @@ export interface AppState {
   clearSidebarStack: () => void;
   parseNaturalDate: (phrase: string, locale?: UiLanguage) => Promise<DatesParseResult | null>;
   toggleVimMode: (enabled?: boolean) => Promise<void>;
-  feedVimKey: (params: VimFeedParams) => Promise<VimFeedResult | null>;
+  /** `pageId` says whose text it is: without it the engine takes it for an encrypted note's. */
+  feedVimKey: (params: VimFeedParams & { pageId: string }) => Promise<VimFeedResult | null>;
   resetVimMode: (mode?: string) => Promise<void>;
   loadPageComments: (pageId: string) => Promise<void>;
   addPageComment: (params: CommentsAddParams) => Promise<void>;
@@ -2838,8 +2839,12 @@ function scrubLockedNotes(
     ((activeLocked && active?.id === pageId) || (splitLocked && split?.id === pageId));
   return {
     encryptionLockRevision: state.encryptionLockRevision + 1,
-    // (A quote waits here only until the comments panel takes it, so whose it is is not kept.)
-    ...(showsEncryptedText(state) ? { pendingCommentQuote: null, pendingCommentBlock: null } : {}),
+    vimMessage: null,
+    // (These wait here only until the comments panel or a chat takes them, so whose text it is is
+    // not kept. One that a chat took is the chat's.)
+    ...(showsEncryptedText(state)
+      ? { pendingCommentQuote: null, pendingCommentBlock: null, pendingAgentPrompt: null }
+      : {}),
     ...(ofLocked(state.writingDialog?.pageId) ? { writingDialog: null } : {}),
     ...(ofLocked(state.pendingInlineEncrypt?.pageId) ? { pendingInlineEncrypt: null } : {}),
     ...(activeLocked && active
@@ -3172,10 +3177,14 @@ async function showNotesLocked(
       ? client.call('page.read', { pageId: splitReadId }).catch(() => null)
       : Promise.resolve(null),
   ]);
+  // (A note, or its passages, that the user opened again since then stay open.)
+  const readsBack = (shown: PageDetail | null, read: PageDetail | null) =>
+    read !== null && shown?.id === read.id && !unlockedSince(shown, read, statusAsked);
+  const statusCounts = encStatus && statusAsked >= lockOrder.opened;
   set((state) => ({
-    ...(page && state.activePage?.id === activeReadId ? { activePage: page } : {}),
-    ...(encStatus && state.activePageId === activeId ? { activePageEncryption: encStatus } : {}),
-    ...(splitPage && state.splitPage?.id === splitReadId ? { splitPage } : {}),
+    ...(page && readsBack(state.activePage, page) ? { activePage: page } : {}),
+    ...(statusCounts && state.activePageId === activeId ? { activePageEncryption: encStatus } : {}),
+    ...(splitPage && readsBack(state.splitPage, splitPage) ? { splitPage } : {}),
     lockStatus: answeredLock(state, statusAsked, encStatus),
   }));
 }
@@ -3214,7 +3223,7 @@ function createVaultScopedResetState(nextVaultPath: string) {
   // The shell forgets every key when another notebook opens or this one closes, not when the same
   // one is opened again (`same_vault_refresh`). What held a secret goes with the keys, and an
   // answer about the lock asked for before is about the notebook that is left.
-  const { vaultPath, lockStatus } = useAppStore.getState();
+  const { vaultPath, lockStatus, toasts } = useAppStore.getState();
   const keysGone = nextVaultPath !== vaultPath;
   if (keysGone) {
     forgetSecretSessionDrafts();
@@ -3224,6 +3233,7 @@ function createVaultScopedResetState(nextVaultPath: string) {
   return {
     ...CLOSED_DRAWING_BOARD,
     lockStatus: keysGone ? { ...lockStatus, keyringCount: 0 } : lockStatus,
+    toasts: keysGone ? toasts.map((toast) => lockedToast(toast, 'drop')) : toasts,
     activePageId: null as string | null,
     activeFilePath: null as string | null,
     attachmentOpenRequest: null as { path: string; seq: number } | null,
@@ -4310,7 +4320,10 @@ export const useAppStore = create<AppState>((set, get) => ({
             const asked = askLock();
             const { pageId, timeOver } = event;
             const keys = pageId ? null : { keyringCount: 0 };
-            notesLockShown = flushEditsOfLockedNotes(pageId).then(() => {
+            // (Only then does the shell still take what is typed: after any other lock its keys are
+            // gone, and waiting for the refusal would leave the text on the screen.)
+            const saved = timeOver ? flushEditsOfLockedNotes(pageId) : Promise.resolve();
+            notesLockShown = saved.then(() => {
               if (get().client !== client) return;
               return showNotesLocked(get, set, asked, keys, timeOver ? 'hide' : 'drop', pageId);
             });
@@ -4813,6 +4826,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     recentToastSignatures.clear();
     clearAllSessionDrafts();
     suspendedDrawingBoard = null;
+    encryptedTextUsedAt = null;
     unsubscribe?.();
     nativeCleanup?.();
     client?.dispose();
@@ -5806,7 +5820,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const updated = await client.call('page.rename', { pageId, title });
     if (updated.id !== pageId) {
       const vp = get().vaultPath;
-      renamePageCommentDraft(vp, pageId, updated.id);
+      renamePageDrafts(vp, pageId, updated.id);
       renameDrawingDraftTarget(vp, pageId, updated.id);
     }
     set((state) => ({
@@ -5846,7 +5860,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const updated = await client.call('page.move', { pageId, folderId });
       if (updated.id !== pageId) {
         const vp = get().vaultPath;
-        renamePageCommentDraft(vp, pageId, updated.id);
+        renamePageDrafts(vp, pageId, updated.id);
         renameDrawingDraftTarget(vp, pageId, updated.id);
       }
       set((state) => ({
@@ -5972,7 +5986,11 @@ export const useAppStore = create<AppState>((set, get) => ({
           client.call('encryption.status', { pageId: updated.id }).catch(() => null),
         ] as const)
       : null;
-    if (followUps && stillMain()) {
+    if (followUps && unlockedSince(get().activePage, updated, lockAsked)) {
+      // The save's answer is from the lock, and the user opened the note again while the rest was
+      // read: the unlock read what is shown now.
+      set(nextWidgetRevisionPatch);
+    } else if (followUps && stillMain()) {
       const [backlinks, outline, richBlocks, statsRes, encStatus] = followUps;
       set((state) => ({
         ...nextWidgetRevisionPatch(state),
@@ -11057,6 +11075,22 @@ export const useAppStore = create<AppState>((set, get) => ({
 // (Whether it is dropped is said by the lock itself.)
 useAppStore.subscribe((state, prev) => {
   const { getState: get, setState: set } = useAppStore;
+  const { activePage: page, lastPageRename: renamed } = state;
+  // The old name of a renamed page is free: a page shown under it is another one, and from there to
+  // the renamed page is a way between two pages.
+  if (renamed && [state.activePageId, state.splitPageId].includes(renamed.from)) {
+    set({ lastPageRename: null });
+  }
+  // What was made of a locked note's text can be on its way too (the outline after an edit, a QR
+  // code), and says itself nothing of the lock.
+  if (page && isLockedEncryptedPage(page)) {
+    const madeOfText = {
+      ...(state.activePageOutline.length > 0 ? { activePageOutline: [] } : {}),
+      ...(state.activePageRichBlocks ? { activePageRichBlocks: null } : {}),
+      ...(state.pageQr?.pageId === page.id ? { pageQr: null } : {}),
+    };
+    if (Object.keys(madeOfText).length > 0) set(madeOfText);
+  }
   const hide = (pageId?: string) => {
     const hidden = lockSecretDrafts('hide', state, pageId, prev);
     if (Object.keys(hidden).length > 0) set(hidden);

@@ -3,6 +3,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Button, EmptyState, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { useAppStore } from '@/store/appStore';
+import { useSaveMadeFrom } from './PropertiesModal';
 
 function splitFrontmatter(markdown: string): { frontmatter: string | null; body: string } {
   const normalized = markdown.replaceAll('\r\n', '\n');
@@ -83,11 +84,14 @@ export function TemplatePickerModal() {
   const client = useAppStore((s) => s.client);
   const open = useAppStore((s) => s.templatePickerOpen);
   const templates = useAppStore((s) => s.templates);
-  const activePage = useAppStore((s) => s.activePage);
+  // Nothing is added to a locked note: its text is not here to put the template to.
+  const activePage = useAppStore((s) =>
+    s.activePage?.encrypted && !s.activePage.unlocked ? null : s.activePage,
+  );
   const setOpen = useAppStore((s) => s.setTemplatePickerOpen);
   const loadTemplates = useAppStore((s) => s.loadTemplates);
   const createPageFromTemplate = useAppStore((s) => s.createPageFromTemplate);
-  const savePageContent = useAppStore((s) => s.savePageContent);
+  const saveMadeFrom = useSaveMadeFrom();
   const pushToast = useAppStore((s) => s.pushToast);
 
   const [selectedPath, setSelectedPath] = useState<string>('');
@@ -141,7 +145,7 @@ export function TemplatePickerModal() {
         title: title.trim() || activePage.title,
       });
       const nextContent = mergeTemplateIntoContent(activePage.content, res.expanded);
-      await savePageContent(activePage.id, nextContent);
+      await saveMadeFrom(activePage.id, nextContent, activePage.content);
       setOpen(false);
     } catch (err) {
       pushToast({ id: `tpl-err-${Date.now()}`, message: String(err), tone: 'danger' });

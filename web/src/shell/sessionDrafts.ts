@@ -36,6 +36,14 @@ export interface PdfAttachmentAnnotationDraft {
   text: string;
 }
 
+/** What is typed into the table editor, for the page it was opened on (`TableEditorModal`). */
+export interface TableDraft {
+  headers: string[];
+  rows: string[][];
+  /** Typed for an encrypted note: a lock by hand drops it. */
+  secret: boolean;
+}
+
 export interface DrawingBaselineSnapshot {
   width: number;
   height: number;
@@ -93,6 +101,8 @@ const PDF_ANCHOR_TOLERANCE = 0.03;
 const commentDrafts = new Map<string, PageCommentDraft>();
 /** Those written while a note was open that is locked now, until it is unlocked. */
 const hiddenCommentDrafts = new Map<string, PageCommentDraft>();
+/** (None is hidden: the editor is not drawn over a locked note.) */
+const tableDrafts = new Map<string, TableDraft>();
 const pdfNoteCardDrafts = new Map<string, PdfNoteCardDraft[]>();
 const pdfCiteDrafts = new Map<string, string>();
 const pdfAttachmentDrafts = new Map<string, PdfAttachmentAnnotationDraft>();
@@ -246,19 +256,45 @@ export function clearPageCommentDraft(
   commentDrafts.delete(scopedKey(vaultPath, pageId));
 }
 
-export function renamePageCommentDraft(
+function renameDraft<D>(drafts: Map<string, D>, fromKey: string, toKey: string): void {
+  const existing = drafts.get(fromKey);
+  if (existing === undefined) return;
+  drafts.delete(fromKey);
+  drafts.set(toKey, existing);
+}
+
+/** The page has another id: what is written about it, or for it, goes with it. */
+export function renamePageDrafts(
   vaultPath: string | null | undefined,
   fromPageId: string,
   toPageId: string,
 ): void {
   if (!fromPageId || !toPageId || fromPageId === toPageId) return;
-  const fromKey = scopedKey(vaultPath, fromPageId);
-  for (const drafts of [commentDrafts, hiddenCommentDrafts]) {
-    const existing = drafts.get(fromKey);
-    if (!existing) continue;
-    drafts.delete(fromKey);
-    drafts.set(scopedKey(vaultPath, toPageId), existing);
-  }
+  const keys = [scopedKey(vaultPath, fromPageId), scopedKey(vaultPath, toPageId)] as const;
+  renameDraft(commentDrafts, ...keys);
+  renameDraft(hiddenCommentDrafts, ...keys);
+  renameDraft(tableDrafts, ...keys);
+}
+
+// ---- The table editor of a page -----------------------------------------------------------------
+
+export function getTableDraft(
+  vaultPath: string | null | undefined,
+  pageId: string | null | undefined,
+): TableDraft | null {
+  return (pageId && tableDrafts.get(scopedKey(vaultPath, pageId))) || null;
+}
+
+export function setTableDraft(
+  vaultPath: string | null | undefined,
+  pageId: string,
+  draft: TableDraft,
+): void {
+  tableDrafts.set(scopedKey(vaultPath, pageId), draft);
+}
+
+export function clearTableDraft(vaultPath: string | null | undefined, pageId: string): void {
+  tableDrafts.delete(scopedKey(vaultPath, pageId));
 }
 
 // ---- PDF sticky-note cards (`PdfViewer`, per page + anchor) -------------------------------------
@@ -605,6 +641,10 @@ export function forgetSecretSessionDrafts(note?: DraftNote): Set<string> {
       if (draft.touchedUnlockedSecret && applies(vaultPath, targetId)) drafts.delete(key);
     }
   }
+  for (const [key, draft] of tableDrafts) {
+    const { vaultPath, targetId } = splitScopedKey(key);
+    if (draft.secret && applies(vaultPath, targetId)) tableDrafts.delete(key);
+  }
   const dropped = new Set<string>();
   for (const draft of drawingDrafts.values()) {
     if (draft.secret && applies(draft.vaultPath, draft.insertTargetPageId)) {
@@ -620,6 +660,7 @@ export function forgetNotebookSessionDrafts(vaultPath: string): void {
   for (const map of [
     commentDrafts,
     hiddenCommentDrafts,
+    tableDrafts,
     pdfNoteCardDrafts,
     pdfCiteDrafts,
     pdfAttachmentDrafts,
@@ -636,6 +677,7 @@ export function forgetNotebookSessionDrafts(vaultPath: string): void {
 export function clearAllSessionDrafts(): void {
   commentDrafts.clear();
   hiddenCommentDrafts.clear();
+  tableDrafts.clear();
   pdfNoteCardDrafts.clear();
   pdfCiteDrafts.clear();
   pdfAttachmentDrafts.clear();
