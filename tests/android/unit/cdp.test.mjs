@@ -147,3 +147,24 @@ test('a session that was ended stays ended', async () => {
   await assert.rejects(page.send('Runtime.evaluate'));
   assert.equal(page.closed, true);
 });
+
+test('a session that is ended while it connects to a page keeps no connection', async () => {
+  const { io, sessions } = fakeDevTools();
+  io.targets = [target('app', ON_SCREEN)];
+  const { connect } = io;
+  let answer = () => {};
+  const held = new Promise((resolve) => {
+    answer = resolve;
+  });
+  io.connect = async (url) => {
+    await held;
+    return connect(url);
+  };
+  const page = new PageSession(9300, io);
+  const sent = page.send('Runtime.evaluate');
+  page.close();
+  answer();
+  await assert.rejects(sent, /the session was ended/);
+  assert.equal(sessions.get('app').closed, true);
+  assert.equal(page.closed, true);
+});

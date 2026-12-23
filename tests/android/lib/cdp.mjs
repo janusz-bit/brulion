@@ -174,6 +174,11 @@ export class PageSession {
       session.close();
       throw err;
     }
+    // Ended while the page was being connected to: nobody would close this one.
+    if (this.#ended) {
+      session.close();
+      return false;
+    }
     this.#session?.close();
     this.#session = session;
     this.#targetId = page.id;
