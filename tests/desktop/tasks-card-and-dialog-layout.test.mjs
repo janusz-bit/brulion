@@ -1,0 +1,399 @@
+// The Tasks view's detail card and the dependency dialog, in the real app, at the sizes users have
+// (web/src/views/TasksView.tsx, TaskDependencyDialog.tsx, docs/TAURI.md "Desktop end-to-end tests"):
+// - after a click on the first, a middle and the last of 60 tasks the detail card is in the window —
+//   1200×800 with the page tree and the inspector open (the list's column is narrower than 760 px,
+//   so the card cannot stand beside it), 820×1024 and the phone's 412×915 —, and the row that was
+//   clicked is still there, above the card, not moved further than the card needs; on the phone the
+//   card ends above the pill;
+// - the same with the filters open above the list, at 1200×800 and 412×915: the list starts lower,
+//   and the card still ends in the window;
+// - on a phone on its side (844×390) the list and the card stay beside each other and the card, taller
+//   than what is left of the window, ends above the pill and scrolls inside itself to its buttons;
+// - Esc in a date field of the card closes the popover and gives the focus back to its button, and
+//   Esc again closes the card and gives it back to the task's checkbox;
+// - the dependency dialog keeps its footer ("Done") in the window with ten blockers, at 1200×800,
+//   412×915 and 844×390;
+// - the filter chips of the Tasks view are all inside the window and the count does not wrap onto a
+//   line of its own, in Polish, German and English at 1200×800;
+// - a task's `⛔` chips follow the blocker: marked done on disk (a sync, another editor), the chip of
+//   the task that waited turns "closed" with no reload, and back.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { after, afterEach, test } from 'node:test';
+import { sleep, until, useApp } from './lib/app.mjs';
+
+const session = useApp({ after, afterEach }, { setup: true });
+
+const LIST_NOTE = 'Lista QA';
+const COUNT = 60;
+const LIST_BODY = [
+  `# ${LIST_NOTE}`,
+  '',
+  ...Array.from({ length: COUNT }, (_, i) => `- [ ] Zadanie numer ${String(i + 1).padStart(2, '0')} — zażółć gęślą jaźń`),
+  '',
+].join('\n');
+/** The task's id in the list: `<page>#L<0-based line>`. */
+const taskId = (n) => `${LIST_NOTE}.md#L${n + 2}`;
+
+const DEPS_NOTE = 'Zależności i okno';
+const DEPS_SUBJECT = 'Zadanie zależne od dziesięciu';
+const depsBody = () =>
+  [
+    `# ${DEPS_NOTE}`,
+    '',
+    `- [ ] ${DEPS_SUBJECT} ⛔ ${Array.from({ length: 10 }, (_, i) => `b${i + 1}`).join(',')}`,
+    ...Array.from({ length: 10 }, (_, i) => `- [ ] Blokujące zadanie ${i + 1} 🆔 b${i + 1}`),
+    '',
+  ].join('\n');
+
+const sizeOf = async (app) => (await app.state()).window;
+
+/**
+ * The layout meant is the one on screen. The exact size is not asked about: a desktop window may
+ * come out smaller than asked for (a CI Mac's screen gives 1024×656 for 1200×800), and what these
+ * tests are about — the card, the footer, the chips inside the window — holds at the size it has.
+ */
+async function assertShell(app, shell) {
+  const pill = await app.exists({ objectName: 'mobile-pill' });
+  const win = await sizeOf(app);
+  assert.equal(
+    pill ? 'phone' : 'desktop',
+    shell,
+    `the ${shell} shell was meant, in a window of ${win.width}×${win.height}`,
+  );
+}
+
+async function openTasks(app, text, ready) {
+  fs.writeFileSync(path.join(await app.vault(), `${text.note}.md`), text.body);
+  await app.control.call('navigate', { route: 'tasks' });
+  await app.waitFor({ route: 'tasks' });
+  await until(async () => (await ready()).length > 0, 'the watcher indexes the note and Tasks lists it', 30_000);
+  await app.idle();
+}
+
+const rowItems = async (app) =>
+  (await app.find({ type: 'div', limit: 1000, visibleOnly: false }))
+    .filter((item) => item.objectName.startsWith(`task-row-text-${LIST_NOTE}.md#L`))
+    .sort((a, b) => a.geometry.y - b.geometry.y);
+
+/** In the phone's shell the card ends above the pill (a window without one has nothing to clear). */
+async function assertAbovePill(app, card, label) {
+  const [pill] = await app.find({ objectName: 'mobile-pill' });
+  if (!pill) return;
+  assert.ok(
+    card.geometry.y + card.geometry.height <= pill.geometry.y + 1,
+    `${label}: the card ${JSON.stringify(card.geometry)} goes under the pill ${JSON.stringify(pill.geometry)}`,
+  );
+}
+
+/**
+ * Clicks the task `n`'s row, and checks that its card is in the window and the row too, above it.
+ * The row may move only as far as it takes to clear the card, and to bring up a card that cannot
+ * stand in the window because the list starts too low.
+ */
+async function pickAndCheck(app, n, label) {
+  const [list] = await app.find({ objectName: 'tasks-workspace-host', visibleOnly: false });
+  const [row] = await app.find({ objectName: `task-row-text-${taskId(n)}`, visibleOnly: false });
+  assert.ok(row, `${label}: the row of task ${n} exists`);
+  // The whole row, with what stands under its text.
+  const [rowBox] = await app.find({ objectName: `task-row-${taskId(n)}`, visibleOnly: false });
+  const below =
+    rowBox.geometry.y + rowBox.geometry.height - (row.geometry.y + row.geometry.height / 2);
+  const clicked = await app.click({ handle: row.handle });
+  await app.waitFor({ objectName: 'task-detail-card' });
+  await app.idle();
+  const win = await sizeOf(app);
+  const [card] = await app.find({ objectName: 'task-detail-card' });
+  assert.ok(card, `${label}: the card opens`);
+  assert.equal(card.onScreen, true, `${label}: the card is in the window ${JSON.stringify(card.geometry)} in ${win.width}×${win.height}`);
+  assert.ok(
+    card.geometry.y >= 0 && card.geometry.y + card.geometry.height <= win.height + 1,
+    `${label}: the whole card is inside the window: ${JSON.stringify(card.geometry)} in ${win.width}×${win.height}`,
+  );
+  await assertAbovePill(app, card, label);
+  const [after] = await app.find({ objectName: `task-row-text-${taskId(n)}`, visibleOnly: false });
+  assert.equal(after.onScreen, true, `${label}: the clicked row is still in the window`);
+  const middle = after.geometry.y + after.geometry.height / 2;
+  assert.ok(
+    middle <= card.geometry.y + 1,
+    `${label}: the row (middle ${middle}) is not under the card (top ${card.geometry.y})`,
+  );
+  // The row moves up by what the card would cover of it and a gap of 8 px, and no further: one that
+  // the card does not reach stays where it was clicked.
+  // The card's place ends 8 px above the window's lower edge or the pill.
+  const [pill] = await app.find({ objectName: 'mobile-pill' });
+  const lowest = (pill ? pill.geometry.y : win.height) - 8;
+  const lacked = Math.max(0, list.geometry.y + card.geometry.height - lowest);
+  const covered = Math.max(0, clicked.y + below + 8 - card.geometry.y) + lacked;
+  const moved = clicked.y - middle;
+  assert.ok(
+    moved >= -8 && moved <= covered + 8,
+    `${label}: the row went from ${clicked.y} to ${middle}, the card covered ${covered} px of it`,
+  );
+  await app.click({ objectName: 'task-detail-close' });
+  await app.waitFor({ objectName: 'task-detail-card', gone: true });
+  return card;
+}
+
+async function checkCardAtThreePlaces(app, name, shell) {
+  await assertShell(app, shell);
+  await openTasks(app, { note: LIST_NOTE, body: LIST_BODY }, () =>
+    app.find({ objectName: `task-row-text-${taskId(COUNT - 1)}`, visibleOnly: false }),
+  );
+  const rows = await rowItems(app);
+  assert.ok(rows.length >= COUNT, `${name}: ${rows.length} rows listed`);
+  // First, a middle one and the last, by their place in the list.
+  const pick = [rows[0], rows[Math.floor(rows.length / 2)], rows[rows.length - 1]].map((row) =>
+    Number(row.objectName.slice(`task-row-text-${LIST_NOTE}.md#L`.length)) - 2,
+  );
+  for (const n of pick) {
+    await pickAndCheck(app, n, `${name}, task ${n + 1}`);
+  }
+  await app.assertNoJsErrors();
+}
+
+test('1200×800 with the tree and the inspector: the card is in the window after a click on the first, a middle and the last task', async () => {
+  const app = await session.app();
+  assert.ok(await app.exists({ objectName: 'inspector' }), 'the inspector is open');
+  await checkCardAtThreePlaces(app, '1200×800', 'desktop');
+});
+
+test('820×1024: the card is in the window after a click on the first, a middle and the last task', async () => {
+  const app = await session.restart(['--size', '820x1024']);
+  await checkCardAtThreePlaces(app, '820×1024', 'desktop');
+});
+
+test('844×390 (a phone on its side): the card beside the list ends above the pill and scrolls to its buttons', async () => {
+  const app = await session.restart(['--size', '844x390']);
+  await openTasks(app, { note: LIST_NOTE, body: LIST_BODY }, () =>
+    app.find({ objectName: `task-row-text-${taskId(0)}`, visibleOnly: false }),
+  );
+  const [row] = await app.find({ objectName: `task-row-text-${taskId(0)}`, visibleOnly: false });
+  await app.click({ handle: row.handle });
+  await app.waitFor({ objectName: 'task-detail-card' });
+  await app.idle();
+  const [card] = await app.find({ objectName: 'task-detail-card' });
+  const [after] = await app.find({ objectName: `task-row-text-${taskId(0)}`, visibleOnly: false });
+  assert.ok(after.geometry.x + after.geometry.width <= card.geometry.x, 'the card stands beside the list');
+  const [pill] = await app.find({ objectName: 'mobile-pill' });
+  assert.ok(pill, 'a phone on its side has the pill');
+  assert.ok(card.geometry.y >= 0, JSON.stringify(card.geometry));
+  await assertAbovePill(app, card, '844×390');
+  // A date popover opens where it can be seen, not under the card's lower edge.
+  await app.click({ objectName: 'task-detail-reminder-btn' });
+  await app.waitFor({ objectName: 'task-date-popover' });
+  await app.idle();
+  const [popover] = await app.find({ objectName: 'task-date-popover' });
+  const [around] = await app.find({ objectName: 'task-detail-card' });
+  assert.equal(popover?.onScreen, true, `the popover ${JSON.stringify(popover?.geometry)} is out of sight in ${JSON.stringify(around.geometry)}`);
+  await app.key('Escape');
+  await app.waitFor({ objectName: 'task-date-popover', gone: true });
+  // The last button of the card is reached inside it: clicking it opens the note.
+  await app.click({ objectName: 'task-detail-open-note-btn' });
+  await app.waitFor({ route: 'page' });
+  await app.assertNoJsErrors();
+});
+
+test('Esc in a date field of the card closes the popover, then the card, and the focus comes back each time', async () => {
+  const app = await session.restart(['--size', '1200x800']);
+  await openTasks(app, { note: LIST_NOTE, body: LIST_BODY }, () =>
+    app.find({ objectName: `task-row-text-${taskId(0)}`, visibleOnly: false }),
+  );
+  await app.state(); // starts the focus tracker
+  const [row] = await app.find({ objectName: `task-row-text-${taskId(0)}`, visibleOnly: false });
+  await app.click({ handle: row.handle });
+  await app.waitFor({ objectName: 'task-detail-card' });
+  await app.click({ objectName: 'task-detail-due-btn' });
+  await app.waitFor({ objectName: 'task-date-popover' });
+  await app.click({ objectName: 'task-date-input' });
+  await app.key('Escape');
+  await app.waitFor({ objectName: 'task-date-popover', gone: true });
+  await until(
+    async () => (await app.state()).focusedItem?.objectName === 'task-detail-due-btn',
+    'the focus is on the popover’s button',
+  );
+  assert.ok(await app.exists({ objectName: 'task-detail-card' }), 'the card stays');
+  await app.key('Escape');
+  await app.waitFor({ objectName: 'task-detail-card', gone: true });
+  await until(async () => {
+    const focused = (await app.state()).focusedItem;
+    return focused?.type === 'checkbox' && focused.text.includes('Zadanie numer 01');
+  }, 'the focus is on the task’s checkbox');
+  await app.assertNoJsErrors();
+});
+
+test('with the filters open above the list the card is still in the window: 1200×800 and 412×915', async () => {
+  for (const [size, name, shell] of [
+    ['1200x800', '1200×800', 'desktop'],
+    ['412x915', '412×915', 'phone'],
+  ]) {
+    const app = await session.restart(['--size', size]);
+    await app.control.call('navigate', { route: 'tasks' });
+    await app.waitFor({ objectName: 'tasks-filter-toggle' });
+    await app.click({ objectName: 'tasks-filter-toggle' });
+    await app.waitFor({ objectName: 'tasks-filter-search' });
+    try {
+      await checkCardAtThreePlaces(app, `${name}, filters open`, shell);
+    } finally {
+      // The app keeps them open: the other tests are about the list without them.
+      await app.click({ objectName: 'tasks-filter-toggle' });
+      await app.waitFor({ objectName: 'tasks-filter-search', gone: true });
+    }
+  }
+});
+
+test('412×915 (the phone): the card is in the window above the pill after a click on the first, a middle and the last task', async () => {
+  const app = await session.restart(['--size', '412x915']);
+  await checkCardAtThreePlaces(app, '412×915', 'phone');
+});
+
+async function openDependencyDialog(app) {
+  await openTasks(app, { note: DEPS_NOTE, body: depsBody() }, async () =>
+    app.find({ type: 'checkbox', text: DEPS_SUBJECT, within: await app.handleOf('tasks-view') }),
+  );
+  const [subject] = await app.find({
+    type: 'checkbox',
+    text: DEPS_SUBJECT,
+    within: await app.handleOf('tasks-view'),
+  });
+  await app.click({ handle: subject.handle }, { button: 'right' });
+  await app.waitFor({ objectName: 'task-status-menu' });
+  await app.click({ objectName: 'task-status-dependencies' });
+  await app.waitFor({ objectName: 'task-deps-dialog' });
+  await app.idle();
+}
+
+async function checkFooter(app, name, shell) {
+  await assertShell(app, shell);
+  await openDependencyDialog(app);
+  const win = await sizeOf(app);
+  if (shell === 'phone') {
+    // Both have the pill: the phone on its side is the one with no height to give away.
+    const onItsSide = name === '844×390';
+    assert.equal(win.width > win.height, onItsSide, `${name}: the window is ${win.width}×${win.height}`);
+    if (onItsSide) assert.ok(win.height <= 500, `${name}: the window is ${win.height} px high`);
+  }
+  const current = await app.handleOf('task-deps-current');
+  // All ten blockers are listed; they need not all be in view.
+  const listed = await app.find({ text: 'Blokujące zadanie', within: current, limit: 50, visibleOnly: false });
+  assert.ok(listed.length >= 10, `${name}: ${listed.length} blockers listed`);
+  const [done] = await app.find({ objectName: 'task-deps-done' });
+  assert.ok(done, `${name}: "Done" is there`);
+  assert.equal(done.onScreen, true, `${name}: "Done" is in the window ${JSON.stringify(done.geometry)} in ${win.width}×${win.height}`);
+  assert.ok(
+    done.geometry.y >= 0 && done.geometry.y + done.geometry.height <= win.height,
+    `${name}: "Done" ends inside the window: ${JSON.stringify(done.geometry)} in ${win.width}×${win.height}`,
+  );
+  const [box] = await app.find({ objectName: 'task-deps-dialog' });
+  assert.ok(box.geometry.y + box.geometry.height <= win.height, `${name}: the dialog ends inside the window: ${JSON.stringify(box.geometry)}`);
+  // It can be pressed, not only seen.
+  await app.click({ handle: done.handle });
+  await app.waitFor({ objectName: 'task-deps-dialog', gone: true });
+  await app.assertNoJsErrors();
+}
+
+test('the dependency dialog keeps "Done" in the window with ten blockers: 1200×800', async () => {
+  const app = await session.restart(['--size', '1200x800']);
+  await checkFooter(app, '1200×800', 'desktop');
+});
+
+test('the dependency dialog keeps "Done" in the window with ten blockers: 412×915', async () => {
+  const app = await session.restart(['--size', '412x915']);
+  await checkFooter(app, '412×915', 'phone');
+});
+
+test('the dependency dialog keeps "Done" in the window with ten blockers: 844×390', async () => {
+  const app = await session.restart(['--size', '844x390']);
+  await checkFooter(app, '844×390', 'phone');
+});
+
+test('the filter chips are all in the window and the count does not wrap onto a line of its own: pl, de, en at 1200×800', async () => {
+  const app = await session.restart(['--size', '1200x800']);
+  // Three-digit counts make every chip wider ("Wszystkie 712"), as in a notebook of hundreds of tasks.
+  const many = [
+    ...Array.from({ length: 650 }, (_, i) => `- [ ] Dużo ${i + 1}`),
+    ...Array.from({ length: 12 }, (_, i) => `- [x] Zrobione ${i + 1} ✅ 2026-12-01`),
+  ];
+  fs.writeFileSync(path.join(await app.vault(), 'Dużo zadań.md'), `# Dużo zadań\n\n${many.join('\n')}\n`);
+  await openTasks(app, { note: LIST_NOTE, body: LIST_BODY }, () =>
+    app.find({ objectName: `task-row-text-${taskId(0)}`, visibleOnly: false }),
+  );
+  await until(
+    async () => (await app.find({ type: 'button', text: '7', limit: 100 })).some((b) => /\b7\d\d$/.test(b.text ?? '')),
+    'the long note is indexed (the chip "Wszystkie" counts over 700)',
+    60_000,
+  );
+  for (const language of ['pl', 'de', 'en']) {
+    await app.control.call('set', { key: 'language', value: language });
+    await sleep(250);
+    await app.idle();
+    const win = await sizeOf(app);
+    const view = await app.handleOf('tasks-view');
+    const [host] = await app.find({ objectName: 'tasks-workspace-host' });
+    const buttons = await app.find({ type: 'button', within: view, limit: 200 });
+    const chips = buttons.filter(
+      (item) => item.geometry.y < 330 && item.geometry.height < 40 && /\d$/.test((item.text ?? '').trim()),
+    );
+    assert.ok(
+      chips.length >= 5,
+      `${language}: the filter chips are there (${chips.length} of ${JSON.stringify(buttons.slice(0, 15).map((b) => [b.text, b.geometry.y, b.geometry.height]))})`,
+    );
+    for (const chip of chips) {
+      assert.ok(
+        chip.geometry.x >= host.geometry.x - 1 &&
+          chip.geometry.x + chip.geometry.width <= host.geometry.x + host.geometry.width + 1,
+        `${language}: the chip "${chip.text}" ${JSON.stringify(chip.geometry)} sticks out of the column ${JSON.stringify(host.geometry)}`,
+      );
+    }
+    // The count of open tasks (a number in the header's own line, beside the title) does not wrap
+    // onto a line of its own under the buttons.
+    const open = /(\d+)$/.exec((chips[0].text ?? '').trim())?.[1];
+    const numbers = (await app.find({ text: open, exact: true, within: view, limit: 50 })).filter(
+      (item) => item.geometry.y < 110,
+    );
+    const [count] = numbers.sort((a, b) => a.geometry.x - b.geometry.x);
+    assert.ok(count, `${language}: the count is shown in the header`);
+    assert.ok(count.geometry.x + count.geometry.width <= win.width, `${language}: the count is in the window`);
+  }
+  await app.assertNoJsErrors();
+});
+
+const CHAIN_NOTE = 'Łańcuch zależności';
+const chain = (first, second) =>
+  [
+    `# ${CHAIN_NOTE}`,
+    '',
+    `- ${first} Wylać fundament 🆔 fund`,
+    `- ${second} Postawić ściany ⛔ fund`,
+    '- [ ] Dach ⛔ fund,brak 📅 2099-12-30',
+    '- [ ] Kura 🆔 kura ⛔ jajko',
+    '- [ ] Jajko 🆔 jajko ⛔ kura',
+    '',
+  ].join('\n');
+
+test('a task\'s ⛔ chips follow the blocker when it is done on disk, with no reload; missing ids and a cycle are shown', async () => {
+  const app = await session.restart(['--size', '1200x800']);
+  const file = path.join(await app.vault(), `${CHAIN_NOTE}.md`);
+  fs.writeFileSync(file, chain('[ ]', '[ ]'));
+  await app.control.call('navigate', { route: 'tasks' });
+  await app.waitFor({ route: 'tasks' });
+  const id = (line) => `${CHAIN_NOTE}.md#L${line}`;
+  const has = async (objectName) => (await app.find({ objectName, visibleOnly: false })).length > 0;
+  await until(() => has(`task-dep-open-${id(3)}-fund`), 'the walls wait for the foundation (red chip)', 30_000);
+  assert.ok(await has(`task-dep-open-${id(4)}-fund`), 'the roof waits for it, too');
+  assert.ok(await has(`task-dep-missing-${id(4)}-brak`), 'an id no task has is the chip `brak?`');
+  assert.ok(await has(`task-dep-cycle-${id(5)}`) && (await has(`task-dep-cycle-${id(6)}`)), 'both ends of the cycle are flagged');
+  assert.ok(!(await has(`task-dep-cycle-${id(4)}`)), 'the roof is on no cycle');
+
+  // A sync marks the foundation done in the file: the chips follow.
+  fs.writeFileSync(file, chain('[x]', '[ ]').replace('🆔 fund', '🆔 fund ✅ 2099-01-01'));
+  await until(() => has(`task-dep-closed-${id(3)}-fund`), 'the chip of the walls turns finished', 30_000);
+  assert.ok(await has(`task-dep-closed-${id(4)}-fund`), 'so does the roof\'s');
+  assert.ok(!(await has(`task-dep-open-${id(3)}-fund`)), 'no red chip is left');
+
+  // Reopened on disk: waiting again.
+  fs.writeFileSync(file, chain('[ ]', '[ ]'));
+  await until(() => has(`task-dep-open-${id(3)}-fund`), 'the chip is red again', 30_000);
+  await app.assertNoJsErrors();
+});

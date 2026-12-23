@@ -16,6 +16,7 @@ use brulion_util::paths;
 use brulion_vault::{ChangeSource, Vault};
 
 use crate::editor::PageEditorSession;
+use crate::extensions_m9b::stored_extension_settings;
 use crate::gym_media::{CatalogPictures, collect_exercise_media, media_for};
 use crate::planning::PlanningContext;
 use crate::protocol::{
@@ -30,6 +31,112 @@ use crate::vault_ops::sync_vault_events;
 const LB_PER_KG: f64 = 2.204_622_621_8;
 const DEFAULT_REST_SECONDS: u32 = 120;
 
+/// The gym's unit and rest time: the extension's `unit` and `rest` settings on this device, which
+/// "Settings of Gym" and the Gym view write and the plugin reads with `brulion.setting`.
+struct GymSettings {
+    unit: GymUnit,
+    rest_seconds: u32,
+}
+
+/// A value that no longer fits reads as the default, as the plugin reads it.
+fn gym_settings(vault: &mut Vault) -> GymSettings {
+    let stored = stored_extension_settings(vault, "silownia");
+    let unit = match stored.get("unit").and_then(|v| v.as_str()) {
+        Some("lb") => GymUnit::Lb,
+        _ => GymUnit::Kg,
+    };
+    let rest_seconds = stored
+        .get("rest")
+        .and_then(|v| v.as_f64())
+        .map_or(DEFAULT_REST_SECONDS, |secs| {
+            secs.round().clamp(1.0, 86_400.0) as u32
+        });
+    GymSettings { unit, rest_seconds }
+}
+
+/// An exercise of the notebook, with the set its next one starts from.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct OwnExercise {
+    pub name: String,
+    pub last: Option<GymSetDto>,
+}
+
+/// The notebook's own exercises and the unit of their weights. The one done last today comes
+/// first, then those today's workout still plans, in its order, then the others done, the last one
+/// first, then those only a plan's page has. Each has its last set, or the one planned for today.
+pub(crate) fn own_exercises(
+    vault: &mut Vault,
+    index: &VaultIndex,
+    today: Date,
+) -> (GymUnit, Vec<OwnExercise>) {
+    let GymSettings { unit, rest_seconds } = gym_settings(vault);
+    let workouts = collect_workouts(vault, index, unit, rest_seconds, &[], &HashMap::new());
+    let plans = collect_plans(vault, index, unit, rest_seconds, &workouts);
+    let today = iso_date(today);
+    // An open line is a plan: today's comes next, one of a day gone by was never done. A line with
+    // neither a link nor a set is a remark in the workout.
+    let (done, open): (Vec<_>, Vec<_>) = workouts
+        .iter()
+        .flat_map(|w| w.exercises.iter().map(|e| (w.date == today, e)))
+        .filter(|(_, e)| e.linked || !e.sets.is_empty())
+        .partition(|(_, e)| e.done);
+    let last_done = |(_, e): &(bool, &GymExerciseEntryDto)| OwnExercise {
+        name: e.name.clone(),
+        last: e.sets.last().cloned(),
+    };
+    let just_done = done.iter().rev().find(|(is_today, _)| *is_today);
+    let planned_today = open.iter().filter(|(is_today, _)| *is_today);
+    let only_planned = plans.iter().flat_map(|p| &p.exercises);
+
+    let mut own: Vec<OwnExercise> = Vec::new();
+    let mut places: HashMap<String, usize> = HashMap::new();
+    for exercise in just_done
+        .into_iter()
+        .map(last_done)
+        .chain(planned_today.map(|(_, e)| OwnExercise {
+            name: e.name.clone(),
+            last: e.sets.first().cloned(),
+        }))
+        .chain(done.iter().rev().map(last_done))
+        .chain(only_planned.map(|e| OwnExercise {
+            name: e.name.clone(),
+            last: Some(GymSetDto {
+                weight: e.suggested_weight,
+                reps: Some(e.target_reps),
+                rpe: None,
+                bodyweight: false,
+                duration_sec: None,
+                distance_km: None,
+            }),
+        }))
+    {
+        let place = *places.entry(fold_key(&exercise.name)).or_insert(own.len());
+        match own.get_mut(place) {
+            // Its newest line may have no set that can be read, and an older one have.
+            Some(known) => known.last = known.last.take().or(exercise.last),
+            None => own.push(exercise),
+        }
+    }
+    (unit, own)
+}
+
+/// The exercise `written` names, as a `[[link]]` holds it: of a link the page it leads to, else the
+/// text on one line, without the characters that end a link.
+pub(crate) fn exercise_name(written: &str) -> String {
+    let written = written.trim();
+    let name = match written
+        .strip_prefix("[[")
+        .and_then(|link| link.split_once("]]"))
+    {
+        Some((link, _)) => link.split('|').next().unwrap_or(link),
+        None => written,
+    };
+    name.split(|c: char| c.is_whitespace() || c.is_control() || matches!(c, '[' | ']' | '|'))
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Build the complete `gym.summary` snapshot from daily notes (`#trening` / `#workout`, `#waga` /
 /// `#weight`) and workout plans (`#plan-treningowy` / `#workout-plan`).
 pub fn build_gym_summary(
@@ -39,7 +146,8 @@ pub fn build_gym_summary(
     today: Date,
     language: UiLanguage,
 ) -> GymSummaryResult {
-    let unit = params.unit.unwrap_or(GymUnit::Kg);
+    let settings = gym_settings(vault);
+    let unit = params.unit.unwrap_or(settings.unit);
     let weeks = params.weeks.unwrap_or(6).clamp(1, 26);
     let today_iso = iso_date(today);
     let mut catalog = builtin_catalog(language);
@@ -51,7 +159,14 @@ pub fn build_gym_summary(
     let muscle_map = collect_exercise_muscles(vault, index, &catalog);
 
     // 3. Collect all workouts across daily notes.
-    let all_workouts = collect_workouts(vault, index, unit, &weigh_ins, &muscle_map);
+    let all_workouts = collect_workouts(
+        vault,
+        index,
+        unit,
+        settings.rest_seconds,
+        &weigh_ins,
+        &muscle_map,
+    );
 
     let mut today_workouts: Vec<GymWorkoutDto> = all_workouts
         .iter()
@@ -67,7 +182,7 @@ pub fn build_gym_summary(
     let progress = compute_exercise_progress(&all_workouts);
 
     // 5. Workout plans (`#plan-treningowy` / `#workout-plan`) with auto-progressed weights.
-    let plans = collect_plans(vault, index, unit, &all_workouts);
+    let plans = collect_plans(vault, index, unit, settings.rest_seconds, &all_workouts);
 
     // 6. Weekly volume per muscle group over the last `weeks` weeks.
     let volume = compute_weekly_volume(&all_workouts, today, weeks);
@@ -103,6 +218,7 @@ pub fn build_gym_summary(
     GymSummaryResult {
         today: today_iso,
         unit,
+        rest_seconds: settings.rest_seconds,
         today_workouts,
         recent_workouts,
         plans,
@@ -136,8 +252,8 @@ pub fn log_gym_set(
     params: &GymLogSetParams,
     ctx: &PlanningContext,
 ) -> Result<GymMutationResult, RpcError> {
-    let exercise_name = params.exercise.trim();
-    if exercise_name.is_empty() {
+    let exercise = exercise_name(&params.exercise);
+    if exercise.is_empty() {
         return Err(RpcError::invalid_params("Exercise name cannot be empty"));
     }
 
@@ -149,7 +265,7 @@ pub fn log_gym_set(
         .filter(|s| !s.is_empty())
         .and_then(parse_iso_date)
         .unwrap_or(today);
-    let unit = params.unit.unwrap_or(GymUnit::Kg);
+    let unit = params.unit.unwrap_or_else(|| gym_settings(vault).unit);
     let now = Now::new(ctx.now_local, ctx.tz.clone());
     let locale = ctx.language.to_dates_locale();
 
@@ -165,12 +281,9 @@ pub fn log_gym_set(
     let path = ensured.path;
 
     let set_spec = format_set_fragment(params, unit, ctx.language);
-    let check_mark = if params.done.unwrap_or(true) {
-        "[x]"
-    } else {
-        "[ ]"
-    };
-    let ex_key = fold_key(exercise_name);
+    let done = params.done.unwrap_or(true);
+    let check_mark = if done { "[x]" } else { "[ ]" };
+    let ex_key = fold_key(&exercise);
     let existing = read_utf8_for_edit(vault, &path)?;
     // Each line with its own terminator: the edit below splices into `existing`, so every other
     // byte of the note stays as it was.
@@ -184,7 +297,7 @@ pub fn log_gym_set(
     let updated = if let Some(w_idx) = workout_idx {
         let base_indent = leading_indent(lines[w_idx].text);
         let mut end_idx = w_idx + 1;
-        let mut matched_ex_idx: Option<usize> = None;
+        let mut matched: Option<(usize, GymExerciseEntryDto)> = None;
         while end_idx < lines.len() {
             let l = lines[end_idx].text;
             if l.trim().is_empty() {
@@ -195,29 +308,23 @@ pub fn log_gym_set(
             }
             if let Some(parsed) =
                 parse_exercise_line(l, end_idx, &path, unit, None, &HashMap::new())
-                && fold_key(&parsed.name) == ex_key
+                && fold_key(&exercise_name(&parsed.name)) == ex_key
             {
-                matched_ex_idx = Some(end_idx);
+                matched = Some((end_idx, parsed));
             }
             end_idx += 1;
         }
 
         let mut out = existing.clone();
-        if let Some(ex_idx) = matched_ex_idx {
+        if let Some((ex_idx, entry)) = matched {
             let line = lines[ex_idx];
-            let current = line.text.trim_end().to_string();
-            let with_done = if params.done.unwrap_or(true) {
-                current.replacen("- [ ] ", "- [x] ", 1)
-            } else {
-                current
-            };
             out.replace_range(
                 line.start..line.start + line.text.len(),
-                &format!("{with_done}; {set_spec}"),
+                &with_set(line.text, &entry, &set_spec, done, ctx.language),
             );
         } else {
             let child_indent = " ".repeat(base_indent + 2);
-            let new_line = format!("{child_indent}- {check_mark} [[{exercise_name}]] {set_spec}");
+            let new_line = format!("{child_indent}- {check_mark} [[{exercise}]] {set_spec}");
             let eol = preferred_eol(&lines, end_idx - 1).as_str();
             match lines.get(end_idx) {
                 Some(next) => out.insert_str(next.start, &format!("{new_line}{eol}")),
@@ -242,7 +349,7 @@ pub fn log_gym_set(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or(default_title);
-        let block = format!("- {title} {tag}\n  - {check_mark} [[{exercise_name}]] {set_spec}");
+        let block = format!("- {title} {tag}\n  - {check_mark} [[{exercise}]] {set_spec}");
         append_block(&existing, &block)
     };
 
@@ -270,6 +377,42 @@ pub fn log_gym_set(
         page_id: path,
         summary,
     })
+}
+
+/// `line` of a workout, which `entry` was read from, with one more set. The set goes after the
+/// others, before the remarks, dates, tags or block id that end the line. The first set done of an
+/// open line makes it history (docs/SYNTAX.md "Gym"), so the sets it planned, which nobody did,
+/// become a remark: `- [ ] [[Przysiad]] 80 kg 3×5` → `- [x] [[Przysiad]] 80 kg × 5 (plan: 80 kg 3×5)`.
+fn with_set(
+    line: &str,
+    entry: &GymExerciseEntryDto,
+    set: &str,
+    done: bool,
+    language: UiLanguage,
+) -> String {
+    let text = exercise_text(line).map_or(line, |(_, text)| text);
+    let name_end = match text.find("]]") {
+        Some(close) if entry.linked => close + 2,
+        _ => unlinked_name_end(text),
+    };
+    let (name, rest) = line.split_at(line.len() - text.len() + name_end);
+    let sets = strip_exercise_trailing_meta(rest);
+    let sets_end = match sets {
+        "" => 0,
+        _ => rest.len() - rest.trim_start().len() + sets.len(),
+    };
+    let ending = &rest[sets_end..];
+    if done && !entry.done {
+        let name = name.replacen("[ ]", "[x]", 1);
+        let plan = match (sets, language) {
+            ("", _) => String::new(),
+            (_, UiLanguage::De) => format!(" (Plan: {sets})"),
+            (_, UiLanguage::Pl | UiLanguage::En) => format!(" (plan: {sets})"),
+        };
+        return format!("{name} {set}{plan}{ending}");
+    }
+    let before = if sets.is_empty() { " " } else { "; " };
+    format!("{name}{}{before}{set}{ending}", &rest[..sets_end])
 }
 
 /// The text of the note at `path` for an edit that writes it back. [`Vault::read_text`] decodes
@@ -305,7 +448,7 @@ pub fn start_gym_plan(
         .filter(|s| !s.is_empty())
         .and_then(parse_iso_date)
         .unwrap_or(today);
-    let unit = params.unit.unwrap_or(GymUnit::Kg);
+    let unit = params.unit.unwrap_or_else(|| gym_settings(vault).unit);
     let plan_norm = paths::normalize(params.plan_page_id.trim());
 
     let pre_summary = build_gym_summary(
@@ -466,7 +609,7 @@ pub fn log_gym_weight(
         .filter(|s| !s.is_empty())
         .and_then(parse_iso_date)
         .unwrap_or(today);
-    let unit = params.unit.unwrap_or(GymUnit::Kg);
+    let unit = params.unit.unwrap_or_else(|| gym_settings(vault).unit);
     let now = Now::new(ctx.now_local, ctx.tz.clone());
     let locale = ctx.language.to_dates_locale();
 
@@ -558,13 +701,15 @@ fn round1(v: f64) -> f64 {
     (v * 10.0).round() / 10.0
 }
 
-fn format_num(v: f64, language: UiLanguage) -> String {
-    let r = round1(v);
-    let raw = if (r - r.round()).abs() < 1e-6 {
-        format!("{}", r.round() as i64)
-    } else {
-        format!("{r:.1}")
-    };
+/// `v` as the notes have it: two decimals are as fine as small plates (61,25 kg) and measured
+/// distances (5,25 km) go.
+pub(crate) fn round2(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
+}
+
+pub(crate) fn format_num(v: f64, language: UiLanguage) -> String {
+    // (`+ 0.0`: no "-0".)
+    let raw = (round2(v) + 0.0).to_string();
     if matches!(language, UiLanguage::Pl | UiLanguage::De) {
         raw.replace('.', ",")
     } else {
@@ -572,7 +717,12 @@ fn format_num(v: f64, language: UiLanguage) -> String {
     }
 }
 
-fn format_set_fragment(params: &GymLogSetParams, unit: GymUnit, language: UiLanguage) -> String {
+/// A set as it is written in the note: `100 kg × 5`, `MC+10 kg × 8`, `45 s`, `5 km 27:30`.
+pub(crate) fn format_set_fragment(
+    params: &GymLogSetParams,
+    unit: GymUnit,
+    language: UiLanguage,
+) -> String {
     let sets_n = params.sets_count.unwrap_or(1).clamp(1, 50);
     let mut out = if let Some(km) = params.distance_km.filter(|v| v.is_finite() && *v > 0.0) {
         let mut s = format!("{} km", format_num(km, language));
@@ -870,6 +1020,7 @@ fn collect_workouts(
     vault: &mut Vault,
     index: &VaultIndex,
     unit: GymUnit,
+    default_rest_seconds: u32,
     weigh_ins: &[GymWeighInDto],
     muscle_map: &HashMap<String, Vec<String>>,
 ) -> Vec<GymWorkoutDto> {
@@ -895,7 +1046,7 @@ fn collect_workouts(
             let base_indent = leading_indent(line);
             let title = clean_workout_title(line);
             let mut plan_name: Option<String> = None;
-            let mut rest_seconds = DEFAULT_REST_SECONDS;
+            let mut rest_seconds = default_rest_seconds;
             let mut exercises = Vec::new();
 
             let mut k = i + 1;
@@ -1010,21 +1161,7 @@ fn parse_exercise_line(
     if line.len() > 2000 {
         return None;
     }
-    let mut s = line.trim();
-    let rest = s.strip_prefix("- ").or_else(|| s.strip_prefix("* "))?;
-    s = rest.trim();
-
-    let mut done = true;
-    if let Some(rest) = s.strip_prefix("[ ] ") {
-        done = false;
-        s = rest.trim();
-    } else if let Some(rest) = s.strip_prefix("[x] ").or_else(|| s.strip_prefix("[X] ")) {
-        done = true;
-        s = rest.trim();
-    } else if s.starts_with("[-] ") {
-        // Cancelled exercise lines are ignored.
-        return None;
-    }
+    let (done, s) = exercise_text(line)?;
 
     // Strip `#trening` / `#workout` tag if single-line workout.
     let s_owned: String = s
@@ -1038,33 +1175,19 @@ fn parse_exercise_line(
         .join(" ");
     let s = s_owned.trim();
 
-    let (name, rest) = if let Some(after_open) = s.strip_prefix("[[")
-        && let Some(close_idx) = after_open.find("]]")
-    {
-        let inner = &after_open[..close_idx];
-        let target = inner.split('|').next().unwrap_or(inner).trim();
-        (target.to_string(), after_open[close_idx + 2..].trim())
-    } else {
-        // Words before first number, `MC`/`BW`, or `@`.
-        let mut split_at = s.len();
-        for (idx, part) in s.match_indices(char::is_whitespace) {
-            let tail = s[idx + part.len()..].trim_start();
-            let first = tail.split_whitespace().next().unwrap_or("");
-            let fl = first.to_ascii_lowercase();
-            if first.chars().next().is_some_and(|c| c.is_ascii_digit())
-                || first.starts_with('@')
-                || fl == "mc"
-                || fl == "bw"
-                || fl.starts_with("mc+")
-                || fl.starts_with("mc-")
-                || fl.starts_with("bw+")
-                || fl.starts_with("bw-")
-            {
-                split_at = idx;
-                break;
-            }
+    let link = s
+        .strip_prefix("[[")
+        .and_then(|after_open| after_open.split_once("]]"));
+    let linked = link.is_some();
+    let (name, rest) = match link {
+        Some((inner, rest)) => {
+            let target = inner.split('|').next().unwrap_or(inner);
+            (target.trim().to_string(), rest.trim())
         }
-        (s[..split_at].trim().to_string(), s[split_at..].trim())
+        None => {
+            let (name, rest) = s.split_at(unlinked_name_end(s));
+            (name.trim().to_string(), rest.trim())
+        }
     };
 
     if name.is_empty() {
@@ -1113,6 +1236,7 @@ fn parse_exercise_line(
         page_id: page_id.to_string(),
         line: line_idx,
         done,
+        linked,
         raw_summary: rest.to_string(),
         sets,
         volume: round1(volume),
@@ -1124,6 +1248,47 @@ fn parse_exercise_line(
         pictures: Vec::new(),
         media: Vec::new(),
     })
+}
+
+/// The text of an exercise's line after its bullet and its box, and whether the exercise is done:
+/// `None` when the line is no list item, or a cancelled one.
+fn exercise_text(line: &str) -> Option<(bool, &str)> {
+    let item = line.trim_start();
+    let text = item
+        .strip_prefix("- ")
+        .or_else(|| item.strip_prefix("* "))?
+        .trim_start();
+    if let Some(open) = text.strip_prefix("[ ] ") {
+        return Some((false, open.trim_start()));
+    }
+    if text.starts_with("[-] ") {
+        return None;
+    }
+    let ticked = text
+        .strip_prefix("[x] ")
+        .or_else(|| text.strip_prefix("[X] "));
+    Some((true, ticked.unwrap_or(text).trim_start()))
+}
+
+/// Where the name of an exercise written without a link ends in its `text`: before the first
+/// number, `MC`/`BW`, or `@`.
+fn unlinked_name_end(text: &str) -> usize {
+    for (idx, _) in text.match_indices(char::is_whitespace) {
+        let first = text[idx..].split_whitespace().next().unwrap_or("");
+        let fl = first.to_ascii_lowercase();
+        if first.chars().next().is_some_and(|c| c.is_ascii_digit())
+            || first.starts_with('@')
+            || fl == "mc"
+            || fl == "bw"
+            || fl.starts_with("mc+")
+            || fl.starts_with("mc-")
+            || fl.starts_with("bw+")
+            || fl.starts_with("bw-")
+        {
+            return idx;
+        }
+    }
+    text.trim_end().len()
 }
 
 fn strip_exercise_trailing_meta(spec: &str) -> &str {
@@ -1463,6 +1628,7 @@ fn collect_plans(
     vault: &mut Vault,
     index: &VaultIndex,
     unit: GymUnit,
+    default_rest_seconds: u32,
     workouts: &[GymWorkoutDto],
 ) -> Vec<GymPlanDto> {
     let default_step = match unit {
@@ -1507,7 +1673,7 @@ fn collect_plans(
             note.title.clone()
         };
 
-        let mut rest_seconds = DEFAULT_REST_SECONDS;
+        let mut rest_seconds = default_rest_seconds;
         let mut exercises: Vec<GymPlanExerciseDto> = Vec::new();
         let lines: Vec<&str> = content.lines().collect();
         for (idx, raw) in lines.iter().enumerate() {
@@ -1902,9 +2068,11 @@ mod tests {
     use jiff::civil::date;
     use jiff::tz::TimeZone;
 
-    use super::{is_workout_plan_tag, log_gym_set};
+    use super::{
+        format_set_fragment, is_workout_plan_tag, log_gym_set, parse_exercise_line, with_set,
+    };
     use crate::planning::PlanningContext;
-    use crate::protocol::{GymLogSetParams, GymMutationResult, RpcError, UiLanguage};
+    use crate::protocol::{GymLogSetParams, GymMutationResult, GymUnit, RpcError, UiLanguage};
 
     /// A notebook whose journal of 2026-12-17 holds `note`, byte for byte.
     struct Day {
@@ -1995,7 +2163,7 @@ mod tests {
         assert_eq!(
             day.text(),
             "- Trening #trening\r\n  \
-             - [x] [[Przysiad]] 60 kg 5×5; 70 kg × 5; 75 kg × 5\r\n  \
+             - [x] [[Przysiad]] 70 kg × 5; 75 kg × 5 (plan: 60 kg 5×5)\r\n  \
              - [x] [[Martwy ciąg ąćęłńóśźż]] 100 kg × 5\r\n\
              - Zażółć gęślą jaźń  \r\n"
         );
@@ -2014,7 +2182,7 @@ mod tests {
         assert_eq!(
             day.text(),
             "- Trening #trening\r\n  \
-             - [x] [[Przysiad]] 60 kg 5×5; 70 kg × 5\r\n  \
+             - [x] [[Przysiad]] 70 kg × 5 (plan: 60 kg 5×5)\r\n  \
              - [x] [[Wiosłowanie]] 40 kg × 5\r\n\
              - Zażółć gęślą jaźń"
         );
@@ -2031,9 +2199,153 @@ mod tests {
         assert_eq!(
             day.text(),
             "- Zażółć\r\n- Trening #trening\r\n  \
-             - [x] [[Przysiad]] 60 kg 5×5; 70 kg × 5\r\n  \
+             - [x] [[Przysiad]] 70 kg × 5 (plan: 60 kg 5×5)\r\n  \
              - [x] [[Wiosłowanie]] 40 kg × 5"
         );
+    }
+
+    /// The one exercise of a workout with `line`, after a set of 70 kg is logged to it: its line,
+    /// and how many sets the Gym reads there.
+    fn after_a_set(exercise: &str, line: &str) -> (String, usize) {
+        let mut day = Day::new(format!("- Trening #trening\n  {line}\n- Żółw\n").as_bytes());
+        let logged = day.log(exercise, 70.0).expect(line);
+        let [workout] = logged.summary.today_workouts.as_slice() else {
+            panic!("{line}: {:?}", logged.summary.today_workouts);
+        };
+        let [entry] = workout.exercises.as_slice() else {
+            panic!("{line}: {:?}", workout.exercises);
+        };
+        assert!(entry.done, "{line}");
+        let text = day.text();
+        let written = text
+            .strip_prefix("- Trening #trening\n  ")
+            .and_then(|rest| rest.strip_suffix("\n- Żółw\n"))
+            .unwrap_or_else(|| panic!("{line}: {text}"));
+        (written.to_owned(), entry.sets.len())
+    }
+
+    #[test]
+    fn a_set_is_written_after_the_others_and_before_what_ends_the_line() {
+        for (line, written, sets) in [
+            // As the Gym view's tick leaves it, with a link to the block.
+            (
+                "- [x] [[Przysiad]] 60 kg 3×5 ✅ 2026-12-17 ^ab12cd",
+                "- [x] [[Przysiad]] 60 kg 3×5; 70 kg × 5 ✅ 2026-12-17 ^ab12cd",
+                4,
+            ),
+            (
+                "* [X] [[przysiad|Siady]]  60 kg × 5  (lekko) #nogi  ",
+                "* [X] [[przysiad|Siady]]  60 kg × 5; 70 kg × 5  (lekko) #nogi  ",
+                2,
+            ),
+            (
+                "- Przysiad 60 kg 2x5 — późno",
+                "- Przysiad 60 kg 2x5; 70 kg × 5 — późno",
+                3,
+            ),
+            (
+                "- [[Przysiad]] (boli kolano)",
+                "- [[Przysiad]] 70 kg × 5 (boli kolano)",
+                1,
+            ),
+            // The first set done of a planned exercise: the planned ones were not.
+            (
+                "- [ ] [[Przysiad]] 60 kg 3×5",
+                "- [x] [[Przysiad]] 70 kg × 5 (plan: 60 kg 3×5)",
+                1,
+            ),
+            (
+                "* [ ] Przysiad 60 kg × 10; 80 kg × 5, 5 (wolno) ^ab12cd",
+                "* [x] Przysiad 70 kg × 5 (plan: 60 kg × 10; 80 kg × 5, 5) (wolno) ^ab12cd",
+                1,
+            ),
+            ("- [ ] [[Przysiad]]", "- [x] [[Przysiad]] 70 kg × 5", 1),
+        ] {
+            assert_eq!(
+                after_a_set("Przysiad", line),
+                (written.to_owned(), sets),
+                "{line}"
+            );
+        }
+        // The next one joins the first, and the plan stays a remark.
+        assert_eq!(
+            after_a_set("Przysiad", "- [x] [[Przysiad]] 70 kg × 5 (plan: 60 kg 3×5)"),
+            (
+                "- [x] [[Przysiad]] 70 kg × 5; 70 kg × 5 (plan: 60 kg 3×5)".to_owned(),
+                2
+            )
+        );
+        let line = "- [ ] [[Kniebeuge]] 80 kg 3×5";
+        let entry = parse_exercise_line(line, 0, "", GymUnit::Kg, None, &HashMap::new()).unwrap();
+        assert_eq!(
+            with_set(line, &entry, "80 kg × 5", true, UiLanguage::De),
+            "- [x] [[Kniebeuge]] 80 kg × 5 (Plan: 80 kg 3×5)"
+        );
+        // A name that starts with a number is no set.
+        assert_eq!(
+            after_a_set("5 kroków", "- [ ] 5 kroków").0,
+            "- [x] 5 kroków 70 kg × 5"
+        );
+    }
+
+    #[test]
+    fn an_exercise_gets_a_name_that_a_link_can_hold() {
+        for (typed, written) in [
+            ("[[Przysiad]]", "[[Przysiad]]"),
+            (" [[Przysiad|Siady]] ", "[[Przysiad]]"),
+            ("[[Przysiad]] 100 kg 3×5", "[[Przysiad]]"),
+            ("Żuraw [z gumą]", "[[Żuraw z gumą]]"),
+            ("Żuraw|wolno]]", "[[Żuraw wolno]]"),
+            ("Martwy\n  - [x] ciąg", "[[Martwy - x ciąg]]"),
+        ] {
+            let mut day = Day::new("".as_bytes());
+            let logged = day.log(typed, 60.0).expect(typed);
+            assert_eq!(
+                day.text(),
+                format!("- Trening #trening\n  - [x] {written} 60 kg × 5\n"),
+                "{typed}"
+            );
+            let name = written.trim_matches(['[', ']']);
+            assert_eq!(logged.summary.today_workouts[0].exercises[0].name, name);
+            // Named the same way again, it is the same exercise.
+            day.log(typed, 65.0).expect(typed);
+            assert_eq!(
+                day.text(),
+                format!("- Trening #trening\n  - [x] {written} 60 kg × 5; 65 kg × 5\n"),
+                "{typed}"
+            );
+        }
+        for nothing in ["", "  ", "[[]]", "[[ |Siady]]", "|"] {
+            let mut day = Day::new("- Żółw\n".as_bytes());
+            assert!(day.log(nothing, 60.0).is_err(), "{nothing:?}");
+            assert_eq!(day.text(), "- Żółw\n");
+        }
+    }
+
+    #[test]
+    fn a_set_keeps_the_two_decimals_of_its_numbers() {
+        let written = |set: GymLogSetParams, language| {
+            format_set_fragment(&set, GymUnit::Kg, language).to_owned()
+        };
+        let weight = |weight: f64| GymLogSetParams {
+            weight: Some(weight),
+            reps: Some(5),
+            ..GymLogSetParams::default()
+        };
+        assert_eq!(written(weight(61.25), UiLanguage::Pl), "61,25 kg × 5");
+        assert_eq!(written(weight(61.25), UiLanguage::En), "61.25 kg × 5");
+        assert_eq!(written(weight(82.5), UiLanguage::De), "82,5 kg × 5");
+        assert_eq!(written(weight(100.0), UiLanguage::Pl), "100 kg × 5");
+        assert_eq!(
+            written(weight(102.058_283), UiLanguage::Pl),
+            "102,06 kg × 5"
+        );
+        let run = GymLogSetParams {
+            distance_km: Some(5.25),
+            duration_sec: Some(1_650),
+            ..GymLogSetParams::default()
+        };
+        assert_eq!(written(run, UiLanguage::Pl), "5,25 km 27:30");
     }
 
     #[test]
@@ -2061,7 +2373,7 @@ mod tests {
         assert_eq!(
             day.text(),
             "\u{feff}- Trening #trening\n  \
-             - [x] [[Przysiad]] 60 kg 5×5; 70 kg × 5\n  \
+             - [x] [[Przysiad]] 70 kg × 5 (plan: 60 kg 5×5)\n  \
              - [x] [[Wiosłowanie]] 40 kg × 5\n\
              - Zażółć\n"
         );

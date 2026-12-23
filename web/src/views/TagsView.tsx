@@ -10,9 +10,12 @@ import {
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Badge, Button, EmptyState, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { TagBlockPreviewDto, TagEntry, TagsRenameResult } from '@/rpc';
+import { normalizeRpcError, type TagBlockPreviewDto, type TagEntry, type TagsRenameResult } from '@/rpc';
 import { markdownToPreviewText } from '@/shell/plainText';
 import { useAppStore } from '@/store/appStore';
+import { useLatestWins } from '@/utils/latestWins';
+
+const TAG_BLOCKS_PAGE_SIZE = 60;
 
 interface TagTreeNode {
   fullPath: string;
@@ -173,6 +176,13 @@ export function TagsView() {
   const [renameNested, setRenameNested] = useState(true);
   const [renamingBusy, setRenamingBusy] = useState(false);
   const [tagBlocks, setTagBlocks] = useState<TagBlockPreviewDto[]>([]);
+  const [tagBlocksTotal, setTagBlocksTotal] = useState(0);
+  const [tagBlocksError, setTagBlocksError] = useState<string | null>(null);
+  const [loadingInitialBlocks, setLoadingInitialBlocks] = useState(false);
+  const [loadingMoreBlocks, setLoadingMoreBlocks] = useState(false);
+  const blocksGuard = useLatestWins();
+  const loadedTagRef = useRef<string | null>(null);
+  const desiredCountRef = useRef(0);
   const [expandedSnippetsByPage, setExpandedSnippetsByPage] = useState<Record<string, boolean>>({});
 
   const tagTree = useMemo(() => buildTagTree(tags), [tags]);
@@ -217,17 +227,104 @@ export function TagsView() {
 
   useEffect(() => {
     if (!selectedTag) {
+      blocksGuard.invalidate();
+      loadedTagRef.current = null;
+      desiredCountRef.current = 0;
       setTagBlocks([]);
+      setTagBlocksTotal(0);
+      setTagBlocksError(null);
+      setLoadingInitialBlocks(false);
+      setLoadingMoreBlocks(false);
       return;
     }
-    let cancelled = false;
-    void loadTagBlocks(selectedTag, 60).then((items) => {
-      if (!cancelled) setTagBlocks(items);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedTag, loadTagBlocks, tags]);
+    const isSameTag = loadedTagRef.current === selectedTag;
+    loadedTagRef.current = selectedTag;
+    desiredCountRef.current = isSameTag
+      ? Math.max(TAG_BLOCKS_PAGE_SIZE, desiredCountRef.current)
+      : TAG_BLOCKS_PAGE_SIZE;
+    const ticket = blocksGuard.begin();
+    if (!isSameTag) {
+      setTagBlocks([]);
+      setTagBlocksTotal(0);
+    }
+    setTagBlocksError(null);
+    setLoadingInitialBlocks(!isSameTag);
+    setLoadingMoreBlocks(false);
+    void (async () => {
+      try {
+        const collected: TagBlockPreviewDto[] = [];
+        const seen = new Set<string>();
+        let total = 0;
+        let offset = 0;
+        // Read anew for each page: "Show more" can ask for more while this one is under way.
+        while (offset < desiredCountRef.current) {
+          const pageLimit = Math.min(TAG_BLOCKS_PAGE_SIZE, desiredCountRef.current - offset);
+          const res = await loadTagBlocks(selectedTag, pageLimit, offset);
+          if (!ticket.isCurrent()) return;
+          total = Math.max(res.total, total);
+          for (const item of res.items) {
+            const key = `${item.pageId}\0${item.blockId}\0${item.line}`;
+            if (!seen.has(key)) {
+              seen.add(key);
+              collected.push(item);
+            }
+          }
+          offset += res.items.length;
+          if (res.items.length < pageLimit || offset >= total) break;
+        }
+        if (!ticket.isCurrent()) return;
+        desiredCountRef.current = collected.length;
+        setTagBlocks(collected);
+        setTagBlocksTotal(Math.max(total, collected.length));
+      } catch (err) {
+        if (!ticket.isCurrent()) return;
+        setTagBlocksError(normalizeRpcError(err).message);
+      } finally {
+        if (ticket.isCurrent()) {
+          setLoadingInitialBlocks(false);
+        }
+      }
+    })();
+  }, [selectedTag, loadTagBlocks, tags, blocksGuard]);
+
+  const handleLoadMoreBlocks = async () => {
+    if (!selectedTag || loadingInitialBlocks || loadingMoreBlocks || tagBlocks.length >= tagBlocksTotal) {
+      return;
+    }
+    const ticket = blocksGuard.watch();
+    const prevShown = tagBlocks.length;
+    desiredCountRef.current = Math.max(desiredCountRef.current, prevShown + TAG_BLOCKS_PAGE_SIZE);
+    setTagBlocksError(null);
+    setLoadingMoreBlocks(true);
+    try {
+      const res = await loadTagBlocks(selectedTag, TAG_BLOCKS_PAGE_SIZE, prevShown);
+      if (!ticket.isCurrent()) return;
+      setTagBlocks((prev) => {
+        const seen = new Set(prev.map((b) => `${b.pageId}\0${b.blockId}\0${b.line}`));
+        const next = [...prev];
+        for (const item of res.items) {
+          const key = `${item.pageId}\0${item.blockId}\0${item.line}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            next.push(item);
+          }
+        }
+        desiredCountRef.current = next.length;
+        return next;
+      });
+      setTagBlocksTotal((prev) => Math.max(res.total, prev));
+    } catch (err) {
+      if (!ticket.isCurrent()) return;
+      // What is shown now, not at the click: a refresh may have read more meanwhile.
+      setTagBlocks((shown) => {
+        desiredCountRef.current = shown.length;
+        return shown;
+      });
+      setTagBlocksError(normalizeRpcError(err).message);
+    } finally {
+      if (ticket.isCurrent()) setLoadingMoreBlocks(false);
+    }
+  };
 
   const allPages = tree?.folders.flatMap((f) => f.pages) ?? [];
   const matchingEntries = useMemo(() => {
@@ -581,6 +678,33 @@ export function TagsView() {
                     );
                   })}
                 </div>
+                {tagBlocksError ? (
+                  <div
+                    className="attachments-tool-feedback attachments-tool-feedback--error"
+                    role="alert"
+                    data-testid="tags-blocks-error"
+                  >
+                    {tagBlocksError}
+                  </div>
+                ) : null}
+                {!loadingInitialBlocks && tagBlocksTotal > tagBlocks.length ? (
+                  <div className="tg-blocks-more" data-testid="tags-blocks-footer">
+                    <span className="voice-meta" data-testid="tags-blocks-count">
+                      {tp('tagsBlocksShown', tagBlocksTotal, { shown: tagBlocks.length })}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      disabled={loadingInitialBlocks || loadingMoreBlocks}
+                      loading={loadingMoreBlocks}
+                      data-testid="tags-blocks-load-more"
+                      onClick={() => void handleLoadMoreBlocks()}
+                    >
+                      {t('tagsBlocksShowMore')}
+                    </Button>
+                  </div>
+                ) : null}
               </>
             ) : null}
           </div>

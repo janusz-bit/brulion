@@ -1,10 +1,12 @@
 import {
   Download,
   FileCode2,
+  FolderOpen,
   Moon,
   Redo2,
   Save,
   Trash2,
+  TriangleAlert,
   Undo2,
 } from 'lucide-react';
 import {
@@ -22,6 +24,9 @@ import { Badge, Button, Chip, Modal, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
   isTauriRuntime,
+  normalizeRpcError,
+  openExternalPath,
+  RpcCallError,
   pdfRenderPage,
   type AttachmentItem,
   type DrawingElementDto,
@@ -31,7 +36,8 @@ import {
 import { diagLogEvent } from '@/rpc/nativeBridge';
 import { noteIsSecret, useAppStore } from '@/store/appStore';
 import { resolveTokenColorForSvg } from '@/styles/theme';
-import { findVaultAttachment, resolveNoteAssetUrl } from './assetUrls';
+import { findVaultAttachment, joinVaultPath, resolveNoteAssetUrl } from './assetUrls';
+import { drawingReadReason, drawingSaveError, isDrawingFileThere } from './drawingErrors';
 import {
   allocateDrawingDraftId,
   areDrawingBaselinesEqual,
@@ -127,14 +133,34 @@ function sceneOnDisk(scene: DrawingSceneDto): {
   return { baseline, backdrop };
 }
 
+/** A drawing file that could not be opened or imported, and why (the shell's error code). */
+interface FileFailure {
+  path: string;
+  /** The board was opened on this file: what is drawn on it goes into a new one. */
+  own: boolean;
+  importing: boolean;
+  code: string | undefined;
+  message: string;
+}
+
+function fileFailure(path: string, err: unknown, how: 'own' | 'picked' | 'imported'): FileFailure {
+  const { code, message } = normalizeRpcError(err);
+  return { path, own: how === 'own', importing: how === 'imported', code, message };
+}
+
+/** The board is open and still on draft `draftId`. */
+function isShowing(draftId: string | null): boolean {
+  const store = useAppStore.getState();
+  return store.drawingBoardOpen && store.drawingDraftId === draftId;
+}
+
 /**
  * Turns the board from draft `fromId` to a drawing file, on a draft of its own; the note it was
  * opened for stays, so the file can go into it. Answers false, and changes nothing, once the
  * board closed or moved on.
  */
 function showFile(fromId: string | null, path: string): boolean {
-  const store = useAppStore.getState();
-  if (!store.drawingBoardOpen || store.drawingDraftId !== fromId) return false;
+  if (!isShowing(fromId)) return false;
   useAppStore.setState({ drawingDraftId: allocateDrawingDraftId(), activeDrawingPath: path });
   return true;
 }
@@ -463,6 +489,8 @@ export function DrawingBoardModal() {
   const readDrawing = useAppStore((s) => s.readDrawing);
   const saveDrawing = useAppStore((s) => s.saveDrawing);
   const importExcalidraw = useAppStore((s) => s.importExcalidraw);
+  const platform = useAppStore((s) => s.platform);
+  const pushToast = useAppStore((s) => s.pushToast);
 
   const [tool, setTool] = useState<InkTool>('freedraw');
   const [selectMode, setSelectMode] = useState<InkSelectMode>('box');
@@ -502,6 +530,7 @@ export function DrawingBoardModal() {
   const [textDraft, setTextDraft] = useState('');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
+  const [fileError, setFileError] = useState<FileFailure | null>(null);
   const [importingPath, setImportingPath] = useState<string | null>(null);
 
   const [history, setHistory] = useState<DrawingElementDto[][]>([EMPTY_DRAWING_ELEMENTS]);
@@ -685,6 +714,17 @@ export function DrawingBoardModal() {
     const stopShowing = () => {
       shown = false;
     };
+    // The board's own file is there and cannot be read: it is left alone, and what is on the board
+    // (new strokes, or a draft from when the file was whole) is unsaved work for a file of its own.
+    const leaveFile = (path: string, err: unknown) => {
+      if (!shown) return;
+      setFileError(fileFailure(path, err, 'own'));
+      setFormat('svg');
+      setFilePath((prev) => (prev === path ? defaultDrawingPath('svg') : prev));
+      setBaseline(blankBaseline());
+      setDiskPath(null);
+      setDiskBaseline(null);
+    };
     const store = useAppStore.getState();
     const named = getDrawingDraft(storeDraftId);
     const draft = named?.vaultPath === store.vaultPath ? named : null;
@@ -695,6 +735,7 @@ export function DrawingBoardModal() {
     setMarquee(null);
     setLassoPoints(null);
     setSaveError('');
+    setFileError(null);
     dragStartRef.current = null;
     setBoardId(storeDraftId);
     setBoardPath(store.activeDrawingPath);
@@ -719,16 +760,17 @@ export function DrawingBoardModal() {
       setBaseline(draft.baseline);
       setDiskPath(draft.diskPath);
       setDiskBaseline(draft.diskBaseline);
-      const path = draft.diskPath;
+      const path = draft.diskPath ?? draft.activeDrawingPath;
       if (path) {
         void readDrawing(path).then((scene) => {
-          // A file that cannot be read is not a changed one: the draft stays on the board.
-          if (!shown || !scene) return;
+          // A missing file is not a changed one, and a draft started over a file that could not
+          // be read is not of that file: it stays on the board.
+          if (!shown || !scene || !draft.diskPath) return;
           const onDisk = sceneOnDisk(scene).baseline;
           if (areDrawingBaselinesEqual(onDisk, draft.diskBaseline ?? draft.baseline)) return;
           // The file was changed elsewhere since: the draft stays as it is, the board shows the file.
           if (showFile(draft.draftId, path)) setStaleDraftId(draft.draftId);
-        }, () => {});
+        }, (err: unknown) => leaveFile(path, err));
       }
       return stopShowing;
     }
@@ -770,7 +812,7 @@ export function DrawingBoardModal() {
       );
       setBaseline(loaded);
       setDiskBaseline(loaded);
-    }, () => {});
+    }, (err: unknown) => leaveFile(path, err));
     return stopShowing;
   }, [open, storeDraftId, activeDrawingPath, readDrawing, resetDiscard]);
 
@@ -1433,7 +1475,12 @@ export function DrawingBoardModal() {
 
   const handleLoadExistingSvg = async (path: string) => {
     const fromId = useAppStore.getState().drawingDraftId;
-    if (await readDrawing(path)) showFile(fromId, path);
+    try {
+      if (!(await readDrawing(path))) throw new RpcCallError(path, 'not_found');
+      showFile(fromId, path);
+    } catch (err) {
+      if (isShowing(fromId)) setFileError(fileFailure(path, err, 'picked'));
+    }
   };
 
   const handleImportExcalidraw = async (sourcePath: string) => {
@@ -1442,6 +1489,8 @@ export function DrawingBoardModal() {
     try {
       const res = await importExcalidraw(sourcePath);
       if (res) showFile(fromId, res.path);
+    } catch (err) {
+      if (isShowing(fromId)) setFileError(fileFailure(sourcePath, err, 'imported'));
     } finally {
       setImportingPath(null);
     }
@@ -1518,14 +1567,26 @@ export function DrawingBoardModal() {
           setBaseline(saved.baseline);
           setDiskBaseline(saved.diskBaseline);
           setDraftRestored(false);
+          setFileError(null);
           resetDiscard();
         }
       }
     } catch (err) {
-      setSaveError(t('drawingSaveFailed', { error: err instanceof Error ? err.message : '' }));
+      setSaveError(drawingSaveError(t, err));
     } finally {
       setSaving(false);
     }
+  };
+
+  const canRevealFile = isTauriRuntime() && platform !== 'android' && platform !== 'ios';
+  const handleRevealFile = async (path: string) => {
+    const file = joinVaultPath(vaultPath, path);
+    if (file && (await openExternalPath(file))) return;
+    pushToast({
+      id: `drawing-reveal-err-${Date.now()}`,
+      message: t('mediaImageRevealFailed'),
+      tone: 'danger',
+    });
   };
 
   const svgDrawings = drawingsList.filter((d) => !d.isExcalidraw);
@@ -1848,6 +1909,37 @@ export function DrawingBoardModal() {
               onChange={(e) => setTextDraft(e.target.value)}
             />
             <span className="voice-meta">{t('drawingTextHint')}</span>
+          </div>
+        ) : null}
+
+        {fileError ? (
+          <div
+            className="m10a-banner m10a-banner--danger"
+            role="alert"
+            data-testid="drawing-file-error"
+          >
+            <TriangleAlert size={16} aria-hidden="true" />
+            <span>
+              {t(fileError.importing ? 'drawingImportFailed' : 'drawingReadFailed', {
+                name: fileError.path.split('/').pop() ?? fileError.path,
+                reason: drawingReadReason(t, fileError.code, fileError.message),
+              })}
+              {fileError.own ? ` ${t('drawingReadFailedOwn')}` : ''}
+            </span>
+            {canRevealFile && isDrawingFileThere(fileError.code) ? (
+              <div className="m10a-banner__actions">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  icon={<FolderOpen size={14} />}
+                  data-testid="drawing-file-reveal"
+                  onClick={() => void handleRevealFile(fileError.path)}
+                >
+                  {t('mediaImageReveal')}
+                </Button>
+              </div>
+            ) : null}
           </div>
         ) : null}
 

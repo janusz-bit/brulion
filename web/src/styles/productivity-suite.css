@@ -223,8 +223,13 @@
   color: var(--brulion-fg);
 }
 
+/* Every dialog with this body pads its sheet by space-4. The body reaches into that padding on
+   the right and keeps a wider one of its own, so that an overlay scrollbar (WebKitGTK: 21 px that
+   take the click) lies beside the controls at its edge, not over them. */
 .suite-modal__body {
   padding: var(--brulion-space-3) 0;
+  margin-inline-end: calc(-1 * var(--brulion-space-4));
+  padding-inline-end: var(--brulion-space-6);
   overflow-y: auto;
   max-height: min(68vh, 560px);
   display: flex;
@@ -259,6 +264,17 @@
   justify-content: space-between;
   gap: var(--brulion-space-2);
   flex-wrap: wrap;
+}
+
+/* On a window, not the phone's shell (a scrolling strip with a fade, android-mobile.css): the chips
+   wrap onto a second line in a long language ("Ukończone 12" in Polish) instead of being cut at the
+   right edge behind a scroll bar. */
+:root:not([data-mobile-shell='true']) .tasks-filter-bar-row .filter-row {
+  flex: 1 1 0;
+  min-width: 0;
+  flex-wrap: wrap;
+  overflow-x: visible;
+  padding-bottom: 0;
 }
 
 .tasks-filter-toggle {
@@ -947,17 +963,6 @@
 
 .suite-modal__head > button {
   flex-shrink: 0;
-}
-
-.suite-modal .b-field {
-  border: 1px solid var(--brulion-border);
-  background: var(--brulion-bg-sunken);
-}
-
-.suite-modal .b-field:focus-visible {
-  outline: none;
-  border-color: var(--brulion-border-strong);
-  box-shadow: 0 0 0 2px var(--brulion-focus-ring);
 }
 
 /* A segmented control used as a radio group marks its choice with aria-checked, which the base

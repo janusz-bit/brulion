@@ -544,7 +544,7 @@
     "shell/SpellPopover.tsx": {
       "buttons": 4,
       "dialogs": 0,
-      "menus": 1,
+      "menus": 0,
       "listboxes": 0,
       "switches": 0,
       "tooltips": 0,

@@ -82,6 +82,7 @@ import {
   useTerminalInputQueue,
   type TerminalInputPayload,
 } from '@/views/m10a/code/terminalShared';
+import { enterSends } from '@/shell/composerEnter';
 import { AgentMarkdown } from './AgentMarkdown';
 import { ChatThinking, computeSimpleDiff } from './ChatRichCards';
 import {
@@ -2248,7 +2249,7 @@ export function RemoteThreadCanvas({
                     onKeyDown={(e) => {
                       // Enter that confirms an IME candidate is not a send.
                       if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                      if (e.key === 'Enter' && !e.shiftKey) {
+                      if (enterSends(e)) {
                         e.preventDefault();
                         if (canSend) {
                           void handleSend(isActive ? 'queue' : '');
@@ -2898,7 +2899,7 @@ export function RemoteNewThreadComposer({
                 onChange={(e) => setPrompt(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                  if (e.key === 'Enter' && !e.shiftKey) {
+                  if (enterSends(e)) {
                     e.preventDefault();
                     if (prompt.trim() && !starting && !isOffline) {
                       void handleSubmit(e as unknown as FormEvent);

@@ -9,7 +9,8 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, Modal, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { ExtensionApprovalReviewResult } from '@/rpc';
+import { extVmList, isTauriRuntime, type ExtensionApprovalReviewResult } from '@/rpc';
+import { isLuauOfNotebook } from '@/shell/destinations';
 import { useAppStore } from '@/store/appStore';
 
 type DiffRow = ExtensionApprovalReviewResult['diffLines'][number];
@@ -110,7 +111,7 @@ export function buildApprovalPreviewEntries(lines: DiffRow[]): ApprovalPreviewEn
 }
 
 export function ShellExtensionApproval() {
-  const { t, tp } = useI18n();
+  const { t, tp, language } = useI18n();
   const target = useAppStore((s) => s.extensionApprovalTarget);
   const closeExtensionApproval = useAppStore((s) => s.closeExtensionApproval);
   const client = useAppStore((s) => s.client);
@@ -158,8 +159,13 @@ export function ShellExtensionApproval() {
     }
   };
 
+  // Luau of the notebook needs the app's VM: the browser edition can show it, not run it.
+  const runsHere = isTauriRuntime() || !isLuauOfNotebook(target?.extensionId ?? '');
+
+  // One request approves the version shown and switches the extension on, so that nothing but
+  // what was read here can start: its hash is compared with the files both times.
   const handleApprove = async () => {
-    if (!client || !review || stale || running) return;
+    if (!client || !review || stale || running || !runsHere) return;
     setRunning(true);
     setError(null);
     try {
@@ -167,18 +173,33 @@ export function ShellExtensionApproval() {
         id: review.id,
         path: review.path,
         expectedHash: review.hash,
+        enable: true,
       });
       if (res.outcome === 'changed') {
         setStale(true);
         return;
       }
-      if (res.outcome === 'ok') {
-        pushToast({ id: `ext-approve-${Date.now()}`, message: res.message, tone: 'success' });
-        await loadExtensions();
-        closeExtensionApproval();
-      } else {
+      if (res.outcome !== 'ok') {
+        // Not found, or approved and not switched on: which of the two, the message says.
         setError(res.message);
+        await loadExtensions();
+        return;
       }
+      await loadExtensions();
+      // On now — whether its code also starts, the VM says.
+      const loadError = isTauriRuntime()
+        ? (await extVmList(language)).extensions.find((ext) => ext.id === review.id)?.errors[0]
+        : undefined;
+      if (loadError) {
+        pushToast({
+          id: `ext-approve-${Date.now()}`,
+          message: t('extReviewDoesNotLoad', { name: review.title, error: loadError }),
+          tone: 'danger',
+        });
+      } else {
+        pushToast({ id: `ext-approve-${Date.now()}`, message: res.message, tone: 'success' });
+      }
+      closeExtensionApproval();
     } catch (err) {
       setError(t('extReviewFailed', { message: err instanceof Error ? err.message : String(err) }));
     } finally {
@@ -319,6 +340,13 @@ export function ShellExtensionApproval() {
             </div>
           ) : null}
 
+          {runsHere ? null : (
+            <div className="m9b-callout" data-kind="new" role="note" data-testid="ext-approval-not-here">
+              <FileCode2 size={16} />
+              <span>{t('extLuauNotInBrowser')}</span>
+            </div>
+          )}
+
           <div className="m9b-perms" data-testid="ext-approval-perms">
             <span className="m9b-perms__label">{t('extReviewPerms')}</span>
             <div className="m9b-perms__list">
@@ -445,17 +473,19 @@ export function ShellExtensionApproval() {
           >
             {t('commonCancel')}
           </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            disabled={!review || stale || running}
-            aria-describedby={stale ? 'ext-approval-stale-banner' : undefined}
-            onClick={() => void handleApprove()}
-            data-testid="ext-approval-run"
-          >
-            {running ? <Spinner size={14} /> : null}
-            <span>{t('extReviewRun')}</span>
-          </Button>
+          {runsHere ? (
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={!review || stale || running}
+              aria-describedby={stale ? 'ext-approval-stale-banner' : undefined}
+              onClick={() => void handleApprove()}
+              data-testid="ext-approval-run"
+            >
+              {running ? <Spinner size={14} /> : null}
+              <span>{t('extReviewRun')}</span>
+            </Button>
+          ) : null}
         </div>
       </div>
     </Modal>

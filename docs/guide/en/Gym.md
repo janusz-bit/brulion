@@ -23,6 +23,7 @@ A workout is an item tagged `#workout` (or `#trening`) in a day's journal, with 
 - `BW` (or Polish `MC`) — bodyweight, `BW+10 kg` with a weight, `BW-20 kg` assisted; `3×60 s`, `10 min` — timed sets; `5 km 27:30` — distance and time; `@8` — RPE.
 - Typing on a phone is fine: `100kg 3x5`, `× 5,5,4`, `4x8 60kg` are understood, and **Gym: tidy the sets** (palette, the cursor on the line) writes the line in Brulion's spelling. Comments stay: `(knee hurts)`, `— lighter`.
 - A done task or a plain item is history; an open task `[ ]` is a plan for today.
+- **Log workout set** in the sidebar (it is there while the sidebar does not show the Gym itself) asks for the exercise and the set, suggests the last one and adds it to today's workout. The first such set ticks a planned exercise off, and its plan stays in a comment: `80 kg × 5 (plan: 80 kg 3×5)`.
 
 ## Plans
 A plan is a page tagged `workout-plan` (or `plan-treningowy`) with the exercises without weights:
@@ -39,12 +40,12 @@ rest:: 3 min
 **Start a workout** (the Gym view's button, or the palette) asks for the plan and writes it into today's note as tasks, each at the weight of the last session — 2,5 kg heavier (5 lb, or the line's `progression::`) when every planned set was done there with the planned reps. The exercises' checkboxes are sets, not to-dos: the Tasks view leaves them out (a query with `tag:trening` shows them).
 
 ## The Gym view
-- **Today**: today's exercises as cards — tick one off, change the last set's weight and reps with − / + or type them in (tap the number, type `32,5`, then Enter or tap elsewhere), add or remove a set. Every change rewrites just that line of the note. Adding a set starts the **rest timer** (`rest::` of the plan, else 2 minutes) with a notification when it ends — on Android it comes with Brulion closed too.
+- **Today**: today's exercises as cards — tick one off, change the last set's weight and reps with − / + or type them in (tap the number, type `32,5`, then Enter or tap elsewhere), add or remove a set. Every change rewrites just that line of the note. Adding a set starts the **rest timer** (`rest::` of the workout, else the gym's rest time — 2 minutes until you change it; tapping another time on the timer changes it) with a notification when it ends — on Android it comes with Brulion closed too.
 - **Progress**: every exercise with its record (the estimated one-rep max) and the number of sessions; one exercise has a chart of its progress and all its sessions.
 - **Volume**: sets × reps × weight for every muscle, week by week — this week against the average of the weeks before, a chart of the weeks and a heat map: a row per muscle, a square per week, the stronger the more work (tap a square to see the numbers). An exercise's primary muscles get its whole volume, the secondary ones half; bodyweight sets count with the body weight of your log (below).
 - **Weight**: the body weight log. Type a weigh-in — `82.5`, `82.5 kg 18% morning` — and Enter: `- 82.5 kg 18% morning #weight` goes into today's note. The chart shows the weigh-ins and the trend (an average smoothed by 10 % a day), the tiles the latest weigh-in, the trend and its change over 7 and 30 days.
 
-Choose kg or lb in **Settings → Extensions → Gym → Settings**.
+Choose kg or lb and the rest time in **Settings → Extensions → Gym → Settings**; the kg / lb switch of the view and the times of its rest timer set the same two settings, on this device. Changing the unit rewrites nothing: your lines keep the unit they were written in.
 
 ## Body weight
 A weigh-in is an ordinary journal item tagged `#weight` (or `#waga`):

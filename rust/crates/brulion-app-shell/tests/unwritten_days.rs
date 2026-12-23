@@ -13,7 +13,7 @@ use brulion_app_shell::{
     AppShell, EditorStateResult, EncryptionStatusResult, JournalDayPageResult, JournalListResult,
     PageBacklinksResult, PageDetail, PageFollowLinkResult, PageOutlineResult, PagePropertiesResult,
     PageRichBlocksResult, PeriodicListResult, PeriodicOpenResult, PlatformKind, RpcError,
-    ShellConfig, ShellEvent, StatsSummaryResult, UiLanguage,
+    ShellConfig, ShellEvent, StatsSummaryResult, TableMutateResult, UiLanguage,
 };
 use brulion_host::testing::FixedClock;
 use brulion_vault::MemFs;
@@ -291,6 +291,34 @@ fn a_property_and_the_source_are_first_changes_too() {
 }
 
 #[test]
+fn a_table_cell_of_the_template_is_a_first_change_too() {
+    let (mut shell, fs, _clock) = make_shell();
+    use_template(
+        &mut shell,
+        &fs,
+        "- Nawyki\n\n| Co | Ile |\n| --- | --- |\n| Źdźbło | 1 |\n",
+    );
+    let path = "journals/2026-12-01.md";
+    let result: TableMutateResult = call(
+        &mut shell,
+        "table.mutate",
+        json!({
+            "pageId": path,
+            "tableIndex": 0,
+            "op": {
+                "type": "setCell", "row": 0, "col": 1, "value": "7",
+                "base": { "headers": ["Co", "Ile"], "rows": [["Źdźbło", "1"]] },
+            },
+        }),
+    );
+    assert_eq!(result.page.unwritten, None);
+    assert_eq!(result.rich_blocks.tables[0].rows, [["Źdźbło", "7"]]);
+    let text = file(&fs, "/vault/journals/2026-12-01.md").expect("the day is written");
+    assert!(text.starts_with("- Nawyki\n"), "{text}");
+    assert!(text.contains("| Źdźbło | 7"), "{text}");
+}
+
+#[test]
 fn a_day_without_a_note_starts_from_the_journal_template() {
     let (mut shell, fs, _clock) = make_shell();
     use_template(&mut shell, &fs, "## {{date}} — {{weekday}}\n- \n");
@@ -454,6 +482,138 @@ fn a_ref_to_a_day_leads_to_the_day() {
     assert_eq!(tomorrow.path, "journals/2026-12-08.md");
 
     assert_eq!(journal_files(&fs), before);
+}
+
+#[test]
+fn a_ref_to_a_pdf_or_attachment_resolves_to_its_viewer() {
+    let (mut shell, fs, _clock) = make_shell();
+    fs.mkdir_p("/vault/zasoby");
+    fs.mkdir_p("/vault/assets");
+    fs.write_file("/vault/zasoby/Wykład żółwia.pdf", b"%PDF-1.4\n", None);
+    fs.write_file("/vault/zasoby/zdjęcie.png", b"\x89PNG\r\n\x1a\n", None);
+    fs.write_file(
+        "/vault/assets/logo.svg",
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><circle r=\"10\"/></svg>",
+        None,
+    );
+    fs.write_file(
+        "/vault/zasoby/dane.geojson",
+        b"{\"type\":\"FeatureCollection\"}",
+        None,
+    );
+    fs.write_file("/vault/zasoby/kopia.7z", b"7z\xbc\xaf\x27\x1c", None);
+    fs.write_file("/vault/Sejf.mdenc", b"BRL1-encrypted-stub", None);
+    fs.write_file("/vault/Tajne.encrypted", b"MELD-encrypted-stub", None);
+    fs.write_file(
+        "/vault/Notatka.markdown",
+        "- Zwykła notatka z rozszerzeniem .markdown: żółw\n".as_bytes(),
+        None,
+    );
+    fs.write_file(
+        "/vault/schemat.excalidraw.md",
+        "- Zwykły tekst bez sceny rysunku\n".as_bytes(),
+        None,
+    );
+    fs.write_file("/vault/zasoby/pusty.excalidraw", b"not-a-scene", None);
+    fs.write_file("/vault/assets/zamknięty szkic.svg", b"<svg></svg>", None);
+    let over_limit = vec![b' '; 16 * 1024 * 1024 + 1];
+    fs.write_file("/vault/zasoby/ogromny.excalidraw", &over_limit, None);
+    shell.open_vault("/vault").unwrap();
+    let _: Value = call(
+        &mut shell,
+        "drawing.save",
+        json!({ "name": "szkic", "width": 800.0, "height": 600.0, "elements": [] }),
+    );
+
+    let pdf = shell
+        .resolve_open_ref("Wykład żółwia.pdf", None, None, None)
+        .unwrap();
+    assert_eq!(pdf.view, "pdf");
+    assert_eq!(pdf.path, "zasoby/Wykład żółwia.pdf");
+
+    let pdf_page = shell
+        .resolve_open_ref("Wykład żółwia.pdf#page=3", None, None, None)
+        .unwrap();
+    assert_eq!(pdf_page.view, "pdf");
+    assert_eq!(pdf_page.path, "zasoby/Wykład żółwia.pdf");
+    assert_eq!(pdf_page.heading.as_deref(), Some("page=3"));
+
+    let img = shell
+        .resolve_open_ref("zdjęcie.png", None, None, None)
+        .unwrap();
+    assert_eq!(img.view, "attachments");
+    assert_eq!(img.path, "zasoby/zdjęcie.png");
+
+    // Plain SVG picture (even under assets/) goes to attachments; Excalidraw SVG goes to drawing.
+    let plain_svg = shell
+        .resolve_open_ref("logo.svg", None, None, None)
+        .unwrap();
+    assert_eq!(plain_svg.view, "attachments");
+    assert_eq!(plain_svg.path, "assets/logo.svg");
+
+    let drawing_svg = shell
+        .resolve_open_ref("szkic.svg", None, None, None)
+        .unwrap();
+    assert_eq!(drawing_svg.view, "drawing");
+    assert_eq!(drawing_svg.path, "assets/szkic.svg");
+
+    // Arbitrary non-note extensions resolve to attachments.
+    assert_eq!(
+        shell
+            .resolve_open_ref("dane.geojson", None, None, None)
+            .unwrap()
+            .view,
+        "attachments"
+    );
+    assert_eq!(
+        shell
+            .resolve_open_ref("kopia.7z", None, None, None)
+            .unwrap()
+            .view,
+        "attachments"
+    );
+
+    // Encrypted notes, `.markdown` notes and an `.excalidraw.md` without a drawing stay pages.
+    assert_eq!(
+        shell
+            .resolve_open_ref("Sejf.mdenc", None, None, None)
+            .unwrap()
+            .view,
+        "page"
+    );
+    assert_eq!(
+        shell
+            .resolve_open_ref("Tajne.encrypted", None, None, None)
+            .unwrap()
+            .view,
+        "page"
+    );
+    assert_eq!(
+        shell
+            .resolve_open_ref("Notatka.markdown", None, None, None)
+            .unwrap()
+            .view,
+        "page"
+    );
+    assert_eq!(
+        shell
+            .resolve_open_ref("schemat.excalidraw.md", None, None, None)
+            .unwrap()
+            .view,
+        "page"
+    );
+
+    // A damaged drawing, and one the disk refuses, opens in the board, which says why it cannot be
+    // read. One too large is a file like any other.
+    assert!(fs.set_permissions("/vault/assets/zamknięty szkic.svg", false, true, false));
+    for (name, view) in [
+        ("pusty.excalidraw", "drawing"),
+        ("zamknięty szkic.svg", "drawing"),
+        ("ogromny.excalidraw", "attachments"),
+    ] {
+        let opened = shell.resolve_open_ref(name, None, None, None).unwrap();
+        assert_eq!(opened.view, view, "{name}");
+    }
 }
 
 /// A day's file that is there and cannot be read is no empty day: an edit would replace it.

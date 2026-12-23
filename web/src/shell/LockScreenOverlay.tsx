@@ -1,9 +1,11 @@
 import { AlertCircle, Clock, Eye, EyeOff, Fingerprint, Lock, ShieldCheck, Unlock } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Button, Chip } from '@/components';
+import { trapTab } from '@/components/Modal';
 import { useI18n } from '@/i18n/useI18n';
 import { authenticateAndroidBiometric, isAndroidDeviceSecure } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { useOverlay } from './overlayStack';
 
 type BiometricState =
   | 'idle'
@@ -35,6 +37,7 @@ export function LockScreenOverlay() {
 
   const inputRef = useRef<HTMLInputElement>(null);
   const bioBtnRef = useRef<HTMLButtonElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
   const prevLockedRef = useRef<boolean>(false);
   const autoPromptedRef = useRef<boolean>(false);
   const inFlightRef = useRef<boolean>(false);
@@ -79,16 +82,51 @@ export function LockScreenOverlay() {
     }
   }, [lockStatus.locked, lockStatus.retryAfterMs]);
 
-  // Initial focus: biometric button when available (prevents IME popping under system prompt), else PIN input.
+  // A blocking overlay like any other: what asks `hasBlockingOverlay()` holds back. Esc does
+  // nothing here and nothing behind.
+  useOverlay(lockStatus.locked, {
+    blocking: true,
+    onEscape: () => true,
+    onTab: (event) => trapTab(event, overlayRef.current),
+  });
+
+  // Biometric button when available (prevents IME popping under system prompt), else PIN input,
+  // also once the prompt was cancelled or failed. While that one is disabled (a prompt is up, a
+  // cooldown) the focus only stays on the overlay.
+  const promptAheadRef = useRef(true);
+  promptAheadRef.current = bioState === 'idle' || bioState === 'prompting';
+  const placeFocus = () => {
+    const field = (promptAheadRef.current ? bioBtnRef.current : null) ?? inputRef.current;
+    if (field && !field.disabled) field.focus();
+    else if (!overlayRef.current?.contains(document.activeElement)) overlayRef.current?.focus();
+  };
+
+  // The lock holds the keyboard from the frame it is drawn in: a field behind it that takes the
+  // focus — a view that has loaded, an answer of the shell, a page in an iframe, Tab — gives it
+  // back before a key can reach it, and does not hear that it had it. Not one of those places has
+  // to know about the lock.
+  useLayoutEffect(() => {
+    if (!lockStatus.locked) return;
+    const takeBack = (event?: Event) => {
+      if (overlayRef.current?.contains(document.activeElement)) return;
+      event?.stopPropagation();
+      placeFocus();
+    };
+    // (The overlay itself first: the field comes a frame later, when it is known which one.)
+    overlayRef.current?.focus();
+    document.addEventListener('focusin', takeBack, true);
+    // (An iframe that takes the focus only tells the window that it lost it.)
+    window.addEventListener('blur', takeBack);
+    return () => {
+      document.removeEventListener('focusin', takeBack, true);
+      window.removeEventListener('blur', takeBack);
+    };
+  }, [lockStatus.locked]);
+
+  // The place changes when the biometric state does.
   useEffect(() => {
     if (!lockStatus.locked) return;
-    const raf = requestAnimationFrame(() => {
-      if (bioAvailable && bioState !== 'unavailable') {
-        bioBtnRef.current?.focus();
-      } else {
-        inputRef.current?.focus();
-      }
-    });
+    const raf = requestAnimationFrame(placeFocus);
     return () => cancelAnimationFrame(raf);
   }, [lockStatus.locked, bioAvailable, bioState]);
 
@@ -228,6 +266,8 @@ export function LockScreenOverlay() {
 
   return (
     <div
+      ref={overlayRef}
+      tabIndex={-1}
       className="lock-overlay"
       role="dialog"
       aria-modal="true"

@@ -23,6 +23,7 @@ Ein Training ist ein Eintrag mit dem Tag `#workout` (oder `#trening`) im Journal
 - `BW` (oder polnisch `MC`) — Körpergewicht, `BW+10 kg` mit Zusatzgewicht, `BW-20 kg` mit Unterstützung; `3×60 s`, `10 min` — Sätze auf Zeit; `5 km 27:30` — Strecke und Zeit; `@8` — RPE.
 - Auf dem Telefon darfst du tippen, wie es bequem ist: `100kg 3x5`, `× 5,5,4`, `4x8 60kg` werden verstanden, und **Training: Sätze aufräumen** (Palette, Cursor in der Zeile) schreibt die Zeile in Brulions Schreibweise. Kommentare bleiben: `(Knie tut weh)`, `— leichter`.
 - Eine erledigte Aufgabe oder ein einfacher Eintrag ist Verlauf; eine offene Aufgabe `[ ]` ist ein Plan für heute.
+- **Satz eintragen** in der Seitenleiste (dort, solange sie das Training selbst nicht zeigt) fragt nach der Übung und dem Satz, schlägt den letzten vor und trägt ihn ins heutige Training ein. Der erste solche Satz hakt eine geplante Übung ab, und ihr Plan bleibt als Kommentar stehen: `80 kg × 5 (Plan: 80 kg 3×5)`.
 
 Eine Übung ist die Seite, auf die sie verlinkt. Ihre Muskeln (für das Volumen) erkennt Brulion an einem englischen oder polnischen Namen aus dem Katalog; eine Übung mit deutschem Namen bekommt sie über `catalog::` oder `muscles::` auf ihrer Seite (siehe unten).
 
@@ -41,12 +42,12 @@ rest:: 3 min
 **Training starten** (die Schaltfläche der Trainingsansicht oder in der Palette „Training: Training starten“) fragt nach dem Plan und schreibt ihn als Aufgaben in die heutige Notiz, jede mit dem Gewicht der letzten Einheit — 2,5 kg schwerer (5 lb oder das `progression::` der Zeile), wenn dort jeder geplante Satz mit den geplanten Wiederholungen geschafft wurde. Die Kontrollkästchen der Übungen sind Sätze, keine Aufgaben zum Erledigen: Die Ansicht Aufgaben lässt sie weg (eine Abfrage mit `tag:trening` zeigt sie).
 
 ## Die Trainingsansicht
-- **Heute**: die heutigen Übungen als Karten — hake eine ab, ändere Gewicht und Wiederholungen des letzten Satzes mit − / + oder tippe sie ein (tippe auf die Zahl, gib `32,5` ein, dann Enter oder tippe daneben), füge einen Satz hinzu oder entferne einen. Jede Änderung schreibt nur diese eine Zeile der Notiz neu. Das Hinzufügen eines Satzes startet den **Pausentimer** (`rest::` des Plans, sonst 2 Minuten) mit einer Benachrichtigung, wenn er abgelaufen ist — auf Android kommt sie auch bei geschlossenem Brulion.
+- **Heute**: die heutigen Übungen als Karten — hake eine ab, ändere Gewicht und Wiederholungen des letzten Satzes mit − / + oder tippe sie ein (tippe auf die Zahl, gib `32,5` ein, dann Enter oder tippe daneben), füge einen Satz hinzu oder entferne einen. Jede Änderung schreibt nur diese eine Zeile der Notiz neu. Das Hinzufügen eines Satzes startet den **Pausentimer** (`rest::` des Trainings, sonst die Pausenzeit des Trainings — 2 Minuten, bis du sie änderst; ein Tipp auf eine andere Zeit am Timer ändert sie) mit einer Benachrichtigung, wenn er abgelaufen ist — auf Android kommt sie auch bei geschlossenem Brulion.
 - **Fortschritt**: jede Übung mit ihrem Rekord (dem geschätzten Maximum für eine Wiederholung) und der Anzahl der Einheiten; eine einzelne Übung hat ein Diagramm ihres Fortschritts und all ihre Einheiten.
 - **Volumen**: Sätze × Wiederholungen × Gewicht für jeden Muskel, Woche für Woche — diese Woche gegenüber dem Durchschnitt der Wochen davor, ein Diagramm der Wochen und eine Heatmap: eine Zeile pro Muskel, ein Quadrat pro Woche, umso kräftiger, je mehr Arbeit (tippe auf ein Quadrat, um die Zahlen zu sehen). Die Hauptmuskeln einer Übung bekommen ihr ganzes Volumen, die Hilfsmuskeln die Hälfte; Sätze mit Körpergewicht zählen mit dem Körpergewicht aus deinem Protokoll (siehe unten).
 - **Gewicht**: das Protokoll deines Körpergewichts. Tippe eine Messung ein — `82.5`, `82.5 kg 18% morning` — und drücke Enter: `- 82.5 kg 18% morning #weight` kommt in die heutige Notiz. Das Diagramm zeigt die Messungen und den Trend (einen um 10 % pro Tag geglätteten Durchschnitt), die Kacheln die letzte Messung, den Trend und seine Änderung über 7 und 30 Tage.
 
-Ob kg oder lb, wählst du unter **Einstellungen → Erweiterungen → Training → Einstellungen**.
+Ob kg oder lb und wie lang die Pause ist, wählst du unter **Einstellungen → Erweiterungen → Training → Einstellungen**; der Schalter kg / lb der Ansicht und die Zeiten ihres Pausentimers setzen dieselben beiden Einstellungen auf diesem Gerät. Ein Wechsel der Einheit schreibt nichts um: Deine Zeilen behalten die Einheit, in der sie geschrieben wurden.
 
 ## Körpergewicht
 Eine Messung ist ein gewöhnlicher Journaleintrag mit dem Tag `#weight` (oder `#waga`):

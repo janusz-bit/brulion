@@ -9,6 +9,10 @@
   Deps every crate in rust/crates/brulion-*/Cargo.toml inherits all external dependencies from
        rust/Cargo.toml [workspace.dependencies] (`<dep>.workspace = true`); only in-workspace
        sibling `brulion-*` path dependencies may use `path = ...`.
+  Qt   dependencies on Qt-era core shims (`brulion-qt`, `brulion-qtjson`, `brulion-qurl`,
+       `brulion-qxml`, `brulion-qsettings`) across rust/crates/brulion-*/Cargo.toml,
+       src-tauri/Cargo.toml, and src-wasm/Cargo.toml match a monotonic per-shim allowlist:
+       adding a new dependent fails, and removing one requires shrinking the allowlist.
 
 Usage: scripts/rust-bridge-check.py [<repository root>]   (exit 1 and a line per problem)
 """
@@ -619,6 +623,386 @@ _DEP_SECTIONS: tuple[str, ...] = ("dependencies", "dev-dependencies", "build-dep
 _FORBIDDEN_WITH_WORKSPACE: tuple[str, ...] = ("version", "path", "git", "registry")
 _FORBIDDEN_WITH_PATH: tuple[str, ...] = ("version", "git", "registry")
 
+QT_SHIM_NAMES: tuple[str, ...] = (
+    "brulion-qt",
+    "brulion-qtjson",
+    "brulion-qurl",
+    "brulion-qxml",
+    "brulion-qsettings",
+)
+_QT_SHIM_SET: frozenset[str] = frozenset(QT_SHIM_NAMES)
+
+# Monotonic per-shim reverse-dependency allowlist (repo-relative crate directories).
+# Adding a new dependent fails CI; removing an existing dependent requires shrinking this list.
+# Entries marked `# orphan` belong to the 16 unreachable crates slated for removal in TODO.md
+# (`brulion-app-qr` has no Qt-shim deps). Entries marked `# unlinked` are `brulion-app-extensions`
+# and `brulion-app-settings` (tracked separately in TODO.md). `brulion-qsettings` must stay
+# restricted to its 4 legacy INI settings/migration carriers.
+QT_SHIM_ALLOWLIST: dict[str, tuple[str, ...]] = {
+    # brulion-qt: 87 total (70 active, 15 orphan, 2 unlinked)
+    "brulion-qt": (
+        "rust/crates/brulion-acp",
+        "rust/crates/brulion-agentlimits",
+        "rust/crates/brulion-agentusage",
+        "rust/crates/brulion-ai",
+        "rust/crates/brulion-aireport",
+        "rust/crates/brulion-app-ai-devices",  # orphan
+        "rust/crates/brulion-app-attachments",
+        "rust/crates/brulion-app-background",  # orphan
+        "rust/crates/brulion-app-calendars",  # orphan
+        "rust/crates/brulion-app-canvas",  # orphan
+        "rust/crates/brulion-app-chats",  # orphan
+        "rust/crates/brulion-app-code",
+        "rust/crates/brulion-app-content",  # orphan
+        "rust/crates/brulion-app-diag",
+        "rust/crates/brulion-app-drawing",  # orphan
+        "rust/crates/brulion-app-editor",
+        "rust/crates/brulion-app-entry",  # orphan
+        "rust/crates/brulion-app-extensions",  # unlinked
+        "rust/crates/brulion-app-extensionviews",  # orphan
+        "rust/crates/brulion-app-io",
+        "rust/crates/brulion-app-media",  # orphan
+        "rust/crates/brulion-app-navigation",  # orphan
+        "rust/crates/brulion-app-notify",
+        "rust/crates/brulion-app-pdf",
+        "rust/crates/brulion-app-planning",
+        "rust/crates/brulion-app-projects",  # orphan
+        "rust/crates/brulion-app-scan",
+        "rust/crates/brulion-app-services",
+        "rust/crates/brulion-app-settings",  # unlinked
+        "rust/crates/brulion-app-shell",
+        "rust/crates/brulion-app-sync",  # orphan
+        "rust/crates/brulion-app-terminal",
+        "rust/crates/brulion-app-ui",
+        "rust/crates/brulion-app-widgets",
+        "rust/crates/brulion-app-workspace",  # orphan
+        "rust/crates/brulion-app-workspace-ops",  # orphan
+        "rust/crates/brulion-attachments",
+        "rust/crates/brulion-automation",
+        "rust/crates/brulion-backup",
+        "rust/crates/brulion-calc",
+        "rust/crates/brulion-caldav",
+        "rust/crates/brulion-canvas",
+        "rust/crates/brulion-chart",
+        "rust/crates/brulion-chat",
+        "rust/crates/brulion-cli",
+        "rust/crates/brulion-cli-serve",
+        "rust/crates/brulion-clipper",
+        "rust/crates/brulion-cloudimport",
+        "rust/crates/brulion-codeai",
+        "rust/crates/brulion-codefiles",
+        "rust/crates/brulion-codethreads",
+        "rust/crates/brulion-comments",
+        "rust/crates/brulion-dataview",
+        "rust/crates/brulion-diagram",
+        "rust/crates/brulion-drawing",
+        "rust/crates/brulion-extensions",
+        "rust/crates/brulion-gitcli",
+        "rust/crates/brulion-github",
+        "rust/crates/brulion-index",
+        "rust/crates/brulion-io",
+        "rust/crates/brulion-ipc",
+        "rust/crates/brulion-log",
+        "rust/crates/brulion-markdown",
+        "rust/crates/brulion-media",
+        "rust/crates/brulion-mstodo",
+        "rust/crates/brulion-notebook",
+        "rust/crates/brulion-pdfoutline",
+        "rust/crates/brulion-publish",
+        "rust/crates/brulion-qr",
+        "rust/crates/brulion-qsettings",  # shim-to-shim
+        "rust/crates/brulion-qurl",  # shim-to-shim
+        "rust/crates/brulion-qxml",  # shim-to-shim
+        "rust/crates/brulion-reminders",
+        "rust/crates/brulion-schedule",
+        "rust/crates/brulion-secretdrop",
+        "rust/crates/brulion-speech",
+        "rust/crates/brulion-spell",
+        "rust/crates/brulion-stats",
+        "rust/crates/brulion-sync",
+        "rust/crates/brulion-tailscale",
+        "rust/crates/brulion-term",
+        "rust/crates/brulion-vault",
+        "rust/crates/brulion-views",
+        "rust/crates/brulion-wasm-plugins",
+        "rust/crates/brulion-webpicture",
+        "rust/crates/brulion-writing",
+        "src-tauri",  # package "brulion"
+    ),
+    # brulion-qtjson: 55 total (42 active, 11 orphan, 2 unlinked)
+    "brulion-qtjson": (
+        "rust/crates/brulion-acp",
+        "rust/crates/brulion-agentlimits",
+        "rust/crates/brulion-agentusage",
+        "rust/crates/brulion-ai",
+        "rust/crates/brulion-app-ai-devices",  # orphan
+        "rust/crates/brulion-app-background",  # orphan
+        "rust/crates/brulion-app-calendars",  # orphan
+        "rust/crates/brulion-app-chats",  # orphan
+        "rust/crates/brulion-app-diag",
+        "rust/crates/brulion-app-drawing",  # orphan
+        "rust/crates/brulion-app-entry",  # orphan
+        "rust/crates/brulion-app-extensions",  # unlinked
+        "rust/crates/brulion-app-navigation",  # orphan
+        "rust/crates/brulion-app-notify",
+        "rust/crates/brulion-app-pdf",
+        "rust/crates/brulion-app-projects",  # orphan
+        "rust/crates/brulion-app-services",
+        "rust/crates/brulion-app-settings",  # unlinked
+        "rust/crates/brulion-app-shell",
+        "rust/crates/brulion-app-sync",  # orphan
+        "rust/crates/brulion-app-terminal",
+        "rust/crates/brulion-app-ui",
+        "rust/crates/brulion-app-widgets",
+        "rust/crates/brulion-app-workspace",  # orphan
+        "rust/crates/brulion-app-workspace-ops",  # orphan
+        "rust/crates/brulion-appupdate",
+        "rust/crates/brulion-automation",
+        "rust/crates/brulion-backup",
+        "rust/crates/brulion-caldav",
+        "rust/crates/brulion-canvas",
+        "rust/crates/brulion-cli",
+        "rust/crates/brulion-cli-serve",
+        "rust/crates/brulion-clipper",
+        "rust/crates/brulion-cloudimport",
+        "rust/crates/brulion-codeai",
+        "rust/crates/brulion-codefiles",
+        "rust/crates/brulion-drawing",
+        "rust/crates/brulion-encryption",
+        "rust/crates/brulion-extensions",
+        "rust/crates/brulion-gitcli",
+        "rust/crates/brulion-github",
+        "rust/crates/brulion-io",
+        "rust/crates/brulion-ipc",
+        "rust/crates/brulion-mstodo",
+        "rust/crates/brulion-notebook",
+        "rust/crates/brulion-publish",
+        "rust/crates/brulion-qsettings",  # shim-to-shim
+        "rust/crates/brulion-reminders",
+        "rust/crates/brulion-semantic",
+        "rust/crates/brulion-sync",
+        "rust/crates/brulion-tailscale",
+        "rust/crates/brulion-vault",
+        "rust/crates/brulion-wasm-plugins",
+        "rust/crates/brulion-webhook",
+        "src-tauri",  # package "brulion"
+    ),
+    # brulion-qurl: 42 total (29 active incl. 2 dev-only, 12 orphan, 1 unlinked)
+    "brulion-qurl": (
+        "rust/crates/brulion-acp",
+        "rust/crates/brulion-ai",
+        "rust/crates/brulion-aireport",
+        "rust/crates/brulion-app-ai-devices",  # orphan
+        "rust/crates/brulion-app-background",  # orphan (dev-dependencies)
+        "rust/crates/brulion-app-calendars",  # orphan
+        "rust/crates/brulion-app-canvas",  # orphan
+        "rust/crates/brulion-app-chats",  # orphan
+        "rust/crates/brulion-app-diag",
+        "rust/crates/brulion-app-editor",
+        "rust/crates/brulion-app-entry",  # orphan
+        "rust/crates/brulion-app-extensionviews",  # orphan
+        "rust/crates/brulion-app-io",
+        "rust/crates/brulion-app-media",  # orphan
+        "rust/crates/brulion-app-notify",
+        "rust/crates/brulion-app-pdf",
+        "rust/crates/brulion-app-projects",  # orphan
+        "rust/crates/brulion-app-scan",
+        "rust/crates/brulion-app-services",
+        "rust/crates/brulion-app-settings",  # unlinked
+        "rust/crates/brulion-app-sync",  # orphan
+        "rust/crates/brulion-app-terminal",
+        "rust/crates/brulion-app-workspace",  # orphan
+        "rust/crates/brulion-app-workspace-ops",  # orphan
+        "rust/crates/brulion-caldav",
+        "rust/crates/brulion-canvas",
+        "rust/crates/brulion-cli",
+        "rust/crates/brulion-cli-serve",
+        "rust/crates/brulion-clipper",
+        "rust/crates/brulion-cloudimport",
+        "rust/crates/brulion-codefiles",
+        "rust/crates/brulion-github",
+        "rust/crates/brulion-io",
+        "rust/crates/brulion-mstodo",
+        "rust/crates/brulion-notebook",
+        "rust/crates/brulion-publish",
+        "rust/crates/brulion-semantic",  # dev-dependencies only
+        "rust/crates/brulion-speech",  # dev-dependencies only
+        "rust/crates/brulion-sync",
+        "rust/crates/brulion-tailscale",
+        "rust/crates/brulion-webpicture",
+        "src-tauri",  # package "brulion"
+    ),
+    # brulion-qxml: 7 total (6 active, 1 orphan)
+    "brulion-qxml": (
+        "rust/crates/brulion-app-notify",
+        "rust/crates/brulion-app-sync",  # orphan
+        "rust/crates/brulion-attachments",
+        "rust/crates/brulion-caldav",
+        "rust/crates/brulion-drawing",
+        "rust/crates/brulion-io",
+        "rust/crates/brulion-sync",
+    ),
+    # brulion-qsettings: 4 total (4 active — legacy Qt INI settings/migration carriers only)
+    "brulion-qsettings": (
+        "rust/crates/brulion-cli",
+        "rust/crates/brulion-cli-serve",
+        "rust/crates/brulion-ipc",
+        "src-tauri",  # package "brulion" (legacy_qt.rs)
+    ),
+}
+
+
+def _iter_dependency_tables(data: dict[str, object]) -> list[tuple[str, dict[str, object]]]:
+    """Return `(section_name, table)` pairs for all dependency tables in a parsed Cargo.toml."""
+    tables: list[tuple[str, dict[str, object]]] = []
+    for section in _DEP_SECTIONS:
+        table = data.get(section)
+        if isinstance(table, dict):
+            tables.append((section, table))
+    targets = data.get("target")
+    if isinstance(targets, dict):
+        for target_cfg, target_table in sorted(targets.items()):
+            if not isinstance(target_table, dict):
+                continue
+            for section in _DEP_SECTIONS:
+                table = target_table.get(section)
+                if isinstance(table, dict):
+                    tables.append((f"target.{target_cfg}.{section}", table))
+    return tables
+
+
+def _qt_shim_manifests(root: pathlib.Path) -> list[pathlib.Path]:
+    """Collect Cargo manifests checked by the Qt-era shim dependency ratchet."""
+    manifests = sorted((root / "rust" / "crates").glob("brulion-*/Cargo.toml"))
+    for extra in ("src-tauri/Cargo.toml", "src-wasm/Cargo.toml"):
+        manifest = root / extra
+        if manifest.is_file():
+            manifests.append(manifest)
+    return manifests
+
+
+def _extract_workspace_dependencies(data: dict[str, object]) -> dict[str, object]:
+    """Return `[workspace.dependencies]` from a parsed workspace Cargo.toml, or `{}`."""
+    ws_table = data.get("workspace")
+    if not isinstance(ws_table, dict):
+        return {}
+    deps_table = ws_table.get("dependencies")
+    return deps_table if isinstance(deps_table, dict) else {}
+
+
+def _matched_qt_shims(
+    dep_name: str,
+    spec: object,
+    manifest_dir: pathlib.Path,
+    *,
+    workspace_deps: dict[str, object] | None = None,
+    workspace_dir: pathlib.Path | None = None,
+) -> set[str]:
+    """Return Qt shim crate names referenced by a single dependency entry."""
+    matched: set[str] = set()
+    pkg_name = (
+        spec["package"]
+        if isinstance(spec, dict) and isinstance(spec.get("package"), str)
+        else dep_name
+    )
+    norm_pkg = pkg_name.replace("_", "-")
+    if norm_pkg in _QT_SHIM_SET:
+        matched.add(norm_pkg)
+    if isinstance(spec, dict) and isinstance(spec.get("path"), str):
+        path_name = (manifest_dir / spec["path"]).resolve().name.replace("_", "-")
+        if path_name in _QT_SHIM_SET:
+            matched.add(path_name)
+    if (
+        isinstance(spec, dict)
+        and spec.get("workspace") is True
+        and workspace_deps is not None
+        and workspace_dir is not None
+        and dep_name in workspace_deps
+    ):
+        # Single-hop resolution: follow Cargo's `[workspace.dependencies]` alias without recursing.
+        matched.update(_matched_qt_shims(dep_name, workspace_deps[dep_name], workspace_dir))
+    return matched
+
+
+def check_qt_shim_ratchet(
+    root: pathlib.Path,
+    allowlist: dict[str, tuple[str, ...]] | None = None,
+) -> list[str]:
+    """Enforce a monotonic per-shim allowlist for `brulion-qt*` dependencies."""
+    effective = QT_SHIM_ALLOWLIST if allowlist is None else allowlist
+    problems: list[str] = []
+
+    for extra_shim in sorted(set(effective) - _QT_SHIM_SET):
+        problems.append(
+            f"scripts/rust-bridge-check.py: unknown Qt shim key `{extra_shim}` in QT_SHIM_ALLOWLIST"
+        )
+
+    rust_ws_dir = root / "rust"
+    rust_ws_manifest = rust_ws_dir / "Cargo.toml"
+    rust_ws_deps: dict[str, object] = {}
+    if rust_ws_manifest.is_file():
+        try:
+            rust_ws_data = tomllib.loads(rust_ws_manifest.read_text(encoding="utf-8"))
+        except tomllib.TOMLDecodeError as exc:
+            return [f"rust/Cargo.toml: invalid TOML ({exc})"]
+        rust_ws_deps = _extract_workspace_dependencies(rust_ws_data)
+
+    found: dict[str, dict[str, list[str]]] = {shim: {} for shim in QT_SHIM_NAMES}
+    unreadable_dirs: set[str] = set()
+
+    for manifest in _qt_shim_manifests(root):
+        rel = manifest.relative_to(root).as_posix()
+        rel_dir = manifest.parent.relative_to(root).as_posix()
+        try:
+            data = tomllib.loads(manifest.read_text(encoding="utf-8"))
+        except tomllib.TOMLDecodeError as exc:
+            problems.append(f"{rel}: invalid TOML ({exc})")
+            unreadable_dirs.add(rel_dir)
+            continue
+
+        if rel_dir.startswith("rust/crates/"):
+            ws_deps = rust_ws_deps
+            ws_dir = rust_ws_dir
+        else:
+            ws_deps = _extract_workspace_dependencies(data)
+            ws_dir = manifest.parent
+
+        for section, table in _iter_dependency_tables(data):
+            for dep_name, spec in sorted(table.items()):
+                for shim in _matched_qt_shims(
+                    dep_name,
+                    spec,
+                    manifest.parent,
+                    workspace_deps=ws_deps,
+                    workspace_dir=ws_dir,
+                ):
+                    found[shim].setdefault(rel_dir, []).append(f"[{section}].{dep_name}")
+
+    for shim in QT_SHIM_NAMES:
+        allowed_entries = effective.get(shim, ())
+        if list(allowed_entries) != sorted(set(allowed_entries)):
+            problems.append(
+                f"scripts/rust-bridge-check.py: QT_SHIM_ALLOWLIST[{shim!r}] must be sorted and duplicate-free"
+            )
+        allowed = set(allowed_entries)
+        actual = found[shim]
+
+        for crate_dir in sorted(set(actual) - allowed):
+            refs = ", ".join(sorted(actual[crate_dir]))
+            problems.append(
+                f"{crate_dir}/Cargo.toml: un-allowlisted dependency on Qt shim `{shim}` ({refs}); "
+                f"use standard Rust primitives instead of adding new `{shim}` dependents (Qt ratchet)"
+            )
+        for crate_dir in sorted(allowed - set(actual)):
+            if crate_dir in unreadable_dirs:
+                continue
+            problems.append(
+                f"scripts/rust-bridge-check.py: stale Qt shim ratchet entry `{crate_dir}` for `{shim}` "
+                f"(no longer depends on `{shim}` or was removed; shrink QT_SHIM_ALLOWLIST)"
+            )
+
+    return problems
+
 
 def check_workspace_dependencies(root: pathlib.Path) -> list[str]:
     """Ensure every external dependency in `rust/crates/brulion-*/Cargo.toml` uses `.workspace = true`."""
@@ -630,11 +1014,7 @@ def check_workspace_dependencies(root: pathlib.Path) -> list[str]:
             ws_data = tomllib.loads(ws_manifest.read_text(encoding="utf-8"))
         except tomllib.TOMLDecodeError as exc:
             return [f"rust/Cargo.toml: invalid TOML ({exc})"]
-        ws_table = ws_data.get("workspace")
-        if isinstance(ws_table, dict):
-            deps_table = ws_table.get("dependencies")
-            if isinstance(deps_table, dict):
-                workspace_deps = set(deps_table.keys())
+        workspace_deps = set(_extract_workspace_dependencies(ws_data).keys())
 
     crates_dir = (root / "rust" / "crates").resolve()
     for crate in sorted((root / "rust" / "crates").glob("brulion-*")):
@@ -648,9 +1028,7 @@ def check_workspace_dependencies(root: pathlib.Path) -> list[str]:
             problems.append(f"{rel}: invalid TOML ({exc})")
             continue
 
-        def check_table(table: object, section: str) -> None:
-            if not isinstance(table, dict):
-                return
+        for section, table in _iter_dependency_tables(data):
             for dep_name, spec in sorted(table.items()):
                 if isinstance(spec, dict) and spec.get("workspace") is True:
                     for forbidden in _FORBIDDEN_WITH_WORKSPACE:
@@ -687,24 +1065,18 @@ def check_workspace_dependencies(root: pathlib.Path) -> list[str]:
                     f"instead of inheriting from [workspace.dependencies] ({dep_name}.workspace = true)"
                 )
 
-        for section in _DEP_SECTIONS:
-            check_table(data.get(section), section)
-
-        targets = data.get("target")
-        if isinstance(targets, dict):
-            for target_cfg, target_table in sorted(targets.items()):
-                if not isinstance(target_table, dict):
-                    continue
-                for section in _DEP_SECTIONS:
-                    check_table(target_table.get(section), f"target.{target_cfg}.{section}")
-
     return problems
 
 
-def check_repo(root: pathlib.Path) -> list[str]:
+def check_repo(
+    root: pathlib.Path,
+    *,
+    qt_shim_allowlist: dict[str, tuple[str, ...]] | None = None,
+) -> list[str]:
     return (
         check_workspace_crates(root)
         + check_workspace_dependencies(root)
+        + check_qt_shim_ratchet(root, allowlist=qt_shim_allowlist)
         + check_cargo_deny_coverage(root)
     )
 

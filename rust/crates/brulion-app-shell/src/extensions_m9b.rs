@@ -25,12 +25,10 @@ use serde_json::{Map, Value as JsonValue, json};
 use crate::ext_overlay::ExtensionRuntimeState;
 use crate::ext_registry::builtin_extension_title;
 use crate::protocol::{
-    ExtensionActivateContributionParams, ExtensionActivateContributionResult,
-    ExtensionAnswerQuestionParams, ExtensionAnswerQuestionResult, ExtensionApprovalReviewParams,
+    ExtensionActivateContributionResult, ExtensionApprovalReviewParams,
     ExtensionApprovalReviewResult, ExtensionApproveVersionParams, ExtensionApproveVersionResult,
     ExtensionContributionDto, ExtensionContributionsParams, ExtensionContributionsResult,
-    ExtensionDiffLineDto, ExtensionQuestionDto, ExtensionQuestionFieldDto,
-    ExtensionSandboxEvalConsoleParams, ExtensionSandboxEvalConsoleResult,
+    ExtensionDiffLineDto, ExtensionSandboxEvalConsoleParams, ExtensionSandboxEvalConsoleResult,
     ExtensionSandboxRenderViewParams, ExtensionSandboxRenderViewResult, ExtensionSetSettingParams,
     ExtensionSettingChoiceDto, ExtensionSettingRowDto, ExtensionSettingsParams,
     ExtensionSettingsResult, MacrosDeleteParams, MacrosDeleteResult, MacrosExpandParams,
@@ -650,12 +648,12 @@ struct PersistedApprovalsFile {
 
 fn find_extension_note_path(index: Option<&VaultIndex>, id: &str) -> Option<String> {
     let idx = index?;
+    if idx.note(id).is_some() {
+        return Some(id.to_owned());
+    }
     let wanted = normalize_macro_slug(id);
     for path in idx.paths().iter() {
         let path_str: &str = path.as_ref();
-        if path_str == id {
-            return Some(path_str.to_owned());
-        }
         let stem = paths::page_title(path_str);
         if normalize_macro_slug(stem) == wanted {
             return Some(path_str.to_owned());
@@ -664,6 +662,51 @@ fn find_extension_note_path(index: Option<&VaultIndex>, id: &str) -> Option<Stri
     None
 }
 
+/// The kinds of the notebook's own extensions, as the ids of `extensions.list` begin.
+const NOTEBOOK_ID_PREFIXES: [&str; 3] = ["wasm:", "page:", "file:"];
+
+/// Refuses a path that is no path inside the notebook.
+fn check_path_in_notebook(path: &str) -> Result<(), RpcError> {
+    let unified = path.trim().replace('\\', "/");
+    let mut chars = unified.chars();
+    let drive = chars.next().is_some_and(|c| c.is_ascii_alphabetic()) && chars.next() == Some(':');
+    if drive || unified.starts_with('/') || unified.split('/').any(|part| part.trim() == "..") {
+        return Err(RpcError::invalid_params(format!(
+            "The path of an extension must be inside the notebook: {path}"
+        )));
+    }
+    Ok(())
+}
+
+/// The id `extensions.list` gives the notebook's own code at `path`.
+fn listed_id(index: Option<&VaultIndex>, path: &str) -> String {
+    if path.to_ascii_lowercase().ends_with(".luau") {
+        return format!("file:{path}");
+    }
+    let is_plugin = index.is_some_and(|idx| {
+        idx.note(path).is_some_and(|note| {
+            let content = idx.content(path);
+            is_wasm_plugin_page(path, note, content.as_deref().unwrap_or(""))
+        })
+    });
+    format!("{}:{path}", if is_plugin { "wasm" } else { "page" })
+}
+
+/// An extension as its id names it ([`read_extension_source_and_meta`]).
+struct NamedExtension {
+    /// Its id in `extensions.list`.
+    id: String,
+    path: String,
+    title: String,
+    /// The code as it is on disk now.
+    source: String,
+    /// A built-in's own source; "" for the notebook's own.
+    builtin_source: String,
+}
+
+/// Finds the extension `id` names; `None` when there is none. `path_hint` is what the caller
+/// believes its path is: one that is not the path of `id`, or that leads out of the notebook, is
+/// an error, so that nobody is shown (or approves) one file under the name of another.
 fn read_extension_source_and_meta(
     fs: &dyn VaultFs,
     vault_root: Option<&str>,
@@ -671,11 +714,28 @@ fn read_extension_source_and_meta(
     id: &str,
     path_hint: Option<&str>,
     lang: UiLanguage,
-) -> Option<(String, String, String, String, String)> {
-    // Returns (resolved_id, resolved_path, title, current_source, builtin_source_or_empty)
+) -> Result<Option<NamedExtension>, RpcError> {
+    let id = id.trim();
+    let path_hint = path_hint.map(str::trim).filter(|s| !s.is_empty());
+    let prefix = NOTEBOOK_ID_PREFIXES
+        .into_iter()
+        .find(|prefix| id.starts_with(prefix));
+    let named = prefix.map_or(id, |prefix| &id[prefix.len()..]);
+    check_path_in_notebook(named)?;
+    if let Some(hint) = path_hint {
+        check_path_in_notebook(hint)?;
+    }
+    let check_hint = |path: &str| match path_hint {
+        Some(hint) if hint != path => Err(RpcError::invalid_params(format!(
+            "\"{hint}\" is not the path of the extension \"{id}\""
+        ))),
+        _ => Ok(()),
+    };
+
     let builtin = builtin_extension(id);
     if !builtin.id.is_empty() {
         let override_rel = format!("{EXTENSIONS_OVERRIDE_DIR}/{}.luau", builtin.id);
+        check_hint(&override_rel)?;
         let override_src = vault_root.and_then(|root| {
             let full = format!("{}/{}", root.trim_end_matches('/'), override_rel);
             fs.read(&full, 2 * 1024 * 1024)
@@ -685,36 +745,51 @@ fn read_extension_source_and_meta(
         });
         let title = builtin_extension_title(&builtin.id, lang);
         let default_src = builtin.embedded_source.unwrap_or_default().to_owned();
-        let src = override_src.unwrap_or_else(|| default_src.clone());
-        return Some((builtin.id.to_owned(), override_rel, title, src, default_src));
+        return Ok(Some(NamedExtension {
+            id: builtin.id.to_owned(),
+            path: override_rel,
+            title,
+            source: override_src.unwrap_or_else(|| default_src.clone()),
+            builtin_source: default_src,
+        }));
     }
 
-    let stripped_id = id
-        .trim()
-        .strip_prefix("wasm:")
-        .or_else(|| id.trim().strip_prefix("page:"))
-        .or_else(|| id.trim().strip_prefix("file:"))
-        .unwrap_or_else(|| id.trim());
-    let resolved_path = path_hint
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .or_else(|| find_extension_note_path(index, stripped_id))
-        .or_else(|| {
-            let root = vault_root?;
-            let full = format!("{}/{}", root.trim_end_matches('/'), stripped_id);
-            fs.metadata(&full).is_some().then(|| stripped_id.to_owned())
-        })?;
-    let root = vault_root?;
-    let full = format!("{}/{}", root.trim_end_matches('/'), resolved_path);
-    let src = fs
-        .read(&full, 16 * 1024 * 1024)
+    let Some(root) = vault_root.map(|root| root.trim_end_matches('/')) else {
+        return Ok(None);
+    };
+    // The file of that very name first (written as the list writes it), then a note by its title.
+    let is_plain = |path: &str| {
+        !path.contains('\\') && path.split('/').all(|part| !part.is_empty() && part != ".")
+    };
+    let is_file = is_plain(named)
+        && fs
+            .metadata(&format!("{root}/{named}"))
+            .is_some_and(|meta| meta.is_file());
+    let Some(path) = is_file
+        .then(|| named.to_owned())
+        .or_else(|| find_extension_note_path(index, named))
+    else {
+        return Ok(None);
+    };
+    check_hint(&path)?;
+    let source = fs
+        .read(&format!("{root}/{path}"), 16 * 1024 * 1024)
         .ok()
         .flatten()
         .and_then(|b| String::from_utf8(b).ok())
         .unwrap_or_default();
-    let title = paths::page_title(&resolved_path).to_owned();
-    Some((id.to_owned(), resolved_path, title, src, String::new()))
+    let title = paths::page_title(&path).to_owned();
+    let id = prefix.map_or_else(
+        || listed_id(index, &path),
+        |prefix| format!("{prefix}{path}"),
+    );
+    Ok(Some(NamedExtension {
+        id,
+        path,
+        title,
+        source,
+        builtin_source: String::new(),
+    }))
 }
 
 fn normalize_permission_token(raw: &str) -> Option<&'static str> {
@@ -1095,15 +1170,20 @@ pub fn extensions_approval_review(
     params: &ExtensionApprovalReviewParams,
     lang: UiLanguage,
 ) -> Result<ExtensionApprovalReviewResult, RpcError> {
-    let Some((resolved_id, resolved_path, title, current_src, builtin_src)) =
-        read_extension_source_and_meta(
-            fs,
-            vault_root,
-            index,
-            &params.id,
-            params.path.as_deref(),
-            lang,
-        )
+    let Some(NamedExtension {
+        id: resolved_id,
+        path: resolved_path,
+        title,
+        source: current_src,
+        builtin_source: builtin_src,
+    }) = read_extension_source_and_meta(
+        fs,
+        vault_root,
+        index,
+        &params.id,
+        params.path.as_deref(),
+        lang,
+    )?
     else {
         return Err(RpcError::new(
             "not_found",
@@ -1172,15 +1252,20 @@ pub fn extensions_approve_version(
     lang: UiLanguage,
     now_ms: i64,
 ) -> Result<ExtensionApproveVersionResult, RpcError> {
-    let Some((resolved_id, resolved_path, title, current_src, _builtin_src)) =
-        read_extension_source_and_meta(
-            fs,
-            Some(vault_root),
-            index,
-            &params.id,
-            params.path.as_deref(),
-            lang,
-        )
+    let Some(NamedExtension {
+        id: resolved_id,
+        path: resolved_path,
+        title,
+        source: current_src,
+        ..
+    }) = read_extension_source_and_meta(
+        fs,
+        Some(vault_root),
+        index,
+        &params.id,
+        params.path.as_deref(),
+        lang,
+    )?
     else {
         return Ok(ExtensionApproveVersionResult {
             outcome: "not_found".into(),
@@ -1193,7 +1278,15 @@ pub fn extensions_approve_version(
     let companion_bytes =
         resolve_companion_wasm_bytes(fs, vault_root, &resolved_path, &current_src, index);
     let live_hash = approval_fingerprint_bytes(&current_src, companion_bytes.as_deref());
-    if !params.expected_hash.trim().is_empty() && params.expected_hash.trim() != live_hash {
+    let expected = params.expected_hash.trim();
+    if expected.is_empty() && params.enable == Some(true) {
+        // Code is switched on only in the version somebody was shown.
+        return Err(RpcError::new(
+            "invalid_params",
+            "Switching an extension on needs the hash of the version that was shown",
+        ));
+    }
+    if !expected.is_empty() && expected != live_hash {
         return Ok(ExtensionApproveVersionResult {
             outcome: "changed".into(),
             hash: live_hash,
@@ -1223,9 +1316,110 @@ pub fn extensions_approve_version(
     Ok(ExtensionApproveVersionResult {
         outcome: "ok".into(),
         hash: live_hash,
-        state: "running".into(),
+        state: "approved".into(),
         message,
     })
+}
+
+/// The extension `params` names: its id in `extensions.list` and its title; `None` when there is
+/// none.
+pub(crate) fn resolve_extension(
+    fs: &dyn VaultFs,
+    vault_root: &str,
+    index: Option<&VaultIndex>,
+    params: &ExtensionApproveVersionParams,
+    lang: UiLanguage,
+) -> Result<Option<(String, String)>, RpcError> {
+    let found = read_extension_source_and_meta(
+        fs,
+        Some(vault_root),
+        index,
+        &params.id,
+        params.path.as_deref(),
+        lang,
+    )?;
+    Ok(found.map(|ext| (ext.id, ext.title)))
+}
+
+/// Whether the extension's files on disk are, right now, the version of `expectedHash`.
+pub(crate) fn is_version_on_disk(
+    fs: &dyn VaultFs,
+    vault_root: &str,
+    index: Option<&VaultIndex>,
+    params: &ExtensionApproveVersionParams,
+    lang: UiLanguage,
+) -> bool {
+    let Ok(Some(NamedExtension { path, source, .. })) = read_extension_source_and_meta(
+        fs,
+        Some(vault_root),
+        index,
+        &params.id,
+        params.path.as_deref(),
+        lang,
+    ) else {
+        return false;
+    };
+    let companion = resolve_companion_wasm_bytes(fs, vault_root, &path, &source, index);
+    approval_fingerprint_bytes(&source, companion.as_deref()) == params.expected_hash.trim()
+}
+
+/// What `extensions.approveVersion` with `enable` answers after the version was approved:
+/// `switched` is what switching the extension on came to, `still_approved` whether the files on
+/// disk are, at that moment, still the version that was approved.
+pub(crate) fn approved_and_enabled(
+    approved: ExtensionApproveVersionResult,
+    title: &str,
+    still_approved: bool,
+    switched: Result<(), RpcError>,
+    lang: UiLanguage,
+) -> ExtensionApproveVersionResult {
+    if !still_approved {
+        return ExtensionApproveVersionResult {
+            outcome: "changed".into(),
+            hash: approved.hash,
+            state: "approval".into(),
+            message: match lang {
+                UiLanguage::Pl => format!("Kod „{title}” zmienił się przed włączeniem."),
+                UiLanguage::De => {
+                    format!("Der Code von „{title}“ hat sich vor dem Einschalten geändert.")
+                }
+                UiLanguage::En => format!("The code of “{title}” changed before it was turned on."),
+            },
+        };
+    }
+    match switched {
+        Ok(()) => ExtensionApproveVersionResult {
+            outcome: "ok".into(),
+            hash: approved.hash,
+            state: "on".into(),
+            message: match lang {
+                UiLanguage::Pl => format!("Zatwierdzono i włączono „{title}” na tym urządzeniu."),
+                UiLanguage::De => {
+                    format!("„{title}“ auf diesem Gerät freigegeben und eingeschaltet.")
+                }
+                UiLanguage::En => format!("Approved and turned on “{title}” on this device."),
+            },
+        },
+        Err(err) => ExtensionApproveVersionResult {
+            outcome: "not_enabled".into(),
+            hash: approved.hash,
+            state: "off".into(),
+            message: match lang {
+                UiLanguage::Pl => format!(
+                    "Zatwierdzono „{title}”, ale nie udało się włączyć: {}",
+                    err.message
+                ),
+                UiLanguage::De => format!(
+                    "„{title}“ ist freigegeben, konnte aber nicht eingeschaltet werden: {}",
+                    err.message
+                ),
+                UiLanguage::En => format!(
+                    "“{title}” is approved, but could not be turned on: {}",
+                    err.message
+                ),
+            },
+        },
+    }
 }
 
 // ---- 3. Extension settings (`extensions.getSettings/setSetting/resetSettings`) -----------------
@@ -1248,7 +1442,7 @@ fn is_extension_enabled(
     crate::ext_registry::is_extension_enabled_for_vault(extension_enabled, None, raw_id, index)
 }
 
-fn extension_disabled_message(ext_id: &str, lang: UiLanguage) -> String {
+pub(crate) fn extension_disabled_message(ext_id: &str, lang: UiLanguage) -> String {
     let cid = canonical_ext_id(ext_id.trim());
     let title = if !builtin_extension(cid).id.is_empty() {
         builtin_extension_title(cid, lang)
@@ -1575,7 +1769,7 @@ fn extension_settings_schema(
 
 /// The values stored for `cid` on this device (`LocalStore` `extensions/settings/<id>`), read
 /// again from disk first: a plugin may have changed them with `brulion.setSetting`.
-fn stored_extension_settings(vault: &mut Vault, cid: &str) -> Map<String, JsonValue> {
+pub(crate) fn stored_extension_settings(vault: &mut Vault, cid: &str) -> Map<String, JsonValue> {
     let store = vault.store();
     store.reload();
     let value = store.get(&settings_store_key(cid));
@@ -1745,161 +1939,79 @@ pub fn extensions_reset_settings(
 
 // ---- 4. Extension UI Contributions & Interactive Questions -------------------------------------
 
+/// The menu items of the built-in extensions. An item that nothing real stands behind has no
+/// place here: `command` is a command of the item's plugin, `app` what the shell asks and writes
+/// itself.
+fn builtin_contributions(lang: UiLanguage) -> [ExtensionContributionDto; 2] {
+    let label = |pl: &str, en: &str, de: &str| {
+        match lang {
+            UiLanguage::Pl => pl,
+            UiLanguage::En => en,
+            UiLanguage::De => de,
+        }
+        .to_owned()
+    };
+    [
+        ExtensionContributionDto {
+            extension: "silownia".into(),
+            extension_title: builtin_extension_title("silownia", lang),
+            id: "quick-log-set".into(),
+            slot: "sidebar".into(),
+            label: label("Zapisz serię", "Log workout set", "Satz eintragen"),
+            icon: "dumbbell".into(),
+            title: builtin_extension_title("silownia", lang),
+            // (`crate::gym_set_item`; the plugin's `add-set` needs a workout's block.)
+            action_kind: Some("app".into()),
+            target: Some("quick-log-set".into()),
+            tone: None,
+            order: Some(10),
+        },
+        ExtensionContributionDto {
+            extension: "nawyki".into(),
+            extension_title: builtin_extension_title("nawyki", lang),
+            id: "quick-checkin".into(),
+            slot: "pageMenu".into(),
+            label: label("Odznacz nawyk", "Check in habit", "Gewohnheit abhaken"),
+            icon: "flame".into(),
+            title: builtin_extension_title("nawyki", lang),
+            action_kind: Some("command".into()),
+            target: Some("tick".into()),
+            tone: None,
+            order: Some(20),
+        },
+    ]
+}
+
+/// Every item the extensions put into the app's places. `offers(extension, command)` tells which
+/// commands a built-in has as it runs now: one with an edited source may have no such command, or
+/// an item of its own with the same id, which replaces this one.
 pub fn extensions_contributions(
     extension_enabled: &HashMap<String, bool>,
     vault_root: Option<&str>,
+    offers: &dyn Fn(&str, &str) -> bool,
     overlay_contributions: &[ExtensionContributionDto],
     params: &ExtensionContributionsParams,
     lang: UiLanguage,
     revision: u64,
 ) -> ExtensionContributionsResult {
-    let is_on = |id: &str| {
-        crate::ext_registry::is_extension_enabled_for_vault(extension_enabled, vault_root, id, None)
-    };
-    let mut items = Vec::new();
-    if is_on("silownia") {
-        let ext_title = builtin_extension_title("silownia", lang);
-        items.push(ExtensionContributionDto {
-            extension: "silownia".into(),
-            extension_title: ext_title.clone(),
-            id: "quick-log-set".into(),
-            slot: "sidebar".into(),
-            label: if lang == UiLanguage::Pl {
-                "Zapisz serię"
-            } else if lang == UiLanguage::De {
-                "Satz loggen"
-            } else {
-                "Log workout set"
-            }
-            .into(),
-            icon: "dumbbell".into(),
-            title: ext_title.clone(),
-            action_kind: Some("command".into()),
-            target: Some("quick-log-set".into()),
-            tone: None,
-            order: Some(10),
-        });
-        items.push(ExtensionContributionDto {
-            extension: "silownia".into(),
-            extension_title: ext_title.clone(),
-            id: "insert-workout-set".into(),
-            slot: "mobileBar".into(),
-            label: if lang == UiLanguage::Pl {
-                "Seria"
-            } else {
-                "Set"
-            }
-            .into(),
-            icon: "dumbbell".into(),
-            title: ext_title,
-            action_kind: Some("insert".into()),
-            target: None,
-            tone: None,
-            order: Some(10),
-        });
-    }
-    if is_on("nawyki") {
-        let ext_title = builtin_extension_title("nawyki", lang);
-        items.push(ExtensionContributionDto {
-            extension: "nawyki".into(),
-            extension_title: ext_title.clone(),
-            id: "quick-checkin".into(),
-            slot: "pageMenu".into(),
-            label: if lang == UiLanguage::Pl {
-                "Odznacz nawyk"
-            } else if lang == UiLanguage::De {
-                "Gewohnheit abhaken"
-            } else {
-                "Check in habit"
-            }
-            .into(),
-            icon: "flame".into(),
-            title: ext_title,
-            action_kind: Some("command".into()),
-            target: Some("quick-checkin".into()),
-            tone: None,
-            order: Some(20),
-        });
-    }
-    if is_on("fiszki") {
-        let ext_title = builtin_extension_title("fiszki", lang);
-        items.push(ExtensionContributionDto {
-            extension: "fiszki".into(),
-            extension_title: ext_title.clone(),
-            id: "make-flashcard".into(),
-            slot: "blockMenu".into(),
-            label: if lang == UiLanguage::Pl {
-                "Utwórz fiszkę z bloku"
-            } else if lang == UiLanguage::De {
-                "Lernkarte erstellen"
-            } else {
-                "Make flashcard"
-            }
-            .into(),
-            icon: "layers".into(),
-            title: ext_title.clone(),
-            action_kind: Some("command".into()),
-            target: Some("make-flashcard".into()),
-            tone: None,
-            order: Some(30),
-        });
-        items.push(ExtensionContributionDto {
-            extension: "fiszki".into(),
-            extension_title: ext_title.clone(),
-            id: "insert-cloze".into(),
-            slot: "mobileBar".into(),
-            label: "Cloze".into(),
-            icon: "layers".into(),
-            title: ext_title,
-            action_kind: Some("insert".into()),
-            target: None,
-            tone: None,
-            order: Some(30),
-        });
-    }
-    if is_on("asystent") {
-        let ext_title = builtin_extension_title("asystent", lang);
-        items.push(ExtensionContributionDto {
-            extension: "asystent".into(),
-            extension_title: ext_title.clone(),
-            id: "summarize-page".into(),
-            slot: "pageMenu".into(),
-            label: if lang == UiLanguage::Pl {
-                "Streść stronę (AI)"
-            } else if lang == UiLanguage::De {
-                "Seite zusammenfassen"
-            } else {
-                "Summarize page"
-            }
-            .into(),
-            icon: "sparkles".into(),
-            title: ext_title.clone(),
-            action_kind: Some("command".into()),
-            target: Some("summarize-page".into()),
-            tone: None,
-            order: Some(40),
-        });
-        items.push(ExtensionContributionDto {
-            extension: "asystent".into(),
-            extension_title: ext_title.clone(),
-            id: "ask-block".into(),
-            slot: "blockMenu".into(),
-            label: if lang == UiLanguage::Pl {
-                "Zapytaj AI o blok"
-            } else if lang == UiLanguage::De {
-                "KI zum Block fragen"
-            } else {
-                "Ask AI about block"
-            }
-            .into(),
-            icon: "sparkles".into(),
-            title: ext_title,
-            action_kind: Some("command".into()),
-            target: Some("ask-block".into()),
-            tone: None,
-            order: Some(40),
-        });
-    }
+    let mut items: Vec<ExtensionContributionDto> = builtin_contributions(lang)
+        .into_iter()
+        .filter(|item| {
+            crate::ext_registry::is_extension_enabled_for_vault(
+                extension_enabled,
+                vault_root,
+                &item.extension,
+                None,
+            ) && (item.action_kind.as_deref() != Some("command")
+                || item
+                    .target
+                    .as_deref()
+                    .is_some_and(|command| offers(&item.extension, command)))
+                && !overlay_contributions
+                    .iter()
+                    .any(|own| own.extension == item.extension && own.id == item.id)
+        })
+        .collect();
 
     // Append real declarative `brulion.app.contribute(...)` entries from enabled & approved plugins.
     items.extend(overlay_contributions.iter().cloned());
@@ -1914,249 +2026,6 @@ pub fn extensions_contributions(
     }
 
     ExtensionContributionsResult { revision, items }
-}
-
-pub fn extensions_activate_contribution(
-    extension_enabled: &HashMap<String, bool>,
-    vault_root: Option<&str>,
-    index: Option<&VaultIndex>,
-    params: &ExtensionActivateContributionParams,
-    next_serial: u64,
-    lang: UiLanguage,
-) -> ExtensionActivateContributionResult {
-    let cid = canonical_ext_id(&params.extension);
-    if !crate::ext_registry::is_extension_enabled_for_vault(
-        extension_enabled,
-        vault_root,
-        &params.extension,
-        index,
-    ) {
-        return ExtensionActivateContributionResult {
-            ok: false,
-            message: extension_disabled_message(&params.extension, lang),
-            open_destination: None,
-            open_page_id: None,
-            insert_text: None,
-            question: None,
-        };
-    }
-    match (cid, params.id.as_str()) {
-        ("silownia", "quick-log-set") => ExtensionActivateContributionResult {
-            ok: true,
-            message: "Opened workout set form".into(),
-            open_destination: None,
-            open_page_id: None,
-            insert_text: None,
-            question: Some(ExtensionQuestionDto {
-                serial: next_serial,
-                extension_id: "silownia".into(),
-                extension_title: if lang == UiLanguage::Pl {
-                    "Siłownia"
-                } else {
-                    "Gym"
-                }
-                .into(),
-                kind: "form".into(),
-                title: if lang == UiLanguage::Pl {
-                    "Zapisz serię treningową"
-                } else {
-                    "Log workout set"
-                }
-                .into(),
-                details: String::new(),
-                placeholder: String::new(),
-                options: Vec::new(),
-                fields: vec![
-                    ExtensionQuestionFieldDto {
-                        key: "exercise".into(),
-                        kind: "text".into(),
-                        label: if lang == UiLanguage::Pl {
-                            "Ćwiczenie"
-                        } else {
-                            "Exercise"
-                        }
-                        .into(),
-                        placeholder: "Squat / Przysiad".into(),
-                        unit: String::new(),
-                        text_value: String::new(),
-                        number_value: 0.0,
-                        step: 1.0,
-                        min: None,
-                        max: None,
-                    },
-                    ExtensionQuestionFieldDto {
-                        key: "weight".into(),
-                        kind: "number".into(),
-                        label: if lang == UiLanguage::Pl {
-                            "Ciężar"
-                        } else {
-                            "Weight"
-                        }
-                        .into(),
-                        placeholder: String::new(),
-                        unit: "kg".into(),
-                        text_value: String::new(),
-                        number_value: 60.0,
-                        step: 2.5,
-                        min: Some(0.0),
-                        max: Some(500.0),
-                    },
-                    ExtensionQuestionFieldDto {
-                        key: "reps".into(),
-                        kind: "number".into(),
-                        label: if lang == UiLanguage::Pl {
-                            "Powtórzenia"
-                        } else {
-                            "Reps"
-                        }
-                        .into(),
-                        placeholder: String::new(),
-                        unit: "×".into(),
-                        text_value: String::new(),
-                        number_value: 8.0,
-                        step: 1.0,
-                        min: Some(1.0),
-                        max: Some(100.0),
-                    },
-                ],
-            }),
-        },
-        ("silownia", "insert-workout-set") => ExtensionActivateContributionResult {
-            ok: true,
-            message: "Inserted workout set snippet".into(),
-            open_destination: None,
-            open_page_id: None,
-            insert_text: Some("60 kg × 8".into()),
-            question: None,
-        },
-        ("nawyki", "quick-checkin") => ExtensionActivateContributionResult {
-            ok: true,
-            message: "Choose habit to check in".into(),
-            open_destination: None,
-            open_page_id: None,
-            insert_text: None,
-            question: Some(ExtensionQuestionDto {
-                serial: next_serial,
-                extension_id: "nawyki".into(),
-                extension_title: if lang == UiLanguage::Pl {
-                    "Nawyki"
-                } else {
-                    "Habits"
-                }
-                .into(),
-                kind: "choose".into(),
-                title: if lang == UiLanguage::Pl {
-                    "Wybierz nawyk do odznaczenia"
-                } else {
-                    "Choose a habit to check in"
-                }
-                .into(),
-                details: params.page_path.clone().unwrap_or_default(),
-                placeholder: String::new(),
-                options: vec![
-                    "Water / Hydration".into(),
-                    "Reading 20 min".into(),
-                    "Walk 8000 steps".into(),
-                ],
-                fields: Vec::new(),
-            }),
-        },
-        ("fiszki", "make-flashcard") => ExtensionActivateContributionResult {
-            ok: true,
-            message: "Ask flashcard prompt".into(),
-            open_destination: None,
-            open_page_id: None,
-            insert_text: None,
-            question: Some(ExtensionQuestionDto {
-                serial: next_serial,
-                extension_id: "fiszki".into(),
-                extension_title: if lang == UiLanguage::Pl {
-                    "Fiszki"
-                } else {
-                    "Flashcards"
-                }
-                .into(),
-                kind: "ask".into(),
-                title: if lang == UiLanguage::Pl {
-                    "Pytanie na przód fiszki"
-                } else {
-                    "Front of flashcard"
-                }
-                .into(),
-                details: params.page_path.clone().unwrap_or_default(),
-                placeholder: "Question :: Answer".into(),
-                options: Vec::new(),
-                fields: Vec::new(),
-            }),
-        },
-        ("fiszki", "insert-cloze") => ExtensionActivateContributionResult {
-            ok: true,
-            message: "Inserted cloze deletion".into(),
-            open_destination: None,
-            open_page_id: None,
-            insert_text: Some("==cloze==".into()),
-            question: None,
-        },
-        ("asystent", "summarize-page" | "ask-block") => ExtensionActivateContributionResult {
-            ok: true,
-            message: "Opened AI assistant".into(),
-            open_destination: Some("agents".into()),
-            open_page_id: None,
-            insert_text: None,
-            question: None,
-        },
-        _ => ExtensionActivateContributionResult {
-            ok: true,
-            message: format!("Activated {cid}/{}", params.id),
-            open_destination: None,
-            open_page_id: None,
-            insert_text: None,
-            question: None,
-        },
-    }
-}
-
-pub fn extensions_answer_question(
-    params: &ExtensionAnswerQuestionParams,
-) -> ExtensionAnswerQuestionResult {
-    if params.cancelled {
-        return ExtensionAnswerQuestionResult {
-            ok: true,
-            message: "Cancelled extension prompt.".into(),
-            next_question: None,
-        };
-    }
-    if let Some(choice) = params.choice.as_deref() {
-        return ExtensionAnswerQuestionResult {
-            ok: true,
-            message: format!("Selected: {choice}"),
-            next_question: None,
-        };
-    }
-    if let Some(text) = params.text.as_deref() {
-        return ExtensionAnswerQuestionResult {
-            ok: true,
-            message: format!("Saved response: {}", text.trim()),
-            next_question: None,
-        };
-    }
-    if let Some(form) = params.form_values.as_ref() {
-        let summary = form
-            .iter()
-            .map(|(k, v)| format!("{k}={v}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        return ExtensionAnswerQuestionResult {
-            ok: true,
-            message: format!("Submitted form ({summary})"),
-            next_question: None,
-        };
-    }
-    ExtensionAnswerQuestionResult {
-        ok: true,
-        message: "Confirmed.".into(),
-        next_question: None,
-    }
 }
 
 // ---- 5. WASM / Pure-Rust Interactive Extension Views & Console ---------------------------------
@@ -2262,14 +2131,25 @@ fn ui_alert(title: &str, text: &str, tone: &str) -> JsonValue {
     })
 }
 
+/// The menu item of its own that a button of an extension's sandbox view runs.
+pub(crate) fn sandbox_action_item(extension_id: &str, action: &str) -> Option<&'static str> {
+    match (canonical_ext_id(extension_id), action) {
+        ("silownia", "log_set") => Some("quick-log-set"),
+        ("nawyki", "quick_checkin") => Some("quick-checkin"),
+        _ => None,
+    }
+}
+
+/// The view of a built-in extension where no Luau VM draws it. `ran` is what the item behind the
+/// pressed button ([`sandbox_action_item`]) came to.
 pub fn extensions_sandbox_render_view(
     extension_enabled: &HashMap<String, bool>,
     vault_root: Option<&str>,
     index: Option<&VaultIndex>,
     params: &ExtensionSandboxRenderViewParams,
+    ran: Option<ExtensionActivateContributionResult>,
     lang: UiLanguage,
     date: Date,
-    next_serial: u64,
 ) -> ExtensionSandboxRenderViewResult {
     let cid = canonical_ext_id(&params.extension_id);
     let view_id = params
@@ -2320,88 +2200,17 @@ pub fn extensions_sandbox_render_view(
     let mut logs = vec![format!("sandbox render {cid}/{view_id} ({today_iso})")];
     let mut question = None;
     let mut message = None;
+    let mut failed = false;
 
     if let Some(act) = params.action.as_deref() {
         logs.push(format!("action dispatched: {act}"));
+    }
+    if let Some(ran) = ran {
+        failed = !ran.ok;
+        message = Some(ran.message).filter(|m| !m.is_empty());
+        question = ran.question;
+    } else if let Some(act) = params.action.as_deref() {
         match act {
-            "log_set" => {
-                question = extensions_activate_contribution(
-                    extension_enabled,
-                    vault_root,
-                    index,
-                    &ExtensionActivateContributionParams {
-                        extension: "silownia".into(),
-                        id: "quick-log-set".into(),
-                        slot: "view".into(),
-                        page_path: None,
-                        line: None,
-                    },
-                    next_serial,
-                    lang,
-                )
-                .question;
-                message = Some(
-                    tr_sandbox(
-                        lang,
-                        "Otwarto formularz serii treningowej",
-                        "Prompting for workout set",
-                        "Formular für Trainingssatz geöffnet",
-                    )
-                    .to_owned(),
-                );
-            }
-            "quick_checkin" => {
-                question = extensions_activate_contribution(
-                    extension_enabled,
-                    vault_root,
-                    index,
-                    &ExtensionActivateContributionParams {
-                        extension: "nawyki".into(),
-                        id: "quick-checkin".into(),
-                        slot: "view".into(),
-                        page_path: None,
-                        line: None,
-                    },
-                    next_serial,
-                    lang,
-                )
-                .question;
-                message = Some(
-                    tr_sandbox(
-                        lang,
-                        "Wybierz nawyk do odznaczenia",
-                        "Choose a habit to check in",
-                        "Gewohnheit zum Abhaken auswählen",
-                    )
-                    .to_owned(),
-                );
-            }
-            "make_flashcard" => {
-                question = extensions_activate_contribution(
-                    extension_enabled,
-                    vault_root,
-                    index,
-                    &ExtensionActivateContributionParams {
-                        extension: "fiszki".into(),
-                        id: "make-flashcard".into(),
-                        slot: "view".into(),
-                        page_path: None,
-                        line: None,
-                    },
-                    next_serial,
-                    lang,
-                )
-                .question;
-                message = Some(
-                    tr_sandbox(
-                        lang,
-                        "Otwarto kreator fiszki",
-                        "Prompting for flashcard",
-                        "Lernkarten-Eingabe geöffnet",
-                    )
-                    .to_owned(),
-                );
-            }
             "check_context" => {
                 message = Some(match lang {
                     UiLanguage::Pl => {
@@ -2442,10 +2251,11 @@ pub fn extensions_sandbox_render_view(
                 );
             }
             other => {
+                failed = true;
                 message = Some(match lang {
-                    UiLanguage::Pl => format!("Wykonano akcję „{other}” w piaskownicy"),
-                    UiLanguage::De => format!("Aktion „{other}“ in der Sandbox ausgeführt"),
-                    UiLanguage::En => format!("Action '{other}' executed in sandbox"),
+                    UiLanguage::Pl => format!("Ten widok nie ma akcji „{other}”."),
+                    UiLanguage::De => format!("Diese Ansicht hat keine Aktion „{other}“."),
+                    UiLanguage::En => format!("This view has no action “{other}”."),
                 });
             }
         }
@@ -2580,9 +2390,9 @@ pub fn extensions_sandbox_render_view(
                     tr_sandbox(lang, "Fiszki FSRS", "FSRS Flashcards", "FSRS-Lernkarten"),
                     tr_sandbox(
                         lang,
-                        "Powtórki interwałowe i szybkie tworzenie fiszek z notatek.",
-                        "Spaced repetition and quick flashcard creation from notes.",
-                        "Spaced Repetition und schnelles Erstellen von Lernkarten aus Notizen.",
+                        "Powtórki interwałowe fiszek z notatek.",
+                        "Spaced repetition of the flashcards in your notes.",
+                        "Wiederholungen der Lernkarten aus deinen Notizen.",
                     ),
                 ),
                 ui_stats(vec![
@@ -2604,18 +2414,7 @@ pub fn extensions_sandbox_render_view(
                 ]),
                 ui_card(vec![
                     ui_heading(3, quick_actions_heading),
-                    ui_row(
-                        vec![
-                            ui_button(
-                                tr_sandbox(lang, "Dodaj fiszkę", "New flashcard", "Neue Lernkarte"),
-                                "make_flashcard",
-                                true,
-                                "accent",
-                            ),
-                            ui_button(refresh_label, "refresh", false, ""),
-                        ],
-                        true,
-                    ),
+                    ui_row(vec![ui_button(refresh_label, "refresh", false, "")], true),
                 ]),
             ],
         ),
@@ -2752,13 +2551,14 @@ pub fn extensions_sandbox_render_view(
     };
 
     if let Some(ref msg) = message {
-        children.push(ui_alert("", msg, "info"));
+        let tone = if failed { "warning" } else { "info" };
+        children.push(ui_alert("", msg, tone));
     }
 
     let root = ui_stack(children);
 
     ExtensionSandboxRenderViewResult {
-        ok: true,
+        ok: !failed,
         extension_id: cid.to_owned(),
         view_id,
         title,
@@ -2766,8 +2566,8 @@ pub fn extensions_sandbox_render_view(
         root,
         logs,
         duration_ms: 1,
+        error: message.clone().filter(|_| failed),
         message,
-        error: None,
         question,
     }
 }
@@ -3224,9 +3024,9 @@ mod tests {
                         action: None,
                         payload: None,
                     },
+                    None,
                     lang,
                     date,
-                    1,
                 );
                 assert!(res.ok, "render failed for {ext_id} ({lang:?})");
                 assert_eq!(res.view_id, "main");
@@ -3256,19 +3056,15 @@ mod tests {
             &ExtensionSandboxRenderViewParams {
                 extension_id: "silownia".into(),
                 view_id: Some("main".into()),
-                action: Some("log_set".into()),
+                action: Some("refresh".into()),
                 payload: None,
             },
+            None,
             UiLanguage::Pl,
             date,
-            42,
         );
         assert_eq!(gym_pl.title, "Siłownia");
-        assert!(gym_pl.question.is_some());
-        assert_eq!(
-            gym_pl.message.as_deref(),
-            Some("Otwarto formularz serii treningowej")
-        );
+        assert_eq!(gym_pl.message.as_deref(), Some("Widok odświeżony"));
         let gym_pl_json = serde_json::to_string(&gym_pl.root).expect("serialize root");
         assert!(gym_pl_json.contains("Zapisz serię"));
         assert!(gym_pl_json.contains("Odśwież"));
@@ -3282,15 +3078,14 @@ mod tests {
             &ExtensionSandboxRenderViewParams {
                 extension_id: "nawyki".into(),
                 view_id: None,
-                action: Some("quick_checkin".into()),
+                action: None,
                 payload: None,
             },
+            None,
             UiLanguage::De,
             date,
-            43,
         );
         assert_eq!(habits_de.title, "Gewohnheiten");
-        assert!(habits_de.question.is_some());
         let habits_de_json = serde_json::to_string(&habits_de.root).expect("serialize root");
         assert!(habits_de_json.contains("Gewohnheiten-Übersicht"));
         assert!(habits_de_json.contains("Übersicht aktualisieren"));
@@ -3306,9 +3101,9 @@ mod tests {
                 action: Some("check_context".into()),
                 payload: None,
             },
+            None,
             UiLanguage::En,
             date,
-            44,
         );
         assert_eq!(assistant_en.title, "AI Assistant");
         assert_eq!(
@@ -3324,18 +3119,77 @@ mod tests {
             &ExtensionSandboxRenderViewParams {
                 extension_id: "fiszki".into(),
                 view_id: None,
-                action: Some("make_flashcard".into()),
+                action: None,
                 payload: None,
             },
+            None,
             UiLanguage::Pl,
             date,
-            45,
         );
         assert_eq!(flashcards_pl.title, "Fiszki");
-        assert!(flashcards_pl.question.is_some());
         let flashcards_pl_json =
             serde_json::to_string(&flashcards_pl.root).expect("serialize root");
-        assert!(flashcards_pl_json.contains("Dodaj fiszkę"));
+        assert!(flashcards_pl_json.contains("Powtórki interwałowe fiszek z notatek."));
+    }
+
+    #[test]
+    fn sandbox_view_says_what_its_button_came_to() {
+        let render = |id: &str, action: &str, ran: Option<(bool, &str)>| {
+            extensions_sandbox_render_view(
+                &HashMap::new(),
+                None,
+                None,
+                &ExtensionSandboxRenderViewParams {
+                    extension_id: id.into(),
+                    view_id: None,
+                    action: Some(action.into()),
+                    payload: None,
+                },
+                ran.map(|(ok, message)| ExtensionActivateContributionResult {
+                    ok,
+                    message: message.into(),
+                    open_destination: None,
+                    open_page_id: None,
+                    insert_text: None,
+                    question: None,
+                }),
+                UiLanguage::Pl,
+                Date::constant(2026, 12, 10),
+            )
+        };
+        let shown = |view: &ExtensionSandboxRenderViewResult| {
+            let children = view.root["children"].as_array().expect("children");
+            let last = children.last().expect("an alert").clone();
+            (last["tone"].clone(), last["text"].clone())
+        };
+
+        let done = render(
+            "silownia",
+            "log_set",
+            Some((true, "Zapisano serię: Żabka 5 kg × 5")),
+        );
+        assert!(done.ok && done.error.is_none());
+        assert_eq!(
+            shown(&done),
+            (json!("info"), json!("Zapisano serię: Żabka 5 kg × 5"))
+        );
+        let refused = render("nawyki", "quick_checkin", Some((false, "Nie ma polecenia")));
+        assert!(!refused.ok);
+        assert_eq!(refused.error.as_deref(), Some("Nie ma polecenia"));
+        assert_eq!(
+            shown(&refused),
+            (json!("warning"), json!("Nie ma polecenia"))
+        );
+        // An action the view does not have did nothing, and says so.
+        for (id, action) in [("fiszki", "make_flashcard"), ("silownia", "quick_checkin")] {
+            assert_eq!(sandbox_action_item(id, action), None);
+            let unknown = render(id, action, None);
+            assert!(!unknown.ok, "{id}/{action}");
+            assert_eq!(
+                unknown.error,
+                Some(format!("Ten widok nie ma akcji „{action}”."))
+            );
+        }
     }
 
     #[test]
@@ -3356,20 +3210,19 @@ mod tests {
             &ExtensionSandboxRenderViewParams {
                 extension_id: "fiszki".into(),
                 view_id: None,
-                action: Some("make_flashcard".into()),
+                action: Some("refresh".into()),
                 payload: None,
             },
+            None,
             UiLanguage::De,
             date,
-            46,
         );
         assert!(view.ok);
         assert_eq!(view.title, "Lernkarten");
-        assert_eq!(view.message.as_deref(), Some("Lernkarten-Eingabe geöffnet"));
+        assert_eq!(view.message.as_deref(), Some("Ansicht aktualisiert"));
         let shown = format!(
-            "{} {} {}",
+            "{} {}",
             serde_json::to_string(&view.root).expect("serialize root"),
-            serde_json::to_string(&view.question).expect("serialize question"),
             extension_disabled_message("fiszki", UiLanguage::De),
         );
         assert!(shown.contains("FSRS-Lernkarten"), "{shown}");
@@ -3397,9 +3250,9 @@ mod tests {
                         action: None,
                         payload: None,
                     },
+                    None,
                     lang,
                     date,
-                    47,
                 );
                 assert!(view.ok, "{id} ({lang:?})");
                 assert_eq!(view.title, registry, "{id} ({lang:?})");
@@ -3442,10 +3295,12 @@ mod tests {
         enabled.insert("silownia".to_string(), false);
         enabled.insert("fiszki".to_string(), false);
 
-        // Contributions omit disabled extensions.
+        // Contributions omit disabled extensions. (That none of them can be activated:
+        // tests/extension_commands.rs.)
         let contribs = extensions_contributions(
             &enabled,
             None,
+            &|_, _| true,
             &[],
             &ExtensionContributionsParams { slot: None },
             UiLanguage::Pl,
@@ -3464,27 +3319,6 @@ mod tests {
             "enabled extensions keep their contributions"
         );
 
-        // Activating a disabled contribution (canonical or alias) fails without a question.
-        for ext in ["silownia", "ext-gym"] {
-            let act = extensions_activate_contribution(
-                &enabled,
-                None,
-                None,
-                &ExtensionActivateContributionParams {
-                    extension: ext.into(),
-                    id: "quick-log-set".into(),
-                    slot: "sidebar".into(),
-                    page_path: None,
-                    line: None,
-                },
-                10,
-                UiLanguage::Pl,
-            );
-            assert!(!act.ok, "{ext} contribution activation should be rejected");
-            assert!(act.question.is_none());
-            assert!(act.message.contains("wyłączone"));
-        }
-
         // Sandbox live view rejects disabled built-ins and unenabled custom plugins.
         for ext in ["silownia", "ext-gym", "page:Plugins/Custom.md"] {
             let view = extensions_sandbox_render_view(
@@ -3497,9 +3331,9 @@ mod tests {
                     action: Some("log_set".into()),
                     payload: None,
                 },
+                None,
                 UiLanguage::Pl,
                 date,
-                11,
             );
             assert!(!view.ok, "live view for {ext} should be rejected");
             assert!(view.error.is_some());
@@ -4023,6 +3857,7 @@ mod tests {
             id: "page:Plugins/Sample.md".into(),
             path: Some("Plugins/Sample.md".into()),
             expected_hash: String::new(),
+            enable: None,
         };
 
         let en = extensions_approve_version(&fs, "/vault", None, &params, UiLanguage::En, 100)

@@ -61,7 +61,7 @@ Der Bereich neben dem Thread hat drei Tabs: **Änderungen**, **Dateien** und **S
 - **Bearbeiten** (der Stift im Tab Dateien) ändert die angezeigte Datei; **Speichern** (Ctrl+S) schreibt sie mit ihren eigenen Zeilenenden zurück. Hat der Agent die Datei inzwischen geändert, überschreibt Brulion sie nicht: Lade sie neu und bearbeite sie noch einmal.
 - **Ctrl+F** im Tab Dateien findet Text in der angezeigten Datei (Enter für den nächsten Treffer, Shift+Enter für den vorherigen; `Aa`, `ab` und `.*` wie unten).
 - **Ctrl+Shift+F** durchsucht den Text aller Dateien des Projekts (ignorierte Dateien ausgenommen); ein Ergebnis öffnet die Datei an seiner Zeile. `Aa`, `ab` und `.*` beachten Groß-/Kleinschreibung, ganze Wörter und reguläre Ausdrücke.
-- Tippe **@** in der Nachricht eines Threads, um eine Datei oder einen Ordner des Projekts zu nennen (`@src/main.cpp`); der Agent bekommt die genannten Dateien auch selbst.
+- Tippe **@** in der Nachricht eines Threads, um eine Datei oder einen Ordner des Projekts zu nennen (`@src/main.cpp`): Wähl sie in der Liste mit den Pfeiltasten und Enter oder Tab aus, oder klick sie an. Buchstaben ohne Akzente finden Namen auch (`@zolw` findet `Żółw.md`). Der Agent bekommt die genannten Dateien auch selbst.
 - Tippe **#**, um einen anderen Thread des Projekts zu nennen (der Agent bekommt dessen Unterhaltung), einen Pull Request mit seiner Nummer (`#42`) oder um das Modell des Agenten zu wählen.
 - Eine Datei, auf die der Agent in seiner Antwort verlinkt, öffnet sich im Tab Dateien an ihrer Zeile.
 

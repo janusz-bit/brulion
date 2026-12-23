@@ -158,6 +158,7 @@ describe('MobileKeyboardBar', () => {
         // The marker is the line's, never the block text's (`- - Kupić` in the note).
         expect(blockInput().value).toBe('Kupić żółty ser ąę');
         await waitFor(() => expect(line()).toMatch(new RegExp(`^${expected}Kupić`)));
+        expect(bar.isConnected).toBe(true); // not drawn anew under the finger
         expect(blockInput().value).toBe('Kupić żółty ser ąę');
         expect(lastSource(calls)).not.toContain('- - ');
         expect(lastSource(calls)).not.toContain('- 1. ');
@@ -413,6 +414,185 @@ describe('MobileKeyboardBar', () => {
         expect(lastSource(calls)).toContain(`Kupić żółty ser ąę ${embed}`),
       );
       expect(lastSource(calls).split(embed)).toHaveLength(2);
+    });
+  });
+
+  describe('a field that leaves the page without a focusout', () => {
+    // jsdom, like some engines, sends no `focusout` when the focused element is removed.
+    function renderWithField(className: string) {
+      setViewportWidth(390);
+      render(<MobileKeyboardBar />);
+      const field = document.createElement('textarea');
+      field.className = className;
+      field.value = 'Zażółć gęślą jaźń';
+      document.body.append(field);
+      act(() => {
+        field.focus();
+      });
+      return field;
+    }
+
+    const pillHidden = () => document.documentElement.classList.contains('mobile-keyboard-open');
+
+    it('drops the bar and brings the pill back once the block editor is removed', async () => {
+      const field = renderWithField('block-input');
+      expect(screen.getByTestId('mobile-keyboard-bar')).toBeInTheDocument();
+      expect(pillHidden()).toBe(true);
+
+      field.remove();
+
+      await waitFor(() =>
+        expect(screen.queryByTestId('mobile-keyboard-bar')).not.toBeInTheDocument(),
+      );
+      expect(pillHidden()).toBe(false);
+    });
+
+    it('does so while the focus is on a button of the bar, and while the window has lost it', async () => {
+      const field = renderWithField('block-input');
+      act(() => {
+        screen.getByTestId('mkb-task').focus();
+      });
+      expect(screen.getByTestId('mobile-keyboard-bar')).toBeInTheDocument();
+      fireEvent.blur(window);
+
+      field.remove();
+
+      await waitFor(() =>
+        expect(screen.queryByTestId('mobile-keyboard-bar')).not.toBeInTheDocument(),
+      );
+      expect(pillHidden()).toBe(false);
+    });
+
+    describe('while the bar waits for the focus to come back', () => {
+      beforeEach(() => {
+        vi.useFakeTimers({
+          toFake: [
+            'setTimeout',
+            'clearTimeout',
+            'requestAnimationFrame',
+            'cancelAnimationFrame',
+          ],
+        });
+      });
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+      /** Lets the observer see the last change, then `ms` pass. */
+      const pass = (ms: number) =>
+        act(async () => {
+          await Promise.resolve();
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+
+      it('its buttons do nothing with the field that is gone', async () => {
+        const openPicker = vi.spyOn(HTMLInputElement.prototype, 'click');
+        const field = renderWithField('block-input');
+        field.remove();
+        await pass(40);
+        const bar = screen.getByTestId('mobile-keyboard-bar');
+
+        fireEvent.click(within(bar).getByTestId('mkb-ai'));
+        fireEvent.click(within(bar).getByTestId('mkb-image'));
+        fireEvent.click(within(bar).getByTestId('mkb-tag'));
+
+        expect(useAppStore.getState().writingDialog).toBeNull();
+        expect(openPicker).not.toHaveBeenCalled();
+        expect(field.value).toBe('Zażółć gęślą jaźń');
+        await pass(100);
+        expect(screen.queryByTestId('mobile-keyboard-bar')).not.toBeInTheDocument();
+      });
+
+      it('goes all the same when a button of it takes the focus, or the window changes, meanwhile', async () => {
+        const field = renderWithField('block-input');
+        field.remove();
+        await pass(40);
+        act(() => screen.getByTestId('mkb-task').focus());
+        act(() => void window.dispatchEvent(new Event('resize')));
+        await pass(200);
+        expect(screen.queryByTestId('mobile-keyboard-bar')).not.toBeInTheDocument();
+        expect(pillHidden()).toBe(false);
+      });
+
+      it('a second field drawn anew gets the whole time, not the rest of the first one’s', async () => {
+        const first = renderWithField('block-input');
+        const bar = screen.getByTestId('mobile-keyboard-bar');
+        const drawAnew = (old: HTMLTextAreaElement) => {
+          const next = old.cloneNode() as HTMLTextAreaElement;
+          old.remove();
+          document.body.append(next);
+          return next;
+        };
+        const second = drawAnew(first);
+        await pass(40);
+        act(() => second.focus());
+        await pass(60);
+        const third = drawAnew(second);
+        await pass(40);
+        expect(bar.isConnected).toBe(true);
+        act(() => third.focus());
+        await pass(200);
+        expect(bar.isConnected).toBe(true);
+        third.remove();
+        await pass(200);
+        expect(bar.isConnected).toBe(false);
+      });
+    });
+
+    it('brings the pill back once a composer of another view is removed', async () => {
+      const field = renderWithField('agents-composer__input');
+      expect(pillHidden()).toBe(true);
+
+      field.remove();
+
+      await waitFor(() => expect(pillHidden()).toBe(false));
+    });
+
+    it('brings the pill back when another view replaces the edited page', async () => {
+      const calls: Recorded[] = [];
+      const { input } = await editFirstBlock('Kupić żółty ser ąę', calls);
+      expect(pillHidden()).toBe(true);
+
+      await act(async () => {
+        await useAppStore.getState().navigate({ destination: 'tasks' });
+      });
+      await screen.findByTestId('tasks-view');
+
+      expect(input.isConnected).toBe(false);
+      await waitFor(() =>
+        expect(screen.queryByTestId('mobile-keyboard-bar')).not.toBeInTheDocument(),
+      );
+      expect(pillHidden()).toBe(false);
+    });
+  });
+
+  describe('select blocks button', () => {
+    it('is pressed only while the outliner is selecting: Escape releases it', async () => {
+      const calls: Recorded[] = [];
+      const { input, bar } = await editFirstBlock('Kupić żółty ser ąę', calls);
+      const outliner = input.closest<HTMLElement>('.block-outliner')!;
+
+      fireEvent.click(within(bar).getByTestId('mkb-select'));
+      expect(outliner).toHaveClass('block-outliner--selection-mode');
+      expect(within(bar).getByTestId('mkb-select')).toHaveAttribute('aria-pressed', 'true');
+
+      // Escape in the field selects the block, a second one on the list ends the selection
+      // and puts the caret back.
+      fireEvent.keyDown(input, { key: 'Escape' });
+      const list = await waitFor(() => {
+        const el = outliner.querySelector<HTMLElement>('.block-list');
+        expect(el).toHaveFocus();
+        return el!;
+      });
+      fireEvent.keyDown(list, { key: 'Escape' });
+
+      const again = await screen.findByTestId('mobile-keyboard-bar');
+      expect(outliner).not.toHaveClass('block-outliner--selection-mode');
+      expect(within(again).getByTestId('mkb-select')).toHaveAttribute('aria-pressed', 'false');
+
+      // One press turns it on again.
+      fireEvent.click(within(again).getByTestId('mkb-select'));
+      expect(outliner).toHaveClass('block-outliner--selection-mode');
+      expect(within(again).getByTestId('mkb-select')).toHaveAttribute('aria-pressed', 'true');
     });
   });
 });

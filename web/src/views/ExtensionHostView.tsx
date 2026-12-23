@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { BrulionIcon, Button, EmptyState, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
@@ -34,11 +34,13 @@ export function ExtensionHostView({
   const language = useAppStore((s) => s.language);
   const dark = useAppStore((s) => s.dark);
   const vaultPath = useAppStore((s) => s.vaultPath);
+  const locked = useAppStore((s) => s.lockStatus.locked);
   const openPage = useAppStore((s) => s.openPage);
   const navigate = useAppStore((s) => s.navigate);
   const runExtensionCommand = useAppStore((s) => s.runExtensionCommand);
   const refreshCoreData = useAppStore((s) => s.refreshCoreData);
   const pushToast = useAppStore((s) => s.pushToast);
+  const openExtensionQuestion = useAppStore((s) => s.openExtensionQuestion);
 
   const [currentViewId, setCurrentViewId] = useState(viewId);
   const [result, setResult] = useState<ExtViewResultDto | null>(null);
@@ -110,6 +112,14 @@ export function ExtensionHostView({
     void renderView(viewId);
   }, [extensionId, viewId, renderView]);
 
+  // The VM runs nothing while the app is locked: what met the lock (a request to the AI model, a
+  // new look) is drawn again after the unlock.
+  const wasLocked = useRef(locked);
+  useEffect(() => {
+    if (wasLocked.current && !locked) void renderView(currentViewId);
+    wasLocked.current = locked;
+  }, [currentViewId, locked, renderView]);
+
   const handleAction = useCallback(
     async (
       actionId: string,
@@ -136,11 +146,31 @@ export function ExtensionHostView({
           if (res.mutatedPaths.length > 0) {
             void refreshCoreData();
           }
-          if (res.toast) {
+          if (res.question) {
+            openExtensionQuestion(res.question, {
+              nativeVm: true,
+              isWasm: Boolean(res.question.isWasm),
+              onResolved: (resolved) => {
+                void renderView(currentViewId);
+                if (resolved.mutatedPaths.length > 0) void refreshCoreData();
+              },
+            });
+          } else if (res.error) {
+            pushToast({
+              id: `ext-act-err-${Date.now()}`,
+              message: t('extensionsLiveActionError', { error: res.error }),
+              tone: 'danger',
+            });
+          } else if (res.toast) {
             pushToast({
               id: `ext-act-toast-${Date.now()}`,
               message: res.toast,
-              tone: 'neutral',
+              tone:
+                res.toastTone === 'success' || res.toastTone === 'warning'
+                  ? res.toastTone
+                  : res.toastTone === 'error'
+                    ? 'danger'
+                    : 'neutral',
             });
           }
         } else if (client) {
@@ -160,7 +190,9 @@ export function ExtensionHostView({
             logs: res.logs,
             elapsedMs: res.durationMs,
           });
-          if (res.message) {
+          if (res.question) {
+            openExtensionQuestion(res.question);
+          } else if (res.message) {
             pushToast({
               id: `ext-act-msg-${Date.now()}`,
               message: res.message,
@@ -181,7 +213,18 @@ export function ExtensionHostView({
         }
       }
     },
-    [client, currentViewId, extensionId, pushToast, refreshCoreData, renders, useNativeLuauVm],
+    [
+      client,
+      currentViewId,
+      extensionId,
+      openExtensionQuestion,
+      pushToast,
+      refreshCoreData,
+      renderView,
+      renders,
+      t,
+      useNativeLuauVm,
+    ],
   );
 
   return (

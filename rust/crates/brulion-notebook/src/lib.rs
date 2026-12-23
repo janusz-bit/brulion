@@ -11,7 +11,7 @@
 //! | [`itemref`] | `itemref.h` | [`ItemRef`]: "Dom.md#L12@3f9a01bc", "Dom.md#^id", "^id", "((id))"; [`resolve`] |
 //! | [`links`] | `links.h` | [`page_link_target`], [`copied_link`], [`block_links`] |
 //! | [`pages`] | `pages.h` | pages and folders: [`create_page`], [`create_folder`], [`relocate`] (rename and move keeping every link and tag), [`delete_path`] |
-//! | [`replace`] | `replace.h` | text replaced in the whole notebook with a preview: [`plan_replace`], [`ReplaceScan`], [`apply_replace`], [`undo_replaced_file`] |
+//! | [`replace`] | `replace.h` | text replaced in the whole notebook with a preview: [`plan_replace`], [`ReplaceScan`], [`apply_replace`], [`rewrite_note`], [`undo_replaced_file`] |
 //! | [`pool`] | `indexloader.h`'s `WorkerPool` | the threads the host lends |
 //! | [`share`] | `share.h` | what another app shares ("Share → Brulion", `--open`): the platform's JSON, the share target's query, [`compose_shared_text`], [`page_for_opened_file`], decoding, titles and blocks of shared files |
 //! | [`json`] | `json.h` | the JSON of tasks, blocks, query results, search hits, calendar items, notifications and the notebook's settings, as brulion-cli prints it |
@@ -98,7 +98,7 @@ pub use replace::{
     REPLACE_MAX_FILE_BYTES, ReadKind, ReplaceChoice, ReplaceFile, ReplaceHit, ReplaceLimits,
     ReplacePlan, ReplaceScan, ReplaceStatus, ReplacedFile, ScanStep, UndoReplaceStatus,
     apply_replace, apply_to_file, is_replaceable_note, plan_detached_read, plan_file, plan_replace,
-    undo_replaced_file,
+    replaceable_text, rewrite_note, undo_replaced_file,
 };
 pub use reviewlog::{notebook_weights, review_log};
 pub use searchpump::SearchPump;

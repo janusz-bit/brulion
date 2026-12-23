@@ -312,6 +312,20 @@ test('a build without the probe is a finding of its own, never a pass', () => {
   assert.equal(tracker.report().newFindings.length, 1, 'once per surface');
 });
 
+test('a target check cut at its time budget is a finding of its own, never a pass', () => {
+  const tracker = createLayoutTracker({ list: list(), platform: 'android', fullRun: false });
+  const cut = { findings: [], checks: { targets: { scanned: 25, truncated: true } } };
+  assert.match(tracker.read('destinations/journal', cut)[0], /cut after 25 controls/);
+  tracker.read('destinations/journal', cut);
+  assert.deepEqual(
+    tracker.report().newFindings.map((f) => [f.kind, f.surface]),
+    [['probe-cut', 'destinations/journal']],
+    'once per surface',
+  );
+  const whole = { findings: [], checks: { targets: { scanned: 40, truncated: false } } };
+  assert.deepEqual(tracker.read('destinations/tasks', whole), []);
+});
+
 test('applyLayoutIssues turns a PASS of the surface into a BUG and records the anomaly', () => {
   const results = [{ bucket: 'overlays', id: 'palette', status: 'PASS', note: 'OK' }];
   const anomalies = [];

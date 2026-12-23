@@ -1,4 +1,5 @@
 import {
+  AlertCircle,
   Bookmark,
   BookOpen,
   CheckSquare,
@@ -21,6 +22,7 @@ import { useI18n } from '@/i18n/useI18n';
 import { useLatestWins } from '@/utils/latestWins';
 import {
   DEFAULT_SEMANTIC_STATUS,
+  diagLogEvent,
   isTauriRuntime,
   normalizeRpcError,
   semanticReindex,
@@ -336,6 +338,18 @@ function formatFilterToken(key: BuilderFilterKind, value: string, negated: boole
   return `${prefix}${key}:${renderedVal}`;
 }
 
+const INVALID_REGEX_PREFIX = /^invalid regular expression(?::\s*(.*))?$/i;
+
+function formatSearchError(raw: string, t: Translate): string {
+  const trimmed = raw.trim();
+  const match = INVALID_REGEX_PREFIX.exec(trimmed);
+  if (match) {
+    const detail = (match[1] ?? '').trim();
+    return detail ? t('searchInvalidRegexDetail', { detail }) : t('searchInvalidRegex');
+  }
+  return trimmed;
+}
+
 /** The page a search result's context menu acts on, fixed when the menu opens. */
 interface SearchMenuTarget {
   pageId: string;
@@ -352,6 +366,7 @@ export function SearchView() {
   const results = useAppStore((s) => s.searchResults);
   const attachmentsPending = useAppStore((s) => s.searchAttachmentsPending);
   const searchExplain = useAppStore((s) => s.searchExplain);
+  const searchError = useAppStore((s) => s.searchError);
   const tree = useAppStore((s) => s.tree);
   const tags = useAppStore((s) => s.tags);
   const savedSearches = useAppStore((s) => s.savedSearches);
@@ -556,12 +571,18 @@ export function SearchView() {
     };
   }, [isNative, mode, query]);
 
+  const logSearchFailure = (err: unknown) => {
+    void diagLogEvent('search', 'warning', `search.query failed: ${normalizeRpcError(err).message}`);
+  };
+
   // Attachments are read while the search is asked: as long as some are left, the same query
   // is asked again, and the files found meanwhile join the list (each answer restarts the wait).
   useEffect(() => {
     if (attachmentsPending <= 0 || query.trim().length === 0) return;
     const timer = window.setTimeout(() => {
-      void runSearch(query, semantic, { caseSensitive, regex: regexMode, sort: sortOrder });
+      void runSearch(query, semantic, { caseSensitive, regex: regexMode, sort: sortOrder }).catch(
+        logSearchFailure,
+      );
     }, ATTACHMENTS_POLL_MS);
     return () => window.clearTimeout(timer);
   }, [attachmentsPending, results, query, semantic, caseSensitive, regexMode, sortOrder, runSearch]);
@@ -583,11 +604,15 @@ export function SearchView() {
 
   const handleModeChange = (nextMode: 'fulltext' | 'hybrid') => {
     const nextSemantic = nextMode === 'hybrid';
-    void runSearch(query, nextSemantic, { caseSensitive, regex: regexMode, sort: sortOrder });
+    void runSearch(query, nextSemantic, { caseSensitive, regex: regexMode, sort: sortOrder }).catch(
+      logSearchFailure,
+    );
   };
 
   const handleQueryChange = (nextQuery: string) => {
-    void runSearch(nextQuery, semantic, { caseSensitive, regex: regexMode, sort: sortOrder });
+    void runSearch(nextQuery, semantic, { caseSensitive, regex: regexMode, sort: sortOrder }).catch(
+      logSearchFailure,
+    );
   };
 
   const triggerSearchWithOpts = (
@@ -599,7 +624,11 @@ export function SearchView() {
     setRegexMode(nextRegex);
     setSortOrder(nextSort);
     if (query.trim().length > 0) {
-      void runSearch(query, semantic, { caseSensitive: nextCase, regex: nextRegex, sort: nextSort });
+      void runSearch(query, semantic, {
+        caseSensitive: nextCase,
+        regex: nextRegex,
+        sort: nextSort,
+      }).catch(logSearchFailure);
     }
   };
 
@@ -799,7 +828,7 @@ export function SearchView() {
     <div className="view-container" data-testid="search-view">
       <div className="view-header">
         <h1 className="view-title">{t('navSearch')}</h1>
-        {query.trim().length > 0 ? (
+        {query.trim().length > 0 && (showNativeHybrid || !searchError) ? (
           <span
             style={{ display: 'inline-flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 6 }}
           >
@@ -828,7 +857,7 @@ export function SearchView() {
             type="search"
             // The WebView keeps no history of searches (they may name encrypted notes' words).
             autoComplete="off"
-            className="b-field b-field--capsule search-bar__input"
+            className="b-field b-field--page b-field--capsule search-bar__input"
             placeholder={t('searchPlaceholder')}
             aria-label={t('searchPlaceholder')}
             value={query}
@@ -1172,7 +1201,7 @@ export function SearchView() {
                     caseSensitive,
                     regex: regexMode,
                     sort: sortOrder,
-                  })
+                  }).catch(logSearchFailure)
                 }
               >
                 <Bookmark size={11} aria-hidden="true" />
@@ -1374,10 +1403,23 @@ export function SearchView() {
       {hybridError ? (
         <p
           className="search-semantic-status-note search-semantic-status-note--error"
+          role="alert"
           data-testid="search-semantic-error"
         >
           {hybridError}
         </p>
+      ) : null}
+
+      {!showNativeHybrid && searchError ? (
+        <div
+          className="search-semantic-status-note search-semantic-status-note--error"
+          role="alert"
+          data-testid="search-error"
+          style={{ display: 'flex', alignItems: 'flex-start', gap: 'var(--brulion-space-2)' }}
+        >
+          <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 2 }} aria-hidden="true" />
+          <span>{formatSearchError(searchError, t)}</span>
+        </div>
       ) : null}
 
       {attachmentsPending > 0 && results.length > 0 && !showNativeHybrid ? (
@@ -1483,7 +1525,7 @@ export function SearchView() {
             })}
           </div>
         )
-      ) : results.length === 0 && attachmentsPending > 0 ? (
+      ) : !showNativeHybrid && searchError ? null : results.length === 0 && attachmentsPending > 0 ? (
         // Nothing found yet, and files still to read: not "no results".
         <EmptyState message={t('searchAttachmentsIndexing', { count: attachmentsPending })} />
       ) : results.length === 0 ? (

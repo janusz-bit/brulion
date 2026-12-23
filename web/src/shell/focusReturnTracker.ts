@@ -9,7 +9,8 @@
  *
  * What it sees:
  *  - `focusin` outside every shown overlay is remembered as the opener of the next overlay;
- *  - a `MutationObserver` notices overlays appearing and going away;
+ *  - a `MutationObserver` notices overlays appearing and going away, and the end of an animation those
+ *    that were still transparent when they appeared (a menu fades in, and a busy page looks late);
  *  - once the last overlay is gone it waits for the page to settle (React restores the focus in an
  *    effect after the commit; a window nobody sees draws no frames, so it waits by timer, not by
  *    `requestAnimationFrame`) and judges where the focus is.
@@ -208,6 +209,7 @@ export function startFocusTracking(): void {
     attributes: true,
     attributeFilter: ['open', 'hidden', 'aria-hidden', 'class', 'style', 'data-state'],
   });
+  document.addEventListener('animationend', scheduleScan, true);
   document.addEventListener('focusin', onFocusIn, true);
   document.addEventListener('pointerdown', onPress, true);
   document.addEventListener('mousedown', onPress, true);
@@ -228,6 +230,7 @@ export function stopFocusTracking(): void {
   }
   tracker.observer.disconnect();
   if (typeof document !== 'undefined') {
+    document.removeEventListener('animationend', scheduleScan, true);
     document.removeEventListener('focusin', tracker.onFocusIn, true);
     document.removeEventListener('pointerdown', tracker.onPress, true);
     document.removeEventListener('mousedown', tracker.onPress, true);

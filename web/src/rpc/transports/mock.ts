@@ -27,6 +27,7 @@ import type {
   DiffLineDto,
   DrawingSceneDto,
   DrawingSummaryDto,
+  BlockPaste,
   EditorBlock,
   ExtensionSummary,
   FlashcardItem,
@@ -62,6 +63,7 @@ import type {
   QrPartDto,
   RecentVault,
   ReplaceFileMatch,
+  ReplacePageRef,
   RichBaseBlock,
   RichCalcBlock,
   RichCalcLine,
@@ -1084,6 +1086,15 @@ function computeMockRichBlocks(
   };
 }
 
+/** Another text, another hash: what `replace.apply` compares a page with. */
+function mockContentHash(content: string): string {
+  let hash = 0;
+  for (let i = 0; i < content.length; i += 1) {
+    hash = (hash * 31 + content.charCodeAt(i)) >>> 0;
+  }
+  return `${content.length}-${hash.toString(16)}`;
+}
+
 function compileReplaceRegex(
   find: string,
   caseSensitive: boolean,
@@ -1419,6 +1430,21 @@ const JOURNAL_TAB_TITLE: Record<UiLanguage, string> = {
   de: 'Tagebuch',
 };
 
+/**
+ * What a locked shell answers (`is_rpc_allowed_while_locked` in the shell's `shell.rs`), besides
+ * `widgets.snapshot` when its locked form is asked for.
+ */
+const ANSWERED_WHILE_LOCKED: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>([
+  'lock.status',
+  'lock.unlock',
+  'lock.lock',
+  'lock.activity',
+  'app.bootstrap',
+  'theme.getCssVariables',
+  'settings.get',
+  'vault.status',
+]);
+
 export function createMockTransport(options: MockTransportOptions = {}): RpcTransport {
   const listeners = new Set<(event: ShellEvent) => void>();
 
@@ -1547,6 +1573,12 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
   const mockExtApprovals = new Map<string, { hash: string; source: string }>();
   const mockExtSettings = new Map<string, Record<string, unknown>>();
   let mockQuestionSerial = 1;
+  /** What the menu item of an extension waits to hear, as the shell's `ext_waiting_command`. */
+  let mockQuestion:
+    | { serial: number; asks: 'habit' }
+    | { serial: number; asks: 'exercise' }
+    | { serial: number; asks: 'set'; exercise: string }
+    | null = null;
   const mockUserMacros: Array<{
     id: string;
     name: string;
@@ -1740,6 +1772,8 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
   }
   const undoStacks = new Map<string, UndoSnapshot[]>();
   const redoStacks = new Map<string, UndoSnapshot[]>();
+
+  let replaceUndo: { token: string; pages: { before: PageDetail; after: string }[] } | null = null;
 
   const pushUndoSnapshot = (page: PageDetail) => {
     const stack = undoStacks.get(page.id) ?? [];
@@ -2412,9 +2446,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       enabled: true,
       builtIn: true,
       trusted: true,
+      // As the plugins register them (rust/crates/brulion-wasm-plugins/builtin/commands.json).
       commands: [
-        { id: 'log-workout', title: 'Dodaj dzisiejszy trening' },
-        { id: 'weekly-summary', title: 'Podsumowanie tygodnia' },
+        { id: 'start', title: 'Siłownia: zacznij trening' },
+        { id: 'from-catalog', title: 'Siłownia: ćwiczenie z katalogu' },
+        { id: 'weight', title: 'Siłownia: zapisz masę ciała' },
       ],
     },
     {
@@ -2425,8 +2461,8 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       builtIn: true,
       trusted: true,
       commands: [
-        { id: 'check-today', title: 'Odhacz nawyki na dziś' },
-        { id: 'streak-report', title: 'Raport ciągłości' },
+        { id: 'tick', title: 'Nawyki: odhacz nawyk' },
+        { id: 'add', title: 'Nawyki: dodaj nawyk' },
       ],
     },
     {
@@ -2436,10 +2472,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       enabled: true,
       builtIn: true,
       trusted: true,
-      commands: [
-        { id: 'start-review', title: 'Rozpocznij powtórkę (12 kart)' },
-        { id: 'scan-cards', title: 'Przeskanuj notatki' },
-      ],
+      commands: [],
     },
     {
       id: 'ext-assistant',
@@ -2448,10 +2481,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       enabled: true,
       builtIn: true,
       trusted: true,
-      commands: [
-        { id: 'daily-brief', title: 'Wygeneruj skrót dnia' },
-        { id: 'extract-tasks', title: 'Wyciągnij zadania ze strony' },
-      ],
+      commands: [],
     },
     {
       id: 'ext-notebook-scripts',
@@ -2949,7 +2979,10 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     ],
   };
   let savedTaskQueries: SavedTaskQuery[] = [];
-  let gymUnitState: GymUnit = 'kg';
+  // The gym's unit and rest time: the extension's settings, as in the shell.
+  const mockGymUnit = (): GymUnit =>
+    mockExtSettings.get('silownia')?.unit === 'lb' ? 'lb' : 'kg';
+  const mockGymRest = (): number => Number(mockExtSettings.get('silownia')?.rest ?? 120);
   const mockGymCatalog: GymCatalogExerciseDto[] = [
     {
       id: 'back-squat',
@@ -3065,12 +3098,13 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     },
   ];
 
-  const buildMockGymSummary = (unit: GymUnit = gymUnitState): GymSummaryResult => {
+  const buildMockGymSummary = (unit: GymUnit = mockGymUnit()): GymSummaryResult => {
     const todayIso = '2026-12-07';
     const todayWorkouts = mockGymWorkouts.filter((w) => w.date === todayIso);
     return {
       today: todayIso,
       unit,
+      restSeconds: mockGymRest(),
       todayWorkouts: todayWorkouts.map((w) => ({
         ...w,
         exercises: w.exercises.map((e) => ({ ...e, sets: [...e.sets], muscles: [...e.muscles] })),
@@ -4534,6 +4568,14 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     // that method's generated result type, then handed back as the generic `RpcResult<M>`.
     const reply = <K extends RpcMethodName>(value: RpcResult<K>): RpcResult<M> =>
       value as unknown as RpcResult<M>;
+    const lockedWidgets =
+      method === 'widgets.snapshot' && (params as RpcParams<'widgets.snapshot'>).locked === true;
+    if (isLocked && !lockedWidgets && !ANSWERED_WHILE_LOCKED.has(method)) {
+      throw new RpcCallError(
+        'Application is locked. Unlock before accessing vault data or changing settings.',
+        'locked',
+      );
+    }
     switch (method) {
       case 'app.bootstrap': {
         const result: RpcResult<'app.bootstrap'> = {
@@ -4736,6 +4778,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       }
 
       case 'vault.open': {
+        replaceUndo = null;
         const p = params as RpcParams<'vault.open'>;
         if (isDocsVault && savedUserPages) {
           pages.clear();
@@ -4777,6 +4820,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       }
 
       case 'vault.create': {
+        replaceUndo = null;
         const p = params as RpcParams<'vault.create'>;
         if (isDocsVault && savedUserPages) {
           pages.clear();
@@ -4815,6 +4859,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       }
 
       case 'vault.close': {
+        replaceUndo = null;
         vaultOpen = false;
         emit({ type: 'vault.changed', vaultPath, reason: 'closed' });
         return reply<'vault.close'>({ closed: true });
@@ -4869,6 +4914,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       }
 
       case 'vault.openDocs': {
+        replaceUndo = null;
         const p = (params ?? {}) as RpcParams<'vault.openDocs'>;
         if (p.toggle && isDocsVault) {
           if (savedUserPages) {
@@ -5345,7 +5391,9 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       case 'page.outline': {
         const p = params as RpcParams<'page.outline'>;
         const page = getPageOrUnwrittenDay(p.pageId);
-        return reply<'page.outline'>({ items: extractHeadings(page) });
+        // As the shell: a locked note has no headings to show.
+        const locked = encryptedNotes.has(page.id) && !unlockedNotes.has(page.id);
+        return reply<'page.outline'>({ items: locked ? [] : extractHeadings(page) });
       }
 
       case 'page.richBlocks': {
@@ -5374,6 +5422,9 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const existingIdx = page.properties.findIndex(
           (prop) => normalizeForMatch(prop.key) === normalizeForMatch(key),
         );
+        if (p.onlyNew && existingIdx >= 0) {
+          throw new RpcCallError(`The note already has a property '${key}'`, 'exists');
+        }
         const nextProperties = [...page.properties];
         if (existingIdx >= 0) {
           nextProperties[existingIdx] = { key: nextProperties[existingIdx]!.key, value };
@@ -5466,6 +5517,73 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           const isUndoable = cmd.type !== 'toggleBlockFold' && cmd.type !== 'setMode';
           let mutated = false;
 
+          // Mock only: the common shapes of Rust's `PasteMarkdown` (`editor.rs`). Lines of the
+          // Markdown are blocks ("- " / "  - " list markers dropped, relative depth kept); one
+          // line goes in as text (behind other text a plain paste keeps its dash); the first
+          // joins the text before the caret, the text after it goes to the end of the last.
+          const pasteIntoBlock = (
+            idx: number,
+            textNow: string,
+            fromAt: number,
+            toAt: number,
+            markdown: string,
+            plain: boolean,
+          ) => {
+            const anchor = blocks[idx]!;
+            const from = Math.max(0, Math.min(textNow.length, fromAt));
+            const to = Math.max(from, Math.min(textNow.length, toAt));
+            const marker = /^(\s*)(?:[-*+]|\d{1,9}[.)])\s+(.*)$/;
+            // As the shell reads it: blank lines part paragraphs; lines with list markers are
+            // items; lines with none, with no blank line between them, are one text block.
+            const items: Array<{ depth: number; text: string; marked: boolean }> = [];
+            for (const chunk of markdown.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split(/\n[ \t]*\n/)) {
+              const lines = chunk.split('\n').filter((line) => line.trim().length > 0);
+              if (lines.length === 0) continue;
+              if (!lines.some((line) => marker.test(line))) {
+                items.push({ depth: 0, text: lines.join('\n'), marked: false });
+                continue;
+              }
+              for (const line of lines) {
+                const m = marker.exec(line);
+                items.push(
+                  m
+                    ? { depth: Math.floor(m[1]!.replace(/\t/g, '  ').length / 2), text: m[2]!, marked: true }
+                    : { depth: 0, text: line, marked: false },
+                );
+              }
+            }
+            const before = textNow.slice(0, from);
+            const after = textNow.slice(to);
+            if (items.length <= 1) {
+              const one = items[0];
+              const inserted = one ? (plain && one.marked && from > 0 ? markdown : one.text) : '';
+              blocks[idx] = { ...anchor, text: `${before}${inserted}${after}` };
+              pasteFocus = { blockId: anchor.id, offset: before.length + inserted.length };
+            } else {
+              blocks[idx] = { ...anchor, text: `${before}${items[0]!.text}` };
+              let at = idx;
+              for (const item of items.slice(1)) {
+                at += 1;
+                blocks.splice(at, 0, {
+                  id: nextId('blk'),
+                  indent: Math.min(6, anchor.indent + item.depth - items[0]!.depth),
+                  text: item.text,
+                  isTask: false,
+                  done: false,
+                });
+              }
+              const last = blocks[at]!;
+              pasteFocus = { blockId: last.id, offset: last.text.length };
+              blocks[at] = { ...last, text: `${last.text}${after}` };
+            }
+          };
+
+          const focusNewBlock = (idx: number, paste?: BlockPaste) => {
+            const { id, text: own } = blocks[idx]!;
+            pasteFocus = { blockId: id, offset: own.length };
+            if (paste) pasteIntoBlock(idx, own, paste.at, paste.at, paste.markdown, paste.plain === true);
+          };
+
           switch (cmd.type) {
             case 'appendBlock': {
               // As the shell: an empty text appends an empty block (a rich-text paste into the
@@ -5481,6 +5599,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
                   done: false,
                   ticks: [{ kind: 'edit', label: 'edytujesz', description: 'Editing this block' }],
                 });
+                focusNewBlock(blocks.length - 1, cmd.paste);
                 mutated = true;
               }
               break;
@@ -5527,6 +5646,22 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
                 isTask: cmd.isTask ?? false,
                 done: false,
               });
+              focusNewBlock(insertAt, cmd.paste);
+              mutated = true;
+              break;
+            }
+            case 'insertBlockBefore': {
+              const idx = blocks.findIndex((b) => b.id === cmd.beforeBlockId);
+              if (idx < 0) throw new Error(`Block not found: ${cmd.beforeBlockId}`);
+              pushUndoSnapshot(page);
+              blocks.splice(idx, 0, {
+                id: nextId('blk'),
+                indent: Math.max(0, Math.min(6, cmd.indent ?? blocks[idx]!.indent)),
+                text: cmd.text ?? '',
+                isTask: cmd.isTask ?? false,
+                done: false,
+              });
+              focusNewBlock(idx);
               mutated = true;
               break;
             }
@@ -5850,49 +5985,10 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               break;
             }
             case 'pasteMarkdown': {
-              // Mock only: the common shapes of Rust's `PasteMarkdown` (`editor.rs`). Lines of
-              // the Markdown are blocks ("- " / "  - " list markers dropped, relative depth
-              // kept); one line goes in as text; the first joins the text before the caret, the
-              // text after it goes to the end of the last.
               const idx = blocks.findIndex((b) => b.id === cmd.blockId);
               if (idx < 0) throw new Error(`Block not found: ${cmd.blockId}`);
               pushUndoSnapshot(page);
-              const anchor = blocks[idx]!;
-              const from = Math.max(0, Math.min(cmd.text.length, cmd.from));
-              const to = Math.max(from, Math.min(cmd.text.length, cmd.to));
-              const items = cmd.markdown
-                .replace(/\r\n?/g, '\n')
-                .split('\n')
-                .filter((line) => line.trim().length > 0)
-                .map((line) => {
-                  const m = /^(\s*)(?:[-*+]|\d{1,9}[.)])\s+(.*)$/.exec(line);
-                  return m
-                    ? { depth: Math.floor(m[1]!.replace(/\t/g, '  ').length / 2), text: m[2]! }
-                    : { depth: 0, text: line };
-                });
-              const before = cmd.text.slice(0, from);
-              const after = cmd.text.slice(to);
-              if (items.length <= 1) {
-                const inserted = items[0]?.text ?? '';
-                blocks[idx] = { ...anchor, text: `${before}${inserted}${after}` };
-                pasteFocus = { blockId: anchor.id, offset: before.length + inserted.length };
-              } else {
-                blocks[idx] = { ...anchor, text: `${before}${items[0]!.text}` };
-                let at = idx;
-                for (const item of items.slice(1)) {
-                  at += 1;
-                  blocks.splice(at, 0, {
-                    id: nextId('blk'),
-                    indent: Math.min(6, anchor.indent + item.depth - items[0]!.depth),
-                    text: item.text,
-                    isTask: false,
-                    done: false,
-                  });
-                }
-                const last = blocks[at]!;
-                pasteFocus = { blockId: last.id, offset: last.text.length };
-                blocks[at] = { ...last, text: `${last.text}${after}` };
-              }
+              pasteIntoBlock(idx, cmd.text, cmd.from, cmd.to, cmd.markdown, cmd.plain === true);
               mutated = true;
               break;
             }
@@ -6056,18 +6152,44 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       case 'search.query': {
         const p = params as RpcParams<'search.query'>;
         const trimmed = p.query.trim();
-        const norm = normalizeForMatch(trimmed);
+        const rawTokens = trimmed.split(/\s+/).filter(Boolean);
+        const compiledRegexes: RegExp[] = [];
+        const plainTerms: string[] = [];
+        const compileMockRegex = (pattern: string) => {
+          try {
+            return new RegExp(pattern, p.caseSensitive ? 'u' : 'iu');
+          } catch (err) {
+            const detail = err instanceof Error ? err.message : String(err);
+            throw new RpcCallError(`Invalid regular expression: ${detail}`, 'invalid_params');
+          }
+        };
+        for (const tok of rawTokens) {
+          const body = tok.startsWith('-') && tok.length > 1 ? tok.slice(1) : tok;
+          if (body.length >= 3 && body.startsWith('/') && body.endsWith('/')) {
+            compiledRegexes.push(compileMockRegex(body.slice(1, -1)));
+          } else if (p.regex) {
+            compiledRegexes.push(compileMockRegex(body));
+          } else {
+            const folded = normalizeForMatch(tok);
+            if (folded) plainTerms.push(folded);
+          }
+        }
         const results: SearchResult[] = [];
-        const terms = norm.split(/\s+/).filter(Boolean);
+        const hasConditions = compiledRegexes.length > 0 || plainTerms.length > 0;
 
         for (const page of pages.values()) {
-          const matchingBlocks = page.blocks.filter((b) => {
-            if (terms.length === 0) return false;
-            const hay = normalizeForMatch(`${page.title} ${b.text} ${(b.tags ?? []).join(' ')}`);
-            return terms.every((term) => hay.includes(term));
-          });
-          const titleMatches =
-            terms.length > 0 && terms.every((term) => normalizeForMatch(page.title).includes(term));
+          const matchesText = (rawText: string) => {
+            if (!hasConditions) return false;
+            const hay = p.caseSensitive ? rawText : normalizeForMatch(rawText);
+            return (
+              plainTerms.every((term) => hay.includes(term)) &&
+              compiledRegexes.every((re) => re.test(rawText))
+            );
+          };
+          const matchingBlocks = page.blocks.filter((b) =>
+            matchesText(`${page.title} ${b.text} ${(b.tags ?? []).join(' ')}`),
+          );
+          const titleMatches = matchesText(page.title);
           if (titleMatches || matchingBlocks.length > 0) {
             const first = matchingBlocks[0] ?? page.blocks[0];
             results.push({
@@ -6077,7 +6199,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               folderName: page.folderName,
               kind: page.folderId === 'folder-journals' ? 'journal' : first?.isTask ? 'task' : 'page',
               snippet: first?.text || page.title,
-              matchedTerms: trimmed.split(/\s+/).filter(Boolean),
+              matchedTerms: rawTokens,
               tags: page.tags,
               extraMatches: Math.max(0, matchingBlocks.length - 1),
             });
@@ -6782,6 +6904,18 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           overlay: {
             revision: 1,
             destinations: [],
+            commands: extensions
+              .filter((ext) => !ext.builtIn && ext.enabled && ext.trusted)
+              .flatMap((ext) =>
+                ext.commands.map((c) => ({
+                  extension: ext.id,
+                  extensionTitle: ext.name,
+                  commandId: c.id,
+                  label: c.title,
+                })),
+              ),
+            live: [],
+            replaced: [],
             contributions: [],
             themeVars: {},
             inputRules: [],
@@ -7238,6 +7372,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               pageId: page.id,
               pageTitle: page.title,
               count: pageMatches,
+              hash: mockContentHash(page.content),
               samples,
             });
           }
@@ -7250,8 +7385,16 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const p = params as RpcParams<'replace.apply'>;
         const re = compileReplaceRegex(p.find, Boolean(p.caseSensitive), Boolean(p.regex));
         if (!re) {
-          return reply<'replace.apply'>({ replacedCount: 0, modifiedPages: 0 });
+          return reply<'replace.apply'>({
+            replacedCount: 0,
+            modifiedPages: 0,
+            changed: [],
+            failed: [],
+            undoToken: null,
+          });
         }
+        const changed: ReplacePageRef[] = [];
+        const replaced: NonNullable<typeof replaceUndo>['pages'] = [];
         const allowedIds = p.pageIds !== undefined ? new Set(p.pageIds) : null;
         let replacedCount = 0;
         let modifiedPages = 0;
@@ -7271,6 +7414,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             };
           });
 
+          const expected = p.expectedHashes?.[page.id];
+          if (expected !== undefined && expected !== mockContentHash(page.content)) {
+            changed.push({ pageId: page.id, pageTitle: page.title });
+            continue;
+          }
           if (pageHits > 0) {
             pushUndoSnapshot(page);
             const normalized = recomputeBlockMeta(nextBlocks);
@@ -7281,6 +7429,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               updatedAt: 'teraz',
             };
             pages.set(page.id, updated);
+            replaced.push({ before: page, after: updated.content });
             replacedCount += pageHits;
             modifiedPages += 1;
           }
@@ -7290,7 +7439,38 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
         }
 
-        return reply<'replace.apply'>({ replacedCount, modifiedPages });
+        if (replaced.length > 0) {
+          replaceUndo = { token: nextId('replace'), pages: replaced };
+        }
+        return reply<'replace.apply'>({
+          replacedCount,
+          modifiedPages,
+          changed,
+          failed: [],
+          undoToken: replaced.length > 0 ? (replaceUndo?.token ?? null) : null,
+        });
+      }
+
+      case 'replace.undo': {
+        const p = params as RpcParams<'replace.undo'>;
+        if (!replaceUndo || replaceUndo.token !== p.token) {
+          throw new RpcCallError('This replace can no longer be undone', 'not_found');
+        }
+        const left: ReplacePageRef[] = [];
+        let restoredPages = 0;
+        for (const { before, after } of replaceUndo.pages) {
+          if (pages.get(before.id)?.content === after) {
+            pages.set(before.id, before);
+            restoredPages += 1;
+          } else {
+            left.push({ pageId: before.id, pageTitle: before.title });
+          }
+        }
+        replaceUndo = null;
+        if (restoredPages > 0) {
+          emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
+        }
+        return reply<'replace.undo'>({ restoredPages, changed: left, failed: [] });
       }
 
       case 'attachments.list': {
@@ -7324,6 +7504,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       }
 
       case 'lock.lock': {
+        replaceUndo = null;
         isLocked = true;
         clearMockSessionSecrets();
         return reply<'lock.lock'>({ locked: true });
@@ -8569,11 +8750,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       case 'drawing.read': {
         const p = params as RpcParams<'drawing.read'>;
         if (p.path.includes('..') || p.path.startsWith('/')) {
-          throw new Error(`Invalid path: ${p.path}`);
+          throw new RpcCallError(`Invalid path: ${p.path}`, 'invalid_params');
         }
         const scene = mockDrawings.get(p.path);
         if (!scene) {
-          throw new Error(`Drawing not found: ${p.path}`);
+          throw new RpcCallError(`Drawing not found: ${p.path}`, 'not_found');
         }
         return reply<'drawing.read'>(cloneDrawingScene(scene));
       }
@@ -8584,7 +8765,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         let targetPath: string;
         if (rawPath) {
           if (rawPath.includes('..') || rawPath.startsWith('/') || !rawPath.startsWith('assets/')) {
-            throw new Error(`Invalid drawing path: ${rawPath}`);
+            throw new RpcCallError(`Invalid drawing path: ${rawPath}`, 'invalid_params');
           }
           targetPath = rawPath.endsWith('.svg') ? rawPath : `${rawPath}.svg`;
         } else {
@@ -8625,11 +8806,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       case 'drawing.importExcalidraw': {
         const p = params as RpcParams<'drawing.importExcalidraw'>;
         if (p.sourcePath.includes('..') || p.sourcePath.startsWith('/')) {
-          throw new Error(`Invalid path: ${p.sourcePath}`);
+          throw new RpcCallError(`Invalid path: ${p.sourcePath}`, 'invalid_params');
         }
         const src = mockDrawings.get(p.sourcePath);
         if (!src) {
-          throw new Error(`Excalidraw file not found: ${p.sourcePath}`);
+          throw new RpcCallError(`Excalidraw file not found: ${p.sourcePath}`, 'not_found');
         }
         const baseName =
           p.targetName?.trim() ||
@@ -8638,7 +8819,10 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             '',
           );
         const slug = baseName.replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'imported';
-        const targetPath = `assets/${slug}.svg`;
+        let targetPath = `assets/${slug}.svg`;
+        for (let n = 2; mockDrawings.has(targetPath); n += 1) {
+          targetPath = `assets/${slug} ${n}.svg`;
+        }
         mockDrawings.set(targetPath, {
           ...cloneDrawingScene(src),
           path: targetPath,
@@ -9404,14 +9588,13 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
       case 'gym.summary': {
         const p = params as RpcParams<'gym.summary'>;
-        if (p.unit) gymUnitState = p.unit;
-        return reply<'gym.summary'>(buildMockGymSummary(gymUnitState));
+        return reply<'gym.summary'>(buildMockGymSummary(p.unit ?? mockGymUnit()));
       }
 
       case 'gym.logSet': {
         const p = params as RpcParams<'gym.logSet'>;
         const todayIso = p.date ?? '2026-12-07';
-        const unit = p.unit ?? gymUnitState;
+        const unit = p.unit ?? mockGymUnit();
         const setsN = p.setsCount ?? 1;
         const newSets = Array.from({ length: setsN }, () => ({
           weight: p.weight,
@@ -9425,7 +9608,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             date: todayIso,
             pageId: `journal-${todayIso}`,
             title: p.workoutTitle ?? 'Trening',
-            restSeconds: 120,
+            restSeconds: mockGymRest(),
             exercises: [],
             totalSets: 0,
             totalVolume: 0,
@@ -9436,6 +9619,12 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           (e) => e.name.toLowerCase() === p.exercise.trim().toLowerCase(),
         );
         const addedVol = (p.weight ?? 0) * (p.reps ?? 8) * setsN;
+        if (existingEx && !existingEx.done && (p.done ?? true)) {
+          // The first set done of a planned exercise: nobody did the sets it planned.
+          workout.totalSets -= existingEx.sets.length;
+          workout.totalVolume -= existingEx.volume;
+          Object.assign(existingEx, { done: true, sets: [], volume: 0 });
+        }
         if (existingEx) {
           existingEx.sets = [...existingEx.sets, ...newSets];
           existingEx.volume += addedVol;
@@ -9487,7 +9676,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             pageId: `journal-${todayIso}`,
             line: idx + 3,
             done: false,
-            rawSummary: `${ex.suggestedWeight ?? 60} ${gymUnitState} ${ex.targetSets}×${ex.targetReps}`,
+            rawSummary: `${ex.suggestedWeight ?? 60} ${mockGymUnit()} ${ex.targetSets}×${ex.targetReps}`,
             sets: Array.from({ length: ex.targetSets }, () => ({
               weight: ex.suggestedWeight ?? 60,
               reps: ex.targetReps,
@@ -9509,7 +9698,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         return reply<'gym.startPlan'>({
           ok: true,
           pageId: workout.pageId,
-          summary: buildMockGymSummary(p.unit ?? gymUnitState),
+          summary: buildMockGymSummary(p.unit ?? mockGymUnit()),
         });
       }
 
@@ -9526,7 +9715,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         return reply<'gym.toggleExercise'>({
           ok: true,
           pageId: p.pageId,
-          summary: buildMockGymSummary(gymUnitState),
+          summary: buildMockGymSummary(),
         });
       }
 
@@ -9549,7 +9738,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         return reply<'gym.logWeight'>({
           ok: true,
           pageId: entry.pageId,
-          summary: buildMockGymSummary(p.unit ?? gymUnitState),
+          summary: buildMockGymSummary(p.unit ?? mockGymUnit()),
         });
       }
 
@@ -10264,6 +10453,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         }
         const op = p.op;
         if (op.type === 'setCell') {
+          // (Tables of the mock change by its own calls only: `op.base` is never out of date.)
           if (op.row < 0) header[op.col] = op.value;
           else if (rows[op.row]) rows[op.row]![op.col] = op.value;
         } else if (op.type === 'addRow') {
@@ -10586,7 +10776,12 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             }
           });
         }
-        return reply<'tags.blocks'>({ items: items.slice(0, p.limit ?? 50) });
+        const offset = Math.max(0, p.offset ?? 0);
+        const limit = p.limit ?? 50;
+        return reply<'tags.blocks'>({
+          items: items.slice(offset, offset + limit),
+          total: items.length,
+        });
       }
 
       case 'search.savedList': {
@@ -11183,10 +11378,14 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           });
         }
         mockExtApprovals.set(p.id, { hash: liveHash, source: src });
+        extensions = extensions.map((e) =>
+          e.id === p.id ? { ...e, trusted: true, enabled: p.enable ? true : e.enabled } : e,
+        );
+        emit({ type: 'extensions.changed', revision: Date.now() });
         return reply<'extensions.approveVersion'>({
           outcome: 'ok',
           hash: liveHash,
-          state: 'running',
+          state: p.enable ? 'on' : 'approved',
           message: `Approved ${ext?.name ?? p.id}`,
         });
       }
@@ -11241,12 +11440,8 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           return found ? found.enabled : true;
         };
         const all = [
-          { extension: 'silownia', extensionTitle: 'Gym', id: 'quick-log-set', slot: 'sidebar' as const, label: 'Log workout set', icon: 'dumbbell', title: 'Gym' },
-          { extension: 'silownia', extensionTitle: 'Gym', id: 'insert-workout-set', slot: 'mobileBar' as const, label: 'Set', icon: 'dumbbell', title: 'Gym' },
-          { extension: 'nawyki', extensionTitle: 'Habits', id: 'quick-checkin', slot: 'pageMenu' as const, label: 'Check in habit', icon: 'flame', title: 'Habits' },
-          { extension: 'fiszki', extensionTitle: 'Flashcards', id: 'make-flashcard', slot: 'blockMenu' as const, label: 'Make flashcard', icon: 'layers', title: 'Flashcards' },
-          { extension: 'fiszki', extensionTitle: 'Flashcards', id: 'insert-cloze', slot: 'mobileBar' as const, label: 'Cloze', icon: 'layers', title: 'Flashcards' },
-          { extension: 'asystent', extensionTitle: 'Assistant', id: 'summarize-page', slot: 'pageMenu' as const, label: 'Summarize page', icon: 'sparkles', title: 'Assistant' },
+          { extension: 'silownia', extensionTitle: 'Gym', id: 'quick-log-set', slot: 'sidebar' as const, label: 'Log workout set', icon: 'dumbbell', title: 'Gym', actionKind: 'app', target: 'quick-log-set' },
+          { extension: 'nawyki', extensionTitle: 'Habits', id: 'quick-checkin', slot: 'pageMenu' as const, label: 'Check in habit', icon: 'flame', title: 'Habits', actionKind: 'command', target: 'tick' },
         ].filter((item) => isMockEnabled(item.extension));
         const items = p.slot ? all.filter((i) => i.slot === p.slot) : all;
         return reply<'extensions.contributions'>({ revision: mockQuestionSerial, items });
@@ -11283,76 +11478,82 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             message: `Extension ${foundExt.name} is disabled.`,
           });
         }
+        const item = `${targetCanonical}/${p.id}`;
+        if (item !== 'silownia/quick-log-set' && item !== 'nawyki/quick-checkin') {
+          throw new Error(`There is no command “${item}”.`);
+        }
+        const gym = targetCanonical === 'silownia';
+        const names = gym
+          ? mockGymWorkouts.toReversed().flatMap((w) => w.exercises.map((e) => e.name))
+          : habits.map((h) => h.name);
         mockQuestionSerial += 1;
-        if (p.id === 'quick-log-set') {
-          return reply<'extensions.activateContribution'>({
-            ok: true,
-            message: 'Opened workout set form',
-            question: {
-              serial: mockQuestionSerial,
-              extensionId: 'silownia',
-              extensionTitle: 'Gym',
-              kind: 'form',
-              title: 'Log workout set',
-              details: '',
-              placeholder: '',
-              options: [],
-              fields: [
-                { key: 'exercise', kind: 'text', label: 'Exercise', placeholder: 'Squat', unit: '', textValue: '', numberValue: 0, step: 1 },
-                { key: 'weight', kind: 'number', label: 'Weight', placeholder: '', unit: 'kg', textValue: '', numberValue: 60, step: 2.5, min: 0, max: 500 },
-                { key: 'reps', kind: 'number', label: 'Reps', placeholder: '', unit: '×', textValue: '', numberValue: 8, step: 1, min: 1, max: 100 },
-              ],
-            },
-          });
-        }
-        if (p.id === 'quick-checkin') {
-          return reply<'extensions.activateContribution'>({
-            ok: true,
-            message: 'Choose habit',
-            question: {
-              serial: mockQuestionSerial,
-              extensionId: 'nawyki',
-              extensionTitle: 'Habits',
-              kind: 'choose',
-              title: 'Choose a habit to check in',
-              details: p.pagePath ?? '',
-              placeholder: '',
-              options: ['Water / Hydration', 'Reading 20 min', 'Walk 8000 steps'],
-              fields: [],
-            },
-          });
-        }
-        if (p.id === 'make-flashcard') {
-          return reply<'extensions.activateContribution'>({
-            ok: true,
-            message: 'Ask flashcard prompt',
-            question: {
-              serial: mockQuestionSerial,
-              extensionId: 'fiszki',
-              extensionTitle: 'Flashcards',
-              kind: 'ask',
-              title: 'Front of flashcard',
-              details: p.pagePath ?? '',
-              placeholder: 'Question :: Answer',
-              options: [],
-              fields: [],
-            },
-          });
-        }
-        if (p.id === 'insert-cloze') {
-          return reply<'extensions.activateContribution'>({ ok: true, message: 'Inserted cloze', insertText: '==cloze==' });
-        }
-        if (p.id === 'insert-workout-set') {
-          return reply<'extensions.activateContribution'>({ ok: true, message: 'Inserted set', insertText: '60 kg × 8' });
-        }
-        return reply<'extensions.activateContribution'>({ ok: true, message: `Activated ${p.extension}/${p.id}` });
+        mockQuestion = { serial: mockQuestionSerial, asks: gym ? 'exercise' : 'habit' };
+        return reply<'extensions.activateContribution'>({
+          ok: true,
+          message: '',
+          question: {
+            serial: mockQuestionSerial,
+            extensionId: targetCanonical,
+            extensionTitle: gym ? 'Gym' : 'Habits',
+            kind: 'choose',
+            title: gym ? 'Choose an exercise' : 'Choose a habit',
+            details: '',
+            placeholder: '',
+            options: [...new Set(names)],
+            fields: [],
+          },
+        });
       }
 
       case 'extensions.answerQuestion': {
         const p = params as RpcParams<'extensions.answerQuestion'>;
+        const asked = mockQuestion;
+        if (!asked || asked.serial !== p.serial) {
+          throw new Error('This question is no longer waiting for an answer. Nothing was saved.');
+        }
+        mockQuestion = null;
+        if (p.cancelled) return reply<'extensions.answerQuestion'>({ ok: true, message: '' });
+        if (asked.asks === 'habit') {
+          const habit = habits.find((h) => h.name === p.choice);
+          if (!habit) throw new Error('No habit was chosen. Nothing was saved.');
+          if (!habit.completedToday) await call('habits.toggle', { habitId: habit.id });
+          return reply<'extensions.answerQuestion'>({ ok: true, message: `Done: ${habit.name}` });
+        }
+        if (asked.asks === 'exercise') {
+          const exercise = p.choice ?? '';
+          const last = mockGymWorkouts
+            .flatMap((w) => w.exercises)
+            .findLast((e) => e.name === exercise);
+          if (!last) throw new Error('No exercise was chosen. Nothing was saved.');
+          mockQuestionSerial += 1;
+          mockQuestion = { serial: mockQuestionSerial, asks: 'set', exercise };
+          const number = { kind: 'number' as const, placeholder: '', textValue: '', max: 1000 };
+          return reply<'extensions.answerQuestion'>({
+            ok: true,
+            message: '',
+            nextQuestion: {
+              serial: mockQuestionSerial,
+              extensionId: 'silownia',
+              extensionTitle: 'Gym',
+              kind: 'form',
+              title: `New set: ${exercise}`,
+              details: '',
+              placeholder: '',
+              options: [],
+              fields: [
+                { ...number, key: 'weight', label: 'Weight', unit: mockGymUnit(), numberValue: last.lastWeight ?? 0, step: 2.5, min: 0 },
+                { ...number, key: 'reps', label: 'Reps', unit: '', numberValue: last.lastReps ?? 8, step: 1, min: 1 },
+              ],
+            },
+          });
+        }
+        const weight = Number(p.formValues?.weight);
+        const reps = Number(p.formValues?.reps);
+        if (!(weight >= 0 && reps >= 1)) throw new Error('Nothing was saved.');
+        await call('gym.logSet', { exercise: asked.exercise, weight, reps });
         return reply<'extensions.answerQuestion'>({
           ok: true,
-          message: p.cancelled ? 'Cancelled' : p.choice ? `Selected ${p.choice}` : p.text ? `Saved: ${p.text}` : 'Submitted',
+          message: `Set logged: ${asked.exercise} ${weight} ${mockGymUnit()} × ${reps}`,
         });
       }
 

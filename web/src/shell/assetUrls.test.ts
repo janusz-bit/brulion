@@ -7,7 +7,7 @@ import {
   type AttachmentItem,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
-import { findVaultAttachment, resolveNoteAssetUrl } from './assetUrls';
+import { findVaultAttachment, joinVaultPath, resolveNoteAssetUrl } from './assetUrls';
 
 const SAMPLE_ATTACHMENTS: AttachmentItem[] = [
   {
@@ -67,6 +67,32 @@ describe('assetUrls & non-note followLink routing', () => {
       'assets/Trilium/podrecznik.pdf',
     );
     expect(findVaultAttachment('nonexistent.png', SAMPLE_ATTACHMENTS)).toBeNull();
+  });
+
+  it('prefers an exact path match over an earlier basename match', () => {
+    const duplicateNames: AttachmentItem[] = [
+      {
+        id: 'att-nested',
+        path: 'inne/raport.pdf',
+        name: 'raport.pdf',
+        kind: 'pdf',
+        sizeBytes: 100,
+        updatedAt: '2026-12-22',
+        referencedBy: [],
+      },
+      {
+        id: 'att-root',
+        path: 'raport.pdf',
+        name: 'raport.pdf',
+        kind: 'pdf',
+        sizeBytes: 200,
+        updatedAt: '2026-12-22',
+        referencedBy: [],
+      },
+    ];
+    expect(findVaultAttachment('raport.pdf', duplicateNames)?.path).toBe('raport.pdf');
+    expect(findVaultAttachment('RAPORT.PDF', duplicateNames)?.path).toBe('raport.pdf');
+    expect(findVaultAttachment('inne/raport.pdf', duplicateNames)?.path).toBe('inne/raport.pdf');
   });
 
   it('resolves Tauri asset:// URLs via convertFileSrc and preserves external/data URLs', () => {
@@ -227,5 +253,32 @@ describe('assetUrls & non-note followLink routing', () => {
     expect(useAppStore.getState().activeDrawingPath).toBe(
       'assets/Rysunek 2026-11-21 17.58.svg',
     );
+  });
+});
+
+describe('joinVaultPath', () => {
+  it.each([
+    ['/dom/Notatki', 'assets/Żółw.svg', '/dom/Notatki/assets/Żółw.svg'],
+    ['/dom/Notatki/', './assets/a..b.svg', '/dom/Notatki/assets/a..b.svg'],
+    ['C:\\Notatki', 'assets/Żółw.svg', 'C:\\Notatki\\assets\\Żółw.svg'],
+  ])('joins %s and %s', (vault, path, file) => {
+    expect(joinVaultPath(vault, path)).toBe(file);
+  });
+
+  it.each([
+    '../../outside.svg',
+    'assets/../../outside.svg',
+    'assets\\..\\..\\outside.svg',
+    './../outside.svg',
+    'assets/..',
+    'assets/a\0.svg',
+    '/etc/passwd',
+    '\\\\host\\share',
+    './/etc/passwd',
+    'C:\\Windows',
+    'c:outside.svg',
+    ' ',
+  ])('answers null for %j', (path) => {
+    expect(joinVaultPath('/dom/Notatki', path)).toBeNull();
   });
 });

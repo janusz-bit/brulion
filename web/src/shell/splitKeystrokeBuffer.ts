@@ -109,10 +109,9 @@ export function isPrintableSplitKey(event: SplitKeyLike): boolean {
   if (event.metaKey) return false;
   if (Array.from(event.key).length !== 1) return false;
   if (!event.ctrlKey && !event.altKey) return true;
-  if (event.ctrlKey && event.altKey) {
-    return Boolean(event.getModifierState?.('AltGraph')) || event.key.charCodeAt(0) > 127;
-  }
-  return event.altKey && !event.ctrlKey && event.key.charCodeAt(0) > 127;
+  // (With Alt alone too: some layouts report the AltGr of `@` and `{` as Alt.)
+  if (!event.altKey) return false;
+  return Boolean(event.getModifierState?.('AltGraph')) || event.key.charCodeAt(0) > 127;
 }
 
 /**

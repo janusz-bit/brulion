@@ -14,6 +14,12 @@
 //      `itable-formula-input`, `outliner-append-input`, `search-more-toggle-*`,
 //      `web-viewer-bar__input`, `QuickCapture` hint chips, `applock-bg-toggle`, and
 //      `TrayCalendarPopup` checkboxes/rows) report 0 `target-size` findings in `layoutHealth`.
+//   5. The windows no sweep opens (`SURFACES`: PDF preview, an extension's tabs, task filters,
+//      "New folder", start screen, introduction, AI settings and report, the query chips of Bases
+//      and Search, the inspector's comments, image viewer, Luau console) report none either and do
+//      not overflow; a tap between two one-line blocks edits the nearer one, and one under a task
+//      state's name edits the task. (The inspector's stack comes to a phone's window only with a
+//      wide one made narrow: tests/web/wasm-app.e2e.mjs.)
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -58,6 +64,7 @@ async function assertZeroTargetFindings(app, contextLabel) {
     false,
     `${contextLabel}: horizontal overflow (${lh.scrollWidth} > ${lh.clientWidth}): ${JSON.stringify(lh.overflowing)}`,
   );
+  assert.equal(lh.checks.targets.truncated, false, `${contextLabel}: the target check was cut`);
   const badTargets = lh.findings.filter((f) => f.kind === 'target-size');
   assert.deepEqual(
     badTargets,
@@ -466,4 +473,407 @@ test('phone width 360×800 and 412×915 (PL/EN/DE, dark & light): Calendar 7-day
 
   app = await session.restart(['--size', '412x915']);
   await verifyPhoneGeometryAndTargets(app, 412);
+});
+
+// ---- The windows no sweep opens ------------------------------------------------------------------
+
+const LECTURE_PDF = path.join(import.meta.dirname, '..', 'data', 'pdf', 'wyklad.pdf');
+const PDF_NAME = 'Wykład żółwia.pdf';
+const ONE_LINERS = ['Pierwsza żaba', 'Druga żaba', 'Trzecia żaba'];
+// Long enough for a second line at 412 px: the state name's area must not take its taps.
+const WRAPPED_TASK = 'Umyć akwarium i wymienić w nim całą wodę, zanim żółwie wrócą na noc';
+
+async function seedSurfaces(app) {
+  const vault = await app.vault();
+  const write = (rel, content) => {
+    const full = path.join(vault, ...rel.split('/'));
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, content, 'utf8');
+  };
+  fs.mkdirSync(path.join(vault, 'zasoby'), { recursive: true });
+  fs.copyFileSync(LECTURE_PDF, path.join(vault, 'zasoby', PDF_NAME));
+  write(
+    'zasoby/żaba.svg',
+    '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"><rect width="300" height="200" fill="#468"/></svg>\n',
+  );
+  write(
+    'Gady.md',
+    `# Gady\n\n- Slajdy: ![[zasoby/${PDF_NAME}]]\n- DOING ${WRAPPED_TASK}\n- ![żaba](zasoby/żaba.svg)\n- Sąsiedzi: [[Żaby]]\n`,
+  );
+  write('Żaby.md', `---\ntags: [a, staw]\n---\n${ONE_LINERS.map((line) => `- ${line}`).join('\n')}\n`);
+  write('Stawy.md', `- Staw z rzęsą ^staw01\n`);
+  write(
+    '.brulion/comments/20261222-101200-ania-aaaa.md',
+    '---\nnote: Stawy.md\nblock: staw01\nauthor: Ania Żółwińska\ncreated: 2026-12-22T10:12:00\n---\nCzy rzęsa zostaje?\n',
+  );
+  write(
+    '.brulion/comments/20261222-111500-jan-aaab.md',
+    '---\nnote: Stawy.md\nauthor: Jan\ncreated: 2026-12-22T11:15:00\nreply-to: 20261222-101200-ania-aaaa\n---\nZostaje do wiosny.\n',
+  );
+  write('AI/2026-12-22 Żurek.md', '- 🧑 Jak ugotować żurek?\n- 🤖 Potrzebujesz zakwasu i białej kiełbasy.\n');
+  write(
+    'Miejsca/Lista.base',
+    'filters:\n  and:\n    - file.hasTag("podróż")\n    - file.name != "Żadne"\nviews:\n  - type: table\n    name: Tabela\n',
+  );
+  for (const ref of ['Gady', 'Żaby', 'Stawy', 'AI/2026-12-22 Żurek']) {
+    await until(async () => {
+      await app.control.call('open', { ref });
+      return true;
+    }, `the watcher indexes ${ref}`);
+  }
+  await app.control.call('navigate', { route: 'attachments' });
+  for (const name of [PDF_NAME, 'żaba.svg']) {
+    await app.waitFor({ text: name, exact: true }, 30_000);
+  }
+  await app.control.call('navigate', { route: { view: 'bases', baseId: 'Miejsca/Lista.base' } });
+  await show(app, 'base-query-toggle');
+  await app.idle();
+}
+
+async function show(app, objectName, ms = 30_000) {
+  await app.waitFor({ objectName }, ms);
+}
+
+/** A screen as a finger meets it: each window the sweeps do not open, and what must be on it. */
+const SURFACES = [
+  {
+    name: 'PDF preview in Attachments',
+    async open(app) {
+      await app.control.call('navigate', { route: 'attachments' });
+      await show(app, 'attachments-view');
+      const [card] = await until(
+        async () => {
+          const found = await app.find({ text: PDF_NAME, exact: true, type: 'button' });
+          return found.length > 0 ? found : null;
+        },
+        'the PDF card is listed',
+        30_000,
+      );
+      await app.click({ handle: card.handle });
+      await show(app, 'pdf-zoom-100');
+    },
+    targets: ['pdf-zoom-75', 'pdf-zoom-100', 'pdf-zoom-150'],
+  },
+  {
+    name: 'tabs of an extension view',
+    async open(app) {
+      await app.control.call('navigate', {
+        route: { view: 'extension', extensionId: 'fiszki', viewId: 'decks' },
+      });
+      await show(app, 'extension-host-view');
+      await app.waitFor({ type: 'tab' }, 30_000);
+    },
+    targets: [],
+    types: ['tab'],
+  },
+  {
+    name: 'active task filters',
+    async open(app) {
+      await app.control.call('navigate', { route: 'tasks' });
+      await show(app, 'tasks-view');
+      // (The filter outlives a restart at the next size.)
+      if (!(await app.exists({ objectName: 'tasks-active-filters' }))) {
+        if (!(await app.exists({ objectName: 'tasks-filter-search' }))) {
+          await app.click({ objectName: 'tasks-filter-toggle' });
+          await show(app, 'tasks-filter-search');
+        }
+        await app.click({ objectName: 'tasks-filter-search' });
+        await app.type('akwarium');
+        await show(app, 'tasks-active-filters');
+      }
+    },
+    targets: ['tasks-active-filter-remove-search'],
+  },
+  {
+    name: 'New folder',
+    async open(app) {
+      await app.control.call('navigate', { route: 'allPages' });
+      await show(app, 'all-pages-view');
+      await app.click({ objectName: 'allpages-new-folder-btn' });
+      await show(app, 'folder-name-input');
+    },
+    targets: ['folder-name-input', 'folder-parent-select', 'folder-modal-submit'],
+  },
+  {
+    name: 'start screen',
+    async open(app) {
+      await app.control.call('command', { id: 'start-screen-open' });
+      await show(app, 'start-recent-remove-0');
+    },
+    targets: ['start-recent-remove-0'],
+    async close(app) {
+      await app.click({ objectName: 'start-close-btn' });
+      await app.waitFor({ objectName: 'start-view', gone: true });
+    },
+  },
+  {
+    name: 'accent colours of the introduction',
+    async open(app) {
+      await app.control.call('command', { id: 'intro-open' });
+      await show(app, 'intro-view');
+      await app.click({ objectName: 'intro-next-btn' });
+      await show(app, 'intro-accent-coral');
+    },
+    targets: ['intro-accent-coral', 'intro-accent-teal', 'intro-accent-graphite'],
+    async close(app) {
+      await app.click({ objectName: 'intro-close-btn' });
+      await app.waitFor({ objectName: 'intro-view', gone: true });
+    },
+  },
+  {
+    name: 'AI model presets',
+    async open(app) {
+      await app.control.call('command', { id: 'ai-settings' });
+      await show(app, 'settings-ai-provider-openai');
+      await app.click({ objectName: 'settings-ai-provider-openai' });
+      await show(app, 'ai-model-preset-o3');
+    },
+    targets: ['ai-model-preset-o3'],
+  },
+  {
+    name: 'AI report',
+    async open(app) {
+      await app.control.call('open', { ref: 'AI/2026-12-22 Żurek' });
+      await app.control.call('command', { id: 'toggle-chat-pane' });
+      await show(app, 'chat-msg-report');
+      await app.click({ objectName: 'chat-msg-report' });
+      await show(app, 'ai-report-dialog');
+    },
+    targets: ['ai-report-reason-offensive', 'ai-report-reason-other', 'ai-report-preview', 'ai-report-github'],
+  },
+  {
+    name: 'query chips of Bases',
+    async open(app) {
+      await app.control.call('navigate', { route: { view: 'bases', baseId: 'Miejsca/Lista.base' } });
+      await show(app, 'base-query-toggle');
+      await app.click({ objectName: 'base-query-toggle' });
+      await show(app, 'base-query-chip-0');
+    },
+    targets: ['base-query-chip-0', 'base-query-add-filter', 'base-query-run'],
+  },
+  {
+    name: 'query chips of Search',
+    async open(app) {
+      await app.control.call('navigate', { route: 'search' });
+      await show(app, 'search-view');
+      // (The query outlives a restart at the next size.)
+      if (!(await app.exists({ objectName: 'search-filter-chip-1' }))) {
+        await app.click({ type: 'searchbox' });
+        await app.type('tag:staw tag:a');
+        await show(app, 'search-filter-chip-1');
+      }
+    },
+    targets: ['search-filter-chip-remove-0', 'search-filter-chip-remove-1', 'search-add-filter-btn'],
+    // The first chip's "×" must not take the taps on the second chip's edge.
+    async check(app) {
+      const [second] = await app.find({ objectName: 'search-filter-chip-1' });
+      const { x, y, height } = second.geometry;
+      await app.control.call('click', { x: Math.ceil(x), y: Math.round(y + height / 2) });
+      await app.idle();
+      assert.ok(
+        await app.exists({ objectName: 'search-filter-chip-1' }),
+        'a tap on the edge of the second chip removed a filter',
+      );
+    },
+  },
+  {
+    name: 'task state badge',
+    async open(app) {
+      await app.control.call('open', { ref: 'Gady' });
+      await app.waitFor({ text: WRAPPED_TASK }, 30_000);
+    },
+    targets: [/^task-state-badge-/],
+    // A tap on the second line, under the name, writes in the task.
+    async check(app) {
+      const [badge] = (await app.find({ type: 'button', limit: 200 })).filter((item) =>
+        item.objectName.startsWith('task-state-badge-'),
+      );
+      const { x, y, width, height } = badge.geometry;
+      const edited = await editedByTapAt(app, Math.round(x + width / 2), Math.ceil(y + height + 4));
+      assert.equal(edited, WRAPPED_TASK, 'a tap under the state name does not edit the task');
+    },
+  },
+  {
+    name: 'image viewer',
+    async open(app) {
+      await app.control.call('open', { ref: 'Gady' });
+      await app.waitFor({ text: WRAPPED_TASK }, 30_000);
+      const [image] = await until(
+        async () => {
+          const found = await app.find({ type: 'img', text: 'żaba' });
+          return found.length > 0 ? found : null;
+        },
+        'the picture of the note is drawn',
+        30_000,
+      );
+      await app.click({ handle: image.handle });
+      await show(app, 'ofm-image-lightbox');
+    },
+    targets: ['ofm-lightbox-zoom-value'],
+  },
+  {
+    name: "Luau console's select",
+    async open(app) {
+      await app.control.call('navigate', { route: 'extensions' });
+      await show(app, 'extensions-view');
+      await app.click({ text: 'Konsola', type: 'tab' });
+      await show(app, 'luau-console-panel');
+    },
+    targets: [],
+    types: ['combobox'],
+  },
+  {
+    name: 'comment target',
+    async open(app) {
+      await app.control.call('open', { ref: 'Stawy' });
+      const [badge] = await until(
+        async () => {
+          const found = await app.find({ type: 'button', text: 'Komentarze do tego bloku' });
+          return found.length > 0 ? found : null;
+        },
+        "the block's comment badge",
+        30_000,
+      );
+      await app.click({ handle: badge.handle });
+      await show(app, 'comment-target-clear');
+    },
+    targets: ['comment-target-clear'],
+  },
+  {
+    name: "the page's comments",
+    async open(app) {
+      await app.control.call('open', { ref: 'Stawy' });
+      const [badge] = await until(
+        async () => {
+          const found = await app.find({ type: 'button', text: 'Komentarze do tego bloku' });
+          return found.length > 0 ? found : null;
+        },
+        "the block's comment badge",
+        30_000,
+      );
+      await app.click({ handle: badge.handle });
+      await show(app, 'comments-filter-clear');
+      await app.click({ objectName: 'comments-filter-clear' });
+      await app.waitFor({ objectName: 'comments-block-filter', gone: true });
+    },
+    targets: [
+      'comment-block-20261222-101200-ania-aaaa',
+      'comment-reply-toggle-20261222-101200-ania-aaaa',
+      'comment-delete-20261222-111500-jan-aaab',
+    ],
+  },
+];
+
+/** The `target-size` findings of the screen with each named target scrolled into view. */
+async function targetFindings(app, surface) {
+  const found = new Map();
+  const collect = async () => {
+    await app.idle();
+    const { layoutHealth } = await app.state();
+    assert.equal(layoutHealth.overflow, false, JSON.stringify(layoutHealth.overflowing));
+    assert.equal(layoutHealth.checks.targets.truncated, false, 'the target check was cut');
+    for (const finding of layoutHealth.findings.filter((f) => f.kind === 'target-size')) {
+      const { width, height } = finding.detail;
+      found.set(`${finding.objectName} "${finding.text}"`, `${width}×${height}`);
+    }
+  };
+  await collect();
+  for (const wanted of surface.targets) {
+    let objectName = wanted;
+    if (wanted instanceof RegExp) {
+      const named = (await app.find({ type: 'button', limit: 200 })).find((item) =>
+        wanted.test(item.objectName),
+      );
+      assert.ok(named, `${wanted} is on the screen`);
+      objectName = named.objectName;
+    }
+    // (A scroll with a target brings it into view first; what is not there fails the surface.)
+    await app.control.call('scroll', { objectName, dy: 1 });
+    const [item] = await app.find({ objectName });
+    assert.ok(item?.onScreen, `${objectName} is on the screen`);
+    const { window: win } = await app.state();
+    assert.ok(
+      boxInside(item.geometry, { x: 0, y: 0, width: win.width, height: win.height }),
+      `${objectName} leaves the window: ${JSON.stringify(item.geometry)}`,
+    );
+    await collect();
+  }
+  for (const type of surface.types ?? []) {
+    assert.ok((await app.find({ type, limit: 1 })).length > 0, `a ${type} is on the screen`);
+  }
+  return [...found].map(([what, size]) => `${what} ${size}`);
+}
+
+/** A tap between two one-line blocks, at `y`, and the block that then is written in. */
+async function editedByTapAt(app, x, y) {
+  await app.control.call('click', { x, y });
+  await app.idle();
+  const { focusedItem } = await app.state();
+  const text = focusedItem?.type === 'textbox' ? focusedItem.text : null;
+  if (text !== null) {
+    await app.key('Escape');
+    await app.idle();
+  }
+  return text;
+}
+
+async function outlineTapFailures(app) {
+  await app.control.call('open', { ref: 'Żaby' });
+  await app.waitFor({ text: ONE_LINERS[2], exact: true }, 30_000);
+  await app.idle();
+  const boxes = [];
+  for (const line of ONE_LINERS) {
+    const [item] = await app.find({ text: line, exact: true });
+    boxes.push(item.geometry);
+  }
+  const failures = [];
+  for (let i = 0; i + 1 < boxes.length; i += 1) {
+    const above = boxes[i];
+    const below = boxes[i + 1];
+    const middle = (above.y + above.height + below.y) / 2;
+    const x = Math.round(above.x + 20);
+    for (const [y, nearer] of [
+      [Math.floor(middle - 2), ONE_LINERS[i]],
+      [Math.ceil(middle + 2), ONE_LINERS[i + 1]],
+    ]) {
+      const edited = await editedByTapAt(app, x, y);
+      if (edited !== nearer) {
+        failures.push(`a tap at y=${y} edits ${JSON.stringify(edited)}, not the nearer "${nearer}"`);
+      }
+    }
+  }
+  return failures;
+}
+
+test('phone width 412×915 and 360×800: the windows no sweep opens have no target under 44 px, and a tap between two blocks edits the nearer one', async () => {
+  let app = await session.app();
+  await seedSurfaces(app);
+  const failures = [];
+  for (const size of ['412x915', '360x800']) {
+    app = await session.restart(['--size', size]);
+    await app.waitFor({ objectName: 'mobile-pill' });
+    for (const surface of SURFACES) {
+      try {
+        await surface.open(app);
+        for (const finding of await targetFindings(app, surface)) {
+          failures.push(`${size} ${surface.name}: ${finding}`);
+        }
+        if (surface.check) await surface.check(app);
+      } catch (err) {
+        failures.push(`${size} ${surface.name}: could not be checked: ${err.message}`);
+      }
+      // The next surface starts from a clean window: what stayed open is closed, the rest by
+      // starting again.
+      try {
+        if (surface.close) await surface.close(app);
+        await closeAllPopups(app);
+      } catch {
+        app = await session.restart(['--size', size]);
+      }
+    }
+    for (const failure of await outlineTapFailures(app)) {
+      failures.push(`${size} outline: ${failure}`);
+    }
+  }
+  assert.deepEqual(failures, [], failures.join('\n'));
 });

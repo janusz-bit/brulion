@@ -48,6 +48,9 @@
 }
 
 .intro__column {
+  /* As tall as its step, not as the window: the footer stays after the content, and the phone's
+     sticky footer at the window's bottom, with everything scrolling clear of it. */
+  align-self: flex-start;
   width: 100%;
   max-width: 640px;
   min-height: 100dvh;

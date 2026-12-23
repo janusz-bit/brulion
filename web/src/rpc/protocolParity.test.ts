@@ -15,6 +15,8 @@ import {
 
 type RpcContractSpec<M extends RpcMethodName> = {
   params: RpcParams<M>;
+  /** Calls that must come first, giving the params (a token of theirs) in place of `params`. */
+  prepare?: (client: BrulionClient) => Promise<RpcParams<M>>;
   validate: (result: RpcResult<M>) => void;
 };
 
@@ -465,7 +467,7 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
     },
   },
   'extensions.runCommand': {
-    params: { extensionId: 'ext-gym', commandId: 'log-workout' },
+    params: { extensionId: 'ext-gym', commandId: 'start' },
     validate: (res) => {
       expect(res.ok).toBe(true);
       expect(res.message).toBeTruthy();
@@ -611,6 +613,21 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
     validate: (res) => {
       expect(res.replacedCount).toBeGreaterThan(0);
       expect(res.modifiedPages).toBe(1);
+      expect(res.changed).toEqual([]);
+      expect(res.failed).toEqual([]);
+      expect(typeof res.undoToken).toBe('string');
+    },
+  },
+  'replace.undo': {
+    params: { token: 'replace-1' },
+    prepare: async (client) => {
+      const done = await client.call('replace.apply', { find: 'Tauri', replace: 'Tauri2' });
+      return { token: done.undoToken ?? '' };
+    },
+    validate: (res) => {
+      expect(res.restoredPages).toBeGreaterThan(0);
+      expect(res.changed).toEqual([]);
+      expect(res.failed).toEqual([]);
     },
   },
   'attachments.list': {
@@ -1658,13 +1675,19 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
     params: { extension: 'silownia', id: 'quick-log-set', slot: 'sidebar' },
     validate: (res) => {
       expect(res.ok).toBe(true);
-      expect(res.question?.kind).toBe('form');
+      expect(res.question?.kind).toBe('choose');
     },
   },
   'extensions.answerQuestion': {
-    params: { serial: 1, text: 'Done' },
+    params: { serial: 0 },
+    prepare: async (client) => {
+      const item = { extension: 'silownia', id: 'quick-log-set', slot: 'sidebar' };
+      const { question } = await client.call('extensions.activateContribution', item);
+      return { serial: question!.serial, choice: question!.options[0]! };
+    },
     validate: (res) => {
       expect(res.ok).toBe(true);
+      expect(res.nextQuestion?.kind).toBe('form');
     },
   },
   'extensions.sandboxRenderView': {
@@ -1719,17 +1742,17 @@ const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
   webViewer: 'web-viewer-view',
 };
 
-describe('RPC protocol parity (228/228) & DestinationKind render contract', () => {
+describe('RPC protocol parity (229/229) & DestinationKind render contract', () => {
   // `RpcMethods` and `RPC_METHOD_NAMES` are generated from Rust's typed method table
   // (protocol.generated.ts), and the matrix's mapped type makes tsc demand an entry per method.
   it('covers every RPC method of the generated table', () => {
     const matrixMethods = Object.keys(RPC_CONTRACT_MATRIX).sort();
 
-    expect(RPC_METHOD_NAMES).toHaveLength(228);
+    expect(RPC_METHOD_NAMES).toHaveLength(229);
     expect(matrixMethods).toEqual([...RPC_METHOD_NAMES].sort());
   });
 
-  it('handles every single one of the 228 RPC methods in createMockTransport() with well-shaped results', async () => {
+  it('handles every single one of the 229 RPC methods in createMockTransport() with well-shaped results', async () => {
     const methods = Object.keys(RPC_CONTRACT_MATRIX) as RpcMethodName[];
 
     for (const method of methods) {
@@ -1737,7 +1760,8 @@ describe('RPC protocol parity (228/228) & DestinationKind render contract', () =
       // never interfere with each other and every handler executes against seeded state.
       const client = new BrulionClient(createMockTransport());
       const spec = RPC_CONTRACT_MATRIX[method] as RpcContractSpec<typeof method>;
-      const result = await client.call(method, spec.params);
+      const params = spec.prepare ? await spec.prepare(client) : spec.params;
+      const result = await client.call(method, params);
       expect(result).toBeDefined();
       spec.validate(result);
       client.dispose();

@@ -43,8 +43,17 @@ import {
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BrulionIcon, Kbd, Modal, type BrulionIconName } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import { isDesktopTauri, type CommandEntry } from '@/rpc';
-import { getPluginDestinations, isExtensionEnabled } from '@/shell/destinations';
+import {
+  isDesktopTauri,
+  type CommandEntry,
+  type ExtensionDestinationDto,
+  type ExtensionPaletteCommandDto,
+} from '@/rpc';
+import {
+  getExtensionCommands,
+  getPluginDestinations,
+  isExtensionEnabled,
+} from '@/shell/destinations';
 import { useAppStore } from '@/store/appStore';
 import { foldText, fuzzyScore } from './fuzzy';
 import { formatShortcut } from './ShortcutField';
@@ -53,6 +62,7 @@ import {
   isoDayFromToday,
   type LifecycleActionId,
 } from './uiPaletteActions';
+import { hasSidePanes } from './pageActions';
 import { pointerMoved } from './pointerMoved';
 
 /**
@@ -93,6 +103,9 @@ interface PaletteOption {
   lifecycleAction?: LifecycleActionId;
 }
 
+/** The most commands and views of extensions a search shows. */
+const MAX_EXTENSION_MATCHES = 12;
+
 const CREATE_PREFIXES = ['nowa strona ', 'new page ', 'neue seite '];
 
 export function CommandPalette() {
@@ -107,6 +120,7 @@ export function CommandPalette() {
   const restrictedMode = useAppStore((s) => s.restrictedMode);
   const runCommand = useAppStore((s) => s.runCommand);
   const runExtensionCommand = useAppStore((s) => s.runExtensionCommand);
+  const refreshExtensionList = useAppStore((s) => s.refreshExtensionList);
   const openPage = useAppStore((s) => s.openPage);
   const navigate = useAppStore((s) => s.navigate);
   const activePageId = useAppStore((s) => s.activePageId);
@@ -148,6 +162,7 @@ export function CommandPalette() {
     }
   };
 
+  const sidePanes = hasSidePanes();
   const items = useMemo<PaletteOption[]>(() => {
     const trimmed = query.trim();
     const folded = foldText(trimmed);
@@ -277,14 +292,18 @@ export function CommandPalette() {
         keywords: ['draw', 'drawing', 'svg', 'sketch', 'rysunek', 'szkic', 'excalidraw'],
         lifecycleAction: 'open-drawing',
       },
-      {
-        id: 'wave9-toggle-split',
-        title: splitPageId ? t('splitPaneClose') : t('splitViewButton'),
-        description: t('splitViewPickerTitle'),
-        group: t('paletteGroupActions'),
-        keywords: ['split', 'dual', 'pane', 'podziel', 'obok', 'side by side'],
-        lifecycleAction: 'toggle-split',
-      },
+      ...(sidePanes
+        ? [
+            {
+              id: 'wave9-toggle-split',
+              title: splitPageId ? t('splitPaneClose') : t('splitViewButton'),
+              description: t('splitViewPickerTitle'),
+              group: t('paletteGroupActions'),
+              keywords: ['split', 'dual', 'pane', 'podziel', 'obok', 'side by side'],
+              lifecycleAction: 'toggle-split' as const,
+            },
+          ]
+        : []),
       ...(isExtensionEnabled(extensions, 'silownia')
         ? [
             {
@@ -680,6 +699,27 @@ export function CommandPalette() {
       },
     ];
 
+    const extensionCommandOption = (cmd: ExtensionPaletteCommandDto): PaletteOption => ({
+      id: `ext-${cmd.extension}-${cmd.commandId}`,
+      title: cmd.label,
+      // Whose command it is, in the app's own words: its label is the extension's.
+      description: t('paletteExtensionSource', { name: cmd.extensionTitle }),
+      group: t('navExtensions'),
+      kind: 'extension-cmd',
+      extensionId: cmd.extension,
+      extensionCommandId: cmd.commandId,
+    });
+    const extensionViewOption = (dest: ExtensionDestinationDto): PaletteOption => ({
+      id: `ext-view-${dest.extension}-${dest.viewId}`,
+      title: dest.label,
+      description: t('paletteExtensionSource', { name: dest.extensionTitle }),
+      group: t('navExtensions'),
+      kind: 'extension-view',
+      extensionId: dest.extension,
+      extensionViewId: dest.viewId,
+    });
+    const offered = { overlay: extensionOverlay, extensions, restrictedMode };
+
     const out: PaletteOption[] = [];
 
     if (!trimmed) {
@@ -719,21 +759,8 @@ export function CommandPalette() {
           lifecycleAction: act.lifecycleAction,
         });
       }
-      for (const dest of getPluginDestinations({
-        overlay: extensionOverlay,
-        extensions,
-        restrictedMode,
-      })) {
-        out.push({
-          id: `ext-view-${dest.extension}-${dest.viewId}`,
-          title: dest.label,
-          description: dest.extensionTitle,
-          group: t('paletteGroupGoTo'),
-          kind: 'extension-view',
-          extensionId: dest.extension,
-          extensionViewId: dest.viewId,
-        });
-      }
+      out.push(...getExtensionCommands(offered).map(extensionCommandOption));
+      out.push(...getPluginDestinations(offered).map(extensionViewOption));
       return out;
     }
 
@@ -806,52 +833,27 @@ export function CommandPalette() {
       });
     }
 
-    const scoredExtCmds = extensions
-      .filter((ext) => ext.enabled)
-      .flatMap((ext) =>
-        ext.commands.map((cmd) => ({
-          ext,
-          cmd,
-          score: Math.max(fuzzyScore(trimmed, cmd.title), fuzzyScore(trimmed, ext.name)),
-        })),
-      )
+    const scored = [
+      ...getExtensionCommands(offered).map((cmd) => ({
+        option: extensionCommandOption(cmd),
+        score: Math.max(
+          fuzzyScore(trimmed, cmd.label),
+          fuzzyScore(trimmed, cmd.extensionTitle),
+          fuzzyScore(trimmed, cmd.commandId),
+        ),
+      })),
+      ...getPluginDestinations(offered).map((dest) => ({
+        option: extensionViewOption(dest),
+        score: Math.max(
+          fuzzyScore(trimmed, dest.label),
+          fuzzyScore(trimmed, dest.extensionTitle),
+        ),
+      })),
+    ]
       .filter((entry) => entry.score > 0)
       .sort((a, b) => b.score - a.score)
-      .slice(0, 4);
-
-    for (const { ext, cmd } of scoredExtCmds) {
-      out.push({
-        id: `ext-${ext.id}-${cmd.id}`,
-        title: `${ext.name}: ${cmd.title}`,
-        description: t('navExtensions'),
-        group: t('paletteGroupActions'),
-        kind: 'extension-cmd',
-        extensionId: ext.id,
-        extensionCommandId: cmd.id,
-      });
-    }
-
-    for (const dest of getPluginDestinations({
-      overlay: extensionOverlay,
-      extensions,
-      restrictedMode,
-    })) {
-      const score = Math.max(
-        fuzzyScore(trimmed, dest.label),
-        fuzzyScore(trimmed, dest.extensionTitle),
-      );
-      if (score > 0) {
-        out.push({
-          id: `ext-view-${dest.extension}-${dest.viewId}`,
-          title: dest.label,
-          description: dest.extensionTitle,
-          group: t('paletteGroupGoTo'),
-          kind: 'extension-view',
-          extensionId: dest.extension,
-          extensionViewId: dest.viewId,
-        });
-      }
-    }
+      .slice(0, MAX_EXTENSION_MATCHES);
+    out.push(...scored.map((entry) => entry.option));
 
     return out;
   }, [
@@ -863,6 +865,7 @@ export function CommandPalette() {
     restrictedMode,
     query,
     splitPageId,
+    sidePanes,
     platform,
     activePageId,
     activePage,
@@ -876,6 +879,13 @@ export function CommandPalette() {
   useEffect(() => {
     setSelectedIndex(0);
   }, [query]);
+
+  // An extension's page may have changed since the list was asked for, which takes its approval
+  // and with it its commands: the palette offers what may run now.
+  const hasNotebookExtensions = extensions.some((ext) => !ext.builtIn);
+  useEffect(() => {
+    if (open && hasNotebookExtensions) void refreshExtensionList();
+  }, [open, hasNotebookExtensions, refreshExtensionList]);
 
   useEffect(() => {
     if (!open) return;

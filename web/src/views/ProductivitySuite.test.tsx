@@ -238,7 +238,12 @@ describe('Milestone 3 — Productivity Suite (Tasks, Habits, Flashcards FSRS & G
     // Switch unit to lb
     fireEvent.click(within(view).getByTestId('gym-unit-lb'));
     await waitFor(() => {
-      expect(callSpy).toHaveBeenCalledWith('gym.summary', expect.objectContaining({ unit: 'lb' }));
+      expect(callSpy).toHaveBeenCalledWith('extensions.setSetting', {
+        extensionId: 'silownia',
+        key: 'unit',
+        value: 'lb',
+      });
+      expect(useAppStore.getState().gymSummary?.unit).toBe('lb');
     });
 
     // Add a set or check a set to trigger the sticky Rest Timer bar

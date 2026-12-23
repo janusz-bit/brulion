@@ -25,20 +25,26 @@ export function findVaultAttachment(
   const clean = normalizeAssetTarget(target);
   if (!clean) return null;
 
-  const exact = attachments.find(
-    (a) => a.path === clean || a.name === clean || a.path.endsWith(`/${clean}`),
-  );
-  if (exact) return exact;
+  const exactPath = attachments.find((a) => normalizeAssetTarget(a.path) === clean);
+  if (exactPath) return exactPath;
 
   const lower = clean.toLowerCase();
+  const ciPath = attachments.find((a) => normalizeAssetTarget(a.path).toLowerCase() === lower);
+  if (ciPath) return ciPath;
+
+  const suffix = `/${clean}`;
+  const exactSuffixOrName = attachments.find((a) => {
+    const p = normalizeAssetTarget(a.path);
+    return p.endsWith(suffix) || (!clean.includes('/') && a.name === clean);
+  });
+  if (exactSuffixOrName) return exactSuffixOrName;
+
   const suffixLower = `/${lower}`;
   return (
-    attachments.find(
-      (a) =>
-        a.path.toLowerCase() === lower ||
-        a.name.toLowerCase() === lower ||
-        a.path.toLowerCase().endsWith(suffixLower),
-    ) ?? null
+    attachments.find((a) => {
+      const pLower = normalizeAssetTarget(a.path).toLowerCase();
+      return pLower.endsWith(suffixLower) || (!clean.includes('/') && a.name.toLowerCase() === lower);
+    }) ?? null
   );
 }
 
@@ -123,4 +129,17 @@ export function resolveNoteAssetUrl(
   }
 
   return `/${relPath}`;
+}
+
+/**
+ * A file of the notebook as an absolute path of this system; `null` for a path that leads out of
+ * the notebook or is not relative to it (a note's link can say anything).
+ */
+export function joinVaultPath(vaultPath: string, relPath: string): string | null {
+  const vault = vaultPath.trim().replace(/[\\/]+$/, '');
+  const rel = relPath.trim().replace(/^(?:\.[\\/])+/, '');
+  if (!rel || /^[\\/]|^[a-z]:|\0/i.test(rel) || rel.split(/[\\/]/).includes('..')) return null;
+  if (!vault) return rel;
+  const sep = vault.includes('\\') && !vault.includes('/') ? '\\' : '/';
+  return `${vault}${sep}${sep === '\\' ? rel.replaceAll('/', '\\') : rel}`;
 }

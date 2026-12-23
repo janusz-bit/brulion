@@ -491,6 +491,10 @@
 
 .ink-workspace { position: relative; flex: 1; display: flex; gap: var(--brulion-space-3); min-height: 0; }
 .drawing-board--sketch .ink-workspace { height: var(--m10a-ink-h); flex: none; }
+/* In the dialog the tools and the zoom lie over the canvas (about 190px on a phone): in a low
+   window, or under a message, the board scrolls rather than leave no room to draw between them. */
+.m10a-modal--stage .drawing-board--m10a { overflow-y: auto; }
+.m10a-modal--stage .drawing-board--m10a .ink-workspace { min-height: 280px; }
 
 /* The Sketch board of the Canvas view: the tools sit in a row of their own above the stage
    (never over the view's header), and the stage takes the height the view has left, so the

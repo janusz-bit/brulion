@@ -1,9 +1,11 @@
 import { useEffect, useRef } from 'react';
 import {
   desktopTakePendingDeepLinks,
+  diagLogEvent,
   ipcTakePendingActions,
   isDesktopTauri,
   isTauriRuntime,
+  normalizeRpcError,
   subscribeDeepLink,
   subscribeIpcAction,
   subscribeIpcUiRequest,
@@ -13,7 +15,9 @@ import {
   type IpcActionPayload,
   type PlatformKind,
 } from '@/rpc';
+import { translate } from '@/i18n';
 import { useAppStore } from '@/store/appStore';
+import { getExtensionCommands, getPluginDestinations } from './destinations';
 import { startIpcToastLog } from './ipcToastLog';
 import { handleIpcUiRequest } from './ipcUiRequests';
 import { executeUiPaletteAction } from './uiPaletteActions';
@@ -182,6 +186,48 @@ function ipcActionSeq(payload: IpcActionPayload): number {
   return typeof payload.seq === 'number' && payload.seq > 0 ? payload.seq : 0;
 }
 
+/**
+ * `app command ext.<extension>.<name>` or `extview.…`: the command or view of an extension, only
+ * when the palette offers it too (Restricted mode is the window's own setting).
+ */
+async function runOfferedExtension(payload: IpcActionPayload): Promise<void> {
+  const extensionId = payload.params?.extensionId;
+  const commandId = payload.params?.commandId;
+  const viewId = payload.params?.viewId;
+  if (typeof extensionId !== 'string') return;
+  // The list as it is now: what `app load` brought may be on its way to the window.
+  await useAppStore.getState().refreshExtensionList();
+  const store = useAppStore.getState();
+  const offered = {
+    overlay: store.extensionOverlay,
+    extensions: store.extensions,
+    restrictedMode: store.restrictedMode,
+  };
+  const report = (err: unknown) =>
+    store.pushToast({
+      id: `ext-ipc-err-${Date.now()}`,
+      message: err instanceof Error ? err.message : String(err),
+      tone: 'danger',
+    });
+  if (
+    typeof commandId === 'string' &&
+    getExtensionCommands(offered).some(
+      (cmd) => cmd.extension === extensionId && cmd.commandId === commandId,
+    )
+  ) {
+    void store.runExtensionCommand(extensionId, commandId).catch(report);
+  } else if (
+    typeof viewId === 'string' &&
+    getPluginDestinations(offered).some(
+      (dest) => dest.extension === extensionId && dest.viewId === viewId,
+    )
+  ) {
+    void store.navigate({ destination: 'extension', extensionId, viewId }).catch(report);
+  } else {
+    report(translate(store.language, 'extCommandNotOffered', { id: payload.id ?? extensionId }));
+  }
+}
+
 /** What a client of the control socket asked the window to do (`navigate`, `open`, …). */
 function handleIpcAction(payload: IpcActionPayload): void {
   const store = useAppStore.getState();
@@ -233,7 +279,11 @@ function handleIpcAction(payload: IpcActionPayload): void {
           ...(t?.viewId ? { viewId: t.viewId } : {}),
         });
         if (dest === 'search' && query) {
-          void navPromise.then(() => useAppStore.getState().runSearch(query));
+          void navPromise.then(() =>
+            useAppStore.getState().runSearch(query).catch((err) => {
+              void diagLogEvent('search', 'warning', `search.query failed: ${normalizeRpcError(err).message}`);
+            }),
+          );
         } else {
           void navPromise;
         }
@@ -242,6 +292,7 @@ function handleIpcAction(payload: IpcActionPayload): void {
   } else if (payload.action === 'open') {
     const pageId = payload.id || payload.path || payload.target?.pageId;
     if (pageId) {
+      const targetDest = payload.target?.destination;
       const line =
         typeof payload.target?.line === 'number' && Number.isFinite(payload.target.line)
           ? payload.target.line
@@ -252,7 +303,16 @@ function handleIpcAction(payload: IpcActionPayload): void {
         (typeof payload.target?.heading === 'string' && payload.target.heading.trim()) ||
         (typeof payload.params?.heading === 'string' && payload.params.heading.trim()) ||
         undefined;
-      if (payload.side) {
+      if (targetDest === 'pdf') {
+        const pageMatch = heading ? /^page=(\d+)$/i.exec(heading) : null;
+        const filePath =
+          pageMatch && !pageId.includes('#page=') ? `${pageId}#page=${pageMatch[1]}` : pageId;
+        void store.navigate({ destination: 'pdf', filePath });
+      } else if (targetDest === 'drawing') {
+        store.openDrawingBoard({ path: pageId, insertIntoPageId: null });
+      } else if (targetDest === 'attachments') {
+        void store.navigate({ destination: 'attachments', filePath: pageId });
+      } else if (payload.side) {
         void store.openInSplitPane(pageId);
       } else if (payload.target?.blockId) {
         void store.navigate({
@@ -279,6 +339,8 @@ function handleIpcAction(payload: IpcActionPayload): void {
     if (!executeUiPaletteAction(payload.id, { arg, fromIpc: true })) {
       void store.runCommand(payload.id, arg);
     }
+  } else if (payload.action === 'extension') {
+    void runOfferedExtension(payload);
   } else if (payload.action === 'quick-capture') {
     store.openQuickCapture(typeof payload.params?.text === 'string' ? payload.params.text : '');
   } else if (payload.action === 'logs') {
