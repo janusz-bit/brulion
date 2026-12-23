@@ -29,15 +29,14 @@ test('Ctrl+Z in a block takes back the last edit there, Ctrl+Shift+Z brings it a
   await app.waitFor({ route: { view: 'page', path: 'Cofanie.md' } });
 
   // An edit, saved when the block is left.
-  await app.click({ text: 'drugi blok: źdźbło', exact: true });
+  await app.openBlock({ text: 'drugi blok: źdźbło', exact: true });
   await app.key('End');
   await app.type(' z dopiskiem');
   await app.key('Escape');
   await fileBecomes(file, EDITED, 'the edit is saved');
 
   // Back in the block, the keys undo and redo it — in the block and in the file.
-  await app.click({ text: 'drugi blok: źdźbło z dopiskiem', exact: true });
-  assert.equal(await editedText(app), 'drugi blok: źdźbło z dopiskiem');
+  await app.openBlock({ text: 'drugi blok: źdźbło z dopiskiem', exact: true });
   await app.key('Ctrl+Z');
   await until(async () => (await editedText(app)) === 'drugi blok: źdźbło', 'the block shows the text before');
   await fileBecomes(file, ORIGINAL, 'the file is as it was');
@@ -57,7 +56,7 @@ test('Ctrl+Z right after leaving the block takes back its edit', async () => {
   const file = await app.writeNote('Cofanie po wyjściu.md', ORIGINAL);
   await app.control.call('open', { ref: 'Cofanie po wyjściu' });
   await app.waitFor({ route: { view: 'page', path: 'Cofanie po wyjściu.md' } });
-  await app.click({ text: 'drugi blok: źdźbło', exact: true });
+  await app.openBlock({ text: 'drugi blok: źdźbło', exact: true });
   await app.key('End');
   await app.type(' z dopiskiem');
   await app.key('Escape');

@@ -105,9 +105,9 @@ test('Vim `o`, `O`, `yy` + `p` and `dd` edit the blocks, keep the focus and the 
   await app.waitFor({ route: { view: 'page', path: file } });
   await enableVim(app);
 
-  await app.click({ text: 'Wiersz B', exact: true });
+  await app.openBlock({ text: 'Wiersz B', exact: true });
   await open('o', 'Nowy pod B żółw', ['Wiersz A', 'Wiersz B', 'Nowy pod B żółw', 'Wiersz C']);
-  await app.click({ text: 'Wiersz A', exact: true });
+  await app.openBlock({ text: 'Wiersz A', exact: true });
   await open('Shift+O', 'Nad A ąęć', ['Nad A ąęć', 'Wiersz A', 'Wiersz B', 'Nowy pod B żółw', 'Wiersz C']);
   await press(['d', 'd'], ['Wiersz A', 'Wiersz B', 'Nowy pod B żółw', 'Wiersz C'], 'Wiersz A');
   await press(['d', 'd'], ['Wiersz B', 'Nowy pod B żółw', 'Wiersz C'], 'Wiersz B');
@@ -119,7 +119,7 @@ test('Vim `o`, `O`, `yy` + `p` and `dd` edit the blocks, keep the focus and the 
   // One undo takes the paste back (Vim mode off: its own keys have no undo for blocks).
   await app.key('Escape');
   await app.click({ objectName: 'statusbar-vim-btn' });
-  await app.click({ text: 'Wiersz C', exact: true });
+  await app.openBlock({ text: 'Wiersz C', exact: true });
   await press(['Ctrl+Z'], ['Wiersz B', 'Nowy pod B żółw', 'Wiersz C']);
 
   const before = await app.read(file);

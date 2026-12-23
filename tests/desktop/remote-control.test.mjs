@@ -133,7 +133,8 @@ test('items are found by text, name and type, and a handle lasts as long as its 
 
 test('a target that is not there, or cannot be, is an error that says why', async () => {
   const app = await session.app();
-  const missing = await failure(app.click({ text: 'Nie ma takiego napisu nigdzie' }));
+  // (Asked of the app itself: the driver's `click` waits for what is not there yet.)
+  const missing = await failure(app.control.call('click', { text: 'Nie ma takiego napisu nigdzie' }));
   assert.equal(missing.code, 'not_found');
   assert.deepEqual(missing.details.selector, { text: 'Nie ma takiego napisu nigdzie' });
 
@@ -165,8 +166,7 @@ test('an item far down a long page is scrolled to before it is clicked', async (
   const size = (await app.state()).window;
   assert.ok(clicked.y >= 0 && clicked.y < size.height, `clicked at y=${clicked.y}`);
   // The click opened that block for editing, so it reached it and no other.
-  const focused = await until(async () => (await app.state()).focusedItem, 'the block is being edited');
-  assert.equal(focused.text, 'Wiersz numer 160');
+  await app.blockEditor('Wiersz numer 160');
   await app.key('Escape');
 
   // The wheel moves what is under the pointer and says how far.
@@ -200,7 +200,7 @@ test('text typed in one command is what the same keys give by hand, closed brack
     ],
   ];
   for (const [block, text, expected] of typed) {
-    await app.click({ text: block, exact: true });
+    await app.openBlock({ text: block, exact: true });
     await app.key('Ctrl+A');
     const answer = await typeAtOnce(app, text);
     assert.equal(answer.focusedItem.text, expected);
@@ -209,7 +209,7 @@ test('text typed in one command is what the same keys give by hand, closed brack
   }
 
   // A line break is Enter: the editor makes the next block, and the rest is typed there.
-  await app.click({ text: 'czwarty', exact: true });
+  await app.openBlock({ text: 'czwarty', exact: true });
   await app.key('Ctrl+A');
   const second = await typeAtOnce(app, 'źdźbło\ngęś [[żuraw');
   assert.equal(second.focusedItem.text, 'gęś [[żuraw]]');

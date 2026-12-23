@@ -36,7 +36,7 @@ test('Esc from Vim insert mode keeps (and saves) the Polish text typed after `A`
       (await app.exists({ text: 'VIM · NORMAL', exact: false })),
     'Vim mode is on',
   );
-  await app.click({ text: 'drugi blok', exact: true });
+  await app.openBlock({ text: 'drugi blok', exact: true });
 
   // `A` appends at the end of the line; the text typed there survives Esc and is in the file.
   await app.key('Shift+A');
