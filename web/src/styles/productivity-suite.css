@@ -261,6 +261,17 @@
   flex-wrap: wrap;
 }
 
+/* On a window, not the phone's shell (a scrolling strip with a fade, android-mobile.css): the chips
+   wrap onto a second line in a long language ("Ukończone 12" in Polish) instead of being cut at the
+   right edge behind a scroll bar. */
+:root:not([data-mobile-shell='true']) .tasks-filter-bar-row .filter-row {
+  flex: 1 1 0;
+  min-width: 0;
+  flex-wrap: wrap;
+  overflow-x: visible;
+  padding-bottom: 0;
+}
+
 .tasks-filter-toggle {
   display: inline-flex;
   align-items: center;

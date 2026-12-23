@@ -1497,15 +1497,23 @@ are **exercise lines**. A tagged line without children is a workout of one exerc
 * An id no task carries does not block; it is flagged (the `⛔` chip shows `⛔ id?`, the Tasks view
   "Missing dependency"). A **cycle** (`A ⛔ b`, `B ⛔ a`, or longer, through tasks that are not done or
   cancelled) is flagged too ("Dependency cycle"); both tasks stay blocked until one of them is
-  done or cancelled. Only direct dependencies decide blocking, so a cycle never loops.
+  done or cancelled. Only direct dependencies decide blocking, so a cycle never loops. In the Tasks
+  view a task that is done or cancelled is never blocked and flags no cycle or missing id (nothing
+  is left to fix); its `⛔` chips still show what it waited for.
 * An id stops at the first other character: `🆔 zadanie-ąę` is the id `zadanie-` followed by text.
 * Brulion writes them in Obsidian Tasks' order: description, `🆔`, `⛔`, priority, `🔁`, dates — a
   new `🆔` before the first metadata token of the line (at its end, before a block id, when it has
   none), a new `⛔ id` right after the `🆔` (or where it would go), a further id appended to an
   existing `⛔` as `,id`. Generated ids are 6 characters `[a-z0-9]` unused in the notebook.
 * The editor, query results and Tasks show `⛔` as a chip per id with the text of the task it waits
-  for (red while it is open), a link to that task. Queries filter with `is:blocked` /
-  `is:blocking` (§10).
+  for (red while it is open, green once it is done or cancelled), a link to that task: in Tasks a
+  click selects it in the list, or opens its note when the list does not show it. A missing id is
+  the red chip `id?`, and the task's card in Tasks says "Missing dependency"; a task on a cycle
+  carries a "Dependency cycle" chip and the card shows how many open tasks it blocks. A task's own
+  id that no other task carries has no chip (the cycle flag says it). The state of every task
+  is worked out once per list (`tasks.list`: linear in the tasks and their ids, no recursion, so a chain
+  of thousands is one pass; `brulion-cli task list` reads the same answer for an open task), also after a change made on disk.
+  Queries filter with `is:blocked` / `is:blocking` (§10).
 
 ### Subtasks
 
