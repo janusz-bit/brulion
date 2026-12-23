@@ -1063,8 +1063,14 @@ export function BlockOutliner({
       if (!existing || existing.text === currentText) return true;
       const sent = savesRef.current.get(blockId);
       if (sent?.text === currentText) return sent.done;
-      const done = saveBlockText(blockId, currentText, leaving);
+      // Remembered before it is sent: the browser's shell can tell the lock, which asks for this
+      // text again, within the request.
+      let follow: (save: Promise<boolean>) => void = () => {};
+      const done = new Promise<boolean>((resolve) => {
+        follow = resolve;
+      });
       savesRef.current.set(blockId, { text: currentText, done });
+      follow(saveBlockText(blockId, currentText, leaving));
       return done;
     },
     [blocks, saveBlockText],
