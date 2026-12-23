@@ -409,6 +409,154 @@ fn typed_properties_global_view_bookmarks_snippets_hotkeys_workspaces_and_search
 }
 
 #[test]
+fn graph_tags_switch_adds_tags_without_missing_pages() {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault");
+    fs.write_file(
+        "/vault/Notatka.md",
+        "# Notatka\n\n- #projekt #żółć\n- [[Brakująca strona]]\n".as_bytes(),
+        None,
+    );
+    let mut shell = AppShell::new(
+        Arc::new(fs),
+        Arc::new(FixedClock {
+            utc_ms: 1_796_724_000_000,
+            local: date(2026, 12, 8).at(10, 0, 0, 0),
+        }),
+        ShellConfig {
+            platform: PlatformKind::Linux,
+            language: UiLanguage::Pl,
+            vault_path: Some("/vault".to_string()),
+            ..ShellConfig::default()
+        },
+    );
+
+    // Turning Tags on must add tag nodes and nothing else (never unresolved missing pages).
+    let tags_only: GraphDataResult = serde_json::from_value(
+        shell
+            .handle_rpc("graph.data", json!({ "includeTags": true }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        tags_only
+            .nodes
+            .iter()
+            .any(|n| n.kind.as_deref() == Some("tag") && n.id == "#projekt"),
+        "expected #projekt tag node, got: {:?}",
+        tags_only.nodes
+    );
+    assert!(
+        tags_only
+            .nodes
+            .iter()
+            .any(|n| n.kind.as_deref() == Some("tag") && n.id == "#żółć"),
+        "expected #żółć tag node, got: {:?}",
+        tags_only.nodes
+    );
+    assert!(
+        !tags_only
+            .nodes
+            .iter()
+            .any(|n| n.kind.as_deref() == Some("missing")),
+        "Tags switch must not include missing pages, got: {:?}",
+        tags_only.nodes
+    );
+
+    // Asking for missing pages alone must include missing pages and no tag nodes.
+    let missing_only: GraphDataResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "graph.data",
+                json!({ "includeTags": false, "includeMissing": true }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        missing_only
+            .nodes
+            .iter()
+            .any(|n| n.kind.as_deref() == Some("missing") && n.title == "Brakująca strona"),
+        "expected missing page node, got: {:?}",
+        missing_only.nodes
+    );
+    assert!(
+        !missing_only
+            .nodes
+            .iter()
+            .any(|n| n.kind.as_deref() == Some("tag")),
+        "includeMissing alone must not include tag nodes, got: {:?}",
+        missing_only.nodes
+    );
+
+    // Neither flag -> only existing note nodes (note nodes omit `kind`).
+    let plain: GraphDataResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "graph.data",
+                json!({ "includeTags": false, "includeMissing": false }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(plain.nodes.len(), 1);
+    assert_eq!(plain.nodes[0].id, "Notatka.md");
+    assert_eq!(plain.nodes[0].kind, None);
+
+    // Both flags -> note, tags, and missing page.
+    let both: GraphDataResult = serde_json::from_value(
+        shell
+            .handle_rpc(
+                "graph.data",
+                json!({ "includeTags": true, "includeMissing": true }),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(both.nodes.iter().any(|n| n.kind.as_deref() == Some("tag")));
+    assert!(
+        both.nodes
+            .iter()
+            .any(|n| n.kind.as_deref() == Some("missing"))
+    );
+
+    // Saved config showTags = true with no explicit param also adds tags only.
+    shell
+        .handle_rpc(
+            "graph.saveConfig",
+            json!({
+                "config": {
+                    "colorGroups": [],
+                    "showTags": true,
+                    "showAttachments": false,
+                    "showOrphans": true,
+                    "showArrows": true,
+                    "centerStrength": 0.5,
+                    "repelStrength": 10.0,
+                    "linkStrength": 0.8,
+                    "linkDistance": 120.0
+                }
+            }),
+        )
+        .unwrap();
+    let from_config: GraphDataResult =
+        serde_json::from_value(shell.handle_rpc("graph.data", json!({})).unwrap()).unwrap();
+    assert!(
+        from_config
+            .nodes
+            .iter()
+            .any(|n| n.kind.as_deref() == Some("tag") && n.id == "#projekt")
+    );
+    assert!(
+        !from_config
+            .nodes
+            .iter()
+            .any(|n| n.kind.as_deref() == Some("missing"))
+    );
+}
+
+#[test]
 fn composer_unique_random_mentions_attachments_templates_format_tabs_and_backup_restore() {
     let (mut shell, _) = seeded_obsidian_shell();
 

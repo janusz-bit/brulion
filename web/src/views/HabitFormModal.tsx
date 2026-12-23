@@ -4,19 +4,31 @@ import { Button, Modal, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { HabitEntry, HabitKind, HabitScheduleKind } from '@/rpc';
 
-type UiScheduleKind = 'daily' | 'weekly' | 'days';
+type UiScheduleKind = 'note' | 'daily' | 'weekly' | 'days';
 type UiTrackingKind = 'check' | 'numeric';
 
 const WEEKDAY_KEYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
 const UNIT_HINTS = ['L', 'min', 'km', 'str.'];
 
-function toUiSchedule(kind?: HabitScheduleKind): UiScheduleKind {
-  if (kind === 'timesPerWeek') return 'weekly';
-  if (kind === 'weekdays') return 'days';
+function isNoteOnlySchedule(habit: HabitEntry | null): boolean {
+  if (!habit) return false;
+  return (
+    habit.scheduleKind === 'everyNDays' ||
+    habit.scheduleKind === 'monthDay' ||
+    habit.scheduleKind === 'timesPerPeriod' ||
+    habit.scheduleKind === 'invalid' ||
+    (habit.scheduleKind === 'weekdays' && (habit.scheduleInterval ?? 1) > 1)
+  );
+}
+
+function toUiSchedule(habit: HabitEntry): UiScheduleKind {
+  if (isNoteOnlySchedule(habit)) return 'note';
+  if (habit.scheduleKind === 'timesPerWeek') return 'weekly';
+  if (habit.scheduleKind === 'weekdays') return 'days';
   return 'daily';
 }
 
-function toRpcSchedule(kind: UiScheduleKind): HabitScheduleKind {
+function toRpcSchedule(kind: Exclude<UiScheduleKind, 'note'>): HabitScheduleKind {
   if (kind === 'weekly') return 'timesPerWeek';
   if (kind === 'days') return 'weekdays';
   return 'daily';
@@ -33,9 +45,9 @@ function getShortWeekdays(locale: string): string[] {
 
 export interface HabitFormPayload {
   name: string;
-  scheduleKind: HabitScheduleKind;
-  targetPerWeek: number;
-  weekdays: number[];
+  scheduleKind?: HabitScheduleKind;
+  targetPerWeek?: number;
+  weekdays?: number[];
   kind: HabitKind;
   targetValue?: number;
   unit?: string;
@@ -62,6 +74,7 @@ export function HabitFormModal({
 
   const [name, setName] = useState('');
   const [schedule, setSchedule] = useState<UiScheduleKind>('daily');
+  const [scheduleDirty, setScheduleDirty] = useState(false);
   const [targetPerWeek, setTargetPerWeek] = useState(3);
   const [weekdays, setWeekdays] = useState<number[]>([1, 3, 5]);
   const [tracking, setTracking] = useState<UiTrackingKind>('check');
@@ -74,6 +87,8 @@ export function HabitFormModal({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
+  const hasNoteSchedule = isNoteOnlySchedule(habit);
+
   const nameInputRef = useRef<HTMLInputElement | null>(null);
   const deleteCancelRef = useRef<HTMLButtonElement | null>(null);
 
@@ -81,8 +96,8 @@ export function HabitFormModal({
     if (!open) return;
     if (habit) {
       setName(habit.name);
-      const sched = toUiSchedule(habit.scheduleKind);
-      setSchedule(sched);
+      setSchedule(toUiSchedule(habit));
+      setScheduleDirty(false);
       setTargetPerWeek(Math.max(1, Math.min(7, habit.targetPerWeek || 3)));
       setWeekdays(
         habit.weekdays && habit.weekdays.length > 0 ? [...habit.weekdays] : [1, 3, 5],
@@ -93,6 +108,7 @@ export function HabitFormModal({
     } else {
       setName('');
       setSchedule('daily');
+      setScheduleDirty(true);
       setTargetPerWeek(3);
       setWeekdays([1, 3, 5]);
       setTracking('check');
@@ -125,7 +141,13 @@ export function HabitFormModal({
 
   const previewText = useMemo(() => {
     const parts: string[] = [];
-    if (schedule === 'daily') {
+    if (schedule === 'note' && habit) {
+      parts.push(
+        habit.scheduleKind === 'invalid'
+          ? t('habitsScheduleNotUnderstood', { schedule: habit.scheduleRaw ?? '' })
+          : (habit.scheduleLabel ?? t('habitFormScheduleFromNote')),
+      );
+    } else if (schedule === 'daily') {
       parts.push(t('habitsScheduleDaily'));
     } else if (schedule === 'weekly') {
       parts.push(t('habitsSchedulePerWeek', { count: targetPerWeek }));
@@ -138,10 +160,11 @@ export function HabitFormModal({
       parts.push(unit.trim() ? `${parsedGoal} ${unit.trim()}` : String(parsedGoal));
     }
     return parts.join(' · ');
-  }, [schedule, targetPerWeek, weekdays, weekdayLabels, tracking, parsedGoal, unit, t]);
+  }, [schedule, habit, targetPerWeek, weekdays, weekdayLabels, tracking, parsedGoal, unit, t]);
 
   const toggleWeekday = (isoDay: number) => {
     setDaysError(false);
+    setScheduleDirty(true);
     setWeekdays((prev) =>
       prev.includes(isoDay) ? prev.filter((d) => d !== isoDay) : [...prev, isoDay].sort((a, b) => a - b),
     );
@@ -154,18 +177,26 @@ export function HabitFormModal({
     if (daysInvalid) setDaysError(true);
     if (nameInvalid || goalInvalid || daysInvalid || saving) return;
 
+    const sendSchedule = !habit || (scheduleDirty && schedule !== 'note');
+    const rpcScheduleKind =
+      sendSchedule && schedule !== 'note' ? toRpcSchedule(schedule) : undefined;
+
     setSaving(true);
     try {
       const ok = await onSave({
         name: name.trim(),
-        scheduleKind: toRpcSchedule(schedule),
-        targetPerWeek:
-          schedule === 'daily'
-            ? 7
-            : schedule === 'weekly'
-              ? targetPerWeek
-              : Math.max(1, weekdays.length),
-        weekdays: schedule === 'days' ? [...weekdays].sort((a, b) => a - b) : [],
+        ...(sendSchedule && rpcScheduleKind !== undefined
+          ? {
+              scheduleKind: rpcScheduleKind,
+              targetPerWeek:
+                schedule === 'daily'
+                  ? 7
+                  : schedule === 'weekly'
+                    ? targetPerWeek
+                    : Math.max(1, weekdays.length),
+              weekdays: schedule === 'days' ? [...weekdays].sort((a, b) => a - b) : [],
+            }
+          : {}),
         kind: tracking === 'numeric' ? 'numeric' : 'boolean',
         targetValue: tracking === 'numeric' ? parsedGoal : undefined,
         unit: tracking === 'numeric' ? unit.trim() || undefined : undefined,
@@ -260,9 +291,13 @@ export function HabitFormModal({
               value={schedule}
               onChange={(next) => {
                 setSchedule(next);
+                setScheduleDirty(next !== 'note');
                 setDaysError(false);
               }}
               options={[
+                ...(hasNoteSchedule
+                  ? [{ value: 'note' as const, label: t('habitFormScheduleFromNote') }]
+                  : []),
                 { value: 'daily', label: t('habitFormScheduleDaily') },
                 { value: 'weekly', label: t('habitFormScheduleWeekly') },
                 { value: 'days', label: t('habitFormScheduleDays') },
@@ -278,7 +313,10 @@ export function HabitFormModal({
                     data-testid="habit-form-target-dec"
                     aria-label={t('habitsNumericDecAria', { name: t('habitFormTimesPerWeek') })}
                     disabled={targetPerWeek <= 1}
-                    onClick={() => setTargetPerWeek((v) => Math.max(1, v - 1))}
+                    onClick={() => {
+                      setScheduleDirty(true);
+                      setTargetPerWeek((v) => Math.max(1, v - 1));
+                    }}
                   >
                     <Minus size={14} />
                   </button>
@@ -294,7 +332,10 @@ export function HabitFormModal({
                     data-testid="habit-form-target-inc"
                     aria-label={t('habitsNumericIncAria', { name: t('habitFormTimesPerWeek') })}
                     disabled={targetPerWeek >= 7}
-                    onClick={() => setTargetPerWeek((v) => Math.min(7, v + 1))}
+                    onClick={() => {
+                      setScheduleDirty(true);
+                      setTargetPerWeek((v) => Math.min(7, v + 1));
+                    }}
                   >
                     <Plus size={14} />
                   </button>
