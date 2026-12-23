@@ -4,10 +4,12 @@ use brulion_plugin_sdk::prelude::*;
 
 use crate::catalog::Catalog;
 use crate::i18n::{Interface, Written, fmt3};
-use crate::parser::{Entry, Set, format_entry, format_load, parse_entry, parse_sets, parse_step};
+use crate::parser::{
+    Entry, Set, Step, format_entry, format_load, parse_entry, parse_sets, parse_step,
+};
 use crate::util::{
-    FastMap, FastSet, KG_PER_LB, add_days_iso, fold_text, format_mass, trim_ascii, val_to_f64,
-    week_of_iso,
+    FastMap, FastSet, KG_PER_LB, add_days_iso, fold_text, format_mass, round_decimals, trim_ascii,
+    val_to_f64, week_of_iso,
 };
 use crate::weight::{WeightDay, body_weight_on};
 
@@ -260,7 +262,12 @@ pub fn plan_pages(w: &Written) -> Result<Vec<String>, String> {
     brulion::sorted(&names)
 }
 
-pub fn next_entry(item: &Entry, step: Option<f64>, sessions: &[Session]) -> Result<Entry, String> {
+pub fn next_entry(
+    item: &Entry,
+    step: Option<Step>,
+    default_unit: &str,
+    sessions: &[Session],
+) -> Result<Entry, String> {
     let days = days_from(&sessions_of(sessions, &item.exercise)?);
     let last = days.last();
     let planned = &item.sets;
@@ -268,35 +275,58 @@ pub fn next_entry(item: &Entry, step: Option<f64>, sessions: &[Session]) -> Resu
     let mut unit = planned.first().and_then(|s| s.unit.clone());
 
     if let Some(last_day) = last {
-        let mut top: Option<f64> = None;
-        let mut top_unit: Option<String> = None;
+        let mut top: Option<(f64, f64, Option<String>)> = None;
         for set in &last_day.sets {
             if let Some(sw) = set.weight
-                && !set.bodyweight
-                && top.is_none_or(|t| sw > t)
+                && let Some(kg) = kilograms(set, default_unit)
+                && top.as_ref().is_none_or(|(_, best_kg, _)| kg > *best_kg)
             {
-                top = Some(sw);
-                top_unit = set.unit.clone();
+                top = Some((sw, kg, set.unit.clone()));
             }
         }
-        if let Some(top_w) = top {
+        if let Some((top_w, _, top_unit)) = top {
+            let effective_top_unit = top_unit.as_deref().unwrap_or(default_unit);
             let mut done = 0usize;
             let target = planned.first().and_then(|s| s.reps).unwrap_or(0);
             for set in &last_day.sets {
-                if set.weight == Some(top_w) && set.reps.unwrap_or(0) >= target {
+                if !set.bodyweight
+                    && set.unit.as_deref().unwrap_or(default_unit) == effective_top_unit
+                    && set.weight == Some(top_w)
+                    && set.reps.unwrap_or(0) >= target
+                {
                     done += 1;
                 }
             }
             let success = done >= planned.len();
-            let increment = step.unwrap_or_else(|| {
-                if top_unit.as_deref() == Some("lb") {
-                    5.0
-                } else {
-                    2.5
+            let (increment, converted) = match step {
+                Some(Step {
+                    amount,
+                    unit: step_unit,
+                }) => {
+                    let s_unit = step_unit.unwrap_or(default_unit);
+                    if s_unit == effective_top_unit {
+                        (amount, false)
+                    } else if s_unit == "kg" && effective_top_unit == "lb" {
+                        (amount / KG_PER_LB, true)
+                    } else if s_unit == "lb" && effective_top_unit == "kg" {
+                        (amount * KG_PER_LB, true)
+                    } else {
+                        (amount, false)
+                    }
                 }
+                None => (if effective_top_unit == "lb" { 5.0 } else { 2.5 }, false),
+            };
+            weight = Some(if success {
+                let raw = top_w + increment;
+                if converted {
+                    round_decimals(raw, 1)
+                } else {
+                    raw
+                }
+            } else {
+                top_w
             });
-            weight = Some(if success { top_w + increment } else { top_w });
-            unit = top_unit;
+            unit = Some(effective_top_unit.to_string());
         }
     }
 
@@ -343,7 +373,7 @@ pub fn workout_text(
                     .and_then(Value::as_str)
             });
             let step = parse_step(prog);
-            let next = next_entry(&item, step, sessions)?;
+            let next = next_entry(&item, step, default_unit, sessions)?;
             lines.push(format!(
                 "  - [ ] {}",
                 format_entry(&next, w, default_unit, comma)
@@ -752,23 +782,48 @@ mod tests {
     fn progression_adds_a_step_only_after_a_full_success() {
         let plan = parse_entry("[[Przysiad]] 100 kg 3×5").unwrap();
         // No history: the plan as written, notes dropped.
-        let next = next_entry(&plan, None, &[]).unwrap();
+        let next = next_entry(&plan, None, "kg", &[]).unwrap();
         assert_eq!(
             format_entry(&next, &WRITTEN_PL, "kg", true),
             "[[Przysiad]] 100 kg 3×5"
         );
 
         let done = [session("2026-11-02", "Przysiad 100 kg 3×5")];
-        let next = next_entry(&plan, None, &done).unwrap();
+        let next = next_entry(&plan, None, "kg", &done).unwrap();
         assert_eq!(
             format_entry(&next, &WRITTEN_PL, "kg", true),
             "[[Przysiad]] 102,5 kg 3×5"
         );
-        let next = next_entry(&plan, Some(5.0), &done).unwrap();
+        let next = next_entry(
+            &plan,
+            Some(Step {
+                amount: 5.0,
+                unit: Some("kg"),
+            }),
+            "kg",
+            &done,
+        )
+        .unwrap();
         assert_eq!(next.sets[0].weight, Some(105.0));
 
+        // Cross-unit step: +5 lb on 100 kg -> 102.3 kg; +5 kg on 225 lb -> 236 lb.
+        let next_lb_step = next_entry(
+            &plan,
+            Some(Step {
+                amount: 5.0,
+                unit: Some("lb"),
+            }),
+            "kg",
+            &done,
+        )
+        .unwrap();
+        assert_eq!(
+            format_entry(&next_lb_step, &WRITTEN_PL, "kg", true),
+            "[[Przysiad]] 102,3 kg 3×5"
+        );
+
         let failed = [session("2026-11-02", "Przysiad 100 kg 5, 5, 4")];
-        let next = next_entry(&plan, None, &failed).unwrap();
+        let next = next_entry(&plan, None, "kg", &failed).unwrap();
         assert_eq!(next.sets[0].weight, Some(100.0));
 
         // The last day only, and its heaviest load.
@@ -776,23 +831,63 @@ mod tests {
             session("2026-11-02", "Przysiad 90 kg 3×5"),
             session("2026-11-05", "Przysiad 60 kg 1×5; 105 kg 3×6"),
         ];
-        let next = next_entry(&plan, None, &history).unwrap();
+        let next = next_entry(&plan, None, "kg", &history).unwrap();
         assert_eq!(next.sets[0].weight, Some(107.5));
         assert_eq!(next.sets.len(), 3);
+
+        // Mixed-unit day picks the truly heaviest set (100 kg > 200 lb).
+        let mixed = [session("2026-11-05", "Przysiad 200 lb 3×5; 100 kg 3×5")];
+        let next = next_entry(&plan, None, "kg", &mixed).unwrap();
+        assert_eq!(
+            format_entry(&next, &WRITTEN_PL, "kg", true),
+            "[[Przysiad]] 102,5 kg 3×5"
+        );
 
         // Pounds step by 5 and keep their unit.
         let pounds = [session("2026-11-02", "Squat 225 lb 3×5")];
         let squat = parse_entry("Squat 200 lb 3×5").unwrap();
-        let next = next_entry(&squat, None, &pounds).unwrap();
+        let next = next_entry(&squat, None, "lb", &pounds).unwrap();
         assert_eq!(
-            format_entry(&next, &WRITTEN_EN, "kg", false),
+            format_entry(&next, &WRITTEN_EN, "lb", false),
             "Squat 230 lb 3×5"
+        );
+
+        let next_kg_step = next_entry(
+            &squat,
+            Some(Step {
+                amount: 5.0,
+                unit: Some("kg"),
+            }),
+            "lb",
+            &pounds,
+        )
+        .unwrap();
+        assert_eq!(
+            format_entry(&next_kg_step, &WRITTEN_EN, "lb", false),
+            "Squat 236 lb 3×5"
+        );
+
+        // Unitless history follows `default_unit`.
+        let unitless_lb = [session("2026-11-02", "Squat 225 3×5")];
+        let next_unitless = next_entry(
+            &squat,
+            Some(Step {
+                amount: 2.5,
+                unit: None,
+            }),
+            "lb",
+            &unitless_lb,
+        )
+        .unwrap();
+        assert_eq!(
+            format_entry(&next_unitless, &WRITTEN_EN, "lb", false),
+            "Squat 227.5 lb 3×5"
         );
 
         // Bodyweight-only history leaves a bodyweight plan alone.
         let pullups = parse_entry("Podciąganie MC 3×8").unwrap();
         let bw = [session("2026-11-02", "Podciąganie MC 3×8")];
-        let next = next_entry(&pullups, None, &bw).unwrap();
+        let next = next_entry(&pullups, None, "kg", &bw).unwrap();
         assert!(next.sets.iter().all(|s| s.bodyweight && s.weight.is_none()));
     }
 
