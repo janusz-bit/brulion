@@ -7,7 +7,7 @@
 //! - resumable calls (`TypedResumableCall`) for suspending operations (`ask`, `choose`, `form`, `ai`).
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::rc::Rc;
 
@@ -781,9 +781,19 @@ impl WasmEngine {
             .unwrap_or_default()
     }
 
+    /// The plugins in a call that waits for an answer: no other call can enter them.
+    pub fn waiting_plugins(&self) -> HashSet<String> {
+        self.runtime
+            .borrow()
+            .as_ref()
+            .map(|rt| rt.waiting.values().map(|w| w.plugin_id.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    /// Gives up the call `call` that waits for an answer.
     pub fn cancel_call(&self, call: i64) {
         if let Some(rt) = self.runtime.borrow_mut().as_mut() {
-            rt.waiting.remove(&call);
+            rt.give_up(call);
         }
     }
 
@@ -796,7 +806,7 @@ impl WasmEngine {
                 .find(|(_, w)| w.kind != "ai")
                 .map(|(id, _)| *id);
             if let Some(id) = newest {
-                rt.waiting.remove(&id);
+                rt.give_up(id);
             }
         }
     }
@@ -1009,6 +1019,16 @@ impl Drop for WasmEngine {
 }
 
 impl ActiveRuntime {
+    /// Drops the waiting call `call`. The guest's stack is left where it stopped, with what it
+    /// had borrowed there: the plugin's next call gets a fresh instance.
+    fn give_up(&mut self, call: i64) {
+        if let Some(waiting) = self.waiting.remove(&call)
+            && let Some(plugin) = self.plugins.get_mut(&waiting.plugin_id)
+        {
+            plugin.poisoned |= false;
+        }
+    }
+
     fn drop_plugin(&mut self, id: &str) {
         self.waiting.retain(|_, w| w.plugin_id != id);
         self.plugins.remove(id);

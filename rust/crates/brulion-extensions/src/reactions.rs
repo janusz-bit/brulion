@@ -7,7 +7,8 @@
 //! ```ignore
 //! index.record_replaced(reactions.follows_notes());
 //! // an extension's call wrote "Dom.md":
-//! reactions.wrote(&[("indeks".into(), "Dom.md".into())], 1, index.take_replaced(), &index);
+//! let steps = [Step::Written { extension: "indeks".into(), path: "Dom.md".into() }];
+//! reactions.wrote(&steps, 1, index.take_replaced(), &index);
 //! // the app says what the user changed:
 //! reactions.found(index.take_replaced());
 //! reactions.told(&BTreeMap::from([("Żółw.md".into(), Origin::App)]), None, &index);
@@ -79,6 +80,28 @@ pub struct LeftOut {
     pub too_many: usize,
 }
 
+/// What happened to a note while extensions ran, as their host tells it, in order.
+#[derive(Debug, Clone)]
+pub enum Step {
+    /// `extension` wrote it (`NotebookHost::on_written`).
+    Written { extension: String, path: String },
+    /// Somebody else had changed it when an extension came to write it
+    /// (`NotebookHost::on_outside_change`): the note as the index held it, and as it was then.
+    Outside {
+        path: String,
+        held: Option<ReplacedNote>,
+        there: Option<ReplacedNote>,
+    },
+}
+
+impl Step {
+    fn path(&self) -> &str {
+        match self {
+            Step::Written { path, .. } | Step::Outside { path, .. } => path,
+        }
+    }
+}
+
 /// A note on its way from one text to another, by someone the app has yet to name.
 #[derive(Debug)]
 struct Found {
@@ -145,52 +168,84 @@ impl Reactions {
     /// Notes the index found changed on the disk: [`Self::told`] says by whom.
     pub fn found(&mut self, replaced: BTreeMap<SharedPath, Option<ReplacedNote>>) {
         for (path, before) in replaced {
-            if !paths::is_markdown(&path) {
-                continue;
+            self.found_note(path, before);
+        }
+    }
+
+    fn found_note(&mut self, path: SharedPath, before: Option<ReplacedNote>) {
+        if !paths::is_markdown(&path) {
+            return;
+        }
+        let parts = self.found.entry(path).or_default();
+        // (One already on its way goes on from where it began.)
+        if parts.last().is_none_or(|last| last.after.is_some()) {
+            parts.push(Found {
+                before,
+                after: None,
+            });
+        }
+    }
+
+    /// What the index replaced while extensions ran, the `steps` they and others made meanwhile,
+    /// and the depth of the extensions' writes (1: a command, an action, the console). A note no
+    /// extension wrote was found changed ([`Self::found`]), and so was what one met in a note it
+    /// wrote.
+    pub fn wrote(
+        &mut self,
+        steps: &[Step],
+        depth: i64,
+        replaced: BTreeMap<SharedPath, Option<ReplacedNote>>,
+        index: &VaultIndex,
+    ) {
+        let mut of_path: HashMap<&str, Vec<&Step>> = HashMap::new();
+        for step in steps {
+            of_path.entry(step.path()).or_default().push(step);
+        }
+        for (path, mut before) in replaced {
+            let mut writer = None;
+            for step in of_path.remove(&*path).unwrap_or_default() {
+                match step {
+                    // (One extension runs at a time: the last writer's text is the one there is.)
+                    Step::Written { extension, .. } => writer = Some(extension.as_str()),
+                    Step::Outside { .. } if writer.is_none() || writer.is_some() => {}
+                    Step::Outside { held, there, .. } => {
+                        if let Some(by) = writer.take() {
+                            self.wrote_note(&path, before, held.clone(), by, depth);
+                            before = held.clone();
+                        }
+                        self.found_note(path.clone(), before);
+                        before = there.clone();
+                    }
+                }
             }
-            let parts = self.found.entry(path).or_default();
-            // (One already on its way goes on from where it began.)
-            if parts.last().is_none_or(|last| last.after.is_some()) {
-                parts.push(Found {
-                    before,
-                    after: None,
-                });
+            match writer {
+                Some(by) => {
+                    let after = as_indexed(index, &path);
+                    self.wrote_note(&path, before, after, by, depth);
+                }
+                None => self.found_note(path, before),
             }
         }
     }
 
-    /// What the index replaced while extensions ran, who of them wrote what (`written`:
-    /// extension and path) and the depth of those writes (1: a command, an action, the console).
-    /// A path nobody of them wrote was found changed ([`Self::found`]).
-    pub fn wrote(
+    fn wrote_note(
         &mut self,
-        written: &[(String, String)],
+        path: &SharedPath,
+        before: Option<ReplacedNote>,
+        after: Option<ReplacedNote>,
+        by: &str,
         depth: i64,
-        mut replaced: BTreeMap<SharedPath, Option<ReplacedNote>>,
-        index: &VaultIndex,
     ) {
-        let mut own = Vec::new();
-        for (path, before) in &mut replaced {
-            // (One extension runs at a time: the last writer's text is the one there is.)
-            if let Some((by, _)) = written.iter().rev().find(|(_, w)| **w == **path) {
-                own.push((path.clone(), by.as_str(), before.take()));
-            }
+        // What others changed in the note before ends where this write began.
+        if let Some(open) = self
+            .found
+            .get_mut(path)
+            .and_then(|parts| parts.last_mut())
+            .filter(|last| last.after.is_none())
+        {
+            open.after = Some(before.clone());
         }
-        replaced.retain(|path, _| !own.iter().any(|(mine, ..)| mine == path));
-        self.found(replaced);
-        for (path, by, before) in own {
-            // What others changed in the note before ends where this write began.
-            if let Some(open) = self
-                .found
-                .get_mut(&path)
-                .and_then(|parts| parts.last_mut())
-                .filter(|last| last.after.is_none())
-            {
-                open.after = Some(before.clone());
-            }
-            let after = as_indexed(index, &path);
-            self.add(&path, before, after, Origin::Extension, by, depth);
-        }
+        self.add(path, before, after, Origin::Extension, by, depth);
     }
 
     /// Whom the changes found come from: `named` by path — a folder's stands for the notes in
@@ -419,7 +474,8 @@ impl Reactions {
     }
 }
 
-fn as_indexed(index: &VaultIndex, path: &str) -> Option<ReplacedNote> {
+/// The note at `path` as the index holds it now.
+pub(crate) fn as_indexed(index: &VaultIndex, path: &str) -> Option<ReplacedNote> {
     Some(ReplacedNote {
         content: index.content(path)?,
         note: index.shared_note(path)?,

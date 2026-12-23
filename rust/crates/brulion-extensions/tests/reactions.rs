@@ -8,9 +8,10 @@ mod common;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use brulion_extensions::events::{ChangeBatch, Origin};
-use brulion_extensions::reactions::{Hook, LeftOut, Reactions, Turn, page_event};
+use brulion_extensions::reactions::{Hook, LeftOut, Reactions, Step, Turn, page_event};
 use brulion_extensions::{Extension, Variant, VariantMap, vtext};
 use brulion_vault::ChangeSource;
 use common::nb::{Nb, nov_14, options_at};
@@ -19,8 +20,8 @@ use common::nb::{Nb, nov_14, options_at};
 struct App {
     nb: Nb,
     reactions: Reactions,
-    /// `(extension, path)` written since the last call.
-    written: Rc<RefCell<Vec<(String, String)>>>,
+    /// What happened to the notes since the last call.
+    steps: Rc<RefCell<Vec<Step>>>,
     /// Every turn run, in order.
     ran: Vec<Turn>,
 }
@@ -34,16 +35,26 @@ impl App {
                 ..options_at(nov_14(), false)
             },
         );
-        let written = Rc::new(RefCell::new(Vec::new()));
-        let seen = Rc::clone(&written);
+        let steps = Rc::new(RefCell::new(Vec::new()));
+        let seen = Rc::clone(&steps);
         nb.host.borrow_mut().on_written = Some(Box::new(move |extension, path| {
-            seen.borrow_mut()
-                .push((extension.to_owned(), path.to_owned()));
+            seen.borrow_mut().push(Step::Written {
+                extension: extension.to_owned(),
+                path: path.to_owned(),
+            });
+        }));
+        let seen = Rc::clone(&steps);
+        nb.host.borrow_mut().on_outside_change = Some(Box::new(move |path, held, there| {
+            seen.borrow_mut().push(Step::Outside {
+                path: path.to_owned(),
+                held,
+                there,
+            });
         }));
         App {
             nb,
             reactions: Reactions::default(),
-            written,
+            steps,
             ran: Vec::new(),
         }
     }
@@ -68,10 +79,10 @@ impl App {
 
     /// What a call of `extension` did reaches the reactions.
     fn settle(&mut self, depth: i64) {
-        let written = self.written.take();
+        let steps = self.steps.take();
         let replaced = self.nb.index.borrow_mut().take_replaced();
         self.reactions
-            .wrote(&written, depth, replaced, &self.nb.index.borrow());
+            .wrote(&steps, depth, replaced, &self.nb.index.borrow());
     }
 
     /// Runs a command, as the palette does.
@@ -85,6 +96,30 @@ impl App {
     fn outside(&mut self, path: &str, text: &str, origin: Origin) {
         self.nb.write_outside(path, text);
         self.tell(&[(path, origin)], None);
+    }
+
+    /// The user saves `text`, and the index has yet to read it.
+    fn typed(&self, path: &str, text: &str) {
+        let mut vault = self.nb.vault.borrow_mut();
+        assert!(vault.write_text(path, text, ChangeSource::User), "{path}");
+    }
+
+    /// Runs `act` with `text` typed into the note at `path` right when `during` is replaced.
+    fn typed_during<R>(
+        &mut self,
+        during: &str,
+        (path, text): (&str, &str),
+        act: impl FnOnce(&mut App) -> R,
+    ) -> R {
+        let fs = self.nb.fs.clone();
+        let (file, text) = (format!("{}/{path}", common::nb::ROOT), text.to_owned());
+        let write = Arc::new(move || assert!(fs.write_file(&file, text.as_bytes(), None)));
+        self.nb
+            .fs
+            .refuse_replaces(Some(during), 1, true, "in use", Some(write));
+        let result = act(self);
+        self.nb.fs.refuse_replaces(None, 0, false, "", None);
+        result
     }
 
     fn tell(&mut self, named: &[(&str, Origin)], rest: Option<Origin>) {
@@ -279,6 +314,168 @@ brulion.on("task", function(e) end)
         ["app"]
     );
     assert_eq!(app.nb.file("Lista.md"), "- [x] kupić żółwia\n- dopisane\n");
+}
+
+/// Writes `Lista.md` in the way of the command's name, and hears of changes and tasks.
+const WRITER: &str = r#"
+brulion.command("dopisz", function() brulion.appendToPage("Lista", "- dopisane") end)
+brulion.command("zapisz", function() brulion.write("Lista", "- [ ] kupić żółwia\n") end)
+brulion.command("ustaw", function()
+    brulion.setProperty(brulion.blocks({ page = "Lista" })[2].ref, "ile", "2")
+end)
+brulion.command("dwa razy", function()
+    brulion.appendToPage("Lista", "- raz")
+    brulion.appendToPage("Inna", "- pomiędzy")
+    brulion.appendToPage("Lista", "- dwa")
+end)
+brulion.on("change", function(e) end)
+brulion.on("task", function(e) end)
+"#;
+
+/// The one task `extension` heard of: its status now, its origin and its writer.
+fn heard_task(app: &App, extension: &str) -> (String, String, String) {
+    let heard = app.ran(extension, "task");
+    assert_eq!(heard.len(), 1, "{extension}: {heard:?}");
+    let event = &heard[0].event;
+    (
+        text(event, "task"),
+        text(event, "source"),
+        text(event, "by"),
+    )
+}
+
+#[test]
+fn a_tick_an_extension_first_sees_when_it_writes_the_note_is_the_users() {
+    let ticked = "- [x] kupić żółwia\n- żaba\n";
+    for (command, after) in [
+        ("dopisz", format!("{ticked}- dopisane\n")),
+        (
+            "ustaw",
+            "- [x] kupić żółwia\n- żaba\n  ile:: 2\n".to_owned(),
+        ),
+    ] {
+        let mut app = App::open(&[("Lista.md", "- [ ] kupić żółwia\n- żaba\n")]);
+        app.load("pisarz", WRITER);
+        app.load("sluchacz", LISTENER);
+        app.typed("Lista.md", ticked);
+        app.command("pisarz", command);
+        assert_eq!(app.nb.on_disk("Lista.md"), after);
+        assert!(app.reactions.has_found(), "{command}: nobody is named yet");
+        app.tell(&[("Lista.md", Origin::App)], None);
+        app.run();
+
+        for extension in ["pisarz", "sluchacz"] {
+            let heard = heard_task(&app, extension);
+            assert_eq!(
+                heard,
+                ("x".into(), "app".into(), String::new()),
+                "{command}"
+            );
+        }
+        assert_eq!(app.ran("pisarz", "task")[0].depth, 0, "{command}");
+        let changes = app.ran("sluchacz", "change");
+        assert_eq!(strings(&changes[0].event, "sources"), ["extension", "app"]);
+        let own = app.ran("pisarz", "change");
+        assert_eq!(strings(&own[0].event, "sources"), ["app"], "{command}");
+    }
+}
+
+#[test]
+fn a_tick_an_extension_writes_over_is_told_and_so_is_who_took_it_back() {
+    let mut app = App::open(&[("Lista.md", "- [ ] kupić żółwia\n")]);
+    app.load("pisarz", WRITER);
+    app.load("sluchacz", LISTENER);
+    app.typed("Lista.md", "- [x] kupić żółwia\n");
+    app.command("pisarz", "zapisz");
+    app.tell(&[("Lista.md", Origin::App)], None);
+    app.run();
+    assert_eq!(
+        heard_task(&app, "pisarz"),
+        ("x".into(), "app".into(), String::new())
+    );
+    let told: Vec<(String, String)> = app
+        .ran("sluchacz", "task")
+        .iter()
+        .map(|t| (text(&t.event, "task"), text(&t.event, "source")))
+        .collect();
+    assert_eq!(
+        told,
+        [(" ".into(), "extension".into()), ("x".into(), "app".into())]
+    );
+}
+
+#[test]
+fn a_tick_that_comes_while_an_extension_writes_is_the_users() {
+    // Between the reading of the note and its replacement …
+    let mut app = App::open(&[("Lista.md", "- [ ] kupić żółwia\n")]);
+    app.load("pisarz", WRITER);
+    let ticked = ("Lista.md", "- [x] kupić żółwia\n");
+    app.typed_during("Lista.md", ticked, |app| app.command("pisarz", "dopisz"));
+    assert_eq!(
+        app.nb.on_disk("Lista.md"),
+        "- [x] kupić żółwia\n- dopisane\n"
+    );
+    app.tell(&[("Lista.md", Origin::App)], None);
+    app.run();
+    let users = ("x".to_owned(), "app".to_owned(), String::new());
+    assert_eq!(heard_task(&app, "pisarz"), users);
+
+    // … and between two writes of one call.
+    let mut app = App::open(&[("Lista.md", "- [ ] kupić żółwia\n"), ("Inna.md", "")]);
+    app.load("pisarz", WRITER);
+    app.load("sluchacz", LISTENER);
+    let ticked = ("Lista.md", "- [x] kupić żółwia\n- raz\n");
+    app.typed_during("Inna.md", ticked, |app| app.command("pisarz", "dwa razy"));
+    assert_eq!(
+        app.nb.on_disk("Lista.md"),
+        "- [x] kupić żółwia\n- raz\n- dwa\n"
+    );
+    app.tell(&[("Lista.md", Origin::App)], None);
+    app.run();
+    for extension in ["pisarz", "sluchacz"] {
+        assert_eq!(heard_task(&app, extension), users);
+    }
+    let own = app.ran("pisarz", "change");
+    assert_eq!(own.len(), 1);
+    assert_eq!(strings(&own[0].event, "paths"), ["Lista.md"]);
+}
+
+#[test]
+fn a_daily_note_an_extension_makes_is_its_own() {
+    let mut app = App::open(&[]);
+    app.load(
+        "pisarz",
+        r#"
+brulion.command("dzien", function() brulion.appendToJournal("2026-11-14", "- żółw") end)
+brulion.on("journal", function(e) end)
+"#,
+    );
+    app.load("sluchacz", LISTENER);
+    app.command("pisarz", "dzien");
+    assert!(!app.reactions.has_found(), "nobody else had a hand in it");
+    app.run();
+    assert!(app.ran("pisarz", "journal").is_empty());
+    let days = app.ran("sluchacz", "journal");
+    assert_eq!(days.len(), 1);
+    assert_eq!(text(&days[0].event, "date"), "2026-11-14");
+    assert_eq!(text(&days[0].event, "source"), "extension");
+    assert_eq!(text(&days[0].event, "by"), "pisarz");
+
+    // One another program made at that moment, which the index does not know yet, is not.
+    app.typed("journals/2026-11-15.md", "- z telefonu\n");
+    let code = "brulion.appendToJournal('2026-11-15', '- ważka')";
+    let wrote = app.nb.engine.evaluate("pisarz", code, "test");
+    assert!(wrote.ok(), "{}", wrote.error);
+    app.settle(1);
+    app.tell(&[], Some(Origin::Sync));
+    app.run();
+    let heard = app.ran("pisarz", "journal");
+    assert_eq!(heard.len(), 1);
+    assert_eq!(text(&heard[0].event, "source"), "sync");
+    assert_eq!(
+        app.nb.on_disk("journals/2026-11-15.md"),
+        "- z telefonu\n- ważka\n"
+    );
 }
 
 /// Answers every change with a longer page of its own.

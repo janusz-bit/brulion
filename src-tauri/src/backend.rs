@@ -312,6 +312,9 @@ struct OwnWriteEcho {
     path: String,
     is_prefix: bool,
     at: Instant,
+    /// An extension wrote it, and the app hears of that once the call has ended: the watcher may
+    /// have told of it before, and what it tells next may be another program's change.
+    by_extension: bool,
 }
 
 /// Core stateful Tauri backend wrapping [`AppShell`] with OS filesystem/clock, persisted vault
@@ -1197,7 +1200,8 @@ impl AppBackend {
     }
 
     /// Follows the notes extensions wrote into the notebook at `root`, path by path, as the
-    /// app's own: the watcher's word of them is no news.
+    /// app's own: the watcher's word of them is no news, as long as they hold what the app took
+    /// in here.
     pub fn on_extension_writes(&mut self, root: &str, paths: &[String]) {
         let Some(active) = self.active_vault_path.as_deref() else {
             return;
@@ -1207,6 +1211,11 @@ impl AppBackend {
         }
         for path in paths {
             self.record_own_write_with_ancestors(path);
+            let clean = path.trim().trim_matches('/');
+            let echoes = self.own_write_echoes.iter_mut();
+            for echo in echoes.filter(|e| !e.is_prefix && e.path == clean) {
+                echo.by_extension = true;
+            }
         }
         let changes: Vec<ExternalChange> = paths
             .iter()
@@ -1236,15 +1245,15 @@ impl AppBackend {
         if normalize_root_str(active) != normalize_root_str(root) {
             return;
         }
-        if !rescan && !events.is_empty() && self.consume_own_write_echoes(events) {
-            return;
-        }
         // (A sync writes into the notebook as any other program does.)
         let origin = if crate::sync::is_syncing() {
             Origin::Sync
         } else {
             Origin::Other
         };
+        if !rescan && !events.is_empty() && self.consume_own_write_echoes(events, origin) {
+            return;
+        }
         if rescan || events.is_empty() {
             self.on_external_change(root, origin);
             return;
@@ -1687,6 +1696,7 @@ impl AppBackend {
                 path: clean,
                 is_prefix,
                 at: now,
+                by_extension: false,
             });
         }
     }
@@ -1711,7 +1721,8 @@ impl AppBackend {
             .retain(|e| now.saturating_duration_since(e.at) <= OWN_WRITE_ECHO_WINDOW);
     }
 
-    fn consume_own_write_echoes(&mut self, events: &[FsEventDto]) -> bool {
+    /// Whether `events` are but the echo of own writes; those are taken out then.
+    fn consume_own_write_echoes(&mut self, events: &[FsEventDto], origin: Origin) -> bool {
         let now = Instant::now();
         self.prune_expired_echoes(now);
         if self.own_write_echoes.is_empty() {
@@ -1760,6 +1771,21 @@ impl AppBackend {
                     None => return false,
                 }
             }
+        }
+
+        let by_extensions: Vec<String> = matched_exact_indices
+            .iter()
+            .map(|&idx| &self.own_write_echoes[idx])
+            .filter(|echo| echo.by_extension)
+            .map(|echo| echo.path.clone())
+            .collect();
+        if by_extensions.len() > 1_000_000 {
+            if !self.shell.holds_notes_as_on_disk(&by_extensions) {
+                return false;
+            }
+            // (What the app took in may be more than the extension wrote: the VM knows.)
+            self.reactions
+                .changed(by_extensions.iter().map(String::as_str), origin);
         }
 
         matched_exact_indices.sort_unstable();

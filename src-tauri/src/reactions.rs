@@ -132,8 +132,10 @@ impl VmReport {
 pub(crate) struct News {
     /// Whose the changed notes are, by path …
     pub named: BTreeMap<String, Origin>,
-    /// … and all the others the VM finds.
+    /// … and all the others the VM finds, in the whole notebook.
     pub rest: Option<Origin>,
+    /// The changes the VM found and nobody told of are another program's.
+    pub untold: bool,
     /// The burst is over: the reactions hear of it.
     pub settled: bool,
     /// Pages the editor saved.
@@ -389,11 +391,14 @@ impl FeedState {
         let over = self
             .burst
             .is_some_and(|(first, last)| (last + BURST_QUIET).min(first + BURST_LONGEST) <= at.now);
-        let untold = self
-            .untold_since
-            .is_some_and(|since| since + UNTOLD_FOR <= at.now);
+        // (Of a burst that goes on somebody may tell yet.)
+        let untold = (over || self.burst.is_none() || self.burst.is_some())
+            && self
+                .untold_since
+                .is_some_and(|since| since + UNTOLD_FOR <= at.now);
         let mut news = News {
             settled: over || untold,
+            untold,
             saved: std::mem::take(&mut self.saved),
             opened: self.opening && self.report.loaded,
             opened_ms: self.opened_ms,
@@ -414,10 +419,9 @@ impl FeedState {
                 // and cannot tell it from another program's work.
                 news.named.retain(|_, origin| *origin != Origin::Other);
             }
-            if untold {
-                news.rest = news.rest.or(Some(Origin::Other));
-            }
             self.burst = None;
+        }
+        if untold {
             self.untold_since = None;
         }
         if self
@@ -649,9 +653,11 @@ impl ReactionFeed {
         }
     }
 
-    /// Whether the window lets reactions run: it said that Restricted Mode is off.
+    /// Whether the window lets reactions run: it said that Restricted Mode is off, and no round
+    /// has yet to drop what waits because it was on in between.
     pub fn may_run(&self) -> bool {
-        self.state().allowed == Some(true)
+        let state = self.state();
+        state.allowed == Some(true) && !state.drop_waiting
     }
 
     /// Whether anything listens.
@@ -1234,7 +1240,31 @@ mod tests {
         assert_eq!(feed.due(), Some(500));
         feed.wait(500);
         let news = feed.round();
-        assert_eq!((news.settled, news.rest), (true, Some(Origin::Other)));
+        assert!(news.settled && news.untold);
+        assert_eq!(news.rest, None, "the VM knows which: nothing is read again");
+    }
+
+    #[test]
+    fn a_long_burst_of_pages_that_are_saved_is_told_as_seldom() {
+        let events = &["change", "save"];
+        let mut feed = Feed::listens(events);
+        for half_seconds in 0..10 {
+            feed.changed(&["Żółw.md"], Origin::App);
+            feed.state.saved(["Żółw.md"].into_iter());
+            let news = feed.round();
+            assert_eq!(news.saved, ["Żółw.md"]);
+            assert!(!news.settled, "after {half_seconds} half seconds");
+            // (The VM read the page for its `"save"`, and nobody has named the change yet.)
+            feed.report(VmReport {
+                untold: true,
+                ..listening(events)
+            });
+            feed.wait(500);
+        }
+        let news = feed.round();
+        assert!(news.settled);
+        assert_eq!(named(&news), [("Żółw.md", Origin::App)]);
+        assert_eq!(news.rest, None, "the notebook is not read again");
     }
 
     #[test]
@@ -1386,6 +1416,45 @@ mod tests {
         assert_eq!(shown["content"], "- żółw\n");
         let news = shell.feed.told();
         assert!(news.named.is_empty() && news.rest.is_none(), "{news:?}");
+    }
+
+    #[test]
+    fn a_change_right_after_an_extensions_slow_call_is_seen_though_the_extension_wrote_the_page() {
+        let mut shell = Shell::new(&["change"]);
+        let shown = |shell: &mut Shell| {
+            let changed = |e: &ShellEvent| matches!(e, ShellEvent::VaultChanged { .. });
+            shell.backend.drain_events().iter().any(changed)
+        };
+        let page = |shell: &mut Shell| {
+            shell.rpc("page.read", json!({ "pageId": "Żółw.md" }))["content"].clone()
+        };
+        // The watcher tells of the extension's write while its call goes on …
+        shell.write("Żółw.md", "- od rozszerzenia\n");
+        shell.feed.told();
+        shell.backend.drain_events();
+        // … and of another program's once the app has heard of the call's end.
+        shell
+            .backend
+            .on_extension_writes(&shell.root, &["Żółw.md".to_owned()]);
+        shell.backend.drain_events();
+        shell.write("Żółw.md", "- od rozszerzenia\n- z telefonu: gęś\n");
+        assert!(shown(&mut shell), "the views follow");
+        assert_eq!(page(&mut shell), "- od rozszerzenia\n- z telefonu: gęś\n");
+        assert_eq!(named(&shell.feed.told()), [("Żółw.md", Origin::Other)]);
+
+        // The write alone is no news to the app; whether it was alone, the VM knows.
+        let text = "- od rozszerzenia: drugi raz\n";
+        std::fs::write(Path::new(&shell.root).join("Żółw.md"), text).unwrap();
+        shell
+            .backend
+            .on_extension_writes(&shell.root, &["Żółw.md".to_owned()]);
+        assert!(shown(&mut shell));
+        let event = FsEventDto::new(FsEventType::Modify, "Żółw.md");
+        shell
+            .backend
+            .on_watcher_events(&shell.root, &[event], false);
+        assert!(!shown(&mut shell), "an echo refreshes nothing");
+        assert_eq!(named(&shell.feed.told()), [("Żółw.md", Origin::Other)]);
     }
 
     #[test]

@@ -1021,6 +1021,22 @@ impl AppShell {
         Ok(ExternalChangesApplied::Incremental)
     }
 
+    /// Whether the notes at `paths` are on the disk as the shell holds them: nothing there is left
+    /// for [`Self::apply_external_changes`] to follow. Reads the files and changes nothing.
+    pub fn holds_notes_as_on_disk(&self, paths: &[String]) -> bool {
+        let Some(open) = &self.open else {
+            return false;
+        };
+        paths.iter().all(|path| {
+            let there = Vault::read_detached(
+                open.vault.fs().as_ref(),
+                path,
+                &open.vault.absolute_path(path),
+            );
+            open.index.content(path) == there.ok.then_some(there.text)
+        })
+    }
+
     /// Create a new vault directory at `path`, initialize `.brulion/config.json`, open it, and
     /// index its contents.
     pub fn create_vault(&mut self, name: &str, path: &str) -> Result<VaultStatus, RpcError> {

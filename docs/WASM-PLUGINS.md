@@ -508,7 +508,7 @@ The desktop and the Android app make these calls; the browser edition makes none
 * **Reading:** `pages`, `page`, `read`, `blocks`, `search`, `query`, `lines`, `attachments`, `links`, `revision`, `checkExtension`, `data`
 * **Writing (`permissions: [write]`):** `write`, `appendToJournal`, `appendToPage`, `replaceBlock`, `insertBlock`, `removeBlock`, `setTask`, `setProperty`, `setProperties`, `replaceLine`, `insertLine`, `removeLine`
 * **Helpers:** `today`, `now`, `daysBetween`, `addDays`, `addMonths`, `weekday`, `weekStart`, `weekdayName`, `monthName`, `sorted`, `fold`, `lower`, `plain`, `formatNumber`, `parseRecurrence`, `parseWeekdays`, `formatRecurrence`, `toUtc`, `fromUtc`, `lang`, `uiLang`, `log`, `status`, `timer`, `stopTimer`, `notify`, `setting`, `settings`, `setSetting`, `aiModel`
-* **Suspending calls (via `wasmi` resumable host traps):** `ask`, `choose`, `form`, `ai` (`permissions: [ai]`)
+* **Suspending calls (via `wasmi` resumable host traps):** `ask`, `choose`, `form`, `ai` (`permissions: [ai]`). A plugin is in one call at a time: its next command cancels a question that still waits, and the call after a cancelled one gets a fresh instance (what the plugin kept in memory is gone, as after a trap)
 * **App scripting (`permissions: [app]`):** `app.state`, `app.commands`, `app.settings`, `app.get`, `app.set`, `app.navigate`, `app.open`, `app.back`, `app.run`, `app.toast`, `app.theme`, `app.contribute`, `app.remove`, `app.contributions`, `app.inputRule`, `app.inputRules`, `app.tagStyle`, `app.tagStyles`, `app.replaceView`, `app.replacedViews`
 
 ---

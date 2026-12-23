@@ -208,6 +208,15 @@ pub fn run() {
         .manage(local_ai::LocalLlamaRuntime::default())
         .manage(ai::AiStreamRuntime::default())
         .manage(speech::SpeechDictationRuntime::default())
+        .on_page_load(|webview, load| {
+            if webview.label() == tray::MAIN_WINDOW
+                && matches!(load.event(), tauri::webview::PageLoadEvent::Started)
+            {
+                webview
+                    .state::<extensions_vm::ExtensionsVmRuntime>()
+                    .questions_lost();
+            }
+        })
         // Every IPC command waits for `.setup(...)` (`startup::gated_handler`): the notebook is
         // opened on a background thread while the WebView loads. External Code preview windows
         // (`code-preview-*`) are unconditionally rejected before reaching any command handler, and

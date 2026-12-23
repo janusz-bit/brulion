@@ -1195,6 +1195,127 @@ end)"#;
     }
 
     #[test]
+    fn a_tick_is_the_users_though_a_reaction_writes_the_page_before_it_is_told_of() {
+        let hears = "brulion.on('task', function(e)\n\
+                 brulion.appendToPage(HEARD, '- ' .. e.plain .. ': ' .. e.source .. e.by)\n\
+             end)";
+        let writer = format!(
+            "local HEARD = 'Słyszy pisarz'\n{hears}\n\
+             brulion.on('route', function(e)\n\
+                 if e.view == 'calendar' then\n\
+                     brulion.appendToPage('Lista', '- kalendarz')\n\
+                 elseif e.view == 'tasks' then\n\
+                     brulion.appendToPage('Lista', '- raz')\n\
+                     local start = os.clock()\n\
+                     while os.clock() - start < 2 do end\n\
+                     brulion.appendToPage('Lista', '- dwa')\n\
+                 end\n\
+             end)"
+        );
+        let other = format!("local HEARD = 'Słyszy inny'\n{hears}");
+        let stage = Stage::new(
+            &[("Pisarz", "write", &writer), ("Inny", "write", &other)],
+            None,
+        );
+        let feed = with_reactions(&stage, &["Lista"], false);
+        let read = |name: &str| {
+            fs::read_to_string(stage.root.join(format!("{name}.md"))).unwrap_or_default()
+        };
+        let shows = |view: &str| {
+            let route = crate::reactions::WindowRoute {
+                view: view.to_owned(),
+                ..crate::reactions::WindowRoute::default()
+            };
+            feed.window(false, Some(route));
+        };
+        shows("journals");
+        save(&stage, "Lista", "- [ ] kupić żółwia\n- [ ] zażółcić\n");
+        // (The burst with the page itself is over once both know its tasks.)
+        thread::sleep(Duration::from_millis(1500));
+
+        // Ticked, and another view at once: its reaction writes the page first.
+        save(&stage, "Lista", "- [x] kupić żółwia\n- [ ] zażółcić\n");
+        shows("calendar");
+        wait_until("the reaction to the view wrote", || {
+            read("Lista") == "- [x] kupić żółwia\n- [ ] zażółcić\n- kalendarz\n"
+        });
+        let first = "- kupić żółwia: app\n";
+        wait_until("both hear of the first task", || {
+            read("Słyszy pisarz") == first && read("Słyszy inny") == first
+        });
+
+        // Ticked while a slow reaction is between two writes of the page.
+        shows("tasks");
+        wait_until("the slow reaction runs", || {
+            read("Lista").ends_with("- raz\n")
+        });
+        let ticked = "- [x] kupić żółwia\n- [x] zażółcić\n- kalendarz\n- raz\n";
+        save(&stage, "Lista", ticked);
+        wait_until("the slow reaction ended", || {
+            read("Lista") == format!("{ticked}- dwa\n")
+        });
+        let both = format!("{first}- zażółcić: app\n");
+        wait_until("both hear of the second task", || {
+            read("Słyszy pisarz") == both && read("Słyszy inny") == both
+        });
+    }
+
+    #[test]
+    fn an_answer_right_after_restricted_mode_is_switched_on_is_not_used() {
+        let server = ModelServer::start(Reply::Later(completion("Zażółć gęślą jaźń")));
+        let stage = Stage::new(
+            &[(
+                "Streszcza",
+                "ai, write",
+                "brulion.on('save', function(e)\n\
+                     brulion.appendToPage('Streszczenia', '- ' .. brulion.ai('Streść: ' .. e.page))\n\
+                 end)\n\
+                 brulion.command('pytaj', function() return brulion.ai('Żółw?') end)",
+            )],
+            Some(&server),
+        );
+        let feed = with_reactions(&stage, &["Żółw"], false);
+        save(&stage, "Żółw", "- tekst\n");
+        wait_until("the model is asked", || server.asked() == 1);
+        feed.window(true, None);
+        server.release();
+        let console = || {
+            let vm = stage.app.state::<ExtensionsVmRuntime>();
+            let lines = vm.console_lines(Some(0), 100).lines;
+            lines.into_iter().map(|l| l.text).collect::<Vec<_>>()
+        };
+        wait_until("the reaction is ended", || {
+            let says = |line: &String| line.contains("Restricted mode was switched on");
+            console().iter().any(says)
+        });
+        assert!(!stage.root.join("Streszczenia.md").exists());
+        // What the user starts is no reaction.
+        assert_eq!(stage.run("Streszcza", "pytaj").output, "Zażółć gęślą jaźń");
+    }
+
+    #[test]
+    fn a_question_of_a_window_loaded_again_is_asked_no_longer() {
+        let code = "brulion.command('spytaj', function() return brulion.ask('Imię żółwia?') end)";
+        let stage = Stage::new(&[("Pytalski", "", code)], None);
+        stage.app.state::<ExtensionsVmRuntime>().questions_lost();
+        let question = stage.run("Pytalski", "spytaj").question.expect("asks");
+        stage.app.state::<ExtensionsVmRuntime>().questions_lost();
+        let answered = tauri::async_runtime::block_on(ext_vm_answer_question(
+            stage.app.handle().clone(),
+            question.serial,
+            Some(question.is_wasm),
+            None,
+            Some(json!("Zażółć")),
+        ))
+        .unwrap();
+        assert!(!answered.ok);
+        assert_eq!(
+            answered.error.as_deref(),
+            Some("Suspended call could not be resumed.")
+        );
+    }
+
+    #[test]
     fn restricted_mode_ends_a_reaction_that_waits_for_the_model() {
         let server = ModelServer::start(Reply::Later(completion("Zażółć gęślą jaźń")));
         let stage = Stage::new(

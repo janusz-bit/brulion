@@ -2241,6 +2241,11 @@ impl VaultIndex {
         }
     }
 
+    /// Whether the record of [`Self::record_replaced`] is on.
+    pub fn records_replaced(&self) -> bool {
+        self.replaced.is_some()
+    }
+
     /// The notes changed since the last call, each as it was before its first change since then:
     /// `None` when the index did not hold it. Notes loaded with a reserved sequence
     /// ([`Self::update_prepared`]), parsed again for another config or zone, or forgotten by

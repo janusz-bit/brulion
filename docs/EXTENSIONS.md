@@ -1070,13 +1070,15 @@ reading the notebook once instead of one after another.
 
 **Where the change came from** is as the app knows it. What the app's own sync writes says
 `"sync"`; a file another program changed in the very seconds a sync ran says so too. Syncthing is
-another program: `"other"`.
+another program: `"other"`. What you ticked in a page right before an extension wrote it, or while
+it did, stays yours: every hook hears of it, the writer's too.
 
 **When none runs.** Not while the app is locked: what happened meanwhile is told once it is
 unlocked. Not in **Restricted mode** (the Extensions page; on in a new installation), and what
-happened in it is not told later. Not for an extension that is off, or whose code changed since it
-was approved on this device. A hook that waits for the model (`brulion.ai`) when one of these comes
-ends there. Encrypted notes (`.mdenc`) are no change, no task and no save; `"route"` names one by its
+happened in it — the end of a timer too — is not told later; when it is switched on, the hook that
+runs right then still comes to its end, and no other starts. Not for an extension that is off, or
+whose code changed since it was approved on this device. A hook that waits for the model
+(`brulion.ai`) when one of these comes ends there. Encrypted notes (`.mdenc`) are no change, no task and no save; `"route"` names one by its
 file, never by anything in it. `"route"` follows the main window; a note in a window of its own is
 none.
 
@@ -1177,7 +1179,9 @@ Each of them suspends the call: the engine returns the question, the app shows i
 nested event loop. They are refused at load time, inside a coroutine of the script and inside
 library callbacks (`table.sort`'s comparator, `string.gsub`'s function). Any number of calls may
 wait at once (questions, AI answers) while others run; the app shows one question at a time — a
-new one answers the older "cancelled". A view never waits; a hook never asks.
+new one answers the older "cancelled", and so does the main window when it loads again. A WASM
+plugin is in one call at a time: its next command or action does the same to its question. A view
+never waits; a hook never asks.
 
 ```luau
 brulion.command("water", function(ctx)

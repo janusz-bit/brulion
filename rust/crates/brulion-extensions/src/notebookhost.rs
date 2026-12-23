@@ -25,7 +25,7 @@ use std::rc::Rc;
 
 use brulion_dates::{Date, Now, ui_locale_or};
 use brulion_index::query::{QueryOptions, parse_query};
-use brulion_index::{ParsedNote, VaultIndex, run_query};
+use brulion_index::{ParsedNote, ReplacedNote, VaultIndex, run_query};
 use brulion_markdown::types::{Block, BlockKind, LinkKind};
 use brulion_markdown::{
     VaultConfig as DialectConfig, parse_note, set_task_status, status_char, status_from_checkbox,
@@ -59,6 +59,7 @@ use crate::host::{
     TimerSpec, Variant, VariantExt, VariantMap, vtext,
 };
 use crate::pageextension::{is_extension_page, page_tags, read_page_extension};
+use crate::reactions::as_indexed;
 use crate::text::parse_day;
 use crate::typecheck::TypeChecker;
 
@@ -151,6 +152,8 @@ pub type ExtensionFn = Box<dyn FnMut(&str)>;
 pub type AppFn = Box<dyn FnMut(&str, &str, &VariantMap) -> Result<Variant, String>>;
 /// `brulion.aiModel`.
 pub type AiModelFn = Box<dyn FnMut() -> VariantMap>;
+/// What somebody else made of a page: its path, the note as the index held it and as it is.
+pub type OutsideChangeFn = Box<dyn FnMut(&str, Option<ReplacedNote>, Option<ReplacedNote>)>;
 
 /// The notebook as an extension's host.
 pub struct NotebookHost {
@@ -175,6 +178,11 @@ pub struct NotebookHost {
     pub on_status: Option<TextFn>,
     /// Called after every write the host made (the path written).
     pub on_written: Option<TextFn>,
+    /// Called before [`Self::on_written`] when the page held another text than the index right
+    /// before the write: a change of somebody else that the index had yet to follow. Only while
+    /// the index follows the writes ([`Options::update_index`]) and keeps what it replaces
+    /// ([`VaultIndex::record_replaced`]).
+    pub on_outside_change: Option<OutsideChangeFn>,
     /// Called after `brulion.setSetting` stored (or removed) a value (never in a dry run).
     pub on_setting_changed: Option<ExtensionFn>,
     /// `brulion.app`'s operations: the app answers them. Unset: a dry run answers the ones that
@@ -294,6 +302,7 @@ impl NotebookHost {
             on_log: None,
             on_status: None,
             on_written: None,
+            on_outside_change: None,
             on_setting_changed: None,
             on_app: None,
             on_app_changed: None,
@@ -398,22 +407,60 @@ impl NotebookHost {
             }
             return Ok(());
         }
+        let before;
         {
             let mut vault = self.vault.borrow_mut();
+            before = if self.tells_outside_changes() {
+                vault.read_text(path)
+            } else {
+                None
+            };
             if !vault.write_text(path, content, ChangeSource::User) {
                 return Err(vault.error_string().to_string());
             }
         }
-        self.wrote(extension, path, content);
+        self.wrote(extension, path, before.as_deref(), content);
         Ok(())
     }
 
-    fn wrote(&mut self, extension: &str, path: &str, content: &str) {
+    /// The page at `path` was written: it held `before` (`None`: there was no file), and holds
+    /// `content` now.
+    fn wrote(&mut self, extension: &str, path: &str, before: Option<&str>, content: &str) {
         if self.options.update_index {
+            self.follow_outside_change(path, before);
             self.index.borrow_mut().update(path, content);
         }
         if let Some(f) = self.on_written.as_mut() {
             f(extension, path);
+        }
+    }
+
+    fn tells_outside_changes(&self) -> bool {
+        self.options.update_index
+            && self.on_outside_change.is_some()
+            && self.index.borrow().records_replaced()
+    }
+
+    /// What somebody else wrote into the page since the index read it is a step of its own, not a
+    /// part of the extension's write over it.
+    fn follow_outside_change(&mut self, path: &str, before: Option<&str>) {
+        if !self.tells_outside_changes() {
+            return;
+        }
+        let (held, there) = {
+            let mut index = self.index.borrow_mut();
+            let held = as_indexed(&index, path);
+            if held.as_ref().map(|note| &*note.content) == before {
+                return;
+            }
+            match before {
+                Some(text) => index.update(path, text),
+                None => index.remove(path),
+            }
+            (held, as_indexed(&index, path))
+        };
+        if let Some(f) = self.on_outside_change.as_mut() {
+            f(path, held, there);
         }
     }
 
@@ -439,7 +486,7 @@ impl NotebookHost {
             }
         }
         self.writes += 1;
-        self.wrote(extension, path, edited);
+        self.wrote(extension, path, Some(content), edited);
         Ok(true)
     }
 
@@ -1062,6 +1109,14 @@ impl Host for NotebookHost {
             } else {
                 journal.error
             });
+        }
+        if journal.created && self.writes < 0 {
+            let text = match self.current_text(&journal.path) {
+                Some(text) => text,
+                None => return Err(self.vault.borrow().error_string().to_string()),
+            };
+            self.writes += 1;
+            self.wrote(extension, &journal.path, None, &text);
         }
         self.append(extension, &journal.path, markdown)
     }

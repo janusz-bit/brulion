@@ -50,12 +50,12 @@ use brulion_extensions::appapi::{
     Contribution, notebook_setting, notebook_setting_rows, notebook_setting_value,
 };
 use brulion_extensions::builtin::{builtin_extensions, builtin_for};
-use brulion_extensions::events::ChangeBatch;
+use brulion_extensions::events::{ChangeBatch, Origin};
 use brulion_extensions::notebookhost::{ModuleAllowedFn, NotebookHost, Options as HostOptions};
 use brulion_extensions::pageextension::{
     PageExtension, extension_code, extension_id, is_extension_page, read_page_extension,
 };
-use brulion_extensions::reactions::{Hook, Reactions, Turn, page_event};
+use brulion_extensions::reactions::{Hook, Reactions, Step, Turn, page_event};
 use brulion_extensions::viewtree::{
     self, CardPart, ChartKind, CheckState, Control, Line, LineContent, MenuItem, Target, TextSize,
     check_state_name, day_state_name, parse_view, tone_name,
@@ -84,8 +84,8 @@ use crate::extensions_ai::{AiTicket, MODEL_TIME, model_answer, refusal};
 use crate::local_ai::{ModelKind, models_dir_for, resolve_local_model};
 use crate::paths::{AiProviderKind, PersistedAiConfig, normalize_root_str, validate_root};
 use crate::reactions::{
-    News, ReactionFeed, ReactionTimers, TIMERS_KEY, VmReport, WindowRoute, chain_stopped,
-    taken_off, too_many_at_once,
+    News, ReactionFeed, ReactionTimers, RunningTimer, TIMERS_KEY, VmReport, WindowRoute,
+    chain_stopped, taken_off, too_many_at_once,
 };
 use crate::rpc::{RpcError, SHELL_EVENT};
 
@@ -1716,6 +1716,11 @@ const AI_CALL_ENDED: &str = "The request to the AI model ended: the app was lock
                              extension was switched off or changed, or another notebook was \
                              opened.";
 
+/// The same of a reaction, which Restricted Mode ends too.
+const AI_REACTION_ENDED: &str = "The request to the AI model ended: the app was locked, \
+                                 Restricted mode was switched on, the extension was switched \
+                                 off or changed, or another notebook was opened.";
+
 /// The result of a call whose extension is gone while it waited for the model.
 fn call_given_up(origin: &CallOrigin, extension: &str) -> CallDone {
     match origin {
@@ -2058,11 +2063,14 @@ struct VmSession {
     switches_known: bool,
     /// Which reactions are to run, and of what.
     reactions: Reactions,
-    /// The notes extensions wrote that [`Self::reactions`] has yet to hear of: extension, path.
-    written: Rc<RefCell<Vec<(String, String)>>>,
+    /// What happened to the notes while extensions ran that [`Self::reactions`] has yet to hear
+    /// of.
+    steps: Rc<RefCell<Vec<Step>>>,
     /// Of the calls since the last [`Self::settle`].
     timer_calls: TimerCalls,
     timers: ReactionTimers,
+    /// Whether reactions may run ([`ReactionFeed::may_run`]).
+    feed: Arc<ReactionFeed>,
 }
 
 // ---------------------------------------------------------------------------
@@ -2385,7 +2393,7 @@ impl VmSession {
             console_log,
             live_registry,
             ai_model,
-            feed: _,
+            feed,
         } = shared;
         let root_path = validate_root(&notebook.root)?;
         let root_norm = normalize_root_str(&root_path.to_string_lossy());
@@ -2418,7 +2426,7 @@ impl VmSession {
         let vault = Rc::new(RefCell::new(vault_raw));
         let index = Rc::new(RefCell::new(index_raw));
         let capture = Rc::new(RefCell::new(CallCapture::default()));
-        let written = Rc::new(RefCell::new(Vec::new()));
+        let steps = Rc::new(RefCell::new(Vec::new()));
         let timer_calls = TimerCalls::default();
         let timers = ReactionTimers::from_store(
             &vault.borrow().store_ref().get(TIMERS_KEY),
@@ -2459,10 +2467,23 @@ impl VmSession {
         }
         {
             let cap = Rc::clone(&capture);
-            let written = Rc::clone(&written);
+            let steps = Rc::clone(&steps);
             host_raw.on_written = Some(Box::new(move |ext, path| {
                 cap.borrow_mut().push_mutated(path);
-                written.borrow_mut().push((ext.to_owned(), path.to_owned()));
+                steps.borrow_mut().push(Step::Written {
+                    extension: ext.to_owned(),
+                    path: path.to_owned(),
+                });
+            }));
+        }
+        {
+            let steps = Rc::clone(&steps);
+            host_raw.on_outside_change = Some(Box::new(move |path, held, there| {
+                steps.borrow_mut().push(Step::Outside {
+                    path: path.to_owned(),
+                    held,
+                    there,
+                });
             }));
         }
         {
@@ -2646,9 +2667,10 @@ impl VmSession {
             inputs: None,
             switches_known: false,
             reactions: Reactions::default(),
-            written,
+            steps,
             timer_calls,
             timers,
+            feed,
         };
         // Hidden sandboxed environment for the Interactive Luau Console.
         let console_ext = Extension::new(CONSOLE_EXT_ID, "")
@@ -3903,8 +3925,13 @@ impl VmSession {
     }
 
     /// The answer `answer` of the model to the call `ticket` waits with; `None` when that call is
-    /// gone.
+    /// gone, or a reaction's that may not run any more.
     fn answer_model(&mut self, ticket: u64, answer: VariantMap) -> Option<CallStep> {
+        let asked = &self.ai_calls.get(&ticket)?.call.origin;
+        if matches!(asked, CallOrigin::Reaction { .. }) && ticket == 0 {
+            self.give_up_model(ticket);
+            return None;
+        }
         let waiting = self.ai_calls.remove(&ticket)?;
         self.capture.borrow_mut().reset_call();
         let result = self.resume_engine_call(
@@ -3923,8 +3950,24 @@ impl VmSession {
         if let Some(waiting) = self.ai_calls.remove(&ticket) {
             self.cancel_engine_call(waiting.call.is_wasm, waiting.engine_call);
             if matches!(waiting.call.origin, CallOrigin::Reaction { .. }) {
-                self.console_line("error", AI_CALL_ENDED, &waiting.call.extension);
+                self.console_line("error", AI_REACTION_ENDED, &waiting.call.extension);
             }
+        }
+    }
+
+    /// Cancels the questions for the user that the extensions `of` ask: nobody can answer them
+    /// any more.
+    fn cancel_questions(&mut self, of: impl Fn(&str) -> bool) {
+        let mut cancelled = Vec::new();
+        self.suspended_meta.retain(|&question, (extension, _)| {
+            let kept = !of(extension);
+            if !kept {
+                cancelled.push(question);
+            }
+            kept
+        });
+        for (call, is_wasm) in cancelled {
+            self.cancel_engine_call(is_wasm, call);
         }
     }
 
@@ -4197,10 +4240,10 @@ impl VmSession {
     /// and who wrote them (`depth`: how deep in a chain the extensions' writes are), the timers
     /// started, and the functions that react.
     fn settle(&mut self, depth: i64) {
-        let written = self.written.take();
+        let steps = self.steps.take();
         let replaced = self.index.borrow_mut().take_replaced();
         self.reactions
-            .wrote(&written, depth, replaced, &self.index.borrow());
+            .wrote(&steps, depth, replaced, &self.index.borrow());
 
         let mut hooks: Vec<Hook> = self.engine.hooks("").into_iter().map(Hook::luau).collect();
         hooks.extend(self.wasm_engine.hooks("").into_iter().map(Hook::wasm));
@@ -4247,15 +4290,19 @@ impl VmSession {
     /// are called in turn; or a call of the plugin waits — for the user, for the model —, and it
     /// can be in one at a time.
     fn held(&self) -> HashSet<String> {
-        let asking = self.suspended_meta.iter();
-        let asking = asking.filter_map(|((_, is_wasm), (id, _))| is_wasm.then_some(id));
-        self.ai_calls
-            .values()
-            .filter(|w| w.call.is_wasm || matches!(w.call.origin, CallOrigin::Reaction { .. }))
-            .map(|w| &w.call.extension)
-            .chain(asking)
-            .cloned()
-            .collect()
+        let mut held: HashSet<String> = self
+            .suspended_meta
+            .iter()
+            .filter_map(|((_, is_wasm), (id, _))| is_wasm.then(|| id.clone()))
+            .collect();
+        held.extend(self.wasm_engine.waiting_plugins());
+        held.extend(
+            self.ai_calls
+                .values()
+                .filter(|w| matches!(w.call.origin, CallOrigin::Reaction { .. }))
+                .map(|w| w.call.extension.clone()),
+        );
+        held
     }
 
     /// What the app needs to know to have the reactions run at the right time.
@@ -4338,15 +4385,17 @@ impl VmSession {
         enabled_map.extend(switches);
         // (What was switched off, changed or is no longer approved is unloaded here.)
         self.follow_loaded(Some(&enabled_map), changed);
+        let others = news.rest.or(news.untold.then_some(Origin::Other));
         self.reactions
-            .told(&news.named, news.rest, &self.index.borrow());
+            .told(&news.named, others, &self.index.borrow());
 
         if news.opened {
             let today = self.today();
             let arg = VariantMap::from([("date".to_owned(), vtext(today))]);
             self.reactions.raise("open", &arg, None);
         }
-        self.raise_timers(news.opened_ms);
+        let ended = self.take_ended_timers();
+        self.raise_timers(ended, news.opened_ms);
         if let Some((day, previous)) = news.day {
             let arg = VariantMap::from([
                 ("date".to_owned(), vtext(day.to_string())),
@@ -4388,8 +4437,8 @@ impl VmSession {
             .to_string()
     }
 
-    /// The ends of timers: `late` when it was over before the notebook was opened.
-    fn raise_timers(&mut self, opened_ms: i64) {
+    /// The timers that are over, each with its extension.
+    fn take_ended_timers(&mut self) -> Vec<(String, RunningTimer)> {
         let now = jiff::Timestamp::now().as_millisecond();
         let hooks = self.reactions.hooks().to_vec();
         let ended = self.timers.take_ended(now, |id| {
@@ -4397,10 +4446,14 @@ impl VmSession {
                 .iter()
                 .any(|h| h.extension == id && h.event == "timer")
         });
-        if ended.is_empty() {
-            return;
+        if !ended.is_empty() {
+            self.keep_timers();
         }
-        self.keep_timers();
+        ended
+    }
+
+    /// The ends of timers: `late` when it was over before the notebook was opened.
+    fn raise_timers(&mut self, ended: Vec<(String, RunningTimer)>, opened_ms: i64) {
         for (extension, timer) in ended {
             let arg = VariantMap::from([
                 ("label".to_owned(), vtext(&timer.spec.label)),
@@ -4957,6 +5010,7 @@ impl VmSession {
             Vec::new()
         };
 
+        // (The window shows one question at a time: this one takes an older one's place.)
         self.suspended_meta
             .insert((result.call, is_wasm), (ext_id.to_owned(), call.ai_rounds));
 
@@ -5480,6 +5534,8 @@ enum WorkerCommand {
     },
     /// Nobody waits for the call `ticket` any longer.
     GiveUpModel { ticket: u64 },
+    /// Nobody can answer the questions extensions ask any longer.
+    CancelQuestions,
     /// Runs the reactions to `news` in the session of `notebook`; without one there is nothing
     /// that could react.
     React {
@@ -5800,6 +5856,8 @@ fn vm_worker_loop(rx: mpsc::Receiver<WorkerCommand>, shared: SharedVmState) {
                     open.give_up_model(ticket);
                 }
             }
+            WorkerCommand::CancelQuestions => {
+            }
             WorkerCommand::React {
                 notebook,
                 switches,
@@ -5948,6 +6006,17 @@ impl ExtensionsVmRuntime {
             .ai_model
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = model;
+    }
+
+    /// The page that shows the questions of extensions was loaded again: those it showed are
+    /// gone from the screen, and with them whoever could answer.
+    pub fn questions_lost(&self) {
+        // (Without a worker nothing asks.)
+        if let Some(worker) = &*self.sender.lock().unwrap_or_else(|e| e.into_inner())
+            && worker.send(WorkerCommand::CancelQuestions).is_err()
+        {
+            log::warn!("extensions: the VM's thread has ended");
+        }
     }
 
     fn send(&self, cmd: WorkerCommand) -> Result<(), String> {
@@ -6762,7 +6831,6 @@ pub async fn ext_vm_exercises_search<R: Runtime>(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use brulion_extensions::events::Origin;
     use serde_json::json;
     use tempfile::tempdir;
 
@@ -8550,6 +8618,7 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
             let root = dir.path().to_string_lossy().into_owned();
             let mut session = VmSession::open_with(&root, "pl", on).expect("open VM session");
             session.switches_known = true;
+            session.feed.window(false, None);
             session.settle(1);
             Self {
                 session,
@@ -8928,6 +8997,120 @@ brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia"
             Some(&json!("żółw")),
         );
         assert!(notebook.session.held().is_empty());
+    }
+
+    #[test]
+    fn a_plugin_whose_question_was_lost_reacts_again() {
+        let dir = tempdir().expect("temp vault");
+        fs::create_dir_all(dir.path().join("Plugins")).expect("the folder");
+        fs::write(dir.path().join("Plugins/Hello.md"), hello_wasm_note()).expect("the note");
+        approve(dir.path(), "Plugins/Hello.md");
+        let asker = "---\ntags: [extension]\n---\n\n```luau\n\
+                     brulion.command('spytaj', function() return brulion.ask('Imię żółwia?') end)\n\
+                     ```\n";
+        fs::write(dir.path().join("Pytalski.md"), asker).expect("the page");
+        approve(dir.path(), "Pytalski.md");
+        let on = switches(&[(WASM_ID, true), ("page:Pytalski.md", true)]);
+        let mut notebook = Notebook::opened(dir, on);
+        let session = &mut notebook.session;
+        let ask = |session: &mut VmSession| {
+            let asked = session.run_command(WASM_ID, "ask-note", None);
+            asked.question.expect("a question").serial
+        };
+        let answer = |session: &mut VmSession, question: i64, is_wasm: bool| {
+            session.answer_suspended_question(question, is_wasm, false, Some(&json!("żółw")))
+        };
+
+        // Its next command takes the place of the question nobody answered.
+        let lost = ask(session);
+        let next = session.run_command(WASM_ID, "hello", None);
+        assert!(next.ok, "{:?}", next.error);
+        assert!(session.held().is_empty());
+        assert!(!answer(session, lost, true).ok, "it is asked no longer");
+        ask(session);
+        let second = ask(session);
+        assert!(answer(session, second, true).ok);
+        assert!(session.held().is_empty());
+
+        // So does the question of another extension: the window shows one at a time.
+        ask(session);
+        let asked = session.run_command("page:Pytalski.md", "spytaj", None);
+        assert!(session.held().is_empty());
+        let question = asked.question.expect("a question").serial;
+        assert_eq!(answer(session, question, false).output, "żółw");
+
+        // The window that showed it was loaded again.
+        ask(session);
+        session.cancel_questions(|_| true);
+        assert!(session.held().is_empty());
+        assert!(session.run_command(WASM_ID, "hello", None).ok);
+    }
+
+    #[test]
+    fn restricted_mode_ends_a_round_after_the_reaction_that_runs() {
+        let mut notebook = Notebook::new(&[(
+            "Dziennikarz",
+            "write",
+            "brulion.on('save', function(e)\n\
+                 brulion.appendToPage('Zapisane', '- ' .. e.page)\n\
+                 brulion.log('zapisane')\n\
+             end)",
+        )]);
+        let feed = Arc::clone(&notebook.session.feed);
+        let console = Arc::clone(&notebook.session.console_log);
+        let written = notebook.dir.path().join("Zapisane.md");
+        let (holds, held) = mpsc::channel();
+        // The first reaction waits for the console until the user has switched.
+        let user = thread::spawn(move || {
+            let _console = console.lock().unwrap();
+            holds.send(()).expect("the test goes on");
+            let started = Instant::now();
+            while !written.exists() {
+                assert!(started.elapsed() < Duration::from_secs(20), "nothing ran");
+                thread::sleep(Duration::from_millis(1));
+            }
+            feed.window(true, None);
+        });
+        held.recv().expect("the console is held");
+        notebook.react(News {
+            saved: (1..=8).map(|n| format!("Żółw {n}.md")).collect(),
+            ..News::default()
+        });
+        user.join().expect("the user");
+        assert_eq!(notebook.text("Zapisane.md"), "- Żółw 1\n");
+    }
+
+    #[test]
+    fn a_timer_that_ends_in_restricted_mode_is_told_of_never() {
+        let mut notebook = Notebook::new(&[("Minutnik", "", LISTENER)]);
+        let run_out = |notebook: &mut Notebook| {
+            let id = "page:Minutnik.md";
+            let started = notebook.session.run_command(id, "start", None);
+            assert!(started.ok, "{:?}", started.error);
+            notebook.session.settle(1);
+            let end = notebook.session.report().timer_ms.expect("a timer runs");
+            while jiff::Timestamp::now().as_millisecond() <= end {
+                thread::sleep(Duration::from_millis(20));
+            }
+        };
+        run_out(&mut notebook);
+        notebook.react(News {
+            drop_waiting: true,
+            ..News::default()
+        });
+        assert_eq!(notebook.session.report().timer_ms, None);
+        notebook.react(News::default());
+        assert_eq!(notebook.heard(), Vec::<String>::new());
+        // (Nor after a restart: it is kept no longer.)
+        let kept = notebook.session.vault.borrow().store_ref().get(TIMERS_KEY);
+        assert!(kept.as_object().is_none(), "{kept:?}");
+
+        run_out(&mut notebook);
+        notebook.react(News::default());
+        assert_eq!(
+            notebook.heard(),
+            ["timer: label=Sesja żółwia; late=false; seconds=1"]
+        );
     }
 
     #[test]

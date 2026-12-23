@@ -260,6 +260,17 @@ fn end_to_end_command_view_action_macro_suspend_and_hostile() {
         "journal: {journal_text}"
     );
 
+    // A question given up leaves the plugin to be called as before.
+    let give_ups: [&dyn Fn(i64); 2] = [&|call| engine.cancel_call(call), &|_| engine.cancel()];
+    for give_up in give_ups {
+        let asked = engine.run_command("example-hello", "ask-note", &VariantMap::new());
+        assert_eq!(asked.status, Status::Suspended);
+        give_up(asked.call);
+        assert!(!engine.is_waiting());
+        let next = engine.run_command("example-hello", "hello", &VariantMap::new());
+        assert!(next.ok(), "{next:?}");
+    }
+
     // 5. Hostile infinite loop stopped cleanly by fuel limit (`Status::Timeout`),
     //    and subsequent calls on the same plugin automatically recover without RefCell poison!
     engine.set_limits(WasmLimits {

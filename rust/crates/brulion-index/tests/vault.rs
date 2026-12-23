@@ -1119,8 +1119,10 @@ fn a_changed_note_is_recorded_as_it_was_before_its_first_change() {
     index.update("Żółw.md", "- [ ] nakarmić żółwia\n");
     index.update("Łąka.md", "kwiaty\n");
     assert!(index.take_replaced().is_empty(), "nothing is kept unasked");
+    assert!(!index.records_replaced());
 
     index.record_replaced(true);
+    assert!(index.records_replaced());
     index.update("Żółw.md", "- [ ] nakarmić żółwia\n"); // the same text: no change
     assert!(index.take_replaced().is_empty());
 
