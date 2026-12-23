@@ -21,7 +21,7 @@ import {
 } from 'react';
 import { Badge, BrulionIcon, Button, Kbd, Menu, Spinner, type MenuItemEntry } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import type { BookmarkItemDto, TreeFolder, TreePageRef } from '@/rpc';
+import { diagLogEvent, normalizeRpcError, type BookmarkItemDto, type TreeFolder, type TreePageRef } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { requestPageTitleFocus } from '@/views/PageView';
 import {
@@ -418,7 +418,9 @@ export function PageTree() {
           onClick={(event) => {
             if (item.kind === 'search' && item.query) {
               void navigate({ destination: 'search' });
-              void runSearch(item.query);
+              void runSearch(item.query).catch((err) => {
+                void diagLogEvent('search', 'warning', `search.query failed: ${normalizeRpcError(err).message}`);
+              });
             } else if (item.path) {
               handlePageRowClick(event, item.path);
             }

@@ -7576,6 +7576,8 @@ pub struct TagsBlocksParams {
     pub tag: String,
     #[serde(default)]
     pub limit: Option<usize>,
+    #[serde(default)]
+    pub offset: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -7595,6 +7597,8 @@ pub struct TagBlockPreviewDto {
 #[serde(rename_all = "camelCase")]
 pub struct TagsBlocksResult {
     pub items: Vec<TagBlockPreviewDto>,
+    #[serde(default)]
+    pub total: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

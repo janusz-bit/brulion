@@ -603,6 +603,24 @@ describe('sentences with several counts are built from fragments', () => {
         occurrences: translatePlural('pl', 'tagsRenameOccurrences', 12),
       }),
     ).toBe('Zmieni tag — 3 notatki, 12 wystąpień');
+    expect([1, 2, 5, 12, 22, 164].map((n) => translatePlural('pl', 'tagsBlocksShown', n, { shown: Math.min(60, n) }))).toEqual([
+      'Pokazano 1 z 1 bloku',
+      'Pokazano 2 z 2 bloków',
+      'Pokazano 5 z 5 bloków',
+      'Pokazano 12 z 12 bloków',
+      'Pokazano 22 z 22 bloków',
+      'Pokazano 60 z 164 bloków',
+    ]);
+    expect(translatePlural('en', 'tagsBlocksShown', 1, { shown: 1 })).toBe('Showing 1 of 1 block');
+    expect(translatePlural('en', 'tagsBlocksShown', 164, { shown: 60 })).toBe(
+      'Showing 60 of 164 blocks',
+    );
+    expect(translatePlural('de', 'tagsBlocksShown', 1, { shown: 1 })).toBe(
+      '1 von 1 Block angezeigt',
+    );
+    expect(translatePlural('de', 'tagsBlocksShown', 164, { shown: 60 })).toBe(
+      '60 von 164 Blöcken angezeigt',
+    );
     expect(
       translate('pl', 'statsBreakdownTooltip', {
         prose: translatePlural('pl', 'countWords', 22),

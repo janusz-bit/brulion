@@ -704,4 +704,75 @@ describe('CalendarView Day/Week views, Event & Add dialogs, and Multi-Account Ca
       );
     });
   });
+
+  it('moves the day panel to a day of the shown month when shifting months instead of showing an unloaded day as empty', async () => {
+    const base = createCalendarTransport({ platform: 'web', todayOverride: '2026-12-22' });
+    const transport: RpcTransport = {
+      kind: base.kind,
+      subscribe: (listener) => base.subscribe(listener),
+      async call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
+        const res = await base.call(method, params);
+        if (method === 'calendar.range') {
+          const p = params as RpcParams<'calendar.range'>;
+          const allItems = [
+            {
+              id: 'dec-item',
+              date: '2026-12-22',
+              kind: 'task' as const,
+              title: 'Zadanie z grudnia — żółw',
+              pageId: 'page-dec',
+            },
+            {
+              id: 'jan-item',
+              date: '2027-01-01',
+              kind: 'task' as const,
+              title: 'Nowy Rok — łąka',
+              pageId: 'page-jan',
+            },
+          ].filter((it) => it.date >= p.start && it.date <= p.end);
+          return {
+            ...(res as RpcResult<'calendar.range'>),
+            today: '2026-12-22',
+            items: allItems,
+          } as RpcResult<M>;
+        }
+        return res;
+      },
+    };
+
+    const client = new BrulionClient(transport);
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+
+    fireEvent.click(
+      within(screen.getByTestId('desktop-rail')).getByRole('button', { name: 'Kalendarz' }),
+    );
+    const view = await screen.findByTestId('calendar-view');
+    const panel = within(view).getByTestId('calendar-day-panel');
+
+    await waitFor(() => {
+      expect(within(panel).getByText('2026-12-22')).toBeInTheDocument();
+      expect(within(panel).getByText('Zadanie z grudnia — żółw')).toBeInTheDocument();
+    });
+
+    // Next month (January 2027): selects 2027-01-01 and displays its loaded entry.
+    fireEvent.click(within(view).getByTestId('calendar-next'));
+    await waitFor(() => {
+      expect(within(panel).getByText('2027-01-01')).toBeInTheDocument();
+      expect(within(panel).getByText('Nowy Rok — łąka')).toBeInTheDocument();
+    });
+
+    // Previous month (back to December 2026, today's month): selects today (2026-12-22).
+    fireEvent.click(within(view).getByTestId('calendar-prev'));
+    await waitFor(() => {
+      expect(within(panel).getByText('2026-12-22')).toBeInTheDocument();
+      expect(within(panel).getByText('Zadanie z grudnia — żółw')).toBeInTheDocument();
+    });
+
+    // Previous month (November 2026): selects 2026-11-01, never keeping unloaded 2026-12-22.
+    fireEvent.click(within(view).getByTestId('calendar-prev'));
+    await waitFor(() => {
+      expect(within(panel).getByText('2026-11-01')).toBeInTheDocument();
+    });
+  });
 });

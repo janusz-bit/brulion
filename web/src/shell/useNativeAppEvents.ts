@@ -1,9 +1,11 @@
 import { useEffect, useRef } from 'react';
 import {
   desktopTakePendingDeepLinks,
+  diagLogEvent,
   ipcTakePendingActions,
   isDesktopTauri,
   isTauriRuntime,
+  normalizeRpcError,
   subscribeDeepLink,
   subscribeIpcAction,
   subscribeIpcUiRequest,
@@ -233,7 +235,11 @@ function handleIpcAction(payload: IpcActionPayload): void {
           ...(t?.viewId ? { viewId: t.viewId } : {}),
         });
         if (dest === 'search' && query) {
-          void navPromise.then(() => useAppStore.getState().runSearch(query));
+          void navPromise.then(() =>
+            useAppStore.getState().runSearch(query).catch((err) => {
+              void diagLogEvent('search', 'warning', `search.query failed: ${normalizeRpcError(err).message}`);
+            }),
+          );
         } else {
           void navPromise;
         }
@@ -242,6 +248,7 @@ function handleIpcAction(payload: IpcActionPayload): void {
   } else if (payload.action === 'open') {
     const pageId = payload.id || payload.path || payload.target?.pageId;
     if (pageId) {
+      const targetDest = payload.target?.destination;
       const line =
         typeof payload.target?.line === 'number' && Number.isFinite(payload.target.line)
           ? payload.target.line
@@ -252,7 +259,16 @@ function handleIpcAction(payload: IpcActionPayload): void {
         (typeof payload.target?.heading === 'string' && payload.target.heading.trim()) ||
         (typeof payload.params?.heading === 'string' && payload.params.heading.trim()) ||
         undefined;
-      if (payload.side) {
+      if (targetDest === 'pdf') {
+        const pageMatch = heading ? /^page=(\d+)$/i.exec(heading) : null;
+        const filePath =
+          pageMatch && !pageId.includes('#page=') ? `${pageId}#page=${pageMatch[1]}` : pageId;
+        void store.navigate({ destination: 'pdf', filePath });
+      } else if (targetDest === 'drawing') {
+        store.openDrawingBoard({ path: pageId, insertIntoPageId: null });
+      } else if (targetDest === 'attachments') {
+        void store.navigate({ destination: 'attachments', filePath: pageId });
+      } else if (payload.side) {
         void store.openInSplitPane(pageId);
       } else if (payload.target?.blockId) {
         void store.navigate({
