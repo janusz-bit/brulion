@@ -2,6 +2,7 @@
 //! Matches `brulion-app-shell/src/workspace_tools.rs` and `conflict_host.rs`.
 
 use brulion_comments::{Comment, parse_comment, serialize_comment};
+use brulion_markdown::{join_versions, merge_note_versions, parse_frontmatter};
 use brulion_qtjson::{Object, Value, parse as parse_qt_json};
 use brulion_sync::conflicts::parse_brulion_conflict;
 use brulion_sync::diff::{DIFF_BUDGET, diff_comm};
@@ -9,7 +10,9 @@ use brulion_sync::merge::{MergeHunk, merge_json3, merge3};
 use brulion_sync::syncengine::is_sync_text_path;
 use brulion_tr::tr;
 use brulion_util::paths;
-use brulion_vault::config::{COMMENTS_FOLDER, VAULT_CONFIG_PATH, is_comment_path};
+use brulion_vault::config::{
+    COMMENTS_FOLDER, VAULT_CONFIG_PATH, is_chat_data_file, is_comment_path,
+};
 use brulion_vault::{ChangeSource, FileStat, Vault};
 
 use crate::commands::common::int;
@@ -202,19 +205,30 @@ fn conflict_kind(desc: &ConflictDescriptor) -> &'static str {
     }
 }
 
-fn merge_both_versions(local_text: &str, remote_text: &str) -> String {
-    if local_text.is_empty() {
-        return remote_text.to_owned();
-    }
-    if remote_text.is_empty() {
-        return local_text.to_owned();
-    }
-    let sep = if local_text.ends_with('\n') {
-        "\n"
+/// A file two versions of which are never put together as text, line by line or one after the
+/// other: a drawing, a canvas, an agents' thread (the app's Sync center merges those by what is
+/// in them).
+fn is_one_document(path: &str, local: &str, remote: &str) -> bool {
+    let name = path.to_ascii_lowercase();
+    [".svg", ".canvas", ".excalidraw", ".excalidraw.md"]
+        .iter()
+        .any(|ext| name.ends_with(ext))
+        || is_chat_data_file(path)
+        || [local, remote].iter().any(|text| {
+            parse_frontmatter(text)
+                .data
+                .contains_key("excalidraw-plugin")
+        })
+}
+
+/// Both texts of a file in one, when no 3-way merge gave one: a note under one frontmatter with
+/// the properties of both, any other text one after the other.
+fn keep_both(path: &str, local: &str, remote: &str) -> String {
+    if paths::is_markdown(path) {
+        merge_note_versions(local, remote)
     } else {
-        "\n\n"
-    };
-    format!("{local_text}{sep}---\n\n{remote_text}")
+        join_versions(local, remote)
+    }
 }
 
 fn merge_comment_field(base: Option<&str>, local: &str, remote: &str) -> String {
@@ -261,7 +275,7 @@ fn merge_comment_body(base: Option<&str>, local: &str, remote: &str) -> String {
             return merged.text;
         }
     }
-    merge_both_versions(
+    join_versions(
         local.trim_end_matches(['\r', '\n']),
         remote.trim_end_matches(['\r', '\n']),
     )
@@ -330,7 +344,7 @@ fn merge_comment_versions(
         }
         (Some(mut lc), None) => {
             if !remote.trim().is_empty() && remote.trim() != lc.text.trim() {
-                lc.text = merge_both_versions(
+                lc.text = join_versions(
                     lc.text.trim_end_matches(['\r', '\n']),
                     remote.trim_end_matches(['\r', '\n']),
                 );
@@ -339,14 +353,14 @@ fn merge_comment_versions(
         }
         (None, Some(mut rc)) => {
             if !local.trim().is_empty() && local.trim() != rc.text.trim() {
-                rc.text = merge_both_versions(
+                rc.text = join_versions(
                     local.trim_end_matches(['\r', '\n']),
                     rc.text.trim_end_matches(['\r', '\n']),
                 );
             }
             serialize_comment(&rc, remote)
         }
-        (None, None) => merge_both_versions(local, remote),
+        (None, None) => join_versions(local, remote),
     }
 }
 
@@ -594,6 +608,34 @@ pub(super) fn conflict_resolve(call: &mut Call<'_>) -> CommandResult {
     }
 
     // Textual conflict (Markdown note, shared comment, or .brulion/config.json).
+    // A version that is not UTF-8 reads with U+FFFD in place of its letters: it is never written
+    // back like that — taken over byte for byte (`--choice remote`) or not joined with the other.
+    let (local_foreign, remote_foreign) = {
+        let Some(nb) = call.nb() else {
+            return call.failed();
+        };
+        let vault = nb.vault();
+        let mut foreign = |path: &str| {
+            vault
+                .read_binary(path)
+                .filter(|bytes| std::str::from_utf8(bytes).is_err())
+        };
+        (
+            foreign(&desc.original_path).is_some(),
+            foreign(&desc.conflict_path),
+        )
+    };
+    if choice == "both" && (local_foreign || remote_foreign.is_some()) {
+        return call.fail(
+            EXIT_CONFLICT,
+            "not_utf8",
+            &tr!(
+                "brulion::cli",
+                "One of the two versions is not UTF-8 text and cannot be joined with the other: choose --choice local or --choice remote"
+            ),
+            Object::new(),
+        );
+    }
     let (local_text, remote_text, base) = {
         let Some(nb) = call.nb() else {
             return call.failed();
@@ -655,15 +697,26 @@ pub(super) fn conflict_resolve(call: &mut Call<'_>) -> CommandResult {
             _ => {
                 if local_text == remote_text {
                     None
-                } else if let Some(ref base_str) = base {
-                    let m = merge3(base_str, &local_text, &remote_text);
-                    if m.clean {
-                        Some(m.text)
-                    } else {
-                        Some(merge_both_versions(&local_text, &remote_text))
-                    }
+                } else if is_one_document(&desc.original_path, &local_text, &remote_text) {
+                    return call.fail(
+                        EXIT_CONFLICT,
+                        "cannot_merge_auto",
+                        &tr!(
+                            "brulion::cli",
+                            "Two versions of %1 cannot stand in one file: choose local or remote, or merge them in the app's Sync center",
+                            desc.original_path
+                        ),
+                        Object::new(),
+                    );
                 } else {
-                    Some(merge_both_versions(&local_text, &remote_text))
+                    let clean = base
+                        .as_deref()
+                        .map(|b| merge3(b, &local_text, &remote_text))
+                        .filter(|m| m.clean);
+                    Some(clean.map_or_else(
+                        || keep_both(&desc.original_path, &local_text, &remote_text),
+                        |m| m.text,
+                    ))
                 }
             }
         },
@@ -678,7 +731,8 @@ pub(super) fn conflict_resolve(call: &mut Call<'_>) -> CommandResult {
     };
 
     let after_text = target_text.as_deref().unwrap_or(&local_text);
-    let changed = after_text != local_text;
+    let raw = remote_foreign.filter(|_| choice == "remote");
+    let changed = raw.is_some() || after_text != local_text;
     let diff = unified_diff(&local_text, after_text, &desc.original_path, "");
 
     if dry {
@@ -709,8 +763,9 @@ pub(super) fn conflict_resolve(call: &mut Call<'_>) -> CommandResult {
     };
     let vault = nb.vault();
     if changed
-        && !write_unthrottled(vault, |v| {
-            v.write_text(&desc.original_path, after_text, ChangeSource::User)
+        && !write_unthrottled(vault, |v| match &raw {
+            Some(bytes) => v.write_binary(&desc.original_path, bytes, ChangeSource::User),
+            None => v.write_text(&desc.original_path, after_text, ChangeSource::User),
         })
     {
         return call.fail(
@@ -766,11 +821,29 @@ mod tests {
     }
 
     #[test]
-    fn merge_both_versions_inserts_clean_separator() {
+    fn keep_both_joins_texts_and_a_drawing_a_canvas_or_a_thread_is_one_document() {
+        let remote = "---\na: 1\n---\nZdalna\n";
         assert_eq!(
-            merge_both_versions("Lokalna\n", "Zdalna\n"),
-            "Lokalna\n\n---\n\nZdalna\n"
+            keep_both("Żółw.md", "Lokalna\n", remote),
+            "---\na: 1\n---\nLokalna\n\n---\n\nZdalna\n"
         );
-        assert_eq!(merge_both_versions("", "Zdalna\n"), "Zdalna\n");
+        assert_eq!(
+            keep_both("lista.txt", "Lokalna\n", remote),
+            "Lokalna\n\n---\n\n---\na: 1\n---\nZdalna\n",
+            "a text file has no frontmatter"
+        );
+        assert!(!is_one_document("Żółw.md", "Lokalna\n", remote));
+        assert!(!is_one_document("lista.txt", "Lokalna\n", remote));
+        for path in [
+            "Tablica.canvas",
+            "Szkic.SVG",
+            "Szkic.excalidraw.md",
+            ".brulion/chats/t1.json",
+        ] {
+            assert!(is_one_document(path, "{}", "{ }"), "{path}");
+        }
+        let drawing = "---\nexcalidraw-plugin: parsed\n---\n";
+        assert!(is_one_document("Szkic.md", drawing, "tekst\n"));
+        assert!(is_one_document("Szkic.md", "tekst\n", drawing));
     }
 }

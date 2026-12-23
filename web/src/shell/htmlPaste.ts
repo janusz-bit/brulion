@@ -35,6 +35,61 @@ export function readHtmlPaste(data: DataTransfer | null | undefined): HtmlPaste 
   return { html, text };
 }
 
+/**
+ * The plain text of a paste that the editor's block rules place (`pasteMarkdown`), or null when
+ * the browser's own paste does it. The paste carries no `text/html` — the clipboard of a
+ * terminal, a code editor, Source mode — or the paste is a plain one (Ctrl/Cmd+Shift+V: the HTML
+ * is ignored, `plain`); has no image files; and `needsBlockPaste` holds for its text: it has
+ * several lines, or starts like a list item, heading, quote, fence or table. One line of
+ * ordinary text goes in as a paste always did.
+ *
+ * Plain text is not turned into formatting (`**a**` stays as typed). Block structure is the
+ * editor's, though: a list pasted as it stands into a list item would be written as `- - a`, and
+ * read back as another list.
+ */
+export function readPlainBlockPaste(
+  data: DataTransfer | null | undefined,
+  plain: boolean,
+): string | null {
+  const text = plainPasteText(data, plain);
+  return text === null ? null : plainBlockMarkdown(text);
+}
+
+/**
+ * The plain text of a paste that is the paste of plain text — no image files, and no
+ * `text/html` unless it is a plain paste (`plain`) — with its line breaks as `\n`; null for none
+ * or blanks only.
+ */
+function plainPasteText(data: DataTransfer | null | undefined, plain: boolean): string | null {
+  if (!data || typeof data.getData !== 'function') return null;
+  if (extractImageFilesFromDataTransfer(data).length > 0) return null;
+  if (!plain && data.getData('text/html').trim().length > 0) return null;
+  const text = data.getData('text/plain').replace(/\r\n?/g, '\n');
+  return text.trim().length === 0 ? null : text;
+}
+
+/**
+ * Whether the editor's block rules place `text` (the clipboard's plain text, line breaks as `\n`):
+ * it needs them (`needsBlockPaste`) and is no larger than the shell converts. Null when the
+ * browser's own paste does it.
+ */
+export function plainBlockMarkdown(text: string): string | null {
+  if (text.trim().length === 0 || text.length > MAX_PASTE_HTML_BYTES) return null;
+  return needsBlockPaste(text) ? text : null;
+}
+
+/**
+ * A plain-text paste that needs the block rules but is more than the shell converts: the
+ * browser's own paste takes it, and the person is told (`pasteHtmlTooLarge`).
+ */
+export function isTooLargePlainBlockPaste(
+  data: DataTransfer | null | undefined,
+  plain: boolean,
+): boolean {
+  const text = plainPasteText(data, plain);
+  return text !== null && text.length > MAX_PASTE_HTML_BYTES && needsBlockPaste(text);
+}
+
 interface KeyLike {
   key: string;
   code?: string;

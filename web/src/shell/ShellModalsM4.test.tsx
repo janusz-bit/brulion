@@ -136,6 +136,7 @@ describe('Phase 9 M4 Shell Modals & Overlays', () => {
       expect(journalCheckbox).not.toBeChecked();
 
       fireEvent.click(within(modal).getByTestId('replace-apply-btn'));
+      fireEvent.click(await screen.findByTestId('replace-confirm-btn'));
 
       await waitFor(() => {
         expect(screen.getByText(/Zamieniono \d+ wystąpienia na \d+ stronach/)).toBeInTheDocument();

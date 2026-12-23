@@ -22,6 +22,7 @@ use brulion_app_io::host::WorkspaceHost;
 use brulion_canvas::{is_canvas_path, read_canvas};
 use brulion_drawing::drawingfile::{looks_like_drawing_file, read_drawing_file};
 use brulion_index::VaultIndex;
+use brulion_markdown::{join_versions, merge_note_versions};
 use brulion_qtjson::{Value as QtJsonValue, parse as parse_qt_json};
 use brulion_sync::merge::merge_json3;
 use brulion_sync::syncengine::is_sync_text_path;
@@ -42,6 +43,14 @@ pub(crate) struct ConflictCopy {
     pub original: String,
     pub copy: String,
     pub time: String,
+}
+
+/// The files of a text conflict that are not valid UTF-8 (Windows-1250, …).
+#[derive(Debug, Default)]
+struct ForeignText {
+    original: bool,
+    /// The copy's bytes, when it is one.
+    copy: Option<Vec<u8>>,
 }
 
 /// The vault lent to one resolver run, shared by its workspace and sync seams.
@@ -89,6 +98,21 @@ impl<'v> VaultConflicts<'v> {
             ConflictKind::Text
         } else {
             ConflictKind::Binary
+        }
+    }
+
+    /// Which of the two files, read as text, is not valid UTF-8.
+    fn foreign_text(&self, kind: ConflictKind) -> ForeignText {
+        if !matches!(kind, ConflictKind::Text | ConflictKind::Canvas) {
+            return ForeignText::default();
+        }
+        let bytes_of = |path: &str| {
+            let bytes = self.vault.borrow_mut().read_binary(path);
+            bytes.filter(|b| std::str::from_utf8(b).is_err())
+        };
+        ForeignText {
+            original: bytes_of(&self.conflict.original).is_some(),
+            copy: bytes_of(&self.conflict.copy),
         }
     }
 
@@ -327,10 +351,23 @@ pub(crate) fn resolve(
         )));
     }
     let _ = r.take_events();
+    // The resolver holds texts, decoded with U+FFFD where a file is not UTF-8: such a file is
+    // taken over as the bytes it is, and never written back joined with another one.
+    let foreign = host.foreign_text(r.kind());
 
     let ok = match choice {
         ConflictResolutionChoice::Local => r.keep_mine(&ws, &mut sync),
-        ConflictResolutionChoice::Remote => r.keep_copy(&mut ws, &mut sync),
+        ConflictResolutionChoice::Remote => match foreign.copy {
+            Some(bytes) => {
+                sync.resolve_conflict_bytes(&conflict.original, &conflict.copy, &bytes, true)
+            }
+            None => r.keep_copy(&mut ws, &mut sync),
+        },
+        ConflictResolutionChoice::Both if foreign.original || foreign.copy.is_some() => {
+            return Err(RpcError::invalid_params(
+                "one of the two files is not UTF-8 text and cannot be joined with the other; keep one version",
+            ));
+        }
         ConflictResolutionChoice::Both => keep_both(&mut r, &ws, &mut sync)?,
         ConflictResolutionChoice::Merged => {
             let Some(text) = merged_content else {
@@ -387,7 +424,7 @@ pub(crate) fn resolve(
 /// "Keep both": the resolver's merge of both versions — drawings by element, canvases by node,
 /// the notebook's settings by key and agents' threads by message ([`AppJson::merge_both`]),
 /// other text 3-way over the `History` base, or, with no clean merge, both texts one after the
-/// other.
+/// other — a note's under one frontmatter with the properties of both ([`merge_note_versions`]).
 fn keep_both(
     r: &mut ConflictResolver,
     ws: &Workspace<'_, '_>,
@@ -423,10 +460,13 @@ fn keep_both(
             ));
         }
         ConflictKind::Text => {
+            let original = r.conflict().map_or("", |c| c.original.as_str());
             let merged = if r.has_base() && r.clean() {
                 r.merged().to_owned()
+            } else if paths::is_markdown(original) {
+                merge_note_versions(r.ours(), r.theirs())
             } else {
-                crate::workspace_tools::merge_both_versions(r.ours(), r.theirs())
+                join_versions(r.ours(), r.theirs())
             };
             r.apply_merged(&merged, ws, sync)
         }

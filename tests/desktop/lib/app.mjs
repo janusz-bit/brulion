@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
-import { Control } from './control.mjs';
+import { Control, ControlError } from './control.mjs';
 import { assertJsErrorsShape, formatJsErrors, freshJsErrors } from './js-errors.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '../../..');
@@ -329,14 +329,22 @@ export class App {
     return this.control.call('key', { sequence, count });
   }
 
-  /** Waits for a condition of `waitFor` (`{ text | objectName | route | idle, gone }`). */
-  /** Waits for `condition`; an error names it, with `what` before it if given. */
+  /**
+   * Waits for a condition of `waitFor` (`{ text | objectName | route | idle, gone }`). A wait that
+   * fails names its condition, with `what` before it if given, and, being thrown here and not by
+   * the socket, the test's line.
+   */
   async waitFor(condition, ms = 15_000, what = '') {
+    const named = `${what ? `${what}: ` : ''}${JSON.stringify(condition)}`;
     try {
       return await this.control.call('waitFor', { ...condition, ms }, ms + 10_000);
     } catch (err) {
-      err.message = `${what ? `${what}: ` : ''}${JSON.stringify(condition)}: ${err.message}`;
-      throw err;
+      if (!(err instanceof ControlError) || err.code !== 'timeout') {
+        err.message = `${named}: ${err.message}`;
+        throw err;
+      }
+      const message = `${named} did not hold within ${ms} ms`;
+      throw new ControlError('waitFor', { code: err.code, message, details: err.details });
     }
   }
 
@@ -404,6 +412,12 @@ export class App {
     }
     await this.waitFor({ objectName: 'intro-view', gone: true });
     await this.idle();
+    // The setup ends with the caret in today's add-a-block field. The tests that follow start
+    // from the row as it is when nothing is being written: its button, `outliner-append-trigger`.
+    if ((await this.state()).focusedItem?.objectName === 'outliner-append-input') {
+      await this.key('Escape');
+      await this.idle();
+    }
   }
 
   /** A PNG of the window where the app can take one; "" elsewhere. */

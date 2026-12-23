@@ -330,7 +330,7 @@ export function AllPagesView() {
         <input
           ref={searchInputRef}
           type="search"
-          className="b-field b-field--capsule ap-search"
+          className="b-field b-field--page b-field--capsule ap-search"
           data-testid="allpages-search-input"
           placeholder={t('allPagesSearchPlaceholder')}
           aria-label={t('allPagesSearchPlaceholder')}
