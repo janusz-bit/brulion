@@ -302,6 +302,12 @@ export interface BlockOutlinerProps {
 /** `data-block-input` of the add-a-block row's editor. */
 const APPEND_BLOCK_INPUT = '__append__';
 
+/** Whether the page `to` is the page `from` under a new name. */
+function wasRenamed(from: string, to: string): boolean {
+  const renamed = useAppStore.getState().lastPageRename;
+  return renamed?.from === from && renamed.to === to;
+}
+
 export function BlockOutliner({
   pageId,
   pageTitle,
@@ -579,9 +585,7 @@ export function BlockOutliner({
   useEffect(() => {
     const previousPageId = shownPageIdRef.current;
     shownPageIdRef.current = pageId;
-    if (previousPageId === pageId) return;
-    const renamed = useAppStore.getState().lastPageRename;
-    if (renamed && renamed.from === previousPageId && renamed.to === pageId) return;
+    if (previousPageId === pageId || wasRenamed(previousPageId, pageId)) return;
     setZoomBlockId(null);
     setFocusedBlockId(null);
     setPendingCaret(null);
@@ -1088,11 +1092,14 @@ export function BlockOutliner({
     [lastVisibleEntry, maxAppendIndent, minAppendIndent, pageId, runEditorCommand, zoomBlockId],
   );
 
+  // (The page the outliner is given: a clean-up sees by it whether the page changed or went away.)
+  const givenPageIdRef = useRef(pageId);
+  givenPageIdRef.current = pageId;
   useEffect(() => {
     appendPendingRef.current =
       appendActive && appendDraft.trim().length > 0
         ? {
-            text: appendDraft.trim(),
+            text: appendDraft,
             indent: Math.max(minAppendIndent, Math.min(maxAppendIndent, appendIndent)),
             isTask: appendIsTask,
             afterBlockId: zoomBlockId && lastVisibleEntry ? lastVisibleEntry.block.id : null,
@@ -1104,14 +1111,23 @@ export function BlockOutliner({
       const pending = appendPendingRef.current;
       appendPendingRef.current = null;
       if (!pending) return;
-      const { text, indent, isTask, afterBlockId } = pending;
+      const { text: draft, indent, isTask, afterBlockId } = pending;
+      const text = draft.trim();
+      // The row stays open for more: what is on its way to the note is not in it any more, or
+      // leaving the row would add it again.
+      setAppendDraft('');
+      setAppendCaret(0);
       const promise = runStoreEditorCommand(
         pageId,
         afterBlockId
           ? { type: 'insertBlockAfter', afterBlockId, text, indent, isTask }
           : { type: 'appendBlock', text, indent, isTask },
       ).catch(() => {
-        // The page is gone: nothing to add the block to.
+        // Not saved: the row has it again, unless something else is typed there by now.
+        const given = givenPageIdRef.current;
+        if (given === pageId || wasRenamed(pageId, given)) {
+          setAppendDraft((typed) => typed || draft);
+        }
       });
       if (event) {
         const detail = (event as CustomEvent<{ promises?: Promise<unknown>[] }>).detail;
@@ -1125,7 +1141,8 @@ export function BlockOutliner({
       if (typeof window !== 'undefined') {
         window.removeEventListener('brulion:flush-active-edit', flushPendingAppend);
       }
-      flushPendingAppend();
+      // A page that only got a new name keeps the row, and what is typed into it.
+      if (!wasRenamed(pageId, givenPageIdRef.current)) flushPendingAppend();
     };
   }, [pageId, runStoreEditorCommand]);
 
@@ -2455,6 +2472,7 @@ export function BlockOutliner({
         }
         case 'ai-writing': {
           openWritingDialog({
+            pageId,
             blockId: block.id,
             sourceText: block.text,
             scope: 'block',
@@ -2996,6 +3014,7 @@ export function BlockOutliner({
       commitAppendProgrammaticDraft(cleaned, nextCaret);
       setAppendDismissedTriggerKey(null);
       openWritingDialog({
+        pageId,
         sourceText: cleaned,
         scope: 'block',
         pageContext: pageTitle,
@@ -4314,6 +4333,7 @@ export function BlockOutliner({
               }
               onOpenAiWriting={(id, text, scope) =>
                 openWritingDialog({
+                  pageId,
                   blockId: id,
                   sourceText: text,
                   scope,

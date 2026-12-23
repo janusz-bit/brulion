@@ -31,6 +31,7 @@ function setDesktopViewport() {
  */
 function renamingTransport(options: { emptyPage?: boolean } = {}) {
   const base = createMockTransport();
+  const appended: Array<{ pageId: string; text: string }> = [];
   let renamed = false;
   let release: (() => void) | null = null;
   const swap = <T,>(value: T, from: string, to: string): T =>
@@ -51,6 +52,10 @@ function renamingTransport(options: { emptyPage?: boolean } = {}) {
   const transport: RpcTransport = {
     kind: base.kind,
     async call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
+      if (method === 'editor.command') {
+        const { pageId, command } = params as RpcParams<'editor.command'>;
+        if (command.type === 'appendBlock') appended.push({ pageId, text: command.text });
+      }
       if (method === 'page.rename') {
         const result = await base.call(method, toMock(params));
         await new Promise<void>((resolve) => {
@@ -65,6 +70,8 @@ function renamingTransport(options: { emptyPage?: boolean } = {}) {
   };
   return {
     transport,
+    /** What was asked to be added to a page, and to which. */
+    appended: () => appended,
     renameWaits: () => release !== null,
     letRenameArrive: () => release?.(),
   };
@@ -144,6 +151,13 @@ describe('a page renamed from its title keeps what is typed into it', () => {
     const stillThere = screen.queryByTestId<HTMLTextAreaElement>('outliner-append-input');
     expect(stillThere).not.toBeNull();
     expect(stillThere!.value).toBe(TYPED);
+
+    // It is added once, to the page as it is called now.
+    fireEvent.blur(stillThere!);
+    await act(async () => {
+      await useAppStore.getState().navigate({ destination: 'journal' });
+    });
+    expect(server.appended()).toEqual([{ pageId: RENAMED, text: TYPED }]);
   }, 20_000);
 
   it('still starts clean on another page', async () => {

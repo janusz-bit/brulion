@@ -18,6 +18,7 @@ import {
   clearPageCommentDraft,
   getPageCommentDraft,
   hasNonEmptyCommentDraft,
+  type PageCommentDraft,
   setPageCommentDraft,
 } from './sessionDrafts';
 
@@ -151,20 +152,23 @@ export function CommentsPanel() {
     Boolean(initialDraft?.touchedUnlockedSecret || isUnlockedSecretNow),
   );
 
+  const showDraft = (draft: PageCommentDraft | null) => {
+    setAuthorDraft(draft?.author ?? '');
+    setQuoteDraft(draft?.quote ?? '');
+    setBodyDraft(draft?.body ?? '');
+    setReplyingToId(draft?.replyingToId ?? null);
+    setReplyBodyDraft(draft?.replyBody ?? '');
+    setSelectionTarget(draft?.selectionTarget ?? null);
+    setFilterTargetDismissed(draft?.filterTargetDismissed ?? false);
+    setDraftRestored(hasNonEmptyCommentDraft(draft));
+  };
   if (shownPageKey !== pageDraftKey) {
     const saved = getPageCommentDraft(vaultPath, activePageId);
     setShownPageKey(pageDraftKey);
     setShownFilterBlockId(filterBlockId);
     setWasUnlockedSecret(isUnlockedSecretNow);
     setTouchedUnlockedSecret(Boolean(saved?.touchedUnlockedSecret || isUnlockedSecretNow));
-    setAuthorDraft(saved?.author ?? '');
-    setQuoteDraft(saved?.quote ?? '');
-    setBodyDraft(saved?.body ?? '');
-    setReplyingToId(saved?.replyingToId ?? null);
-    setReplyBodyDraft(saved?.replyBody ?? '');
-    setSelectionTarget(saved?.selectionTarget ?? null);
-    setFilterTargetDismissed(saved?.filterTargetDismissed ?? false);
-    setDraftRestored(hasNonEmptyCommentDraft(saved));
+    showDraft(saved);
   } else {
     if (shownFilterBlockId !== filterBlockId) {
       setShownFilterBlockId(filterBlockId);
@@ -175,18 +179,15 @@ export function CommentsPanel() {
     }
     if (isUnlockedSecretNow && !wasUnlockedSecret) {
       setWasUnlockedSecret(true);
+      // What was written before the note's time was over is there again.
+      const kept = getPageCommentDraft(vaultPath, activePageId);
+      if (kept?.touchedUnlockedSecret) showDraft(kept);
     } else if (!isUnlockedSecretNow && wasUnlockedSecret) {
-      // Transitioned from unlocked secret content to locked: drop decrypted draft state at once.
+      // From unlocked secret content to locked: nothing written about it stays on the screen. (The
+      // store hides or drops the draft, `hideSecretDrafts`.)
       setWasUnlockedSecret(false);
       setTouchedUnlockedSecret(false);
-      setAuthorDraft('');
-      setQuoteDraft('');
-      setBodyDraft('');
-      setReplyingToId(null);
-      setReplyBodyDraft('');
-      setSelectionTarget(null);
-      setFilterTargetDismissed(false);
-      setDraftRestored(false);
+      showDraft(null);
     }
   }
 

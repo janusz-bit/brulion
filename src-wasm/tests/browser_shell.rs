@@ -24,6 +24,7 @@ use brulion_app_shell::{
     VaultChangeReason, VaultStatus, VimFeedResult, VimResetResult,
 };
 use brulion_host::Clock;
+use brulion_wasm::clock::LiveTime;
 use brulion_wasm::{
     BrowserClock, BrowserShell, DEFAULT_VAULT_PATH, SNAPSHOT_VERSION, SnapshotEntry, VaultSnapshot,
     parse_language,
@@ -505,6 +506,17 @@ fn browser_clock_and_language_parsing_behave_deterministically() {
     let t0 = live.monotonic_ms();
     let t1 = live.monotonic_ms();
     assert!(t1 >= t0);
+
+    // The wall clock set back an hour does not hold the time still; a computer that slept is
+    // told by it alone.
+    let start = LiveTime {
+        utc_ms: 1_796_652_000_000,
+        run_ms: 20.0,
+    };
+    let later = |utc_ms, run_ms| LiveTime { utc_ms, run_ms }.since(start);
+    assert_eq!(later(start.utc_ms - 3_600_000, 300_020.0), 300_000);
+    assert_eq!(later(start.utc_ms + 3_600_000, 1_020.0), 3_600_000);
+    assert_eq!(later(start.utc_ms - 1, f64::NAN), 0);
 
     assert_eq!(parse_language(None), UiLanguage::Pl);
     assert_eq!(parse_language(Some("pl-PL")), UiLanguage::Pl);

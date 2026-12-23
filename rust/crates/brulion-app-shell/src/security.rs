@@ -114,10 +114,10 @@ impl Moment {
     }
 }
 
-/// The notes whose time was over at `since`. Nobody reads them any more; what was typed into them
-/// before is still saved ([`SAVE_AFTER_LOCK_MS`]).
-struct ClosingNotes {
-    notes: HashMap<String, UnlockedNoteEntry>,
+/// A note whose time was over at `since`. Nobody reads it any more; what was typed into it before is
+/// still saved ([`SAVE_AFTER_LOCK_MS`]).
+struct ClosingNote {
+    entry: UnlockedNoteEntry,
     since: Moment,
 }
 
@@ -148,7 +148,8 @@ pub struct SecurityState {
     secrets_timeout_ms: Option<i64>,
     /// When encrypted notes were last used: opened, written, or typed and moved in.
     secrets_used: Moment,
-    closing: Option<ClosingNotes>,
+    /// By path; a note opened again is not in it any more.
+    closing: HashMap<String, ClosingNote>,
 }
 
 impl fmt::Debug for SecurityState {
@@ -208,7 +209,7 @@ impl SecurityState {
             decrypted_fragments: HashMap::new(),
             secrets_timeout_ms: Some(DEFAULT_SECRETS_TIMEOUT_MS),
             secrets_used: Moment::default(),
-            closing: None,
+            closing: HashMap::new(),
         }
     }
 
@@ -583,6 +584,7 @@ impl SecurityState {
                 }
             }
             LockActivityEvent::Tick => has_pin && self.lock_state.tick(mono_now),
+            LockActivityEvent::EncryptedNotes => false,
         };
         if locked_now {
             self.clear_session_secrets();
@@ -597,7 +599,7 @@ impl SecurityState {
         self.keyring.clear();
         self.unlocked_notes.clear();
         self.decrypted_fragments.clear();
-        self.closing = None;
+        self.closing.clear();
     }
 
     /// Whether a password, an open note or a revealed passage is held in memory.
@@ -618,18 +620,19 @@ impl SecurityState {
             self.close_secrets(now);
             return Expired::Locked;
         }
-        match self.closing.take() {
-            Some(closing) if now.since(closing.since) >= SAVE_AFTER_LOCK_MS => Expired::Closed(
-                closing
-                    .notes
-                    .into_keys()
-                    .filter(|path| !self.unlocked_notes.contains_key(path))
-                    .collect(),
-            ),
-            closing => {
-                self.closing = closing;
-                Expired::Nothing
-            }
+        let over: Vec<String> = self
+            .closing
+            .iter()
+            .filter(|(_, note)| now.since(note.since) >= SAVE_AFTER_LOCK_MS)
+            .map(|(path, _)| path.clone())
+            .collect();
+        for path in &over {
+            self.closing.remove(path);
+        }
+        if over.is_empty() {
+            Expired::Nothing
+        } else {
+            Expired::Closed(over)
         }
     }
 
@@ -637,17 +640,8 @@ impl SecurityState {
     fn close_secrets(&mut self, now: Moment) {
         self.keyring.clear();
         self.decrypted_fragments.clear();
-        let notes = std::mem::take(&mut self.unlocked_notes);
-        self.closing = (!notes.is_empty()).then_some(ClosingNotes { notes, since: now });
-    }
-
-    /// Forgets the key kept for the last saves into `path`.
-    fn end_closing(&mut self, path: &str) {
-        if let Some(closing) = self.closing.as_mut() {
-            closing.notes.remove(path);
-            if closing.notes.is_empty() {
-                self.closing = None;
-            }
+        for (path, entry) in self.unlocked_notes.drain() {
+            self.closing.insert(path, ClosingNote { entry, since: now });
         }
     }
 
@@ -677,8 +671,8 @@ impl SecurityState {
             .map(|limit| left(limit, self.secrets_used));
         let forget = self
             .closing
-            .as_ref()
-            .map(|closing| left(SAVE_AFTER_LOCK_MS, closing.since));
+            .values()
+            .map(|note| left(SAVE_AFTER_LOCK_MS, note.since));
         lock.into_iter().chain(forget).min()
     }
 
@@ -707,7 +701,7 @@ impl SecurityState {
     }
 
     pub fn store_unlocked_note(&mut self, path: &str, entry: UnlockedNoteEntry) {
-        self.end_closing(path);
+        self.closing.remove(path);
         self.unlocked_notes.insert(path.to_string(), entry);
     }
 
@@ -720,7 +714,7 @@ impl SecurityState {
     pub fn note_to_save(&self, path: &str) -> Option<&UnlockedNoteEntry> {
         self.unlocked_notes
             .get(path)
-            .or_else(|| self.closing.as_ref()?.notes.get(path))
+            .or_else(|| self.closing.get(path).map(|note| &note.entry))
     }
 
     pub fn unlocked_note_mut(&mut self, path: &str) -> Option<&mut UnlockedNoteEntry> {
@@ -744,7 +738,7 @@ impl SecurityState {
     pub fn lock_page(&mut self, path: &str) {
         self.keyring.forget(path);
         self.unlocked_notes.remove(path);
-        self.end_closing(path);
+        self.closing.remove(path);
         self.decrypted_fragments.retain(|(p, _), _| p != path);
     }
 
@@ -756,10 +750,8 @@ impl SecurityState {
         if let Some(entry) = self.unlocked_notes.remove(old_path) {
             self.unlocked_notes.insert(new_path.to_string(), entry);
         }
-        if let Some(closing) = self.closing.as_mut()
-            && let Some(entry) = closing.notes.remove(old_path)
-        {
-            closing.notes.insert(new_path.to_string(), entry);
+        if let Some(note) = self.closing.remove(old_path) {
+            self.closing.insert(new_path.to_string(), note);
         }
         let moved_frags: Vec<(String, Plaintext)> = self
             .decrypted_fragments

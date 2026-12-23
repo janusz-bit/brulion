@@ -51,7 +51,7 @@ export interface DrawingBaselineSnapshot {
  * A drawing board's unsaved work, kept while the app runs. The open board writes its entry on
  * every change that leaves it unsaved and deletes it when it is clean again, so putting a board
  * aside is no act at all; Save (once it answered) and Discard are the only two acts that end it,
- * and a lock drops it while it holds a secret.
+ * and a lock drops or hides it while it holds a secret ("Locks and notebooks").
  */
 export interface DrawingDraft {
   draftId: string;
@@ -63,8 +63,10 @@ export interface DrawingDraft {
   /** The note the board was opened for, and whether saving puts the drawing into it. */
   insertTargetPageId: string | null;
   insertIntoNote: boolean;
-  /** Drawn for a note whose secret was unlocked: a lock of that note drops it. */
+  /** Drawn for a note whose secret was unlocked: it goes with a lock of that note. */
   secret: boolean;
+  /** Hidden, as the note is locked: it is as good as not there until the note is unlocked. */
+  hidden?: boolean;
   filePath: string;
   format: 'svg' | 'excalidraw';
   width: number;
@@ -89,6 +91,8 @@ export interface DrawingDraft {
 const PDF_ANCHOR_TOLERANCE = 0.03;
 
 const commentDrafts = new Map<string, PageCommentDraft>();
+/** Those written while a note was open that is locked now, until it is unlocked. */
+const hiddenCommentDrafts = new Map<string, PageCommentDraft>();
 const pdfNoteCardDrafts = new Map<string, PdfNoteCardDraft[]>();
 const pdfCiteDrafts = new Map<string, string>();
 const pdfAttachmentDrafts = new Map<string, PdfAttachmentAnnotationDraft>();
@@ -249,10 +253,12 @@ export function renamePageCommentDraft(
 ): void {
   if (!fromPageId || !toPageId || fromPageId === toPageId) return;
   const fromKey = scopedKey(vaultPath, fromPageId);
-  const existing = commentDrafts.get(fromKey);
-  if (!existing) return;
-  commentDrafts.delete(fromKey);
-  commentDrafts.set(scopedKey(vaultPath, toPageId), existing);
+  for (const drafts of [commentDrafts, hiddenCommentDrafts]) {
+    const existing = drafts.get(fromKey);
+    if (!existing) continue;
+    drafts.delete(fromKey);
+    drafts.set(scopedKey(vaultPath, toPageId), existing);
+  }
 }
 
 // ---- PDF sticky-note cards (`PdfViewer`, per page + anchor) -------------------------------------
@@ -445,7 +451,8 @@ export function isDrawingWorkDirty(
 }
 
 export function getDrawingDraft(draftId: string | null | undefined): DrawingDraft | null {
-  return draftId ? (drawingDrafts.get(draftId) ?? null) : null;
+  const draft = draftId ? drawingDrafts.get(draftId) : undefined;
+  return draft && !draft.hidden ? draft : null;
 }
 
 /**
@@ -469,7 +476,7 @@ export function deleteDrawingDraft(draftId: string | null | undefined): void {
 export function listDrawingDrafts(vaultPath: string | null | undefined): DrawingDraft[] {
   const vault = vaultPath ?? '';
   return [...drawingDrafts.values()]
-    .filter((draft) => draft.vaultPath === vault)
+    .filter((draft) => draft.vaultPath === vault && !draft.hidden)
     .sort((a, b) => b.changedAtMs - a.changedAtMs);
 }
 
@@ -529,17 +536,74 @@ export function renameDrawingDraftTarget(
 
 // ---- Locks and notebooks ------------------------------------------------------------------------
 
+/** A note in its notebook. */
+export interface DraftNote {
+  vaultPath: string;
+  pageId: string;
+}
+
+function isOf(note: DraftNote | undefined, vaultPath: string, pageId: string | null): boolean {
+  return !note || (note.vaultPath === vaultPath && note.pageId === pageId);
+}
+
 /**
- * Drops the work that holds an unlocked secret: every such draft in every notebook when the
- * session's keys are gone (`note` omitted), or one note's in its notebook. Answers the ids of the
- * drawing drafts dropped. Plain notes and files keep theirs.
+ * Takes the work that holds an unlocked secret out of reach until its note is unlocked
+ * (`showSecretSessionDrafts`): every such draft, or one note's. Answers the ids of the drawing
+ * drafts that are hidden now. Plain notes and files keep theirs.
  */
-export function forgetSecretSessionDrafts(note?: { vaultPath: string; pageId: string }): Set<string> {
-  const applies = (vaultPath: string, pageId: string | null) =>
-    !note || (note.vaultPath === vaultPath && note.pageId === pageId);
+export function hideSecretSessionDrafts(note?: DraftNote): Set<string> {
   for (const [key, draft] of commentDrafts) {
     const { vaultPath, targetId } = splitScopedKey(key);
-    if (draft.touchedUnlockedSecret && applies(vaultPath, targetId)) commentDrafts.delete(key);
+    if (!draft.touchedUnlockedSecret || !isOf(note, vaultPath, targetId)) continue;
+    commentDrafts.delete(key);
+    hiddenCommentDrafts.set(key, draft);
+  }
+  const hidden = new Set<string>();
+  for (const draft of drawingDrafts.values()) {
+    if (!draft.secret || !isOf(note, draft.vaultPath, draft.insertTargetPageId)) continue;
+    drawingDrafts.set(draft.draftId, { ...draft, hidden: true });
+    hidden.add(draft.draftId);
+  }
+  return hidden;
+}
+
+/** The note was unlocked: what a lock hid is there again. */
+export function showSecretSessionDrafts(note: DraftNote): void {
+  const key = scopedKey(note.vaultPath, note.pageId);
+  const draft = hiddenCommentDrafts.get(key);
+  if (draft) {
+    hiddenCommentDrafts.delete(key);
+    const since = commentDrafts.get(key);
+    // What was written about the locked note goes below what was written before.
+    const both = (before: string, after = '') =>
+      [before, after].filter((text) => text.trim() !== '').join('\n');
+    commentDrafts.set(key, {
+      ...draft,
+      author: since?.author || draft.author,
+      quote: draft.quote || (since?.quote ?? ''),
+      body: both(draft.body, since?.body),
+      replyBody: both(draft.replyBody, since?.replyBody),
+    });
+  }
+  for (const drawing of drawingDrafts.values()) {
+    if (drawing.hidden && isOf(note, drawing.vaultPath, drawing.insertTargetPageId)) {
+      drawingDrafts.set(drawing.draftId, { ...drawing, hidden: false });
+    }
+  }
+}
+
+/**
+ * Drops the work that holds an unlocked secret, hidden or not: every such draft in every notebook
+ * when the session's keys are gone (`note` omitted), or one note's in its notebook. Answers the ids
+ * of the drawing drafts dropped. Plain notes and files keep theirs.
+ */
+export function forgetSecretSessionDrafts(note?: DraftNote): Set<string> {
+  const applies = (vaultPath: string, pageId: string | null) => isOf(note, vaultPath, pageId);
+  for (const drafts of [commentDrafts, hiddenCommentDrafts]) {
+    for (const [key, draft] of drafts) {
+      const { vaultPath, targetId } = splitScopedKey(key);
+      if (draft.touchedUnlockedSecret && applies(vaultPath, targetId)) drafts.delete(key);
+    }
   }
   const dropped = new Set<string>();
   for (const draft of drawingDrafts.values()) {
@@ -553,7 +617,13 @@ export function forgetSecretSessionDrafts(note?: { vaultPath: string; pageId: st
 
 /** Drops everything kept for a notebook that was deleted, or made anew at its path. */
 export function forgetNotebookSessionDrafts(vaultPath: string): void {
-  for (const map of [commentDrafts, pdfNoteCardDrafts, pdfCiteDrafts, pdfAttachmentDrafts]) {
+  for (const map of [
+    commentDrafts,
+    hiddenCommentDrafts,
+    pdfNoteCardDrafts,
+    pdfCiteDrafts,
+    pdfAttachmentDrafts,
+  ]) {
     for (const key of map.keys()) {
       if (splitScopedKey(key).vaultPath === vaultPath) map.delete(key);
     }
@@ -565,6 +635,7 @@ export function forgetNotebookSessionDrafts(vaultPath: string): void {
 
 export function clearAllSessionDrafts(): void {
   commentDrafts.clear();
+  hiddenCommentDrafts.clear();
   pdfNoteCardDrafts.clear();
   pdfCiteDrafts.clear();
   pdfAttachmentDrafts.clear();

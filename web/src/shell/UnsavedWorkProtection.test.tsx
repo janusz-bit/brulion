@@ -1,6 +1,13 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AttachmentItem, DrawingElementDto, DrawingPointDto, DrawingSceneDto, PageDetail } from '@/rpc';
+import type {
+  AttachmentItem,
+  DrawingElementDto,
+  DrawingPointDto,
+  DrawingSceneDto,
+  PageDetail,
+  ShellEvent,
+} from '@/rpc';
 import { BrulionClient, createMockTransport, loadBrowserParity } from '@/rpc';
 import { handleAndroidBack } from '@/shell/androidBack';
 import { CommentsPanel } from '@/shell/CommentsPanel';
@@ -1628,6 +1635,8 @@ interface DrawingEnv {
   savedIds: Set<string>;
   /** The shell forgets every key, as at the first call after their time is over. */
   expireKeys: () => void;
+  /** An event of the shell. */
+  tell: (event: ShellEvent) => void;
   sim: {
     vault: string;
     appLocked: boolean;
@@ -1688,6 +1697,7 @@ async function startDrawingEnv(): Promise<DrawingEnv> {
     embeds: [],
     savedIds: new Set(),
     expireKeys: () => forgetKeys(),
+    tell: () => {},
     sim: {
       vault: '',
       appLocked: false,
@@ -1865,6 +1875,12 @@ async function startDrawingEnv(): Promise<DrawingEnv> {
     }
   }) as typeof env.client.call);
 
+  const subscribe = env.client.onAny.bind(env.client);
+  vi.spyOn(env.client, 'onAny').mockImplementation((listener) => {
+    env.tell = listener;
+    return subscribe(listener);
+  });
+
   await act(async () => {
     await useAppStore.getState().bootstrap(env.client);
     await useAppStore.getState().openVault('/vault-1');
@@ -2001,6 +2017,39 @@ describe('Drawing drafts — one map in the session', () => {
     });
     expect(draftElementIds('/vault-1').has(fourth)).toBe(false);
     expect(draftElementIds('/vault-1').has(plain)).toBe(true);
+  });
+
+  it('a lock because the time was over hides it until the note is unlocked, with its board', async () => {
+    const env = await startDrawingEnv();
+    render(<MountedBoard />);
+    await openBoardFor(SECRET);
+    const stroke = drawNewStroke(0);
+    const timeOver = () =>
+      run(() => {
+        env.expireKeys();
+        env.tell({ type: 'encryption.locked', timeOver: true });
+      });
+    const unlock = () => run(() => useAppStore.getState().unlockEncryptedNote(SECRET, 'hasło'));
+
+    await timeOver();
+    expect(useAppStore.getState().drawingBoardOpen).toBe(false);
+    expect(draftElementIds('/vault-1').has(stroke)).toBe(false);
+    await unlock();
+    expect(boardElementIds()).toEqual(new Set([stroke]));
+
+    // Put aside: the chip has it again, and no board opens by itself.
+    putBoardAside();
+    await timeOver();
+    expect(draftElementIds('/vault-1').has(stroke)).toBe(false);
+    await unlock();
+    expect(useAppStore.getState().drawingBoardOpen).toBe(false);
+    expect(draftElementIds('/vault-1').has(stroke)).toBe(true);
+
+    // Locked by hand while it is hidden: gone.
+    await timeOver();
+    await run(() => useAppStore.getState().lockEncryptedNote());
+    await unlock();
+    expect(draftElementIds('/vault-1').has(stroke)).toBe(false);
   });
 
   it('deleting a notebook drops its drafts; a notebook made later at its path starts without them (S1)', async () => {

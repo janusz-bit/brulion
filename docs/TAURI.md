@@ -356,7 +356,7 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 | `conflicts.list` / `conflicts.resolve` | Sync conflict sibling discovery and resolution (`local`, `remote`, `both`) |
 | `replace.preview` / `replace.apply` | Global literal/regex search-and-replace across vault notes with live `VaultIndex` refresh |
 | `attachments.list` | Vault attachment gallery (image/PDF/audio/other) with backlinks, PDF page counts, and filters |
-| `lock.status` / `lock.lock` / `lock.unlock` / `lock.configure` / `lock.activity` | Real cryptographic App Lock (`brulion-applock` + `brulion-crypto` PBKDF2-SHA512 PIN/passphrase hashing, exponential backoff, idle & background auto-lock persisted in `<device state>/applock.json`, "Device state"). `lock.activity` also keeps the time of the encrypted notes ("Encrypted notes lock on time") |
+| `lock.status` / `lock.lock` / `lock.unlock` / `lock.configure` / `lock.activity` | Real cryptographic App Lock (`brulion-applock` + `brulion-crypto` PBKDF2-SHA512 PIN/passphrase hashing, exponential backoff, idle & background auto-lock persisted in `<device state>/applock.json`, "Device state"). `lock.activity` `encryptedNotes` is about the time of the open encrypted notes alone ("Encrypted notes lock on time") |
 | `encryption.status` / `encryption.unlockNote` / `encryption.lockNote` / `encryption.encryptNote` / `encryption.decryptNotePermanently` / `encryption.encryptInline` / `encryption.decryptInline` | Real Meld Encrypt `.mdenc` full-note encryption and `%%🔐...🔐%%` inline encrypted fragments with session-only wiped `Keyring` via `brulion-encryption` |
 | `notifications.list` / `notifications.markAllRead` | Live notification center aggregating reminders, sync conflicts, agent threads, and backups |
 | `trash.list` / `trash.restore` / `trash.deletePermanent` / `trash.empty` | Vault trash inspection, one-click restore, permanent single-item deletion, and empty trash via `brulion-vault` |
@@ -463,21 +463,30 @@ password is remembered and the time is 5 minutes). The shell keeps the time
 whose time is over.
 
 * **What is a use:** opening and saving (the shell sees them), and a key, a click, a wheel or a
-  touch in a window that shows an encrypted text (`encryptedNotesUsedMsAgo` of `lock.activity`).
-  Reading a page is none: the window reads it by itself after a sync or another program's change.
+  touch in a window while an encrypted text is on its screen (`encryptedNotesUsedMsAgo`). Every part
+  of the window that draws such a text says so (`web/src/shell/encryptedTextOnScreen.ts`), so typing
+  in another note is none. Reading a page is none either: the window reads it by itself after a sync
+  or another program's change.
 * **Who asks:** `web/src/shell/useEncryptedNotesLock.ts`, in the main window and in a page's own.
-  While something is open it sends `lock.activity` `tick` when the shell said to
-  (`encryptedNotesCheckInMs` of `LockStatus`), every 30 s at the latest, and at once when the window
-  comes back to the front. Sleep counts: the shell takes the longer of what the wall clock and the
-  monotonic one say.
-* **Then** every window gets `encryption.locked` (also after `encryption.lockNote`, then with its
-  `pageId`, and after the app's lock). It saves what is typed, takes the text out of every place
-  that shows it (`showNotesLocked` in `appStore.ts`; a component's own copies go with
-  `encryptionLockRevision`) and reads the locked pages back.
+  While something is open, in whichever window, it sends `lock.activity` `encryptedNotes` when the
+  shell said to (`encryptedNotesCheckInMs` of `LockStatus`), every 30 s at the latest, and at once
+  when the window comes back to the front. A use is told within 5 s, as another window may ask
+  first. The event is about the notes alone: App Lock's idle time neither starts nor ends with it.
+  Sleep counts: the shell takes the longer of what the wall clock and the monotonic one say.
+* **Then** every window gets `encryption.locked`: with `timeOver` when the time was over; without it
+  after `encryption.lockNote` (with its `pageId`, if it had one), after the app's lock and when the
+  notebook was closed. A window that shows such a text saves what is typed; every window takes the
+  text out of each place that shows it (`showNotesLocked` in `appStore.ts`; a component's own copies
+  go with `encryptionLockRevision`, a dialog made from the text is closed) and reads the locked pages
+  back. The desktop tells its windows at once, also when a request that is not the window's (an
+  asset, the tray, the remote control) found the time over (`AppBackend::dispatch`).
 * **The last saves:** for 10 s after the time was over the keys of the notes that were open are
   kept for writing alone (`editor.command`, `page.write`, properties), so that what was typed before
-  is saved, whoever noticed the time first. They open nothing, and a lock by hand, the app's lock
-  or a closed notebook wipes them at once.
+  is saved, whoever noticed the time first. The answer has `locked: true` and no text. They open
+  nothing, and a lock by hand, the app's lock or a closed notebook wipes them at once.
+* **What is not in the note yet** — a comment or a drawing being made, a text the shell refused — is
+  hidden when the time is over and is there again once the note is unlocked: the user did nothing and
+  was asked nothing. A lock by hand and the app's lock drop it (`lockSecretDrafts`).
 
 ### Writing a whole note
 

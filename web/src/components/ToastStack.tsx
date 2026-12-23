@@ -9,6 +9,16 @@ export interface ToastItem {
   onAction?: () => void;
   /** Auto-dismiss timeout in milliseconds (`0` persists until dismissed). */
   durationMs?: number;
+  /**
+   * The action hands over a text of an encrypted note: the message keeps it while the note is open.
+   * A lock takes the action away, and with the text itself gone the message says `goneMessage`.
+   */
+  secret?: {
+    pageId: string;
+    actionLabel: string;
+    onAction: () => void;
+    goneMessage: string;
+  };
 }
 
 export interface ToastStackProps {

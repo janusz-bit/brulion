@@ -1,35 +1,43 @@
 import { useEffect } from 'react';
 import { markEncryptedTextUsed, showsEncryptedText, useAppStore } from '@/store/appStore';
+import { encryptedTextOnScreen } from './encryptedTextOnScreen';
 
 /** The longest wait between two questions: a timer stands still while the computer sleeps. */
 const LONGEST_WAIT_MS = 30_000;
 /** The shortest one, for an answer that did not come or came a moment too early. */
 const SHORTEST_WAIT_MS = 250;
-
-/** What counts as using an open note, besides opening and saving it. */
-const USES = ['keydown', 'pointerdown', 'wheel', 'touchmove'] as const;
+/**
+ * How long a use may wait for the next question before the shell hears of it. Any other window, or
+ * an agent, can ask in between, and the shell locks by what it knows.
+ */
+const TELL_USE_WITHIN_MS = 5_000;
 
 /**
  * Locks the encrypted notes on time. The shell keeps the time (`encryptedNotesCheckInMs`) and
- * locks them when it is asked past it; so while it has one to keep, or this window shows an
- * encrypted text, the window asks when it is over, tells of what is typed and moved here, and asks
- * at once when it comes back to the front. The answer to a lock is `encryption.locked`.
+ * locks them when it is asked past it. So as long as a note is open, whichever window opened it,
+ * this one asks when the time is over, and at once when it comes back to the front; and it tells of
+ * what is typed and moved here while the text of such a note is on its screen. The answer to a lock
+ * is `encryption.locked`.
  */
 export function useEncryptedNotesLock(): void {
-  const open = useAppStore((s) => s.ready && !s.lockStatus.locked);
-  const hasTime = useAppStore((s) => s.lockStatus.encryptedNotesCheckInMs !== undefined);
+  const ready = useAppStore((s) => s.ready && !s.lockStatus.locked);
+  const open = useAppStore((s) => s.lockStatus.encryptedNotesOpen);
   // (A dependency of its own: a text that comes to the screen is asked about at once.)
   const shown = useAppStore(showsEncryptedText);
-  const watching = open && (shown || hasTime);
+  // Another time set, here or in another window, is another moment to ask at.
+  const minutes = useAppStore((s) => s.settings?.encryptionKeyTimeoutMinutes);
+  const watching = ready && (open || shown);
 
   useEffect(() => {
     if (!watching) return;
     let timer: number | undefined;
     let stopped = false;
+    let toldAt = 0;
 
     const ask = async () => {
       window.clearTimeout(timer);
-      await useAppStore.getState().reportLockActivity('tick');
+      toldAt = performance.now();
+      await useAppStore.getState().askEncryptedNotesLock();
       window.clearTimeout(timer);
       const checkInMs = useAppStore.getState().lockStatus.encryptedNotesCheckInMs;
       if (stopped || checkInMs === undefined) return;
@@ -41,21 +49,29 @@ export function useEncryptedNotesLock(): void {
     const onFront = () => {
       if (document.visibilityState === 'visible') void ask();
     };
+    const onUse = () => {
+      if (!encryptedTextOnScreen()) return;
+      markEncryptedTextUsed();
+      if (performance.now() - toldAt >= TELL_USE_WITHIN_MS) void ask();
+    };
 
     void ask();
-    for (const use of USES) {
-      window.addEventListener(use, markEncryptedTextUsed, { capture: true, passive: true });
-    }
+    // What counts as using an open note, besides opening and saving it.
+    window.addEventListener('keydown', onUse, { capture: true, passive: true });
+    window.addEventListener('pointerdown', onUse, { capture: true, passive: true });
+    window.addEventListener('wheel', onUse, { capture: true, passive: true });
+    window.addEventListener('touchmove', onUse, { capture: true, passive: true });
     window.addEventListener('focus', onFront);
     document.addEventListener('visibilitychange', onFront);
     return () => {
       stopped = true;
       window.clearTimeout(timer);
-      for (const use of USES) {
-        window.removeEventListener(use, markEncryptedTextUsed, { capture: true });
-      }
+      window.removeEventListener('keydown', onUse, { capture: true });
+      window.removeEventListener('pointerdown', onUse, { capture: true });
+      window.removeEventListener('wheel', onUse, { capture: true });
+      window.removeEventListener('touchmove', onUse, { capture: true });
       window.removeEventListener('focus', onFront);
       document.removeEventListener('visibilitychange', onFront);
     };
-  }, [watching, shown]);
+  }, [watching, shown, minutes]);
 }

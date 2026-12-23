@@ -92,6 +92,51 @@ afterEach(() => {
   useAppStore.getState().dispose();
 });
 
+describe('what is typed into the row that adds a block', () => {
+  const typeRow = (text: string) => {
+    fireEvent.click(screen.getByTestId('outliner-append-trigger'));
+    fireEvent.change(row()!, { target: { value: text } });
+  };
+  const row = () => screen.queryByTestId<HTMLTextAreaElement>('outliner-append-input');
+  const save = () => {
+    let saves: Promise<unknown>[] = [];
+    act(() => {
+      saves = flushActiveEdits();
+    });
+    return saves;
+  };
+
+  it('is added once when the app saves it and the row is left after that', async () => {
+    const { commands, texts } = await openPage();
+    typeRow('Nowy wiersz — żółw');
+    const saves = save();
+    expect(saves).toHaveLength(1);
+    await act(async () => void (await Promise.allSettled(saves)));
+    fireEvent.blur(row()!);
+    await act(async () => {
+      await useAppStore.getState().navigate({ destination: 'tasks' });
+    });
+    expect(commands.filter((command) => command.type === 'appendBlock')).toHaveLength(1);
+    expect((await texts()).filter((text) => text === 'Nowy wiersz — żółw')).toHaveLength(1);
+  });
+
+  it('is in the row again when it could not be added, and is not put over what came since', async () => {
+    const { commands, failing } = await openPage();
+    typeRow(' Nowy wiersz — żółw ');
+    failing.next = 2;
+    const refused = save();
+    expect(row()).toHaveValue('');
+    await act(async () => void (await Promise.allSettled(refused)));
+    expect(row()).toHaveValue(' Nowy wiersz — żółw ');
+
+    const again = save();
+    fireEvent.change(row()!, { target: { value: 'Coś innego' } });
+    await act(async () => void (await Promise.allSettled(again)));
+    expect(row()).toHaveValue('Coś innego');
+    expect(commands).toHaveLength(2);
+  });
+});
+
 describe('what is typed into a block when its editor goes away without a blur', () => {
   it('is saved when the view is closed under it', async () => {
     const { pageView, commands, texts } = await openPage();

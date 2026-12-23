@@ -63,6 +63,7 @@ import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import {
   desktopOpenPageWindow,
   isDesktopTauri,
+  normalizeRpcError,
   rpcConflictOf,
   type CommentListResult,
   type EditorBlock,
@@ -143,7 +144,9 @@ import {
   TransclusionCard,
 } from '@/shell/RichPageBlocks';
 import { SlidesModal } from '@/shell/SlidesModal';
-import { useTypedField, type Typed } from '@/shell/typedField';
+import { FLUSH_ACTIVE_EDIT_EVENT, type FlushActiveEditDetail } from '@/shell/draftFlush';
+import { useEncryptedTextOnScreen } from '@/shell/encryptedTextOnScreen';
+import { useSayNotSaved, useTypedField, type Typed } from '@/shell/typedField';
 import { countFullDocumentWords } from '@/shell/StatusBar';
 import { TableEditorModal } from '@/shell/TableEditorModal';
 import { useViewport } from '@/shell/useViewport';
@@ -863,6 +866,14 @@ export function PageView({
   const activePageStats = isSplitPane ? splitPageStats : storePageStats;
   const activePageEncryption = isSplitPane ? splitPageEncryption : storePageEncryption;
   const activePageComments = isSplitPane ? splitPageComments : storePageComments;
+  const isPageLocked = Boolean(page?.encrypted && !page.unlocked);
+  const showsSecret = Boolean(
+    page &&
+      ((page.encrypted && page.unlocked) ||
+        (activePageEncryption?.pageId === page.id &&
+          activePageEncryption.inlineSpans.some((span) => span.decryptedText !== undefined))),
+  );
+  useEncryptedTextOnScreen(page && showsSecret ? [page.id] : []);
   const splitPageId = useAppStore((s) => s.splitPageId);
   const splitDirection = useAppStore((s) => s.splitDirection);
   const toggleSplitDirection = useAppStore((s) => s.toggleSplitDirection);
@@ -941,6 +952,9 @@ export function PageView({
   );
   const tRef = useRef(t);
   tRef.current = t;
+  const sayNotSaved = useSayNotSaved();
+  const sayNotSavedRef = useRef(sayNotSaved);
+  sayNotSavedRef.current = sayNotSaved;
 
   // A title on its way to the shell, shown until the page carries it.
   const [titleSent, setTitleSent] = useState<{ pageId: string; title: string } | null>(null);
@@ -1348,12 +1362,32 @@ export function PageView({
         const draftToFlush = session.draft;
         session.dirty = false;
         session.lastSubmittedContent = draftToFlush;
-        void persistSourceContent(activePageId, draftToFlush, { markSaved: false }).catch(
-          () => undefined,
-        );
+        void persistSourceContent(activePageId, draftToFlush, { markSaved: false }).catch((err) => {
+          // The note was locked before its last lines were saved, and nobody unlocked it here.
+          if (normalizeRpcError(err).code !== 'note_locked') return;
+          sayNotSavedRef.current(err, {
+            field: tRef.current('modeSource'),
+            text: draftToFlush,
+            pageId: activePageId,
+            secret: true,
+          });
+        });
       }
     };
   }, [page?.id, cancelSourceDebounce, persistSourceContent]);
+
+  // The app quits or locks, or the note does: the text field saves what is typed at once.
+  useEffect(() => {
+    const onFlush = (event: Event) => {
+      if (!sourceSessionRef.current.dirty) return;
+      const saving = flushSourceSave({ markSaved: false }).catch(() => {
+        // Refused: the text stays in the field, unsaved, for the next save.
+      });
+      (event as CustomEvent<FlushActiveEditDetail | null>).detail?.promises.push(saving);
+    };
+    window.addEventListener(FLUSH_ACTIVE_EDIT_EVENT, onFlush);
+    return () => window.removeEventListener(FLUSH_ACTIVE_EDIT_EVENT, onFlush);
+  }, [flushSourceSave]);
 
   useLayoutEffect(() => {
     const nextPageId = page?.id ?? null;
@@ -1429,7 +1463,8 @@ export function PageView({
   });
 
   useEffect(() => {
-    if (!page?.id || editorView !== 'source') {
+    // (A locked note takes no save. Once it is unlocked, what was left unsaved is on its way.)
+    if (!page?.id || editorView !== 'source' || isPageLocked) {
       cancelSourceDebounce();
       return;
     }
@@ -1453,7 +1488,14 @@ export function PageView({
     return () => {
       cancelSourceDebounce();
     };
-  }, [editorView, page?.id, sourceDraft, cancelSourceDebounce, persistSourceContent]);
+  }, [
+    editorView,
+    page?.id,
+    isPageLocked,
+    sourceDraft,
+    cancelSourceDebounce,
+    persistSourceContent,
+  ]);
 
   useEffect(() => {
     setEditorView(editorSourceModeRef.current ? 'source' : 'outline');
@@ -1486,6 +1528,21 @@ export function PageView({
       void loadPageEncryptionStatus(page.id);
     }
   }, [page?.id, isSplitPane, loadStatsSummary, loadPageEncryptionStatus]);
+
+  // The open note was locked: no dialog made from its text stays over it. (That of its properties
+  // is drawn from the note itself, so it is empty now and has them again after the unlock.)
+  useEffect(() => {
+    if (!isPageLocked) return;
+    setEncModalMode(null);
+    setEncModalInitialText('');
+    setHistoryOpen(false);
+    setQrOpen(false);
+    setExportOpen(false);
+    setSlidesModalOpen(false);
+    setComposerModalOpen(false);
+    setLightboxState(null);
+    setReadingSelection('');
+  }, [isPageLocked]);
 
   useEffect(() => {
     if (!pendingInlineEncrypt || !page?.id || isSplitPane) return;

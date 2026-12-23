@@ -1239,7 +1239,9 @@ impl AppShell {
             let default_tab = default_journal_tab(self.settings.language);
             self.active_tab_id = default_tab.id.clone();
             self.tabs = vec![default_tab];
+            let held = self.security.holds_secrets();
             self.security.on_vault_closed();
+            self.notebook_secrets_gone(held);
             self.spell.on_vault_closed();
             self.active_theme_path = None;
             self.active_theme_layer = None;
@@ -1401,8 +1403,10 @@ impl AppShell {
             return;
         };
         let mono_now = self.mono_now();
+        let held = self.security.holds_secrets();
         self.security
             .on_vault_mounted(self.fs.as_ref(), &state_dir, mono_now, false);
+        self.notebook_secrets_gone(held);
         self.drop_encrypted_sessions();
     }
 
@@ -2254,7 +2258,9 @@ impl AppShell {
 
     /// Dispatch a JSON-RPC request given a pre-parsed `serde_json::Value` payload.
     pub fn handle_rpc(&mut self, method: &str, params: JsonValue) -> Result<JsonValue, RpcError> {
-        let result = self.dispatch_rpc(method, params);
+        let result = self
+            .dispatch_rpc(method, params)
+            .map_err(|err| self.without_locked_text(err));
         self.follow_changed_agent_threads();
         // The index cache learns that notes changed (one comparison; the write itself is the
         // host's, off this path): its save is due ten minutes after the first unsaved change.
@@ -4907,8 +4913,10 @@ impl AppShell {
             attachments,
             store_saves,
         });
+        let held = self.security.holds_secrets();
         self.security
             .on_vault_mounted(self.fs.as_ref(), &state_dir, mono_now, same_vault_refresh);
+        self.notebook_secrets_gone(held);
         let (disk_threads, files) = self.load_persisted_agent_threads(&root_path);
         if same_vault_refresh {
             self.merge_refreshed_agent_threads(disk_threads, files);
@@ -6108,7 +6116,7 @@ impl AppShell {
                     reason: VaultChangeReason::Pages,
                 });
             }
-            return Ok(PagePropertiesResult { properties });
+            return Ok(self.encrypted_note_properties(&norm, properties));
         }
 
         // A journal day without a note: the property is its first change.
@@ -6139,7 +6147,10 @@ impl AppShell {
                 reason: VaultChangeReason::Pages,
             });
         }
-        Ok(PagePropertiesResult { properties })
+        Ok(PagePropertiesResult {
+            properties,
+            locked: false,
+        })
     }
 
     fn page_delete_property(
@@ -6168,7 +6179,7 @@ impl AppShell {
                     reason: VaultChangeReason::Pages,
                 });
             }
-            return Ok(PagePropertiesResult { properties });
+            return Ok(self.encrypted_note_properties(&norm, properties));
         }
 
         // A journal day without a note: the property is its first change.
@@ -6200,7 +6211,10 @@ impl AppShell {
                 reason: VaultChangeReason::Pages,
             });
         }
-        Ok(PagePropertiesResult { properties })
+        Ok(PagePropertiesResult {
+            properties,
+            locked: false,
+        })
     }
 
     fn editor_open(&mut self, params: &EditorOpenParams) -> Result<EditorStateResult, RpcError> {
@@ -6217,6 +6231,7 @@ impl AppShell {
                     source: String::new(),
                     draft_kept_as: None,
                     focus: None,
+                    locked: true,
                 });
             };
             let dialect = dialect_config(self.require_vault()?.vault.config());
@@ -6245,6 +6260,7 @@ impl AppShell {
                 source: content,
                 draft_kept_as: None,
                 focus: None,
+                locked: false,
             });
         }
 
@@ -6299,6 +6315,7 @@ impl AppShell {
             source: content,
             draft_kept_as: None,
             focus: None,
+            locked: false,
         })
     }
 
@@ -6316,6 +6333,7 @@ impl AppShell {
                     source: String::new(),
                     draft_kept_as: None,
                     focus: None,
+                    locked: true,
                 });
             };
             let dialect = dialect_config(self.require_vault()?.vault.config());
@@ -6333,6 +6351,7 @@ impl AppShell {
                 source: content,
                 draft_kept_as: None,
                 focus: None,
+                locked: false,
             });
         }
 
@@ -6362,6 +6381,7 @@ impl AppShell {
             source: content,
             draft_kept_as: None,
             focus: None,
+            locked: false,
         })
     }
 
@@ -6396,18 +6416,26 @@ impl AppShell {
             let new_mode: NoteMode = resolve_note_mode(&outcome.source, false, &dialect)
                 .mode
                 .into();
-            let blocks = self
-                .sessions
-                .get(&norm)
-                .map(|s| s.to_editor_blocks(None, today, language))
-                .unwrap_or_default();
+            // (Saved after the time was over: the note is locked, and no answer holds its text.)
+            let locked = self.security.unlocked_note(&norm).is_none();
+            let (blocks, source) = if locked {
+                Default::default()
+            } else {
+                let blocks = self
+                    .sessions
+                    .get(&norm)
+                    .map(|s| s.to_editor_blocks(None, today, language))
+                    .unwrap_or_default();
+                (blocks, outcome.source)
+            };
             return Ok(EditorStateResult {
                 page_id: norm,
                 mode: new_mode,
                 blocks,
                 draft_kept_as: outcome.draft_kept_as,
                 focus: outcome.focus,
-                source: outcome.source,
+                source,
+                locked,
             });
         }
 
@@ -6470,6 +6498,7 @@ impl AppShell {
             draft_kept_as: outcome.draft_kept_as,
             focus: outcome.focus,
             source: outcome.source,
+            locked: false,
         })
     }
 
@@ -8039,7 +8068,7 @@ impl AppShell {
             self.settings.encryption_key_timeout_minutes = norm;
             let now = self.moment();
             if self.security.set_secrets_timeout_minutes(norm, now) {
-                self.emit(ShellEvent::EncryptionLocked { page_id: None });
+                self.encrypted_notes_time_over();
             }
         }
         if let Some(mode) = &patch.android_share_target_mode {
@@ -9190,6 +9219,7 @@ impl AppShell {
             }
             self.emit(ShellEvent::EncryptionLocked {
                 page_id: Some(norm),
+                time_over: false,
             });
         } else {
             let held = self.security.holds_secrets();
@@ -9848,7 +9878,7 @@ impl AppShell {
         let now = self.moment();
         match self.security.expire_secrets(now) {
             Expired::Nothing => {}
-            Expired::Locked => self.emit(ShellEvent::EncryptionLocked { page_id: None }),
+            Expired::Locked => self.encrypted_notes_time_over(),
             Expired::Closed(paths) => {
                 for path in paths {
                     self.sessions.remove(&path);
@@ -9857,12 +9887,55 @@ impl AppShell {
         }
     }
 
+    /// The answer to a changed property of an encrypted note: none of them when the change came
+    /// after its time was over.
+    fn encrypted_note_properties(
+        &self,
+        norm: &str,
+        properties: Vec<crate::protocol::PageProperty>,
+    ) -> PagePropertiesResult {
+        let locked = self.security.unlocked_note(norm).is_none();
+        PagePropertiesResult {
+            properties: if locked { Vec::new() } else { properties },
+            locked,
+        }
+    }
+
+    /// A refused save tells the text the note has now, for the two to be joined; but not that of
+    /// a locked note, into which a save on its way still comes for a moment.
+    fn without_locked_text(&self, err: RpcError) -> RpcError {
+        let is_locked = err.conflict.as_ref().is_some_and(|conflict| {
+            normalize_page_id(&conflict.page_id).is_ok_and(|norm| {
+                is_encrypted_note_path(&norm) && self.security.unlocked_note(&norm).is_none()
+            })
+        });
+        if is_locked { note_locked_error() } else { err }
+    }
+
     /// Every encrypted note was just locked; the windows are told when something was open (`held`).
     fn encrypted_notes_locked(&mut self, held: bool) {
         self.drop_encrypted_sessions();
         if held {
-            self.emit(ShellEvent::EncryptionLocked { page_id: None });
+            self.emit(ShellEvent::EncryptionLocked {
+                page_id: None,
+                time_over: false,
+            });
         }
+    }
+
+    /// Another notebook was opened, or this one closed: its open notes went with it, and every
+    /// window drops what it keeps of them. (The same notebook opened again keeps them open.)
+    fn notebook_secrets_gone(&mut self, held: bool) {
+        if held && !self.security.holds_secrets() {
+            self.encrypted_notes_locked(true);
+        }
+    }
+
+    fn encrypted_notes_time_over(&mut self) {
+        self.emit(ShellEvent::EncryptionLocked {
+            page_id: None,
+            time_over: true,
+        });
     }
 
     fn drop_encrypted_sessions(&mut self) {

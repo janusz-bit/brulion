@@ -30,7 +30,8 @@ import type {
   PageDetail,
 } from '@/rpc';
 import { useViewport } from '@/shell/useViewport';
-import { useAppStore } from '@/store/appStore';
+import { useEncryptedTextOnScreen } from '@/shell/encryptedTextOnScreen';
+import { isOpenEncryptedPage, useAppStore } from '@/store/appStore';
 import '@/styles/views/GraphView.css';
 
 const GROUP_COLOR_OPTIONS: Array<{ value: string; label: string }> = [
@@ -738,6 +739,12 @@ export function GraphView() {
         selectedNodeRecord.id.startsWith('attachment:')),
   );
 
+  // Encrypted notes were locked: the text of one goes at once, and the page is read as locked.
+  const encryptionLockRevision = useAppStore((s) => s.encryptionLockRevision);
+  useEffect(() => {
+    setPreviewPage((page) => (page?.encrypted ? null : page));
+  }, [encryptionLockRevision]);
+
   useEffect(() => {
     if (!selectedNodeId || !client || selectedNodeIsNonPage) {
       setPreviewPage(null);
@@ -763,7 +770,8 @@ export function GraphView() {
     return () => {
       cancelled = true;
     };
-  }, [selectedNodeId, client, selectedNodeIsNonPage]);
+  }, [selectedNodeId, client, selectedNodeIsNonPage, encryptionLockRevision]);
+  useEncryptedTextOnScreen(previewPage && isOpenEncryptedPage(previewPage) ? [previewPage.id] : []);
 
   const depthAnchorId = useMemo(() => {
     if (selectedNodeId && graph.nodes.some((n) => n.id === selectedNodeId)) {

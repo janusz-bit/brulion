@@ -4,6 +4,7 @@ import { useI18n } from '@/i18n/useI18n';
 import type { PageDetail, TreeListResult } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { useLatestWins } from '@/utils/latestWins';
+import { useEncryptedTextOnScreen } from './encryptedTextOnScreen';
 import { NON_NOTE_FILE_RE, resolvePageByWikilink, wikiLinkPagePart } from './fuzzy';
 
 export interface LinkPreviewData {
@@ -109,6 +110,8 @@ export function LinkHoverPreview({
       closeTimerRef.current = null;
     }
   }, []);
+
+  useEncryptedTextOnScreen(open && preview?.encrypted && preview.lines.length > 0 ? [preview.pageId] : []);
 
   const closeImmediately = useCallback(() => {
     previews.invalidate();

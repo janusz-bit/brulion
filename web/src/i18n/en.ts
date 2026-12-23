@@ -6251,6 +6251,7 @@ export const en: TranslationDict = {
   tableChangeFailedToast: "Could not change the table: {error}",
   draftNotSavedChangedToast: "“{field}” changed in the file while you were typing, and stays as it is there. Your text: {text}",
   draftNotSavedToast: "Could not save your text in “{field}” ({text}): {error}",
+  draftNotSavedSecretCopyToast: "Your text in “{field}” on the page “{page}” was not saved. The page is encrypted, so the text is not shown here. You can copy it while the page is open and unlocked.",
   draftNotSavedSecretToast: "Your text in “{field}” on the page “{page}” was not saved. The page is encrypted, so the text is not shown here.",
   draftCopyFailedToast: "Could not copy the text: {error}",
   propertyNameTakenToast: "“{key}” was not renamed: the page already has a property with the new name.",

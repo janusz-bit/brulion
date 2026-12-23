@@ -13,7 +13,7 @@
 
 use std::sync::Mutex;
 
-use tauri::{Listener, Manager};
+use tauri::{Emitter, Listener, Manager};
 
 pub mod acp_agents;
 pub mod ai;
@@ -737,7 +737,7 @@ fn allow_startup_asset_scopes<R: tauri::Runtime>(
 /// Returns the notebook that was open.
 fn manage_runtime_state<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
-    backend: AppBackend,
+    mut backend: AppBackend,
     runtimes: SetupRuntimes,
     reminders_store_dir: Option<std::path::PathBuf>,
     timeline: &mut startup::StartupTimeline,
@@ -755,6 +755,10 @@ fn manage_runtime_state<R: tauri::Runtime>(
     }
     let initial_vault = backend.active_vault_path().map(str::to_owned);
     let caldav_state_dir = integrations::caldav_state_dir(app, &backend);
+    let windows = app.clone();
+    backend.set_tell_windows(Box::new(move |event| {
+        let _ = windows.emit(rpc::SHELL_EVENT, event);
+    }));
     app.manage(Mutex::new(backend));
     app.manage(Mutex::new(integrations_state));
     let reminder_runtime =

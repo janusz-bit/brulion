@@ -69,7 +69,9 @@ export function PageWindowShell({ initialPageId }: PageWindowShellProps) {
           if (pendingNavIdRef.current === currentPageId) {
             pendingNavIdRef.current = null;
           }
-          setPage(loaded);
+          // The store's page is the newer one: a note may have been locked since this was read.
+          const { activePage: shown } = useAppStore.getState();
+          setPage(shown?.id === currentPageId ? shown : loaded);
           setLoading(false);
         }
       })

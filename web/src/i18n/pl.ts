@@ -6281,6 +6281,7 @@ export const pl = {
   tableChangeFailedToast: "Nie udało się zmienić tabeli: {error}",
   draftNotSavedChangedToast: "„{field}” zmieniło się w pliku w czasie pisania i zostaje takie jak w pliku. Twój tekst: {text}",
   draftNotSavedToast: "Nie udało się zapisać Twojego tekstu w „{field}” ({text}): {error}",
+  draftNotSavedSecretCopyToast: "Twój tekst w „{field}” na stronie „{page}” nie został zapisany. Strona jest zaszyfrowana, więc nie ma go w tym komunikacie. Możesz go skopiować, gdy strona jest otwarta i odblokowana.",
   draftNotSavedSecretToast: "Twój tekst w „{field}” na stronie „{page}” nie został zapisany. Strona jest zaszyfrowana, więc nie ma go w tym komunikacie.",
   draftCopyFailedToast: "Nie udało się skopiować tekstu: {error}",
   propertyNameTakenToast: "Nie zmieniono nazwy „{key}”: na stronie jest już właściwość o nowej nazwie.",

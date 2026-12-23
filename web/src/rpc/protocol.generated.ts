@@ -1532,6 +1532,11 @@ export interface EditorStateResult {
   draftKeptAs?: string;
   /** After a `pasteMarkdown`: the block and caret (UTF-16 code units of its text) to edit next. */
   focus?: EditorFocus;
+  /**
+   * The note is encrypted and locked, so `blocks` and `source` are empty. After an
+   * `editor.command`: its time was over a moment ago, and the change is saved.
+   */
+  locked?: boolean;
   mode: NoteMode;
   pageId: string;
   source: string;
@@ -2943,7 +2948,12 @@ export interface LinkedDevice {
 
 export type LinkedDeviceKind = 'desktop' | 'laptop' | 'phone';
 
-export type LockActivityEvent = 'activity' | 'background' | 'foreground' | 'tick';
+export type LockActivityEvent =
+  | 'activity'
+  | 'background'
+  | 'foreground'
+  | 'tick'
+  | 'encryptedNotes';
 
 export interface LockActivityParams {
   /**
@@ -3369,6 +3379,11 @@ export interface PageOutlineResult {
 }
 
 export interface PagePropertiesResult {
+  /**
+   * The note is encrypted and its time was over a moment ago: the change is saved, and
+   * `properties` is empty.
+   */
+  locked?: boolean;
   properties: PageProperty[];
 }
 
@@ -4021,6 +4036,7 @@ export type ShellEvent =
   | {
       type: 'encryption.locked';
       pageId?: string;
+      timeOver?: boolean;
     }
   | {
       type: 'sync.status';

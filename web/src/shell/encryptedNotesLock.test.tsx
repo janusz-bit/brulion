@@ -1,167 +1,119 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  BrulionClient,
-  createMockTransport,
-  type LockStatus,
-  type RpcMethodName,
-  type RpcParams,
-  type RpcTransport,
-  type ShellEvent,
-} from '@/rpc';
 import { showsEncryptedText, useAppStore } from '@/store/appStore';
+import {
+  MINUTE,
+  NOTE,
+  NOTE_SECRET,
+  openNote,
+  pageText,
+  pass,
+  PASSAGE_PAGE,
+  PASSWORD,
+  PLAIN_PAGE,
+  run,
+  show,
+  startTimedShell,
+  state,
+  type TimedShell,
+  unlockNote,
+  Watcher,
+} from '@/test/timedShell';
 import { PageView } from '@/views/PageView';
-import { FLUSH_ACTIVE_EDIT_EVENT, type FlushActiveEditDetail } from './draftFlush';
-import { clearLinkPreviewCache, LinkHoverPreview } from './LinkHoverPreview';
-import { useEncryptedNotesLock } from './useEncryptedNotesLock';
+import { FLUSH_ACTIVE_EDIT_EVENT } from './draftFlush';
+import { clearLinkPreviewCache } from './LinkHoverPreview';
+import { PageWindowShell } from './PageWindowShell';
 
 /**
- * Encrypted notes that lock because their time is over: the window asks the shell on time and,
- * once told, saves what is typed and shows none of their text — with nothing being touched.
+ * Encrypted notes that lock because their time is over: the window asks the shell on time, with
+ * nothing being touched, and tells of a use only while their text is on its screen.
  */
 
-const MINUTE = 60_000;
-const NOTE = 'page-secret.mdenc';
-const NOTE_SECRET = 'BRULION-VAULT-2026';
-const PASSAGE_PAGE = 'page-inline-secret';
-const PASSWORD = 'brulion';
-
-/** The mock's shell with the time the real one keeps (`SecurityState::expire_secrets`). */
-class TimedShell {
-  readonly calls: Array<{ method: RpcMethodName; params: unknown }> = [];
-  limit: number | null = 5 * MINUTE;
-  private used = 0;
-  private open = false;
-  private readonly base = createMockTransport({ language: 'pl' });
-  private readonly listeners = new Set<(ev: ShellEvent) => void>();
-  /** Holds back the answers of these methods until `release`. */
-  readonly held = new Map<RpcMethodName, Array<() => void>>();
-
-  constructor() {
-    this.base.subscribe((ev) => this.emit(ev));
-  }
-
-  /** Somebody else locked every note: another window, or an agent. */
-  async lock() {
-    this.open = false;
-    await this.base.call('encryption.lockNote', {});
-  }
-
-  emit(ev: ShellEvent) {
-    for (const listener of this.listeners) listener(ev);
-  }
-
-  transport(): RpcTransport {
-    return {
-      kind: this.base.kind,
-      call: (async (method: RpcMethodName, params: unknown) => {
-        this.calls.push({ method, params });
-        const answer = await this.answer(method, params);
-        const queue = this.held.get(method);
-        if (queue) await new Promise<void>((resolve) => queue.push(resolve));
-        return answer;
-      }) as RpcTransport['call'],
-      subscribe: (listener) => {
-        this.listeners.add(listener);
-        return () => this.listeners.delete(listener);
-      },
-      dispose: () => this.base.dispose?.(),
-    };
-  }
-
-  ticks() {
-    return this.calls.filter(
-      (c) => c.method === 'lock.activity' && (c.params as RpcParams<'lock.activity'>).event === 'tick',
-    );
-  }
-
-  private async answer(method: RpcMethodName, params: unknown): Promise<unknown> {
-    if (method === 'lock.activity') {
-      const ago = (params as RpcParams<'lock.activity'>).encryptedNotesUsedMsAgo;
-      if (ago !== undefined && this.open) this.used = Math.max(this.used, Date.now() - ago);
-    }
-    if (this.open && this.limit !== null && Date.now() - this.used >= this.limit) {
-      this.open = false;
-      await this.base.call('encryption.lockNote', {});
-    }
-    const res = await this.base.call(method === 'lock.activity' ? 'lock.status' : method, params as never);
-    if (['encryption.unlockNote', 'encryption.decryptInline'].includes(method)) {
-      if ((res as { ok: boolean }).ok) {
-        this.open = true;
-        this.used = Date.now();
-      }
-    }
-    if (method === 'encryption.lockNote') this.open = false;
-    if (method === 'lock.activity' || method === 'lock.status') {
-      // No PIN: nothing but this time locks anything.
-      const status = { ...(res as LockStatus), pinConfigured: false, idleTimeoutMinutes: 0 };
-      return this.open && this.limit !== null
-        ? { ...status, encryptedNotesCheckInMs: Math.max(0, this.used + this.limit - Date.now()) }
-        : status;
-    }
-    return res;
-  }
-}
-
-function Watcher() {
-  useEncryptedNotesLock();
-  return null;
-}
-
-const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
-const run = (step: () => Promise<unknown>) =>
-  act(async () => {
-    const done = step();
-    await vi.advanceTimersByTimeAsync(0);
-    await done;
-    await vi.advanceTimersByTimeAsync(0);
-  });
-const text = () => JSON.stringify(useAppStore.getState().activePage);
-
 let shell: TimedShell;
-
-async function start() {
-  shell = new TimedShell();
-  await run(() => useAppStore.getState().bootstrap(new BrulionClient(shell.transport())));
-}
-
-async function openNote() {
-  await run(() => useAppStore.getState().openPage(NOTE));
-  await run(() => useAppStore.getState().unlockEncryptedNote(NOTE, PASSWORD));
-  expect(text()).toContain(NOTE_SECRET);
-}
+const flushed = vi.fn();
 
 beforeEach(async () => {
   vi.useFakeTimers({ now: new Date('2026-12-23T10:00:00') });
   window.localStorage.clear();
   clearLinkPreviewCache();
-  await start();
+  window.addEventListener(FLUSH_ACTIVE_EDIT_EVENT, flushed);
+  shell = await startTimedShell();
 });
 
 afterEach(() => {
   cleanup();
-  useAppStore.getState().dispose();
+  state().dispose();
+  window.removeEventListener(FLUSH_ACTIVE_EDIT_EVENT, flushed);
+  flushed.mockClear();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
+const showNote = () =>
+  show(
+    <>
+      <Watcher />
+      <PageView />
+    </>,
+  );
+
 describe('the time of an open encrypted note', () => {
   it('locks it when it is over, with nothing touched and no PIN', async () => {
-    render(<Watcher />);
+    await show(<Watcher />);
     await openNote();
-    expect(useAppStore.getState().lockStatus.pinConfigured).toBe(false);
+    expect(state().lockStatus.pinConfigured).toBe(false);
     await pass(5 * MINUTE - 1000);
-    expect(text()).toContain(NOTE_SECRET);
+    expect(pageText()).toContain(NOTE_SECRET);
 
     await pass(1000);
-    expect(useAppStore.getState().activePage?.unlocked).toBe(false);
-    expect(text()).not.toContain(NOTE_SECRET);
-    expect(showsEncryptedText(useAppStore.getState())).toBe(false);
+    expect(state().activePage?.unlocked).toBe(false);
+    expect(pageText()).not.toContain(NOTE_SECRET);
+    expect(showsEncryptedText(state())).toBe(false);
+  });
+
+  it('is kept by a window of its own page', async () => {
+    const view = await show(<PageWindowShell initialPageId={NOTE} />);
+    await unlockNote();
+    expect(view.container).toHaveTextContent(NOTE_SECRET);
+    await pass(5 * MINUTE);
+    expect(view.container).not.toHaveTextContent(NOTE_SECRET);
+  });
+
+  it('is over for a window of its own page that was still reading it', async () => {
+    await openNote();
+    const open = state().activePage;
+    let answerLate = () => {};
+    let reads = 0;
+    shell.answers.set('page.read', () => {
+      reads += 1;
+      return reads === 2
+        ? new Promise((resolve) => {
+            answerLate = () => resolve(open);
+          })
+        : open;
+    });
+    const view = await show(<PageWindowShell initialPageId={NOTE} />);
+    expect(reads).toBe(2);
+    shell.answers.delete('page.read');
+    await run(() => shell.lock());
+    await run(answerLate);
+    expect(view.container).toHaveTextContent('Sejf haseł');
+    expect(view.container).not.toHaveTextContent(NOTE_SECRET);
+  });
+
+  it('is for its card in the side panel too', async () => {
+    await show(<Watcher />);
+    await openNote();
+    await run(() => state().openPage(PLAIN_PAGE));
+    await run(() => state().pushToSidebarStack(NOTE));
+    expect(JSON.stringify(state().stackedPages)).toContain(NOTE_SECRET);
+    await pass(5 * MINUTE);
+    expect(JSON.stringify(state().stackedPages)).not.toContain(NOTE_SECRET);
   });
 
   it('counts typing and moving as a use', async () => {
-    render(<Watcher />);
     await openNote();
+    await showNote();
     for (const use of [
       () => fireEvent.keyDown(document.body, { key: 'a' }),
       () => fireEvent.wheel(document.body),
@@ -171,170 +123,152 @@ describe('the time of an open encrypted note', () => {
       use();
     }
     await pass(5 * MINUTE - 1000);
-    expect(text()).toContain(NOTE_SECRET);
+    expect(pageText()).toContain(NOTE_SECRET);
     await pass(1000);
-    expect(text()).not.toContain(NOTE_SECRET);
+    expect(pageText()).not.toContain(NOTE_SECRET);
+  });
+
+  it('counts no typing in another page', async () => {
+    await openNote();
+    await showNote();
+    await run(() => state().openPage(PLAIN_PAGE));
+    for (let minute = 0; minute < 5; minute += 1) {
+      fireEvent.keyDown(document.body, { key: 'a' });
+      await pass(MINUTE);
+    }
+    expect(shell.asked().filter((ago) => ago !== undefined)).toEqual([]);
+    await run(() => state().openPage(NOTE));
+    expect(state().activePage?.unlocked).toBe(false);
+    expect(pageText()).not.toContain(NOTE_SECRET);
+  });
+
+  it('hears of a use at once, as another window may ask before this one does again', async () => {
+    await openNote();
+    await showNote();
+    await pass(20_000);
+    const before = shell.asked().length;
+    fireEvent.keyDown(document.body, { key: 'a' });
+    await pass(0);
+    expect(shell.asked().slice(before)).toEqual([0]);
+    // The keys after it are told with the next question.
+    fireEvent.keyDown(document.body, { key: 'b' });
+    await pass(4000);
+    expect(shell.asked()).toHaveLength(before + 1);
   });
 
   it('is asked for at once when the window comes back to the front', async () => {
-    render(<Watcher />);
+    await show(<Watcher />);
     await openNote();
     // Asleep: no timer ran, the clock went on.
     vi.setSystemTime(Date.now() + 60 * MINUTE);
-    expect(text()).toContain(NOTE_SECRET);
+    expect(pageText()).toContain(NOTE_SECRET);
     await act(async () => {
       fireEvent.focus(window);
       await vi.advanceTimersByTimeAsync(0);
     });
-    expect(text()).not.toContain(NOTE_SECRET);
+    expect(pageText()).not.toContain(NOTE_SECRET);
   });
 
   it('is not longer when the clock is set back', async () => {
-    render(<Watcher />);
     await openNote();
+    await showNote();
     fireEvent.keyDown(document.body, { key: 'a' });
     vi.setSystemTime(Date.now() - 60 * MINUTE);
     await pass(MINUTE);
-    const { params } = shell.ticks().at(-1)!;
-    expect(params).toEqual({ event: 'tick', encryptedNotesUsedMsAgo: MINUTE });
+    expect(shell.asked().at(-1)).toBe(MINUTE);
+  });
+
+  it('starts when one is set while the note is open', async () => {
+    shell.limit = null;
+    await openNote();
+    await showNote();
+    await pass(10 * MINUTE);
+    expect(pageText()).toContain(NOTE_SECRET);
+
+    shell.limit = 15 * MINUTE;
+    await run(() => state().updateSettings({ encryptionKeyTimeoutMinutes: 15 }));
+    await pass(5 * MINUTE);
+    expect(pageText()).not.toContain(NOTE_SECRET);
   });
 
   it('is asked for only while a note is open', async () => {
-    render(<Watcher />);
+    await show(<Watcher />);
     await pass(10 * MINUTE);
-    expect(shell.ticks()).toHaveLength(0);
+    expect(shell.asked()).toHaveLength(0);
 
     await openNote();
     await pass(10 * MINUTE);
-    const asked = shell.ticks().length;
+    const asked = shell.asked().length;
     expect(asked).toBeGreaterThan(9);
     await pass(10 * MINUTE);
-    expect(shell.ticks()).toHaveLength(asked);
+    expect(shell.asked()).toHaveLength(asked);
   });
 
   it('is not asked for again and again when notes stay open until the notebook is locked', async () => {
     shell.limit = null;
-    render(<Watcher />);
+    await show(<Watcher />);
     await openNote();
+    const asked = shell.asked().length;
     await pass(60 * MINUTE);
-    expect(shell.ticks()).toHaveLength(1);
-    expect(text()).toContain(NOTE_SECRET);
+    expect(shell.asked()).toHaveLength(asked);
+    expect(pageText()).toContain(NOTE_SECRET);
+  });
+
+  it('is a question of its own: nothing is saved for it, and App Lock hears nothing', async () => {
+    await show(<PageWindowShell initialPageId={NOTE} />);
+    shell.hasPin = true;
+    await run(() => state().configureAppLock({ newPassphrase: '1234', idleTimeoutMinutes: 1 }));
+    await unlockNote();
+    await pass(4 * MINUTE);
+    expect(shell.asked().length).toBeGreaterThan(3);
+    expect(flushed).not.toHaveBeenCalled();
+    expect(
+      shell.calls.filter(
+        ({ method, params }) =>
+          method === 'lock.activity' && (params as { event: string }).event !== 'encryptedNotes',
+      ),
+    ).toEqual([]);
   });
 
   it('is kept by the split pane too, which drops the passages it shows', async () => {
-    render(<Watcher />);
-    await run(() => useAppStore.getState().openInSplitPane(PASSAGE_PAGE));
-    const page = useAppStore.getState().splitPage!;
-    render(<PageView pageOverride={page} isSplitPane />);
+    await show(<Watcher />);
+    await run(() => state().openInSplitPane(PASSAGE_PAGE));
+    await show(<PageView pageOverride={state().splitPage!} isSplitPane />);
     await pass(100);
     fireEvent.change(screen.getByTestId('inline-span-password-0'), { target: { value: PASSWORD } });
     await act(async () => {
       fireEvent.click(screen.getByTestId('inline-span-reveal-0'));
       await vi.advanceTimersByTimeAsync(100);
     });
-    const shown = screen.getByTestId('inline-span-revealed-0').textContent;
-    expect(shown).toBeTruthy();
-    // The main page shows nothing encrypted.
-    expect(showsEncryptedText(useAppStore.getState())).toBe(false);
+    expect(screen.getByTestId('inline-span-revealed-0').textContent).toBeTruthy();
+    // The main page shows nothing encrypted, and typing beside the passage is a use.
+    expect(showsEncryptedText(state())).toBe(false);
+    await pass(4 * MINUTE);
+    fireEvent.keyDown(document.body, { key: 'a' });
+    await pass(4 * MINUTE);
+    expect(screen.getByTestId('inline-span-revealed-0')).toBeInTheDocument();
 
-    await pass(5 * MINUTE);
+    await pass(MINUTE + 1000);
     expect(screen.queryByTestId('inline-span-revealed-0')).toBeNull();
     expect(screen.getByTestId('inline-span-password-0')).toBeInTheDocument();
   });
-});
 
-it('a note open in the split pane alone is unlocked there, and locks there', async () => {
-  render(<Watcher />);
-  await run(() => useAppStore.getState().openInSplitPane(NOTE));
-  const split = () => JSON.stringify(useAppStore.getState().splitPage);
-  expect(split()).not.toContain(NOTE_SECRET);
-  await run(() => useAppStore.getState().unlockEncryptedNote(NOTE, PASSWORD));
-  expect(split()).toContain(NOTE_SECRET);
-  await pass(5 * MINUTE);
-  expect(split()).not.toContain(NOTE_SECRET);
-});
+  it('is for a note open in the split pane alone, which is unlocked there', async () => {
+    await show(<Watcher />);
+    await run(() => state().openInSplitPane(NOTE));
+    const split = () => JSON.stringify(useAppStore.getState().splitPage);
+    expect(split()).not.toContain(NOTE_SECRET);
+    await run(() => state().unlockEncryptedNote(NOTE, PASSWORD));
+    expect(split()).toContain(NOTE_SECRET);
+    await pass(5 * MINUTE);
+    expect(split()).not.toContain(NOTE_SECRET);
 
-describe('a lock of encrypted notes', () => {
-  it('waits for what is typed, and takes a quote and the open preview with it', async () => {
-    render(
-      <>
-        <Watcher />
-        <LinkHoverPreview target={NOTE} label="Sejf" />
-      </>,
-    );
-    await openNote();
-    useAppStore.setState({ pendingCommentQuote: NOTE_SECRET });
-    fireEvent.mouseEnter(screen.getByText('Sejf').parentElement!);
-    await pass(400);
-    expect(screen.getByTestId('link-hover-preview')).toHaveTextContent(NOTE_SECRET);
-
-    const order: string[] = [];
-    const onFlush = (event: Event) => {
-      const { promises } = (event as CustomEvent<FlushActiveEditDetail>).detail;
-      promises.push(
-        new Promise<void>((resolve) => {
-          setTimeout(() => {
-            order.push(text().includes(NOTE_SECRET) ? 'saved while shown' : 'saved too late');
-            resolve();
-          }, 50);
-        }),
-      );
-    };
-    window.addEventListener(FLUSH_ACTIVE_EDIT_EVENT, onFlush);
-    try {
-      await act(async () => {
-        void shell.lock();
-        await vi.advanceTimersByTimeAsync(100);
-      });
-    } finally {
-      window.removeEventListener(FLUSH_ACTIVE_EDIT_EVENT, onFlush);
-    }
-    expect(order).toEqual(['saved while shown']);
-    expect(useAppStore.getState().pendingCommentQuote).toBeNull();
-    expect(screen.queryByTestId('link-hover-preview')).toBeNull();
-  });
-
-  it('of one note, told by another window, leaves the others open', async () => {
-    await openNote();
-    await act(async () => {
-      shell.emit({ type: 'encryption.locked', pageId: 'inny.mdenc' });
-      await vi.advanceTimersByTimeAsync(100);
-    });
-    expect(text()).toContain(NOTE_SECRET);
-  });
-
-  it('is not undone by a save that is answered after it', async () => {
-    await openNote();
-    const block = useAppStore.getState().activePage!.blocks.find((b) => b.text.includes(NOTE_SECRET))!;
-    shell.held.set('editor.command', []);
-    let saved: Promise<unknown> = Promise.resolve();
-    await act(async () => {
-      saved = useAppStore.getState().runEditorCommand(NOTE, {
-        type: 'updateBlock',
-        blockId: block.id,
-        text: `${block.text} i więcej`,
-      });
-      await vi.advanceTimersByTimeAsync(0);
-    });
-    await run(() => useAppStore.getState().lockEncryptedNote());
-    expect(text()).not.toContain(NOTE_SECRET);
-    await act(async () => {
-      for (const release of shell.held.get('editor.command')!) release();
-      shell.held.delete('editor.command');
-      await saved;
-      await vi.advanceTimersByTimeAsync(100);
-    });
-    expect(text()).not.toContain(NOTE_SECRET);
-  });
-
-  it('is not undone by a page that was read before it and comes after it', async () => {
-    render(<Watcher />);
-    await openNote();
-    const read = useAppStore.getState().activePage!;
-    await run(() => useAppStore.getState().lockEncryptedNote());
-    act(() => useAppStore.setState({ activePage: read }));
-    expect(text()).toContain(NOTE_SECRET);
-    await pass(100);
-    expect(text()).not.toContain(NOTE_SECRET);
+    // Read for a refresh before the unlock, answered after it: the note stays open.
+    shell.hold('page.read');
+    void state().refreshCoreData();
+    await pass(1000);
+    await run(() => state().unlockEncryptedNote(NOTE, PASSWORD));
+    await run(() => shell.release('page.read'));
+    expect(split()).toContain(NOTE_SECRET);
   });
 });

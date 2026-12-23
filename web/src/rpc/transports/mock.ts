@@ -3689,10 +3689,16 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     return found;
   };
 
-  const clearMockSessionSecrets = () => {
+  const holdsSecrets = () =>
+    sessionKeyring.size > 0 || unlockedNotes.size > 0 || revealedFragments.size > 0;
+
+  /** Every encrypted note locks; the windows are told when one was open. */
+  const lockEveryNote = () => {
+    const held = holdsSecrets();
     unlockedNotes.clear();
     sessionKeyring.clear();
     revealedFragments.clear();
+    if (held) emit({ type: 'encryption.locked' });
   };
 
   const buildLockStatus = (): LockStatus => {
@@ -3712,8 +3718,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       failedAttempts,
       ...(lockHint ? { hint: lockHint } : {}),
       keyringCount: sessionKeyring.size,
-      encryptedNotesOpen:
-        sessionKeyring.size > 0 || unlockedNotes.size > 0 || revealedFragments.size > 0,
+      encryptedNotesOpen: holdsSecrets(),
     };
   };
 
@@ -7393,7 +7398,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
       case 'lock.lock': {
         isLocked = true;
-        clearMockSessionSecrets();
+        lockEveryNote();
         return reply<'lock.lock'>({ locked: true });
       }
 
@@ -7526,7 +7531,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           if (inBackground && mockPassphrase !== null && lockOnBackground) {
             inBackground = false;
             isLocked = true;
-            clearMockSessionSecrets();
+            lockEveryNote();
           } else {
             inBackground = false;
             lastActivityMs = now;
@@ -7539,7 +7544,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             now - lastActivityMs >= autoLockMinutes * 60_000
           ) {
             isLocked = true;
-            clearMockSessionSecrets();
+            lockEveryNote();
           }
         }
         return reply<'lock.activity'>(buildLockStatus());
@@ -7634,9 +7639,9 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             }
           }
         } else {
-          clearMockSessionSecrets();
+          lockEveryNote();
         }
-        emit({ type: 'encryption.locked', ...(target ? { pageId: target } : {}) });
+        if (target) emit({ type: 'encryption.locked', pageId: target });
         return reply<'encryption.lockNote'>({ ok: true, keyringCount: sessionKeyring.size });
       }
 
