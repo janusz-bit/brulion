@@ -109,7 +109,6 @@ brulion-app-extensions = { path = "crates/brulion-app-extensions" }
 brulion-app-io = { path = "crates/brulion-app-io" }
 brulion-app-shell = { path = "crates/brulion-app-shell" }
 brulion-applock = { path = "crates/brulion-applock" }
-brulion-appupdate = { path = "crates/brulion-appupdate" }
 brulion-tailscale = { path = "crates/brulion-tailscale" }
 brulion-uilayout = { path = "crates/brulion-uilayout" }
 brulion-vim = { path = "crates/brulion-vim" }
