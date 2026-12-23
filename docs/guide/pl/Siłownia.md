@@ -23,6 +23,7 @@ Trening to punkt z tagiem `#trening` (albo `#workout`) w notatce dnia, a ćwicze
 - `MC` — masa ciała, `MC+10 kg` z obciążeniem, `MC-20 kg` z odciążeniem; `3×60 s`, `10 min` — serie na czas; `5 km 27:30` — dystans i czas; `@8` — RPE.
 - Na telefonie pisz, jak wygodnie: `100kg 3x5`, `× 5,5,4`, `4x8 60kg` też działają, a **Siłownia: popraw zapis serii** (paleta, kursor w wierszu) przepisze wiersz w pisowni Brulionu. Komentarze zostają: `(kolano boli)`, `— lżej`.
 - Odhaczone zadanie albo zwykły punkt to historia; otwarte zadanie `[ ]` to plan na dziś.
+- **Zapisz serię** na pasku bocznym (jest tam, gdy pasek nie pokazuje samej Siłowni) pyta o ćwiczenie i serię, podpowiada ostatnią i dopisuje ją do dzisiejszego treningu. Pierwsza taka seria odhacza zaplanowane ćwiczenie, a jego plan zostaje w komentarzu: `80 kg × 5 (plan: 80 kg 3×5)`.
 
 ## Plany
 Plan to strona z tagiem `plan-treningowy` (albo `workout-plan`) z ćwiczeniami bez ciężarów:

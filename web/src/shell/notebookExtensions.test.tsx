@@ -575,6 +575,40 @@ describe('running a command', () => {
     expect(native.calls('ext_vm_answer_question')).toHaveLength(0);
   });
 
+  it('answers a question of the shell while the VM still works on the answer to one of its own', async () => {
+    let serial = 0;
+    const answers: Array<(value: unknown) => void> = [];
+    const { shell } = run((cmd) => {
+      if (cmd === 'ext_vm_answer_question') return new Promise((resolve) => answers.push(resolve));
+      const question = { serial, kind: 'ask', extensionId: PAGE, extensionTitle: 'Żółw', title: '?' };
+      return { ...done, question };
+    });
+    const store = useAppStore.getState();
+    const asked = () => useAppStore.getState().extensionQuestion;
+    const [item] = (await store.loadExtensionContributions()).filter(
+      (known) => known.id === 'quick-log-set',
+    );
+    // The VM and the shell each count their own questions: here both come to the same number.
+    await store.activateExtensionContribution(item!);
+    serial = asked()!.serial + 1;
+    await store.answerExtensionQuestion({ cancelled: true });
+    await store.runExtensionCommand(PAGE, 'pytaj');
+    const answering = store.answerExtensionQuestion({ text: 'o żółwiach' });
+    await waitFor(() => expect(asked()).toBeNull(), { timeout: 3000 });
+
+    await store.activateExtensionContribution(item!);
+    expect(asked()?.serial).toBe(serial);
+    await store.answerExtensionQuestion({ choice: 'Przysiad ze sztangą' });
+    expect(asked()?.kind).toBe('form');
+    store.closeExtensionQuestion();
+    await waitFor(() => expect(asked()).toBeNull());
+    expect(shell.count('extensions.answerQuestion')).toBe(3);
+
+    answers[0]!({ ...done, toast: 'Gotowe' });
+    await answering;
+    expect(toasts()).toEqual(['Gotowe']);
+  });
+
   it('closes a question the shell does not wait for any more, and says that nothing was saved', async () => {
     const { shell } = run(() => done);
     const stale = {

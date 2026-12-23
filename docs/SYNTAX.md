@@ -1409,6 +1409,9 @@ are **exercise lines**. A tagged line without children is a workout of one exerc
   tasks: the blocks under a workout block (`#trening` / `#workout` in a daily note, any depth) are
   left out of `type:tasks` — the Tasks view, task queries (§10), the widgets — unless the query
   asks for the tag (`tag:trening`). The tagged line itself stays a task (`- [ ] Siłownia #trening`).
+  The first set logged as done to an open line (`gym.logSet`, "Log workout set") ticks it; the sets
+  it planned, which that does not count as done, stay behind as a comment, and further sets go
+  before it: `- [x] [[Przysiad]] 80 kg × 5; 80 kg × 5 (plan: 80 kg 3×5)`.
 * **Plans**: a page tagged `plan-treningowy` (`workout-plan`: `tags:: plan-treningowy`) whose top-level
   blocks are exercise lines, usually without weights (`[[Przysiad]] 3×5`); `progresja:: +5 kg`
   (`progression::`) under a line sets its step (default 2,5 kg, 5 lb), `przerwa:: 3 min` (`rest::`)

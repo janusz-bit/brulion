@@ -59,7 +59,7 @@ test('a habit ticked from the page menu stands in the journal', async () => {
   await app.assertNoJsErrors();
 });
 
-test('a set logged from the sidebar stands in the journal', async () => {
+test('a set logged from the sidebar stands in the journal as it was typed', async () => {
   const app = await session.app();
   await app.writeNote(
     'Trening A.md',
@@ -79,10 +79,20 @@ test('a set logged from the sidebar stands in the journal', async () => {
   await app.waitFor({ text: 'Wyciskanie żołnierskie' }, 20_000);
   await app.click({ objectName: 'ext-question-option-0' });
   await app.waitFor({ objectName: 'ext-question-field-weight' }, 20_000);
-  await app.click({ objectName: 'ext-question-inc-weight' });
+  const retype = async (field, text) => {
+    await app.click({ objectName: `ext-question-field-${field}` });
+    await app.key('Ctrl+A');
+    await app.type(text);
+  };
+  await retype('weight', '51,25');
+  await retype('reps', '0');
+  await app.click({ objectName: 'ext-question-ok' });
+  await app.waitFor({ objectName: 'ext-question-problem-reps' });
+  assert.equal(await app.read(journal), before, 'nothing while a number cannot be sent');
+  await retype('reps', '6');
   await app.click({ objectName: 'ext-question-ok' });
   await app.waitFor({ objectName: 'ext-question', gone: true }, 20_000);
   const added = (await app.read(journal)).slice(before.length).trimStart();
-  assert.equal(added, '- Trening #trening\n  - [x] [[Wyciskanie żołnierskie]] 45 kg × 8\n');
+  assert.equal(added, '- Trening #trening\n  - [x] [[Wyciskanie żołnierskie]] 51,25 kg × 6\n');
   await app.assertNoJsErrors();
 });

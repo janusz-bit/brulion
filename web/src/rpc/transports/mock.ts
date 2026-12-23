@@ -9479,6 +9479,12 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           (e) => e.name.toLowerCase() === p.exercise.trim().toLowerCase(),
         );
         const addedVol = (p.weight ?? 0) * (p.reps ?? 8) * setsN;
+        if (existingEx && !existingEx.done && (p.done ?? true)) {
+          // The first set done of a planned exercise: nobody did the sets it planned.
+          workout.totalSets -= existingEx.sets.length;
+          workout.totalVolume -= existingEx.volume;
+          Object.assign(existingEx, { done: true, sets: [], volume: 0 });
+        }
         if (existingEx) {
           existingEx.sets = [...existingEx.sets, ...newSets];
           existingEx.volume += addedVol;

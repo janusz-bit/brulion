@@ -1160,8 +1160,8 @@ Each file starts the app with a new profile and notebook and stops it at its end
 - `extension-menu-items.test.mjs` — the built-in extensions have the two menu items that do
   something and no other; "Check in habit" in a page's menu asks about the notebook's own habits
   and the one chosen is ticked in today's journal file; with the Gym taken off the sidebar, "Log
-  workout set" there asks for one of the notebook's exercises and the set, and today's workout has
-  it.
+  workout set" there asks for one of the notebook's exercises and the set; a weight typed with a
+  decimal comma is in today's workout as it was typed, repetitions out of bounds keep the form open.
 - `code-preview.test.mjs` — exercises `code_open_preview_window` in Code mode (dedicated IPC-isolated
   desktop preview window, origin-scoped reuse, URL validation).
 - `block-comments.test.mjs` — a comment file that names a block (`block: k3f9ab`, as another

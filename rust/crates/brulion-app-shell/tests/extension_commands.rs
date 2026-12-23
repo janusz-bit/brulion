@@ -808,6 +808,129 @@ fn every_menu_item_of_the_builtins_asks_about_the_notebook_and_writes_into_it() 
     }
 }
 
+/// The Gym's item, its exercise chosen: what it offered, and the form with its numbers.
+fn set_form(shell: &mut AppShell, exercise: &str) -> (Vec<String>, u64, Vec<(String, f64)>) {
+    let item = menu_items(shell)
+        .into_iter()
+        .find(|i| i.id == "quick-log-set")
+        .expect("the item");
+    let asked = activate(shell, &item).question.expect("an exercise");
+    let form = answer(shell, json!({ "serial": asked.serial, "choice": exercise }))
+        .next_question
+        .expect("the set");
+    let numbers = form
+        .fields
+        .iter()
+        .map(|f| (f.key.clone(), f.number_value))
+        .collect();
+    (asked.options, form.serial, numbers)
+}
+
+/// Logs a set of `exercise` as the form comes filled in; what the item offered.
+fn log_as_offered(shell: &mut AppShell, exercise: &str) -> Vec<String> {
+    let (offered, serial, numbers) = set_form(shell, exercise);
+    let values: serde_json::Map<String, Value> =
+        numbers.into_iter().map(|(k, v)| (k, json!(v))).collect();
+    let done = answer(shell, json!({ "serial": serial, "formValues": values }));
+    assert!(done.ok && done.next_question.is_none(), "{}", done.message);
+    offered
+}
+
+#[test]
+fn a_set_logged_on_a_started_plan_is_one_set_done() {
+    let fs = Arc::new(MemFs::new());
+    fs.mkdir_p("/vault/journals");
+    fs.write_file(
+        "/vault/Trening A.md",
+        "---\ntags: [plan-treningowy]\n---\n- [[Przysiad]] 3x5 80kg\n- [[Wyciskanie żołnierskie]] 3x8 40kg\n- [[Wiosłowanie]] 3x8 50kg\n"
+            .as_bytes(),
+        None,
+    );
+    let mut shell = shell_of(&fs, PlatformKind::Web, UiLanguage::Pl);
+    let _: Value = rpc(
+        &mut shell,
+        "gym.startPlan",
+        json!({ "planPageId": "Trening A.md" }),
+    );
+    let started = text(&fs, JOURNAL);
+    let planned = "  - [ ] [[Przysiad]] 80 kg 3×5\n";
+    assert!(started.contains(planned), "{started}");
+    // The squats read in today's workout: done, their sets; and what the plan gives next time.
+    let squats = |shell: &mut AppShell| {
+        let summary: Value = rpc(shell, "gym.summary", json!({}));
+        let today = &summary["todayWorkouts"][0]["exercises"];
+        assert_eq!(today.as_array().map(Vec::len), Some(3), "{today}");
+        (
+            today[0]["done"].as_bool(),
+            today[0]["sets"].as_array().map(Vec::len),
+            summary["plans"][0]["exercises"][0]["suggestedWeight"].as_f64(),
+        )
+    };
+    assert_eq!(squats(&mut shell), (Some(false), Some(3), Some(80.0)));
+
+    // The plan's exercises in its order, each with what it plans.
+    let in_order = ["Przysiad", "Wyciskanie żołnierskie", "Wiosłowanie"];
+    assert_eq!(log_as_offered(&mut shell, "Przysiad"), in_order);
+    let one = "  - [x] [[Przysiad]] 80 kg × 5 (plan: 80 kg 3×5)\n";
+    assert_eq!(text(&fs, JOURNAL), started.replace(planned, one));
+    assert_eq!(squats(&mut shell), (Some(true), Some(1), Some(80.0)));
+
+    // The step up is earned by the third set, not by the first.
+    assert_eq!(log_as_offered(&mut shell, "Przysiad"), in_order);
+    assert_eq!(squats(&mut shell), (Some(true), Some(2), Some(80.0)));
+    log_as_offered(&mut shell, "Przysiad");
+    assert_eq!(squats(&mut shell), (Some(true), Some(3), Some(82.5)));
+    let three = "  - [x] [[Przysiad]] 80 kg × 5; 80 kg × 5; 80 kg × 5 (plan: 80 kg 3×5)\n";
+    assert_eq!(text(&fs, JOURNAL), started.replace(planned, three));
+
+    // The exercise at hand comes first, the next one of the plan after it.
+    log_as_offered(&mut shell, "Wyciskanie żołnierskie");
+    let (offered, _, numbers) = set_form(&mut shell, "Wiosłowanie");
+    assert_eq!(
+        offered,
+        ["Wyciskanie żołnierskie", "Wiosłowanie", "Przysiad"]
+    );
+    assert_eq!(numbers, [("weight".into(), 50.0), ("reps".into(), 8.0)]);
+}
+
+#[test]
+fn every_exercise_of_the_notebook_is_offered_with_the_last_set_done() {
+    let fs = Arc::new(MemFs::new());
+    fs.mkdir_p("/vault/journals");
+    for (path, note) in [
+        (
+            "/vault/journals/2026-12-08.md",
+            "- Trening #trening\n  - [x] [[Podciąganie]] MC × 8\n",
+        ),
+        (
+            "/vault/journals/2026-12-10.md",
+            "- Trening #trening\n  - [x] [[Przysiad]] 100 kg 3×5\n  - [x] [[Martwy ciąg]] ciężko\n  - [x] [[Podciąganie]] 3x8-10\n  - [[Deska]]\n  - krótko, bo późno\n",
+        ),
+        // Planned and never done.
+        (
+            "/vault/journals/2026-12-20.md",
+            "- Trening #trening\n  - [ ] [[Przysiad]] 140 kg 3×5\n  - [ ] [[Wykroki]] 40 kg 3×8\n",
+        ),
+    ] {
+        fs.write_file(path, note.as_bytes(), None);
+    }
+    let mut shell = shell_of(&fs, PlatformKind::Web, UiLanguage::Pl);
+    let form = |weight: &str, first: f64, reps: f64| {
+        vec![(weight.to_owned(), first), ("reps".into(), reps)]
+    };
+    for (exercise, numbers) in [
+        ("Przysiad", form("weight", 100.0, 5.0)),
+        // No set of theirs can be read, or only an older one.
+        ("Deska", form("weight", 0.0, 8.0)),
+        ("Martwy ciąg", form("weight", 0.0, 8.0)),
+        ("Podciąganie", form("added", 0.0, 8.0)),
+    ] {
+        let (offered, _, offered_numbers) = set_form(&mut shell, exercise);
+        assert_eq!(offered, ["Deska", "Podciąganie", "Martwy ciąg", "Przysiad"]);
+        assert_eq!(offered_numbers, numbers, "{exercise}");
+    }
+}
+
 #[test]
 fn an_answer_to_a_question_nobody_asked_is_an_error() {
     let fs = trained_notebook();

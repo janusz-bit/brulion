@@ -1957,7 +1957,7 @@ fn builtin_contributions(lang: UiLanguage) -> [ExtensionContributionDto; 2] {
             extension_title: builtin_extension_title("silownia", lang),
             id: "quick-log-set".into(),
             slot: "sidebar".into(),
-            label: label("Zapisz serię", "Log workout set", "Satz loggen"),
+            label: label("Zapisz serię", "Log workout set", "Satz eintragen"),
             icon: "dumbbell".into(),
             title: builtin_extension_title("silownia", lang),
             // (`crate::gym_set_item`; the plugin's `add-set` needs a workout's block.)

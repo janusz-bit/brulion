@@ -6374,6 +6374,9 @@ pub struct GymExerciseEntryDto {
     pub page_id: String,
     pub line: usize,
     pub done: bool,
+    /// Whether the line names it with a `[[link]]` (kept in the shell, not sent).
+    #[serde(skip)]
+    pub linked: bool,
     pub raw_summary: String,
     pub sets: Vec<GymSetDto>,
     pub volume: f64,

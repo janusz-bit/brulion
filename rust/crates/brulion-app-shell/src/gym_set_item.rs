@@ -6,7 +6,7 @@
 use brulion_text::fold_key;
 use serde_json::{Map, Value as JsonValue, json};
 
-use crate::gym::{OwnExercise, format_num};
+use crate::gym::{OwnExercise, exercise_name, format_num, round2};
 use crate::protocol::{GymLogSetParams, GymSetDto, GymUnit, RpcError, UiLanguage};
 
 /// What the item does next with the answers it has.
@@ -135,14 +135,14 @@ pub(crate) fn next(
     let Some(exercise) = answers.first() else {
         return Ok(Step::Ask(exercise_question(exercises, lang)));
     };
-    let written = exercise
-        .as_str()
-        .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
-        .unwrap_or_default();
-    let key = fold_key(&written);
-    let own = exercises.iter().find(|e| fold_key(&e.name) == key);
+    let named = exercise_name(exercise.as_str().unwrap_or_default());
+    let key = fold_key(&named);
+    let own = exercises
+        .iter()
+        .find(|e| fold_key(&exercise_name(&e.name)) == key);
+    let name = own.map_or(named, |e| e.name.clone());
     // Any name starts the first workout; a notebook with exercises was asked for one of them.
-    if written.is_empty() || (own.is_none() && !exercises.is_empty()) {
+    if name.is_empty() || (own.is_none() && !exercises.is_empty()) {
         return Err(RpcError::invalid_params(say(
             lang,
             "Nie wybrano ćwiczenia. Nic nie zapisano.",
@@ -150,7 +150,6 @@ pub(crate) fn next(
             "Es wurde keine Übung ausgewählt. Nichts wurde gespeichert.",
         )));
     }
-    let name = own.map_or(written, |e| e.name.clone());
     match answers.get(1) {
         None => Ok(Step::Ask(set_question(
             &name,
@@ -194,13 +193,14 @@ fn set_question(
         GymUnit::Kg => ("kg", 2.5),
         GymUnit::Lb => ("lb", 5.0),
     };
-    let weight = last.and_then(|s| s.weight).unwrap_or(0.0);
+    // (A weight written in the other unit comes converted, with all its decimals.)
+    let weight = round2(last.and_then(|s| s.weight).unwrap_or(0.0));
     let reps = f64::from(last.and_then(|s| s.reps).unwrap_or(8).max(1));
     let time = last.and_then(|s| s.duration_sec);
     let fields = if let Some(km) = last.and_then(|s| s.distance_km) {
         let time = time.unwrap_or(0);
         vec![
-            DISTANCE.field(km, 0.5, "km", lang),
+            DISTANCE.field(round2(km), 0.5, "km", lang),
             MINUTES.field(f64::from(time / 60), 1.0, "min", lang),
             SECONDS.field(f64::from(time % 60), 5.0, "s", lang),
         ]
@@ -318,6 +318,17 @@ mod tests {
                 vec![field("weight", 82.5), field("reps", 5.0)],
                 "82,5 kg × 5",
             ),
+            // Written as 225 lb.
+            (
+                Some(GymSetDto {
+                    weight: Some(225.0 / 2.204_622_621_8),
+                    reps: Some(5),
+                    ..set()
+                }),
+                GymUnit::Kg,
+                vec![field("weight", 102.06), field("reps", 5.0)],
+                "102,06 kg × 5",
+            ),
             (
                 None,
                 GymUnit::Lb,
@@ -364,7 +375,13 @@ mod tests {
     }
 
     #[test]
-    fn an_exercise_that_is_not_the_notebooks_or_a_number_out_of_bounds_is_refused() {
+    fn the_first_exercise_may_be_any_and_later_ones_and_numbers_out_of_bounds_are_refused() {
+        let typed = json!("[[Martwy ciąg|Ciąg]]");
+        let Ok(Step::Ask(form)) = next(&[], GymUnit::Kg, &[&typed], UiLanguage::Pl) else {
+            panic!("no form");
+        };
+        assert_eq!(form["title"], "Nowa seria: Martwy ciąg");
+
         let exercises = [own("Żabka", None)];
         for chosen in [json!("Przysiad"), json!("  "), json!(3), JsonValue::Null] {
             let refused = next(&exercises, GymUnit::Kg, &[&chosen], UiLanguage::De);

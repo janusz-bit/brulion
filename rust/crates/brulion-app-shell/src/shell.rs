@@ -8292,7 +8292,8 @@ impl AppShell {
                 question: None,
             });
         }
-        let (unit, exercises) = crate::gym::own_exercises(&mut open.vault, &open.index);
+        let (unit, exercises) =
+            crate::gym::own_exercises(&mut open.vault, &open.index, ctx.now_local.date());
         let answers: Vec<&JsonValue> = answered.iter().map(|a| &a.answer).collect();
         let set = match crate::gym_set_item::next(&exercises, unit, &answers, lang)? {
             crate::gym_set_item::Step::Ask(question) => {

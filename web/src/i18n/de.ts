@@ -5564,6 +5564,8 @@ export const de: TranslationDict = {
   extQuestionDecrease: '{label} verringern',
   extQuestionIncrease: '{label} erhöhen',
   extQuestionRange: 'Von {min} bis {max}',
+  extQuestionMin: 'Mindestens {min}',
+  extQuestionMax: 'Höchstens {max}',
 
   // Extension settings
   extPrefsTitle: 'Einstellungen — {name}',

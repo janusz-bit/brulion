@@ -2155,8 +2155,11 @@ const macrosGuard = createLatestWins();
 const extensionsGuard = createLatestWins();
 const contributionsGuard = createLatestWins();
 
-/** The question of an extension whose answer is on its way: a second press answers nothing. */
-let answeringQuestionSerial: number | null = null;
+/**
+ * The questions of extensions whose answers are on their way: a second press answers nothing. The
+ * questions themselves, not their serials: the VM and the shell each count their own.
+ */
+const answeringQuestions = new WeakSet<ExtensionQuestionDto>();
 
 /** After this long without an end, a command or an answered question says that it goes on. */
 const EXTENSION_WORKING_MS = 900;
@@ -7642,8 +7645,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
     if (extensionQuestionNative?.nativeVm) {
-      if (answeringQuestionSerial === extensionQuestion.serial) return;
-      answeringQuestionSerial = extensionQuestion.serial;
+      if (answeringQuestions.has(extensionQuestion)) return;
+      answeringQuestions.add(extensionQuestion);
       const answer = payload.cancelled
         ? undefined
         : payload.choice !== undefined
@@ -7672,7 +7675,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           closeIfShown,
         );
       } finally {
-        answeringQuestionSerial = null;
+        answeringQuestions.delete(extensionQuestion);
       }
       if (res.question) {
         set({
@@ -7715,8 +7718,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ extensionQuestion: null, extensionQuestionNative: null });
       return;
     }
-    if (answeringQuestionSerial === extensionQuestion.serial) return;
-    answeringQuestionSerial = extensionQuestion.serial;
+    if (answeringQuestions.has(extensionQuestion)) return;
+    answeringQuestions.add(extensionQuestion);
     let next: ExtensionQuestionDto | null = null;
     try {
       const res = await client.call('extensions.answerQuestion', {
@@ -7740,7 +7743,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         pushToast({ id: `ext-q-err-${Date.now()}`, message, tone: 'danger' });
       }
     } finally {
-      answeringQuestionSerial = null;
+      answeringQuestions.delete(extensionQuestion);
     }
     if (get().extensionQuestion === extensionQuestion) {
       set({ extensionQuestion: next, extensionQuestionNative: null });
