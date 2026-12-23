@@ -103,12 +103,14 @@ describe('Wave 9 Editor Extras & Interactive SVG Drawing UI', () => {
     });
     expect(row.querySelector('textarea[data-block-input="p-n2-3"]')).toBeInTheDocument();
 
-    // Normal-mode 'dd' deletes the block line text through vim.feed
+    // Normal-mode 'dd' deletes the block through vim.feed (it is taken out, not emptied)
     fireEvent.keyDown(input, { key: 'd' });
     fireEvent.keyDown(input, { key: 'd' });
     await waitFor(() => {
-      expect(input.value).toBe('');
+      expect(pageView.querySelector('[data-block-id="p-n2-3"]')).toBeNull();
     });
+    expect(useAppStore.getState().activePage?.blocks.some((b) => b.id === 'p-n2-3')).toBe(false);
+    expect(useAppStore.getState().vimMode).toBe('normal');
   });
 
   it('sets and clears page icon:: and cover:: properties from the Icon & Cover picker', async () => {

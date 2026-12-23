@@ -30,8 +30,8 @@ describe('Domain Views: Extensions, Projects, and Settings (Backups / Sync / IO)
     expect(within(view).getByText('Skrypty brulionu (Luau)')).toBeInTheDocument();
 
     // Run a command on Siłownia and verify toast appears
-    fireEvent.click(within(view).getByRole('button', { name: 'Dodaj dzisiejszy trening' }));
-    await screen.findByText(/Siłownia: wykonano „Dodaj dzisiejszy trening”/);
+    fireEvent.click(within(view).getByRole('button', { name: 'Siłownia: zacznij trening' }));
+    await screen.findByText(/Siłownia: wykonano „Siłownia: zacznij trening”/);
 
     // Disable Siłownia via switch and verify its command button becomes disabled
     const toggle = within(view).getByRole('switch', { name: 'Przełącz rozszerzenie Siłownia' });
@@ -41,7 +41,7 @@ describe('Domain Views: Extensions, Projects, and Settings (Backups / Sync / IO)
     await waitFor(() => {
       expect(toggle).toHaveAttribute('aria-checked', 'false');
       expect(
-        within(view).getByRole('button', { name: 'Dodaj dzisiejszy trening' }),
+        within(view).getByRole('button', { name: 'Siłownia: zacznij trening' }),
       ).toBeDisabled();
     });
 

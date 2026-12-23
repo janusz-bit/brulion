@@ -63,6 +63,7 @@ import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import {
   desktopOpenPageWindow,
   isDesktopTauri,
+  normalizeRpcError,
   rpcConflictOf,
   type CommentListResult,
   type EditorBlock,
@@ -74,10 +75,13 @@ import {
   type PageStatsDto,
   type RichInlineCalc,
 } from '@/rpc';
+import { diagLogEvent } from '@/rpc/nativeBridge';
 import { resolveNoteAssetUrl } from '@/shell/assetUrls';
 import { isFlashcardDeckPage, ReadOnlyTaskChips, taskDisplayText } from '@/shell/BlockItem';
 import { BlockOutliner, type BlockOutlinerImageHandle } from '@/shell/BlockOutliner';
+import { FLUSH_ACTIVE_EDIT_EVENT, type FlushActiveEditDetail } from '@/shell/draftFlush';
 import { FindBar } from '@/shell/FindBar';
+import { focusIfAllowed } from '@/shell/focusGuard';
 import { foldText } from '@/shell/fuzzy';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import {
@@ -132,7 +136,7 @@ import { PageHistoryModal } from '@/shell/PageHistoryModal';
 import { PageQrModal } from '@/shell/PageQrModal';
 import { ShellContributionItems } from '@/shell/ShellContributionItems';
 import { ContentExportDialog } from './ContentExportDialog';
-import { PropertiesModal } from '@/shell/PropertiesModal';
+import { PropertiesModal, useApplyFrontmatter } from '@/shell/PropertiesModal';
 import {
   CalcBlockCard,
   ChartBlockCard,
@@ -143,8 +147,10 @@ import {
   TransclusionCard,
 } from '@/shell/RichPageBlocks';
 import { SlidesModal } from '@/shell/SlidesModal';
+import { useTypedField, type Typed } from '@/shell/typedField';
 import { countFullDocumentWords } from '@/shell/StatusBar';
 import { TableEditorModal } from '@/shell/TableEditorModal';
+import { useViewport } from '@/shell/useViewport';
 import {
   applySelectionFormat,
   SelectionToolbar,
@@ -879,6 +885,7 @@ export function PageView({
   const togglePageFavorite = useAppStore((s) => s.togglePageFavorite);
   const setPageProperty = useAppStore((s) => s.setPageProperty);
   const deletePageProperty = useAppStore((s) => s.deletePageProperty);
+  const applyFrontmatter = useApplyFrontmatter();
   const savePageContent = useAppStore((s) => s.savePageContent);
   const deletePage = useAppStore((s) => s.deletePage);
   const runEditorCommand = useAppStore((s) => s.runEditorCommand);
@@ -930,9 +937,8 @@ export function PageView({
   const tRef = useRef(t);
   tRef.current = t;
 
-  const [titleDraft, setTitleDraft] = useState(page?.title ?? '');
-  // The title being renamed to (Enter and the blur that follows it are one rename, not two).
-  const titleRenameInFlightRef = useRef<string | null>(null);
+  // A title on its way to the shell, shown until the page carries it.
+  const [titleSent, setTitleSent] = useState<{ pageId: string; title: string } | null>(null);
   const [sourceDraft, setSourceDraft] = useState(page?.content ?? '');
   const [sourceSelection, setSourceSelection] = useState<{ start: number; end: number } | null>(
     null,
@@ -1154,6 +1160,27 @@ export function PageView({
     [cancelSourceDebounce, persistSourceContent],
   );
 
+  // Somebody needs what is typed in its file now (`flushActiveEdits`: a replace in the whole
+  // notebook or its undo, the app quitting), before the autosave would write it. The one who asks
+  // may never look at the answer, so a failure is told here; the text stays a draft.
+  useEffect(() => {
+    const flush = (event: Event) => {
+      const session = sourceSessionRef.current;
+      if (!session.pageId || (!session.dirty && session.inFlightCount === 0)) return;
+      (event as CustomEvent<FlushActiveEditDetail>).detail?.promises?.push(
+        flushSourceSave({ markSaved: false }).catch((err: unknown) => {
+          void diagLogEvent(
+            'app',
+            'warning',
+            `the page's Markdown source could not be saved: ${normalizeRpcError(err).message}`,
+          );
+        }),
+      );
+    };
+    window.addEventListener(FLUSH_ACTIVE_EDIT_EVENT, flush);
+    return () => window.removeEventListener(FLUSH_ACTIVE_EDIT_EVENT, flush);
+  }, [flushSourceSave]);
+
   // Inline property editor state
   const [addingProp, setAddingProp] = useState(false);
   const [editingPropKey, setEditingPropKey] = useState<string | null>(null);
@@ -1194,6 +1221,8 @@ export function PageView({
 
   // Wave 9 popovers: Split View note picker & Icon/Cover picker
   const [splitPickerOpen, setSplitPickerOpen] = useState(false);
+  // The split view is a wide window's (`AppShell` draws it there only).
+  const splitViewShown = useViewport().mode === 'desktop' && !focusMode;
   const [iconCoverPickerOpen, setIconCoverPickerOpen] = useState(false);
   const [coverPickerTab, setCoverPickerTab] = useState<'gradients' | 'vault'>('gradients');
   const [coverVaultSearch, setCoverVaultSearch] = useState('');
@@ -1247,10 +1276,6 @@ export function PageView({
       mountedRef.current = false;
     };
   }, []);
-
-  useEffect(() => {
-    setTitleDraft(page?.title ?? '');
-  }, [page?.id, page?.title]);
 
   useEffect(() => {
     setDesktopMoreOpen(false);
@@ -1324,7 +1349,9 @@ export function PageView({
     });
   }, [page, activePageStats, editorView, sourceDraft, t, tp]);
 
-  useEffect(() => {
+  // Both in the layout phase: the text field shows another page's (or an outside change's) text
+  // before any key can be typed into it. The flush of the page left comes first, as a clean-up.
+  useLayoutEffect(() => {
     const activePageId = page?.id ?? null;
     return () => {
       cancelSourceDebounce();
@@ -1344,7 +1371,7 @@ export function PageView({
     };
   }, [page?.id, cancelSourceDebounce, persistSourceContent]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const nextPageId = page?.id ?? null;
     const nextContent = page?.content ?? '';
     const session = sourceSessionRef.current;
@@ -1380,6 +1407,42 @@ export function PageView({
       session.savedContent = nextContent;
     }
   }, [page?.id, page?.content]);
+
+  // Renames the page the title was typed for, also after another page is shown.
+  const renameTo = async ({ text, base }: Typed<{ pageId: string; title: string }>) => {
+    // A page cannot be nameless: an emptied title goes back to the one it had.
+    const title = text.trim();
+    if (!title || title === base.title) return;
+    const sent = { pageId: base.pageId, title };
+    setTitleSent(sent);
+    try {
+      const session = sourceSessionRef.current;
+      if (session.pageId === base.pageId && editorView === 'source') {
+        await flushSourceSave({ markSaved: false }).catch(() => undefined);
+      } else {
+        // The text of a page just left is on its way under the name the page still has.
+        await saveQueueRef.current;
+      }
+      await renamePage(base.pageId, title);
+    } catch (err) {
+      // The page keeps its name: the field shows it again, and why.
+      pushToast({
+        id: `page-rename-failed-${Date.now()}`,
+        message: t('pageRenameFailed', {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+        tone: 'danger',
+      });
+    } finally {
+      setTitleSent((cur) => (cur === sent ? null : cur));
+    }
+  };
+  // Below the clean-up that saves the Source draft of a page left: that save goes first.
+  const { typed: typedTitle, type: typeTitle, take: takeTitle } = useTypedField({
+    pageId: page?.id,
+    shown: page?.id ?? null,
+    handOver: renameTo,
+  });
 
   useEffect(() => {
     if (!page?.id || editorView !== 'source') {
@@ -1751,8 +1814,21 @@ export function PageView({
     return null;
   }
 
+  /**
+   * `madeFrom`: the text the new one was made from, the one shown when this function was made. An
+   * answer that comes later (Vim, an upload) may find that the note was changed outside meanwhile
+   * and the session moved on: the save then still sends the text it was made from as its base.
+   */
+  const baseSourceDraftOn = (madeFrom: string) => {
+    const session = sourceSessionRef.current;
+    if (session.pageId === page.id && !session.dirty && session.inFlightCount === 0) {
+      session.savedContent = madeFrom;
+    }
+  };
+
   const updateSourceDraft = (nextValue: string) => {
     const session = sourceSessionRef.current;
+    baseSourceDraftOn(sourceDraft);
     session.draft = nextValue;
     session.dirty =
       nextValue !== session.savedContent ||
@@ -1763,9 +1839,10 @@ export function PageView({
     }
   };
 
-  const applyAndSaveSource = async (nextValue: string) => {
+  const applyAndSaveSource = async (nextValue: string, madeFrom: string = sourceDraft) => {
     cancelSourceDebounce();
     const session = sourceSessionRef.current;
+    baseSourceDraftOn(madeFrom);
     session.draft = nextValue;
     session.dirty = true;
     setSourceDraft(nextValue);
@@ -1829,7 +1906,7 @@ export function PageView({
     );
 
     try {
-      await applyAndSaveSource(nextText);
+      await applyAndSaveSource(nextText, currentDraft);
     } catch (err) {
       pushToast({
         id: `page-img-save-err-${Date.now()}`,
@@ -1959,38 +2036,10 @@ export function PageView({
     });
   };
 
+  const shownTitle = titleSent?.pageId === page.id ? titleSent.title : page.title;
   const commitTitle = () => {
-    const trimmed = titleDraft.trim();
-    if (!trimmed) {
-      // A page cannot be nameless: an emptied title goes back to the one it had.
-      setTitleDraft(page.title);
-      return;
-    }
-    if (trimmed === page.title || titleRenameInFlightRef.current === trimmed) return;
-    titleRenameInFlightRef.current = trimmed;
-    const targetPageId = page.id;
-    const previousTitle = page.title;
-    const session = sourceSessionRef.current;
-    const flushFirst =
-      editorView === 'source' && (session.dirty || session.inFlightCount > 0)
-        ? flushSourceSave({ markSaved: false }).catch(() => undefined)
-        : Promise.resolve();
-    void flushFirst
-      .then(() => renamePage(targetPageId, trimmed))
-      .catch((err: unknown) => {
-        // The page keeps its name: the field shows it again, and why.
-        if (mountedRef.current) setTitleDraft(previousTitle);
-        pushToast({
-          id: `page-rename-failed-${Date.now()}`,
-          message: t('pageRenameFailed', {
-            error: err instanceof Error ? err.message : String(err),
-          }),
-          tone: 'danger',
-        });
-      })
-      .finally(() => {
-        if (titleRenameInFlightRef.current === trimmed) titleRenameInFlightRef.current = null;
-      });
+    const taken = takeTitle();
+    if (taken) void renameTo(taken);
   };
 
   const closeDesktopMore = () => setDesktopMoreOpen(false);
@@ -2093,19 +2142,25 @@ export function PageView({
       sourceSessionRef.current.pageId === targetPageId
         ? sourceSessionRef.current.draft
         : sourceDraft;
-    const trimmedTitle = titleDraft.trim();
+    // A title typed and not left yet goes with the text.
+    const takenTitle = takeTitle();
+    const trimmedTitle = takenTitle?.text.trim();
     const titleArg = trimmedTitle && trimmedTitle !== page.title ? trimmedTitle : undefined;
+    if (titleArg) setTitleSent({ pageId: targetPageId, title: titleArg });
     try {
       await persistSourceContent(targetPageId, content, {
         title: titleArg,
         markSaved: true,
       });
     } catch (err) {
+      if (takenTitle) typeTitle(takenTitle.text, takenTitle.base);
       pushToast({
         id: `page-save-err-${Date.now()}`,
         message: err instanceof Error ? err.message : String(err),
         tone: 'danger',
       });
+    } finally {
+      if (titleArg) setTitleSent(null);
     }
   };
 
@@ -2556,16 +2611,10 @@ export function PageView({
         column: res.column,
       });
       setVimCursor({ line: res.line, column: res.column });
-      const changed = nextText !== sourceSessionRef.current.draft;
-      if (changed) {
-        updateSourceDraft(nextText);
-      } else {
-        setSourceDraft(nextText);
-      }
+      if (nextText !== sourceDraft) updateSourceDraft(nextText);
       requestAnimationFrame(() => {
         const el = sourceTextareaRef.current;
-        if (el) {
-          el.focus();
+        if (el && focusIfAllowed(el)) {
           if (
             typeof res.selectionStart === 'number' &&
             typeof res.selectionEnd === 'number' &&
@@ -2886,6 +2935,7 @@ export function PageView({
       ref={articleRef}
       className={canvasClass}
       data-testid={isSplitPane ? 'split-view-pane' : 'page-view'}
+      data-focus-scope="page"
       data-split-orientation={isSplitPane ? splitLayoutOrientation : undefined}
     >
       <input
@@ -3489,9 +3539,11 @@ export function PageView({
               type="text"
               className="page-title-input"
               aria-label={t('pageTitleAria')}
-              value={titleDraft}
+              value={typedTitle?.field === page.id ? typedTitle.text : shownTitle}
               readOnly={isUnwritten}
-              onChange={(e) => setTitleDraft(e.target.value)}
+              onChange={(e) =>
+                typeTitle(e.target.value, { pageId: page.id, title: shownTitle })
+              }
               onBlur={commitTitle}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
@@ -3820,7 +3872,7 @@ export function PageView({
                           </div>
                         ) : null}
                       </div>
-                      {!isStandaloneWindow ? (
+                      {!isStandaloneWindow && splitViewShown ? (
                         <Button
                           variant="icon"
                           aria-label={t('splitViewButton')}
@@ -3923,7 +3975,9 @@ export function PageView({
           </div>
         ) : null}
 
-        {(compact ? mobilePropsExpanded : desktopPropsVisible) ? (
+        {(compact ? mobilePropsExpanded : desktopPropsVisible) &&
+        !isLockedEncryptedNote &&
+        (!isReading || page.properties.length > 0) ? (
         <div className="page-meta-row">
           <div className="page-props" data-testid="page-properties">
             {!isReading ? (
@@ -3936,9 +3990,17 @@ export function PageView({
             {!isReading && propsDisplayMode === 'frontmatter' ? (
               <div style={{ width: '100%' }}>
                 <FrontmatterEditor
+                  key={page.id}
+                  pageId={page.id}
                   content={page.content}
-                  onApplyContent={async (nextContent) => {
-                    await applyAndSaveSource(nextContent);
+                  onApplyContent={async (nextContent, baseContent) => {
+                    // The Source draft goes first; that of a page just left is on its way.
+                    if (sourceSessionRef.current.pageId === page.id) {
+                      await flushSourceSave({ markSaved: false });
+                    } else {
+                      await saveQueueRef.current;
+                    }
+                    await applyFrontmatter(page.id, nextContent, baseContent);
                   }}
                 />
               </div>
@@ -3948,29 +4010,34 @@ export function PageView({
                   <div className="tp-list" style={{ width: '100%' }}>
                     {page.properties.map((prop) => (
                       <TypedPropertyRow
-                        key={prop.key}
+                        key={`${page.id}:${prop.key}`}
                         property={prop}
+                        pageId={page.id}
                         vaultTags={tags}
                         vaultPages={allVaultPages}
-                        onSave={(k, val, kind) =>
-                          setPageProperty(page.id, k, val, kind === 'text' ? undefined : kind)
+                        onSave={(k, val, kind, baseValue) =>
+                          setPageProperty(page.id, k, val, kind === 'text' ? undefined : kind, {
+                            baseValue,
+                          })
                         }
                         onRenameKey={async (oldKey, newKey, val, kind) => {
+                          await setPageProperty(
+                            page.id,
+                            newKey,
+                            val,
+                            kind === 'text' ? undefined : kind,
+                            { onlyNew: true },
+                          );
                           try {
-                            await setPageProperty(
-                              page.id,
-                              newKey,
-                              val,
-                              kind === 'text' ? undefined : kind,
-                            );
-                            if (newKey !== oldKey) {
-                              await deletePageProperty(page.id, oldKey);
-                            }
-                          } catch (err) {
+                            await deletePageProperty(page.id, oldKey, val);
+                          } catch {
+                            // The new name is written; the old one was changed meanwhile, or could
+                            // not be taken out. (The message holds no typed text.)
                             pushToast({
-                              id: `page-prop-rename-err-${Date.now()}`,
-                              message: err instanceof Error ? err.message : String(err),
-                              tone: 'danger',
+                              id: `property-both-names-${page.id}-${oldKey}`,
+                              message: t('propertyBothNamesToast', { key: oldKey }),
+                              tone: 'warning',
+                              durationMs: 0,
                             });
                           }
                         }}
@@ -4296,7 +4363,7 @@ export function PageView({
           </div>
         ) : null}
 
-        {splitPickerOpen && !isSplitPane ? (
+        {splitPickerOpen && !isSplitPane && splitViewShown ? (
           <div
             ref={splitPickerRef}
             className="split-view-picker"

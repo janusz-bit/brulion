@@ -45,7 +45,7 @@ Several pages can be open at once, each in its own tab. Every tab has its own hi
 
 * **New tab**: Ctrl+T or “+” in the tab bar. You open a page from the sidebar, the list of all pages, search results or backlinks in a new tab with the **middle mouse button** or **Ctrl+click**. A link in a note — with the middle button or from the link menu (right click): “Open in new tab” (in the editor Ctrl+click selects blocks).
 * The **tab bar** appears when there are at least two tabs. Tabs can be dragged, the middle button or × closes a tab, and a right click opens its menu.
-* **Split view**: *More* → *Open in* → “Split” (or the command palette) shows a second page next to the first — click the half of the window you want to work in. “Close split view” goes back to a single view.
+* **Split view** (in a wide window): *More* → *Open in* → “Split” (or the command palette) shows a second page next to the first — click the half of the window you want to work in. “Close split view” goes back to a single view.
 * **Separate window** (computer): “Open in new window” from the link menu, the page's menu in the tree or *More* → *Open in* → “Window”. Changes in one window show right away in the other. “Move to main window” turns the window back into a tab.
 * **On a phone** there is no tab bar: when there are several tabs, a small square with their number appears in the top bar — tap it to switch tabs or close the others.
 

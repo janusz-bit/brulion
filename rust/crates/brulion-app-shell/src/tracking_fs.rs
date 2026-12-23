@@ -6,12 +6,18 @@
 //! 2. **Desktop file-watcher echo suppression:** every mutated path is queued for
 //!    `AppShell::drain_written_paths`, letting Tauri suppress self-inflicted watcher reloads
 //!    automatically.
+//! 3. **Conflicts:** a mutation of one of the files the open conflicts are about, or of any
+//!    conflict copy (one restored from the trash), is remembered, so that `AppShell::handle_rpc`
+//!    counts them again after such a request and after no other.
 
+use std::collections::HashSet;
 use std::io::Read;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use brulion_vault::{CreateError, FsWriter, Meta, Replaced, VaultFs};
+
+use crate::workspace_tools::is_any_conflict_copy;
 
 const MAX_TRACKED_PATHS: usize = 512;
 
@@ -20,6 +26,8 @@ pub struct TrackingFs {
     inner: Arc<dyn VaultFs>,
     revision: AtomicU64,
     written_paths: Mutex<Vec<String>>,
+    watched: Mutex<HashSet<String>>,
+    watched_changed: AtomicBool,
 }
 
 impl TrackingFs {
@@ -28,7 +36,22 @@ impl TrackingFs {
             inner,
             revision: AtomicU64::new(0),
             written_paths: Mutex::new(Vec::new()),
+            watched: Mutex::new(HashSet::new()),
+            watched_changed: AtomicBool::new(false),
         }
+    }
+
+    /// Watches these files (absolute paths) in place of the ones watched before; what happened
+    /// until now is forgotten.
+    pub fn watch(&self, paths: HashSet<String>) {
+        *self.watched.lock().unwrap_or_else(|e| e.into_inner()) = paths;
+        self.watched_changed.store(false, Ordering::Release);
+    }
+
+    /// Was a watched file (or a folder it is in), or a conflict copy, changed since the last
+    /// question?
+    pub fn take_watched_changed(&self) -> bool {
+        self.watched_changed.swap(false, Ordering::AcqRel)
     }
 
     /// Monotonic count of filesystem mutations performed through this wrapper.
@@ -49,6 +72,11 @@ impl TrackingFs {
         if path.is_empty() {
             return;
         }
+        let watched = self.watched.lock().unwrap_or_else(|e| e.into_inner());
+        if is_any_conflict_copy(path) || watched.iter().any(|file| is_at_or_in(file, path)) {
+            self.watched_changed.store(true, Ordering::Release);
+        }
+        drop(watched);
         let mut guard = match self.written_paths.lock() {
             Ok(g) => g,
             Err(poisoned) => poisoned.into_inner(),
@@ -61,6 +89,12 @@ impl TrackingFs {
             guard.push(path.to_string());
         }
     }
+}
+
+/// `file` is `path` or lies in the folder `path`.
+fn is_at_or_in(file: &str, path: &str) -> bool {
+    file.strip_prefix(path)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/') || path.ends_with('/'))
 }
 
 impl VaultFs for TrackingFs {

@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
-import { Control } from './control.mjs';
+import { Control, ControlError } from './control.mjs';
 import { assertJsErrorsShape, formatJsErrors, freshJsErrors } from './js-errors.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '../../..');
@@ -37,7 +37,13 @@ function deadline(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms).unref());
 }
 
-/** Calls `check` until it gives something truthy; that value. Fails with `what` after `ms`. */
+/** What `until` does not wait out: after this error the thing waited for cannot come any more. */
+class Gone extends Error {}
+
+/**
+ * Calls `check` until it gives something truthy; that value. Fails with `what` after `ms`, or at
+ * once when `check` throws `Gone`.
+ */
 export async function until(check, what, ms = 15_000) {
   const deadline = Date.now() + ms;
   let last;
@@ -48,6 +54,9 @@ export async function until(check, what, ms = 15_000) {
         return value;
       }
     } catch (err) {
+      if (err instanceof Gone) {
+        throw new Error(`${what}: ${err.message}`);
+      }
       last = err;
     }
     if (Date.now() >= deadline) {
@@ -154,6 +163,12 @@ export class Profile {
         BRULION_APP_INSTANCE: path.join(this.run, 'brulion-e2e'),
       });
     }
+    if (process.platform === 'darwin') {
+      // WebKit keeps the page's own storage in ~/Library/WebKit and asks the system, not HOME, where
+      // that is. Without this every profile has one `localStorage`: a panel one file left open is
+      // open in all that follow (profile-web-storage.test.mjs).
+      env.CFFIXED_USER_HOME = this.home;
+    }
     if (process.platform === 'linux') {
       delete env.WAYLAND_DISPLAY;
       Object.assign(env, {
@@ -227,18 +242,24 @@ export class App {
     child.stdout.on('data', (chunk) => output.push(chunk.toString()));
     child.stderr.on('data', (chunk) => output.push(chunk.toString()));
     let exited = null;
-    child.once('exit', (code, signal) => {
-      exited = { code, signal };
+    const exit = new Promise((resolve) => {
+      child.once('exit', (code, signal) => {
+        exited = { code, signal };
+        resolve();
+      });
     });
+    const checkRuns = () => {
+      if (exited) {
+        throw new Gone(`the app exited (${JSON.stringify(exited)})`);
+      }
+    };
 
     let control;
     let app;
     try {
       control = await until(
         async () => {
-          if (exited) {
-            throw new Error(`the app exited (${JSON.stringify(exited)})`);
-          }
+          checkRuns();
           if (usesPort) {
             if (!fs.existsSync(profile.portFile)) {
               return null;
@@ -253,7 +274,19 @@ export class App {
       );
       app = new App(profile, child, control, output);
       // The page is up once `state` holds what the window shows …
-      await until(async () => (await app.state()).window, 'the window answers', answersWithin);
+      await until(
+        async () => {
+          if (control.closed) {
+            // An app that ends lets go of its connection a moment before its exit code is known.
+            await Promise.race([exit, deadline(2_000)]);
+            checkRuns();
+            throw new Gone('the app closed the connection and still runs');
+          }
+          return (await app.state()).window;
+        },
+        'the window answers',
+        answersWithin,
+      );
       if (locked) {
         // A locked app tells its `state` and takes `quit`, nothing else.
         return app;
@@ -296,9 +329,20 @@ export class App {
     return this.control.call('key', { sequence, count });
   }
 
-  /** Waits for a condition of `waitFor` (`{ text | objectName | route | idle, gone }`). */
-  waitFor(condition, ms = 15_000) {
-    return this.control.call('waitFor', { ...condition, ms }, ms + 10_000);
+  /**
+   * Waits for a condition of `waitFor` (`{ text | objectName | route | idle, gone }`). A wait that
+   * fails names its condition and, being thrown here and not by the socket, the test's line.
+   */
+  async waitFor(condition, ms = 15_000) {
+    try {
+      return await this.control.call('waitFor', { ...condition, ms }, ms + 10_000);
+    } catch (err) {
+      if (!(err instanceof ControlError) || err.code !== 'timeout') {
+        throw err;
+      }
+      const message = `${JSON.stringify(condition)} did not hold within ${ms} ms`;
+      throw new ControlError('waitFor', { code: err.code, message, details: err.details });
+    }
   }
 
   idle(ms = 15_000) {
@@ -365,6 +409,12 @@ export class App {
     }
     await this.waitFor({ objectName: 'intro-view', gone: true });
     await this.idle();
+    // The setup ends with the caret in today's add-a-block field. The tests that follow start
+    // from the row as it is when nothing is being written: its button, `outliner-append-trigger`.
+    if ((await this.state()).focusedItem?.objectName === 'outliner-append-input') {
+      await this.key('Escape');
+      await this.idle();
+    }
   }
 
   /** A PNG of the window where the app can take one; "" elsewhere. */

@@ -69,7 +69,8 @@ test('Intro light-theme Ctrl+Enter kbd meets >= 4.5:1 contrast and "Start writin
       async () => (await app.state()).focusedItem,
       'Intro "Start writing" leaves keyboard focus inside today’s journal',
     );
-    assert.equal(focused.objectName, 'outliner-append-trigger');
+    // A field with a caret, not the add-a-block button (it takes no letters).
+    assert.equal(focused.objectName, 'outliner-append-input');
     await app.assertNoJsErrors();
   } finally {
     await app?.stop();
@@ -77,7 +78,7 @@ test('Intro light-theme Ctrl+Enter kbd meets >= 4.5:1 contrast and "Start writin
   }
 });
 
-test('Ctrl+J navigates to journal and focuses today’s journal write trigger', async () => {
+test('Ctrl+J navigates to journal and puts the caret in today’s add-a-block field', async () => {
   const app = await session.app();
   await app.control.call('navigate', { route: 'tasks' });
   await app.waitFor({ objectName: 'tasks-view' });
@@ -89,9 +90,10 @@ test('Ctrl+J navigates to journal and focuses today’s journal write trigger', 
 
   const focused = await until(async () => {
     const item = (await app.state()).focusedItem;
-    return item?.objectName === 'outliner-append-trigger' ? item : null;
-  }, 'Ctrl+J focuses outliner-append-trigger in today’s journal');
-  assert.equal(focused.objectName, 'outliner-append-trigger');
+    return item?.objectName === 'outliner-append-input' ? item : null;
+  }, 'Ctrl+J focuses outliner-append-input in today’s journal');
+  assert.equal(focused.objectName, 'outliner-append-input');
+  assert.equal(focused.type, 'textbox');
   await app.assertNoJsErrors();
 });
 

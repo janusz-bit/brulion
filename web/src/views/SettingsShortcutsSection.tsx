@@ -278,7 +278,7 @@ export function SettingsShortcutsSection() {
           <Search size={14} className="settings-search-wrap__icon" aria-hidden="true" />
           <input
             type="search"
-            className="b-field settings-search-input"
+            className="b-field b-field--page settings-search-input"
             placeholder={t('keysSearch')}
             aria-label={t('keysSearch')}
             data-testid="settings-shortcuts-search"

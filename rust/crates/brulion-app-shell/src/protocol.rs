@@ -36,8 +36,9 @@ pub struct RpcError {
     pub code: String,
     pub message: String,
     /// With code `conflict` (a `page.write` whose `baseContent` is no longer the note's text, a
-    /// `page.unappend` whose appended text was changed): the note as it is now, so the caller
-    /// can show it and diff again instead of writing over it.
+    /// `page.unappend` whose appended text was changed, a property or a table cell that is no
+    /// longer the one the change was made from): the note as it is now, so the caller can show
+    /// it and diff again instead of writing over it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conflict: Option<PageConflict>,
 }
@@ -1391,6 +1392,14 @@ pub struct PageSetPropertyParams {
     pub value: String,
     #[serde(default)]
     pub value_type: Option<String>,
+    /// The property's value (`PageProperty::value`) that `value` was made from. When the note
+    /// holds another one by now, nothing is written and the call fails with code `conflict`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_value: Option<String>,
+    /// Adds a property and never changes one that is there: when the note has one of this name,
+    /// nothing is written and the call fails with code `exists`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub only_new: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1399,6 +1408,10 @@ pub struct PageSetPropertyParams {
 pub struct PageDeletePropertyParams {
     pub page_id: String,
     pub key: String,
+    /// The value the caller deletes. When the note holds another one by now, the property stays
+    /// and the call fails with code `conflict`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_value: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1429,6 +1442,10 @@ pub enum EditorCommand {
         indent: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         is_task: Option<bool>,
+        /// Markdown pasted into the new block, in the same command (one undo step): the add-a-block
+        /// row's paste.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        paste: Option<BlockPaste>,
     },
     #[serde(rename_all = "camelCase")]
     UpdateBlock {
@@ -1466,6 +1483,22 @@ pub enum EditorCommand {
         indent: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         is_task: Option<bool>,
+        /// As `appendBlock`'s `paste`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        paste: Option<BlockPaste>,
+    },
+    /// A new block right above `beforeBlockId` (at its depth unless `indent` says another), in one
+    /// undo step: `insertBlockAfter` and a move up over the block, as Vim's `O` needs. The block
+    /// itself stays as it is (id, children, fold).
+    #[serde(rename_all = "camelCase")]
+    InsertBlockBefore {
+        before_block_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        indent: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        is_task: Option<bool>,
     },
     /// Markdown pasted into a block being edited (a converted `text/html` paste): `text` is the
     /// block's text as the editor holds it (its draft, as for `updateBlock`) and `markdown` goes
@@ -1484,6 +1517,11 @@ pub enum EditorCommand {
         from: usize,
         to: usize,
         markdown: String,
+        /// The clipboard's own text, not the Markdown of converted HTML: a single list item
+        /// behind other text keeps its dash (`Temp: - 5 degrees`), as it is only a marker where
+        /// the block starts.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plain: Option<bool>,
     },
     #[serde(rename_all = "camelCase")]
     SplitBlock {
@@ -1610,9 +1648,24 @@ pub struct EditorStateResult {
     /// the new block that holds what was typed, right below the block left as it was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft_kept_as: Option<String>,
-    /// After a `pasteMarkdown`: the block and caret (UTF-16 code units of its text) to edit next.
+    /// After a `pasteMarkdown` and after a command that makes a block (`appendBlock`,
+    /// `insertBlockAfter`, `insertBlockBefore`): the block and caret (UTF-16 code units of its
+    /// text) to edit next.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub focus: Option<EditorFocus>,
+}
+
+/// Markdown to paste into a block just made (`appendBlock`, `insertBlockAfter`): the rules of
+/// `pasteMarkdown`, over the empty point `at` (UTF-16 code units of the block's `text`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct BlockPaste {
+    pub markdown: String,
+    pub at: usize,
+    /// As `pasteMarkdown`'s `plain`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plain: Option<bool>,
 }
 
 /// A caret in a block's text as the editor shows it (after any task marker).
@@ -3379,6 +3432,8 @@ pub struct ExtensionSummary {
     pub trusted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub customized: Option<bool>,
+    /// The commands lists offer of a built-in or a WASM plugin that may run. Of a Luau page or
+    /// file only the app's VM knows them: `ExtensionAppOverlayDto::commands`.
     pub commands: Vec<ExtensionCommandRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub views: Option<Vec<ExtensionViewRef>>,
@@ -3430,6 +3485,19 @@ pub struct ExtensionDestinationDto {
     pub icon: String,
 }
 
+/// A command of a notebook extension as the command palette offers it. The two texts are the
+/// extension's own and untrusted: one line, no control characters, cut to length
+/// (`ext_overlay::one_line_label`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionPaletteCommandDto {
+    pub extension: String,
+    pub extension_title: String,
+    pub command_id: String,
+    pub label: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -3449,6 +3517,24 @@ pub struct ExtensionAppOverlayDto {
     pub view_replacements: Vec<ExtensionViewReplacementDto>,
     #[serde(default)]
     pub destinations: Vec<ExtensionDestinationDto>,
+    /// The commands the palette offers of the notebook's extensions that may run: switched on
+    /// and approved in the version on disk, or loaded for this run (`live`). The built-ins'
+    /// are in `ExtensionSummary::commands`.
+    #[serde(default)]
+    pub commands: Vec<ExtensionPaletteCommandDto>,
+    /// The extensions loaded for this run of the app over the remote control
+    /// (`brulion-cli app load`), by id: they have no page to switch on or to approve.
+    #[serde(default)]
+    pub live: Vec<String>,
+    /// The built-ins in whose place other code runs: a page's with `overrides:`, or one loaded for
+    /// this run. Their commands are that code's, so Restricted mode offers none of them.
+    #[serde(default)]
+    pub replaced: Vec<String>,
+    /// Told by the desktop and Android VM only: every extension it runs whose commands the shell
+    /// cannot know (its Luau, and a WASM note in a built-in's place), by the id of
+    /// `extensions.list`. Never sent to the window.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub running: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -3481,14 +3567,21 @@ pub struct ExtensionsToggleResult {
 pub struct ExtensionsRunCommandParams {
     pub extension_id: String,
     pub command_id: String,
+    /// The name of the page on screen (`ctx.page`); none when the view on screen is no page.
+    #[serde(default)]
+    pub page: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionsRunCommandResult {
     pub ok: bool,
     pub message: String,
+    /// The command asks something (`brulion.ask`, `choose`, `form`): `extensions.answerQuestion`
+    /// with its `serial` goes on with it. Nothing is written before the command has ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<ExtensionQuestionDto>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -4408,6 +4501,8 @@ pub struct ReplaceFileMatch {
     pub page_id: String,
     pub page_title: String,
     pub count: usize,
+    /// The file as previewed, for [`ReplaceApplyParams::expected_hashes`].
+    pub hash: String,
     pub samples: Vec<ReplaceSample>,
 }
 
@@ -4443,6 +4538,19 @@ pub struct ReplaceApplyParams {
     pub regex: Option<bool>,
     #[serde(default)]
     pub page_ids: Option<Vec<String>>,
+    /// `hash` of `replace.preview` by page: a page whose file holds something else by now is left
+    /// alone and named in [`ReplaceApplyResult::changed`].
+    #[serde(default)]
+    pub expected_hashes: Option<BTreeMap<String, String>>,
+}
+
+/// A page a replace, or its undo, left as it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ReplacePageRef {
+    pub page_id: String,
+    pub page_title: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -4451,6 +4559,33 @@ pub struct ReplaceApplyParams {
 pub struct ReplaceApplyResult {
     pub replaced_count: usize,
     pub modified_pages: usize,
+    /// Left alone: changed or gone since the preview.
+    pub changed: Vec<ReplacePageRef>,
+    /// Left alone: could not be read as UTF-8 text or written.
+    pub failed: Vec<ReplacePageRef>,
+    /// What `replace.undo` takes. `None` when nothing was written, and when `modified_pages` are
+    /// more text than the app keeps in memory for an undo: their old versions are in the History.
+    #[serde(default)]
+    pub undo_token: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ReplaceUndoParams {
+    /// [`ReplaceApplyResult::undo_token`] of the last replace.
+    pub token: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ReplaceUndoResult {
+    pub restored_pages: usize,
+    /// Left alone: they no longer hold what the replace wrote.
+    pub changed: Vec<ReplacePageRef>,
+    /// Could not be written; the same token tries these again.
+    pub failed: Vec<ReplacePageRef>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -7327,6 +7462,15 @@ pub enum ShellEvent {
 // Milestone 6B: Interactive Tables, Journal Context, AllPages Meta, Tags & Saved Searches
 // ---------------------------------------------------------------------------
 
+/// A table's cells as written in the note, as [`RichTableBlock`] gave them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct TableCells {
+    pub headers: Vec<String>,
+    pub rows: Vec<Vec<String>>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -7337,6 +7481,15 @@ pub enum TableOp {
         row: i32,
         col: usize,
         value: String,
+        /// The table as it was shown when the typing began; `row` and `col` are places in it.
+        /// The value goes to that very row, wherever it is by now. A cell that reads otherwise
+        /// is not written over, and a row that is gone is not guessed: what was typed goes into
+        /// a row of its own (`TableMutateResult::draft_kept_beside`), or, when the table itself
+        /// is no longer there (no row is as it was) or the column has another heading, the call
+        /// fails with code `conflict`. Without it the value is written at `row` and `col` as
+        /// they are.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<TableCells>,
     },
     #[serde(rename_all = "camelCase")]
     AddRow {
@@ -7383,6 +7536,10 @@ pub struct TableMutateParams {
 pub struct TableMutateResult {
     pub page: PageDetail,
     pub rich_blocks: PageRichBlocksResult,
+    /// After a `setCell` with a `base`: the cell had changed under the typing (or its row was
+    /// gone), so what was typed is in a new row of its own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub draft_kept_beside: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -7579,6 +7736,8 @@ pub struct TagsBlocksParams {
     pub tag: String,
     #[serde(default)]
     pub limit: Option<usize>,
+    #[serde(default)]
+    pub offset: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -7598,6 +7757,8 @@ pub struct TagBlockPreviewDto {
 #[serde(rename_all = "camelCase")]
 pub struct TagsBlocksResult {
     pub items: Vec<TagBlockPreviewDto>,
+    #[serde(default)]
+    pub total: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -8065,15 +8226,22 @@ pub struct ExtensionApproveVersionParams {
     #[serde(default)]
     pub path: Option<String>,
     pub expected_hash: String,
+    /// Also switch the extension on, when what is on disk is still the version of
+    /// `expected_hash` (which must then be given).
+    #[serde(default)]
+    pub enable: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionApproveVersionResult {
-    /// `"ok" | "changed" | "not_found"`
+    /// `"ok" | "changed" | "not_found" | "not_enabled"` (approved, but it could not be switched
+    /// on: `message` says why)
     pub outcome: String,
     pub hash: String,
+    /// `"approval"`: waits for approval; `"approved"`: approved, its switch as it was; `"on"`:
+    /// approved and switched on; `"off"`: approved, but not switched on; `"unknown"`.
     pub state: String,
     pub message: String,
 }

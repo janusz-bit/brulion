@@ -529,20 +529,32 @@ textarea,
   font-size: var(--brulion-text-body);
 }
 
-/* Fields */
+/* Fields: a sunken track whose edge is what an empty one is seen by in a popover, a card or a dialog
+   (DESIGN.md "Fields": 3:1 against each of them, in both themes). `.b-field--page` has none. */
 .b-field {
   height: 34px;
   width: 100%;
   padding: 0 12px;
-  border: none;
+  border: 1px solid var(--brulion-border-control);
   border-radius: var(--brulion-radius-md);
-  background: var(--brulion-bg-elevated);
+  background: var(--brulion-bg-sunken);
   color: var(--brulion-fg);
   font-size: var(--brulion-text-body);
 }
 
 .b-field::placeholder {
   color: var(--brulion-fg-faint);
+}
+
+/* A field that lies on the page itself (a view's toolbar, a filter, a plain settings block): the
+   surface is another one there, so its own fill marks it, without an edge until it has the focus. */
+.b-field--page {
+  border-color: transparent;
+  background: var(--brulion-bg-elevated);
+}
+
+.b-field:focus {
+  border-color: var(--brulion-focus);
 }
 
 .b-field--capsule {
@@ -561,11 +573,12 @@ textarea,
   background: var(--brulion-scrim-modal);
 }
 
-/* WebKitGTK draws overlay scrollbars on top of fixed backdrops unless suppressed while a modal is open. */
-:root[data-modal-open='true'] .shell-sheet {
+/* A box that something open lies over, on WebKitGTK (`shell/coveredScrollbars.ts`): its overlay
+   scrollbar would be painted over that. `scrollbar-width` needs WebKitGTK 2.46, the other is older. */
+:root [data-scrollbar-covered] {
   scrollbar-width: none;
 }
-:root[data-modal-open='true'] .shell-sheet::-webkit-scrollbar {
+:root [data-scrollbar-covered]::-webkit-scrollbar {
   display: none;
 }
 
@@ -586,14 +599,13 @@ input[type='radio'] {
   overflow: hidden;
 }
 
-/* Fields inside a modal: the modal's surface is the elevated one a plain field is painted with,
-   so a field there is a sunken well with a border. Kept at low specificity and early in the file,
-   so a dialog's own field rules still win. */
+/* Fields inside a modal: a field without a class looks like `.b-field` there. Kept at low
+   specificity and early in the file, so a dialog's own field rules still win. */
 .b-modal .b-field,
 .b-modal input:not([class]):not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not([type='file']),
 .b-modal select:not([class]),
 .b-modal textarea:not([class]) {
-  border: 1px solid var(--brulion-border-strong);
+  border: 1px solid var(--brulion-border-control);
   border-radius: var(--brulion-radius-md);
   background: var(--brulion-bg-sunken);
   color: var(--brulion-fg);
@@ -613,13 +625,6 @@ input[type='radio'] {
   padding: 8px 12px;
   line-height: 1.45;
   resize: vertical;
-}
-
-.b-modal .b-field:hover,
-.b-modal input:not([class]):hover,
-.b-modal select:not([class]):hover,
-.b-modal textarea:not([class]):hover {
-  border-color: var(--brulion-border-control);
 }
 
 .b-modal .b-field:focus,
@@ -667,7 +672,14 @@ input[type='radio'] {
   display: flex;
   flex-direction: column;
   gap: var(--brulion-space-2);
+  /* The same gutter on both sides: a long message wraps instead of touching the left edge. */
+  max-width: calc(100vw - 2 * var(--brulion-space-4));
   pointer-events: none;
+}
+
+.b-toast > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .b-toast {
@@ -3859,7 +3871,7 @@ input[type='checkbox'].b-switch:focus-visible {
 .io-card select,
 .io-card textarea {
   background: var(--brulion-bg-sunken);
-  border: 1px solid var(--brulion-border-strong);
+  border: 1px solid var(--brulion-border-control);
 }
 
 .settings-sync-config .b-field:focus,
@@ -5599,7 +5611,6 @@ input[type='checkbox'].b-switch:focus-visible {
 .lock-form__input {
   padding-right: 40px;
   height: 40px;
-  background: var(--brulion-bg-elevated);
 }
 
 .lock-form__input--error {

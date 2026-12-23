@@ -674,6 +674,29 @@ fn reindent_line(line: &str, from: &str, to: &str) -> String {
     line.to_string()
 }
 
+/// One line of a list item that is lifted from indentation `from` to `to` (`own`: the column the
+/// line's own text starts at). It meets its new column exactly, also when tabs and spaces are
+/// mixed: the column decides whose it is. What stands behind that column is the text's (a tab of
+/// code) and stays as it is.
+fn lift_line(line: &str, from: &str, to: &str, own: usize) -> String {
+    let cut = columns_of(from).saturating_sub(columns_of(to));
+    let ws = &line[..chars_for_columns(line, own)];
+    let text = &line[ws.len()..];
+    // (A line indented less than its item's text stays where it is, but not behind that text.)
+    let want = columns_of(ws).min(own.saturating_sub(cut));
+    let moved = ws.strip_prefix(from).map(|rest| format!("{to}{rest}"));
+    // A tab can cover more columns than go: dropped whole, a tab-indented grandchild under a
+    // child indented with two spaces would end up beside it.
+    let kept = &ws[chars_for_columns(ws, cut)..];
+    let fits = [moved.as_deref().unwrap_or(ws), ws, kept]
+        .into_iter()
+        .find(|s| columns_of(s) == want);
+    match fits {
+        Some(ws) => format!("{ws}{text}"),
+        None => format!("{}{text}", " ".repeat(want)),
+    }
+}
+
 /// Does a block of kind `b` directly after a block of kind `a` need a blank line between them to
 /// stay a separate block? (A paragraph after a list item would be a lazy continuation, …)
 pub(crate) fn needs_blank_line(a: BlockKind, b: BlockKind) -> bool {
@@ -1998,6 +2021,27 @@ impl BlockDocument {
         }
     }
 
+    /// Lift the list item `first` and its subtree (up to `end`) to indentation `to`.
+    fn lift_subtree(&mut self, first: usize, end: usize, to: &str) {
+        let from = self.leading_whitespace(first).to_string();
+        for i in first..end {
+            let item = &self.items[i];
+            let marker = item.marker_col.unwrap_or(0);
+            let content = columns_of(&item.entry.prefix);
+            let mut out = String::with_capacity(item.own.len() + 8);
+            for (k, l) in split_lines(&item.own).iter().enumerate() {
+                if is_blank(l.text) {
+                    out.push_str(l.text);
+                } else {
+                    let own = if k == 0 { marker } else { content };
+                    out.push_str(&lift_line(l.text, &from, to, own));
+                }
+                out.push_str(l.eol.as_str());
+            }
+            self.set_own(i, &out);
+        }
+    }
+
     /// What renumber_children() writes: (block, number) for every ordered item among the children
     /// of `parent` (`None`: the top level) whose number is not the one its run gives it.
     fn renumbering(&self, parent: Option<usize>, restart_uid: u64) -> Vec<(usize, u32)> {
@@ -2620,10 +2664,34 @@ impl BlockDocument {
     /// previous block / parent). Focus: the previous block (caret at its end), or the new first
     /// block when the first one was removed.
     pub fn remove(&mut self, i: usize, with_children: bool) -> EditResult {
+        self.remove_impl(i, with_children, false)
+    }
+
+    /// Remove block `i` alone: its children stay, in their order, one level up — they become
+    /// the siblings it had, in its place — so the file reads back the way the blocks were shown.
+    /// [`BlockDocument::remove`] leaves their indentation as it was, and they would silently
+    /// belong to the block before (or become an indented code block when there is none). Focus
+    /// as in `remove`.
+    pub fn remove_lifting_children(&mut self, i: usize) -> EditResult {
+        self.remove_impl(i, false, true)
+    }
+
+    fn remove_impl(&mut self, i: usize, with_children: bool, lift_children: bool) -> EditResult {
         if i >= self.count() {
             return EditResult::default();
         }
         let before = self.snapshot();
+        if lift_children && !with_children && self.is_list_item(i) && self.has_children(i) {
+            let end = self.subtree_end(i);
+            let to = self.leading_whitespace(i).to_string();
+            // Each child by its own indentation: siblings need not be indented alike.
+            let mut child = i + 1;
+            while child < end {
+                let next = self.subtree_end(child);
+                self.lift_subtree(child, next, &to);
+                child = next;
+            }
+        }
         let parent_uid = self.at(i).parent.map_or(0, |p| self.at(p).uid);
         let end = if with_children {
             self.subtree_end(i)

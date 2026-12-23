@@ -327,10 +327,17 @@ export function CalendarView() {
       const next = new Date(cursor.year, cursor.month + delta, 1);
       const year = next.getFullYear();
       const month = next.getMonth();
-      // The range effect loads the new month.
+      const todayParts = parseIsoDateParts(today);
+      const nextSelected =
+        todayParts && todayParts.year === year && todayParts.month === month
+          ? today
+          : `${year}-${pad2(month + 1)}-01`;
+      // The range effect loads the new month; choosing a day inside it keeps the day panel
+      // in step with the loaded range (today when returning to today's month, else the 1st).
       setCursor({ year, month });
+      setSelectedDate(nextSelected);
     },
-    [cursor.year, cursor.month],
+    [cursor.year, cursor.month, today, setSelectedDate],
   );
 
   const shiftDays = useCallback(
@@ -1280,12 +1287,14 @@ export function CalendarView() {
                     if (row.item.pageId) void openPage(row.item.pageId);
                   }}
                 >
-                  <span className="calendar-day-view__row-lead">
+                  <span className="calendar-day-view__row-lead calendar-agenda__lead">
                     {renderEntryLeadingIcon(row.item)}
                     <span className="voice-meta calendar-agenda__date">
                       {row.item.date} {row.item.time ?? ''}
                     </span>
-                    <span>{markdownToPreviewText(row.item.title)}</span>
+                    <span className="calendar-agenda__title">
+                      {markdownToPreviewText(row.item.title)}
+                    </span>
                   </span>
                   <span className="calendar-entry__badges">
                     {row.item.hasTask && row.item.hasReminder ? (
@@ -1329,7 +1338,7 @@ export function CalendarView() {
                   onClick={() => openEvent(row.event)}
                   {...eventMenu.bind(row.event)}
                 >
-                  <span className="calendar-day-view__row-lead">
+                  <span className="calendar-day-view__row-lead calendar-agenda__lead">
                     <span
                       className="calendar-caldot"
                       style={
@@ -1343,7 +1352,7 @@ export function CalendarView() {
                       {row.event.date}{' '}
                       {row.event.allDay ? t('calendarAllDay') : (row.event.startTime ?? '')}
                     </span>
-                    <span>{row.event.title}</span>
+                    <span className="calendar-agenda__title">{row.event.title}</span>
                   </span>
                   <Chip kind="scheduled">
                     {row.event.calendarName || t('calendarExternalBadge')}

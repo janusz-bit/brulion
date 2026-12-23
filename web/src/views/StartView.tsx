@@ -26,6 +26,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import { Badge, Button, Spinner } from '@/components';
+import { useFocusReturn } from '@/components/overlay/useFocusReturn';
 import { useI18n } from '@/i18n/useI18n';
 import {
   isAndroidTauri,
@@ -83,6 +84,7 @@ export function StartView() {
   const [hiddenRemovedPaths, setHiddenRemovedPaths] = useState<Set<string>>(() => new Set());
   const [githubOpen, setGithubOpen] = useState(false);
 
+  const screenRef = useRef<HTMLDivElement | null>(null);
   const openBtnRef = useRef<HTMLButtonElement | null>(null);
   const syncRowRef = useRef<HTMLButtonElement | null>(null);
   const recentRefs = useRef<Array<HTMLDivElement | null>>([]);
@@ -135,6 +137,7 @@ export function StartView() {
     handleClose();
   });
 
+  useFocusReturn(startScreenOpen, screenRef);
   useOverlay(startScreenOpen && !githubOpen, {
     blocking: true,
     onEscape: canDismiss ? handleClose : undefined,
@@ -337,6 +340,7 @@ export function StartView() {
 
   return (
     <div
+      ref={screenRef}
       className="start-screen"
       role="dialog"
       aria-modal="true"

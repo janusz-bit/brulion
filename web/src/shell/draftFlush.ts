@@ -2,11 +2,16 @@
  * Saving what is typed and not handed over yet, on demand.
  *
  * A block's text is saved when the caret leaves it (docs/TAURI.md "What is typed is never
- * dropped"). Some moments leave no time for that: the app quits, or a part of the window fails
- * to render and is replaced (`ErrorBoundary`). Whoever sees such a moment calls
- * `flushActiveEdits()`: every block editor on screen and the "add a block" row hand their text
- * to the shell at once — the call itself is synchronous, the saves it starts are returned for a
- * caller that can wait for them.
+ * dropped"). Some moments leave no time for that: the app quits, a part of the window fails
+ * to render and is replaced (`ErrorBoundary`), or the files themselves are about to be changed (a
+ * replace in the whole notebook, its undo). Whoever sees such a moment calls
+ * `flushActiveEdits()`: every block editor on screen, the "add a block" row and the Source
+ * editors hand their text to the shell at once — the call itself is synchronous, the saves it
+ * starts are returned for a caller that can wait for them.
+ *
+ * A listener gives a promise only for text that is not in its file yet: a save it starts, or the
+ * one already on its way (not a second one of the same text). It handles that save's failure
+ * itself, by telling or logging it, because most callers never look at the answer.
  */
 
 /** The window event block editors listen to; its `detail.promises` collects the saves started. */
@@ -17,8 +22,9 @@ export interface FlushActiveEditDetail {
 }
 
 /**
- * Tells every editor holding unsaved text to save it now. Returns the saves that were started
- * (none when nothing was dirty). Never throws: a listener that fails is left to the next save.
+ * Tells every editor holding unsaved text to save it now. Returns the saves that were started or
+ * are on their way (none when every text is in its file). Never throws: a listener that fails is
+ * left to the next save.
  */
 export function flushActiveEdits(): Promise<unknown>[] {
   const promises: Promise<unknown>[] = [];

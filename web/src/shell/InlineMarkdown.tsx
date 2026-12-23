@@ -6,7 +6,12 @@ import { isSafeExternalUrl, isTauriRuntime, openExternalUrl, type SpellMarkDto }
 import { useAppStore } from '@/store/appStore';
 import { resolvePageByWikilink, wikiLinkPagePart } from './fuzzy';
 import { MenuEventShield, useItemContextMenu } from './itemContextMenu';
-import { externalLinkEntries, pageOpenEntries, usePageActionDeps } from './pageActions';
+import {
+  externalLinkEntries,
+  hasSidePanes,
+  pageOpenEntries,
+  usePageActionDeps,
+} from './pageActions';
 import { resolveNoteAssetPath } from './assetUrls';
 import { LinkHoverPreview } from './LinkHoverPreview';
 import { MathRenderer } from './MathRenderer';
@@ -376,6 +381,8 @@ function resolveTargetPageIdForSplit(rawTarget: string): string {
 }
 
 function handleModifierWikiClick(event: MouseEvent<HTMLElement>, target: string): boolean {
+  // Without a side panel or a split view the click follows the link as a plain one does.
+  if (!hasSidePanes()) return false;
   if (event.shiftKey) {
     event.preventDefault();
     event.stopPropagation();

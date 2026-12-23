@@ -263,11 +263,14 @@ describe('Milestone 8: Android Platform Parity UI', () => {
           'cancelled',
         );
       });
+      // The person did without the fingerprint: the PIN is next, not the button again.
+      await waitFor(() => expect(document.querySelector('.lock-form__input')).toHaveFocus());
 
       // Visibility changes must NOT re-trigger auto-prompt after cancel.
       fireEvent(document, new Event('visibilitychange'));
       await new Promise((r) => setTimeout(r, 30));
       expect(authSpy).toHaveBeenCalledTimes(1);
+      expect(document.querySelector('.lock-form__input')).toHaveFocus();
 
       // Manual tap unlocks the vault via biometricVerified.
       fireEvent.click(screen.getByTestId('lock-biometric-btn'));
