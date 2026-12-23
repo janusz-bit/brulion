@@ -900,6 +900,9 @@ and on its `dev` branch (looked at on 2026-12-23).
   script); `--check` compares. `tests/scripts/tst_vendor_wry.sh` does so in CI: a change belongs in
   the patch, never in the copy alone.
 * `src-tauri/tests/wry_main_queue.rs` tests the queue on any Unix, without Android.
+* The emulator's test "a window made anew again and again while the page keeps asking never hangs the
+  app" makes the window anew, two changes at a time, while the page has twelve questions in the air:
+  40 changes on a pull request, 500 nightly and by hand (docs/TAURI.md "Android end-to-end tests").
 * `cargo deny` does not match advisories against a crate taken from a folder. Look at wry's releases
   and at RustSec when Tauri is brought up to date.
 * It goes when a wry that Tauri takes no longer waits there: delete `src-tauri/vendor`,
@@ -912,8 +915,9 @@ and on its `dev` branch (looked at on 2026-12-23).
 emulator via `adb` and the WebView's Chrome DevTools Protocol (`tests/android/lib/{adb,cdp,app}.mjs`),
 verifying first-run setup, journal typing with Polish diacritics, cold-start persistence, Share
 intake, System Back, `AlarmManager` scheduling, rotation/viewport resizing, changes of font and
-display size, and a window made anew by the navigation mode. For local commands, agent automation
-snippets, and E2E build details (`BRULION_ANDROID_E2E=1`), see
+display size, a window made anew by the navigation mode, and one made anew again and again while the
+page keeps asking. For local commands, agent automation snippets, and E2E build details
+(`BRULION_ANDROID_E2E=1`), see
 [docs/TAURI.md](TAURI.md#android-end-to-end-tests).
 
 ### CI workflows

@@ -39,7 +39,7 @@ jobs:
     name: Emulator tests (API 34, x86_64)
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 
@@ -112,6 +112,8 @@ jobs:
         env:
           BRULION_E2E_SERIAL: ${{ env.SERIAL }}
           BRULION_E2E_OUT: dist-android-e2e
+          # The long loop of windows made anew: nightly and on demand.
+          BRULION_E2E_WINDOW_CHANGES: ${{ github.event_name == 'pull_request' && '40' || '500' }}
         run: |
           set -euo pipefail
           apk=$(ls dist-android-tauri/*-x86_64-e2e.apk)
