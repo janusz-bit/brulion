@@ -747,8 +747,8 @@ describe('CalendarView Day/Week views, Event & Add dialogs, and Multi-Account Ca
     fireEvent.click(
       within(screen.getByTestId('desktop-rail')).getByRole('button', { name: 'Kalendarz' }),
     );
-    const view = await screen.findByTestId('calendar-view');
-    const panel = within(view).getByTestId('calendar-day-panel');
+    let view = await screen.findByTestId('calendar-view');
+    let panel = within(view).getByTestId('calendar-day-panel');
 
     await waitFor(() => {
       expect(within(panel).getByText('2026-12-22')).toBeInTheDocument();
@@ -760,6 +760,19 @@ describe('CalendarView Day/Week views, Event & Add dialogs, and Multi-Account Ca
     await waitFor(() => {
       expect(within(panel).getByText('2027-01-01')).toBeInTheDocument();
       expect(within(panel).getByText('Nowy Rok — łąka')).toBeInTheDocument();
+    });
+
+    // Left and opened again, the Calendar is where it was, the panel and the month alike.
+    const rail = within(screen.getByTestId('desktop-rail'));
+    fireEvent.click(rail.getByRole('button', { name: 'Dziennik' }));
+    await waitFor(() => expect(screen.queryByTestId('calendar-view')).toBeNull());
+    fireEvent.click(rail.getByRole('button', { name: 'Kalendarz' }));
+    view = await screen.findByTestId('calendar-view');
+    panel = within(view).getByTestId('calendar-day-panel');
+    await waitFor(() => {
+      expect(within(panel).getByText('2027-01-01')).toBeInTheDocument();
+      expect(within(panel).getByText('Nowy Rok — łąka')).toBeInTheDocument();
+      expect(view.querySelector('.calendar-cell[data-date="2027-01-15"]')).not.toBeNull();
     });
 
     // Previous month (back to December 2026, today's month): selects today (2026-12-22).
