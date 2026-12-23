@@ -53,6 +53,7 @@ import {
   isoDayFromToday,
   type LifecycleActionId,
 } from './uiPaletteActions';
+import { hasSidePanes } from './pageActions';
 import { pointerMoved } from './pointerMoved';
 
 /**
@@ -148,6 +149,7 @@ export function CommandPalette() {
     }
   };
 
+  const sidePanes = hasSidePanes();
   const items = useMemo<PaletteOption[]>(() => {
     const trimmed = query.trim();
     const folded = foldText(trimmed);
@@ -277,14 +279,18 @@ export function CommandPalette() {
         keywords: ['draw', 'drawing', 'svg', 'sketch', 'rysunek', 'szkic', 'excalidraw'],
         lifecycleAction: 'open-drawing',
       },
-      {
-        id: 'wave9-toggle-split',
-        title: splitPageId ? t('splitPaneClose') : t('splitViewButton'),
-        description: t('splitViewPickerTitle'),
-        group: t('paletteGroupActions'),
-        keywords: ['split', 'dual', 'pane', 'podziel', 'obok', 'side by side'],
-        lifecycleAction: 'toggle-split',
-      },
+      ...(sidePanes
+        ? [
+            {
+              id: 'wave9-toggle-split',
+              title: splitPageId ? t('splitPaneClose') : t('splitViewButton'),
+              description: t('splitViewPickerTitle'),
+              group: t('paletteGroupActions'),
+              keywords: ['split', 'dual', 'pane', 'podziel', 'obok', 'side by side'],
+              lifecycleAction: 'toggle-split' as const,
+            },
+          ]
+        : []),
       ...(isExtensionEnabled(extensions, 'silownia')
         ? [
             {
@@ -863,6 +869,7 @@ export function CommandPalette() {
     restrictedMode,
     query,
     splitPageId,
+    sidePanes,
     platform,
     activePageId,
     activePage,
