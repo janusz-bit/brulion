@@ -70,8 +70,8 @@ pub(crate) fn own_exercises(
     today: Date,
 ) -> (GymUnit, Vec<OwnExercise>) {
     let GymSettings { unit, rest_seconds } = gym_settings(vault);
-    let workouts = collect_workouts(vault, index, unit, rest_seconds, &[], &HashMap::new());
-    let plans = collect_plans(vault, index, unit, rest_seconds, &workouts);
+    let workouts = collect_workouts(vault, index, unit, unit, rest_seconds, &[], &HashMap::new());
+    let plans = collect_plans(vault, index, unit, unit, rest_seconds, &workouts);
     let today = iso_date(today);
     // An open line is a plan: today's comes next, one of a day gone by was never done. A line with
     // neither a link nor a set is a remark in the workout.
@@ -153,15 +153,16 @@ pub fn build_gym_summary(
     let mut catalog = builtin_catalog(language);
 
     // 1. Collect all body weigh-ins from daily notes (chronological) and compute Hacker's Diet trend.
-    let weigh_ins = collect_weigh_ins(vault, index, unit);
+    let weigh_ins = collect_weigh_ins(vault, index, settings.unit, unit);
 
     // 2. Collect muscle mapping from catalog + vault exercise pages (`miesnie::` / `muscles::`).
     let muscle_map = collect_exercise_muscles(vault, index, &catalog);
 
-    // 3. Collect all workouts across daily notes.
+    // 3. Collect all workouts across daily notes (resolving plan rest times lazily via the index).
     let all_workouts = collect_workouts(
         vault,
         index,
+        settings.unit,
         unit,
         settings.rest_seconds,
         &weigh_ins,
@@ -178,13 +179,20 @@ pub fn build_gym_summary(
     recent_workouts.sort_by(|a, b| b.date.cmp(&a.date));
     recent_workouts.truncate(16);
 
-    // 4. Exercise progression & PRs (Epley 1RM for 1..=12 reps).
+    // 5. Exercise progression & PRs (Epley 1RM for 1..=12 reps).
     let progress = compute_exercise_progress(&all_workouts);
 
-    // 5. Workout plans (`#plan-treningowy` / `#workout-plan`) with auto-progressed weights.
-    let plans = collect_plans(vault, index, unit, settings.rest_seconds, &all_workouts);
+    // 6. Workout plans (`#plan-treningowy` / `#workout-plan`) with auto-progressed weights.
+    let plans = collect_plans(
+        vault,
+        index,
+        settings.unit,
+        unit,
+        settings.rest_seconds,
+        &all_workouts,
+    );
 
-    // 6. Weekly volume per muscle group over the last `weeks` weeks.
+    // 7. Weekly volume per muscle group over the last `weeks` weeks.
     let volume = compute_weekly_volume(&all_workouts, today, weeks);
 
     // 7. Photos and videos: the catalog's frames and the exercise notes' media.
@@ -307,7 +315,7 @@ pub fn log_gym_set(
                 break;
             }
             if let Some(parsed) =
-                parse_exercise_line(l, end_idx, &path, unit, None, &HashMap::new())
+                parse_exercise_line(l, end_idx, &path, unit, unit, None, &HashMap::new())
                 && fold_key(&exercise_name(&parsed.name)) == ex_key
             {
                 matched = Some((end_idx, parsed));
@@ -481,9 +489,12 @@ pub fn start_gym_plan(
 
     let tag = workout_tag(ctx.language);
     let unit_str = unit_label(unit);
+    let plan_link = index
+        .link_target(&plan.page_id, &path)
+        .unwrap_or_else(|| plan.title.clone());
     let mut block_lines = vec![
         format!("- {} {tag}", plan.title),
-        format!("  plan:: [[{}]]", plan.title),
+        format!("  plan:: [[{plan_link}]]"),
     ];
     for ex in &plan.exercises {
         if let Some(w) = ex.suggested_weight {
@@ -828,6 +839,7 @@ fn parse_float(s: &str) -> Option<f64> {
 fn collect_weigh_ins(
     vault: &mut Vault,
     index: &VaultIndex,
+    default_unit: GymUnit,
     target_unit: GymUnit,
 ) -> Vec<GymWeighInDto> {
     let mut journals: Vec<_> = index.journals().iter().cloned().collect();
@@ -843,7 +855,7 @@ fn collect_weigh_ins(
             if !is_weigh_in_line(line) {
                 continue;
             }
-            if let Some(parsed) = parse_weigh_in_line(line, target_unit) {
+            if let Some(parsed) = parse_weigh_in_line(line, default_unit, target_unit) {
                 last_for_day = Some(parsed);
             }
         }
@@ -877,7 +889,11 @@ fn collect_weigh_ins(
     out
 }
 
-fn parse_weigh_in_line(line: &str, target_unit: GymUnit) -> Option<(f64, Option<f64>, String)> {
+fn parse_weigh_in_line(
+    line: &str,
+    default_unit: GymUnit,
+    target_unit: GymUnit,
+) -> Option<(f64, Option<f64>, String)> {
     let mut body = line.trim();
     if let Some(rest) = body.strip_prefix("- ").or_else(|| body.strip_prefix("* ")) {
         body = rest.trim();
@@ -944,7 +960,7 @@ fn parse_weigh_in_line(line: &str, target_unit: GymUnit) -> Option<(f64, Option<
                     continue;
                 }
                 _ if weight_val.is_none() => {
-                    weight_val = Some(v);
+                    weight_val = Some(convert_weight(v, default_unit, target_unit));
                     i += 1;
                     continue;
                 }
@@ -1016,10 +1032,93 @@ fn collect_exercise_muscles(
     map
 }
 
+fn value_to_rest_raw(val: &brulion_markdown::Value) -> Option<String> {
+    match val {
+        brulion_markdown::Value::String(s) => Some(s.clone()),
+        brulion_markdown::Value::Int(n) => Some(n.to_string()),
+        brulion_markdown::Value::Double(d) => Some(d.to_string()),
+        _ => None,
+    }
+}
+
+fn note_rest_seconds(note: &brulion_markdown::ParsedNote, content: &str) -> Option<u32> {
+    for map in [&note.properties, &note.frontmatter] {
+        for key in ["przerwa", "rest"] {
+            if let Some(val) = map.get(key)
+                && let Some(raw) = value_to_rest_raw(val)
+                && let Some(secs) = parse_rest_seconds(&raw)
+            {
+                return Some(secs);
+            }
+        }
+    }
+    let mut fence: Option<(u8, usize)> = None;
+    for raw in content.lines() {
+        let trimmed = raw.trim_start();
+        if let Some((fc, flen)) = fence {
+            let count = trimmed.bytes().take_while(|&b| b == fc).count();
+            if count >= flen && trimmed[count..].trim().is_empty() {
+                fence = None;
+            }
+            continue;
+        }
+        if let Some(&first) = trimmed.as_bytes().first()
+            && matches!(first, b'`' | b'~')
+        {
+            let count = trimmed.bytes().take_while(|&b| b == first).count();
+            if count >= 3 {
+                fence = Some((first, count));
+                continue;
+            }
+        }
+        if leading_indent(raw) > 0 {
+            continue;
+        }
+        let lower = raw.trim().to_ascii_lowercase();
+        if let Some(rest) = lower
+            .strip_prefix("przerwa::")
+            .or_else(|| lower.strip_prefix("rest::"))
+            && let Some(secs) = parse_rest_seconds(rest)
+        {
+            return Some(secs);
+        }
+    }
+    None
+}
+
+/// The rest time of the plan `target` names, resolved as every link of the journal page `from`.
+fn plan_rest_seconds(
+    vault: &mut Vault,
+    index: &VaultIndex,
+    target: &str,
+    from: &str,
+    known: &mut HashMap<String, Option<u32>>,
+) -> Option<u32> {
+    let trimmed = target.trim();
+    if trimmed.is_empty() || trimmed.starts_with('#') {
+        return None;
+    }
+    let path = index.resolve_link(trimmed, from)?.to_string();
+    if paths::normalize(&path) == paths::normalize(from) {
+        return None;
+    }
+    if let Some(rest) = known.get(&path) {
+        return *rest;
+    }
+    let rest = index.note(&path).and_then(|note| {
+        let content = vault.read_text(&path)?;
+        note_rest_seconds(note, &content)
+    });
+    known.insert(path, rest);
+    rest
+}
+
+#[allow(clippy::too_many_arguments)]
 fn collect_workouts(
     vault: &mut Vault,
     index: &VaultIndex,
-    unit: GymUnit,
+    default_unit: GymUnit,
+    target_unit: GymUnit,
     default_rest_seconds: u32,
     weigh_ins: &[GymWeighInDto],
     muscle_map: &HashMap<String, Vec<String>>,
@@ -1027,6 +1126,7 @@ fn collect_workouts(
     let mut journals: Vec<_> = index.journals().iter().cloned().collect();
     journals.sort_by_key(|j| j.date);
 
+    let mut plan_rests: HashMap<String, Option<u32>> = HashMap::new();
     let mut workouts = Vec::new();
     for j in journals {
         let Some(content) = vault.read_text(&j.path) else {
@@ -1046,7 +1146,7 @@ fn collect_workouts(
             let base_indent = leading_indent(line);
             let title = clean_workout_title(line);
             let mut plan_name: Option<String> = None;
-            let mut rest_seconds = default_rest_seconds;
+            let mut explicit_rest_seconds: Option<u32> = None;
             let mut exercises = Vec::new();
 
             let mut k = i + 1;
@@ -1062,25 +1162,32 @@ fn collect_workouts(
                 let cl = ct.to_ascii_lowercase();
                 if let Some(rest) = cl.strip_prefix("plan::") {
                     let raw = ct[ct.len() - rest.len()..].trim();
-                    plan_name = Some(
-                        raw.trim_start_matches("[[")
-                            .trim_end_matches("]]")
-                            .split('|')
-                            .next()
-                            .unwrap_or(raw)
-                            .trim()
-                            .to_string(),
-                    );
+                    let target = if let Some(at) = raw.find("[[") {
+                        raw[at + 2..].split(['|', ']']).next().unwrap_or("")
+                    } else {
+                        raw
+                    }
+                    .trim();
+                    if !target.is_empty() {
+                        plan_name = Some(target.to_string());
+                    }
                 } else if let Some(rest) = cl
                     .strip_prefix("przerwa::")
                     .or_else(|| cl.strip_prefix("rest::"))
                 {
                     if let Some(secs) = parse_rest_seconds(rest) {
-                        rest_seconds = secs;
+                        explicit_rest_seconds = Some(secs);
                     }
                 } else if (ct.starts_with("- ") || ct.starts_with("* "))
-                    && let Some(entry) =
-                        parse_exercise_line(child, k, &j.path, unit, bw, muscle_map)
+                    && let Some(entry) = parse_exercise_line(
+                        child,
+                        k,
+                        &j.path,
+                        default_unit,
+                        target_unit,
+                        bw,
+                        muscle_map,
+                    )
                 {
                     exercises.push(entry);
                 }
@@ -1089,10 +1196,19 @@ fn collect_workouts(
 
             // Single-line workout without children (e.g. `- [[Bieg]] 5 km 27:30 #trening`).
             if exercises.is_empty()
-                && let Some(entry) = parse_exercise_line(line, i, &j.path, unit, bw, muscle_map)
+                && let Some(entry) =
+                    parse_exercise_line(line, i, &j.path, default_unit, target_unit, bw, muscle_map)
             {
                 exercises.push(entry);
             }
+
+            let rest_seconds = explicit_rest_seconds
+                .or_else(|| {
+                    plan_name
+                        .as_deref()
+                        .and_then(|p| plan_rest_seconds(vault, index, p, &j.path, &mut plan_rests))
+                })
+                .unwrap_or(default_rest_seconds);
 
             let total_sets: usize = exercises.iter().map(|e| e.sets.len()).sum();
             let total_volume: f64 = round1(exercises.iter().map(|e| e.volume).sum());
@@ -1141,19 +1257,56 @@ fn clean_workout_title(line: &str) -> String {
 
 fn parse_rest_seconds(raw: &str) -> Option<u32> {
     let lower = raw.trim().to_ascii_lowercase();
-    if let Some(num) = lower.strip_suffix("min") {
-        return parse_float(num).map(|m| (m * 60.0).round().clamp(10.0, 900.0) as u32);
+    if lower.is_empty() {
+        return None;
     }
-    if let Some(num) = lower.strip_suffix('s') {
-        return parse_float(num).map(|s| s.round().clamp(10.0, 900.0) as u32);
+    if lower.contains(':') {
+        let parts: Vec<&str> = lower.split(':').collect();
+        let valid_clock = match parts.as_slice() {
+            [m, s] => {
+                !m.is_empty()
+                    && m.bytes().all(|b| b.is_ascii_digit())
+                    && s.len() == 2
+                    && s.bytes().all(|b| b.is_ascii_digit())
+            }
+            [h, m, s] => {
+                !h.is_empty()
+                    && h.bytes().all(|b| b.is_ascii_digit())
+                    && m.len() == 2
+                    && m.bytes().all(|b| b.is_ascii_digit())
+                    && s.len() == 2
+                    && s.bytes().all(|b| b.is_ascii_digit())
+            }
+            _ => false,
+        };
+        if valid_clock && let Some(secs) = parse_mm_ss(&lower) {
+            return (secs > 0).then(|| secs.clamp(1, 86_400));
+        }
+        return None;
     }
-    parse_float(&lower).map(|s| s.round().clamp(10.0, 900.0) as u32)
+    let (num, scale) = if let Some(n) = lower.strip_suffix("min") {
+        (n, 60.0)
+    } else if let Some(n) = lower.strip_suffix('h') {
+        (n, 3600.0)
+    } else if let Some(n) = lower
+        .strip_suffix("sek")
+        .or_else(|| lower.strip_suffix("sec"))
+        .or_else(|| lower.strip_suffix('s'))
+    {
+        (n, 1.0)
+    } else {
+        (lower.as_str(), 1.0)
+    };
+    parse_float(num)
+        .filter(|&v| v.is_finite() && v > 0.0)
+        .map(|v| (v * scale).round().clamp(1.0, 86_400.0) as u32)
 }
 
 fn parse_exercise_line(
     line: &str,
     line_idx: usize,
     page_id: &str,
+    default_unit: GymUnit,
     target_unit: GymUnit,
     bodyweight: Option<f64>,
     muscle_map: &HashMap<String, Vec<String>>,
@@ -1194,7 +1347,7 @@ fn parse_exercise_line(
         return None;
     }
 
-    let sets = parse_sets_spec(rest, target_unit);
+    let sets = parse_sets_spec(rest, default_unit, target_unit);
     let mut volume = 0.0_f64;
     let mut best_1rm: Option<f64> = None;
     let mut last_weight: Option<f64> = None;
@@ -1303,27 +1456,252 @@ fn strip_exercise_trailing_meta(spec: &str) -> &str {
     spec[..end].trim()
 }
 
-fn parse_sets_spec(spec: &str, target_unit: GymUnit) -> Vec<GymSetDto> {
-    let spec = strip_exercise_trailing_meta(spec);
+/// Whether an integer `a` in a new `;` group `a × b` should be read as a weight because a
+/// non-bodyweight load `prev_w` is already in force on the line (e.g. `72,5 × 5; 75 × 5`).
+fn is_pyramid_weight(prev_w: f64, a: f64, b: f64) -> bool {
+    prev_w > 0.0 && (a >= prev_w || (a >= prev_w * 0.5 && a > b && a >= 20.0))
+}
+
+fn remainder_has_own_sets(after_load: &str) -> bool {
+    let mut s = after_load.trim_start();
+    if let Some(rest) = s.strip_prefix('×').or_else(|| rest_strip_ascii_x(s)) {
+        s = rest.trim_start();
+    }
+    let digits_len = s.bytes().take_while(|b| b.is_ascii_digit()).count();
+    if digits_len == 0 {
+        return false;
+    }
+    let after_digits = &s[digits_len..];
+    if after_digits.starts_with([':', '%', '/', '-', '.']) {
+        return false;
+    }
+    let trimmed = after_digits.trim_start();
+    if trimmed.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        let word_end = trimmed
+            .bytes()
+            .take_while(|b| b.is_ascii_alphabetic())
+            .count();
+        let word = trimmed[..word_end].to_ascii_lowercase();
+        if matches!(
+            word.as_str(),
+            "s" | "sec" | "sek" | "min" | "h" | "m" | "km"
+        ) {
+            return false;
+        }
+        return word == "x";
+    }
+    if trimmed.starts_with('×') {
+        return true;
+    }
+    trimmed.is_empty()
+        || trimmed.starts_with([',', ';', '@'])
+        || trimmed.as_bytes()[0].is_ascii_digit()
+}
+
+fn rest_strip_ascii_x(s: &str) -> Option<&str> {
+    let first = *s.as_bytes().first()?;
+    matches!(first, b'x' | b'X' | b'*').then(|| &s[1..])
+}
+
+fn starts_new_load_group(tail: &str, has_load: bool, max_rep: u32) -> bool {
+    let s = tail.trim_start();
+    if s.is_empty() {
+        return false;
+    }
+    // `MC` / `BW` (with optional `±N[unit]`) followed by its own sets.
+    if let Some(head) = s.get(..2)
+        && (head.eq_ignore_ascii_case("mc") || head.eq_ignore_ascii_case("bw"))
+    {
+        let mut rest = &s[2..];
+        let next_ok = rest
+            .as_bytes()
+            .first()
+            .is_none_or(|b| !b.is_ascii_alphabetic());
+        if next_ok {
+            let rs = rest.trim_start();
+            if let Some(after_sign) = rs.strip_prefix('+').or_else(|| rs.strip_prefix('-')) {
+                let ns = after_sign.trim_start();
+                let num_end = ns
+                    .bytes()
+                    .take_while(|b| b.is_ascii_digit() || *b == b',' || *b == b'.')
+                    .count();
+                if num_end > 0 {
+                    let after_num = ns[num_end..].trim_start();
+                    let u_end = after_num
+                        .bytes()
+                        .take_while(|b| b.is_ascii_alphabetic())
+                        .count();
+                    let unit = after_num[..u_end].to_ascii_lowercase();
+                    if matches!(unit.as_str(), "kg" | "lb" | "lbs") {
+                        rest = &after_num[u_end..];
+                    } else if after_sign.len() == ns.len() {
+                        rest = &ns[num_end..];
+                    }
+                }
+            }
+            return remainder_has_own_sets(rest);
+        }
+    }
+    // Leading number token.
+    let num_end = s
+        .bytes()
+        .take_while(|b| b.is_ascii_digit() || *b == b',' || *b == b'.')
+        .count();
+    if num_end == 0 {
+        return false;
+    }
+    let raw_num = s[..num_end].trim_end_matches([',', '.']);
+    if raw_num.is_empty() {
+        return false;
+    }
+    let Some(val) = parse_nonneg_weight(raw_num) else {
+        return false;
+    };
+    let after_num = &s[raw_num.len()..];
+    let after_ws = after_num.trim_start();
+    // Explicit weight unit (`kg`/`lb`/`lbs`) followed by its own sets.
+    let u_end = after_ws
+        .bytes()
+        .take_while(|b| b.is_ascii_alphabetic())
+        .count();
+    if u_end > 0 {
+        let unit = after_ws[..u_end].to_ascii_lowercase();
+        if matches!(unit.as_str(), "kg" | "lb" | "lbs") {
+            return remainder_has_own_sets(&after_ws[u_end..]);
+        }
+        return false;
+    }
+    // Decimal unitless weight followed by `×` or sets (e.g. `82,5 × 8`, `82,5 5×5`).
+    if raw_num.contains([',', '.']) && remainder_has_own_sets(after_num) {
+        return true;
+    }
+    // Integer unitless weight followed by `N×M` (e.g. `80 5×5`).
+    // When a load is already in force, require `val > max_rep` so `100 kg 5, 5, 4 3×8` does not split.
+    if after_num.len() != after_ws.len() && (!has_load || max_rep == 0 || val > f64::from(max_rep))
+    {
+        let norm = after_ws.replace(['×', 'X', '*'], "x");
+        let toks = split_weight_tokens(&norm);
+        if toks.len() >= 3
+            && toks[1] == "x"
+            && is_pos_int(&toks[0])
+            && is_pos_int(toks[2].trim_end_matches(','))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Update `(has_load, max_rep)` with a comma-separated chunk of `split_set_groups`.
+fn track_group_chunk(chunk: &str, has_load: &mut bool, max_rep: &mut u32) {
+    let norm = chunk.replace(['×', 'X', '*'], "x");
+    let toks = split_weight_tokens(&norm);
+    for (idx, tok) in toks.iter().enumerate() {
+        let lower = tok.to_ascii_lowercase();
+        if lower == "mc"
+            || lower == "bw"
+            || lower.starts_with("mc+")
+            || lower.starts_with("mc-")
+            || lower.starts_with("bw+")
+            || lower.starts_with("bw-")
+            || lower.ends_with("kg")
+            || lower.ends_with("lb")
+            || lower.ends_with("lbs")
+        {
+            *has_load = true;
+            *max_rep = 0;
+            continue;
+        }
+        if tok == "x" {
+            if idx + 1 < toks.len()
+                && let Ok(r) = toks[idx + 1].trim_end_matches(',').parse::<u32>()
+            {
+                *max_rep = (*max_rep).max(r);
+            }
+            continue;
+        }
+        if let Ok(r) = tok.trim_end_matches(',').parse::<u32>() {
+            if idx + 1 < toks.len() && toks[idx + 1] == "x" {
+                continue;
+            }
+            if idx + 2 < toks.len() && toks[idx + 2] == "x" {
+                // Unitless `<weight> <sets>x<reps>` at the start of a group.
+                *has_load = true;
+                *max_rep = 0;
+                continue;
+            }
+            *max_rep = (*max_rep).max(r);
+        } else if parse_nonneg_weight(tok.trim_end_matches(',')).is_some()
+            && tok.contains([',', '.'])
+        {
+            *has_load = true;
+            *max_rep = 0;
+        }
+    }
+}
+
+/// Splits a workout line on `;` and on `, ` before a new load with its own sets
+/// (`docs/SYNTAX.md`: "groups at different weights (also `,` before a new weight)").
+fn split_set_groups(spec: &str) -> Vec<&str> {
     let mut out = Vec::new();
     for segment in spec.split(';') {
         let seg = segment.trim();
         if seg.is_empty() {
             continue;
         }
-        let mut rpe: Option<f64> = None;
-        let clean_tokens: Vec<&str> = seg
-            .split_whitespace()
-            .filter(|tok| {
-                if let Some(r_str) = tok.strip_prefix('@')
-                    && let Some(v) = parse_float(r_str)
-                {
-                    rpe = Some(v);
-                    return false;
+        let mut start = 0usize;
+        let mut chunk_start = 0usize;
+        let mut has_load = false;
+        let mut max_rep = 0u32;
+        let bytes = seg.as_bytes();
+        for (idx, &b) in bytes.iter().enumerate() {
+            if b == b',' && idx + 1 < bytes.len() && bytes[idx + 1].is_ascii_whitespace() {
+                track_group_chunk(&seg[chunk_start..idx], &mut has_load, &mut max_rep);
+                chunk_start = idx + 1;
+                if starts_new_load_group(&seg[idx + 1..], has_load, max_rep) {
+                    let part = seg[start..idx].trim();
+                    if !part.is_empty() {
+                        out.push(part);
+                    }
+                    start = idx + 1;
+                    has_load = false;
+                    max_rep = 0;
                 }
-                true
-            })
-            .collect();
+            }
+        }
+        let tail = seg[start..].trim();
+        if !tail.is_empty() {
+            out.push(tail);
+        }
+    }
+    out
+}
+
+fn parse_sets_spec(spec: &str, default_unit: GymUnit, target_unit: GymUnit) -> Vec<GymSetDto> {
+    let spec = strip_exercise_trailing_meta(spec);
+    let mut out = Vec::new();
+    let mut prev_weight: Option<f64> = None;
+    let mut counted = false;
+    for seg in split_set_groups(spec) {
+        let mut rpe: Option<f64> = None;
+        let mut clean_tokens: Vec<&str> = Vec::new();
+        for tok in seg.split_whitespace() {
+            if let Some(r_str) = tok.strip_prefix('@')
+                && let Some(v) = parse_float(r_str)
+            {
+                rpe = Some(v);
+                continue;
+            }
+            if let Some((head, r_str)) = tok.split_once('@')
+                && !head.is_empty()
+                && let Some(v) = parse_float(r_str)
+            {
+                rpe = Some(v);
+                clean_tokens.push(head);
+                continue;
+            }
+            clean_tokens.push(tok);
+        }
         let clean = clean_tokens.join(" ");
         let lower = clean.to_ascii_lowercase();
 
@@ -1399,42 +1777,125 @@ fn parse_sets_spec(spec: &str, target_unit: GymUnit) -> Vec<GymSetDto> {
             }
         }
 
-        // Bodyweight (`MC`, `BW`, `MC+10 kg`, `BW-20 lb`)
-        let is_bw = lower.starts_with("mc") || lower.starts_with("bw");
-        let (weight, reps_part) = if is_bw {
-            extract_bw_weight_and_rest(&clean, target_unit)
+        // Bodyweight (`MC`, `BW`, `MC+10 kg`, `BW-20 lb`, or trailing `3×8 MC+20`)
+        let trailing_bw = clean_tokens.last().filter(|t| {
+            let tl = t.to_ascii_lowercase();
+            (tl.starts_with("mc") || tl.starts_with("bw"))
+                && tl
+                    .as_bytes()
+                    .get(2)
+                    .is_some_and(|b| matches!(b, b'+' | b'-'))
+        });
+        let leading_bw = lower.starts_with("mc") || lower.starts_with("bw");
+        let is_bw = leading_bw || trailing_bw.is_some();
+        let (weight, reps_part) = if leading_bw {
+            extract_bw_weight_and_rest(&clean, default_unit, target_unit)
+        } else if let Some(bw_tok) = trailing_bw {
+            let (bw_w, _) = extract_bw_weight_and_rest(bw_tok, default_unit, target_unit);
+            let rest = clean_tokens[..clean_tokens.len() - 1].join(" ");
+            (bw_w, rest)
         } else {
-            extract_weight_and_rest(&clean, target_unit)
+            extract_weight_and_rest(&clean, default_unit, target_unit)
         };
+        if !is_bw && let Some(w) = weight {
+            prev_weight = Some(w);
+        }
 
         let norm_reps = reps_part.replace(['×', 'X', '*'], "x");
-        let norm_reps = norm_reps.trim().trim_start_matches('x').trim();
+        let norm_reps = norm_reps
+            .trim()
+            .trim_start_matches('x')
+            .trim_end_matches('x')
+            .trim();
 
-        // Comma-separated reps e.g. `5, 5, 4`
+        // Comma-separated reps e.g. `5, 5, 4`, `3×5, 3`, or `5, 5, 4 3×8`
+        let counted_before = counted;
+        // (A group that is a remark or a single set leaves the load and how its sets were written.)
+        counted = norm_reps.contains('x') || (counted && weight.is_none() && !is_bw);
         if norm_reps.contains(',') {
             for part in norm_reps.split(',') {
-                if let Ok(r) = part.trim().parse::<u32>()
-                    && r > 0
-                {
-                    out.push(GymSetDto {
-                        weight,
-                        reps: Some(r),
-                        rpe,
-                        bodyweight: is_bw,
-                        duration_sec: None,
-                        distance_km: None,
-                    });
+                // The first word ends the sets of a part (`, przerwa 3 min`), and so does a number
+                // with a unit of its own (`, 90 s`, `, 2 RIR`, `, 80 kg`): the rest is a remark.
+                let toks = split_weight_tokens(part);
+                let mut ti = 0usize;
+                while ti < toks.len() {
+                    if toks[ti] == "x" {
+                        ti += 1;
+                        continue;
+                    }
+                    if ti + 2 < toks.len()
+                        && toks[ti + 1] == "x"
+                        && let (Ok(count), Ok(r)) =
+                            (toks[ti].parse::<u32>(), toks[ti + 2].parse::<u32>())
+                    {
+                        if is_unit_word(toks.get(ti + 3)) {
+                            break;
+                        }
+                        let count = if r > 0 { count.min(100) } else { 0 };
+                        for _ in 0..count {
+                            out.push(GymSetDto {
+                                weight,
+                                reps: Some(r),
+                                rpe,
+                                bodyweight: is_bw,
+                                duration_sec: None,
+                                distance_km: None,
+                            });
+                        }
+                        ti += 3;
+                        continue;
+                    }
+                    let Ok(r) = toks[ti].parse::<u32>() else {
+                        break;
+                    };
+                    if is_unit_word(toks.get(ti + 1)) {
+                        break;
+                    }
+                    if r > 0 {
+                        out.push(GymSetDto {
+                            weight,
+                            reps: Some(r),
+                            rpe,
+                            bodyweight: is_bw,
+                            duration_sec: None,
+                            distance_km: None,
+                        });
+                    }
+                    ti += 1;
                 }
             }
             continue;
         }
 
-        // `sets x reps` e.g. `5x5`
+        // `sets x reps` e.g. `5x5`, or unitless pyramid `<weight> × <reps>` when a weight is already in force.
         if let Some((a, b)) = norm_reps.split_once('x')
             && let (Ok(sets_n), Ok(r)) = (a.trim().parse::<u32>(), b.trim().parse::<u32>())
             && sets_n > 0
             && r > 0
         {
+            if !is_bw
+                && weight.is_none()
+                && let Some(pw) = prev_weight
+                && (sets_n >= 10 || !counted_before)
+                && is_pyramid_weight(
+                    convert_weight(pw, target_unit, default_unit),
+                    f64::from(sets_n),
+                    f64::from(r),
+                )
+            {
+                counted = false;
+                let w = convert_weight(f64::from(sets_n), default_unit, target_unit);
+                prev_weight = Some(w);
+                out.push(GymSetDto {
+                    weight: Some(w),
+                    reps: Some(r),
+                    rpe,
+                    bodyweight: false,
+                    duration_sec: None,
+                    distance_km: None,
+                });
+                continue;
+            }
             for _ in 0..sets_n.min(100) {
                 out.push(GymSetDto {
                     weight,
@@ -1477,14 +1938,19 @@ fn parse_mm_ss(tok: &str) -> Option<u32> {
     }
 }
 
-fn extract_bw_weight_and_rest(clean: &str, target_unit: GymUnit) -> (Option<f64>, String) {
+fn extract_bw_weight_and_rest(
+    clean: &str,
+    default_unit: GymUnit,
+    target_unit: GymUnit,
+) -> (Option<f64>, String) {
     let after_bw = clean[2..].trim();
     if let Some(first) = after_bw.chars().next()
         && (first == '+' || first == '-')
     {
         let tokens: Vec<&str> = after_bw.split_whitespace().collect();
         if let Some(first_tok) = tokens.first() {
-            let lower = first_tok.to_ascii_lowercase();
+            let trimmed_tok = first_tok.trim_end_matches(',');
+            let lower = trimmed_tok.to_ascii_lowercase();
             if let Some(num) = lower.strip_suffix("kg")
                 && let Some(v) = parse_float(num)
             {
@@ -1493,7 +1959,9 @@ fn extract_bw_weight_and_rest(clean: &str, target_unit: GymUnit) -> (Option<f64>
                     tokens[1..].join(" "),
                 );
             }
-            if let Some(num) = lower.strip_suffix("lb")
+            if let Some(num) = lower
+                .strip_suffix("lbs")
+                .or_else(|| lower.strip_suffix("lb"))
                 && let Some(v) = parse_float(num)
             {
                 return (
@@ -1501,7 +1969,7 @@ fn extract_bw_weight_and_rest(clean: &str, target_unit: GymUnit) -> (Option<f64>
                     tokens[1..].join(" "),
                 );
             }
-            if let Some(v) = parse_float(first_tok) {
+            if let Some(v) = parse_float(trimmed_tok) {
                 if tokens.get(1).is_some_and(|u| u.eq_ignore_ascii_case("kg")) {
                     return (
                         Some(convert_weight(v, GymUnit::Kg, target_unit)),
@@ -1517,14 +1985,213 @@ fn extract_bw_weight_and_rest(clean: &str, target_unit: GymUnit) -> (Option<f64>
                         tokens[2..].join(" "),
                     );
                 }
-                return (Some(v), tokens[1..].join(" "));
+                return (
+                    Some(convert_weight(v, default_unit, target_unit)),
+                    tokens[1..].join(" "),
+                );
             }
         }
     }
     (None, after_bw.to_string())
 }
 
-fn extract_weight_and_rest(clean: &str, target_unit: GymUnit) -> (Option<f64>, String) {
+fn parse_nonneg_weight(tok: &str) -> Option<f64> {
+    let bytes = tok.as_bytes();
+    if bytes.is_empty() || !bytes[0].is_ascii_digit() {
+        return None;
+    }
+    let mut sep_count = 0usize;
+    for (idx, &b) in bytes.iter().enumerate() {
+        if b.is_ascii_digit() {
+            continue;
+        }
+        if (b == b'.' || b == b',')
+            && sep_count == 0
+            && idx > 0
+            && idx + 1 < bytes.len()
+            && bytes[idx + 1].is_ascii_digit()
+        {
+            sep_count += 1;
+            continue;
+        }
+        return None;
+    }
+    parse_float(tok).filter(|&v| v.is_finite() && v >= 0.0)
+}
+
+fn is_pos_int(tok: &str) -> bool {
+    tok.parse::<u32>().is_ok_and(|v| v > 0)
+}
+
+fn is_comma_rep_list(tokens: &[&str]) -> bool {
+    let joined = tokens.join(" ");
+    let parts: Vec<&str> = joined
+        .split(',')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
+    joined.contains(',') && parts.len() >= 2 && parts.iter().all(|p| is_pos_int(p))
+}
+
+/// Tokenizes `clean` normalizing `×`/`X`/`*` into standalone `"x"` tokens.
+fn split_weight_tokens(norm: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for part in norm.split_whitespace() {
+        let mut start = 0usize;
+        for (idx, ch) in part.char_indices() {
+            if ch == 'x' {
+                if idx > start {
+                    out.push(part[start..idx].to_string());
+                }
+                out.push("x".to_string());
+                start = idx + 1;
+            }
+        }
+        if start < part.len() {
+            out.push(part[start..].to_string());
+        }
+    }
+    out
+}
+
+/// Whether `token` says what the number before it measures, so that it counts no repetitions.
+fn is_unit_word(token: Option<&String>) -> bool {
+    token.is_some_and(|t| {
+        matches!(
+            t.trim_end_matches('.').to_ascii_lowercase().as_str(),
+            "s" | "sec"
+                | "sek"
+                | "min"
+                | "h"
+                | "m"
+                | "km"
+                | "kg"
+                | "lb"
+                | "lbs"
+                | "rir"
+                | "rpe"
+                | "%"
+        )
+    })
+}
+
+/// Extracts an unambiguous load written without `kg`/`lb`/`lbs` (`docs/SYNTAX.md` "Numbers"):
+/// - `<weight> [x] <sets> x <reps>` (e.g. `60 5×5`, `72,5 5×5`, `60 × 5×5`)
+/// - `<sets> x <reps> [x] <weight>` (e.g. `5×5 60`, `5 × 5 × 60`, `5×5 72,5`)
+/// - `<weight> x <rep1>, <rep2>...` (e.g. `60 × 5, 5, 4`, `72,5 × 5,5,4`)
+/// - `<decimal_weight> [x] <rep_or_list>` (e.g. `72,5 10`, `72,5 5, 5, 4`)
+fn extract_unitless_weight_and_rest(
+    clean: &str,
+    default_unit: GymUnit,
+    target_unit: GymUnit,
+) -> Option<(f64, String)> {
+    let norm = clean.replace(['×', 'X', '*'], "x");
+    let owned = split_weight_tokens(&norm);
+    let toks: Vec<&str> = owned.iter().map(String::as_str).collect();
+
+    let convert = |w: f64| convert_weight(w, default_unit, target_unit);
+
+    // Pattern A/B (4 tokens): `<weight> <sets> x <reps>` or `<sets> x <reps> <weight>`
+    if let [w, s, "x", r] = toks.as_slice()
+        && let Some(val) = parse_nonneg_weight(w)
+        && is_pos_int(s)
+        && is_pos_int(r)
+    {
+        return Some((convert(val), format!("{s}x{r}")));
+    }
+    if let [s, "x", r, w] = toks.as_slice()
+        && is_pos_int(s)
+        && is_pos_int(r)
+        && let Some(val) = parse_nonneg_weight(w)
+    {
+        return Some((convert(val), format!("{s}x{r}")));
+    }
+
+    // Pattern A/B (5 tokens): `<a> x <b> x <c>` (e.g. `5 × 5 × 60`, `60 × 5×5`, `60 × 5 × 5`).
+    // Prefer attached `s×r` pair, then a decimal operand, then weight-last unless `a > c`.
+    if let [a, "x", b, "x", c] = toks.as_slice()
+        && is_pos_int(b)
+    {
+        let a_lead_decimal = a.contains('.') || a.contains(',');
+        let c_trail_decimal = c.contains('.') || c.contains(',');
+        // Which `x` stands with no space beside it: `5×5 × 60`, `60 × 5×5`.
+        let attached: Vec<bool> = norm
+            .match_indices('x')
+            .map(|(at, _)| {
+                !norm[..at].ends_with(char::is_whitespace)
+                    && !norm[at + 1..].starts_with(char::is_whitespace)
+            })
+            .collect();
+        let (ab_attached, bc_attached) = (attached[0], attached[1]);
+
+        let a_is_weight = if bc_attached && !ab_attached {
+            true
+        } else if ab_attached && !bc_attached {
+            false
+        } else if a_lead_decimal && !c_trail_decimal {
+            true
+        } else if c_trail_decimal && !a_lead_decimal {
+            false
+        } else if let (Some(av), Some(cv)) = (parse_nonneg_weight(a), parse_nonneg_weight(c)) {
+            av > cv
+        } else {
+            false
+        };
+
+        if a_is_weight
+            && let Some(val) = parse_nonneg_weight(a)
+            && is_pos_int(c)
+        {
+            return Some((convert(val), format!("{b}x{c}")));
+        }
+        if !a_is_weight
+            && is_pos_int(a)
+            && let Some(val) = parse_nonneg_weight(c)
+        {
+            return Some((convert(val), format!("{a}x{b}")));
+        }
+    }
+
+    // Pattern C: `<weight> x <rep1>, <rep2>...` (only when `<weight>` exceeds every rep, and >= 10 for integers)
+    if toks.len() >= 3
+        && toks[1] == "x"
+        && let Some(val) = parse_nonneg_weight(toks[0])
+        && (val >= 10.0 || !is_pos_int(toks[0]))
+        && is_comma_rep_list(&toks[2..])
+        && toks[2..]
+            .join(" ")
+            .split(',')
+            .filter_map(|p| p.trim().parse::<u32>().ok())
+            .all(|r| val > f64::from(r))
+    {
+        return Some((convert(val), toks[2..].join(" ")));
+    }
+
+    // Pattern D: `<decimal_weight> [x] <rep_or_list>`
+    if toks.len() >= 2
+        && (toks[0].contains('.') || toks[0].contains(','))
+        && let Some(val) = parse_nonneg_weight(toks[0])
+    {
+        let tail = if toks[1] == "x" {
+            &toks[2..]
+        } else {
+            &toks[1..]
+        };
+        // `10,10 8,8` are repetitions in pairs, not 10,1 kg.
+        let pairs = toks[1] != "x" && tail[0].matches(',').count() == 1 && !tail[0].ends_with(',');
+        if (tail.len() == 1 && is_pos_int(tail[0])) || (!pairs && is_comma_rep_list(tail)) {
+            return Some((convert(val), tail.join(" ")));
+        }
+    }
+
+    None
+}
+
+fn extract_weight_and_rest(
+    clean: &str,
+    default_unit: GymUnit,
+    target_unit: GymUnit,
+) -> (Option<f64>, String) {
     let tokens: Vec<&str> = clean.split_whitespace().collect();
     for (idx, tok) in tokens.iter().enumerate() {
         let lower = tok.to_ascii_lowercase();
@@ -1563,6 +2230,9 @@ fn extract_weight_and_rest(clean: &str, target_unit: GymUnit) -> (Option<f64>, S
             rest.extend_from_slice(&tokens[idx + 1..]);
             return (Some(convert_weight(v, src, target_unit)), rest.join(" "));
         }
+    }
+    if let Some((w, rest)) = extract_unitless_weight_and_rest(clean, default_unit, target_unit) {
+        return (Some(w), rest);
     }
     (None, clean.to_string())
 }
@@ -1624,14 +2294,39 @@ fn compute_exercise_progress(workouts: &[GymWorkoutDto]) -> Vec<GymExerciseProgr
     out
 }
 
+fn parse_progression_step(raw: &str) -> Option<(f64, Option<GymUnit>)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.starts_with('-') {
+        return None;
+    }
+    let lower = trimmed
+        .strip_prefix('+')
+        .unwrap_or(trimmed)
+        .trim()
+        .to_ascii_lowercase();
+    let (num_str, unit) = if let Some(n) = lower.strip_suffix("kg") {
+        (n, Some(GymUnit::Kg))
+    } else if let Some(n) = lower
+        .strip_suffix("lbs")
+        .or_else(|| lower.strip_suffix("lb"))
+    {
+        (n, Some(GymUnit::Lb))
+    } else {
+        (lower.as_str(), None)
+    };
+    let val = parse_float(num_str).filter(|&v| v.is_finite() && v >= 0.0)?;
+    Some((val, unit))
+}
+
 fn collect_plans(
     vault: &mut Vault,
     index: &VaultIndex,
-    unit: GymUnit,
+    default_unit: GymUnit,
+    target_unit: GymUnit,
     default_rest_seconds: u32,
     workouts: &[GymWorkoutDto],
 ) -> Vec<GymPlanDto> {
-    let default_step = match unit {
+    let default_step = match target_unit {
         GymUnit::Kg => 2.5,
         GymUnit::Lb => 5.0,
     };
@@ -1673,25 +2368,22 @@ fn collect_plans(
             note.title.clone()
         };
 
-        let mut rest_seconds = default_rest_seconds;
+        let rest_seconds = note_rest_seconds(note, &content).unwrap_or(default_rest_seconds);
         let mut exercises: Vec<GymPlanExerciseDto> = Vec::new();
         let lines: Vec<&str> = content.lines().collect();
         for (idx, raw) in lines.iter().enumerate() {
             let trimmed = raw.trim();
-            let lower = trimmed.to_ascii_lowercase();
-            if let Some(rest) = lower
-                .strip_prefix("przerwa::")
-                .or_else(|| lower.strip_prefix("rest::"))
-            {
-                if let Some(secs) = parse_rest_seconds(rest) {
-                    rest_seconds = secs;
-                }
-                continue;
-            }
             if leading_indent(raw) == 0
                 && (trimmed.starts_with("- ") || trimmed.starts_with("* "))
-                && let Some(parsed) =
-                    parse_exercise_line(raw, idx, &stat.path, unit, None, &HashMap::new())
+                && let Some(parsed) = parse_exercise_line(
+                    raw,
+                    idx,
+                    &stat.path,
+                    default_unit,
+                    target_unit,
+                    None,
+                    &HashMap::new(),
+                )
             {
                 // Look for nested `progresja::` / `progression::` on subsequent indented lines.
                 let mut step = default_step;
@@ -1701,14 +2393,10 @@ fn collect_plans(
                     if let Some(rest) = sub
                         .strip_prefix("progresja::")
                         .or_else(|| sub.strip_prefix("progression::"))
-                        && let Some(num) = parse_float(
-                            rest.trim()
-                                .trim_start_matches('+')
-                                .trim_end_matches("kg")
-                                .trim_end_matches("lb"),
-                        )
+                        && let Some((val, parsed_unit)) = parse_progression_step(rest)
                     {
-                        step = num.max(0.5);
+                        let step_unit = parsed_unit.unwrap_or(default_unit);
+                        step = convert_weight(val, step_unit, target_unit);
                     }
                     j += 1;
                 }
@@ -1731,7 +2419,7 @@ fn collect_plans(
                     target_sets,
                     target_reps,
                     suggested_weight,
-                    progression_step: step,
+                    progression_step: round1(step),
                 });
             }
         }
@@ -2276,7 +2964,9 @@ mod tests {
             )
         );
         let line = "- [ ] [[Kniebeuge]] 80 kg 3×5";
-        let entry = parse_exercise_line(line, 0, "", GymUnit::Kg, None, &HashMap::new()).unwrap();
+        let entry =
+            parse_exercise_line(line, 0, "", GymUnit::Kg, GymUnit::Kg, None, &HashMap::new())
+                .unwrap();
         assert_eq!(
             with_set(line, &entry, "80 kg × 5", true, UiLanguage::De),
             "- [x] [[Kniebeuge]] 80 kg × 5 (Plan: 80 kg 3×5)"
