@@ -10,6 +10,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use brulion_dates::{Date, Now, UiLocale, Weekday, add_days, days_to, iso_date, parse_iso_date};
 use brulion_drawing::drawingfile::looks_like_drawing_file;
+use brulion_extensions::pageextension::is_extension_page;
 use brulion_index::{VaultIndex, content_key, is_indexable};
 use brulion_markdown::templates::{TemplateVars, apply_template};
 use brulion_markdown::{TaskStatus, find_frontmatter, is_encrypted_note_path};
@@ -23,6 +24,7 @@ use brulion_util::unicode::to_lower;
 use brulion_vault::config::VaultConfig;
 use brulion_vault::util::{is_strictly_within, is_within};
 use brulion_vault::{ChangeSource, ChangeType, TRASH_FOLDER, Vault, VaultEvent};
+use brulion_wasm_plugins::is_wasm_plugin_folder;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 
@@ -38,6 +40,7 @@ use crate::protocol::{
 };
 use crate::security::note_display_title;
 use crate::vault_ops::resolve_create_folder;
+use crate::views::is_page_extension;
 
 /// Time and locale context passed from [`crate::AppShell`] into lifecycle handlers.
 #[derive(Debug, Clone)]
@@ -405,8 +408,11 @@ pub fn scan_vault_cleanup(
     let mut total_bytes: u64 = 0;
 
     for entry in unreferenced {
-        // Nobody links to a favourite on purpose, be it a note or an attachment.
-        if is_encrypted_note_path(&entry.path) || favorites.contains(&entry.path) {
+        // Nobody links to a favourite or a notebook plugin folder file on purpose.
+        if is_encrypted_note_path(&entry.path)
+            || favorites.contains(&entry.path)
+            || is_wasm_plugin_folder(&entry.path)
+        {
             continue;
         }
         if entry.attachment {
@@ -436,12 +442,16 @@ pub fn scan_vault_cleanup(
             // periodic notes, hidden files, configured templates, canvases, and Excalidraw
             // drawings. Also enforce:
             // - only Markdown notes become orphan pages
-            // - not the settings note
+            // - not the settings note, the page of the theme or an extension of the notebook
             // - not inside `templates/` under any letter case
             // - 0 outgoing links to other pages
             if !paths::is_markdown(&entry.path)
                 || (!settings_note.is_empty() && entry.path == settings_note)
                 || is_in_templates_folder(&entry.path, &config)
+                || entry.path == paths::normalize(&config.theme_page)
+                || index
+                    .note(&entry.path)
+                    .is_some_and(|note| is_extension_page(note) || is_page_extension(note))
             {
                 continue;
             }

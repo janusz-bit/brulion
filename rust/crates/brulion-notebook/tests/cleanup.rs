@@ -340,3 +340,70 @@ fn malformed_notes() {
     ];
     assert_eq!(listed_default(&files), strings(&["A.md", "B.md", "y.png"]));
 }
+
+#[test]
+fn canvas_group_background_is_referenced() {
+    let board = r##"{
+	"nodes":[
+		{"id":"g1","type":"group","x":0,"y":0,"width":400,"height":300,"label":"Plain","background":"assets/tło.png"},
+		{"id":"g2","type":"group","x":420,"y":0,"width":400,"height":300,"background":"assets/moje tło.png"},
+		{"id":"g3","type":"group","x":840,"y":0,"width":400,"height":300,"background":"a/[Szkic] 1.png"},
+		{"id":"g4","type":"group","x":1260,"y":0,"width":400,"height":300,"background":"a/bg#1.png"},
+		{"id":"g5","type":"group","x":1680,"y":0,"width":400,"height":300,"background":"a/bg|1.png"},
+		{"id":"g6","type":"group","x":2100,"y":0,"width":400,"height":300,"background":"a/bg^1.png"},
+		{"id":"g7","type":"group","x":2520,"y":0,"width":400,"height":300,"background":"  assets/trim.png  "},
+		{"id":"g8","type":"group","x":2940,"y":0,"width":400,"height":300,"background":"./assets/rel.png"},
+		{"id":"g9","type":"group","x":3360,"y":0,"width":400,"height":300,"background":"assets\\win.png"},
+		{"id":"g10","type":"group","x":3780,"y":0,"width":400,"height":300,"background":"ASSETS/UPPER.PNG"},
+		{"id":"g11","type":"group","x":4200,"y":0,"width":400,"height":300,"background":"bare.png"},
+		{"id":"g12","type":"group","x":4620,"y":0,"width":400,"height":300,"background":"assets/z\u0307o\u0301łw.png"}
+	],
+	"edges":[]
+}"##;
+    let files = [
+        ("Plany/Tło.canvas", board),
+        ("assets/tło.png", ""),
+        ("assets/moje tło.png", ""),
+        ("a/[Szkic] 1.png", ""),
+        ("a/bg#1.png", ""),
+        ("a/bg|1.png", ""),
+        ("a/bg^1.png", ""),
+        ("assets/trim.png", ""),
+        ("assets/rel.png", ""),
+        ("assets/win.png", ""),
+        ("assets/upper.png", ""),
+        ("assets/bare.png", ""),
+        ("assets/żółw.png", ""),
+        ("assets/unused.png", ""),
+    ];
+    assert_eq!(listed_default(&files), strings(&["assets/unused.png"]));
+}
+
+#[test]
+fn plugin_folder_notes_are_never_listed() {
+    let files = [
+        ("Plugins/Hello.md", "- wasm or luau extension\n"),
+        ("plugins/lower.md", "- lowercase folder\n"),
+        ("Plugins/Sub/Nested.md", "- nested\n"),
+        ("Plugins/companion.wasm", ""),
+        ("Plugins/helper.luau", ""),
+        ("Wtyczki/Witaj.md", "- polska wtyczka\n"),
+        ("WTYCZKI/Sub/Modul.md", "- zagnieżdżona\n"),
+        ("Erweiterungen/Hallo.md", "- deutsches plugin\n"),
+        ("Notes/Plugins/Orphan.md", "- not top-level plugin folder\n"),
+        ("Plugins.md", "- root note named Plugins\n"),
+        ("Plugins2/Orphan.md", "- different folder\n"),
+        ("Orphan.md", "- real orphan beside plugins\n"),
+        ("assets/unused.png", ""),
+    ];
+    assert_eq!(
+        listed_default(&files),
+        strings(&[
+            "Notes/Plugins/Orphan.md",
+            "Orphan.md",
+            "Plugins.md",
+            "Plugins2/Orphan.md",
+            "assets/unused.png",
+        ])
+    );
+}

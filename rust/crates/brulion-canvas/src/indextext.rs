@@ -1,6 +1,7 @@
 //! What the notebook's index reads of a canvas (`indextext.h`, docs/SYNTAX.md §2 "Canvases"): its
 //! cards as one Markdown text — each text node's Markdown, a file node as a link to its file
-//! (`[[Projekty/Plan.md#Cele]]`), a link node's URL, a group's label, an edge's label, one after
+//! (`[[Projekty/Plan.md#Cele]]`), a link node's URL, a group's label and its background picture
+//! (`[[assets/tło.png]]`), an edge's label, one after
 //! another in the canvas's order with a blank line between them —, so the links count as the
 //! canvas's links (backlinks, the graph, unreferenced files), its words are found by search, and a
 //! line of it leads back to its card. The index keeps this text as the canvas's content; nothing
@@ -170,6 +171,17 @@ pub fn index_text(c: &Canvas) -> IndexText {
             add(url_text(&n.url), &n.id, "");
         } else if n.is_group() {
             add(brulion_qt::simplified(&n.label), &n.id, "");
+            // The picture is a file of the notebook; one written by hand may be an address (as a
+            // link node's) or the picture itself, which is no text to find.
+            let picture = n.background.trim();
+            let embedded = picture
+                .get(..5)
+                .is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"));
+            if picture.contains("://") {
+                add(url_text(picture), &n.id, "");
+            } else if !picture.is_empty() && !embedded {
+                add(file_link(picture, ""), &n.id, "");
+            }
         } else {
             // Text nodes, and the text of a type Brulion does not know.
             add(sanitized(&n.text), &n.id, "");

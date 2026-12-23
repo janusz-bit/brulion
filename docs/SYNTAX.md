@@ -795,8 +795,9 @@ are no arrays of objects — is shown with why and never written), bounded: at m
 
 **In the notebook** (`canvas::indexText`, `VaultIndex`): the index reads a canvas as a note of its
 cards' Markdown — each text node's text, each file node as a link to its file
-(`[[Projekty/Kuchnia.md#Szafki]]`), a link node's address, a group's label, an edge's label, in
-the canvas's order, a blank line between them. So a canvas's file nodes and the links of its text
+(`[[Projekty/Kuchnia.md#Szafki]]`), a link node's address, a group's label and its
+background picture as a link (`[[assets/tło.png]]`), an edge's label, in the canvas's order, a blank
+line between them. So a canvas's file nodes and the links of its text
 cards are its links: they show in the linked page's backlinks (the card's text as the context; a
 click opens the canvas at that card), in the graph and in "unreferenced files"; its words are found
 by search (a hit opens the canvas zoomed to its card); its text cards' `#tags` list it under the
