@@ -21,6 +21,15 @@ const KEYS = {
   Tab: { key: 'Tab', code: 'Tab', keyCode: 9 },
 };
 
+/**
+ * Where to tap a slider (`<input type="range">`) for `value`: `box` as `locate` gives it. The thumb
+ * stays within the track, so its middle goes from half a thumb's width to that much before the end.
+ */
+export function sliderPoint(box, { min, max, value, thumb = 16 }) {
+  const part = (value - min) / (max - min);
+  return { x: box.x - box.w / 2 + thumb / 2 + part * (box.w - thumb), y: box.y };
+}
+
 export class BrulionApp {
   /**
    * @param {object} options
@@ -87,6 +96,32 @@ export class BrulionApp {
       timeoutMs: 15_000,
       message: 'the app process to end after am force-stop',
     });
+  }
+
+  /**
+   * Removes a `localStorage` entry and leaves the app started without it. Chromium writes a
+   * process's first change to the disk 5 s later, but the next ones a minute apart: the removal is
+   * therefore made at the beginning of a new process, and the start after it has to confirm it.
+   */
+  async removeStored(key) {
+    await waitUntil(
+      async () => {
+        await this.forceStop();
+        await this.launch();
+        // (`waitFor`: a page that has only begun to load has no storage yet.)
+        const { stored } = await this.waitFor(
+          (k) => {
+            const value = window.localStorage.getItem(k);
+            window.localStorage.removeItem(k);
+            return { stored: value };
+          },
+          { args: [key], message: `the stored ${key}` },
+        );
+        if (stored !== null) await sleep(6_000);
+        return stored === null;
+      },
+      { timeoutMs: 120_000, message: `a start without the stored ${key}` },
+    );
   }
 
   async isForeground() {
@@ -221,13 +256,10 @@ export class BrulionApp {
     }, selector);
   }
 
-  /**
-   * A finger tap at the element's centre (CDP touch events: a trusted pointer/touch/click), once
-   * the element stands still: a list being filtered moves its rows from under the finger.
-   */
-  async tap(selector, { timeoutMs = 20_000 } = {}) {
+  /** `locate`, once the element stands still: a list being filtered moves its rows. */
+  locateStill(selector, { timeoutMs = 20_000 } = {}) {
     let last = null;
-    const box = await waitUntil(
+    return waitUntil(
       async () => {
         const now = await this.locate(selector);
         const still = now && last && now.x === last.x && now.y === last.y;
@@ -236,8 +268,31 @@ export class BrulionApp {
       },
       { timeoutMs, intervalMs: 100, message: `${JSON.stringify(selector)} to tap` },
     );
+  }
+
+  /**
+   * A finger tap at the element's centre (CDP touch events: a trusted pointer/touch/click), once
+   * the element stands still.
+   */
+  async tap(selector, options = {}) {
+    const box = await this.locateStill(selector, options);
     await this.tapAt(box.x, box.y);
     return box;
+  }
+
+  /** Sets a slider with a tap on its track. */
+  async tapSlider(selector, value) {
+    const box = await this.locateStill(selector);
+    const range = await this.evaluate((sel) => {
+      const { min, max } = document.querySelector(sel);
+      return { min: Number(min), max: Number(max) };
+    }, selector);
+    const { x, y } = sliderPoint(box, { ...range, value });
+    await this.tapAt(x, y);
+    await this.waitFor((sel, wanted) => Number(document.querySelector(sel).value) === wanted, {
+      args: [selector, value],
+      message: `${selector} to be ${value}`,
+    });
   }
 
   async tapAt(x, y) {

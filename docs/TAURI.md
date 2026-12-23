@@ -1149,6 +1149,9 @@ Each file starts the app with a new profile and notebook and stops it at its end
 - `profile-web-storage.test.mjs` — the driver itself: what the page stores (`localStorage`: whether
   the filters of Tasks are open) outlives a restart and does not reach another profile's app. On
   macOS the profile sets `CFFIXED_USER_HOME` for that, because WebKit does not look at `HOME`.
+- `ui-zoom.test.mjs` — the root font size in the real WebView is the "UI & editor zoom" times the
+  interface scale at four of each; the zoom is there after a change of theme and a restart, "Reset
+  look" ends it at once, and a font size of the system (here from a CSS snippet) multiplies it.
 - `notebook-files.test.mjs` — a note written by another program shows up in the page tree, opens,
   and follows the file when it changes under the open page; an edit in the app changes that very
   file and nothing else in it; quick capture lands in today's journal while another page is
@@ -1505,11 +1508,14 @@ the previous one left:
    time, and after each pair the new page gets an answer, in the same process
    (`BRULION_E2E_WINDOW_CHANGES`: 40 changes on a pull request, 500 nightly and on demand;
    docs/ANDROID.md "The copy of wry").
-10. **Private device state & adoption**: opening a shared-storage notebook seeded with legacy
+10. **Font size and zoom**: with `font_scale 1.15` the root font size is 18.4 px in each of 12 cold
+   starts and with the keyboard up; "UI & editor zoom" at 110 % makes it 20.24 px, also with the
+   keyboard, in both themes and after `am force-stop`.
+11. **Private device state & adoption**: opening a shared-storage notebook seeded with legacy
    `<notebook>/.brulion/state` (Polish version history and `store.json`) adopts it into private
    `<app data>/vaults/<id>`, removes `.brulion/state`, keeps new history and App Lock out of the
    synced folder, and preserves both across `am force-stop` and relaunch.
-11. **Index cache on background & cold start**: seeds 220 Polish notes (above the 200-note cache
+12. **Index cache on background & cold start**: seeds 220 Polish notes (above the 200-note cache
    threshold) into a shared-storage notebook before a cold start, reads the start's `startup:
    index:` line (`cache absent`, from logcat or `diag_get_logs` through the WebView), sends the app
    to the background (`input keyevent KEYCODE_HOME`) so `WindowEvent::Suspended` saves
@@ -1520,7 +1526,7 @@ the previous one left:
    `KEYCODE_HOME` verify that `WindowEvent::Suspended` rewrites `index-cache.bin` immediately
    (without waiting for the 10-minute periodic dirty timer) and the next cold start still parses
    0 notes.
-12. **Mobile QA surface & pairwise option sweep**: seeds a kitchen-sink Polish/EN/DE QA vault
+13. **Mobile QA surface & pairwise option sweep**: seeds a kitchen-sink Polish/EN/DE QA vault
     (`tests/android/lib/qa-vault.mjs`), sweeps every reachable mobile destination, all 20 Android
     Settings sections, mobile chrome surfaces/overlays, and the 9-profile 2-way pairwise option
     matrix (`theme × language × density × borderlessSheet × editorMode × viewport`) via
@@ -1549,10 +1555,11 @@ the whole `logcat.txt`.
   inspecting private `<app data>/vaults/<id>` files (via direct root shell, `run-as`, `su`, or
   `adb root` on AOSP `userdebug` emulators). Pure unit tests live in `tests/android/unit/`
   (`node --test tests/android/unit/*.test.mjs`).
-- `app.mjs` — `BrulionApp`: `launch`, `forceStop`, `clearData`, `connect` (`pidof` →
+- `app.mjs` — `BrulionApp`: `launch`, `forceStop`, `clearData`, `removeStored` (a `localStorage`
+  entry, gone for the starts to come), `connect` (`pidof` →
   `adb forward tcp:<port> localabstract:webview_devtools_remote_<pid>` → `/json` →
   `webSocketDebuggerUrl` of the `http://tauri.localhost` page on the screen), `evaluate`, `waitFor`,
-  `waitForSelector`, `tap` (`Input.dispatchTouchEvent` at the element's centre), `click`
+  `waitForSelector`, `tap` (`Input.dispatchTouchEvent` at the element's centre), `tapSlider`, `click`
   (`Input.dispatchMouseEvent`), `insertText`, `press`, `systemBack`, `screenshot`, and `rpc(method,
   params)`, which calls the app's typed RPC from inside the page as its own frontend does:
   `window.__TAURI_INTERNALS__.invoke('rpc', { method, params })` (present although

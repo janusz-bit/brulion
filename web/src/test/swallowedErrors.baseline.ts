@@ -39,7 +39,7 @@ export const SWALLOWED_ERRORS_BASELINE: Readonly<Record<string, readonly [number
   "shell/MediaFullscreen.tsx": [0, 4],
   "shell/MediaNowPlaying.tsx": [2, 2],
   "shell/MobileKeyboardBar.tsx": [7, 0],
-  "shell/ObsidianSettingsPanels.tsx": [6, 0],
+  "shell/ObsidianSettingsPanels.tsx": [5, 0],
   "shell/OfmBlocks.tsx": [1, 0],
   "shell/PageQrModal.tsx": [0, 3],
   "shell/PageTree.tsx": [0, 1],

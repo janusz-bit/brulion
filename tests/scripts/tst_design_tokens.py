@@ -266,6 +266,7 @@ REPO_TABLES = Tables(
         "--brulion-safe-": "insets, set at run time",
         "--brulion-ime-": "the keyboard's inset, set at run time",
         "--brulion-font-scale": "the system's font scale, set at run time",
+        "--brulion-ui-zoom": "the user's zoom, set at run time",
         "--brulion-font-": "typography (FONT_MAP)",
         "--brulion-text-": "typography (TYPE_MAP)",
         "--brulion-radius-": "rounded",

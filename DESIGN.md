@@ -386,7 +386,7 @@ its readable shades on the look's surfaces); the job colours do not follow the a
 | Shadows | `--brulion-shadow`, `--brulion-shadow-float`, `--brulion-shadow-sheet` | `tokens.css` | Flat-Until-Floating shadows (`--brulion-shadow` also from `palette.rs`) |
 | Controls' parts | `--brulion-scrollbar`, `--brulion-switch-thumb`, `--brulion-segmented-active-bg`, `--brulion-segmented-active-shadow` | `tokens.css` | Scrollbar thumb, switch thumb, active segment |
 | Theme previews | `--brulion-preview-*` | `tokens.css` | Theme miniature palette; the same in both blocks |
-| Type | `--brulion-font-reading`, `--brulion-font-ui`, `--brulion-font-mono`, `--brulion-text-*`, `--brulion-font-scale` | `tokens.css` | Three voices and rem scale; `--brulion-font-scale` set at run time |
+| Type | `--brulion-font-reading`, `--brulion-font-ui`, `--brulion-font-mono`, `--brulion-text-*`, `--brulion-font-scale`, `--brulion-ui-zoom` | `tokens.css` | Three voices and rem scale; at run time the Android shell sets `--brulion-font-scale` and the app `--brulion-ui-zoom` |
 | Radii | `--brulion-radius-*` | `tokens.css` | Shapes (`xs` through `full`) |
 | Spacing | `--brulion-space-*` | `tokens.css` | 4-px spacing grid (`1` through `12`) |
 | Insets | `--brulion-safe-top`, `--brulion-safe-right`, `--brulion-safe-bottom`, `--brulion-safe-left`, `--brulion-ime-bottom` | `tokens.css` | Set at run time by the Android shell and the keyboard bar |
@@ -490,9 +490,10 @@ for what you measure — three voices with three jobs, never mixed inside one ro
   benchmark round 1; 11 px read as "tiny and dim", round 3), both at **Body size**, 14 px / 15 px
   (`--brulion-text-body`: beside 16-px reading text 12 px still read as "small", round 4, and the margin
   size's 13 px as "tiny" at 8.9:1, round 6 — a size problem, not a colour one).
-- The sizes are `--brulion-text-*`, in rem, so they follow the system's font scale
-  (`--brulion-font-scale`) and the user's interface scale; reading follows the editor's own
-  size and font settings ("Serif" becomes the default editor font in the new look).
+- The sizes are `--brulion-text-*`, in rem. The root font size is a product: the user's interface
+  scale × Android's font size (`--brulion-font-scale`) × the user's "UI & editor zoom"
+  (`--brulion-ui-zoom`). Reading follows the editor's own size and font settings ("Serif" becomes
+  the default editor font in the new look).
 
 ### Named Rules
 **The Three Voices Rule.** Literata never labels a control, Inter never sets a note's paragraph

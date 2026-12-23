@@ -1029,6 +1029,85 @@ e2e('a window made anew again and again while the page keeps asking never hangs 
   }
 });
 
+e2e("every cold start has Android's font size, and the zoom set in Brulion multiplies it", async () => {
+  // Both go into the root font size, the plugin's part and the page's, in either order at a start.
+  const rootSize = () =>
+    app.evaluate(() => Number(Number.parseFloat(getComputedStyle(document.documentElement).fontSize).toFixed(2)));
+  const coldStart = async () => {
+    await app.forceStop();
+    await app.launch();
+    await app.waitForSelector(tid('journal-day-today'), { timeoutMs: 60_000 });
+    await app.waitFor(() => window.__BRULION_ANDROID_INSETS__?.fontScale === 1.15, {
+      message: "the plugin's report of the font size 1.15",
+    });
+    return rootSize();
+  };
+  const sizeWithKeyboard = async () => {
+    await openAppendInput();
+    await app.waitFor(
+      () => {
+        const now = window.__BRULION_ANDROID_INSETS__;
+        return now.imeVisible && !now.imeAnimating;
+      },
+      { message: 'the keyboard to be up' },
+    );
+    const size = await rootSize();
+    await app.press('Escape');
+    return size;
+  };
+
+  await app.launch();
+  await app.waitForSelector(tid('journal-day-today'));
+  const { themeMode } = await app.rpc('app.bootstrap');
+  // The emulator has a hardware keyboard: Android shows its own beside it only when told to.
+  const withHardKeyboard = 'secure show_ime_with_hard_keyboard';
+  const shownBefore = (await adb.shell(`settings get ${withHardKeyboard}`)).trim();
+  try {
+    await adb.shell(`settings put ${withHardKeyboard} 1`);
+    await adb.shell('settings put system font_scale 1.15');
+    const starts = [];
+    for (let start = 0; start < 12; start += 1) {
+      starts.push(await coldStart());
+    }
+    assert.deepEqual(starts, Array(12).fill(18.4), 'the root font size (px) of 12 cold starts');
+    assert.equal(await sizeWithKeyboard(), 18.4, 'the keyboard leaves it as it is');
+    await app.screenshot('font-size-115');
+
+    await navigateMobileDestination(
+      app,
+      { id: 'settings', reach: 'drawer-settings', testid: 'settings-view' },
+      { adb },
+    );
+    await app.tap(tid('settings-nav-appearance'));
+    await app.tapSlider(tid('settings-font-scale-slider'), 1.1);
+    const zoomedAt = Date.now();
+    assert.equal(await rootSize(), 20.24, 'the zoom of 110% times 1.15');
+    await app.screenshot('font-size-115-zoom-110');
+    for (const mode of ['light', 'dark']) {
+      await app.rpc('theme.setAppearance', { themeMode: mode, dark: mode === 'dark' });
+      await waitUntil(async () => (await lightBars()) === (mode === 'light'), {
+        message: `the bars of the ${mode} theme`,
+      });
+      assert.equal(await rootSize(), 20.24, `the zoom in the ${mode} theme`);
+    }
+
+    // Chromium writes localStorage to the disk 5 s after a change, and about once a minute at most.
+    await sleep(Math.max(0, zoomedAt + 75_000 - Date.now()));
+    assert.equal(await coldStart(), 20.24, 'the zoom after a restart');
+    assert.equal(await sizeWithKeyboard(), 20.24, 'the zoom with the keyboard up');
+  } finally {
+    await adb.shell('settings put system font_scale 1.0');
+    await adb.shell(
+      /^\d+$/.test(shownBefore)
+        ? `settings put ${withHardKeyboard} ${shownBefore}`
+        : `settings delete ${withHardKeyboard}`,
+    );
+    await app.removeStored('brulion.fontScale');
+    await app.waitForSelector(tid('journal-day-today'), { timeoutMs: 60_000 });
+    await app.rpc('theme.setAppearance', { themeMode, dark: themeMode === 'dark' });
+  }
+});
+
 /** 64-bit FNV-1a lowercase hex digest (matches `brulion_text::fnv1a64_hex`). */
 function fnv1a64Hex(text) {
   let hash = 0xcbf29ce484222325n;

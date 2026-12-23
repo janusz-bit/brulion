@@ -284,7 +284,14 @@ import {
   type VimFeedResult,
   type WebhookListDto,
 } from '@/rpc';
-import { applyEditorSettingsToDom, applyThemeCssVars, systemPrefersDark } from '@/styles/theme';
+import {
+  applyEditorSettingsToDom,
+  applyThemeCssVars,
+  applyUiZoom,
+  readUiZoom,
+  systemPrefersDark,
+  UI_ZOOM_STORAGE_KEY,
+} from '@/styles/theme';
 
 /** `record` without `key` (the same object when it has none). */
 function omitKey<T>(record: Record<string, T>, key: string): Record<string, T> {
@@ -993,6 +1000,8 @@ export interface AppState {
   themeMode: ThemeMode;
   newLook: boolean;
   borderlessSheet: boolean;
+  /** The user's "UI & editor zoom", 1 = 100% (this device's, as `borderlessSheet`). */
+  uiZoom: number;
   accent: AccentName;
   customAccent: string;
   lightSurface: string;
@@ -1610,6 +1619,9 @@ export interface AppState {
   resetAllHotkeys: () => Promise<HotkeyBindingDto[]>;
   refreshExtensions: () => Promise<void>;
   setBorderlessSheet: (enabled: boolean) => void;
+  /** Applies the stored zoom, as the shell starts. */
+  restoreUiZoom: () => void;
+  setUiZoom: (zoom: number) => void;
   setArrivedFromPage: (origin: { id: string; title: string } | null) => void;
   setPendingCommentQuote: (quote: string | null) => void;
   setPendingCommentBlock: (block: PendingCommentBlock | null) => void;
@@ -3928,6 +3940,7 @@ const INITIAL_DATA_STATE = {
   themeMode: 'system' as ThemeMode,
   newLook: true,
   borderlessSheet: INITIAL_BORDERLESS_SHEET,
+  uiZoom: 1,
   accent: 'coral' as AccentName,
   customAccent: '',
   lightSurface: 'papier2',
@@ -8958,7 +8971,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       window.localStorage.removeItem('brulion.fontUi');
       window.localStorage.removeItem('brulion.fontReading');
       window.localStorage.removeItem('brulion.fontMono');
-      window.localStorage.removeItem('brulion.fontScale');
+      window.localStorage.removeItem(UI_ZOOM_STORAGE_KEY);
     } catch {
       // Ignore storage restriction errors.
     }
@@ -8973,6 +8986,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       readingFont: '',
       monoFont: '',
     });
+    applyUiZoom(1);
+    set({ uiZoom: 1 }); // with the page: the slider can be moved while the commands are awaited
     const cmdList = await client.call('commands.list', {});
     set((state) => ({
       themeCssVars: res.cssVars,
@@ -9093,6 +9108,22 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     syncBorderlessSheetAttribute(enabled);
     set({ borderlessSheet: enabled });
+  },
+
+  restoreUiZoom: () => {
+    const uiZoom = readUiZoom();
+    applyUiZoom(uiZoom);
+    set({ uiZoom });
+  },
+
+  setUiZoom: (uiZoom) => {
+    try {
+      window.localStorage.setItem(UI_ZOOM_STORAGE_KEY, String(uiZoom));
+    } catch (err) {
+      console.warn('zoom: not stored, it holds until the next start', err);
+    }
+    applyUiZoom(uiZoom);
+    set({ uiZoom });
   },
 
   setArrivedFromPage: (origin) => set({ arrivedFromPage: origin }),
