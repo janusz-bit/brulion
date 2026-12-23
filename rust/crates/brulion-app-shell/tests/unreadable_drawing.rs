@@ -174,9 +174,8 @@ fn a_damaged_excalidraw_file_is_named_so_and_neither_saved_over_nor_imported() {
             .handle_rpc("drawing.importExcalidraw", json!({ "sourcePath": path }))
             .expect_err(path);
         assert_eq!(import.code, code, "{path}: {import:?}");
-        // The board writes SVG files in assets/ only, so not even the path is taken.
         let saved = save(&mut shell, path).expect_err(path);
-        assert_eq!(saved.code, "invalid_params", "{path}: {saved:?}");
+        assert_eq!(saved.code, "drawing_unreadable", "{path}: {saved:?}");
 
         assert_eq!(
             fs.file(&format!("/vault/{path}")).as_deref(),

@@ -11,10 +11,12 @@ use crate::excalidraw::{
     parse_scene, scene_json, scene_object, svg_payload,
 };
 use crate::excalidrawmd::{
-    Encoding, ExcalidrawMarkdown, looks_like_excalidraw_json, looks_like_excalidraw_markdown,
-    read_excalidraw_markdown, stringify_json, write_excalidraw_markdown,
+    Encoding, ExcalidrawMarkdown, keep_excalidraw_markdown, looks_like_excalidraw_json,
+    looks_like_excalidraw_markdown, new_excalidraw_markdown, read_excalidraw_markdown,
+    stringify_json, with_code_block, write_excalidraw_markdown,
 };
 use crate::geom::Rect;
+use crate::keep::scene_with;
 use crate::model::*;
 use crate::svgwrite::{SvgOptions, to_svg};
 
@@ -137,6 +139,53 @@ pub fn write_drawing_file(
             None => Vec::new(),
         },
         FileFormat::Svg => to_svg(drawing, options),
+    }
+}
+
+/// `bytes`, read as `file`, with `drawing` in place of the drawing it holds. A `.excalidraw` or a
+/// plugin file keeps every byte that did not change, also of what Brulion does not know; an SVG is
+/// drawn anew. `None`: a file never written (`writable`).
+pub fn write_into_file(
+    bytes: &[u8],
+    file: &DrawingFile,
+    drawing: &Drawing,
+    now: i64,
+) -> Option<Vec<u8>> {
+    match file.format {
+        FileFormat::Svg => Some(to_svg(drawing, &SvgOptions::default())),
+        FileFormat::ExcalidrawMarkdown => {
+            keep_excalidraw_markdown(file.markdown.as_ref()?, &file.drawing, drawing, now)
+        }
+        FileFormat::Excalidraw => {
+            let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+            let kept = scene_with(text, &file.drawing, drawing, None)?;
+            Some([&bytes[..bytes.len() - text.len()], &kept.json].concat())
+        }
+    }
+}
+
+/// A copy of the file `bytes`, read as `file`, with `drawing` in place of the drawing it holds: as
+/// [`write_into_file`], and one in the plugin's oldest form gets the form of its later versions.
+pub fn write_copy(
+    bytes: &[u8],
+    file: &DrawingFile,
+    drawing: &Drawing,
+    now: i64,
+) -> Option<Vec<u8>> {
+    if file.writable {
+        return write_into_file(bytes, file, drawing, now);
+    }
+    let bytes = with_code_block(file.markdown.as_ref()?)?;
+    let file = read_drawing_file(&bytes).ok()?;
+    write_into_file(&bytes, &file, drawing, now)
+}
+
+/// A new file with `drawing`.
+pub fn new_drawing_file(format: FileFormat, drawing: &Drawing) -> Vec<u8> {
+    match format {
+        FileFormat::Svg => to_svg(drawing, &SvgOptions::default()),
+        FileFormat::Excalidraw => excalidraw_file_json(&scene_object(drawing)),
+        FileFormat::ExcalidrawMarkdown => new_excalidraw_markdown(drawing),
     }
 }
 

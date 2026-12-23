@@ -5,14 +5,20 @@
 //! - Live custom theme pages (`themes.list`, `themes.apply` via `brulion-extensions::themepage`)
 //! - Persistent interactive SVG drawings & Excalidraw import (`drawing.*` via `brulion-drawing`)
 
-use std::collections::{HashMap, VecDeque};
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 
 use brulion_comments::{Comment, CommentStore, comment_file};
 use brulion_dates::{Now, Weekday, clock_time, format_human, iso_date, parse_natural_date};
-use brulion_drawing::drawingfile::{DrawingFile, FileFormat, read_drawing_file};
+use brulion_drawing::drawingfile::{
+    DrawingFile, FileFormat, new_drawing_file, read_drawing_file, write_copy, write_into_file,
+};
 use brulion_drawing::edit::{random_edit_stamp, stamp};
-use brulion_drawing::excalidraw::arrowhead_name;
+use brulion_drawing::excalidraw::{arrowhead_name, element_from_json};
+use brulion_drawing::excalidrawmd::{
+    EMBEDDED_FILE_KEY, embedded_file_entry, embedded_files, plugin_text_id,
+};
 use brulion_drawing::geom::Rect;
 use brulion_drawing::model::{
     Arrowhead, Background, Drawing, Element, ElementType, PaperTheme, ReadError, StrokeStyle, Tool,
@@ -20,7 +26,7 @@ use brulion_drawing::model::{
 };
 use brulion_drawing::palette::FALLBACK_INK;
 use brulion_drawing::stroke::{StrokePoint, outline_options, outline_to_svg_path, stroke_outline};
-use brulion_drawing::svgwrite::{SvgOptions, picture_rect, safe_color, to_svg};
+use brulion_drawing::svgwrite::{picture_rect, safe_color};
 use brulion_extensions::appapi::ThemeLayer;
 use brulion_extensions::themepage::{
     ThemeIssue, ThemeIssueKind, is_theme_page, parse_theme_page, theme_description,
@@ -55,6 +61,9 @@ use crate::vault_ops::sync_vault_events;
 
 const DEFAULT_DRAWING_WIDTH: f64 = 960.0;
 const DEFAULT_DRAWING_HEIGHT: f64 = 600.0;
+/// The paper of a drawing that says none, as the board shows it.
+const DEFAULT_PAPER_PATTERN: &str = "blank";
+const DEFAULT_PAPER_SPACING: f64 = 24.0;
 const MAX_DRAWING_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_DRAWING_ELEMENTS: usize = 5_000;
 /// How much [`DrawingBases`] keeps in memory: several of the largest drawings.
@@ -945,12 +954,29 @@ pub fn list_drawings(vault: &mut Vault) -> DrawingListResult {
 }
 
 /// The files last answered with a `hash`, by that hash, the newest last. A scene does not carry all
-/// a drawing holds (pictures, frames, bindings, how a shape is hatched): a save to where the file it
-/// was made from is not — another name, or a file deleted since — takes the rest from here.
+/// a drawing holds (pictures, frames, bindings, how a shape is hatched, the note around the scene of
+/// a plugin file): a save to where the file it was made from is not — another name, or a file
+/// deleted since — takes the rest from here.
 pub(crate) struct DrawingBases {
-    files: VecDeque<(String, Vec<u8>)>,
+    files: VecDeque<DrawingVersion>,
     /// How many bytes all may take.
     limit: usize,
+}
+
+struct DrawingVersion {
+    hash: String,
+    path: String,
+    bytes: Vec<u8>,
+    /// The elements erased on the way to this version, by id: the hash of the last one that has it.
+    /// An undo after a save brings them back, and the board does not know all they held.
+    erased: HashMap<String, String>,
+}
+
+impl DrawingVersion {
+    fn size(&self) -> usize {
+        let erased = self.erased.iter().map(|(id, hash)| id.len() + hash.len());
+        self.bytes.len() + erased.sum::<usize>()
+    }
 }
 
 impl Default for DrawingBases {
@@ -962,33 +988,116 @@ impl Default for DrawingBases {
     }
 }
 
+/// An element of a scene that the file does not have any more, as it was before it was erased.
+struct Returned {
+    element: Element,
+    /// Its picture's data.
+    picture: Option<QtJsonValue>,
+    /// The version of a plugin file it was last in (its hash), which has only a link to that picture.
+    linked_in: Option<String>,
+}
+
 impl DrawingBases {
-    /// Keeps `bytes` and answers their hash; the oldest files go when all take over the limit.
-    fn keep(&mut self, bytes: Vec<u8>) -> String {
+    /// Keeps the file at `path` and answers its hash; the oldest files go when all take over the
+    /// limit.
+    fn keep(&mut self, path: &str, bytes: Vec<u8>, mut erased: HashMap<String, String>) -> String {
         let hash = fnv1a64_hex(&bytes);
-        self.files.retain(|(known, _)| *known != hash);
-        self.files.push_back((hash.clone(), bytes));
-        let mut total: usize = self.files.iter().map(|(_, bytes)| bytes.len()).sum();
+        if let Some(at) = self.files.iter().position(|v| v.hash == hash)
+            && let Some(known) = self.files.remove(at)
+        {
+            for (id, version) in known.erased {
+                erased.entry(id).or_insert(version);
+            }
+        }
+        self.files.push_back(DrawingVersion {
+            hash: hash.clone(),
+            path: path.to_owned(),
+            bytes,
+            erased,
+        });
+        let mut total: usize = self.files.iter().map(DrawingVersion::size).sum();
         while total > self.limit {
-            let Some((_, oldest)) = self.files.pop_front() else {
+            let Some(oldest) = self.files.pop_front() else {
                 break;
             };
-            total -= oldest.len();
+            total -= oldest.size();
         }
         hash
     }
 
-    /// The drawing whose file had this `hash`.
-    fn drawing(&self, hash: &str) -> Result<Drawing, RpcError> {
-        self.files
-            .iter()
-            .find(|(known, _)| known == hash)
-            .and_then(|(_, bytes)| read_drawing_file(bytes).ok())
-            .map(|file| file.drawing)
+    fn version(&self, hash: &str) -> Option<&DrawingVersion> {
+        self.files.iter().find(|v| v.hash == hash)
+    }
+
+    /// What `drawing`, made from the file `from`, does not have any more ([`DrawingVersion::erased`]).
+    fn erased(&self, from: &(Vec<u8>, DrawingFile), drawing: &Drawing) -> HashMap<String, String> {
+        let hash = fnv1a64_hex(&from.0);
+        let Some(version) = self.version(&hash) else {
+            return HashMap::new();
+        };
+        let there: HashSet<&str> = drawing.strokes.iter().map(|s| s.id.as_str()).collect();
+        let mut erased = version.erased.clone();
+        for s in from.1.drawing.strokes.iter().filter(|s| !s.id.is_empty()) {
+            erased.insert(s.id.clone(), hash.clone());
+        }
+        erased.retain(|id, hash| !there.contains(id.as_str()) && self.version(hash).is_some());
+        erased
+    }
+
+    /// The elements of `scene` that the file `from` it was made from does not have any more, as they
+    /// were before they were erased: from the last version that had them, or the deleted ones a
+    /// plugin file keeps.
+    fn put_back(
+        &self,
+        (bytes, file): &(Vec<u8>, DrawingFile),
+        scene: &[DrawingElementDto],
+    ) -> Vec<Returned> {
+        let there: HashSet<&str> = file.drawing.strokes.iter().map(|s| s.id.as_str()).collect();
+        let version = self.version(&fnv1a64_hex(bytes));
+        let mut read: HashMap<&str, Option<DrawingFile>> = HashMap::new();
+        let mut kept = |id: &str| {
+            let hash = version?.erased.get(id)?;
+            let file = read
+                .entry(hash)
+                .or_insert_with(|| read_drawing_file(&self.version(hash)?.bytes).ok())
+                .as_ref()?;
+            let element = file.drawing.strokes.iter().find(|s| s.id == id)?;
+            let picture = file.drawing.files.get(&element.file_id);
+            let linked = picture.is_none() && !element.file_id.is_empty();
+            Some(Returned {
+                element: element.clone(),
+                picture: picture.cloned(),
+                linked_in: (linked && file.markdown.is_some()).then(|| hash.clone()),
+            })
+        };
+        let deleted = |id: &str| {
+            let deleted = &file.markdown.as_ref()?.tombstones;
+            let element = deleted.iter().find(|v| v.get("id").to_qstring() == id)?;
+            Some(Returned {
+                element: element_from_json(element.as_object()?)?,
+                picture: None,
+                linked_in: None,
+            })
+        };
+        let mut back = Vec::new();
+        for dto in scene {
+            let ids = ids_in_file(&dto.id);
+            if !ids.iter().any(|id| there.contains(id.as_ref())) {
+                let mut ids = ids.iter();
+                back.extend(ids.find_map(|id| kept(id).or_else(|| deleted(id))));
+            }
+        }
+        back
+    }
+
+    /// The file that had this `hash`, and what it holds.
+    fn file(&self, hash: &str) -> Result<(Vec<u8>, DrawingFile), RpcError> {
+        self.version(hash)
+            .and_then(|v| Some((v.bytes.clone(), read_drawing_file(&v.bytes).ok()?)))
             .ok_or_else(|| {
                 RpcError::new(
                     "drawing_base_unknown",
-                    "Nothing was written: the version the drawing was made from is not known any more, and its pictures and frames would be lost. Without `expectedHash` it is saved without them",
+                    "Nothing was written: the version the drawing was made from is not known any more, and what a scene does not carry would be lost: its pictures and frames, the notes and links of an Excalidraw note. Without `expectedHash` it is saved without them",
                 )
             })
     }
@@ -1004,11 +1113,8 @@ pub(crate) fn read_drawing_scene(
     let path = validate_readable_drawing_path(&params.path)?;
     let (bytes, parsed) = read_drawing_at(vault, &path)?
         .ok_or_else(|| RpcError::not_found(format!("Drawing not found: {path}")))?;
-    Ok(drawing_to_scene_dto(
-        path,
-        &parsed.drawing,
-        bases.keep(bytes),
-    ))
+    let hash = bases.keep(&path, bytes, HashMap::new());
+    Ok(drawing_to_scene_dto(path, &parsed.drawing, hash))
 }
 
 /// Whether a page tab at `path` shows the drawing board. A damaged file does too: the board says
@@ -1089,18 +1195,123 @@ fn drawing_to_replace(
     })
 }
 
-/// The SVG file of `drawing`; one too large to be opened again is refused before it is written.
-fn drawing_svg(drawing: &Drawing) -> Result<Vec<u8>, RpcError> {
-    let svg = to_svg(drawing, &SvgOptions::default());
-    if svg.len() as u64 > MAX_DRAWING_BYTES {
-        return Err(RpcError::new(
-            "drawing_too_large",
-            format!(
-                "Nothing was written: the drawing would take over {MAX_DRAWING_BYTES} bytes and could not be opened again"
-            ),
-        ));
+/// The format of a drawing at `path`, by its name.
+fn drawing_format(path: &str) -> FileFormat {
+    if ends_with_ci(path, ".excalidraw.md") {
+        FileFormat::ExcalidrawMarkdown
+    } else if ends_with_ci(path, ".excalidraw") {
+        FileFormat::Excalidraw
+    } else {
+        FileFormat::Svg
     }
-    Ok(svg)
+}
+
+/// The pictures of `drawing` that the plugin files it comes from (`made_from`: each one's path and
+/// bytes) have in files of their own ("## Embedded Files"), put into it: a file of another format has
+/// no place for the links. One that is no picture, or not in the notebook, stays the empty frame it
+/// is in the plugin file.
+fn take_linked_pictures(
+    vault: &mut Vault,
+    index: &VaultIndex,
+    made_from: &[(&str, &[u8])],
+    drawing: &mut Drawing,
+    now_ms: i64,
+) -> Result<(), RpcError> {
+    let shown: HashSet<String> = drawing
+        .strokes
+        .iter()
+        .map(|s| s.file_id.clone())
+        .chain(drawing.foreign.iter().map(|v| v.get("fileId").to_qstring()))
+        .collect();
+    let mut room = MAX_DRAWING_BYTES;
+    let links = made_from
+        .iter()
+        .flat_map(|&(path, bytes)| embedded_files(bytes).into_iter().map(move |l| (path, l)));
+    for (path, linked) in links {
+        if !shown.contains(&linked.file_id) || drawing.files.contains_key(&linked.file_id) {
+            continue;
+        }
+        let Some(picture) = index.resolve_link(&linked.link, path) else {
+            continue;
+        };
+        // (Of all together: many links can name one large picture.)
+        let size = vault.stat(&picture).map_or(0, |s| s.size);
+        room = room
+            .checked_sub(u64::try_from(size).unwrap_or(0))
+            .ok_or_else(drawing_too_large)?;
+        let data = vault.read_binary(&picture);
+        let entry = data.and_then(|data| embedded_file_entry(&linked.file_id, &data));
+        if let Some(mut entry) = entry {
+            // (Not one that is only shown: it is the drawing's own from now on.)
+            entry.remove(EMBEDDED_FILE_KEY);
+            entry.insert("created", now_ms);
+            drawing.files.insert(linked.file_id, entry);
+        }
+    }
+    Ok(())
+}
+
+fn drawing_too_large() -> RpcError {
+    RpcError::new(
+        "drawing_too_large",
+        format!(
+            "Nothing was written: the drawing would take over {MAX_DRAWING_BYTES} bytes and could not be opened again"
+        ),
+    )
+}
+
+/// Whether the file of a drawing at `path` is `made_from` with what changed in it: the two are
+/// Excalidraw files of one kind. (One that is there, `in_place`, goes on in the form it has,
+/// whatever Excalidraw suffix its name got.)
+fn goes_on(path: &str, made_from: &DrawingFile, in_place: bool) -> bool {
+    let format = drawing_format(path);
+    format != FileFormat::Svg
+        && (made_from.format == format || (in_place && made_from.format != FileFormat::Svg))
+}
+
+/// The file of `drawing` at `path`. An Excalidraw file made from one of its kind (`made_from`;
+/// `in_place`: the one at `path`) keeps all of it that did not change. One too large to be opened
+/// again is refused before it is written.
+fn drawing_file(
+    path: &str,
+    drawing: &Drawing,
+    made_from: Option<&(Vec<u8>, DrawingFile)>,
+    in_place: bool,
+    now_ms: i64,
+) -> Result<Vec<u8>, RpcError> {
+    let format = drawing_format(path);
+    let kept = made_from.filter(|(_, file)| goes_on(path, file, in_place));
+    let bytes = match kept {
+        Some((_, file)) if in_place && !file.writable => {
+            return Err(RpcError::new(
+                "drawing_read_only",
+                format!(
+                    "Nothing was written: {path} is in the oldest form of the Excalidraw plugin, which is only read. The drawing can be saved under another name"
+                ),
+            ));
+        }
+        Some((bytes, file)) => {
+            let written = if in_place {
+                write_into_file(bytes, file, drawing, now_ms)
+            } else {
+                write_copy(bytes, file, drawing, now_ms)
+            };
+            written.ok_or_else(|| {
+                RpcError::new(
+                    "drawing_unreadable",
+                    format!("Nothing was written: what {path} holds could not be kept"),
+                )
+            })?
+        }
+        None => new_drawing_file(format, drawing),
+    };
+    // (A compressed scene may be over the limits of its reader in a small file.)
+    if bytes.len() as u64 > MAX_DRAWING_BYTES
+        || (format != FileFormat::Svg && read_drawing_file(&bytes).is_err())
+    {
+        return Err(drawing_too_large());
+    }
+    Ok(bytes)
 }
 
 /// The error of a write that did not happen: the vault names none for a file that kept changing.
@@ -1180,11 +1391,11 @@ fn embed_drawing_into_note(vault: &mut Vault, page_id: &str, path: &str) -> Resu
     }
 }
 
-/// Save an interactive [`DrawingSaveParams`] scene to `assets/<name>.svg` using
-/// `brulion_drawing::svgwrite::to_svg` (embedding the Excalidraw scene for lossless round-trip),
-/// optionally inserting `![[assets/<name>.svg]]` into `insert_into_page_id`. A file already there
-/// that cannot be read as a drawing is left as it is (`drawing_unreadable`), and so is one that is
-/// not what the caller expects there ([`check_drawing_base`]).
+/// Save an interactive [`DrawingSaveParams`] scene in the format its path or name ends with
+/// ([`resolve_drawing_target`]): an SVG with the Excalidraw scene in it, a `.excalidraw` or a
+/// `.excalidraw.md` file; optionally inserting `![[<path>]]` into `insert_into_page_id`. A file
+/// already there that cannot be read as a drawing is left as it is (`drawing_unreadable`), and so is
+/// one that is not what the caller expects there ([`check_drawing_base`]).
 pub(crate) fn save_drawing_scene(
     vault: &mut Vault,
     index: &mut VaultIndex,
@@ -1198,10 +1409,11 @@ pub(crate) fn save_drawing_scene(
         )));
     }
     let target_path =
-        resolve_asset_svg_target(params.path.as_deref(), params.name.as_deref(), now_ms)?;
+        resolve_drawing_target(params.path.as_deref(), params.name.as_deref(), now_ms)?;
+    let target_path = in_folder_there(vault, target_path);
 
     // The note the drawing is embedded into is read first: one that is missing, encrypted, not
-    // UTF-8 or unreadable refuses the call before any `.svg` is written (a note that is not
+    // UTF-8 or unreadable refuses the call before any drawing is written (a note that is not
     // UTF-8 would be saved with U+FFFD in place of its letters).
     let embed = match params.insert_into_page_id.as_deref() {
         Some(raw_page_id) if !raw_page_id.trim().is_empty() => {
@@ -1220,24 +1432,50 @@ pub(crate) fn save_drawing_scene(
 
     // Written only over what was read; a file that changed since is looked at again.
     let mut tries = 0;
-    let (drawing, svg_bytes) = loop {
-        let (known, there) = drawing_to_replace(vault, &target_path)?.unzip();
-        check_drawing_base(vault, &target_path, known.as_deref(), params)?;
-        let made_from = match (there, &params.expected_hash) {
-            (Some(file), _) => Some(file.drawing),
-            (None, Some(hash)) => Some(bases.drawing(hash)?),
-            (None, None) => None,
+    let (drawing, bytes, erased) = loop {
+        let there = drawing_to_replace(vault, &target_path)?;
+        let known = there.as_ref().map(|(bytes, _)| &bytes[..]);
+        check_drawing_base(vault, &target_path, known, params)?;
+        let base = match (&there, &params.expected_hash) {
+            (None, Some(hash)) => Some(bases.file(hash)?),
+            _ => None,
         };
-        let drawing = scene_dto_to_drawing(params, now_ms, made_from);
-        let svg = drawing_svg(&drawing)?;
+        let made_from = there.as_ref().or(base.as_ref());
+        let mut before = made_from.map(|(_, file)| file.drawing.clone());
+        let mut back = Vec::new();
+        // The versions whose links lead to pictures of the drawing.
+        let mut linked_in: Vec<String> = match (&base, &params.expected_hash) {
+            (Some((_, file)), Some(hash)) if file.markdown.is_some() => vec![hash.clone()],
+            _ => Vec::new(),
+        };
+        for returned in made_from
+            .map(|from| bases.put_back(from, &params.elements))
+            .unwrap_or_default()
+        {
+            if let (Some(before), Some(picture)) = (&mut before, returned.picture)
+                && !before.files.contains_key(&returned.element.file_id)
+            {
+                before
+                    .files
+                    .insert(returned.element.file_id.as_str(), picture);
+            }
+            linked_in.extend(returned.linked_in.filter(|hash| !linked_in.contains(hash)));
+            back.push(returned.element);
+        }
+        let mut drawing = scene_dto_to_drawing(params, now_ms, before, back);
+        let links_stay = made_from.is_some_and(|(_, file)| {
+            file.markdown.is_some() && goes_on(&target_path, file, there.is_some())
+        });
+        if !links_stay {
+            let versions = linked_in.iter().filter_map(|hash| bases.version(hash));
+            let files: Vec<_> = versions.map(|v| (v.path.as_str(), &v.bytes[..])).collect();
+            take_linked_pictures(vault, index, &files, &mut drawing, now_ms)?;
+        }
+        let bytes = drawing_file(&target_path, &drawing, made_from, there.is_some(), now_ms)?;
+        let erased = made_from.map(|from| bases.erased(from, &drawing));
         tries += 1;
-        match vault.write_binary_if_unchanged(
-            &target_path,
-            &svg,
-            known.as_deref(),
-            ChangeSource::User,
-        ) {
-            WriteOutcome::Written => break (drawing, svg),
+        match vault.write_binary_if_unchanged(&target_path, &bytes, known, ChangeSource::User) {
+            WriteOutcome::Written => break (drawing, bytes, erased.unwrap_or_default()),
             WriteOutcome::Changed if tries < DRAWING_WRITE_TRIES => {}
             outcome => return Err(not_written(vault, &target_path, outcome)),
         }
@@ -1256,12 +1494,14 @@ pub(crate) fn save_drawing_scene(
     }
 
     sync_vault_events(vault, index);
+    let size_bytes = bytes.len() as u64;
+    let hash = bases.keep(&target_path, bytes, erased);
     Ok((
         DrawingSaveResult {
             path: target_path,
-            size_bytes: svg_bytes.len() as u64,
+            size_bytes,
             element_count: drawing.strokes.len(),
-            hash: bases.keep(svg_bytes),
+            hash,
             insert_error,
         },
         inserted_page,
@@ -1278,7 +1518,7 @@ pub fn import_excalidraw_drawing(
     now_ms: i64,
 ) -> Result<DrawingImportExcalidrawResult, RpcError> {
     let source_path = validate_excalidraw_source_path(&params.source_path)?;
-    let (_, parsed) = read_drawing_at(vault, &source_path)?
+    let (bytes, mut parsed) = read_drawing_at(vault, &source_path)?
         .ok_or_else(|| RpcError::not_found(format!("Excalidraw file not found: {source_path}")))?;
     if !matches!(
         parsed.format,
@@ -1289,6 +1529,11 @@ pub fn import_excalidraw_drawing(
         )));
     }
 
+    if parsed.format == FileFormat::ExcalidrawMarkdown {
+        let files = [(source_path.as_str(), &bytes[..])];
+        take_linked_pictures(vault, index, &files, &mut parsed.drawing, now_ms)?;
+    }
+
     let default_name = drawing_display_name(&source_path);
     let requested_name = params
         .target_name
@@ -1296,8 +1541,8 @@ pub fn import_excalidraw_drawing(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or(&default_name);
-    let wanted = resolve_asset_svg_target(None, Some(requested_name), now_ms)?;
-    let svg_bytes = drawing_svg(&parsed.drawing)?;
+    let wanted = asset_drawing_path(requested_name, ".svg", now_ms);
+    let svg_bytes = drawing_file(&wanted, &parsed.drawing, None, false, now_ms)?;
     let mut tries = 0;
     let target_path = loop {
         let free = vault.free_path(&wanted, false);
@@ -1333,21 +1578,8 @@ fn drawing_to_scene_dto(path: String, drawing: &Drawing, hash: String) -> Drawin
         })
         .collect();
 
-    let paper_pattern = drawing
-        .app_state
-        .get("brulionPaperPattern")
-        .and_then(|v| v.as_str())
-        .map(str::to_string)
-        .or_else(|| match drawing.background {
-            Background::Plain => None,
-            Background::Lines => Some("ruled".to_string()),
-            Background::Grid => Some("grid".to_string()),
-        });
-    let paper_spacing = drawing
-        .app_state
-        .get("brulionPaperSpacing")
-        .filter(|v| v.is_double())
-        .map(|v| v.to_double());
+    let paper_pattern = paper_pattern(drawing);
+    let paper_spacing = paper_spacing(drawing);
     let backdrop_path = drawing
         .app_state
         .get("brulionBackdropPath")
@@ -1379,6 +1611,27 @@ fn drawing_to_scene_dto(path: String, drawing: &Drawing, hash: String) -> Drawin
         backdrop_opacity,
         hash,
     }
+}
+
+fn paper_pattern(drawing: &Drawing) -> Option<String> {
+    drawing
+        .app_state
+        .get("brulionPaperPattern")
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+        .or_else(|| match drawing.background {
+            Background::Plain => None,
+            Background::Lines => Some("ruled".to_string()),
+            Background::Grid => Some("grid".to_string()),
+        })
+}
+
+fn paper_spacing(drawing: &Drawing) -> Option<f64> {
+    drawing
+        .app_state
+        .get("brulionPaperSpacing")
+        .filter(|v| v.is_double())
+        .map(|v| v.to_double())
 }
 
 fn parse_arrowhead_name(raw: Option<&str>) -> Option<Arrowhead> {
@@ -1642,19 +1895,45 @@ fn element_to_dto(el: &Element, idx: usize) -> Option<DrawingElementDto> {
     }
 }
 
+/// The ids an element of the board may have in a file: its own, or the longer one a plugin file
+/// gave a text with a short id.
+fn ids_in_file(id: &str) -> [Cow<'_, str>; 2] {
+    let id = id.trim();
+    [Cow::Borrowed(id), plugin_text_id(id)]
+}
+
 /// The drawing of a scene. `made_from` is the one the scene was read from: what the scene does not
-/// carry stays as it is there, and so does every element it did not change.
+/// carry stays as it is there, and so does every element it did not change. `back`: elements drawn
+/// again that `made_from` does not have any more, as they were.
 fn scene_dto_to_drawing(
     params: &DrawingSaveParams,
     now_ms: i64,
     made_from: Option<Drawing>,
+    back: Vec<Element>,
 ) -> Drawing {
+    // The board always says a paper: one the file has, or leaves to the board's default, is no
+    // change and is not written into the file.
+    let same_pattern = made_from.as_ref().is_some_and(|d| {
+        let of = |pattern: Option<&str>| {
+            pattern
+                .filter(|p| !p.is_empty())
+                .unwrap_or(DEFAULT_PAPER_PATTERN)
+                .to_owned()
+        };
+        of(paper_pattern(d).as_deref()) == of(params.paper_pattern.as_deref())
+    });
+    let same_spacing = made_from.as_ref().is_some_and(|d| {
+        paper_spacing(d).unwrap_or(DEFAULT_PAPER_SPACING)
+            == params.paper_spacing.unwrap_or(DEFAULT_PAPER_SPACING)
+    });
     let mut drawing = made_from.unwrap_or_default();
-    drawing.background = match params.paper_pattern.as_deref() {
-        Some("ruled" | "lines") => Background::Lines,
-        Some("grid" | "dots" | "isometric") => Background::Grid,
-        _ => Background::Plain,
-    };
+    if !same_pattern {
+        drawing.background = match params.paper_pattern.as_deref() {
+            Some("ruled" | "lines") => Background::Lines,
+            Some("grid" | "dots" | "isometric") => Background::Grid,
+            _ => Background::Plain,
+        };
+    }
     if params.dark_backing != (drawing.theme == PaperTheme::Dark) {
         drawing.theme = if params.dark_backing {
             PaperTheme::Dark
@@ -1677,14 +1956,18 @@ fn scene_dto_to_drawing(
             .filter(|s| !s.is_empty())
             .map(QtJsonValue::from)
     };
-    set("brulionPaperPattern", text(&params.paper_pattern));
-    set(
-        "brulionPaperSpacing",
-        params
-            .paper_spacing
-            .filter(|v| v.is_finite() && *v > 0.0)
-            .map(QtJsonValue::from),
-    );
+    if !same_pattern {
+        set("brulionPaperPattern", text(&params.paper_pattern));
+    }
+    if !same_spacing {
+        set(
+            "brulionPaperSpacing",
+            params
+                .paper_spacing
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .map(QtJsonValue::from),
+        );
+    }
     set("brulionBackdropPath", text(&params.backdrop_path));
     set(
         "brulionBackdropPage",
@@ -1701,35 +1984,93 @@ fn scene_dto_to_drawing(
             .map(|v| QtJsonValue::from(v.clamp(0.05, 1.0))),
     );
 
-    let before: HashMap<String, (DrawingElementDto, Element)> =
-        std::mem::take(&mut drawing.strokes)
-            .into_iter()
-            .enumerate()
-            .filter_map(|(idx, el)| {
-                let was = element_to_dto(&el, idx)?;
-                Some((was.id.clone(), (was, el)))
-            })
-            .collect();
-    let edit = random_edit_stamp(now_ms);
+    let returned = drawing.strokes.len();
+    drawing.strokes.extend(back);
+    // (A damaged scene can have more elements with one id.)
+    let mut before: HashMap<String, VecDeque<(usize, DrawingElementDto, Element)>> = HashMap::new();
+    for (idx, el) in std::mem::take(&mut drawing.strokes).into_iter().enumerate() {
+        if let Some(was) = element_to_dto(&el, idx) {
+            let those = before.entry(was.id.clone()).or_default();
+            those.push_back((idx, was, el));
+        }
+    }
+    let mut changed = HashSet::new();
+    let mut again = Vec::new();
     for (idx, dto) in params.elements.iter().enumerate() {
         let id = if dto.id.trim().is_empty() {
             format!("el-{idx}")
         } else {
             dto.id.trim().to_string()
         };
-        drawing.strokes.push(match before.get(&id) {
-            Some((was, prev)) => {
-                let mut el = with_changes(prev, was, dto);
-                if el != *prev {
-                    el.id = id;
-                    stamp(&mut el, &edit);
+        let there = ids_in_file(&id).iter().find_map(|id| {
+            let those = before.get_mut(id.as_ref()).filter(|t| !t.is_empty())?;
+            if those.len() == 1 {
+                return those.pop_front();
+            }
+            // Those with one id are told apart by what did not change, or by their kind.
+            let same = |(_, was, prev): &_| with_changes(prev, was, dto) == *prev;
+            let alike = |(_, was, _): &(_, DrawingElementDto, _)| was.kind == dto.kind;
+            let at = those.iter().position(same);
+            let at = at.or_else(|| those.iter().position(alike));
+            those.remove(at.unwrap_or(0))
+        });
+        drawing.strokes.push(match there {
+            Some((at, was, prev)) => {
+                let mut el = with_changes(&prev, &was, dto);
+                if at >= returned {
+                    again.push(idx);
+                }
+                if at >= returned || el != prev {
+                    changed.insert(idx);
+                    if el.id.is_empty() {
+                        el.id = id;
+                    }
                 }
                 el
             }
             None => new_element(id, dto, idx, now_ms),
         });
     }
+    changed.extend(bind_again(&mut drawing.strokes, &again));
+    let edit = random_edit_stamp(now_ms);
+    for idx in changed {
+        stamp(&mut drawing.strokes[idx], &edit);
+    }
     drawing
+}
+
+/// A shape written while an arrow or a label of it was erased does not name that element any more:
+/// each of those drawn `again` is named by what it is bound to once more, or it would not move along
+/// with it in Excalidraw. Answers the shapes that changed.
+fn bind_again(strokes: &mut [Element], again: &[usize]) -> Vec<usize> {
+    let mut changed = Vec::new();
+    if again.is_empty() {
+        return changed;
+    }
+    let mut by_id: HashMap<String, usize> = HashMap::new();
+    for (at, el) in strokes
+        .iter()
+        .enumerate()
+        .filter(|(_, el)| !el.id.is_empty())
+    {
+        by_id.entry(el.id.clone()).or_insert(at);
+    }
+    for &at in again {
+        let el = &strokes[at];
+        let id = el.id.clone();
+        for shape in [&el.start_bound, &el.end_bound, &el.container_id]
+            .map(|to| by_id.get(to).copied())
+            .into_iter()
+            .flatten()
+        {
+            let bound = &mut strokes[shape].bound_ids;
+            if !bound.contains(&id) {
+                bound.push(id.clone());
+                changed.push(shape);
+            }
+        }
+    }
+    changed
 }
 
 /// An element drawn since.
@@ -2033,47 +2374,69 @@ fn validate_excalidraw_source_path(raw: &str) -> Result<String, RpcError> {
     Ok(norm)
 }
 
-fn resolve_asset_svg_target(
+/// Where a drawing is saved: an `.svg` or a new drawing by its `name` inside `assets/`, a
+/// `.excalidraw` or `.excalidraw.md` file in any folder of the notebook that is not hidden.
+fn resolve_drawing_target(
     explicit_path: Option<&str>,
     name: Option<&str>,
     now_ms: i64,
 ) -> Result<String, RpcError> {
-    if let Some(raw_path) = explicit_path.map(str::trim).filter(|s| !s.is_empty()) {
-        reject_unsafe_path_chars(raw_path)?;
-        let norm = paths::normalize(raw_path);
-        if !norm.starts_with("assets/") || !ends_with_ci(&norm, ".svg") {
-            return Err(RpcError::invalid_params(format!(
-                "Drawing save path must stay inside assets/ and end with .svg: {raw_path}"
-            )));
-        }
-        let stem = strip_drawing_suffix(norm.strip_prefix("assets/").unwrap_or(""));
-        if stem.is_empty() {
-            return Err(RpcError::invalid_params("Drawing filename cannot be empty"));
-        }
-        return Ok(norm);
-    }
-
-    let raw_name = name.map(str::trim).unwrap_or("");
-    let stripped = strip_drawing_suffix(raw_name);
-    let slug = sanitize_drawing_filename(stripped);
-    let final_stem = if slug.is_empty() {
-        format!("drawing-{}", now_ms.max(0))
-    } else {
-        slug
+    let Some(raw_path) = explicit_path.map(str::trim).filter(|s| !s.is_empty()) else {
+        let name = name.map(str::trim).unwrap_or("");
+        let suffix = drawing_suffix(name).unwrap_or(".svg");
+        return Ok(asset_drawing_path(name, suffix, now_ms));
     };
-    Ok(format!("assets/{final_stem}.svg"))
+    let misplaced = || {
+        RpcError::new(
+            "drawing_misplaced",
+            format!(
+                "Nothing was written: a drawing is saved in the notebook, as an .svg inside assets/, or as an .excalidraw or .excalidraw.md in a folder that is not hidden: {raw_path}"
+            ),
+        )
+    };
+    reject_unsafe_path_chars(raw_path).map_err(|_| misplaced())?;
+    let norm = paths::normalize(raw_path);
+    let allowed = match drawing_suffix(&norm) {
+        None => false,
+        Some(".svg") => norm.starts_with("assets/"),
+        Some(_) => !norm.split('/').any(|folder| folder.starts_with('.')),
+    };
+    if !allowed || strip_drawing_suffix(paths::basename(&norm)).is_empty() {
+        return Err(misplaced());
+    }
+    Ok(norm)
+}
+
+/// `path` in the folder that is there, also when that is spelled in other letter case: the two would
+/// be one folder on Windows and macOS. (An SVG is opened from `assets/` only, spelled so.)
+fn in_folder_there(vault: &Vault, path: String) -> String {
+    let folder = vault.existing_case(paths::dirname(&path));
+    let there = paths::join(&folder, paths::basename(&path));
+    if drawing_format(&path) == FileFormat::Svg && !there.starts_with("assets/") {
+        return path;
+    }
+    there
+}
+
+/// The file of a drawing called `name` in `assets/`, ending with `suffix`.
+fn asset_drawing_path(name: &str, suffix: &str, now_ms: i64) -> String {
+    let slug = sanitize_drawing_filename(strip_drawing_suffix(name));
+    if slug.is_empty() {
+        format!("assets/drawing-{}{suffix}", now_ms.max(0))
+    } else {
+        format!("assets/{slug}{suffix}")
+    }
+}
+
+/// What a drawing's name ends with, in small letters.
+fn drawing_suffix(raw: &str) -> Option<&'static str> {
+    [".excalidraw.md", ".excalidraw", ".svg"]
+        .into_iter()
+        .find(|suffix| ends_with_ci(raw, suffix))
 }
 
 fn strip_drawing_suffix(raw: &str) -> &str {
-    for suffix in [".excalidraw.md", ".excalidraw", ".svg"] {
-        if raw.len() >= suffix.len()
-            && raw.is_char_boundary(raw.len() - suffix.len())
-            && raw[raw.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
-        {
-            return &raw[..raw.len() - suffix.len()];
-        }
-    }
-    raw
+    &raw[..raw.len() - drawing_suffix(raw).map_or(0, str::len)]
 }
 
 fn sanitize_drawing_filename(raw: &str) -> String {
@@ -2115,6 +2478,7 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
+    use brulion_drawing::svgwrite::{SvgOptions, to_svg};
     use brulion_vault::{MemFs, SystemClock};
 
     fn make_rect_dto(id: &str, opacity: Option<i32>) -> DrawingElementDto {
@@ -2333,6 +2697,7 @@ mod tests {
             },
             3_000,
             None,
+            Vec::new(),
         );
         assert_eq!(clamped_drawing.strokes[0].opacity, 5);
         let dto = element_to_dto(&clamped_drawing.strokes[0], 0).expect("element dto");
@@ -2345,7 +2710,7 @@ mod tests {
             let mut params = turtle();
             params.elements[0].id = id.into();
             to_svg(
-                &scene_dto_to_drawing(&params, 1, None),
+                &scene_dto_to_drawing(&params, 1, None, Vec::new()),
                 &SvgOptions::default(),
             )
         };
@@ -2354,15 +2719,16 @@ mod tests {
             limit: files[0].len() + files[2].len(),
             ..DrawingBases::default()
         };
-        let [first, second, again] =
-            [&files[0], &files[1], &files[0]].map(|file| bases.keep(file.clone()));
+        let mut keep = |file: &Vec<u8>| bases.keep("assets/Żółw.svg", file.clone(), HashMap::new());
+        let [first, second, again] = [&files[0], &files[1], &files[0]].map(&mut keep);
         assert_eq!(again, first);
-        let third = bases.keep(files[2].clone());
+        let third = keep(&files[2]);
         // The one read longest ago went.
-        let gone = bases.drawing(&second).expect_err("gone");
+        let gone = bases.file(&second).expect_err("gone");
         assert_eq!(gone.code, "drawing_base_unknown", "{gone:?}");
         for (hash, id) in [(first, "raz"), (third, "trzy")] {
-            assert_eq!(bases.drawing(&hash).expect(id).strokes[0].id, id);
+            let (_, file) = bases.file(&hash).expect(id);
+            assert_eq!(file.drawing.strokes[0].id, id);
         }
     }
 
@@ -2445,7 +2811,7 @@ mod tests {
     #[test]
     fn a_file_that_never_rests_is_an_error_with_its_reason() {
         let (fs, mut vault, mut index) = vault_written_to_meanwhile(b"");
-        let theirs = scene_dto_to_drawing(&turtle(), 1, None);
+        let theirs = scene_dto_to_drawing(&turtle(), 1, None, Vec::new());
         let (disk, count) = (fs.clone(), std::sync::Mutex::new(0));
         vault.set_before_rename_hook(Some(Arc::new(move |path: &str| {
             let mut n = count.lock().expect("count");
@@ -2489,7 +2855,7 @@ mod tests {
         let fs = Arc::new(MemFs::new());
         fs.mkdir_p("/vault/assets");
         let there = to_svg(
-            &scene_dto_to_drawing(&turtle(), 1, None),
+            &scene_dto_to_drawing(&turtle(), 1, None, Vec::new()),
             &SvgOptions::default(),
         );
         assert!(fs.write_file("/vault/assets/Żółw.svg", &there, None));

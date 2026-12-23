@@ -2013,6 +2013,19 @@ function drawingErrorOpensBoard(code: string | undefined): boolean {
   return code === 'drawing_damaged' || code === 'io_error';
 }
 
+/**
+ * The drawing of Obsidian's Excalidraw plugin that a link means: such a file is a page
+ * (`Plan.excalidraw.md`), and Obsidian writes the link without the `.md` (docs/SYNTAX.md, "Embeds of
+ * drawings").
+ */
+function drawingPageOf(target: string, state: AppState): string | undefined {
+  const pages = (state.tree?.folders ?? [])
+    .flatMap((folder) => folder.pages)
+    .filter((page) => /\.excalidraw\.md$/i.test(page.id));
+  const id = /\.md$/i.test(target) ? target : `${target}.md`;
+  return (pages.find((page) => page.id === id) ?? resolvePageByWikilink(pages, target))?.id;
+}
+
 function resolveSpecialFileRoute(
   rawPath: string,
   attachments: AttachmentItem[],
@@ -5708,7 +5721,8 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     if (/\.(?:svg|excalidraw|excalidraw\.md)$/i.test(pagePart)) {
       const hit = await resolveOrRefreshAttachment(pagePart);
-      const resolvedPath = hit ? hit.path : pagePart.includes('/') ? pagePart : null;
+      const resolvedPath =
+        hit?.path ?? drawingPageOf(pagePart, get()) ?? (pagePart.includes('/') ? pagePart : null);
       if (resolvedPath) {
         get().openDrawingBoard({ path: resolvedPath, insertIntoPageId: options?.fromPageId });
       }

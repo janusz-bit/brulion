@@ -35,6 +35,8 @@ const SAVE_REASONS: Partial<Record<string, TranslationKey>> = {
   conflict: 'drawingReasonChanged',
   exists: 'drawingReasonExists',
   drawing_unreadable: 'drawingReasonNameTaken',
+  drawing_read_only: 'drawingReasonReadOnly',
+  drawing_misplaced: 'drawingReasonMisplaced',
   drawing_too_large: 'drawingReasonTooLarge',
   drawing_base_unknown: 'drawingReasonBaseGone',
 };

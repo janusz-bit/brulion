@@ -71,9 +71,10 @@ export interface DrawingDraft {
   activeDrawingPath: string | null;
   /** The board was opened for a new drawing, also when that has a file by now. */
   startedNew: boolean;
-  /** The note the board was opened for, and whether saving puts the drawing into it. */
+  /** The note the board was opened for, and whether the user ticked that saving puts the drawing
+   * into it (`null`: neither ticked nor unticked, the format decides). */
   insertTargetPageId: string | null;
-  insertIntoNote: boolean;
+  insertChoice: boolean | null;
   /** Drawn for a note whose secret was unlocked: it goes with a lock of that note. */
   secret: boolean;
   /** Hidden, as the note is locked: it is as good as not there until the note is unlocked. */

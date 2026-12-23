@@ -72,6 +72,41 @@ describe('appStore.followLink: a clicked [[link]] opens its page or a new empty 
     expect(treePages()).toHaveLength(pagesBefore);
   });
 
+  it.each([
+    ['Szkice/Łąka.excalidraw|plan ogrodu', 'Szkice/Łąka.excalidraw.md'],
+    ['Łąka.excalidraw', 'Szkice/Łąka.excalidraw.md'],
+    ['szkice/łąka.excalidraw.md', 'Szkice/Łąka.excalidraw.md'],
+    ['Szkice/Laka.excalidraw', 'Szkice/Laka.excalidraw.md'],
+    // The bare file is there as well: the link means that one.
+    ['Szkice/Staw.excalidraw', 'Szkice/Staw.excalidraw'],
+    ['Szkice/Nowy.excalidraw', 'Szkice/Nowy.excalidraw'],
+  ])('a link to a drawing of the Excalidraw plugin, as Obsidian writes it, opens that file: [[%s]]', async (link, path) => {
+    const client = new BrulionClient(createMockTransport({ language: 'pl' }));
+    const realCall = client.call.bind(client);
+    vi.spyOn(client, 'call').mockImplementation((async (method: string, params: unknown) =>
+      method === 'attachments.list'
+        ? { items: [{ path: 'Szkice/Staw.excalidraw', name: 'Staw.excalidraw' }] }
+        : realCall(method as never, params as never)) as typeof client.call);
+    await useAppStore.getState().bootstrap(client);
+    const pages = ['Łąka.excalidraw', 'Laka.excalidraw', 'Staw.excalidraw', 'Nowy'].map((title) => ({
+      ...treePages()[0]!,
+      id: `Szkice/${title}.md`,
+      title,
+    }));
+    useAppStore.setState({
+      attachments: [],
+      tree: { folders: [{ id: 'Szkice', name: 'Szkice', pages }] } as never,
+    });
+
+    await useAppStore.getState().followLink(link, { fromPageId: 'page-nocny2' });
+
+    expect(useAppStore.getState()).toMatchObject({
+      drawingBoardOpen: true,
+      activeDrawingPath: path,
+      drawingInsertTargetPageId: 'page-nocny2',
+    });
+  });
+
   it('shows the error when the page cannot be created and stays on the current page', async () => {
     const { client } = await bootstrapped();
     await useAppStore.getState().openPage('page-nocny2');

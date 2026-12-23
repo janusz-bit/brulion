@@ -2569,6 +2569,44 @@ describe('Drawing drafts — one map in the session', () => {
     expect(draftElementIds('/vault-1')).toEqual(new Set());
   });
 
+  it('strokes drawn for a secret note as an Excalidraw note go with its lock too, though the tick is off', async () => {
+    const env = await startDrawingEnv();
+    render(<MountedBoard />);
+    const drawExcalidraw = async () => {
+      await openBoardFor(SECRET);
+      fireEvent.click(screen.getByTestId('drawing-format-excalidraw'));
+      expect(insertTick()).toBe(false);
+      return drawNewStroke(0);
+    };
+
+    // The time is over: out of reach until the note is unlocked.
+    const stroke = await drawExcalidraw();
+    await run(() => {
+      env.expireKeys();
+      env.tell({ type: 'encryption.locked', timeOver: true });
+    });
+    expect(useAppStore.getState().drawingBoardOpen).toBe(false);
+    expect(draftElementIds('/vault-1')).toEqual(new Set());
+    await run(() => useAppStore.getState().unlockEncryptedNote(SECRET, 'hasło'));
+    expect(boardElementIds()).toEqual(new Set([stroke]));
+
+    // Locked by hand: gone, and no other board offers it.
+    await run(() => useAppStore.getState().lockEncryptedNote(SECRET));
+    expect(draftElementIds('/vault-1')).toEqual(new Set());
+    await openBoardFor('NoteA.md');
+    expect(screen.queryByTestId('drawing-stash-restore')).toBeNull();
+    putBoardAside();
+
+    // Ticked and unticked before anything is drawn: not for the note, as the user says.
+    await openBoardFor(SECRET);
+    fireEvent.click(screen.getByTestId('drawing-format-excalidraw'));
+    fireEvent.click(screen.getByTestId('drawing-insert-checkbox'));
+    fireEvent.click(screen.getByTestId('drawing-insert-checkbox'));
+    const plain = drawNewStroke(0);
+    await run(() => useAppStore.getState().lockEncryptedNote(SECRET));
+    expect(draftElementIds('/vault-1')).toEqual(new Set([plain]));
+  });
+
   it.each([
     ['loadPageEncryptionStatus', () => useAppStore.getState().loadPageEncryptionStatus(SPAN_NOTE)],
     ['refreshCoreData', () => useAppStore.getState().refreshCoreData()],

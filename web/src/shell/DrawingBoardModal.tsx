@@ -44,7 +44,7 @@ import {
   isDrawingBaseGone,
   isDrawingFileThere,
 } from './drawingErrors';
-import { drawingSaveTarget, newDrawingName } from './drawingFile';
+import { drawingFormatOf, drawingPathIn, drawingSaveTarget, type DrawingFormat } from './drawingFile';
 import {
   endDrawingSave,
   isDrawingSaveRunning,
@@ -92,7 +92,6 @@ import {
   type InkTool,
 } from '@/views/m10a/ink/InkControls';
 
-type DrawingFormat = 'svg' | 'excalidraw';
 type HandleDir = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 
 const CANVAS_WIDTH = 800;
@@ -195,19 +194,6 @@ function normalizeLoadedElements(items: DrawingElementDto[]): DrawingElementDto[
 
 function toProtocolOpacity(opacity: number | undefined): number {
   return Math.round(normalizeLoadedOpacity(opacity) * 100);
-}
-
-function defaultDrawingPath(format: DrawingFormat = 'svg'): string {
-  return `${newDrawingName('drawing')}${format === 'excalidraw' ? '.excalidraw.md' : '.svg'}`;
-}
-
-function withFormatExtension(path: string, format: DrawingFormat): string {
-  const stripped = path
-    .replace(/\.excalidraw\.md$/i, '')
-    .replace(/\.excalidraw$/i, '')
-    .replace(/\.svg$/i, '');
-  const base = stripped.trim() || `assets/drawing-${Date.now()}`;
-  return format === 'excalidraw' ? `${base}.excalidraw.md` : `${base}.svg`;
 }
 
 function buildArrowHeadPoints(x1: number, y1: number, x2: number, y2: number): string {
@@ -468,6 +454,16 @@ function renderDrawingElement(
   }
 }
 
+/** The name and the format in the board's footer. */
+interface DrawingTarget {
+  filePath: string;
+  format: DrawingFormat;
+}
+
+function newDrawingTarget(): DrawingTarget {
+  return { filePath: drawingPathIn('svg', '', null), format: 'svg' };
+}
+
 export function DrawingBoardModal() {
   const { t, tp, language } = useI18n();
   const viewport = useViewport();
@@ -527,9 +523,11 @@ export function DrawingBoardModal() {
   const [isPanning, setIsPanning] = useState(false);
   const [spaceHeld, setSpaceHeld] = useState(false);
 
-  const [format, setFormat] = useState<DrawingFormat>('svg');
-  const [filePath, setFilePath] = useState(() => defaultDrawingPath('svg'));
-  const [insertIntoNote, setInsertIntoNote] = useState(false);
+  const [{ filePath, format }, setTarget] = useState(newDrawingTarget);
+  // The tick as the user set it (`null`: not touched). A note shows an embedded SVG as the drawing
+  // and an embedded Excalidraw note as a card with the plugin's text: only the SVG goes in unasked.
+  const [insertChoice, setInsertChoice] = useState<boolean | null>(null);
+  const insertIntoNote = insertChoice ?? (insertTargetPageId !== null && format === 'svg');
   const [textDraft, setTextDraft] = useState('');
   const [saveError, setSaveError] = useState('');
   const [fileError, setFileError] = useState<FileFailure | null>(null);
@@ -596,9 +594,13 @@ export function DrawingBoardModal() {
   );
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
-  // Strokes that go into a note whose secret is open: a lock of that note takes them.
+  // Strokes drawn for a note whose secret is open: a lock of that note takes them. Only the user says
+  // that they are not for it: a tick the format leaves empty is not such a word.
   const secret = useAppStore(
-    (s) => insertIntoNote && insertTargetPageId !== null && noteIsSecret(s, insertTargetPageId),
+    (s) =>
+      insertChoice !== false &&
+      insertTargetPageId !== null &&
+      noteIsSecret(s, insertTargetPageId),
   );
 
   // Discard is one act: the draft goes and the board starts over on a new id, before any await.
@@ -693,10 +695,10 @@ export function DrawingBoardModal() {
     }
   }, [open]);
 
-  // A board opened for a note puts its drawing into it, unless the user unticks that; the tick
-  // stays as the user left it when the board turns to another file. A draft brings its own (below).
+  // A board opened for a note starts with the tick untouched; it stays as the user left it when the
+  // board turns to another file. A draft brings its own (below).
   useEffect(() => {
-    if (open) setInsertIntoNote(Boolean(insertTargetPageId));
+    if (open) setInsertChoice(null);
   }, [open, insertTargetPageId]);
 
   // The board shows the draft the store names: its entry when it has unsaved work, otherwise the
@@ -726,8 +728,8 @@ export function DrawingBoardModal() {
       if (!shown) return;
       boardFileRef.current.reading = false;
       setFileError(fileFailure(path, err, 'own'));
-      setFormat('svg');
-      setFilePath((prev) => (prev === path ? defaultDrawingPath('svg') : prev));
+      // (Another name typed before stays, with its format.)
+      setTarget((prev) => (prev.filePath === path ? newDrawingTarget() : prev));
       setBaseline(blankBaseline());
       setDiskPath(null);
       setDiskBaseline(null);
@@ -756,9 +758,8 @@ export function DrawingBoardModal() {
     if (draft) {
       darkToggledByHandRef.current = true;
       setDraftRestored(true);
-      setInsertIntoNote(draft.insertTargetPageId !== null && draft.insertIntoNote);
-      setFilePath(draft.filePath);
-      setFormat(draft.format);
+      setInsertChoice(draft.insertChoice);
+      setTarget({ filePath: draft.filePath, format: draft.format });
       setWidth(draft.width);
       setHeight(draft.height);
       setDarkBacking(draft.darkBacking);
@@ -794,8 +795,7 @@ export function DrawingBoardModal() {
     const path = store.activeDrawingPath;
     darkToggledByHandRef.current = false;
     setDraftRestored(false);
-    setFilePath(path ?? defaultDrawingPath('svg'));
-    setFormat(path?.toLowerCase().includes('.excalidraw') ? 'excalidraw' : 'svg');
+    setTarget(path ? { filePath: path, format: drawingFormatOf(path) } : newDrawingTarget());
     setWidth(CANVAS_WIDTH);
     setHeight(CANVAS_HEIGHT);
     setDarkBacking(darkRef.current);
@@ -854,7 +854,7 @@ export function DrawingBoardModal() {
           path: saved.diskPath,
           hash: saved.diskHash,
         };
-        setFilePath(saved.diskPath);
+        setTarget((prev) => ({ ...prev, filePath: saved.diskPath }));
         setDiskPath(saved.diskPath);
         setBaseline(saved.baseline);
         setDiskBaseline(saved.diskBaseline);
@@ -883,7 +883,7 @@ export function DrawingBoardModal() {
       activeDrawingPath,
       startedNew: boardFileRef.current.startedNew,
       insertTargetPageId,
-      insertIntoNote,
+      insertChoice,
       secret,
       filePath,
       format,
@@ -911,7 +911,7 @@ export function DrawingBoardModal() {
     vaultPath,
     activeDrawingPath,
     insertTargetPageId,
-    insertIntoNote,
+    insertChoice,
     secret,
     filePath,
     format,
@@ -1562,8 +1562,10 @@ export function DrawingBoardModal() {
   };
 
   const handleFormatChange = (nextFmt: DrawingFormat) => {
-    setFormat(nextFmt);
-    setFilePath((prev) => withFormatExtension(prev, nextFmt));
+    setTarget((prev) => ({
+      filePath: drawingPathIn(nextFmt, prev.filePath, diskPath),
+      format: nextFmt,
+    }));
   };
 
   const handlePickBackdrop = (item: AttachmentItem) => {
@@ -1582,11 +1584,6 @@ export function DrawingBoardModal() {
   const handleSave = async () => {
     if (saving || !boardId) return;
     const draftId = boardId;
-    const normalizedPath = filePath.trim() || defaultDrawingPath(format);
-    const safePath = normalizedPath.startsWith('assets/')
-      ? normalizedPath
-      : `assets/${normalizedPath.replace(/^\/+/, '')}`;
-    const finalPath = withFormatExtension(safePath, format);
     setSaveError('');
     startDrawingSave(draftId);
     let end: DrawingSaveEnd | null = null;
@@ -1599,7 +1596,7 @@ export function DrawingBoardModal() {
       }));
       const from = diskPath && diskHash ? { path: diskPath, hash: diskHash } : null;
       const res = await saveDrawing({
-        ...drawingSaveTarget(finalPath, from),
+        ...drawingSaveTarget(drawingPathIn(format, filePath, diskPath), from),
         width,
         height,
         darkBacking,
@@ -2350,7 +2347,10 @@ export function DrawingBoardModal() {
               data-testid="drawing-filename-input"
               aria-label={t('drawingFilenameAria')}
               value={filePath}
-              onChange={(e) => setFilePath(e.target.value)}
+              onChange={(e) => {
+                const typed = e.target.value;
+                setTarget((prev) => ({ ...prev, filePath: typed }));
+              }}
             />
             <SegmentedControl<DrawingFormat>
               ariaLabel={t('drawingSaveFormatAria')}
@@ -2368,7 +2368,7 @@ export function DrawingBoardModal() {
                   type="checkbox"
                   checked={insertIntoNote}
                   data-testid="drawing-insert-checkbox"
-                  onChange={(e) => setInsertIntoNote(e.target.checked)}
+                  onChange={(e) => setInsertChoice(e.target.checked)}
                 />
                 <span>{t('drawingInsertIntoNote')}</span>
               </label>

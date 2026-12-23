@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { translate } from '@/i18n';
 import type { DrawingElementDto, DrawingSceneDto } from '@/rpc';
 import { BrulionClient, createMockTransport, RpcCallError } from '@/rpc';
 import { DrawingBoardModal } from '@/shell/DrawingBoardModal';
@@ -39,6 +40,10 @@ let failing: string | null;
 let baseGone: boolean;
 /** The drawing saved would take over 16 MB. */
 let tooLarge: boolean;
+/** A file in the oldest form of the Excalidraw plugin. */
+let readOnly: string | null;
+/** A path outside the notebook. */
+let misplaced: string | null;
 
 function rect(id: string): DrawingElementDto {
   return {
@@ -81,6 +86,9 @@ function answer(method: string, params: Record<string, unknown>): unknown {
     }
     case 'drawing.save':
     case 'drawing.importExcalidraw': {
+      if (params.path && params.path === misplaced) {
+        throw new RpcCallError('Nothing was written', 'drawing_misplaced');
+      }
       if (tooLarge) throw new RpcCallError('Nothing was written', 'drawing_too_large');
       const importing = method === 'drawing.importExcalidraw';
       let path = importing ? 'assets/plan.svg' : (params.path as string);
@@ -88,6 +96,7 @@ function answer(method: string, params: Record<string, unknown>): unknown {
       const there = disk.get(path);
       if (there && 'code' in there) throw new RpcCallError('Nothing was written', 'drawing_unreadable');
       refuseReplacing(there, params);
+      if (path === readOnly) throw new RpcCallError('Nothing was written', 'drawing_read_only');
       if (!there && params.expectedHash && baseGone) {
         throw new RpcCallError('Nothing was written', 'drawing_base_unknown');
       }
@@ -179,6 +188,8 @@ describe('A drawing file the board does not replace', () => {
     failing = null;
     baseGone = false;
     tooLarge = false;
+    readOnly = null;
+    misplaced = null;
     const client = new BrulionClient(createMockTransport({ language: 'en' }));
     const call = client.call.bind(client) as (m: string, p: unknown) => Promise<unknown>;
     vi.spyOn(client, 'call').mockImplementation((async (method: string, params: unknown) => {
@@ -250,7 +261,7 @@ describe('A drawing file the board does not replace', () => {
     fireEvent.change(screen.getByTestId('drawing-filename-input'), { target: { value: FILE } });
     await click('drawing-save-btn');
     expect(screen.getByRole('alert')).toHaveTextContent(
-      'Could not save the drawing: The “assets” folder already has a file with this name that cannot be read as a drawing',
+      'Could not save the drawing: The notebook already has a file with this name that cannot be read as a drawing',
     );
     expect(elementIds()).toHaveLength(1);
     expect(screen.getByTestId('drawing-unsaved-badge')).toBeInTheDocument();
@@ -300,6 +311,34 @@ describe('A drawing file the board does not replace', () => {
     expect(saves).toEqual([expect.stringMatching(/^assets\/drawing-\d+\.svg$/)]);
     expect(disk.get(FILE)).toBe(DAMAGED);
     expect(listDrawingDrafts(useAppStore.getState().vaultPath)).toEqual([]);
+  });
+
+  it('a draft keeps the name and the format chosen for it when its own file is damaged since', async () => {
+    const own = 'Szkice/Żółw.excalidraw.md';
+    disk.set(own, scene(own, ['stary']));
+    const format = () =>
+      ['svg', 'excalidraw'].filter(
+        (name) => screen.getByTestId(`drawing-format-${name}`).getAttribute('aria-selected') === 'true',
+      );
+    await openBoard({ path: own });
+    drawStroke();
+    nameIt('Szkice/Kopia.excalidraw.md');
+    closeByOverlay();
+    disk.set(own, DAMAGED);
+    await openBoard({ path: own });
+    expect(fileError()).toContain('damaged');
+    expect([fileName(), format()]).toEqual(['Szkice/Kopia.excalidraw.md', ['excalidraw']]);
+
+    // Under the name of the damaged file it is a new drawing.
+    nameIt(own);
+    closeByOverlay();
+    await openBoard({ path: own });
+    expect([fileName(), format()]).toEqual([expect.stringMatching(/^assets\/drawing-\d+\.svg$/), ['svg']]);
+    await click('drawing-format-excalidraw');
+    nameIt('Szkice/Kopia.excalidraw.md');
+    await click('drawing-save-btn');
+    expect(sent).toMatchObject([{ path: 'Szkice/Kopia.excalidraw.md', onlyNew: true }]);
+    expect(disk.get(own)).toBe(DAMAGED);
   });
 
   it('strokes drawn before the read answers stay', async () => {
@@ -446,7 +485,7 @@ describe('A drawing file the board does not replace', () => {
     nameIt(OTHER);
     await click('drawing-save-btn');
     expect(screen.getByRole('alert')).toHaveTextContent(
-      'The “assets” folder already has a file with this name, so it was not replaced. Choose another name.',
+      'The notebook already has a file with this name, so it was not replaced. Choose another name.',
     );
 
     nameIt(COPY);
@@ -479,6 +518,117 @@ describe('A drawing file the board does not replace', () => {
     drawStroke();
     await click('drawing-save-btn');
     expect(saves).toEqual([upper]);
+  });
+
+  it.each([PLAN, 'Żółw.excalidraw.md', 'assets/Żółw.Excalidraw.md'])(
+    '%s goes back into its own file',
+    async (path) => {
+      disk.set(path, scene(path, ['stary']));
+      await openBoard({ path, insertIntoPageId: null });
+      expect(fileName()).toBe(path);
+      expect(screen.getByTestId('drawing-format-excalidraw')).toHaveAttribute('aria-selected', 'true');
+      drawStroke();
+      await click('drawing-save-btn');
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(sent).toEqual([expect.objectContaining({ path, expectedHash: scene(path, ['stary']).hash })]);
+      expect(sent[0]).not.toHaveProperty('onlyNew');
+      expect(strokesIn(path)).toEqual(elementIds());
+
+      // As an SVG it is a new file with what it was made from; and its own format is its own file.
+      await click('drawing-format-svg');
+      const svg = `assets/${path.replace('assets/', '').replace(/\.excalidraw(\.md)?$/i, '')}.svg`;
+      expect(fileName()).toBe(svg);
+      await click('drawing-format-excalidraw');
+      expect(fileName()).toBe(path);
+      await click('drawing-format-svg');
+      const { hash } = disk.get(path) as DrawingSceneDto;
+      await click('drawing-save-btn');
+      expect(sent[1]).toMatchObject({ path: svg, onlyNew: true, expectedHash: hash });
+      expect(saves).toEqual([path, svg]);
+    },
+  );
+
+  it('a new drawing is saved in the format chosen, on the board and in the sketch', async () => {
+    await openBoard({ insertIntoPageId: 'Ogród.md' });
+    drawStroke();
+    nameIt('assets/Żółw.svg');
+    await click('drawing-format-excalidraw');
+    expect(fileName()).toBe('assets/Żółw.excalidraw.md');
+    await click('drawing-save-btn');
+    // (A note shows such a file as a card with the plugin's text: it goes in only when ticked.)
+    expect([saves, embeds]).toEqual([['assets/Żółw.excalidraw.md'], []]);
+    expect(fileName()).toBe('assets/Żółw.excalidraw.md');
+    cleanup();
+
+    render(<DrawingBoard />);
+    drawStroke('drawing-svg');
+    await click('drawing-sketch-format-excalidraw');
+    const sketch = screen.getByTestId<HTMLInputElement>('drawing-sketch-path-input');
+    expect(sketch.value).toMatch(/^assets\/sketch-\d+\.excalidraw\.md$/);
+    fireEvent.change(sketch, { target: { value: 'Szkice/Łąka.excalidraw' } });
+    await click('drawing-sketch-save-btn');
+    expect(saves.at(-1)).toBe('Szkice/Łąka.excalidraw');
+  });
+
+  it('an SVG goes into the note unasked, an Excalidraw note when it is ticked', async () => {
+    const tick = () => screen.getByTestId<HTMLInputElement>('drawing-insert-checkbox');
+    disk.set(PLAN, scene(PLAN, ['stary']));
+    await openBoard({ path: PLAN, insertIntoPageId: 'Ogród.md' });
+    expect(tick().checked).toBe(false);
+    closeByOverlay();
+
+    await openBoard({ insertIntoPageId: 'Ogród.md' });
+    expect(tick().checked).toBe(true);
+    await click('drawing-format-excalidraw');
+    expect(tick().checked).toBe(false);
+    await click('drawing-format-svg');
+    expect(tick().checked).toBe(true);
+    // Put aside untouched, the tick goes on following the format.
+    drawStroke();
+    closeByOverlay();
+    await openBoard({ insertIntoPageId: 'Ogród.md' });
+    await click('drawing-format-excalidraw');
+    expect(tick().checked).toBe(false);
+    // What the user ticks stays, whatever the format.
+    await click('drawing-insert-checkbox');
+    await click('drawing-format-svg');
+    await click('drawing-format-excalidraw');
+    expect(tick().checked).toBe(true);
+    closeByOverlay();
+    await openBoard({ insertIntoPageId: 'Ogród.md' });
+    expect(tick().checked).toBe(true);
+    nameIt('Szkice/Żółw');
+    await click('drawing-save-btn');
+    expect(embeds).toEqual(['Szkice/Żółw.excalidraw.md']);
+  });
+
+  it('a path the notebook does not take is refused with a reason in the language of the app', async () => {
+    await openBoard({ insertIntoPageId: null });
+    drawStroke();
+    await click('drawing-format-excalidraw');
+    nameIt('../Żółw');
+    misplaced = '../Żółw.excalidraw.md';
+    await click('drawing-save-btn');
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'This path leads out of the notebook, or a name in it starts with a dot. Type another one, with “/” between folders.',
+    );
+    expect([saves, unsaved()]).toEqual([[], true]);
+  });
+
+  it('a file of the plugin that is only read is not saved into, and the board says how to go on', async () => {
+    const path = 'Szkice/Stary żółw.excalidraw.md';
+    disk.set(path, scene(path, ['stary']));
+    await openBoard({ path, insertIntoPageId: null });
+    drawStroke();
+    readOnly = path;
+    await click('drawing-save-btn');
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The file is in the oldest format of the Excalidraw plugin, which Brulion can only read. Save your drawing under another name.',
+    );
+    expect(unsaved()).toBe(true);
+    nameIt('Szkice/Nowy żółw.excalidraw.md');
+    await click('drawing-save-btn');
+    expect(saves).toEqual(['Szkice/Nowy żółw.excalidraw.md']);
   });
 
   it('a save before the file was read does not replace it with the strokes alone', async () => {
@@ -610,8 +760,11 @@ describe('A drawing file the board does not replace', () => {
     baseGone = true;
     await click('drawing-save-btn');
     expect(screen.getByRole('alert')).toHaveTextContent(
-      'Could not save the drawing: Pictures and frames of the version you opened can no longer be read. Save again to save the drawing without them.',
+      'Could not save the drawing: The version you opened can no longer be read. Its pictures and frames would be lost, and in an Excalidraw note also the text and links around the drawing. Save again to save the drawing without them.',
     );
+    // What only a plugin's file has is named in every language.
+    expect(translate('pl', 'drawingReasonBaseGone')).toContain('w notatce Excalidraw także tekst i linki');
+    expect(translate('de', 'drawingReasonBaseGone')).toContain('in einer Excalidraw-Notiz auch Text und Links');
     expect(saves).toEqual([]);
     expect(unsaved()).toBe(true);
 

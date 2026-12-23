@@ -1208,7 +1208,8 @@ export interface DrawingReadParams {
 
 /**
  * The whole scene: a paper or a backdrop left out is taken off the drawing. What a scene does not
- * carry (pictures, frames, bindings) stays as it is in the file the scene was made from.
+ * carry (pictures, frames, bindings) stays as it is in the file the scene was made from; an
+ * Excalidraw file saved as one keeps every byte that did not change, also around its scene.
  */
 export interface DrawingSaveParams {
   backdropOpacity?: number;
@@ -1226,6 +1227,7 @@ export interface DrawingSaveParams {
   expectedHash?: string;
   height: number;
   insertIntoPageId?: string;
+  /** Without a `path`: the file's name in `assets/`; an `.svg` when it has none of these endings. */
   name?: string;
   /**
    * Makes a drawing and never replaces one: when the name is taken, nothing is written and the
@@ -1234,6 +1236,10 @@ export interface DrawingSaveParams {
   onlyNew?: boolean;
   paperPattern?: string;
   paperSpacing?: number;
+  /**
+   * The ending is the format: `.svg` (inside `assets/`), `.excalidraw`, or `.excalidraw.md`, a
+   * note of the Obsidian Excalidraw plugin (both in any folder that is not hidden).
+   */
   path?: string;
   width: number;
 }
@@ -1244,6 +1250,10 @@ export interface DrawingSaveResult {
   hash: string;
   /** The drawing is saved, but could not be put into `insert_into_page_id`: why. */
   insertError?: string;
+  /**
+   * Where the drawing is. A folder that is there in other letter case than asked for is taken
+   * as it is spelled.
+   */
   path: string;
   sizeBytes: number;
 }

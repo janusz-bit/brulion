@@ -5784,13 +5784,17 @@ pub struct DrawingReadParams {
 }
 
 /// The whole scene: a paper or a backdrop left out is taken off the drawing. What a scene does not
-/// carry (pictures, frames, bindings) stays as it is in the file the scene was made from.
+/// carry (pictures, frames, bindings) stays as it is in the file the scene was made from; an
+/// Excalidraw file saved as one keeps every byte that did not change, also around its scene.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct DrawingSaveParams {
+    /// The ending is the format: `.svg` (inside `assets/`), `.excalidraw`, or `.excalidraw.md`, a
+    /// note of the Obsidian Excalidraw plugin (both in any folder that is not hidden).
     #[serde(default)]
     pub path: Option<String>,
+    /// Without a `path`: the file's name in `assets/`; an `.svg` when it has none of these endings.
     #[serde(default)]
     pub name: Option<String>,
     pub width: f64,
@@ -5827,6 +5831,8 @@ pub struct DrawingSaveParams {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct DrawingSaveResult {
+    /// Where the drawing is. A folder that is there in other letter case than asked for is taken
+    /// as it is spelled.
     pub path: String,
     pub size_bytes: u64,
     pub element_count: usize,

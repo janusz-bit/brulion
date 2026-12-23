@@ -8778,16 +8778,20 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const rawPath = p.path?.trim();
         let targetPath: string;
         if (rawPath) {
-          if (rawPath.includes('..') || rawPath.startsWith('/') || !rawPath.startsWith('assets/')) {
-            throw new RpcCallError(`Invalid drawing path: ${rawPath}`, 'invalid_params');
+          const allowed = /\.excalidraw(\.md)?$/i.test(rawPath)
+            ? !/(^|\/)\./.test(rawPath)
+            : /^assets\/.*\.svg$/i.test(rawPath);
+          if (rawPath.includes('..') || rawPath.startsWith('/') || !allowed) {
+            throw new RpcCallError(`Invalid drawing path: ${rawPath}`, 'drawing_misplaced');
           }
-          targetPath = rawPath.endsWith('.svg') ? rawPath : `${rawPath}.svg`;
+          targetPath = rawPath;
         } else {
+          const suffix = /\.(svg|excalidraw\.md|excalidraw)$/i.exec(p.name?.trim() ?? '')?.[0];
           const slug = (p.name?.trim() || 'drawing')
             .replace(/\.(svg|excalidraw\.md|excalidraw)$/i, '')
             .replace(/[^a-zA-Z0-9_-]+/g, '-')
             .replace(/^-+|-+$/g, '') || 'drawing';
-          targetPath = `assets/${slug}.svg`;
+          targetPath = `assets/${slug}${suffix?.toLowerCase() ?? '.svg'}`;
         }
         const there = mockDrawings.get(targetPath);
         if (there && p.onlyNew) {

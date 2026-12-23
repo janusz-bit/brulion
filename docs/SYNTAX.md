@@ -433,11 +433,11 @@ recognised too and its group renamed to `brulion-label-<id>`. A marked text in a
 elements, or ungrouped, is a free text (the mark is dropped when Brulion next writes it). The label
 is wrapped to the polygon's room: the widest band across it, 40 % of its height, between 30 % and
 70 % of the way down (a triangle's lower half, a callout's body), less 2 × 5 — centred there; a
-label that does not fit stretches the polygon from its top left, as a shape grows. A scene with any other element — a frame, a magic frame, an embedded
-web page (`embeddable`, `iframe`), a kind Brulion does not know, an element with a coordinate
-farther than 10⁶ scene units from the origin on either axis (`drawing::CoordinateLimit`) or with
-broken numbers — is shown, never written (read-only); a drawing whose only such elements were
-deleted is editable. Everything is drawn clean: Excalidraw's `roughness` (hand-drawn look) is kept
+label that does not fit stretches the polygon from its top left, as a shape grows. Any other
+element — a frame, a magic frame, an embedded web page (`embeddable`, `iframe`), a kind Brulion
+does not know, an element with a coordinate farther than 10⁶ scene units from the origin on either
+axis (`drawing::CoordinateLimit`) or with broken numbers — is not on the drawing board and stays in
+the file as it is. Everything is drawn clean: Excalidraw's `roughness` (hand-drawn look) is kept
 in the file but not drawn; hachure, cross-hatch and zigzag fills are drawn as clean parallel lines
 (−41°, 4 × the stroke's width apart; cross-hatch also at +49°) — at most 2000 of them a shape
 (a bigger one gets them further apart) and 200 000 a drawing (the hatched fills beyond them are
@@ -471,7 +471,9 @@ removes its label and unbinds its arrows; groups (`groupIds`) are selected, copi
 as a whole; locked elements — and the labels of locked shapes — are never selected, moved, erased
 or edited. Elements and fields Brulion does
 not model are written back as they were; deleted elements are dropped (as Excalidraw's own export
-does).
+does). That is the scene of an SVG, and of a file in another format than the drawing had. In an
+Excalidraw file that is there (below) the board writes only what changed, in the file's own layout
+(`brulion-drawing`'s `keep.rs`).
 A scene beyond 32 MB (decompressed) or with more than 500 000 JSON arrays and objects (every point
 of a stroke is one — some thirty pages of dense handwriting) is not read (`drawing::MaxSceneBytes`,
 `MaxSceneContainers`): a small synced file must never inflate into gigabytes; it shows as a drawing
@@ -573,10 +575,12 @@ writes it dark. A drawing made on a picture starts `light`, one on a PDF page as
 *Other drawing files (`drawing/drawingfile.h`):* Brulion's drawing editor
 also edits **`.excalidraw` scene files** (excalidraw.com's "Save to disk", the Obsidian plugin's
 compatibility mode, Logseq's Excalidraw plugin: the scene's JSON, `{` first, `"excalidraw"` within
-its first 4 KB) — written back as Excalidraw's serializeAsJSON writes them, JSON with two spaces,
-`type`, `version`, `source`, `elements`, `appState`, `files` in that order (so `"type":
-"excalidraw"` opens the file however large the scene) and a line break at the end; erased elements
-simply leave the file (the plugin reloads a changed `.excalidraw` file whole) — and **drawings of the
+its first 4 KB) — a new one is written as Excalidraw's serializeAsJSON writes them, JSON with two
+spaces, `type`, `version`, `source`, `elements`, `appState`, `files` in that order (so `"type":
+"excalidraw"` opens the file however large the scene) and a line break at the end; in one that is
+there every byte that did not change stays: the order of the keys, the numbers as they are typed,
+elements, `appState` keys and files Brulion does not know, deleted elements; elements erased in
+Brulion simply leave the file (the plugin reloads a changed `.excalidraw` file whole) — and **drawings of the
 Obsidian Excalidraw plugin** (`Szkic.excalidraw.md`, `drawing/excalidrawmd.h`): Markdown whose
 frontmatter has the key `excalidraw-plugin` (`parsed` or `raw`; any file name — the plugin's
 setting without `.excalidraw` in the name too), with the scene in a code block under `## Drawing`:
@@ -610,7 +614,8 @@ N4KAkARALgngDgUwgLgAQQQDwMYEMA2AlgCYBOuA7hADTgQBuCpAzoQPYB2KqATLZMzYBXUtiRoIACyh
 `compressToBase64` (`drawing/lzstring.h`, our own port of lz-string 1.5, MIT, tested against its
 own vectors) in lines of 256 characters with an empty line between; `json`: the scene itself,
 tab-indented; the plugin's oldest form — the scene's JSON on one line under `# Drawing`, no code
-block — is shown, never written. The block is found as the plugin finds it (the first `# Drawing` /
+block — is shown, and never written in place; saved under another name it is the same file with its
+scene in a `compressed-json` block. The block is found as the plugin finds it (the first `# Drawing` /
 `## Drawing` heading whose first backtick opens the block; compressed when a
 "```compressed-json" block is anywhere), CRLF files too. The plugin reads a text element's text
 from its `## Text Elements` entry (`raw text ^id`, its Markdown with links) before the scene's.
@@ -619,27 +624,35 @@ entries of text elements whose text it changed (their new text, also the element
 link in such a text becomes plain text) or removed (the entry goes); a text only moved,
 recoloured, reordered or carried by its shape keeps its entry and `rawText` — its links and
 transclusions — as the file has them (compared by the text it shows, `originalText`, never by
-`version`); a new text element gets no entry (the plugin adds it with its own id). Every other byte stays as it was: frontmatter, the warning line,
-the back of the card, `## Element Links`, `## Embedded Files`, `%%` markers, `# Markdown Images`.
+`version`); a new text element gets no entry (the plugin adds it), and an id of eight characters or
+more, which is what the plugin looks for at the end of an entry. Every other byte stays as it was: frontmatter, the warning line,
+the back of the card, `## Element Links`, `## Embedded Files`, `%%` markers, `# Markdown Images`, and
+in the scene's JSON all that did not change, as in a `.excalidraw` file.
 Elements read from the file and erased in Brulion are written as deleted ones (`isDeleted: true`,
 `version + 1`, `updated`: the plugin showing the drawing while the file changes removes only such
-elements); the file's deleted elements are kept. Pictures the plugin keeps in their own files
+elements); the file's deleted elements are kept, and one drawn again by an undo goes on as it was,
+with its link, bindings and `customData`. Pictures the plugin keeps in their own files
 (`## Embedded Files`: `<fileId>: [[Obraz.png]]`, also with `|alias` or an SVG's colour map after it;
 `files` in its scene is usually `{}`; `drawing::embeddedFiles`) are shown — their links resolved as
 the file's own links, the picture (PNG, JPEG, GIF, WebP, SVG) put into the drawing only to show it
-(marked `brulionEmbedded`), never written into the scene: the plugin keeps reading it from its file;
+(marked `brulionEmbedded`), never written into the scene: the plugin keeps reading it from its file
+(only a drawing saved from such a file as an SVG or `.excalidraw` gets the pictures' data into its
+own `files`);
 the section's LaTeX, web addresses and Mermaid stay placeholders, as a picture that is missing. The
 HTML and Pandoc exports show such a drawing — embedded, linked as `![[Szkic.excalidraw]]`, and as its
 own page — as a picture: the plugin's export beside it when there is one (`Szkic.excalidraw.svg` /
 `.png`), else the SVG Brulion makes of it, its embedded pictures in it (`Szkic.excalidraw.svg` in the
 export; never the plugin's Markdown). Frames and embedded pages
-make the drawing read-only, as in any scene (its preview: the plugin's export beside it —
+stay in the file, as in any scene (its preview: the plugin's export beside it —
 `Szkic.excalidraw.svg` / `.png`, also `Szkic.svg` / `.png` — when there is one, else its elements
 with a dashed grey box for each of those). A `.md` file is such a drawing only by the key (a note
 quoting a `## Drawing` block is a note). The index keeps such a file a page (its text entries
 searchable, the tag `excalidraw` lists the drawings); opened as a page it shows its drawing (the
-picture view: "Edit drawing", "Show as text"), never the block editor. Brulion creates new
-drawings as SVG only. Sync (Nextcloud) never merges such a file line by line: changed on both
+picture view: "Edit drawing", "Show as text"), never the block editor. A new drawing is an SVG, or
+such a file when the board's "Excalidraw note" is chosen (or a name with `.excalidraw`): the
+plugin's own frontmatter, warning line and an empty `## Text Elements`, with a `compressed-json`
+block. An SVG is saved inside `assets/`; an Excalidraw file in any folder of the notebook that is
+not hidden, a bare name in `assets/`. Sync (Nextcloud) never merges such a file line by line: changed on both
 devices, it is merged element by element as any drawing ("Two versions" above) — the Markdown
 around the scene (frontmatter, the back of the card, text entries) the server's, or this device's
 when only this device changed it; changed on both sides, both versions are kept (a conflict copy);
@@ -650,7 +663,9 @@ files: a conflict copy, merged in the sync center.)
 *Embeds of drawings:* `![[Szkic.excalidraw]]` (the link resolves to `Szkic.excalidraw` or, when
 there is none, the note `Szkic.excalidraw.md`), `![[Szkic.excalidraw.md]]` and a page embed
 `![[Plan]]` that resolves to a plugin drawing are shown as the drawing (its preview in the app's
-theme; a click opens the drawing editor) — not as a transclusion of the plugin's Markdown.
+theme; a click opens the drawing editor) — not as a transclusion of the plugin's Markdown. (Not done
+in `web/`: a note there shows a card with that Markdown, so the drawing board embeds a drawing of
+this format only when that is ticked.)
 `![[x.excalidraw.md]]` naming a note that is no drawing is a file chip. Exports (HTML, Pandoc,
 Logseq ZIP) still embed such a drawing as a page.
 
