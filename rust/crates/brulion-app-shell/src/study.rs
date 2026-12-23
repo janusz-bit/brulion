@@ -19,8 +19,8 @@ use brulion_fsrsfit::{
 use brulion_index::VaultIndex;
 use brulion_markdown::lines::{fence_open, is_fence_close};
 use brulion_markdown::{
-    TaskStatus, find_math_spans, journal_date_from_path, mask_inline_code, parse_note,
-    set_task_status,
+    TaskStatus, find_math_spans, is_encrypted_note_path, journal_date_from_path, mask_inline_code,
+    parse_note, set_task_status,
 };
 use brulion_notebook::{
     append_block, dialect_config, ensure_journal, journal_file_for, notebook_weights, review_log,
@@ -5286,6 +5286,43 @@ fn apply_journal_habit_states(habit: &mut StoredHabit, states: &BTreeMap<String,
     }
 }
 
+fn encrypted_journal_for_date(vault: &mut Vault, date: Date) -> Option<String> {
+    let dialect = dialect_config(vault.config());
+    let plain_target = journal_file_for(vault, date);
+    let stem = match plain_target.rsplit_once('.') {
+        Some((base, ext))
+            if ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown") =>
+        {
+            base
+        }
+        _ => plain_target.as_str(),
+    };
+    for ext in [".mdenc", ".encrypted"] {
+        let candidate = format!("{stem}{ext}");
+        if vault.exists(&candidate) || on_disk(vault, &candidate) {
+            return Some(candidate);
+        }
+    }
+    // `vault.markdown_files()` excludes `.mdenc` and `.encrypted`, so scan `vault.files()`.
+    for f in vault.files() {
+        if !is_encrypted_note_path(&f.path) {
+            continue;
+        }
+        let as_md = match f.path.rsplit_once('.') {
+            Some((base, ext))
+                if ext.eq_ignore_ascii_case("mdenc") || ext.eq_ignore_ascii_case("encrypted") =>
+            {
+                format!("{base}.md")
+            }
+            _ => continue,
+        };
+        if journal_date_from_path(&as_md, &dialect) == Some(date) {
+            return Some(f.path);
+        }
+    }
+    None
+}
+
 fn journal_paths_for_date(vault: &mut Vault, date: Date) -> Vec<String> {
     let config = vault.config();
     let dialect = dialect_config(config);
@@ -5336,6 +5373,12 @@ fn write_habit_check_to_journal(
         return Err(RpcError::invalid_params(
             "Habit name cannot be written as a journal check",
         ));
+    }
+
+    if let Some(enc_path) = encrypted_journal_for_date(vault, target_day) {
+        return Err(RpcError::io(format!(
+            "Cannot write habit check because the daily note is encrypted: {enc_path}"
+        )));
     }
 
     let dialect = dialect_config(vault.config());
