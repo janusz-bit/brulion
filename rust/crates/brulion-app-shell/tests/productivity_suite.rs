@@ -1336,6 +1336,32 @@ fn a_synced_0_53_0_undoes_neither_a_choice_in_the_form_nor_a_change_in_the_note(
     assert_eq!(store["deletedIds"], json!(left));
 }
 
+/// The file for 0.53.0 has the same days for "every 2 weeks on Monday" and "every Monday".
+#[test]
+fn every_monday_chosen_in_the_form_is_not_the_notes_every_second_one() {
+    let (mut shell, fs) = make_shell_with_vault(UiLanguage::Pl);
+    let note = "- Mycie okien w łazience\n  habit:: co 2 tygodnie w poniedziałek\n";
+    fs.write_file("/vault/Nawyki.md", note.as_bytes(), None);
+    shell
+        .handle_rpc("vault.open", json!({ "path": "/vault" }))
+        .unwrap();
+    let name = "Mycie okien w łazience";
+    let every_second = expect_schedules(&[(name, "Weekdays 0x [1] Some(2)")]);
+    assert_eq!(schedules_after_opening(&mut shell), every_second);
+    let summary: HabitsSummaryResult =
+        serde_json::from_value(shell.handle_rpc("habits.summary", json!({})).unwrap()).unwrap();
+    shell
+        .handle_rpc(
+            "habits.update",
+            json!({ "habitId": summary.habits[0].id, "scheduleKind": "weekdays", "weekdays": [1] }),
+        )
+        .unwrap();
+    let every_monday = expect_schedules(&[(name, "Weekdays 1x [1] None")]);
+    assert_eq!(schedules_after_opening(&mut shell), every_monday);
+    saved_by_0_53_0(&fs, |_| {});
+    assert_eq!(schedules_after_opening(&mut shell), every_monday);
+}
+
 #[test]
 fn a_habit_made_in_the_form_follows_its_note_from_the_start() {
     let (mut shell, fs) = make_shell_with_vault(UiLanguage::Pl);

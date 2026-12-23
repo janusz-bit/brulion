@@ -1372,7 +1372,9 @@ as an extension page ("Edit the code", §13).
   another schedule was chosen in the habit form: that one counts until both are the same again.
   The choice is kept in `.brulion/habits.json`, also when a synced device with Brulion 0.53.0
   writes that file. 0.53.0 did not say there where a schedule came from, so one that is not what
-  it read in the note counts as chosen.
+  it read in the note counts as chosen. The file is written at a tick or a change in the Habits
+  view, not by looking at it: a note edited between two of them is compared with what the last one
+  left.
 
 **Check** — in a daily note, a task tagged `#nawyk` or `#habit` (the block's own tags) whose name
 (the same rule as above) is the habit's; a Logseq keyword task counts too:
