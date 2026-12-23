@@ -709,6 +709,20 @@ fn reindent_line(line: &str, from: &str, to: &str) -> String {
     line.to_string()
 }
 
+/// reindent_line() for every line of a block that is not blank.
+fn reindent(own: &str, from: &str, to: &str) -> String {
+    let mut out = String::with_capacity(own.len() + 8);
+    for l in split_lines(own) {
+        if is_blank(l.text) {
+            out.push_str(l.text);
+        } else {
+            out.push_str(&reindent_line(l.text, from, to));
+        }
+        out.push_str(l.eol.as_str());
+    }
+    out
+}
+
 /// Whitespace up to column `want` for a line whose own is `ws`, when the item it belongs to goes
 /// from indentation `from` to `to`: the line's own where that gives the column, else `to` filled
 /// up with spaces. (A tab covers the columns left to its tab stop: behind other spaces, or
@@ -769,8 +783,10 @@ fn place_item(own: &str, to: &str, root: Option<usize>) -> String {
         }
         if ancestors == Some(k) {
             was = indent_of(l.text).col;
-            is = Some((was + deeper).min(text_col))
-                .filter(|&col| Some(col) > root)
+            // (Still the ancestor's, or else at the item's text: before it, a tab that ends behind
+            // it would be taken for indentation the next time.)
+            is = Some(was + deeper)
+                .filter(|&col| Some(col) > root && col <= columns_of(to))
                 .unwrap_or(text_col);
         }
         let ws = &l.text[..chars_for_columns(l.text, was)];
@@ -2103,17 +2119,8 @@ impl BlockDocument {
             return;
         }
         for i in first..end {
-            let own = self.items[i].own.clone();
-            let mut out = String::with_capacity(own.len() + 8);
-            for l in split_lines(&own) {
-                if is_blank(l.text) {
-                    out.push_str(l.text);
-                } else {
-                    out.push_str(&reindent_line(l.text, from, to));
-                }
-                out.push_str(l.eol.as_str());
-            }
-            self.set_own(i, &out);
+            let shifted = reindent(&self.items[i].own, from, to);
+            self.set_own(i, &shifted);
         }
     }
 
@@ -2143,9 +2150,9 @@ impl BlockDocument {
     /// new order, at the depth the outline gives it. Rows whose new bytes read back as something
     /// else are written anew from their old ones, by columns: a tab is worth fewer columns behind
     /// spaces, and siblings need not be indented alike, so a row can have come out beside its
-    /// parent or under its sibling, or a line of it outside its list. The row after the moved ones
-    /// is written only when a list has joined the one before it: it then comes out to that one,
-    /// with all that is under it.
+    /// parent or under its sibling, or a line of it outside its list. What is under such a row goes
+    /// with it. The row after the moved ones is written only when a list has joined the one before
+    /// it: it then comes out to that one.
     fn keep_outline(&mut self, shown: &[ShownRow], moved: Range<usize>) {
         // Siblings of the row after the moved ones: not before its column, or it would be a child
         // of the last of them.
@@ -2158,10 +2165,11 @@ impl BlockDocument {
             (from.unwrap_or(moved.end), depth)
         });
         let mut path: Vec<usize> = Vec::new(); // the last row at each depth, to the row before
+        let mut anew = vec![false; self.count()]; // the rows given another indentation here
         let mut joined = false;
         for i in 0..self.count() {
             let in_moved = moved.contains(&i);
-            let Some(col) = self.items[i].marker_col else {
+            let Some(mut col) = self.items[i].marker_col else {
                 // (Only lists have an indentation to give and take.)
                 if in_moved {
                     self.set_own(i, &shown[i].own);
@@ -2181,8 +2189,16 @@ impl BlockDocument {
             };
             let depth = shown[i].depth.min(path.len());
             if i >= moved.start {
-                let column = |r: usize| self.items[r].marker_col.unwrap_or(0);
                 let parent = depth.checked_sub(1).map(|d| path[d]);
+                if let Some(p) = parent.filter(|&p| anew[p]) {
+                    // As it stood under its parent, by the same whitespace.
+                    let (from, to) = (leading_blanks(&shown[p].own), self.leading_whitespace(p));
+                    let shifted = reindent(&shown[i].own, from, to);
+                    col = indent_of(&shifted).col;
+                    self.set_own(i, &shifted);
+                    anew[i] = true;
+                }
+                let column = |r: usize| self.items[r].marker_col.unwrap_or(0);
                 let before = path.get(depth).copied();
                 let was = indent_of(&shown[i].own).col;
                 // (A top-level item that is no code to others must not become it for the sake of
@@ -2217,13 +2233,8 @@ impl BlockDocument {
                 };
                 let root = if depth == 0 { want } else { column(path[0]) };
                 if want != col {
-                    // What is under it goes with it, or it could be left beside it.
                     joined |= !in_moved;
-                    let from = self.leading_whitespace(i).to_string();
-                    let under = (i + 1..self.count())
-                        .take_while(|&k| self.is_list_item(k) && shown[k].depth > depth)
-                        .count();
-                    self.shift_indent(i + 1, i + 1 + under, &from, &ws);
+                    anew[i] = true;
                 }
                 if want != col
                     || ((in_moved || joined) && !self.wrapped_lines_read_as(i, &shown[i].own, root))
@@ -2255,6 +2266,14 @@ impl BlockDocument {
             }
         }
         let ancestors = ancestors_text(shown);
+        if let Some(k) = ancestors {
+            // Neither the ancestor's any more nor at the item's text: see place_item().
+            let col = indent_of(split_lines(own)[k].text).col;
+            let text_col = match_list_marker(first_line(own)).map_or(0, |lm| lm.content_col);
+            if col > indent_of(own).col && col < text_col {
+                return false;
+            }
+        }
         wrapped_texts(own, ancestors) == wrapped_texts(shown, ancestors)
     }
 
