@@ -17,7 +17,7 @@ import { useAppStore } from '@/store/appStore';
 export const MINUTE = 60_000;
 /** The mock's encrypted note, a line of its text, and the password of every secret in it. */
 export const NOTE = 'page-secret.mdenc';
-export const NOTE_SECRET = 'BRULION-VAULT-2026';
+export const NOTE_PHRASE = 'BRULION-VAULT-2026';
 export const PASSAGE_PAGE = 'page-inline-secret';
 export const PLAIN_PAGE = 'page-tauri';
 export const PASSWORD = 'brulion';
@@ -166,7 +166,7 @@ export async function startTimedShell(): Promise<TimedShell> {
 
 export async function unlockNote() {
   await run(() => state().unlockEncryptedNote(NOTE, PASSWORD));
-  expect(pageText()).toContain(NOTE_SECRET);
+  expect(pageText()).toContain(NOTE_PHRASE);
 }
 
 export async function openNote() {

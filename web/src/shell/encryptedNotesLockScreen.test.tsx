@@ -7,7 +7,7 @@ import { useAppStore } from '@/store/appStore';
 import {
   MINUTE,
   NOTE,
-  NOTE_SECRET,
+  NOTE_PHRASE,
   openNote,
   pageText,
   pass,
@@ -68,9 +68,9 @@ describe('a lock of the encrypted notes takes their text out of', () => {
     await show(<AppShell />);
     await openNote();
     await pass(1000);
-    expect(onScreen()).toContain(NOTE_SECRET);
+    expect(onScreen()).toContain(NOTE_PHRASE);
     await timeOver();
-    expect(onScreen()).not.toContain(NOTE_SECRET);
+    expect(onScreen()).not.toContain(NOTE_PHRASE);
   });
 
   it('the AI writing dialog, and leaves one with another text', async () => {
@@ -83,11 +83,11 @@ describe('a lock of the encrypted notes takes their text out of', () => {
     await openNote();
     const openDialog = (pageId: string) =>
       run(() =>
-        state().openWritingDialog({ pageId, sourceText: NOTE_SECRET, scope: 'block', blockId: 'b' }),
+        state().openWritingDialog({ pageId, sourceText: NOTE_PHRASE, scope: 'block', blockId: 'b' }),
       );
     await openDialog(PLAIN_PAGE);
     await timeOver();
-    expect(state().writingDialog?.sourceText).toBe(NOTE_SECRET);
+    expect(state().writingDialog?.sourceText).toBe(NOTE_PHRASE);
 
     await unlockNote();
     await openDialog(NOTE);
@@ -105,10 +105,10 @@ describe('a lock of the encrypted notes takes their text out of', () => {
         <PageView />
       </>,
     );
-    await run(() => state().requestInlineEncrypt(NOTE, `zaznaczone ${NOTE_SECRET}`));
+    await run(() => state().requestInlineEncrypt(NOTE, `zaznaczone ${NOTE_PHRASE}`));
     const text = () =>
       screen.queryByTestId<HTMLTextAreaElement>('enc-inline-text-input')?.value ?? '';
-    expect(text()).toBe(`zaznaczone ${NOTE_SECRET}`);
+    expect(text()).toBe(`zaznaczone ${NOTE_PHRASE}`);
     await timeOver();
     expect(screen.queryByTestId('note-encryption-modal')).toBeNull();
     await unlockNote();
@@ -136,13 +136,13 @@ describe('a lock of the encrypted notes takes their text out of', () => {
     it('at once, before the locked note is read', async () => {
       await showCanvas();
       await show(<CanvasView />);
-      expect(card()).toHaveTextContent(NOTE_SECRET);
+      expect(card()).toHaveTextContent(NOTE_PHRASE);
       const locked = card().cloneNode(true) as HTMLElement;
       shell.hold('page.read');
       await timeOver();
-      expect(card()).not.toHaveTextContent(NOTE_SECRET);
+      expect(card()).not.toHaveTextContent(NOTE_PHRASE);
       await run(() => shell.release('page.read'));
-      expect(card()).not.toHaveTextContent(NOTE_SECRET);
+      expect(card()).not.toHaveTextContent(NOTE_PHRASE);
       // It was read again: the card is that of a note, not one that is still waited for.
       expect(card().textContent).toContain('Sejf haseł');
       expect(card().textContent).not.toBe(locked.textContent);
@@ -155,7 +155,7 @@ describe('a lock of the encrypted notes takes their text out of', () => {
       await run(() => shell.lock());
       await run(() => shell.release('page.read'));
       expect(card()).toHaveTextContent('Sejf haseł');
-      expect(card()).not.toHaveTextContent(NOTE_SECRET);
+      expect(card()).not.toHaveTextContent(NOTE_PHRASE);
     });
   });
 
@@ -176,7 +176,7 @@ describe('a lock of the encrypted notes takes their text out of', () => {
     fireEvent.keyDown(screen.getByTestId(`graph-node-${NOTE}`), { key: 'Enter' });
     await pass(1000);
     const excerpt = () => screen.queryByTestId('graph-preview-excerpt');
-    expect(excerpt()).toHaveTextContent(NOTE_SECRET);
+    expect(excerpt()).toHaveTextContent(NOTE_PHRASE);
     expect(onScreen()).toContain('hasło-żółw');
     shell.answers.delete('page.read');
     const reads = () =>
@@ -187,12 +187,12 @@ describe('a lock of the encrypted notes takes their text out of', () => {
     const before = reads();
     shell.hold('page.read');
     await timeOver();
-    expect(onScreen()).not.toContain(NOTE_SECRET);
+    expect(onScreen()).not.toContain(NOTE_PHRASE);
     expect(onScreen()).not.toContain('hasło-żółw');
     // It is asked for again, for what is shown of a locked note.
     expect(reads()).toBe(before + 1);
     await run(() => shell.release('page.read'));
-    expect(onScreen()).not.toContain(NOTE_SECRET);
+    expect(onScreen()).not.toContain(NOTE_PHRASE);
   });
 
   it('the card of a link, also when it is shown again', async () => {
@@ -209,14 +209,14 @@ describe('a lock of the encrypted notes takes their text out of', () => {
       await pass(1000);
     };
     await hover();
-    expect(onScreen()).toContain(NOTE_SECRET);
+    expect(onScreen()).toContain(NOTE_PHRASE);
     // (At once: what is kept of a page to show it again is kept for a short time only.)
     await run(() => shell.lock());
-    expect(onScreen()).not.toContain(NOTE_SECRET);
+    expect(onScreen()).not.toContain(NOTE_PHRASE);
     fireEvent.mouseOut(screen.getByRole('button', { name: /Sejf haseł/ }));
     await pass(1000);
     await hover();
-    expect(onScreen()).not.toContain(NOTE_SECRET);
+    expect(onScreen()).not.toContain(NOTE_PHRASE);
   });
 });
 
@@ -259,9 +259,9 @@ describe('what is typed and not saved yet when the notes lock', () => {
     await run(() => shell.lock());
     expect(writes()).toEqual([expect.stringContaining('dopisane: żółw')]);
     // Its text stays until the answer: a refusal would leave nothing to save again.
-    expect(pageText()).toContain(NOTE_SECRET);
+    expect(pageText()).toContain(NOTE_PHRASE);
     await run(() => shell.release('page.write'));
-    expect(pageText()).not.toContain(NOTE_SECRET);
+    expect(pageText()).not.toContain(NOTE_PHRASE);
   });
 
   it('is saved from the text field after the unlock when the lock came first', async () => {
@@ -273,7 +273,7 @@ describe('what is typed and not saved yet when the notes lock', () => {
     await pass(5000);
     // Refused once, and not tried again while it is locked.
     expect(writes()).toHaveLength(1);
-    expect(onScreen()).not.toContain(NOTE_SECRET);
+    expect(onScreen()).not.toContain(NOTE_PHRASE);
 
     shell.answers.delete('page.write');
     await pass(MINUTE);
@@ -334,19 +334,19 @@ describe('what is not in the note yet when it locks', () => {
       </>,
     );
     await openNote();
-    fireEvent.change(body(), { target: { value: `o haśle ${NOTE_SECRET}` } });
+    fireEvent.change(body(), { target: { value: `o haśle ${NOTE_PHRASE}` } });
     await timeOver();
-    expect(onScreen()).not.toContain(NOTE_SECRET);
+    expect(onScreen()).not.toContain(NOTE_PHRASE);
     fireEvent.change(body(), { target: { value: 'dopisane po blokadzie' } });
 
     await unlockNote();
-    expect(body().value).toBe(`o haśle ${NOTE_SECRET}\ndopisane po blokadzie`);
+    expect(body().value).toBe(`o haśle ${NOTE_PHRASE}\ndopisane po blokadzie`);
   });
 
   it('is a comment that is gone after a lock by hand', async () => {
     await show(<CommentsPanel />);
     await openNote();
-    fireEvent.change(body(), { target: { value: `o haśle ${NOTE_SECRET}` } });
+    fireEvent.change(body(), { target: { value: `o haśle ${NOTE_PHRASE}` } });
     await lockByHand();
     expect(body().value).toBe('');
     await unlockNote();
@@ -361,7 +361,7 @@ describe('what is not in the note yet when it locks', () => {
       </>,
     );
     await openNote();
-    fireEvent.change(body(), { target: { value: `o haśle ${NOTE_SECRET}` } });
+    fireEvent.change(body(), { target: { value: `o haśle ${NOTE_PHRASE}` } });
     await timeOver();
     await lockByHand();
     await unlockNote();
@@ -379,7 +379,7 @@ describe('what is not in the note yet when it locks', () => {
           onClick={() =>
             sayNotSaved(new RpcCallError('zły YAML', 'invalid_params'), {
               field: 'YAML',
-              text: `hasło: ${NOTE_SECRET}`,
+              text: `hasło: ${NOTE_PHRASE}`,
               pageId: NOTE,
             })
           }
@@ -407,14 +407,14 @@ describe('what is not in the note yet when it locks', () => {
 
   it('is a text that was refused: it can be copied while the note is open', async () => {
     const writeText = await refuse();
-    expect(onScreen()).not.toContain(NOTE_SECRET);
+    expect(onScreen()).not.toContain(NOTE_PHRASE);
     expect(copy()).toBeInTheDocument();
     await timeOver();
     expect(copy()).toBeNull();
     await unlockNote();
     fireEvent.click(copy()!);
     await pass(0);
-    expect(writeText).toHaveBeenCalledWith(`hasło: ${NOTE_SECRET}`);
+    expect(writeText).toHaveBeenCalledWith(`hasło: ${NOTE_PHRASE}`);
   });
 
   it('is a refused text that a lock by hand drops, and the message says so', async () => {

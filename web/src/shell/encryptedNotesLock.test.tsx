@@ -4,7 +4,7 @@ import { showsEncryptedText, useAppStore } from '@/store/appStore';
 import {
   MINUTE,
   NOTE,
-  NOTE_SECRET,
+  NOTE_PHRASE,
   openNote,
   pageText,
   pass,
@@ -63,20 +63,20 @@ describe('the time of an open encrypted note', () => {
     await openNote();
     expect(state().lockStatus.pinConfigured).toBe(false);
     await pass(5 * MINUTE - 1000);
-    expect(pageText()).toContain(NOTE_SECRET);
+    expect(pageText()).toContain(NOTE_PHRASE);
 
     await pass(1000);
     expect(state().activePage?.unlocked).toBe(false);
-    expect(pageText()).not.toContain(NOTE_SECRET);
+    expect(pageText()).not.toContain(NOTE_PHRASE);
     expect(showsEncryptedText(state())).toBe(false);
   });
 
   it('is kept by a window of its own page', async () => {
     const view = await show(<PageWindowShell initialPageId={NOTE} />);
     await unlockNote();
-    expect(view.container).toHaveTextContent(NOTE_SECRET);
+    expect(view.container).toHaveTextContent(NOTE_PHRASE);
     await pass(5 * MINUTE);
-    expect(view.container).not.toHaveTextContent(NOTE_SECRET);
+    expect(view.container).not.toHaveTextContent(NOTE_PHRASE);
   });
 
   it('is over for a window of its own page that was still reading it', async () => {
@@ -98,7 +98,7 @@ describe('the time of an open encrypted note', () => {
     await run(() => shell.lock());
     await run(answerLate);
     expect(view.container).toHaveTextContent('Sejf haseł');
-    expect(view.container).not.toHaveTextContent(NOTE_SECRET);
+    expect(view.container).not.toHaveTextContent(NOTE_PHRASE);
   });
 
   it('is for its card in the side panel too', async () => {
@@ -106,9 +106,9 @@ describe('the time of an open encrypted note', () => {
     await openNote();
     await run(() => state().openPage(PLAIN_PAGE));
     await run(() => state().pushToSidebarStack(NOTE));
-    expect(JSON.stringify(state().stackedPages)).toContain(NOTE_SECRET);
+    expect(JSON.stringify(state().stackedPages)).toContain(NOTE_PHRASE);
     await pass(5 * MINUTE);
-    expect(JSON.stringify(state().stackedPages)).not.toContain(NOTE_SECRET);
+    expect(JSON.stringify(state().stackedPages)).not.toContain(NOTE_PHRASE);
   });
 
   it('counts typing and moving as a use', async () => {
@@ -123,9 +123,9 @@ describe('the time of an open encrypted note', () => {
       use();
     }
     await pass(5 * MINUTE - 1000);
-    expect(pageText()).toContain(NOTE_SECRET);
+    expect(pageText()).toContain(NOTE_PHRASE);
     await pass(1000);
-    expect(pageText()).not.toContain(NOTE_SECRET);
+    expect(pageText()).not.toContain(NOTE_PHRASE);
   });
 
   it('counts no typing in another page', async () => {
@@ -139,7 +139,7 @@ describe('the time of an open encrypted note', () => {
     expect(shell.asked().filter((ago) => ago !== undefined)).toEqual([]);
     await run(() => state().openPage(NOTE));
     expect(state().activePage?.unlocked).toBe(false);
-    expect(pageText()).not.toContain(NOTE_SECRET);
+    expect(pageText()).not.toContain(NOTE_PHRASE);
   });
 
   it('hears of a use at once, as another window may ask before this one does again', async () => {
@@ -161,12 +161,12 @@ describe('the time of an open encrypted note', () => {
     await openNote();
     // Asleep: no timer ran, the clock went on.
     vi.setSystemTime(Date.now() + 60 * MINUTE);
-    expect(pageText()).toContain(NOTE_SECRET);
+    expect(pageText()).toContain(NOTE_PHRASE);
     await act(async () => {
       fireEvent.focus(window);
       await vi.advanceTimersByTimeAsync(0);
     });
-    expect(pageText()).not.toContain(NOTE_SECRET);
+    expect(pageText()).not.toContain(NOTE_PHRASE);
   });
 
   it('is not longer when the clock is set back', async () => {
@@ -183,12 +183,12 @@ describe('the time of an open encrypted note', () => {
     await openNote();
     await showNote();
     await pass(10 * MINUTE);
-    expect(pageText()).toContain(NOTE_SECRET);
+    expect(pageText()).toContain(NOTE_PHRASE);
 
     shell.limit = 15 * MINUTE;
     await run(() => state().updateSettings({ encryptionKeyTimeoutMinutes: 15 }));
     await pass(5 * MINUTE);
-    expect(pageText()).not.toContain(NOTE_SECRET);
+    expect(pageText()).not.toContain(NOTE_PHRASE);
   });
 
   it('is asked for only while a note is open', async () => {
@@ -211,7 +211,7 @@ describe('the time of an open encrypted note', () => {
     const asked = shell.asked().length;
     await pass(60 * MINUTE);
     expect(shell.asked()).toHaveLength(asked);
-    expect(pageText()).toContain(NOTE_SECRET);
+    expect(pageText()).toContain(NOTE_PHRASE);
   });
 
   it('is a question of its own: nothing is saved for it, and App Lock hears nothing', async () => {
@@ -257,11 +257,11 @@ describe('the time of an open encrypted note', () => {
     await show(<Watcher />);
     await run(() => state().openInSplitPane(NOTE));
     const split = () => JSON.stringify(useAppStore.getState().splitPage);
-    expect(split()).not.toContain(NOTE_SECRET);
+    expect(split()).not.toContain(NOTE_PHRASE);
     await run(() => state().unlockEncryptedNote(NOTE, PASSWORD));
-    expect(split()).toContain(NOTE_SECRET);
+    expect(split()).toContain(NOTE_PHRASE);
     await pass(5 * MINUTE);
-    expect(split()).not.toContain(NOTE_SECRET);
+    expect(split()).not.toContain(NOTE_PHRASE);
 
     // Read for a refresh before the unlock, answered after it: the note stays open.
     shell.hold('page.read');
@@ -269,6 +269,6 @@ describe('the time of an open encrypted note', () => {
     await pass(1000);
     await run(() => state().unlockEncryptedNote(NOTE, PASSWORD));
     await run(() => shell.release('page.read'));
-    expect(split()).toContain(NOTE_SECRET);
+    expect(split()).toContain(NOTE_PHRASE);
   });
 });
