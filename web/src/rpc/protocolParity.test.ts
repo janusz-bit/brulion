@@ -15,6 +15,8 @@ import {
 
 type RpcContractSpec<M extends RpcMethodName> = {
   params: RpcParams<M>;
+  /** Calls that must come first, giving the params (a token of theirs) in place of `params`. */
+  prepare?: (client: BrulionClient) => Promise<RpcParams<M>>;
   validate: (result: RpcResult<M>) => void;
 };
 
@@ -1743,7 +1745,8 @@ describe('RPC protocol parity (228/228) & DestinationKind render contract', () =
       // never interfere with each other and every handler executes against seeded state.
       const client = new BrulionClient(createMockTransport());
       const spec = RPC_CONTRACT_MATRIX[method] as RpcContractSpec<typeof method>;
-      const result = await client.call(method, spec.params);
+      const params = spec.prepare ? await spec.prepare(client) : spec.params;
+      const result = await client.call(method, params);
       expect(result).toBeDefined();
       spec.validate(result);
       client.dispose();
