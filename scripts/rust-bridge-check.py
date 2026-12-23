@@ -881,7 +881,23 @@ def _qt_shim_manifests(root: pathlib.Path) -> list[pathlib.Path]:
     return manifests
 
 
-def _matched_qt_shims(dep_name: str, spec: object, manifest_dir: pathlib.Path) -> set[str]:
+def _extract_workspace_dependencies(data: dict[str, object]) -> dict[str, object]:
+    """Return `[workspace.dependencies]` from a parsed workspace Cargo.toml, or `{}`."""
+    ws_table = data.get("workspace")
+    if not isinstance(ws_table, dict):
+        return {}
+    deps_table = ws_table.get("dependencies")
+    return deps_table if isinstance(deps_table, dict) else {}
+
+
+def _matched_qt_shims(
+    dep_name: str,
+    spec: object,
+    manifest_dir: pathlib.Path,
+    *,
+    workspace_deps: dict[str, object] | None = None,
+    workspace_dir: pathlib.Path | None = None,
+) -> set[str]:
     """Return Qt shim crate names referenced by a single dependency entry."""
     matched: set[str] = set()
     pkg_name = (
@@ -896,6 +912,15 @@ def _matched_qt_shims(dep_name: str, spec: object, manifest_dir: pathlib.Path) -
         path_name = (manifest_dir / spec["path"]).resolve().name.replace("_", "-")
         if path_name in _QT_SHIM_SET:
             matched.add(path_name)
+    if (
+        isinstance(spec, dict)
+        and spec.get("workspace") is True
+        and workspace_deps is not None
+        and workspace_dir is not None
+        and dep_name in workspace_deps
+    ):
+        # Single-hop resolution: follow Cargo's `[workspace.dependencies]` alias without recursing.
+        matched.update(_matched_qt_shims(dep_name, workspace_deps[dep_name], workspace_dir))
     return matched
 
 
@@ -912,6 +937,16 @@ def check_qt_shim_ratchet(
             f"scripts/rust-bridge-check.py: unknown Qt shim key `{extra_shim}` in QT_SHIM_ALLOWLIST"
         )
 
+    rust_ws_dir = root / "rust"
+    rust_ws_manifest = rust_ws_dir / "Cargo.toml"
+    rust_ws_deps: dict[str, object] = {}
+    if rust_ws_manifest.is_file():
+        try:
+            rust_ws_data = tomllib.loads(rust_ws_manifest.read_text(encoding="utf-8"))
+        except tomllib.TOMLDecodeError as exc:
+            return [f"rust/Cargo.toml: invalid TOML ({exc})"]
+        rust_ws_deps = _extract_workspace_dependencies(rust_ws_data)
+
     found: dict[str, dict[str, list[str]]] = {shim: {} for shim in QT_SHIM_NAMES}
     unreadable_dirs: set[str] = set()
 
@@ -925,9 +960,22 @@ def check_qt_shim_ratchet(
             unreadable_dirs.add(rel_dir)
             continue
 
+        if rel_dir.startswith("rust/crates/"):
+            ws_deps = rust_ws_deps
+            ws_dir = rust_ws_dir
+        else:
+            ws_deps = _extract_workspace_dependencies(data)
+            ws_dir = manifest.parent
+
         for section, table in _iter_dependency_tables(data):
             for dep_name, spec in sorted(table.items()):
-                for shim in _matched_qt_shims(dep_name, spec, manifest.parent):
+                for shim in _matched_qt_shims(
+                    dep_name,
+                    spec,
+                    manifest.parent,
+                    workspace_deps=ws_deps,
+                    workspace_dir=ws_dir,
+                ):
                     found[shim].setdefault(rel_dir, []).append(f"[{section}].{dep_name}")
 
     for shim in QT_SHIM_NAMES:
@@ -966,11 +1014,7 @@ def check_workspace_dependencies(root: pathlib.Path) -> list[str]:
             ws_data = tomllib.loads(ws_manifest.read_text(encoding="utf-8"))
         except tomllib.TOMLDecodeError as exc:
             return [f"rust/Cargo.toml: invalid TOML ({exc})"]
-        ws_table = ws_data.get("workspace")
-        if isinstance(ws_table, dict):
-            deps_table = ws_table.get("dependencies")
-            if isinstance(deps_table, dict):
-                workspace_deps = set(deps_table.keys())
+        workspace_deps = set(_extract_workspace_dependencies(ws_data).keys())
 
     crates_dir = (root / "rust" / "crates").resolve()
     for crate in sorted((root / "rust" / "crates").glob("brulion-*")):

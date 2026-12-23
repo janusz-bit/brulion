@@ -477,35 +477,62 @@ with tempfile.TemporaryDirectory() as tmpdir:
         str(probs),
     )
 
-    # 21. Qt shim ratchet: aliased, underscored, path-only, dev, build, and target deps are caught.
+    # 21. Qt shim ratchet: workspace-inherited aliases, plain path aliases, dev, build, and target deps.
     repo = make_good_repo(tmp / "qt-variants")
+    write_file(
+        repo / "rust/Cargo.toml",
+        '[workspace]\nmembers = ["crates/brulion-*"]\n\n'
+        "[workspace.dependencies]\n"
+        'legacy-str = { package = "brulion-qt", path = "crates/brulion-qt" }\n'
+        'json-path-only = { path = "crates/brulion-qtjson" }\n'
+        'brulion-qxml = { path = "crates/brulion-qxml" }\n'
+        'cfg-shim = { package = "brulion_qsettings", path = "crates/legacy-ini" }\n',
+    )
     write_file(
         repo / "rust/crates/brulion-core/Cargo.toml",
         '[package]\nname = "brulion-core"\n\n'
         "[dependencies]\n"
-        'legacy_str = { package = "brulion-qt", workspace = true }\n'
-        "brulion_qtjson.workspace = true\n\n"
+        "legacy-str.workspace = true\n\n"
         "[dev-dependencies]\n"
-        'url_shim = { path = "../brulion-qurl" }\n\n'
+        "json-path-only = { workspace = true, optional = false }\n\n"
         "[build-dependencies]\n"
-        'brulion-qxml = { workspace = true }\n\n'
+        "brulion-qxml = { workspace = true }\n\n"
         "[target.'cfg(unix)'.dev-dependencies]\n"
-        'cfg_shim = { package = "brulion_qsettings", workspace = true }\n\n'
+        "cfg-shim.workspace = true\n\n"
         "[lints]\nworkspace = true\n",
+    )
+    write_file(
+        repo / "src-wasm/Cargo.toml",
+        '[package]\nname = "brulion-wasm"\n\n[workspace]\n\n'
+        "[dependencies]\n"
+        'url_shim = { package = "brulion-qurl", path = "../rust/crates/brulion-qurl" }\n',
     )
     probs = checker.check_qt_shim_ratchet(repo, allowlist=EMPTY_QT_SHIM_ALLOWLIST)
     for shim, marker in (
-        ("brulion-qt", "[dependencies].legacy_str"),
-        ("brulion-qtjson", "[dependencies].brulion_qtjson"),
-        ("brulion-qurl", "[dev-dependencies].url_shim"),
+        ("brulion-qt", "[dependencies].legacy-str"),
+        ("brulion-qtjson", "[dev-dependencies].json-path-only"),
         ("brulion-qxml", "[build-dependencies].brulion-qxml"),
-        ("brulion-qsettings", "[target.cfg(unix).dev-dependencies].cfg_shim"),
+        ("brulion-qsettings", "[target.cfg(unix).dev-dependencies].cfg-shim"),
+        ("brulion-qurl", "[dependencies].url_shim"),
     ):
         expect(
             f"Qt shim ratchet catches {shim} via {marker}",
             any(shim in p and marker in p for p in probs),
             str(probs),
         )
+
+    # 21b. Qt shim ratchet: invalid rust/Cargo.toml returns parse error without bogus stale errors.
+    repo = make_good_repo(tmp / "qt-bad-ws-toml")
+    write_file(repo / "rust/Cargo.toml", "[workspace\nbroken")
+    probs = checker.check_qt_shim_ratchet(
+        repo,
+        allowlist={**EMPTY_QT_SHIM_ALLOWLIST, "brulion-qt": ("rust/crates/brulion-core",)},
+    )
+    expect(
+        "invalid rust/Cargo.toml reported without bogus stale error",
+        any("rust/Cargo.toml: invalid TOML" in p for p in probs) and not any("stale" in p for p in probs),
+        str(probs),
+    )
 
     # 22. Qt shim ratchet: invalid allowlist metadata (unsorted, duplicate, unknown shim) fails.
     repo = make_good_repo(tmp / "qt-bad-allowlist")
