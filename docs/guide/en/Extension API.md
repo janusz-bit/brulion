@@ -671,7 +671,7 @@ An AI agent you work with can do all of this in the running app at once, without
 - There are no files, no network and no other programs: only `brulion`.
 
 ## Limits
-One call may take 2 seconds (the time you spend answering a question does not count) — a macro a quarter of a second, a template variable one second —, and all extensions together 64 MB of memory; past either, the call is stopped and the rest keeps working. A macro shows at most 400 characters; the macros of one page have 2 seconds together. A view shows up to 2000 lines, a row up to 24 controls; `brulion.blocks` gives up to 20 000 blocks; one request to a model has up to 200 000 characters. A question's text shows up to 10 000 characters, `brulion.choose` up to 500 options, `brulion.form` up to 50 fields; a timer's label 100 characters; a notification's text 1000 characters, 10 an hour from one extension; an extension's settings 64 KB; `brulion.require` goes up to 16 pages deep.
+One call in the app may take 5 seconds (2 seconds in the Luau console; the time you spend answering a question does not count) — a macro a quarter of a second, a template variable one second —, and all extensions together 64 MB of memory; past either, the call is stopped and the rest keeps working. A macro shows at most 400 characters; the macros of one page have 2 seconds together. A view shows up to 2000 lines, a row up to 24 controls; `brulion.blocks` gives up to 20 000 blocks; one request to a model has up to 200 000 characters. A question's text shows up to 10 000 characters, `brulion.choose` up to 500 options, `brulion.form` up to 50 fields; a timer's label 100 characters; a notification's text 1000 characters, 10 an hour from one extension; an extension's settings 64 KB; `brulion.require` goes up to 16 pages deep.
 
 ## Errors
 
@@ -699,8 +699,22 @@ One call may take 2 seconds (the time you spend answering a question does not co
 | `brulion.require: a cycle` | two pages require each other |
 | `brulion.setSetting: "…" is a number` | a value of another kind than its setting |
 | `brulion.choose: at most 500 options` | too many options for one question: ask in steps |
-| `timeout: the extension ran too long` | one call took more than 2 seconds |
+| `timeout: the extension ran too long` | one call took too long (5 seconds in the app, 2 seconds in the console) |
 | `a macro or a template variable cannot change notes` (or `… settings or timers`) | a macro or a variable wrote, set a setting or a timer: do that in a command or an action |
 | `a macro returns a text, a number, brulion.ui.text, brulion.ui.link or a list of them` | a macro returned something it cannot show |
 
 `pcall` catches an error, so the code can go on: `local ok, message = pcall(brulion.write, name, text)`. `error("…", 0)` stops the command with a message of your own.
+
+## Current app status and known gaps
+
+Some features described above are not yet connected in the current desktop app (they work in the extension engine or the command line and are planned for future updates):
+
+* **Reactions (`brulion.on`) do not run yet** — registering handlers for `"save"`, `"change"`, `"task"`, `"journal"`, `"open"`, `"day"`, `"timer"`, and `"route"` succeeds, but the app does not fire them yet.
+* **`brulion.app` operations are incomplete** — `state` returns placeholder values, `commands` is always empty, `settings` and `get` see only notebook settings (not app settings such as the theme), `set`, `navigate`, `back`, and `run` do nothing without reporting an error, `open` only adds a button to the message when the command also returns text, and `toast` only shows the first message with a neutral tone when the command returns no text of its own.
+* **Timers and notifications** — `brulion.timer` does not show a global countdown banner, never finishes, and does not survive a restart; one started timer stays attached to later views with its full duration until `brulion.stopTimer` clears it. `brulion.ui.timer` shows only in the Extensions preview. `brulion.notify` reports `true` without showing a system notification: when a command returns no message, it displays `title: text` as a regular notice, ignoring the page link, hourly limit, and off switch.
+* **Places in the interface, context, icons, and shortcuts** — `toolbar`, `slash`, `tabMenu`, `folderMenu`, `bottomNav`, and `share` are accepted but not shown yet. The status bar, side rail, page menu, and block menu are shown; `keyboardToolbar` is drawn only on phone-width screens and is not yet covered by an automated app check. The side rail supports all app icons, while the other menus show only four (`dumbbell`, `flame`, `layers`, `sparkles`). A contributed item with `run` does nothing, commands receive only the current page, an empty selection, and arguments (no block, folder, path, or shared data), and suggested keyboard shortcuts on commands are ignored.
+* **Macros, template variables, view blocks, and side-panel views** — `brulion.macro` displays its names instead of its computed value, `brulion.variable` is left unexpanded in templates, view blocks for extensions stay stuck loading, and side-panel views are not shown.
+* **Typing rules, tag colors, and replaced views** — `brulion.app.inputRule` and `brulion.app.tagStyle` are stored but not applied in the editor or reading view; `brulion.app.replaceView("journals", ...)` does not replace the journal, and replacement parameters are not passed through.
+* **Other missing app features** — creating a new extension from the command palette, copying an extension to another notebook, running a single Luau block, chat partners (`chat = true`), and settings for user-created extensions are not available in the desktop app yet.
+* **Status line (`brulion.status`)** — status text sent by an extension is currently ignored in the desktop app.
+* **Type checking** — checking extension code for type mistakes on save is not active in the current app build.
