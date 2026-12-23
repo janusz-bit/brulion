@@ -173,7 +173,7 @@ export function TaskDependencyDialog({
       ariaLabel={t('taskDepsTitle')}
       className="b-modal--task-deps"
     >
-      <div data-testid="task-deps-dialog">
+      <div className="task-deps" data-testid="task-deps-dialog">
         <div className="modal-header">
           <h2 className="modal-title">{t('taskDepsTitle')}</h2>
           <Button variant="ghost" size="sm" aria-label={t('close')} onClick={onClose}>
@@ -184,12 +184,13 @@ export function TaskDependencyDialog({
         <div className="task-deps__body">
           <div className="task-deps__subject">
             <span className="task-deps__subject-title">{subjectTitle}</span>
-            <span
-              className={subjectTaskId ? 'task-deps__id' : 'task-deps__id task-deps__id--pending'}
-              data-testid="task-deps-subject-id"
-            >
-              {subjectTaskId || t('taskDepsWillCreateId')}
-            </span>
+            {/* The subject gets no id from this dialog (a blocker without one does): its own is shown
+                when the task has one, and nothing is promised when it has not. */}
+            {subjectTaskId ? (
+              <span className="task-deps__id" data-testid="task-deps-subject-id">
+                {subjectTaskId}
+              </span>
+            ) : null}
           </div>
 
           <div className="task-deps__section-head">

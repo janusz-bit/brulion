@@ -228,7 +228,8 @@ fn insert_task_relations(o: &mut Object, index: &VaultIndex, path: &str, block: 
         let mut blocked_by: Vec<Value> = Vec::new();
         let mut missing: Vec<Value> = Vec::new();
         for d in &deps.depends_on {
-            if d.tasks.is_empty() {
+            // (`d.tasks` leaves the task itself out: an id only it carries is there.)
+            if !index.has_task_id(&d.id) {
                 missing.push(Value::from(d.id.as_str()));
             }
             for t in &d.tasks {
