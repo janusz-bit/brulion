@@ -95,11 +95,21 @@ pub const UI_CONTROL_METHODS: &[&str] = &[
 ];
 
 /// What the shell itself asks of the window: what it shows (for `state`), to wait until it
-/// settled (before a screenshot), and to drop the input of a client that left.
-pub const UI_INTERNAL_METHODS: &[&str] = &[UI_STATE_METHOD, UI_SETTLE_METHOD, UI_CANCEL_METHOD];
+/// settled (before a screenshot), to drop the input of a client that left, and to open the
+/// documentation or leave it (for `command`).
+pub const UI_INTERNAL_METHODS: &[&str] = &[
+    UI_STATE_METHOD,
+    UI_SETTLE_METHOD,
+    UI_CANCEL_METHOD,
+    UI_DOCS_METHOD,
+];
 const UI_STATE_METHOD: &str = "uiState";
 const UI_SETTLE_METHOD: &str = "settle";
 const UI_CANCEL_METHOD: &str = "cancel";
+const UI_DOCS_METHOD: &str = "toggleDocs";
+
+/// The palette's command that opens the documentation, and leads back from it.
+const DOCS_COMMAND: &str = "open-docs";
 
 /// Emitted to the main window when an IPC client triggers a navigation or shell command.
 pub const IPC_ACTION_EVENT: &str = "brulion://ipc-action";
@@ -3379,7 +3389,7 @@ pub fn resolve_command_id(raw: &str) -> &str {
         "sync.now" => "sync-now",
         "backup.now" => "backup-now",
         "vault.switch" => "switch-vault",
-        "docs.open" | "help.docs" | "toggle-docs" => "open-docs",
+        "docs.open" | "help.docs" | "toggle-docs" => DOCS_COMMAND,
         other => {
             for entry in ui_only_commands() {
                 if entry.id == other || entry.aliases.iter().any(|a| a == other) {
@@ -4213,6 +4223,9 @@ enum UiThen {
     Screenshot(PathBuf),
     /// `setProperty`: the change is noted for `changes` and `revert`.
     SetProperty { client: String },
+    /// `command` with [`DOCS_COMMAND`], asked for as `id`: the answer of every command, with the
+    /// view the window shows then.
+    Docs { id: String },
 }
 
 /// A request passed on to the window.
@@ -4574,6 +4587,17 @@ fn finish_ui_call<R: Runtime>(
             );
             Ok(result)
         }
+        UiThen::Docs { id } => {
+            let result = window_result(method, answer)?;
+            Ok(serde_json::json!({
+                "ok": true,
+                "id": id,
+                "commandId": DOCS_COMMAND,
+                "route": result.get("route"),
+                "message": serde_json::Value::Null,
+                "navigate": serde_json::Value::Null,
+            }))
+        }
     }
 }
 
@@ -4721,6 +4745,15 @@ fn locked_failure() -> MethodFailure {
     )
 }
 
+/// The command a `command` request names, as it was written.
+fn command_id(params: &serde_json::Value) -> &str {
+    params
+        .get("id")
+        .or_else(|| params.get("command"))
+        .and_then(serde_json::Value::as_str)
+        .map_or("", str::trim)
+}
+
 /// Answers a control request, or names the request for the window that answers it.
 #[cfg(any(
     all(unix, not(any(target_os = "android", target_os = "ios"))),
@@ -4837,6 +4870,18 @@ fn dispatch_control_method<R: Runtime>(
             }),
             Err(failure) => Dispatched::Ready(Err(failure)),
         };
+    }
+    if method == "command" && resolve_command_id(command_id(params)) == DOCS_COMMAND {
+        // Another notebook: the window opens it, which saves what is typed there and in the notes'
+        // windows first ([`crate::notebook_windows`]).
+        return Dispatched::Window(UiCall {
+            method: UI_DOCS_METHOD,
+            params: serde_json::json!({}),
+            timeout: ui_timeout(UI_DOCS_METHOD, params),
+            then: UiThen::Docs {
+                id: command_id(params).to_owned(),
+            },
+        });
     }
     if let Some(name) = UI_CONTROL_METHODS.iter().copied().find(|m| *m == method) {
         return match window_params(app, name, params) {
@@ -5534,12 +5579,7 @@ fn dispatch_sync_method<R: Runtime>(
         }
 
         "command" => {
-            let raw_id = params
-                .get("id")
-                .or_else(|| params.get("command"))
-                .and_then(serde_json::Value::as_str)
-                .map(str::trim)
-                .unwrap_or("");
+            let raw_id = command_id(params);
             if raw_id.is_empty() {
                 return Err(MethodFailure::new(
                     control_error::BAD_PARAMS,
@@ -10010,6 +10050,61 @@ done
                 .any(|e| e["action"] == "command" && e["id"] == "sync-now"),
             "expected sync-now event in {events:?}"
         );
+    }
+
+    /// It is another notebook, which only the window may open: it saves what is typed first.
+    #[test]
+    fn the_documentation_is_opened_by_the_window() {
+        let mut stage = Stage::new(Box::new(|_| {
+            Some(Ok(serde_json::json!({
+                "route": { "view": "page", "path": "Spis treści.md" },
+            })))
+        }));
+        let vault_dir = tempfile::tempdir().unwrap();
+        let vault = vault_dir.path().to_string_lossy().into_owned();
+        let handle = stage.handle.clone();
+        let backend = |method: &str, params: serde_json::Value| {
+            let state = handle.state::<Mutex<AppBackend>>();
+            let mut backend = state.lock().unwrap();
+            backend.dispatch(method, params).expect(method)
+        };
+        backend("vault.open", serde_json::json!({ "path": vault }));
+        let before = backend("vault.status", serde_json::json!({}));
+
+        let ids = ["open-docs", "docs.open", "help.docs", "toggle-docs"];
+        for id in ids {
+            let answer = stage.call("command", serde_json::json!({ "id": id }));
+            assert!(answer.ok, "{id}: {} {}", answer.code, answer.message);
+            assert_eq!(
+                answer.result,
+                serde_json::json!({
+                    "ok": true,
+                    "id": id,
+                    "commandId": "open-docs",
+                    "route": { "view": "page", "path": "Spis treści.md" },
+                    "message": null,
+                    "navigate": null,
+                })
+            );
+        }
+        let asked = ("toggleDocs".to_owned(), serde_json::json!({}));
+        assert_eq!(stage.asked(), vec![asked; ids.len()]);
+        let after = backend("vault.status", serde_json::json!({}));
+        assert_eq!(after, before, "the shell itself left the notebook");
+    }
+
+    #[test]
+    fn a_documentation_the_window_did_not_open_is_a_failure() {
+        let mut stage = Stage::new(Box::new(|_| {
+            Some(Err(MethodFailure::new(
+                control_error::FAILED,
+                "The notebook that is open was not left",
+            )))
+        }));
+        let answer = stage.call("command", serde_json::json!({ "id": "open-docs" }));
+        assert!(!answer.ok);
+        assert_eq!(answer.code, control_error::FAILED);
+        assert_eq!(answer.message, "The notebook that is open was not left");
     }
 
     #[test]

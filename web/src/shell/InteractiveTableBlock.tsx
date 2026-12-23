@@ -283,6 +283,7 @@ export function InteractiveTableBlock({
       setHeldRows({ order: displayRows.map((entry) => entry.origIdx), count: rowCount });
       return { base: { ...cell.base, table: written }, saving: writeCell(cell, written) };
     },
+    isInNote: isInCell,
   });
   if (heldRows && !typed) setHeldRows(null);
   // The row (or column) of the selected cell was removed: nothing of it is left to edit.

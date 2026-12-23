@@ -6,6 +6,7 @@ import {
   githubCloneAsVault,
   githubTestConnection,
   isTauriRuntime,
+  normalizeRpcError,
   pickVaultDirectory,
   type GitHostKind,
   type GitHubTestResult,
@@ -58,7 +59,7 @@ export interface GitHubOpenDialogProps {
 export function GitHubOpenDialog({ open, onClose, onCloned }: GitHubOpenDialogProps) {
   const { t } = useI18n();
   const syncKeychain = useAppStore((s) => s.syncKeychain);
-  const refreshCoreData = useAppStore((s) => s.refreshCoreData);
+  const openVault = useAppStore((s) => s.openVault);
   const pushToast = useAppStore((s) => s.pushToast);
 
   const [hostKind, setHostKind] = useState<GitHostKind>('github');
@@ -199,13 +200,12 @@ export function GitHubOpenDialog({ open, onClose, onCloned }: GitHubOpenDialogPr
       const res = await githubCloneAsVault({
         config: buildConfigPayload(),
         targetDir: destFolder.trim(),
-        vaultName: vaultName.trim(),
       });
       if (!res.ok) {
         setCloneError(res.message || t('settingsGithubOpenFailed', { message: 'Unknown error' }));
         return;
       }
-      await refreshCoreData();
+      await openVault(res.vaultPath);
       pushToast({
         id: `github-clone-${Date.now()}`,
         message: t('settingsGithubOpenDoneToast', {
@@ -217,7 +217,7 @@ export function GitHubOpenDialog({ open, onClose, onCloned }: GitHubOpenDialogPr
       onCloned?.();
       onClose();
     } catch (err) {
-      setCloneError(t('settingsGithubOpenFailed', { message: String(err) }));
+      setCloneError(t('settingsGithubOpenFailed', { message: normalizeRpcError(err).message }));
     } finally {
       setCloning(false);
     }

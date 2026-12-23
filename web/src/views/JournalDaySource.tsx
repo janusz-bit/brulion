@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useI18n } from '@/i18n/useI18n';
-import { normalizeRpcError, rpcConflictOf } from '@/rpc';
+import { normalizeRpcError, RpcCallError, rpcConflictOf } from '@/rpc';
 import { FLUSH_ACTIVE_EDIT_EVENT, type FlushActiveEditDetail } from '@/shell/draftFlush';
+import { useSayNotSaved } from '@/shell/typedField';
 import { useAppStore } from '@/store/appStore';
 import { mergeSourceDraft } from './PageView';
 
@@ -50,6 +51,20 @@ export function JournalDaySource({ pageId, heading, revision }: JournalDaySource
   pageIdRef.current = pageId;
   const tRef = useRef(t);
   tRef.current = t;
+  // The day's notebook: another one may have the same day.
+  const [vaultPath] = useState(() => useAppStore.getState().vaultPath);
+  const isEncryptedRef = useRef(false);
+  const sayNotSaved = useSayNotSaved();
+  const sayLeftOver = (err: unknown) =>
+    sayNotSaved(err, {
+      field: t('modeSource'),
+      text: draftRef.current,
+      pageId,
+      secret: isEncryptedRef.current,
+      note: heading,
+    });
+  const sayLeftOverRef = useRef(sayLeftOver);
+  sayLeftOverRef.current = sayLeftOver;
 
   const clearTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -89,6 +104,9 @@ export function JournalDaySource({ pageId, heading, revision }: JournalDaySource
         for (let attempt = 0; ; attempt += 1) {
           if (toWrite === savedRef.current) return;
           writingRef.current = toWrite;
+          if (useAppStore.getState().vaultPath !== vaultPath) {
+            throw new RpcCallError(tRef.current('notebookNotOpen'), 'other_vault');
+          }
           try {
             await savePageContent(targetPageId, toWrite, undefined, {
               baseContent: savedRef.current,
@@ -134,6 +152,10 @@ export function JournalDaySource({ pageId, heading, revision }: JournalDaySource
           }
         }
       } catch (err) {
+        if (normalizeRpcError(err).code === 'other_vault') {
+          sayLeftOverRef.current(err);
+          return;
+        }
         pushToast({
           id: `journal-day-source-save-failed-${Date.now()}`,
           message: tRef.current('pageSourceSaveFailed', { error: normalizeRpcError(err).message }),
@@ -157,7 +179,7 @@ export function JournalDaySource({ pageId, heading, revision }: JournalDaySource
     const next = queueRef.current.then(run);
     queueRef.current = next;
     return next;
-  }, [clearTimer, pushToast, savePageContent]);
+  }, [clearTimer, pushToast, savePageContent, vaultPath]);
 
   // Reads the day's text: first, and again when the day's blocks changed under a clean editor.
   // While the user has unsaved edits or a save is in flight, remember the skipped revision and
@@ -186,6 +208,7 @@ export function JournalDaySource({ pageId, heading, revision }: JournalDaySource
         }
         if (outside === savedRef.current && loadedRef.current) return;
         savedRef.current = outside;
+        isEncryptedRef.current = Boolean(page.encrypted);
         showDraft(outside);
         loadedRef.current = true;
         setLoaded(true);

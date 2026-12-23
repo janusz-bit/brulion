@@ -96,6 +96,14 @@ impl RpcError {
         Self::new("vault_not_found", format!("Vault folder not found: {path}"))
     }
 
+    /// The call is about a note of a notebook that is not the open one.
+    pub fn other_vault() -> Self {
+        Self::new(
+            "other_vault",
+            "The notebook this note is in is not open: nothing was written",
+        )
+    }
+
     pub fn not_found(what: impl Into<String>) -> Self {
         Self::new("not_found", what)
     }

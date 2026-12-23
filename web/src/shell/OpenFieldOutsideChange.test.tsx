@@ -678,7 +678,13 @@ describe('useTypedField', () => {
   it('hands over what waits from one field before another is typed into', () => {
     const handOver = vi.fn();
     const { result } = renderHook(() =>
-      useTypedField<number>({ pageId: 'Żółw.md', shown: 'B1', handOver, keep: () => null }),
+      useTypedField<number>({
+        pageId: 'Żółw.md',
+        shown: 'B1',
+        handOver,
+        keep: () => null,
+        isInNote: () => false,
+      }),
     );
     act(() => {
       result.current.type('ósm', 3);

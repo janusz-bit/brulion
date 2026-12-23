@@ -13,6 +13,9 @@
  * A listener gives a promise only for text that is not in its file yet: a save it starts, or the
  * one already on its way (not a second one of the same text). It handles that save's failure
  * itself, by telling or logging it, because most callers never look at the answer.
+ *
+ * A note's window that may close with its notebook asks for `unsavedTexts()` then: what is on the
+ * screen only.
  */
 
 /** The window event block editors listen to; its `detail.promises` collects the saves started. */
@@ -61,6 +64,30 @@ function askEditors(how: Pick<FlushActiveEditDetail, 'keepOpen'>): Promise<unkno
     // An editor that could not hand its text over keeps it for its own save.
   }
   return promises;
+}
+
+/** The window event that asks for the texts no save has put into the note; `detail.texts` collects them. */
+export const UNSAVED_TEXT_EVENT = 'brulion:unsaved-text';
+
+export interface UnsavedTextDetail {
+  texts: string[];
+}
+
+/** What the editors on the screen hold and the note does not (a text that was deleted: an empty one). */
+export function unsavedTexts(): string[] {
+  const texts: string[] = [];
+  window.dispatchEvent(
+    new CustomEvent<UnsavedTextDetail>(UNSAVED_TEXT_EVENT, { detail: { texts } }),
+  );
+  return texts;
+}
+
+/** The ids of the messages that hold a text no editor has any more (`useSayNotSaved`). */
+export const NOT_SAVED_TOAST = 'draft-not-saved-';
+
+/** Whether the message with this id is one of them. */
+export function isNotSavedToast({ id }: { id: string }): boolean {
+  return id.startsWith(NOT_SAVED_TOAST);
 }
 
 /** Resolves when `promises` settled, or after `ms` — whichever comes first. */

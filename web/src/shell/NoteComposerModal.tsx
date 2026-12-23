@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Button, Modal, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { useAppStore } from '@/store/appStore';
+import { useDialogText } from './dialogText';
 
 export interface NoteComposerModalProps {
   open: boolean;
@@ -42,6 +43,10 @@ export function NoteComposerModal({
     setEmbedLink(false);
     setStatusMsg(null);
   }, [open, sourcePageId, initialSelection]);
+
+  const isPutAside = useDialogText(() =>
+    open ? [extractTitle, extractText === initialSelection ? '' : extractText] : [],
+  );
 
   const otherPages = useMemo(() => {
     const out: Array<{ id: string; title: string }> = [];
@@ -95,7 +100,7 @@ export function NoteComposerModal({
   };
 
   return (
-    <Modal open={open} onClose={onClose} ariaLabel={t('composerBtn')}>
+    <Modal open={open && !isPutAside} onClose={onClose} ariaLabel={t('composerBtn')}>
       <div className="applock-modal obsidian-modal-stack" data-testid="note-composer-modal">
         <div className="applock-modal__header">
           <div className="applock-modal__heading">

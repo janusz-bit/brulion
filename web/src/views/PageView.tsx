@@ -64,6 +64,7 @@ import {
   desktopOpenPageWindow,
   isDesktopTauri,
   normalizeRpcError,
+  RpcCallError,
   rpcConflictOf,
   type CommentListResult,
   type EditorBlock,
@@ -83,7 +84,12 @@ import {
   wasRenamed,
   type BlockOutlinerImageHandle,
 } from '@/shell/BlockOutliner';
-import { FLUSH_ACTIVE_EDIT_EVENT, type FlushActiveEditDetail } from '@/shell/draftFlush';
+import {
+  FLUSH_ACTIVE_EDIT_EVENT,
+  UNSAVED_TEXT_EVENT,
+  type FlushActiveEditDetail,
+  type UnsavedTextDetail,
+} from '@/shell/draftFlush';
 import { FindBar } from '@/shell/FindBar';
 import { focusIfAllowed } from '@/shell/focusGuard';
 import { foldText } from '@/shell/fuzzy';
@@ -561,6 +567,8 @@ export function mergeSourceDraft(base: string, draft: string, outside: string): 
 
 /** The Source editor's state for one page: its draft and the note's text the draft is made from. */
 interface SourceSession {
+  /** The notebook the page is in: another one may have a page of the same name. */
+  vaultPath: string;
   pageId: string | null;
   draft: string;
   /**
@@ -579,6 +587,7 @@ interface SourceSession {
 
 function newSourceSession(pageId: string | null, content: string): SourceSession {
   return {
+    vaultPath: useAppStore.getState().vaultPath,
     pageId,
     draft: content,
     savedContent: content,
@@ -1127,6 +1136,9 @@ export function PageView({
           }
           for (let attempt = 0; ; attempt += 1) {
             try {
+              if (useAppStore.getState().vaultPath !== session.vaultPath) {
+                throw new RpcCallError(tRef.current('notebookNotOpen'), 'other_vault');
+              }
               // `baseContent`: the shell writes only while the note still reads as the text
               // the draft was made from, and answers with the note's text when it does not.
               await savePageContentRef.current(pageId, toWrite, options?.title, {
@@ -1206,9 +1218,31 @@ export function PageView({
         }),
       );
     };
+    const nameUnsavedText = (event: Event) => {
+      const session = sourceSessionRef.current;
+      if (!session.pageId || (!session.dirty && session.inFlightCount === 0)) return;
+      (event as CustomEvent<UnsavedTextDetail>).detail.texts.push(session.draft);
+    };
     window.addEventListener(FLUSH_ACTIVE_EDIT_EVENT, flush);
-    return () => window.removeEventListener(FLUSH_ACTIVE_EDIT_EVENT, flush);
+    window.addEventListener(UNSAVED_TEXT_EVENT, nameUnsavedText);
+    return () => {
+      window.removeEventListener(FLUSH_ACTIVE_EDIT_EVENT, flush);
+      window.removeEventListener(UNSAVED_TEXT_EVENT, nameUnsavedText);
+    };
   }, [flushSourceSave]);
+
+  // An encrypted note locked while its notebook is not open: what is typed goes with its key, as
+  // that of a block does, and that is said.
+  const notebookIsAway = useAppStore((s) => s.notebookIsAway);
+  useEffect(() => {
+    const session = sourceSessionRef.current;
+    if (!isPageLocked || !notebookIsAway || !session.pageId || !session.dirty) return;
+    const lost = { field: tRef.current('modeSource'), text: '', pageId: session.pageId };
+    sayNotSavedRef.current(new RpcCallError('', 'other_vault'), { ...lost, secret: true });
+    session.draft = session.savedContent;
+    session.dirty = false;
+    setSourceDraft(session.draft);
+  }, [isPageLocked, notebookIsAway]);
 
   // Inline property editor state
   const [addingProp, setAddingProp] = useState(false);
@@ -1392,6 +1426,8 @@ export function PageView({
   // before any key can be typed into it. The flush of the page left comes first, as a clean-up.
   useLayoutEffect(() => {
     const activePageId = page?.id ?? null;
+    const note = page?.title || tRef.current('untitledPage');
+    const secret = Boolean(page?.encrypted);
     // (Of this page's notebook: another one may be open when the save is answered.)
     const say = sayNotSavedRef.current;
     return () => {
@@ -1416,6 +1452,14 @@ export function PageView({
           });
         });
       }
+      // Another notebook was opened before all of it was saved: that one takes none of it.
+      void saveQueueRef.current.then(() => {
+        const isOpen = useAppStore.getState().vaultPath === session.vaultPath;
+        if (isOpen || session.draft === session.savedContent) return;
+        const err = new RpcCallError(tRef.current('notebookNotOpen'), 'other_vault');
+        const field = tRef.current('modeSource');
+        say(err, { field, text: session.draft, pageId: activePageId, secret, note });
+      });
     };
   }, [page?.id, cancelSourceDebounce, persistSourceContent]);
 
@@ -1463,6 +1507,7 @@ export function PageView({
   const writeTitle = async (title: string, base: TitleBase): Promise<string> => {
     const sent = { pageId: base.pageId, title };
     setTitleSent(sent);
+    const { vaultPath: ownVaultPath } = useAppStore.getState();
     const before = renamingRef.current?.from === base.pageId ? renamingRef.current : null;
     const renamed = (async () => {
       const pageId = before ? await before.to : base.pageId;
@@ -1472,6 +1517,10 @@ export function PageView({
       } else {
         // The text of a page just left is on its way under the name the page still has.
         await saveQueueRef.current;
+      }
+      // (Another notebook may be open by now, with a page of the same name.)
+      if (useAppStore.getState().vaultPath !== ownVaultPath) {
+        throw new RpcCallError(t('notebookNotOpen'), 'other_vault');
       }
       await renamePage(pageId, title);
       const last = useAppStore.getState().lastPageRename;
@@ -1494,9 +1543,15 @@ export function PageView({
   const renameTo = async (typed: Typed<TitleBase>) => {
     const title = newTitle(typed);
     if (!title) return;
+    const { base, secret } = typed;
     try {
-      await writeTitle(title, typed.base);
+      await writeTitle(title, base);
     } catch (err) {
+      // (A note's window may be about to go with its notebook, and the field with it.)
+      if (isStandaloneWindow || normalizeRpcError(err).code === 'other_vault') {
+        sayNotSaved(err, { field: t('pageTitleAria'), text: title, pageId: base.pageId, secret });
+        return;
+      }
       // The page keeps its name: the field shows it again, and why.
       pushToast({
         id: `page-rename-failed-${Date.now()}`,
@@ -1529,6 +1584,7 @@ export function PageView({
         saving: writeTitle(title, base).then((pageId) => ({ pageId, title })),
       };
     },
+    isInNote: (typed) => !newTitle(typed),
   });
 
   useEffect(() => {

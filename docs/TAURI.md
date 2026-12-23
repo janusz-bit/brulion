@@ -22,6 +22,7 @@ and the `brulion-android` plugin).
 | `watch_stop` | `{ root }` | `null` (for one root the last `watch_start`/`watch_stop` call wins, even while a start is still running) |
 | `set_close_to_tray` | `{ enabled }` | `null` (desktop: closing the main window hides it to the tray; ignored without a tray; no-op on mobile) |
 | `quit_app` | – | `null` (exits the app at once; the answer to `brulion://quit-requested`) |
+| `notebook_window_saved` | `{ id }` | `null` (a note's window has saved what is typed in it, as far as it could: its answer to `brulion://notebook-leaving`) |
 | `show_main_window` | – | `null` (shows, un-minimises and focuses the main window) |
 | `desktop_get_startup_theme` | – | `{ dark, themeMode, newLook, lightSurface, darkSurface, backgroundHex }`; returns the startup appearance resolved from `shell-state.json` before the notebook finishes opening (bypasses `StartupGate`) |
 | `desktop_mark_first_paint` | `{ dark? }` | `null`; called once the frontend has hydrated the startup theme and painted its first frame, updating the native window ground colour if `system` mode differed and revealing the main window (unless `--hidden`; bypasses `StartupGate`) |
@@ -85,7 +86,7 @@ and the `brulion-android` plugin).
 | `github_sync_now` | `{ mode, commitMessage? }` (`mode`: `"pull" \| "push" \| "sync"`) | `{ ok, pulledFiles, pushedFiles, headSha, conflicts, message, proposalUrl? }`; runs real `brulion-github::RepoSync` against the active vault, updates last sync metadata, refreshes `AppBackend`, and emits `vault.changed` on `brulion:event` when vault files changed |
 | `github_local_changes` | – | `{ hasPulled, headCommit, changes: [{ path, kind, proposed, diffPreview }] }`; inspects local uncommitted repository changes and diff previews without network calls |
 | `github_commit_changes` | `{ args: { message, paths, propose, proposalTitle, proposalBody } }` | `GitHubSyncResultDto`; commits selected files directly or creates a Pull/Merge Request proposal via `brulion-github::RepoSync` |
-| `github_clone_as_vault` | `{ args: { config, targetDir, vaultName? } }` | `{ ok, vaultPath, pulledFiles, headSha, message }`; clones a remote GitHub/GitLab/Forgejo repository into a new local notebook folder and opens it in `AppBackend` |
+| `github_clone_as_vault` | `{ args: { config, targetDir } }` | `{ ok, vaultPath, pulledFiles, headSha, message }`; clones a remote GitHub/GitLab/Forgejo repository into a new local notebook folder. The dialog opens it with `vault.open`, as any notebook |
 | `caldav_get_config` | – | `{ enabled, serverUrl, username, hasPassword, emailAddresses, calendarUrl, taskListUrl, icsFeedUrls, syncTasksBidirectional, alarmsEnabled, extraAccounts, lastSyncedAt }` (persisted multi-account CalDAV & ICS config; never returns plaintext passwords) |
 | `caldav_save_config` | `{ config: { enabled, serverUrl, username, password?, clearPassword?, emailAddresses?, calendarUrl, taskListUrl, icsFeedUrls, syncTasksBidirectional, alarmsEnabled?, extraAccounts? } }` | Updated `CalDavConfigDto`; validates all CalDAV account and ICS feed URLs, preserves saved passwords unless replaced or `clearPassword: true`, persists to `shell-state.json` (`0600` on Unix), updates local `CalendarStore` settings, and refreshes `VALARM` reminders |
 | `caldav_test_connection` | `{ config? }` | `{ ok, message, calendars: [{ url, displayName, supportsEvents, supportsTasks }] }`; runs CalDAV discovery via `brulion_caldav::client::CalDavClient` over `reqwest` (supports testing primary or an extra account via `accountId`) |
@@ -290,9 +291,13 @@ and the `brulion-android` plugin).
 * `brulion://fs-events` — debounced (~300 ms) raw filesystem batches `{ root, events, rescan? }`.
 * `brulion://quit-requested` — emitted on desktop quit (no payload): flush pending edits, then call
   `quit_app` (forced exit after 3 s grace period).
+* `brulion://notebook-leaving` — emitted before the open notebook is left `{ id }`: a note's window
+  saves what is typed in it, then calls `notebook_window_saved` with the `id`, also when it could not
+  save. The other notebook waits for the answers, at most 3 s (see
+  [Each window has its notebook](#each-window-has-its-notebook)).
 * `brulion://deep-link` — parsed `brulion://` deep-link action `{ rawUrl, kind, path?, page?, title?, folder?, content?, text?, target?, code?, host?, destination?, seq }`. `seq` is the number of a link the shell also keeps for `desktop_take_pending_deep_links` (1, 2, …), so that the page acts once on a link it both hears and takes; 0 for an action that is only emitted (the control socket's `open`, a window handing a page back to the main one).
 * `brulion://tray-action` — system tray menu action `{ action: "sync" }`.
-* `brulion://ipc-ui-request` — a request for the window `{ reqId, method, params }`, answered via `ipc_ui_reply` by the main window's `web/src/shell/ipcDomBridge.ts` — a chunk of its own, loaded with the first request (`web/src/shell/ipcUiRequests.ts`: requests that come while it loads wait and are answered in order; a failed load is answered `failed`, not left to time out; the toasts `state` reports are noted from the start by `ipcToastLog.ts`). `method` is the control protocol's own name: one of `find`, `click`, `longPress`, `doubleClick`, `drag`, `scroll`, `type`, `paste`, `key`, `waitFor`, `inspect`, `setProperty` from a `brulion-cli app ...` client (parameters as docs/CLI.md "Remote control" lists them; a `waitFor` route arrives as a `NavigateTarget`), or one the shell asks for itself — `uiState` (what the window shows, for `state`), `settle` (wait until the page stopped changing, before a screenshot) and `cancel` (`{ reqId }`: that request's client left). Both sides read the list from `web/src/shell/ipcUiMethods.json`'s tests. `screenshot` is not passed on: the shell reads the WebView's own picture (`src-tauri/src/webview_capture.rs`: WebKitGTK's snapshot on Linux).
+* `brulion://ipc-ui-request` — a request for the window `{ reqId, method, params }`, answered via `ipc_ui_reply` by the main window's `web/src/shell/ipcDomBridge.ts` — a chunk of its own, loaded with the first request (`web/src/shell/ipcUiRequests.ts`: requests that come while it loads wait and are answered in order; a failed load is answered `failed`, not left to time out; the toasts `state` reports are noted from the start by `ipcToastLog.ts`). `method` is the control protocol's own name: one of `find`, `click`, `longPress`, `doubleClick`, `drag`, `scroll`, `type`, `paste`, `key`, `waitFor`, `inspect`, `setProperty` from a `brulion-cli app ...` client (parameters as docs/CLI.md "Remote control" lists them; a `waitFor` route arrives as a `NavigateTarget`), or one the shell asks for itself — `uiState` (what the window shows, for `state`), `settle` (wait until the page stopped changing, before a screenshot), `cancel` (`{ reqId }`: that request's client left) and `toggleDocs` (opens the documentation or leaves it, for `command open-docs`; `{ route }`, or `failed` while the open notebook was not left). Both sides read the list from `web/src/shell/ipcUiMethods.json`'s tests. `screenshot` is not passed on: the shell reads the WebView's own picture (`src-tauri/src/webview_capture.rs`: WebKitGTK's snapshot on Linux).
 * `brulion://ipc-action` — remote navigation/command/chat action `{ action, ... }` dispatched from a `brulion-cli app ...` client. An `open` or `navigate` carries `seq`, the number it is kept under for `ipc_take_pending_actions`.
 
   The main window subscribes to `brulion://deep-link`, `brulion://tray-action`,
@@ -340,7 +345,7 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 | `calendar.range` | Date-range items via `brulion-reminders::calendar_items` |
 | `search.query` | Full-text BM25+ / prefix / fuzzy search with Polish diacritic folding over the notes and the text of the notebook's attachments: PDFs page by page (a pure-Rust reader, `brulion-app-shell`'s `pdf_text`), DOCX, PPTX, ODT, EPUB, XLSX, ODS, ODP, RTF, DOC and PPT by part, slide or sheet (`brulion-attachments`), pictures by name. A file found is a result of `kind: "attachment"` with `attachment: { path, format, page?, pageCount? }` (`page` 1-based, absent when only the name matched; `extraMatches` its other pages that match). The query's `in:` filters narrow the kinds (`in:pdf`, `in:documents`, `in:pictures`, `in:attachments`, `in:notes`, `in:pages`, `in:journals`; also `type:`, Polish `w:` / `typ:`); a query with operators, a regular expression or the case-sensitive option finds notes only. The files are read by the queries themselves, about 200 ms each (the shell starts no thread): `attachmentsPending` says how many are left, and the interface asks again until it is gone. What was read is cached by `brulion-app-attachments` in `<device state>/attachments/` (records by content hash, the notebook's manifest) — in memory on a host without a data folder (the browser build), never in the notebook |
 | `tags.list` / `graph.data` | Hierarchical tag index and link graph nodes/edges |
-| `commands.list` / `commands.run` | Localized command palette and execution |
+| `commands.list` / `commands.run` | Localized command palette and execution. No command leaves the open notebook: `open-docs` is `refused`, the window opens the documentation with `vault.openDocs` |
 | `tabs.state` / `tabs.open` / `tabs.close` / `tabs.select` | Workspace tab bar management |
 | `sync.status` / `sync.trigger` | Local sync status and conflict detection |
 | `agents.list` / `agents.send` / `agents.fork` / `agents.rename` / `agents.delete` / `agents.recordTurn` | Persistent `.brulion/chats/` AI threads, tool artifacts, approval responses, and branching lineage |
@@ -497,6 +502,54 @@ Not covered: what was typed since the last blur or Home when the app's process e
 user (a crash, a kill; "When the page's process ends"), and what is no text of a note yet: a tag, link
 or list item in the field of a list before Enter, and a form with a button of its own (a new
 property, a comment).
+
+### Each window has its notebook
+
+One notebook is open at a time, for all windows, and a page's id is a path in its notebook. A window
+that still showed another one would read and write the note of the same name in the open one. The
+shell knows the notebook of each window (`src-tauri/src/notebook_windows.rs`):
+
+| Window | When another notebook is opened |
+|---|---|
+| The main one | opens it itself, also for the command line and the remote control: they show the notebook switcher, and `app command open-docs` is the window's own command (`toggleDocs`) |
+| A note's own | closes with its notebook, or stays with a text that could not be saved |
+| Quick capture, the tray's calendar | start again with it (`app.bootstrap`); what is typed into the capture stays, and is saved there |
+
+* **One guard for every call.** `rpc` refuses a call about the open notebook with `other_vault`,
+  before anything is read or written, when the window is of another one, and when another one was
+  opened while the call waited its turn (the main window's calls too). Which methods are not about the
+  open notebook is a list in `rust/crates/brulion-app-shell/src/notebook_scope.rs`: the app's lock and
+  those that choose a notebook. `tests/notebook_scope.rs` there puts every method of the table on one
+  side, so a new one has to be decided; until then it counts as one about the notebook. The native
+  commands of a note's window are refused the same way, all but `COMMANDS_ABOUT_THE_APP`.
+* **What is typed is saved first.** Before `vault.open`, `vault.create`, `vault.close`, `vault.delete`
+  and `vault.openDocs` the shell emits `brulion://notebook-leaving` and waits for the notes' windows
+  of the open notebook, at most 3 s. They save as when the app goes to the background
+  (`saveOpenFields`): every field stays open, because the notebook may stay too. The main window saves
+  its own before it asks for another notebook (`saveOpenEditors`).
+* **Then a note's window closes**, and the main window says so in a toast. One with a text that could
+  not be saved stays (`useNotebookOfWindow` in `PageWindowShell.tsx`): it names its notebook, offers
+  to copy the text, and takes no more typing: the field gives up the keyboard, and has it back later.
+  It hears nothing of the open notebook but the lock and the theme (`isAboutThisWindow` in
+  `appStore.ts`). A text
+  counts whether a field, a dialog or a message has it (`unsavedTexts`, `isNotSavedToast`). The text
+  of an encrypted note goes with its key: then the window closes, and the main one says that it was
+  lost. Once its notebook is open again the text is saved and the window goes on. A note of the same
+  name in the other notebook opens in a window of its own (`page_window_label`).
+* **A dialog whose text is in no note before its button is pressed** (the table editor, the writing
+  assistant, a note made of a passage) says so with `useDialogText` (`web/src/shell/dialogText.ts`).
+  It is out of the way while that notebook is not open, and is back with its text afterwards.
+* **What the main window could not save** (a block, a title, a property, a table cell, the Source of a
+  page or of a journal day) is handed over in a toast with "Copy" once the other notebook is open, and
+  goes into no note there. The text of an encrypted note is not: it goes with its key, as when the app
+  is locked.
+* **Quick capture** puts all of one entry into one notebook. When another is opened between two of its
+  calls it stops, says so and keeps the text. Several tasks are saved one by one: those saved before
+  that stay in the first notebook.
+
+Not covered: closing a window that keeps such a text, or quitting, does not ask about it first. The
+window says that the text is not saved, and has "Copy". It leaves `brulion://quit-requested` to the
+main window, whose text can still be saved.
 
 ### Encrypted notes lock on time
 
@@ -1329,6 +1382,11 @@ Each file starts the app with a new profile and notebook and stops it at its end
 - `open-field-outside-change.test.mjs` — a page's file rewritten by another program while a table
   cell, a property or the title has the focus: leaving the field writes nothing, a typed cell goes
   to its own row, and one that was changed meanwhile keeps both.
+- `window-notebook.test.mjs` — a note's own window ("Each window has its notebook"), typed into with
+  X11 keys, while the main window opens, makes and deletes a notebook with a note of the same name:
+  the text is in its own file and the window is gone; the same when `command open-docs` opens the
+  documentation; one that could not be saved stays, takes no more keys, and is saved when its notebook
+  is open again; both files are read from the disk (Linux).
 - `typing-is-saved.test.mjs` — what is typed reaches the file when the view is closed with the
   caret still in the block: by a shortcut (Ctrl+,), from outside (the remote control's
   `navigate`, as a tray action does), and for the "Dodaj blok…" row.

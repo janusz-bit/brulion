@@ -1,8 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { translate } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
-import { diagLogEvent, normalizeRpcError } from '@/rpc';
+import { diagLogEvent, normalizeRpcError, RpcCallError } from '@/rpc';
 import { noteIsSecret, secretIsOpen, useAppStore } from '@/store/appStore';
-import { FLUSH_ACTIVE_EDIT_EVENT, type FlushActiveEditDetail } from './draftFlush';
+import {
+  FLUSH_ACTIVE_EDIT_EVENT,
+  NOT_SAVED_TOAST,
+  UNSAVED_TEXT_EVENT,
+  type FlushActiveEditDetail,
+  type UnsavedTextDetail,
+} from './draftFlush';
 
 /** What is typed into an open field, and what the field showed when the typing began. */
 export interface Typed<B> {
@@ -31,6 +38,8 @@ export interface TypedFieldOptions<B> {
    * `null` when the note holds the text already, or it cannot be saved as it is.
    */
   keep: (typed: Typed<B>) => { base: B; saving: Promise<B | void> } | null;
+  /** Whether the note holds the text already, or it says nothing (a page's title left empty). */
+  isInNote: (typed: Typed<B>) => boolean;
 }
 
 export interface TypedField<B> {
@@ -57,25 +66,40 @@ export interface TypedField<B> {
  * without a blur having said so (its row was removed, its view is closed, another page is open), and
  * when the app quits or locks (`flushActiveEdits`). When the app goes to the background it is saved
  * and stays in the field (`saveOpenFields`): what is typed then is made from the text saved.
+ *
+ * It belongs to its notebook too. While another one is open, a note's window keeps it in the field;
+ * in the main window the field is gone, and the text is said, never written into the note of the same
+ * name there.
  */
 export function useTypedField<B>({
   pageId,
   shown,
   handOver,
   keep,
+  isInNote,
 }: TypedFieldOptions<B>): TypedField<B> {
+  const { t } = useI18n();
+  const sayNotSaved = useSayNotSaved();
   const [typed, setTyped] = useState<Typed<B> | null>(null);
   // Read by events and by the clean-up; written only by events, never by a render.
   const typedRef = useRef<Typed<B> | null>(null);
+  // The note it was typed into. (The hook may have another one, or none, by the time it is taken.)
+  const originRef = useRef<{ vaultPath: string; pageId: string | undefined } | null>(null);
   // The save of a text that stayed in its field, until its answer; `isLeft` once that very text was
   // taken out of the field meanwhile.
   const keptRef = useRef<{ text: string; isLeft: boolean; done: Promise<unknown> } | null>(null);
-  const savers = useRef({ handOver, keep });
+  const sayLeftOver = ({ text, secret }: Typed<B>) => {
+    const origin = originRef.current?.pageId;
+    const err = new RpcCallError(t('notebookNotOpen'), 'other_vault');
+    sayNotSaved(err, { field: noteName(origin), text, pageId: origin, secret });
+  };
+  const savers = useRef({ handOver, keep, isInNote, sayLeftOver });
   useLayoutEffect(() => {
-    savers.current = { handOver, keep };
+    savers.current = { handOver, keep, isInNote, sayLeftOver };
   });
 
   const take = useCallback(() => {
+    if (useAppStore.getState().notebookIsAway) return null;
     const taken = typedRef.current;
     const kept = keptRef.current;
     if (kept && taken?.text === kept.text) kept.isLeft = true;
@@ -85,7 +109,12 @@ export function useTypedField<B>({
   }, []);
   const leave = useCallback(() => {
     const taken = take();
-    return taken ? savers.current.handOver(taken) : undefined;
+    if (!taken) return undefined;
+    if (originRef.current?.vaultPath === useAppStore.getState().vaultPath) {
+      return savers.current.handOver(taken);
+    }
+    if (!savers.current.isInNote(taken)) savers.current.sayLeftOver(taken);
+    return undefined;
   }, [take]);
   const keepOpen = useCallback(() => {
     const before = typedRef.current;
@@ -121,8 +150,10 @@ export function useTypedField<B>({
     (text: string, base: B, field: string | null = shown) => {
       if (field === null) return;
       if (typedRef.current && typedRef.current.field !== field) void leave();
+      const state = useAppStore.getState();
+      if (!typedRef.current) originRef.current = { vaultPath: state.vaultPath, pageId };
       const { secret, base: begun } = typedRef.current ?? {
-        secret: pageId !== undefined && noteIsSecret(useAppStore.getState(), pageId),
+        secret: pageId !== undefined && noteIsSecret(state, pageId),
         base,
       };
       typedRef.current = { text, base: begun, field, secret };
@@ -142,14 +173,40 @@ export function useTypedField<B>({
       if (saving) detail?.promises.push(saving);
       if (keptRef.current) detail?.promises.push(keptRef.current.done);
     };
+    const onAskUnsaved = (event: Event) => {
+      const now = typedRef.current;
+      if (!now || (!keptRef.current && savers.current.isInNote(now))) return;
+      (event as CustomEvent<UnsavedTextDetail>).detail.texts.push(now.text);
+    };
     window.addEventListener(FLUSH_ACTIVE_EDIT_EVENT, onFlush);
+    window.addEventListener(UNSAVED_TEXT_EVENT, onAskUnsaved);
     return () => {
       window.removeEventListener(FLUSH_ACTIVE_EDIT_EVENT, onFlush);
+      window.removeEventListener(UNSAVED_TEXT_EVENT, onAskUnsaved);
       void leave();
     };
   }, [keepOpen, leave]);
 
   return { typed, type, take };
+}
+
+/** What the user knows a note by, of its id. */
+function noteName(pageId = ''): string {
+  return pageId.split('/').at(-1)?.replace(/\.[^.]*$/, '') ?? '';
+}
+
+/** "Copy" of a text that is not saved. Says whether it is on the clipboard. */
+export async function copyNotSaved(text: string, toastId: string): Promise<void> {
+  const { language, pushToast } = useAppStore.getState();
+  try {
+    await navigator.clipboard.writeText(text);
+    const message = translate(language, 'blockMenuCopiedToast');
+    pushToast({ id: `${toastId}-copied`, message, tone: 'success' });
+  } catch (reason) {
+    const error = normalizeRpcError(reason).message;
+    const message = translate(language, 'draftCopyFailedToast', { error });
+    pushToast({ id: `${toastId}-copy-failed`, message, tone: 'danger' });
+  }
 }
 
 let notSavedCount = 0;
@@ -161,6 +218,8 @@ export interface NotSaved {
   pageId: string | undefined;
   /** `Typed.secret`; for a change that was not typed, whether the note is encrypted. */
   secret?: boolean;
+  /** The text is all of the note called so: the message names the note instead of quoting it. */
+  note?: string;
 }
 
 /**
@@ -172,33 +231,26 @@ export function useSayNotSaved(): (err: unknown, notSaved: NotSaved) => void {
   const { t } = useI18n();
   const pushToast = useAppStore((s) => s.pushToast);
   const vaultPath = useAppStore((s) => s.vaultPath);
-  return (err, { field, text, pageId, secret = false }) => {
+  return (err, { field, text, pageId, secret = false, note }) => {
     const error = normalizeRpcError(err);
+    const reason = error.code === 'other_vault' ? t('notebookNotOpen') : error.message;
     const state = useAppStore.getState();
     notSavedCount += 1;
     const toast = {
-      id: `draft-not-saved-${notSavedCount}`,
+      id: `${NOT_SAVED_TOAST}${notSavedCount}`,
       tone: error.code === 'conflict' ? ('warning' as const) : ('danger' as const),
       durationMs: 0,
     };
-    const copy = async () => {
-      try {
-        await navigator.clipboard.writeText(text);
-        pushToast({ id: `${toast.id}-copied`, message: t('blockMenuCopiedToast'), tone: 'success' });
-      } catch (reason) {
-        pushToast({
-          id: `${toast.id}-copy-failed`,
-          message: t('draftCopyFailedToast', { error: normalizeRpcError(reason).message }),
-          tone: 'danger',
-        });
-      }
+    const action = {
+      actionLabel: t('blockMenuGroupCopy'),
+      onAction: () => void copyNotSaved(text, toast.id),
     };
-    const action = { actionLabel: t('blockMenuGroupCopy'), onAction: () => void copy() };
     if (secret || (pageId !== undefined && noteIsSecret(state, pageId))) {
       const id = pageId ?? '';
-      const page = id.split('/').at(-1)?.replace(/\.[^.]*$/, '') ?? '';
+      const page = noteName(id);
       const goneMessage = t('draftNotSavedSecretToast', { field, page });
-      if (state.lockStatus.locked || state.vaultPath !== vaultPath) {
+      const isOfAnother = state.vaultPath !== vaultPath || error.code === 'other_vault';
+      if (state.lockStatus.locked || isOfAnother) {
         // The app's lock, or the end of its notebook, drops what holds a secret; this came after it.
         pushToast({ ...toast, message: goneMessage });
         return;
@@ -214,10 +266,11 @@ export function useSayNotSaved(): (err: unknown, notSaved: NotSaved) => void {
     pushToast({
       ...toast,
       ...action,
-      message:
-        error.code === 'conflict'
+      message: note
+        ? t('sourceTextNotSaved', { page: note, error: reason })
+        : error.code === 'conflict'
           ? t('draftNotSavedChangedToast', { field, text })
-          : t('draftNotSavedToast', { field, text, error: error.message }),
+          : t('draftNotSavedToast', { field, text, error: reason }),
     });
   };
 }

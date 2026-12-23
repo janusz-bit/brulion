@@ -56,7 +56,7 @@ import { applyRenderFaultAttribute, RENDER_FAULT_ATTRIBUTE } from './renderFault
 
 /** The control methods the page answers (the same names the Rust side sends). */
 export const IPC_UI_CONTROL_METHODS: readonly string[] = uiMethods.control;
-/** Requests the shell makes of the page for its own answers (`state`, `screenshot`). */
+/** Requests the shell makes of the page for its own answers (`state`, `screenshot`, `command`). */
 export const IPC_UI_INTERNAL_METHODS: readonly string[] = uiMethods.internal;
 
 /** How long the bridge waits, in milliseconds (tests shorten them). */
@@ -1251,6 +1251,18 @@ function uiState(): Json {
   };
 }
 
+// ---- The documentation (`command open-docs`) ----------------------------------------------------
+
+/** Opens it, or leads back from it, as the palette does: answered once the window shows it. */
+async function toggleDocs(): Promise<Json> {
+  const { vaultPath, toggleDocsVault } = useAppStore.getState();
+  await toggleDocsVault();
+  if (useAppStore.getState().vaultPath === vaultPath) {
+    fail('failed', 'The notebook that is open was not left (the window says why)');
+  }
+  return { route: currentRoute() };
+}
+
 // ---- Requests ----------------------------------------------------------------------------------
 
 async function run(req: IpcUiRequestPayload): Promise<unknown> {
@@ -1276,6 +1288,8 @@ async function run(req: IpcUiRequestPayload): Promise<unknown> {
       // The client of that request left: its queued input is dropped, its typing stops.
       cancelled.add(int(params.reqId, -1));
       return { cancelled: true };
+    case 'toggleDocs':
+      return toggleDocs();
     case 'click':
     case 'doubleClick':
     case 'longPress':

@@ -51,7 +51,12 @@ import type {
 } from '@/rpc';
 import { diagLogEvent } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
-import { FLUSH_ACTIVE_EDIT_EVENT, type FlushActiveEditDetail } from './draftFlush';
+import {
+  FLUSH_ACTIVE_EDIT_EVENT,
+  UNSAVED_TEXT_EVENT,
+  type FlushActiveEditDetail,
+  type UnsavedTextDetail,
+} from './draftFlush';
 import { focusIfAllowed } from './focusGuard';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import type { DateChipKind } from './DateChipMenu';
@@ -1081,9 +1086,16 @@ export function BlockItem({
         : saveTyped(keepOpen);
       if (done) detail?.promises.push(done);
     };
+    const nameUnsavedText = (event: Event) => {
+      const typed = splitCompBaseRef.current ?? draftRef.current;
+      if (!isTyped(typed) && keptRef.current?.isSaved !== false) return;
+      (event as CustomEvent<UnsavedTextDetail>).detail.texts.push(typed);
+    };
     window.addEventListener(FLUSH_ACTIVE_EDIT_EVENT, handleFlushOnQuit);
+    window.addEventListener(UNSAVED_TEXT_EVENT, nameUnsavedText);
     return () => {
       window.removeEventListener(FLUSH_ACTIVE_EDIT_EVENT, handleFlushOnQuit);
+      window.removeEventListener(UNSAVED_TEXT_EVENT, nameUnsavedText);
     };
   }, [block.id]);
 

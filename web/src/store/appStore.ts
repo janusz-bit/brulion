@@ -7,7 +7,7 @@ import { createNewPage as createNewPageRpc } from '@/rpc/createNewPage';
 import { createLatestWins, type LatestTicket } from '@/utils/latestWins';
 import { findVaultAttachment } from '@/shell/assetUrls';
 import { sentIsSaved } from '@/shell/androidRetire';
-import { flushActiveEdits, settleWithin } from '@/shell/draftFlush';
+import { flushActiveEdits, saveOpenFields, settleWithin } from '@/shell/draftFlush';
 import {
   allocateDrawingDraftId,
   clearAllSessionDrafts,
@@ -986,7 +986,17 @@ export interface ExtensionQuestionNativeContext {
   onResolved?: (res: ExtCommandResultDto) => void;
 }
 
+/**
+ * What a window does when another notebook is opened (docs/TAURI.md "Each window has its notebook"):
+ * the main one opens it, the quick capture and the tray's calendar start again with it, and a note's
+ * window is of its own notebook only.
+ */
+export type WindowTie = 'leads' | 'follows' | 'stays';
+
 export interface AppState {
+  windowTie: WindowTie;
+  /** A note's window whose notebook is not the open one: the shell answers nothing about it. */
+  notebookIsAway: boolean;
   ready: boolean;
   loading: boolean;
   error: string | null;
@@ -2522,6 +2532,9 @@ function consumeOwnEditorVaultEvent(vaultPath: string, reason: string): boolean 
 }
 
 async function flushActiveEditorBeforeQuit(): Promise<void> {
+  // The first answer ends the app. A window whose notebook is not open has nothing it could save: it
+  // leaves the answer to the main window, which may have.
+  if (useAppStore.getState().notebookIsAway) await new Promise<never>(() => {});
   await settleWithin(flushActiveEdits(), 500);
 }
 
@@ -2538,7 +2551,8 @@ let lastLockActivityAt = 0;
 
 /**
  * Text typed and not saved yet goes into its note first: a replace, its preview and its undo work
- * on the files, and a file saved in between is one they leave alone.
+ * on the files, and a file saved in between is one they leave alone; and no other notebook takes the
+ * text of the one that is left.
  */
 async function saveOpenEditors(): Promise<void> {
   await settleWithin(flushActiveEdits(), 3000);
@@ -3214,6 +3228,54 @@ function shownLockStatus(state: AppState, asked: number, answer: LockStatus): Pa
   };
 }
 
+/** What a note's window hears while its notebook is not open: all else is about the open one. */
+const HEARD_WHILE_AWAY: ReadonlySet<ShellEvent['type']> = new Set(['lock.changed', 'theme.changed']);
+
+/**
+ * Whether the event is about what this window shows. Every window hears of every notebook, and a
+ * page's id is a path in its own (docs/TAURI.md "Each window has its notebook"). Another notebook, or
+ * none, has the quick capture and the tray's calendar start again; a note's window stays as it is
+ * until its own is open again.
+ */
+function isAboutThisWindow(get: () => AppState, set: StoreSetter, event: ShellEvent): boolean {
+  const { windowTie, vaultPath, notebookIsAway } = get();
+  if (windowTie === 'leads') return true;
+  if (event.type !== 'vault.changed') return !notebookIsAway || HEARD_WHILE_AWAY.has(event.type);
+  const { reason } = event;
+  const isOwn = event.vaultPath === vaultPath;
+  // (One made anew in the folder of a deleted one is another one.)
+  const isAnother = reason === 'created' || (reason === 'opened' && !isOwn);
+  if (isAnother || (isOwn && (reason === 'closed' || reason === 'deleted'))) {
+    if (windowTie === 'stays') set({ notebookIsAway: true });
+    else startAgainWith(isAnother ? event.vaultPath : '', get, set);
+    return false;
+  }
+  if (notebookIsAway && isOwn && reason === 'opened') {
+    void goOnInNotebook(get, set);
+    return false;
+  }
+  return isOwn && !notebookIsAway;
+}
+
+/** The notebook at `vaultPath` (`''`: none) is the open one, in a window that follows it. */
+function startAgainWith(vaultPath: string, get: () => AppState, set: StoreSetter): void {
+  set({ ...createVaultScopedResetState(vaultPath), vaultPath, ready: false });
+  // (A start without a notebook would open the default one.)
+  if (vaultPath) void get().bootstrap();
+}
+
+/** The notebook of this note's window is open again: what waited here is saved, the note read. */
+async function goOnInNotebook(get: () => AppState, set: StoreSetter): Promise<void> {
+  set({ notebookIsAway: false });
+  await settleWithin(saveOpenFields(), 3000);
+  try {
+    await get().refreshCoreData();
+  } catch (err) {
+    const reason = normalizeRpcError(err).message;
+    void diagLogEvent('app', 'warning', `a note's window was not read again: ${reason}`);
+  }
+}
+
 /**
  * Asks the shell whether the app is locked, and shows it. A window that opens with the answer
  * catches up with what the lock kept from it — once, whoever unlocked the app and however many
@@ -3234,6 +3296,7 @@ async function readAppLock(get: () => AppState, set: StoreSetter): Promise<void>
     void get().bootstrap();
     return;
   }
+  if (get().notebookIsAway) return;
   // What was typed here and not saved when another window locked the app was refused since.
   flushActiveEdits();
   // The page shows the notebook as it was when the app was locked.
@@ -3999,6 +4062,8 @@ async function refreshLocalizedData(
 }
 
 const INITIAL_DATA_STATE = {
+  windowTie: 'leads' as WindowTie,
+  notebookIsAway: false,
   ready: false,
   loading: false,
   error: null as string | null,
@@ -4391,6 +4456,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
 
       const handleEvent = (event: ShellEvent) => {
+        if (!isAboutThisWindow(get, set, event)) return;
         switch (event.type) {
           case 'theme.changed': {
             const surface = event.dark
@@ -4980,6 +5046,12 @@ export const useAppStore = create<AppState>((set, get) => ({
         await get().bootstrap();
         return;
       }
+      if (failure.code === 'other_vault') {
+        // Another notebook was opened meanwhile. A note's window starts with its own or not at all.
+        if (get().windowTie === 'stays') set({ notebookIsAway: true, loading: false });
+        else await get().bootstrap();
+        return;
+      }
       set({
         ready: false,
         loading: false,
@@ -5237,7 +5309,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         try {
           await executePass();
         } catch (err) {
-          errors.push(err);
+          // (The notebook it was about is not open any more: that is read anew by whoever opened
+          // another one.)
+          if (normalizeRpcError(err).code !== 'other_vault') errors.push(err);
         }
       };
       await pass();
@@ -9311,6 +9385,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return;
     const needsFullHydration = get().settings === null;
+    await saveOpenEditors();
     const status = await client.call('vault.open', { path });
     const dayTicket = calendarPickGuard.begin();
     const prevVaultPath = get().vaultPath;
@@ -9340,6 +9415,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return;
     const needsFullHydration = get().settings === null;
+    await saveOpenEditors();
     const status = await client.call('vault.create', { name, path });
     const dayTicket = calendarPickGuard.begin();
     set({
@@ -9366,6 +9442,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) return null;
     const needsFullHydration = get().settings === null;
     const prevActive = get().vaultPath;
+    if (path === prevActive) await saveOpenEditors();
     const res = await client.call('vault.delete', { path, deleteFiles });
     forgetNotebookSessionDrafts(res.deletedPath);
     const status = res.status;
@@ -9409,6 +9486,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   openDocsVault: async (options) => {
     const { client } = get();
     if (!client) return;
+    await saveOpenEditors();
     const needsFullHydration = get().settings === null;
     const wasInDocs = get().isDocsVault;
     const enteringDocs = !wasInDocs || !options?.toggle;

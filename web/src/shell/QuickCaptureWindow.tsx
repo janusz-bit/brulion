@@ -2,7 +2,7 @@ import { AlertCircle, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Button, Kbd, Modal, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import { isTauriRuntime, type BrulionClient } from '@/rpc';
+import { isTauriRuntime, normalizeRpcError, RpcCallError, type BrulionClient } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { LockScreenOverlay } from './LockScreenOverlay';
 import { useAppLockActivity } from './useAppLockActivity';
@@ -263,6 +263,13 @@ export function QuickCaptureBody({
 
     setSaving(true);
     setSaveError(null);
+    // All of it goes into one notebook: another may be opened between two calls.
+    const { vaultPath } = useAppStore.getState();
+    const checkNotebook = () => {
+      if (useAppStore.getState().vaultPath !== vaultPath) {
+        throw new RpcCallError(t('captureNotebookChanged'), 'other_vault');
+      }
+    };
     try {
       let createdPageId: string | null = null;
       let createdPageTitle: string | null = null;
@@ -276,6 +283,7 @@ export function QuickCaptureBody({
             `journal/${localTodayIso()}`,
           );
           if (embed) body = body ? `${body}\n${embed}` : embed;
+          checkNotebook();
         }
         const captured = await quickCapture(body);
         if (captured && (captured.kind === 'reminder' || captured.kind === 'due')) {
@@ -290,9 +298,11 @@ export function QuickCaptureBody({
           createdPageId = page.id;
           createdPageTitle = page.title;
           let body = trimmed;
+          checkNotebook();
           if (recorded) {
             const embed = await uploadVoiceAttachment(recorded, page.id);
             if (embed) body = body ? `${body}\n\n${embed}` : embed;
+            checkNotebook();
           }
           if (body) {
             await savePageContent(page.id, body, page.title);
@@ -315,6 +325,7 @@ export function QuickCaptureBody({
         for (let i = 0; i < taskLines.length; i++) {
           const line = taskLines[i]!;
           const withVoice = i === 0 && voiceEmbed ? `${line}\n  ${voiceEmbed}` : line;
+          checkNotebook();
           await addTask(withVoice);
         }
       }
@@ -352,7 +363,13 @@ export function QuickCaptureBody({
       });
       finishClose();
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : t('captureSaveError'));
+      setSaveError(
+        normalizeRpcError(err).code === 'other_vault'
+          ? t('captureNotebookChanged')
+          : err instanceof Error
+            ? err.message
+            : t('captureSaveError'),
+      );
     } finally {
       setSaving(false);
     }
@@ -687,6 +704,9 @@ export function QuickCaptureWindow({
   // before the lock screen's own is there.
   const awaitsLockRef = useRef(startsLocked);
   if (isLocked) awaitsLockRef.current = false;
+  // The window starts again with another notebook, and what is typed into it stays.
+  const hasStartedRef = useRef(false);
+  if (ready) hasStartedRef.current = true;
   useAppLockActivity(true);
 
   const given = handedText.trim() ? handedText : initialText;
@@ -701,7 +721,7 @@ export function QuickCaptureWindow({
       data-testid="window-root"
       data-window="quick-capture"
     >
-      {ready ? (
+      {ready || hasStartedRef.current ? (
         <QuickCaptureBody
           host="window"
           initialText={startTextWith(earlyText)}

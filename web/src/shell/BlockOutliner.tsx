@@ -26,6 +26,7 @@ import { BrulionIcon } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
   normalizeRpcError,
+  RpcCallError,
   type EditorBlock,
   type EditorBlockRefDto,
   type EditorCommand,
@@ -40,7 +41,13 @@ import {
 import { useAppStore } from '@/store/appStore';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import { BlockItem, findWikiLinkAtCaret, type BlockCommentCount } from './BlockItem';
-import { FLUSH_ACTIVE_EDIT_EVENT, type FlushActiveEditDetail } from './draftFlush';
+import {
+  FLUSH_ACTIVE_EDIT_EVENT,
+  NOT_SAVED_TOAST,
+  UNSAVED_TEXT_EVENT,
+  type FlushActiveEditDetail,
+  type UnsavedTextDetail,
+} from './draftFlush';
 import {
   isPlainPasteKey,
   MAX_PASTE_HTML_BYTES,
@@ -396,6 +403,11 @@ interface AppendRowBlock extends AppendRowText {
   reads: string;
 }
 
+/** Whether all of the row is in the block it was saved as. */
+function holdsRow(block: AppendRowBlock, { text, indent, isTask }: AppendRowText): boolean {
+  return block.text === text.trim() && block.indent === indent && block.isTask === isTask;
+}
+
 /** Whether the page `to` is the page `from` under a new name. */
 export function wasRenamed(from: string, to: string): boolean {
   const renamed = useAppStore.getState().lastPageRename;
@@ -443,7 +455,21 @@ export function BlockOutliner({
   const calendarToday = useAppStore((s) => s.calendarToday);
   const activeDestination = useAppStore((s) => s.activeDestination);
   const inspectorOpen = useAppStore((s) => s.inspectorOpen);
-  const runStoreEditorCommand = useAppStore((s) => s.runEditorCommand);
+  const vaultPath = useAppStore((s) => s.vaultPath);
+  const runInOpenNotebook = useAppStore((s) => s.runEditorCommand);
+  const tRef = useRef(t);
+  tRef.current = t;
+  // What is left over here once another notebook is open goes into no note of the same name there:
+  // it is refused, as by the shell, and said.
+  const runStoreEditorCommand = useCallback<typeof runInOpenNotebook>(
+    async (commandPageId, command) => {
+      if (useAppStore.getState().vaultPath !== vaultPath) {
+        throw new RpcCallError(tRef.current('notebookNotOpen'), 'other_vault');
+      }
+      return runInOpenNotebook(commandPageId, command);
+    },
+    [runInOpenNotebook, vaultPath],
+  );
   // The commands of this outliner in flight. A block that leaves the page while one runs was
   // taken away by it — a delete, a merge, an undo — and not by another program
   // (`handleDraftOrphaned`).
@@ -467,7 +493,6 @@ export function BlockOutliner({
   const vimMode = useAppStore((s) => s.vimMode);
   const feedVimKey = useAppStore((s) => s.feedVimKey);
   const resetVimMode = useAppStore((s) => s.resetVimMode);
-  const vaultPath = useAppStore((s) => s.vaultPath);
   const openDrawingBoard = useAppStore((s) => s.openDrawingBoard);
   const openPage = useAppStore((s) => s.openPage);
   const navigate = useAppStore((s) => s.navigate);
@@ -491,6 +516,8 @@ export function BlockOutliner({
    */
   const reportCommandError = useCallback(
     (err: unknown) => {
+      // (A note's window without its notebook says it for all that is typed there.)
+      if (useAppStore.getState().notebookIsAway) return;
       pushToast({
         id: `outliner-err-${Date.now()}`,
         message: err instanceof Error ? err.message : String(err),
@@ -518,7 +545,7 @@ export function BlockOutliner({
     (work: Promise<unknown>, generated: string) => {
       void work.catch((err: unknown) => {
         pushToast({
-          id: `outliner-writing-err-${Date.now()}`,
+          id: `${NOT_SAVED_TOAST}writing-${Date.now()}`,
           message: err instanceof Error ? err.message : String(err),
           tone: 'danger',
           durationMs: 0,
@@ -996,8 +1023,6 @@ export function BlockOutliner({
   const sayNotSaved = useSayNotSaved();
   const sayNotSavedRef = useRef(sayNotSaved);
   sayNotSavedRef.current = sayNotSaved;
-  const tRef = useRef(t);
-  tRef.current = t;
   const sayTextNotSaved = useCallback(
     (err: unknown, text: string, inRow = false) =>
       sayNotSavedRef.current(err, {
@@ -1288,8 +1313,6 @@ export function BlockOutliner({
     ): { written: Promise<unknown>; block: Promise<AppendRowBlock | null> } | null => {
       const { saved, saving } = appendRowBlockRef.current;
       const text = row.text.trim();
-      const isIn = (block: AppendRowBlock) =>
-        block.text === text && block.indent === row.indent && block.isTask === row.isTask;
       const change = async (command: EditorCommand) => {
         try {
           return await runEditorCommand(onPageId, command);
@@ -1311,7 +1334,7 @@ export function BlockOutliner({
       let holder = saved;
       const write = async (): Promise<AppendRowBlock | null> => {
         if (saving) holder = await saving;
-        if (holder && isIn(holder)) return holder;
+        if (holder && holdsRow(holder, row)) return holder;
         if (holder && text && holder.indent === row.indent && holder.isTask === row.isTask) {
           // Made from the text as it was typed into the row, which the note may read another way.
           const { blockId, text: baseText } = holder;
@@ -1336,7 +1359,7 @@ export function BlockOutliner({
         return asBlock(res, res?.focus?.blockId);
       };
 
-      const isInNote = saving === null && (saved ? isIn(saved) : !text);
+      const isInNote = saving === null && (saved ? holdsRow(saved, row) : !text);
       const written = isInNote ? null : write();
       const block = written?.catch(() => holder);
       if (!keepOpen) standForNone();
@@ -1459,9 +1482,17 @@ export function BlockOutliner({
       }
       if (saving) detail?.promises.push(saving);
     };
+    const nameUnsavedText = (event: Event) => {
+      const pending = appendPendingRef.current;
+      const { saved, saving } = appendRowBlockRef.current;
+      if (!pending || (saving === null && saved && holdsRow(saved, pending))) return;
+      (event as CustomEvent<UnsavedTextDetail>).detail.texts.push(pending.text);
+    };
     window.addEventListener(FLUSH_ACTIVE_EDIT_EVENT, flushPendingAppend);
+    window.addEventListener(UNSAVED_TEXT_EVENT, nameUnsavedText);
     return () => {
       window.removeEventListener(FLUSH_ACTIVE_EDIT_EVENT, flushPendingAppend);
+      window.removeEventListener(UNSAVED_TEXT_EVENT, nameUnsavedText);
       // A page that only got a new name keeps the row, and what is typed into it.
       if (!wasRenamed(pageId, givenPageIdRef.current)) flushPendingAppend();
     };

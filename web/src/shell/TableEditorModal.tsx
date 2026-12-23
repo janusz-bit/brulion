@@ -4,6 +4,7 @@ import { Button, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { UiLanguage } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { useDialogText } from './dialogText';
 import { clearTableDraft, getTableDraft, setTableDraft } from './sessionDrafts';
 
 export interface TableEditorModalProps {
@@ -27,6 +28,14 @@ const emptyRows = (): string[][] => [
   ['', '', ''],
   ['', '', ''],
 ];
+
+function tableMarkdown(headers: string[], rows: string[][]): string {
+  const cleanCell = (v: string) => v.replace(/\|/g, '\\|').trim();
+  const headLine = `| ${headers.map(cleanCell).join(' | ')} |`;
+  const sepLine = `| ${headers.map(() => '---').join(' | ')} |`;
+  const bodyLines = rows.map((r) => `| ${r.map(cleanCell).join(' | ')} |`);
+  return [headLine, sepLine, ...bodyLines].join('\n');
+}
 
 export function TableEditorModal({ open, page, onInsert, onClose }: TableEditorModalProps) {
   const { t, language } = useI18n();
@@ -54,6 +63,10 @@ export function TableEditorModal({ open, page, onInsert, onClose }: TableEditorM
     const draft = { headers: nextHeaders, rows: nextRows, secret: Boolean(page.encrypted) };
     setTableDraft(vaultPath, page.id, draft);
   };
+
+  const isPutAside = useDialogText(() =>
+    open && getTableDraft(vaultPath, pageId) ? [tableMarkdown(headers, rows)] : [],
+  );
 
   const close = () => {
     if (pageId) clearTableDraft(vaultPath, pageId);
@@ -85,16 +98,12 @@ export function TableEditorModal({ open, page, onInsert, onClose }: TableEditorM
   };
 
   const handleInsert = () => {
-    const cleanCell = (v: string) => v.replace(/\|/g, '\\|').trim();
-    const headLine = `| ${headers.map(cleanCell).join(' | ')} |`;
-    const sepLine = `| ${headers.map(() => '---').join(' | ')} |`;
-    const bodyLines = rows.map((r) => `| ${r.map(cleanCell).join(' | ')} |`);
-    onInsert([headLine, sepLine, ...bodyLines].join('\n'));
+    onInsert(tableMarkdown(headers, rows));
     close();
   };
 
   return (
-    <Modal open={open} onClose={close} ariaLabel={t('tableEditorTitle')}>
+    <Modal open={open && !isPutAside} onClose={close} ariaLabel={t('tableEditorTitle')}>
       <div className="applock-modal obsidian-modal-stack" data-testid="table-editor-modal">
         <div className="applock-modal__header">
           <div className="applock-modal__heading">

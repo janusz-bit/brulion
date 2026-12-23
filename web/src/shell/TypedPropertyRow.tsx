@@ -239,6 +239,7 @@ export function TypedPropertyRow({
         saving: write(next.value, readsAs(base), base.kind),
       };
     },
+    isInNote: ({ text, base }) => readScalar(text, base.kind).value === base.value,
   });
   const draft = typedValue?.text ?? value;
   if (heldKind && !typedValue) setHeldKind(null);
@@ -315,6 +316,7 @@ export function TypedPropertyRow({
       if (!onRenameKey || !newKey || newKey === base.key) return null;
       return { base: { ...base, key: newKey }, saving: rename(base, newKey) };
     },
+    isInNote: ({ text, base }) => !text.trim() || text.trim() === base.key,
   });
 
   useEffect(() => {
@@ -1000,6 +1002,7 @@ export function FrontmatterEditor({
       isInNote(text, base) || problemOf(text)
         ? null
         : { base: replaceFrontmatterYaml(base, text), saving: save(text, base) },
+    isInNote: ({ text, base }) => isInNote(text, base),
   });
   const yamlDraft = typed?.text ?? initialYaml;
   // For the answer of a save: what is typed by then, and whether the editor is still there.

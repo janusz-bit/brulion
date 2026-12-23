@@ -1244,6 +1244,10 @@ impl AppBackend {
                 {
                     let is_docs = status.is_docs_vault == Some(true)
                         || is_docs_vault_path(self.shell.docs_base_dir(), &status.path);
+                    if self.active_vault_path.as_ref() != Some(&status.path) {
+                        // The echoes name paths in the notebook that was left.
+                        self.own_write_echoes.clear();
+                    }
                     self.active_vault_path = Some(status.path.clone());
                     self.native_sync_status = None;
                     if !is_docs {
@@ -6293,6 +6297,35 @@ mod tests {
             },
             "an echo is neither followed nor loaded again"
         );
+    }
+
+    #[test]
+    fn a_write_in_one_notebook_hides_no_change_of_the_note_of_that_name_in_another() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
+        let mut backend = AppBackend::new();
+        let second = json!({ "name": "Drugi", "path": root("Drugi") });
+        backend.dispatch("vault.create", second).unwrap();
+        let first = json!({ "name": "Pierwszy", "path": root("Pierwszy") });
+        backend.dispatch("vault.create", first).unwrap();
+        backend
+            .dispatch("page.create", json!({ "title": "Wspólna" }))
+            .unwrap();
+
+        for (method, name) in [("vault.open", "Drugi"), ("vault.create", "Trzeci")] {
+            let params = json!({ "name": name, "path": root(name) });
+            backend.dispatch(method, params).unwrap();
+            let open = backend.active_vault_path().unwrap().to_owned();
+            let _ = backend.drain_events();
+            std::fs::write(dir.path().join(name).join("Wspólna.md"), "- żółw\n").unwrap();
+            backend.on_watcher_events(&open, &[ev(FsEventType::Create, "Wspólna.md")], false);
+            let is_told = backend.drain_events().iter().any(|event| {
+                matches!(event, ShellEvent::VaultChanged { vault_path, .. } if *vault_path == open)
+            });
+            assert!(is_told, "{method}");
+            let written = json!({ "pageId": "Wspólna.md", "content": "- gęś\n" });
+            backend.dispatch("page.write", written).unwrap();
+        }
     }
 
     #[test]

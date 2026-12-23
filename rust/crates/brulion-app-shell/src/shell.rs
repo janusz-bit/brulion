@@ -6816,23 +6816,12 @@ impl AppShell {
                 message: None,
                 navigate: None,
             }),
-            "open-docs" => {
-                let res = self.open_docs_vault(true, None)?;
-                let target = res
-                    .welcome_page_id
-                    .map(NavigateTarget::page)
-                    .or_else(|| Some(NavigateTarget::destination(DestinationKind::Journal)));
-                if let Some(ref nav) = target {
-                    self.emit(ShellEvent::Navigate {
-                        target: nav.clone(),
-                    });
-                }
-                Ok(CommandRunResult {
-                    ok: true,
-                    message: None,
-                    navigate: target,
-                })
-            }
+            // The documentation is another notebook, and no command leaves the open one: a host
+            // with windows has them save what is typed in it before a `vault` method does.
+            "open-docs" => Err(RpcError::new(
+                "refused",
+                "The documentation is a notebook of its own: open it with vault.openDocs",
+            )),
             _ => Err(RpcError::not_found(format!("Unknown command: {id}"))),
         }
     }
@@ -10836,7 +10825,7 @@ fn clean_root_path(path: &str) -> Result<String, RpcError> {
     Ok(clean)
 }
 
-fn same_root_path(a: &str, b: &str) -> bool {
+pub(crate) fn same_root_path(a: &str, b: &str) -> bool {
     let a = a.trim().trim_end_matches('/');
     let b = b.trim().trim_end_matches('/');
     if cfg!(windows) {

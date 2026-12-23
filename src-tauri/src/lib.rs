@@ -42,6 +42,7 @@ pub mod local_ai;
 #[cfg(target_os = "linux")]
 pub mod media_linux;
 pub mod media_semantic;
+pub mod notebook_windows;
 pub mod paths;
 pub mod platform_desktop;
 pub mod reminders;
@@ -180,6 +181,7 @@ pub fn run() {
         .manage(ipc_runtime.clone())
         .manage(watch::Watchers::default())
         .manage(tray::CloseToTray::default())
+        .manage(notebook_windows::NotebookWindows::default())
         .manage(tray::StartupWindowState::default())
         .manage(diagnostics::DiagnosticsRuntime)
         .manage(platform_desktop::DesktopRuntime::default())
@@ -193,10 +195,12 @@ pub fn run() {
         .manage(speech::SpeechDictationRuntime::default())
         // Every IPC command waits for `.setup(...)` (`startup::gated_handler`): the notebook is
         // opened on a background thread while the WebView loads. External Code preview windows
-        // (`code-preview-*`) are unconditionally rejected before reaching any command handler.
-        .invoke_handler(preview_isolated_handler(startup::gated_handler(
+        // (`code-preview-*`) are unconditionally rejected before reaching any command handler, and
+        // so is a note's window that asks something about another notebook than its own.
+        .invoke_handler(window_guarded_handler(startup::gated_handler(
             tauri::generate_handler![
                 commands::rpc,
+                notebook_windows::notebook_window_saved,
                 commands::backup_reveal_file,
                 shell::default_vault_dir,
                 shell::allow_vault_assets,
@@ -675,6 +679,19 @@ fn cleanup_on_exit<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     index_cache::on_exit(app);
 }
 
+/// What a window may call, before any command runs: an external preview nothing
+/// ([`preview_isolated_handler`]), a note's window whose notebook is not the open one only what is
+/// about the app ([`notebook_windows::notebook_bound_handler`]).
+fn window_guarded_handler<R, F>(
+    handler: F,
+) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static
+where
+    R: tauri::Runtime,
+    F: Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
+{
+    preview_isolated_handler(notebook_windows::notebook_bound_handler(handler))
+}
+
 /// Defense-in-depth invoke guard: rejects every Brulion IPC app command originating from a
 /// Code Mode external preview window (`code-preview-*`). Together with `capabilities/*.json`
 /// (which never grant `code-preview-*` or `remote` origins any permissions), this guarantees
@@ -754,6 +771,8 @@ fn manage_runtime_state<R: tauri::Runtime>(
         close_to_tray.set_enabled(backend.close_to_tray());
     }
     let initial_vault = backend.active_vault_path().map(str::to_owned);
+    app.state::<notebook_windows::NotebookWindows>()
+        .started_with(initial_vault.as_deref());
     let caldav_state_dir = integrations::caldav_state_dir(app, &backend);
     let windows = app.clone();
     backend.set_tell_windows(Box::new(move |event| {
@@ -976,6 +995,13 @@ mod startup_order_tests {
 
     use super::*;
 
+    /// An app with the state `run` manages before the setup, as far as the setup reads it.
+    fn app_before_setup() -> tauri::App<tauri::test::MockRuntime> {
+        let app = tauri::test::mock_app();
+        app.manage(notebook_windows::NotebookWindows::default());
+        app
+    }
+
     fn setup_runtimes() -> SetupRuntimes {
         let shell_state = paths::StartupShellState::load(None);
         SetupRuntimes {
@@ -1034,7 +1060,7 @@ mod startup_order_tests {
     /// their own. The `startup: setup:` line keeps the phase names the desktop E2E test reads.
     #[test]
     fn queued_commands_run_once_state_is_managed_and_before_the_deferred_services() {
-        let app = tauri::test::mock_app();
+        let app = app_before_setup();
         let handle = app.handle().clone();
         let gate = startup::StartupGate::new();
         let guard = gate.begin_setup();
@@ -1162,7 +1188,7 @@ mod startup_order_tests {
         // A value of this test alone: the process's log redaction masks it while it lives, in the
         // lines of the tests running beside this one too.
         const SECRET: &str = "Zażółć gęślą jaźń — sekret na wyjście";
-        let app = tauri::test::mock_app();
+        let app = app_before_setup();
         let handle = app.handle().clone();
         let tmp = tempfile::tempdir().expect("tempdir");
         let base = tmp.path().join("secret-drops");
@@ -1232,7 +1258,7 @@ mod startup_order_tests {
         {
             return;
         }
-        let app = tauri::test::mock_app();
+        let app = app_before_setup();
         let handle = app.handle().clone();
         let docs = tempfile::tempdir().expect("tempdir");
         let backend = AppBackend::with_paths(None, None, Some(docs.path().join("docs")));
@@ -2614,6 +2640,16 @@ mod config_tests {
             crate::rpc::RPC_METHODS.len(),
         ) {
             panic!("{err}");
+        }
+    }
+
+    /// A name that is no command (any more) would only look like a decision.
+    #[test]
+    fn the_commands_of_a_window_without_its_notebook_are_registered() {
+        let registered = extract_registered_commands(include_str!("lib.rs"))
+            .expect("extract registered Tauri commands from src-tauri/src/lib.rs");
+        for command in crate::notebook_windows::COMMANDS_ABOUT_THE_APP {
+            assert!(registered.iter().any(|r| r == command), "{command}");
         }
     }
 

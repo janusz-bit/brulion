@@ -695,9 +695,16 @@ pub fn request_quit<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// Closing the main window: hide it to the tray, or quit (with the flush handshake).
+/// Closing the main window: hide it to the tray, or quit (with the flush handshake). A window that
+/// is gone belongs to no notebook.
 #[cfg(desktop)]
 pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &tauri::WindowEvent) {
+    if matches!(event, tauri::WindowEvent::Destroyed) {
+        window
+            .state::<crate::notebook_windows::NotebookWindows>()
+            .forget(window.label());
+        return;
+    }
     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
         if window.label() != MAIN_WINDOW {
             return;

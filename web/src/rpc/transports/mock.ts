@@ -6402,6 +6402,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             await call('sync.trigger', {});
             return reply<'commands.run'>({ ok: true });
           }
+          case 'open-docs':
+            throw new RpcCallError(
+              'The documentation is a notebook of its own: open it with vault.openDocs',
+              'refused',
+            );
           default:
             return reply<'commands.run'>({ ok: true });
         }

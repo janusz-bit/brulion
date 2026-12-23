@@ -4,7 +4,7 @@ import {
   invoke as tauriInvoke,
   type PluginListener,
 } from '@tauri-apps/api/core';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { emitTo, listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type {
   AgentDrawingPreview,
   AgentProposedChange,
@@ -18,10 +18,12 @@ import type {
   PlatformKind,
   ReminderSoundConfig,
   ReminderSoundMode,
+  ShellEvent,
+  ToastTone,
   WidgetDoneItem,
 } from './protocol';
 import { loadBrowserParity } from './browserClient';
-import { isTauriRuntime } from './transports/tauri';
+import { isTauriRuntime, TAURI_EVENT_CHANNEL } from './transports/tauri';
 import { isWasmRuntime } from './transports/wasm';
 import {
   getWebNotificationPermission,
@@ -30,6 +32,7 @@ import {
 
 export const CLOSE_TO_TRAY_STORAGE_KEY = 'brulion.closeToTray';
 export const QUIT_REQUESTED_EVENT = 'brulion://quit-requested';
+export const NOTEBOOK_LEAVING_EVENT = 'brulion://notebook-leaving';
 export const ANDROID_PLUGIN_NAME = 'brulion-android';
 
 let androidPageRetired = false;
@@ -509,7 +512,6 @@ export interface GitHubCommitPayload {
 export interface GitHubClonePayload {
   config: SaveGitHubConfigPayload;
   targetDir: string;
-  vaultName?: string;
 }
 
 export interface GitHubCloneResult {
@@ -1624,6 +1626,49 @@ export function subscribeQuitRequested(onFlush: () => Promise<void> | void): () 
     unlisten = null;
     safeUnlisten(current);
   };
+}
+
+/**
+ * A note's window: before its notebook is left, `save` saves what is typed there, and the shell,
+ * which waits a moment for it, hears that it is done — also when it could not be saved.
+ */
+export function subscribeNotebookLeaving(save: () => Promise<void>): () => void {
+  if (!isTauriRuntime()) return () => {};
+  let isDisposed = false;
+  let unlisten: UnlistenFn | null = null;
+  const logFailure = (err: unknown) => {
+    const reason = err instanceof Error ? err.message : String(err);
+    void diagLogEvent('app', 'warning', `a note's window and the notebook left: ${reason}`);
+  };
+  const answer = async (id: number) => {
+    try {
+      await save();
+    } finally {
+      await invoke<void>('notebook_window_saved', { id });
+    }
+  };
+  listen<{ id: number }>(NOTEBOOK_LEAVING_EVENT, ({ payload }) => {
+    if (!isDisposed) answer(payload.id).catch(logFailure);
+  }).then((stop) => {
+    if (isDisposed) safeUnlisten(stop);
+    else unlisten = stop;
+  }, logFailure);
+  return () => {
+    isDisposed = true;
+    safeUnlisten(unlisten);
+    unlisten = null;
+  };
+}
+
+/** Shows a message in the main window, from one that is about to close. */
+export async function toastInMainWindow(
+  id: string,
+  message: string,
+  tone: ToastTone = 'neutral',
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  const event: ShellEvent = { type: 'toast', tone, id, message };
+  await emitTo('main', TAURI_EVENT_CHANNEL, event);
 }
 
 async function checkAndroidPermissionCommand(command: string): Promise<boolean> {
@@ -2961,7 +3006,8 @@ export async function githubCommitChanges(
 }
 
 /**
- * Clones a GitHub/GitLab/Forgejo repository into a local folder and opens it as a Brulion notebook (`github_clone_as_vault`).
+ * Clones a GitHub/GitLab/Forgejo repository into a local folder (`github_clone_as_vault`). The caller
+ * opens it as a notebook, with the store's `openVault`.
  */
 export async function githubCloneAsVault(payload: GitHubClonePayload): Promise<GitHubCloneResult> {
   if (!isTauriRuntime()) {

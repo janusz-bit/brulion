@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use crate::diagnostics::{is_detailed_verbosity, set_detailed_verbosity};
+use crate::notebook_windows::NotebookWindows;
 use crate::paths::{
     DEFAULT_GLOBAL_CAPTURE_SHORTCUT, TrayClickAction, load_desktop_config, save_desktop_config,
     vault_state_path,
@@ -48,6 +49,9 @@ pub const QUICK_CAPTURE_WINDOW: &str = "quick-capture";
 /// Label of the System Tray Calendar & Tasks popup OS window.
 #[cfg_attr(mobile, allow(dead_code))]
 pub const TRAY_CALENDAR_WINDOW: &str = "tray-calendar";
+
+/// Label prefix of the windows that show one note each (`page-<hash>`).
+pub const PAGE_WINDOW_PREFIX: &str = "page-";
 
 /// Label prefix for dedicated in-app Code Mode script preview windows (`code-preview-<hash>`).
 ///
@@ -937,13 +941,16 @@ fn url_encode_query_value(raw: &str) -> String {
     out
 }
 
-fn page_window_label(page_id: &str) -> String {
+/// The label of a note's window. The notebook counts too: the window of a note with a text that
+/// could not be saved stays when another notebook opens, which may have a note of the same name.
+fn page_window_label(notebook: Option<&str>, page_id: &str) -> String {
     let mut hash: u64 = 0xcbf29ce484222325;
-    for b in page_id.bytes() {
+    let notebook = notebook.unwrap_or_default().trim_end_matches('/');
+    for b in notebook.bytes().chain([0]).chain(page_id.bytes()) {
         hash ^= u64::from(b);
         hash = hash.wrapping_mul(0x100000001b3);
     }
-    format!("page-{hash:012x}")
+    format!("{PAGE_WINDOW_PREFIX}{hash:012x}")
 }
 
 /// Returns `true` when `label` belongs to an external Code Mode preview window.
@@ -1460,7 +1467,8 @@ pub fn desktop_open_page_window<R: Runtime>(
     if trimmed_id.is_empty() {
         return Err("Page ID is required.".to_owned());
     }
-    let label = page_window_label(trimmed_id);
+    let notebook = app.state::<NotebookWindows>().open_notebook();
+    let label = page_window_label(notebook.as_deref(), trimmed_id);
     #[cfg(desktop)]
     {
         if let Some(existing) = app.get_webview_window(&label) {
@@ -1492,9 +1500,13 @@ pub fn desktop_open_page_window<R: Runtime>(
         .background_color(crate::tray::current_window_background_color(&app))
         .disable_drag_drop_handler()
         .general_autofill_enabled(false);
-        let win = builder
-            .build()
-            .map_err(|e| format!("cannot open note window: {e}"))?;
+        // Before it can ask for anything.
+        let windows = app.state::<NotebookWindows>();
+        windows.bind(&label, notebook.as_deref());
+        let win = builder.build().map_err(|e| {
+            windows.forget(&label);
+            format!("cannot open note window: {e}")
+        })?;
         crate::webview_privacy::harden(&win);
         let _ = win.set_focus();
         Ok(label)
@@ -2259,12 +2271,16 @@ mod tests {
 
     #[test]
     fn page_window_label_is_deterministic_and_valid() {
-        let a = page_window_label("Projects/Roadmap.md");
-        let b = page_window_label("Projects/Roadmap.md");
-        let c = page_window_label("Other.md");
+        let notebook = Some("/dom/Żółty notatnik");
+        let a = page_window_label(notebook, "Projects/Roadmap.md");
+        let b = page_window_label(Some("/dom/Żółty notatnik/"), "Projects/Roadmap.md");
+        let c = page_window_label(notebook, "Other.md");
         assert_eq!(a, b);
         assert_ne!(a, c);
         assert!(a.starts_with("page-"));
+        // The note of the same name in another notebook has a window of its own.
+        let elsewhere = page_window_label(Some("/dom/Drugi"), "Projects/Roadmap.md");
+        assert_ne!(a, elsewhere);
     }
 
     #[test]

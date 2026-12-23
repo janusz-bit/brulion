@@ -44,6 +44,7 @@ import { useI18n } from '@/i18n/useI18n';
 import { normalizeRpcError, type BaseFileSummaryDto, type BaseRowDto, type RichBaseBlock } from '@/rpc';
 import { createNewPage } from '@/rpc/createNewPage';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
+import { FLUSH_ACTIVE_EDIT_EVENT, type FlushActiveEditDetail } from '@/shell/draftFlush';
 import { useTypedField, type Typed } from '@/shell/typedField';
 import { useAppStore } from '@/store/appStore';
 import { findDropTargetAtPoint, usePointerDrag } from '@/utils/pointerDnd';
@@ -460,6 +461,7 @@ export function BaseBlockRenderer({
   const undoStackRef = useRef<CellEdit[][]>([]);
   const redoStackRef = useRef<CellEdit[][]>([]);
   const gridQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const gridStepsLeftRef = useRef(0);
   const cellSaversRef = useRef({ onCellSave, onCellsSave });
   useEffect(() => {
     cellSaversRef.current = { onCellSave, onCellsSave };
@@ -913,9 +915,25 @@ export function BaseBlockRenderer({
 
   /** Saves run one after another, so that an undo pressed during a save waits for it. */
   const enqueueGridStep = (step: () => Promise<void>): Promise<void> => {
-    gridQueueRef.current = gridQueueRef.current.then(step).catch(() => {});
+    gridStepsLeftRef.current += 1;
+    gridQueueRef.current = gridQueueRef.current
+      .then(step)
+      .catch(() => {})
+      .finally(() => {
+        gridStepsLeftRef.current -= 1;
+      });
     return gridQueueRef.current;
   };
+  // Whoever has the open cell saved waits for the steps before it too: another notebook that is
+  // opened then takes none of them.
+  useEffect(() => {
+    const onFlush = (event: Event) => {
+      if (gridStepsLeftRef.current === 0) return;
+      (event as CustomEvent<FlushActiveEditDetail>).detail.promises.push(gridQueueRef.current);
+    };
+    window.addEventListener(FLUSH_ACTIVE_EDIT_EVENT, onFlush);
+    return () => window.removeEventListener(FLUSH_ACTIVE_EDIT_EVENT, onFlush);
+  }, []);
 
   /** Gives the focus back to the cursor's cell when a redraw of the rows dropped it. */
   const restoreGridFocus = () => {
@@ -1042,6 +1060,7 @@ export function BaseBlockRenderer({
         }),
       };
     },
+    isInNote: ({ text, base }) => text === base.before,
   });
   if (held && !typedCell) setHeld(null);
   const typeInCell = (text: string, { rowPath, property, valueType, original }: EditingCell) => {

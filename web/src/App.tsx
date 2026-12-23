@@ -9,7 +9,14 @@ import { PageWindowShell } from '@/shell/PageWindowShell';
 import { QuickCaptureWindow } from '@/shell/QuickCaptureWindow';
 import { TrayCalendarWindow } from '@/shell/TrayCalendarPopup';
 import { WasmPersistenceGate } from '@/shell/WasmPersistenceGate';
-import { useAppStore } from '@/store/appStore';
+import { useAppStore, type WindowTie } from '@/store/appStore';
+
+/** By the `window` parameter of its address; the main window has none. */
+const WINDOW_TIES: Readonly<Record<string, WindowTie>> = {
+  page: 'stays',
+  'quick-capture': 'follows',
+  'tray-calendar': 'follows',
+};
 
 export interface AppProps {
   client?: BrulionClient;
@@ -35,10 +42,6 @@ export function App({
     () => settled && isLanguageLoaded(language),
   );
   useDictionariesRevision();
-
-  useEffect(() => {
-    void bootstrap(client);
-  }, [bootstrap, client]);
 
   // Once the notebook's language is known, its dictionary is loaded before the app is shown
   // (the boot preloaded the language of the last run, so usually it is there already).
@@ -71,6 +74,12 @@ export function App({
         : (params.get('text') ?? '');
     return { kind, pageId, text, locked: params.get('locked') === '1' };
   }, [windowKindOverride, windowPageIdOverride, windowInitialTextOverride]);
+
+  const { kind } = windowParams;
+  useEffect(() => {
+    useAppStore.setState({ windowTie: WINDOW_TIES[kind ?? ''] ?? 'leads' });
+    void bootstrap(client);
+  }, [bootstrap, client, kind]);
 
   // Nothing translated may show before a dictionary is loaded, nor the app before its initial
   // notebook language is ready. Once shown, switching languages loads the new dictionary in place

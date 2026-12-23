@@ -49,6 +49,7 @@ mod index_cache;
 pub mod io_bridge;
 mod lifecycle;
 mod methods;
+mod notebook_scope;
 mod obsidian_features;
 mod page_append;
 pub mod paper_pdf;
@@ -88,6 +89,7 @@ pub use external_changes::{
 pub use gym_catalog::search_gym_exercises;
 pub use gym_media::picture_urls as gym_picture_urls;
 pub use index_cache::{INDEX_CACHE_FILE, IndexCacheConfig, IndexCacheStep, index_cache_path};
+pub use notebook_scope::{is_about_open_notebook, is_same_notebook};
 pub use paper_pdf::{PaperPdfOptions, PaperPdfRenderer, render_paper_document_to_pdf};
 pub use protocol::*;
 pub use shell::{AppShell, ShellConfig};

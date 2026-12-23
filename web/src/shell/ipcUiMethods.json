@@ -13,5 +13,5 @@
     "inspect",
     "setProperty"
   ],
-  "internal": ["uiState", "settle", "cancel"]
+  "internal": ["uiState", "settle", "cancel", "toggleDocs"]
 }
