@@ -136,6 +136,8 @@ Gdy rysunek zmieni się na dwóch urządzeniach, zanim się zsynchronizowały, *
 
 Gdy **Syncthing** zostawi kopię konfliktową rysunku (`Rysunek.sync-conflict-….svg`) — albo Nextcloud nie umiał scalić rysunku sam, na przykład z ramką z excalidraw.com — w **Centrum synchronizacji → Konflikty** zobaczysz obie wersje i wynik scalenia, z liczbą elementów w każdej. **Scal rysunki** łączy linie i kształty z obu wersji: twoja wersja zostaje taka, jaka była, a dochodzi to, co jest tylko w kopii. Linie starte tylko na jednym urządzeniu wrócą — zetrzyj je jeszcze raz. Poprzednia wersja rysunku zostaje w historii wersji (także bardzo duża, z wklejonymi zdjęciami), a kopia trafia do kosza, więc wszystko da się cofnąć. Rysunek, którego Brulion nie scali (z ramką albo osadzoną stroną), zachowasz w jednej z wersji: **Zachowaj moją** albo **Zachowaj kopię**.
 
+Pliku rysunku, którego nie da się odczytać — uszkodzonego, urwanego przez przerwaną synchronizację, większego niż 16 MB albo obrazu SVG bez rysunku w środku — Brulion nigdy nie zastępuje. Podaje jego nazwę i powód, a to, co wtedy narysujesz, zapisuje jako nowy rysunek. Import pliku Excalidraw też niczego nie zastępuje: gdy nazwa jest zajęta, nowy rysunek dostaje numer, np. „plan 2.svg”.
+
 ## Rysunki i inne programy
 Plik rysunku to obraz SVG z ukrytą w środku sceną Excalidraw:
 - **Obsidian**, **Logseq**, przeglądarki i menedżery plików pokazują go jako zwykły obraz;

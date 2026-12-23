@@ -370,7 +370,7 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 | `vim.feed` / `vim.reset` | Stateful modal Vim keystroke engine (Normal / Insert / Replace / Visual / Command-line) backed by `brulion-vim::Engine` |
 | `comments.list` / `comments.add` / `comments.resolve` / `comments.delete` | Threaded per-note comments persisted in `.brulion/comments/` via `brulion-comments::CommentStore`. A comment is on the page or on one of its blocks: `comments.add` takes an optional `blockId` (the block's `^id`, with or without the caret; anything that is no block id is refused), every `CommentItemDto` of a block's comment carries `blockId` (left out for the page's). `comments.add` writes the comment's file **once**, with its `block` and its `quote` (`CommentStore::add_with_extra`), so the notebook's history and a sync running meanwhile never hold a half-written comment |
 | `themes.list` / `themes.apply` | Custom `theme::` / `#theme` vault theme page discovery and live allowlisted `--brulion-*` CSS token override application via `brulion-extensions::themepage` |
-| `drawing.list` / `drawing.read` / `drawing.save` / `drawing.importExcalidraw` | Persistent interactive SVG drawings saved under `assets/` with lossless Excalidraw scene metadata and Obsidian `*.excalidraw.md` import via `brulion-drawing` |
+| `drawing.list` / `drawing.read` / `drawing.save` / `drawing.importExcalidraw` | Persistent interactive SVG drawings saved under `assets/` with lossless Excalidraw scene metadata and Obsidian `*.excalidraw.md` import via `brulion-drawing`. A file that is there and cannot be read as a drawing is never written over: `drawing.save` answers `drawing_unreadable`. `drawing.importExcalidraw` replaces no file at all: a taken name gets a number (`plan 2.svg`), with `targetName` too, and the answer's `path` says where the drawing went. `drawing.read` says why with its code: `not_found`, `drawing_damaged`, `drawing_too_large` (over 16 MiB), `not_a_drawing` (a picture or note without a scene) or `io_error` |
 
 ### Days without a note
 
@@ -1160,6 +1160,11 @@ Each file starts the app with a new profile and notebook and stops it at its end
 - `spell-dictionaries.test.mjs` — copies the built app and its bundled `dictionaries/` folder into a
   path with Polish diacritics, runs with `BRULION_SPELL_BUNDLED_ONLY=1`, and checks that the bundled
   `en_US`, `pl_PL`, and `de_DE` dictionaries underline misspellings and leave valid words unmarked.
+- `extension-menu-items.test.mjs` — the built-in extensions have the two menu items that do
+  something and no other; "Check in habit" in a page's menu asks about the notebook's own habits
+  and the one chosen is ticked in today's journal file; with the Gym taken off the sidebar, "Log
+  workout set" there asks for one of the notebook's exercises and the set; a weight typed with a
+  decimal comma is in today's workout as it was typed, repetitions out of bounds keep the form open.
 - `code-preview.test.mjs` — exercises `code_open_preview_window` in Code mode (dedicated IPC-isolated
   desktop preview window, origin-scoped reuse, URL validation).
 - `block-comments.test.mjs` — a comment file that names a block (`block: k3f9ab`, as another

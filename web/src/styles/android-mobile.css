@@ -2913,11 +2913,6 @@ input[type='search']::-webkit-search-decoration {
 
 :root[data-mobile-shell='true'] .m10a-modal--stage .drawing-board--m10a {
   gap: var(--brulion-space-2);
-  overflow-y: auto;
-}
-
-:root[data-mobile-shell='true'] .m10a-modal--stage .drawing-board--m10a .ink-workspace {
-  min-height: 200px;
 }
 
 :root[data-mobile-shell='true'] .drawing-board__footer {

@@ -136,6 +136,8 @@ When a drawing changes on two devices before they have synced, **Nextcloud merge
 
 When **Syncthing** leaves a conflict copy of a drawing (`Drawing.sync-conflict-….svg`) — or Nextcloud couldn't merge a drawing by itself, for example one with a frame from excalidraw.com — in **Sync center → Conflicts** you see both versions and the merged result, with the number of elements in each. **Merge drawings** combines the lines and shapes of both versions: your version stays as it was, and what is only in the copy is added. Lines erased on just one device come back — erase them again. The previous version of the drawing stays in the version history (even a very large one, with pasted photos), and the copy goes to the trash, so everything can be undone. A drawing Brulion doesn't merge (with a frame or an embedded page) you keep in one of its versions: **Keep mine** or **Keep the copy**.
 
+A drawing file that can't be read — damaged, cut off by an interrupted sync, larger than 16 MB, or an SVG picture without a drawing inside — is never replaced. Brulion names it and says why it can't be opened, and what you draw then is saved as a new drawing. Importing an Excalidraw file replaces nothing either: when the name is taken, the new drawing gets a number, e.g. “plan 2.svg”.
+
 ## Drawings and other apps
 A drawing file is an SVG picture with an Excalidraw scene hidden inside:
 - **Obsidian**, **Logseq**, web browsers and file managers show it as an ordinary picture;

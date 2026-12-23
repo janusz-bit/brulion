@@ -1769,6 +1769,12 @@ export interface ExtensionCommandRef {
 }
 
 export interface ExtensionContributionDto {
+  /**
+   * What it does: `"command"` runs the extension's command `target`, `"view"` opens its view,
+   * `"page"` a page, `"run"` a command of the palette, `"insert"` writes Markdown; `"app"` is
+   * asked and written by the shell itself (`extensions.activateContribution`), on every
+   * platform. None: it only shows its label.
+   */
   actionKind?: string;
   extension: string;
   extensionTitle: string;

@@ -19,30 +19,38 @@ function scrollParent(el: Element): HTMLElement | null {
  * the list scrolls by as little as it takes to bring the row above the card (never past the row's
  * own top). Returns the distance scrolled for a docked card.
  *
+ * The docked card cannot rise above the list's own top. Where the list starts low (the filters are
+ * open above it), the card would run past the window's lower edge: the list is scrolled first by what
+ * the card lacks, within the same limit.
+ *
  * A card beside the list starts under the view's header, so in a low window its lower part is past
  * the window's edge (or under the phone's pill) until the list is scrolled: it is brought into view
  * by as little as that takes. In a window high enough, nothing moves.
  */
 export function keepRowAboveCard(row: Element, card: Element): number {
-  if (window.getComputedStyle(card).top !== 'auto') {
+  const cardStyle = window.getComputedStyle(card);
+  if (cardStyle.top !== 'auto') {
     // (The phone's sheet keeps the pill's room with `scroll-padding-bottom`, android-mobile.css.)
     card.scrollIntoView?.({ block: 'nearest' });
     return 0;
   }
   const parent = scrollParent(row);
   if (!parent) return 0;
+  const viewport = parent.getBoundingClientRect();
+  const before = parent.scrollTop;
+  // Never so far that the row's own top leaves the window.
+  const scrollBy = (wanted: number) => {
+    const room = row.getBoundingClientRect().top - viewport.top - GAP;
+    const delta = Math.min(wanted, room);
+    if (delta > 0) parent.scrollTop += delta;
+  };
+  if (row.getBoundingClientRect().height === 0 || card.getBoundingClientRect().height === 0) return 0;
+  // The room the card keeps under itself: the gap, and on a phone the pill.
+  const below = Number.parseFloat(cardStyle.bottom) || 0;
+  scrollBy(card.getBoundingClientRect().bottom + below - viewport.bottom);
+  // Only a row that the card covers (its bottom below the card's top) moves.
   const rowBox = row.getBoundingClientRect();
   const cardBox = card.getBoundingClientRect();
-  const viewport = parent.getBoundingClientRect();
-  if (rowBox.height === 0 || cardBox.height === 0) return 0;
-  // Only a row that the card covers (its bottom below the card's top) moves.
-  const hidden = rowBox.bottom + GAP - cardBox.top;
-  if (hidden <= 0 || rowBox.top >= cardBox.bottom) return 0;
-  // Never so far that the row's own top leaves the window.
-  const room = Math.max(0, rowBox.top - viewport.top - GAP);
-  const delta = Math.min(hidden, room);
-  if (delta <= 0) return 0;
-  const before = parent.scrollTop;
-  parent.scrollTop = before + delta;
+  if (rowBox.top < cardBox.bottom) scrollBy(rowBox.bottom + GAP - cardBox.top);
   return parent.scrollTop - before;
 }
