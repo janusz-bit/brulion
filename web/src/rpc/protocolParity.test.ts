@@ -945,6 +945,7 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
     validate: (res) => {
       expect(res.path).toBe('assets/szkic-nocny2.svg');
       expect(Array.isArray(res.elements)).toBe(true);
+      expect(res.hash).not.toBe('');
     },
   },
   'drawing.save': {
@@ -970,6 +971,7 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
     validate: (res) => {
       expect(res.path.startsWith('assets/')).toBe(true);
       expect(res.elementCount).toBe(1);
+      expect(res.hash).not.toBe('');
     },
   },
   'drawing.importExcalidraw': {

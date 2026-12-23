@@ -126,11 +126,9 @@ Brulion copies in the same format as Excalidraw, so it works both ways: elements
 - With the **mouse** you draw holding the left button. You move the paper with the middle or right button, with the wheel or holding the space bar, and zoom with `Ctrl` and the wheel or a touchpad gesture.
 
 ## Saving and sync
-You don't need to save anything: Brulion saves the drawing a moment after every line, and also when you leave the drawing or the app. The note shows the new look right away.
+**Save SVG** saves the drawing, and the note shows its new look. When you close a drawing you have not saved, Brulion asks before it discards your changes.
 
-When the same drawing changes on another device (Syncthing, Nextcloud) while you are drawing it, Brulion merges both versions: what was added here and there stays, what was moved or changed here wins, and what was erased disappears. The line you are drawing right now stays too.
-
-If someone on another device adds a frame or an embedded web page to the drawing in excalidraw.com, Brulion shows that version as it is, and saves what was drawn here and not yet saved next to it in a new file “… (this device).svg” (or `.excalidraw`, `.excalidraw.md` — in the drawing's format).
+When the same drawing changes on another device (Syncthing, Nextcloud) or in another app while you have it open, Brulion does not replace the changed file. It tells you when you save, and your drawing stays open: type another name for it and save again. You then have both drawings. It does not replace another drawing either when you type its name.
 
 When a drawing changes on two devices before they have synced, **Nextcloud merges it by itself**: what was added on both stays, and what was erased disappears. A drawing is never joined line by line, so it can't be broken that way.
 

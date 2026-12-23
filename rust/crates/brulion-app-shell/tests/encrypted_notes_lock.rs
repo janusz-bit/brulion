@@ -785,6 +785,39 @@ fn a_revealed_passage_is_hidden_when_the_time_is_over() {
     assert_eq!(app.locked_events(), 1);
 }
 
+/// The save of a drawing can be the first request past the time: the notes lock with it, and the
+/// drawing goes into its note, whose passage stays encrypted.
+#[test]
+fn a_drawing_saved_past_the_time_locks_the_notes_and_goes_into_its_note() {
+    let mut app = App::with_open_note();
+    let _: Value = app.rpc(
+        "encryption.encryptInline",
+        json!({ "pageId": "Zwykła.md", "text": SECRET, "password": PASSWORD }),
+    );
+    let text = |app: &App| {
+        String::from_utf8(app.fs.file("/vault/Zwykła.md").expect("note")).expect("UTF-8")
+    };
+    let before = text(&app);
+    app.shell.drain_events();
+    app.clock.advance(5 * MINUTE);
+    let saved: Value = app.rpc(
+        "drawing.save",
+        json!({
+            "path": "assets/Żółw.svg", "onlyNew": true, "insertIntoPageId": "Zwykła.md",
+            "width": 200.0, "height": 100.0,
+            "elements": [{
+                "id": "a", "kind": "rect", "x": 1.0, "y": 2.0, "width": 30.0, "height": 40.0,
+                "points": [], "strokeColor": "#112233", "strokeWidth": 2.0,
+            }],
+        }),
+    );
+    assert_eq!(saved["insertError"], Value::Null);
+    assert_eq!(app.locked_events(), 1);
+    assert!(app.fs.file("/vault/assets/Żółw.svg").is_some());
+    assert!(!before.contains("gęślą"), "{before}");
+    assert_eq!(text(&app), format!("{before}- ![[assets/Żółw.svg]]\n"));
+}
+
 /// A page with a passage is on the screen and another device changes the passage again and again:
 /// the app opens it with the password it remembers, and nobody uses anything.
 #[test]

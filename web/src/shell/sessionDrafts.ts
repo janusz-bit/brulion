@@ -66,8 +66,11 @@ export interface DrawingDraft {
   vaultPath: string;
   /** When the work last changed. */
   changedAtMs: number;
-  /** The drawing file the board was opened on (`null` for a new drawing). */
+  /** The drawing file the board is on: the one it was opened on or its work was saved to (`null`
+   * for a new drawing). */
   activeDrawingPath: string | null;
+  /** The board was opened for a new drawing, also when that has a file by now. */
+  startedNew: boolean;
   /** The note the board was opened for, and whether saving puts the drawing into it. */
   insertTargetPageId: string | null;
   insertIntoNote: boolean;
@@ -94,6 +97,9 @@ export interface DrawingDraft {
    * baseline as that file holds it, to notice a change made to it elsewhere. */
   diskPath: string | null;
   diskBaseline: DrawingBaselineSnapshot | null;
+  /** The version of that file the work was made from (`null` until it was read or saved): the one
+   * version a save may replace. */
+  diskHash: string | null;
 }
 
 const PDF_ANCHOR_TOLERANCE = 0.03;
@@ -527,27 +533,31 @@ export function findDrawingDraftFor(
     listDrawingDrafts(vaultPath).find((draft) =>
       path
         ? draft.activeDrawingPath === path || draft.diskPath === path
-        : draft.activeDrawingPath === null && draft.insertTargetPageId === pageId,
+        : draft.startedNew && draft.insertTargetPageId === pageId,
     ) ?? null
   );
+}
+
+/** What a save wrote, as its board and draft take it over. */
+export interface SavedDrawing {
+  baseline: DrawingBaselineSnapshot;
+  diskPath: string;
+  diskBaseline: DrawingBaselineSnapshot;
+  diskHash: string;
 }
 
 /**
  * A save of `draftId` answered with what it wrote. A draft that holds just that is done; one that
  * changed while the save ran keeps its work and takes what was saved as its baseline.
  */
-export function settleSavedDrawingDraft(
-  draftId: string,
-  saved: { baseline: DrawingBaselineSnapshot; diskBaseline: DrawingBaselineSnapshot; diskPath: string },
-): void {
+export function settleSavedDrawingDraft(draftId: string, saved: SavedDrawing): void {
   const draft = drawingDrafts.get(draftId);
   if (!draft) return;
   const next: DrawingDraft = {
     ...draft,
+    ...saved,
     filePath: saved.diskPath,
-    diskPath: saved.diskPath,
-    baseline: saved.baseline,
-    diskBaseline: saved.diskBaseline,
+    activeDrawingPath: saved.diskPath,
   };
   const elements = next.history[next.historyIndex] ?? [];
   if (isDrawingWorkDirty({ ...next, elements }, next.baseline)) {
@@ -555,6 +565,12 @@ export function settleSavedDrawingDraft(
   } else {
     drawingDrafts.delete(draftId);
   }
+}
+
+/** The version `draftId` was made from is known to nobody any more. */
+export function forgetDrawingDraftBase(draftId: string): void {
+  const draft = drawingDrafts.get(draftId);
+  if (draft) drawingDrafts.set(draftId, { ...draft, diskHash: null });
 }
 
 export function renameDrawingDraftTarget(

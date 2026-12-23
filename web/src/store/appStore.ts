@@ -2987,6 +2987,17 @@ function suspendDrawingBoard(state: AppState, until: SuspendedDrawingBoard['unti
   };
 }
 
+/** The work of draft `draftId` was saved to `path`: its board is on that file now, also one a lock
+ * hid. */
+export function moveDrawingBoard(draftId: string, path: string): void {
+  if (suspendedDrawingBoard?.draftId === draftId) {
+    suspendedDrawingBoard = { ...suspendedDrawingBoard, activeDrawingPath: path };
+  }
+  if (useAppStore.getState().drawingDraftId === draftId) {
+    useAppStore.setState({ activeDrawingPath: path });
+  }
+}
+
 function resumeDrawingBoard(get: () => AppState, until: SuspendedDrawingBoard['until']): void {
   const board = suspendedDrawingBoard;
   if (board?.until !== until) return;
@@ -10431,11 +10442,22 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client, language } = get();
     if (!client) return null;
     const res = await client.call('drawing.save', params);
-    await Promise.all([get().loadDrawings(), get().refreshCoreData()]);
+    // Saved, whatever comes of the lists: the board waits for the save alone.
+    Promise.all([get().loadDrawings(), get().refreshCoreData()]).catch((err: unknown) => {
+      const reason = normalizeRpcError(err).message;
+      void diagLogEvent('app', 'warning', `the notebook was not read after a drawing was saved: ${reason}`);
+    });
     get().pushToast({
       id: `drawing-save-${Date.now()}`,
-      message: translate(language, 'drawingSavedToast', { path: res.path }),
-      tone: 'success',
+      ...(res.insertError
+        ? {
+            message: translate(language, 'drawingNotInsertedToast', { error: res.insertError }),
+            tone: 'warning',
+          }
+        : {
+            message: translate(language, 'drawingSavedToast', { path: res.path }),
+            tone: 'success',
+          }),
     });
     return res;
   },

@@ -126,11 +126,9 @@ Brulion kopiert im selben Format wie Excalidraw, deshalb klappt es in beide Rich
 - Mit der **Maus** zeichnest du bei gedrückter linker Taste. Das Papier verschiebst du mit der mittleren oder rechten Taste, mit dem Mausrad oder bei gedrückter Leertaste, und du zoomst mit `Ctrl` und dem Mausrad oder mit einer Touchpad-Geste.
 
 ## Speichern und Synchronisierung
-Du musst nichts speichern: Brulion speichert die Zeichnung einen Moment nach jeder Linie und auch, wenn du die Zeichnung oder die App verlässt. Die Notiz zeigt sofort das neue Aussehen.
+**SVG speichern** speichert die Zeichnung, und die Notiz zeigt ihr neues Aussehen. Schließt du eine nicht gespeicherte Zeichnung, fragt Brulion, bevor es deine Änderungen verwirft.
 
-Ändert sich dieselbe Zeichnung auf einem anderen Gerät (Syncthing, Nextcloud), während du daran zeichnest, führt Brulion beide Versionen zusammen: Was hier und dort hinzugekommen ist, bleibt, was hier verschoben oder geändert wurde, hat Vorrang, und was radiert wurde, verschwindet. Auch die Linie, die du gerade zeichnest, bleibt erhalten.
-
-Fügt jemand auf einem anderen Gerät der Zeichnung in excalidraw.com einen Rahmen oder eine eingebettete Webseite hinzu, zeigt Brulion diese Version so, wie sie ist, und speichert, was hier gezeichnet und noch nicht gespeichert wurde, daneben in einer neuen Datei „… (dieses Gerät).svg“ (oder `.excalidraw`, `.excalidraw.md` — im Format der Zeichnung).
+Ändert sich dieselbe Zeichnung auf einem anderen Gerät (Syncthing, Nextcloud) oder in einer anderen App, während du sie geöffnet hast, ersetzt Brulion die geänderte Datei nicht. Es sagt dir das beim Speichern, und deine Zeichnung bleibt geöffnet: Gib ihr einen anderen Namen und speichere noch einmal. Dann hast du beide Zeichnungen. Auch eine andere Zeichnung ersetzt es nicht, wenn du ihren Namen eintippst.
 
 Ändert sich eine Zeichnung auf zwei Geräten, bevor sie sich synchronisiert haben, **führt Nextcloud sie selbst zusammen**: Was auf beiden hinzugekommen ist, bleibt, und was radiert wurde, verschwindet. Eine Zeichnung wird nie zeilenweise zusammengesetzt, daher kann sie auf diese Weise nicht kaputtgehen.
 

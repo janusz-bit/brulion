@@ -2911,6 +2911,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             text: 'Brulion SVG',
           },
         ],
+        hash: 'drawing-1',
       },
     ],
     [
@@ -2933,9 +2934,12 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             strokeWidth: 2,
           },
         ],
+        hash: 'drawing-2',
       },
     ],
   ]);
+  /** Each write of a drawing is a version of its own. */
+  let mockDrawingVersion = 2;
 
   const cloneDrawingScene = (scene: DrawingSceneDto): DrawingSceneDto => ({
     ...scene,
@@ -8785,6 +8789,14 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             .replace(/^-+|-+$/g, '') || 'drawing';
           targetPath = `assets/${slug}.svg`;
         }
+        const there = mockDrawings.get(targetPath);
+        if (there && p.onlyNew) {
+          throw new RpcCallError(`There is a file named ${targetPath} already`, 'exists');
+        }
+        if (there && p.expectedHash !== undefined && p.expectedHash !== there.hash) {
+          throw new RpcCallError(`${targetPath} changed since it was read`, 'conflict');
+        }
+        mockDrawingVersion += 1;
         const savedScene: DrawingSceneDto = {
           path: targetPath,
           width: p.width,
@@ -8794,6 +8806,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             ...el,
             points: (el.points ?? []).map((pt) => ({ ...pt })),
           })),
+          hash: `drawing-${mockDrawingVersion}`,
         };
         mockDrawings.set(targetPath, savedScene);
         if (p.insertIntoPageId && pages.has(p.insertIntoPageId)) {
@@ -8810,6 +8823,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           path: targetPath,
           sizeBytes: Math.max(512, p.elements.length * 420),
           elementCount: p.elements.length,
+          hash: savedScene.hash,
         });
       }
 

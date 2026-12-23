@@ -126,11 +126,9 @@ Brulion kopiuje w tym samym formacie co Excalidraw, więc działa to w obie stro
 - **Myszką** rysujesz z wciśniętym lewym przyciskiem. Kartkę przesuwasz środkowym albo prawym przyciskiem, kółkiem lub ze wciśniętą spacją, a powiększasz z `Ctrl` i kółkiem albo gestem na touchpadzie.
 
 ## Zapisywanie i synchronizacja
-Nie trzeba niczego zapisywać: Brulion zapisuje rysunek chwilę po każdej linii, a także gdy wychodzisz z rysunku albo z aplikacji. Notatka od razu pokazuje nowy wygląd.
+**Zapisz SVG** zapisuje rysunek, a notatka pokazuje jego nowy wygląd. Gdy zamykasz niezapisany rysunek, Brulion pyta, zanim odrzuci zmiany.
 
-Gdy ten sam rysunek zmieni się na innym urządzeniu (Syncthing, Nextcloud) w czasie, gdy go rysujesz, Brulion łączy obie wersje: zostaje to, co dorysowano tu i tam, przesunięte albo zmienione tutaj ma pierwszeństwo, a znika to, co zostało starte. Linia, którą właśnie rysujesz, też zostaje.
-
-Jeśli na innym urządzeniu ktoś doda do rysunku w excalidraw.com ramkę albo osadzoną stronę internetową, Brulion pokaże tę wersję tak, jak jest, a to, co narysowano tutaj i czego jeszcze nie zapisał, zapisze obok w nowym pliku „… (to urządzenie).svg” (albo `.excalidraw`, `.excalidraw.md` — w formacie rysunku).
+Gdy ten sam rysunek zmieni się na innym urządzeniu (Syncthing, Nextcloud) albo w innym programie, kiedy masz go otwarty, Brulion nie zastępuje zmienionego pliku. Mówi o tym przy zapisie, a twój rysunek zostaje otwarty: wpisz dla niego inną nazwę i zapisz jeszcze raz. Masz wtedy oba rysunki. Nie zastępuje też innego rysunku, gdy wpiszesz jego nazwę.
 
 Gdy rysunek zmieni się na dwóch urządzeniach, zanim się zsynchronizowały, **Nextcloud scala go sam**: zostaje to, co dorysowano na obu, a znika to, co zostało starte. Rysunku nigdy nie skleja się wiersz po wierszu, więc nie da się go w ten sposób zepsuć.
 

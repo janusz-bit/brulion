@@ -1206,15 +1206,32 @@ export interface DrawingReadParams {
   path: string;
 }
 
+/**
+ * The whole scene: a paper or a backdrop left out is taken off the drawing. What a scene does not
+ * carry (pictures, frames, bindings) stays as it is in the file the scene was made from.
+ */
 export interface DrawingSaveParams {
   backdropOpacity?: number;
   backdropPage?: number;
   backdropPath?: string;
   darkBacking?: boolean;
   elements: DrawingElementDtoInput[];
+  /**
+   * `hash` of the `drawing.read` or `drawing.save` the scene was made from. When the file holds
+   * something else by now, nothing is written and the call fails with code `conflict`. With
+   * `only_new`, and for a file deleted since, it says what the new file takes over from (code
+   * `drawing_base_unknown` when the app no longer has that version). Left out, a drawing of this
+   * name is replaced whatever it holds, and a new one has only what the scene says.
+   */
+  expectedHash?: string;
   height: number;
   insertIntoPageId?: string;
   name?: string;
+  /**
+   * Makes a drawing and never replaces one: when the name is taken, nothing is written and the
+   * call fails with code `exists`.
+   */
+  onlyNew?: boolean;
   paperPattern?: string;
   paperSpacing?: number;
   path?: string;
@@ -1223,6 +1240,10 @@ export interface DrawingSaveParams {
 
 export interface DrawingSaveResult {
   elementCount: number;
+  /** The file as written, for the next [`DrawingSaveParams::expected_hash`]. */
+  hash: string;
+  /** The drawing is saved, but could not be put into `insert_into_page_id`: why. */
+  insertError?: string;
   path: string;
   sizeBytes: number;
 }
@@ -1233,6 +1254,8 @@ export interface DrawingSceneDto {
   backdropPath?: string;
   darkBacking: boolean;
   elements: DrawingElementDto[];
+  /** The file as read, for [`DrawingSaveParams::expected_hash`]. */
+  hash: string;
   height: number;
   paperPattern?: string;
   paperSpacing?: number;

@@ -55,10 +55,10 @@ use crate::docs_vault::{
 };
 use crate::editor::PageEditorSession;
 use crate::editor_extras::{
-    VimSession, add_page_comment, delete_page_comment, follow_comment_rename,
+    DrawingBases, VimSession, add_page_comment, delete_page_comment, follow_comment_rename,
     import_excalidraw_drawing, list_drawings, list_page_comments, list_theme_pages,
-    load_theme_page_layer, parse_date_phrase, read_drawing_scene, resolve_page_comment,
-    save_drawing_scene,
+    load_theme_page_layer, opens_as_drawing, parse_date_phrase, read_drawing_scene,
+    resolve_page_comment, save_drawing_scene,
 };
 use crate::ext_overlay::{ExtensionRuntimeState, one_line_label};
 use crate::ext_registry::{
@@ -409,6 +409,8 @@ pub struct AppShell {
     replace_undo: Option<ReplaceUndo>,
     /// How many bytes of notes `replace_undo` may hold ([`MAX_REPLACE_UNDO_BYTES`]).
     replace_undo_limit: usize,
+    /// Of every notebook opened: a board keeps its work over a switch.
+    drawing_bases: DrawingBases,
     tabs: Vec<TabItem>,
     active_tab_id: String,
     recent_command_ids: Vec<String>,
@@ -743,6 +745,7 @@ impl AppShell {
             unwritten: UnwrittenNotes::default(),
             replace_undo: None,
             replace_undo_limit: MAX_REPLACE_UNDO_BYTES,
+            drawing_bases: DrawingBases::default(),
             tabs: vec![default_tab],
             active_tab_id,
             recent_command_ids: Vec::new(),
@@ -1997,15 +2000,7 @@ impl AppShell {
             let is_drawing = (path_lower.ends_with(".svg")
                 || path_lower.ends_with(".excalidraw")
                 || path_lower.ends_with(".excalidraw.md"))
-                && match read_drawing_scene(
-                    &mut open.vault,
-                    &DrawingReadParams { path: path.clone() },
-                ) {
-                    Ok(_) => true,
-                    // The board says why it cannot show the file; the viewer would show a broken
-                    // picture.
-                    Err(err) => matches!(err.code.as_str(), "drawing_damaged" | "io_error"),
-                };
+                && opens_as_drawing(&mut open.vault, &path);
             let view = if path_lower.ends_with(".pdf") {
                 "pdf"
             } else if is_drawing {
@@ -3689,15 +3684,21 @@ impl AppShell {
             "drawing.read" => {
                 let p: DrawingReadParams = parse_params::<rpc_method::DrawingRead>(method, params)?;
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                reply::<rpc_method::DrawingRead>(method, read_drawing_scene(&mut open.vault, &p)?)
+                let scene = read_drawing_scene(&mut open.vault, &mut self.drawing_bases, &p)?;
+                reply::<rpc_method::DrawingRead>(method, scene)
             }
             "drawing.save" => {
                 let p: DrawingSaveParams = parse_params::<rpc_method::DrawingSave>(method, params)?;
                 let now_ms = self.clock.now_utc_ms();
                 let (result, inserted_page, vault_path) = {
                     let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                    let (res, inserted) =
-                        save_drawing_scene(&mut open.vault, &mut open.index, &p, now_ms)?;
+                    let (res, inserted) = save_drawing_scene(
+                        &mut open.vault,
+                        &mut open.index,
+                        &mut self.drawing_bases,
+                        &p,
+                        now_ms,
+                    )?;
                     (res, inserted, open.vault.root_path().to_string())
                 };
                 if let Some(page_id) = inserted_page

@@ -1824,6 +1824,7 @@ export const pl = {
   drawingInsertIntoNote: 'Osadź w bieżącej notatce',
   drawingSaveButton: 'Zapisz SVG',
   drawingSavedToast: 'Zapisano rysunek {path}',
+  drawingNotInsertedToast: 'Rysunek jest zapisany, ale nie trafił do notatki: {error}',
   drawingImportedToast: 'Zaimportowano rysunek Excalidraw: {path}',
 
   settingsSearchPlaceholder: 'Szukaj ustawień…',
@@ -5822,6 +5823,9 @@ export const pl = {
     drawingReasonOutside: 'Tablica rysunkowa otwiera pliki SVG z folderu „assets” i pliki Excalidraw.',
     drawingReasonOther: 'Nie udało się odczytać pliku: {error}',
     drawingReasonNameTaken: 'W folderze „assets” jest już plik o tej nazwie, którego nie da się odczytać jako rysunku, więc nie został zastąpiony.',
+    drawingReasonChanged: 'Plik zmienił się, odkąd go otwarto, więc nie został zastąpiony. Zapisz swój rysunek pod inną nazwą.',
+    drawingReasonExists: 'W folderze „assets” jest już plik o tej nazwie, więc nie został zastąpiony. Podaj inną nazwę.',
+    drawingReasonBaseGone: 'Obrazków i ramek z wersji, którą otwarto, nie da się już odczytać. Zapisz jeszcze raz, żeby zapisać rysunek bez nich.',
     drawingUnsavedBadge: 'Niezapisane',
     pdfPageJumpAria: 'Numer strony',
     pdfPageOfTotal: '/ {total}',

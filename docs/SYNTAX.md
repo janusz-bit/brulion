@@ -480,15 +480,17 @@ that cannot be read.
 *Two versions (Dwie wersje rysunku; `drawing/merge.h`):* a drawing is never merged line by line
 (the payload is one line both devices change; glued halves are a broken file). Two versions are
 merged element by element, by the element's `id` (one without an id by its content) and `version`
-(every editor raises it with each change): against the version both had — the editor's last load
-or save when another device's version arrives, the merge base Nextcloud's sync keeps — elements
-new on either side are kept (this device's on top), changed ones take the changed side, erased
-ones go; with no common version — a conflict copy Syncthing or Nextcloud left, merged in the sync
-center ("Merge drawings") — a union: every element of both, the higher `version` of one both have,
+(every editor raises it with each change): against the version both had — the merge base
+Nextcloud's sync keeps — elements new on either side are kept (this device's on top), changed ones
+take the changed side, erased ones go; with no common version — a conflict copy Syncthing or
+Nextcloud left, merged in the sync center ("Merge drawings") — a union: every element of both, the higher `version` of one both have,
 the original's order, paper, pattern and theme (elements erased on one device only come back);
 an Obsidian plugin file there keeps the original's Markdown around the scene, so a copy whose
 notes (frontmatter, the back of the card, links, embedded files, a text entry edited by hand)
 would be lost stays next to the merged drawing until the user removes it.
+The drawing board merges nothing: a file changed since the board opened it is not replaced, and the
+board's work is saved under another name, with the pictures and frames of the version it was made
+from (docs/TAURI.md, `drawing.save`).
 Nextcloud keeps both versions (a conflict copy) of a drawing it cannot merge: an element Brulion
 does not edit, a scene that cannot be read, no common version (two drawings made apart under one
 name), an element whose content changed with the same `version` (an edit by hand).

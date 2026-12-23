@@ -6,10 +6,12 @@ import { DrawingBoardModal } from '@/shell/DrawingBoardModal';
 import { resetOverlayStackForTests } from '@/shell/overlayStack';
 import { clearAllSessionDrafts, listDrawingDrafts } from '@/shell/sessionDrafts';
 import { useAppStore } from '@/store/appStore';
+import { drawingFile, refuseReplacing } from '@/test/drawingFiles';
 import { DrawingBoard } from '@/views/DrawingBoard';
 
 const FILE = 'assets/Żółw.svg';
 const OTHER = 'assets/Ogród.svg';
+const COPY = 'assets/Żółw 2.svg';
 const PLAN = 'Szkice/plan.excalidraw';
 
 /** What the shell answers when the file is there and cannot be read (`read_drawing_at`). */
@@ -21,8 +23,20 @@ const DAMAGED: Broken = { code: 'drawing_damaged', message: 'damaged' };
 /** The files of the notebook, and the shell's rules for them (tests/unreadable_drawing.rs). */
 let disk: Map<string, FileOnDisk>;
 let saves: string[];
+/** What was sent with every `drawing.save`. */
+let sent: Array<Record<string, unknown>>;
+/** The drawings put into a note. */
+let embeds: string[];
+/** The note cannot take the drawing, which is saved all the same. */
+let insertError: string | undefined;
 /** Keeps `drawing.read` waiting. */
 let heldRead: Promise<void> | null;
+/** Keeps the answer of `drawing.save` on its way; the shell has written the file. */
+let heldSave: Promise<void> | null;
+/** The next call of this method fails. */
+let failing: string | null;
+/** The shell no longer has the version a drawing was made from. */
+let baseGone: boolean;
 /** The drawing saved would take over 16 MB. */
 let tooLarge: boolean;
 
@@ -41,9 +55,11 @@ function rect(id: string): DrawingElementDto {
   };
 }
 
-function scene(path: string, ids: string[]): DrawingSceneDto {
-  return { path, width: 800, height: 480, darkBacking: false, elements: ids.map(rect) };
+function sceneOf(path: string, elements: DrawingElementDto[]): DrawingSceneDto {
+  return drawingFile({ path, width: 800, height: 480, darkBacking: false, elements });
 }
+
+const scene = (path: string, ids: string[]) => sceneOf(path, ids.map(rect));
 
 function answer(method: string, params: Record<string, unknown>): unknown {
   switch (method) {
@@ -71,14 +87,20 @@ function answer(method: string, params: Record<string, unknown>): unknown {
       while (importing && disk.has(path)) path = path.replace('.svg', ' 2.svg');
       const there = disk.get(path);
       if (there && 'code' in there) throw new RpcCallError('Nothing was written', 'drawing_unreadable');
+      refuseReplacing(there, params);
+      if (!there && params.expectedHash && baseGone) {
+        throw new RpcCallError('Nothing was written', 'drawing_base_unknown');
+      }
       if (importing) {
         const source = disk.get(params.sourcePath as string);
         if (source && 'code' in source) throw new RpcCallError(source.message, source.code);
       }
       const elements = (params.elements as DrawingElementDto[] | undefined) ?? [rect('plan')];
-      disk.set(path, { ...scene(path, []), elements });
+      const saved = sceneOf(path, elements);
+      disk.set(path, saved);
       saves.push(path);
-      return { path, sizeBytes: 1, elementCount: elements.length };
+      if (params.insertIntoPageId) embeds.push(path);
+      return { path, sizeBytes: 1, elementCount: elements.length, hash: saved.hash, insertError };
     }
     default:
       return undefined;
@@ -134,21 +156,45 @@ async function click(testId: string) {
 }
 
 const fileName = () => screen.getByTestId<HTMLInputElement>('drawing-filename-input').value;
+const nameIt = (path: string) =>
+  fireEvent.change(screen.getByTestId('drawing-filename-input'), { target: { value: path } });
+const strokesIn = (path: string) => {
+  const file = disk.get(path);
+  return file && 'elements' in file ? file.elements.map((el) => el.id) : null;
+};
+const unsaved = () => screen.queryByTestId('drawing-unsaved-badge') !== null;
 const fileError = () => screen.queryByTestId('drawing-file-error')?.textContent ?? null;
 
-describe('A drawing file that cannot be read', () => {
+describe('A drawing file the board does not replace', () => {
   beforeEach(async () => {
     clearAllSessionDrafts();
     resetOverlayStackForTests();
     disk = new Map();
     saves = [];
+    sent = [];
+    embeds = [];
+    insertError = undefined;
     heldRead = null;
+    heldSave = null;
+    failing = null;
+    baseGone = false;
     tooLarge = false;
     const client = new BrulionClient(createMockTransport({ language: 'en' }));
     const call = client.call.bind(client) as (m: string, p: unknown) => Promise<unknown>;
     vi.spyOn(client, 'call').mockImplementation((async (method: string, params: unknown) => {
+      if (method === failing) {
+        failing = null;
+        throw new RpcCallError('The notebook is locked', 'locked');
+      }
       if (method === 'drawing.read') await heldRead;
-      return answer(method, (params ?? {}) as Record<string, unknown>) ?? call(method, params);
+      if (method !== 'drawing.save') {
+        return answer(method, (params ?? {}) as Record<string, unknown>) ?? call(method, params);
+      }
+      sent.push(params as Record<string, unknown>);
+      const [done] = await Promise.allSettled([(async () => answer(method, params as never))()]);
+      await heldSave;
+      if (done.status === 'rejected') throw done.reason;
+      return done.value;
     }) as typeof client.call);
     await act(async () => {
       await useAppStore.getState().bootstrap(client);
@@ -377,5 +423,493 @@ describe('A drawing file that cannot be read', () => {
       ['danger', expect.stringContaining('already has a file with this name')],
     ]);
     expect(disk.get(FILE)).toBe(DAMAGED);
+  });
+
+  it('one changed since it was opened: the board says so, and both drawings are kept under two names', async () => {
+    disk.set(FILE, scene(FILE, ['stary']));
+    await openBoard({ path: FILE, insertIntoPageId: 'Ogród.md' });
+    drawStroke();
+    const mine = elementIds();
+    const theirs = scene(FILE, ['stary', 'z tabletu']);
+    disk.set(FILE, theirs);
+
+    await click('drawing-save-btn');
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Could not save the drawing: The file changed since you opened it, so it was not replaced. Save your drawing under another name.',
+    );
+    expect(elementIds()).toEqual(mine);
+    expect(unsaved()).toBe(true);
+    expect([saves, embeds]).toEqual([[], []]);
+
+    // A name that is taken is no way to replace a drawing either.
+    disk.set(OTHER, scene(OTHER, ['ogród']));
+    nameIt(OTHER);
+    await click('drawing-save-btn');
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The “assets” folder already has a file with this name, so it was not replaced. Choose another name.',
+    );
+
+    nameIt(COPY);
+    await click('drawing-save-btn');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(unsaved()).toBe(false);
+    expect([saves, embeds]).toEqual([[COPY], [COPY]]);
+    expect(disk.get(FILE)).toBe(theirs);
+    expect(strokesIn(OTHER)).toEqual(['ogród']);
+    expect(strokesIn(COPY)).toEqual(mine);
+  });
+
+  it('a drawing nobody else changed is saved again and again, its name typed in either normal form', async () => {
+    disk.set(FILE, scene(FILE, ['stary']));
+    await openBoard({ path: FILE });
+    for (const name of [FILE, FILE.normalize('NFD'), FILE]) {
+      drawStroke();
+      nameIt(name);
+      await click('drawing-save-btn');
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(strokesIn(FILE)).toEqual(elementIds());
+    }
+    expect(saves).toEqual([FILE, FILE, FILE]);
+  });
+
+  it('a file whose name ends in .SVG is saved in place', async () => {
+    const upper = 'assets/Żółw.SVG';
+    disk.set(upper, scene(upper, ['stary']));
+    await openBoard({ path: upper });
+    drawStroke();
+    await click('drawing-save-btn');
+    expect(saves).toEqual([upper]);
+  });
+
+  it('a save before the file was read does not replace it with the strokes alone', async () => {
+    disk.set(FILE, scene(FILE, ['stary']));
+    let answerRead = () => {};
+    heldRead = new Promise((resolve) => {
+      answerRead = resolve;
+    });
+    await openBoard({ path: FILE });
+    drawStroke();
+    await click('drawing-save-btn');
+    expect(saves).toEqual([]);
+    answerRead();
+    await settle();
+    await click('drawing-save-btn');
+    expect(strokesIn(FILE)).toEqual(['stary', expect.any(String)]);
+  });
+
+  it('the draft belongs to the file it was saved to: the old drawing opens as it is', async () => {
+    disk.set(FILE, scene(FILE, ['stary']));
+    await openBoard({ path: FILE });
+    drawStroke();
+    nameIt(COPY);
+    await click('drawing-save-btn');
+    expect(saves).toEqual([COPY]);
+    drawStroke();
+    const mine = elementIds();
+    closeByOverlay();
+    expect(listDrawingDrafts(useAppStore.getState().vaultPath)).toMatchObject([
+      { activeDrawingPath: COPY, diskPath: COPY },
+    ]);
+
+    await openBoard({ path: FILE });
+    expect(elementIds()).toEqual(['stary']);
+    expect(fileName()).toBe(FILE);
+    expect(screen.getByTestId('drawing-stash-restore')).toHaveTextContent('Żółw 2.svg');
+    closeByOverlay();
+
+    await openBoard({ path: COPY });
+    expect(elementIds()).toEqual(mine);
+    expect(fileName()).toBe(COPY);
+    expect(screen.queryByTestId('drawing-stash-disk-changed')).toBeNull();
+  });
+
+  it('strokes discarded after a save under another name leave the board on the new file', async () => {
+    disk.set(FILE, scene(FILE, ['stary']));
+    disk.set(OTHER, DAMAGED);
+    await openBoard({ path: FILE });
+    drawStroke();
+    nameIt(COPY);
+    await click('drawing-save-btn');
+    drawStroke();
+    await click('drawing-load-svg-1');
+    await click('drawing-discard-btn');
+    expect(fileError()).toContain('Could not open “Ogród.svg”.');
+    expect(fileName()).toBe(COPY);
+    expect(elementIds()).toHaveLength(2);
+    expect(elementIds()).toEqual(strokesIn(COPY));
+  });
+
+  it('the draft belongs to the file it was saved to, also when that save answers after the board closed', async () => {
+    disk.set(FILE, scene(FILE, ['stary']));
+    await openBoard({ path: FILE });
+    drawStroke();
+    nameIt(COPY);
+    fireEvent.click(screen.getByTestId('drawing-save-btn'));
+    drawStroke();
+    const mine = elementIds();
+    closeByOverlay();
+    await settle();
+    expect(saves).toEqual([COPY]);
+
+    await openBoard({ path: FILE });
+    expect(elementIds()).toEqual(['stary']);
+    closeByOverlay();
+    await openBoard({ path: COPY });
+    expect(elementIds()).toEqual(mine);
+    await click('drawing-save-btn');
+    expect(strokesIn(COPY)).toEqual(mine);
+  });
+
+  it('a draft brought back over a changed file does not replace it either', async () => {
+    disk.set(FILE, scene(FILE, ['stary']));
+    await openBoard({ path: FILE });
+    drawStroke();
+    const mine = elementIds();
+    closeByOverlay();
+    const theirs = scene(FILE, ['stary', 'z tabletu']);
+    disk.set(FILE, theirs);
+
+    await openBoard({ path: FILE });
+    expect(elementIds()).toEqual(['stary', 'z tabletu']);
+    await click('drawing-stash-disk-changed');
+    expect(elementIds()).toEqual(mine);
+    await click('drawing-save-btn');
+    expect(screen.getByRole('alert')).toHaveTextContent('The file changed since you opened it');
+    expect(disk.get(FILE)).toBe(theirs);
+
+    // Put aside and opened again, it still is work made from the old version.
+    closeByOverlay();
+    await openBoard({ path: FILE });
+    expect(elementIds()).toEqual(mine);
+    await click('drawing-save-btn');
+    expect(disk.get(FILE)).toBe(theirs);
+    nameIt(COPY);
+    await click('drawing-save-btn');
+    expect(strokesIn(COPY)).toEqual(mine);
+  });
+
+  it('a new file says which version it was made from, for what the board does not show', async () => {
+    const opened = scene(FILE, ['stary']);
+    disk.set(FILE, opened);
+    await openBoard({ path: FILE });
+    drawStroke();
+    disk.set(FILE, scene(FILE, ['stary', 'z tabletu']));
+    await click('drawing-save-btn');
+    nameIt(COPY);
+    await click('drawing-save-btn');
+    expect(saves).toEqual([COPY]);
+    expect(sent[1]).toMatchObject({ path: COPY, onlyNew: true, expectedHash: opened.hash });
+  });
+
+  it('when that version is gone the board says what is lost, and saves without it when asked again', async () => {
+    disk.set(FILE, scene(FILE, ['stary']));
+    await openBoard({ path: FILE });
+    drawStroke();
+    const mine = elementIds();
+    nameIt(COPY);
+    baseGone = true;
+    await click('drawing-save-btn');
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Could not save the drawing: Pictures and frames of the version you opened can no longer be read. Save again to save the drawing without them.',
+    );
+    expect(saves).toEqual([]);
+    expect(unsaved()).toBe(true);
+
+    await click('drawing-save-btn');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(strokesIn(COPY)).toEqual(mine);
+    // The old file is not the board's to replace after that.
+    expect(strokesIn(FILE)).toEqual(['stary']);
+  });
+
+  it.each([
+    ['a new drawing', { insertIntoPageId: 'Ogród.md' }],
+    ['a drawing opened', { path: FILE }],
+  ])('%s is saved, whatever comes of the lists read after it', async (_what, options) => {
+    disk.set(FILE, scene(FILE, ['stary']));
+    await openBoard(options);
+    const file = fileName();
+    for (const lists of ['tree.list', 'drawing.list']) {
+      drawStroke();
+      failing = lists;
+      await click('drawing-save-btn');
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(unsaved()).toBe(false);
+      expect(strokesIn(file)).toEqual(elementIds());
+    }
+    expect(saves).toEqual([file, file]);
+    const tones = useAppStore.getState().toasts.map((toast) => toast.tone);
+    expect(new Set(tones)).toEqual(new Set(['success']));
+  });
+
+  it.each([
+    ['a new drawing', { insertIntoPageId: 'Ogród.md' }],
+    ['a drawing opened', { path: FILE }],
+  ])('%s put aside and opened again while it is saved takes the answer', async (_what, options) => {
+    disk.set(FILE, scene(FILE, ['stary']));
+    await openBoard(options);
+    const file = fileName();
+    drawStroke();
+    let answerSave = () => {};
+    heldSave = new Promise((resolve) => {
+      answerSave = resolve;
+    });
+    await click('drawing-save-btn');
+    closeByOverlay();
+    await openBoard(options);
+    // What the file holds by now is this board's own save, no change made elsewhere.
+    expect(screen.queryByTestId('drawing-stash-disk-changed')).toBeNull();
+    expect(screen.getByTestId('drawing-save-btn')).toBeDisabled();
+    drawStroke();
+    const mine = elementIds();
+    answerSave();
+    heldSave = null;
+    await settle();
+    expect(unsaved()).toBe(true);
+    expect(fileName()).toBe(file);
+
+    await click('drawing-save-btn');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(unsaved()).toBe(false);
+    expect(saves).toEqual([file, file]);
+    expect(strokesIn(file)).toEqual(mine);
+  });
+
+  it('a save refused after its board was put aside is told: on the board opened again, else in a message', async () => {
+    disk.set(FILE, scene(FILE, ['stary']));
+    const theirs = scene(FILE, ['stary', 'z tabletu']);
+    for (const openAgain of [true, false]) {
+      disk.set(FILE, scene(FILE, ['stary']));
+      await openBoard({ path: FILE });
+      drawStroke();
+      const mine = elementIds();
+      disk.set(FILE, theirs);
+      let answerSave = () => {};
+      heldSave = new Promise((resolve) => {
+        answerSave = resolve;
+      });
+      await click('drawing-save-btn');
+      closeByOverlay();
+      if (openAgain) await openBoard({ path: FILE });
+      answerSave();
+      heldSave = null;
+      await settle();
+      const toasts = useAppStore.getState().toasts.map((toast) => [toast.tone, toast.message]);
+      const reason = expect.stringContaining('The file changed since you opened it');
+      if (openAgain) {
+        expect(screen.getByRole('alert').textContent).toEqual(reason);
+        expect(elementIds()).toEqual(mine);
+        expect(toasts).toEqual([]);
+        act(() => useAppStore.getState().closeDrawingBoard());
+        clearAllSessionDrafts();
+      } else {
+        expect(toasts).toEqual([['danger', reason]]);
+        expect(listDrawingDrafts(useAppStore.getState().vaultPath)).toHaveLength(1);
+      }
+    }
+    expect(saves).toEqual([]);
+    expect(disk.get(FILE)).toBe(theirs);
+  });
+
+  it.each([
+    ['a drawing opened and saved under another name', { path: FILE }],
+    ['a new drawing', { insertIntoPageId: 'Ogród.md' }],
+  ])('%s is the one on the board after a lock and an unlock', async (_what, options) => {
+    disk.set(FILE, scene(FILE, ['stary']));
+    await openBoard(options);
+    drawStroke();
+    nameIt(COPY);
+    await click('drawing-save-btn');
+    const saved = elementIds();
+    // The board itself does not start over: what was drawn can still be undone.
+    expect(screen.getByTestId('drawing-undo-btn')).toBeEnabled();
+
+    for (const answered of [true, false]) {
+      let answerSave = () => {};
+      if (!answered) {
+        // The save answers while the board is hidden.
+        nameIt(OTHER);
+        heldSave = new Promise((resolve) => {
+          answerSave = resolve;
+        });
+        await click('drawing-save-btn');
+      }
+      await act(async () => {
+        await useAppStore.getState().lockVault();
+      });
+      expect(useAppStore.getState().drawingBoardOpen).toBe(false);
+      answerSave();
+      heldSave = null;
+      await settle();
+      await act(async () => {
+        await useAppStore.getState().unlockVault('brulion');
+      });
+      await settle();
+      const file = answered ? COPY : OTHER;
+      expect(fileName()).toBe(file);
+      expect(elementIds()).toEqual(expect.arrayContaining(saved));
+      drawStroke();
+      await click('drawing-save-btn');
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(strokesIn(file)).toEqual(elementIds());
+      expect(saves.at(-1)).toBe(file);
+    }
+    expect(strokesIn(FILE)).toEqual(['stary']);
+  });
+
+  it('a save that answers while its board, back after an unlock, still reads the file leaves no empty board', async () => {
+    disk.set(FILE, scene(FILE, ['stary']));
+    await openBoard({ path: FILE });
+    nameIt(COPY);
+    let answerSave = () => {};
+    let answerRead = () => {};
+    heldSave = new Promise((resolve) => {
+      answerSave = resolve;
+    });
+    await click('drawing-save-btn');
+    await act(async () => {
+      await useAppStore.getState().lockVault();
+    });
+    heldRead = new Promise((resolve) => {
+      answerRead = resolve;
+    });
+    await act(async () => {
+      await useAppStore.getState().unlockVault('brulion');
+    });
+    answerSave();
+    await settle();
+    answerRead();
+    await settle();
+    expect(elementIds()).toEqual(['stary']);
+    expect(unsaved()).toBe(false);
+    expect(fileName()).toBe(COPY);
+  });
+
+  it('sends an element nobody touched as it was read, and the groups made and undone on the board', async () => {
+    const { opacity: _opaque, ...stroke } = { ...rect('zakreślacz'), kind: 'freedraw' as const };
+    const [inner, whole] = ['mała', 'duża'];
+    disk.set(
+      FILE,
+      sceneOf(FILE, [
+        { ...stroke, highlighter: true, groupId: inner, groupIds: [inner, whole] },
+        { ...rect('obok'), x: 216, groupId: inner, groupIds: [inner, whole] },
+        { ...rect('osobno'), x: 416, groupId: 'inna', groupIds: ['inna'] },
+      ]),
+    );
+    await openBoard({ path: FILE });
+    const pick = (x: number, shiftKey = false) => {
+      fireEvent.click(screen.getByTestId('drawing-tool-select'));
+      for (const type of ['pointerdown', 'pointerup']) {
+        const e = new MouseEvent(type, { bubbles: true, clientX: x, clientY: 40, shiftKey });
+        fireEvent(screen.getByTestId('drawing-svg-canvas'), e);
+      }
+    };
+    const saved = async () => {
+      await click('drawing-save-btn');
+      return sent.at(-1)!.elements as DrawingElementDto[];
+    };
+    pick(440);
+    await click('drawing-ungroup-btn');
+    let elements = await saved();
+    expect(elements.map((el) => [el.id, el.groupId, el.groupIds])).toEqual([
+      ['zakreślacz', inner, [inner, whole]],
+      ['obok', inner, [inner, whole]],
+      ['osobno', undefined, undefined],
+    ]);
+    // Without a word on it an element is opaque, a highlighter too.
+    expect(elements[0]!.opacity).toBe(100);
+
+    pick(240, true);
+    await click('drawing-group-btn');
+    elements = await saved();
+    const made = elements[0]!.groupId;
+    expect(made).toMatch(/^grp-/);
+    for (const el of elements) expect([el.groupId, el.groupIds]).toEqual([made, [made]]);
+  });
+
+  it('shows and saves how an element is turned in radians, as its file has it', async () => {
+    disk.set(FILE, sceneOf(FILE, [{ ...rect('obrócony'), rotation: Math.PI / 6 }]));
+    await openBoard({ path: FILE });
+    const canvas = screen.getByTestId('drawing-svg-canvas');
+    const pointer = (on: Element, type: string, x: number, y: number, shiftKey = false) =>
+      fireEvent(on, new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, shiftKey }));
+    expect(canvas.querySelector('[data-element-id="obrócony"]')).toHaveAttribute(
+      'transform',
+      'rotate(30.0 48.0 40.0)',
+    );
+    fireEvent.click(screen.getByTestId('drawing-tool-select'));
+    pointer(canvas, 'pointerdown', 48, 40);
+    pointer(canvas, 'pointerup', 48, 40);
+    // A quarter turn about the centre (48, 40), from the corner of the paper.
+    pointer(screen.getByTestId('drawing-handle-rotate'), 'pointerdown', 0, 0);
+    pointer(canvas, 'pointermove', 88, -8);
+    pointer(canvas, 'pointerup', 88, -8);
+    await click('drawing-save-btn');
+    const turned = () => (sent.at(-1)!.elements as DrawingElementDto[])[0]!.rotation;
+    expect(turned()).toBeCloseTo(Math.PI / 6 + Math.PI / 2, 9);
+    // With Shift in steps of 15 degrees.
+    pointer(screen.getByTestId('drawing-handle-rotate'), 'pointerdown', 0, 0);
+    pointer(canvas, 'pointermove', 90, -7, true);
+    pointer(canvas, 'pointerup', 90, -7, true);
+    await click('drawing-save-btn');
+    expect(turned()).toBeCloseTo(Math.PI / 6 + Math.PI, 9);
+  });
+
+  it('two boards started in one second save two drawings', async () => {
+    const names: string[] = [];
+    for (let i = 0; i < 2; i += 1) {
+      await openBoard({ insertIntoPageId: null });
+      drawStroke();
+      names.push(fileName());
+      await click('drawing-save-btn');
+      closeByOverlay();
+    }
+    expect(saves).toEqual(names);
+    expect(new Set(names).size).toBe(2);
+  });
+
+  it('a note that could not take the drawing is told, and the drawing counts as saved', async () => {
+    await openBoard({ insertIntoPageId: 'Ogród.md' });
+    drawStroke();
+    insertError = 'Ogród.md was not written';
+    await click('drawing-save-btn');
+    expect(unsaved()).toBe(false);
+    expect(useAppStore.getState().toasts.map((toast) => [toast.tone, toast.message])).toEqual([
+      ['warning', 'The drawing is saved, but was not put into the note: Ogród.md was not written'],
+    ]);
+    // Save again is the next try, and no conflict with the drawing just saved.
+    insertError = undefined;
+    await click('drawing-save-btn');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(embeds).toHaveLength(2);
+  });
+
+  it('the sketch board replaces its own file only, and only as it left it', async () => {
+    disk.set(FILE, scene(FILE, ['stary']));
+    render(<DrawingBoard />);
+    const nameSketch = (path: string) =>
+      fireEvent.change(screen.getByTestId('drawing-sketch-path-input'), { target: { value: path } });
+    const lastToast = () => useAppStore.getState().toasts.at(-1)?.message;
+    drawStroke('drawing-svg');
+    nameSketch(FILE);
+    await click('drawing-sketch-save-btn');
+    expect(lastToast()).toContain('already has a file with this name');
+    nameSketch(COPY);
+    await click('drawing-sketch-save-btn');
+    await click('drawing-sketch-save-btn');
+    expect(saves).toEqual([COPY, COPY]);
+
+    const theirs = scene(COPY, ['z tabletu']);
+    disk.set(COPY, theirs);
+    await click('drawing-sketch-save-btn');
+    expect(lastToast()).toContain('The file changed since you opened it');
+    expect(disk.get(COPY)).toBe(theirs);
+    nameSketch(OTHER);
+    baseGone = true;
+    await click('drawing-sketch-save-btn');
+    expect(lastToast()).toContain('Save again to save the drawing without them.');
+    await click('drawing-sketch-save-btn');
+    expect(saves).toEqual([COPY, COPY, OTHER]);
+    expect(strokesIn(FILE)).toEqual(['stary']);
   });
 });

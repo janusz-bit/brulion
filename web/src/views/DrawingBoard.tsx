@@ -17,7 +17,12 @@ import {
   type DrawingElementDto,
   type DrawingPointDto,
 } from '@/rpc';
-import { drawingSaveError } from '@/shell/drawingErrors';
+import { drawingSaveError, isDrawingBaseGone } from '@/shell/drawingErrors';
+import {
+  drawingSaveTarget,
+  newDrawingName,
+  type DrawingFileVersion,
+} from '@/shell/drawingFile';
 import { useAppStore } from '@/store/appStore';
 import { resolveTokenColorForSvg } from '@/styles/theme';
 import {
@@ -53,10 +58,7 @@ const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 6;
 
 function defaultSketchPath(fmt: SketchFormat): string {
-  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
-  return fmt === 'excalidraw'
-    ? `assets/sketch-${stamp}.excalidraw.md`
-    : `assets/sketch-${stamp}.svg`;
+  return `${newDrawingName('sketch')}${fmt === 'excalidraw' ? '.excalidraw.md' : '.svg'}`;
 }
 
 function buildArrowHead(x1: number, y1: number, x2: number, y2: number): string {
@@ -120,6 +122,7 @@ export function DrawingBoard() {
 
   const [saveFormat, setSaveFormat] = useState<SketchFormat>('svg');
   const [savePath, setSavePath] = useState(() => defaultSketchPath('svg'));
+  const [savedFile, setSavedFile] = useState<DrawingFileVersion | null>(null);
   const [saving, setSaving] = useState(false);
 
   const rectOriginRef = useRef<DrawingPointDto | null>(null);
@@ -506,7 +509,7 @@ export function DrawingBoard() {
         ...(el.fillColor ? { fillColor: resolveTokenColorForSvg(el.fillColor) } : {}),
       }));
       const res = await saveDrawing({
-        path: finalPath,
+        ...drawingSaveTarget(finalPath, savedFile),
         width: SKETCH_WIDTH,
         height: SKETCH_HEIGHT,
         darkBacking: dark,
@@ -517,6 +520,7 @@ export function DrawingBoard() {
       });
       if (res) {
         setSavePath(res.path);
+        setSavedFile({ path: res.path, hash: res.hash });
         pushToast({
           id: `sketch-saved-${Date.now()}`,
           message: t('drawingSavedToast', { path: res.path }),
@@ -524,6 +528,7 @@ export function DrawingBoard() {
         });
       }
     } catch (err) {
+      if (isDrawingBaseGone(err)) setSavedFile(null);
       pushToast({
         id: `sketch-save-err-${Date.now()}`,
         message: drawingSaveError(t, err),

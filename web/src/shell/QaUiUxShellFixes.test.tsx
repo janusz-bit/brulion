@@ -99,11 +99,12 @@ describe('QA UI/UX Shell & Modal Regression Fixes', () => {
             opacity: 100,
           },
         ],
+        hash: 'loaded',
       }),
     );
     const saveDrawing = vi.fn(async (params: { elements: DrawingElementDto[]; path?: string }) => {
       savedCalls.push({ elements: params.elements });
-      return { path: params.path ?? 'assets/loaded.svg', elementCount: params.elements.length, sizeBytes: 128 };
+      return { path: params.path ?? 'assets/loaded.svg', elementCount: params.elements.length, sizeBytes: 128, hash: 'saved' };
     });
 
     useAppStore.setState({

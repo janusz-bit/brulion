@@ -5772,6 +5772,8 @@ pub struct DrawingSceneDto {
     pub backdrop_page: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backdrop_opacity: Option<f64>,
+    /// The file as read, for [`DrawingSaveParams::expected_hash`].
+    pub hash: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -5781,6 +5783,8 @@ pub struct DrawingReadParams {
     pub path: String,
 }
 
+/// The whole scene: a paper or a backdrop left out is taken off the drawing. What a scene does not
+/// carry (pictures, frames, bindings) stays as it is in the file the scene was made from.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -5806,6 +5810,17 @@ pub struct DrawingSaveParams {
     pub backdrop_page: Option<u32>,
     #[serde(default)]
     pub backdrop_opacity: Option<f64>,
+    /// `hash` of the `drawing.read` or `drawing.save` the scene was made from. When the file holds
+    /// something else by now, nothing is written and the call fails with code `conflict`. With
+    /// `only_new`, and for a file deleted since, it says what the new file takes over from (code
+    /// `drawing_base_unknown` when the app no longer has that version). Left out, a drawing of this
+    /// name is replaced whatever it holds, and a new one has only what the scene says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_hash: Option<String>,
+    /// Makes a drawing and never replaces one: when the name is taken, nothing is written and the
+    /// call fails with code `exists`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub only_new: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -5815,6 +5830,11 @@ pub struct DrawingSaveResult {
     pub path: String,
     pub size_bytes: u64,
     pub element_count: usize,
+    /// The file as written, for the next [`DrawingSaveParams::expected_hash`].
+    pub hash: String,
+    /// The drawing is saved, but could not be put into `insert_into_page_id`: why.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub insert_error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

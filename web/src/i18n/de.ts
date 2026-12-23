@@ -1798,6 +1798,7 @@ export const de: TranslationDict = {
   drawingInsertIntoNote: 'In aktuelle Notiz einbetten',
   drawingSaveButton: 'SVG speichern',
   drawingSavedToast: 'Zeichnung gespeichert: {path}',
+  drawingNotInsertedToast: 'Die Zeichnung ist gespeichert, wurde aber nicht in die Notiz eingefügt: {error}',
   drawingImportedToast: 'Excalidraw-Zeichnung importiert: {path}',
 
   settingsSearchPlaceholder: 'Einstellungen durchsuchen…',
@@ -5803,6 +5804,9 @@ export const de: TranslationDict = {
     drawingReasonOutside: 'Das Zeichenbrett öffnet SVG-Dateien aus dem Ordner „assets“ und Excalidraw-Dateien.',
     drawingReasonOther: 'Die Datei konnte nicht gelesen werden: {error}',
     drawingReasonNameTaken: 'Im Ordner „assets“ gibt es schon eine Datei mit diesem Namen, die sich nicht als Zeichnung lesen lässt; sie wurde nicht ersetzt.',
+    drawingReasonChanged: 'Die Datei hat sich geändert, seit du sie geöffnet hast, und wurde nicht ersetzt. Speichere deine Zeichnung unter einem anderen Namen.',
+    drawingReasonExists: 'Im Ordner „assets“ gibt es schon eine Datei mit diesem Namen; sie wurde nicht ersetzt. Wähle einen anderen Namen.',
+    drawingReasonBaseGone: 'Bilder und Rahmen der Version, die du geöffnet hast, lassen sich nicht mehr lesen. Speichere noch einmal, um die Zeichnung ohne sie zu speichern.',
     drawingUnsavedBadge: 'Nicht gespeichert',
     pdfPageJumpAria: 'Seitenzahl',
     pdfPageOfTotal: '/ {total}',

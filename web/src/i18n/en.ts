@@ -1796,6 +1796,7 @@ export const en: TranslationDict = {
   drawingInsertIntoNote: 'Embed in current note',
   drawingSaveButton: 'Save SVG',
   drawingSavedToast: 'Saved drawing {path}',
+  drawingNotInsertedToast: 'The drawing is saved, but was not put into the note: {error}',
   drawingImportedToast: 'Imported Excalidraw drawing: {path}',
 
   settingsSearchPlaceholder: 'Search settings…',
@@ -5792,6 +5793,9 @@ export const en: TranslationDict = {
     drawingReasonOutside: 'The drawing board opens SVG files from the “assets” folder and Excalidraw files.',
     drawingReasonOther: 'The file could not be read: {error}',
     drawingReasonNameTaken: 'The “assets” folder already has a file with this name that cannot be read as a drawing, so it was not replaced.',
+    drawingReasonChanged: 'The file changed since you opened it, so it was not replaced. Save your drawing under another name.',
+    drawingReasonExists: 'The “assets” folder already has a file with this name, so it was not replaced. Choose another name.',
+    drawingReasonBaseGone: 'Pictures and frames of the version you opened can no longer be read. Save again to save the drawing without them.',
     drawingUnsavedBadge: 'Unsaved',
     pdfPageJumpAria: 'Page number',
     pdfPageOfTotal: '/ {total}',
