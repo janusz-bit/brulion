@@ -496,6 +496,40 @@ with tempfile.TemporaryDirectory() as td:
     check("a half-patched file (a marker without its end) is refused", mod.main(["patch-version-codes", "--gradle", str(half)]) != 0)
     check("a missing file is refused", mod.main(["patch-version-codes", "--gradle", str(pathlib.Path(td) / "none.kts")]) != 0)
 
+# 9b. patch-main-activity: the page of the generated app's activity outlives a change of the font
+#     size and of the display size.
+MANIFEST = """<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:label="Zażółć">
+        <activity
+            android:configChanges="orientation|uiMode"
+            android:launchMode="singleTask"
+            android:name=".MainActivity">
+        </activity>
+        <activity android:name=".Other" android:configChanges="locale" />
+    </application>
+</manifest>
+"""
+with tempfile.TemporaryDirectory() as td:
+    manifest = pathlib.Path(td) / "AndroidManifest.xml"
+
+    def patch_activity(text):
+        manifest.write_bytes(text.encode("utf-8"))
+        code = mod.main(["patch-main-activity", "--manifest", str(manifest)])
+        return code, manifest.read_bytes().decode("utf-8")
+
+    wanted = MANIFEST.replace("orientation|uiMode", "orientation|uiMode|fontScale|density")
+    check("patch-main-activity adds the font and display size to MainActivity and nothing else", patch_activity(MANIFEST) == (0, wanted))
+    check("patch-main-activity is idempotent", patch_activity(wanted) == (0, wanted))
+    crlf = MANIFEST.replace("\n", "\r\n")
+    check("patch-main-activity keeps CRLF line endings", patch_activity(crlf) == (0, wanted.replace("\n", "\r\n")))
+    for what, text in (
+        ("without a MainActivity", MANIFEST.replace(".MainActivity", ".Main")),
+        ("whose MainActivity has no configChanges", MANIFEST.replace('android:configChanges="orientation|uiMode"', "")),
+    ):
+        code, after = patch_activity(text)
+        check(f"a manifest {what} is refused and left alone", code != 0 and after == text)
+    check("patch-main-activity refuses a missing manifest", mod.main(["patch-main-activity", "--manifest", str(pathlib.Path(td) / "none.xml")]) != 0)
+
 # 10. Flavor config resolution in scripts/tauri-android-build.sh (Play .play + "Brulion" defaults,
 #     side-by-side .dev + "Brulion Dev", plain build, and input validation).
 import os
