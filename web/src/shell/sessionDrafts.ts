@@ -93,6 +93,8 @@ export interface DrawingDraft {
   /** The file the baseline came from or went to (`null` before any read or save), and the
    * baseline as that file holds it, to notice a change made to it elsewhere. */
   diskPath: string | null;
+  /** SHA-256 hex digest of `diskPath` when read or last saved (`null` if new/unloaded). */
+  diskHash: string | null;
   diskBaseline: DrawingBaselineSnapshot | null;
 }
 
@@ -538,14 +540,21 @@ export function findDrawingDraftFor(
  */
 export function settleSavedDrawingDraft(
   draftId: string,
-  saved: { baseline: DrawingBaselineSnapshot; diskBaseline: DrawingBaselineSnapshot; diskPath: string },
+  saved: {
+    baseline: DrawingBaselineSnapshot;
+    diskBaseline: DrawingBaselineSnapshot;
+    diskPath: string;
+    diskHash: string | null;
+  },
 ): void {
   const draft = drawingDrafts.get(draftId);
   if (!draft) return;
   const next: DrawingDraft = {
     ...draft,
+    activeDrawingPath: draft.activeDrawingPath !== null ? saved.diskPath : null,
     filePath: saved.diskPath,
     diskPath: saved.diskPath,
+    diskHash: saved.diskHash,
     baseline: saved.baseline,
     diskBaseline: saved.diskBaseline,
   };

@@ -541,6 +541,7 @@ export function DrawingBoardModal() {
   const [boardPath, setBoardPath] = useState<string | null>(null);
   const [baseline, setBaseline] = useState<DrawingBaselineSnapshot>(blankBaseline);
   const [diskPath, setDiskPath] = useState<string | null>(null);
+  const [diskHash, setDiskHash] = useState<string | null>(null);
   const [diskBaseline, setDiskBaseline] = useState<DrawingBaselineSnapshot | null>(null);
   const [draftRestored, setDraftRestored] = useState(false);
   // A draft whose file was changed elsewhere since: the board shows the file, a chip brings it back.
@@ -698,6 +699,8 @@ export function DrawingBoardModal() {
   // board closed (`AppShell` unmounts it) or turned to another draft is for nobody.
   useEffect(() => {
     if (!open) {
+      boardIdRef.current = null;
+      boardPathRef.current = null;
       setBoardId(null);
       setStaleDraftId(null);
       return;
@@ -708,6 +711,10 @@ export function DrawingBoardModal() {
       (storeDraftId === boardIdRef.current && activeDrawingPath !== boardPathRef.current)
     ) {
       useAppStore.setState({ drawingDraftId: allocateDrawingDraftId() });
+      return;
+    }
+    // Save-as updates `boardPathRef` and `activeDrawingPath` together; keep the live board intact.
+    if (storeDraftId === boardIdRef.current && activeDrawingPath === boardPathRef.current) {
       return;
     }
     let shown = true;
@@ -723,6 +730,7 @@ export function DrawingBoardModal() {
       setFilePath((prev) => (prev === path ? defaultDrawingPath('svg') : prev));
       setBaseline(blankBaseline());
       setDiskPath(null);
+      setDiskHash(null);
       setDiskBaseline(null);
     };
     const store = useAppStore.getState();
@@ -759,6 +767,7 @@ export function DrawingBoardModal() {
       setPan(draft.pan);
       setBaseline(draft.baseline);
       setDiskPath(draft.diskPath);
+      setDiskHash(draft.diskHash);
       setDiskBaseline(draft.diskBaseline);
       const path = draft.diskPath ?? draft.activeDrawingPath;
       if (path) {
@@ -793,6 +802,7 @@ export function DrawingBoardModal() {
     setPan({ x: 0, y: 0 });
     setBaseline(blankBaseline());
     setDiskPath(path);
+    setDiskHash(null);
     setDiskBaseline(null);
     if (!path) return stopShowing;
     void readDrawing(path).then((scene) => {
@@ -811,6 +821,7 @@ export function DrawingBoardModal() {
           : [loaded.elements, ...prev.slice(1).map((step) => [...loaded.elements, ...step])],
       );
       setBaseline(loaded);
+      setDiskHash(scene.hash ?? null);
       setDiskBaseline(loaded);
     }, (err: unknown) => leaveFile(path, err));
     return stopShowing;
@@ -846,6 +857,7 @@ export function DrawingBoardModal() {
       pan,
       baseline,
       diskPath,
+      diskHash,
       diskBaseline,
     });
   }, [
@@ -874,6 +886,7 @@ export function DrawingBoardModal() {
     pan,
     baseline,
     diskPath,
+    diskHash,
     diskBaseline,
   ]);
 
@@ -1531,6 +1544,7 @@ export function DrawingBoardModal() {
         ...(el.fillColor ? { fillColor: resolveTokenColorForSvg(el.fillColor) } : {}),
         opacity: toProtocolOpacity(el.opacity, el.highlighter),
       }));
+      const expectedHash = finalPath === diskPath ? (diskHash ?? '') : '';
       const res = await saveDrawing({
         path: finalPath,
         width,
@@ -1539,12 +1553,14 @@ export function DrawingBoardModal() {
         elements: portableElements,
         paperPattern: paper,
         paperSpacing,
+        expectedHash,
         ...(backdrop ? { backdropPath: backdrop.path, backdropPage: backdrop.page, backdropOpacity: backdrop.opacity } : {}),
         ...(insertIntoNote && insertTargetPageId
           ? { insertIntoPageId: insertTargetPageId }
           : {}),
       });
       if (res) {
+        const savedDiskHash = res.hash ?? null;
         // What was saved is what the board held when Save was pressed; strokes drawn since stay
         // unsaved, on the board or in its draft if the board was closed meanwhile.
         const saved = {
@@ -1559,16 +1575,26 @@ export function DrawingBoardModal() {
             darkBacking,
           ),
           diskPath: res.path,
+          diskHash: savedDiskHash,
         };
         settleSavedDrawingDraft(savedId, saved);
         if (openRef.current && boardIdRef.current === savedId) {
           setFilePath(res.path);
           setDiskPath(res.path);
+          setDiskHash(savedDiskHash);
           setBaseline(saved.baseline);
           setDiskBaseline(saved.diskBaseline);
           setDraftRestored(false);
           setFileError(null);
           resetDiscard();
+          if (boardPathRef.current !== null && boardPathRef.current !== res.path) {
+            boardPathRef.current = res.path;
+            setBoardPath(res.path);
+            const st = useAppStore.getState();
+            if (st.drawingBoardOpen && st.drawingDraftId === savedId && st.activeDrawingPath !== null) {
+              useAppStore.setState({ activeDrawingPath: res.path });
+            }
+          }
         }
       }
     } catch (err) {
@@ -1831,7 +1857,12 @@ export function DrawingBoardModal() {
                 onClick={() =>
                   guardDiscardAndRun(() => {
                     // Brought back over the file as it is now: saving it writes over that change.
-                    putDrawingDraft({ ...staleDraft, baseline, diskBaseline: diskBaseline ?? baseline });
+                    putDrawingDraft({
+                      ...staleDraft,
+                      baseline,
+                      diskHash,
+                      diskBaseline: diskBaseline ?? baseline,
+                    });
                     setStaleDraftId(null);
                     openDrawingBoard({ draftId: staleDraft.draftId });
                   })
@@ -1944,7 +1975,7 @@ export function DrawingBoardModal() {
         ) : null}
 
         {saveError ? (
-          <div className="m10a-banner m10a-banner--danger" role="alert">
+          <div className="m10a-banner m10a-banner--danger" role="alert" data-testid="drawing-save-error">
             {saveError}
           </div>
         ) : null}

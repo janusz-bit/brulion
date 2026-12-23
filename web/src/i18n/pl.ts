@@ -5822,6 +5822,8 @@ export const pl = {
     drawingReasonOutside: 'Tablica rysunkowa otwiera pliki SVG z folderu „assets” i pliki Excalidraw.',
     drawingReasonOther: 'Nie udało się odczytać pliku: {error}',
     drawingReasonNameTaken: 'W folderze „assets” jest już plik o tej nazwie, którego nie da się odczytać jako rysunku, więc nie został zastąpiony.',
+    drawingReasonChanged: 'Plik zmienił się albo już istnieje pod tą nazwą, więc nie został zastąpiony. Zapisz go pod inną nazwą, żeby zachować obie wersje.',
+    drawingSaveEmbedConflict: 'Rysunek został zapisany, ale notatka „{page}” zmieniła się w międzyczasie, więc odnośnik nie został dodany.',
     drawingUnsavedBadge: 'Niezapisane',
     pdfPageJumpAria: 'Numer strony',
     pdfPageOfTotal: '/ {total}',

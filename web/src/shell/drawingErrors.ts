@@ -30,9 +30,15 @@ export function drawingReadReason(t: Translate, code: string | undefined, messag
   return t(READ_REASONS[code ?? ''] ?? 'drawingReasonOther', { error: message });
 }
 
-/** The message for a drawing that was not saved. */
+/** The message for a drawing that was not saved, or whose note link was not added. */
 export function drawingSaveError(t: Translate, err: unknown): string {
-  const { code, message } = normalizeRpcError(err);
+  const { code, message, conflict } = normalizeRpcError(err);
+  if (code === 'conflict') {
+    if (conflict) {
+      return t('drawingSaveEmbedConflict', { page: conflict.pageId });
+    }
+    return t('drawingSaveFailed', { error: t('drawingReasonChanged') });
+  }
   const error =
     code === 'drawing_unreadable'
       ? t('drawingReasonNameTaken')

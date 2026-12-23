@@ -946,9 +946,63 @@ pub fn read_drawing_scene(
     params: &DrawingReadParams,
 ) -> Result<DrawingSceneDto, RpcError> {
     let path = validate_readable_drawing_path(&params.path)?;
-    let (_, parsed) = read_drawing_at(vault, &path)?
+    let (bytes, parsed) = read_drawing_at(vault, &path)?
         .ok_or_else(|| RpcError::not_found(format!("Drawing not found: {path}")))?;
-    Ok(drawing_to_scene_dto(path, &parsed.drawing))
+    Ok(drawing_to_scene_dto(
+        path,
+        &parsed.drawing,
+        Some(drawing_bytes_hash(&bytes)),
+    ))
+}
+
+fn drawing_bytes_hash(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
+
+    let digest = Sha256::digest(bytes);
+    let mut hex = String::with_capacity(64);
+    for byte in digest {
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    hex
+}
+
+fn check_expected_hash(
+    target_path: &str,
+    expected_hash: Option<&str>,
+    known: Option<&[u8]>,
+) -> Result<(), RpcError> {
+    let Some(raw_expected) = expected_hash else {
+        return Ok(());
+    };
+    let expected = raw_expected.trim();
+    if expected.is_empty() {
+        return if known.is_some() {
+            Err(RpcError::new(
+                "conflict",
+                format!(
+                    "Nothing was written, {target_path} already exists — save under another name to keep both"
+                ),
+            ))
+        } else {
+            Ok(())
+        };
+    }
+    match known {
+        Some(bytes) if drawing_bytes_hash(bytes).eq_ignore_ascii_case(expected) => Ok(()),
+        Some(_) => Err(RpcError::new(
+            "conflict",
+            format!(
+                "Nothing was written, {target_path} changed since it was opened — save under another name to keep both"
+            ),
+        )),
+        None => Err(RpcError::new(
+            "conflict",
+            format!(
+                "Nothing was written, {target_path} was removed since it was opened — save under another name to keep your work"
+            ),
+        )),
+    }
 }
 
 /// The drawing file at `path` and its bytes; `None` when there is no such file. The error's code
@@ -971,7 +1025,7 @@ fn read_drawing_at(
         return Err(too_large());
     }
     let Some(bytes) = vault.read_binary(path) else {
-        return if vault.exists(path) || on_disk(vault, path) {
+        return if on_disk(vault, path) {
             Err(RpcError::io(vault.error_string().to_string()))
         } else {
             Ok(None)
@@ -1045,7 +1099,9 @@ fn not_written(vault: &Vault, path: &str, outcome: WriteOutcome) -> RpcError {
 /// Save an interactive [`DrawingSaveParams`] scene to `assets/<name>.svg` using
 /// `brulion_drawing::svgwrite::to_svg` (embedding the Excalidraw scene for lossless round-trip),
 /// optionally inserting `![[assets/<name>.svg]]` into `insert_into_page_id`. A file already there
-/// that cannot be read as a drawing is left as it is (`drawing_unreadable`).
+/// that cannot be read as a drawing is left as it is (`drawing_unreadable`). When `expected_hash`
+/// is given, a target whose bytes differ (or that already exists when empty) is left as it is
+/// (`conflict`). The embed note is written with `write_text_if_unchanged` (`conflict` if changed).
 pub fn save_drawing_scene(
     vault: &mut Vault,
     index: &mut VaultIndex,
@@ -1078,10 +1134,16 @@ pub fn save_drawing_scene(
         _ => None,
     };
 
-    // Written only over what was read; a file that changed since is looked at again.
+    // Written only over what was read; when `expected_hash` is set, a file that changed from it
+    // refuses with `conflict` instead of overwriting the other program's change.
     let mut tries = 0;
     let (drawing, svg_bytes) = loop {
         let (known, existing) = drawing_to_replace(vault, &target_path)?.unzip();
+        check_expected_hash(
+            &target_path,
+            params.expected_hash.as_deref(),
+            known.as_deref(),
+        )?;
         let drawing = scene_dto_to_drawing(params, now_ms, existing.as_ref().map(|f| &f.drawing));
         let svg = drawing_svg(&drawing)?;
         tries += 1;
@@ -1092,11 +1154,24 @@ pub fn save_drawing_scene(
             ChangeSource::User,
         ) {
             WriteOutcome::Written => break (drawing, svg),
-            WriteOutcome::Changed if tries < DRAWING_WRITE_TRIES => {}
+            WriteOutcome::Changed
+                if params.expected_hash.is_none() && tries < DRAWING_WRITE_TRIES => {}
+            WriteOutcome::Changed if params.expected_hash.is_some() => {
+                let (now_bytes, _) = drawing_to_replace(vault, &target_path)?.unzip();
+                check_expected_hash(
+                    &target_path,
+                    params.expected_hash.as_deref(),
+                    now_bytes.as_deref(),
+                )?;
+                if tries >= DRAWING_WRITE_TRIES {
+                    return Err(not_written(vault, &target_path, WriteOutcome::Changed));
+                }
+            }
             outcome => return Err(not_written(vault, &target_path, outcome)),
         }
     };
 
+    let saved_hash = drawing_bytes_hash(&svg_bytes);
     let mut inserted_page: Option<String> = None;
     if let Some((page_id, existing)) = embed {
         let embed_line = format!("![[{target_path}]]");
@@ -1112,10 +1187,24 @@ pub fn save_drawing_scene(
             } else {
                 format!("{trimmed_end}{eol}- {embed_line}{eol}")
             };
-            if !vault.write_text(&page_id, &updated, ChangeSource::User) {
-                return Err(RpcError::io(vault.error_string().to_string()));
+            match vault.write_text_if_unchanged(&page_id, &updated, &existing, ChangeSource::User) {
+                WriteOutcome::Written => inserted_page = Some(page_id),
+                WriteOutcome::Changed => {
+                    sync_vault_events(vault, index);
+                    let current = vault.read_text(&page_id).unwrap_or_default();
+                    return Err(RpcError::page_conflict(
+                        &page_id,
+                        current,
+                        format!(
+                            "The drawing was saved to {target_path}, but {page_id} changed meanwhile so its link was not added"
+                        ),
+                    ));
+                }
+                WriteOutcome::Failed => {
+                    sync_vault_events(vault, index);
+                    return Err(RpcError::io(vault.error_string().to_string()));
+                }
             }
-            inserted_page = Some(page_id);
         }
     }
 
@@ -1125,6 +1214,7 @@ pub fn save_drawing_scene(
             path: target_path,
             size_bytes: svg_bytes.len() as u64,
             element_count: drawing.strokes.len(),
+            hash: Some(saved_hash),
         },
         inserted_page,
     ))
@@ -1178,7 +1268,7 @@ pub fn import_excalidraw_drawing(
     })
 }
 
-fn drawing_to_scene_dto(path: String, drawing: &Drawing) -> DrawingSceneDto {
+fn drawing_to_scene_dto(path: String, drawing: &Drawing, hash: Option<String>) -> DrawingSceneDto {
     let pic = picture_rect(drawing);
     let width = pic.w.max(DEFAULT_DRAWING_WIDTH);
     let height = pic.h.max(DEFAULT_DRAWING_HEIGHT);
@@ -1235,6 +1325,7 @@ fn drawing_to_scene_dto(path: String, drawing: &Drawing) -> DrawingSceneDto {
         backdrop_path,
         backdrop_page,
         backdrop_opacity,
+        hash,
     }
 }
 
@@ -1878,9 +1969,10 @@ fn strip_drawing_suffix(raw: &str) -> &str {
 }
 
 fn sanitize_drawing_filename(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
+    let composed = brulion_util::unicode::nfc(raw);
+    let mut out = String::with_capacity(composed.len());
     let mut prev_dash = false;
-    for ch in raw.chars() {
+    for ch in composed.chars() {
         if ch.is_alphanumeric() || ch == '_' || ch == '-' {
             out.push(ch);
             prev_dash = false;
@@ -1913,7 +2005,7 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
-    use brulion_vault::{MemFs, SystemClock};
+    use brulion_vault::{MemFs, SystemClock, VaultFs};
 
     fn make_rect_dto(id: &str, opacity: Option<i32>) -> DrawingElementDto {
         DrawingElementDto {
@@ -2014,6 +2106,7 @@ mod tests {
             backdrop_path: None,
             backdrop_page: None,
             backdrop_opacity: None,
+            expected_hash: None,
         };
         let (saved_opaque, _) = save_drawing_scene(&mut vault, &mut index, &params_opaque, 1_000)
             .expect("save opaque drawing");
@@ -2068,6 +2161,7 @@ mod tests {
             backdrop_path: None,
             backdrop_page: None,
             backdrop_opacity: None,
+            expected_hash: None,
         };
         let (saved_half, _) = save_drawing_scene(&mut vault, &mut index, &params_half, 2_000)
             .expect("save half-opacity drawing");
@@ -2108,6 +2202,7 @@ mod tests {
                 backdrop_path: None,
                 backdrop_page: None,
                 backdrop_opacity: None,
+                expected_hash: None,
             },
             3_000,
             None,
@@ -2153,6 +2248,7 @@ mod tests {
             backdrop_path: None,
             backdrop_page: None,
             backdrop_opacity: None,
+            expected_hash: None,
         }
     }
 
@@ -2215,5 +2311,257 @@ mod tests {
         let there = fs.file("/vault/assets/Żółw.svg").expect("theirs");
         let there = read_drawing_file(&there).expect("whole").drawing;
         assert!(there.strokes[0].id.starts_with("ich-"));
+    }
+
+    #[test]
+    fn sanitize_drawing_filename_preserves_polish_nfc_and_nfd() {
+        // Precomposed (NFC) and decomposed (NFD, as on macOS) forms must both produce NFC output.
+        let nfc_turtle = "Żółw";
+        let nfd_turtle = "Z\u{0307}o\u{0301}łw";
+        assert_eq!(sanitize_drawing_filename(nfc_turtle), "Żółw");
+        assert_eq!(sanitize_drawing_filename(nfd_turtle), "Żółw");
+        assert_eq!(
+            resolve_asset_svg_target(None, Some(nfd_turtle), 1_000).expect("nfd target"),
+            "assets/Żółw.svg"
+        );
+        assert_eq!(
+            resolve_asset_svg_target(None, Some("Z\u{0307}o\u{0301}łw.svg"), 1_000)
+                .expect("nfd with ext"),
+            "assets/Żółw.svg"
+        );
+
+        let nfc_pangram = "zażółć gęślą jaźń";
+        let nfd_pangram =
+            "zaz\u{0307}o\u{0301}łc\u{0301} ge\u{0328}s\u{0301}la\u{0328} jaz\u{0301}n\u{0301}";
+        assert_eq!(sanitize_drawing_filename(nfc_pangram), "zażółć-gęślą-jaźń");
+        assert_eq!(sanitize_drawing_filename(nfd_pangram), "zażółć-gęślą-jaźń");
+
+        let nfc_upper = "ĄĆĘŁŃÓŚŹŻ";
+        let nfd_upper = "A\u{0328}C\u{0301}E\u{0328}ŁN\u{0301}O\u{0301}S\u{0301}Z\u{0301}Z\u{0307}";
+        assert_eq!(sanitize_drawing_filename(nfc_upper), "ĄĆĘŁŃÓŚŹŻ");
+        assert_eq!(sanitize_drawing_filename(nfd_upper), "ĄĆĘŁŃÓŚŹŻ");
+    }
+
+    #[test]
+    fn save_drawing_refuses_when_file_changed_externally_and_preserves_bytes() {
+        let fs = Arc::new(MemFs::new());
+        fs.mkdir_p("/vault/assets");
+        let mut vault = Vault::new("/vault", "", fs.clone(), Arc::new(SystemClock));
+        vault.open().expect("open vault");
+        let mut index = VaultIndex::new(dialect_config(vault.config()));
+
+        // Initial save as a brand-new drawing (`expected_hash: Some("")`).
+        let mut first = turtle();
+        first.expected_hash = Some(String::new());
+        let (saved1, _) =
+            save_drawing_scene(&mut vault, &mut index, &first, 1_000).expect("initial save");
+        let hash1 = saved1.hash.expect("save hash");
+        assert_eq!(hash1.len(), 64);
+
+        // Reading returns the exact same hash.
+        let opened = read_drawing_scene(
+            &mut vault,
+            &DrawingReadParams {
+                path: saved1.path.clone(),
+            },
+        )
+        .expect("read drawing");
+        assert_eq!(opened.hash.as_deref(), Some(hash1.as_str()));
+
+        // Another program edits the drawing externally.
+        let mut external_params = turtle();
+        external_params.elements = vec![make_rect_dto("z-drugiego-urzadzenia", None)];
+        let external_drawing = scene_dto_to_drawing(&external_params, 2_000, None);
+        let external_bytes = to_svg(&external_drawing, &SvgOptions::default());
+        assert!(fs.write_file("/vault/assets/Żółw.svg", &external_bytes, None));
+
+        // Saving from the stale board fails with `conflict` and preserves external bytes verbatim.
+        let mut mine = turtle();
+        mine.elements = vec![make_rect_dto("moje-kreski", None)];
+        mine.expected_hash = opened.hash.clone();
+        let err = save_drawing_scene(&mut vault, &mut index, &mine, 3_000)
+            .expect_err("stale save must fail with conflict");
+        assert_eq!(err.code, "conflict", "{err:?}");
+        assert!(err.conflict.is_none(), "{err:?}");
+        assert_eq!(
+            fs.file("/vault/assets/Żółw.svg").as_deref(),
+            Some(external_bytes.as_slice())
+        );
+
+        // Saving under another name succeeds and leaves both versions intact.
+        let mut copy = mine.clone();
+        copy.path = Some("assets/Żółw kopia.svg".into());
+        copy.expected_hash = Some(String::new());
+        let (saved_copy, _) =
+            save_drawing_scene(&mut vault, &mut index, &copy, 4_000).expect("save as copy");
+        assert_eq!(saved_copy.path, "assets/Żółw kopia.svg");
+        assert_eq!(
+            fs.file("/vault/assets/Żółw.svg").as_deref(),
+            Some(external_bytes.as_slice())
+        );
+        let copy_scene = read_drawing_scene(
+            &mut vault,
+            &DrawingReadParams {
+                path: saved_copy.path,
+            },
+        )
+        .expect("read copy");
+        assert_eq!(copy_scene.elements[0].id, "moje-kreski");
+    }
+
+    #[test]
+    fn save_drawing_refuses_when_file_removed_or_already_exists_for_new() {
+        let fs = Arc::new(MemFs::new());
+        fs.mkdir_p("/vault/assets");
+        let mut vault = Vault::new("/vault", "", fs.clone(), Arc::new(SystemClock));
+        vault.open().expect("open vault");
+        let mut index = VaultIndex::new(dialect_config(vault.config()));
+
+        let mut initial = turtle();
+        initial.expected_hash = Some(String::new());
+        let (saved, _) =
+            save_drawing_scene(&mut vault, &mut index, &initial, 1_000).expect("initial save");
+        let orig_bytes = fs.file("/vault/assets/Żółw.svg").expect("saved bytes");
+        let hash = saved.hash.expect("hash");
+
+        // Saving as "new" (`expected_hash: Some("")`) must refuse to overwrite an existing file.
+        let mut overwrite = turtle();
+        overwrite.elements = vec![make_rect_dto("nadpisane", None)];
+        overwrite.expected_hash = Some(String::new());
+        let err = save_drawing_scene(&mut vault, &mut index, &overwrite, 2_000)
+            .expect_err("must not overwrite existing file when expecting absent");
+        assert_eq!(err.code, "conflict", "{err:?}");
+        assert_eq!(
+            fs.file("/vault/assets/Żółw.svg").as_deref(),
+            Some(orig_bytes.as_slice())
+        );
+
+        // Removing the file externally makes saving with the old hash fail with `conflict`.
+        assert!(fs.remove_file("/vault/assets/Żółw.svg"));
+        let mut stale = turtle();
+        stale.expected_hash = Some(hash);
+        let err = save_drawing_scene(&mut vault, &mut index, &stale, 3_000)
+            .expect_err("must fail with conflict when file was removed");
+        assert_eq!(err.code, "conflict", "{err:?}");
+        assert!(fs.file("/vault/assets/Żółw.svg").is_none());
+    }
+
+    #[test]
+    fn save_drawing_concurrent_change_returns_conflict_and_preserves_bytes() {
+        let fs = Arc::new(MemFs::new());
+        fs.mkdir_p("/vault/assets");
+        let mut vault = Vault::new("/vault", "", fs.clone(), Arc::new(SystemClock));
+        vault.open().expect("open vault");
+        let mut index = VaultIndex::new(dialect_config(vault.config()));
+
+        let mut initial = turtle();
+        initial.expected_hash = Some(String::new());
+        let (saved, _) =
+            save_drawing_scene(&mut vault, &mut index, &initial, 1_000).expect("initial save");
+        let opened_hash = saved.hash.expect("hash");
+
+        // Simulate another program writing right before the rename lands.
+        let mut other_params = turtle();
+        other_params.elements = vec![make_rect_dto("wyscig", None)];
+        let other_bytes = to_svg(
+            &scene_dto_to_drawing(&other_params, 2_000, None),
+            &SvgOptions::default(),
+        );
+        let disk = fs.clone();
+        let bytes_for_hook = other_bytes.clone();
+        let fired = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let fired_hook = fired.clone();
+        vault.set_before_rename_hook(Some(Arc::new(move |path: &str| {
+            if path == "assets/Żółw.svg"
+                && !fired_hook.swap(true, std::sync::atomic::Ordering::SeqCst)
+            {
+                assert!(disk.write_file("/vault/assets/Żółw.svg", &bytes_for_hook, None));
+            }
+        })));
+
+        let mut mine = turtle();
+        mine.elements = vec![make_rect_dto("moje", None)];
+        mine.expected_hash = Some(opened_hash);
+        let err = save_drawing_scene(&mut vault, &mut index, &mine, 3_000)
+            .expect_err("concurrent change must return conflict");
+        assert_eq!(err.code, "conflict", "{err:?}");
+        assert_eq!(
+            fs.file("/vault/assets/Żółw.svg").as_deref(),
+            Some(other_bytes.as_slice())
+        );
+    }
+
+    #[test]
+    fn save_drawing_succeeds_with_matching_hash_and_updates_hash() {
+        let fs = Arc::new(MemFs::new());
+        fs.mkdir_p("/vault/assets");
+        let mut vault = Vault::new("/vault", "", fs.clone(), Arc::new(SystemClock));
+        vault.open().expect("open vault");
+        let mut index = VaultIndex::new(dialect_config(vault.config()));
+
+        let mut p1 = turtle();
+        p1.expected_hash = Some(String::new());
+        let (s1, _) = save_drawing_scene(&mut vault, &mut index, &p1, 1_000).expect("save 1");
+        let h1 = s1.hash.expect("hash 1");
+
+        let mut p2 = turtle();
+        p2.elements = vec![make_rect_dto("druga", None)];
+        p2.expected_hash = Some(h1.clone());
+        let (s2, _) = save_drawing_scene(&mut vault, &mut index, &p2, 2_000).expect("save 2");
+        let h2 = s2.hash.expect("hash 2");
+        assert_ne!(h1, h2);
+
+        let loaded = read_drawing_scene(
+            &mut vault,
+            &DrawingReadParams {
+                path: "assets/Żółw.svg".into(),
+            },
+        )
+        .expect("read 2");
+        assert_eq!(loaded.hash.as_deref(), Some(h2.as_str()));
+        assert_eq!(loaded.elements[0].id, "druga");
+    }
+
+    #[test]
+    fn save_drawing_embed_page_uses_if_unchanged_and_preserves_external_edit() {
+        const NOTE_PATH: &str = "Ogród.md";
+        const INITIAL_NOTE: &[u8] = b"- pierwsza linia\n";
+        const EXTERNAL_NOTE: &[u8] = b"- zmienione przez inny program\n";
+
+        let fs = Arc::new(MemFs::new());
+        fs.mkdir_p("/vault/assets");
+        assert!(fs.write_file("/vault/Ogród.md", INITIAL_NOTE, None));
+        let mut vault = Vault::new("/vault", "", fs.clone(), Arc::new(SystemClock));
+        vault.open().expect("open vault");
+        let mut index = VaultIndex::new(dialect_config(vault.config()));
+
+        // Modify the embed page right before the drawing SVG rename completes — i.e. after
+        // `save_drawing_scene` read the note and before it writes the embed link back.
+        let disk = fs.clone();
+        let fired = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let fired_hook = fired.clone();
+        vault.set_before_rename_hook(Some(Arc::new(move |path: &str| {
+            if path == "assets/Żółw.svg"
+                && !fired_hook.swap(true, std::sync::atomic::Ordering::SeqCst)
+            {
+                assert!(disk.write_file("/vault/Ogród.md", EXTERNAL_NOTE, None));
+            }
+        })));
+
+        let mut params = turtle();
+        params.insert_into_page_id = Some(NOTE_PATH.into());
+        params.expected_hash = Some(String::new());
+        let err = save_drawing_scene(&mut vault, &mut index, &params, 1_000)
+            .expect_err("embed page conflict must be reported");
+        assert_eq!(err.code, "conflict", "{err:?}");
+        let conflict = err.conflict.expect("page conflict payload");
+        assert_eq!(conflict.page_id, NOTE_PATH);
+        assert_eq!(
+            conflict.current_content,
+            String::from_utf8_lossy(EXTERNAL_NOTE)
+        );
+        // External note bytes must remain completely untouched, and the drawing SVG is saved.
+        assert_eq!(fs.file("/vault/Ogród.md").as_deref(), Some(EXTERNAL_NOTE));
+        assert!(fs.file("/vault/assets/Żółw.svg").is_some());
     }
 }

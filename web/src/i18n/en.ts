@@ -5792,6 +5792,8 @@ export const en: TranslationDict = {
     drawingReasonOutside: 'The drawing board opens SVG files from the “assets” folder and Excalidraw files.',
     drawingReasonOther: 'The file could not be read: {error}',
     drawingReasonNameTaken: 'The “assets” folder already has a file with this name that cannot be read as a drawing, so it was not replaced.',
+    drawingReasonChanged: 'The file changed or already exists under this name, so it was not replaced. Save it under another name to keep both versions.',
+    drawingSaveEmbedConflict: 'The drawing was saved, but “{page}” changed meanwhile so its link was not added.',
     drawingUnsavedBadge: 'Unsaved',
     pdfPageJumpAria: 'Page number',
     pdfPageOfTotal: '/ {total}',

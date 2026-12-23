@@ -2945,6 +2945,20 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     })),
   });
 
+  // Deterministic content hash (browser-safe) so mock drawing.read/save support expectedHash.
+  const hashDrawingScene = (scene: DrawingSceneDto): string => {
+    const { hash: _ignored, ...rest } = scene;
+    const text = JSON.stringify(rest);
+    let h1 = 0x811c9dc5;
+    let h2 = 0x01000193;
+    for (let i = 0; i < text.length; i += 1) {
+      const c = text.charCodeAt(i);
+      h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+      h2 = Math.imul(h2 ^ ((c << 1) | (i & 1)), 0x85ebca6b) >>> 0;
+    }
+    return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`.repeat(4);
+  };
+
   // --- Flashcards (FSRS) state ---
   let flashcardsReviewedToday = 3;
   let flashcardsSettings: FlashcardsSettingsDto = {
@@ -8766,7 +8780,9 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         if (!scene) {
           throw new RpcCallError(`Drawing not found: ${p.path}`, 'not_found');
         }
-        return reply<'drawing.read'>(cloneDrawingScene(scene));
+        const cloned = cloneDrawingScene(scene);
+        cloned.hash = hashDrawingScene(cloned);
+        return reply<'drawing.read'>(cloned);
       }
 
       case 'drawing.save': {
@@ -8785,6 +8801,23 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             .replace(/^-+|-+$/g, '') || 'drawing';
           targetPath = `assets/${slug}.svg`;
         }
+        if (p.expectedHash !== undefined) {
+          const expected = p.expectedHash.trim();
+          const existing = mockDrawings.get(targetPath);
+          if (expected === '') {
+            if (existing) {
+              throw new RpcCallError(
+                `Nothing was written, ${targetPath} already exists`,
+                'conflict',
+              );
+            }
+          } else if (!existing || hashDrawingScene(existing).toLowerCase() !== expected.toLowerCase()) {
+            throw new RpcCallError(
+              `Nothing was written, ${targetPath} changed since it was opened`,
+              'conflict',
+            );
+          }
+        }
         const savedScene: DrawingSceneDto = {
           path: targetPath,
           width: p.width,
@@ -8795,6 +8828,8 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             points: (el.points ?? []).map((pt) => ({ ...pt })),
           })),
         };
+        const savedHash = hashDrawingScene(savedScene);
+        savedScene.hash = savedHash;
         mockDrawings.set(targetPath, savedScene);
         if (p.insertIntoPageId && pages.has(p.insertIntoPageId)) {
           const page = pages.get(p.insertIntoPageId)!;
@@ -8810,6 +8845,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           path: targetPath,
           sizeBytes: Math.max(512, p.elements.length * 420),
           elementCount: p.elements.length,
+          hash: savedHash,
         });
       }
 

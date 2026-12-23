@@ -5772,6 +5772,10 @@ pub struct DrawingSceneDto {
     pub backdrop_page: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backdrop_opacity: Option<f64>,
+    /// SHA-256 hex digest of the file bytes read from disk; sent back as
+    /// [`DrawingSaveParams::expected_hash`] so a save never replaces a drawing changed elsewhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hash: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -5806,6 +5810,12 @@ pub struct DrawingSaveParams {
     pub backdrop_page: Option<u32>,
     #[serde(default)]
     pub backdrop_opacity: Option<f64>,
+    /// Compare-and-swap: SHA-256 hex digest of the target file bytes the board opened from (as
+    /// [`DrawingSceneDto::hash`] or [`DrawingSaveResult::hash`] returned it). Empty string means
+    /// no file may exist yet at the target path. When what is on disk does not match, nothing is
+    /// written and the call fails with code `conflict`. Omitted, the write is unconditional.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_hash: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -5815,6 +5825,9 @@ pub struct DrawingSaveResult {
     pub path: String,
     pub size_bytes: u64,
     pub element_count: usize,
+    /// SHA-256 hex digest of the SVG bytes written to disk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hash: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

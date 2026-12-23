@@ -5803,6 +5803,8 @@ export const de: TranslationDict = {
     drawingReasonOutside: 'Das Zeichenbrett öffnet SVG-Dateien aus dem Ordner „assets“ und Excalidraw-Dateien.',
     drawingReasonOther: 'Die Datei konnte nicht gelesen werden: {error}',
     drawingReasonNameTaken: 'Im Ordner „assets“ gibt es schon eine Datei mit diesem Namen, die sich nicht als Zeichnung lesen lässt; sie wurde nicht ersetzt.',
+    drawingReasonChanged: 'Die Datei wurde geändert oder existiert unter diesem Namen bereits und wurde nicht ersetzt. Speichere sie unter einem anderen Namen, um beide Fassungen zu behalten.',
+    drawingSaveEmbedConflict: 'Die Zeichnung wurde gespeichert, aber „{page}“ wurde inzwischen geändert, sodass ihr Link nicht hinzugefügt wurde.',
     drawingUnsavedBadge: 'Nicht gespeichert',
     pdfPageJumpAria: 'Seitenzahl',
     pdfPageOfTotal: '/ {total}',

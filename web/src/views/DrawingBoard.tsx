@@ -125,6 +125,7 @@ export function DrawingBoard() {
   const rectOriginRef = useRef<DrawingPointDto | null>(null);
   const panOriginRef = useRef<{ clientX: number; clientY: number; panX: number; panY: number } | null>(null);
   const moveRef = useRef<{ start: DrawingPointDto; snapshot: DrawingElementDto[] } | null>(null);
+  const savedDiskRef = useRef<{ path: string; hash: string | null } | null>(null);
   const seqRef = useRef(0);
   const svgRef = useRef<SVGSVGElement>(null);
 
@@ -505,6 +506,10 @@ export function DrawingBoard() {
         strokeColor: resolveTokenColorForSvg(el.strokeColor),
         ...(el.fillColor ? { fillColor: resolveTokenColorForSvg(el.fillColor) } : {}),
       }));
+      const expectedHash =
+        savedDiskRef.current && savedDiskRef.current.path === finalPath
+          ? (savedDiskRef.current.hash ?? '')
+          : '';
       const res = await saveDrawing({
         path: finalPath,
         width: SKETCH_WIDTH,
@@ -513,9 +518,11 @@ export function DrawingBoard() {
         elements: portable,
         paperPattern: paper,
         paperSpacing,
+        expectedHash,
         ...(backdrop ? { backdropPath: backdrop.path, backdropPage: backdrop.page, backdropOpacity: backdrop.opacity } : {}),
       });
       if (res) {
+        savedDiskRef.current = { path: res.path, hash: res.hash ?? null };
         setSavePath(res.path);
         pushToast({
           id: `sketch-saved-${Date.now()}`,

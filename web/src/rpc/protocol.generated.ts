@@ -1212,6 +1212,13 @@ export interface DrawingSaveParams {
   backdropPath?: string;
   darkBacking?: boolean;
   elements: DrawingElementDtoInput[];
+  /**
+   * Compare-and-swap: SHA-256 hex digest of the target file bytes the board opened from (as
+   * [`DrawingSceneDto::hash`] or [`DrawingSaveResult::hash`] returned it). Empty string means
+   * no file may exist yet at the target path. When what is on disk does not match, nothing is
+   * written and the call fails with code `conflict`. Omitted, the write is unconditional.
+   */
+  expectedHash?: string;
   height: number;
   insertIntoPageId?: string;
   name?: string;
@@ -1223,6 +1230,8 @@ export interface DrawingSaveParams {
 
 export interface DrawingSaveResult {
   elementCount: number;
+  /** SHA-256 hex digest of the SVG bytes written to disk. */
+  hash?: string;
   path: string;
   sizeBytes: number;
 }
@@ -1233,6 +1242,11 @@ export interface DrawingSceneDto {
   backdropPath?: string;
   darkBacking: boolean;
   elements: DrawingElementDto[];
+  /**
+   * SHA-256 hex digest of the file bytes read from disk; sent back as
+   * [`DrawingSaveParams::expected_hash`] so a save never replaces a drawing changed elsewhere.
+   */
+  hash?: string;
   height: number;
   paperPattern?: string;
   paperSpacing?: number;
