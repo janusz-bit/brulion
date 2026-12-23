@@ -1423,3 +1423,116 @@ fn known_view_vs_plugin_disagreements_are_pinned() {
         "plugin `3 min 30 s` reads 180: {rests:?}"
     );
 }
+
+#[test]
+fn round3_small_counts_and_comma_groups() {
+    let journal = concat!(
+        "- Trening #trening\n",
+        "  - [x] [[L1]] 4 kg 3×12; 4×10\n",
+        "  - [x] [[L2]] 2 kg 3×15; 3×15\n",
+        "  - [x] [[L3]] 5×3, 2\n",
+        "  - [x] [[L4]] 6×5, 4\n",
+        "  - [x] [[L5]] 2,5 × 15; 5 × 12; 7,5 × 10\n",
+        "  - [x] [[L6]] 72,5 × 5,5\n",
+        "  - [x] [[L7]] 20 2×10, 40 1×5, 60 3×5\n",
+        "  - [x] [[L8]] 100 kg 5, 5, 4 3×8\n",
+        "  - [x] [[L9]] 3×8 2 RIR\n",
+        "  - [x] [[L10]] 3×10 8 RPE\n",
+    );
+
+    let fs = make_fs(&[(TODAY_PATH, journal)]);
+    let mut shell = open_shell(&fs, UiLanguage::Pl);
+    set_gym(&mut shell, "unit", json!("kg"));
+    let summary = rpc(&mut shell, "gym.summary", json!({}));
+
+    // L1/L2: view must not turn `4×10` / `3×15` into a pyramid weight.
+    assert_eq!(
+        find_exercise(&summary, "L1")["sets"]
+            .as_array()
+            .unwrap()
+            .len(),
+        7
+    );
+    assert_eq!(
+        find_exercise(&summary, "L2")["sets"]
+            .as_array()
+            .unwrap()
+            .len(),
+        6
+    );
+
+    // L3/L4: small integers before `×` stay counts (unloaded).
+    for (name, len) in [("L3", 6), ("L4", 7)] {
+        let ex = find_exercise(&summary, name);
+        let sets = ex["sets"].as_array().unwrap();
+        assert_eq!(sets.len(), len, "{name}: {ex}");
+        assert!(sets.iter().all(|s| s["weight"].is_null()), "{name}: {ex}");
+    }
+
+    // L5: uncounted light pyramid still reads as weights.
+    let l5 = find_exercise(&summary, "L5")["sets"].as_array().unwrap();
+    assert_eq!(l5.len(), 3);
+    assert_eq!(l5[0]["weight"], 2.5);
+    assert_eq!(l5[1]["weight"], 5.0);
+    assert_eq!(l5[2]["weight"], 7.5);
+
+    // L6: compact decimal rep list.
+    let l6 = find_exercise(&summary, "L6")["sets"].as_array().unwrap();
+    assert_eq!(l6.len(), 2);
+    assert_eq!(l6[0]["weight"], 72.5);
+    assert_eq!(l6[1]["weight"], 72.5);
+
+    // L7: three comma groups (`20 2×10, 40 1×5, 60 3×5`).
+    let l7 = find_exercise(&summary, "L7")["sets"].as_array().unwrap();
+    assert_eq!(l7.len(), 6);
+    assert_eq!(l7[0]["weight"], 20.0);
+    assert_eq!(l7[2]["weight"], 40.0);
+    assert_eq!(l7[3]["weight"], 60.0);
+
+    // L8: `100 kg 5, 5, 4 3×8` keeps 100 kg across all 6 sets.
+    let l8 = find_exercise(&summary, "L8")["sets"].as_array().unwrap();
+    assert_eq!(l8.len(), 6);
+    assert!(l8.iter().all(|s| s["weight"] == 100.0));
+    let l8_reps: Vec<u64> = l8.iter().map(|s| s["reps"].as_u64().unwrap()).collect();
+    assert_eq!(l8_reps, vec![5, 5, 4, 8, 8, 8]);
+
+    // Plugin tidy checks on L1–L6, L9–L10 via the compiled WASM blob.
+    let (plugin, host, plugin_fs) = open_silownia_plugin(&[(TODAY_PATH, journal)], "pl", "kg", 120);
+    for (line_idx, want) in [
+        (1, "  - [x] [[L1]] 4 kg × 12, 12, 12, 10, 10, 10, 10"),
+        (2, "  - [x] [[L2]] 2 kg 6×15"),
+        (3, "  - [x] [[L3]] × 3, 3, 3, 3, 3, 2"),
+        (4, "  - [x] [[L4]] × 5, 5, 5, 5, 5, 5, 4"),
+        (5, "  - [x] [[L5]] 2,5 kg × 15; 5 kg × 12; 7,5 kg × 10"),
+        (6, "  - [x] [[L6]] 72,5 kg 2×5"),
+    ] {
+        let mut ctx = VariantMap::new();
+        ctx.insert("page".into(), vtext(TODAY_PATH));
+        ctx.insert("selection".into(), vtext(""));
+        ctx.insert(
+            "block".into(),
+            Variant::Map(host.borrow().block_at(TODAY_PATH, line_idx)),
+        );
+        let res = plugin.run_command("silownia", "tidy", &ctx);
+        assert!(res.ok(), "tidy line {line_idx}: {}", res.error);
+        let text = String::from_utf8(plugin_fs.file(TODAY_ABS).expect("journal")).expect("utf8");
+        assert_eq!(text.lines().nth(line_idx).unwrap(), want);
+    }
+    for line_idx in [9, 10] {
+        let mut ctx = VariantMap::new();
+        ctx.insert("page".into(), vtext(TODAY_PATH));
+        ctx.insert("selection".into(), vtext(""));
+        ctx.insert(
+            "block".into(),
+            Variant::Map(host.borrow().block_at(TODAY_PATH, line_idx)),
+        );
+        let res = plugin.run_command("silownia", "tidy", &ctx);
+        assert!(res.ok(), "tidy line {line_idx}: {}", res.error);
+        let text = String::from_utf8(plugin_fs.file(TODAY_ABS).expect("journal")).expect("utf8");
+        assert!(
+            !text.lines().nth(line_idx).unwrap().contains(" kg"),
+            "RIR/RPE became weight on line {line_idx}: {}",
+            text.lines().nth(line_idx).unwrap()
+        );
+    }
+}

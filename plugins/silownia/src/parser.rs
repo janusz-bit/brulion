@@ -493,6 +493,9 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
     let mut noted = false;
     // Largest bare/set rep count emitted at the current load (prevents `100 kg 5, 5, 4 3×8` splitting).
     let mut max_rep_at_load = 0.0_f64;
+    // The sets at the load in force were written with their count (`4 kg 3×12`): a small number
+    // before the next `×` is a count again (`; 4×10`), not a weight.
+    let mut counted = false;
     let mut pos = 0usize;
 
     let add = |set: Set, sets: &mut Vec<Set>, group: &mut Vec<usize>, max_rep: &mut f64| {
@@ -662,6 +665,7 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
                             } else {
                                 0
                             };
+                            counted = true;
                             let secs = to_number(q_text) * mult;
                             for _ in 0..count {
                                 let mut set = Set::empty(load.as_ref());
@@ -677,6 +681,7 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
                                 && !glued_comma
                                 && may_start
                                 && value > top
+                                && (!is_integer(num_text) || value >= 10.0)
                                 && !has_trailing_load_without_sets(&src, bytes, p_x + 1)
                             {
                                 unloaded_group &= !separated;
@@ -690,6 +695,7 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
                                     &mut load,
                                     &mut max_rep_at_load,
                                 );
+                                counted = false;
                                 pos = p_x + 1;
                                 continue;
                             }
@@ -706,6 +712,7 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
                                 } else {
                                     0
                                 };
+                                counted = true;
                                 let reps = to_number(first_reps) as i64;
                                 for _ in 0..count {
                                     let mut set = Set::empty(load.as_ref());
@@ -720,6 +727,7 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
                             let trailing_load =
                                 has_trailing_load_without_sets(&src, bytes, p_x + 1);
                             // Check unitless `<weight> × <rep1>, <rep2>...` (e.g. `60 × 5, 5, 4`).
+                            // An integer weight requires `>= 10` so `5×3, 2` and `6×5, 4` stay counts.
                             let comma_rep_list = !glued_comma
                                 && !trailing_load
                                 && may_start
@@ -727,7 +735,8 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
                                 && bytes[q_end] == b','
                                 && is_bare_rep_after(&src, bytes, q_end + 1)
                                 && largest_listed_rep(&src, bytes, x_end)
-                                    .is_some_and(|top| value > top);
+                                    .is_some_and(|top| value > top)
+                                && (!is_integer(num_text) || value >= 10.0);
                             let has_third_x = p_u < n && (bytes[p_u] == b'x' || bytes[p_u] == b'X');
                             // Check unitless `<weight> × <sets>×<reps>` (e.g. `60 × 5×5`, `60 × 5 × 5`, `60x5x5`),
                             // deciding by which `x` has no spaces beside it, and falling back to `a > c`.
@@ -751,10 +760,12 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
                                     }
                                 };
                             // Unitless pyramid after `;` when a weight is already in force (`72,5 × 5; 75 × 5`).
+                            // A whole number below 10 stays a count after counted sets (`4 kg 3×12; 4×10`).
                             let pyramid_weight = !glued_comma
                                 && !trailing_load
                                 && !has_third_x
                                 && starting_semicolon_group
+                                && (value >= 10.0 || !counted)
                                 && load.as_ref().is_some_and(|l| {
                                     !l.bodyweight
                                         && l.weight
@@ -778,6 +789,7 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
                                     &mut load,
                                     &mut max_rep_at_load,
                                 );
+                                counted = false;
                                 pos = p_x + 1;
                                 continue;
                             }
@@ -791,6 +803,7 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
                             } else {
                                 0
                             };
+                            counted = true;
                             let reps = q_val as i64;
                             for _ in 0..count {
                                 let mut set = Set::empty(load.as_ref());
@@ -822,6 +835,7 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
                         &mut load,
                         &mut max_rep_at_load,
                     );
+                    counted &= !group.is_empty();
                     pos = u_end;
                     continue;
                 } else if let Some(mult) = duration_unit(unit_bytes) {
@@ -863,7 +877,7 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
                         || starting_semicolon_group
                         || max_rep_at_load == 0.0
                         || value > max_rep_at_load);
-                // (ii) `<decimal_weight> [x] <reps>` (e.g. `72,5 × 5, 5, 4`, `72,5 × 10`, `72,5 10`, `72,5 5,5,4`)
+                // (ii) `<decimal_weight> [x] <reps>` (e.g. `72,5 × 5, 5, 4`, `72,5 × 10`, `72,5 10`, `72,5 5,5,4`, `72,5 × 5,5`)
                 let decimal_before_reps = !is_integer(num_text) && {
                     let tail = if next_ws < n && (bytes[next_ws] == b'x' || bytes[next_ws] == b'X')
                     {
@@ -872,10 +886,7 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
                         next_ws
                     };
                     if let Some((t_end, t_text)) = read_number(&src, tail) {
-                        let compact_list = t_text.contains(',')
-                            && t_end < n
-                            && bytes[t_end] == b','
-                            && is_bare_rep_after(&src, bytes, t_end + 1);
+                        let compact_list = t_text.contains(',');
                         (compact_list || is_integer(t_text))
                             && !(t_end < n && bytes[t_end] == b':')
                             && !has_following_unit(bytes, t_end)
@@ -884,8 +895,16 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
                     }
                 };
                 let trailing_load = has_trailing_load_without_sets(&src, bytes, after);
+                let in_reserve = {
+                    let end = read_alpha(bytes, next_ws);
+                    value < 10.0
+                        && is_integer(num_text)
+                        && (eq_ascii_ci(&bytes[next_ws..end], b"rir")
+                            || eq_ascii_ci(&bytes[next_ws..end], b"rpe"))
+                };
                 // (iii) retroactive `<sets>×<reps> [x] <weight>` (e.g. `5×5 60`, `5 × 5 × 60`, `5×5 72,5`)
                 let retroactive_weight = unloaded_group
+                    && !in_reserve
                     && !group.is_empty()
                     && !separated
                     && !noted
@@ -907,6 +926,7 @@ pub fn parse_sets(rest: &str) -> (Vec<Set>, String) {
                         &mut load,
                         &mut max_rep_at_load,
                     );
+                    counted &= retroactive_weight;
                     pos = after;
                     continue;
                 }
@@ -1111,7 +1131,8 @@ pub fn loses_explicit_weight(text: &str, entry: &Entry) -> bool {
             {
                 let val = to_number(num_text);
                 let kept = entry.sets.iter().any(|s| {
-                    s.unit.as_deref() == Some(wu)
+                    !s.bodyweight
+                        && s.unit.as_deref() == Some(wu)
                         && s.weight.is_some_and(|w| (w - val).abs() < 1e-6)
                 });
                 if !kept {
@@ -2219,7 +2240,12 @@ mod tests {
         assert_eq!(reps(&e.sets), vec![Some(10), Some(8), Some(6)]);
 
         // Guard helper `loses_explicit_weight` protects unparsed weights in `cmd_tidy`.
-        for lost in ["A 10,8,6 60kg", "A 5×5 @8 100 kg", "A 3x8 60kg, 3x8 70kg"] {
+        for lost in [
+            "A 10,8,6 60kg",
+            "A 5×5 @8 100 kg",
+            "A 3x8 60kg, 3x8 70kg",
+            "A 10,8 10 kg; 3×8 MC+10 kg",
+        ] {
             let e = entry(lost);
             assert!(
                 loses_explicit_weight(lost, &e),
@@ -2237,6 +2263,78 @@ mod tests {
             assert!(
                 !loses_explicit_weight(kept, &e),
                 "false positive on: {kept}"
+            );
+        }
+
+        // Round 3: light counted sets after `;` and small `<n> × r1, r2` stay counts.
+        let e = entry("A 4 kg 3×12; 4×10");
+        assert_eq!(e.sets.len(), 7);
+        assert!(e.sets.iter().all(|s| s.weight == Some(4.0)));
+        assert_eq!(
+            reps(&e.sets),
+            vec![
+                Some(12),
+                Some(12),
+                Some(12),
+                Some(10),
+                Some(10),
+                Some(10),
+                Some(10)
+            ]
+        );
+
+        let e = entry("A 2 kg 3×15; 3×15");
+        assert_eq!(e.sets.len(), 6);
+        assert!(e.sets.iter().all(|s| s.weight == Some(2.0)));
+
+        let e = entry("A 100 kg 5×5; 3×8");
+        assert_eq!(e.sets.len(), 8);
+        assert!(e.sets.iter().all(|s| s.weight == Some(100.0)));
+
+        // Uncounted light pyramid still works.
+        let e = entry("A 2,5 × 15; 5 × 12; 7,5 × 10");
+        assert_eq!(e.sets.len(), 3);
+        assert_eq!(weights(&e.sets), vec![Some(2.5), Some(5.0), Some(7.5)]);
+        assert_eq!(reps(&e.sets), vec![Some(15), Some(12), Some(10)]);
+
+        // Small integer before `×` with comma reps stays a set count.
+        let e = entry("A 5×3, 2");
+        assert_eq!(
+            reps(&e.sets),
+            vec![Some(3), Some(3), Some(3), Some(3), Some(3), Some(2)]
+        );
+        assert!(e.sets.iter().all(|s| s.weight.is_none()));
+
+        let e = entry("A 6×5, 4");
+        assert_eq!(
+            reps(&e.sets),
+            vec![
+                Some(5),
+                Some(5),
+                Some(5),
+                Some(5),
+                Some(5),
+                Some(5),
+                Some(4)
+            ]
+        );
+        assert!(e.sets.iter().all(|s| s.weight.is_none()));
+
+        // Compact decimal rep list (`72,5 × 5,5`).
+        let e = entry("A 72,5 × 5,5");
+        assert_eq!(e.sets.len(), 2);
+        assert_eq!(weights(&e.sets), vec![Some(72.5), Some(72.5)]);
+        assert_eq!(reps(&e.sets), vec![Some(5), Some(5)]);
+
+        // `2 RIR` / `8 RPE` do not become retroactive weights.
+        for (text, want_len, want_rep) in [("A 3×8 2 RIR", 3, 8), ("A 3×10 8 RPE", 3, 10)] {
+            let e = entry(text);
+            assert!(
+                e.sets[..want_len]
+                    .iter()
+                    .all(|s| s.weight.is_none() && s.reps == Some(want_rep)),
+                "{text}: {:?}",
+                e.sets
             );
         }
     }
