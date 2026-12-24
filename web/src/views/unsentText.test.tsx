@@ -64,9 +64,11 @@ async function bootstrap(threads: AgentThread[]) {
         return { thread: { ...list[at]! } };
       }
       if (method === 'agents.list') {
-        await listing.next?.();
         const res = (await raw(method, params)) as Record<string, unknown>;
-        return { ...res, threads: list.map((th) => ({ ...th })) };
+        // As it was when asked, however long the answer takes to arrive.
+        const threads = list.map((th) => ({ ...th }));
+        await listing.next?.();
+        return { ...res, threads };
       }
       if (method === 'agents.delete') {
         const at = list.findIndex((th) => th.id === params.threadId);
