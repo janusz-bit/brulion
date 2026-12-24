@@ -1,15 +1,14 @@
-//! Regression and parity tests for:
-//! 1. Deleting a habit and adding it again (`habits.delete` -> `habits.create` with
-//!    `writeToMarkdown: true`): one definition in the notes with every surrounding byte intact
-//!    (CRLF, UTF-8 BOM, no trailing newline, tables, fenced code blocks), and subsequent edits of
-//!    `habit::` / `start::` / invalid schedules followed across restarts.
-//! 2. Two habits of one name: deleting either leaves the other linked to its note.
-//! 3. Without `start::`, the first day with a check of any state (`[ ]`, `[/]`, `[>]`, `TODO`,
-//!    numeric value below target) starts the habit (whether stored or not), clearing the earliest
-//!    tick does not move the start, and encrypted/locked notes neither move a start nor erase one.
-//! 4. Parity between `habits.summary` and the built-in `nawyki` WASM plugin (`brulion-cli habit
-//!    list`) on a table of notebooks in Polish and English (daily, `co 2 dni`, weekdays, times per
-//!    week, open checks, `TODO`, skips, `start::`, and delete + re-add).
+//! A habit and its definition in the notes, and the days with an open check (docs/SYNTAX.md
+//! "Habits"):
+//! 1. A deleted habit that is added again brings its definition in line, in place and with every
+//!    other byte as it was, and follows it from then on; where the note cannot be brought in line,
+//!    the habit keeps what was chosen.
+//! 2. Nothing done to one habit changes what another one shows, nor does an update from 0.53.0 or
+//!    0.54.0.
+//! 3. Without `start::` the first day with a check of any state starts the habit. An open check goes
+//!    with its note, except for one that is there and cannot be read (it is encrypted).
+//! 4. The Habits view and the built-in `nawyki` plugin (`brulion-cli habit list`) agree on a table
+//!    of notebooks in Polish and English.
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -31,6 +30,8 @@ use jiff::civil::{Date, date};
 use jiff::tz::TimeZone;
 use serde_json::{Value, json};
 
+const STORE: &str = ".brulion/habits.json";
+
 fn make_shell_on(lang: UiLanguage, today: Date) -> (AppShell, MemFs) {
     let fs = MemFs::new();
     let clock = Arc::new(FixedClock::new(today.at(12, 0, 0, 0), 1_797_530_400_000));
@@ -44,8 +45,101 @@ fn make_shell_on(lang: UiLanguage, today: Date) -> (AppShell, MemFs) {
             ..ShellConfig::default()
         },
     );
-    shell.open_vault("/vault").expect("open vault");
+    let new = json!({ "name": "Zeszyt", "path": "/vault" });
+    shell.handle_rpc("vault.create", new).expect("new notebook");
     (shell, fs)
+}
+
+/// The notebook with these files, open on Tuesday, 22 December 2026.
+fn notebook(files: &[(&str, &str)]) -> (AppShell, MemFs) {
+    let (mut shell, fs) = make_shell_on(UiLanguage::Pl, date(2026, 12, 22));
+    for (path, text) in files {
+        put(&fs, path, text);
+    }
+    reopen(&mut shell);
+    (shell, fs)
+}
+
+/// Writes a file of the notebook as another program does; [`reopen`] takes it in.
+fn put(fs: &MemFs, path: &str, text: &str) {
+    let path = format!("/vault/{path}");
+    fs.mkdir_p(path.rsplit_once('/').unwrap().0);
+    assert!(fs.write_file(&path, text.as_bytes(), None), "{path}");
+}
+
+fn note(fs: &MemFs, path: &str) -> String {
+    read_text(fs, &format!("/vault/{path}"))
+}
+
+fn store(fs: &MemFs) -> Value {
+    serde_json::from_str(&note(fs, STORE)).unwrap()
+}
+
+/// What the view shows of a habit: its name, schedule, start, streak, rate and ticks. The first
+/// scheduled day is the start of a habit due every day.
+fn shows(habit: &HabitEntry) -> String {
+    let schedule = match habit.schedule_kind {
+        HabitScheduleKind::Daily => "daily".to_string(),
+        HabitScheduleKind::Weekdays => format!("on {:?}", habit.weekdays),
+        HabitScheduleKind::EveryNDays => format!("every {:?} days", habit.schedule_interval),
+        kind => format!("{kind:?} {}", habit.target_per_week),
+    };
+    let first = habit.scheduled_dates.as_deref().and_then(<[_]>::first);
+    format!(
+        "{}: {schedule}, from {}, streak {}, {:?} %, done {:?}",
+        habit.name,
+        first.map_or("-", String::as_str),
+        habit.streak,
+        habit.completion_rate,
+        habit.completed_dates
+    )
+}
+
+/// What the view shows of every habit, now and after the notebook was opened again.
+fn shown(shell: &mut AppShell) -> Vec<String> {
+    let now: Vec<_> = summary(shell).habits.iter().map(shows).collect();
+    reopen(shell);
+    let again: Vec<_> = summary(shell).habits.iter().map(shows).collect();
+    assert_eq!(now, again, "opened again");
+    now
+}
+
+fn shown_of(shell: &mut AppShell, name: &str) -> String {
+    let all = shown(shell);
+    let of = |shown: &&String| shown.starts_with(&format!("{name}: "));
+    let found = all.iter().find(of);
+    found
+        .unwrap_or_else(|| panic!("no {name:?} in {all:?}"))
+        .clone()
+}
+
+fn id_of(shell: &mut AppShell, name: &str) -> String {
+    find_habit(&summary(shell), name).id.clone()
+}
+
+fn delete(shell: &mut AppShell, id: &str) {
+    rpc(shell, "habits.delete", json!({ "habitId": id }));
+}
+
+/// Adds a habit in the form, due on `weekdays` or, without any, every day.
+fn add(shell: &mut AppShell, name: &str, weekdays: &[u8], write_to_markdown: bool) -> HabitEntry {
+    let kind = if weekdays.is_empty() {
+        "daily"
+    } else {
+        "weekdays"
+    };
+    let params = json!({
+        "name": name, "scheduleKind": kind, "weekdays": weekdays,
+        "writeToMarkdown": write_to_markdown,
+    });
+    let added: HabitsToggleResult =
+        serde_json::from_value(rpc(shell, "habits.create", params)).unwrap();
+    added.habit
+}
+
+fn log(shell: &mut AppShell, name: &str, day: &str, state: &str) {
+    let params = json!({ "habitId": id_of(shell, name), "date": day, "state": state });
+    rpc(shell, "habits.log", params);
 }
 
 fn rpc(shell: &mut AppShell, method: &str, params: Value) -> Value {
@@ -414,6 +508,498 @@ fn two_habits_of_one_name_deleting_either_leaves_the_other_with_its_note() {
     }
 }
 
+// ---- What older versions left --------------------------------------------------------------------
+
+/// `.brulion/habits.json` as 0.54.0 wrote it after "Medytacja" was deleted and added again.
+fn added_again_in_0_54_0(weekdays: &[u8]) -> Value {
+    let (kind, target, memory) = if weekdays.is_empty() {
+        ("daily", 7, "daily")
+    } else {
+        ("weekdays", 2, "2,4")
+    };
+    json!({
+        "habits": [{
+            "id": "hab-ef0ad8b3bade30c4", "name": "Medytacja", "targetPerWeek": target,
+            "scheduleKind": kind, "weekdays": weekdays, "kind": "boolean", "targetValue": null,
+            "unit": null, "completedDates": ["2026-12-17"], "skippedDates": [],
+            "journalDates": { "2026-12": "17" }, "valuesByDate": {},
+        }],
+        "deletedIds": [
+            "hab-efdf482569e6fa49", "name:medytacja",
+            format!("schedule:hab-ef0ad8b3bade30c4:{memory}"),
+        ],
+    })
+}
+
+/// The same as 0.53.0 wrote it: no copies, no memory of the schedule, and the old id again.
+fn added_again_in_0_53_0(weekdays: &[u8]) -> Value {
+    let mut store = added_again_in_0_54_0(weekdays);
+    let habit = store["habits"][0].as_object_mut().unwrap();
+    habit.remove("journalDates");
+    habit.insert("id".into(), json!("hab-efdf482569e6fa49"));
+    store["deletedIds"] = json!(["hab-efdf482569e6fa49", "name:medytacja"]);
+    store
+}
+
+#[test]
+fn an_update_changes_nothing_of_a_habit_added_again_in_an_older_version() {
+    let weekdays: &[u8] = &[2, 4];
+    for (store_before, schedule, from) in [
+        (added_again_in_0_54_0(weekdays), "on [2, 4]", "2026-12-17"),
+        (added_again_in_0_54_0(&[]), "daily", "2026-12-17"),
+        (added_again_in_0_53_0(weekdays), "on [2, 4]", "2026-12-17"),
+        (added_again_in_0_53_0(&[]), "daily", "2026-12-17"),
+    ] {
+        let old = "- Medytacja\n  habit:: codziennie\n  start:: 2026-10-01\n";
+        let second = if schedule == "daily" {
+            "- Medytacja\n  habit:: codziennie\n"
+        } else {
+            "- Medytacja\n  habit:: wt, czw\n"
+        };
+        let defined = format!("{old}{second}");
+        let text = store_before.to_string();
+        let (mut shell, fs) = notebook(&[
+            ("Nawyki.md", &defined),
+            (
+                "journals/2026-12-17.md",
+                "- [x] Medytacja #nawyk ✅ 2026-12-17\n",
+            ),
+            (STORE, &text),
+        ]);
+        let start = format!("Medytacja: {schedule}, from {from}, ");
+        let before = shown_of(&mut shell, "Medytacja");
+        assert!(before.starts_with(&start), "{before}");
+        let rate = if schedule == "daily" {
+            "Some(20)"
+        } else {
+            "Some(100)"
+        };
+        assert!(before.contains(rate), "{before}");
+        assert_eq!(note(&fs, STORE), text, "looking writes nothing");
+
+        // A tick saves the file: the note still says nothing about this habit.
+        log(&mut shell, "Medytacja", "2026-12-22", "done");
+        let after = shown_of(&mut shell, "Medytacja");
+        assert!(after.starts_with(&start), "{after}");
+        assert_eq!(note(&fs, "Nawyki.md"), defined);
+    }
+}
+
+/// Two habits "Bieg" in 0.54.0, of which the one the note is of was deleted: by its name, or after
+/// it was renamed to "Marsz".
+#[test]
+fn an_update_changes_nothing_of_the_habit_left_of_two() {
+    for hidden in ["name:bieg", "name:marsz"] {
+        let store_before = json!({
+            "habits": [{
+                "id": "hab-faa12326cc7e016d", "name": "Bieg", "targetPerWeek": 2,
+                "scheduleKind": "weekdays", "weekdays": [2, 4], "kind": "boolean",
+                "targetValue": null, "unit": null, "completedDates": [], "skippedDates": [],
+                "valuesByDate": {},
+            }],
+            "deletedIds": [
+                "hab-dea43b9bd09c057c", hidden, "renamed:bieg",
+                "schedule:hab-faa12326cc7e016d:2,4",
+            ],
+        });
+        let first = "- Bieg\n  habit:: codziennie\n  start:: 2026-10-01\n";
+        let (mut shell, _) = notebook(&[
+            ("Nawyki.md", &format!("{first}- Bieg\n  habit:: wt, czw\n")),
+            (STORE, &store_before.to_string()),
+        ]);
+        let expected = "Bieg: on [2, 4], from 2026-12-22, streak 0, None %, done []";
+        assert_eq!(shown(&mut shell), [expected], "{hidden}");
+        add(&mut shell, "Inny", &[], false);
+        assert_eq!(shown_of(&mut shell, "Bieg"), expected, "{hidden}");
+    }
+}
+
+// ---- One habit changed, the others not -----------------------------------------------------------
+
+#[test]
+fn a_new_habit_with_the_old_name_of_a_renamed_one_leaves_that_one_and_its_definition_alone() {
+    // The definition stands in the page new habits go to, and in one that sorts after it.
+    for page in ["Nawyki.md", "Zdrowie.md"] {
+        let defined = "- Bieg\n  habit:: codziennie\n  start:: 2026-12-01\n";
+        let (mut shell, fs) = notebook(&[(page, defined)]);
+        let id = id_of(&mut shell, "Bieg");
+        let rename = json!({ "habitId": id, "name": "Marsz" });
+        rpc(&mut shell, "habits.update", rename);
+        let marsz = shown_of(&mut shell, "Marsz");
+        assert!(
+            marsz.starts_with("Marsz: daily, from 2026-12-01, "),
+            "{marsz}"
+        );
+
+        add(&mut shell, "Bieg", &[6], true);
+        assert_eq!(shown_of(&mut shell, "Marsz"), marsz, "{page}");
+        let bieg = shown_of(&mut shell, "Bieg");
+        assert!(bieg.starts_with("Bieg: on [6], "), "{page}: {bieg}");
+        assert_eq!(
+            note(&fs, page),
+            format!("{defined}- Bieg\n  habit:: sob\n"),
+            "{page}"
+        );
+
+        // Nor does deleting the new one: the first definition is still followed.
+        let new = id_of(&mut shell, "Bieg");
+        delete(&mut shell, &new);
+        assert_eq!(shown(&mut shell), [marsz.as_str()], "{page}");
+        put(&fs, page, &defined.replace("codziennie", "co 2 dni"));
+        reopen(&mut shell);
+        let marsz = shown(&mut shell);
+        assert!(marsz[0].starts_with("Marsz: every Some(2) days, from 2026-12-01, "));
+        assert_eq!(marsz.len(), 1, "{marsz:?}");
+    }
+}
+
+#[test]
+fn deleting_a_renamed_habit_changes_nothing_of_the_new_one_with_its_old_name() {
+    let defined = "- Bieg\n  habit:: codziennie\n  start:: 2026-12-01\n";
+    let (mut shell, _) = notebook(&[("Nawyki.md", defined)]);
+    let id = id_of(&mut shell, "Bieg");
+    let rename = json!({ "habitId": id, "name": "Marsz" });
+    rpc(&mut shell, "habits.update", rename);
+    add(&mut shell, "Bieg", &[6], true);
+    let bieg = shown_of(&mut shell, "Bieg");
+    delete(&mut shell, &id);
+    assert_eq!(shown(&mut shell), [bieg]);
+}
+
+#[test]
+fn deleting_one_of_two_habits_of_one_name_changes_nothing_of_the_other() {
+    let defined = "- Ćwiczenia\n  habit:: codziennie\n  start:: 2026-12-01\n";
+    for delete_first in [true, false] {
+        let (mut shell, fs) = notebook(&[("Nawyki.md", defined)]);
+        let first = only_habit(&mut shell);
+        let second = add(&mut shell, "Ćwiczenia", &[2, 4], true);
+        assert_eq!(note(&fs, "Nawyki.md"), defined, "one definition stays");
+        let (gone, left) = if delete_first {
+            (&first, &second)
+        } else {
+            (&second, &first)
+        };
+        assert_eq!(shown(&mut shell), [shows(&first), shows(&second)]);
+        delete(&mut shell, &gone.id);
+        assert_eq!(shown(&mut shell), [shows(left)], "{delete_first}");
+
+        // The first one goes on following the note; the second one never did.
+        put(&fs, "Nawyki.md", &defined.replace("codziennie", "co 2 dni"));
+        reopen(&mut shell);
+        let edited = shown(&mut shell);
+        if delete_first {
+            assert_eq!(edited, [shows(left)]);
+        } else {
+            assert!(edited[0].starts_with("Ćwiczenia: every Some(2) days, from 2026-12-01"));
+            assert_eq!(edited.len(), 1, "{edited:?}");
+        }
+    }
+}
+
+#[test]
+fn a_habit_added_again_and_renamed_follows_its_definition_as_any_other() {
+    let (mut shell, fs) = notebook(&[("Nawyki.md", "- Bieg\n  habit:: codziennie\n")]);
+    let id = id_of(&mut shell, "Bieg");
+    delete(&mut shell, &id);
+    let id = add(&mut shell, "Bieg", &[2, 4], true).id;
+    let rename = json!({ "habitId": id, "name": "Marsz" });
+    rpc(&mut shell, "habits.update", rename);
+    put(&fs, "Nawyki.md", "- Bieg\n  habit:: pn, pt\n");
+    reopen(&mut shell);
+    let marsz = shown(&mut shell);
+    assert!(marsz[0].starts_with("Marsz: on [1, 5], "), "{marsz:?}");
+    delete(&mut shell, &id);
+    assert_eq!(shown(&mut shell), Vec::<String>::new());
+}
+
+// ---- The definition brought in line --------------------------------------------------------------
+
+/// Adds "Bieg" again, due on Tuesdays and Thursdays, over `before` and gives the note then.
+fn added_again_over(before: &str) -> (AppShell, String) {
+    let (mut shell, fs) = notebook(&[("Nawyki.md", before)]);
+    let id = id_of(&mut shell, "Bieg");
+    delete(&mut shell, &id);
+    add(&mut shell, "Bieg", &[2, 4], true);
+    let bieg = shown_of(&mut shell, "Bieg");
+    assert!(
+        bieg.starts_with("Bieg: on [2, 4], from 2026-12-22, "),
+        "{bieg}"
+    );
+    let after = note(&fs, "Nawyki.md");
+    (shell, after)
+}
+
+#[test]
+fn only_the_definition_itself_changes_when_a_habit_is_added_again() {
+    for (before, after) in [
+        // A block id stays, also one behind a `start::` that goes.
+        (
+            "- Bieg\n  habit:: codziennie ^bieg\n\nZobacz [[#^bieg]]\n",
+            "- Bieg\n  habit:: wt, czw ^bieg\n\nZobacz [[#^bieg]]\n",
+        ),
+        (
+            "- Bieg\r\n  habit:: codziennie\r\n  start:: 2026-10-01 ^bieg\r\n- Inne\r\n",
+            "- Bieg\r\n  habit:: wt, czw ^bieg\r\n- Inne\r\n",
+        ),
+        (
+            "- Bieg\n  habit:: codziennie\n  powód:: zdrowie\n  start:: 2026-10-01 ^bieg",
+            "- Bieg\n  habit:: wt, czw\n  powód:: zdrowie ^bieg",
+        ),
+        // The `start::` below a child is its parent's.
+        (
+            "- Projekt\n  - Bieg\n    habit:: codziennie\n  start:: 2026-10-01\n",
+            "- Projekt\n  - Bieg\n    habit:: wt, czw\n  start:: 2026-10-01\n",
+        ),
+        (
+            "- Zdrowie\r\n\t- Bieg\r\n\t\thabit::   codziennie  \r\n\t\tod:: [[2026-10-01]]\r\n\t- Inne",
+            "- Zdrowie\r\n\t- Bieg\r\n\t\thabit::   wt, czw  \r\n\t- Inne",
+        ),
+        // It says what was chosen already, in words of its own.
+        (
+            "- Bieg\n  habit:: wtorek i czwartek\n",
+            "- Bieg\n  habit:: wtorek i czwartek\n",
+        ),
+    ] {
+        let (_, changed) = added_again_over(before);
+        assert_eq!(changed, after);
+    }
+}
+
+#[test]
+fn a_block_id_and_the_start_of_a_parent_are_no_part_of_a_definition() {
+    let (mut shell, _) = notebook(&[(
+        "Nawyki.md",
+        "- Projekt\n  - Bieg\n    habit:: codziennie\n  start:: 2026-10-01\n- Joga\n  habit:: \
+         codziennie ^joga\n- Łyżwy\n  habit:: codziennie\n  start:: 2026-12-20 ^zima\n",
+    )]);
+    let from = |day: &str| format!("daily, from {day}, streak 0, Some(0) %, done []");
+    let today = "daily, from 2026-12-22, streak 0, None %, done []";
+    assert_eq!(
+        shown(&mut shell),
+        [
+            format!("Bieg: {today}"),
+            format!("Joga: {today}"),
+            format!("Łyżwy: {}", from("2026-12-20")),
+        ]
+    );
+}
+
+#[test]
+fn a_definition_in_a_comment_is_not_changed() {
+    for (open, close) in [("<!--", "-->"), ("%%", "%%")] {
+        let before = format!("{open}\n- Bieg\n  habit:: codziennie\n{close}\n");
+        let (_, after) = added_again_over(&before);
+        assert_eq!(after, before);
+    }
+}
+
+#[test]
+fn a_note_that_is_not_brought_in_line_leaves_the_habit_as_it_was_chosen() {
+    let old = "- Bieg\n  habit:: codziennie\n  start:: 2026-10-01\n";
+    let chosen = "Bieg: on [2, 4], from 2026-12-22, streak 0, None %, done []";
+    let start = || {
+        let (mut shell, fs) = notebook(&[("Nawyki.md", old)]);
+        let id = id_of(&mut shell, "Bieg");
+        delete(&mut shell, &id);
+        (shell, fs)
+    };
+
+    // The write is refused.
+    let (mut shell, fs) = start();
+    fs.refuse_replaces(Some("Nawyki.md"), 100, false, "dysk pełny", None);
+    let added = add(&mut shell, "Bieg", &[2, 4], true);
+    fs.refuse_replaces(None, 0, false, "", None);
+    assert_eq!(shows(&added), chosen);
+    assert_eq!(shown(&mut shell), [chosen], "the write was refused");
+    assert_eq!(note(&fs, "Nawyki.md"), old);
+
+    // Another program changes the note at that very moment: its text stays.
+    let (mut shell, fs) = start();
+    let theirs = format!("{old}- Z telefonu\n");
+    let sync = {
+        let (fs, theirs) = (fs.clone(), theirs.clone());
+        move || {
+            fs.write_file("/vault/Nawyki.md", theirs.as_bytes(), None);
+        }
+    };
+    let sync = Some(Arc::new(sync) as Arc<dyn Fn() + Send + Sync>);
+    fs.refuse_replaces(Some("Nawyki.md"), 1, true, "zajęty", sync);
+    add(&mut shell, "Bieg", &[2, 4], true);
+    fs.refuse_replaces(None, 0, false, "", None);
+    assert_eq!(shown(&mut shell), [chosen], "the note had changed");
+    assert_eq!(note(&fs, "Nawyki.md"), theirs);
+
+    // The notes are not to be written.
+    let (mut shell, fs) = start();
+    let added = add(&mut shell, "Bieg", &[2, 4], false);
+    assert_eq!(shows(&added), chosen);
+    assert_eq!(shown(&mut shell), [chosen], "writeToMarkdown: false");
+    assert_eq!(note(&fs, "Nawyki.md"), old);
+
+    // Deleted and added once more, the note takes it.
+    let id = id_of(&mut shell, "Bieg");
+    delete(&mut shell, &id);
+    add(&mut shell, "Bieg", &[2, 4], true);
+    assert_eq!(shown(&mut shell), [chosen]);
+    assert_eq!(note(&fs, "Nawyki.md"), "- Bieg\n  habit:: wt, czw\n");
+}
+
+#[test]
+fn a_change_of_a_habit_reads_the_notes_once() {
+    let texts: Vec<_> = (0..200).map(|n| format!("Notatka {n}.md")).collect();
+    let mut files: Vec<_> = texts
+        .iter()
+        .map(|path| (path.as_str(), "- wpis\n"))
+        .collect();
+    files.push(("Nawyki.md", "- Bieg\n  habit:: codziennie\n"));
+    let (mut shell, fs) = notebook(&files);
+    let id = id_of(&mut shell, "Bieg");
+    for change in ["delete", "add"] {
+        let before = fs.reads();
+        if change == "delete" {
+            delete(&mut shell, &id);
+        } else {
+            add(&mut shell, "Bieg", &[2, 4], true);
+        }
+        let reads = fs.reads() - before;
+        assert!(reads < 300, "{change}: {reads} reads of 201 notes");
+    }
+}
+
+#[test]
+fn days_in_the_notes_come_back_with_a_habit_added_again_and_those_of_the_file_do_not() {
+    let habit = json!({
+        "id": "hab-stary", "name": "Bieg", "targetPerWeek": 7, "scheduleKind": "daily",
+        "weekdays": [], "completedDates": ["2026-12-20"], "skippedDates": [], "valuesByDate": {},
+    });
+    let (mut shell, _) = notebook(&[
+        ("journals/2026-12-21.md", "- [x] Bieg #nawyk\n"),
+        (STORE, &json!({ "habits": [habit] }).to_string()),
+    ]);
+    let before = only_habit(&mut shell);
+    assert_eq!(before.completed_dates, ["2026-12-20", "2026-12-21"]);
+    delete(&mut shell, "hab-stary");
+    add(&mut shell, "Bieg", &[], true);
+    assert_eq!(only_habit(&mut shell).completed_dates, ["2026-12-21"]);
+}
+
+// ---- The first recorded day ----------------------------------------------------------------------
+
+const FIRST_OPEN: &[(&str, &str)] = &[
+    (
+        "Nawyki.md",
+        "- Medytacja\n  habit:: codziennie\n- Bieg\n  habit:: codziennie\n",
+    ),
+    ("journals/2026-12-13.md", "- [ ] Medytacja #nawyk\n"),
+    ("journals/2026-12-21.md", "- [x] Medytacja #nawyk\n"),
+];
+const FROM_13: &str =
+    "Medytacja: daily, from 2026-12-13, streak 1, Some(11) %, done [\"2026-12-21\"]";
+const FROM_21: &str =
+    "Medytacja: daily, from 2026-12-21, streak 1, Some(100) %, done [\"2026-12-21\"]";
+
+#[test]
+fn an_open_check_goes_with_its_note() {
+    // Deleted in the app, or by another program; the tick before it saves the copies.
+    for in_the_app in [true, false] {
+        let (mut shell, fs) = notebook(FIRST_OPEN);
+        log(&mut shell, "Bieg", "2026-12-21", "done");
+        assert_eq!(shown_of(&mut shell, "Medytacja"), FROM_13);
+        let copies = &store(&fs)["habits"][0];
+        assert_eq!(copies["openDates"], json!({ "2026-12": "13" }));
+        assert_eq!(copies["journalDates"], json!({ "2026-12": "21" }));
+        if in_the_app {
+            let page = json!({ "pageId": "journals/2026-12-13.md" });
+            rpc(&mut shell, "page.delete", page);
+        } else {
+            assert!(fs.remove_file("/vault/journals/2026-12-13.md"));
+            reopen(&mut shell);
+        }
+        assert_eq!(shown_of(&mut shell, "Medytacja"), FROM_21, "{in_the_app}");
+        log(&mut shell, "Bieg", "2026-12-22", "done");
+        assert_eq!(shown_of(&mut shell, "Medytacja"), FROM_21, "{in_the_app}");
+    }
+}
+
+#[test]
+fn an_open_check_goes_with_its_line_after_a_save_by_0_54_0() {
+    let (mut shell, fs) = notebook(FIRST_OPEN);
+    log(&mut shell, "Bieg", "2026-12-21", "done");
+    // 0.54.0 writes the lists it does not know back as they are, and its own from the notes.
+    let mut saved = store(&fs);
+    assert_eq!(saved["habits"][0]["openDates"], json!({ "2026-12": "13" }));
+    saved["habits"][0]["journalDates"] = json!({ "2026-12": "21" });
+    put(&fs, STORE, &saved.to_string());
+    put(&fs, "journals/2026-12-13.md", "- zwykły dzień\n");
+    reopen(&mut shell);
+    assert_eq!(shown_of(&mut shell, "Medytacja"), FROM_21);
+}
+
+#[test]
+fn open_checks_of_a_new_habit_with_other_tags_leave_the_one_they_counted_for() {
+    let (mut shell, _) = notebook(&[
+        ("Nawyki.md", "- Leki\n  habit:: codziennie\n"),
+        ("journals/2026-12-13.md", "- [ ] Leki #wieczór #nawyk\n"),
+        ("journals/2026-12-21.md", "- [x] Leki #nawyk\n"),
+    ]);
+    let leki = shown_of(&mut shell, "Leki");
+    assert!(leki.starts_with("Leki: daily, from 2026-12-13, "), "{leki}");
+    add(&mut shell, "Leki #wieczór", &[], false);
+    let shown = shown(&mut shell);
+    assert!(shown[0].starts_with("Leki: daily, from 2026-12-21, "));
+    assert!(shown[1].starts_with("Leki #wieczór: daily, from 2026-12-13, "));
+}
+
+#[test]
+fn a_renamed_habit_keeps_its_start() {
+    let (mut shell, _) = notebook(FIRST_OPEN);
+    let id = id_of(&mut shell, "Medytacja");
+    let rename = json!({ "habitId": id, "name": "Cisza" });
+    rpc(&mut shell, "habits.update", rename);
+    let expected = FROM_13.replace("Medytacja", "Cisza");
+    assert_eq!(shown_of(&mut shell, "Cisza"), expected);
+}
+
+#[test]
+fn an_open_check_counts_while_its_note_is_encrypted() {
+    // Nothing is looked at or saved before: the encryption alone keeps the copy.
+    let (mut shell, fs) = notebook(FIRST_OPEN);
+    let page = "journals/2026-12-13.md";
+    let encrypt = json!({ "pageId": page, "password": "zażółć-gęślą-12" });
+    rpc(&mut shell, "encryption.encryptNote", encrypt);
+    let page = json!({ "pageId": "journals/2026-12-13.mdenc" });
+    rpc(&mut shell, "encryption.lockNote", page);
+    assert!(fs.file("/vault/journals/2026-12-13.md").is_none());
+    assert!(fs.file("/vault/journals/2026-12-13.mdenc").is_some());
+    assert_eq!(shown_of(&mut shell, "Medytacja"), FROM_13);
+    // Another change saves the file: the copy stays as long as the note is there.
+    log(&mut shell, "Bieg", "2026-12-22", "done");
+    assert_eq!(shown_of(&mut shell, "Medytacja"), FROM_13);
+    // Ticked and taken back, it is open as before.
+    log(&mut shell, "Medytacja", "2026-12-13", "done");
+    log(&mut shell, "Medytacja", "2026-12-13", "clear");
+    assert_eq!(shown_of(&mut shell, "Medytacja"), FROM_13);
+}
+
+#[test]
+fn a_partial_number_taken_back_does_not_move_the_start() {
+    let (mut shell, _) = notebook(&[]);
+    let new = json!({
+        "name": "Woda", "scheduleKind": "daily", "kind": "numeric", "targetValue": 8.0,
+        "unit": "szklanek", "writeToMarkdown": true,
+    });
+    rpc(&mut shell, "habits.create", new);
+    let id = id_of(&mut shell, "Woda");
+    for (day, value) in [("2026-12-13", 4.0), ("2026-12-21", 8.0)] {
+        let params = json!({ "habitId": id, "date": day, "value": value });
+        rpc(&mut shell, "habits.log", params);
+    }
+    let expected = FROM_13.replace("Medytacja", "Woda");
+    assert_eq!(shown_of(&mut shell, "Woda"), expected);
+    log(&mut shell, "Woda", "2026-12-13", "clear");
+    assert_eq!(shown_of(&mut shell, "Woda"), expected);
+}
+
 #[test]
 fn open_checks_and_partial_numbers_start_habit_and_clearing_earliest_tick_keeps_start() {
     let today = date(2026, 12, 10);
@@ -745,17 +1331,6 @@ fn encrypted_day_and_locked_notebook_neither_move_start_nor_erase_it() {
         None,
     );
     reopen(&mut shell);
-
-    let before = only_habit(&mut shell);
-    assert_eq!(
-        before
-            .scheduled_dates
-            .as_deref()
-            .and_then(|d| d.first())
-            .map(String::as_str),
-        Some("2026-12-06")
-    );
-    assert_eq!((before.streak, before.completion_rate), (2, Some(67)));
 
     // Encrypt 2026-12-06.md and lock it: start stays 2026-12-06 (neither moved nor forgotten).
     rpc(

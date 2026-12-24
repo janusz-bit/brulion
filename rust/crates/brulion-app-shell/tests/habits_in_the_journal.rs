@@ -209,7 +209,7 @@ fn an_open_check_takes_no_tick_of_an_older_version() {
 }
 
 #[test]
-fn an_update_from_0_53_0_changes_no_number() {
+fn an_update_from_0_53_0_changes_no_number_but_that_of_an_earlier_open_check() {
     let store = json!({ "habits": [
         {
             "id": "hab-1", "name": "Ćwiczenia", "targetPerWeek": 3, "scheduleKind": "weekdays",
@@ -231,13 +231,7 @@ fn an_update_from_0_53_0_changes_no_number() {
         },
     ] });
     let mut device = Device::with(&[(STORE, &store.to_string())]);
-    // Open template lines on days the habits already existed: open checks never erase 0.53.0 ticks
-    // (an open check *before* a habit's first tick starts the habit per docs/SYNTAX.md).
-    device.put(
-        "journals/2026-12-02.md",
-        "- [ ] Ćwiczenia #nawyk\n- [ ] Bieg #nawyk\n",
-    );
-    for day in ["2026-12-06", "2026-12-07", "2026-12-08"] {
+    for day in ["2026-12-02", "2026-12-06", "2026-12-07", "2026-12-08"] {
         let template = "- [ ] Ćwiczenia #nawyk\n- [ ] Źródlana woda #nawyk\n- [ ] Bieg #nawyk\n";
         device.put(&format!("journals/{day}.md"), template);
     }
@@ -250,7 +244,10 @@ fn an_update_from_0_53_0_changes_no_number() {
     };
     let before = [
         ("Ćwiczenia".to_owned(), 3, 3, Some(100)),
-        ("Źródlana woda".to_owned(), 1, 1, Some(67)),
+        // The one number that is another one than in 0.53.0 and 0.54.0 (67 %): the open check of
+        // 2 December is this habit's first recorded day, so it starts there and not at its first
+        // tick on the 6th, as docs/SYNTAX.md says and `brulion-cli habit list` counts.
+        ("Źródlana woda".to_owned(), 1, 1, Some(29)),
         ("Bieg".to_owned(), 2, 2, Some(100)),
     ];
     assert_eq!(numbers(&mut device), before);

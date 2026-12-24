@@ -19,7 +19,7 @@ Otwórz **Nawyki** z paska bocznego (pod Zadaniami) albo z palety poleceń (Ctrl
 Każde odhaczenie z widoku można cofnąć przyciskiem **Cofnij** w powiadomieniu. Nawyk, którego harmonogramu Brulion nie rozumie, albo zapisany dwa razy, ma kartę, która o tym mówi, z linkiem do miejsca, gdzie jest zapisany.
 
 ## Nowy nawyk
-Przycisk **Dodaj nawyk** (albo klawisz N w widoku) pyta o nazwę i o to, jak często — „codziennie”, „pn, śr, pt”, „3 razy w tygodniu”; bez harmonogramu nawyk jest codzienny. Gdy Brulion nie rozumie harmonogramu albo nawyk o tej nazwie już jest, mówi o tym i pyta jeszcze raz, z tym, co wpisałeś. Nawyk trafia na stronę z pierwszym nawykiem, a gdy żadnego jeszcze nie ma — na nową stronę „Nawyki”; przycisk **Otwórz** w powiadomieniu prowadzi na nią.
+Przycisk **Dodaj nawyk** (albo klawisz N w widoku) pyta o nazwę i o to, jak często — „codziennie”, „pn, śr, pt”, „3 razy w tygodniu”; bez harmonogramu nawyk jest codzienny. Gdy Brulion nie rozumie harmonogramu albo nawyk o tej nazwie już jest, mówi o tym i pyta jeszcze raz, z tym, co wpisałeś. Nawyk trafia na stronę z pierwszym nawykiem, a gdy żadnego jeszcze nie ma — na nową stronę „Nawyki”; przycisk **Otwórz** w powiadomieniu prowadzi na nią. Gdy dodajesz nawyk, który wcześniej usunięto, a jego wiersze wciąż są w notatce, widok nawyków zmienia je na nowy harmonogram i usuwa ich `start::`, zamiast dopisywać nawyk drugi raz.
 
 Możesz też napisać nawyk sam, w dowolnej notatce: to punkt listy z właściwością `habit::` (albo `nawyk::`), której wartością jest harmonogram. Na przykład te trzy punkty to prawdziwe nawyki tego notatnika — zajrzyj do widoku Nawyki:
 
