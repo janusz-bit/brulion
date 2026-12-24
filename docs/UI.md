@@ -1061,7 +1061,11 @@ and their month grids need the width.
   (docs/SYNTAX.md §5 "What Brulion writes"), the daily note created from the journal template only
   when something is written; its result is a toast ("Done for today: Reading", success) whose
   **Undo** runs `set` again with the state before. A tick in the journal editor counts the same:
-  the view is drawn again when the index changes.
+  the view is drawn again when the index changes. The app's own view
+  (`web/src/views/HabitsView.tsx`, `habits.log`) keeps a day without a place in the notes — the
+  day's note is encrypted, say — in `.brulion/habits.json`, and a day ticked there by an older
+  version stays done beside an open or a skipped check (docs/SYNTAX.md "Days in
+  `.brulion/habits.json`").
 * **Add habit** (the header's button, N, the palette's "Habits: add a habit"): `nawyki`'s command
   `add`, a `brulion.form` of two text fields (ShellExtensionQuestion, "Questions" below) — the name ("e.g.
   Meditation") and how often ("every day, Mon Wed Fri, 3 times a week…"). A name in use, none, or a

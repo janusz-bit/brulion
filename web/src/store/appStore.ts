@@ -4393,7 +4393,11 @@ export const useAppStore = create<AppState>((set, get) => ({
                 break;
               }
               // A locked shell answers nothing of the notebook: `unlockVault` reads it again.
-              if (!get().lockStatus.locked) void get().refreshCoreData();
+              if (!get().lockStatus.locked) {
+                void get().refreshCoreData();
+                // The checks of the habits stand in the notes. (Opening the view reads them, too.)
+                if (get().activeDestination === 'habits') void get().loadHabits();
+              }
             }
             break;
           }

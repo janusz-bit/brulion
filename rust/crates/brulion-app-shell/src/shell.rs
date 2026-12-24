@@ -174,10 +174,12 @@ use crate::settings_parity_m7::{
     reset_ui_layout, restore_builtin_extension, restore_vault_prefs_on_mount, sanitize_font_name,
     save_extension_source, set_ui_layout, set_vault_config,
 };
+use crate::store_file::with_newest;
 use crate::study::{
     build_flashcards_due, build_flashcards_stats, build_habits_summary, create_habit, delete_habit,
-    fit_flashcards_fsrs, get_flashcards_settings, log_habit, note_with_occlusion_masks,
-    review_flashcard, save_flashcards_settings, toggle_habit, update_habit, utc_offset_ms,
+    fit_flashcards_fsrs, get_flashcards_settings, keep_habit_days_of, log_habit,
+    note_with_occlusion_masks, own_habit_days_of, review_flashcard, save_flashcards_settings,
+    toggle_habit, update_habit, utc_offset_ms,
 };
 use crate::theme::{
     build_theme_response, compute_css_variables_full, normalize_dark_surface,
@@ -382,6 +384,12 @@ impl OpenVault {
         if sync_vault_events_with_stats(&mut self.vault, &mut self.index, &mut self.stats_cache) {
             self.threads_changed = true;
         }
+    }
+
+    /// [`Self::sync_events`] after the notes `paths` were deleted or given other names.
+    fn sync_notes_gone(&mut self, fs: &dyn VaultFs, paths: &[String]) {
+        own_habit_days_of(fs, &mut self.vault, &self.index, paths);
+        self.sync_events();
     }
 }
 
@@ -3136,21 +3144,22 @@ impl AppShell {
             "habits.toggle" => {
                 let p: HabitsToggleParams =
                     parse_params::<rpc_method::HabitsToggle>(method, params)?;
-                let today = self.clock.now_local().date();
-                let language = self.settings.language;
+                let ctx = self.planning_context();
                 let fs = Arc::clone(&self.fs);
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                reply::<rpc_method::HabitsToggle>(
-                    method,
+                let (result, modified) = with_newest(|| {
                     toggle_habit(
                         fs.as_ref(),
                         &mut open.vault,
-                        &open.index,
+                        &mut open.index,
                         &p,
-                        today,
-                        language,
-                    )?,
-                )
+                        ctx.now_local,
+                        &ctx.tz,
+                        ctx.language,
+                    )
+                })?;
+                self.follow_habit_check(&modified);
+                reply::<rpc_method::HabitsToggle>(method, result)
             }
             "habits.create" => {
                 let p: HabitsCreateParams =
@@ -3159,14 +3168,16 @@ impl AppShell {
                 let language = self.settings.language;
                 let fs = Arc::clone(&self.fs);
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                let result = create_habit(
-                    fs.as_ref(),
-                    &mut open.vault,
-                    &open.index,
-                    &p,
-                    today,
-                    language,
-                )?;
+                let result = with_newest(|| {
+                    create_habit(
+                        fs.as_ref(),
+                        &mut open.vault,
+                        &open.index,
+                        &p,
+                        today,
+                        language,
+                    )
+                })?;
                 if p.write_to_markdown {
                     open.sync_events();
                 }
@@ -3181,43 +3192,49 @@ impl AppShell {
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 reply::<rpc_method::HabitsUpdate>(
                     method,
-                    update_habit(
-                        fs.as_ref(),
-                        &mut open.vault,
-                        &open.index,
-                        &p,
-                        today,
-                        language,
-                    )?,
+                    with_newest(|| {
+                        update_habit(
+                            fs.as_ref(),
+                            &mut open.vault,
+                            &open.index,
+                            &p,
+                            today,
+                            language,
+                        )
+                    })?,
                 )
             }
             "habits.delete" => {
                 let p: HabitsDeleteParams =
                     parse_params::<rpc_method::HabitsDelete>(method, params)?;
+                let language = self.settings.language;
                 let fs = Arc::clone(&self.fs);
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                 reply::<rpc_method::HabitsDelete>(
                     method,
-                    delete_habit(fs.as_ref(), &mut open.vault, &open.index, &p)?,
+                    with_newest(|| {
+                        delete_habit(fs.as_ref(), &mut open.vault, &open.index, &p, language)
+                    })?,
                 )
             }
             "habits.log" => {
                 let p: HabitsLogParams = parse_params::<rpc_method::HabitsLog>(method, params)?;
-                let today = self.clock.now_local().date();
-                let language = self.settings.language;
+                let ctx = self.planning_context();
                 let fs = Arc::clone(&self.fs);
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                reply::<rpc_method::HabitsLog>(
-                    method,
+                let (result, modified) = with_newest(|| {
                     log_habit(
                         fs.as_ref(),
                         &mut open.vault,
-                        &open.index,
+                        &mut open.index,
                         &p,
-                        today,
-                        language,
-                    )?,
-                )
+                        ctx.now_local,
+                        &ctx.tz,
+                        ctx.language,
+                    )
+                })?;
+                self.follow_habit_check(&modified);
+                reply::<rpc_method::HabitsLog>(method, result)
             }
             "gym.summary" => {
                 let p: GymSummaryParams =
@@ -3838,7 +3855,12 @@ impl AppShell {
                 let src_norm = paths::normalize(&p.source_page_id);
                 let (target_id, updated_links, deleted_source, vault_path) = {
                     let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                    let (t, u, d) = merge_pages_in_vault(&mut open.vault, &mut open.index, &p)?;
+                    let (t, u, d) = merge_pages_in_vault(
+                        self.fs.as_ref(),
+                        &mut open.vault,
+                        &mut open.index,
+                        &p,
+                    )?;
                     // The merged-away page lives on in the target: its favourite follows it there,
                     // as on a rename, rather than pointing at the trash.
                     if d && open.favorites.remove(&src_norm) {
@@ -4513,11 +4535,14 @@ impl AppShell {
                         }
                     }
                     PagesBulkActionKind::Delete => {
+                        let mut deleted = Vec::new();
                         for pid in &p.page_ids {
-                            if self.page_delete(pid).is_ok() {
+                            if let Ok(page) = self.trash_page(pid) {
                                 affected += 1;
+                                deleted.extend(page.deleted.then_some(page.page_id));
                             }
                         }
+                        self.follow_deleted_pages(&deleted)?;
                     }
                 }
                 reply::<rpc_method::PagesBulkAction>(
@@ -5434,7 +5459,7 @@ impl AppShell {
                         None,
                     );
                     if !r.path.is_empty() && r.path != norm {
-                        open.sync_events();
+                        open.sync_notes_gone(self.fs.as_ref(), std::slice::from_ref(&norm));
                     }
                     r
                 };
@@ -5529,7 +5554,7 @@ impl AppShell {
                     None,
                 );
                 if !reloc.path.is_empty() && reloc.path != norm {
-                    open.sync_events();
+                    open.sync_notes_gone(self.fs.as_ref(), std::slice::from_ref(&norm));
                     let old_path = norm;
                     norm = reloc.path;
                     migrate_relocated_page_state(
@@ -5915,7 +5940,7 @@ impl AppShell {
 
         let (vault_path, new_path) = {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-            open.sync_events();
+            open.sync_notes_gone(self.fs.as_ref(), &[old_path.to_string()]);
             let new_path = reloc.path;
             migrate_relocated_page_state(
                 open,
@@ -5968,6 +5993,16 @@ impl AppShell {
     }
 
     fn page_delete(&mut self, raw_page_id: &str) -> Result<PageDeleteResult, RpcError> {
+        let page = self.trash_page(raw_page_id)?;
+        if page.deleted {
+            self.follow_deleted_pages(std::slice::from_ref(&page.page_id))?;
+        }
+        Ok(page)
+    }
+
+    /// Moves a page to the trash; [`Self::follow_deleted_pages`] is to be called next, once for
+    /// all the pages deleted together.
+    fn trash_page(&mut self, raw_page_id: &str) -> Result<PageDeleteResult, RpcError> {
         let norm = normalize_page_id(raw_page_id)?;
         let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
         let deleted = delete_path(&mut open.vault, &norm, ChangeSource::User);
@@ -5980,23 +6015,39 @@ impl AppShell {
             }
             return Err(RpcError::io(deleted.problem.detail));
         }
+        Ok(PageDeleteResult {
+            deleted: true,
+            page_id: norm,
+        })
+    }
 
-        open.sync_events();
-        if open.favorites.remove(&norm) {
-            save_favorite(&mut open.vault, &norm, false);
+    /// The index, the habits, the favourites and the tabs after pages went to the trash.
+    fn follow_deleted_pages(&mut self, paths: &[String]) -> Result<(), RpcError> {
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        open.sync_notes_gone(self.fs.as_ref(), paths);
+        for path in paths {
+            self.forget_deleted_page(path)?;
         }
-        self.sessions.remove(&norm);
-        self.security.lock_page(&norm);
+        Ok(())
+    }
+
+    fn forget_deleted_page(&mut self, path: &str) -> Result<(), RpcError> {
+        let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+        if open.favorites.remove(path) {
+            save_favorite(&mut open.vault, path, false);
+        }
+        self.sessions.remove(path);
+        self.security.lock_page(path);
         let vault_path = open.vault.root_path().to_string();
 
         let active_removed_pos = self.tabs.iter().position(|tab| {
             tab.id == self.active_tab_id
                 && tab.target.destination == DestinationKind::Page
-                && tab.target.page_id.as_deref() == Some(norm.as_str())
+                && tab.target.page_id.as_deref() == Some(path)
         });
         self.tabs.retain(|tab| {
             !(tab.target.destination == DestinationKind::Page
-                && tab.target.page_id.as_deref() == Some(norm.as_str()))
+                && tab.target.page_id.as_deref() == Some(path))
         });
         if let Some(pos) = active_removed_pos
             && !self.tabs.is_empty()
@@ -6009,10 +6060,7 @@ impl AppShell {
             vault_path,
             reason: VaultChangeReason::Pages,
         });
-        Ok(PageDeleteResult {
-            deleted: true,
-            page_id: norm,
-        })
+        Ok(())
     }
 
     fn page_backlinks(
@@ -9482,8 +9530,13 @@ impl AppShell {
             .ok_or_else(|| RpcError::internal("Failed to encrypt note"))?;
 
         let ctx = self.view_context();
+        let language = self.settings.language;
+        let fs = Arc::clone(&self.fs);
         let (vault_path, detail) = {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+            with_newest(|| {
+                keep_habit_days_of(fs.as_ref(), &mut open.vault, &open.index, &norm, language)
+            })?;
             if !open
                 .vault
                 .write_text(&target_path, &encrypted_json, ChangeSource::User)
@@ -10430,6 +10483,24 @@ impl AppShell {
             today: self.clock.now_local().date(),
             tz: self.time_zone.clone(),
             language: self.settings.language,
+        }
+    }
+
+    /// The daily notes a habit's check has changed: their open editors follow, the windows hear.
+    fn follow_habit_check(&mut self, modified: &[(String, String)]) {
+        for (path, text) in modified {
+            if let Some(session) = self.sessions.get_mut(path) {
+                session.sync_from_source(text);
+            }
+        }
+        if let Some(open) = &self.open
+            && !modified.is_empty()
+        {
+            let vault_path = open.vault.root_path().to_string();
+            self.emit(ShellEvent::VaultChanged {
+                vault_path,
+                reason: VaultChangeReason::Journal,
+            });
         }
     }
 

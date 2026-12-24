@@ -441,6 +441,14 @@ export function HabitsView() {
     }
   };
 
+  const handleToggleHabit = async (habitId: string, date?: string) => {
+    try {
+      await toggleHabit(habitId, date);
+    } catch {
+      pushToast({ id: `habit-err-${Date.now()}`, message: t('habitsSaveFailed'), tone: 'warning' });
+    }
+  };
+
   const cycleBooleanCell = async (habit: HabitEntry, date: string) => {
     const doneSet = new Set(habit.completedDates ?? []);
     const skipSet = new Set(habit.skippedDates ?? []);
@@ -737,7 +745,7 @@ export function HabitsView() {
                         aria-checked={habit.completedToday}
                         aria-label={habit.name}
                         className="task-check-btn"
-                        onClick={() => void toggleHabit(habit.id)}
+                        onClick={() => void handleToggleHabit(habit.id)}
                       >
                         <span
                           className={`task-box ${habit.completedToday ? 'task-box--done' : ''}`.trim()}
@@ -759,7 +767,7 @@ export function HabitsView() {
                           onClick={() =>
                             isNumeric
                               ? openNumericPopover(habit, today)
-                              : void toggleHabit(habit.id)
+                              : void handleToggleHabit(habit.id)
                           }
                         >
                           {habit.name}
@@ -826,7 +834,7 @@ export function HabitsView() {
                               onClick={() =>
                                 isNumeric
                                   ? openNumericPopover(habit, iso)
-                                  : void toggleHabit(habit.id, iso)
+                                  : void handleToggleHabit(habit.id, iso)
                               }
                             />
                           );
