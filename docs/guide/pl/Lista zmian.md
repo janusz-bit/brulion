@@ -7,11 +7,14 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
-## 0.54.0 — 23 grudnia 2026
+## 0.54.0 — 24 grudnia 2026
 
 **Tekst i dane nie giną**
 - **Harmonogram fiszek, ulubione i zapisane zapytania** — trafiały na dysk dopiero przy prawidłowym zamknięciu notatnika, więc po ponownym uruchomieniu mogło ich nie być. Teraz każda zmiana jest zapisywana od razu, także na Androidzie.
+- **Uszkodzone pliki** — ucięty albo nieczytelny plik nawyków, makr lub zgód na rozszerzenia był brany za pusty, a następna zmiana go nadpisywała. Teraz Brulion o tym mówi i zostawia plik bez zmian.
 - **Zmiany z synchronizacji albo innego programu** — otwarty blok, komórka tabeli, właściwość, tytuł albo widok Źródło mogły wpisać na miejsce takiej zmiany swój stary tekst. Teraz pole, w którym nic nie wpisano, niczego nie zapisuje, a gdy coś wpisano, żaden z tekstów nie znika bez słowa.
+- **Tryb źródłowy** — gdy notatki nie udało się zapisać, Brulion o tym nie mówił, a po wyjściu z niej tekst przepadał. Teraz o tym mówi, zachowuje tekst w edytorze, sam ponawia zapis i pyta, zanim opuścisz notatkę albo zamkniesz aplikację. W systemie macOS zakończenie z Docka i wylogowanie nadal zamykają aplikację bez pytania.
+- **Notatka w osobnym oknie** — po otwarciu innego notatnika takie okno mogło pisać w tamtejszej notatce o tej samej nazwie. Teraz zapisuje wpisany tekst i zamyka się razem ze swoim notatnikiem. Gdy tekstu nie da się zapisać, okno zostaje, podaje nazwę swojego notatnika i zapisuje tekst, gdy znów otworzysz ten notatnik; przepada tylko niezapisany tekst zaszyfrowanej notatki, a Brulion o tym mówi.
 - **Klawisze Vima i wklejane listy** — tekst wpisany po `o`, `O` albo `i` potrafił zniknąć, a `dd` tylko opróżniało blok. Teraz działa jedno i drugie, a lista wklejona jako zwykły tekst zachowuje swój kształt.
 - **Pierwsze litery** — to, co wpiszesz tuż po otwarciu palety poleceń, już nie znika, a Enter uruchamia w niej wybrany wiersz, nie ten pod nieruchomym wskaźnikiem myszy. Ctrl+J ustawia kursor w dzisiejszym dzienniku, więc można od razu pisać.
 - **Pytanie przed odrzuceniem pracy** — tablica rysunkowa, nowe wydarzenie w kalendarzu, zgłoszenie odpowiedzi AI i asystent pisania pytają, zanim zamkną się z niezapisaną pracą. Komentarze i notatki do PDF-ów zachowują szkice, dopóki Brulion działa.
@@ -21,14 +24,18 @@ Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wyda
 
 **Zaszyfrowane notatki i blokada aplikacji**
 - **PIN nie odcina Cię już od aplikacji** — po ponownym uruchomieniu aplikacja z PIN-em pokazywała błąd zamiast ekranu blokady. W przeglądarce odświeżenie strony otwierało notatnik bez PIN-u; jedno i drugie jest naprawione.
+- **Jedna blokada dla wszystkich okien** — osobne okno notatki i szybka notatka nie reagowały na blokadę. Teraz działa ona w każdym oknie, a jedno odblokowanie otwiera wszystkie. To, co właśnie wpisujesz, zapisuje się po odblokowaniu; przy blokadzie przepada tylko niezapisany jeszcze tekst w zaszyfrowanej notatce. Gdy Brulion jest zablokowany, skrypt, który nim steruje, nie dostaje nazw ani tekstów Twoich notatek.
+- **Uszkodzony plik blokady** — gdy plik blokady aplikacji jest uszkodzony, Brulion otwiera się bez PIN-u, tak jak dotąd, ale teraz o tym mówi, żeby można było ustawić nowy PIN.
 - **Widżety na Androidzie** — nie pokazują już zadań i tytułów, gdy Brulion jest zablokowany.
 - **Zaszyfrowane notatki blokują się na czas** — otwarta zaszyfrowana notatka mogła zostać na ekranie po upływie swojego czasu. Teraz jest zapisywana i ukrywana po 5 minutach bez używania albo po czasie, który wybierzesz, także gdy komputer był w tym czasie uśpiony. Czas ustawiony wcześniej zostaje; można też wybrać 1 minutę.
 
 **Rysunki, PDF-y i załączniki**
 - **Uszkodzone rysunki** — plik rysunku, którego nie dało się odczytać, otwierał się jako pusta strona, a zapis zastępował ten plik. Teraz Brulion podaje nazwę pliku i powód, nie rusza go, a to, co narysujesz, zapisuje jako nowy rysunek.
+- **Rysunki zmienione gdzie indziej** — zapis zastępował rysunek, który zmienił się na innym urządzeniu albo w innym programie, gdy był u Ciebie otwarty. Teraz Brulion o tym mówi i nie rusza pliku: zapisz swój rysunek pod inną nazwą, a będziesz mieć oba.
+- **Notatki Excalidraw** — format **Notatka Excalidraw** był do wyboru, ale zapis w nim nigdy się nie udawał, podobnie jak zapis rysunku otwartego z pliku Excalidraw. Teraz jedno i drugie się zapisuje, a rysunek z pliku Excalidraw wraca do tego pliku razem ze wszystkim, czego nie zmieniono. Link do takiego rysunku, zapisany tak jak w Obsidianie, otwiera ten rysunek, a nie pustą tablicę.
 - **Import z Excalidraw** — ponowny import tego samego pliku nie zastępuje już rysunku, który od tamtej pory zmieniono.
 - **Porządki a bazy** — **Porządki** nie proponują już usunięcia plików `.base` jako nieużywanych załączników.
-- **Porządki a inne pliki** — nie proponują już też usunięcia tablic, rysunków, zaszyfrowanych notatek ani ulubionych.
+- **Porządki a inne pliki** — nie proponują już też usunięcia tablic, obrazu w tle grupy na tablicy, rysunków, zaszyfrowanych notatek, ulubionych, plików wtyczek, Twoich własnych rozszerzeń ani strony Twojego motywu.
 - **Strony PDF** — pionowe strony nie są już spłaszczone, a PDF-y, rysunki i inne załączniki otwierają się we własnych podglądach.
 
 **Rozszerzenia**
@@ -39,29 +46,36 @@ Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wyda
 **Siłownia, nawyki i fiszki**
 - **Jedna jednostka i jeden czas przerwy** — widok Siłownia pomijał jednostkę i czas przerwy ze swoich ustawień; teraz oba miejsca ustawiają to samo. Odhaczenie serii nie przelicza już jej ciężaru.
 - **Ciężar bez jednostki** — wiersz taki jak `60 5×5` jest czytany w jednostce siłowni, trening bierze czas przerwy ze swojego planu (`przerwa::`), a krok progresji w kg albo lb jest poprawnie przeliczany.
+- **Dwa treningi jednego dnia** — zapisywana seria zawsze trafiała do pierwszego z nich, nawet gdy był to bieg zanotowany w jednym wierszu. Teraz trafia do treningu, który ma to ćwiczenie albo je planuje.
+- **Czas i ułamki w planach** — zaplanowana deska (`3×60 s`) zamieniała się w powtórzenia, a 61,25 kg w 61,3 kg. Teraz plan zachowuje czasy, dystanse i ciężary, a **Zapisz serię** pyta przy desce o czas.
+- **Nawyki w dzienniku** — nawyk odhaczony w aplikacji jest teraz też wierszem w notatce dziennika z tego dnia, a odhaczenie zmienione w notatce widać w widoku **Nawyki**. Gdy dzień nie ma jeszcze notatki, Brulion tworzy ją z szablonu dziennika. Odhaczenia z notatek, których wersja 0.53.0 nie liczyła, teraz się liczą, więc realizacja może się zmienić; dni odhaczone w starszych wersjach zostają zrobione. Dzień, którego notatka jest zaszyfrowana, nie dostaje wiersza.
 - **Harmonogramy nawyków** — harmonogramy takie jak `co 2 dni` albo `co miesiąc 15.` liczyły się jako codzienne. Teraz są czytane tak, jak je zapisano, a ten, którego Brulion nie rozumie, jest oznaczony jako problem. Realizacja liczy się od początku nawyku, a dodatkowe odhaczenia nie wydłużają serii, więc Twoje liczby mogą się zmienić.
 - **Fiszki** — przełączniki **Wpisuj odpowiedź** i **Foldery jako talie** dają się teraz kliknąć, a każdy wiersz `Q :: A` w bloku jest pokazany jako osobna fiszka.
 
 **Zadania, szukanie i pisanie**
-- **Zależności zadań** — widok Zadania pokazuje, na co zadanie czeka, i oznacza brakujące zadanie albo cykl. Szczegóły zadania zostają w oknie, zamiast otwierać się pod całą listą.
+- **Zależności zadań** — widok Zadania pokazuje, na co zadanie czeka, i oznacza brakujące zadanie albo cykl; kliknięcie `⛔` pokazuje to drugie zadanie na liście. Szczegóły zadania zostają w oknie, także podzielonym, zamiast otwierać się pod całą listą.
 - **Graf** — przełącznik **Tagi** dodaje tagi, a nie jak dotąd brakujące strony.
 - **Szukanie, tagi i kalendarz** — Brulion zgłasza błędne wyrażenie regularne, zamiast pokazywać brak wyników, na stronie tagu można pokazać więcej niż pierwsze bloki, a zmiana miesiąca przenosi też wybrany dzień.
 - **Sprawdzanie pisowni** — notatka z wieloma nieznanymi słowami nie zawiesza już aplikacji, a poprawka zmienia kliknięte słowo, nie inne jego wystąpienie.
 - **Asystent pisania** — przyciski stylu dają się teraz kliknąć, a do modelu trafiają i styl, i język, i Twoja instrukcja.
 - **Agenci** — `@` w wiadomości w wątku projektu podpowiada pliki i foldery tego projektu.
+- **Odpowiedzi agentów** — na obciążonym komputerze odpowiedź albo Twoje pytanie mogły zniknąć z wątku, urwać się w połowie albo pojawić się dwa razy. Teraz każde jest tam raz. Zostaje też to, co agent napisał, zanim go zatrzymasz, i wiadomość, która czekała, gdy zatrzymujesz agenta, wybierasz innego albo zamykasz Bruliona. Po pierwszej wiadomości w wątku kursor zostaje w polu, więc następną można pisać od razu.
 
 **Android i małe ekrany**
 - **Pisanie i dotyk** — pasek nad klawiaturą podąża za edytowanym polem, Enter na telefonie zaczyna w czatach nowy wiersz, w małe przyciski łatwiej trafić, a **Wszystkie strony** mają przycisk **Zaznacz**.
+- **Wyjście przyciskiem Home** — tekst wpisany w pole notatki, które było jeszcze otwarte, przepadał, gdy Android później zamknął aplikację. Teraz zapisuje się przy wyjściu, a pole zostaje otwarte i można pisać dalej.
 - **Przypomnienia** — ustawienia pokazują, czy optymalizacja baterii Androida może je opóźniać, i mają przycisk, żeby to zmienić.
 - **Rozmiar czcionki i wyświetlacza** — ich zmiana w Androidzie przy otwartym Brulionie chowała stronę pod paskiem stanu, gubiła wpisywany tekst, a przycisk Wstecz zamykał aplikację zamiast otwartego okna. To się już nie dzieje. Pierwsze dotknięcie albo kliknięcie komórki tabeli teraz ją otwiera, także na komputerze.
+- **Rozmiar czcionki i skala** — czasem Brulion po uruchomieniu pomijał rozmiar czcionki ustawiony w Androidzie, a ustawiona w Brulionie **Skala interfejsu i edytora** znikała po pojawieniu się klawiatury. Teraz jedno mnoży się przez drugie, więc jeśli używasz obu, tekst może być większy niż dotąd. **Przywróć wygląd** od razu cofa też tę skalę.
 - **Rzadkie zawieszenie** — Brulion mógł przestać odpowiadać, gdy Android tworzył jego okno od nowa. Ta przyczyna jest usunięta.
 
 **Okna, menu i wklejanie**
 - **Menu pod prawym przyciskiem** — mają je karty, linki, wyniki szukania, wydarzenia w kalendarzu i wątki agentów, także po przytrzymaniu palcem albo klawiszem menu.
 - **Sformatowany tekst** — tekst skopiowany ze strony WWW albo z dokumentu wkleja się jako Markdown; Ctrl+Shift+V wkleja go jako zwykły tekst.
 - **Klawiatura i małe okna** — po zamknięciu menu albo okna dialogowego fokus klawiatury wraca tam, gdzie był, a menu mieszczą się w oknie. Tryb skupienia (F8) nie ściska już tekstu w wąski pasek, a ustawienie **Tryb źródłowy** działa.
-- **Start i skróty** — okno otwiera się w Twoim motywie, bez błysku, a w systemie Windows skróty przeglądarki, takie jak F5, nie przeładowują już Brulionu.
+- **Start i skróty** — okno otwiera się w Twoim motywie, bez błysku, menu w zasobniku systemowym jest od razu w Twoim języku, a w systemie Windows skróty przeglądarki, takie jak F5, nie przeładowują już Brulionu.
 - **macOS 13.3 lub nowszy** — interfejs potrzebuje nowszego silnika przeglądarki niż ten w starszych wersjach macOS, więc podawane minimum wzrosło z macOS 11.
+- **Kreski i cudzysłowy na Macu** — macOS zamieniał podczas pisania `--` na długą kreskę, a proste cudzysłowy na drukarskie, co psuło fragment CSS, zapytanie albo polecenie agenta. Teraz zostają takie, jakie wpisujesz, a własna zamiana `--` w notatkach działa w Brulionie jak dotąd.
 
 ## 0.53.0 — 20 grudnia 2026
 

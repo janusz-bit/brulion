@@ -44,6 +44,18 @@ third-party accounts. Delete an entry once verified by hand.
 * **Code mode (external dependency)** — multi-repository projects and custom worktree layouts
   (waiting on T3 Code `t3.json` fields, `docs/CODE.md`).
 
+* **Writing help on real devices and with a real provider** (PR #1013) — (1) with an OpenAI-compatible
+  and an Anthropic account, in the desktop app and in the browser edition (CORS of the provider's
+  endpoint): "Translate" with an instruction of your own gives a translation in the tone asked for;
+  (2) Android: the system Back button in the dialog with a typed instruction or an unused suggestion
+  asks first, and Back in the question returns to the work; (3) macOS (WKWebView) and Windows
+  (WebView2): the six styles can be clicked with the mouse in Polish and German at the smallest
+  window width; (4) a phone turned sideways, and a phone with the keyboard open: the dialog's footer
+  and the question stay reachable.
+* **Enter and `@` in the chat on a phone** — with Gboard: `Enter` in the agent's message starts a
+  new line; `@` and a few letters open the list of files, and a tap writes the path while a word is
+  being composed (PR #1020).
+
 ## Local models on the device
 
 * **Windows hardware** — real model answering on Windows (speed vs Linux), transcription, semantic
@@ -77,6 +89,15 @@ third-party accounts. Delete an entry once verified by hand.
   (PR #967), verify long-press on a search result, a link, a thread row, and a calendar event opens
   the action sheet without also activating/opening the item, and confirm OS text-selection handles
   still win over a long-press inside note text.
+* **Luau extensions with a real provider and on a phone** — `brulion.ai` from an approved extension
+  with a real provider account and with a model on the device: the answer arrives, the app stays
+  usable meanwhile, and switching the extension off ends the request. App Lock with a PIN: open an
+  extension's view, lock the app while its `brulion.ai` waits, unlock: the view is drawn again and
+  nothing was written meanwhile. Android: approve a page with "Run this version", turn Restricted
+  mode off, run its command from the palette, and one that calls `brulion.ai` (PR #1029).
+* **The keyboard bar in a phone's browser** — Safari on iOS and Firefox on Android with the web
+  edition: edit a block, then leave the view or undo; the bar goes and the navigation pill comes
+  back (PR #1022).
 
 ## Editor, media, drawings, PDF, spell check, Vim
 
@@ -101,7 +122,8 @@ third-party accounts. Delete an entry once verified by hand.
   * resize/rotation handles and "Style" panel with stylus and finger on real tablet and phone;
   * real excalidraw.com clipboard round-trip (`Ctrl+C`) and grouped labels in polygons;
   * real Obsidian vault round-trip for `*.excalidraw.md` (Embedded Files, `[[…]]` links, back-of-card
-    notes, erasing a stroke while open in Obsidian, drawing on a slide).
+    notes, erasing a stroke while open in Obsidian, drawing on a slide), also of a drawing first
+    saved in Brulion as "Excalidraw note" (PR #1057).
 * **Sharing outside Android** — Chrome/Edge on Android (installed PWA → Share → Brulion closed and
   open); Windows Explorer ("Open with → Brulion" on `.md`/`.txt`, multiple files, window on top,
   default app unchanged); Linux file managers (GNOME Files, Dolphin under Wayland; Cinnamon/Xfce
@@ -117,6 +139,20 @@ third-party accounts. Delete an entry once verified by hand.
 * **Spell checking on real devices** — Android system spell checker (Gboard, Polish and English)
   including underlines, suggestions, and turning system spell check off; Windows program folder
   with Polish letters in its path; whole-page underlining battery/latency on a real Android phone.
+* **0.54.0 on a real Android phone** — only the emulator lane tries some of it:
+  * Home (PR #1057): type Polish text with Gboard into a block, the "add a block" row, a property and
+    the title, each time press Home, swipe the app away from the recent apps and start it again: the
+    text is there once. Coming back without swiping keeps the field and the caret. The same with an
+    app lock that locks in the background;
+  * font size (PR #1057): with a large system font, five cold starts show the same size, and the
+    keyboard does not change it; a zoom of 110% stays after the keyboard, a change of theme and a
+    restart;
+  * drawings (PR #1057): change a drawing on a computer and let Syncthing bring it while the phone has
+    it open; saving on the phone does not replace it and takes another name;
+  * encrypted note (PR #1040): open one and wait until its time is over, once with the app in front
+    and once behind another app: its text leaves the screen;
+  * "Log set" (PR #1055): the form opens without the keyboard, whole numbers get the number keyboard,
+    and a plank asks for seconds.
 * **Vim mode with hardware keyboard** — Android phone and browser build: `Ctrl+O`/`Ctrl+I`/`Ctrl+V`,
   AltGr letters as arguments, `H`/`M`/`L`, and visual block in source mode.
 * **Audio, video, and voice notes** — playback, video poster, MediaRecorder voice notes, and
@@ -134,12 +170,21 @@ third-party accounts. Delete an entry once verified by hand.
 * **File dialogs** — Windows (import/export/Image/log), AppImage in real GNOME and KDE sessions
   (portal dialog), Android with Google Drive (import and "Save…"), browser on a phone (multiple
   files at once).
+* **First letters and pasted text** — Windows (AltGr) and macOS (Option), Vim mode: `o` and at once
+  `@`, `{`, `ą`; all are typed. A plain paste from a real terminal on each system (GNOME Terminal
+  puts `text/html` too) (PR #1014).
+* **Taps on a real phone** — just above and below the gap between two one-line blocks: the nearer
+  one is edited; on "Doing": the status menu opens; on a wrapped task's second line: the task is
+  edited (PR #1032).
 
 ## Views, calendar, reminders, and imports
 
 * **Views on real touch devices** — Dataview `CALENDAR` with a finger on a real phone; Flashcards
   session and whole-note review on a real phone and tablet; Markdown table cell selection with a
   hardware keyboard on real desktop/tablet/browser.
+* **Habits between two versions** (PR #1049) — a phone with 0.54.0 and a computer still on 0.53.0
+  that share a notebook over Syncthing: tick a habit on each, today and on a past day, sync, then
+  update the computer; no tick is lost on either side.
 * **What the device store keeps on a real Android phone** (PR #1011) — rate flashcards, save a task
   query and make a page a favourite, then swipe the app away from the recent apps (or
   `adb shell am kill` while it is in the background) and start it again: everything is kept. With
@@ -173,6 +218,9 @@ third-party accounts. Delete an entry once verified by hand.
   on Ubuntu/Fedora with system `tesseract-ocr`, real lecture scans (hundreds of MB) on a slower
   laptop, "Make searchable" output checked in external PDF apps, real Word/LibreOffice/Calibre/
   Google Docs exports on phone and AppImage, and product decision on on-demand mobile OCR.
+* **The docked task card on real screens** — an Android phone with a gesture and with a button
+  navigation bar (the card's lower edge clear of the pill) and with the keyboard open on its date
+  field; a tablet at 820 px (PR #1021).
 
 ## Privacy, security, sync, and sharing
 
@@ -195,6 +243,17 @@ third-party accounts. Delete an entry once verified by hand.
   browser CORS), real codeberg.org and gitlab.com (CORS, subgroups, thousands of files, empty
   project); OAuth device flow (needs registered OAuth app); product decision on plain Git on
   Android (`gix` / no `git` binary).
+* **App Lock on real devices** — Android with a PIN and with biometrics, and a desktop: `Ctrl+J` or a
+  tap into the journal, lock at once, type the PIN: every character is in the lock's field, the
+  journal holds none, and no keyboard comes up under the biometric question (PR #1014). Android:
+  with a PIN set, stop the app and start it again: the lock screen, the fingerprint question if it
+  is on, the unlock, then the notebook; a share and a `brulion://` link sent while it was locked
+  arrive after the unlock (PR #1031). With "hide in recent apps": change the font size with the app
+  open, then look at the recent apps; the content must stay hidden (PR #1025).
+* **Conflicts with real Syncthing** — two devices: change one note on both while Brulion is open on
+  one of them; the conflict shows by itself, and "Keep both" syncs back as one note. Android: a
+  conflict copy written while Brulion is in front, and the replace question with the on-screen
+  keyboard open (PR #1023).
 
 ## Platforms, distribution, Windows, and real-hardware performance
 
@@ -240,6 +299,11 @@ third-party accounts. Delete an entry once verified by hand.
   appears without an unpainted white flash in dark mode or a dark flash in light mode, and that
   auxiliary windows (`Quick Capture`, `Tray Calendar`, detached note window) match the active theme
   background.
+* **⌘Q with a note's own window of another notebook, on macOS** (PR #1057) — with Source mode on,
+  open a note in a new window, put a folder in the place of its file and type there; then open
+  another notebook in the main window. The note's window stays, names its notebook and offers "Copy
+  the text"; ⌘Q asks about that text and "Keep editing" keeps the app. With the file back and the
+  first notebook open again, the text is saved.
 * **Desktop first frame on Windows (WebView2) — dark & light themes** — launch Brulion on Windows
   in Nocny 2 (dark) and Papier 2 (light) themes (PR #948); confirm the window appears without an
   unpainted white WebView2 flash in dark mode or a dark flash in light mode, and still appears
@@ -259,3 +323,6 @@ third-party accounts. Delete an entry once verified by hand.
 * **Real-hardware performance measurements** — indexing, list refresh, undo, no-change sync,
   source-mode typing, background view build, memory PSS, photo-page memory, and Graph view
   pan/zoom/drag on a real phone, Raspberry Pi, Windows Direct3D, and mobile browser.
+* **Scrollbars under overlays on Wayland** — a real Linux desktop with GPU compositing: scroll a long
+  page and open a block menu, a link menu and an image over the scrollbar; no scrollbar is drawn
+  over them. Checked so far only on Xvfb with software rendering (PR #1030).

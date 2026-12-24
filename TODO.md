@@ -41,112 +41,173 @@ next round runs on the new `origin/main` until one finds 0 bugs.
 * Round 1 (`f29d3cff0`, 2026-12-21): all items merged (#973–#1008).
 * Round 2 (`269057add`, 2026-12-22): the items below, each reproduced twice in the running app and
   its cause read in the code unless it says otherwise. Line numbers are those of `269057add`.
-  Merged so far: the per-device store (#1011). Found while they were fixed and reviewed: a note
-  rewritten by another program is overwritten with its old text (P0, #1016), and the two items
+  Merged so far: #1011–#1014, #1020–#1030, #1032, #1033, #1038–#1041, #1043–#1050, #1052, #1053,
+  #1055–#1060 (0.54.0).
+  Found while they were fixed and reviewed: a note rewritten by another program is overwritten with its old text (P0, #1016), an
+  app with a PIN that cannot be opened after a restart (P0, from v0.47.0 on, #1031), and the items
   marked "found in review", whose cause is read in the code at `72f12dc6d`.
   Not tried in it, so round 3 begins with them: a calendar day picked while the notebook still
   loads, the toasts of sync conflicts, the context menu of a calendar event (needs CalDAV), the
   picture occlusion and annotation editors, a question asked by a notebook's own extension, and
   the windows of the phone's second pass at 360×800 and 844×390.
-* Open question to the owner, no item: #910 made Agents answer through ACP agents only, and the chat
-  pane went the same way, while Settings → AI and the user guide still promise answers of the
-  provider set up there.
+* Begun, not finished: `feat/extension-reactions`.
+* Open questions to the owner, no items:
+  * #910 made Agents answer through ACP agents only, and the chat pane went the same way, while
+    Settings → AI and the user guide still promise answers of the provider set up there.
+  * The ticks of a day whose journal page is encrypted stand readable in `.brulion/habits.json`
+    (#1049; `docs/SYNTAX.md` and the guide say so): is that right, or should they wait for the
+    unlock?
+  * On a touch screen no field of an extension's form takes the focus by itself, so that the
+    keyboard does not cover the form (#1055, `fieldFocusWanted` in `useViewport.ts`): keep it so?
+  * Home on Android saves a half-typed title too, which renames the file (#1057): keep it so?
 
-- [ ] **P1: the outliner drops typed or pasted text — Vim o/O/p/dd, plain-text Markdown lists, and the first letters after Ctrl+J**
-  - **Scope:** `web/src/shell/{BlockOutliner,BlockItem}.tsx`, `web/src/shell/htmlPaste.ts`, `web/src/views/JournalView.tsx`.
-  - **Problem:** Vim's `o`/`O`/`p` focus the hidden title block and lose what is typed, `dd` only empties the block; a list with `text/plain` alone is written as `- - …` and changes shape on the next start; `Ctrl+J` and "Start writing" after the introduction focus a button that takes no letters.
-  - **Acceptance criteria:** every typed character is kept; the note on the disk reads back as it was shown; `dd` deletes the block.
-  - **Test plan:** Vitest with a block list without the title; pastes from `text/plain`; `tests/desktop` reading the file before and after a restart.
+- [ ] **P2: habits — a habit deleted and added again no longer follows its note, and an open check does not start a habit**
+  - **Scope:** the habits part of `rust/crates/brulion-app-shell/src/study.rs` (`create_habit`, `delete_habit`, `load_merged_habits`, `discover_markdown_habits`, `habit_effective_start`), `tests/productivity_suite.rs` beside it, `docs/SYNTAX.md` "Habits". After #1049, which made a stored habit read the journal's checks: both points were tried in #1027 and taken back, because without those checks they gave wrong rates.
+  - **Problem:** found in review of #1027, read in the code. (1) `delete_habit` leaves a tombstone for the id and the name that nothing removes, and `load_merged_habits` skips such a definition before it copies the schedule and `start::` from the note. So a habit deleted and added again in the form ignores every later edit of its `habit::` and `start::` lines, although `docs/SYNTAX.md` calls the note the source of truth; the same happens when one of two habits of the same name, which the form allows, is deleted. Removing the tombstone alone is no fix: `create_habit` appends a second definition while the first one counts, so the old schedule and the old start would come back against an empty history (`brulion-cli habit list` follows that old definition already). (2) `docs/SYNTAX.md` starts a habit without `start::` on its first recorded day, "a check of any state"; `apply_journal_checks` drops every check that is neither done nor cancelled, and `habit_effective_start` looks at done and skipped days only. With a journal template that lists `- [ ] Medytacja #nawyk`, the days missed before the first tick are not counted: two open days, then two done, are 100% in the view and 50% in the plugin, and `co 2 dni` is due on other days than in `brulion-cli habit list`.
+  - **Acceptance criteria:** a habit added again has the schedule chosen in the form and one definition in the notes, and from then on follows its `habit::` and `start::` lines, also after a restart; deleting one of two habits of one name leaves the other with its note; a deleted habit whose definition stands unchanged stays hidden. Without `start::` a habit starts on its first day with a check of any state (`[ ]`, `[/]`, `TODO`, a number below the target), stored already or not, and clearing its earliest tick does not move the start. The view and `brulion-cli habit list` give the same start, due days, streak and rate for the same notes.
+  - **Test plan:** Rust: delete, create again with other weekdays, one definition with the bytes around it unchanged (CRLF too), then edits of `habit::`, `start::` and a schedule that is not understood, the notebook opened again after each; two habits of one name, either one deleted; daily and `co 2 dni` habits with open, `TODO`, skipped and done days, never stored and already stored; one table of notebooks answered by `habits.summary` and by the `nawyki` plugin, compared. `tests/desktop`: delete and add a habit in the view, edit its line in the file, look at the view.
 
-- [ ] **P1: unsaved work is thrown away without a question — the drawing dialog, a new calendar event, the AI report, comments and PDF notes**
-  - **Scope:** `web/src/shell/{DrawingBoardModal,ShellAiReportDialog,Inspector}.tsx`, `web/src/views/{CalendarView,PdfViewer}.tsx`, `.claude/rules/design.md`.
-  - **Problem:** `Esc`, the scrim, the close button and Back drop typed or drawn work at once (`DrawingBoardModal.tsx:1376,1800` ignore `dirty`).
-  - **Acceptance criteria:** a dialog with work in it asks first; a field that is part of a view keeps its draft; a form with only a one-line name closes as now.
-  - **Test plan:** Vitest for each surface and each way to close it; `tests/desktop` with a drawn stroke at desktop and phone width.
+- [ ] **P1: drawings — a stroke that is not saved is lost without a question when the desktop app quits**
+  - **Scope:** `mayLeaveWindow` and `mayQuit` in `web/src/store/appStore.ts`, `web/src/shell/sessionDrafts.ts`, `web/src/shell/DrawingBoardModal.tsx`. After #1057. Older than it.
+  - **Problem:** found in the last check of #1057 and shown in the running desktop app: draw on the board, do not save, quit from the tray or the menu. The app ends at once and the stroke is gone. The question before a quit looks at the texts of the Source editor, at the messages that hold a text and at `unsavedTexts()` only; the board asks when it is closed, but keeps its draft in memory alone, so a restart has nothing to bring back. The other drafts of `sessionDrafts.ts` (comments, notes of a PDF) go the same way.
+  - **Acceptance criteria:** a quit, the last window's close and a change of the notebook ask while the board has an unsaved change, or the draft is there after the restart; "Stay" leaves the board as it was; an app that waits in the tray asks nothing twice; nothing of a drawing of an encrypted note or of a locked app is written in plain text.
+  - **Test plan:** Vitest: the question with an unsaved stroke, with a saved one and with none; `tests/desktop`: a stroke, a quit, "Stay", the stroke is there; a quit again, "Discard", the app ends; the same with a comment being written.
 
-- [ ] **P1: writing help — the preset buttons cannot be clicked, and the preset and target language are dropped when an instruction is given**
-  - **Scope:** `web/src/shell/WritingDialog.tsx`, `.writing-dialog__*` in `web/src/styles/editor-outliner.css`, `runWritingAssistant` in `web/src/store/appStore.ts`, `src-tauri/src/ai.rs`.
-  - **Problem:** (1) `.writing-dialog__presets` (`editor-outliner.css:746`) is one row that scrolls: on Linux the scrollbar lies over the 27 px buttons and takes the click, "Translate" is cut in pl and de, and at 412 px the labels run over each other. (2) `appStore.ts:9922` and `ai.rs:1262` use the instruction instead of the preset, so "Translate" to German with "use a formal tone" never mentions German. (3) After an error the focus goes to the retry button while it is still disabled and is lost (`WritingDialog.tsx:107`). (4) `Esc` throws the typed instruction away without a question.
-  - **Acceptance criteria:** the presets wrap and each one can be clicked at every width in en, pl and de; preset, language and instruction all reach the model; the focus is on the retry button after an error; typed work follows the rule of the item above.
-  - **Test plan:** Rust and Vitest tests of the instruction sent; `tests/desktop` against a loopback OpenAI-compatible server: a click on each preset, preset with instruction, an error, `Esc`.
+- [ ] **P1: drawings — a sketch made in a Canvas is saved nearly invisible, and the board hides its selection bar and what it cannot draw**
+  - **Scope:** `web/src/views/DrawingBoard.tsx`, `web/src/shell/DrawingBoardModal.tsx`, `web/src/views/m10a/ink/InkControls.tsx`, `docs/guide/{en,pl,de}/` on drawings. After #1033 and #1057.
+  - **Problem:** read in the code unless it says otherwise. (1) The sketch (Canvas → Sketch) keeps an opacity from 0 to 1 and sends it as it is (`handleSaveToVault`); `drawing.save` takes whole percent (`opacity: Option<i32>`) and holds it at 5 at least (`editor_extras.rs`). So a plain stroke, `1`, is saved at 5%, and one of the highlighter, `0.4`, makes the save fail. The big board converts (`toProtocolOpacity`). (2) Seen in the app: at desktop width the bar over a selection (group, order, duplicate, delete) lies above the canvas, cut off and out of reach; `.ink-selbar` is absolute and never gets a place (`InkControls.tsx:616`). (3) The board has no case for a diamond and a picture (`DrawingBoardModal.tsx:328`): they stay in the file and nothing says that they are there. (4) The guide promises a picture view with "Edit drawing" and "Show as text"; the app has neither and opens the board.
+  - **Acceptance criteria:** a sketch looks after saving and opening again as it was drawn, the highlighter too; the selection bar is whole inside the window at desktop and phone width; a diamond is drawn, a picture is drawn or has a frame that says what it is; the guide says what the app does.
+  - **Test plan:** Vitest: what the sketch sends for a pen, a shape and a highlighter; the bar's place at the edges; an element of each kind. `tests/desktop`: a sketch in a Canvas, the file's opacity read, opened again; `layoutHealth` with a selection.
 
-- [ ] **P1: an open field writes its old text over a change made by another program — table cells, the Source editor, properties and the title**
-  - **Scope:** `web/src/shell/{InteractiveTableBlock,TypedPropertyRow}.tsx`, `web/src/views/{PageView,JournalDaySource}.tsx`, `TableOp` in `rust/crates/brulion-app-shell/src/{protocol,editor_views_m6b}.rs`.
-  - **Problem:** found in review of #1016, which mends the same mistake in the outliner's blocks. (1) A table cell or the formula bar that is only focused compares its draft with the live table when it is left (`InteractiveTableBlock.tsx:202`): a cell changed meanwhile by a sync is set back to the old value although nothing was typed, at any later time and without a word. A typed value goes to the row number (`TableOp::SetCell` carries no value it was made from), so after a row was added above it lands in another row. (2) The Source editor (`PageView.tsx:1374`, `JournalDaySource.tsx:174`) takes the new text as its base before the text field shows it: a key pressed in that moment saves the old text plus one letter over the new note, and the shell finds no conflict. (3) A property's value or key (`TypedPropertyRow.tsx:205,253`) and the page title (`PageView.tsx:1962`) are compared with the live value on blur, before the draft has followed it.
-  - **Acceptance criteria:** a field nothing was typed into never writes; a typed value is weighed against the value it was made from, and on a difference both are kept or the user is told; a cell edit never lands in another row.
-  - **Test plan:** Vitest per field: change from outside while focused, then blur, `Tab`, `Enter` and closing the view, in the first moment and later (see `BlockItemOutsideChange.test.tsx`); Rust tests of `SetCell` with a changed cell and a moved row; `tests/desktop`: focus a cell, rewrite the file, leave the cell, read the file.
+- [ ] **P2: a day whose journal page is encrypted gets a second, plain page**
+  - **Scope:** `ensure_journal` and `journal_file_for` in `rust/crates/brulion-notebook/src/journals.rs` and their callers (`planning.rs:1114`, `gym.rs:272`, `shell.rs:1759`, `notebookhost.rs:988`, quick capture). After #1040.
+  - **Problem:** found in review of #1045, seen in the desktop app: with `journals/2026-12-23.mdenc` in place, a set logged from the sidebar makes `journals/2026-12-23.md` beside it and says that all went well. `ensure_journal` looks for the plain file only, so every writer of the journal does the same, and what the user adds to a day they encrypted stands in plain text.
+  - **Acceptance criteria:** a day that is encrypted takes what is added when it is unlocked, and the answer names the lock when it is not; no plain page appears beside it; nothing typed is lost.
+  - **Test plan:** Rust over `MemFs`: each writer with an encrypted day, locked and unlocked; `tests/desktop`: quick capture into such a day, the folder read from the disk.
 
-- [ ] **P1: a drawing file that cannot be read opens as an empty board, and saving it overwrites the original**
-  - **Scope:** `web/src/shell/DrawingBoardModal.tsx`, `readDrawing` in `web/src/store/appStore.ts`, `save_drawing_scene` in `rust/crates/brulion-app-shell/src/editor_extras.rs`, `web/src/i18n`. After #1012, which works in the same dialog.
-  - **Problem:** found in review of #1012. `drawing.read` answers a damaged, cut off or too large file with an error; the board swallows it (`DrawingBoardModal.tsx:534`), stays empty and keeps the file's path, so one stroke and "Save" replace the original. `save_drawing_scene` reads the old file with `.ok()` and writes over one it could not read.
-  - **Acceptance criteria:** the board says that the file cannot be read and offers no save over it (saving under another name is fine); the shell refuses to overwrite a drawing it cannot read, unless told to; the file's bytes stay.
-  - **Test plan:** Rust: save over a damaged `.svg` and `.excalidraw`, the bytes unchanged; Vitest: a failed read; `tests/desktop`: a cut off drawing opened from a note.
+- [ ] **P2: habits — a habit of a page's properties is not in the view, and a later edit of the note is not always followed**
+  - **Scope:** the habits part of `rust/crates/brulion-app-shell/src/study.rs` (`discover_markdown_habits`, `load_merged_habits`, `schedule_chosen_in_form`), `docs/SYNTAX.md` "Habits". After #1049, with the habit item above.
+  - **Problem:** found in the independent review of #1027, read again in the code of #1049. (1) A habit of the frontmatter (`habit:`) is not found by the view (`discover_markdown_habits` begins after `skip_frontmatter`); `brulion-cli habit list` has it. (2) Where a schedule comes from is worked out at every look and written at a tick or a change in the view only. A note edited twice between two of them can look like a choice made in the form, and is then not followed until the same schedule is chosen there.
+  - **Acceptance criteria:** the view and `brulion-cli habit list` give the same names, checks and rates for the notes of `docs/SYNTAX.md` and the guide in three languages, page habits among them; an edit of `habit::` in the note is followed whenever no other schedule was chosen in the form since.
+  - **Test plan:** Rust: the examples of the reference and the guide answered by both; two edits of the note without a tick between them, after an update and after a choice in the form.
 
-- [ ] **P2: conflicts and replace in the whole notebook — "Keep both" puts a YAML header into the text, replace has no question and no undo, and a conflict that appears later is not announced**
-  - **Scope:** `rust/crates/brulion-app-shell/src/{workspace_tools,conflict_host}.rs`, the replace payloads in `protocol.rs`, `web/src/shell/GlobalReplaceModal.tsx`, the `vault.changed` case of `web/src/store/appStore.ts`.
-  - **Problem:** (1) `merge_both_versions` (`workspace_tools.rs:1189`) joins the two files with `---`, the remote one with its front matter, so its properties become text in the middle of the note. (2) `GlobalReplaceModal.tsx:117` rewrites every ticked note at one press; `docs/UI.md` ("Replace in the whole notebook": Applying, Undo) promises a question with the counts, an Undo in the toast that restores only files still holding what was written, and the refusal of files changed since the preview. (3) `vault.changed` refreshes the core data but not the conflicts (`appStore.ts:3654`): a `*.sync-conflict-*` file written by Syncthing while the app runs shows neither in the banner nor in the notifications.
-  - **Acceptance criteria:** one front matter with the properties of both, then both texts, and nothing lost; replace asks, can be undone, and names the files it left alone; a new conflict copy is announced without a sync.
-  - **Test plan:** Rust tests for front matter on both, one or no side, CRLF, BOM and property clashes; replace, undo and a file changed in between; `tests/desktop`: write a conflict copy, wait for the banner.
+- [ ] **P3: small faults found in the independent reviews of 2026-12-23**
+  - **Scope:** one line each; every point stands by itself and can be its own pull request.
+  - **Problem:** each was seen in a scratch test, in the running app or in the code; most are older than the pull request they were found in.
+    - Drawings (#1033): an SVG drawing with more than 500,000 points is saved although it cannot be opened again (`drawing_file` in `editor_extras.rs` reads back the Excalidraw formats only; `drawingfile::reads_back` knows the limits). An import that fails while it writes says that the file could not be read (`web/src/shell/drawingErrors.ts`). The text of a damaged `.excalidraw.md` can no longer be opened as a note.
+    - Outline (#1046): Tab below `10. A` that is itself indented by spaces gives a child other Markdown readers do not see as one (`child_indent` in `blockdocument.rs`); renumbering `10.` to `1.` leaves the item's wrapped lines a column further in; a code fence that is never closed inside an item takes in the blocks moved behind it.
+    - Graph (#1027): the query `tag:name` hides the node of the tag itself (`node_matches_graph_query` looks for ids with `tag:`, the index writes `#name`).
+    - Pages: undo and redo have no error handling (`PageView.tsx`), so one that fails says nothing.
+    - Pages: the word count comes about 0.1 s after the text; in a window of 1200×800 with the side
+      panel open it takes another line of the toolbar and pushes the text 41 px down. Keeping room for
+      it is a choice of look: ask the owner.
+    - Gym (#1039): tidying a set drops the weight of `MC+10 kg 3×60 s` and of `32 kg 40 m`; the
+      steppers of "Today" have no guard against a second press while the first is on its way.
+    - Agents (#1058): an approval answered from the phone or the command line stays in the thread's
+      view until the turn ends: no event tells of it.
+    - Agents (#1057): an agent stopped while another notebook is open leaves its last words out of
+      its thread, with a line in the log only (`keep_ended_acp_session` in `remote_threads.rs`,
+      `AcpMirror::Pending`).
+    - Agents (#1057): in a thread of another computer the text field loses the keyboard when the
+      first message turns its start into the conversation (`RemoteNewThreadComposer` and
+      `RemoteThreadCanvas` in `web/src/views/AgentsView.tsx`; for the threads here `ThreadCanvas`
+      mended it).
+    - Agents (#1057): a message sent in the moment between an answer's end and the next one of the
+      queue is refused ("A turn is already in progress…") and comes back to the field; it could join
+      the queue.
+    - Agents (#1057): when the app ends in the moment in which a turn ends, the message just taken
+      from the queue can be in neither place (`next_queued` in `src-tauri/src/acp_agents.rs`).
+    - The app's lock: a reminder's notification shows its title and text while the app is locked.
+    - Windows (#1057): when the process that draws a window dies while the app asks about a quit, the
+      other windows keep the answer "Discard" and do not ask again (`subscribeQuitRequested` in
+      `nativeBridge.ts`).
+    - Windows (#1057): "Discard" given to a quit that waits for another window's answer also closes a
+      window by its own button without a question (`mayLeaveWindow` and `keptTextIsLetGo` in
+      `web/src/store/appStore.ts`).
+    - Drawings (#1057): after drawings of the same content were opened under two names, a save under a
+      third name is compared with the one read last (`DrawingBases`).
+    - Drawings (#1057): "Save" pressed before a drawing from the disk is on the board says that there
+      is such a file already (`handleSave` in `DrawingBoardModal.tsx`); nothing is written over.
+    - Pages (#1057): Ctrl+S in Source mode while the new title that Home saves is on its way can say
+      that the note is not found (`handleSaveSource` in `PageView.tsx`); the text stays in the editor.
+    - Fields (#1057): what is typed on while Home's save is on its way is saved after it, and a lock
+      or a quit that comes between the two does not wait for the second save (`leave` in
+      `web/src/shell/typedField.ts`, "Apply" of `FrontmatterEditor` in `TypedPropertyRow.tsx`).
+    - Fields (#1057): a text given up with Escape after Home, and typed anew before Home's save is
+      answered, is told as changed outside (`keptOf` in `typedField.ts` compares the base by
+      reference); nothing is lost.
+    - Blocks (#1057): a list pasted into an "add a block" row that Home has saved, and the page left
+      before the paste fails: what stood in the row is in the note twice (`flushPendingAppend` in
+      `BlockOutliner.tsx`).
+    - Tasks (#1059): on a phone held sideways, or with the keyboard open and the focus in the card,
+      the list scrolls a little further than it has to: the room kept for the pill
+      (`scroll-padding-bottom` of `.shell-sheet` in `android-mobile.css`) is more than is needed there.
+    - Habits (#1049): `cleanup.trash` called by hand with a day's note does not take over the ticks
+      that stand in this note only, as deleting the note does (`cleanup_trash` in `shell.rs` calls
+      `sync_events`, not `sync_notes_gone`).
+    - Blocks: a change of one block in a note of 5000 blocks takes about 0.3 s in a development build
+      (`updateBlock`).
+    - macOS (#1057): Quit in the Dock, logging out and shutting down end the app without asking about
+      a text the Source editor could not save (⌘Q and the menu ask; `docs/TAURI.md`).
+    - Desktop tests: `agents-changes-reload.test.mjs` and `agents-thread-composer-acp.test.mjs` fail on a computer with a real `claude` on the `PATH`; they should bring a `PATH` of their own.
+      `unsaved-work-question.test.mjs` presses Escape after the title is typed without waiting until it
+      is saved.
+  - **Acceptance criteria:** the point taken no longer happens, and its line here goes.
+  - **Test plan:** for each point a test that fails before, in the suite of its own area.
 
-- [ ] **P2: extensions in the desktop app — commands that do not exist, `brulion.ai` refused, "Run this version" leaves it off, live extensions stale, palette without the notebook's own**
-  - **Scope:** `rust/crates/brulion-app-shell/src/{views,extensions_m9b}.rs`, `src-tauri/src/{extensions_vm,ipc_server}.rs`, `web/src/views/ExtensionsView.tsx`, `web/src/shell/{ShellExtensionApproval,CommandPalette}.tsx`, the extension part of `web/src/store/appStore.ts`.
-  - **Problem:** (1) `builtin_commands` (`views.rs:1609`) lists ids no plugin registers (`records`, `extract-tasks`, `check-today`, `deck-stats` …): each button answers `no command …`. (2) `resolve_suspended_call` (`extensions_vm.rs:4075`) knows `choose`, `ask` and `form` but not `ai`, which `brulion-cli` serves (`commands/extensions.rs:825`). (3) `ShellExtensionApproval.tsx:161` approves without switching on, though the button says "Run this version". (4) An open Extensions page does not see `app load` / `app unload`, and the switch of such a row answers "Extension not found". (5) Commands and labelled views of approved Luau extensions never reach the command palette (`docs/EXTENSIONS.md`). (6) Read in the code only: `loadExtensionContributions` (`appStore.ts:7334`) has no guard, so a late answer can bring one notebook's items into the next.
-  - **Acceptance criteria:** every command offered runs; `brulion.ai` answers through the AI of Settings → AI, with the permission and a clean error without one; an approved version runs; the page follows live extensions; the palette offers and runs both kinds.
-  - **Test plan:** a Rust test that runs every listed command; one with a loopback AI server; `tests/desktop`: approve, run from the palette, `app load` with the page open.
+- [ ] **P2: blocks — a task being typed with its marker is cut in the wrong place, and an empty task without a blank loses its marker**
+  - **Scope:** `SplitBlock`, `paste_markdown` and `put_typed` in `rust/crates/brulion-app-shell/src/editor.rs`, `handleSplitBlock` and `runVimKey` in `web/src/shell/BlockOutliner.tsx`. After #1057.
+  - **Problem:** found in the review of #1040 with tests of the shell and of the window; older than it. (1) Type "TODO kup mleko", put the caret after "kup" and press Enter: the window saves the text and sends the place counted in what was typed, the shell counts from after the marker, so the note gets `- TODO kup mlek` and `- TODO o`. A paste there lands the same number of letters too far. (2) An empty task whose line has no blank at its end (`- [ ]`, trimmed by another editor, or "TODO" and Esc in Vim mode) turns into plain text once something is typed into it: `- [ ]kup mleko`. (3) A text typed as list source ("- [ ] kup" in a paragraph) that is saved again once the shell no longer knows the first save (the note opened anew) is still doubled in a note with CRLF when it has several lines, and when the shell changed its number.
+  - **Acceptance criteria:** Enter and a paste cut the text where the caret is, with every marker; an empty task stays a task; a text saved twice is in the note once in these cases too.
+  - **Test plan:** Rust: the split and the paste at each place of "TODO kup mleko" and "[ ] kup mleko", an empty task of every marker without a blank, the CRLF and the numbered case; Vitest: what the window sends; `tests/desktop`: Enter in the middle of a task just typed, and a click into `- [ ]`.
 
-- [ ] **P2: Tasks — the detail card opens under the whole list, the dependency dialog loses its footer, and dependencies are not shown**
-  - **Scope:** `web/src/views/TasksView.tsx`, `web/src/shell/TaskDependencyDialog.tsx`, their CSS in `views-polish.css`, `editor-outliner.css` and `app.css`, `TaskItem` in `rust/crates/brulion-app-shell/src/{protocol,planning}.rs`, `web/src/i18n`.
-  - **Problem:** (1) With both side panes at 1200×800 the list column is narrower than 760 px, so the card goes below the list (`views-polish.css:282`), thousands of pixels down: a click seems to do nothing. (2) From three blockers on, "Done" lies outside the window: the plain `div` at `TaskDependencyDialog.tsx:176` breaks the flex column, so the list never scrolls. (3) `docs/SYNTAX.md` "Dependencies" promises the `⛔` chip, "Missing dependency" and "Dependency cycle" in Tasks; `TaskItem` carries none of them. (4) The dialog says "Saved in the note as after::" while it writes `🆔` / `⛔`, and "An ID will be added" stays once the ID is there. (5) The filter chips are cut at the right edge and the counter wraps into a second line (pl, de).
-  - **Acceptance criteria:** after a click the card is in view at every width; the footer stays with ten blockers; blocked, missing and cyclic dependencies are shown and are right after a change; the text says what is written.
-  - **Test plan:** Rust tests for blocked, missing, cycle and self reference; Vitest; `tests/desktop` with `onScreen` of the card and the footer.
+- [ ] **P2: blocks — after a refused save a block's text can land in a new block, with a message that is not true**
+  - **Scope:** the base text of an open block in `web/src/shell/BlockOutliner.tsx` (`draftBasesRef`, set before the save is answered), compared with `web/src/shell/typedField.ts`; the cells of `web/src/views/BasesView.tsx`, `web/src/shell/InlineRichBlock.tsx`, `web/src/shell/RichPageBlocks.tsx`. After #1057, which mended it for the typed fields. Older than it.
+  - **Problem:** reproduced in the last check of #1057. A block takes a text for saved as soon as it is sent. Leave the app with Home, let that save fail, type on and leave again: the second save is compared with a text the note never had, so what was typed goes into a new block below, and a message says that the block was changed in the file. Nothing is lost, but the note has a block nobody made. In a table's cell and in the two rich views the second save waits instead until the first is answered.
+  - **Acceptance criteria:** after a save that fails, the next one carries the whole text and lands in the same block; a change from outside between the two is still told and nothing of it is written over.
+  - **Test plan:** Vitest: two saves, the first refused or never answered, with and without a change of the note between them, for the block, the cell and both rich views; `tests/desktop`: the file made read-only for the first save.
 
-- [ ] **P2: the graph's "Tags" switch shows missing pages, habits with a schedule not understood count as daily, and the clean-up offers canvases as orphan pages**
-  - **Scope:** `rust/crates/brulion-app-shell/src/{obsidian_features,study,lifecycle}.rs`, `web/src/views/HabitsView.tsx`.
-  - **Problem:** (1) `obsidian_features.rs:2657` passes `(include_missing, include_tags)` to `graph(include_tags, include_missing)`. (2) `parse_habit_schedule` (`study.rs:5001`) reads "every other Tuesday" as each Tuesday, "8 times a week" as 7 and anything unknown as daily; the monthly rules of `docs/SYNTAX.md` "Habits" are missing. The parser in `plugins/nawyki` has them. (3) `lifecycle.rs:415` lists an unlinked `.canvas` as an orphan page to delete, as `.base` was before #973.
-  - **Acceptance criteria:** the switch adds tags and nothing else; every schedule in the table of `docs/SYNTAX.md` is read, any other is shown as a problem without statistics; no file that is not a note is offered as an orphan page.
-  - **Test plan:** Rust tests: a note with a tag and an unresolved link; each row of the table in Polish and English; canvas, base and drawing files.
+- [ ] **P2: blocks — letters typed right after a Backspace that joins two blocks are lost**
+  - **Scope:** `handleMergePrevious` in `web/src/shell/BlockOutliner.tsx`, the draft of `web/src/shell/BlockItem.tsx`. After #1057.
+  - **Problem:** found in the review of #1040 in the desktop app, in builds with and without it, and again in 3 of 3 runs of a build with #1057. In a note of about 1500 blocks: End, Enter, type "kot", Home, Backspace, then "quw" 30 ms apart: the note has `- pierwszykot` or `- pierwszyuwkot` instead of `- pierwszyquwkot`. What is typed before the answer to the join goes into the block that the join takes away. Letters typed slowly are kept. Nothing tells of the loss. (The same after Tab is mended by #1057: 4 of 4 runs kept every letter; it has no test in the running app.)
+  - **Acceptance criteria:** what is typed while a save, an indent or a join is under way is in the note, once and in its place.
+  - **Test plan:** Vitest: a transport that answers late, letters typed before the answer, for Tab and for the join, with and without a marker; `tests/desktop`: both cases in a note of 1500 blocks.
 
-- [ ] **P2: flashcard and gym settings that change nothing**
-  - **Scope:** `web/src/views/{FlashcardsSettingsModal,GymView}.tsx`, the gym and flashcard parts of `web/src/store/appStore.ts`, `rust/crates/brulion-app-shell/src/gym.rs`.
-  - **Problem:** (1) In the flashcard settings "Type answer" and "Folders as decks" stay off whatever is clicked, and nothing is written to `.brulion/config.json`; the cause is not known, the save in `study.rs:642` looks right. (2) Unit and rest time from "Settings of Gym" are stored but `GymView` starts with `kg` and 90 s (`appStore.ts:3418`, `GymView.tsx:257`, `gym.rs:42`) and writes `60 kg` into the journal; the unit chosen in the view itself is forgotten at a restart.
-  - **Acceptance criteria:** both switches take effect and survive a restart; the gym has one unit and one rest time, whichever place sets them.
-  - **Test plan:** Vitest and `tests/desktop`: switch, read the configuration, restart; set `lb`, log a set, read the journal.
+- [ ] **P3: habits — a day of the journal and `.brulion/habits.json` still differ in rare cases**
+  - **Scope:** `own_habit_days_of`, `merged_with_notes`, `HabitChecks` and `habits.toggle` in `rust/crates/brulion-app-shell/src/study.rs`, `docs/SYNTAX.md` "Habits". After #1049, whose reviews found them.
+  - **Problem:** tried in scratch tests of #1049 unless it says otherwise. (1) A daily note renamed to another day leaves its ticks on the old day as well. (2) After a note goes to the trash and back, a check opened by hand stays done in the view until it is clicked there or another tick is saved. (3) A day taken back while its note is encrypted returns when the note is decrypted for good. (4) Without a habit of that name, `- [x] Bieg #nawyk` no longer counts for a habit `Bieg #sport` in the view, while the extension ignores the tag. (5) Read only: `habits.toggle` decides again on its second try, so a sync that brings the same tick in between makes it take the tick back; `habits.log` names the state and is safe. (6) Deleting a conflict copy in the app drops a tick only that copy had. (7) A repeating check grows a line with each tick after a clear. (8) Every conflict copy of a daily note is read at every look at the view: 300 of them add about 100 ms.
+  - **Acceptance criteria:** the point taken gives the same day in the view, in the note and on the command line, and its number here goes; what cannot be told apart stays as `docs/SYNTAX.md` says.
+  - **Test plan:** Rust, in `tests/habits_in_the_journal.rs`: one test for each point, failing before; the random runs of two devices of #1049's description again.
 
-- [ ] **P2: menus, popovers and focus — the link preview is cut and lies under the menu, focus is lost after Esc, fields without an edge, scrollbars over overlays**
-  - **Scope:** `web/src/shell/{LinkHoverPreview,InlineMarkdown,SpellPopover,BlockOutliner}.tsx`, `web/src/views/{StartView,PageView}.tsx`, `web/src/components/Popover.tsx`, `.b-field` and the scrollbar rules of `web/src/styles/app.css`, `nocny2-clean.css`.
-  - **Problem:** (1) `LinkHoverPreview` is placed inside the text column, is cut in half at its right edge and opens under a link's context menu. (2) `Esc` in a block menu or a spelling popover opened by right click, and in the start screen, leaves the focus on `<body>`. (3) `.b-field` has the colour of the popover it stands in and no border (`app.css:533`; `DESIGN.md`: fields' tracks are `--brulion-bg-sunken`). (4) On Linux the page's scrollbars are drawn over the image view, menus and popovers; `app.css:564` prevents it for `Modal` only. (5) Reading mode shows an empty properties card on a page without properties (`PageView.tsx:3924`).
-  - **Acceptance criteria:** the preview stays inside the window and never lies with a menu; no `focus-lost` finding; an empty field can be seen in both themes; no scrollbar over an overlay; no empty card.
-  - **Test plan:** Vitest for each; pictures of both themes; `layoutHealth` in `tests/desktop`.
+- [ ] **P3: gym — lines the view and the plugin still read differently**
+  - **Scope:** `rust/crates/brulion-app-shell/src/gym.rs`, `plugins/silownia/src/{parser,views,commands}.rs`, `rust/crates/brulion-app-shell/tests/gym_syntax_parity.rs` (`known_view_vs_plugin_disagreements_are_pinned`), `docs/SYNTAX.md` "Gym". After #1039, whose description lists them.
+  - **Problem:** found in review of #1039, tried in tests. (1) The view gives a counted group after `;` no weight (`100 kg 5×5; 3×8`), the plugin does. (2) `60 5×5, 3` and `10 3×12, 12 3×12, 14 3×10` are not read right in the view. (3) `rest:: 90` and `rest:: 3 min 30 s` give other times in the view than in the plugin. (4) `100 kg 1 3×5` and `3×8, MC` are read by one of them only. (5) `format_group` of the plugin drops the weight of a timed or distance set (`MC+10 kg 3×60 s`, `32 kg 40 m`), and "add a set" and the steppers write a line without the guard the tidy command has (`loses_explicit_weight`).
+  - **Acceptance criteria:** one reading of each line, the one `docs/SYNTAX.md` gives; no command of the plugin takes a weight out of a line; the pinned disagreements are gone from the test.
+  - **Test plan:** the parity table with these lines, `kg` and `lb`; the plugin's commands on a line with a weighted plank; the exact limits (9, 10, 11 repetitions).
 
-- [ ] **P2: phone — targets under 44 px in the windows no sweep opens**
-  - **Scope:** `web/src/styles/**` under `:root[data-mobile-shell='true']`, markup only where CSS cannot do it; `scripts/mobile-qa-sweep.mjs` or `tests/desktop` for the guard.
-  - **Problem:** measured by `layoutHealth` at 412×915: PDF zoom chips in the attachments drawer (22.5 px), tabs of an extension's view (30), `×` of the active task filters (20), fields of "New folder" (36), "remove" on the start screen (28), accent colours of the introduction (32), the `o3` model chip (42 wide), rows and preview of the AI report (32–36, its last button leaves the window), the query chips of Bases (15×11, squeezed), the inspector's stack (18–22), the task state badge (20), the image view's buttons (30), the Luau console's select (35), `comment-target-clear` (23×17). A one-line block of the outline can be hit on 26 px only; the gaps between the rows are dead.
-  - **Acceptance criteria:** no `target-size` finding on these surfaces at 412×915 and 360×800; a tap between two blocks edits the nearer one, with no change of the look; a test opens each of these surfaces and fails on a new finding.
-  - **Test plan:** the guard above, seen to fail before the change.
+- [ ] **P3: gym — "Start plan" loses parts of a set, and some lines are taken for the wrong workout**
+  - **Scope:** `find_workout_target`, `start_gym_plan`, `format_set_fragment` and `collect_workouts` in `rust/crates/brulion-app-shell/src/gym.rs`, `GymPlanExerciseDto` in `protocol.rs`, the plan's card in `web/src/views/GymView.tsx`. After #1055.
+  - **Problem:** left by #1055, read in the code. (1) "Start plan" takes the last set for all: `MC × 10, 8, 6` becomes `MC 3×6`, `3×5; 30 s` becomes `4×5`, `3×400 m` one distance; 45 min is written `2700 s`. The plugin copies every set (`next_entry`). (2) The plan's card has no field for a time or a distance and shows `3 × 8` for `3×60 s`. (3) An empty workout with a number in its name (`- Dzień 1 #trening`, "Siłownia 60 min") is read as an exercise and gets a second workout beside it. (4) A set can go into a cancelled workout nested in one that goes on. (5) After an unlinked run with `plan::` the next set goes under the run. (6) A workout in a code block counts in the view.
+  - **Acceptance criteria:** a started plan has the sets the plan has, in the plan's units, on the card and in the note; a set goes into the workout a reader of the note would name; nothing in a code block counts.
+  - **Test plan:** Rust: a plan of each kind started and read back, `kg` and `lb`; a day with each of the lines in (3)–(6) and a set logged; Vitest: the card of a plank and of a run.
 
-- [ ] **P2: phone — Enter sends in the chat, the keyboard bar stays without a field, and smaller phone defects**
-  - **Scope:** `web/src/shell/{MobileKeyboardBar,MobileChrome,ChatSidePane,pageActions}.tsx`, the selection mode of `BlockOutliner.tsx`, the composers of `web/src/views/{AgentsView,RemoteThreadCanvas}.tsx`, `web/src/views/CalendarView.tsx`, `desktop-platform.css`.
-  - **Problem:** (1) `Enter` sends in every chat composer, and a phone's keyboard has no `Shift+Enter`: no second line can be written. (2) When the edited field leaves the page (undo, another view) no `focusout` comes, so the keyboard bar stays and the navigation pill is gone (`MobileKeyboardBar.tsx:312`; the browser build, not Android). (3) The drawer opens by itself when the window becomes narrow again. (4) At 360 px the title of an agenda row runs over its badge. (5) "Select blocks" stays pressed after `Esc` (the bar keeps a state of its own). (6) "English" in the introduction lies under the footer at 844×390. (7) "Open in split view" does nothing on a phone and "in the side panel" gives no sign.
-  - **Acceptance criteria:** in the phone shell `Enter` starts a new line and the button sends; the pill comes back whenever no field is edited; the rest as described.
-  - **Test plan:** Vitest for each; `tests/desktop` at 412×915 for (1), (2) and (5), at 844×390 for (6).
+- [ ] **P3: habits — `brulion-cli habit` and the extension do less than the view**
+  - **Scope:** `scan_notebook`, `checks_on` and `set_check` in `plugins/nawyki/src/notebook.rs`, `docs/SYNTAX.md` "Habits" ("does not do yet"), the built-in `.wasm` built anew. After #1049; not needed once "habits — one implementation" is done.
+  - **Problem:** left by #1049, read in the code. The plugin (1) writes a second line into a day made from a template that lists the habit, where the view ticks the template's own; (2) changes only the first check of a day for "skipped", so a second, done one still wins; (3) writes into a code block or a comment that is never closed; (4) writes a name with a task's sign (`Leki ⏫`) in a form it does not read back; (5) does not read days that stand only in `.brulion/habits.json`; (6) takes two habits that differ by tags only for one and reports the other as a duplicate.
+  - **Acceptance criteria:** for one notebook the view and `brulion-cli habit set` / `list` write the same bytes and give the same days; the sentence in `docs/SYNTAX.md` goes.
+  - **Test plan:** one table of notebooks written and read by both, a row for each point, with CRLF and Polish names.
 
-- [ ] **P2: Android — after the system makes the window anew the page lies under the status and navigation bars, and the emulator tests talk to the old page**
-  - **Scope:** `src-tauri/plugins/brulion-android/android/src/main/java/io/github/januszbit/brulion/android/{BrulionAndroidPlugin,AndroidInsetsObserver}.kt`, `scripts/tauri-android-helpers.py`, `tests/android/lib/{app,cdp}.mjs`, `tests/android/brulion.e2e.test.mjs`.
-  - **Problem:** seen once, in the emulator lane of #1012 (run 51082774209), so reproduce it first. Android made `MainActivity` anew two seconds after the start (`finishDrawing of relaunch` in the log, right after an overlay change of the fresh emulator). (1) The picture taken a minute later shows the introduction without insets: its header is under the clock and "Next" half under the navigation bar; after the next start it is right. `MainActivity` handles `configChanges` 0xfb4, so not the density, the font scale or an overlay: changing the font or display size in Android's settings with the app open should do the same. The plugin may still hold the old activity and WebView, and then more than the insets is concerned (permissions, Back, the system bars' colours). (2) `connect()` takes the first page that `/json` lists and stays with it, so 11 of 13 tests waited for a page that was gone.
-  - **Acceptance criteria:** after a change of font size, display size and navigation mode with the app open, the insets, Back, the bars' colours and a permission question work as after a fresh start, and nothing typed is lost; the driver connects to the page that is attached and visible, and again when that changes.
-  - **Test plan:** `tests/android`: `settings put system font_scale 1.15` and `wm density` with the app open, then the insets of the page, Back, and a typed block; the driver's choice of a page as a unit test in `tests/android/unit`.
+- [ ] **P3: the clean-up offers the files of a canvas it cannot read**
+  - **Scope:** `index_text_of_file` in `rust/crates/brulion-canvas/src/indextext.rs`, `scan_vault_cleanup` in `rust/crates/brulion-app-shell/src/lifecycle.rs`, `docs/UI.md` "Cleaning up". After #1053.
+  - **Problem:** left by #1053, read in the code. (1) A canvas that does not read as one (half synced, with conflict marks, over 10,000 nodes) gives the index an empty text (`unwrap_or_default`), and the scan does not say so: pictures and notes that only this canvas uses are offered for the trash. (2) A group's label goes into that text as it is, so a label of three backticks opens a code block that hides the links of the cards after it.
+  - **Acceptance criteria:** while a canvas cannot be read, what its text names is not offered and the clean-up says which file it could not read; a label changes no other card's links; a real orphan is still offered.
+  - **Test plan:** Rust: a canvas cut in the middle, one with conflict marks, one over the limit, a group named with three backticks before a card with a link; the scan and the backlinks of each.
 
-- [ ] **P2: Code mode — the file viewer lies outside the dock, `@` offers no files, and three dialogs have no style**
-  - **Scope:** `web/src/styles/views/AgentsView.css`, the composer of `web/src/views/AgentsView.tsx`, `web/src/views/m10a/code/CodeModals.tsx`.
-  - **Problem:** (1) `.agents-unified-diff` narrows `.code-changes-layout` to one column but not `.code-files-layout` (`AgentsView.css:1796`): at 1200×800 an opened file starts at x = 1173. (2) `docs/CODE-FILES.md` "@-mentions" describes files and folders offered after `@`; the composer has nothing of it. (3) `CodeModals.tsx` uses `.cide-modal*` and `.b-input`, which no style sheet defines: no padding, bare inputs.
-  - **Acceptance criteria:** the viewer and its buttons are on screen at 1200×800 and 820×1024; `@` works as documented, with Polish file names, and `Enter` in its list does not send; the dialogs use the shared modal and field classes.
-  - **Test plan:** Vitest for the mentions; `tests/desktop` on a small git repository; pictures of the three dialogs.
-
-- [ ] **P3: silent answers — a broken search pattern, 60 of 164 blocks of a tag, a calendar day outside the month, a refused web address, a PDF opened as text**
-  - **Scope:** `web/src/views/{SearchView,TagsView,CalendarView,WebViewerView}.tsx`, `web/src/shell/useNativeAppEvents.ts`, `web/src/i18n`.
-  - **Problem:** (1) A malformed regular expression answers "No results". (2) `TagsView.tsx:224` loads 60 blocks and does not say that there are more. (3) After a change of month the day panel keeps a day whose entries are not loaded and says "No entries on this day" (`CalendarView.tsx:629`). (4) The web viewer ignores `file:` and `javascript:` addresses without a word (`WebViewerView.tsx:56`; the refusal itself is right). (5) `brulion-cli app open x.pdf` opens the bytes as an editable page.
-  - **Acceptance criteria:** each says what happened; the tag's list can be read to its end; the day panel is always right; an attachment opens in its viewer.
-  - **Test plan:** Vitest for each; `tests/desktop` for (5).
+- [ ] **P3: encrypted notes — small things left after #1040**
+  - **Scope:** `web/src/shell/{BlockOutliner,BlockItem}.tsx`, `navigate`, `openInSplitPane` and `pushToSidebarStack` in `web/src/store/appStore.ts`, `rust/crates/brulion-app-shell/src/shell.rs`.
+  - **Problem:** (1) Letters typed in the few milliseconds between Enter and an answer that finds the time over are dropped without a word (seen in a test). (2) `spell.suggest` keeps its corrections of single words over a lock, and a Vim command line half typed in an encrypted note stays after it (read in the code). (3) An encrypted note opened in the moment of the lock can be on the screen after it: the answer of `page.read` is shown without a look at the keys (`lockOrder`; read in the code).
+  - **Acceptance criteria:** nothing typed is dropped without a word; nothing made of an encrypted note's text is left after the lock.
+  - **Test plan:** Vitest: Enter, letters, an answer with `locked: true`; the answer of `page.read` after the lock, in the page, the split pane and the side panel; Rust: the two texts after a lock.
 
 ### Extensions as modules
 
@@ -178,12 +239,6 @@ move from Qt, and the built-in modules exist twice.
   `AppShell.tsx` and keeping an API for each part of the screen: a great cost for little gain in a
   notes app. Begun only when the owner asks for it.
 
-- [ ] **P2: extensions — the reference describes the Qt app, and no test notices what the running app lacks**
-  - **Scope:** `docs/EXTENSIONS.md`, the extension pages of `docs/guide/{en,pl,de}/`, a new manifest and its check in `tests/scripts/`, `tests/desktop/`.
-  - **Problem:** (1) "Layers" and "Tests" name files that are gone (`src/core/extensions/…`, `src/app/shell/…`, `qml/…`, `3rdparty/luau`, `tests/core/…`). (2) The reference and the guide show recipes that do nothing in the app (the items below), and say so nowhere. (3) The engine's tests pass without an app, so nothing failed when the move to Tauri left functions unconnected.
-  - **Acceptance criteria:** both sections describe the crates of today; a manifest lists every function of `brulion`, every event of `brulion.on`, every slot and every operation of `brulion.app`, each with the test of the running app that proves it or with the gap; a function in the engine and not in the manifest fails the check; each gap is named in the reference and in the guide in all three languages, and goes with the item that closes it.
-  - **Test plan:** the check in `tests/scripts/` (run by `script-tests.yml`), seen to fail for a function taken out of the manifest; `tests/desktop`: one approved extension page that uses each function already working.
-
 - [ ] **P2: extensions — reactions (`brulion.on`) never run**
   - **Scope:** `src-tauri/src/{extensions_vm,backend}.rs`, `rust/crates/brulion-app-shell/src/ext_overlay.rs` for the browser, `rust/crates/brulion-extensions/src/events.rs`, the reactions in `rust/crates/brulion-app-extensions/src/workspace_extensions.rs`.
   - **Problem:** the app registers and counts them (`extensions_vm.rs:3845`) and calls none: `run_hook` has no caller in `src-tauri`, `src-wasm` and `brulion-app-shell`, only in `brulion-cli extension run --hook`. A page that listens to all eight events heard nothing after a block typed (`"save"`, `"change"`), a task ticked (`"task"`), a change by another program, several changes of view (`"route"`) and the end of a timer. `"journal"`, `"open"` and `"day"`: read in the code. So the examples of "Hooks" (an index page kept in step, a line in the journal for each task done) do nothing.
@@ -203,7 +258,7 @@ move from Qt, and the built-in modules exist twice.
   - **Test plan:** Rust with a fake clock: end, stop, replacement, restart, an end while the app was closed; the limit and each reason; `tests/desktop`: banner, end and the line its reaction writes; `tests/android`: the end with the app closed.
 
 - [ ] **P2: extensions' items of the UI — six of the eleven places show nothing, a command does not learn what it was used on, and shortcuts are ignored**
-  - **Scope:** `web/src/shell/{ShellContributionItems,TabStrip,MobileChrome,BlockMenu,EditorAutocomplete,AndroidShareSheet}.tsx` and the folder tree's menu, `ExtensionActivateContributionParams` and `ExtensionCommandRef` in `rust/crates/brulion-app-shell/src/protocol.rs`, `extensions_activate_contribution_impl` in `shell.rs`. After "the menu items of the built-in extensions are stand-ins", which the next TODO sync (`docs/todo-sync-round2c`) adds.
+  - **Scope:** `web/src/shell/{ShellContributionItems,TabStrip,MobileChrome,BlockMenu,EditorAutocomplete,AndroidShareSheet}.tsx` and the folder tree's menu, `ExtensionActivateContributionParams` and `ExtensionCommandRef` in `rust/crates/brulion-app-shell/src/protocol.rs`, `extensions_activate_contribution_impl` in `shell.rs`. After #1045.
   - **Problem:** (1) `toolbar`, `slash`, `tabMenu` and `folderMenu` accept an item and never show it; `bottomNav` and `share` have no code that draws them either (read in the code). Drawn: `statusbar`, `sidebar`, `pageMenu`, `blockMenu` and, read in the code, `keyboardToolbar`. (2) A command chosen in a block's menu gets `ctx.block = nil`: the line is sent and dropped (`shell.rs:8043`), and there is no field for a selection, a tab, a folder's path or what is shared. (3) `slotIcon` (`ShellContributionItems.tsx:38`) knows four icons and draws a puzzle piece for any other. (4) `brulion.command(…, { key = "Ctrl+Alt+W" })` is ignored; `ExtensionCommandRef` does not carry the key.
   - **Acceptance criteria:** all eleven places of the table in `docs/EXTENSIONS.md` "Items of the UI" show their items within its limits, with the icon asked for, and nothing where no extension adds one; the command gets the context the table names; a suggested shortcut works, is listed in Settings → Keyboard shortcuts and never takes one that is in use; `DESIGN.md` and 44 px targets hold.
   - **Test plan:** Vitest for each place and its context; `tests/desktop`: an item in each place, run, the note read from the disk; phone width for the bottom bar and the keyboard's bar; before and after pictures at both widths.
@@ -221,8 +276,8 @@ move from Qt, and the built-in modules exist twice.
   - **Test plan:** Rust: rules of two extensions beside the built-in ones, a whole word with diacritics, protected places; a replacement of every name of `replaceable_views`; Vitest: the tint and the replaced journal; `tests/desktop`: type, read the file, replace the journal, go back; pictures in both themes.
 
 - [ ] **P3: habits — one implementation: the app's screen runs the plugin, as the command line does**
-  - **Scope:** the habits part of `rust/crates/brulion-app-shell/src/study.rs` and the six `habits.*` methods, `plugins/nawyki`, `web/src/views/{HabitsView,HabitFormModal}.tsx`. After #1027 and with the habits items of `docs/todo-sync-round2c` (ticks written into the journal, damaged files).
-  - **Problem:** habits are written twice: `plugins/nawyki` (4,027 lines) answers `brulion-cli habit …`, `study.rs` the app's screen. They disagree on one notebook: which schedules are read (#1027), and where a tick is kept (the journal or `.brulion/habits.json`). Each fix is made in one of them, and a page with `overrides: nawyki`, or a version an agent loads, changes nothing on the app's screen (read in the code).
+  - **Scope:** the habits part of `rust/crates/brulion-app-shell/src/study.rs` and the six `habits.*` methods, `plugins/nawyki`, `web/src/views/{HabitsView,HabitFormModal}.tsx`. After #1027, #1049 and #1057.
+  - **Problem:** habits are written twice: `plugins/nawyki` (4,027 lines) answers `brulion-cli habit …`, `study.rs` the app's screen. They disagree on one notebook: which schedules are read (#1027), and which checks are read and written (the P3 item on `brulion-cli habit` above). Each fix is made in one of them, and a page with `overrides: nawyki`, or a version an agent loads, changes nothing on the app's screen (read in the code).
   - **Acceptance criteria:** `habits.*` is answered by the plugin's commands (`brulion-cli`'s `commands/habits.rs` shows how), those it lacks (change, delete) are added to it, and the second parser and statistics are deleted from `study.rs`; the screen looks as before; an overriding page changes it; with the module off nothing of it runs or shows; the history in an existing `habits.json` still counts and is not lost; the browser and Android answer the same. Measured with `scripts/bench-notebook.py --notes 10000`: opening the view is no slower than before, or the pull request gives both numbers and asks. The screen drawn by the plugin's own views is another look, so the owner's choice, with pictures first.
   - **Test plan:** before the change, a table of notebooks (each row of `docs/SYNTAX.md` "Habits", in Polish and English) answered by both and compared, each difference decided by `docs/SYNTAX.md`; afterwards the same table for the RPC and the command line; `tests/desktop`: a tick in the view, `brulion-cli habit list` on the same folder, an overriding page.
 
@@ -233,7 +288,7 @@ move from Qt, and the built-in modules exist twice.
   - **Test plan:** the formats and vectors of `rust/crates/brulion-extensions/tests/flashcards.rs` against both, the notes compared; a deck of 5,000 cards for the time of opening and of a grade; `tests/desktop`: a review with each grade and an undo, the note read from the disk.
 
 - [ ] **P3: gym — one implementation: the app's screen runs the plugin**
-  - **Scope:** `rust/crates/brulion-app-shell/src/{gym,gym_media}.rs` and the six `gym.*` methods, `plugins/silownia` (7,795 lines), `web/src/views/{GymView,GymExerciseMedia}.tsx`. Last of the three, after #1028 and with the gym item of `docs/todo-sync-round2c` (weights without a unit, a plan's rest time and step).
+  - **Scope:** `rust/crates/brulion-app-shell/src/{gym,gym_media}.rs` and the six `gym.*` methods, `plugins/silownia` (7,795 lines), `web/src/views/{GymView,GymExerciseMedia}.tsx`. Last of the three, after #1028, #1039 and #1055.
   - **Problem:** as with habits: `brulion-cli gym …` runs `plugins/silownia`, the screen runs `gym.rs`, with two readers of the same sets, plans and units.
   - **Acceptance criteria:** as with habits; `kg` and `lb`, a decimal comma and the Polish keys read alike everywhere; the pictures of the exercises and their cache stay; nothing already written in a note changes.
   - **Test plan:** one table of workouts, plans and weigh-ins for both, compared before the change; `tests/desktop`: a set, a plan started, the rest timer, the note read from the disk.
@@ -250,10 +305,9 @@ docs, and grandfathered UI ratchet items — now creates measurable CI, rebase, 
 * **Order & gating.**
   * Keep the current **feature freeze** until **Post-UI Independent Live QA** converges: no
     consolidation refactor jumps ahead of P0/P1 live QA defects.
-  * **Wave 1 (low-conflict cleanup & docs):** remove the 16 unreferenced orphan `brulion-app-*`
-    crates, decouple and remove `brulion-app-settings`, reconcile `docs/THREAT_MODEL.md` Section 4
-    and `docs/ARCHITECTURE.md`, and add the `brulion-qt*` dependency ratchet in
-    `scripts/rust-bridge-check.py`.
+  * **Wave 1 (low-conflict cleanup & docs):** reconcile `docs/THREAT_MODEL.md` Section 4 and
+    `docs/ARCHITECTURE.md`. (Done: the `brulion-qt*` ratchet in #1043; the unreachable crates but
+    `brulion-app-extensions` in #1048 and #1052.)
   * **Wave 2 (UI stability ratchets):** burn down the 36 hand-written `role="dialog"` sites outside
     `Modal` and the 112 raw `z-index` literals that directly feed focus and overlay-stacking bugs.
   * **Wave 3 (monolith splits & IPC boundary, after active QA and Stage 1 extension patches land):**
@@ -272,21 +326,9 @@ docs, and grandfathered UI ratchet items — now creates measurable CI, rebase, 
   * No "everything a plugin" rewrite (`Extensions as modules`, Stage 3), no weakening of
     `#![forbid(unsafe_code)]`, `cargo-deny`, or the existing UI/IPC ratchets.
 
-- [ ] **P2: workspace — remove the 16 unreferenced orphan `brulion-app-*` crates (163k lines of dead Rust)**
-  - **Scope:** `rust/crates/brulion-app-{ai-devices,background,calendars,canvas,chats,content,drawing,entry,extensionviews,media,navigation,projects,qr,sync,workspace,workspace-ops}`, `rust/Cargo.toml`, `rust/Cargo.lock` (and `src-tauri/Cargo.lock` / `src-wasm/Cargo.lock` if touched), doc comments at `src-tauri/src/ipc_server.rs:2016` and `src-tauri/src/platform_desktop.rs:969`, crate totals in `docs/ARCHITECTURE.md`. Excludes `brulion-app-extensions` (Stage 1 above) and `brulion-app-settings` (item below).
-  - **Problem:** None of these 16 Qt-era application crates (163,135 lines of Rust) are reachable from any shipping target (`src-tauri`, `src-wasm`, `brulion-cli`, `brulion-rpc-tsgen`), yet `rust/Cargo.toml` (`members = ["crates/brulion-*"]`) builds, lints, and tests all of them on every workspace run and misleads contributors into editing unlinked code. Outside `rust/` and `docs/`, only two doc comments mention them.
-  - **Acceptance criteria:** all 16 crate directories and their `[workspace.dependencies]` entries are removed; lockfiles are refreshed and `--locked` checks pass; zero references to the removed crates remain in active code, scripts, Nix files, or CI workflows; all shipping binaries and CLI commands build and pass unchanged.
-  - **Test plan:** in `rust/`: `cargo metadata --format-version 1 --locked`, `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo deny --config deny.toml --workspace check advisories licenses bans sources`, `python3 scripts/rust-bridge-check.py .`; plus locked Clippy/test checks in `src-tauri/` and `src-wasm/`.
-
-- [ ] **P2: workspace — decouple `scripts/ux-bench` and `tst_design_tokens.py` from `brulion-app-settings` and remove the crate**
-  - **Scope:** `rust/crates/brulion-app-settings` (14,214 lines), `scripts/ux-bench/lib/sample-notebook.mjs`, `tests/scripts/{tst_design_tokens,tst_ci_coverage}.py`, `DESIGN.md` (lines 328, 358), `.github/workflows/{ux-bench,script-tests}.yml`, `rust/crates/brulion-app-shell/src/docs_vault.rs:19`, `rust/Cargo.{toml,lock}`.
-  - **Problem:** `brulion-app-settings` is not linked by any Rust binary, but remains in the workspace solely because `scripts/ux-bench/lib/sample-notebook.mjs:17` parses `demovault_content.rs` and `tests/scripts/tst_design_tokens.py:352-355` checks legacy Qt keys (`ui/newLook`, `ui/outlineStyle`) in `appsettings.rs`.
-  - **Acceptance criteria:** the English UX-benchmark sample notebook source lives in a canonical non-orphan location (`scripts/ux-bench/` or an active crate) and `sample-notebook.mjs` writes byte-identical files; `DESIGN.md` and `tst_design_tokens.py` cite the live Tauri/shell setting carriers (leaving `legacy_qt.rs` for Qt-migration notes only); `brulion-app-settings` is deleted along with its workspace entry and stale workflow path filters.
-  - **Test plan:** `tests/scripts/tst_ux_bench.sh`, `tests/scripts/tst_design_tokens.py`, `tests/scripts/tst_ci_coverage.py`, `tests/scripts/tst_workflow_paths.py`, plus `rust/` locked workspace checks.
-
 - [ ] **P2: docs & security — reconcile `docs/THREAT_MODEL.md` Section 4 and replace the stale C++/Qt body of `docs/ARCHITECTURE.md`**
   - **Scope:** `docs/THREAT_MODEL.md` (lines 149–158), `docs/ARCHITECTURE.md` (lines 79–1103), cross-references to `ARCHITECTURE.md` across `rust/`, `src-tauri/`, and `docs/`.
-  - **Problem:** (1) Four of the five items listed as open in `docs/THREAT_MODEL.md` Section 4 (claiming to be tracked in `TODO.md`) are already implemented in code and absent from `TODO.md`: Android `allow-copy-image-clipboard` / `allow-share-file` removal (`src-tauri/plugins/brulion-android/permissions/default.toml:47`), `rustls` TLS in `mcp serve` / `acp serve` (`rust/crates/brulion-cli/src/commands/serve_tls.rs`), real `brulion-cli mcp serve` supervision (`src-tauri/src/services.rs`), and static recursion audit + Unicode BiDi warnings (`scripts/recursion-audit.py`, `web/src/views/invisibleChars.ts`). Only Windows named-pipe per-SID DACL / peer-SID verification remains open. (2) Lines 79–1103 of `docs/ARCHITECTURE.md` still describe removed C++/Qt files (`src/core/…`, `QSaveFile`, `QFileSystemWatcher`, CMake targets) while 12 files in `docs/`, `rust/`, and `src-tauri/` cite section titles in it.
+  - **Problem:** (1) Four of the five items listed as open in `docs/THREAT_MODEL.md` Section 4 (claiming to be tracked in `TODO.md`) are already implemented in code and absent from `TODO.md`: Android `allow-copy-image-clipboard` / `allow-share-file` removal (`src-tauri/plugins/brulion-android/permissions/default.toml:47`), `rustls` TLS in `mcp serve` / `acp serve` (`rust/crates/brulion-cli/src/commands/serve_tls.rs`), real `brulion-cli mcp serve` supervision (`src-tauri/src/services.rs`), and static recursion audit + Unicode BiDi warnings (`scripts/recursion-audit.py`, `web/src/views/invisibleChars.ts`). Only Windows named-pipe per-SID DACL / peer-SID verification remains open. (2) Lines 79–1103 of `docs/ARCHITECTURE.md` still describe removed C++/Qt files (`src/core/…`, `QSaveFile`, `QFileSystemWatcher`, CMake targets) while 12 files in `docs/`, `rust/`, and `src-tauri/` cite section titles in it. (3) `docs/CODE.md` still says that the projects, threads, devices and commands of Code mode live in `brulion-app-projects`, `brulion-app-chats`, `brulion-app-ai-devices` and `brulion-app-navigation`, which #1048 took out. (4) `docs/EXTENSIONS.md` gives a reaction 2 s, the app 5 s; its passage on approval and `docs/guide/*/Extensions.md` do not say what the app does.
   - **Acceptance criteria:** `docs/THREAT_MODEL.md` Section 4 lists only genuinely open items, with the four completed items reflected accurately in Sections 1–2; `docs/ARCHITECTURE.md` documents today's Rust/Tauri/WASM implementation for every section heading cited elsewhere (`Logging`, `Vault threading`, `Data safety`, `Security`, `Build, test, packaging`, `Process memory`, `Sync guards`, `The model on the device`), with no stale `src/core/*.cpp` or CMake claims.
   - **Test plan:** verify with `rg` / a quick Python check that every `docs/ARCHITECTURE.md` section cited in `rust/`, `src-tauri/`, and `docs/` matches a heading in the updated file, and that every file path and symbol named in `docs/THREAT_MODEL.md` exists in the tree.
 
@@ -295,12 +337,6 @@ docs, and grandfathered UI ratchet items — now creates measurable CI, rebase, 
   - **Problem:** Live QA rounds keep uncovering broken `Esc`/Android Back handling, lost focus return, and scrollbars or popovers stacking over overlays — directly traced to the 36 non-`Modal` dialogs and 112 hard-coded `z-index` values grandfathered into the ratchets.
   - **Acceptance criteria:** every real dialog uses `Modal` (and popovers/drawers use `Popover` or `useOverlay` + `useAndroidBackHandler` + `useFocusReturn`), driving `usageRatchet.baseline.json` `dialogs` to `0` (or only documented non-modal drawer exceptions); every stylesheet uses `--brulion-z-*` stacking tokens so `scaleRatchet.baseline.json` reaches `zIndex: 0`; no visual or stacking regressions in Nocny 2 or Papier 2 at desktop and phone widths.
   - **Test plan:** `npm --prefix web run check` (`usageRatchet.test.ts`, `scaleRatchet.test.ts`, `tokenHygiene.test.ts`, `ResponsiveAndA11y.test.tsx`), `tests/scripts/tst_design_tokens.py`, `scripts/desktop-test.sh` (`layoutHealth`), and before/after desktop + 412×915 screenshots for migrated dialogs.
-
-- [ ] **P3: Qt-era core shims — ratchet `brulion-qt*` dependencies so no new crate depends on them**
-  - **Scope:** `scripts/rust-bridge-check.py`, `tests/scripts/tst_rust_bridge_check.py`, `rust/crates/brulion-{qt,qtjson,qurl,qxml,qsettings}` (currently 70 / 42 / 27 / 6 / 4 active reverse dependencies after excluding orphan crates).
-  - **Problem:** After C++/Qt removal, `brulion-qt`, `brulion-qtjson`, and `brulion-qurl` remain foundational dependencies across most of `rust/crates/`, preserving Qt string/JSON/URL quirks. Without a guard, new crates continue pulling in Qt-compatibility shims instead of standard Rust primitives (`serde_json`, `jiff`, standard UTF-8 `str` helpers).
-  - **Acceptance criteria:** `scripts/rust-bridge-check.py` enforces a monotonic per-shim allowlist (ratchet) for `brulion-qt`, `brulion-qtjson`, `brulion-qurl`, `brulion-qxml`, and `brulion-qsettings` across `rust/crates/brulion-*`, `src-tauri/`, and `src-wasm/`: adding a new dependent fails CI, and removing an existing dependent requires shrinking the allowlist so entries cannot go stale. `brulion-qsettings` stays restricted to legacy Qt `.ini` migration (`legacy_qt.rs`, `brulion-cli`, `brulion-ipc`).
-  - **Test plan:** `tests/scripts/tst_rust_bridge_check.py` with fixtures proving a new `brulion-qt` dependency fails, a stale allowlist entry fails, and the real repository passes.
 
 - [ ] **P3: frontend — split `web/src/store/appStore.ts` (10,689 lines) into domain Zustand slices**
   - **Scope:** `web/src/store/appStore.ts` → domain slice modules under `web/src/store/` (e.g. `vaultSlice`, `editorSlice`, `planningSlice`, `agentsSlice`, `extensionsSlice`, `syncSettingsSlice`, `uiSlice`), keeping `web/src/store/appStore.ts` as a thin composition and re-export entry point. Start after active QA round 2/3 store fixes settle.
