@@ -654,7 +654,7 @@ fn a_habit_renamed_to_the_name_of_another_leaves_that_one_its_definition() {
     let rename = json!({ "habitId": id, "name": "Marsz" });
     rpc(&mut shell, "habits.update", rename);
     let renamed = before[0].replace("Bieg", "Marsz");
-    assert_eq!(shown(&mut shell), [&renamed, &before[1]]);
+    assert_eq!(shown(&mut shell), [renamed.clone(), before[1].clone()]);
 
     put(
         &fs,
