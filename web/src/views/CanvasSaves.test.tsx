@@ -60,6 +60,9 @@ function merge(base: CanvasDocument, mine: CanvasDocument, file: CanvasDocument)
   };
 }
 
+/** A board may be asked for without the ending. */
+const pathOf = (id: string) => (id.endsWith('.canvas') ? id : `${id}.canvas`);
+
 /** A notebook of boards that another program can write into. */
 function notebook() {
   const base = createMockTransport();
@@ -87,17 +90,18 @@ function notebook() {
       })),
     }),
     'canvas.read': ({ canvasId }: RpcParams<'canvas.read'>) =>
-      structuredClone(files.get(canvasId) ?? board(canvasId, canvasId)),
+      ({ ...(files.get(pathOf(canvasId)) ?? board(canvasId, canvasId)), id: canvasId }),
     'canvas.save': async (params: RpcParams<'canvas.save'>) => {
       const sent = structuredClone(params);
       saves.push(sent);
       if (refusal) throw refusal;
-      const file = files.get(sent.canvas.id);
+      const id = pathOf(sent.canvas.id);
+      const file = files.get(id);
       const saved = file && sent.base ? merge(sent.base, sent.canvas, file) : sent.canvas;
-      files.set(saved.id, saved);
+      files.set(id, { ...saved, id });
       if (held) await new Promise<void>((resolve) => held!.push(resolve));
       tell();
-      return structuredClone(saved);
+      return { ...saved, id: sent.canvas.id };
     },
   };
   const transport: RpcTransport = {
@@ -264,6 +268,16 @@ describe('a board saves itself', () => {
     fireEvent.click(screen.getByTestId('canvas-undo-btn'));
     expect(node('Ogród-1').style.left).toBe('0px');
     expect(screen.getByText('Z telefonu')).toBeInTheDocument();
+  });
+
+  it('is one board, opened by its path or without the ending', async () => {
+    addCard();
+    await show(OGROD.replace('.canvas', ''));
+    await waitFor(() => expect(unsavedDrafts()).toEqual([]));
+    expect(screen.getByText('Nowa karta')).toBeInTheDocument();
+    addCard();
+    await waitFor(() => expect(files.texts()).toHaveLength(4));
+    expect(screen.getAllByText('Nowa karta')).toHaveLength(2);
   });
 
   it('"Save board" makes the file of a new board at once', async () => {

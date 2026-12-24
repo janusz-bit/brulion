@@ -46,6 +46,8 @@ import type {
   PageDetail,
 } from '@/rpc';
 import { boardChanged, retryRefusedBoards, saveBoard } from '@/shell/canvasSaves';
+import { canvasRefusal } from '@/shell/canvasErrors';
+import { boardNameOf } from '@/shell/draftNames';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import { canvasDraftKey, getCanvasDraft, watchSessionDrafts } from '@/shell/sessionDrafts';
 import { useViewport } from '@/shell/useViewport';
@@ -620,7 +622,7 @@ export function CanvasView() {
     openRef.current = { ...now, history };
     setOpen(openRef.current);
     const there = new Set(history.doc.nodes.map((n) => n.id));
-    setSelectedNodeIds((ids) => (ids.every((id) => there.has(id)) ? ids : ids.filter((id) => there.has(id))));
+    setSelectedNodeIds((ids) => ids.filter((id) => there.has(id)));
     setEditingNodeId((id) => (id !== null && there.has(id) ? id : null));
     if (now.history.doc.nodes.length === 0) fitDocumentToView(history.doc, false);
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- the blank board's title is no reason
@@ -672,8 +674,10 @@ export function CanvasView() {
         );
         const isEmptySynthetic =
           !current ||
-          (!getCanvasDraft(canvasDraftKey(vaultPath, current.id)) &&
-            !matchesListed && current.nodes.length === 0 && current.edges.length === 0);
+          (!matchesListed &&
+            current.nodes.length === 0 &&
+            current.edges.length === 0 &&
+            !getCanvasDraft(canvasDraftKey(vaultPath, current.id)));
         const firstTarget = res.canvases[0]!.path || res.canvases[0]!.id;
         if (isEmptySynthetic && firstTarget && autoLoadedFirstCanvasRef.current !== firstTarget) {
           autoLoadedFirstCanvasRef.current = firstTarget;
@@ -1111,7 +1115,10 @@ export function CanvasView() {
     } catch (err) {
       pushToast({
         id: `cvs-switch-err-${Date.now()}`,
-        message: err instanceof Error ? err.message : String(err),
+        message: t('canvasOpenFailedToast', {
+          name: boardNameOf(canvasId),
+          reason: canvasRefusal(useAppStore.getState().language, err),
+        }),
         tone: 'danger',
       });
     }

@@ -819,6 +819,11 @@ stay deleted, a field both changed takes this device's; edges to removed nodes g
 server's layout; never line by line. A canvas that cannot be read keeps both versions (a conflict
 copy); the sync center merges such a copy with the original ("Merge canvases": a union).
 
+**A canvas that is open** (`merge_into_file`) is saved into its file by the same rule, against the
+version the board was made from. Because somebody is at work in it, a card typed into here and
+deleted there comes back with what was typed, and a deletion undone goes back to its place in the
+order; an edge that led to no node before (a plugin's) stays.
+
 ### Headings and blocks in links
 
 **Heading fragments** (`markdown::headingFragment`, `src/core/markdown/linkformat.h`): what

@@ -137,6 +137,56 @@ proptest! {
         prop_assert!(again.same_content(&c));
     }
 
+    /// Two at work in one file: what neither touched stays byte for byte, what either added or typed
+    /// is there, and the board alone at work is written as it is.
+    #[test]
+    fn an_open_board_saved_into_its_file(
+        (specs, edges, how) in canvas_case(),
+        mine in prop::collection::vec((0usize..5, 0usize..8, text()), 0..5),
+        theirs in prop::collection::vec((0usize..5, 0usize..8, text()), 0..5),
+    ) {
+        let text = relayout(&write_canvas(&build(&specs, &edges)), how);
+        let base = read_canvas(&text).expect("a canvas");
+        prop_assert_eq!(write_canvas(&merge_into_file(&base, &base, &base)), text);
+        let edited = |who: &str, steps: &[(usize, usize, String)]| {
+            let mut c = base.clone();
+            for (i, (what, at, words)) in steps.iter().enumerate() {
+                let id = base.nodes.get(at % base.nodes.len().max(1)).map(|n| n.id.clone());
+                let ids: HashSet<String> = id.iter().cloned().collect();
+                let id = id.unwrap_or_default();
+                c = match what {
+                    0 => remove_items(c, &ids, &HashSet::new()),
+                    1 => move_nodes(c, &ids, Point::new(7.0, -3.0)),
+                    2 => set_node_text(c, &id, &format!("{who}{i}{words}")),
+                    3 => set_color(c, &ids, &HashSet::new(), "3"),
+                    _ => add_node(c, make_text_node(words, &Rect::new(0.0, 0.0, 200.0, 60.0), &mut || {
+                        format!("{who}{i}")
+                    })),
+                };
+            }
+            c
+        };
+        let ours = edited("tu", &mine);
+        // The other's board is what its file says.
+        let file = read_canvas(&write_canvas(&edited("tam", &theirs))).expect("a canvas");
+        prop_assert_eq!(write_canvas(&merge_into_file(&base, &ours, &base)), write_canvas(&ours));
+        prop_assert_eq!(write_canvas(&merge_into_file(&base, &base, &file)), write_canvas(&file));
+
+        let saved = merge_into_file(&base, &ours, &file);
+        for n in ours.nodes.iter().chain(&file.nodes).filter(|n| base.node(&n.id).is_none()) {
+            prop_assert!(saved.node(&n.id).is_some(), "the new card {} is gone", n.id);
+        }
+        for n in &ours.nodes {
+            if base.node(&n.id).is_some_and(|b| b.text != n.text) {
+                prop_assert_eq!(&saved.node(&n.id).expect("a card typed into").text, &n.text);
+            }
+        }
+        let again = read_canvas(&write_canvas(&saved)).expect("a canvas");
+        prop_assert!(again.same_content(&saved));
+        // Sent once more (the answer was lost), it changes nothing.
+        prop_assert_eq!(write_canvas(&merge_into_file(&base, &ours, &again)), write_canvas(&again));
+    }
+
     #[test]
     fn written_canvases_read_back((specs, edges, _how) in canvas_case()) {
         let c = build(&specs, &edges);

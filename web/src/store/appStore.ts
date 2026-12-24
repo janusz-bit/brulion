@@ -20,6 +20,7 @@ import {
 } from '@/shell/draftFlush';
 import {
   allocateDrawingDraftId,
+  canvasDraftKey,
   clearAllSessionDrafts,
   draftsToAskAbout,
   findDrawingDraftFor,
@@ -9305,9 +9306,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     canvasSaveGuard.begin();
     const saved = await client.call('canvas.save', { canvas, ...(base ? { base } : {}) });
     canvasSaveGuard.begin();
-    // (Another board, or notebook, may be open by now.)
-    if (get().vaultPath === notebook && get().activeCanvas?.id === saved.id) {
-      set({ activeCanvas: saved });
+    // (Another board, or notebook, may be open by now, or this one by its other name.)
+    const { activeCanvas, vaultPath: openNotebook } = get();
+    const keyOf = ({ id }: CanvasDocument) => canvasDraftKey(notebook, id);
+    if (openNotebook === notebook && activeCanvas && keyOf(activeCanvas) === keyOf(saved)) {
+      set({ activeCanvas: { ...saved, id: activeCanvas.id } });
     }
     return saved;
   },
