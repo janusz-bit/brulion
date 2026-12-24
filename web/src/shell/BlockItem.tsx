@@ -101,7 +101,7 @@ import {
 import { SlashMenu } from './SlashMenu';
 import { findMatchesInText, type FindMatchOptions } from './sourceHighlight';
 import type { BlockStepKeys, Spot } from './outlineSteps';
-import { extractSplitChangeOps, splitKeyOf } from './splitKeystrokeBuffer';
+import { extractSplitChangeOps, placeInReading, splitKeyOf } from './splitKeystrokeBuffer';
 import type { TaskMenuAnchor, TaskStateValue } from './TaskStatusMenu';
 import {
   mapKeyboardEventToVimKey,
@@ -124,6 +124,17 @@ function isInsideInlineCodeOrMath(text: string, pos: number): boolean {
   const dollars = (before.match(/\$/g) ?? []).length;
   if (dollars % 2 === 1) return true;
   return false;
+}
+
+/** A text handed to the shell while the editor stays open with it. */
+interface KeptDraft {
+  text: string;
+  isSaved: boolean;
+  isRefused?: boolean;
+  /** Handed over with a step (`takeStep`), which saves it unless the editor is left before that. */
+  isOfStep?: boolean;
+  /** The one handed over before it, which it was made from. */
+  before: KeptDraft | null;
 }
 
 export interface WikiLinkAtCaret {
@@ -326,6 +337,8 @@ export interface BlockItemProps {
    * blur: the view was closed by a shortcut, the block left the page): `text`, made from `base`.
    */
   onDraftOrphaned?: (blockId: string, text: string, base: string) => void;
+  /** Whether a save of the block's text is on its way: what the block reads until then is older. */
+  isSaving?: (blockId: string) => boolean;
   // The steps a key asks for, each with the draft: see `StepAnswer`.
   onSplitBlock?: (blockId: string, offset: number, currentText: string) => StepAnswer;
   onMergePrevious?: (blockId: string, currentText: string) => StepAnswer;
@@ -763,6 +776,7 @@ export function BlockItem({
   onCommitText,
   onDraftBase,
   onDraftOrphaned,
+  isSaving,
   onSplitBlock,
   onMergePrevious,
   onIndentBlock,
@@ -936,15 +950,20 @@ export function BlockItem({
   const baseRef = useRef(block.text);
   const blockTextRef = useRef(block.text);
   const draftRef = useRef(draft);
+  const caretRef = useRef(caret);
   // The text saved last while the editor stays open (`saveOpenFields`), as it was typed. The note
   // may read it another way ("TODO kup mleko" is a task that reads "kup mleko"); the editor goes on
   // from what it shows until it is left. So a draft is weighed against this text, not the block's:
   // "kup mleko", the mark deleted, is a change.
-  const keptRef = useRef<{ text: string; isSaved: boolean } | null>(null);
+  const keptRef = useRef<KeptDraft | null>(null);
+  // How many times the draft went to the steps on their way with the editor left: a save of before
+  // that says nothing about it any more.
+  const timesLeftRef = useRef(0);
   // With the commit, not while rendering: a render thrown away leaves the draft on screen as it is.
   useLayoutEffect(() => {
     blockTextRef.current = block.text;
     draftRef.current = draft;
+    caretRef.current = caret;
   });
   const lastSyncVersionRef = useRef(draftSyncVersion);
   const pendingCaretOffsetRef = useRef(pendingCaretOffset);
@@ -971,21 +990,35 @@ export function BlockItem({
 
   // The text and the version the draft has taken in; what comes during a composition waits for its
   // end.
-  const [followed, setFollowed] = useState({ text: block.text, version: draftSyncVersion });
+  const [followed, setFollowed] = useState({
+    text: block.text,
+    version: draftSyncVersion,
+    shown: block.text,
+  });
   const forced = followed.version !== draftSyncVersion;
   if ((forced || followed.text !== block.text) && !hostsSplitComposition()) {
-    setFollowed({ text: block.text, version: draftSyncVersion });
+    setFollowed({ text: block.text, version: draftSyncVersion, shown: draft });
     const isUntyped = !keptRef.current && draft === baseRef.current;
-    if (forced || isUntyped || draft === lastCommittedRef.current) setDraft(block.text);
+    const isLeft = draft === lastCommittedRef.current && !isSaving?.(block.id);
+    if (forced || isUntyped || isLeft) setDraft(block.text);
   }
 
   useLayoutEffect(() => {
     if (draftRef.current !== block.text || hostsSplitComposition()) return;
     const wasForced = lastSyncVersionRef.current !== draftSyncVersion;
-    if (keptRef.current && keptRef.current.text !== block.text && !wasForced) return;
+    const kept = keptRef.current;
+    // (Left with the text saved last, the editor shows what the note reads for it.)
+    const isOpen = kept !== null && kept.text !== lastCommittedRef.current;
+    if (isOpen && kept.text !== block.text && !wasForced) return;
     keptRef.current = null;
     lastCommittedRef.current = null;
     baseRef.current = block.text;
+    if (isFocusedRef.current && !wasForced && followed.shown !== block.text) {
+      // The caret keeps its place in the text (the browser puts it at the end of a new one).
+      const at = placeInReading(followed.shown, caretRef.current, block.text);
+      pendingProgrammaticSelectionRef.current = { expectedDraft: block.text, start: at, end: at };
+      setSelectionSyncSeq((n) => n + 1);
+    }
     // React forgets a state set while rendering when an older update of it was left out of that
     // render, and would bring the old draft back over the new base. One set here is kept in order.
     setDraft(block.text);
@@ -1032,29 +1065,42 @@ export function BlockItem({
    */
   const saveDraft = (text: string, keepOpen = false): Promise<void> | undefined => {
     const commit = onCommitTextRef.current;
-    if (!commit) return undefined;
-    const before = keptRef.current;
-    const kept = keepOpen ? { text, isSaved: false } : null;
-    keptRef.current = kept;
-    lastCommittedRef.current = kept ? null : text;
+    // (With a step on its way that takes the text along or changes it, the draft goes with that.)
+    if (!commit || stepKeysRef.current?.isMoving(block.id)) return undefined;
+    const kept: KeptDraft = { text, isSaved: false, before: keptRef.current };
+    keptRef.current = keepOpen ? kept : null;
+    lastCommittedRef.current = keepOpen ? null : text;
+    const timesLeft = timesLeftRef.current;
     const saved = new Promise<void>((resolve) =>
       resolve(keepOpen ? commit(block.id, text, true) : commit(block.id, text)),
     );
     saved.then(
       () => {
-        if (!kept) return;
-        kept.isSaved = true;
+        settleKept(kept, true);
+        if (!keepOpen) return;
         // The editor was left meanwhile, and nothing is typed into it since.
         if (lastCommittedRef.current === text && draftRef.current === text) showNoteText();
       },
       (err: unknown) => {
         if (lastCommittedRef.current === text) lastCommittedRef.current = null;
-        if (keptRef.current === kept) keptRef.current = before;
+        // (An editor that was being left holds none meanwhile.)
+        if (!keepOpen && timesLeft === timesLeftRef.current) keptRef.current ??= kept;
+        settleKept(kept, false);
         const reason = err instanceof Error ? err.message : String(err);
         void diagLogEvent('app', 'warning', `a typed block could not be saved yet: ${reason}`);
       },
     );
     return saved;
+  };
+  /**
+   * `kept` is in the note, or it was refused: the note never had it then, and what is on the screen
+   * is weighed against the last text before it that was not refused.
+   */
+  const settleKept = (kept: KeptDraft, isSaved: boolean) => {
+    kept.isSaved = isSaved;
+    kept.isRefused = !isSaved;
+    if (isSaved) kept.before = null;
+    while (keptRef.current?.isRefused) keptRef.current = keptRef.current.before;
   };
   /**
    * The draft goes to the outliner with a step and stays in the field, which is typed into
@@ -1063,13 +1109,14 @@ export function BlockItem({
    */
   const takeStep = (step: StepAnswer) => {
     if (!step || !isTyped(draft)) return;
-    const before = keptRef.current;
-    const kept = { text: draft, isSaved: false };
+    const kept: KeptDraft = {
+      text: draft,
+      isSaved: false,
+      isOfStep: true,
+      before: keptRef.current,
+    };
     keptRef.current = kept;
-    void step.then((isSaved) => {
-      if (isSaved !== false) kept.isSaved = true;
-      else if (keptRef.current === kept) keptRef.current = before;
-    });
+    void step.then((isSaved) => settleKept(kept, isSaved !== false));
   };
   /** The draft is in the note: the block shows it as the note reads it. */
   const showNoteText = () => {
@@ -2120,7 +2167,8 @@ export function BlockItem({
               skipBlurCommitRef.current = false;
             }
           };
-          const commit = isDirty ? onCommitText?.(block.id, draft) : undefined;
+          const isTaken = stepKeys?.isMoving(block.id);
+          const commit = isDirty && !isTaken ? onCommitText?.(block.id, draft) : undefined;
           if (commit && typeof (commit as PromiseLike<unknown>).then === 'function') {
             void Promise.resolve(commit).finally(finish);
           } else {
@@ -2376,12 +2424,17 @@ export function BlockItem({
     }
     if (stepKeys?.leave(block.id)) {
       // What was typed is saved with the steps on their way: the block shows it once the note does.
+      const left = splitCompBaseRef.current ?? draft;
       if (splitCompBaseRef.current !== null) {
-        setDraft(splitCompBaseRef.current);
+        setDraft(left);
         splitCompBaseRef.current = null;
         splitCompLatestRef.current = null;
       }
-      lastCommittedRef.current = draft;
+      // (Not typed any more: what is typed here next is made from it.)
+      keptRef.current = null;
+      timesLeftRef.current += 1;
+      baseRef.current = left;
+      lastCommittedRef.current = null;
       skipBlurCommitRef.current = false;
       onBlurBlock?.(block.id);
       return;
@@ -2390,6 +2443,8 @@ export function BlockItem({
       skipBlurCommitRef.current = false;
     } else if (isKept(draft)) {
       if (keptRef.current?.isSaved) showNoteText();
+      // (A step may wait for others still, and leaves the text to this. Sent already, it is that save.)
+      else if (keptRef.current?.isOfStep) void saveDraft(draft);
       else lastCommittedRef.current = draft;
     } else if (draft !== block.text || isTyped(draft)) {
       void saveDraft(draft);

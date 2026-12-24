@@ -38,7 +38,7 @@ export type SplitBufferOp =
   | { type: 'insert'; text: string }
   | { type: 'backspace'; word?: boolean }
   | { type: 'delete'; word?: boolean }
-  | { type: 'move'; direction: 'left' | 'right' | 'home' | 'end' }
+  | { type: 'move'; direction: 'left' | 'right' | 'home' | 'end' | 'up' | 'down' }
   | { type: 'split' };
 
 /** A key that changes the text or moves the caret in it, and leaves the block whole. */
@@ -206,14 +206,10 @@ export function extractSplitChangeOps(prev: string, next: string): TextOp[] {
   const removedText = prev.slice(start, prev.length - tail);
   const insertedText = next.slice(start, next.length - tail);
 
-  if (insertedText.length > 0) {
-    return [{ type: 'insert', text: insertedText }];
-  }
-  if (removedText.length > 0) {
-    const count = Array.from(removedText).length;
-    return Array.from({ length: count }, () => ({ type: 'backspace' as const }));
-  }
-  return [];
+  // (A word replaced, by autocorrect or a suggestion of the keyboard, is taken away first.)
+  const ops: TextOp[] = Array.from(removedText, () => ({ type: 'backspace' }));
+  if (insertedText.length > 0) ops.push({ type: 'insert', text: insertedText });
+  return ops;
 }
 
 /** The text and the caret after `op`, as a text field makes them. */
@@ -239,6 +235,15 @@ export function applyTextOp({ text, start, end }: TextSpot, op: TextOp): TextSpo
       if (direction === 'end') {
         const lineEnd = text.indexOf('\n', end);
         return caret(lineEnd < 0 ? text.length : lineEnd);
+      }
+      if (direction === 'up' || direction === 'down') {
+        const lineOf = (at: number) => (at === 0 ? 0 : text.lastIndexOf('\n', at - 1) + 1);
+        const line = lineOf(start);
+        const lineEnd = text.indexOf('\n', end);
+        if (direction === 'up' ? line === 0 : lineEnd < 0) return { text, start, end };
+        const next = direction === 'up' ? lineOf(line - 1) : lineEnd + 1;
+        const nextEnd = text.indexOf('\n', next);
+        return caret(Math.min(next + start - line, nextEnd < 0 ? text.length : nextEnd));
       }
       if (start !== end) return caret(direction === 'left' ? start : end);
       return caret(direction === 'left' ? previousCodePointOffset(text, start) : nextCodePointOffset(text, end));
@@ -301,4 +306,134 @@ export function asNoteReads(sent: string, now: TextSpot, reads: string): TextSpo
     start: caret(now.start),
     end: caret(now.end),
   };
+}
+
+/** Longer texts (their lengths multiplied) are not compared character by character by `mergedOver`. */
+const MAX_COMPARED = 2000 * 2000;
+
+/** The start and the end of the stretch of `from` that `to` has otherwise. */
+function changedStretch(from: string[], to: string[]): [number, number] {
+  const shorter = Math.min(from.length, to.length);
+  let start = 0;
+  while (start < shorter && from[start] === to[start]) start += 1;
+  let tail = 0;
+  while (tail < shorter - start && from.at(-1 - tail) === to.at(-1 - tail)) tail += 1;
+  return [start, from.length - tail];
+}
+
+/** For each character of `from` whether `to` still has it, and what `to` has before it (or at the end). */
+interface Edits {
+  isKept: boolean[];
+  added: string[][];
+}
+
+const joinEdits = (...parts: Edits[]): Edits =>
+  parts.reduce((all, { isKept, added }) => ({
+    isKept: [...all.isKept, ...isKept],
+    added: [...all.added.slice(0, -1), [...all.added.at(-1)!, ...added[0]!], ...added.slice(1)],
+  }));
+
+const sameText = (text: string[]): Edits => ({ isKept: text.map(() => true), added: [[], ...text.map(() => [])] });
+
+/** The edits when all of `from` is in `to` in one piece: `to` has more around it. */
+function editsAround(from: string[], to: string[]): Edits | null {
+  for (let at = 0; at + from.length <= to.length; at += 1) {
+    if (!from.every((character, n) => to[at + n] === character)) continue;
+    const [before, after] = [to.slice(0, at), to.slice(at + from.length)];
+    return joinEdits({ isKept: [], added: [before] }, sameText(from), { isKept: [], added: [after] });
+  }
+  return null;
+}
+
+/**
+ * What was typed is at one place most often, or around what was there: that is tried first, for a
+ * letter that is there twice has no place of its own.
+ */
+function editsOf(from: string[], to: string[]): Edits {
+  const [start, end] = changedStretch(from, to);
+  const between = (first: number, last: number, edits: (a: string[], b: string[]) => Edits | null) => {
+    const inner = edits(from.slice(first, last), to.slice(first, to.length - (from.length - last)));
+    return inner && joinEdits(sameText(from.slice(0, first)), inner, sameText(from.slice(last)));
+  };
+  return (
+    between(0, from.length, editsAround) ??
+    between(start, from.length, editsAround) ??
+    between(0, end, editsAround) ??
+    between(start, end, editsAround) ??
+    between(start, end, comparedEdits)!
+  );
+}
+
+/** By the longest common subsequence. */
+function comparedEdits(from: string[], to: string[]): Edits {
+  const [rows, columns] = [from.length, to.length];
+  const width = columns + 1;
+  // The length of the longest common subsequence of what follows.
+  const common = new Uint32Array((rows + 1) * width);
+  for (let i = rows - 1; i >= 0; i -= 1) {
+    for (let j = columns - 1; j >= 0; j -= 1) {
+      common[i * width + j] =
+        from[i] === to[j]
+          ? common[(i + 1) * width + j + 1]! + 1
+          : Math.max(common[(i + 1) * width + j]!, common[i * width + j + 1]!);
+    }
+  }
+  const isKept: boolean[] = [];
+  const added: string[][] = [[]];
+  for (let i = 0, j = 0; i < rows || j < columns; ) {
+    if (i < rows && j < columns && from[i] === to[j]) {
+      isKept.push(true);
+      added.push([]);
+      i += 1;
+      j += 1;
+    } else if (j < columns && (i === rows || common[i * width + j + 1]! >= common[(i + 1) * width + j]!)) {
+      added.at(-1)!.push(to[j]!);
+      j += 1;
+    } else {
+      isKept.push(false);
+      added.push([]);
+      i += 1;
+    }
+  }
+  return { isKept, added };
+}
+
+/**
+ * `now`, typed over `from`, with the changes that made `to` of `from` meanwhile: what either added is
+ * there, what either took away is not, and the caret is where it was in what was typed. `null`: the
+ * texts are too long to compare, and not changed in two places of their own.
+ */
+export function mergedOver(from: string, now: TextSpot, to: string): TextSpot | null {
+  const [old, typed, other] = [from, now.text, to].map((text) => Array.from(text)) as [
+    string[],
+    string[],
+    string[],
+  ];
+  if (old.length * Math.max(typed.length, other.length) > MAX_COMPARED) {
+    const [start, end] = changedStretch(old, typed);
+    const [otherStart, otherEnd] = changedStretch(old, other);
+    return end <= otherStart || otherEnd <= start ? asNoteReads(from, now, to) : null;
+  }
+  const mine = editsOf(old, typed);
+  const theirs = editsOf(old, other);
+  let text = '';
+  // How much of `now.text` is dealt with, in the units of the caret.
+  let done = 0;
+  const caret = { start: now.start === 0 ? 0 : -1, end: now.end === 0 ? 0 : -1 };
+  const pass = (character: string) => {
+    done += character.length;
+    if (caret.start < 0 && done >= now.start) caret.start = text.length;
+    if (caret.end < 0 && done >= now.end) caret.end = text.length;
+  };
+  for (let at = 0; at <= old.length; at += 1) {
+    for (const character of mine.added[at]!) {
+      text += character;
+      pass(character);
+    }
+    text += theirs.added[at]!.join('');
+    if (at === old.length) break;
+    if (mine.isKept[at] && theirs.isKept[at]) text += old[at]!;
+    if (mine.isKept[at]) pass(old[at]!);
+  }
+  return { text, start: Math.max(0, caret.start), end: Math.max(0, caret.end) };
 }

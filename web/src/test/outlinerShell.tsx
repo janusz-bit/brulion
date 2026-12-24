@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import {
   BrulionClient,
   createMockTransport,
+  RpcCallError,
   type EditorBlock,
   type EditorCommand,
   type RpcMethodName,
@@ -17,6 +18,8 @@ import { useAppStore } from '@/store/appStore';
  */
 
 export const PAGE = 'page-nocny2';
+/** Another page of the notebook. */
+export const NEXT_PAGE = 'page-tauri';
 const state = useAppStore.getState;
 
 interface Waiting {
@@ -45,14 +48,17 @@ export class OutlinerShell {
   transport(): RpcTransport {
     return {
       ...this.base,
-      call: (async (method: RpcMethodName, params: { command?: EditorCommand }) => {
-        const { command } = params;
+      call: (async (method: RpcMethodName, params: { pageId: string; command?: EditorCommand }) => {
+        const { command, pageId } = params;
+        if (method === 'page.read') {
+          return this.idsOf(pageId).answer(await this.base.call(method, params));
+        }
         if (method !== 'editor.command' || !command) return this.base.call(method, params as never);
         this.commands.push(command);
         const outcome = (
           this.refuses(command)
             ? Promise.reject(new Error('dysk pełny'))
-            : this.carryOut(params as { pageId: string; command: EditorCommand })
+            : this.carryOut(pageId, this.idsOf(pageId).ask(command))
         ).then(
           (value) => ({ value }),
           (error: unknown) => ({ error }),
@@ -62,13 +68,26 @@ export class OutlinerShell {
         }
         const done = await outcome;
         if ('error' in done) throw done.error;
-        const answer = done.value;
+        const answer = this.idsOf(pageId).answer(done.value);
         return this.locks(command) ? { ...answer, blocks: [], source: '', locked: true } : answer;
       }) as RpcTransport['call'],
     };
   }
 
-  private async carryOut({ pageId, command }: { pageId: string; command: EditorCommand }) {
+  private readonly ids = new Map<string, BlockIds>();
+
+  private idsOf(pageId: string): BlockIds {
+    if (!this.ids.has(pageId)) this.ids.set(pageId, new BlockIds());
+    return this.ids.get(pageId)!;
+  }
+
+  private async carryOut(pageId: string, command: EditorCommand) {
+    // (The mock carries out nothing then, and says nothing.)
+    const { blocks: before } = await this.base.call('page.read', { pageId });
+    const target = 'blockId' in command ? command.blockId : null;
+    if (target !== null && !before.some((b) => b.id === target)) {
+      throw new RpcCallError(`Block not found: ${target}`, 'not_found');
+    }
     const read = (text: string) => text.replace(/^(?:TODO|\[ \]) /, '');
     if (this.readsMarks && command.type === 'updateBlock') {
       const { text, baseText } = command;
@@ -99,13 +118,51 @@ export class OutlinerShell {
     while (this.waiting.length > 0) await this.answer();
   }
 
-  async blocks(): Promise<EditorBlock[]> {
-    return (await this.base.call('page.read', { pageId: PAGE })).blocks;
+  /** The note as an outline: two blanks for each level. */
+  async note(pageId = PAGE): Promise<string[]> {
+    const { blocks } = await this.base.call('page.read', { pageId });
+    return blocks.map((b) => `${'  '.repeat(b.indent)}${b.text}`);
+  }
+}
+
+/**
+ * The ids of a page's blocks as a page of its own has them, `blk-0`, `blk-1`… So the blocks of two
+ * pages have the same ones. (The shell's are unique while it runs; nothing here may lean on it.)
+ */
+class BlockIds {
+  private readonly shown = new Map<string, string>();
+  private readonly real = new Map<string, string>();
+
+  show = (id: string): string => {
+    if (!this.shown.has(id)) {
+      const shown = `blk-${this.shown.size}`;
+      this.shown.set(id, shown);
+      this.real.set(shown, id);
+    }
+    return this.shown.get(id)!;
+  };
+
+  /** `command` with the notebook's ids. */
+  ask(command: EditorCommand): EditorCommand {
+    const ids = /^(blockId|afterBlockId|beforeBlockId|firstBlockId|lastBlockId)$/;
+    return JSON.parse(JSON.stringify(command), (key, value: unknown) =>
+      ids.test(key) ? (this.real.get(value as string) ?? value) : value,
+    ) as EditorCommand;
   }
 
-  /** The note as an outline: two blanks for each level. */
-  async note(): Promise<string[]> {
-    return (await this.blocks()).map((b) => `${'  '.repeat(b.indent)}${b.text}`);
+  /** An answer with the ids the window sees. */
+  answer<T>(answer: T): T {
+    const { blocks, focus, draftKeptAs } = answer as {
+      blocks?: EditorBlock[];
+      focus?: { blockId: string };
+      draftKeptAs?: string;
+    };
+    return {
+      ...answer,
+      ...(blocks ? { blocks: blocks.map((b) => ({ ...b, id: this.show(b.id) })) } : {}),
+      ...(focus ? { focus: { ...focus, blockId: this.show(focus.blockId) } } : {}),
+      ...(draftKeptAs ? { draftKeptAs: this.show(draftKeptAs) } : {}),
+    };
   }
 }
 
@@ -117,19 +174,24 @@ function Note() {
   return page ? <BlockOutliner pageId={page.id} pageTitle={page.title} blocks={page.blocks} /> : null;
 }
 
-/** The outliner of a note with `lines`. */
-export async function openOutliner(lines: string[]) {
+/** The outliner of a note with `lines`; `nextLines` are those of another page (`showPage`). */
+export async function openOutliner(lines: string[], nextLines: string[] = []) {
   const shell = new OutlinerShell();
   shell.holds = () => false;
   await act(() => state().bootstrap(new BrulionClient(shell.transport())));
-  const content = lines.map((line) => line.replace(/^( *)/, '$1- ')).join('\n');
-  await shell.base.call('page.write', { pageId: PAGE, content: `${content}\n` });
+  for (const [pageId, of] of [[PAGE, lines], [NEXT_PAGE, nextLines]] as const) {
+    const content = of.map((line) => `${line.replace(/^( *)/, '$1- ')}\n`).join('');
+    await shell.base.call('page.write', { pageId, content });
+  }
   await act(() => state().openPage(PAGE));
   const view = render(<Note />);
   shell.commands.length = 0;
   shell.holds = () => true;
   return { shell, ...view };
 }
+
+/** Shows a page in the same view, as a tab or a link does: no field is left with a blur. */
+export const showPage = (pageId: string) => act(() => state().openPage(pageId));
 
 export function closeOutliner() {
   cleanup();

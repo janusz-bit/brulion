@@ -5,6 +5,7 @@ import {
   classifySplitKey,
   extractSplitChangeOps,
   isPrintableSplitKey,
+  mergedOver,
   placeInReading,
   type SplitKeyLike,
   type TextOp,
@@ -88,7 +89,14 @@ describe('splitKeystrokeBuffer pure helpers', () => {
     expect(extractSplitChangeOps('Hello', 'Hell')).toEqual([{ type: 'backspace' }]);
     expect(extractSplitChangeOps('Start 🚀', 'Start ')).toEqual([{ type: 'backspace' }]);
     // Two emojis sharing the same high surrogate (\uD83D) must stay whole
-    expect(extractSplitChangeOps('😀', '😁')).toEqual([{ type: 'insert', text: '😁' }]);
+    expect(extractSplitChangeOps('😀', '😁')).toEqual([
+      { type: 'backspace' },
+      { type: 'insert', text: '😁' },
+    ]);
+    // A word the keyboard replaces is taken away first
+    const replaced = extractSplitChangeOps('teh', 'the');
+    const field = { text: 'teh', start: 3, end: 3 };
+    expect(replaced.reduce(applyTextOp, field)).toEqual({ text: 'the', start: 3, end: 3 });
   });
 
   it('does to a text what a field does: letters, whole characters and words, the caret by lines', () => {
@@ -115,6 +123,10 @@ describe('splitKeystrokeBuffer pure helpers', () => {
       ['ala\nma ko|ta\ni psa', { type: 'move', direction: 'home' }, 'ala\n|ma kota\ni psa'],
       ['|ala', { type: 'move', direction: 'home' }, '|ala'],
       ['ala\nma ko|ta\ni psa', { type: 'move', direction: 'end' }, 'ala\nma kota|\ni psa'],
+      ['ala\nma ko|ta\ni', { type: 'move', direction: 'up' }, 'ala|\nma kota\ni'],
+      ['ala\nma ko|ta\ni', { type: 'move', direction: 'down' }, 'ala\nma kota\ni|'],
+      ['\n|ala', { type: 'move', direction: 'up' }, '|\nala'],
+      ['a|la', { type: 'move', direction: 'up' }, 'a|la'],
       ['a🚀|b', { type: 'move', direction: 'left' }, 'a|🚀b'],
       ['a|🚀b', { type: 'move', direction: 'right' }, 'a🚀|b'],
       ['a[la] ma', { type: 'move', direction: 'left' }, 'a|la ma'],
@@ -161,5 +173,72 @@ describe('a text the note reads another way than it was typed', () => {
     const now = asNoteReads(sent, { text: held.replace('|', ''), start: at, end: at }, reads);
     expect(`${now.text.slice(0, now.start)}|${now.text.slice(now.start)}`).toBe(expected);
     expect(now.end).toBe(now.start);
+  });
+});
+
+describe('mergedOver', () => {
+  /** `text` with the caret at `|`. */
+  const at = (text: string): TextSpot => {
+    const start = text.indexOf('|');
+    return { text: text.replace('|', ''), start, end: start };
+  };
+  const shown = ({ text, start }: TextSpot) => `${text.slice(0, start)}|${text.slice(start)}`;
+
+  it.each([
+    ['ma kota', 'ma żółtego| kota', 'nie ma kota', 'nie ma żółtego| kota'],
+    ['ma kota', 'ma kota!|', 'ma kota i psa', 'ma kota!| i psa'],
+    // Typed at both ends of what changed inside.
+    ['ma kota', '– ma kota!|', 'ma dwa kota', '– ma dwa kota!|'],
+    ['ma kota', '– |ma kota!', 'ma dwa kota i psa', '– |ma dwa kota! i psa'],
+    ['ma dwa kota', '– ma kota|!', 'Ola ma dwa kota i psa', '– Ola ma kota|! i psa'],
+    ['a😀b', '😁|a😀b😁', 'a😀źb', '😁|a😀źb😁'],
+    ['', 'gęś|', 'ala', 'gęś|ala'],
+    ['ala', '|', 'ala ma', '| ma'],
+  ])('of "%s": "%s" and "%s" are "%s"', (from, typed, to, merged) => {
+    expect(shown(mergedOver(from, at(typed), to)!)).toBe(merged);
+  });
+
+  it('has every letter that either added, and none that either took away', () => {
+    let seed = 7;
+    const random = (below: number) => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return Math.floor((seed / 2147483648) * below);
+    };
+    let next = 0x4e00;
+    const edit = (text: string) => {
+      const letters = Array.from(text);
+      const added: string[] = [];
+      const gone: string[] = [];
+      for (let n = 1 + random(4); n > 0; n -= 1) {
+        const place = random(letters.length + 1);
+        if (random(3) === 0 && place < letters.length) gone.push(...letters.splice(place, 1));
+        else {
+          added.push(String.fromCodePoint(next));
+          letters.splice(place, 0, String.fromCodePoint(next));
+          next += 1;
+        }
+      }
+      return { text: letters.join(''), added, gone };
+    };
+    for (let n = 0; n < 500; n += 1) {
+      const from = 'zażółćgęślą'.slice(0, random(12));
+      const [mine, theirs] = [edit(from), edit(from)];
+      const caret = random(mine.text.length + 1);
+      const { text, start } = mergedOver(from, { text: mine.text, start: caret, end: caret }, theirs.text)!;
+      const what = `${from}: ${mine.text}, ${theirs.text}: ${text}`;
+      const all = [...from, ...mine.added, ...theirs.added];
+      const gone = [...mine.gone, ...theirs.gone];
+      // (No letter is twice in any of them.)
+      expect(Array.from(text).toSorted(), what).toEqual(all.filter((c) => !gone.includes(c)).toSorted());
+      const before = Array.from(mine.text.slice(0, caret)).filter((c) => text.includes(c));
+      expect(start, what).toBeGreaterThanOrEqual(before.length);
+      expect(before.every((c) => text.indexOf(c) < start), what).toBe(true);
+    }
+  });
+
+  it('puts two very long texts together only when they were changed in places of their own', () => {
+    const long = 'ab'.repeat(3000);
+    expect(shown(mergedOver(long, at(`${long}y|`), `z${long}`)!)).toBe(`z${long}y|`);
+    expect(mergedOver(long, at(`x${long}y|`), `${long.slice(0, 3000)}z${long.slice(3000)}`)).toBeNull();
   });
 });

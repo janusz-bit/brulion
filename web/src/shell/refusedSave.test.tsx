@@ -98,6 +98,27 @@ describe('a block typed on after a save that was refused', () => {
     },
   );
 
+  it.each([
+    ['the end of the view', (app: { unmount: () => void }) => app.unmount()],
+    ['a blur', () => void fireEvent.blur(activeField()!)],
+    ['another block', () => void openBlock(0)],
+    ['Home', () => void saveOpenFields()],
+  ])('is saved by %s when it is typed back to the first of two that were refused', async (_name, go) => {
+    const app = await openOutliner(['ala', 'mały']);
+    let left = 2;
+    app.shell.refuses = ({ type: kind }) => kind === 'updateBlock' && left-- > 0;
+    openBlock(1);
+    type(' żółw');
+    act(() => void saveOpenFields());
+    type('!');
+    act(() => void saveOpenFields());
+    await app.shell.settle();
+    press('Backspace');
+    act(() => void go(app));
+    await app.shell.settle();
+    expect(await app.shell.note()).toEqual(['ala', 'mały żółw']);
+  });
+
   it('is typed back to what it was', async () => {
     const shell = await start(false);
     for (let i = 0; i < ' żółw'.length; i += 1) press('Backspace');

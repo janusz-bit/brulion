@@ -66,6 +66,17 @@ function requestQuit(): Promise<unknown>[] {
 }
 
 describe('a block another program changes', () => {
+  it('keeps the caret where it was in the text', () => {
+    const ui = (text: string) => <BlockItem block={block(text)} editable isFocused />;
+    const { rerender } = render(ui('kupić ser'));
+    input().setSelectionRange(5, 5);
+    fireEvent.select(input());
+    rerender(ui('kupić ser żółty'));
+    expect([input().value, input().selectionStart]).toEqual(['kupić ser żółty', 5]);
+    rerender(ui('Dziś kupić ser żółty'));
+    expect([input().value, input().selectionStart]).toEqual(['Dziś kupić ser żółty', 10]);
+  });
+
   it.each([
     ['', false],
     [' (StrictMode)', true],
@@ -91,6 +102,8 @@ describe('a block another program changes', () => {
   it('hands over a bracket pair typed in the very moment its view is closed', () => {
     const onDraftOrphaned = vi.fn();
     const typeAndClose = (closeView: () => void) => {
+      // (At the end: a bracket before a letter gets no pair.)
+      input().setSelectionRange(NEW.length, NEW.length);
       fireEvent.keyDown(input(), { key: '(' });
       closeView();
     };

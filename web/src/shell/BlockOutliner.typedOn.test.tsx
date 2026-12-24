@@ -1,15 +1,19 @@
 import { act, fireEvent } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
 import { useAppStore } from '@/store/appStore';
 import {
   activeField,
   closeOutliner,
+  NEXT_PAGE,
   openBlock,
   openOutliner,
+  PAGE,
   press,
+  showPage,
   shown,
   type,
 } from '@/test/outlinerShell';
+import { flushActiveEdits, saveOpenFields } from './draftFlush';
 
 /**
  * What is typed while the shell carries out an Enter, a Tab, a join or an undo is in the note, once
@@ -124,7 +128,44 @@ describe('letters typed right after a Backspace that joins two blocks', () => {
   });
 });
 
+describe('the empty block of an Enter that was left', () => {
+  it.each([
+    ['typed into as it goes away', 'gęś', ['ala', 'gęś', 'ma', 'kota']],
+    ['cut as it goes away', 'gęś|żółw', ['ala', 'gęś', 'żółw', 'ma', 'kota']],
+    ['only looked at', '', ['ala', 'ma', 'kota']],
+  ])('is there when it is %s', async (_name, keys, note) => {
+    const { shell } = await openOutliner(['ala', 'ma', 'kota']);
+    openBlock(0);
+    press('Enter');
+    await shell.settle();
+    openBlock(3);
+    openBlock(1);
+    for (const key of keys) press(key === '|' ? 'Enter' : key);
+    await shell.settle();
+    if (keys === 'gęś') expect(shown()).toBe('gęś|');
+    await leave(shell);
+    expect(await shell.note()).toEqual(note);
+    expect(toasts()).toEqual([]);
+  });
+});
+
 describe('keys pressed after an Enter that is on its way', () => {
+  it('join the next block to the one above when the empty one between them goes away', async () => {
+    const { shell } = await openOutliner(['ala', 'ma kota']);
+    openBlock(0);
+    press('Enter');
+    await shell.settle();
+    openBlock(2);
+    press('Home');
+    press('Backspace');
+    type(' żółta ');
+    await shell.settle();
+    expect(shown()).toBe('ala żółta |ma kota');
+    await leave(shell);
+    expect(await shell.note()).toEqual(['ala żółta ma kota']);
+    expect(toasts()).toEqual([]);
+  });
+
   it('are in the new block when the person has gone to another one', async () => {
     const { shell } = await openOutliner(['ala', 'inny']);
     openBlock(0);
@@ -289,6 +330,32 @@ describe('keys that wait when an encrypted note locks', () => {
 });
 
 describe('a key that means what the step on its way makes', () => {
+  it.each([
+    ['Escape', {}],
+    ['[', { ctrlKey: true }],
+  ])("is Vim's end of the typing: %s %o", async (key, mods) => {
+    const { shell } = await openOutliner(['ala', 'ma']);
+    const seen: Array<string | null> = [];
+    const { vimModeEnabled, vimMode, feedVimKey } = state();
+    onTestFinished(() => useAppStore.setState({ vimModeEnabled, vimMode, feedVimKey }));
+    const feed = async () => {
+      seen.push(shown());
+      return null;
+    };
+    act(() => useAppStore.setState({ vimModeEnabled: true, vimMode: 'insert', feedVimKey: feed }));
+    openBlock(1);
+    press('Home');
+    press('Backspace');
+    type('x');
+    press(key, mods);
+    await act(async () => {});
+    expect(seen).toEqual([]);
+    await shell.settle();
+    expect(seen).toEqual(['alax|ma']);
+    await leave(shell);
+    expect(await shell.note()).toEqual(['alaxma']);
+  });
+
   it('goes up from the block as it is moved', async () => {
     const { shell } = await openOutliner(['ala', 'ma', 'kota']);
     openBlock(0);
@@ -397,6 +464,231 @@ describe('typing in the row for a new block', () => {
     type('!');
     await leave(shell);
     expect(await shell.note()).toEqual(['ala', 'druga', 'trzeci!a']);
+  });
+});
+
+describe('a save that comes while a step is on its way', () => {
+  const steps: Array<[string, KeyboardEventInit, string]> = [
+    ['Tab', {}, '  max'],
+    ['Tab', { shiftKey: true }, 'max'],
+    ['ArrowUp', { altKey: true }, 'max'],
+    ['ArrowDown', { altKey: true }, 'max'],
+    ['.', { ctrlKey: true }, 'max'],
+    ['Enter', { ctrlKey: true }, 'max'],
+    ['Backspace', {}, 'alamax'],
+  ];
+  const saves: Array<[string, () => unknown]> = [
+    ['Home', () => saveOpenFields()],
+    ['a lock', () => flushActiveEdits()],
+  ];
+  const cases = steps.flatMap(([key, mods, line]) =>
+    saves.flatMap(([by, save]) => [0, 1].map((answered) => ({ key, mods, line, by, save, answered }))),
+  );
+
+  it.each(cases)(
+    'leaves what is typed there once: $key $mods, saved by $by after $answered answers',
+    async ({ key, mods, line, save, answered }) => {
+      const { shell } = await openOutliner(['ala', 'ma', 'koń']);
+      openBlock(1);
+      type('x');
+      if (key === 'Backspace') press('Home');
+      press(key, mods);
+      if (answered) await shell.answer();
+      type('y');
+      act(() => void save());
+      type('z');
+      await shell.settle();
+      await leave(shell);
+      const expected = key === 'Backspace' ? 'alayzmax' : `${line}yz`;
+      const note = await shell.note();
+      expect(note).toContain(expected);
+      expect(note).toHaveLength(key === 'Backspace' ? 2 : 3);
+      expect(toasts()).toEqual([]);
+    },
+  );
+
+  it('is that of a suggestion taken: the link is there once', async () => {
+    for (const key of ['Tab', 'Backspace']) {
+      const { shell } = await openOutliner(['ala', 'ma']);
+      openBlock(1);
+      type(' ');
+      if (key === 'Backspace') press('Home');
+      press(key);
+      type('[[Lek');
+      press('Enter');
+      await shell.settle();
+      await leave(shell);
+      const note = (await shell.note()).join('|');
+      expect(note.match(/\[\[[^\]]+\]\]/g)).toHaveLength(1);
+      expect(note).not.toContain('Lek]');
+      expect(note).toMatch(key === 'Tab' ? /^ala\| {2}ma \[\[[^|]*\]\]$/ : /^ala\[\[[^|]*\]\]ma $/);
+      expect(toasts()).toEqual([]);
+      closeOutliner();
+    }
+  });
+});
+
+describe('a block left with several keys waiting', () => {
+  it('has the text of a refused Enter as what the next one is made from', async () => {
+    const { shell } = await openOutliner(['ala', 'inny']);
+    let splits = 0;
+    shell.refuses = ({ type: kind }) => kind === 'splitBlock' && (splits += 1) === 2;
+    openBlock(0);
+    press('Enter');
+    type('druga');
+    press('Enter');
+    type('trzecia');
+    openBlock(1);
+    await shell.settle();
+    expect(await shell.note()).toEqual(['ala', 'drugatrzecia', 'inny']);
+    expect(toasts()).toEqual(['dysk pełny']);
+  });
+
+  it('goes where the keys go: up, down, to a date, away from the text with Escape', async () => {
+    const { shell } = await openOutliner(['ala', 'ma', 'kota', 'inny']);
+    openBlock(1);
+    type('!');
+    press('ArrowUp');
+    type('1');
+    press('ArrowDown');
+    type('2');
+    press('ArrowDown');
+    press('ArrowDown', { altKey: true });
+    type('3');
+    press('Tab');
+    press('Escape');
+    type('nic');
+    openBlock(3);
+    await shell.settle();
+    expect(await shell.note()).toEqual(['ala1', 'ma!2', 'inny', '  kota3']);
+    expect(toasts()).toEqual([]);
+  });
+
+  it('goes on in the block the person came back to meanwhile', async () => {
+    const { shell } = await openOutliner(['ala', 'ma', 'inny']);
+    openBlock(1);
+    type('!');
+    press('ArrowUp');
+    type(' i ola');
+    openBlock(2);
+    openBlock(0);
+    press('Home');
+    type('– ');
+    await leave(shell);
+    expect(await shell.note()).toEqual(['– ala i ola', 'ma!', 'inny']);
+    expect(toasts()).toEqual([]);
+  });
+
+  it('is left with what its keys make of it when it is typed into again meanwhile', async () => {
+    const { shell } = await openOutliner(['ala', 'ma kota', 'inny']);
+    const field = openBlock(1);
+    field.setSelectionRange(2, 2);
+    press('Enter');
+    type('druga ');
+    openBlock(2);
+    openBlock(1);
+    // (Where the caret is put before the first key counts.)
+    press('Home');
+    type('nie ');
+    press('End');
+    type('!');
+    await leave(shell);
+    expect(await shell.note()).toEqual(['ala', 'nie ma!', 'druga  kota', 'inny']);
+    expect(toasts()).toEqual([]);
+  });
+
+  it('is the block its text went to, when a join took it there meanwhile', async () => {
+    const { shell } = await openOutliner(['ala', 'ma kota', 'inny']);
+    const field = openBlock(1);
+    field.setSelectionRange(0, 0);
+    press('Backspace');
+    type(' ');
+    openBlock(2);
+    openBlock(1);
+    type('!');
+    await shell.settle();
+    expect(shown()).toBe('ala ma kota!|');
+    await leave(shell);
+    expect(await shell.note()).toEqual(['ala ma kota!', 'inny']);
+    expect(toasts()).toEqual([]);
+  });
+
+  it.each([
+    ['not saved yet', 0],
+    ['saved on its way', 1],
+  ])('takes a block along that is typed into meanwhile, its text %s', async (_name, isSaved) => {
+    const { shell } = await openOutliner(['ala', 'ma', 'kota', 'inny']);
+    openBlock(2);
+    for (const key of ['Home', 'Backspace', 'Home', 'Backspace']) press(key);
+    openBlock(1);
+    type(' żółtego ');
+    if (isSaved) act(() => void saveOpenFields());
+    await shell.settle();
+    expect(shown()).toBe('alama żółtego |kota');
+    await leave(shell);
+    expect(await shell.note()).toEqual(['alama żółtego kota', 'inny']);
+    expect(toasts()).toEqual([]);
+  });
+
+  it('is the row for a new block, whose keys do there what they would have done', async () => {
+    const row = '[data-testid="outliner-append-trigger"]';
+    for (const [keys, end] of [
+      ['druga Enter ArrowUp !', ['druga!']],
+      ['druga Enter Backspace !', ['druga!']],
+      ['druga Enter Tab trzecia', ['druga', '  trzecia']],
+      ['druga Enter trz Tab ecia', ['druga', '  trzecia']],
+      ['druga Enter Tab trzecia Enter czwarta', ['druga', '  trzecia', '  czwarta']],
+      ['druga Enter trzecia ArrowUp !', ['druga!', 'trzecia']],
+    ] as const) {
+      for (const how of ['another block', 'the end of the view']) {
+        const { shell, unmount } = await openOutliner(['ala']);
+        fireEvent.click(document.querySelector(row)!);
+        for (const key of keys.split(' ')) {
+          if (/^[A-Z]/.test(key)) press(key);
+          else type(key);
+        }
+        if (how === 'another block') openBlock(0);
+        else unmount();
+        await shell.settle();
+        expect(await shell.note(), `${keys}, left by ${how}`).toEqual(['ala', ...end]);
+        expect(toasts()).toEqual([]);
+        closeOutliner();
+      }
+    }
+  });
+});
+
+describe('another page shown while keys wait', () => {
+  it('has bases and saves of its own, whatever its blocks are called', async () => {
+    const { shell } = await openOutliner(['ala', 'druga'], ['beta', 'gamma', 'delta']);
+    openBlock(0);
+    press('Enter');
+    type('gęś');
+    await showPage(NEXT_PAGE);
+    // The block Enter makes has the name of the third one here, and its save the text typed here.
+    const field = openBlock(2);
+    fireEvent.change(field, { target: { value: 'gęś' } });
+    openBlock(1);
+    await shell.settle();
+    expect(await shell.note(NEXT_PAGE)).toEqual(['beta', 'gamma', 'gęś']);
+    openBlock(2);
+    type('!');
+    await leave(shell);
+    expect(await shell.note(NEXT_PAGE)).toEqual(['beta', 'gamma', 'gęś!']);
+    expect(await shell.note()).toEqual(['ala', 'gęś', 'druga']);
+    expect(toasts()).toEqual([]);
+  });
+
+  it('takes nothing of a text typed into a block of the same name', async () => {
+    const { shell } = await openOutliner(['ala', 'druga'], ['beta', 'gamma']);
+    openBlock(1);
+    type(' żółw');
+    await showPage(NEXT_PAGE);
+    expect(document.body.textContent).not.toContain('żółw');
+    await showPage(PAGE);
+    await shell.settle();
+    expect(await shell.note(NEXT_PAGE)).toEqual(['beta', 'gamma']);
+    expect(await shell.note()).toEqual(['ala', 'druga żółw']);
   });
 });
 
@@ -673,7 +965,113 @@ async function walkRefused(seed: number) {
   closeOutliner();
 }
 
+const NEXT_NOTE = ['beta', '  gamma', 'delta', 'epsilon', 'zeta'];
+
+/**
+ * A walk that leaves the block while keys wait (for another one, for another page whose blocks are
+ * called the same, and back), with saves from outside at any moment and the shell refusing for a
+ * while. Where each key had to go is not known then, but every letter is somewhere: in one of the
+ * notes, once, or — when it was refused — in a message.
+ */
+async function walkAbout(seed: number, isRefusing: boolean) {
+  const random = randomOf(seed);
+  const { shell, unmount } = await openOutliner(NOTE, NEXT_NOTE);
+  let page = PAGE;
+  let refused = false;
+  shell.refuses = () => refused;
+  const typed: string[] = [];
+  const pressed: string[] = [];
+  const steps =
+    'Enter Enter Tab Shift+Tab Home+Backspace ArrowUp End Alt+Up Alt+Down Ctrl+Enter [[Lek+Enter'.split(' ');
+  let links = 0;
+  const click = () => {
+    const blocks = document.querySelectorAll('[data-block-id]').length;
+    const row = random(blocks);
+    pressed.push(`[block ${row}]`);
+    openBlock(row);
+  };
+  click();
+  for (let i = 0; i < 40; i += 1) {
+    const chance = random(100);
+    if (!activeField() || chance < 6) {
+      click();
+    } else if (chance < 10) {
+      page = page === PAGE ? NEXT_PAGE : PAGE;
+      pressed.push(`[${page}]`);
+      await showPage(page);
+    } else if (chance < 20) {
+      const isHome = random(2) === 0;
+      pressed.push(isHome ? '[home]' : '[lock]');
+      act(() => void (isHome ? saveOpenFields() : flushActiveEdits()));
+    } else if (chance < 65) {
+      typed.push(String.fromCodePoint(0x4e00 + typed.length));
+      pressed.push(typed.at(-1)!);
+      press(typed.at(-1)!);
+    } else {
+      const step = steps[random(steps.length)]!;
+      pressed.push(step);
+      if (step === 'Home+Backspace') ['Home', 'Backspace'].forEach((key) => press(key));
+      else if (step.startsWith('Alt+')) press(`Arrow${step.slice(4)}`, { altKey: true });
+      else if (step === 'Ctrl+Enter') press('Enter', { ctrlKey: true });
+      else if (step.startsWith('[[')) {
+        // (A suggestion is taken when the list is open; else the letters stay and Enter is one.)
+        links += 1;
+        type('[[Lek');
+        press('Enter');
+      } else pressNamed(step);
+    }
+    if (isRefusing && random(8) === 0) {
+      refused = !refused;
+      pressed.push(refused ? '<refuses>' : '<takes>');
+    }
+    const turns = random(4);
+    if (turns === 0) await act(async () => {});
+    for (let n = random(3); turns === 1 && n > 0 && shell.waiting.length > 0; n -= 1) {
+      pressed.push('…');
+      await shell.answer();
+    }
+  }
+  if (random(2) === 0) {
+    pressed.push('[closed]');
+    unmount();
+  }
+  await shell.settle();
+  refused = false;
+  if (activeField()) fireEvent.blur(activeField()!);
+  unmount();
+  await shell.settle();
+  const what = `seed ${seed}: ${pressed.join(' ')}`;
+  const notes = [...(await shell.note()), ...(await shell.note(NEXT_PAGE))].join('');
+  const letters = (text: string) => Array.from(text.replace(/[^\u4e00-\u9fff]/g, ''));
+  const found = letters(notes);
+  expect(found.toSorted(), what).toEqual(Array.from(new Set(found)).toSorted());
+  const told = new Set(letters(toasts().join('')));
+  const missing = typed.filter((letter) => !found.includes(letter) && !told.has(letter));
+  expect(missing, what).toEqual([]);
+  // (Nothing here comes from another program.)
+  expect(toasts().join(' '), what).not.toContain('is in a block of its own');
+  if (!isRefusing) expect(toasts(), what).toEqual([]);
+  // (The list opened again on what was left of one may offer a day's page.)
+  const link = /\[\[(?:Lek(?:tury i szkice)?|\p{L}+, \d+ \p{L}+ \d{4})/gu;
+  const sorted = (text: string) =>
+    Array.from(text.replace(link, '').replace(/[\s[\]\u4e00-\u9fff]/g, '')).toSorted();
+  expect(sorted(notes), what).toEqual(sorted([...NOTE, ...NEXT_NOTE].join('')));
+  const kept = notes.match(link)?.length ?? 0;
+  expect(kept, what).toBeLessThanOrEqual(links);
+  if (toasts().length === 0) expect(kept, what).toBe(links);
+  closeOutliner();
+}
+
 describe('a random walk over the keys, its answers late', () => {
+  it('leaves every letter once when blocks and pages are left and saves come at any moment', async () => {
+    for (let seed = FROM; seed < FROM + WALKS; seed += 1) await walkAbout(seed, false);
+  }, 600_000);
+
+  it('leaves every letter once or in a message when the shell refuses for a while too', async () => {
+    for (let seed = FROM; seed < FROM + WALKS; seed += 1) await walkAbout(seed, true);
+  }, 600_000);
+
+
   it('has every letter once, whatever the shell refuses', async () => {
     for (let seed = FROM; seed < FROM + WALKS; seed += 1) await walkRefused(seed);
   }, 600_000);

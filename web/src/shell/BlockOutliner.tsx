@@ -98,6 +98,7 @@ import {
   OutlineSteps,
   type AfterStep,
   type NextSpot,
+  type RowText,
   type Spot,
   type StepContext,
   type StepHost,
@@ -107,6 +108,7 @@ import {
   asNoteReads,
   classifySplitKey,
   extractSplitChangeOps,
+  mergedOver,
   placeInReading,
   splitKeyOf,
   type SplitBufferOp,
@@ -125,6 +127,7 @@ import {
   type TaskPriorityValue,
 } from './TaskStatusMenu';
 import { focusIfAllowed } from './focusGuard';
+import { withoutTitleHeading } from './titleHeading';
 import { useSayNotSaved } from './typedField';
 import { useViewport } from './useViewport';
 import { mapKeyboardEventToVimKey } from './vimHelpers';
@@ -313,19 +316,200 @@ interface AppendRowPaste {
  * one that was changed meanwhile, or it is saved and the note is locked now.
  */
 type SavedText =
-  | { kind: 'saved'; reads: string; blocks: EditorBlock[] | null }
-  | { kind: 'beside'; blockId: string; blocks: EditorBlock[] }
+  | { kind: 'saved'; reads: string }
+  | { kind: 'beside'; blockId: string }
   | { kind: 'locked' };
 
 /**
- * Who saves a block's text: its editor that is being left, one that goes on (in the block the text
- * is in then), or a step, which shows the text itself (`performStep`).
+ * A page as the commands of this outliner left it. It stays while one of them is on its way: the
+ * page may be left with that, and opened again.
  */
-type SaveHow = 'leaving' | 'staying' | 'step';
+interface PageNow {
+  /** The blocks as they are shown, and those of the last answer that came after that. */
+  shown: EditorBlock[];
+  blocks: EditorBlock[];
+  /**
+   * What became of a block's text: a draft made from `from` by then is made from `to`, with the same
+   * changes. (No other program did that: nothing is kept beside.)
+   */
+  moved: Map<string, Array<{ from: string; to: string }>>;
+  /** The block `holder` that has the `text` of one that the steps of a block that was left took away. */
+  joined: Map<string, { holder: string; text: string }>;
+  /** The new blocks that were left empty and go away: a text typed into one then makes it anew. */
+  emptied: Map<string, { below: string; indent: number; isTask: boolean }>;
+}
+
+/**
+ * What is known of the texts typed into the blocks of a page while it is shown, each by its block.
+ * The page shown next has its own: what is on its way for this one ends with this one's.
+ */
+interface BlockTexts {
+  page: PageNow;
+  /**
+   * The text the block's draft was made from (`BlockItem`'s `onDraftBase`), or the text saved last
+   * from an editor that still shows it as it was typed. It goes with the draft to the shell
+   * (`updateBlock`'s `baseText`): a block that reads otherwise by then was changed under the typing,
+   * and the shell keeps both — the block as it is, what was typed as a new block right below
+   * (`draftKeptAs`).
+   */
+  bases: Map<string, string>;
+  /**
+   * The text last handed to the shell, so that an editor going away right after a save does not save
+   * the same text again (`handleDraftOrphaned`).
+   */
+  flushed: Map<string, string>;
+  /**
+   * The last save while it is on its way, and after it when the note locked: that answer has no
+   * text, so the block's editor cannot tell that the draft is in the note.
+   */
+  saves: Map<string, BlockSave>;
+  /** The text whose save was refused last: its field shows it still, and the note never had it. */
+  refused: Map<string, string>;
+  /** The text saved last, as its field shows it, and what the note reads for it. */
+  landed: Map<string, { text: string; reads: string }>;
+  /** What the open editor holds. */
+  live: Map<string, string>;
+}
+
+const noTexts = (page: PageNow): BlockTexts => ({
+  page,
+  bases: new Map(),
+  flushed: new Map(),
+  saves: new Map(),
+  refused: new Map(),
+  landed: new Map(),
+  live: new Map(),
+});
+
+/** What is typed over `base`, with the caret at its end when nothing else is known. */
+const typedOver = (base: string | undefined, text: string) => ({
+  text,
+  start: text.length,
+  end: text.length,
+  base,
+});
+
+type TypedText = ReturnType<typeof typedOver>;
+
+/** `typed` as it is after the steps in `PageNow.moved`. */
+function madeOver(texts: BlockTexts, blockId: string, typed: TypedText): TypedText {
+  let made = typed;
+  const moved = texts.page.moved.get(blockId) ?? [];
+  // (A block may have had the same text more than once: an undo brings it back.)
+  const last = moved.findLastIndex(({ from, to }) => from === typed.base || to === typed.base);
+  for (const { from, to } of moved.slice(Math.max(0, last))) {
+    const merged = made.base === from ? mergedOver(from, made, to) : null;
+    if (merged) made = { ...merged, base: to };
+  }
+  return made;
+}
+
+/** The block that has the text of `blockId` now: itself, or the one it was joined to. */
+function holderOf(texts: BlockTexts, blockId: string): string {
+  const isThere = (id: string) => texts.page.blocks.some((b) => b.id === id);
+  let id = blockId;
+  // (An undo brings a block back.)
+  for (let n = texts.page.joined.size; n > 0 && !isThere(id); n -= 1) id = texts.page.joined.get(id)?.holder ?? id;
+  return id;
+}
+
+/** The caret of a step went from one block to another: the text may have gone with it. */
+function noteJoined({ page }: BlockTexts, before: EditorBlock[], from: string, to: string) {
+  const textIn = (blocks: EditorBlock[], id: string) => blocks.find((b) => b.id === id)?.text;
+  const left = textIn(page.blocks, from);
+  if (left === undefined) page.joined.set(from, { holder: to, text: textIn(before, from) ?? '' });
+  // A block that is cut gives what was joined to it before to the new one.
+  for (const [gone, { holder, text }] of page.joined) {
+    const isCutOff = holder === from && text !== '' && left !== undefined && !left.includes(text);
+    if (isCutOff && textIn(page.blocks, to)?.includes(text)) page.joined.set(gone, { holder: to, text });
+  }
+}
+
+/**
+ * `typed` as it is sent: made over the steps in `PageNow.moved`,
+ * and into the text of the block that this one was joined to meanwhile.
+ */
+function updateOf(texts: BlockTexts, blockId: string, typed: TypedText) {
+  const made = madeOver(texts, blockId, typed);
+  const holder = holderOf(texts, blockId);
+  const whole = texts.page.blocks.find((b) => b.id === holder)?.text ?? '';
+  const at = made.base === undefined ? -1 : whole.lastIndexOf(made.base);
+  // (What is not found there is refused by the shell, and told.)
+  if (holder === blockId || at < 0) return { ...made, blockId, own: made };
+  const [before, after] = [whole.slice(0, at), whole.slice(at + made.base!.length)];
+  const [start, end] = [at + made.start, at + made.end];
+  return { text: before + made.text + after, start, end, base: whole, blockId: holder, own: made };
+}
+
+/** The command that puts `update` into the note. */
+function commandOf(texts: BlockTexts, { blockId, text, base }: ReturnType<typeof updateOf>): EditorCommand {
+  const emptied = texts.page.emptied.get(blockId);
+  if (emptied && !texts.page.blocks.some((b) => b.id === blockId)) {
+    const { below, indent, isTask } = emptied;
+    return { type: 'insertBlockAfter', afterBlockId: holderOf(texts, below), text, indent, isTask };
+  }
+  return { type: 'updateBlock', blockId, text, ...(base !== undefined ? { baseText: base } : {}) };
+}
+
+/**
+ * `text` was sent as `update` and is in the note, as `blocks` have it: who typed on meanwhile did so
+ * over another text.
+ */
+function noteLanded(
+  texts: BlockTexts,
+  blockId: string,
+  text: string,
+  { blockId: holder, base, text: whole, own }: ReturnType<typeof updateOf>,
+  { blocks, draftKeptAs, focus }: EditorStateResult,
+) {
+  const reads = blocks.find((b) => b.id === holder)?.text;
+  if (reads === undefined && focus && texts.page.emptied.delete(blockId)) {
+    texts.page.joined.set(blockId, { holder: focus.blockId, text });
+    noteMoved(texts, blockId, base, text);
+  }
+  if (draftKeptAs || reads === undefined) return;
+  if (holder === blockId) {
+    if (whole !== text) noteMoved(texts, blockId, text, reads);
+    return;
+  }
+  noteMoved(texts, blockId, own.base, own.text);
+  if (own.text !== text) noteMoved(texts, blockId, text, own.text);
+  const joined = texts.page.joined.get(blockId);
+  if (joined) texts.page.joined.set(blockId, { ...joined, text: own.text });
+}
+
+/**
+ * The save on its way that a text typed into the block is made after. (Not one of a block that was
+ * left: what is typed there meanwhile is not made from its text, see `PageNow.moved`.)
+ */
+function saveBefore(texts: BlockTexts, blockId: string): BlockSave | undefined {
+  const save = texts.saves.get(blockId);
+  return save?.how === 'left' ? undefined : save;
+}
+
+/** `blocks` are the page's as a command left them. */
+function noteBlocks(texts: BlockTexts, blocks: EditorBlock[]) {
+  const before = new Map(texts.page.blocks.map((b) => [b.id, b.text]));
+  texts.page.blocks = blocks;
+  for (const { id, text } of blocks) noteMoved(texts, id, before.get(id), text);
+}
+
+function noteMoved(texts: BlockTexts, blockId: string, from: string | undefined, to: string) {
+  if (from === undefined || from === to) return;
+  texts.page.moved.set(blockId, [...(texts.page.moved.get(blockId) ?? []), { from, to }]);
+}
+
+/**
+ * Who saves a block's text: its editor that is being left, one that goes on (in the block the text
+ * is in then), or a step, which shows the text itself (`performStep`): one that is waited for in its
+ * field, or one of a block that was left.
+ */
+type SaveHow = 'leaving' | 'staying' | 'step' | 'left';
 
 /** A block's text on its way to the note. */
 interface BlockSave {
   text: string;
+  how: SaveHow;
   /** Its editor stays open and is typed into again (`BlockItem`'s `onCommitText`). */
   keepOpen: boolean;
   /**
@@ -333,8 +517,14 @@ interface BlockSave {
    * was made from once it is refused.
    */
   leaves: string | undefined;
+  /** It was sent: until then it is made over what the steps of a block that was left write. */
+  isSent: boolean;
+  /** What `BlockTexts.flushed` has for the block after this, by the same rule. */
+  flushed: string | undefined;
   /** The block's editor is gone, and this was all it had: a failure is told. */
   isOrphaned: boolean;
+  /** Its editor was open until the block was joined to another: the typing goes on there. */
+  isJoined: boolean;
   done: Promise<SavedText>;
 }
 
@@ -427,6 +617,12 @@ interface AppendRowBlock extends AppendRowText {
   reads: string;
 }
 
+/** What a row stands for: the block as saved last, and the save on its way. */
+interface SavedRow {
+  saved: AppendRowBlock | null;
+  saving: Promise<AppendRowBlock | null> | null;
+}
+
 /** Whether all of the row is in the block it was saved as. */
 function holdsRow(block: AppendRowBlock, { text, indent, isTask }: AppendRowText): boolean {
   return block.text === text.trim() && block.indent === indent && block.isTask === isTask;
@@ -488,6 +684,45 @@ export function BlockOutliner({
   const runInOpenNotebook = useAppStore((s) => s.runEditorCommand);
   const tRef = useRef(t);
   tRef.current = t;
+  // The steps on their way (Enter, Tab, a join…), and the keys that wait for them. Its host is set
+  // below, with the steps themselves.
+  const stepHostRef = useRef<StepHost | null>(null);
+  const [steps] = useState(() => new OutlineSteps(() => stepHostRef.current!));
+  // `answeredRef`: a page's last command, while it is on its way (`runStoreEditorCommand`).
+  const answeredRef = useRef(new Map<string, Promise<void>>());
+  const isQuiet = useCallback(
+    (ofPageId: string) => !steps.ended() && !answeredRef.current.has(ofPageId),
+    [steps],
+  );
+  const pagesRef = useRef(new Map<string, PageNow>());
+  const pageNow = (ofPageId: string, before: string) => {
+    const known = pagesRef.current.get(ofPageId);
+    if (known && !isQuiet(ofPageId)) return known;
+    for (const id of pagesRef.current.keys()) {
+      // (What is typed on the page being left is handed over after this render.)
+      if (id !== before && isQuiet(id)) pagesRef.current.delete(id);
+    }
+    const page: PageNow = { shown: [], blocks: [], moved: new Map(), joined: new Map(), emptied: new Map() };
+    pagesRef.current.set(ofPageId, page);
+    return page;
+  };
+  // A page that only got a new name is the same page, with what is typed into it.
+  const visitRef = useRef<{ pageId: string; id: number; texts: BlockTexts } | null>(null);
+  if (visitRef.current?.pageId !== pageId) {
+    const { pageId: before, id, texts } = visitRef.current ?? { pageId, id: 0 };
+    const isSame = texts !== undefined && wasRenamed(before, pageId);
+    visitRef.current = {
+      pageId,
+      id: isSame ? id : id + 1,
+      texts: isSame ? texts : noTexts(pageNow(pageId, before)),
+    };
+  }
+  const { id: visit, texts } = visitRef.current;
+  if (texts.page.shown !== blocks) {
+    texts.page.shown = blocks;
+    texts.page.blocks = blocks;
+  }
+
   // What is left over here once another notebook is open goes into no note of the same name there:
   // it is refused, as by the shell, and said.
   //
@@ -496,30 +731,71 @@ export function BlockOutliner({
   // were given, no late answer shows older blocks over newer ones, and a text is sent with what it
   // is made from by then: a command that depends on the one before is given as a function.
   //
+  // The steps of a block that was left go on by themselves, before what is asked for after that:
+  // `left`, one of their commands waits only for what had been asked for by then and for the one
+  // that is sent (`sentRef`), and any other command for their end.
+  //
   // Answered with the shell's answer: what is read again beside the note after it (the tree, the
   // tasks) is waited for by nobody.
-  const answeredRef = useRef(new Map<string, Promise<void>>());
+  const sentRef = useRef(new Map<string, Promise<unknown>>());
   const runStoreEditorCommand = useCallback(
     (
       commandPageId: string,
       command: EditorCommand | (() => EditorCommand),
       onSaved?: (res: EditorStateResult) => void,
+      left?: Pick<StepContext, 'behind'>,
     ): Promise<EditorStateResult | null> => {
-      const send = () =>
+      const ask = () =>
         new Promise<EditorStateResult | null>((resolve, reject) => {
           if (useAppStore.getState().vaultPath !== vaultPath) {
             throw new RpcCallError(tRef.current('notebookNotOpen'), 'other_vault');
           }
           const given = typeof command === 'function' ? command() : command;
+          let isAnswered = false;
           const onAnswer = (res: EditorStateResult) => {
+            isAnswered = true;
+            if (!res.locked) {
+              // (Without the heading that the page's title above says already.)
+              const seen = withoutTitleHeading(res.blocks, pageTitle);
+              const isTitleShown = texts.page.blocks.some((b) => b.id === res.blocks[0]?.id);
+              noteBlocks(texts, isTitleShown ? res.blocks : seen);
+            }
             onSaved?.(res);
             resolve(res);
           };
-          runInOpenNotebook(commandPageId, given, onAnswer).then(resolve, reject);
+          runInOpenNotebook(commandPageId, given, onAnswer).then((res) => {
+            // (A locked note's answer has nothing to show, and is not told before.)
+            if (res && !isAnswered) onAnswer(res);
+            resolve(res);
+          }, reject);
         });
+      const settledOf = (answer: Promise<unknown>) =>
+        sentIsSaved(() => answer.then(() => undefined, () => undefined))();
+      const send = () => {
+        const answer = ask();
+        const settled = settledOf(answer);
+        sentRef.current.set(commandPageId, settled);
+        void settled.then(() => {
+          if (sentRef.current.get(commandPageId) === settled) sentRef.current.delete(commandPageId);
+        });
+        return answer;
+      };
+      const sendNext = async () => {
+        while (sentRef.current.has(commandPageId)) await sentRef.current.get(commandPageId);
+        return send();
+      };
+      if (left) {
+        if (left.behind) return left.behind.then(sendNext);
+        return sentRef.current.has(commandPageId) ? sendNext() : send();
+      }
       const before = answeredRef.current.get(commandPageId);
-      const answer = before ? before.then(send) : send();
-      const answered = sentIsSaved(() => answer.then(() => undefined, () => undefined))();
+      const ended = steps.ended();
+      const isEnded = ended && settledOf(ended);
+      const answer =
+        before || isEnded || sentRef.current.has(commandPageId)
+          ? Promise.all([before, isEnded]).then(sendNext)
+          : send();
+      const answered = settledOf(answer);
       answeredRef.current.set(commandPageId, answered);
       void answered.then(() => {
         if (answeredRef.current.get(commandPageId) === answered) {
@@ -528,17 +804,17 @@ export function BlockOutliner({
       });
       return answer;
     },
-    [runInOpenNotebook, vaultPath],
+    [pageTitle, runInOpenNotebook, steps, texts, vaultPath],
   );
   // The commands of this outliner in flight. A block that leaves the page while one runs was
   // taken away by it — a delete, a merge, an undo — and not by another program
   // (`handleDraftOrphaned`).
   const ownCommandsRef = useRef(0);
   const runEditorCommand = useCallback<typeof runStoreEditorCommand>(
-    async (commandPageId, command, onSaved) => {
+    async (commandPageId, command, onSaved, left) => {
       ownCommandsRef.current += 1;
       try {
-        return await runStoreEditorCommand(commandPageId, command, onSaved);
+        return await runStoreEditorCommand(commandPageId, command, onSaved, left);
       } finally {
         // Past the render that shows the command's result (and the clean-ups of that render).
         window.setTimeout(() => {
@@ -709,19 +985,22 @@ export function BlockOutliner({
   } | null>(null);
   const appendDraftRef = useRef('');
   const ephemeralEmptyBlockIdRef = useRef<string | null>(null);
-  // The steps on their way (Enter, Tab, a join…), and the keys that wait for them. Its host is set
-  // below, with the steps themselves.
-  const stepHostRef = useRef<StepHost | null>(null);
-  const [steps] = useState(() => new OutlineSteps(() => stepHostRef.current!));
   const isMountedRef = useRef(true);
-  const liveDraftsRef = useRef<Map<string, string>>(new Map());
-  const handleLiveDraftChange = useCallback((blockId: string, text: string | null) => {
-    if (text === null) {
-      liveDraftsRef.current.delete(blockId);
-    } else {
-      liveDraftsRef.current.set(blockId, text);
-    }
-  }, []);
+  const handleLiveDraftChange = useCallback(
+    (blockId: string, text: string | null) => {
+      if (text === null) texts.live.delete(blockId);
+      else texts.live.set(blockId, text);
+    },
+    [texts],
+  );
+  /** Has the block's editor take the text the note has, whatever it holds. */
+  const syncBlock = useCallback(
+    (blockId: string) => {
+      const key = `${visit}:${blockId}`;
+      setBlockSyncVersions((prev) => ({ ...prev, [key]: (prev[key] ?? 0) + 1 }));
+    },
+    [visit],
+  );
   const pointerBandAnchorRef = useRef<number | null>(null);
   const pointerBandPointerIdRef = useRef<number | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
@@ -730,10 +1009,7 @@ export function BlockOutliner({
   const heldBlockRef = useRef<string | null>(null);
   // The add-a-block row saved while it stays open stands for its block, which is not listed beside
   // it: with the row's text as saved, and the save on its way.
-  const appendRowBlockRef = useRef<{
-    saved: AppendRowBlock | null;
-    saving: Promise<AppendRowBlock | null> | null;
-  }>({ saved: null, saving: null });
+  const appendRowBlockRef = useRef<SavedRow>({ saved: null, saving: null });
   const [appendRowBlockId, setAppendRowBlockId] = useState<string | null>(null);
   /** The row stands for the block that `saving` answers; until then it is `saved`. */
   const standForBlock = useCallback(
@@ -790,6 +1066,9 @@ export function BlockOutliner({
   // Reset zoom, focus, selection, and overlays when switching pages. A page that only got a new
   // name is the same page under a new id (its path): what is typed into it — the title's Enter
   // puts the caret into the first block while the rename is still on its way — stays.
+  //
+  // The steps on their way for the page before end by themselves, before a key can come here.
+  useLayoutEffect(() => () => steps.leaveAny(), [steps, visit]);
   const shownPageIdRef = useRef(pageId);
   useEffect(() => {
     const previousPageId = shownPageIdRef.current;
@@ -799,7 +1078,6 @@ export function BlockOutliner({
     setFocusedBlockId(null);
     setPendingCaret(null);
     setPendingDraft(null);
-    steps.leaveAny();
     standForNone();
     setAppendActive(false);
     setAppendDraft('');
@@ -826,16 +1104,15 @@ export function BlockOutliner({
     pointerBandPointerIdRef.current = null;
     suppressNextBulletClickRef.current = null;
     bulletGestureCleanupRef.current?.();
-  }, [pageId, standForNone, steps]);
+  }, [pageId, standForNone]);
 
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
-      steps.leaveAny();
       bulletGestureCleanupRef.current?.();
     };
-  }, [steps]);
+  }, []);
 
   useEffect(() => {
     if (pendingDraft && focusedBlockId !== pendingDraft.blockId) setPendingDraft(null);
@@ -1048,27 +1325,36 @@ export function BlockOutliner({
     }
   }, [focusFirstTrigger, visibleEntries, minAppendIndent]);
 
-  // What is typed into a block is saved, and never over a text that came from elsewhere.
-  //
-  // `draftBasesRef`: for each block, the text its draft was made from (`BlockItem`'s
-  // `onDraftBase`), or the text saved last from an editor that still shows it as it was typed. It
-  // goes with the draft to the shell (`updateBlock`'s `baseText`): a block that reads otherwise by
-  // then was changed under the typing, and the shell keeps both — the block as it is, what was
-  // typed as a new block right below (`draftKeptAs`).
-  // `lastFlushedRef`: the text last handed to the shell for each block, so that an editor going
-  // away right after a save does not save the same text again (`handleDraftOrphaned`).
-  const draftBasesRef = useRef(new Map<string, string>());
-  const lastFlushedRef = useRef(new Map<string, string>());
-  // The last save of each block's text while it is on its way, and after it when the note locked:
-  // that answer has no text, so the block's editor cannot tell that the draft is in the note.
-  const savesRef = useRef(new Map<string, BlockSave>());
-  const handleDraftBase = useCallback((blockId: string, base: string | null) => {
-    savesRef.current.delete(blockId);
-    // (An editor that shows the block's text begins anew: the same text typed again is a change.)
-    lastFlushedRef.current.delete(blockId);
-    if (base === null) draftBasesRef.current.delete(blockId);
-    else draftBasesRef.current.set(blockId, base);
-  }, []);
+  /** Whether a step has the block's text as its field held it, whatever that shows since. */
+  const isFrozen = useCallback(
+    (blockId: string) => steps.isHolding(blockId) || steps.goesOnIn(pageId, blockId),
+    [pageId, steps],
+  );
+
+  // What is typed into a block is saved, and never over a text that came from elsewhere
+  // (`BlockTexts`).
+  const handleDraftBase = useCallback(
+    (blockId: string, base: string | null) => {
+      texts.saves.delete(blockId);
+      // (An editor that shows the block's text begins anew: the same text typed again is a change.)
+      texts.flushed.delete(blockId);
+      if (base === null) {
+        texts.bases.delete(blockId);
+      } else {
+        texts.bases.set(blockId, base);
+        texts.refused.delete(blockId);
+        if (isQuiet(pageId)) texts.page.moved.delete(blockId);
+        if (isFrozen(blockId)) return;
+        // (The field shows what the note reads already, a step on its way or not.)
+        if (texts.landed.get(blockId)?.reads === base) {
+          texts.landed.set(blockId, { text: base, reads: base });
+        }
+      }
+    },
+    [isFrozen, isQuiet, pageId, texts],
+  );
+
+  const isSaving = useCallback((blockId: string) => texts.saves.has(blockId), [texts]);
 
   /**
    * A text typed here was not saved, and no editor holds it any more — the view is closed, or the
@@ -1097,6 +1383,19 @@ export function BlockOutliner({
     });
   }, [pushToast, t]);
 
+  /** The caret goes into the block that has the text of one that went under the typing. */
+  const goOnIn = useCallback(
+    ({ blockId, text, base = text, end }: ReturnType<typeof updateOf>) => {
+      const isHere = visitRef.current?.texts === texts && isMountedRef.current;
+      if (!isHere || document.activeElement?.matches('input, textarea')) return;
+      // (With its text: the window shows the answer after this.)
+      setPendingDraft({ blockId, text, base, start: end, end });
+      setPendingCaret(null);
+      setFocusedBlockId(blockId);
+    },
+    [texts],
+  );
+
   /**
    * The save itself (`saveText`). `before` is what the block reads now, `base` what the text is made
    * from. It waits for the block's save on its way, and is then made from what that one left: a text
@@ -1110,65 +1409,86 @@ export function BlockOutliner({
       save: BlockSave,
       previous: BlockSave | undefined,
       how: SaveHow,
+      left: StepContext | undefined,
     ): Promise<SavedText> => {
       const { text } = save;
-      const flushedBefore = lastFlushedRef.current.get(blockId);
+      const flushedBefore = texts.flushed.get(blockId);
       if (ephemeralEmptyBlockIdRef.current === blockId && text.trim().length > 0) {
         ephemeralEmptyBlockIdRef.current = null;
       }
       // The editor shows what the note reads, unless it is typed into again by then.
       const showAsSaved = () => {
-        if ((liveDraftsRef.current.get(blockId) ?? text) !== text) return;
-        setBlockSyncVersions((prev) => ({ ...prev, [blockId]: (prev[blockId] ?? 0) + 1 }));
+        if ((texts.live.get(blockId) ?? text) !== text) return;
+        syncBlock(blockId);
       };
-      // The block will read `text` once this lands: what is typed next is made from it.
-      draftBasesRef.current.set(blockId, text);
-      lastFlushedRef.current.set(blockId, text);
+      // The block will read `text` once this lands: what is typed next is made from it. (Not what is
+      // typed into a block again while the steps it was left with go on: `moved`.)
+      if (how !== 'left') {
+        texts.bases.set(blockId, text);
+        texts.flushed.set(blockId, text);
+      }
       let res: EditorStateResult | null = null;
+      const isStep = how === 'step' || how === 'left';
+      let update = updateOf(texts, blockId, typedOver(base, text));
+      const command = (): EditorCommand => {
+        save.isSent = true;
+        update = updateOf(texts, blockId, typedOver(previous ? previous.leaves : base, text));
+        return commandOf(texts, update);
+      };
+      // (Before the answer is drawn: the block's editor asks, `isSaving`.)
+      const landed = (answer: EditorStateResult) => {
+        noteLanded(texts, blockId, text, update, answer);
+        answered(answer);
+      };
+      const answered = ({ locked }: Pick<EditorStateResult, 'locked'>) => {
+        const holder = holderOf(texts, blockId);
+        if (!locked && save.isJoined && holder !== blockId) goOnIn({ ...update, blockId: holder });
+        if (!locked && texts.saves.get(blockId) === save) texts.saves.delete(blockId);
+      };
       try {
-        res = await runEditorCommand(pageId, () => {
-          const baseText = previous ? previous.leaves : base;
-          return {
-            type: 'updateBlock',
-            blockId,
-            text,
-            ...(baseText !== undefined ? { baseText } : {}),
-          };
-        });
+        res = await runEditorCommand(pageId, command, landed, left);
       } catch (err) {
         // It did not land: the next try, or the clean-up of a closed view, saves it again.
+        if (how !== 'left') texts.refused.set(blockId, text);
         save.leaves = previous ? previous.leaves : base;
-        for (const [ref, was] of [
-          [draftBasesRef, save.leaves],
-          [lastFlushedRef, flushedBefore],
+        save.flushed = previous ? previous.flushed : flushedBefore;
+        for (const [known, was] of [
+          [texts.bases, save.leaves],
+          [texts.flushed, save.flushed],
         ] as const) {
-          if (ref.current.get(blockId) !== text) continue;
-          if (was === undefined) ref.current.delete(blockId);
-          else ref.current.set(blockId, was);
+          if (known.get(blockId) !== text) continue;
+          if (was === undefined) known.delete(blockId);
+          else known.set(blockId, was);
         }
-        if (save.isOrphaned) sayTextNotSaved(err, text);
+        // (Nor when the block is gone, joined to another by the steps of a block that was left.)
+        const isGone = !isStep && !texts.page.blocks.some((b) => b.id === blockId);
+        if (save.isOrphaned || isGone) sayTextNotSaved(err, text);
         throw err;
       } finally {
-        if (!res?.locked && savesRef.current.get(blockId) === save) savesRef.current.delete(blockId);
+        answered(res ?? {});
       }
+      texts.refused.delete(blockId);
       if (res?.locked) return { kind: 'locked' };
       const keptAs = res?.draftKeptAs;
       if (!res || !keptAs) {
         const reads = res?.blocks.find((b) => b.id === blockId)?.text ?? text;
+        // (The field may show the answer by now.)
+        const isAdopted = how !== 'left' && !isFrozen(blockId) && texts.bases.get(blockId) === reads;
+        texts.landed.set(blockId, { text: isAdopted ? reads : text, reads });
         // (A block that reads as before does not bring the editor its text by itself.)
         const isShown = reads === text && reads !== before;
-        if (!save.keepOpen && !isShown && how !== 'step') showAsSaved();
-        return { kind: 'saved', reads, blocks: res?.blocks ?? null };
+        if (!save.keepOpen && !isShown && !isStep) showAsSaved();
+        return { kind: 'saved', reads };
       }
       sayDraftKeptBeside();
-      if (!save.keepOpen && how !== 'step') showAsSaved();
-      if (how === 'staying') {
+      if (!save.keepOpen && !isStep) showAsSaved();
+      if (how === 'staying' && visitRef.current?.texts === texts) {
         setFocusedBlockId(keptAs);
         setPendingCaret({ blockId: keptAs, offset: text.length });
       }
-      return { kind: 'beside', blockId: keptAs, blocks: res.blocks };
+      return { kind: 'beside', blockId: keptAs };
     },
-    [pageId, runEditorCommand, sayDraftKeptBeside, sayTextNotSaved],
+    [goOnIn, isFrozen, pageId, runEditorCommand, sayDraftKeptBeside, sayTextNotSaved, syncBlock, texts],
   );
 
   /**
@@ -1185,9 +1505,13 @@ export function BlockOutliner({
       text: string,
       how: SaveHow,
       keepOpen = false,
-      base = draftBasesRef.current.get(blockId),
+      base = texts.bases.get(blockId),
+      left?: StepContext,
     ): Promise<SavedText> | null => {
-      const previous = savesRef.current.get(blockId);
+      const last = saveBefore(texts, blockId);
+      // (One that waits for the end of this very step is made over its text, not the other way.)
+      const isAhead = how === 'left' && last?.isSent === false;
+      const previous = isAhead ? undefined : last;
       if (previous?.text === text) {
         if (!keepOpen) previous.keepOpen = false;
         return previous.done;
@@ -1200,12 +1524,22 @@ export function BlockOutliner({
       const done = new Promise<SavedText>((resolve) => {
         follow = resolve;
       });
-      const save: BlockSave = { text, keepOpen, leaves: text, isOrphaned: false, done };
-      savesRef.current.set(blockId, save);
-      follow(sendBlockText(blockId, before, base, save, previous, how));
+      const save: BlockSave = {
+        text,
+        how,
+        keepOpen,
+        leaves: text,
+        isSent: false,
+        flushed: text,
+        isOrphaned: false,
+        isJoined: false,
+        done,
+      };
+      if (!isAhead) texts.saves.set(blockId, save);
+      follow(sendBlockText(blockId, before, base, save, previous, how, left));
       return done;
     },
-    [sendBlockText],
+    [sendBlockText, texts],
   );
 
   /**
@@ -1251,7 +1585,7 @@ export function BlockOutliner({
       markdown: string,
       plain?: boolean,
     ): Promise<string | null> => {
-      const base = draftBasesRef.current.get(blockId);
+      const base = texts.bases.get(blockId);
       let res: EditorStateResult | null;
       try {
         res = await runEditorCommand(pageId, {
@@ -1273,8 +1607,8 @@ export function BlockOutliner({
       if (res.locked) return text;
       const saved = res.blocks.find((b) => b.id === blockId)?.text ?? null;
       if (saved !== null) {
-        draftBasesRef.current.set(blockId, saved);
-        lastFlushedRef.current.set(blockId, saved);
+        texts.bases.set(blockId, saved);
+        texts.flushed.set(blockId, saved);
       }
       // (Not when the person has gone to another field meanwhile.)
       if (res.focus && document.activeElement?.getAttribute('data-block-input') === blockId) {
@@ -1283,7 +1617,7 @@ export function BlockOutliner({
       }
       return saved;
     },
-    [pageId, reportCommandError, runEditorCommand, sayDraftKeptBeside],
+    [pageId, reportCommandError, runEditorCommand, sayDraftKeptBeside, texts],
   );
 
   // What the outliner shows now, for the clean-ups of block editors that are going away
@@ -1305,26 +1639,48 @@ export function BlockOutliner({
   const handleDraftOrphaned = useCallback(
     (blockId: string, text: string, itemBase: string) => {
       // (With a step on its way that may take the block away: the text goes where that takes it.)
-      if (steps.leave(blockId) || steps.hasLeft(blockId, text)) return;
+      if (steps.leave(blockId) || steps.hasLeft(visit, blockId, text)) return;
       const shown = shownRef.current;
       const leftThePage = shown.pageId === pageId && !shown.blocks.some((b) => b.id === blockId);
-      if (lastFlushedRef.current.get(blockId) === text) {
-        const onItsWay = savesRef.current.get(blockId);
-        if (onItsWay && !leftThePage) onItsWay.isOrphaned = true;
+      if (texts.flushed.get(blockId) === text) {
+        const onItsWay = texts.saves.get(blockId);
+        if (onItsWay && leftThePage) onItsWay.isJoined = true;
+        else if (onItsWay) onItsWay.isOrphaned = true;
         return;
       }
       const index = blocks.findIndex((b) => b.id === blockId);
       const block = blocks[index];
-      const base = draftBasesRef.current.get(blockId) ?? itemBase;
+      const base = texts.bases.get(blockId) ?? itemBase;
       if (!block || (block.text === text && base === text)) return;
       if (!leftThePage) {
-        const previous = savesRef.current.get(blockId);
-        void runStoreEditorCommand(pageId, () => ({
-          type: 'updateBlock',
-          blockId,
-          text,
-          baseText: previous ? previous.leaves : base,
-        }))
+        const previous = saveBefore(texts, blockId);
+        let made = updateOf(texts, blockId, typedOver(base, text));
+        const command = (): EditorCommand => {
+          made = updateOf(texts, blockId, typedOver(previous ? previous.leaves : base, text));
+          return commandOf(texts, made);
+        };
+        const landed = (answer: EditorStateResult) => noteLanded(texts, blockId, text, made, answer);
+        void runStoreEditorCommand(pageId, command, landed)
+          .then((res) => {
+            if (res?.draftKeptAs) sayDraftKeptBeside();
+          })
+          .catch((err: unknown) => sayTextNotSaved(err, text));
+        return;
+      }
+      if (holderOf(texts, blockId) !== blockId || texts.page.emptied.has(blockId)) {
+        if (text.trim() === '' && base.trim() === '') return;
+        // The steps of a block that was left joined this one to another: what was typed meanwhile
+        // goes there, and so does the caret.
+        let made = updateOf(texts, blockId, typedOver(base, text));
+        const command = (): EditorCommand => {
+          made = updateOf(texts, blockId, typedOver(base, text));
+          return commandOf(texts, made);
+        };
+        const landed = (answer: EditorStateResult) => {
+          noteLanded(texts, blockId, text, made, answer);
+          goOnIn({ ...made, blockId: holderOf(texts, blockId) });
+        };
+        void runEditorCommand(pageId, command, landed)
           .then((res) => {
             if (res?.draftKeptAs) sayDraftKeptBeside();
           })
@@ -1364,6 +1720,7 @@ export function BlockOutliner({
     },
     [
       blocks,
+      goOnIn,
       pageId,
       pushToast,
       runEditorCommand,
@@ -1372,6 +1729,8 @@ export function BlockOutliner({
       sayTextNotSaved,
       steps,
       t,
+      texts,
+      visit,
     ],
   );
 
@@ -1395,14 +1754,16 @@ export function BlockOutliner({
       onPageId: string,
       row: AppendRowText,
       keepOpen = false,
+      standsFor: SavedRow = appendRowBlockRef.current,
+      left?: StepContext,
     ): { written: Promise<unknown>; block: Promise<AppendRowBlock | null> } | null => {
-      const { saved, saving } = appendRowBlockRef.current;
+      const { saved, saving } = standsFor;
       const text = row.text.trim();
       // Answered once the note has it: the row's next text waits for this one, and Android may not
       // leave the app the time to read the lists beside the note first.
       const save = (command: EditorCommand) =>
         new Promise<EditorStateResult | null>((resolve, reject) => {
-          runEditorCommand(onPageId, command, resolve).then(resolve, reject);
+          runEditorCommand(onPageId, command, resolve, left).then(resolve, reject);
         });
       const change = async (command: EditorCommand) => {
         try {
@@ -1455,8 +1816,11 @@ export function BlockOutliner({
       const isInNote = saving === null && (saved ? holdsRow(saved, row) : !text);
       const written = isInNote ? null : write();
       const block = written?.catch(() => holder);
-      if (!keepOpen) standForNone();
-      else if (block) standForBlock(block, saved);
+      // (Unless the row has gone on without it.)
+      if (standsFor === appendRowBlockRef.current) {
+        if (!keepOpen) standForNone();
+        else if (block) standForBlock(block, saved);
+      }
       return written && block ? { written, block } : null;
     },
     [runEditorCommand, sayDraftKeptBeside, standForBlock, standForNone],
@@ -1569,7 +1933,8 @@ export function BlockOutliner({
         saving = paste.saving;
       } else {
         const pending = appendPendingRef.current;
-        if (!pending) return;
+        // (Saved with the keys that wait there, once they were pressed.)
+        if (!pending || steps.isHolding(APPEND_BLOCK_INPUT) || steps.hasLeftRow(pending.text)) return;
         if (!keepOpen) emptyRow();
         saving = saveRow(pending, keepOpen);
       }
@@ -1589,7 +1954,7 @@ export function BlockOutliner({
       // A page that only got a new name keeps the row, and what is typed into it.
       if (!wasRenamed(pageId, givenPageIdRef.current)) flushPendingAppend();
     };
-  }, [pageId, sayTextNotSaved, standForBlock]);
+  }, [pageId, sayTextNotSaved, standForBlock, steps]);
 
   // Jump-to-line handoff (search matches, Android reminder activation, backlinks)
   useEffect(() => {
@@ -1717,6 +2082,11 @@ export function BlockOutliner({
   const handleFocusRealBlock = useCallback(
     (blockId: string) => {
       steps.leaveOthers(blockId);
+      const text = texts.page.blocks.find((b) => b.id === blockId)?.text;
+      if (text !== undefined && steps.goesOnIn(pageId, blockId)) {
+        const { length } = text;
+        void steps.begin('back', { blockId, text, start: length, end: length, base: text }, null);
+      }
       setPendingDraft((prev) => (prev && prev.blockId !== blockId ? null : prev));
       clearSelection();
       if (appendActive) {
@@ -1727,7 +2097,9 @@ export function BlockOutliner({
         setAppendActive(false);
         setAppendDraft('');
         setAppendIsTask(false);
-        addRowText(commitAppendDraft(pendingText, pendingIndent, pendingTask), pendingText);
+        if (!steps.hasLeftRow(pendingText)) {
+          addRowText(commitAppendDraft(pendingText, pendingIndent, pendingTask), pendingText);
+        }
       }
       setFocusedBlockId(blockId);
     },
@@ -1740,6 +2112,8 @@ export function BlockOutliner({
       commitAppendDraft,
       addRowText,
       steps,
+      pageId,
+      texts,
     ],
   );
 
@@ -1765,16 +2139,25 @@ export function BlockOutliner({
 
   /** Carries out one step (`outlineSteps.ts`): the block's text is saved first, then its command. */
   const performStep = async (kind: StepKind, step: StepContext): Promise<boolean> => {
-    const begun = step.now();
-    const { blockId, text } = begun;
     if (kind === 'wait') {
-      while (answeredRef.current.has(pageId)) await answeredRef.current.get(pageId);
-      step.land(step.isAway() ? 'row' : 'stays');
+      // (Not what comes after it: that waits for this one when the row is left.)
+      await answeredRef.current.get(pageId);
+      step.land('stays');
       return true;
     }
-    // (The last answer to this run comes before the window shows it.)
-    const blocksNow = () => step.answered ?? shownRef.current.blocks;
-    const blocksBefore = blocksNow();
+    const begun = step.now();
+    const { blockId, text } = begun;
+    if (kind === 'back') {
+      // (What a refused save left on the screen is told, and is not in the note.)
+      const field = focusedBlockField();
+      const isShown = field?.getAttribute('data-block-input') === blockId && field.value === text;
+      step.land(isShown ? 'stays' : begun);
+      return true;
+    }
+    texts.landed.delete(blockId);
+    // The block that has the text once it is saved: an empty one that went away is made anew then.
+    let here = blockId;
+    const blocksBefore = texts.page.blocks;
     const row = blocksBefore.findIndex((b) => b.id === blockId);
     const block = blocksBefore[row];
     if (!block) return false;
@@ -1782,49 +2165,75 @@ export function BlockOutliner({
     const onPage = wasRenamed(pageId, page) ? page : pageId;
 
     /**
-     * Where the caret is when the block stays: it read `reads` once its text was saved, and `after`
-     * once the step was taken (a task that is done gets its date).
+     * Where the caret is when the block stays: it read what was typed as `reads` once that was saved,
+     * and reads `after` once the step was taken (a task that is done gets its date). The text saved
+     * is not always the one the step began with: a save may come while its command is on its way
+     * (Home, a suggestion taken), and the answer has that text.
      */
-    const inBlock = (reads: string, after = reads): AfterStep => {
-      if (reads === text && after === reads) return 'stays';
-      const saved = asNoteReads(text, step.now(), reads);
-      return { blockId, ...asNoteReads(reads, saved, after), base: after };
+    const inBlock = (after?: string): AfterStep => {
+      const { text: sent, reads } = texts.landed.get(blockId) ?? { text, reads: text };
+      const now = after ?? reads;
+      const isShown = !step.isAway() && !step.isFollowing;
+      if (reads === sent && now === reads && isShown) return 'stays';
+      return { blockId: here, ...asNoteReads(reads, asNoteReads(sent, step.now(), reads), now), base: now };
     };
     /** Saves the text the step began with: what the block reads, `null` when the step ends here. */
     const save = async (): Promise<string | null> => {
-      const saving = saveText(blockId, block.text, text, 'step', false, begun.base);
-      if (!saving) return text;
-      const saved = await saving;
+      if (step.isReleased) return text;
+      const [how, left] = step.isAway() ? (['left', step] as const) : (['step'] as const);
+      if (left) step.isSaving = false;
+      const base = left ? begun.base : (texts.bases.get(blockId) ?? begun.base);
+      const saving = saveText(blockId, block.text, text, how, false, base, left);
+      const saved = saving ? await saving : { kind: 'saved' as const, reads: text };
+      step.isSaved = true;
       if (saved.kind === 'locked') {
         step.land('gone');
         return null;
       }
-      step.answered = saved.blocks ?? step.answered;
       if (saved.kind === 'saved') return saved.reads;
       step.land({ ...step.now(), blockId: saved.blockId, base: text });
       return null;
     };
-    const send = (command: EditorCommand, after: (blocks: EditorBlock[]) => AfterStep) => {
+    /** `after`: the blocks of the answer, and those the command was sent for. */
+    const send = (
+      command: EditorCommand,
+      after: (blocks: EditorBlock[], before: EditorBlock[]) => AfterStep,
+    ) => {
       let isAnswered = false;
+      let before = texts.page.blocks;
+      const given = () => {
+        // (Others may have been carried out while this one waited for its turn.)
+        before = texts.page.blocks;
+        here = holderOf(texts, blockId);
+        return 'blockId' in command ? { ...command, blockId: here } : command;
+      };
       const land = (res: EditorStateResult | null) => {
         // (As the answer comes in, and again when the command is done.)
         if (isAnswered) return undefined;
         isAnswered = true;
         if (res?.locked) return step.land('gone');
-        step.answered = res?.blocks ?? step.answered;
-        return step.land(res ? after(res.blocks) : 'stays');
+        if (!res) return step.land('stays');
+        const next = after(texts.page.blocks, before);
+        if (step.isAway() && typeof next === 'object') noteJoined(texts, before, here, next.blockId);
+        return step.land(next);
       };
-      return runEditorCommand(onPage, command, land).then(land);
+      return runEditorCommand(onPage, given, land, step.isAway() ? step : undefined).then(land, (err: unknown) => {
+        // Refused, with the text saved: the block reads that, and the next one is made from it.
+        if (texts.landed.has(blockId)) step.land(inBlock());
+        // (An empty new block goes away when it is left, and nothing is asked of it any more.)
+        if (step.isReleased && !texts.page.blocks.some((b) => b.id === blockId)) return;
+        throw err;
+      });
     };
     /** Saves the text and sends a command that leaves the caret in the block. */
     const inPlace = async (command: EditorCommand) => {
       const reads = await save();
       if (reads === null) return true;
-      await send(command, (after) => inBlock(reads, after.find((b) => b.id === blockId)?.text));
+      await send(command, (after) => inBlock(after.find((b) => b.id === here)?.text));
       return true;
     };
     const spotIn = ({ id }: EditorBlock, at?: number): NextSpot => {
-      const base = blocksNow().find((b) => b.id === id)?.text ?? '';
+      const base = texts.page.blocks.find((b) => b.id === id)?.text ?? '';
       const start = at ?? base.length;
       return { blockId: id, text: base, start, end: start, base };
     };
@@ -1858,10 +2267,10 @@ export function BlockOutliner({
         if (reads === null) return true;
         // (Counted as the shell counts it: in the text the block reads, not in the one typed.)
         const offset = placeInReading(text, begun.start, reads);
-        const known = new Set([...blocksBefore, ...blocksNow()].map((b) => b.id));
-        await send({ type: 'splitBlock', blockId, offset }, (after) => {
+        await send({ type: 'splitBlock', blockId, offset }, (after, before) => {
+          const known = new Set(before.map((b) => b.id));
           const created = after.find((b) => !known.has(b.id));
-          if (!created) return inBlock(reads);
+          if (!created) return inBlock();
           if (!step.isAway()) {
             ephemeralEmptyBlockIdRef.current = created.text.trim() === '' ? created.id : null;
           }
@@ -1895,17 +2304,18 @@ export function BlockOutliner({
         }
         const reads = await save();
         if (reads === null) return true;
-        await send({ type: 'mergeWithPrevious', blockId }, (after) => {
-          const joined = after.find((b) => b.id === above.id);
-          if (!joined || after.some((b) => b.id === blockId)) {
+        await send({ type: 'mergeWithPrevious', blockId }, (after, before) => {
+          const above = before[before.findIndex((b) => b.id === here) - 1];
+          const joined = after.find((b) => b.id === above?.id);
+          if (!joined || after.some((b) => b.id === here)) {
             // Nothing is joined to a table or a block of code: the caret goes to its end, unless
             // more is typed where it is.
-            return !joined || step.now().text !== text ? inBlock(reads) : spotIn(joined);
+            return !joined || step.now().text !== text ? inBlock() : spotIn(joined);
           }
           const { text: base } = joined;
           const at = base.endsWith(reads)
             ? base.length - reads.length
-            : Math.min(above.text.length, base.length);
+            : Math.min(above!.text.length, base.length);
           const tail = asNoteReads(text, step.now(), base.slice(at));
           return {
             blockId: joined.id,
@@ -1922,11 +2332,11 @@ export function BlockOutliner({
       case 'undo':
       case 'redo': {
         if ((await save()) === null) return true;
-        const above = blocksNow().slice(0, row).reverse();
-        await send({ type: kind }, (after) => {
-          const here = after.find((b) => b.id === blockId);
-          if (here?.text === text) return { ...step.now(), base: text };
-          if (here) return spotIn(here);
+        await send({ type: kind }, (after, before) => {
+          const above = before.slice(0, Math.max(0, before.findIndex((b) => b.id === here))).reverse();
+          const same = after.find((b) => b.id === here);
+          if (same?.text === text) return { ...step.now(), base: text };
+          if (same) return spotIn(same);
           // The block is gone with what is undone (an Enter): the caret goes to the nearest one above
           // it, to the end of what that one had before.
           const left = new Map(after.map((b) => [b.id, b]));
@@ -1945,15 +2355,24 @@ export function BlockOutliner({
         let target = seenBeside(blocksBefore, by);
         if ((await save()) === null) return true;
         if (!target && kind === 'down') {
-          // (A block added below may be on its way to the note.)
-          await answeredRef.current.get(onPage);
-          target = seenBeside(shownRef.current.blocks, by);
+          // (A block added below may be on its way to the note. After a block that was left it is not.)
+          if (!step.isAway()) await answeredRef.current.get(onPage);
+          target = seenBeside(texts.page.blocks, by);
         }
         if (target) step.land(spotIn(target));
-        else if (kind === 'down') step.land('row');
+        else step.land(kind === 'down' ? 'row' : inBlock());
         return true;
       }
     }
+  };
+
+  /** The row for a new block, as it opens below the last block shown. */
+  const rowBelow = (blocks: EditorBlock[]): RowText | NextSpot => {
+    const last = getVisibleBlocks(blocks, zoomBlockId).at(-1)?.block;
+    if (last && last.text.trim() === '' && !last.isTask && last.indent <= minAppendIndent) {
+      return { blockId: last.id, text: last.text, start: 0, end: 0, base: last.text };
+    }
+    return { text: '', start: 0, end: 0, indent: minAppendIndent, isTask: false };
   };
 
   /** Gives the caret to `after`, with the text it has there. */
@@ -1963,12 +2382,15 @@ export function BlockOutliner({
       return;
     }
     const isDraft = after.text !== after.base;
+    // (A text still on its way for that block goes from the screen with this.)
+    const pending = saveBefore(texts, after.blockId);
+    if (pending && !after.text.includes(pending.text)) pending.isOrphaned = true;
     setPendingDraft(isDraft ? after : null);
-    setPendingCaret(isDraft ? null : { blockId: after.blockId, offset: after.start });
+    // (The end is that of what the block's editor holds: a text that was refused stays there.)
+    const offset = after.start === after.text.length ? Number.MAX_SAFE_INTEGER : after.start;
+    setPendingCaret(isDraft ? null : { blockId: after.blockId, offset });
     // The block the caret comes from shows what the note reads: its text was saved.
-    if (!isDraft || after.blockId !== from) {
-      setBlockSyncVersions((prev) => ({ ...prev, [from]: (prev[from] ?? 0) + 1 }));
-    }
+    if (!isDraft || after.blockId !== from) syncBlock(from);
     setFocusedBlockId(after.blockId);
   };
 
@@ -1976,11 +2398,86 @@ export function BlockOutliner({
     perform: performStep,
     show: showSpot,
     focusedField: focusedBlockField,
-    save: async (step, { blockId, text, base }) => {
-      const before = (step.answered ?? shownRef.current.blocks).find((b) => b.id === blockId)?.text;
-      await saveText(blockId, before, text, 'leaving', false, base);
+    pageId,
+    visit,
+    leftWith: ({ blockId, text, base }) => {
+      const last = saveBefore(texts, blockId);
+      const madeFrom = texts.bases.get(blockId) ?? base;
+      texts.bases.set(blockId, text);
+      return {
+        madeFrom: () => last?.leaves ?? madeFrom,
+        isSaving: last !== undefined && last.how !== 'step',
+      };
     },
-    addRow: (text) => addRowText(commitAppendDraft(text, minAppendIndent, false), text),
+    asRead: (spot) => {
+      const reads = texts.page.blocks.find((b) => b.id === spot.blockId)?.text;
+      const merged = reads === undefined ? null : mergedOver(spot.base, spot, reads);
+      return merged && reads !== undefined ? { ...spot, ...merged, base: reads } : spot;
+    },
+    baseOf: (blockId) => texts.bases.get(blockId),
+    followed: (spot) => {
+      const holder = holderOf(texts, spot.blockId);
+      const reads = texts.page.blocks.find((b) => b.id === holder)?.text;
+      if (holder !== spot.blockId && reads !== undefined) {
+        const { base = reads, ...made } = updateOf(texts, spot.blockId, spot);
+        if (made.blockId === holder || spot.text !== spot.base) return { ...made, base };
+        // (What a join takes along is the end of the text it comes to.)
+        const place = (at: number) => Math.max(0, reads.length - (spot.text.length - at));
+        const [start, end] = [place(spot.start), place(spot.end)];
+        return { blockId: holder, text: reads, start, end, base: reads };
+      }
+      if (texts.refused.get(spot.blockId) === spot.text) {
+        return { ...spot, base: texts.bases.get(spot.blockId) ?? reads ?? spot.base };
+      }
+      const isUntyped = spot.text === spot.base && !texts.saves.has(spot.blockId);
+      if (!isUntyped || reads === undefined || reads === spot.text) return spot;
+      return { ...spot, ...asNoteReads(spot.text, spot, reads), base: reads };
+    },
+    queued: (blockId) => {
+      const answered = answeredRef.current.get(pageId);
+      const save = texts.saves.get(blockId)?.done.then(() => undefined, () => undefined);
+      return answered || save ? Promise.all([answered, save]) : null;
+    },
+    isVimCommand: () => vimModeEnabled && !vimMode.toLowerCase().includes('insert'),
+    openRow: () => rowBelow(texts.page.blocks),
+    row: () => {
+      const text = appendDraftRef.current;
+      return {
+        text,
+        start: appendTextareaRef.current?.selectionStart ?? text.length,
+        end: appendTextareaRef.current?.selectionEnd ?? text.length,
+        indent: appendIndent,
+        isTask: appendIsTask,
+        standsFor: isAppendRowSaved() ? appendRowBlockRef.current : undefined,
+      };
+    },
+    lastSpot: () => {
+      const last = getVisibleBlocks(texts.page.blocks, zoomBlockId).at(-1);
+      if (!last) return null;
+      const { id, text } = last.block;
+      return { blockId: id, text, start: text.length, end: text.length, base: text };
+    },
+    indentRow: ({ indent }, by) => {
+      const last = getVisibleBlocks(texts.page.blocks, zoomBlockId).at(-1);
+      const max = Math.min(6, Math.max(minAppendIndent, (last?.block.indent ?? minAppendIndent - 1) + 1));
+      return Math.max(minAppendIndent, Math.min(max, indent + by));
+    },
+    save: async (step, { blockId, text, base }) => {
+      const before = texts.page.blocks.find((b) => b.id === blockId)?.text;
+      await saveText(blockId, before, text, 'left', false, base, step);
+    },
+    addRow: async (step, { text, indent, isTask, standsFor }) => {
+      const blocks = texts.page.blocks;
+      const last = getVisibleBlocks(blocks, zoomBlockId).at(-1)?.block.id ?? null;
+      const row = { text, indent, isTask, afterBlockId: zoomBlockId ? last : null };
+      const block = (standsFor as SavedRow | undefined) ?? { saved: null, saving: null };
+      const saving = writeAppendRow(pageId, row, false, block, step);
+      try {
+        await saving?.written;
+      } catch (err) {
+        sayTextNotSaved(err, text, true);
+      }
+    },
     report: reportCommandError,
     sayNotSaved: sayTextNotSaved,
   };
@@ -1993,17 +2490,17 @@ export function BlockOutliner({
     (kind: StepKind, blockId: string, text: string, at = 0): Promise<boolean> | null => {
       const focused = focusedBlockField();
       const field = focused?.getAttribute('data-block-input') === blockId ? focused : null;
-      const shown = shownRef.current.blocks.find((b) => b.id === blockId)?.text;
+      const shown = texts.page.blocks.find((b) => b.id === blockId)?.text;
       const spot = {
         blockId,
         text,
         start: field?.selectionStart ?? at,
         end: field?.selectionEnd ?? at,
-        base: draftBasesRef.current.get(blockId) ?? shown ?? text,
+        base: texts.bases.get(blockId) ?? shown ?? text,
       };
       return steps.begin(kind, spot, field);
     },
-    [focusedBlockField, steps],
+    [focusedBlockField, steps, texts],
   );
   const handleSplitBlock = useCallback(
     (blockId: string, offset: number, text: string) => takeStep('split', blockId, text, offset),
@@ -2105,12 +2602,17 @@ export function BlockOutliner({
       if (ephemeralEmptyBlockIdRef.current === blockId) {
         ephemeralEmptyBlockIdRef.current = null;
         const block = blocks.find((b) => b.id === blockId);
-        if (block && block.text.trim() === '' && !block.hasChildren && blocks.length > 1) {
+        // (With keys waiting it may get a text yet.)
+        const isDone = !steps.goesOnIn(pageId, blockId);
+        if (isDone && block?.text.trim() === '' && !block.hasChildren && blocks.length > 1) {
+          const above = blocks[blocks.indexOf(block) - 1];
+          const { indent, isTask = false } = block;
+          if (above) texts.page.emptied.set(blockId, { below: above.id, indent, isTask });
           runSafely(runEditorCommand(pageId, { type: 'deleteBlock', blockId }));
         }
       }
     },
-    [blocks, pageId, runEditorCommand, runSafely],
+    [blocks, pageId, runEditorCommand, runSafely, steps, texts],
   );
 
   const handleConsumePendingCaret = useCallback(() => {
@@ -2926,7 +3428,7 @@ export function BlockOutliner({
           break;
         }
         case 'insert-image': {
-          const currentText = liveDraftsRef.current.get(block.id) ?? block.text;
+          const currentText = texts.live.get(block.id) ?? block.text;
           const wasFocused = focusedBlockId === block.id;
           const activeEl =
             wasFocused &&
@@ -3013,6 +3515,7 @@ export function BlockOutliner({
       deleteSelectedBlocks,
       handleCommentSelection,
       applyWritingResult,
+      texts,
     ],
   );
 
@@ -3022,7 +3525,7 @@ export function BlockOutliner({
       if (!spellPopoverState) return;
       const block = blocks.find((b) => b.id === spellPopoverState.blockId);
       if (!block) return;
-      const liveText = liveDraftsRef.current.get(block.id) ?? block.text;
+      const liveText = texts.live.get(block.id) ?? block.text;
       const { from, to, word } = spellPopoverState.mark;
       // The text may have changed since the mark was made (a sync, another window): the
       // correction must not be written over other words.
@@ -3041,7 +3544,7 @@ export function BlockOutliner({
       setFocusedBlockId(block.id);
       setPendingCaret({ blockId: block.id, offset: from + replacement.length });
     },
-    [spellPopoverState, blocks, runEditorCommand, pageId, pushToast, t],
+    [spellPopoverState, blocks, runEditorCommand, pageId, pushToast, t, texts],
   );
 
   // ── Cross-block Vim handler ────────────────────────────────────────────────
@@ -3243,7 +3746,7 @@ export function BlockOutliner({
             type: 'updateBlock',
             blockId: target.id,
             text: kept,
-            baseText: (typed ? draftBasesRef.current.get(target.id) : undefined) ?? target.text,
+            baseText: (typed ? texts.bases.get(target.id) : undefined) ?? target.text,
           });
           if (!isCurrent()) return false;
           if (!saved?.draftKeptAs) {
@@ -3252,7 +3755,7 @@ export function BlockOutliner({
             continue;
           }
           sayDraftKeptBeside();
-          setBlockSyncVersions((prev) => ({ ...prev, [target.id]: (prev[target.id] ?? 0) + 1 }));
+          syncBlock(target.id);
           chooseVimBlock(saved.draftKeptAs, kept.length);
           return false;
         }
@@ -3376,6 +3879,8 @@ export function BlockOutliner({
       chooseVimBlock,
       forgetVimCommand,
       zoomBlockId,
+      texts,
+      syncBlock,
     ],
   );
   const runVimKeyRef = useRef(runVimKey);
@@ -3778,7 +4283,7 @@ export function BlockOutliner({
     if (isHeld || (isAboutTheLast && answeredRef.current.has(pageId))) {
       const key = splitKeyOf(event);
       if (!isHeld) {
-        const spot = { text: value, start: selectionStart, end: selectionEnd, base: value };
+        const spot = { text: value, start: selectionStart, end: selectionEnd, base: '' };
         const row = { blockId: APPEND_BLOCK_INPUT, ...spot };
         void steps.begin('wait', row, event.currentTarget, key);
       }
@@ -4042,8 +4547,14 @@ export function BlockOutliner({
       return;
     }
     if (heldBlockRef.current === APPEND_BLOCK_INPUT) return;
-    // (The keys that waited there are a block of their own.)
-    steps.leave(APPEND_BLOCK_INPUT);
+    if (steps.leave(APPEND_BLOCK_INPUT)) {
+      // (With the keys that wait there: it is saved with them.)
+      setAppendActive(false);
+      setAppendDraft('');
+      setAppendIsTask(false);
+      setAppendCaret(0);
+      return;
+    }
     if (skipAppendBlurCommitRef.current) {
       skipAppendBlurCommitRef.current = false;
       return;
@@ -4307,7 +4818,7 @@ export function BlockOutliner({
     if (focusedBlockId) {
       const currentBlock = shownRef.current.blocks.find((b) => b.id === focusedBlockId);
       if (currentBlock) {
-        const draft = liveDraftsRef.current.get(focusedBlockId) ?? currentBlock.text;
+        const draft = texts.live.get(focusedBlockId) ?? currentBlock.text;
         const activeEl =
           document.activeElement instanceof HTMLTextAreaElement &&
           document.activeElement.getAttribute('data-block-input') === focusedBlockId
@@ -4397,10 +4908,7 @@ export function BlockOutliner({
           text: nextText,
         });
         if (!isMountedRef.current) return;
-        setBlockSyncVersions((prev) => ({
-          ...prev,
-          [target.blockId]: (prev[target.blockId] ?? 0) + 1,
-        }));
+        syncBlock(target.blockId);
         if (target.wasFocused) {
           setFocusedBlockId(target.blockId);
           setPendingCaret({ blockId: target.blockId, offset: nextCaret });
@@ -4776,7 +5284,7 @@ export function BlockOutliner({
       const foundBlock = shownRef.current.blocks.find((b) => b.id === dropBlockId);
       if (foundBlock) {
         const wasFocused = focusedBlockId === dropBlockId;
-        const draft = liveDraftsRef.current.get(dropBlockId) ?? foundBlock.text;
+        const draft = texts.live.get(dropBlockId) ?? foundBlock.text;
         const activeEl =
           wasFocused &&
           document.activeElement instanceof HTMLTextAreaElement &&
@@ -4956,7 +5464,7 @@ export function BlockOutliner({
 
           return (
             <BlockItem
-              key={block.id}
+              key={`${visit}:${block.id}`}
               block={block}
               displayIndent={displayIndent}
               documentMode={documentMode}
@@ -4976,6 +5484,7 @@ export function BlockOutliner({
               onCommitText={handleCommitText}
               onDraftBase={handleDraftBase}
               onDraftOrphaned={handleDraftOrphaned}
+              isSaving={isSaving}
               onSplitBlock={handleSplitBlock}
               onMergePrevious={handleMergePrevious}
               onIndentBlock={handleIndentBlock}
@@ -5076,7 +5585,7 @@ export function BlockOutliner({
               inlineCalcs={inlineCalcs}
               onOpenPage={onOpenPage ?? ((id) => runSafely(openPage(id)))}
               onOpenImage={onOpenImage}
-              draftSyncVersion={draftSyncVersion + (blockSyncVersions[block.id] ?? 0)}
+              draftSyncVersion={draftSyncVersion + (blockSyncVersions[`${visit}:${block.id}`] ?? 0)}
               canNavigateUp={visIdx > 0}
               onEscapeBlock={handleEscapeBlock}
               onLiveDraftChange={handleLiveDraftChange}

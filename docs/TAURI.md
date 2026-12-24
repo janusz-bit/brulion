@@ -456,8 +456,13 @@ to take typed text away without a word, and no longer do:
   to the block above, with the caret where it was in it. After any other step, and after a second
   one pressed during the first, the keys wait in their order and are pressed again in the field the
   caret is in then. When the block is left meanwhile (another block, another view, the lock), the
-  rest is carried out and saved without taking the keyboard back; a step that is refused is said,
-  and the keys after it go into the block as it is.
+  rest is carried out and saved without taking the keyboard back, in the "add a block" row as in a
+  block; a step that is refused is said, and the keys after it go into the block as it is. Those
+  steps go to the shell before anything asked for later. The keys pressed in that very block again
+  wait for their end, and a text typed into another block they change by then (one they join) is
+  saved with that change in it, not beside it. A note opened again holds nothing of what another
+  one, or its earlier visit, had on its way: the texts are kept per visit of a page
+  (`BlockTexts`), whatever the blocks' ids are.
 * **Android making the window anew** (the navigation mode, a new system palette) with the caret still
   in the block: the plugin has the old page send it (docs/ANDROID.md "A window made anew").
 * **Android ending an app left with Home**, or for another app, with the caret still in the field
@@ -467,6 +472,13 @@ The commands of a page go to the shell one at a time, each once the one before i
 (`runStoreEditorCommand` in `BlockOutliner`). So a block's next text is made from what the last save
 left: the text when it landed, what that was made from when it was refused. It is never compared
 with a text the note did not have, which would put it into a new block.
+
+Such a command may change a block that is typed into again by then: the steps a block was left with,
+or a save made as the page was left, with the page opened again since. What the commands of the
+outliner did to each block is kept until the last of them is answered (`PageNow`), and a text typed
+over an older one is sent with both changes in it (`mergedOver`), into the block that has the text
+now. Only a change by another program is kept beside. An empty block that Enter made goes away when
+it is left; what is typed into it as it goes makes it anew.
 
 A place in a text (`splitBlock`'s `offset`, the caret) is counted in what the block reads, without a
 task's mark and the blanks a list item's lines lose. The window saves the text first and carries the
