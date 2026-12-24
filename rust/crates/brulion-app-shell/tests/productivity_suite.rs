@@ -2294,12 +2294,12 @@ fn habit_tagged_and_linked_names_match_journal_checks() {
     let med = summary
         .habits
         .iter()
-        .find(|h| h.name == "Medytacja #rano")
+        .find(|h| h.name == "Medytacja")
         .unwrap();
     let yoga = summary
         .habits
         .iter()
-        .find(|h| h.name == "[[Nawyki/Joga|Joga]]")
+        .find(|h| h.name == "Joga")
         .unwrap();
 
     // Ticking a tagged/linked habit must write to the journal AND immediately read back as done

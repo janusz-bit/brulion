@@ -103,6 +103,18 @@ fn defines_habit(props: Option<&Map<String, Value>>) -> bool {
     })
 }
 
+/// The page at `path`, and no other of its title. A link with the path finds it, except for one a
+/// `#` or the like cuts short: that one is asked for by its title.
+fn page_at(path: &str) -> ApiResult<Option<Value>> {
+    let is_it = |page: &Value| page.get("path").and_then(Value::as_str) == Some(path);
+    if let Some(page) = brulion::page(path)?.filter(is_it) {
+        return Ok(Some(page));
+    }
+    let file = path.rsplit('/').next().unwrap_or(path);
+    let title = file.rsplit_once('.').map_or(file, |(title, _)| title);
+    Ok(brulion::page(title)?.filter(is_it))
+}
+
 fn prop_str<'a>(props: Option<&'a Map<String, Value>>, key: &str) -> Option<&'a str> {
     props.and_then(|p| p.get(key)).and_then(Value::as_str)
 }
@@ -221,16 +233,11 @@ fn check_of(lower: &mut LowerCache, block: &Value) -> ApiResult<Option<Check>> {
 
 pub fn scan_notebook(lower: &mut LowerCache, revision: i64) -> ApiResult<NotebookCache> {
     let mut habits: Vec<Habit> = Vec::new();
-    for title in brulion::pages(Some(json!({ "prop": DEFINING_PROPS })))? {
-        if let Some(page) = brulion::page(&title)? {
+    for path in brulion::pages(Some(json!({ "prop": DEFINING_PROPS, "paths": true })))? {
+        if let Some(page) = page_at(&path)? {
             let name = simplify(page.get("name").and_then(Value::as_str).unwrap_or(""));
             let props = page.get("props").and_then(Value::as_object);
             if !name.is_empty() && defines_habit(props) {
-                let path = page
-                    .get("path")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string();
                 let h = make_habit(lower, name, props, path.clone(), 0, path, true)?;
                 if !h.key.is_empty() {
                     habits.push(h);
