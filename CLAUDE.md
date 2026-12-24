@@ -87,6 +87,7 @@ work it covers:
 * When doing a desktop QA pass, load `desktop-qa`.
 * When doing a mobile QA pass, load `mobile-qa`.
 * When adding or changing user-visible text, load `ui-copy` (`docs/UI-COPY.md`).
+* When asked to run as one of several independent peer agents on `TODO.md`, load `todo-worker`.
 
 ## Repository layout
 

@@ -158,6 +158,11 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str], list[str]]:
             val = " ".join(parts)
             if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
                 val = val[1:-1]
+            elif re.search(r"(?:^|\s)#", val):
+                errors.append(
+                    f"frontmatter '{key}': YAML reads an unquoted ' #' as a comment and cuts the "
+                    "value off there; quote the value"
+                )
 
         data[key] = val
 
@@ -946,6 +951,28 @@ def run_self_tests() -> None:
 
         p_nowhen = write_skill("no-when", "---\nname: no-when\ndescription: Does things nicely.\n---\n")
         expect("self-test: description without when-clause fails", bool(check_skill_file(p_nowhen)))
+
+        hash_desc = "Use when zażółć ## Backlog is empty."
+        p_hash = write_skill("hash-cut", f"---\nname: hash-cut\ndescription: {hash_desc}\n---\n")
+        expect("self-test: unquoted ' #' in a description fails", bool(check_skill_file(p_hash)))
+        p_hash_next = write_skill(
+            "hash-next-line",
+            "---\nname: hash-next-line\ndescription: Use when the list\n  # Backlog is empty.\n---\n",
+        )
+        expect(
+            "self-test: unquoted ' #' on a continuation line fails",
+            bool(check_skill_file(p_hash_next)),
+        )
+        p_hash_quoted = write_skill(
+            "hash-quoted", f'---\nname: hash-quoted\ndescription: "{hash_desc}"\n---\n'
+        )
+        p_hash_inside = write_skill(
+            "hash-inside", "---\nname: hash-inside\ndescription: Use when C#, a#b or PR#12.\n---\n"
+        )
+        expect(
+            "self-test: quoted ' #' and a '#' inside a word pass",
+            not check_skill_file(p_hash_quoted) and not check_skill_file(p_hash_inside),
+        )
 
         p_empty = write_skill("empty-skill", "")
         expect("self-test: empty skill file fails", bool(check_skill_file(p_empty)))
