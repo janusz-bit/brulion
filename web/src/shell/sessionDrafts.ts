@@ -467,11 +467,11 @@ export function takeOutgoing(line: OutgoingLine): void {
 }
 
 /**
- * Takes all the messages out of the line, for them to go back into the field. The line stays: one
- * sent from now on goes into it, to be delivered, and a deletion of its thread still marks it.
+ * Takes the first `count` messages out of the line, for them to go back into the field. The line
+ * stays: one sent since is still to be delivered, and a deletion of its thread still marks it.
  */
-export function withdrawOutgoing(line: OutgoingLine): OutgoingMessage[] {
-  const messages = line.messages.splice(0);
+export function withdrawOutgoing(line: OutgoingLine, count: number): OutgoingMessage[] {
+  const messages = line.messages.splice(0, count);
   line.isFirstTaken = false;
   outgoingChanged(line);
   return messages;

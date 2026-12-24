@@ -99,9 +99,9 @@ function canvas(path: string) {
 }
 
 /** A quit that was asked for is still waiting for an answer: it has neither left nor asked. */
-async function expectStillWaiting(left: boolean | undefined) {
+async function expectStillWaiting(left: () => boolean | undefined) {
   await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
-  expect(left).toBeUndefined();
+  expect(left()).toBeUndefined();
   expect(useUnsavedSources.getState().asked).toBeNull();
 }
 
@@ -223,7 +223,7 @@ describe('a quit while another computer is taking a message', () => {
     const send = await next('acp_remote_thread_send');
     let left: boolean | undefined;
     act(() => void leaveWindow().then((leave) => (left = leave)));
-    await expectStillWaiting(left);
+    await expectStillWaiting(() => left);
     await act(async () => send.resolve({ ok: true, path: THREAD_A }));
     await waitFor(() => expect(left).toBe(true));
   });
@@ -243,7 +243,7 @@ describe('a quit while another computer is taking a message', () => {
     const start = await next('acp_remote_thread_start');
     let left: boolean | undefined;
     act(() => void leaveWindow().then((leave) => (left = leave)));
-    await expectStillWaiting(left);
+    await expectStillWaiting(() => left);
     await act(async () => start.resolve({ ok: true, path: THREAD_A }));
     await waitFor(() => expect(left).toBe(true));
   });

@@ -1949,10 +1949,12 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     // Those that did not go come back into the composer, before what was typed since; not into
     // that of a thread deleted meanwhile.
     const putBack = async () => {
-      // (Out of the line before anything is waited for: what is sent meanwhile is not among them.)
-      const back = withdrawOutgoing(line).map((message) => message.text);
-      if (threadId && (await isThreadGone(notebook, threadId))) return;
-      if (line.isDropped) return;
+      // (In the line until the threads are read, for a quit to ask about them. What is sent
+      // meanwhile stands behind them and is not among them.)
+      const failed = line.messages.length;
+      const isGone = threadId !== undefined && (await isThreadGone(notebook, threadId));
+      const back = withdrawOutgoing(line, failed).map((message) => message.text);
+      if (isGone || line.isDropped) return;
       updatePromptDraft(composerPlace, (now) => ({
         text: [...back, now.text].filter((text) => text.trim()).join('\n\n'),
         // (The thread may have been renamed since the message was written.)

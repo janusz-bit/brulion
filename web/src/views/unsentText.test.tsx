@@ -164,9 +164,9 @@ afterEach(async () => {
 });
 
 /** A quit that was asked for is still waiting for an answer: it has neither left nor asked. */
-async function expectStillWaiting(left: boolean | undefined) {
+async function expectStillWaiting(left: () => boolean | undefined) {
   await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
-  expect(left).toBeUndefined();
+  expect(left()).toBeUndefined();
   expect(useUnsavedSources.getState().asked).toBeNull();
 }
 
@@ -402,7 +402,7 @@ describe('a message on its way to the agent', () => {
     await waitFor(() => expect(held).toHaveLength(1));
     let left: boolean | undefined;
     act(() => void leaveWindow().then((leave) => (left = leave)));
-    await expectStillWaiting(left);
+    await expectStillWaiting(() => left);
     await act(async () => held[0]!.accept());
     await waitFor(() => expect(left).toBe(true));
   });
@@ -528,6 +528,14 @@ describe('a message sent while the one before it fails', () => {
     expect(field()).toHaveValue(FIRST);
     await act(async () => held[1]!.accept());
     expect(field()).toHaveValue(FIRST);
+  });
+
+  it('leaves the failed one to a quit’s question until it is back', async () => {
+    const { answer } = await refuseWhileTheListIsRead();
+    expect(unsavedDrafts()).toMatchObject([{ kind: 'prompt', name: 'Ogród' }]);
+    await answer();
+    expect(field()).toHaveValue(FIRST);
+    expect(unsavedDrafts()).toHaveLength(1);
   });
 
   it('brings nothing back when the thread is deleted while the list is read', async () => {
@@ -737,7 +745,7 @@ describe('a new task being typed', () => {
     submit();
     let left: boolean | undefined;
     act(() => void leaveWindow().then((leave) => (left = leave)));
-    await expectStillWaiting(left);
+    await expectStillWaiting(() => left);
     await act(async () => held[0]!());
     await waitFor(() => expect(left).toBe(true));
   });
