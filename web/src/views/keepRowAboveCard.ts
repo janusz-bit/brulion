@@ -1,7 +1,18 @@
 /** The gap kept between a selected row and the detail card docked below it. */
 const GAP = 8;
 
-/** The nearest ancestor that scrolls vertically. */
+/** The nearest ancestor whose vertical overflow scrolls (even when its content fits). */
+export function scrollPane(el: Element): HTMLElement | null {
+  for (let node = el.parentElement; node; node = node.parentElement) {
+    const { overflowY } = window.getComputedStyle(node);
+    if (overflowY === 'auto' || overflowY === 'scroll') {
+      return node;
+    }
+  }
+  return null;
+}
+
+/** The nearest ancestor that scrolls vertically and currently has room to scroll. */
 function scrollParent(el: Element): HTMLElement | null {
   for (let node = el.parentElement; node; node = node.parentElement) {
     const { overflowY } = window.getComputedStyle(node);
@@ -15,9 +26,9 @@ function scrollParent(el: Element): HTMLElement | null {
 /**
  * The Tasks view's detail card docks to the bottom of the window when the centre column is too
  * narrow for it to stand beside the list (views-polish.css, `@container tasks-workspace`). It lies
- * over the lower part of the list, so a row picked there would be hidden by the card it opened:
- * the list scrolls by as little as it takes to bring the row above the card (never past the row's
- * own top). Returns the distance scrolled for a docked card.
+ * over the lower part of the list, so a row picked under or wholly below it would stay hidden by
+ * the card it opened: the list scrolls by as little as it takes to bring the row above the card
+ * (never past the row's own top). Returns the distance scrolled for a docked card.
  *
  * The docked card cannot rise above the list's own top. Where the list starts low (the filters are
  * open above it), the card would run past the window's lower edge: the list is scrolled first by what
@@ -48,9 +59,10 @@ export function keepRowAboveCard(row: Element, card: Element): number {
   // The room the card keeps under itself: the gap, and on a phone the pill.
   const below = Number.parseFloat(cardStyle.bottom) || 0;
   scrollBy(card.getBoundingClientRect().bottom + below - viewport.bottom);
-  // Only a row that the card covers (its bottom below the card's top) moves.
+  // Any picked row whose bottom falls past the card's top (overlapping it or wholly below it,
+  // e.g. behind the pill or jumped to via a dependency chip) moves up above the card.
   const rowBox = row.getBoundingClientRect();
   const cardBox = card.getBoundingClientRect();
-  if (rowBox.top < cardBox.bottom) scrollBy(rowBox.bottom + GAP - cardBox.top);
+  scrollBy(rowBox.bottom + GAP - cardBox.top);
   return parent.scrollTop - before;
 }

@@ -62,7 +62,7 @@ import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import { markdownToPreviewText } from '@/shell/plainText';
 import { useAppStore } from '@/store/appStore';
-import { keepRowAboveCard } from './keepRowAboveCard';
+import { keepRowAboveCard, scrollPane } from './keepRowAboveCard';
 import { TaskDependencyChips } from './TaskDependencyChips';
 import { TasksQueryDialog } from './TasksQueryDialog';
 import { TasksTimeDialog } from './TasksTimeDialog';
@@ -358,21 +358,7 @@ export function TasksView() {
     [allDisplayedTasks, openPage],
   );
 
-  // The card docked at the bottom of a narrow column lies over the lower rows: a row picked there is
-  // scrolled up just above it, so the click shows the task and the row stays in view. A card beside
-  // the list is brought into view in a window too low for it.
   const selectedPresent = selectedTask !== null;
-  useLayoutEffect(() => {
-    if (!selectedTaskId || !selectedPresent) return;
-    const workspace = workspaceRef.current;
-    const card = workspace?.querySelector('[data-testid="task-detail-card"]');
-    if (!workspace || !card) return;
-    const rowId = `task-row-${selectedTaskId}`;
-    const row = Array.from(workspace.querySelectorAll('[data-testid^="task-row-"]')).find(
-      (el) => el.getAttribute('data-testid') === rowId,
-    );
-    if (row) keepRowAboveCard(row, card);
-  }, [selectedTaskId, selectedPresent]);
 
   // The card scrolls inside itself: a date popover opened in it is brought into view.
   useLayoutEffect(() => {
@@ -496,6 +482,66 @@ export function TasksView() {
     t,
     applyFilterPatch,
   ]);
+
+  const selectedTaskIdRef = useRef<string | null>(null);
+  selectedTaskIdRef.current = selectedPresent ? selectedTaskId : null;
+
+  const keepSelectedCardInView = useCallback((taskId: string | null) => {
+    if (!taskId) return;
+    const workspace = workspaceRef.current;
+    const card = workspace?.querySelector('[data-testid="task-detail-card"]');
+    if (!workspace || !card) return;
+    const rowId = `task-row-${taskId}`;
+    const row = Array.from(workspace.querySelectorAll('[data-testid^="task-row-"]')).find(
+      (el) => el.getAttribute('data-testid') === rowId,
+    );
+    if (row) keepRowAboveCard(row, card);
+  }, []);
+
+  // Measure the enclosing scroll pane so `.task-detail-card` caps its height to a top-and-bottom
+  // split pane instead of the full window, without putting `container-type: size` on `.shell-sheet`.
+  useLayoutEffect(() => {
+    const workspace = workspaceRef.current;
+    if (!workspace) return;
+    const pane = scrollPane(workspace);
+    if (!pane) {
+      workspace.style.removeProperty('--tasks-pane-height');
+      return;
+    }
+    let lastWidth = pane.clientWidth;
+    let lastHeight = pane.clientHeight;
+    const syncPaneHeight = () => {
+      const height = pane.clientHeight;
+      if (height > 0) {
+        workspace.style.setProperty('--tasks-pane-height', `${height}px`);
+      } else {
+        workspace.style.removeProperty('--tasks-pane-height');
+      }
+    };
+    syncPaneHeight();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      const nextWidth = pane.clientWidth;
+      const nextHeight = pane.clientHeight;
+      syncPaneHeight();
+      if (nextWidth !== lastWidth || nextHeight !== lastHeight) {
+        lastWidth = nextWidth;
+        lastHeight = nextHeight;
+        keepSelectedCardInView(selectedTaskIdRef.current);
+      }
+    });
+    observer.observe(pane);
+    return () => observer.disconnect();
+  }, [keepSelectedCardInView]);
+
+  // The card docked at the bottom of a narrow column lies over the lower rows: a row picked there
+  // or wholly below it is scrolled up just above it, and opening filters or bars above the list
+  // scrolls the list so the open card stays inside the pane.
+  const aboveWorkspaceLayoutKey = `${filterPanelOpen ? 1 : 0}:${activeFilterPills.length}:${savedQueries.length}:${reminderPickerOpen ? 1 : 0}`;
+  useLayoutEffect(() => {
+    if (!selectedTaskId || !selectedPresent || !aboveWorkspaceLayoutKey) return;
+    keepSelectedCardInView(selectedTaskId);
+  }, [selectedTaskId, selectedPresent, aboveWorkspaceLayoutKey, keepSelectedCardInView]);
 
   const handleResetFilters = useCallback(() => {
     setSearchInput('');

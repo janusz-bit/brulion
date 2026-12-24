@@ -40,8 +40,11 @@ describe('the Tasks list and its detail card share the centre column, not the wi
     const card = /\.task-detail-card\s*\{([^}]*)\}/.exec(query!)?.[1] ?? '';
     expect(card).toMatch(/position:\s*sticky;/);
     expect(card).toMatch(/bottom:\s*calc\(\s*var\(--mobile-pill-clearance, 0px\)/);
-    // Less than the window's share (it scrolls inside itself: the card's own rule below).
-    expect(card).toMatch(/max-height:\s*min\(calc\(\(100vh - var\(--brulion-ime-bottom, 0px\)\) \* 0\.46\), 26rem\);/);
+    // Less than both the window's share and the pane's share (a top-and-bottom split pane is
+    // shorter than the window); it scrolls inside itself.
+    expect(card).toMatch(
+      /max-height:\s*min\(\s*calc\(\(100vh - var\(--brulion-ime-bottom, 0px\)\) \* 0\.46\),\s*calc\(\(var\(--tasks-pane-height, 100vh\) - var\(--task-card-below\)\) \* 0\.46\),\s*26rem\s*\);/,
+    );
   });
 
   it('keeps the docked card clear of the system’s bar and, with the keyboard open, drops the pill’s room', () => {
@@ -56,12 +59,12 @@ describe('the Tasks list and its detail card share the centre column, not the wi
     );
   });
 
-  it('gives the card beside the list a height of its own and a scroll, for every low window', () => {
+  it('gives the card beside the list a height of its own and a scroll, for every low window and split pane', () => {
     const card = /\n\.task-detail-card\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
     expect(card).toMatch(/position:\s*sticky;/);
     expect(card).toMatch(/--task-card-below:\s*calc\(\s*var\(--mobile-pill-clearance, 0px\)/);
     expect(card).toMatch(
-      /max-height:\s*calc\(\s*100vh[^;]*-\s+var\(--task-card-below\) - var\(--brulion-ime-bottom, 0px\) - var\(--task-card-bars\)/,
+      /max-height:\s*min\(\s*calc\(\s*100vh[^;]*-\s+var\(--task-card-below\) - var\(--brulion-ime-bottom, 0px\) - var\(--task-card-bars\)\s*\),\s*calc\(var\(--tasks-pane-height, 100vh\) - var\(--task-card-below\) - var\(--brulion-space-8\)\)\s*\);/,
     );
     expect(card).toMatch(/overflow-y:\s*auto;/);
   });
