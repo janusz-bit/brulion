@@ -814,6 +814,11 @@ fn only_the_definition_itself_changes_when_a_habit_is_added_again() {
             "- Bieg\n  habit:: wtorek i czwartek\n",
             "- Bieg\n  habit:: wtorek i czwartek\n",
         ),
+        // Of two in one block the last counts, as for the command line.
+        (
+            "- Bieg\n  habit:: codziennie\n  habit:: pn\n",
+            "- Bieg\n  habit:: codziennie\n  habit:: wt, czw\n",
+        ),
     ] {
         let (_, fs, _) = added_again_over(before);
         assert_eq!(note(&fs, "Nawyki.md"), after);
@@ -854,8 +859,8 @@ fn a_definition_in_a_comment_is_neither_changed_nor_followed() {
     }
 }
 
-/// The view shows a habit for each of these, as it always has, but the command line finds none, or
-/// another one, and the text is the person's.
+/// The view shows a habit for each of these, as it always has, but the text is the person's: the
+/// command line finds none in it or another one, or a line that would change has a comment.
 const NO_DEFINITIONS: &[&str] = &[
     "| Nawyk | Zapis | Uwagi |\n| --- | --- | --- |\n| Łyżwy | habit:: codziennie | ważne |\n",
     "- Łyżwy habit:: codziennie to tylko przykład zapisu, a dalej ważny tekst.\n",
@@ -871,10 +876,9 @@ const NO_DEFINITIONS: &[&str] = &[
     "- ```md\r\n  - Łyżwy\r\n    habit:: codziennie\r\n    start:: 2026-10-01\r\n  ```\r\n",
     "> ```md\n> - Łyżwy\n>   habit:: codziennie\n>   start:: 2026-10-01\n> ```\n",
     "$$\n- Łyżwy\n  habit:: codziennie\n  start:: 2026-10-01\n$$\n",
-    // A heading has no properties; the habit of the next one is "Zimą", of the last one "pn".
+    // A heading has no properties, and the habit of the last one is "Zimą".
     "## Łyżwy\nhabit:: codziennie\n",
     "- Zimą\n  Łyżwy\n  habit:: codziennie\n",
-    "- Łyżwy\n  habit:: codziennie\n  habit:: pn\n",
 ];
 
 #[test]

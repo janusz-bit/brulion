@@ -1365,8 +1365,8 @@ still stands in a note, the Habits view changes that one instead of adding a sec
 `habit::` / `nawyk::` becomes the schedule chosen, and the block's own `start::` / `od::` line goes
 (a block id at its end moves to the block's last line). Every other byte stays. Text that only looks
 like a definition is never changed: a cell of a table, a sentence with `habit::` in it, code, a
-formula, `habit::` right below a heading, or a line that has a comment or stands in one. The view shows such
-text as a habit where nothing else defines the name; a real definition goes before it.
+formula, `habit::` right below a heading, or a line that has a comment or stands in one. The view
+shows such text as a habit where nothing else defines the name; a real definition goes before it.
 
 ```markdown
 - Medytacja
@@ -1414,12 +1414,12 @@ text as a habit where nothing else defines the name; a real definition goes befo
   where that is not done (the note could not be written, had just been changed or is not UTF-8, the
   text only looks like a definition, or the notes were not to be written, also while that note is not
   here yet), it follows no note and keeps the schedule and start it has. So does a habit that was
-  added again in 0.54.0 or older, and a new one with the old name of a renamed habit: that one keeps the definition, and no
-  second one is written. Of two habits of one name the first follows the definition; when it is
-  deleted, the other one takes its place only if it has the same schedule and start. In short: adding, renaming or deleting a habit
-  never changes the schedule or `start::` another one counts by. Days that only
-  `.brulion/habits.json` has go with a deleted habit; days checked in the notes come back with a
-  habit of that name.
+  added again in 0.54.0 or older, and a new one with the old name of a renamed habit: that one keeps
+  the definition, and no second one is written. Of two habits of one name the first follows the
+  definition; when it is deleted, the other one takes its place only if it has the same schedule and
+  start. In short: adding, renaming or deleting a habit never changes the schedule or `start::`
+  another one counts by. Days that only `.brulion/habits.json` has go with a deleted habit; days
+  checked in the notes come back with a habit of that name.
 
 **Check** — in a daily note, a task tagged `#nawyk` or `#habit` (the block's own tags) whose name
 (the same rule as above) is the habit's; a Logseq keyword task counts too:
