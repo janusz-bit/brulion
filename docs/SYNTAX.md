@@ -1413,9 +1413,9 @@ still stands in a note, the Habits view changes that one instead of adding a sec
   the schedule and start it has. So does a habit that was added again in 0.54.0 or older. Of two
   habits of one name the first follows the definition; when it is deleted, the other one takes its
   place only if it has the same schedule and start. In short: adding, renaming or deleting a habit
-  never changes the schedule or start of another one, except that open checks with the tags of a new
-  habit (`Leki #rano`, below) are that one's from then on. Days that only `.brulion/habits.json` has go
-  with a deleted habit; days checked in the notes come back with a habit of that name.
+  never changes the schedule or `start::` another one counts by. Days that only
+  `.brulion/habits.json` has go with a deleted habit; days checked in the notes come back with a
+  habit of that name.
 
 **Check** — in a daily note, a task tagged `#nawyk` or `#habit` (the block's own tags) whose name
 (the same rule as above) is the habit's; a Logseq keyword task counts too:

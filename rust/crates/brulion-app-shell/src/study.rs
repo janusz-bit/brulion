@@ -8334,6 +8334,7 @@ mod habit_schedule_tests {
             completed_dates: completed,
             skipped_dates: BTreeSet::new(),
             open_dates: BTreeSet::new(),
+            cleared_dates: BTreeSet::new(),
             journal_dates: BTreeSet::new(),
             values_by_date: BTreeMap::new(),
         };
@@ -8377,6 +8378,7 @@ mod habit_schedule_tests {
             completed_dates: BTreeSet::from(["2026-01-31".to_string(), "2026-02-28".to_string()]),
             skipped_dates: BTreeSet::new(),
             open_dates: BTreeSet::new(),
+            cleared_dates: BTreeSet::new(),
             journal_dates: BTreeSet::new(),
             values_by_date: BTreeMap::new(),
         };
@@ -8453,6 +8455,7 @@ mod habit_schedule_tests {
             completed_dates: done.iter().map(|s| (*s).to_string()).collect(),
             skipped_dates: skipped.iter().map(|s| (*s).to_string()).collect(),
             open_dates: BTreeSet::new(),
+            cleared_dates: BTreeSet::new(),
             journal_dates: BTreeSet::new(),
             values_by_date: BTreeMap::new(),
         };
@@ -8600,6 +8603,7 @@ mod habit_schedule_tests {
             completed_dates: done.iter().map(|s| (*s).to_string()).collect(),
             skipped_dates: skipped.iter().map(|s| (*s).to_string()).collect(),
             open_dates: BTreeSet::new(),
+            cleared_dates: BTreeSet::new(),
             journal_dates: BTreeSet::new(),
             values_by_date: BTreeMap::new(),
         };
@@ -8821,6 +8825,7 @@ mod habit_schedule_tests {
                     completed_dates: BTreeSet::from(["2026-12-01".to_string()]),
                     skipped_dates: BTreeSet::new(),
                     open_dates: BTreeSet::new(),
+                    cleared_dates: BTreeSet::new(),
                     journal_dates: BTreeSet::new(),
                     values_by_date: BTreeMap::new(),
                 })
