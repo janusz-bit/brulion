@@ -5668,6 +5668,8 @@ export const en: TranslationDict = {
     scanDropHint: 'Drop photos or scans here',
     scanDropActive: 'Release to add pages',
     scanUnsupportedFile: '{name} is not an image and was skipped',
+    scanUnreadableFile: '{name} could not be read as an image and was skipped',
+    scanUnreadablePhoto: 'The photo could not be read and was skipped',
     scanShutterAria: 'Capture page',
     scanSwitchCamera: 'Switch camera',
     scanCameraRear: 'Rear camera',

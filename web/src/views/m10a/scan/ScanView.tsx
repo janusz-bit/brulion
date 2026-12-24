@@ -581,11 +581,17 @@ export function ScanView() {
     [currentId, draftPage],
   );
 
-  /** The pages there are, for what comes back after one has gone. */
+  /**
+   * The pages there are, for what comes back after one has gone. None once the scanner is closed:
+   * the shell unmounts it, and one opened again numbers its pages anew.
+   */
   const livePages = useRef(new Set<string>());
   useEffect(() => {
-    livePages.current = new Set([...pages, ...(draftPage ? [draftPage] : [])].map((p) => p.id));
-  }, [pages, draftPage]);
+    livePages.current = new Set(open ? [...pages, ...(draftPage ? [draftPage] : [])].map((p) => p.id) : []);
+    return () => {
+      livePages.current = new Set();
+    };
+  }, [open, pages, draftPage]);
 
   /** A picture the engine cannot read is said so, and is no page. */
   const dropUnreadable = useCallback(
@@ -593,7 +599,8 @@ export function ScanView() {
       if (!livePages.current.delete(page.id)) return;
       pushToast({
         id: `scan-bad-${page.id}`,
-        message: t('scanUnsupportedFile', { name: page.name ?? '' }),
+        // A photo of the camera has no name.
+        message: page.name ? t('scanUnreadableFile', { name: page.name }) : t('scanUnreadablePhoto'),
         tone: 'warning',
       });
       setDraftPage((prev) => (prev?.id === page.id ? null : prev));
@@ -625,16 +632,13 @@ export function ScanView() {
       const key = previewKey(stalePage);
       void renderPagePreview(stalePage).then((previewUrl) => {
         previewBusy.current = false;
-        // A closed scanner gets nothing: no preview, no message.
-        if (useAppStore.getState().scanViewOpen) {
-          if (previewUrl === null) {
-            dropUnreadable(stalePage);
-          } else {
-            const made = (p: ScanPage) =>
-              p.id === stalePage.id && previewKey(p) === key ? { ...p, previewUrl, previewKey: key } : p;
-            setPages((prev) => prev.map(made));
-            setDraftPage((prev) => prev && made(prev));
-          }
+        if (previewUrl === null) {
+          dropUnreadable(stalePage);
+        } else {
+          const made = (p: ScanPage) =>
+            p.id === stalePage.id && previewKey(p) === key ? { ...p, previewUrl, previewKey: key } : p;
+          setPages((prev) => prev.map(made));
+          setDraftPage((prev) => prev && made(prev));
         }
         setPreviewsMade((n) => n + 1);
       });

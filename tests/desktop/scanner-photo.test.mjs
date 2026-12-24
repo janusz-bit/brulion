@@ -252,7 +252,7 @@ test('a page kept at once: its thumbnail is the straightened page, not the photo
 
 test('a picture that cannot be read is said so by name and leaves no page', { skip }, async () => {
   const app = await importInto('1200x800', 'broken.png', Buffer.from('not a picture'));
-  await app.waitFor({ text: 'Pominięto broken.png: to nie jest obraz' });
+  await app.waitFor({ text: 'Pominięto broken.png: nie udało się odczytać obrazu' });
   await app.waitFor({ objectName: 'scan-photo', gone: true });
   assert.equal(await app.exists({ objectName: 'scan-thumb-btn-0' }), false, 'no page is left');
 });

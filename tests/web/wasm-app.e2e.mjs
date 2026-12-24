@@ -5970,7 +5970,7 @@ test('scanner: a picture the browser cannot read is said so by name and leaves n
   await expect(page.getByTestId('app-shell')).toBeVisible();
   await openScanner(page);
   const broken = { name: 'zdjęcie z telefonu.heic', mimeType: 'image/heic', buffer: Buffer.from('to nie jest obraz') };
-  const said = page.getByText('Pominięto zdjęcie z telefonu.heic: to nie jest obraz');
+  const said = page.getByText('Pominięto zdjęcie z telefonu.heic: nie udało się odczytać obrazu');
   const input = page.getByTestId('scan-file-input');
   await input.setInputFiles(broken);
   await expect(said).toBeVisible();

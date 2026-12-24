@@ -467,6 +467,7 @@ describe('ScanView page previews', () => {
   // address is set, bytes saying "zepsuty" do not. A preview's address says its size.
   let loading = 0;
   let mostAtOnce = 0;
+  let lastLoaded = '';
   const broken = btoa('zepsuty');
 
   class Decoder {
@@ -476,6 +477,7 @@ describe('ScanView page previews', () => {
     naturalHeight = 4000;
     set src(url: string) {
       loading += 1;
+      lastLoaded = url;
       mostAtOnce = Math.max(mostAtOnce, loading);
       window.setTimeout(() => {
         loading -= 1;
@@ -491,6 +493,7 @@ describe('ScanView page previews', () => {
   beforeEach(() => {
     loading = 0;
     mostAtOnce = 0;
+    lastLoaded = '';
     vi.stubGlobal('Image', Decoder);
     HTMLCanvasElement.prototype.getContext = vi.fn(() => ({
       save: () => {},
@@ -521,6 +524,12 @@ describe('ScanView page previews', () => {
     screen.queryAllByTestId(/^scan-thumb-\d+$/).map((t) => t.querySelector('img')!.getAttribute('src'));
   const keep = () => fireEvent.click(screen.getByTestId('scan-keep-page-btn'));
   const toasts = () => useAppStore.getState().toasts.map((t) => t.message);
+  /** The unreadable photo is being loaded for its preview. */
+  const brokenOnItsWay = () => waitFor(() => expect([loading, lastLoaded.endsWith(broken)]).toEqual([1, true]));
+  const allArrived = async () => {
+    await waitFor(() => expect(loading).toBe(0));
+    await flush();
+  };
   // The default corners cut 2640×3520 of the photo; a preview's longer side is 1024.
   const UPRIGHT = 'data:preview;768x1024';
   const TURNED = 'data:preview;1024x768';
@@ -560,26 +569,41 @@ describe('ScanView page previews', () => {
 
   it('nothing comes of a preview whose page was deleted or whose scanner was closed', async () => {
     openScanner('pl', 'android');
-    importFiles(photo('pierwsza.jpg', 'zepsuty'), photo('druga.jpg'));
-    await waitFor(() => expect(loading).toBe(1));
-    // The unreadable one is on its way: its page goes first, then nothing is left to say.
-    fireEvent.click(screen.getByTestId('scan-thumb-delete-0'));
+    // The last file's page is on the stage, so its preview is made first.
+    importFiles(photo('pierwsza.jpg'), photo('druga.jpg', 'zepsuty'));
+    await brokenOnItsWay();
+    fireEvent.click(screen.getByTestId('scan-thumb-delete-1'));
     await waitFor(() => expect(thumbs()).toEqual([UPRIGHT]));
-    expect(toasts().join()).not.toContain('pierwsza.jpg');
+    expect(toasts().join()).not.toContain('druga.jpg');
 
     importFiles(photo('trzecia.jpg', 'zepsuty'));
-    await waitFor(() => expect(loading).toBe(1));
+    await brokenOnItsWay();
     act(() => useAppStore.getState().closeScanView());
-    await act(async () => {
-      await new Promise((r) => window.setTimeout(r, 200));
-    });
+    await allArrived();
     expect(toasts().join()).not.toContain('trzecia.jpg');
+  });
+
+  it('nothing comes of a preview into a scanner that was closed and opened again', async () => {
+    // As the shell mounts it: while it is open only. The new one numbers its pages from 1 again.
+    const Shell = () => (useAppStore((s) => s.scanViewOpen) ? <ScanView /> : null);
+    useAppStore.setState({ language: 'pl', platform: 'android' });
+    useAppStore.getState().openScanView();
+    render(<Shell />);
+    importFiles(photo('stara.jpg', 'zepsuty'));
+    await brokenOnItsWay();
+    act(() => useAppStore.getState().closeScanView());
+    act(() => useAppStore.getState().openScanView());
+    importFiles(photo('nowa.jpg'));
+    await waitFor(() => expect(screen.getByTestId('scan-photo')).toBeInTheDocument());
+    await allArrived();
+    expect(toasts()).toEqual([]);
+    expect(screen.getByTestId('scan-photo')).toBeInTheDocument();
   });
 
   it('a picture that cannot be read is said so by name and is no page', async () => {
     openScanner('pl', 'android');
     importFiles(photo('zdjęcie z telefonu.heic', 'zepsuty'));
-    await waitFor(() => expect(toasts()).toContain('Pominięto zdjęcie z telefonu.heic: to nie jest obraz'));
+    await waitFor(() => expect(toasts()).toContain('Pominięto zdjęcie z telefonu.heic: nie udało się odczytać obrazu'));
     expect(screen.queryByTestId('scan-photo')).not.toBeInTheDocument();
     expect(thumbs()).toEqual([]);
     expect(screen.getByTestId('scan-dropzone')).toBeInTheDocument();
@@ -591,9 +615,20 @@ describe('ScanView page previews', () => {
     await waitFor(() => expect(screen.getByTestId('scan-thumb-1')).toBeInTheDocument());
     fireEvent.click(screen.getByTestId('scan-thumb-btn-1'));
     fireEvent.error(screen.getByTestId('scan-photo'));
-    expect(toasts()).toContain('Pominięto zła.jpg: to nie jest obraz');
+    expect(toasts()).toContain('Pominięto zła.jpg: nie udało się odczytać obrazu');
     expect(screen.getByTestId('scan-photo')).toBeInTheDocument();
     expect(screen.getAllByTestId(/^scan-thumb-\d+$/)).toHaveLength(1);
+  });
+
+  it('a photo of the camera has no name to say', async () => {
+    const gum = nextGum();
+    openScanner('pl');
+    gum.resolve(fakeStream('camera').stream);
+    await waitFor(() => expect(shutter()).not.toBeDisabled());
+    fireEvent.click(shutter());
+    fireEvent.error(await screen.findByTestId('scan-photo'));
+    expect(toasts()).toEqual(['Pominięto zdjęcie: nie udało się go odczytać']);
+    expect(screen.queryByTestId('scan-photo')).not.toBeInTheDocument();
   });
 
   it('corners found after the page was kept are the page’s corners, and its preview is made from them', async () => {
