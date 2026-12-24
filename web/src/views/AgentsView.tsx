@@ -1938,7 +1938,9 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     });
     const notebook = useAppStore.getState().vaultPath;
     const threadId = activeThread?.id;
-    const startField = threadId ? null : takeStartFieldAlong(notebook, finalProject);
+    const startField = threadId
+      ? null
+      : takeStartFieldAlong(notebook, finalProject, submittedText);
     // A quit waits until the agent has the message, and asks about it if that takes longer.
     const settle = holdQuitFor();
     const onThread = (id: string) => {
@@ -1950,10 +1952,13 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     // that of a thread deleted meanwhile.
     const putBack = async () => {
       // (In the line until the threads are read, for a quit to ask about them. What is sent
-      // meanwhile stands behind them and is not among them.)
+      // meanwhile stands behind them and goes on, unless its notebook is not open any more.)
       const failed = line.messages.length;
       const isGone = threadId !== undefined && (await isThreadGone(notebook, threadId));
-      const back = withdrawOutgoing(line, failed).map((message) => message.text);
+      const isLeft = useAppStore.getState().vaultPath !== notebook;
+      const back = withdrawOutgoing(line, isLeft ? line.messages.length : failed).map(
+        (message) => message.text,
+      );
       if (isGone || line.isDropped) return;
       updatePromptDraft(composerPlace, (now) => ({
         text: [...back, now.text].filter((text) => text.trim()).join('\n\n'),
@@ -2001,7 +2006,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
 
   /** A new thread with nothing said in it, which takes what stands in the start field. */
   const startThread = async (params: Parameters<typeof sendAgentMessage>[0]) => {
-    const startField = takeStartFieldAlong(vaultPath, params.project ?? '');
+    const startField = takeStartFieldAlong(vaultPath, params.project ?? '', params.message ?? '');
     try {
       await sendAgentMessage({ ...params, onThread: startField.onThread });
     } finally {

@@ -1,6 +1,7 @@
 // The fields whose text outlives their view: a message to an agent and a new task. What they hold is
 // in `sessionDrafts`; behind the app's lock they show nothing of it.
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
+import type { AgentThread } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import type { ComposerPicture } from '@/views/remotePictures';
 import {
@@ -74,19 +75,23 @@ export function holdQuitFor(): () => void {
 }
 
 /**
- * For a thread that is about to be made for `project`. Once it is there it takes what stands in the
- * start field of that project, and in that of all projects where no filter is on now. Each start
- * waits for a thread of its own: it is on the screen, of that project, before the call knows its id
- * (the typing goes on there), and `onThread` says which it was where that did not show it. `stop`
- * ends the wait.
+ * For a thread that is about to be made for `project`, with `message` as its first one (empty: with
+ * none). Once it is there it takes what stands in the start field of that project, and in that of
+ * all projects where no filter is on now. Each start waits for a thread of its own: it is on the
+ * screen, of that project and with no other message, before the call knows its id (the typing goes
+ * on there), and `onThread` says which it was where that did not show it. `stop` ends the wait.
  */
-export function takeStartFieldAlong(vaultPath: string, project: string) {
+export function takeStartFieldAlong(vaultPath: string, project: string, message: string) {
   const { agentThreads, activeProjectFilter } = useAppStore.getState();
   const known = new Set(agentThreads.map((th) => th.id));
   const starts = activeProjectFilter === null ? [project, ''] : [project];
   let isTaken = false;
   const threadOf = (threadId: string) =>
     useAppStore.getState().agentThreads.find((th) => th.id === threadId);
+  // (Another one may come up meanwhile: from the command line, another device or window.)
+  const isOwn = (thread: AgentThread) =>
+    thread.project === project &&
+    thread.messages.every(({ role, text }) => role !== 'user' || text.trim() === message.trim());
   const onThread = (threadId: string) => {
     const thread = threadOf(threadId);
     if (isTaken || useAppStore.getState().vaultPath !== vaultPath || !thread) return;
@@ -102,7 +107,8 @@ export function takeStartFieldAlong(vaultPath: string, project: string) {
   };
   const stop = useAppStore.subscribe(({ activeThreadId }) => {
     if (!activeThreadId || known.has(activeThreadId)) return;
-    if (threadOf(activeThreadId)?.project === project) onThread(activeThreadId);
+    const thread = threadOf(activeThreadId);
+    if (thread && isOwn(thread)) onThread(activeThreadId);
   });
   return { onThread, stop };
 }

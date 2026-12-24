@@ -538,6 +538,19 @@ describe('a message sent while the one before it fails', () => {
     expect(unsavedDrafts()).toHaveLength(1);
   });
 
+  it('is not sent into another notebook that was opened meanwhile', async () => {
+    const { sends, answer } = await refuseWhileTheListIsRead();
+    const notebook = state().vaultPath;
+    type(SECOND);
+    pressSend();
+    openNotebook(NOTEBOOK_B);
+    await answer();
+    expect(sends()).toBe(1);
+    openNotebook(notebook);
+    act(() => useAppStore.setState({ activeThreadId: GARDEN.id }));
+    expect(field()).toHaveValue(`${FIRST}\n\n${SECOND}`);
+  });
+
   it('brings nothing back when the thread is deleted while the list is read', async () => {
     const { answer } = await refuseWhileTheListIsRead();
     await act(() => state().deleteAgentThread(GARDEN.id));
@@ -581,6 +594,23 @@ describe('threads being started at once', () => {
     await waitFor(() => expect(field()).toHaveValue(FIRST));
     await act(() => state().deleteAgentThread(state().agentThreads[0]!.id));
     expect(field()).toHaveValue('');
+  });
+
+  it('leave their text out of a thread that comes from elsewhere meanwhile', async () => {
+    const { send, list } = await bootstrap([]);
+    const held = holdSends(send);
+    openView();
+    type(FIRST);
+    newThread();
+    await waitFor(() => expect(held).toHaveLength(1));
+    // Written on the command line, and the first of the notebook: it comes on the screen.
+    const foreign = { ...makeThread('thread-obcy', 'Z wiersza poleceń'), project: 'Notes' };
+    list.push(foreign);
+    act(() => useAppStore.setState({ agentThreads: [foreign], activeThreadId: foreign.id }));
+    expect(field()).toHaveValue('');
+    await act(async () => held[0]!.accept());
+    expect(state().activeThreadId).not.toBe(foreign.id);
+    expect(field()).toHaveValue(FIRST);
   });
 
   it('leave the text of all projects to the start it was written for', async () => {

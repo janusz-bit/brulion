@@ -550,11 +550,11 @@ encrypted note would be in plain text. Whoever ends that memory asks first (`uns
   computer, the project it was opened for). Pictures attached to a message stay with it (one still
   being read when the thread is left is not attached), and "@" paths are part of the text. A new
   thread takes what stands in the start field of its project, and in that of all projects where no
-  filter is on, together with what was typed while it was being made; threads started at once each
-  wait for their own (`takeStartFieldAlong`). A thread deleted in this
-  window takes its text along; one deleted elsewhere (another device, the command line) leaves what
-  stood in its field in memory, where the question still names it. The question names a thread by its
-  title and a device by its name.
+  filter is on, together with what was typed while it was being made; one that comes from elsewhere
+  meanwhile, or is started for another project, takes none of it (`takeStartFieldAlong`). A thread
+  deleted in this window takes its text along; one deleted elsewhere (another device, the command
+  line) leaves what stood in its field in memory, where the question still names it. The question
+  names a thread by its title and a device by its name.
 * **A message on its way** (sent, not answered) is not gone: what waits for the agent is kept
   beside the drafts (`OutgoingLine`), so a view opened again knows of it and starts no second thread,
   and a quit waits for the answer as for a save on its way (`holdQuitFor`) and names what takes
