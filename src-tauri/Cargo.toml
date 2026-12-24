@@ -182,6 +182,8 @@ arboard = { version = "3.6", default-features = false, features = ["image-data"]
 tauri-plugin-fs = "2.7"
 
 [dev-dependencies]
+# The real `brulion-cli acp serve` behind the app's side of it (src/acp_remote_stream/tests.rs).
+brulion-cli-serve = { path = "../rust/crates/brulion-cli-serve" }
 tempfile = "3"
 # `tests/wry_main_queue.rs` builds the queue of the copy of wry by itself, on any Unix.
 crossbeam-channel = "0.5"

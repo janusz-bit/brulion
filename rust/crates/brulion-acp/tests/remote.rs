@@ -672,6 +672,41 @@ fn refused_to_start() {
     );
 }
 
+/// A batch refused for good (the host misses some before it, or it is too big) ends the stream, also
+/// while the agent is heard: nothing after it could go. One the host has no time for goes again.
+#[test]
+fn refused_for_good() {
+    for (status, code) in [(409, "gap"), (413, "too_large")] {
+        let host = FakeHost::new();
+        let (stream, clock) = started(&host);
+        events_of(&stream);
+        stream.write(&line(&message(1, "m")));
+        stream.run_timers();
+        assert_eq!((stream.written(), stream.taken()), (1, 0));
+        (host.take("send").unwrap().done)(error_response(429, "busy", "Later"));
+        clock.advance(10);
+        stream.run_timers();
+        (host.take("send").expect("sent again").done)(error_response(status, code, "Nie"));
+        assert_eq!(
+            events_of(&stream),
+            vec![StreamEvent::Ended {
+                why: End::Refused,
+                detail: "Nie".to_owned(),
+                code: code.to_owned()
+            }]
+        );
+    }
+    // How far the host is, for whoever waits for one line.
+    let host = FakeHost::new();
+    let (stream, _) = started(&host);
+    for i in 1..=2 {
+        stream.write(&line(&message(i, "m")));
+    }
+    stream.run_timers();
+    (host.take("send").unwrap().done)(json_response(200, r#"{"received":1}"#));
+    assert_eq!((stream.written(), stream.taken()), (2, 1));
+}
+
 #[test]
 fn unreachable() {
     let host = FakeHost::new();

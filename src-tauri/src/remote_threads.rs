@@ -1116,6 +1116,27 @@ pub(crate) fn keep_ended_acp_session<R: Runtime>(app: &AppHandle<R>, session_id:
     }
 }
 
+/// The conversation so far in the thread of the ACP session `session_id`, for an agent that is
+/// started anew and is asked `prompt`, which may stand in the thread already.
+pub(crate) fn handoff_before_prompt<R: Runtime>(
+    app: &AppHandle<R>,
+    session_id: &str,
+    prompt: &str,
+) -> Option<String> {
+    let thread_id = linked_thread_id(app, session_id)?;
+    let mut thread = load_saved_threads(app)
+        .into_iter()
+        .find(|t| t.id == thread_id)?;
+    if thread
+        .messages
+        .last()
+        .is_some_and(|m| m.role == AgentMessageRole::User && m.text.trim() == prompt.trim())
+    {
+        thread.messages.pop();
+    }
+    build_handoff_context(&thread)
+}
+
 /// Follows the ACP session `session_id` on a thread of its own — unless one does already —
 /// writing its messages into its thread of the Agents view ([`mirror_acp_session`]) whenever
 /// the conversations change (`chat_live_revision`), until the session ends.

@@ -624,7 +624,8 @@ pub enum End {
     Gone,
     /// The host could not be reached for longer than `unreachable_ms` (detail: the last failure).
     Unreachable,
-    /// The host refused to start the agent (detail: its message; code: its error code).
+    /// The host refused to start the agent, or a message to it (detail: its message; code: its
+    /// error code).
     Refused,
     /// The host speaks another version of the API.
     Version,
@@ -758,9 +759,15 @@ fn failed_try(core: &StreamCore, st: &mut StreamState, error: &RemoteError, agai
             st.end(End::Version, &error.detail, &error.code);
             return false;
         }
-        // (Another refusal of a request that was fine before — 409, 429 —: tried again.)
         RemoteErrorKind::Refused if error.status == 404 || error.status == 410 => {
             st.end(End::Gone, &error.detail, &error.code);
+            return false;
+        }
+        // The same messages would be refused again (a gap in their count, more bytes than the host
+        // takes), and what the agent says meanwhile keeps the stream from ever counting as
+        // unreachable. (408 and 429 pass: tried again, as a refusal of any other request.)
+        RemoteErrorKind::Refused if again == Timer::Send && !matches!(error.status, 408 | 429) => {
+            st.end(End::Refused, &error.detail, &error.code);
             return false;
         }
         _ => {}
@@ -1041,6 +1048,17 @@ impl RemoteStream {
         st.flush_due = true;
         let now = self.core.now() as u64;
         st.timers.push((now, Timer::Flush));
+    }
+
+    /// How many lines were written so far: the number the next one gets.
+    pub fn written(&self) -> i64 {
+        let st = self.core.state_mut();
+        st.sent + st.queue.len() as i64
+    }
+
+    /// How many of them the host said it has: those with a smaller number arrived.
+    pub fn taken(&self) -> i64 {
+        self.core.state_mut().sent
     }
 
     /// Ends the stream (DELETE: the agent's process ends on the host); nothing more is heard.

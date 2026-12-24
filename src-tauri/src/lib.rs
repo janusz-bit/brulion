@@ -16,6 +16,7 @@ use std::sync::Mutex;
 use tauri::{Emitter, Listener, Manager};
 
 pub mod acp_agents;
+mod acp_remote_stream;
 pub mod ai;
 pub mod automation;
 pub mod backend;

@@ -29,16 +29,17 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use brulion_acp::{
-    APP_FEATURE, Block, CODE_FEATURE, CODE_META_KEY, Client, ClientEvent, CodeSession,
-    Failure as AcpFailure, LineSink, McpServer, PROTOCOL_VERSION, Permission, SCRATCH_FEATURE,
-    SCRATCH_PROJECT, SessionInfo, TurnInput, TurnState, Via, devices, hostoffer, is_project_id,
-    project_slug, remote,
+    Block, CODE_META_KEY, Client, ClientEvent, CodeSession, Failure as AcpFailure, LineSink,
+    McpServer, PROTOCOL_VERSION, Permission, SCRATCH_PROJECT, SessionInfo, TurnInput, TurnState,
+    Via, devices, hostoffer, is_project_id, project_slug,
+    remote::{self, End, StreamEvent},
 };
 use brulion_agentlimits::{
     Failure as LimitsFailure, Kind as LimitWindowKind, Level as LimitLevel, Limits, MAX_BODY_BYTES,
@@ -67,6 +68,9 @@ use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
+use crate::acp_remote_stream::{
+    AnswerSink, HttpAnswer, LinkFailure, RemoteAgentTarget, RemoteLink, UNSENT_LIMIT_MS,
+};
 use crate::backend::AppBackend;
 use crate::paths::{
     PersistedAcpAgentConfig, PersistedAcpDevice, PersistedAcpShareConfig, PersistedAcpState,
@@ -81,6 +85,15 @@ pub const ACP_EVENT: &str = "brulion://acp-event";
 /// Maximum duration `acp_session_start` waits synchronously for the ACP `initialize` +
 /// `session/new` handshake before returning `"starting"` and continuing asynchronously.
 const STARTUP_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(4);
+
+/// The event that says that a paired computer has the message sent to its agent.
+const DELIVERED_EVENT: &str = "delivered";
+
+/// The `stopReason` of an `error` event whose message never reached the paired computer.
+const UNSENT_STOP_REASON: &str = "unsent";
+
+/// How long a session that is stopped still tries to say so to a paired computer.
+const REMOTE_FLUSH_LIMIT: Duration = Duration::from_secs(2);
 
 /// Maximum buffered ACP events kept per session for `acp_session_poll`.
 const MAX_BUFFERED_EVENTS: usize = 500;
@@ -1236,6 +1249,8 @@ impl SecretDropStore {
     allow(dead_code)
 )]
 enum SessionMsg {
+    /// The answer to a request of the stream to a paired computer ([`RemoteLink`]).
+    Http(HttpAnswer),
     StdoutBytes(Vec<u8>),
     StdoutEof(String),
     StderrLine(String),
@@ -1458,17 +1473,6 @@ impl AcpSessionSnapshot {
     }
 }
 
-/// Remote HTTPS stream relay (`POST /acp/v1/streams/<id>/send` + long-poll `GET .../receive` +
-/// `DELETE .../streams/<id>`) used when `acp_session_start` targets a paired remote device.
-struct RemoteAcpStreamTransport {
-    base_url: QUrl,
-    token: String,
-    stream_id: String,
-    next_send_seq: AtomicU64,
-    stopped: AtomicBool,
-    client: tauri_plugin_http::reqwest::Client,
-}
-
 pub(crate) fn build_no_redirect_http_client(
     connect_secs: u64,
     total_secs: u64,
@@ -1481,219 +1485,12 @@ pub(crate) fn build_no_redirect_http_client(
         .map_err(|e| format!("Cannot build HTTP client for remote ACP: {e}"))
 }
 
-impl RemoteAcpStreamTransport {
-    fn open(base_str: &str, token: &str, agent_id: &str) -> Result<(Arc<Self>, String), String> {
-        let base_url = remote::normalize_remote_base(base_str);
-        if !base_url.is_valid() {
-            return Err(format!("Invalid remote ACP host URL: {base_str}"));
-        }
-        let client = build_no_redirect_http_client(10, 35)?;
-
-        let open_url = remote::remote_url(&base_url, "streams").to_encoded();
-        let body = serde_json::json!({
-            "agent": agent_id,
-            "features": [APP_FEATURE, CODE_FEATURE, SCRATCH_FEATURE],
-        });
-
-        let (stream_id, remote_root) = tauri::async_runtime::block_on(async {
-            let mut req = client
-                .post(&open_url)
-                .header("Content-Type", "application/json")
-                .body(body.to_string());
-            if !token.trim().is_empty() {
-                req = req.header("Authorization", format!("Bearer {}", token.trim()));
-            }
-            let resp = req
-                .send()
-                .await
-                .map_err(|e| format!("Cannot reach remote ACP host ({open_url}): {e}"))?;
-            let status = resp.status();
-            let text = resp.text().await.unwrap_or_default();
-            if !status.is_success() {
-                return Err(format!(
-                    "Remote ACP host returned HTTP {}: {}",
-                    status.as_u16(),
-                    truncate_str(text.trim(), 200)
-                ));
-            }
-            let val: serde_json::Value = serde_json::from_str(&text)
-                .map_err(|e| format!("Invalid JSON from remote ACP host: {e}"))?;
-            let stream_id = val
-                .get("stream")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("")
-                .trim()
-                .to_owned();
-            if stream_id.is_empty() {
-                return Err("Remote ACP host did not return a stream id".to_owned());
-            }
-            let root = val
-                .get("root")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("")
-                .to_owned();
-            Ok::<_, String>((stream_id, root))
-        })?;
-
-        Ok((
-            Arc::new(Self {
-                base_url,
-                token: token.trim().to_owned(),
-                stream_id,
-                next_send_seq: AtomicU64::new(1),
-                stopped: AtomicBool::new(false),
-                client,
-            }),
-            remote_root,
-        ))
-    }
-
-    fn send_bytes(&self, bytes: &[u8]) -> Result<(), String> {
-        if self.stopped.load(Ordering::Relaxed) {
-            return Err("Remote ACP stream is closed".to_owned());
-        }
-        let text = String::from_utf8_lossy(bytes);
-        let messages: Vec<serde_json::Value> = text
-            .lines()
-            .filter_map(|line| {
-                let t = line.trim();
-                if t.is_empty() {
-                    None
-                } else {
-                    serde_json::from_str::<serde_json::Value>(t).ok()
-                }
-            })
-            .collect();
-        if messages.is_empty() {
-            return Ok(());
-        }
-        let from = self
-            .next_send_seq
-            .fetch_add(messages.len() as u64, Ordering::Relaxed);
-        let url = remote::remote_url(&self.base_url, &format!("streams/{}/send", self.stream_id))
-            .to_encoded();
-        let payload = serde_json::json!({ "from": from, "messages": messages });
-        let client = self.client.clone();
-        let token = self.token.clone();
-        tauri::async_runtime::block_on(async move {
-            let mut req = client
-                .post(&url)
-                .header("Content-Type", "application/json")
-                .body(payload.to_string());
-            if !token.is_empty() {
-                req = req.header("Authorization", format!("Bearer {token}"));
-            }
-            let resp = req
-                .send()
-                .await
-                .map_err(|e| format!("Remote ACP send failed ({url}): {e}"))?;
-            let status = resp.status();
-            if !status.is_success() {
-                let body = resp.text().await.unwrap_or_default();
-                return Err(format!(
-                    "Remote ACP send returned HTTP {}: {}",
-                    status.as_u16(),
-                    truncate_str(body.trim(), 200)
-                ));
-            }
-            Ok(())
-        })
-    }
-
-    fn close(&self) {
-        if self.stopped.swap(true, Ordering::Relaxed) {
-            return;
-        }
-        let url =
-            remote::remote_url(&self.base_url, &format!("streams/{}", self.stream_id)).to_encoded();
-        let client = self.client.clone();
-        let token = self.token.clone();
-        thread::spawn(move || {
-            tauri::async_runtime::block_on(async move {
-                let mut req = client.delete(&url);
-                if !token.is_empty() {
-                    req = req.header("Authorization", format!("Bearer {token}"));
-                }
-                let _ = req.send().await;
-            });
-        });
-    }
-
-    fn run_receive_loop(self: Arc<Self>, tx: mpsc::Sender<SessionMsg>) {
-        let mut after: u64 = 0;
-        let mut failures: u32 = 0;
-        while !self.stopped.load(Ordering::Relaxed) {
-            let ep = format!(
-                "streams/{}/receive?after={after}&wait={}",
-                self.stream_id,
-                remote::REMOTE_WAIT_SECONDS
-            );
-            let url = remote::remote_url(&self.base_url, &ep).to_encoded();
-            let res = tauri::async_runtime::block_on(async {
-                let mut req = self.client.get(&url);
-                if !self.token.is_empty() {
-                    req = req.header("Authorization", format!("Bearer {}", self.token));
-                }
-                let resp = req.send().await.map_err(|e| e.to_string())?;
-                let status = resp.status();
-                let text = resp.text().await.unwrap_or_default();
-                if !status.is_success() {
-                    return Err(format!("HTTP {}", status.as_u16()));
-                }
-                serde_json::from_str::<serde_json::Value>(&text).map_err(|e| e.to_string())
-            });
-            match res {
-                Ok(val) => {
-                    failures = 0;
-                    if let Some(list) = val.get("messages").and_then(serde_json::Value::as_array) {
-                        for item in list {
-                            if let Some(seq) = item.get("seq").and_then(serde_json::Value::as_u64) {
-                                after = after.max(seq);
-                            }
-                            if let Some(msg) = item.get("message")
-                                && let Ok(mut line) = serde_json::to_vec(msg)
-                            {
-                                line.push(b'\n');
-                                if tx.send(SessionMsg::StdoutBytes(line)).is_err() {
-                                    return;
-                                }
-                            }
-                        }
-                    }
-                    if val
-                        .get("closed")
-                        .and_then(serde_json::Value::as_bool)
-                        .unwrap_or(false)
-                    {
-                        let why = val
-                            .get("why")
-                            .and_then(serde_json::Value::as_str)
-                            .unwrap_or("Remote ACP stream closed")
-                            .to_owned();
-                        let _ = tx.send(SessionMsg::StdoutEof(why));
-                        return;
-                    }
-                }
-                Err(err) => {
-                    failures += 1;
-                    if self.stopped.load(Ordering::Relaxed) || failures >= 5 {
-                        let _ = tx.send(SessionMsg::StdoutEof(format!(
-                            "Remote ACP stream error: {err}"
-                        )));
-                        return;
-                    }
-                    thread::sleep(Duration::from_millis(500));
-                }
-            }
-        }
-    }
-}
-
 struct AcpSessionHandle {
     snapshot: Arc<Mutex<AcpSessionSnapshot>>,
     tx: Mutex<mpsc::Sender<SessionMsg>>,
     child: Arc<Mutex<Option<Child>>>,
-    remote_transport: Option<Arc<RemoteAcpStreamTransport>>,
+    /// Its agent runs on a paired computer: the stream to it ends with the session's thread.
+    is_remote: bool,
 }
 
 impl fmt::Debug for AcpSessionHandle {
@@ -1717,8 +1514,10 @@ impl AcpSessionHandle {
     }
 
     fn kill_child(&self) {
-        if let Some(rt) = &self.remote_transport {
-            rt.close();
+        if self.is_remote {
+            // (Nobody waits for the reply; a thread that is over already hears nothing.)
+            let (reply, _) = mpsc::channel();
+            let _ = self.send_msg(SessionMsg::Stop { reply });
         }
         let mut guard = self.child.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(mut child) = guard.take() {
@@ -1751,7 +1550,12 @@ struct SessionThreadCtx<R: Runtime> {
     rx: mpsc::Receiver<SessionMsg>,
     stdin_writer: Arc<Mutex<Option<ChildStdin>>>,
     child: Arc<Mutex<Option<Child>>>,
-    remote_transport: Option<Arc<RemoteAcpStreamTransport>>,
+    /// The paired computer whose agent this is; `None`: one of this computer.
+    remote: Option<RemoteAgentTarget>,
+    /// Where the answers to the stream's requests go.
+    http_answers: AnswerSink,
+    /// The message its computer does not have yet ([`reconnect_with_prompt`]).
+    unsent_prompt: Option<UnsentPrompt>,
     startup_tx: Option<StartupReply>,
     /// The pictures of the prompts that wait in the queue, by the prompt's text (which names
     /// them: `remote_threads::keep_chat_pictures`).
@@ -1770,10 +1574,23 @@ impl<R: Runtime> SessionThreadCtx<R> {
     }
 }
 
+/// A message on its way to an agent of a paired computer.
+#[derive(Debug, Clone)]
+struct UnsentPrompt {
+    turn_id: String,
+    prompt: String,
+    pictures: Vec<AcpPromptPicture>,
+    mode: Option<String>,
+    /// It goes through a second stream already.
+    is_second_try: bool,
+}
+
 struct TurnTracker {
     turn_id: Option<String>,
     assistant_msg_id: Option<String>,
     prev_text: String,
+    /// The stream to a paired computer's agent (it lives on the session's thread, as this does).
+    link: Option<Rc<RemoteLink>>,
 }
 
 impl TurnTracker {
@@ -1782,6 +1599,7 @@ impl TurnTracker {
             turn_id: None,
             assistant_msg_id: None,
             prev_text: String::new(),
+            link: None,
         }
     }
 
@@ -2012,6 +1830,19 @@ fn make_status_event(
     }
 }
 
+/// The agent of a paired computer has the message of the turn: the window lets go of its text.
+fn prompt_delivered<R: Runtime>(ctx: &mut SessionThreadCtx<R>, tracker: &TurnTracker) {
+    if let Some(link) = &tracker.link {
+        link.forget_prompt();
+    }
+    if ctx.unsent_prompt.take().is_none() {
+        return;
+    }
+    let mut event = make_status_event(&ctx.session_id, "working", None, tracker.turn_id.clone());
+    event.kind = DELIVERED_EVENT.to_owned();
+    emit_and_buffer_event(&ctx.app, &ctx.snapshot, event);
+}
+
 fn handle_client_events<R: Runtime>(
     ctx: &mut SessionThreadCtx<R>,
     client: &mut Client,
@@ -2083,6 +1914,7 @@ fn handle_client_events<R: Runtime>(
                 emit_and_buffer_event(&ctx.app, &ctx.snapshot, event);
             }
             ClientEvent::Progress { text, thoughts, .. } => {
+                prompt_delivered(ctx, tracker);
                 let delta = text
                     .strip_prefix(&tracker.prev_text)
                     .unwrap_or(&text)
@@ -2143,6 +1975,7 @@ fn handle_client_events<R: Runtime>(
                 emit_and_buffer_event(&ctx.app, &ctx.snapshot, event);
             }
             ClientEvent::PermissionAsked { permission, .. } => {
+                prompt_delivered(ctx, tracker);
                 let req_id = next_id("perm");
                 let dto = permission_to_dto(req_id, &permission);
                 {
@@ -2171,6 +2004,7 @@ fn handle_client_events<R: Runtime>(
             ClientEvent::Finished {
                 text, stop_reason, ..
             } => {
+                prompt_delivered(ctx, tracker);
                 let turn_id = tracker.turn_id.clone();
                 let msg_id = tracker
                     .assistant_msg_id
@@ -2242,6 +2076,10 @@ fn handle_client_events<R: Runtime>(
                 let stderr_hint = ctx.snapshot.lock().ok().and_then(|g| g.last_stderr.clone());
                 let detail = format_acp_failure(&failure, stderr_hint.as_deref());
                 let turn_id = tracker.turn_id.clone();
+                let is_unsent = ctx.unsent_prompt.take().is_some();
+                if let Some(link) = &tracker.link {
+                    link.forget_prompt();
+                }
                 {
                     let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
                     guard.end_unfinished_answer();
@@ -2266,7 +2104,7 @@ fn handle_client_events<R: Runtime>(
                     thoughts: None,
                     status: Some("error".to_owned()),
                     message: None,
-                    stop_reason: None,
+                    stop_reason: is_unsent.then(|| UNSENT_STOP_REASON.to_owned()),
                     error: Some(detail),
                     approval: None,
                     session_info: None,
@@ -2514,15 +2352,15 @@ fn build_prompt_turn_input(
     }
 }
 
-fn dispatch_prompt_turn<R: Runtime>(
+/// Hands the turn's message to the client; false when a turn runs in the session already.
+fn start_prompt_turn<R: Runtime>(
     ctx: &mut SessionThreadCtx<R>,
     client: &mut Client,
-    tracker: &mut TurnTracker,
-    turn_id: String,
-    prompt: String,
-    pictures: Vec<AcpPromptPicture>,
-    mode: Option<String>,
-) -> Result<(), String> {
+    turn_id: &str,
+    prompt: &str,
+    pictures: &[AcpPromptPicture],
+    mode: Option<&str>,
+) -> bool {
     let session_already_open = !client.session_id(&ctx.session_id).is_empty();
     // A project's thread of this computer: a paired device's files are not here, and a thread of
     // the notes has no project folder.
@@ -2530,8 +2368,8 @@ fn dispatch_prompt_turn<R: Runtime>(
         let guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
         !guard.project.is_empty()
     };
-    let mentions = if in_project && ctx.remote_transport.is_none() {
-        mentioned_file_blocks(&ctx.working_dir, &prompt)
+    let mentions = if in_project && ctx.remote.is_none() {
+        mentioned_file_blocks(&ctx.working_dir, prompt)
     } else {
         Vec::new()
     };
@@ -2543,19 +2381,49 @@ fn dispatch_prompt_turn<R: Runtime>(
         ctx.resume_acp_session_id.as_deref(),
         ctx.first_prompt_context.as_deref(),
         &ctx.initial_config,
-        &turn_id,
-        &prompt,
-        &pictures,
+        turn_id,
+        prompt,
+        pictures,
         mentions,
-        mode.as_deref(),
+        mode,
     );
     apply_bool_config(&mut input.config, &ctx.initial_bool_config);
     input.session_meta = ctx.session_meta.clone();
-    if client.prompt(&ctx.session_id, input) {
-        // Consume one-shot handoff context and initial config only once accepted.
-        ctx.first_prompt_context = None;
-        ctx.initial_config.clear();
-        ctx.initial_bool_config.clear();
+    if !client.prompt(&ctx.session_id, input) {
+        return false;
+    }
+    // Consume one-shot handoff context and initial config only once accepted.
+    ctx.first_prompt_context = None;
+    ctx.initial_config.clear();
+    ctx.initial_bool_config.clear();
+    true
+}
+
+fn dispatch_prompt_turn<R: Runtime>(
+    ctx: &mut SessionThreadCtx<R>,
+    client: &mut Client,
+    tracker: &mut TurnTracker,
+    turn_id: String,
+    prompt: String,
+    pictures: Vec<AcpPromptPicture>,
+    mode: Option<String>,
+) -> Result<(), String> {
+    if let Some(link) = tracker
+        .link
+        .as_ref()
+        .filter(|_| !client.running(&ctx.session_id))
+    {
+        // (Before the client: it may write the message at once.)
+        link.expect_prompt();
+    }
+    if start_prompt_turn(ctx, client, &turn_id, &prompt, &pictures, mode.as_deref()) {
+        ctx.unsent_prompt = tracker.link.is_some().then(|| UnsentPrompt {
+            turn_id: turn_id.clone(),
+            prompt: prompt.clone(),
+            pictures,
+            mode,
+            is_second_try: false,
+        });
         tracker.turn_id = Some(turn_id.clone());
         tracker.assistant_msg_id = Some(next_id("acp_msg"));
         tracker.prev_text.clear();
@@ -2582,26 +2450,26 @@ fn dispatch_prompt_turn<R: Runtime>(
     }
 }
 
-fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
-    let writer = Arc::clone(&ctx.stdin_writer);
-    let remote_for_sink = ctx.remote_transport.clone();
-    let snapshot_for_sink = Arc::clone(&ctx.snapshot);
-    let sink: LineSink = Box::new(move |bytes: &[u8]| {
-        if let Some(rt) = &remote_for_sink {
-            if let Err(err) = rt.send_bytes(bytes) {
-                log::warn!("Remote ACP stream send failed: {err}");
-                let mut guard = snapshot_for_sink.lock().unwrap_or_else(|e| e.into_inner());
-                guard.last_stderr = Some(truncate_str(&err, 400));
+/// The client of the session, its session being made: its lines go to the program, or through
+/// `link` to the paired computer.
+fn open_session_client<R: Runtime>(
+    ctx: &SessionThreadCtx<R>,
+    link: Option<&Rc<RemoteLink>>,
+) -> Client {
+    let sink: LineSink = if let Some(link) = link {
+        let link = Rc::clone(link);
+        Box::new(move |bytes: &[u8]| link.write(bytes))
+    } else {
+        let writer = Arc::clone(&ctx.stdin_writer);
+        Box::new(move |bytes: &[u8]| {
+            let mut guard = writer.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(stdin) = guard.as_mut()
+                && let Err(err) = stdin.write_all(bytes).and_then(|()| stdin.flush())
+            {
+                log::warn!("Local ACP stdin write failed: {err}");
             }
-            return;
-        }
-        let mut guard = writer.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(stdin) = guard.as_mut()
-            && let Err(err) = stdin.write_all(bytes).and_then(|()| stdin.flush())
-        {
-            log::warn!("Local ACP stdin write failed: {err}");
-        }
-    });
+        })
+    };
 
     let mut client = Client::new(sink, env!("CARGO_PKG_VERSION"));
     let clock: Arc<dyn Clock + Send + Sync> = Arc::new(HostClock::new());
@@ -2616,33 +2484,187 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
     apply_bool_config(&mut open_input.config, &ctx.initial_bool_config);
     open_input.session_meta = ctx.session_meta.clone();
     client.open(&ctx.session_id, open_input);
+    client
+}
+
+fn open_remote_link<R: Runtime>(
+    ctx: &SessionThreadCtx<R>,
+    target: &RemoteAgentTarget,
+) -> Result<Rc<RemoteLink>, String> {
+    let clock: Arc<dyn Clock + Send + Sync> = Arc::new(HostClock::new());
+    let answers = Arc::clone(&ctx.http_answers);
+    RemoteLink::open(target.clone(), answers, clock).map(Rc::new)
+}
+
+/// The session is over, for `reason`: what was being written stays as it stands, a turn that runs
+/// fails, and the thread gets it all.
+fn end_session<R: Runtime>(
+    ctx: &mut SessionThreadCtx<R>,
+    client: &mut Client,
+    tracker: &mut TurnTracker,
+    reason: String,
+) {
+    {
+        let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+        guard.end_unfinished_answer();
+        guard.keep_waiting_prompts();
+    }
+    client.closed(&reason);
+    handle_client_events(ctx, client, tracker);
+    let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.status != "stopped" && guard.status != "error" {
+        guard.status = "stopped".to_owned();
+    }
+    guard.pending_approvals.clear();
+    drop(guard);
+    // (The session is forgotten by its thread, before its follower would look again.)
+    crate::remote_threads::keep_ended_acp_session(&ctx.app, &ctx.session_id);
+    if let Some(reply) = ctx.startup_tx.take() {
+        let _ = reply.send(Err(reason));
+    }
+}
+
+/// The computer gave up the stream while nothing was said in it (it was started again, the phone
+/// slept for long, another thread took its agent), which this side learns from the message it sends:
+/// the message goes through a new stream, into the same session of the agent. False: it cannot.
+fn reconnect_with_prompt<R: Runtime>(
+    ctx: &mut SessionThreadCtx<R>,
+    client: &mut Client,
+    tracker: &mut TurnTracker,
+) -> bool {
+    let acp_session_id = {
+        let guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+        guard.acp_session_id.clone()
+    };
+    let (Some(target), Some(unsent)) = (ctx.remote.clone(), ctx.unsent_prompt.clone()) else {
+        return false;
+    };
+    if unsent.is_second_try || acp_session_id.is_empty() {
+        return false;
+    }
+    let link = match open_remote_link(ctx, &target) {
+        Ok(link) => link,
+        Err(err) => {
+            log::warn!("{err}");
+            return false;
+        }
+    };
+    ctx.resume_acp_session_id = Some(acp_session_id);
+    ctx.first_prompt_context =
+        crate::remote_threads::handoff_before_prompt(&ctx.app, &ctx.session_id, &unsent.prompt);
+    ctx.session_resumed = false;
+    *client = open_session_client(ctx, Some(&link));
+    link.expect_prompt();
+    tracker.link = Some(link);
+    let is_started = start_prompt_turn(
+        ctx,
+        client,
+        &unsent.turn_id,
+        &unsent.prompt,
+        &unsent.pictures,
+        unsent.mode.as_deref(),
+    );
+    ctx.unsent_prompt = Some(UnsentPrompt {
+        is_second_try: true,
+        ..unsent
+    });
+    is_started
+}
+
+/// Hears what came from the paired computer. False: the session is over.
+fn follow_remote_link<R: Runtime>(
+    ctx: &mut SessionThreadCtx<R>,
+    client: &mut Client,
+    tracker: &mut TurnTracker,
+) -> bool {
+    let Some(link) = tracker.link.clone() else {
+        return true;
+    };
+    for event in link.poll() {
+        match event {
+            StreamEvent::Started { root } => {
+                let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+                if guard.working_dir.is_empty() {
+                    guard.working_dir = root;
+                }
+            }
+            StreamEvent::Received { bytes } => {
+                client.received(&bytes);
+                handle_client_events(ctx, client, tracker);
+            }
+            StreamEvent::Ended { why, detail, code } => {
+                if matches!(why, End::Gone | End::AgentEnded)
+                    && link.is_prompt_unsent()
+                    && reconnect_with_prompt(ctx, client, tracker)
+                {
+                    return true;
+                }
+                let failure = LinkFailure::Ended { why, detail, code };
+                end_session(ctx, client, tracker, failure.text(link.target()));
+                return false;
+            }
+        }
+    }
+    if link.take_delivered() {
+        prompt_delivered(ctx, tracker);
+    } else if let Some(failure) = link.overdue() {
+        end_session(ctx, client, tracker, failure.text(link.target()));
+        return false;
+    }
+    true
+}
+
+/// What was written last (that a turn is stopped) still goes to the paired computer, for a moment.
+fn flush_remote_link<R: Runtime>(ctx: &SessionThreadCtx<R>, link: &RemoteLink) {
+    let until = Instant::now() + REMOTE_FLUSH_LIMIT;
+    loop {
+        link.poll();
+        let left = until.saturating_duration_since(Instant::now());
+        if link.is_flushed() || left.is_zero() {
+            return;
+        }
+        let sleep = Duration::from_millis(link.sleep_ms(100)).min(left);
+        match ctx.rx.recv_timeout(sleep) {
+            Ok(SessionMsg::Http(answer)) => link.answered(answer),
+            // (Whoever asks anything of a session that ends hears that it does.)
+            Ok(_) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+        }
+    }
+}
+
+fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
     let mut tracker = TurnTracker::new();
+    if let Some(target) = ctx.remote.clone() {
+        match open_remote_link(&ctx, &target) {
+            Ok(link) => tracker.link = Some(link),
+            Err(err) => {
+                if let Some(reply) = ctx.startup_tx.take() {
+                    let _ = reply.send(Err(err));
+                }
+                return;
+            }
+        }
+    }
+    let mut client = open_session_client(&ctx, tracker.link.as_ref());
 
     loop {
-        match ctx.rx.recv_timeout(Duration::from_millis(250)) {
+        if !follow_remote_link(&mut ctx, &mut client, &mut tracker) {
+            break;
+        }
+        let sleep = tracker.link.as_ref().map_or(250, |link| link.sleep_ms(250));
+        match ctx.rx.recv_timeout(Duration::from_millis(sleep)) {
+            Ok(SessionMsg::Http(answer)) => {
+                if let Some(link) = &tracker.link {
+                    link.answered(answer);
+                }
+            }
             Ok(SessionMsg::StdoutBytes(bytes)) => {
                 client.received(&bytes);
                 handle_client_events(&mut ctx, &mut client, &mut tracker);
             }
             Ok(SessionMsg::StdoutEof(reason)) => {
-                {
-                    let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
-                    guard.end_unfinished_answer();
-                    guard.keep_waiting_prompts();
-                }
-                client.closed(&reason);
-                handle_client_events(&mut ctx, &mut client, &mut tracker);
-                let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
-                if guard.status != "stopped" && guard.status != "error" {
-                    guard.status = "stopped".to_owned();
-                }
-                guard.pending_approvals.clear();
-                drop(guard);
-                // (The session is forgotten below, before its follower would look again.)
-                crate::remote_threads::keep_ended_acp_session(&ctx.app, &ctx.session_id);
-                if let Some(reply) = ctx.startup_tx.take() {
-                    let _ = reply.send(Err(reason));
-                }
+                end_session(&mut ctx, &mut client, &mut tracker, reason);
                 break;
             }
             Ok(SessionMsg::StderrLine(line)) => {
@@ -2860,6 +2882,10 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
             Ok(SessionMsg::Cancel { reply }) => {
                 client.cancel(&ctx.session_id);
                 tracker.reset();
+                ctx.unsent_prompt = None;
+                if let Some(link) = &tracker.link {
+                    link.forget_prompt();
+                }
                 {
                     let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
                     if guard.status == "working" || guard.status == "waiting_approval" {
@@ -2887,11 +2913,10 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
                     client.cancel(&ctx.session_id);
                 }
                 client.close(&ctx.session_id);
-                if ctx.remote_transport.is_none() {
+                if let Some(link) = &tracker.link {
+                    flush_remote_link(&ctx, link);
+                } else {
                     thread::sleep(Duration::from_millis(40));
-                }
-                if let Some(rt) = &ctx.remote_transport {
-                    rt.close();
                 }
                 {
                     let mut stdin_guard =
@@ -2935,8 +2960,8 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
     }
 
     // Ensure child process / remote stream is terminated and reaped when worker exits.
-    if let Some(rt) = &ctx.remote_transport {
-        rt.close();
+    if let Some(link) = &tracker.link {
+        link.stop();
     }
     let mut child_guard = ctx.child.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(mut child) = child_guard.take() {
@@ -3144,6 +3169,8 @@ pub struct AcpAgentsRuntime {
     secret_drops: Arc<SecretDropStore>,
     share_host: Arc<Mutex<AcpShareHostState>>,
     tailscale_probe_enabled: AtomicBool,
+    /// [`UNSENT_LIMIT_MS`] but in tests.
+    pub(crate) unsent_limit_ms: u64,
 }
 
 impl AcpAgentsRuntime {
@@ -3177,6 +3204,7 @@ impl AcpAgentsRuntime {
             secret_drops: Arc::new(SecretDropStore::new(&base_str)),
             share_host: Arc::new(Mutex::new(initial_host)),
             tailscale_probe_enabled: AtomicBool::new(false),
+            unsent_limit_ms: UNSENT_LIMIT_MS,
         }
     }
 
@@ -3789,7 +3817,7 @@ impl AcpAgentsRuntime {
             effective_notes_access,
             child_arc,
             stdin_writer,
-            remote_transport,
+            remote,
             target_dev_id,
             target_dev_name,
             tx,
@@ -3811,15 +3839,11 @@ impl AcpAgentsRuntime {
             };
             let label = format!("{remote_agent_id} @ {}", device.name);
 
-            let (transport, remote_root) =
-                RemoteAcpStreamTransport::open(&device.url, &device.token, remote_agent_id)?;
-            let cwd = if !spec.working_dir.trim().is_empty() {
-                spec.working_dir.trim().to_owned()
-            } else if !remote_root.is_empty() {
-                remote_root
-            } else {
-                ".".to_owned()
-            };
+            if !remote::normalize_remote_base(&device.url).is_valid() {
+                return Err(format!("Invalid remote ACP host URL: {}", device.url));
+            }
+            // (Empty: the computer's notebook, named once its agent runs.)
+            let cwd = spec.working_dir.trim().to_owned();
             let remote_meta = build_remote_session_meta(
                 &spec.project,
                 &spec.working_dir,
@@ -3827,9 +3851,6 @@ impl AcpAgentsRuntime {
                 spec.notes_access,
             );
             let (tx, rx) = mpsc::channel::<SessionMsg>();
-            let recv_transport = Arc::clone(&transport);
-            let tx_recv = tx.clone();
-            thread::spawn(move || recv_transport.run_receive_loop(tx_recv));
             (
                 cwd,
                 label,
@@ -3838,7 +3859,13 @@ impl AcpAgentsRuntime {
                 spec.notes_access,
                 Arc::new(Mutex::new(None)),
                 Arc::new(Mutex::new(None)),
-                Some(transport),
+                Some(RemoteAgentTarget {
+                    base_url: device.url.clone(),
+                    token: device.token.clone(),
+                    agent_id: remote_agent_id.to_owned(),
+                    device_name: device.name.clone(),
+                    unsent_limit_ms: self.unsent_limit_ms,
+                }),
                 Some(device.id.clone()),
                 Some(device.name.clone()),
                 tx,
@@ -4048,11 +4075,13 @@ impl AcpAgentsRuntime {
         }));
 
         let (startup_tx, startup_rx) = mpsc::channel::<Result<(), String>>();
+        let is_remote = remote.is_some();
+        let answers_tx = Mutex::new(tx.clone());
         let handle = Arc::new(AcpSessionHandle {
             snapshot: Arc::clone(&snapshot),
             tx: Mutex::new(tx),
             child: Arc::clone(&child_arc),
-            remote_transport: remote_transport.clone(),
+            is_remote,
         });
         {
             let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
@@ -4082,7 +4111,13 @@ impl AcpAgentsRuntime {
             rx,
             stdin_writer,
             child: child_arc,
-            remote_transport,
+            remote,
+            http_answers: Arc::new(move |answer| {
+                let tx = answers_tx.lock().unwrap_or_else(|e| e.into_inner());
+                // (The session is over: nobody waits for it.)
+                let _ = tx.send(SessionMsg::Http(answer));
+            }),
+            unsent_prompt: None,
             startup_tx: Some(startup_tx),
             queued_pictures: HashMap::new(),
         };
@@ -4096,7 +4131,11 @@ impl AcpAgentsRuntime {
                 handle.kill_child();
                 let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
                 sessions.remove(&session_id);
-                return Err(format!("ACP handshake failed: {err_msg}"));
+                return Err(if is_remote {
+                    err_msg
+                } else {
+                    format!("ACP handshake failed: {err_msg}")
+                });
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 handle.kill_child();
@@ -8939,7 +8978,7 @@ mod tests {
                 snapshot: err_snap,
                 tx: Mutex::new(tx),
                 child: Arc::new(Mutex::new(None)),
-                remote_transport: None,
+                is_remote: false,
             }),
         );
         assert!(runtime.active_session_summary().is_none());
