@@ -614,7 +614,58 @@ fn an_update_changes_nothing_of_the_habit_left_of_two() {
     }
 }
 
+const TWO_DEFINED: &str = "- Bieg\n  habit:: codziennie\n  start:: 2026-12-20\n\
+                           - Marsz\n  habit:: wt, czw\n  start:: 2026-12-01\n";
+
+/// "Bieg" renamed to "Marsz" in 0.54.0, where the first habit of a name took its definition.
+#[test]
+fn an_update_changes_nothing_of_a_habit_renamed_to_the_name_of_another() {
+    let habit = |id: &str, kind: &str, weekdays: &[u8], start: &str| {
+        json!({
+            "id": id, "name": "Marsz", "targetPerWeek": if weekdays.is_empty() { 7 } else { 2 },
+            "scheduleKind": kind, "weekdays": weekdays, "startDate": start, "kind": "boolean",
+            "targetValue": null, "unit": null, "completedDates": [], "skippedDates": [],
+            "valuesByDate": {},
+        })
+    };
+    let store_before = json!({
+        "habits": [
+            habit("hab-dea43b9bd09c057c", "daily", &[], "2026-12-20"),
+            habit("hab-90c9dba4e1b88436", "weekdays", &[2, 4], "2026-12-01"),
+        ],
+        "deletedIds": [
+            "renamed:bieg", "schedule:hab-90c9dba4e1b88436:2,4",
+            "schedule:hab-dea43b9bd09c057c:daily",
+        ],
+    });
+    let text = store_before.to_string();
+    let (mut shell, _) = notebook(&[("Nawyki.md", TWO_DEFINED), (STORE, &text)]);
+    let marsz = "Marsz: on [2, 4], from 2026-12-01, streak 0, Some(0) %, done []";
+    assert_eq!(shown(&mut shell), [marsz, marsz]);
+}
+
 // ---- One habit changed, the others not -----------------------------------------------------------
+
+#[test]
+fn a_habit_renamed_to_the_name_of_another_leaves_that_one_its_definition() {
+    let (mut shell, fs) = notebook(&[("Nawyki.md", TWO_DEFINED)]);
+    let before = shown(&mut shell);
+    let id = id_of(&mut shell, "Bieg");
+    let rename = json!({ "habitId": id, "name": "Marsz" });
+    rpc(&mut shell, "habits.update", rename);
+    let renamed = before[0].replace("Bieg", "Marsz");
+    assert_eq!(shown(&mut shell), [&renamed, &before[1]]);
+
+    put(
+        &fs,
+        "Nawyki.md",
+        &TWO_DEFINED.replace("wt, czw", "co 2 dni"),
+    );
+    reopen(&mut shell);
+    let after = shown(&mut shell);
+    assert_eq!(after[0], renamed);
+    assert!(after[1].starts_with("Marsz: every Some(2) days, from 2026-12-01, "));
+}
 
 #[test]
 fn a_new_habit_with_the_old_name_of_a_renamed_one_leaves_that_one_and_its_definition_alone() {

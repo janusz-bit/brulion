@@ -4615,22 +4615,15 @@ pub fn create_habit(
     let MergedHabits { mut store, defined } = merged;
     let key = fold_key(name);
     // An id of its own: a deleted habit's, or that of an entry that could not be read, is not free.
-    // Nor is the one a definition of this name has while another habit follows it by its name.
     let taken = |id: &str| {
         store.habits.iter().any(|h| h.id == id)
             || store.deleted_ids.contains(id)
             || store.kept.entries.iter().any(|raw| raw["id"] == *id)
     };
     let defined_id = habit_id(&key);
-    let is_followed = store.habits.iter().any(|h| {
-        fold_key(&h.name) == key
-            || store
-                .deleted_ids
-                .contains(&follows_entry(&h.id, &defined_id))
-    });
     let mut id = defined_id.clone();
     let mut number = 1;
-    while taken(&id) || (number == 1 && is_followed) {
+    while taken(&id) {
         number += 1;
         id = habit_id(&format!("{key}#{number}"));
     }
@@ -4718,16 +4711,12 @@ pub fn create_habit(
 
     let mut to_write = None;
     match (def, follower) {
-        // No note defines the name: the first definition written is this habit's. When another
-        // habit of the name has the first claim to it, that one follows it only if it shows the
-        // same already.
+        // No note defines the name: the first definition written is this habit's, also when a habit
+        // of the same name was made without one.
         (None, _) => {
-            if !store.follow(habit_idx, &defined_id, &key)
-                && params.write_to_markdown
-                && let Some(other) = store.follower(&defined_id, &key)
-                && !shows_same(&store.habits[other], &store.habits[habit_idx])
-            {
-                store.hide_definitions(&key);
+            let mut others = store.habits[..habit_idx].iter();
+            if params.write_to_markdown || !others.any(|h| fold_key(&h.name) == key) {
+                store.follow(habit_idx, &defined_id, &key);
             }
             if params.write_to_markdown {
                 to_write = Some(DefinitionWrite::Append(habits_page(language).to_string()));
@@ -4747,17 +4736,15 @@ pub fn create_habit(
         // A deleted habit's: it stays hidden from this one until it says what was chosen here.
         (Some(def), None) => {
             if params.write_to_markdown {
-                let hidden = store.deleted_ids.clone();
-                let change = store
-                    .follow(habit_idx, &defined_id, &key)
-                    .then(|| {
-                        definition_in_line(vault, def, &store.habits[habit_idx], &schedule_text)
-                    })
-                    .flatten();
-                if change.as_ref().is_none_or(|c| c.before != c.after) {
-                    store.deleted_ids = hidden;
-                    store.hide_definitions(&key);
-                    to_write = change.map(DefinitionWrite::InLine);
+                let habit = &store.habits[habit_idx];
+                match definition_in_line(vault, def, habit, &schedule_text) {
+                    Some(change) if change.before == change.after => {
+                        store.follow(habit_idx, &defined_id, &key);
+                    }
+                    change => {
+                        store.hide_definitions(&key);
+                        to_write = change.map(DefinitionWrite::InLine);
+                    }
                 }
             }
         }
@@ -4790,7 +4777,8 @@ pub fn create_habit(
                     let store = load_habits_file(fs, vault.root_path());
                     let mut store = store.map_err(|e| e.refusal(language))?;
                     let idx = store.habits.iter().position(|h| h.id == id);
-                    if idx.is_some_and(|idx| store.follow(idx, &defined_id, &key)) {
+                    if let Some(idx) = idx {
+                        store.follow(idx, &defined_id, &key);
                         save_habits_store(fs, vault.root_path(), &store, language)?;
                     }
                     Ok(())
@@ -5083,7 +5071,8 @@ pub fn delete_habit(
     if deleted {
         // The definitions it followed bring no habit back.
         for (def, follower) in defined.iter().zip(&followers) {
-            if follower.as_ref() == Some(&params.habit_id) {
+            let is_gone = store.habits.iter().all(|h| h.id != def.habit.id);
+            if is_gone && follower.as_ref() == Some(&params.habit_id) {
                 store.deleted_ids.insert(def.habit.id.clone());
             }
         }
@@ -5740,21 +5729,24 @@ impl HabitsStoreFile {
     }
 
     /// The habit that takes its schedule and start from the notes' definition of the name `key`,
-    /// whose habit has the id `definition`: the one with that id, also under another name, or the
-    /// one that took its place ([`Self::follow`]), else the first one of the name. No habit does
-    /// while the name is hidden, or that id is a deleted habit's.
+    /// whose habit has the id `definition`: the one that was given it ([`Self::follow`]), else the
+    /// first one with that id, also under another name, or with that name. No habit does while the
+    /// name is hidden, nor by itself when that id is a deleted habit's.
     fn follower(&self, definition: &str, key: &str) -> Option<usize> {
         if self.deleted_ids.contains(&hidden_name(key)) {
             return None;
         }
-        let first = |is: &dyn Fn(&Stored<StoredHabit>) -> bool| self.habits.iter().position(is);
-        first(&|h| h.id == definition)
-            .filter(|_| !self.deleted_ids.contains(definition))
-            .or_else(|| first(&|h| self.deleted_ids.contains(&follows_entry(&h.id, definition))))
-            .or_else(|| {
-                first(&|h| fold_key(&h.name) == key)
-                    .filter(|_| !self.deleted_ids.contains(definition))
-            })
+        let mut habits = self.habits.iter();
+        let given = habits.position(|h| {
+            let entry = follows_entry(&h.id, definition);
+            self.deleted_ids.contains(&entry)
+        });
+        given.or_else(|| {
+            let mut habits = self.habits.iter();
+            habits
+                .position(|h| h.id == definition || fold_key(&h.name) == key)
+                .filter(|_| !self.deleted_ids.contains(definition))
+        })
     }
 
     /// The id of the follower of each of `defined`.
@@ -5766,22 +5758,17 @@ impl HabitsStoreFile {
             .collect()
     }
 
-    /// The habit at `idx` follows the notes' definition of the name `key` from now on, also when
-    /// that is the one of a deleted habit; `false`: another habit does.
-    fn follow(&mut self, idx: usize, definition: &str, key: &str) -> bool {
-        let is_others = self.habits.iter().enumerate().any(|(other, h)| {
-            let entry = follows_entry(&h.id, definition);
-            other != idx && (h.id == definition || self.deleted_ids.contains(&entry))
-        });
-        if is_others {
-            return false;
-        }
+    /// The habit at `idx`, and no other, follows the notes' definition of the name `key` from now
+    /// on, also when that is the one of a deleted habit.
+    fn follow(&mut self, idx: usize, definition: &str, key: &str) {
         self.deleted_ids.remove(&hidden_name(key));
-        let id = &self.habits[idx].id;
-        if id != definition {
-            self.deleted_ids.insert(follows_entry(id, definition));
+        let given = format!(":{definition}");
+        self.deleted_ids
+            .retain(|entry| !(entry.starts_with(FOLLOWS_PREFIX) && entry.ends_with(&given)));
+        if self.follower(definition, key) != Some(idx) {
+            let entry = follows_entry(&self.habits[idx].id, definition);
+            self.deleted_ids.insert(entry);
         }
-        true
     }
 
     /// No habit follows the notes' definitions of the name `key`, and they bring none.
@@ -5813,8 +5800,8 @@ impl HabitsStoreFile {
             let Some(next) = next else {
                 continue;
             };
-            if shows_same(&def.habit, &self.habits[next]) && self.follow(next, definition, &def.key)
-            {
+            if shows_same(&def.habit, &self.habits[next]) {
+                self.follow(next, definition, &def.key);
                 self.habits[next].schedule_edited = false;
                 remember_schedule(&mut self.deleted_ids, &self.habits[next]);
             } else {
@@ -5831,11 +5818,15 @@ fn hidden_name(key: &str) -> String {
     format!("name:{key}")
 }
 
+/// What [`follows_entry`] begins with.
+const FOLLOWS_PREFIX: &str = "follows:";
+
 /// The entry of [`HabitsStoreFile::deleted_ids`] that says that the habit `habit_id` follows the
-/// definition of the habit `definition` in its place, for that one was deleted. Older versions carry
-/// it along; to them such a habit follows no note.
+/// definition whose habit has the id `definition`, where that does not go without saying: that one
+/// was deleted, or another habit has the name as well. Older versions carry it along; to them a
+/// habit in the place of a deleted one follows no note.
 fn follows_entry(habit_id: &str, definition: &str) -> String {
-    format!("follows:{habit_id}:{definition}")
+    format!("{FOLLOWS_PREFIX}{habit_id}:{definition}")
 }
 
 /// Whether two habits have the same schedule and the same `start::`.
