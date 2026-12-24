@@ -160,9 +160,9 @@ export interface StepHost {
   /** The page is shown for the so-manyeth time: blocks of the one before are none of its. */
   visit: number;
   /**
-   * The block is left with `spot`, which the steps save: an editor opened there again goes on from
-   * that. Answers what the text is made from, once what is asked for so far has ended, and whether
-   * a save of what was typed after the step began is on its way.
+   * The block is left with `spot`, which the steps save. Answers what the text is made from, once
+   * what is asked for so far has ended, and whether a save of what was typed after the step began is
+   * on its way.
    */
   leftWith: (spot: Spot) => { madeFrom: () => string; isSaving: boolean };
   /** `spot` made over into what its block reads now for the text it is made from. */

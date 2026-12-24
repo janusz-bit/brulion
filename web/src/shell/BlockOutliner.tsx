@@ -621,6 +621,8 @@ interface AppendRowBlock extends AppendRowText {
 
 /** What a row stands for: the block as saved last, and the save on its way. */
 interface SavedRow {
+  /** The row while it stays open. */
+  row: object;
   saved: AppendRowBlock | null;
   saving: Promise<AppendRowBlock | null> | null;
 }
@@ -1014,23 +1016,24 @@ export function BlockOutliner({
   const heldBlockRef = useRef<string | null>(null);
   // The add-a-block row saved while it stays open stands for its block, which is not listed beside
   // it: with the row's text as saved, and the save on its way.
-  const appendRowBlockRef = useRef<SavedRow>({ saved: null, saving: null });
+  const appendRowBlockRef = useRef<SavedRow>({ row: {}, saved: null, saving: null });
   const [appendRowBlockId, setAppendRowBlockId] = useState<string | null>(null);
   /** The row stands for the block that `saving` answers; until then it is `saved`. */
   const standForBlock = useCallback(
     (saving: Promise<AppendRowBlock | null>, saved: AppendRowBlock | null = null) => {
-      const mine = { saved, saving };
+      const { row } = appendRowBlockRef.current;
+      const mine = { row, saved, saving };
       appendRowBlockRef.current = mine;
       void saving.then((block) => {
         if (appendRowBlockRef.current !== mine) return;
-        appendRowBlockRef.current = { saved: block, saving: null };
+        appendRowBlockRef.current = { row, saved: block, saving: null };
         setAppendRowBlockId(block?.blockId ?? null);
       });
     },
     [],
   );
   const standForNone = useCallback(() => {
-    appendRowBlockRef.current = { saved: null, saving: null };
+    appendRowBlockRef.current = { row: {}, saved: null, saving: null };
     setAppendRowBlockId(null);
   }, []);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
@@ -1764,7 +1767,6 @@ export function BlockOutliner({
     ): { written: Promise<unknown>; block: Promise<AppendRowBlock | null> } | null => {
       const { saved, saving } = standsFor;
       const text = row.text.trim();
-      let block: Promise<AppendRowBlock | null> | undefined;
       // Answered once the note has it: the row's next text waits for this one, and Android may not
       // leave the app the time to read the lists beside the note first.
       const save = (command: EditorCommand) =>
@@ -1772,7 +1774,8 @@ export function BlockOutliner({
           const onSaved = (res: EditorStateResult) => {
             // (Before the window shows the block: it is no block above the row for the next key.)
             const made = command.type === 'updateBlock' ? undefined : res.focus?.blockId;
-            if (keepOpen && made && appendRowBlockRef.current.saving === block) setAppendRowBlockId(made);
+            const isOpen = appendRowBlockRef.current.row === standsFor.row;
+            if (keepOpen && isOpen && made) setAppendRowBlockId(made);
             resolve(res);
           };
           runEditorCommand(onPageId, command, onSaved, left).then(resolve, reject);
@@ -1827,7 +1830,7 @@ export function BlockOutliner({
 
       const isInNote = saving === null && (saved ? holdsRow(saved, row) : !text);
       const written = isInNote ? null : write();
-      block = written?.catch(() => holder);
+      const block = written?.catch(() => holder);
       // (Unless the row has gone on without it.)
       if (standsFor === appendRowBlockRef.current) {
         if (!keepOpen) standForNone();
@@ -2412,10 +2415,9 @@ export function BlockOutliner({
     focusedField: focusedBlockField,
     pageId,
     visit,
-    leftWith: ({ blockId, text, base }) => {
+    leftWith: ({ blockId, base }) => {
       const last = saveBefore(texts, blockId);
       const madeFrom = texts.bases.get(blockId) ?? base;
-      texts.bases.set(blockId, text);
       return {
         madeFrom: () => last?.leaves ?? madeFrom,
         isSaving: last !== undefined && last.how !== 'step',
@@ -2482,7 +2484,7 @@ export function BlockOutliner({
       const blocks = texts.page.blocks;
       const last = getVisibleBlocks(blocks, zoomBlockId).at(-1)?.block.id ?? null;
       const row = { text, indent, isTask, afterBlockId: zoomBlockId ? last : null };
-      const block = (standsFor as SavedRow | undefined) ?? { saved: null, saving: null };
+      const block = (standsFor as SavedRow | undefined) ?? { row: {}, saved: null, saving: null };
       const saving = writeAppendRow(pageId, row, false, block, step);
       try {
         await saving?.written;
