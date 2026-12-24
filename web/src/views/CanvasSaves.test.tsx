@@ -74,7 +74,9 @@ function notebook() {
   const listeners = new Set<(event: ShellEvent) => void>();
   let refusal: RpcCallError | null = null;
   let held: Array<() => void> | null = null;
+  let isQuiet = false;
   const tell = () => {
+    if (isQuiet) return;
     const event: ShellEvent = { type: 'vault.changed', vaultPath: VAULT, reason: 'pages' };
     for (const listener of listeners) listener(event);
   };
@@ -125,6 +127,10 @@ function notebook() {
     file: (id = OGROD) => files.get(id)!,
     refuse: (err: RpcCallError | null) => {
       refusal = err;
+    },
+    /** The window is not told of changes from now on: only the answers show what the file has. */
+    tellNothing: () => {
+      isQuiet = true;
     },
     holdSaves: () => {
       held = [];
@@ -271,6 +277,7 @@ describe('a board saves itself', () => {
   });
 
   it('is one board, opened by its path or without the ending', async () => {
+    files.tellNothing();
     addCard();
     await show(OGROD.replace('.canvas', ''));
     await waitFor(() => expect(unsavedDrafts()).toEqual([]));
