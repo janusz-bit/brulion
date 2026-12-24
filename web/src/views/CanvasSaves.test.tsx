@@ -302,6 +302,11 @@ describe('a board saves itself', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Zapisz tablicę' }));
     await screen.findByTestId('canvas-saved-indicator');
     expect(files.saves.map((s) => s.canvas.id)).toEqual(['Pusta.canvas']);
+    // It is the one chosen in the list of boards.
+    await waitFor(() =>
+      expect(screen.getByLabelText('Wybierz tablicę Canvas')).toHaveValue('Pusta.canvas'),
+    );
+    expect(screen.getByRole('option', { name: 'Pusta.canvas' })).toBeInTheDocument();
   });
 });
 

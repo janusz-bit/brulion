@@ -27,7 +27,9 @@ async function openBoard(app, name) {
     () => app.control.call('open', { ref: `${name}.canvas` }).then(() => true, () => false),
     `${name} is open`,
   );
-  await app.waitFor({ objectName: 'canvas-node-zolw' }, 20_000);
+  // (The board before it has a card of the same id.)
+  await app.waitFor({ text: name, exact: true, type: 'heading' }, 20_000);
+  await app.waitFor({ objectName: 'canvas-node-zolw' });
 }
 
 /** The board `name` on the screen, its file as Obsidian wrote it. */
@@ -73,6 +75,9 @@ test('a card added right before the app quits is there at the next start', async
 test('a card another program adds while one is typed into: both are there', async () => {
   const app = await session.app();
   const file = await start(app, 'Łąka');
+  // (Chosen first: what the toolbar has for a chosen card makes it taller, and the board moves down.)
+  await app.click({ objectName: 'canvas-node-zolw' });
+  await app.waitFor({ text: 'Usuń kartę', type: 'button' });
   await app.control.call('doubleClick', { objectName: 'canvas-node-zolw' });
   await until(async () => (await app.state()).focusedItem?.text === 'Żółw', 'the card is typed into');
   await app.key('End');

@@ -646,13 +646,15 @@ export function CanvasView() {
   }, [dirty, boardKey]);
 
   const autoLoadedFirstCanvasRef = useRef<string | null>(null);
-  /** The boards last listed, of this notebook. A saved board that is not among them is a new one. */
+  /** The boards last listed, of this notebook. One that is open and not among them may be new. */
   const listedRef = useRef<{ vaultPath: string; keys: Set<string> } | null>(null);
 
   useEffect(() => {
     if (!client) return;
-    const listed = listedRef.current;
-    if (listed?.vaultPath === vaultPath && (!justSaved || listed.keys.has(boardKey))) return;
+    const listed = listedRef.current?.vaultPath === vaultPath ? listedRef.current : null;
+    // (An empty one that was not saved has no file.)
+    const isFile = justSaved || openRef.current.history.doc.nodes.length > 0;
+    if (listed && (listed.keys.has(boardKey) || !isFile)) return;
     let cancelled = false;
     void client
       .call('canvas.list', {})
@@ -663,7 +665,8 @@ export function CanvasView() {
           vaultPath,
           keys: new Set(res.canvases.map((c) => canvasDraftKey(vaultPath, c.id))),
         };
-        if (res.canvases.length === 0) return;
+        // The first one is opened where there is none yet, not in the place of a new one.
+        if (listed || res.canvases.length === 0) return;
         const { activeCanvas: current, canvasRequestedId } = useAppStore.getState();
         // A board opened explicitly (link, switcher, tab, file tree) is still being read: its
         // answer decides what is shown, never the first listed board.
