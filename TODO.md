@@ -91,11 +91,11 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Acceptance criteria:** the encrypted page is the page of that name: links open it, creating it answers that it exists, nothing plain is written beside it.
   - **Test plan:** Rust over `MemFs`: each caller with an encrypted page of the name, in another case of the letters, in NFD and with the older ending `.encrypted`; `tests/desktop`: a link to an encrypted page clicked, the folder read from the disk.
 
-- [ ] **P1: scanner — the lower half of a photo lies outside its frame, and its lower corners cannot be dragged**
-  - **Scope:** `.scan-stage__frame` and `.scan-stage__photo` in `web/src/styles/views/ScanView.css`, `web/src/views/m10a/scan/ScanView.tsx`.
-  - **Problem:** measured in Chromium with the frontend of `main`: a photo of 3000×4000 in a window of 1200×800 is drawn 836×1115 px in a frame of 836×444 that cuts it off; the two lower corner handles are 600 px below its edge. The same in 1920×1080, with a photo lying on its side, and on a phone of 360×800. `max-height: 100%` counts from `.scan-stage__frame`, which has no height of its own. The guide says "Drag a corner where it is wrong". On a phone held sideways (844×390) the work surface keeps its 240 px and lies over the strip of pages and the tools.
-  - **Acceptance criteria:** the whole photo is in the frame at every window size, upright and lying, also after a turn by 90°; all four handles are inside it and can be dragged; the corners that are sent stay the same shares of the photo.
-  - **Test plan:** `tests/web` (Playwright, Chromium): a picture of each shape imported at 1200×800, 1024×656, 412×915, 360×800 and 844×390, the four handles inside the frame, one dragged; before and after pictures at both widths.
+- [ ] **P1: scanner — the saved PDF is neither straightened nor in the chosen look** *(proposed by PR #1071, 2026-12-24)*
+  - **Scope:** `handleSavePdf` and `renderPageClientCanvas` in `web/src/views/m10a/scan/ScanView.tsx`.
+  - **Problem:** `handleSavePdf` (`web/src/views/m10a/scan/ScanView.tsx:711`) saves `renderPageClientCanvas(pg, true)` (line `718`), which crops only to the axis-aligned bounding box of `quad` (lines `198-203`) and applies `ctx.filter = lookFilter(page)` (line `222`) instead of calling `docscanProcessPage` (line `257`, used only for thumbnails). Verified in the real desktop app during #1071: a skewed sheet saved in **Black and white** produced a colour JPEG with desk corners visible.
+  - **Acceptance criteria:** the PDF's page is perspective-corrected and in the chosen look, brightness, and contrast on desktop and Android; the browser edition does the same or states honestly what it cannot.
+  - **Test plan:** a desktop test (`tests/desktop/scanner-photo.test.mjs`) that saves a skewed, coloured sheet in **Black and white** and checks the saved PDF's JPEG: paper at all four corners and grey pixels only.
 
 - [ ] **P1: agents — a message being written in the chat side pane is lost when the pane is closed**
   - **Scope:** `draft` in `web/src/shell/ChatSidePane.tsx`, `renderLazyModal` for it in `web/src/shell/AppShell.tsx`. After #1065, which has the place for such texts (`useTypedDrafts.ts`).
