@@ -4,6 +4,15 @@ import type { PlatformKind } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { ScanView } from './ScanView';
 
+// The desktop shell's part, for the tests of page previews; off unless a test turns it on.
+const shell = vi.hoisted(() => ({ tauri: false, detect: vi.fn(), process: vi.fn() }));
+vi.mock('@/rpc', async (original) => ({
+  ...(await original<typeof import('@/rpc')>()),
+  isTauriRuntime: () => shell.tauri,
+  docscanDetectCorners: shell.detect,
+  docscanProcessPage: shell.process,
+}));
+
 // The scanner must never leave a camera track running once its request was superseded:
 // closing the view, unmounting it, leaving capture mode or switching cameras while
 // `enumerateDevices()` / `getUserMedia()` is still pending.
@@ -448,5 +457,172 @@ describe('ScanView corners on a turned photo', () => {
     fireEvent.click(screen.getByTestId('scan-keep-page-btn'));
     await importPhoto('Paragon źródło.jpg', 'other-bytes');
     expect(frame()).not.toHaveAttribute('data-sized');
+  });
+});
+
+// A page's preview is its result: the thumbnail is the only place that shows it. It is made for the
+// page, wherever the page is by then.
+describe('ScanView page previews', () => {
+  // The engine's decoder and canvas, which jsdom lacks: a photo of 3000×4000 loads a moment after its
+  // address is set, bytes saying "zepsuty" do not. A preview's address says its size.
+  let loading = 0;
+  let mostAtOnce = 0;
+  const broken = btoa('zepsuty');
+
+  class Decoder {
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    naturalWidth = 3000;
+    naturalHeight = 4000;
+    set src(url: string) {
+      loading += 1;
+      mostAtOnce = Math.max(mostAtOnce, loading);
+      window.setTimeout(() => {
+        loading -= 1;
+        if (url.endsWith(broken)) this.onerror?.();
+        else this.onload?.();
+      }, 60);
+    }
+  }
+
+  const originalContext = HTMLCanvasElement.prototype.getContext;
+  const originalDataUrl = HTMLCanvasElement.prototype.toDataURL;
+
+  beforeEach(() => {
+    loading = 0;
+    mostAtOnce = 0;
+    vi.stubGlobal('Image', Decoder);
+    HTMLCanvasElement.prototype.getContext = vi.fn(() => ({
+      save: () => {},
+      restore: () => {},
+      translate: () => {},
+      rotate: () => {},
+      drawImage: () => {},
+      getImageData: (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+    })) as unknown as typeof originalContext;
+    HTMLCanvasElement.prototype.toDataURL = function toDataURL(this: HTMLCanvasElement) {
+      return `data:preview;${this.width}x${this.height}`;
+    };
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    HTMLCanvasElement.prototype.getContext = originalContext;
+    HTMLCanvasElement.prototype.toDataURL = originalDataUrl;
+    shell.tauri = false;
+    shell.detect.mockReset();
+    shell.process.mockReset();
+  });
+
+  const photo = (name: string, bytes = name) => new File([bytes], name, { type: 'image/jpeg' });
+  const importFiles = (...files: File[]) =>
+    fireEvent.change(screen.getByTestId('scan-file-input'), { target: { files } });
+  const thumbs = () =>
+    screen.queryAllByTestId(/^scan-thumb-\d+$/).map((t) => t.querySelector('img')!.getAttribute('src'));
+  const keep = () => fireEvent.click(screen.getByTestId('scan-keep-page-btn'));
+  const toasts = () => useAppStore.getState().toasts.map((t) => t.message);
+  // The default corners cut 2640×3520 of the photo; a preview's longer side is 1024.
+  const UPRIGHT = 'data:preview;768x1024';
+  const TURNED = 'data:preview;1024x768';
+
+  async function importOne(name = 'Faktura żółć.jpg') {
+    importFiles(photo(name));
+    await waitFor(() => expect(screen.getByTestId('scan-handle-tl')).toBeInTheDocument());
+  }
+
+  it.each(['scan-keep-page-btn', 'scan-add-page-btn'])(
+    'a page turned and left at once by %s still gets its thumbnail',
+    async (leave) => {
+      openScanner('pl', 'android');
+      await importOne();
+      fireEvent.click(screen.getByTestId('scan-rotate-right-btn'));
+      fireEvent.click(screen.getByTestId(leave));
+      await waitFor(() => expect(thumbs()).toEqual([TURNED]));
+    },
+  );
+
+  it('several files at once all get one, one after another', async () => {
+    openScanner('pl', 'android');
+    importFiles(photo('pierwsza.jpg'), photo('druga źle.jpg'), photo('trzecia.jpg'));
+    await waitFor(() => expect(thumbs()).toEqual([UPRIGHT, UPRIGHT, UPRIGHT]));
+    expect(mostAtOnce).toBe(1);
+  });
+
+  it('a change made while a preview is on its way wins', async () => {
+    openScanner('pl', 'android');
+    await importOne();
+    await waitFor(() => expect(loading).toBe(1));
+    fireEvent.click(screen.getByTestId('scan-rotate-right-btn'));
+    keep();
+    await waitFor(() => expect(thumbs()).toEqual([TURNED]));
+    expect(mostAtOnce).toBe(1);
+  });
+
+  it('nothing comes of a preview whose page was deleted or whose scanner was closed', async () => {
+    openScanner('pl', 'android');
+    importFiles(photo('pierwsza.jpg', 'zepsuty'), photo('druga.jpg'));
+    await waitFor(() => expect(loading).toBe(1));
+    // The unreadable one is on its way: its page goes first, then nothing is left to say.
+    fireEvent.click(screen.getByTestId('scan-thumb-delete-0'));
+    await waitFor(() => expect(thumbs()).toEqual([UPRIGHT]));
+    expect(toasts().join()).not.toContain('pierwsza.jpg');
+
+    importFiles(photo('trzecia.jpg', 'zepsuty'));
+    await waitFor(() => expect(loading).toBe(1));
+    act(() => useAppStore.getState().closeScanView());
+    await act(async () => {
+      await new Promise((r) => window.setTimeout(r, 200));
+    });
+    expect(toasts().join()).not.toContain('trzecia.jpg');
+  });
+
+  it('a picture that cannot be read is said so by name and is no page', async () => {
+    openScanner('pl', 'android');
+    importFiles(photo('zdjęcie z telefonu.heic', 'zepsuty'));
+    await waitFor(() => expect(toasts()).toContain('Pominięto zdjęcie z telefonu.heic: to nie jest obraz'));
+    expect(screen.queryByTestId('scan-photo')).not.toBeInTheDocument();
+    expect(thumbs()).toEqual([]);
+    expect(screen.getByTestId('scan-dropzone')).toBeInTheDocument();
+  });
+
+  it('the stage says so too, and goes on to the page that is left', async () => {
+    openScanner('pl', 'android');
+    importFiles(photo('dobra.jpg'), photo('zła.jpg'));
+    await waitFor(() => expect(screen.getByTestId('scan-thumb-1')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('scan-thumb-btn-1'));
+    fireEvent.error(screen.getByTestId('scan-photo'));
+    expect(toasts()).toContain('Pominięto zła.jpg: to nie jest obraz');
+    expect(screen.getByTestId('scan-photo')).toBeInTheDocument();
+    expect(screen.getAllByTestId(/^scan-thumb-\d+$/)).toHaveLength(1);
+  });
+
+  it('corners found after the page was kept are the page’s corners, and its preview is made from them', async () => {
+    shell.tauri = true;
+    let found!: (value: unknown) => void;
+    shell.detect.mockReturnValue(new Promise((resolve) => (found = resolve)));
+    shell.process.mockImplementation(async (req: { corners: { x: number }[] }) => ({
+      pngDataUrl: `data:straightened;${req.corners[0]!.x}`,
+    }));
+    openScanner('pl', 'android');
+    await importOne();
+    await waitFor(() => expect(shell.detect).toHaveBeenCalled());
+    keep();
+    const at = (x: number, y: number) => ({ x, y });
+    await act(async () => found({ detected: true, corners: [at(0.2, 0.2), at(0.8, 0.2), at(0.8, 0.8), at(0.2, 0.8)] }));
+    await waitFor(() => expect(thumbs()).toEqual(['data:straightened;0.2']));
+  });
+
+  it('corners moved while the search goes on stay where they were put', async () => {
+    shell.tauri = true;
+    let found!: (value: unknown) => void;
+    shell.detect.mockReturnValue(new Promise((resolve) => (found = resolve)));
+    shell.process.mockImplementation(async () => ({ pngDataUrl: 'data:straightened' }));
+    openScanner('pl', 'android');
+    await importOne();
+    await waitFor(() => expect(shell.detect).toHaveBeenCalled());
+    fireEvent.keyDown(screen.getByTestId('scan-handle-tl'), { key: 'ArrowRight', shiftKey: true });
+    const at = (x: number, y: number) => ({ x, y });
+    await act(async () => found({ detected: true, corners: [at(0.2, 0.2), at(0.8, 0.2), at(0.8, 0.8), at(0.2, 0.8)] }));
+    expect(screen.getByTestId('scan-handle-tl').style.left).toBe('9%');
   });
 });

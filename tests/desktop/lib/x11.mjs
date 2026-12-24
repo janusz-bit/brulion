@@ -6,6 +6,7 @@ import net from 'node:net';
 import zlib from 'node:zlib';
 
 const OPCODE_CHANGE_WINDOW_ATTRIBUTES = 2;
+const OPCODE_GET_WINDOW_ATTRIBUTES = 3;
 const OPCODE_GET_GEOMETRY = 14;
 const OPCODE_QUERY_TREE = 15;
 const OPCODE_INTERN_ATOM = 16;
@@ -462,6 +463,24 @@ export class X11Client {
       width: reply.readUInt16LE(16),
       height: reply.readUInt16LE(18),
     };
+  }
+
+  /** Whether the window is still on the screen: not hidden, and not destroyed. */
+  async isShown(windowId) {
+    const req = Buffer.alloc(8);
+    req[0] = OPCODE_GET_WINDOW_ATTRIBUTES;
+    req.writeUInt16LE(2, 2);
+    req.writeUInt32LE(windowId, 4);
+    try {
+      const viewable = 2;
+      return (await this.#send(req, true))[26] === viewable;
+    } catch (err) {
+      // BadWindow: it is gone.
+      if (/^X11 error code=3 /.test(err.message)) {
+        return false;
+      }
+      throw err;
+    }
   }
 
   async #atom(text) {

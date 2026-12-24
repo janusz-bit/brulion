@@ -5746,6 +5746,28 @@ async function expectWholePhotoFramed(page, shape, turn, label) {
   return layout;
 }
 
+/** While a handle is dragged the loupe is whole, and not under the finger. */
+async function expectWholeLoupe(page, finger, label) {
+  const loupe = page.getByTestId('scan-loupe');
+  await expect(loupe).toBeVisible();
+  const { box, stage, view } = await loupe.evaluate((el) => {
+    const rect = (of) => {
+      const { left, top, right, bottom } = of.getBoundingClientRect();
+      return { left, top, right, bottom };
+    };
+    return {
+      box: rect(el),
+      stage: rect(document.querySelector('[data-testid="scan-stage"]')),
+      view: { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight },
+    };
+  });
+  for (const around of [stage, view]) {
+    expect(box.left >= around.left && box.top >= around.top && box.right <= around.right && box.bottom <= around.bottom, `${label}: the loupe ${JSON.stringify(box)} is whole in ${JSON.stringify(around)}`).toBe(true);
+  }
+  const under = finger.x >= box.left && finger.x <= box.right && finger.y >= box.top && finger.y <= box.bottom;
+  expect(under, `${label}: the finger is not on the loupe`).toBe(false);
+}
+
 /** Drags every handle onto the sheet's corner as the stage draws it. */
 async function dragCornersOntoSheet(page, turn, label) {
   for (const corner of ['tl', 'tr', 'br', 'bl']) {
@@ -5755,6 +5777,7 @@ async function dragCornersOntoSheet(page, turn, label) {
     await page.mouse.move(handles[corner].x, handles[corner].y);
     await page.mouse.down();
     await page.mouse.move(target.x, target.y, { steps: 5 });
+    await expectWholeLoupe(page, target, `${label}, handle ${corner}`);
     await page.mouse.up();
     const after = (await scanStageLayout(page)).handles[corner];
     expect(Math.hypot(after.x - target.x, after.y - target.y), `${label}: handle ${corner} is where it was dragged`).toBeLessThanOrEqual(1.5);
@@ -5919,3 +5942,43 @@ for (const size of SCAN_WINDOWS) {
     }).toPass({ timeout: 5_000 });
   });
 }
+
+test('scanner: each thumbnail is the page’s result, however soon the page was left', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'one window is enough');
+  const errors = attachErrorCollectors(page);
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await expect(page.getByTestId('app-shell')).toBeVisible();
+  await openScanner(page);
+  const input = page.getByTestId('scan-file-input');
+  const thumbSizes = () =>
+    page.locator('.scan-thumb__img').evaluateAll((images) => images.map((i) => `${i.naturalWidth}x${i.naturalHeight}`));
+  // The default corners cut 0.88 of each side; a preview's longer side is 1024.
+  await input.setInputFiles([await drawnPhoto(page, SCAN_SHAPES.upright), await drawnPhoto(page, SCAN_SHAPES.lying)]);
+  await expect.poll(async () => (await thumbSizes()).sort()).toEqual(['1024x768', '768x1024']);
+
+  await page.getByTestId('scan-add-page-btn').click();
+  await input.setInputFiles(await drawnPhoto(page, SCAN_SHAPES.upright));
+  await page.getByTestId('scan-rotate-right-btn').click();
+  await page.getByTestId('scan-keep-page-btn').click();
+  await expect.poll(async () => (await thumbSizes())[2]).toBe('1024x768');
+  errors.assertClean();
+});
+
+test('scanner: a picture the browser cannot read is said so by name and leaves no page', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'one window is enough');
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+  await expect(page.getByTestId('app-shell')).toBeVisible();
+  await openScanner(page);
+  const broken = { name: 'zdjęcie z telefonu.heic', mimeType: 'image/heic', buffer: Buffer.from('to nie jest obraz') };
+  const said = page.getByText('Pominięto zdjęcie z telefonu.heic: to nie jest obraz');
+  const input = page.getByTestId('scan-file-input');
+  await input.setInputFiles(broken);
+  await expect(said).toBeVisible();
+  await expect(page.getByTestId('scan-page-count')).toHaveText('Strony: 0');
+  await expect(page.getByTestId('scan-photo')).toHaveCount(0);
+
+  // Beside a good one, the good one stays.
+  await input.setInputFiles([await drawnPhoto(page, SCAN_SHAPES.upright), broken]);
+  await expect(page.getByTestId('scan-page-count')).toHaveText('Strony: 1');
+  await expect(page.getByTestId('scan-handle-br')).toBeVisible();
+});

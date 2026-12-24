@@ -32,6 +32,7 @@ import { useI18n } from '@/i18n/useI18n';
 import { ToastSlot } from '@/shell/toastSlot';
 import { useLatestWins } from '@/utils/latestWins';
 import {
+  diagLogEvent,
   docscanDetectCorners,
   docscanProcessPage,
   docscanSavePagesPdf,
@@ -58,6 +59,10 @@ export interface ScanPage {
   rotation: 0 | 90 | 180 | 270;
   brightness: number;
   contrast: number;
+  /** The imported file's name, to say which one could not be read. */
+  name?: string;
+  /** What `previewUrl` was made from (`previewKey`). */
+  previewKey?: string;
 }
 
 const DEFAULT_QUAD: ScanQuad = {
@@ -75,6 +80,9 @@ const FULL_FRAME_QUAD: ScanQuad = {
 };
 
 const CORNERS_ORDER: ScanCorner[] = ['tl', 'tr', 'br', 'bl'];
+
+/** The longer side of a preview: it is only ever shown small. */
+const PREVIEW_SIDE = 1024;
 
 function clamp01(v: number): number {
   return Math.min(1, Math.max(0, v));
@@ -175,7 +183,11 @@ async function imageUrlToRgba(
  * Pure-browser Canvas processor (crop/rotate/filter/brightness/contrast) used both for live
  * previews and as a seamless fallback when running outside Tauri.
  */
-async function renderPageClientCanvas(page: ScanPage, asJpeg = false): Promise<string> {
+async function renderPageClientCanvas(
+  page: ScanPage,
+  asJpeg = false,
+  maxSide = Infinity,
+): Promise<string | null> {
   if (typeof document === 'undefined') return page.sourceUrl;
   return new Promise((resolve) => {
     const img = new Image();
@@ -194,9 +206,10 @@ async function renderPageClientCanvas(page: ScanPage, asJpeg = false): Promise<s
       const outW = swapped ? cropH : cropW;
       const outH = swapped ? cropW : cropH;
 
+      const scale = Math.min(1, maxSide / Math.max(outW, outH));
       const canvas = document.createElement('canvas');
-      canvas.width = outW;
-      canvas.height = outH;
+      canvas.width = Math.max(1, Math.round(outW * scale));
+      canvas.height = Math.max(1, Math.round(outH * scale));
       const ctx = canvas.getContext('2d');
       if (!ctx) {
         resolve(page.sourceUrl);
@@ -204,10 +217,11 @@ async function renderPageClientCanvas(page: ScanPage, asJpeg = false): Promise<s
       }
 
       ctx.save();
-      ctx.translate(outW / 2, outH / 2);
+      ctx.translate(canvas.width / 2, canvas.height / 2);
       ctx.rotate((page.rotation * Math.PI) / 180);
       ctx.filter = lookFilter(page);
-      ctx.drawImage(img, minX, minY, cropW, cropH, -cropW / 2, -cropH / 2, cropW, cropH);
+      const [w, h] = [cropW * scale, cropH * scale];
+      ctx.drawImage(img, minX, minY, cropW, cropH, -w / 2, -h / 2, w, h);
       ctx.restore();
 
       try {
@@ -216,9 +230,51 @@ async function renderPageClientCanvas(page: ScanPage, asJpeg = false): Promise<s
         resolve(page.sourceUrl);
       }
     };
-    img.onerror = () => resolve(page.sourceUrl);
+    img.onerror = () => resolve(null);
     img.src = page.sourceUrl;
   });
+}
+
+/** Everything a page's preview is made from (its photo never changes). */
+function previewKey({ look, rotation, brightness, contrast, quad }: ScanPage): string {
+  const corners = quadToTuple(quad)
+    .map(({ x, y }) => `${x.toFixed(4)},${y.toFixed(4)}`)
+    .join(',');
+  return `${look}:${rotation}:${brightness}:${contrast}:${corners}`;
+}
+
+function logPreviewFailure(err: unknown) {
+  void diagLogEvent('app', 'warning', `a scanned page's preview failed: ${err instanceof Error ? err.message : String(err)}`);
+}
+
+/** The page as it will look, for its thumbnail; null when the engine cannot read the photo. */
+async function renderPagePreview(page: ScanPage): Promise<string | null> {
+  try {
+    if (isTauriRuntime() && page.brightness === 0 && page.contrast === 0) {
+      const rgba = await imageUrlToRgba(page.sourceUrl, PREVIEW_SIDE);
+      if (rgba) {
+        try {
+          const processed = await docscanProcessPage({
+            rgbaBase64: rgba.rgbaBase64,
+            width: rgba.width,
+            height: rgba.height,
+            corners: quadToTuple(page.quad),
+            look: page.look === 'gray' ? 'document' : page.look,
+            rotationSteps: Math.round(page.rotation / 90),
+          });
+          return processed.pngDataUrl;
+        } catch (err) {
+          // The canvas below draws it.
+          logPreviewFailure(err);
+        }
+      }
+    }
+    return await renderPageClientCanvas(page, false, PREVIEW_SIDE);
+  } catch (err) {
+    // The thumbnail stays the photo.
+    logPreviewFailure(err);
+    return page.sourceUrl;
+  }
 }
 
 export function ScanView() {
@@ -420,7 +476,10 @@ export function ScanView() {
   );
 
   const ingestImageUrl = useCallback(
-    async (sourceUrl: string, width = 800, height = 1100) => {
+    async (
+      sourceUrl: string,
+      { name, width = 800, height = 1100 }: { name?: string; width?: number; height?: number } = {},
+    ) => {
       seqRef.current += 1;
       const newPage: ScanPage = {
         id: `scan-page-${seqRef.current}`,
@@ -433,12 +492,16 @@ export function ScanView() {
         rotation: 0,
         brightness: 0,
         contrast: 0,
+        ...(name ? { name } : {}),
       };
       setDraftPage(newPage);
       setCurrentId(null);
       setMode('edit');
       const quad = await runCornerDetect(newPage);
-      setDraftPage((prev) => (prev && prev.id === newPage.id ? { ...prev, quad } : prev));
+      // The page may have been kept meanwhile; corners the person has moved stay theirs.
+      const found = (p: ScanPage) => (p.id === newPage.id && p.quad === DEFAULT_QUAD ? { ...p, quad } : p);
+      setDraftPage((prev) => prev && found(prev));
+      setPages((prev) => prev.map(found));
     },
     [runCornerDetect],
   );
@@ -457,7 +520,7 @@ export function ScanView() {
     if (!ctx) return;
     ctx.drawImage(video, 0, 0, w, h);
     const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
-    void ingestImageUrl(dataUrl, w, h);
+    void ingestImageUrl(dataUrl, { width: w, height: h });
   }, [cameraState, ingestImageUrl]);
 
   const handleImportFiles = useCallback(
@@ -478,7 +541,7 @@ export function ScanView() {
         reader.onload = () => {
           if (typeof reader.result === 'string') {
             if (images.length === 1) {
-              void ingestImageUrl(reader.result);
+              void ingestImageUrl(reader.result, { name: file.name });
             } else {
               seqRef.current += 1;
               const pageObj: ScanPage = {
@@ -492,6 +555,7 @@ export function ScanView() {
                 rotation: 0,
                 brightness: 0,
                 contrast: 0,
+                name: file.name,
               };
               setPages((prev) => [...prev, pageObj]);
               setCurrentId(pageObj.id);
@@ -517,48 +581,67 @@ export function ScanView() {
     [currentId, draftPage],
   );
 
-  // Debounced preview update when look, rotation, quad corners, or adjustments change on active page
-  const activeSignature = activePage
-    ? `${activePage.id}:${activePage.look}:${activePage.rotation}:${activePage.brightness}:${activePage.contrast}:${activePage.quad.tl.x.toFixed(4)},${activePage.quad.tl.y.toFixed(4)},${activePage.quad.tr.x.toFixed(4)},${activePage.quad.tr.y.toFixed(4)},${activePage.quad.br.x.toFixed(4)},${activePage.quad.br.y.toFixed(4)},${activePage.quad.bl.x.toFixed(4)},${activePage.quad.bl.y.toFixed(4)}`
-    : '';
+  /** The pages there are, for what comes back after one has gone. */
+  const livePages = useRef(new Set<string>());
+  useEffect(() => {
+    livePages.current = new Set([...pages, ...(draftPage ? [draftPage] : [])].map((p) => p.id));
+  }, [pages, draftPage]);
+
+  /** A picture the engine cannot read is said so, and is no page. */
+  const dropUnreadable = useCallback(
+    (page: ScanPage) => {
+      if (!livePages.current.delete(page.id)) return;
+      pushToast({
+        id: `scan-bad-${page.id}`,
+        message: t('scanUnsupportedFile', { name: page.name ?? '' }),
+        tone: 'warning',
+      });
+      setDraftPage((prev) => (prev?.id === page.id ? null : prev));
+      setPages((prev) => prev.filter((p) => p.id !== page.id));
+    },
+    [pushToast, t],
+  );
+
+  // The page on the stage is gone: the last one there is, else back to the camera.
+  useEffect(() => {
+    if (mode !== 'edit' || activePage) return;
+    const last = pages[pages.length - 1];
+    if (last) setCurrentId(last.id);
+    else setMode('capture');
+  }, [mode, activePage, pages]);
+
+  // Every page gets its preview, on the stage or not: one at a time (a phone's memory), the one on
+  // the stage first. A page changed while its preview was made is made again.
+  const previewBusy = useRef(false);
+  const [previewsMade, setPreviewsMade] = useState(0);
+  const stalePage = [activePage, ...pages, draftPage].find((p) => p && p.previewKey !== previewKey(p));
+  const staleSignature = stalePage ? `${stalePage.id}:${previewKey(stalePage)}` : '';
 
   useEffect(() => {
-    if (!activePage || mode !== 'edit') return;
-    let cancelled = false;
+    if (!open || !stalePage || previewBusy.current) return;
+    // A moment's pause: a corner being dragged changes the page many times a second.
     const timer = window.setTimeout(() => {
-      void (async () => {
-        let nextPreview = activePage.sourceUrl;
-        if (isTauriRuntime() && activePage.brightness === 0 && activePage.contrast === 0) {
-          const rgba = await imageUrlToRgba(activePage.sourceUrl, 1024);
-          if (rgba) {
-            try {
-              const proc = await docscanProcessPage({
-                rgbaBase64: rgba.rgbaBase64,
-                width: rgba.width,
-                height: rgba.height,
-                corners: quadToTuple(activePage.quad),
-                look: activePage.look === 'gray' ? 'document' : activePage.look,
-                rotationSteps: Math.round(activePage.rotation / 90),
-              });
-              nextPreview = proc.pngDataUrl;
-            } catch {
-              nextPreview = await renderPageClientCanvas(activePage, false);
-            }
+      previewBusy.current = true;
+      const key = previewKey(stalePage);
+      void renderPagePreview(stalePage).then((previewUrl) => {
+        previewBusy.current = false;
+        // A closed scanner gets nothing: no preview, no message.
+        if (useAppStore.getState().scanViewOpen) {
+          if (previewUrl === null) {
+            dropUnreadable(stalePage);
+          } else {
+            const made = (p: ScanPage) =>
+              p.id === stalePage.id && previewKey(p) === key ? { ...p, previewUrl, previewKey: key } : p;
+            setPages((prev) => prev.map(made));
+            setDraftPage((prev) => prev && made(prev));
           }
-        } else {
-          nextPreview = await renderPageClientCanvas(activePage, false);
         }
-        if (!cancelled) {
-          patchActivePage({ previewUrl: nextPreview });
-        }
-      })();
+        setPreviewsMade((n) => n + 1);
+      });
     }, 120);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
+    return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeSignature, mode]);
+  }, [open, staleSignature, previewsMade]);
 
   const handleKeepPage = useCallback(() => {
     if (draftPage) {
@@ -629,6 +712,10 @@ export function ScanView() {
       const jpegDataUrls: string[] = [];
       for (const pg of allPages) {
         const jpg = await renderPageClientCanvas(pg, true);
+        if (jpg === null) {
+          dropUnreadable(pg);
+          return;
+        }
         jpegDataUrls.push(jpg);
       }
 
@@ -675,6 +762,7 @@ export function ScanView() {
     }
   }, [
     draftPage,
+    dropUnreadable,
     insertLink,
     insertTargetPageId,
     loadAttachments,
@@ -967,6 +1055,7 @@ export function ScanView() {
                     data-testid="scan-photo"
                     draggable={false}
                     style={{ filter: lookFilter(activePage) }}
+                    onError={() => dropUnreadable(activePage)}
                     onLoad={(e) => {
                       const { naturalWidth: width, naturalHeight: height } = e.currentTarget;
                       if (width > 0 && height > 0) setPhoto({ src: activePage.sourceUrl, width, height });
@@ -1012,18 +1101,17 @@ export function ScanView() {
                       />
                     );
                   })}
-                  {loupePos ? (
-                    <div
-                      className="scan-loupe"
-                      data-testid="scan-loupe"
-                      style={{
-                        left: `${loupePos.x < 0.25 ? 78 : 22}%`,
-                        top: `${loupePos.y < 0.3 ? 78 : 22}%`,
-                      }}
-                      aria-hidden="true"
-                    />
-                  ) : null}
                 </div>
+              ) : null}
+              {loupePos ? (
+                // In the stage's corner across from the handle, so that it is whole and no finger is on it.
+                <div
+                  className="scan-loupe"
+                  data-testid="scan-loupe"
+                  data-x={loupePos.x < 0.5 ? 'right' : 'left'}
+                  data-y={loupePos.y < 0.5 ? 'bottom' : 'top'}
+                  aria-hidden="true"
+                />
               ) : null}
               <ToastSlot />
             </div>

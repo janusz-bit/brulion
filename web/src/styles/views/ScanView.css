@@ -112,6 +112,10 @@
   box-shadow: var(--brulion-shadow-float);
   pointer-events: none;
 }
+.scan-loupe[data-x='left'] { left: var(--brulion-space-2); }
+.scan-loupe[data-x='right'] { right: var(--brulion-space-2); }
+.scan-loupe[data-y='top'] { top: var(--brulion-space-2); }
+.scan-loupe[data-y='bottom'] { bottom: var(--brulion-space-2); }
 .scan-loupe::before,
 .scan-loupe::after { content: ''; position: absolute; background: var(--brulion-accent); }
 .scan-loupe::before { left: 50%; top: 36%; width: 1px; height: 28%; }

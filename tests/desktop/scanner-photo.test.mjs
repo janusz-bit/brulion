@@ -44,39 +44,59 @@ function drawnPhoto({ width, height }) {
 }
 
 /** Chooses `file` for the scanner, as a person does: the button, then the path in the chooser. */
-async function importPhoto(app, x11, file) {
+async function chooseFile(app, file) {
   await app.control.call('command', { id: 'scan-open' });
   await app.waitFor({ objectName: 'scan-stage' });
   const button = await app.restingBox({ objectName: 'scan-import-btn' });
   const { window } = await app.state();
-  const origin = await x11.positionOfWindow(window.width, window.height);
-  await x11.warpPointer(
-    Math.round(origin.x + button.x + button.width / 2),
-    Math.round(origin.y + button.y + button.height / 2),
-  );
-  await x11.watchSubstructure();
-  // A real click: the engine opens a chooser for a person's gesture alone.
-  const [chooser] = await Promise.all([
-    x11.waitForMappedWindow({ minWidth: 300, minHeight: 200 }),
-    x11.click(),
-  ]);
-  // The keys go to the window under the pointer.
-  await x11.warpPointer(Math.min(x11.width - 2, chooser.x + 200), Math.min(x11.height - 2, chooser.y + 200));
-  await until(
-    async () => {
-      // Ctrl+L opens the chooser's field for a path, once it has drawn itself.
-      await x11.pressKeys('Control+l');
-      await sleep(300);
-      await x11.typeText(file);
-      await sleep(300);
-      await x11.pressKeys('Enter');
-      await app.waitFor({ objectName: 'scan-handle-br' }, 5_000);
-      return true;
-    },
-    'the file chooser took the path',
-    30_000,
-  );
-  await x11.warpPointer(x11.width - 1, 0);
+  const x11 = await X11Client.connect();
+  try {
+    const origin = await x11.positionOfWindow(window.width, window.height);
+    await x11.warpPointer(
+      Math.round(origin.x + button.x + button.width / 2),
+      Math.round(origin.y + button.y + button.height / 2),
+    );
+    await x11.watchSubstructure();
+    const opened = () => x11.waitForMappedWindow({ minWidth: 300, minHeight: 200 });
+    // A real click: the engine opens a chooser for a person's gesture alone.
+    const [chooser] = await Promise.all([opened(), x11.click()]);
+    let another = false;
+    opened().then(
+      () => (another = true),
+      () => {},
+    );
+    // The keys go to the window under the pointer.
+    await x11.warpPointer(Math.min(x11.width - 2, chooser.x + 200), Math.min(x11.height - 2, chooser.y + 200));
+    await until(
+      async () => {
+        // Typed only while the chooser is there: keys that come once it has closed go to the app,
+        // where "i" opens a chooser again.
+        if (!(await x11.isShown(chooser.windowId))) return true;
+        // Ctrl+L opens the chooser's field for a path, once it has drawn itself.
+        await x11.pressKeys('Control+l');
+        await sleep(300);
+        await x11.typeText(file);
+        await sleep(300);
+        await x11.pressKeys('Enter');
+        return until(async () => !(await x11.isShown(chooser.windowId)), 'the chooser closes', 3_000);
+      },
+      'the file chooser took the path',
+      30_000,
+    );
+    await x11.warpPointer(x11.width - 1, 0);
+    assert.equal(another, false, 'the path was typed into the chooser alone: no second chooser was opened');
+  } finally {
+    x11.close();
+  }
+}
+
+/** Writes `bytes` beside the profile and gives them to the scanner of a fresh window. */
+async function importInto(size, name, bytes) {
+  const app = await session.restart(['--size', size]);
+  const file = path.join(app.profile.base, name);
+  fs.writeFileSync(file, bytes);
+  await chooseFile(app, file);
+  return app;
 }
 
 const boxOf = (app, objectName) => app.restingBox({ objectName });
@@ -165,15 +185,8 @@ function jpegSize(bytes) {
 for (const size of ['1200x800', '412x915']) {
   for (const [shape, { width, height }] of Object.entries(PHOTOS)) {
     test(`${size}, a photo ${shape}: the whole photo, its corners on the sheet, dragged and saved`, { skip }, async () => {
-      const app = await session.restart(['--size', size]);
-      const file = path.join(app.profile.base, `photo-${shape}.png`);
-      fs.writeFileSync(file, drawnPhoto({ width, height }));
-      const x11 = await X11Client.connect();
-      try {
-        await importPhoto(app, x11, file);
-      } finally {
-        x11.close();
-      }
+      const app = await importInto(size, `photo-${shape}.png`, drawnPhoto({ width, height }));
+      await app.waitFor({ objectName: 'scan-handle-br' }, 30_000);
       const label = `${size}, ${shape}`;
 
       // The corners the core found, on the photo they are shares of.
@@ -219,3 +232,27 @@ for (const size of ['1200x800', '412x915']) {
     });
   }
 }
+
+test('a page kept at once: its thumbnail is the straightened page, not the photo', { skip }, async () => {
+  const app = await importInto('1200x800', 'photo-kept.png', drawnPhoto(PHOTOS.upright));
+  await app.waitFor({ objectName: 'scan-keep-page-btn' }, 30_000);
+  // At once: the corners may still be searched for, and no preview is made yet.
+  await app.click({ objectName: 'scan-keep-page-btn' });
+  const picture = path.join(app.profile.base, 'thumb.png');
+  await until(async () => {
+    const thumb = await boxOf(app, 'scan-thumb-btn-0');
+    await app.screenshot(picture);
+    const { width, channels, data } = decodePng(fs.readFileSync(picture));
+    // Near the thumbnail's left edge the photo shows the dark desk, the straightened page its paper.
+    const at = (Math.round(thumb.y + thumb.height / 2) * width + Math.round(thumb.x + thumb.width * 0.08)) * channels;
+    assert.ok((data[at] + data[at + 1] + data[at + 2]) / 3 > 180, `the thumbnail's edge is ${data[at]},${data[at + 1]},${data[at + 2]}`);
+    return true;
+  }, 'the thumbnail shows the page');
+});
+
+test('a picture that cannot be read is said so by name and leaves no page', { skip }, async () => {
+  const app = await importInto('1200x800', 'broken.png', Buffer.from('not a picture'));
+  await app.waitFor({ text: 'Pominięto broken.png: to nie jest obraz' });
+  await app.waitFor({ objectName: 'scan-photo', gone: true });
+  assert.equal(await app.exists({ objectName: 'scan-thumb-btn-0' }), false, 'no page is left');
+});
