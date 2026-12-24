@@ -406,6 +406,15 @@ pub static CATALOG: &[CatalogEntry] = &[
         pl: "Import z Airtable nie powiódł się: %1",
         de: "Der Import aus Airtable ist fehlgeschlagen: %1",
     },
+    // src-tauri/src/remote_threads.rs — a failed AI reply, as the window writes it
+    // (`agentsAiErrorReply` of web/src/i18n).
+    CatalogEntry {
+        context: "brulion::remote_threads",
+        text: "AI provider error: %1",
+        disambiguation: "",
+        pl: "Błąd dostawcy AI: %1",
+        de: "KI-Anbieterfehler: %1",
+    },
 ];
 
 #[cfg(test)]

@@ -546,7 +546,8 @@ describe('AgentsView unified composer draft preservation', () => {
     const send = vi.fn(() => pending.promise);
     const input = await openUnifiedComposer(send);
 
-    // Typed meanwhile: kept.
+    // Typed meanwhile: kept, after the message that did not go (it is not lost either).
+    const both = 'Pierwsza wiadomość — żółć\n\nDrugi szkic — łąka';
     fireEvent.change(input, { target: { value: 'Pierwsza wiadomość — żółć' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
@@ -555,9 +556,7 @@ describe('AgentsView unified composer draft preservation', () => {
       pending.reject(new Error('Agent przestał odpowiadać'));
       await pending.promise.catch(() => {});
     });
-    await waitFor(() =>
-      expect(screen.getByTestId('chat-composer-input')).toHaveValue('Drugi szkic — łąka'),
-    );
+    await waitFor(() => expect(screen.getByTestId('chat-composer-input')).toHaveValue(both));
 
     // Nothing typed meanwhile: the failed prompt comes back to be sent again.
     pending = deferred<void>();
@@ -568,9 +567,7 @@ describe('AgentsView unified composer draft preservation', () => {
       pending.reject(new Error('Agent przestał odpowiadać'));
       await pending.promise.catch(() => {});
     });
-    await waitFor(() =>
-      expect(screen.getByTestId('chat-composer-input')).toHaveValue('Drugi szkic — łąka'),
-    );
+    await waitFor(() => expect(screen.getByTestId('chat-composer-input')).toHaveValue(both));
   });
 });
 

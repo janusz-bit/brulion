@@ -21,6 +21,11 @@ const COVERED: &[(&str, &str)] = &[
         "src-tauri/src/cloud_import.rs",
         include_str!("../../../../src-tauri/src/cloud_import.rs"),
     ),
+    // The conversations with AI agents: what a thread says in place of a failed answer.
+    (
+        "src-tauri/src/remote_threads.rs",
+        include_str!("../../../../src-tauri/src/remote_threads.rs"),
+    ),
 ];
 
 const POLISH_LETTERS: &str = "ąćęłńóśźżĄĆĘŁŃÓŚŹŻ";

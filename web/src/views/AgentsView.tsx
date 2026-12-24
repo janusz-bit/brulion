@@ -161,6 +161,12 @@ const NO_MODEL_PLACEHOLDER = 'local-shell';
 /** The height the model popover takes when nothing is in its way. */
 const MODEL_POPOVER_HEIGHT = 420;
 
+/** A message on its way to a thread's agent, or waiting for the one before it to get there. */
+interface OutgoingMessage {
+  text: string;
+  deliver: () => Promise<void>;
+}
+
 /** Where the composer's popovers open, and how tall they may be there. */
 interface ComposerPopoverPlacement {
   side: 'up' | 'down';
@@ -1787,6 +1793,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         (activeComposerMode !== 'notes' && envMode === 'scratch')),
   );
 
+  const outgoingMessagesRef = useRef(new Map<string, OutgoingMessage[]>());
   const submitComposerMessage = async (deliveryMode: 'send' | 'queue' | 'steer' = 'send') => {
     const trimmed = draft.trim();
     if (!trimmed) return;
@@ -1806,6 +1813,13 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           : 'queue'
         : deliveryMode;
     const submittedText = draft;
+    // The messages of one conversation go one after another, as they were written: one sent while
+    // the agent still starts for the one before it would be refused.
+    const lineKey = activeThread?.id ?? '';
+    const messagesAhead = outgoingMessagesRef.current.get(lineKey);
+    if (messagesAhead && !activeThread) {
+      return; // (Its thread is only being made: the text waits in the composer.)
+    }
     setDraft('');
     const resolvedMode: AgentThread['mode'] = activeComposerMode === 'notes' ? 'notes' : 'build';
     const resolvedEnvMode: 'local' | 'worktree' | 'scratch' | 'notes' =
@@ -1826,7 +1840,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     const finalNotesAccess = finalMode === 'notes' ? true : effectiveNotesAccess;
     const finalEnvMode: 'local' | 'worktree' | 'scratch' | 'notes' =
       finalMode === 'notes' ? 'notes' : resolvedEnvMode;
-    try {
+    const deliver = async (delivery: 'send' | 'queue' | 'steer') => {
       await sendAgentMessage({
         threadId: activeThread?.id,
         message: submittedText,
@@ -1843,29 +1857,61 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
           ? { baseBranch }
           : {}),
         ...(targetDeviceId ? { targetDeviceId } : {}),
-        ...(effectiveDelivery !== 'send' ? { deliveryMode: effectiveDelivery } : {}),
+        ...(delivery !== 'send' ? { deliveryMode: delivery } : {}),
       });
-      if (effectiveDelivery === 'steer') {
+      if (delivery === 'steer') {
         pushToast({
           id: `acp-steered-${Date.now()}`,
           message: t('agentsSteeredToast', { agent: currentModelDisplay || 'ACP' }),
           tone: 'success',
         });
       }
-      if (effectiveDelivery !== 'send' && activeThreadIdForAcp) {
+      if (delivery !== 'send' && activeThreadIdForAcp) {
         void refreshLinkedThreadAcpSession(activeThreadIdForAcp, {
           project: activeThreadProjectForAcp,
           mode: activeThreadModeForAcp,
           model: activeThreadModelForAcp,
         });
       }
+    };
+    if (messagesAhead) {
+      messagesAhead.push({
+        text: submittedText,
+        deliver: () => deliver(effectiveDelivery === 'steer' ? 'steer' : 'queue'),
+      });
+      return;
+    }
+    const line: OutgoingMessage[] = [
+      { text: submittedText, deliver: () => deliver(effectiveDelivery) },
+    ];
+    outgoingMessagesRef.current.set(lineKey, line);
+    const notebook = useAppStore.getState().vaultPath;
+    // Those that did not go come back into the composer, before what was typed since.
+    const putBack = () => {
+      const texts = line.map((message) => message.text);
+      setDraft((cur) => [...texts, cur].filter((text) => text.trim()).join('\n\n'));
+    };
+    try {
+      for (let next = line[0]; next; next = line[0]) {
+        await next.deliver();
+        line.shift();
+        const { activeAiStream: answering, vaultPath } = useAppStore.getState();
+        // (The built-in AI has no line: it takes the next message once it is done.)
+        const builtInAiAnswers = answering?.threadId === lineKey && !answering.acpSessionId;
+        if (line.length > 0 && (builtInAiAnswers || vaultPath !== notebook)) {
+          putBack();
+          break;
+        }
+      }
     } catch (err) {
-      setDraft((cur) => (cur ? cur : submittedText));
+      putBack();
       pushToast({
         id: `agents-send-err-${Date.now()}`,
         message: err instanceof Error ? err.message : String(err),
         tone: 'danger',
       });
+    } finally {
+      outgoingMessagesRef.current.delete(lineKey);
     }
   };
 
