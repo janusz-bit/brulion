@@ -95,3 +95,45 @@ for (const size of ['1200x800', '1028x749', '1024x656', '412x915']) {
     isNear(stroke.y + y0 - rect.y, units(line.from.y - shape.from.y), 3, 'the two in the file, down');
   });
 }
+
+test('a sketch goes on from where it began: the hand and "zoom in" keep strokes under the pointer', async () => {
+  const app = await session.restart(['--size', '1024x656']);
+  await app.control.call('navigate', { route: 'canvas' });
+  await app.click({ text: 'Szkic / Rysunek', exact: true });
+  await app.waitFor({ objectName: 'drawing-svg' });
+  await app.idle();
+  const [{ geometry: g }] = await app.find({ objectName: 'drawing-svg' });
+  const at = (x, y) => ({ x: Math.round(g.x + x), y: Math.round(g.y + y) });
+  const way = async (tool, from, to) => {
+    await app.click({ objectName: `drawing-tool-${tool}` });
+    await app.idle();
+    await app.control.call('drag', { from, to });
+  };
+  // It used to shrink to 40% with the first touch of the hand, and to half with "zoom in". (The hand
+  // is beside the zoom, which would take the pointer.)
+  await way('line', at(60, 60), at(160, 60));
+  await way('hand', at(240, 150), at(270, 190));
+  await way('line', at(60, 100), at(160, 100));
+  await app.click({ objectName: 'drawing-zoom-in' });
+  await way('line', at(60, 100), at(160, 100));
+  await app.waitFor({ text: '3 elementy', exact: true });
+
+  const file = 'Szkice/Trzy kreski.excalidraw';
+  await app.click({ objectName: 'drawing-sketch-format-excalidraw' });
+  await app.click({ objectName: 'drawing-sketch-path-input' });
+  await app.key('Ctrl+a');
+  await app.type(file);
+  await app.click({ objectName: 'drawing-sketch-save-btn' });
+  await app.waitFor({ type: 'status', text: 'Zapisano rysunek' });
+  const { elements } = JSON.parse(fs.readFileSync(path.join(await app.vault(), file), 'utf8'));
+  const lines = elements.map(({ x, y, points }) => [x, y, points.at(-1)[0] - points[0][0]]);
+  const expected = [
+    [60, 60, 100],
+    // The sheet went 30 px to the right and 40 px down under the hand.
+    [30, 60, 100],
+    [60 / 1.25 - 30, 100 / 1.25 - 40, 100 / 1.25],
+  ];
+  lines.forEach((line, i) =>
+    line.forEach((value, k) => isNear(value, expected[i][k], 1, `line ${i + 1}, ${['x', 'y', 'length'][k]}`)),
+  );
+});

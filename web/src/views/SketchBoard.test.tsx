@@ -279,39 +279,82 @@ describe('the bar over a selection', () => {
 });
 
 describe('where a stroke of a sketch lands', () => {
-  it('is under the pointer as it begins, zoomed and moved', () => {
-    const canvas = { x: 16, y: 262, width: 380, height: 443 };
+  const canvas = { x: 16, y: 262, width: 380, height: 443 };
+  const svg = () => screen.getByTestId('drawing-svg');
+  /** Where the last line is in the window, as the SVG shows it, and how long it is there. */
+  const seen = () => {
+    const line = [...svg().querySelectorAll('line')].at(-1)!;
+    const [x1, y1, x2, y2] = ['x1', 'y1', 'x2', 'y2'].map((n) => Number(line.getAttribute(n))) as [
+      number,
+      number,
+      number,
+      number,
+    ];
+    // Nothing else is between the sketch and the window: its size does not depend on the canvas's.
+    expect(svg()).not.toHaveAttribute('viewBox');
+    const shown = /^scale\((.+)\) translate\((.+) (.+)\)$/.exec(
+      line.parentElement!.getAttribute('transform')!,
+    )!;
+    const [unit, dx, dy] = shown.slice(1).map(Number) as [number, number, number];
+    const at = (x: number, y: number) => [
+      Math.round(canvas.x + (x + dx) * unit),
+      Math.round(canvas.y + (y + dy) * unit),
+    ];
+    return { from: at(x1, y1), to: at(x2, y2), length: Math.hypot(x2 - x1, y2 - y1) * unit };
+  };
+  const line = (from: [number, number], to: [number, number]) => {
+    drag('line', from, to);
+    expect(seen()).toMatchObject({ from, to });
+  };
+
+  beforeEach(() => {
     vi.spyOn(SVGElement.prototype, 'getBoundingClientRect').mockReturnValue(
       new DOMRect(canvas.x, canvas.y, canvas.width, canvas.height),
     );
     render(<DrawingBoard />);
-    const svg = () => screen.getByTestId('drawing-svg');
-    /** Where the last line is in the window, as the SVG shows it: whole and centred. */
-    const seen = () => {
-      const line = [...svg().querySelectorAll('line')].at(-1)!;
-      const [x1, y1, x2, y2] = ['x1', 'y1', 'x2', 'y2'].map((n) => Number(line.getAttribute(n)));
-      const box = svg().getAttribute('viewBox')?.split(' ').map(Number);
-      if (!box) return [x1! + canvas.x, y1! + canvas.y, x2! + canvas.x, y2! + canvas.y];
-      const [x, y, w, h] = box as [number, number, number, number];
-      const unit = Math.min(canvas.width / w, canvas.height / h);
-      const left = canvas.x + (canvas.width - w * unit) / 2;
-      const top = canvas.y + (canvas.height - h * unit) / 2;
-      return [x1!, x2!, y1!, y2!].flatMap((v, i) => (i < 2 ? [left + (v - x) * unit] : [])).concat(
-        [y1!, y2!].map((v) => top + (v - y) * unit),
-      );
-    };
-    const lands = () => {
-      drag('line', [40, 300], [360, 680]);
-      return seen().map(Math.round).sort((a, b) => a - b);
-    };
-    expect(lands()).toEqual([40, 300, 360, 680]);
-    fireEvent.click(screen.getByTestId('drawing-zoom-in'));
-    expect(lands()).toEqual([40, 300, 360, 680]);
-    // What the hand holds goes with it.
-    drag('hand', [100, 400], [180, 370]);
-    expect(seen().map(Math.round).sort((a, b) => a - b)).toEqual([120, 270, 440, 650]);
-    expect(lands()).toEqual([40, 300, 360, 680]);
   });
+
+  it('is under the pointer as it begins, moved and zoomed', () => {
+    line([40, 300], [360, 680]);
+    drag('hand', [100, 400], [110, 400]);
+    line([40, 300], [360, 680]);
+    for (let i = 0; i < 3; i += 1) fireEvent.click(screen.getByTestId('drawing-zoom-in'));
+    line([40, 300], [360, 680]);
+    drag('hand', [100, 400], [180, 370]);
+    line([40, 300], [360, 680]);
+    for (let i = 0; i < 9; i += 1) fireEvent.click(screen.getByTestId('drawing-zoom-out'));
+    line([40, 300], [360, 680]);
+  });
+
+  it('stays as large as it is with the first touch of the hand, and what is held goes along', () => {
+    line([100, 362], [200, 362]);
+    drag('hand', [100, 362], [110, 362]);
+    expect(seen()).toEqual({ from: [110, 362], to: [210, 362], length: 100 });
+    drag('hand', [150, 362], [90, 300]);
+    expect(seen()).toEqual({ from: [50, 300], to: [150, 300], length: 100 });
+  });
+
+  it('is larger with every "zoom in", from the first on, and smaller with "zoom out"', () => {
+    line([100, 362], [200, 362]);
+    const lengths = ['in', 'in', 'out', 'out', 'out'].map((way) => {
+      fireEvent.click(screen.getByTestId(`drawing-zoom-${way}`));
+      return Math.round(seen().length);
+    });
+    expect(lengths).toEqual([125, 156, 125, 100, 80]);
+  });
+
+  it('is on lined paper as far as the canvas goes', () => {
+    drag('hand', [100, 400], [180, 370]);
+    fireEvent.click(screen.getByTestId('drawing-paper-btn'));
+    fireEvent.click(screen.getByTestId('drawing-paper-ruled'));
+    expect(document.querySelector('.ink-paper-layer > path')).toHaveAttribute(
+      'd',
+      'M -80 30 H 9920 V 10030 H -80 Z',
+    );
+  });
+});
+
+describe('a gesture on a sketch', () => {
   it('ends at the last move, also when React has drawn none of them yet', () => {
     render(<DrawingBoard />);
     const canvas = screen.getByTestId('drawing-svg');
@@ -347,4 +390,72 @@ describe('where a stroke of a sketch lands', () => {
     flick([100, 30], [105, 35], [130, 50]);
     expect(shape).toHaveAttribute('x', '110');
   });
+  it('moves a shape that was not selected yet with a flick', () => {
+    render(<DrawingBoard />);
+    drag('rect', [80, 10], [140, 60]);
+    fireEvent.click(screen.getByTestId('drawing-tool-select'));
+    act(() => {
+      for (const [type, x] of [['pointerdown', 100], ['pointermove', 125], ['pointerup', 125]] as const) {
+        const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: 30 });
+        fireEvent(screen.getByTestId('drawing-svg'), event);
+      }
+    });
+    expect(screen.getByTestId('drawing-svg').querySelector('rect[data-stroke-id]')).toHaveAttribute(
+      'x',
+      '105',
+    );
+  });
+
+  it.each(['the window loses the focus', 'the app is locked', 'the canvas loses the pointer'])(
+    'ends as it stands when %s, and the next finger draws',
+    (how) => {
+      render(<DrawingBoard />);
+      const canvas = screen.getByTestId('drawing-svg');
+      const pointer = (type: string, clientX: number, clientY: number, pointerId: number) => {
+        const event = new MouseEvent(type, { bubbles: true, clientX, clientY });
+        Object.defineProperty(event, 'pointerId', { value: pointerId });
+        fireEvent(canvas, event);
+      };
+      const lose = () => {
+        if (how === 'the window loses the focus') fireEvent(window, new Event('blur'));
+        else if (how === 'the canvas loses the pointer') pointer('lostpointercapture', 0, 0, 7);
+        else {
+          for (const locked of [true, false]) {
+            act(() =>
+              useAppStore.setState((s) => ({ lockStatus: { ...s.lockStatus, locked } })),
+            );
+          }
+        }
+      };
+      fireEvent.click(screen.getByTestId('drawing-tool-rect'));
+      pointer('pointerdown', 80, 10, 7);
+      pointer('pointermove', 140, 60, 7);
+      lose();
+      expect(count()).toBe('1 stroke');
+      expect(asked()).toEqual([['sketch', HOME, null]]);
+      pointer('pointermove', 300, 300, 7);
+      const shape = canvas.querySelector('rect[data-stroke-id]')!;
+      expect(shape).toHaveAttribute('width', '60');
+
+      fireEvent.click(screen.getByTestId('drawing-tool-select'));
+      pointer('pointerdown', 100, 30, 8);
+      pointer('pointermove', 120, 30, 8);
+      lose();
+      if (how === 'the canvas loses the pointer') pointer('lostpointercapture', 0, 0, 8);
+      expect(screen.getByTestId('drawing-selection-bar')).toBeInTheDocument();
+      pointer('pointermove', 300, 300, 8);
+      expect(shape).toHaveAttribute('x', '100');
+
+      fireEvent.click(screen.getByTestId('drawing-tool-hand'));
+      pointer('pointerdown', 10, 10, 7);
+      pointer('pointermove', 30, 10, 7);
+      lose();
+      expect(canvas.closest('.ink-stage')).not.toHaveAttribute('data-panning');
+      fireEvent.click(screen.getByTestId('drawing-tool-line'));
+      pointer('pointerdown', 10, 90, 9);
+      pointer('pointermove', 60, 90, 9);
+      pointer('pointerup', 60, 90, 9);
+      expect(count()).toBe('2 strokes');
+    },
+  );
 });

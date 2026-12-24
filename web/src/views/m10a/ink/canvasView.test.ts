@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { inWindow, panToHold, pointUnder, viewBoxOf } from './canvasView';
+import { coverOf, inWindow, panToHold, pointUnder, viewBoxOf, type View } from './canvasView';
 import type { Box } from './selectionBarPlace';
 
 const box = (x: number, y: number, width: number, height: number): Box => ({ x, y, width, height });
@@ -34,10 +34,21 @@ describe('from the window to the drawing', () => {
     expect(pointUnder(CANVASES.wide, SHEET, at(10, 20))).toEqual({ x: -400, y: 0 });
   });
 
-  it('is a pixel a unit without a view, and from a canvas that is not laid out', () => {
-    expect(pointUnder(CANVASES.phone, null, at(31, 143))).toEqual({ x: 10, y: 20 });
+  it('goes from the upper left corner with a scale, whatever the size of the canvas', () => {
+    const view = { x: 5, y: -10, scale: 2 };
+    for (const [name, canvas] of Object.entries(CANVASES)) {
+      const place = at(canvas.x + 30, canvas.y + 50);
+      expect(pointUnder(canvas, view, place), name).toEqual({ x: 20, y: 15 });
+      expect(inWindow(canvas, view, box(20, 15, 4, 3)), name).toEqual(
+        box(place.clientX, place.clientY, 8, 6),
+      );
+    }
+  });
+
+  it('is a pixel a unit from a canvas that is not laid out', () => {
     expect(pointUnder(box(0, 0, 0, 0), box(5, 6, 800, 480), at(31, 143))).toEqual({ x: 36, y: 149 });
-    expect(pointUnder(CANVASES.phone, null, at(Number.NaN, 143))).toEqual({ x: -21, y: 20 });
+    const pixels = { x: 0, y: 0, scale: 1 };
+    expect(pointUnder(CANVASES.phone, pixels, at(Number.NaN, 143))).toEqual({ x: -21, y: 20 });
   });
 
   it('leads back to the same place, at every zoom and pan', () => {
@@ -64,6 +75,36 @@ describe('from the window to the drawing', () => {
         const under = pointUnder(canvas, moved, to);
         expect(under.x, name).toBeCloseTo(held.x, 0);
         expect(under.y, name).toBeCloseTo(held.y, 0);
+      }
+    }
+  });
+
+  it('has a sheet that covers all a canvas shows, whatever the proportions of the two', () => {
+    const canvases = {
+      ...CANVASES,
+      'small phone': box(21, 148, 318, 600),
+      'phone on its side': box(22, 90, 800, 220),
+      'a strip': box(0, 0, 1900, 150),
+    };
+    const views: Record<string, View> = {
+      sheet: SHEET,
+      wide: box(-40, 10, 2400, 480),
+      high: box(0, -300, 800, 2000),
+      'wide, far away': box(-9000, 0, 24000, 4800),
+      sketch: { x: -300, y: 70.5, scale: 0.25 },
+      'sketch, close': { x: 12, y: 0, scale: 6 },
+    };
+    for (const [name, canvas] of Object.entries(canvases)) {
+      for (const [what, view] of Object.entries(views)) {
+        const from = pointUnder(canvas, view, at(canvas.x, canvas.y));
+        const to = pointUnder(canvas, view, at(canvas.x + canvas.width, canvas.y + canvas.height));
+        const sheet = coverOf(view);
+        const isCovered =
+          sheet.x <= from.x + 0.1 &&
+          sheet.y <= from.y + 0.1 &&
+          sheet.x + sheet.width >= to.x &&
+          sheet.y + sheet.height >= to.y;
+        expect(isCovered, `${what} on ${name}: ${JSON.stringify({ sheet, from, to })}`).toBe(true);
       }
     }
   });

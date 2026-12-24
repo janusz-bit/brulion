@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useReducer, type RefObject } from 'react';
 import { useAppStore } from '@/store/appStore';
-import { inWindow } from './canvasView';
+import { inWindow, type View } from './canvasView';
 
 export interface Box {
   x: number;
@@ -37,9 +37,10 @@ export function placeSelectionBar(
 ): { x: number; y: number } | null {
   const highest = area.y + GAP;
   const lowest = area.y + area.height - height - GAP;
-  const centre = selection ? selection.x + selection.width / 2 : area.x + area.width / 2;
+  const leftmost = area.x + GAP;
   const rightmost = area.x + area.width - width - GAP;
-  const x = Math.round(Math.max(area.x + GAP, Math.min(centre - width / 2, rightmost)));
+  const middle = selection ? selection.x + selection.width / 2 : area.x + area.width / 2;
+  const centred = Math.round(Math.max(leftmost, Math.min(middle - width / 2, rightmost)));
 
   const beside = selection
     ? [selection.y - GAP - height, selection.y + selection.height + GAP].map(Math.round)
@@ -49,13 +50,19 @@ export function placeSelectionBar(
     const fromTheTop = [highest, ...taken.map((box) => box.y + box.height + GAP)]
       .map(Math.ceil)
       .sort((a, b) => a - b);
-    return [...beside, ...fromTheTop].find(
-      (y) =>
-        y >= highest && y <= lowest && taken.every((box) => isApart({ x, y, width, height }, box)),
-    );
+    const ys = [...beside, ...fromTheTop].filter((y) => y >= highest && y <= lowest);
+    // Beside the thing in the way (the zoom, in a low strip) only where the middle has no place.
+    const aside = taken
+      .flatMap((box) => [Math.ceil(box.x + box.width + GAP), Math.floor(box.x - width - GAP)])
+      .filter((x) => x >= leftmost && x <= rightmost)
+      .sort((a, b) => Math.abs(a - centred) - Math.abs(b - centred));
+    for (const x of [centred, ...aside]) {
+      const y = ys.find((y) => taken.every((box) => isApart({ x, y, width, height }, box)));
+      if (y !== undefined) return { x, y };
+    }
+    return null;
   };
-  const y = clearOf([...controls, ...messages]) ?? clearOf(controls);
-  return y === undefined ? null : { x, y };
+  return clearOf([...controls, ...messages]) ?? clearOf(controls);
 }
 
 /** The part of `element` that is seen: in a low window the board scrolls, and its canvas with it. */
@@ -95,7 +102,7 @@ const boxesOf = (elements: Iterable<Element>) =>
 export function useSelectionBarPlace(
   barRef: RefObject<HTMLDivElement | null>,
   canvas: RefObject<SVGSVGElement | null>,
-  view: Box | null,
+  view: View,
   bounds: Box | null,
 ): void {
   const [, placeAgain] = useReducer((n: number) => n + 1, 0);

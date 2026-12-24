@@ -73,9 +73,9 @@ import {
   type InkStylusState,
   type InkTool,
 } from '@/views/m10a/ink/InkControls';
-import { panToHold, pointUnder, viewBoxOf, type Point } from '@/views/m10a/ink/canvasView';
+import { panToHold, pointUnder, type Point, type View } from '@/views/m10a/ink/canvasView';
 import { useDrawnState } from '@/views/m10a/ink/drawnState';
-import { useGesturePointer } from '@/views/m10a/ink/gesturePointer';
+import { useGesture } from '@/views/m10a/ink/gesturePointer';
 import type { Box } from '@/views/m10a/ink/selectionBarPlace';
 
 const SKETCH_WIDTH = 960;
@@ -200,9 +200,12 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
   const rectOriginRef = useRef<DrawingPointDto | null>(null);
   // The point of the sketch that the hand holds.
   const heldRef = useRef<Point | null>(null);
-  const moveRef = useRef<{ start: DrawingPointDto; snapshot: DrawingElementDto[] } | null>(null);
+  const moveRef = useRef<{
+    ids: Set<string>;
+    start: DrawingPointDto;
+    snapshot: DrawingElementDto[];
+  } | null>(null);
   const seqRef = useRef(left ? lastStrokeNumber(left.history) : 0);
-  const gesture = useGesturePointer();
   const svgRef = useRef<SVGSVGElement>(null);
 
   const elements = history[historyIdx] ?? NO_ELEMENTS;
@@ -322,10 +325,9 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
     [historyIdx],
   );
 
-  const sheet: Box = { ...pan, width: SKETCH_WIDTH / zoom, height: SKETCH_HEIGHT / zoom };
-  // As it begins, a sketch is shown in pixels, whatever the size of its canvas.
-  const view = zoom === 1 && pan.x === 0 && pan.y === 0 ? null : sheet;
-  const viewBoxStr = view ? viewBoxOf(view) : undefined;
+  // A unit is a pixel as a sketch begins, whatever the size of its canvas; the zoom goes on from there.
+  const view: View = { ...pan, scale: zoom };
+  const shown = `scale(${zoom}) translate(${-pan.x} ${-pan.y})`;
 
   const canvasBox = (): Box => svgRef.current!.getBoundingClientRect();
   const toLocalPoint = (event: ReactPointerEvent): DrawingPointDto => {
@@ -377,7 +379,7 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
       return;
     }
     trackStylus(event);
-    if (tool !== 'eraser' && !gesture.begin(event)) return;
+    if (tool !== 'eraser' && !gesture.pointer.begin(event)) return;
 
     if (tool === 'hand' || event.button === 1) {
       setIsPanning(true);
@@ -392,14 +394,11 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
         const el = elements[i]!;
         const b = getElementBounds(el);
         if (pt.x >= b.x - 6 && pt.x <= b.x + b.width + 6 && pt.y >= b.y - 6 && pt.y <= b.y + b.height + 6) {
-          setSelectedIds((prev) =>
-            event.shiftKey
-              ? prev.includes(el.id)
-                ? prev.filter((s) => s !== el.id)
-                : [...prev, el.id]
-              : [el.id],
-          );
-          moveRef.current = { start: pt, snapshot: elements };
+          const isIn = selectedIds.includes(el.id);
+          const others = selectedIds.filter((s) => s !== el.id);
+          const ids = !event.shiftKey ? [el.id] : isIn ? others : [...others, el.id];
+          setSelectedIds(ids);
+          moveRef.current = { ids: new Set(ids), start: pt, snapshot: elements };
           setIsMoving(true);
           return;
         }
@@ -483,24 +482,23 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
   };
 
   const handlePointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
-    if (gesture.isOther(event) || (stylus.stylusOnly && event.pointerType === 'touch')) return;
+    if (gesture.pointer.isOther(event) || (stylus.stylusOnly && event.pointerType === 'touch')) return;
     trackStylus(event);
 
     if (heldRef.current) {
-      setPan(panToHold(canvasBox(), sheet, heldRef.current, event));
+      setPan(panToHold(canvasBox(), view, heldRef.current, event));
       return;
     }
 
     if (moveRef.current) {
-      const { start, snapshot } = moveRef.current;
+      const { ids, start, snapshot } = moveRef.current;
       const pt = toLocalPoint(event);
       const dx = pt.x - start.x;
       const dy = pt.y - start.y;
-      const idSet = new Set(selectedIds);
       setHistory((prev) => {
         const copy = [...prev];
         copy[historyIdx] = snapshot.map((el) =>
-          idSet.has(el.id) ? translateEl(el, dx, dy) : el,
+          ids.has(el.id) ? translateEl(el, dx, dy) : el,
         );
         return copy;
       });
@@ -550,8 +548,8 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
     }
   };
 
-  const endGesture = (event: ReactPointerEvent<SVGSVGElement>) => {
-    if (!gesture.end(event)) return;
+  /** Ends what the pointer is at, as it stands. */
+  const finishGesture = () => {
     if (heldRef.current) {
       heldRef.current = null;
       setIsPanning(false);
@@ -567,47 +565,46 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
       setHistoryIdx((idx) => Math.min(idx + 1, 99));
       return;
     }
-    if (tool === 'select') {
-      const [marquee, lasso] = [marqueeNow.current, lassoNow.current];
-      if (marquee) {
-        const hits = elements
-          .filter((el) => {
-            const b = getElementBounds(el);
-            return (
-              b.x < marquee.x + marquee.width &&
-              b.x + b.width > marquee.x &&
-              b.y < marquee.y + marquee.height &&
-              b.y + b.height > marquee.y
-            );
-          })
-          .map((el) => el.id);
-        setSelectedIds(hits);
-        setMarquee(null);
-      } else if (lasso && lasso.length >= 3) {
-        const hits = elements
-          .filter((el) => {
-            const b = getElementBounds(el);
-            return pointInPolygon(b.x + b.width / 2, b.y + b.height / 2, lasso);
-          })
-          .map((el) => el.id);
-        setSelectedIds(hits);
-        setLassoPoints(null);
+    const drawn = draftNow.current;
+    rectOriginRef.current = null;
+    if (drawn) {
+      if ((drawn.kind === 'rect' || drawn.kind === 'ellipse') && drawn.width < 2 && drawn.height < 2) {
+        pushElements([...elements, { ...drawn, width: 48, height: 32 }]);
       } else {
-        setLassoPoints(null);
+        pushElements([...elements, drawn]);
       }
-      rectOriginRef.current = null;
+      setDraft(null);
       return;
     }
-    const drawn = draftNow.current;
-    if (!drawn) return;
-    if ((drawn.kind === 'rect' || drawn.kind === 'ellipse') && drawn.width < 2 && drawn.height < 2) {
-      pushElements([...elements, { ...drawn, width: 48, height: 32 }]);
+    const [marquee, lasso] = [marqueeNow.current, lassoNow.current];
+    if (marquee) {
+      const hits = elements
+        .filter((el) => {
+          const b = getElementBounds(el);
+          return (
+            b.x < marquee.x + marquee.width &&
+            b.x + b.width > marquee.x &&
+            b.y < marquee.y + marquee.height &&
+            b.y + b.height > marquee.y
+          );
+        })
+        .map((el) => el.id);
+      setSelectedIds(hits);
+      setMarquee(null);
+    } else if (lasso && lasso.length >= 3) {
+      const hits = elements
+        .filter((el) => {
+          const b = getElementBounds(el);
+          return pointInPolygon(b.x + b.width / 2, b.y + b.height / 2, lasso);
+        })
+        .map((el) => el.id);
+      setSelectedIds(hits);
+      setLassoPoints(null);
     } else {
-      pushElements([...elements, drawn]);
+      setLassoPoints(null);
     }
-    setDraft(null);
-    rectOriginRef.current = null;
   };
+  const gesture = useGesture(finishGesture);
 
   const handleUndo = useCallback(() => {
     setHistoryIdx((idx) => (idx > 0 ? idx - 1 : idx));
@@ -901,53 +898,57 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
             data-testid="drawing-svg"
             role="img"
             aria-label={t('drawingAriaLabel')}
-            viewBox={viewBoxStr}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
-            onPointerUp={endGesture}
+            onPointerUp={gesture.endWith}
             // (A palm, a call, a gesture of the system: the gesture ends as it stands.)
-            onPointerCancel={endGesture}
-            onPointerLeave={endGesture}
+            onPointerCancel={gesture.endWith}
+            onLostPointerCapture={gesture.endWith}
+            onPointerLeave={gesture.endWith}
           >
-            <InkPaperPatternSvg
-              pattern={paper}
-              spacing={paperSpacing}
-              view={sheet}
-              idPrefix="sketch-ink"
-            />
-            {backdrop && backdrop.visible && backdrop.url ? (
-              <image
-                href={backdrop.url}
-                x={0}
-                y={0}
-                width={SKETCH_WIDTH}
-                height={SKETCH_HEIGHT}
-                opacity={backdrop.opacity}
-                preserveAspectRatio="xMidYMid meet"
-                pointerEvents="none"
+            <g transform={shown}>
+              <InkPaperPatternSvg
+                pattern={paper}
+                spacing={paperSpacing}
+                view={view}
+                idPrefix="sketch-ink"
               />
-            ) : null}
-            {elements.map(renderElement)}
-            {draft ? renderElement(draft) : null}
+              {backdrop && backdrop.visible && backdrop.url ? (
+                <image
+                  href={backdrop.url}
+                  x={0}
+                  y={0}
+                  width={SKETCH_WIDTH}
+                  height={SKETCH_HEIGHT}
+                  opacity={backdrop.opacity}
+                  preserveAspectRatio="xMidYMid meet"
+                  pointerEvents="none"
+                />
+              ) : null}
+              {elements.map(renderElement)}
+              {draft ? renderElement(draft) : null}
+            </g>
           </svg>
 
           {(marquee || (lassoPoints && lassoPoints.length > 1)) ? (
-            <svg className="ink-overlay" viewBox={viewBoxStr} aria-hidden="true">
-              {marquee ? (
-                <rect
-                  className="ink-marquee"
-                  x={marquee.x}
-                  y={marquee.y}
-                  width={marquee.width}
-                  height={marquee.height}
-                />
-              ) : null}
-              {lassoPoints && lassoPoints.length > 1 ? (
-                <polygon
-                  className="ink-lasso"
-                  points={lassoPoints.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}
-                />
-              ) : null}
+            <svg className="ink-overlay" aria-hidden="true">
+              <g transform={shown}>
+                {marquee ? (
+                  <rect
+                    className="ink-marquee"
+                    x={marquee.x}
+                    y={marquee.y}
+                    width={marquee.width}
+                    height={marquee.height}
+                  />
+                ) : null}
+                {lassoPoints && lassoPoints.length > 1 ? (
+                  <polygon
+                    className="ink-lasso"
+                    points={lassoPoints.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}
+                  />
+                ) : null}
+              </g>
             </svg>
           ) : null}
 

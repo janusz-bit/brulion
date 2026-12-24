@@ -9,9 +9,10 @@ import {
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { drawingFile } from '@/test/drawingFiles';
+import { coverOf } from '@/views/m10a/ink/canvasView';
 import { DrawingBoardModal } from './DrawingBoardModal';
 import { resetOverlayStackForTests } from './overlayStack';
-import { clearAllSessionDrafts } from './sessionDrafts';
+import { clearAllSessionDrafts, listDrawingDrafts } from './sessionDrafts';
 
 /** A diamond and a picture had no case on the board: nothing told that the drawing has them. */
 
@@ -397,16 +398,129 @@ describe('Where a stroke lands', () => {
     expect(y).toBeLessThanOrEqual(-400);
     expect(x + w).toBeGreaterThanOrEqual(780);
     expect(y + h).toBeGreaterThanOrEqual(840);
-    // The sheet's colour and its lines go on as far as a canvas shows them, higher than the sheet too.
+    // The sheet's colour and its lines go on as far as any canvas shows them (`coverOf`).
+    const cover = coverOf({ x, y, width: w, height: h });
     const [backing] = screen.getByTestId('drawing-svg-canvas').querySelectorAll('rect');
     const covered = ['x', 'y', 'width', 'height'].map((n) => Number(backing!.getAttribute(n)));
-    expect(covered).toEqual([x - w, y - h, w * 3, h * 3]);
+    expect(covered).toEqual([cover.x, cover.y, cover.width, cover.height]);
     fireEvent.click(screen.getByTestId('drawing-paper-btn'));
     fireEvent.click(screen.getByTestId('drawing-paper-grid'));
-    const lines = document.querySelector('.ink-paper-layer > path');
-    expect(lines).toHaveAttribute('d', `M ${x - w} ${y - h} H ${x - w + w * 3} V ${y - h + h * 3} H ${x - w} Z`);
+    expect(document.querySelector('.ink-paper-layer > path')).toHaveAttribute(
+      'd',
+      expect.stringContaining(`M ${cover.x} ${cover.y} H ${cover.x + cover.width} `),
+    );
     fireEvent.click(screen.getByTestId('drawing-paper-blank'));
     // It is a look alone: nothing is there to save.
     expect(screen.queryByTestId('drawing-unsaved-badge')).toBeNull();
+  });
+  it('moves a shape that was not selected yet with a flick', async () => {
+    await open([element('a', 'rect', { x: 100, y: 100 }), element('b', 'rect', { x: 300, y: 300 })]);
+    fireEvent.click(screen.getByTestId('drawing-tool-select'));
+    act(() => {
+      pointer('pointerdown', [310, 310]);
+      pointer('pointermove', [340, 330]);
+      pointer('pointerup', [340, 330]);
+    });
+    expect(shown('b')).toHaveAttribute('x', '330');
+    expect(shown('a')).toHaveAttribute('x', '100');
+  });
+
+  it('fits a turned shape whole', async () => {
+    await open([element('deska', 'rect', { x: 0, y: 230, width: 800, height: 20, rotation: Math.PI / 2 })]);
+    fireEvent.click(screen.getByTestId('drawing-zoom-fit'));
+    const sheet = screen.getByTestId('drawing-svg-canvas').getAttribute('viewBox')!;
+    const [, y, , h] = sheet.split(' ').map(Number) as [number, number, number, number];
+    // Upright it is from -160 to 640.
+    expect(y).toBeLessThanOrEqual(-160);
+    expect(y + h).toBeGreaterThanOrEqual(640);
+  });
+});
+
+/** What takes the pointer away without `pointerup` or `pointercancel`. */
+const LOST = {
+  'the window loses the focus': () => fireEvent(window, new Event('blur')),
+  'the canvas loses the pointer': () => pointer('lostpointercapture', [150, 130], 7),
+};
+
+describe.each(Object.entries(LOST))('A pointer that is lost: %s', (_, lose) => {
+  const count = () => document.querySelector('.drawing-board__title-row .b-badge')!.textContent;
+  const lost = () => act(() => void lose());
+
+  it('leaves the stroke in the drawing, and the next finger draws', async () => {
+    await open([element('a', 'rect', { x: 100, y: 100 })]);
+    fireEvent.click(screen.getByTestId('drawing-tool-freedraw'));
+    pointer('pointerdown', [10, 10], 7);
+    pointer('pointermove', [60, 40], 7);
+    lost();
+    expect(count()).toBe('2 elem.');
+    // A mouse that comes back without its button draws nothing.
+    pointer('pointermove', [400, 400], 7);
+    expect(screen.getByTestId('drawing-svg-canvas').innerHTML).not.toContain('400.0 400.0');
+    pointer('pointerdown', [10, 60], 8);
+    pointer('pointermove', [60, 90], 8);
+    pointer('pointerup', [60, 90], 8);
+    expect(count()).toBe('3 elem.');
+  });
+
+  it('leaves what was moved where it is, the hand empty, and the frame closed', async () => {
+    await open([element('a', 'rect', { x: 100, y: 100 })]);
+    fireEvent.click(screen.getByTestId('drawing-tool-select'));
+    pointer('pointerdown', [110, 110], 7);
+    pointer('pointermove', [150, 130], 7);
+    lost();
+    expect(screen.getByTestId('drawing-selection-bar')).toBeInTheDocument();
+    pointer('pointermove', [400, 400], 7);
+    expect(shown('a')).toHaveAttribute('x', '140');
+
+    pointer('pointerdown', [10, 10], 7);
+    pointer('pointermove', [30, 30], 7);
+    lost();
+    expect(document.querySelector('.ink-marquee')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('drawing-tool-hand'));
+    pointer('pointerdown', [10, 10], 7);
+    pointer('pointermove', [30, 10], 7);
+    lost();
+    expect(screen.getByTestId('drawing-ink-stage')).not.toHaveAttribute('data-panning');
+    pointer('pointermove', [300, 300], 7);
+    expect(screen.getByTestId('drawing-svg-canvas').getAttribute('viewBox')).toMatch(/^-20 0 /);
+  });
+});
+
+describe('Another drawing opened under the pointer', () => {
+  const show = async (path: string) => {
+    act(() => useAppStore.getState().openDrawingBoard({ path }));
+    await settle();
+  };
+
+  it('leaves the stroke with the drawing it was begun on', async () => {
+    await open([element('a', 'rect', { x: 100, y: 100 })]);
+    fireEvent.click(screen.getByTestId('drawing-tool-freedraw'));
+    pointer('pointerdown', [10, 10], 7);
+    pointer('pointermove', [60, 40], 7);
+    await show('Szkice/Inny.excalidraw');
+    expect(screen.getByTestId('drawing-svg-canvas').querySelector('path[data-element-id]')).toBeNull();
+    expect(screen.queryByTestId('drawing-unsaved-badge')).toBeNull();
+    const [left] = listDrawingDrafts(useAppStore.getState().vaultPath);
+    expect(left).toMatchObject({ activeDrawingPath: FILE, historyIndex: 1 });
+    expect(left!.history[1]!.map(({ kind }) => kind)).toEqual(['rect', 'freedraw']);
+    // And the next finger draws here.
+    pointer('pointerdown', [10, 60], 8);
+    pointer('pointermove', [60, 90], 8);
+    pointer('pointerup', [60, 90], 8);
+    expect(screen.getByTestId('drawing-unsaved-badge')).toBeInTheDocument();
+  });
+
+  it('has its own selection to move, with the bar', async () => {
+    await open([element('a', 'rect', { x: 100, y: 100 })]);
+    fireEvent.click(screen.getByTestId('drawing-tool-select'));
+    pointer('pointerdown', [110, 110], 7);
+    pointer('pointermove', [150, 130], 7);
+    await show('Szkice/Inny.excalidraw');
+    pointer('pointermove', [300, 300], 7);
+    expect(shown('a')).toHaveAttribute('x', '100');
+    pointer('pointerdown', [110, 110], 8);
+    pointer('pointerup', [110, 110], 8);
+    expect(screen.getByTestId('drawing-selection-bar')).toBeInTheDocument();
   });
 });

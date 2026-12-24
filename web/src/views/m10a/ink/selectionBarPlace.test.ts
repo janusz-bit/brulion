@@ -80,6 +80,20 @@ describe('placeSelectionBar', () => {
     expect(place).toEqual({ x: 29, y: 289 });
   });
 
+  it('stands beside the zoom in a strip with no room above it', () => {
+    // 844x390 with a keyboard: 150 px of the canvas are seen, and the zoom is over the shape.
+    const strip = box(22, 40, 518, 150);
+    const over = { controls: [box(34, 138, 181, 40), box(120, 50, 330, 42)], messages: [] };
+    const shape = box(60, 100, 80, 40);
+    expect(placeSelectionBar(BAR, strip, over, shape)).toEqual({ x: 223, y: 100 });
+    // Of two places aside the nearer one, and none beyond the edge.
+    const middle = { controls: [box(300, 45, 20, 140)], messages: [] };
+    expect(placeSelectionBar({ width: 200, height: 40 }, strip, middle, box(280, 60, 90, 90))).toEqual({
+      x: 328,
+      y: 48,
+    });
+  });
+
   it('has no place where too little of the canvas is seen', () => {
     for (const height of [0, 20, 55]) {
       const strip = box(337, 0, 806, height);
@@ -87,7 +101,7 @@ describe('placeSelectionBar', () => {
         placeSelectionBar(BAR, strip, { controls: [], messages: [] }, box(600, 0, 10, 10)),
       ).toBeNull();
     }
-    // The zoom is at the bottom of what is seen, and leaves no room above it.
-    expect(placeSelectionBar(BAR, box(337, 500, 806, 95), CONTROLS, box(400, 510, 30, 30))).toBeNull();
+    // The zoom is at the bottom of what is seen, and leaves no room above it nor beside it.
+    expect(placeSelectionBar(BAR, box(337, 500, 480, 95), CONTROLS, box(400, 510, 30, 30))).toBeNull();
   });
 });

@@ -1495,7 +1495,8 @@ Each file starts the app with a new profile and notebook and stops it at its end
   large as the canvas.
 - `strokes-under-the-pointer.test.mjs` — in windows of four sizes a shape and a stroke on the drawing
   board are where the pointer drew them, a handle is taken at the corner the pointer left (Linux, the
-  X display's pointer), and the file has them in the proportions of the pointer's way.
+  X display's pointer), and the file has them in the proportions of the pointer's way; a sketch of the
+  Canvas view is as large after the first touch of the hand, and larger with "zoom in".
 - `damaged-store-files.test.mjs` — "Damaged files in `.brulion`" in the window: a cut-off file of
   habits is told in place of the figures and the list, N opens no form, "Spróbuj ponownie" says that
   the file still cannot be read, keeps the focus and leaves the file as it is, and shows the habits

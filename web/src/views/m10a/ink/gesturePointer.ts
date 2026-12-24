@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useAppStore } from '@/store/appStore';
 
 interface Pointer {
   pointerId: number;
@@ -22,14 +23,41 @@ class GesturePointer {
     return this.current !== null && this.current !== pointerId;
   }
 
-  /** `pointer` was let go or taken back. Answers whether the gesture ends with it. */
-  end(pointer: Pointer): boolean {
-    if (this.isOther(pointer)) return false;
+  /** Lets go of the pointer, whichever it is. Answers whether there was a gesture. */
+  drop(): boolean {
+    const wasOn = this.current !== null;
     this.current = null;
-    return true;
+    return wasOn;
   }
 }
 
-export function useGesturePointer(): GesturePointer {
-  return useState(() => new GesturePointer())[0];
+/**
+ * The gesture of a canvas, which `finish` ends as it stands. It ends with its own pointer
+ * (`endWith`), and when that one is lost without a word: the window loses the focus, or the app is
+ * locked. (A pointer that comes back is another one, and would be kept out for good.)
+ */
+export function useGesture(finish: () => void): {
+  pointer: GesturePointer;
+  endWith: (pointer: Pointer) => void;
+} {
+  const [pointer] = useState(() => new GesturePointer());
+  const finishNow = useRef(finish);
+  finishNow.current = finish;
+  const isLocked = useAppStore((s) => s.lockStatus.locked);
+
+  useEffect(() => {
+    const lost = () => {
+      if (pointer.drop()) finishNow.current();
+    };
+    if (isLocked) lost();
+    window.addEventListener('blur', lost);
+    return () => window.removeEventListener('blur', lost);
+  }, [pointer, isLocked]);
+
+  return {
+    pointer,
+    endWith: (gone) => {
+      if (!pointer.isOther(gone) && pointer.drop()) finish();
+    },
+  };
 }

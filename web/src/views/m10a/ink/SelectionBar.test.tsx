@@ -26,7 +26,7 @@ function show(onStage = <i className="ink-zoom" data-area="zoom" />) {
         {onStage}
         <DrawingSelectionBar
           canvas={canvas}
-          view={null}
+          view={{ x: 0, y: 0, scale: 1 }}
           // (All of the canvas: the bar stands at the top of it.)
           bounds={{ x: 0, y: 0, width: 600, height: 400 }}
           count={1}

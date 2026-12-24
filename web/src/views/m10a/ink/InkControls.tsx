@@ -35,6 +35,7 @@ import { Button, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { AttachmentItem, DrawingElementDto, DrawingPointDto } from '@/rpc';
 import '@/styles/views/InkControls.css';
+import { coverOf, type View } from './canvasView';
 import { useSelectionBarPlace, type Box } from './selectionBarPlace';
 
 export type InkTool =
@@ -255,17 +256,13 @@ export function InkPaperPatternSvg({
 }: {
   pattern: InkPaper;
   spacing: number;
-  view: Box;
+  view: View;
   idPrefix: string;
 }) {
   if (pattern === 'blank') return null;
   const s = Math.max(8, Math.min(64, Math.round(spacing)));
   const patId = `${idPrefix}-paper-${pattern}-${s}`;
-  // (A canvas shows more than the view on the side it is longer.)
-  const bigX = view.x - view.width;
-  const bigY = view.y - view.height;
-  const bigW = view.width * 3;
-  const bigH = view.height * 3;
+  const { x, y, width, height } = coverOf(view);
   const isoH = Math.round(s * 0.866);
 
   return (
@@ -305,7 +302,7 @@ export function InkPaperPatternSvg({
         )}
       </defs>
       <path
-        d={`M ${bigX} ${bigY} H ${bigX + bigW} V ${bigY + bigH} H ${bigX} Z`}
+        d={`M ${x} ${y} H ${x + width} V ${y + height} H ${x} Z`}
         fill={`url(#${patId})`}
         pointerEvents="none"
       />
@@ -643,7 +640,7 @@ export function DrawingSelectionBar({
   onDelete,
 }: {
   canvas: RefObject<SVGSVGElement | null>;
-  view: Box | null;
+  view: View;
   bounds: Box | null;
   count: number;
   canGroup: boolean;
