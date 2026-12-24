@@ -323,6 +323,15 @@ describe('today’s page is encrypted', () => {
     expect(field().value).toBe('Prezent dla Łucji');
     expect(stored()).toBeNull();
 
+    // So it is when it is meant for a page of its own by the time the day is known.
+    type('');
+    act(() => useAppStore.setState({ journalDays: [] }));
+    type('Prezent dla Zosi');
+    fireEvent.click(screen.getByTestId('capture-target-page'));
+    await refresh();
+    expect(field().value).toBe('Prezent dla Zosi');
+    expect(stored()).toBeNull();
+
     // A day that turns out to be plain has it stored, as ever.
     await openNotebook(OTHER);
     act(() => useAppStore.setState({ journalDays: [] }));

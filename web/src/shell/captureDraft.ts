@@ -174,7 +174,10 @@ export function setCaptureText(vaultPath: string, text: string, day: CaptureDay)
     changed();
     return;
   }
-  const pageId = (day.isForNewPage ? null : day.encryptedPage) ?? before?.pageId ?? null;
+  // (What was typed before today was known may have been for its page, whatever it is for by now.)
+  const pageId = day.isForNewPage
+    ? (before?.pageId ?? (before?.text.trim() ? day.encryptedPage : null))
+    : (day.encryptedPage ?? before?.pageId ?? null);
   if (pageId === null && day.isKnown && (hasStored || !stored)) {
     drafts.delete(vaultPath);
     store(text, vaultPath);
