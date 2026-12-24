@@ -16,8 +16,14 @@ function UnsavedDraftLine({ draft }: { draft: UnsavedDraft }) {
   const pagesMeta = useAppStore((s) => s.pagesMeta);
   const tree = useAppStore((s) => s.tree);
   const recentVaults = useAppStore((s) => s.recentVaults);
-  const isElsewhere = useAppStore((s) => s.notebookIsAway || s.vaultPath !== draft.vaultPath);
-  const { file, hidden, kind, pageId, vaultPath } = draft;
+  const isElsewhere = useAppStore(
+    (s) => draft.vaultPath !== '' && (s.notebookIsAway || s.vaultPath !== draft.vaultPath),
+  );
+  const { file, hidden, kind, name = '', pageId, threadId, vaultPath } = draft;
+  // (Renamed since it was typed, maybe.)
+  const title = useAppStore((s) =>
+    isElsewhere ? undefined : s.agentThreads.find((th) => th.id === threadId)?.title,
+  );
   // (The lists of the open notebook may have another note at the same path.)
   const page = () => {
     if (pageId === null) return '';
@@ -36,6 +42,14 @@ function UnsavedDraftLine({ draft }: { draft: UnsavedDraft }) {
         return hidden ? t('unsavedTableLocked') : t('unsavedTable', { page: page() });
       case 'pdfNote':
         return t('unsavedPdfNote', { name: fileNameOf(file ?? '') });
+      case 'prompt':
+        return t('unsavedPrompt', { name: title || name });
+      case 'newPrompt':
+        return name === '' ? t('unsavedPromptNew') : t('unsavedPromptNewOn', { device: name });
+      case 'terminalCommand':
+        return t('unsavedTerminalCommand', { device: name });
+      case 'task':
+        return t('unsavedNewTask');
     }
   };
   const notebook =

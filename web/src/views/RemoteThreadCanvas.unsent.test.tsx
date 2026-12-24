@@ -1,0 +1,240 @@
+// What is typed for another computer's thread, its start field or its terminal belongs to that
+// place: it is there when the place is shown again, and leaves it only once it was sent.
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { loadLanguage } from '@/i18n';
+import type { RemoteHostStateDto } from '@/rpc';
+import { unsavedDrafts } from '@/shell/sessionDrafts';
+import { useAppStore } from '@/store/appStore';
+import { RemoteNewThreadComposer, RemoteThreadCanvas } from './RemoteThreadCanvas';
+
+const THREAD_A = 'AI/Wątek żółw — łąka.md';
+const THREAD_B = 'AI/Wątek ćma — źdźbło.md';
+const TYPED = 'Zażółć gęślą jaźń — nie wysłane';
+const LATER = 'Dopisane w locie: ćma';
+
+const HOST: RemoteHostStateDto = {
+  deviceId: 'dev_nixos',
+  name: 'nixos',
+  host: 'nixos.tail.ts.net',
+  url: 'http://nixos.tail.ts.net:8790',
+  online: true,
+  appAvailable: true,
+  features: ['chats', 'code', 'devices', 'terminal'],
+  revision: 4,
+  chats: [],
+  agents: [{ id: 'acp:claude', name: 'Claude Code', running: 0 }],
+  projects: [{ id: 'brulion', name: 'brulion', path: '/home/jan/brulion' }],
+};
+
+interface Pending {
+  cmd: string;
+  args: Record<string, unknown>;
+  resolve: (value: unknown) => void;
+  reject: (err: unknown) => void;
+}
+
+/** Reads of a thread answer at once; what changes something waits for the test. */
+function installTauri() {
+  const pending: Pending[] = [];
+  const invoke = vi.fn((cmd: string, args: Record<string, unknown> = {}) => {
+    if (cmd === 'acp_remote_thread_read') {
+      if (Number(args.waitSecs ?? 0) > 0) return new Promise(() => {});
+      return Promise.resolve({
+        deviceId: HOST.deviceId,
+        path: args.path,
+        revision: 4,
+        chat: {
+          path: args.path,
+          name: args.path === THREAD_A ? 'Żółw' : 'Ćma',
+          state: 'idle',
+          project: 'brulion',
+          worktree: '/home/jan/brulion',
+          messages: 0,
+        },
+        messages: [],
+        pageLoaded: true,
+      });
+    }
+    return new Promise((resolve, reject) => pending.push({ cmd, args, resolve, reject }));
+  });
+  window.__TAURI_INTERNALS__ = {
+    invoke,
+    convertFileSrc: vi.fn((p: string) => p),
+    transformCallback: vi.fn(() => 1),
+    unregisterCallback: vi.fn(),
+  };
+  return async (cmd: string) => {
+    let found: Pending | undefined;
+    await waitFor(() => {
+      found = pending.find((p) => p.cmd === cmd);
+      expect(found).toBeDefined();
+    });
+    pending.splice(pending.indexOf(found!), 1);
+    return found!;
+  };
+}
+
+function canvas(path: string) {
+  return (
+    <RemoteThreadCanvas
+      host={HOST}
+      path={path}
+      onBack={() => {}}
+      onRefreshOverview={() => {}}
+      onNotify={() => {}}
+    />
+  );
+}
+
+const composer = () => screen.getByTestId<HTMLTextAreaElement>('remote-composer-input');
+const type = (value: string) => fireEvent.change(composer(), { target: { value } });
+const pictures = () => screen.queryByTestId('remote-composer-pictures');
+
+beforeEach(async () => {
+  window.localStorage.clear();
+  await loadLanguage('en');
+  useAppStore.setState({ language: 'en' });
+});
+
+afterEach(() => {
+  cleanup();
+  delete window.__TAURI_INTERNALS__;
+  vi.restoreAllMocks();
+});
+
+describe('a message for another computer’s thread', () => {
+  it('stays with its thread, pictures and all, over a switch and a view left', async () => {
+    installTauri();
+    const view = render(canvas(THREAD_A));
+    await screen.findByText('Żółw', { selector: '[data-testid="remote-thread-title"]' });
+    type(TYPED);
+    const png = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], 'a.png', {
+      type: 'image/png',
+    });
+    fireEvent.change(screen.getByTestId('remote-attach-input'), { target: { files: [png] } });
+    await waitFor(() => expect(pictures()).not.toBeNull());
+
+    view.rerender(canvas(THREAD_B));
+    expect(composer()).toHaveValue('');
+    expect(pictures()).toBeNull();
+
+    view.unmount();
+    render(canvas(THREAD_A));
+    expect(composer()).toHaveValue(TYPED);
+    expect(pictures()).not.toBeNull();
+    expect(unsavedDrafts().map(({ kind, name, vaultPath }) => [kind, name, vaultPath])).toEqual([
+      ['prompt', 'Żółw', ''],
+    ]);
+  });
+
+  it('cannot be sent twice from a view opened again, and leaves once it is accepted', async () => {
+    const next = installTauri();
+    render(canvas(THREAD_A));
+    type(TYPED);
+    fireEvent.click(screen.getByTestId('remote-send-btn'));
+    const send = await next('acp_remote_thread_send');
+
+    cleanup();
+    render(canvas(THREAD_A));
+    expect(composer()).toHaveValue(TYPED);
+    expect(screen.getByTestId('remote-send-btn')).toBeDisabled();
+
+    cleanup();
+    await act(async () => send.resolve({ ok: true, path: THREAD_A }));
+    render(canvas(THREAD_A));
+    expect(composer()).toHaveValue('');
+  });
+
+  it('is kept whole when the send is refused after the view was left', async () => {
+    const next = installTauri();
+    render(canvas(THREAD_A));
+    type(TYPED);
+    fireEvent.click(screen.getByTestId('remote-send-btn'));
+    const send = await next('acp_remote_thread_send');
+    cleanup();
+    await act(async () => send.reject(new Error('Host śpi')));
+    render(canvas(THREAD_A));
+    expect(composer()).toHaveValue(TYPED);
+    expect(screen.getByTestId('remote-send-btn')).toBeEnabled();
+  });
+});
+
+describe('the start field of another computer', () => {
+  const field = () => screen.getByTestId<HTMLTextAreaElement>('remote-new-prompt-input');
+  const open = (onStarted = vi.fn()) => {
+    render(
+      <RemoteNewThreadComposer
+        host={HOST}
+        onCancel={() => {}}
+        onStarted={onStarted}
+        onNotify={() => {}}
+      />,
+    );
+    return onStarted;
+  };
+
+  it('keeps its text over a view left and a start that fails', async () => {
+    const next = installTauri();
+    open();
+    fireEvent.change(field(), { target: { value: TYPED } });
+    cleanup();
+    open();
+    expect(field()).toHaveValue(TYPED);
+    fireEvent.click(screen.getByTestId('remote-new-start-btn'));
+    const start = await next('acp_remote_thread_start');
+    cleanup();
+    open();
+    expect(screen.getByTestId('remote-new-start-btn')).toBeDisabled();
+    await act(async () => start.reject(new Error('Host śpi')));
+    expect(field()).toHaveValue(TYPED);
+    expect(screen.getByTestId('remote-new-start-btn')).toBeEnabled();
+  });
+
+  it('gives its text to the thread once; what was typed meanwhile goes with it', async () => {
+    const next = installTauri();
+    open();
+    fireEvent.change(field(), { target: { value: TYPED } });
+    fireEvent.click(screen.getByTestId('remote-new-start-btn'));
+    const start = await next('acp_remote_thread_start');
+    fireEvent.change(field(), { target: { value: `${TYPED} ${LATER}` } });
+    await act(async () => start.resolve({ ok: true, path: THREAD_A }));
+    expect(field()).toHaveValue('');
+    // Named as its thread also before that thread was ever shown.
+    expect(unsavedDrafts().map(({ kind, name }) => [kind, name])).toEqual([
+      ['prompt', 'Wątek żółw — łąka'],
+    ]);
+    cleanup();
+    render(canvas(THREAD_A));
+    expect(composer()).toHaveValue(LATER);
+  });
+});
+
+describe('the command line of another computer’s terminal', () => {
+  it('keeps what is typed over the dock being closed', async () => {
+    const next = installTauri();
+    render(canvas(THREAD_A));
+    const toggle = await screen.findByTestId('remote-toggle-terminal-btn');
+    const openDock = async () => {
+      fireEvent.click(toggle);
+      const opened = await next('acp_remote_terminal_open');
+      await act(async () =>
+        opened.resolve({
+          sessionId: 'rpty-1',
+          state: 'running',
+          cols: 80,
+          rows: 24,
+          historyRows: [],
+          screenRows: [],
+        }),
+      );
+      return screen.getByTestId<HTMLInputElement>('remote-terminal-input');
+    };
+    fireEvent.change(await openDock(), { target: { value: 'git log --grep=żółw' } });
+    fireEvent.click(screen.getByTestId('remote-terminal-close-btn'));
+    expect(await openDock()).toHaveValue('git log --grep=żółw');
+    expect(unsavedDrafts().map(({ kind, name }) => [kind, name])).toEqual([
+      ['terminalCommand', 'nixos'],
+    ]);
+  });
+});

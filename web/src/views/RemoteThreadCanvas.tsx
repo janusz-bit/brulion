@@ -83,6 +83,13 @@ import {
   type TerminalInputPayload,
 } from '@/views/m10a/code/terminalShared';
 import { enterSends } from '@/shell/composerEnter';
+import {
+  getPromptDraft,
+  movePromptDraft,
+  setPromptOnItsWay,
+  type PromptPlace,
+} from '@/shell/sessionDrafts';
+import { textAfterSend, usePromptDraft } from '@/shell/useTypedDrafts';
 import { AgentMarkdown } from './AgentMarkdown';
 import { ChatThinking, computeSimpleDiff } from './ChatRichCards';
 import {
@@ -102,7 +109,6 @@ import {
   addComposerPictures,
   isPicturesRefusal,
   pictureFilesOf,
-  type ComposerPicture,
 } from './remotePictures';
 
 type RemoteHostWithCache = RemoteHostStateDto & {
@@ -493,7 +499,11 @@ function RemoteTerminalDock({
   const [errorText, setErrorText] = useState<string | undefined>(undefined);
   const [errorCode, setErrorCode] = useState<string | undefined>(undefined);
   const [maximized, setMaximized] = useState(false);
-  const [commandDraft, setCommandDraft] = useState('');
+  // What is typed on the command line waits for the terminal of the same folder.
+  const { text: commandDraft, setText: setCommandDraft } = usePromptDraft(
+    { of: 'remoteTerminal', deviceId: host.deviceId, project, worktree: worktree ?? '' },
+    host.name,
+  );
 
   const sessionIdRef = useRef<string | null>(null);
   const sessionOpenings = useLatestWins();
@@ -1028,16 +1038,6 @@ interface ThreadTicket {
   opening: LatestTicket;
 }
 
-/**
- * The composer's text once `sent` has left: what was typed after it while it was being sent
- * stays (an edit of the sent words themselves keeps the whole text).
- */
-function draftAfterSend(current: string, sent: string): string {
-  if (current === sent) return '';
-  if (sent && current.startsWith(sent)) return current.slice(sent.length).replace(/^\s+/, '');
-  return current;
-}
-
 export function RemoteThreadCanvas({
   host,
   path,
@@ -1058,11 +1058,10 @@ export function RemoteThreadCanvas({
   const [snapshotLastSyncedAt, setSnapshotLastSyncedAt] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [draft, setDraft] = useState('');
-  const [pictures, setPictures] = useState<ComposerPicture[]>([]);
   const [pictureError, setPictureError] = useState<string | null>(null);
   const [attaching, setAttaching] = useState(0);
-  const [busy, setBusy] = useState(false);
+  // Asked of the host from this field, and not answered yet (a send is told by the draft).
+  const [isAsking, setBusy] = useState(false);
   const [changesOpen, setChangesOpen] = useState(false);
   const [changesLoading, setChangesLoading] = useState(false);
   const [changes, setChanges] = useState<RemoteFileChangeWithDiff[]>([]);
@@ -1091,9 +1090,19 @@ export function RemoteThreadCanvas({
   const pinnedBottomRef = useRef(true);
   const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
   const pictureInputRef = useRef<HTMLInputElement | null>(null);
-  const picturesRef = useRef<ComposerPicture[]>([]);
-  picturesRef.current = pictures;
   const attachQueueRef = useRef<Promise<void>>(Promise.resolve());
+
+  const title = summary?.name || path.split('/').pop()?.replace(/\.md$/i, '') || path;
+  // The open thread's own text and pictures: each thread keeps them until they are sent.
+  const promptPlace: PromptPlace = { of: 'remoteThread', deviceId: host.deviceId, path };
+  const {
+    text: draft,
+    pictures,
+    isOnItsWay,
+    setText: setDraft,
+    setPictures,
+  } = usePromptDraft(promptPlace, title);
+  const busy = isAsking || isOnItsWay;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -1225,9 +1234,6 @@ export function RemoteThreadCanvas({
     setExpandedTools({});
     setTerminalOpen(false);
     setShowScrollBottom(false);
-    setDraft('');
-    setPictures([]);
-    picturesRef.current = [];
     setPictureError(null);
     setAttaching(0);
     setBusy(false);
@@ -1270,7 +1276,6 @@ export function RemoteThreadCanvas({
   // (A message does not leave while offline or while a file attached to it is still being read.)
   const canSend =
     !isOffline && (draft.trim().length > 0 || pictures.length > 0) && !busy && attaching === 0;
-  const title = summary?.name || path.split('/').pop()?.replace(/\.md$/i, '') || path;
   const changedCount = changes.length > 0 ? changes.length : (summary?.changed ?? 0);
   const isCached = Boolean(hostWithCache.cached || snapshotCached);
   const lastSyncedLabel = formatSyncTimestamp(
@@ -1348,11 +1353,10 @@ export function RemoteThreadCanvas({
     attachQueueRef.current = attachQueueRef.current
       .then(async () => {
         if (!isCurrent(ticket)) return;
-        const added = await addComposerPictures(picturesRef.current, files);
+        const added = await addComposerPictures(getPromptDraft(promptPlace).pictures, files);
         // (Pictures read for a thread no longer open are not attached to another.)
         if (!isCurrent(ticket)) return;
-        picturesRef.current = added.pictures;
-        setPictures(added.pictures);
+        setPictures(() => added.pictures);
         const refusal = added.refusals[0];
         setPictureError(refusal ? pictureRefusalText(refusal, t, tp) : null);
       })
@@ -1391,7 +1395,7 @@ export function RemoteThreadCanvas({
     const ticket = currentTicket();
     const sentDraft = draft;
     const sentPictures = pictures;
-    setBusy(true);
+    setPromptOnItsWay(promptPlace, true);
     setError(null);
     setPictureError(null);
     try {
@@ -1404,16 +1408,16 @@ export function RemoteThreadCanvas({
           ? { pictures: sentPictures.map((p) => ({ name: p.name, data: p.data })) }
           : {}),
       });
+      // Only what was sent leaves its composer, also one left meanwhile: what was typed or
+      // attached since stays.
+      setDraft((current) => textAfterSend(current, sentDraft));
+      const sentIds = new Set(sentPictures.map((p) => p.id));
+      setPictures((list) => list.filter((p) => !sentIds.has(p.id)));
       if (!isCurrent(ticket)) {
-        // Sent to a thread no longer open: the open one's composer is not this message's.
+        // Sent to a thread no longer open: the open one is another.
         onRefreshOverview();
         return;
       }
-      // Only what was sent leaves the composer: what was typed or attached meanwhile stays.
-      setDraft((current) => draftAfterSend(current, sentDraft));
-      const sentIds = new Set(sentPictures.map((p) => p.id));
-      picturesRef.current = picturesRef.current.filter((p) => !sentIds.has(p.id));
-      setPictures((list) => list.filter((p) => !sentIds.has(p.id)));
       pinnedBottomRef.current = true;
       await loadSnapshot({ includePage: true, waitSecs: 0 });
       onRefreshOverview();
@@ -1430,7 +1434,7 @@ export function RemoteThreadCanvas({
         onNotify(raw, 'danger');
       }
     } finally {
-      if (isCurrent(ticket)) setBusy(false);
+      setPromptOnItsWay(promptPlace, false);
     }
   };
 
@@ -2728,8 +2732,12 @@ export function RemoteNewThreadComposer({
   const [envMode, setEnvMode] = useState<'local' | 'worktree'>('local');
   const [branches, setBranches] = useState<RemoteBranchDto[]>([]);
   const [baseBranch, setBaseBranch] = useState('');
-  const [prompt, setPrompt] = useState('');
-  const [starting, setStarting] = useState(false);
+  const startPlace: PromptPlace = { of: 'remoteStart', deviceId: host.deviceId };
+  const {
+    text: prompt,
+    isOnItsWay: starting,
+    setText: setPrompt,
+  } = usePromptDraft(startPlace, host.name);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -2762,7 +2770,8 @@ export function RemoteNewThreadComposer({
     e.preventDefault();
     const trimmed = prompt.trim();
     if (!trimmed || starting || isOffline) return;
-    setStarting(true);
+    const sent = prompt;
+    setPromptOnItsWay(startPlace, true);
     setError(null);
     try {
       const res = await acpRemoteThreadStart({
@@ -2776,13 +2785,21 @@ export function RemoteNewThreadComposer({
       if (!res.ok || !res.path) {
         throw new Error(res.message || 'Failed to start remote thread');
       }
+      // The new thread has the text now; what was typed since follows it there.
+      setPrompt((current) => textAfterSend(current, sent));
+      movePromptDraft(
+        startPlace,
+        { of: 'remoteThread', deviceId: host.deviceId, path: res.path },
+        // (As the thread is called until it is read: by its file.)
+        res.path.split('/').pop()?.replace(/\.md$/i, '') || res.path,
+      );
       onStarted(host.deviceId, res.path, project || undefined, res.branch);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setError(msg);
       onNotify(msg, 'danger');
     } finally {
-      setStarting(false);
+      setPromptOnItsWay(startPlace, false);
     }
   };
 

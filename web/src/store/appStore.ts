@@ -21,6 +21,7 @@ import {
   draftsToAskAbout,
   findDrawingDraftFor,
   forgetNotebookSessionDrafts,
+  forgetPromptDraft,
   forgetPageDrafts,
   forgetSecretSessionDrafts,
   hideSecretSessionDrafts,
@@ -8240,11 +8241,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   deleteAgentThread: async (threadId) => {
-    const { client } = get();
+    const { client, vaultPath } = get();
     if (!client) return false;
     try {
       const res = await client.call('agents.delete', { threadId });
       if (res.deleted) {
+        // What was being written to it goes with it.
+        forgetPromptDraft({ of: 'thread', vaultPath, threadId });
         const ticket = agentsListOrder.begin();
         const list = await client.call('agents.list', {});
         const isNewest = ticket.take();

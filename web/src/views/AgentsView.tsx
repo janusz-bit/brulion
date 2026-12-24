@@ -85,6 +85,7 @@ import { resolveProjectFileLink } from '@/shell/markdownLinks';
 import { enterSends } from '@/shell/composerEnter';
 import { hasBlockingOverlay, useOverlay } from '@/shell/overlayStack';
 import { useSaveMadeFrom } from '@/shell/PropertiesModal';
+import { takeStartFieldAlong, usePromptDraft } from '@/shell/useTypedDrafts';
 import { useFileMentions } from '@/views/m10a/code/useFileMentions';
 import { useAppStore } from '@/store/appStore';
 import { createAnswerOrder } from '@/utils/latestWins';
@@ -599,7 +600,6 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<AgentsPanelTab>('chat');
-  const [draft, setDraft] = useState('');
   const [quickRunningId, setQuickRunningId] = useState<string | null>(null);
   const [mobileThreadsOpen, setMobileThreadsOpen] = useState(false);
   // The control that opened the phone's threads sheet: the focus goes back to it on close, also in
@@ -944,13 +944,6 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   }, [terminalOpen]);
 
   useEffect(() => {
-    if (!pendingAgentPrompt) return;
-    setActiveTab('chat');
-    setDraft(pendingAgentPrompt);
-    setPendingAgentPrompt(null);
-  }, [pendingAgentPrompt, setPendingAgentPrompt]);
-
-  useEffect(() => {
     if (!nativeTauri) return;
     void loadAutomations();
   }, [nativeTauri, loadAutomations]);
@@ -1070,16 +1063,6 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
 
   // Android's AgentService stays up for the remote threads that run (AndroidPlatformBridge).
   useEffect(() => (nativeTauri ? watchRemoteRuns() : undefined), [nativeTauri]);
-
-  useEffect(() => {
-    const onInsert = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ text?: string; target?: string }>).detail;
-      if (!detail?.text || detail.target !== 'chat') return;
-      setDraft((prev) => (prev ? `${prev} ${detail.text}` : detail.text ?? ''));
-    };
-    window.addEventListener('brulion:dictation-insert', onInsert);
-    return () => window.removeEventListener('brulion:dictation-insert', onInsert);
-  }, []);
 
   useEffect(() => {
     if (!pendingPairOffer) return;
@@ -1310,6 +1293,32 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
 
   const activeThread =
     filteredThreads.find((th) => th.id === activeThreadId) ?? filteredThreads[0] ?? null;
+
+  // The composer's text is the open thread's own, and the start field's where there is none.
+  const { text: draft, setText: setDraft } = usePromptDraft(
+    { of: 'thread', vaultPath, threadId: activeThread?.id ?? '' },
+    activeThread?.title,
+  );
+
+  // A question handed over by a note goes below what was being written.
+  useEffect(() => {
+    // (Read anew: the effect may run twice for one hand-over.)
+    const prompt = useAppStore.getState().pendingAgentPrompt;
+    if (!prompt) return;
+    setActiveTab('chat');
+    setDraft((now) => (now.trim() ? `${now}\n\n${prompt}` : prompt));
+    setPendingAgentPrompt(null);
+  }, [pendingAgentPrompt, setPendingAgentPrompt, setDraft]);
+
+  useEffect(() => {
+    const onInsert = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ text?: string; target?: string }>).detail;
+      if (!detail?.text || detail.target !== 'chat') return;
+      setDraft((prev) => (prev ? `${prev} ${detail.text}` : detail.text ?? ''));
+    };
+    window.addEventListener('brulion:dictation-insert', onInsert);
+    return () => window.removeEventListener('brulion:dictation-insert', onInsert);
+  }, [setDraft]);
 
   const activeThreadIdForAcp = activeThread?.id ?? null;
   const activeThreadProjectForAcp = activeThread?.project;
@@ -1912,6 +1921,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     ];
     outgoingMessagesRef.current.set(lineKey, line);
     const notebook = useAppStore.getState().vaultPath;
+    const stopTakingAlong = activeThread ? null : takeStartFieldAlong(notebook);
     // Those that did not go come back into the composer, before what was typed since.
     const putBack = () => {
       const texts = line.map((message) => message.text);
@@ -1937,6 +1947,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         tone: 'danger',
       });
     } finally {
+      stopTakingAlong?.();
       outgoingMessagesRef.current.delete(lineKey);
     }
   };
@@ -1946,12 +1957,22 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     await submitComposerMessage(isActiveThreadBusy && linkedThreadAcpSessionId ? 'queue' : 'send');
   };
 
+  /** A new thread with nothing said in it, which takes what stands in the start field. */
+  const startThread = async (params: Parameters<typeof sendAgentMessage>[0]) => {
+    const stopTakingAlong = takeStartFieldAlong(vaultPath);
+    try {
+      await sendAgentMessage(params);
+    } finally {
+      stopTakingAlong();
+    }
+  };
+
   const startNewThread = async () => {
     setActiveRemoteThread(null);
     setNewRemoteDraft(null);
     setDraftNotesAccess(true);
     setComposerModeOverride('notes');
-    await sendAgentMessage({
+    await startThread({
       message: '',
       project: activeProjectFilter ?? t('agentsUnifiedSectionNotes'),
       ...(newThreadModel ? { model: newThreadModel } : {}),
@@ -1971,7 +1992,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     setEnvMode('scratch');
     setDraftNotesAccess(false);
     setComposerModeOverride('t3code');
-    await sendAgentMessage({
+    await startThread({
       message: '',
       project: 'scratch',
       ...(newThreadModel ? { model: newThreadModel } : {}),
@@ -2436,7 +2457,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     setEnvMode(nextEnvMode);
     setDraftNotesAccess(false);
     setComposerModeOverride('t3code');
-    await sendAgentMessage({
+    await startThread({
       message: '',
       project: chosenProject ?? t('agentsUnifiedSectionNotes'),
       ...(newThreadModel ? { model: newThreadModel } : {}),

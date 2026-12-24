@@ -1,5 +1,6 @@
 import type { DrawingElementDto } from '@/rpc';
 import type { InkBackdrop, InkPaper } from '@/views/m10a/ink/InkControls';
+import type { ComposerPicture } from '@/views/remotePictures';
 
 export interface CommentTargetDraft {
   editorBlockId: string | null;
@@ -146,6 +147,69 @@ class Drafts<D extends object> extends Map<string, D> {
   }
 }
 
+/**
+ * Where a message to an agent is typed: a thread's composer (`threadId` empty: the start field,
+ * before there is a thread), another computer's thread or start field, or the command line of its
+ * terminal.
+ */
+export type PromptPlace =
+  | { of: 'thread'; vaultPath: string; threadId: string }
+  | { of: 'remoteThread'; deviceId: string; path: string }
+  | { of: 'remoteStart'; deviceId: string }
+  | { of: 'remoteTerminal'; deviceId: string; project: string; worktree: string };
+
+/** What is typed there and not sent yet. */
+export interface PromptDraft {
+  text: string;
+  /** Attached to a message for another computer's thread. */
+  pictures: ComposerPicture[];
+  /** What the question before a quit names it by: the thread's title, or the device's name. */
+  name: string;
+}
+
+/** What is typed into the field for a new task, with the day and the reminder chosen for it. */
+export interface NewTaskDraft {
+  text: string;
+  due: 'today' | 'tomorrow';
+  reminder: string | null;
+}
+
+/** Drafts a field on the screen is drawn from: it hears of a change at once, or its caret jumps. */
+const fieldWatchers = new Set<() => void>();
+
+/** As `watchSessionDrafts`, for the fields of the prompts and of the new task, and at once. */
+export function watchFieldDrafts(watcher: () => void): () => void {
+  fieldWatchers.add(watcher);
+  return () => fieldWatchers.delete(watcher);
+}
+
+function tellFields(): void {
+  for (const watcher of fieldWatchers) watcher();
+}
+
+class FieldDrafts<D extends object> extends Drafts<D> {
+  override set(key: string, draft: D): this {
+    super.set(key, draft);
+    tellFields();
+    return this;
+  }
+
+  override delete(key: string): boolean {
+    const isGone = super.delete(key);
+    if (isGone) tellFields();
+    return isGone;
+  }
+
+  override clear(): void {
+    super.clear();
+    tellFields();
+  }
+}
+
+const promptDrafts = new FieldDrafts<PromptDraft & { place: PromptPlace }>();
+/** The places whose text is being sent right now (and is still in the field). */
+const promptsOnTheirWay = new FieldDrafts<object>();
+const newTaskDrafts = new FieldDrafts<NewTaskDraft>();
 const commentDrafts = new Drafts<PageCommentDraft>();
 /** Those written while a note was open that is locked now, until it is unlocked. */
 const hiddenCommentDrafts = new Drafts<PageCommentDraft>();
@@ -250,6 +314,88 @@ export function areDrawingBaselinesEqual(
     a.darkBacking === b.darkBacking &&
     areDrawingElementListsEqual(a.elements, b.elements)
   );
+}
+
+// ---- Messages to agents and a new task, not sent or added yet -----------------------------------
+
+const NO_PROMPT: PromptDraft = { text: '', pictures: [], name: '' };
+const NO_NEW_TASK: NewTaskDraft = { text: '', due: 'today', reminder: null };
+
+/** One string for one place. Another computer's thread is the same from every notebook. */
+export function promptKey(place: PromptPlace): string {
+  const id = (...parts: string[]) => [place.of, ...parts].join('\u0000');
+  switch (place.of) {
+    case 'thread':
+      return scopedKey(place.vaultPath, id(place.threadId));
+    case 'remoteThread':
+      return scopedKey('', id(place.deviceId, place.path));
+    case 'remoteStart':
+      return scopedKey('', id(place.deviceId));
+    case 'remoteTerminal':
+      return scopedKey('', id(place.deviceId, place.project, place.worktree));
+  }
+}
+
+export function getPromptDraft(place: PromptPlace): PromptDraft {
+  return promptDrafts.get(promptKey(place)) ?? NO_PROMPT;
+}
+
+/** Changes what `change` names; a field with no text and no picture has no draft. */
+export function updatePromptDraft(
+  place: PromptPlace,
+  change: (now: PromptDraft) => Partial<PromptDraft>,
+): void {
+  const key = promptKey(place);
+  const now = getPromptDraft(place);
+  const next = { ...now, ...change(now), place };
+  if (next.text === '' && next.pictures.length === 0) promptDrafts.delete(key);
+  else promptDrafts.set(key, next);
+}
+
+export function forgetPromptDraft(place: PromptPlace): void {
+  promptDrafts.delete(promptKey(place));
+}
+
+/** What is typed at `from` goes to `to`, below what is there. `name`: what `to` is called. */
+export function movePromptDraft(from: PromptPlace, to: PromptPlace, name: string): void {
+  const moved = promptDrafts.get(promptKey(from));
+  if (!moved) return;
+  forgetPromptDraft(from);
+  updatePromptDraft(to, (there) => ({
+    text: [there.text, moved.text].filter((text) => text !== '').join('\n\n'),
+    pictures: [...there.pictures, ...moved.pictures],
+    name,
+  }));
+}
+
+export function isPromptOnItsWay(place: PromptPlace): boolean {
+  return promptsOnTheirWay.has(promptKey(place));
+}
+
+export function setPromptOnItsWay(place: PromptPlace, isOnItsWay: boolean): void {
+  if (isOnItsWay) promptsOnTheirWay.set(promptKey(place), {});
+  else promptsOnTheirWay.delete(promptKey(place));
+}
+
+export function getNewTaskDraft(vaultPath: string): NewTaskDraft {
+  return newTaskDrafts.get(vaultPath) ?? NO_NEW_TASK;
+}
+
+export function updateNewTaskDraft(
+  vaultPath: string,
+  change: (now: NewTaskDraft) => Partial<NewTaskDraft>,
+): void {
+  const now = getNewTaskDraft(vaultPath);
+  const next = { ...now, ...change(now) };
+  if (next.text === '' && next.due === 'today' && next.reminder === null) {
+    newTaskDrafts.delete(vaultPath);
+  } else {
+    newTaskDrafts.set(vaultPath, next);
+  }
+}
+
+export function forgetNewTaskDraft(vaultPath: string): void {
+  newTaskDrafts.delete(vaultPath);
 }
 
 // ---- Inspector page / block comments ------------------------------------------------------------
@@ -762,6 +908,12 @@ export function forgetNotebookSessionDrafts(vaultPath: string): void {
   for (const draft of drawingDrafts.values()) {
     if (draft.vaultPath === vaultPath) drawingDrafts.delete(draft.draftId);
   }
+  for (const map of [promptDrafts, promptsOnTheirWay]) {
+    for (const key of map.keys()) {
+      if (splitScopedKey(key).vaultPath === vaultPath) map.delete(key);
+    }
+  }
+  newTaskDrafts.delete(vaultPath);
 }
 
 export function clearAllSessionDrafts(): void {
@@ -772,6 +924,9 @@ export function clearAllSessionDrafts(): void {
   pdfCiteDrafts.clear();
   pdfAttachmentDrafts.clear();
   drawingDrafts.clear();
+  promptDrafts.clear();
+  promptsOnTheirWay.clear();
+  newTaskDrafts.clear();
 }
 
 // ---- What is lost with the window ---------------------------------------------------------------
@@ -779,8 +934,21 @@ export function clearAllSessionDrafts(): void {
 /** Work that is in no file yet: it is lost when the window or the app ends. */
 export interface UnsavedDraft {
   key: string;
-  kind: 'drawing' | 'comment' | 'table' | 'pdfNote';
+  kind:
+    | 'drawing'
+    | 'comment'
+    | 'table'
+    | 'pdfNote'
+    | 'prompt'
+    | 'newPrompt'
+    | 'terminalCommand'
+    | 'task';
+  /** Empty for what is typed for another computer: that belongs to no notebook here. */
   vaultPath: string;
+  /** Of a prompt: the thread's title, or the device's name, as it was when typed. */
+  name?: string;
+  /** Of a prompt for a thread of this computer, to name it by the title it has now. */
+  threadId?: string;
   /** The drawing's own file (`null`: it has none yet), or the PDF the note is on. */
   file: string | null;
   /** The note it is for. */
@@ -846,6 +1014,20 @@ export function unsavedDrafts(): UnsavedDraft[] {
   for (const [key, form] of pdfAttachmentDrafts) if (form.text.trim()) addToPdf(key, form);
   for (const [key, work] of pdfs) {
     add('pdfNote', key, work, { file: splitScopedKey(key).targetId, pageId: null, work });
+  }
+  for (const [key, draft] of promptDrafts) {
+    if (!draft.text.trim() && draft.pictures.length === 0) continue;
+    const { place, name } = draft;
+    const isStart =
+      place.of === 'remoteStart' || (place.of === 'thread' && place.threadId === '');
+    const kind =
+      place.of === 'remoteTerminal' ? 'terminalCommand' : isStart ? 'newPrompt' : 'prompt';
+    const threadId = place.of === 'thread' && !isStart ? place.threadId : undefined;
+    add(kind, key, draft, { pageId: null, name, threadId });
+  }
+  for (const [vaultPath, draft] of newTaskDrafts) {
+    if (!draft.text.trim()) continue;
+    add('task', scopedKey(vaultPath, ''), draft, { pageId: null });
   }
   return found;
 }

@@ -522,7 +522,8 @@ cannot be written, the disk is full, the note was locked meanwhile) leaves the t
   composition in the page's title does not rename the page.
 
 **Work that is in no file yet.** A drawing before "Save drawing", a comment or an answer before it is
-sent, a table before it is inserted and a note being written on a PDF are drafts in the memory of
+sent, a table before it is inserted, a note being written on a PDF, a message to an agent and a new
+task are drafts in the memory of
 their window (`web/src/shell/sessionDrafts.ts`), one map of each kind over all notebooks. They wait
 there when their view goes away, and nothing of them is written to the disk, where a draft of an
 encrypted note would be in plain text. Whoever ends that memory asks first (`unsavedDrafts`):
@@ -541,13 +542,27 @@ encrypted note would be in plain text. Whoever ends that memory asks first (`uns
 * **Only the user's own answer** leaves once drafts were asked about. A draft that is gone from the
   question was saved, or a lock took it, and nothing tells the two apart: when none is left the
   question closes, and the app, the window or the notebook stays.
+* **A message to an agent** belongs to its thread, or to the start of a new one, and a thread of
+  another computer is not the one of this computer at the same path: each field shows its own text,
+  also after its view, its thread or its notebook was left (`usePromptDraft`,
+  `web/src/shell/useTypedDrafts.ts`), and so do the start field of another computer and the command
+  line of its terminal. Pictures attached to a message stay with it (one still being read when the
+  thread is left is not attached), and "@" paths are part of the text. A send that is refused puts
+  the text back into its own field; a thread started from the start field takes it once, together
+  with what was typed while it was being made, and so does a thread started with a button. A message
+  that waits in the queue or was sent is no draft. A thread deleted in this window takes its text
+  along; one deleted elsewhere (another device, the command line) leaves it in memory, where the
+  question still names it. The question names a thread by its title and a device by its name.
+* **A new task** (the Tasks view's quick add field) keeps its text, with its day and reminder, until
+  it is added. With nothing typed, a day or a reminder chosen goes with the view.
 * **Opening another notebook** in the main window keeps the drafts, which are there when their notebook
   is open again. Only the drafts of encrypted notes go, with the keys, so it asks about those. A note's
   own window drops none and asks nothing then: it stays ("Each window has its notebook").
 * **Deleting a note** takes its comments and its table with it once it is deleted. A drawing for it stays,
   as a new drawing for no note (`forgetPageDrafts`).
 * **Behind a lock** nothing is named. The app's lock drops the drafts of encrypted notes, as ever, and
-  its lock screen holds the quit for the others. A draft hidden because its note's time was over still
+  its lock screen holds the quit for the others. The fields of messages and of the new task are empty
+  while the app is locked and have their text again after the unlock. A draft hidden because its note's time was over still
   counts, as "a locked note".
 * **Without a question:** a browser's tab asks with the browser's own (`beforeunload`). Android ends an
   app in the background without a word, and the drafts are lost with it. Deleting a notebook, or taking

@@ -62,6 +62,7 @@ import {
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import { markdownToPreviewText } from '@/shell/plainText';
+import { textAfterSend, useNewTaskDraft } from '@/shell/useTypedDrafts';
 import { useAppStore } from '@/store/appStore';
 import { isRowInSight, keepRowAboveCard, scrollPane } from './keepRowAboveCard';
 import { TaskDependencyChips } from './TaskDependencyChips';
@@ -199,9 +200,15 @@ export function TasksView() {
   const pushToast = useAppStore((s) => s.pushToast);
 
   const nativeTauri = isTauriRuntime();
-  const [newTaskText, setNewTaskText] = useState('');
-  const [newTaskDue, setNewTaskDue] = useState<'today' | 'tomorrow'>('today');
-  const [newTaskReminder, setNewTaskReminder] = useState<string | null>(null);
+  // What is being typed for a new task stays until it is added.
+  const {
+    text: newTaskText,
+    due: newTaskDue,
+    reminder: newTaskReminder,
+    setText: setNewTaskText,
+    setDue: setNewTaskDue,
+    setReminder: setNewTaskReminder,
+  } = useNewTaskDraft();
   const [reminderPickerOpen, setReminderPickerOpen] = useState(false);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
@@ -855,9 +862,11 @@ export function TasksView() {
           ? `${getIsoDateOffset(1)} ${trimmedReminder}`
           : trimmedReminder
       : undefined;
+    const added = newTaskText;
     try {
-      await addTask(newTaskText, newTaskDue, reminderArg);
-      setNewTaskText('');
+      await addTask(added, newTaskDue, reminderArg);
+      // (What was typed while it was being added stays.)
+      setNewTaskText((current) => textAfterSend(current, added));
       setNewTaskReminder(null);
       setReminderPickerOpen(false);
     } catch (err) {
