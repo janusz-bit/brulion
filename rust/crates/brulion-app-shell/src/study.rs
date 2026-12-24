@@ -18,6 +18,7 @@ use brulion_fsrsfit::{
 };
 use brulion_index::VaultIndex;
 use brulion_markdown::lines::{doc_comment_ranges, fence_open, is_fence_close};
+use brulion_markdown::properties::parse_property_value;
 use brulion_markdown::{
     Block, BlockKind, TaskStatus, VaultConfig as DialectConfig, block_id_at_end, find_math_spans,
     find_tags, is_encrypted_note_path, journal_date_from_path, mask_inline_code, parse_note,
@@ -4712,27 +4713,22 @@ pub fn create_habit(
     let mut to_write = None;
     match (def, follower) {
         // No note defines the name: the first definition written is this habit's, also when a habit
-        // of the same name was made without one.
+        // of the same name was made without one. A hidden one may be in a note that is not here
+        // yet: it stays hidden from a habit that writes none.
         (None, _) => {
             let mut others = store.habits[..habit_idx].iter();
-            if params.write_to_markdown || !others.any(|h| fold_key(&h.name) == key) {
+            let is_free = !store.deleted_ids.contains(&hidden_name(&key))
+                && !others.any(|h| fold_key(&h.name) == key);
+            if params.write_to_markdown || is_free {
                 store.follow(habit_idx, &defined_id, &key);
             }
             if params.write_to_markdown {
-                to_write = Some(DefinitionWrite::Append(habits_page(language).to_string()));
+                to_write = Some(DefinitionWrite::Append);
             }
         }
-        // It is another habit's of this name: one definition stays, and this habit has its own
-        // schedule.
-        (Some(_), Some(other)) if fold_key(&store.habits[other].name) == key => {}
-        // It is that of a habit renamed in the view: this habit gets one of its own, after the
-        // other's, for the first one of a name (by path) counts.
-        (Some(def), Some(_)) => {
-            if params.write_to_markdown {
-                let page = habits_page(language).max(def.path.as_str());
-                to_write = Some(DefinitionWrite::Append(page.to_string()));
-            }
-        }
+        // It is another habit's, of this name or renamed in the view: one definition stays, for
+        // nothing would read a second one, and this habit has its own schedule.
+        (Some(_), Some(_)) => {}
         // A deleted habit's: it stays hidden from this one until it says what was chosen here.
         (Some(def), None) => {
             if params.write_to_markdown {
@@ -4759,9 +4755,9 @@ pub fn create_habit(
     // Best effort: a note that cannot be read or written, or is not UTF-8, is left as it is. The
     // habit is in `.brulion/habits.json` all the same, with the schedule chosen here.
     match to_write {
-        Some(DefinitionWrite::Append(path)) => {
+        Some(DefinitionWrite::Append) => {
             let block = format!("- {}\n  habit:: {schedule_text}", habit.name);
-            append_definition(vault, &path, &block);
+            append_definition(vault, habits_page(language), &block);
         }
         Some(DefinitionWrite::InLine(change)) => {
             let written = vault.write_text_if_unchanged(
@@ -4801,8 +4797,8 @@ fn habits_page(language: UiLanguage) -> &'static str {
 
 /// How the definition of a new habit comes into the notes.
 enum DefinitionWrite {
-    /// As the last block of this note.
-    Append(String),
+    /// As the last block of the page new habits are defined on.
+    Append,
     /// By changing the one that stands there.
     InLine(DefinitionChange),
 }
@@ -4815,8 +4811,8 @@ struct DefinitionChange {
 }
 
 /// The change with which `def` says what `habit` shows, its schedule written as `schedule`: none
-/// when it says so already. `None`: it cannot be made (the note is not UTF-8, the definition stands
-/// in a comment or is gone by now, or would be read as something else).
+/// when it says so already. `None`: it cannot be made (the note is not UTF-8, the text is no
+/// definition to the parser, has a comment or is gone by now, or would be read as something else).
 fn definition_in_line(
     vault: &mut Vault,
     def: &NoteHabit,
@@ -4827,9 +4823,10 @@ fn definition_in_line(
     let dialect = dialect_config(vault.config());
     let find = |text: &str| {
         let defs = scan_markdown_habit_defs(&def.path, text, &def.page_title, &dialect);
-        defs.into_iter().find(|found| found.key == def.key)
+        defs.into_iter()
+            .find(|found| found.key == def.key && found.is_proper)
     };
-    let standing = find(&before)?;
+    let standing = find(&before).filter(|found| !found.has_comment)?;
     let after = if shows_same(&standing.to_habit(), habit) {
         before.clone()
     } else {
@@ -6281,7 +6278,8 @@ fn load_merged_habits(
 /// The habits of the notebook and where the notes define them, read in one pass over the notes.
 struct MergedHabits {
     store: HabitsStoreFile,
-    /// The first definition of each name, by path and then document order.
+    /// The first definition of each name, by path and then document order; one that only looks like
+    /// a definition ([`MarkdownHabitDef::is_proper`]) only where the name has no other.
     defined: Vec<NoteHabit>,
 }
 
@@ -6449,12 +6447,32 @@ struct MarkdownHabitDef {
     habit_line: usize,
     /// 0-based line indices of all `start::` / `od::` property lines belonging to this definition.
     start_lines: Vec<usize>,
-    /// The first and the last line of the block itself, without its children.
-    block_lines: Option<(usize, usize)>,
     /// The block's id (`^id`), "" for none.
     block_id: String,
-    /// It stands in a comment, where nothing is changed: `<!-- … -->` or `%%…%%`.
-    in_comment: bool,
+    /// The line that gets that id when the `start::` line it stands on goes.
+    id_moves_to: Option<usize>,
+    /// The parser has the property too, in a block with this name or as a page's: so it defines a
+    /// habit for the habits extension (`brulion-cli habit list`). Others are shown as they always
+    /// were (a table's cell, a sentence, code in a list item, a line below a heading), but the text
+    /// is no definition, and nothing is written into it.
+    is_proper: bool,
+    /// A line that would change has a comment or stands in one (`<!-- … -->`, `%%…%%`).
+    has_comment: bool,
+}
+
+/// The `<!-- … -->` of `text`, over any number of lines.
+fn html_comment_ranges(text: &str) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
+    let mut at = 0;
+    while let Some(open) = text[at..].find("<!--") {
+        let from = at + open;
+        let Some(close) = text[from + 4..].find("-->") else {
+            break;
+        };
+        at = from + 4 + close + 3;
+        ranges.push((from, at));
+    }
+    ranges
 }
 
 /// `line` without the id of its block at its end; with any other text there it stays as it is.
@@ -6480,7 +6498,8 @@ fn scan_markdown_habit_defs(
     let mut parsed = None;
     let fm_end = skip_frontmatter(&lines);
     let mut i = fm_end;
-    let mut prev_label: Option<String> = None;
+    // The text above a property, and its line.
+    let mut prev_label: Option<(usize, String)> = None;
     let mut out = Vec::new();
 
     while i < lines.len() {
@@ -6505,7 +6524,7 @@ fn scan_markdown_habit_defs(
             let is_page = !has_own_name && prev_label.is_none();
             let raw_name = if has_own_name {
                 prefix
-            } else if let Some(prev) = &prev_label {
+            } else if let Some((_, prev)) = &prev_label {
                 prev.clone()
             } else {
                 page_title.to_string()
@@ -6515,7 +6534,9 @@ fn scan_markdown_habit_defs(
 
             let (blocks, comments) = parsed.get_or_insert_with(|| {
                 let note = parse_note(path, body, dialect, &TimeZone::UTC);
-                (note.blocks, doc_comment_ranges(body, &split))
+                let mut comments = doc_comment_ranges(body, &split);
+                comments.extend(html_comment_ranges(body));
+                (note.blocks, comments)
             });
             // The innermost block has the line; a parent's own lines may go on below its children.
             let block_of = |line: usize| {
@@ -6579,9 +6600,34 @@ fn scan_markdown_habit_defs(
             }
             if !key.is_empty() {
                 let schedule = extract_habit_property(value_line(i)).map_or("", |(_, value)| value);
-                let at = split[i].start;
-                let in_comment = block.is_some_and(|b| b.kind == BlockKind::Html)
-                    || comments.iter().any(|&(from, to)| from <= at && at < to);
+                let is_proper = !has_own_name
+                    && block.is_some_and(|b| {
+                        let is_named_here = match &prev_label {
+                            Some((label_line, _)) => *label_line == b.line,
+                            None => b.kind == BlockKind::Frontmatter,
+                        };
+                        // The habits extension takes the last `habit::` of a block, else `nawyk::`.
+                        let property = b.properties.get("habit");
+                        let property = property.or_else(|| b.properties.get("nawyk"));
+                        is_named_here && property == Some(&parse_property_value("habit", schedule))
+                    });
+                let has_id =
+                    |line: &usize| without_block_id(lines[*line], block_id) != lines[*line];
+                let id_moves_to = block
+                    .filter(|_| start_lines.iter().any(has_id))
+                    .and_then(|b| {
+                        let mut own = b.line..=b.own_end_line;
+                        own.rfind(|line| !start_lines.contains(line))
+                    });
+                let has_comment = [i]
+                    .iter()
+                    .chain(&start_lines)
+                    .chain(&id_moves_to)
+                    .any(|&line| {
+                        let (start, end) =
+                            (split[line].start, split[line].start + lines[line].len());
+                        comments.iter().any(|&(from, to)| from < end && start < to)
+                    });
                 out.push(MarkdownHabitDef {
                     name,
                     key,
@@ -6591,9 +6637,10 @@ fn scan_markdown_habit_defs(
                     is_page,
                     habit_line: i,
                     start_lines,
-                    block_lines: block.map(|b| (b.line, b.own_end_line)),
                     block_id: block_id.to_string(),
-                    in_comment,
+                    id_moves_to,
+                    is_proper,
+                    has_comment,
                 });
             }
         } else if !is_property_line_syntax(trimmed) {
@@ -6601,7 +6648,7 @@ fn scan_markdown_habit_defs(
                 .trim_start_matches('#')
                 .trim()
                 .to_string();
-            prev_label = (!label.is_empty()).then_some(label);
+            prev_label = (!label.is_empty()).then_some((i, label));
         }
         i += 1;
     }
@@ -6658,53 +6705,40 @@ impl MarkdownHabitDef {
     }
 }
 
-/// `line` with `schedule` as the value of its `habit::` / `nawyk::`; what is around the value stays,
-/// also a block id at the end.
-fn replace_habit_property_value(line: &str, schedule: &str) -> Option<String> {
+/// `line` with `new` in place of `old`, the value of its `habit::` / `nawyk::`; what is around the
+/// value stays, also the block's id at the end.
+fn replace_habit_property_value(line: &str, old: &str, new: &str) -> Option<String> {
     let lower = line.to_ascii_lowercase();
-    let (at, marker) = ["habit::", "nawyk::"]
+    let after_marker = ["habit::", "nawyk::"]
         .into_iter()
-        .find_map(|marker| Some((lower.find(marker)?, marker)))?;
-    let after_marker = at + marker.len();
-    let end = block_id_at_end(line).map_or(line.len(), |id| id.from.max(after_marker));
-    let rest = &line[after_marker..end];
-    let value = rest.trim();
-    let blank = &rest[..rest.len() - rest.trim_start().len()];
-    let value_end = after_marker + blank.len() + value.len();
-    let (blank, after) = match (value.is_empty(), blank.is_empty()) {
-        (true, _) => (" ", &line[end..]),
-        (false, true) => (" ", &line[value_end..]),
-        (false, false) => (blank, &line[value_end..]),
-    };
-    Some(format!("{}{blank}{schedule}{after}", &line[..after_marker]))
+        .find_map(|marker| Some(lower.find(marker)? + marker.len()))?;
+    let (head, rest) = line.split_at(after_marker);
+    if old.is_empty() {
+        return Some(format!("{head} {new}{}", rest.trim_end()));
+    }
+    let value = rest.trim_start();
+    let blank = &rest[..rest.len() - value.len()];
+    Some(format!("{head}{blank}{new}{}", value.strip_prefix(old)?))
 }
 
 /// Replaces `def`'s `habit::` / `nawyk::` value in `content` with `new_schedule` and removes its
 /// `start::` / `od::` property lines, keeping every other byte (CRLF, missing trailing newline,
 /// tables, code blocks) intact; the block's id on a removed line goes to the block's last line.
-/// `None`: the definition is in a comment, or there is no place for that id.
+/// `None`: there is no place for that id.
 fn update_habit_definition_in_text(
     content: &str,
     def: &MarkdownHabitDef,
     new_schedule: &str,
 ) -> Option<String> {
-    if def.in_comment {
-        return None;
-    }
     let lines = split_lines(content);
     let is_removed = |line: usize| def.start_lines.contains(&line);
+    let habit_line = lines.get(def.habit_line)?.text;
     let mut changed = vec![(
         def.habit_line,
-        replace_habit_property_value(lines.get(def.habit_line)?.text, new_schedule)?,
+        replace_habit_property_value(habit_line, &def.schedule, new_schedule)?,
     )];
 
-    let id_of = |line: usize| {
-        let text = lines.get(line)?.text;
-        block_id_at_end(text).filter(|found| found.id == def.block_id)
-    };
-    if def.start_lines.iter().any(|&line| id_of(line).is_some()) {
-        let (first, last) = def.block_lines?;
-        let last = (first..=last).rev().find(|&line| !is_removed(line))?;
+    if let Some(last) = def.id_moves_to {
         let text = lines.get(last)?.text;
         if block_id_at_end(text).is_some() {
             return None;
@@ -6742,11 +6776,14 @@ struct NoteHabit {
     read_by_053: String,
     /// It is a page: `[[Name]]` in journal checks.
     is_page: bool,
+    /// See [`MarkdownHabitDef::is_proper`].
+    is_proper: bool,
     path: String,
     page_title: String,
 }
 
-/// The habits defined in notes, except for the note `except`: the first definition of each name.
+/// The habits defined in notes, except for the note `except`: the first definition of each name, a
+/// proper one before one that is not.
 fn discover_markdown_habits(
     vault: &mut Vault,
     index: &VaultIndex,
@@ -6756,8 +6793,8 @@ fn discover_markdown_habits(
     let mut files = vault.markdown_files();
     files.sort_by(|a, b| a.path.cmp(&b.path));
 
-    let mut out = Vec::new();
-    let mut seen_names: BTreeSet<String> = BTreeSet::new();
+    let mut out: Vec<NoteHabit> = Vec::new();
+    let mut seen_names: HashMap<String, usize> = HashMap::new();
 
     for stat in files {
         let path = &stat.path;
@@ -6775,18 +6812,26 @@ fn discover_markdown_habits(
         let body = content.strip_prefix('\u{feff}').unwrap_or(&content);
 
         for def in scan_markdown_habit_defs(path, body, &page_title, &dialect) {
-            if !seen_names.insert(def.key.clone()) {
+            let seen = seen_names.get(&def.key).copied();
+            if seen.is_some_and(|at| out[at].is_proper || !def.is_proper) {
                 continue;
             }
             let (kind, target, weekdays) = parse_habit_schedule_053(&def.written);
-            out.push(NoteHabit {
+            let found = NoteHabit {
                 habit: def.to_habit(),
                 read_by_053: schedule_in_file(kind, target, &weekdays),
                 is_page: def.is_page,
+                is_proper: def.is_proper,
                 path: path.clone(),
                 page_title: page_title.clone(),
                 key: def.key,
-            });
+            };
+            if let Some(at) = seen {
+                out[at] = found;
+            } else {
+                seen_names.insert(found.key.clone(), out.len());
+                out.push(found);
+            }
         }
     }
 

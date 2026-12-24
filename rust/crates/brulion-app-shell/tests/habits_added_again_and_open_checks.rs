@@ -2,7 +2,7 @@
 //! "Habits"):
 //! 1. A deleted habit that is added again brings its definition in line, in place and with every
 //!    other byte as it was, and follows it from then on; where the note cannot be brought in line,
-//!    the habit keeps what was chosen.
+//!    the habit keeps what was chosen. Text that only looks like a definition is never changed.
 //! 2. Nothing done to one habit changes what another one shows, nor does an update from 0.53.0 or
 //!    0.54.0.
 //! 3. Without `start::` the first day with a check of any state starts the habit. An open check goes
@@ -669,8 +669,13 @@ fn a_habit_renamed_to_the_name_of_another_leaves_that_one_its_definition() {
 
 #[test]
 fn a_new_habit_with_the_old_name_of_a_renamed_one_leaves_that_one_and_its_definition_alone() {
-    // The definition stands in the page new habits go to, and in one that sorts after it.
-    for page in ["Nawyki.md", "Zdrowie.md"] {
+    // The definition stands in the page new habits go to, and in notes that sort after it.
+    for page in [
+        "Nawyki.md",
+        "Zdrowie.md",
+        "journals/2026-12-01.md",
+        "templates/Dziennik.md",
+    ] {
         let defined = "- Bieg\n  habit:: codziennie\n  start:: 2026-12-01\n";
         let (mut shell, fs) = notebook(&[(page, defined)]);
         let id = id_of(&mut shell, "Bieg");
@@ -686,11 +691,10 @@ fn a_new_habit_with_the_old_name_of_a_renamed_one_leaves_that_one_and_its_defini
         assert_eq!(shown_of(&mut shell, "Marsz"), marsz, "{page}");
         let bieg = shown_of(&mut shell, "Bieg");
         assert!(bieg.starts_with("Bieg: on [6], "), "{page}: {bieg}");
-        assert_eq!(
-            note(&fs, page),
-            format!("{defined}- Bieg\n  habit:: sob\n"),
-            "{page}"
-        );
+        // Nobody would read a second definition of the name: none is written.
+        assert_eq!(note(&fs, page), defined, "{page}");
+        let is_made = fs.file("/vault/Nawyki.md").is_some();
+        assert_eq!(is_made, page == "Nawyki.md", "{page}");
 
         // Nor does deleting the new one: the first definition is still followed.
         let new = id_of(&mut shell, "Bieg");
@@ -765,8 +769,9 @@ fn a_habit_added_again_and_renamed_follows_its_definition_as_any_other() {
 
 // ---- The definition brought in line --------------------------------------------------------------
 
-/// Adds "Bieg" again, due on Tuesdays and Thursdays, over `before` and gives the note then.
-fn added_again_over(before: &str) -> (AppShell, String) {
+/// Adds "Bieg" again, due on Tuesdays and Thursdays, over the note `before`; gives what is shown
+/// then.
+fn added_again_over(before: &str) -> (AppShell, MemFs, String) {
     let (mut shell, fs) = notebook(&[("Nawyki.md", before)]);
     let id = id_of(&mut shell, "Bieg");
     delete(&mut shell, &id);
@@ -776,8 +781,7 @@ fn added_again_over(before: &str) -> (AppShell, String) {
         bieg.starts_with("Bieg: on [2, 4], from 2026-12-22, "),
         "{bieg}"
     );
-    let after = note(&fs, "Nawyki.md");
-    (shell, after)
+    (shell, fs, bieg)
 }
 
 #[test]
@@ -811,8 +815,8 @@ fn only_the_definition_itself_changes_when_a_habit_is_added_again() {
             "- Bieg\n  habit:: wtorek i czwartek\n",
         ),
     ] {
-        let (_, changed) = added_again_over(before);
-        assert_eq!(changed, after);
+        let (_, fs, _) = added_again_over(before);
+        assert_eq!(note(&fs, "Nawyki.md"), after);
     }
 }
 
@@ -836,12 +840,113 @@ fn a_block_id_and_the_start_of_a_parent_are_no_part_of_a_definition() {
 }
 
 #[test]
-fn a_definition_in_a_comment_is_not_changed() {
+fn a_definition_in_a_comment_is_neither_changed_nor_followed() {
     for (open, close) in [("<!--", "-->"), ("%%", "%%")] {
-        let before = format!("{open}\n- Bieg\n  habit:: codziennie\n{close}\n");
-        let (_, after) = added_again_over(&before);
-        assert_eq!(after, before);
+        // The second one says what is chosen in the form already.
+        for schedule in ["codziennie", "wt, czw"] {
+            let before = format!("{open}\n- Bieg\n  habit:: {schedule}\n{close}\n");
+            let (mut shell, fs, bieg) = added_again_over(&before);
+            assert_eq!(note(&fs, "Nawyki.md"), before);
+            put(&fs, "Nawyki.md", &before.replace(schedule, "pn, pt"));
+            reopen(&mut shell);
+            assert_eq!(shown(&mut shell), [bieg], "{before}");
+        }
     }
+}
+
+/// The view shows a habit for each of these, as it always has, but the command line finds none, or
+/// another one, and the text is the person's.
+const NO_DEFINITIONS: &[&str] = &[
+    "| Nawyk | Zapis | Uwagi |\n| --- | --- | --- |\n| Łyżwy | habit:: codziennie | ważne |\n",
+    "- Łyżwy habit:: codziennie to tylko przykład zapisu, a dalej ważny tekst.\n",
+    "- Łyżwy [habit:: codziennie]\n",
+    "- Łyżwy habit:: codziennie\n",
+    // Comments, on a line that would change or around it.
+    "- Łyżwy\r\n  habit:: codziennie %%gęślą jaźń%%\r\n",
+    "- Łyżwy\n  habit:: codziennie <!-- gęślą jaźń -->\n",
+    "- Łyżwy\n  habit:: codziennie\n  powód:: zdrowie %%jaźń%%\n  start:: 2026-10-01 ^zima\n",
+    "- Zimą\n  <!--\n  - Łyżwy\n    habit:: codziennie\n    start:: 2026-10-01\n  -->\n",
+    "- Łyżwy\r\n  <!--\r\n  habit:: codziennie\r\n  -->\r\n",
+    // Code and formulas.
+    "- ```md\r\n  - Łyżwy\r\n    habit:: codziennie\r\n    start:: 2026-10-01\r\n  ```\r\n",
+    "> ```md\n> - Łyżwy\n>   habit:: codziennie\n>   start:: 2026-10-01\n> ```\n",
+    "$$\n- Łyżwy\n  habit:: codziennie\n  start:: 2026-10-01\n$$\n",
+    // A heading has no properties; the habit of the next one is "Zimą", of the last one "pn".
+    "## Łyżwy\nhabit:: codziennie\n",
+    "- Zimą\n  Łyżwy\n  habit:: codziennie\n",
+    "- Łyżwy\n  habit:: codziennie\n  habit:: pn\n",
+];
+
+#[test]
+fn text_that_only_looks_like_a_definition_is_never_changed() {
+    let mut wrong = Vec::new();
+    for text in NO_DEFINITIONS {
+        let (mut shell, fs) = notebook(&[("Nawyki.md", text)]);
+        let found = only_habit(&mut shell);
+        delete(&mut shell, &found.id);
+        let added = shows(&add(&mut shell, &found.name, &[2, 4], true));
+        let chosen = ": on [2, 4], from 2026-12-22, streak 0, None %, done []";
+        assert_eq!(added, format!("{}{chosen}", found.name));
+        let after = (note(&fs, "Nawyki.md"), shown(&mut shell));
+        if after != ((*text).to_string(), vec![added]) {
+            wrong.push(after);
+        }
+    }
+    assert!(wrong.is_empty(), "{} changed: {wrong:#?}", wrong.len());
+}
+
+#[test]
+fn a_definition_goes_before_text_that_only_looks_like_one() {
+    let example =
+        "- ```md\r\n  - Łyżwy\r\n    habit:: codziennie\r\n    start:: 2026-10-01\r\n  ```\r\n";
+    let heading = "## Łyżwy\nhabit:: codziennie\n\n";
+    for (example, above) in [(example, ""), ("Nic.\n", heading)] {
+        let real = |schedule: &str| format!("{above}- Łyżwy\n  habit:: {schedule}\n");
+        let before = format!("{}  start:: 2026-12-18\n", real("co 2 dni"));
+        // Notes count by path.
+        let (mut shell, fs) = notebook(&[("Jak pisać.md", example), ("Nawyki.md", &before)]);
+        let lyzwy = shown(&mut shell);
+        assert_eq!(
+            lyzwy,
+            ["Łyżwy: every Some(2) days, from 2026-12-18, streak 0, Some(0) %, done []"]
+        );
+        let id = id_of(&mut shell, "Łyżwy");
+        delete(&mut shell, &id);
+        add(&mut shell, "Łyżwy", &[2, 4], true);
+        assert_eq!(note(&fs, "Jak pisać.md"), example);
+        assert_eq!(note(&fs, "Nawyki.md"), real("wt, czw"));
+
+        put(&fs, "Nawyki.md", &real("pn, pt"));
+        reopen(&mut shell);
+        let lyzwy = shown(&mut shell);
+        assert!(lyzwy[0].starts_with("Łyżwy: on [1, 5], "), "{lyzwy:?}");
+        assert_eq!(lyzwy.len(), 1, "{lyzwy:?}");
+    }
+}
+
+#[test]
+fn an_id_in_the_middle_of_a_block_is_part_of_the_schedule() {
+    let before = "- Bieg\n  habit:: codziennie ^mid\n  powód:: zdrowie\n";
+    let (_, fs, _) = added_again_over(before);
+    assert_eq!(
+        note(&fs, "Nawyki.md"),
+        "- Bieg\n  habit:: wt, czw\n  powód:: zdrowie\n"
+    );
+}
+
+#[test]
+fn a_note_that_comes_later_changes_nothing_of_a_habit_added_again_without_one() {
+    let old = "- Łyżwy\n  habit:: codziennie\n  start:: 2026-10-01\n";
+    let (mut shell, fs) = notebook(&[("Nawyki.md", old)]);
+    let id = id_of(&mut shell, "Łyżwy");
+    delete(&mut shell, &id);
+    assert!(fs.remove_file("/vault/Nawyki.md"));
+    reopen(&mut shell);
+    let added = shows(&add(&mut shell, "Łyżwy", &[2, 4], false));
+    assert_eq!(shown(&mut shell), [added.clone()]);
+    put(&fs, "Nawyki.md", old);
+    reopen(&mut shell);
+    assert_eq!(shown(&mut shell), [added]);
 }
 
 #[test]

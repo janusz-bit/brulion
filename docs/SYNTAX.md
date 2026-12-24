@@ -1363,7 +1363,10 @@ where new pages go — or to `Lista nawyków.md` (`Habit list.md`) when that nam
 as an extension page ("Edit the code", §13). When a deleted habit is added again and its definition
 still stands in a note, the Habits view changes that one instead of adding a second: the value of
 `habit::` / `nawyk::` becomes the schedule chosen, and the block's own `start::` / `od::` line goes
-(a block id at its end moves to the block's last line). Every other byte stays.
+(a block id at its end moves to the block's last line). Every other byte stays. Text that only looks
+like a definition is never changed: a cell of a table, a sentence with `habit::` in it, code, a
+formula, `habit::` right below a heading, or a line that has a comment or stands in one. The view shows such
+text as a habit where nothing else defines the name; a real definition goes before it.
 
 ```markdown
 - Medytacja
@@ -1409,10 +1412,11 @@ still stands in a note, the Habits view changes that one instead of adding a sec
 * Deleting a habit in the view leaves its definition in the note and hides it there. Added again, the
   habit follows the note from the moment its definition was brought in line with what was chosen;
   where that is not done (the note could not be written, had just been changed or is not UTF-8, the
-  definition stands in a comment, or the notes were not to be written), it follows no note and keeps
-  the schedule and start it has. So does a habit that was added again in 0.54.0 or older. Of two
-  habits of one name the first follows the definition; when it is deleted, the other one takes its
-  place only if it has the same schedule and start. In short: adding, renaming or deleting a habit
+  text only looks like a definition, or the notes were not to be written, also while that note is not
+  here yet), it follows no note and keeps the schedule and start it has. So does a habit that was
+  added again in 0.54.0 or older, and a new one with the old name of a renamed habit: that one keeps the definition, and no
+  second one is written. Of two habits of one name the first follows the definition; when it is
+  deleted, the other one takes its place only if it has the same schedule and start. In short: adding, renaming or deleting a habit
   never changes the schedule or `start::` another one counts by. Days that only
   `.brulion/habits.json` has go with a deleted habit; days checked in the notes come back with a
   habit of that name.
