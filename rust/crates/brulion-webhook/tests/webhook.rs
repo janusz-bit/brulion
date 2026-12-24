@@ -207,6 +207,14 @@ fn bodies() {
         ),
         ("empty", b"", b"application/json", BodyKind::Empty, ""),
         ("blank", b"  \r\n", b"", BodyKind::Empty, ""),
+        ("a vertical tab", b"\x0b", b"", BodyKind::Empty, ""),
+        (
+            "form feeds and tabs",
+            b"\x0c\t\x0b\n\x0c",
+            b"",
+            BodyKind::Empty,
+            "",
+        ),
         (
             "byte order mark",
             b"\xEF\xBB\xBFtekst",
