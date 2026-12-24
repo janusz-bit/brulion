@@ -295,9 +295,10 @@ and the `brulion-android` plugin).
 * `brulion://quit-requested` — emitted on desktop quit (no payload): flush pending edits, then call
   `quit_app` (forced exit after 3 s grace period), or `quit_hold` to ask the user first about a text
   that could not be saved, and `quit_request` when they let go of it. The main window and the notes'
-  own windows each answer; the first `quit_hold` calls the quit off for all of them. A quit asked for
-  while one waits changes nothing: every window still gets to answer. A window whose question is still
-  open answers `quit_hold` again and asks nothing new.
+  own windows each answer (one that is gone meanwhile is not waited for); the first `quit_hold` calls
+  the quit off for all of them. A quit asked for while one waits changes nothing: every window still
+  gets to answer. A window whose question is still open answers `quit_hold` again and asks nothing
+  new.
 * `brulion://quit-called-off` — emitted by a window (no payload) whose user chose to stay: the quit
   that went from window to window is over. A question another window still asks about it closes, and a
   text it was told to go without, of a notebook that is not open, is asked about again by the next
@@ -1066,9 +1067,9 @@ the file cannot be read the notebook opens without a PIN, as nothing could unloc
 before the interface listens — until there is a new PIN or the file can be read. The interface shows
 it once each time such a notebook opens, as a toast that stays until it is closed or the App Lock
 window is opened, which says the same. Only a new PIN takes the file's place: any other
-`lock.configure` is refused (`store_unreadable`). A refresh of the open notebook keeps the PIN it
-has. Of the other values one that is not understood has its default and is not written back; that of
-`lockOnStart` is to lock.
+`lock.configure` is refused (`store_unreadable`), and one whose file cannot be written changes
+nothing of the lock. A refresh of the open notebook keeps the PIN it has. Of the other values one
+that is not understood has its default and is not written back; that of `lockOnStart` is to lock.
 
 ## The cold start
 

@@ -8,6 +8,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
+use std::io::Read as _;
 
 use brulion_comments::{Comment, CommentStore, comment_file};
 use brulion_dates::{Now, Weekday, clock_time, format_human, iso_date, parse_natural_date};
@@ -17,7 +18,8 @@ use brulion_drawing::drawingfile::{
 use brulion_drawing::edit::{random_edit_stamp, stamp};
 use brulion_drawing::excalidraw::{arrowhead_name, element_from_json};
 use brulion_drawing::excalidrawmd::{
-    EMBEDDED_FILE_KEY, embedded_file_entry, embedded_files, plugin_text_id,
+    EMBEDDED_FILE_KEY, PICTURE_HEAD_BYTES, embedded_file_entry, embedded_files, picture_mime,
+    plugin_text_id,
 };
 use brulion_drawing::geom::Rect;
 use brulion_drawing::model::{
@@ -963,9 +965,26 @@ pub(crate) struct DrawingBases {
     limit: usize,
 }
 
+/// Where a drawing's file is: its notebook's folder, and its path there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DrawingPlace {
+    notebook: String,
+    path: String,
+}
+
+impl DrawingPlace {
+    fn new(vault: &Vault, path: &str) -> Self {
+        Self {
+            notebook: vault.root_path().to_owned(),
+            path: path.to_owned(),
+        }
+    }
+}
+
 struct DrawingVersion {
     hash: String,
-    path: String,
+    /// A copy has the same hash, but other pictures beside it and other elements erased on its way.
+    place: DrawingPlace,
     bytes: Vec<u8>,
     /// The elements erased on the way to this version, by id: the hash of the last one that has it.
     /// An undo after a save brings them back, and the board does not know all they held.
@@ -989,20 +1008,26 @@ impl Default for DrawingBases {
 }
 
 /// An element of a scene that the file does not have any more, as it was before it was erased.
-struct Returned {
+struct Returned<'a> {
     element: Element,
     /// Its picture's data.
     picture: Option<QtJsonValue>,
-    /// The version of a plugin file it was last in (its hash), which has only a link to that picture.
-    linked_in: Option<String>,
+    /// The version of a plugin file it was last in, which has only a link to that picture.
+    linked_in: Option<&'a DrawingVersion>,
 }
 
 impl DrawingBases {
-    /// Keeps the file at `path` and answers its hash; the oldest files go when all take over the
+    /// Keeps the file at `place` and answers its hash; the oldest files go when all take over the
     /// limit.
-    fn keep(&mut self, path: &str, bytes: Vec<u8>, mut erased: HashMap<String, String>) -> String {
+    fn keep(
+        &mut self,
+        place: DrawingPlace,
+        bytes: Vec<u8>,
+        mut erased: HashMap<String, String>,
+    ) -> String {
         let hash = fnv1a64_hex(&bytes);
-        if let Some(at) = self.files.iter().position(|v| v.hash == hash)
+        let same = |v: &DrawingVersion| v.hash == hash && v.place == place;
+        if let Some(at) = self.files.iter().position(same)
             && let Some(known) = self.files.remove(at)
         {
             for (id, version) in known.erased {
@@ -1011,7 +1036,7 @@ impl DrawingBases {
         }
         self.files.push_back(DrawingVersion {
             hash: hash.clone(),
-            path: path.to_owned(),
+            place,
             bytes,
             erased,
         });
@@ -1025,14 +1050,25 @@ impl DrawingBases {
         hash
     }
 
-    fn version(&self, hash: &str) -> Option<&DrawingVersion> {
-        self.files.iter().find(|v| v.hash == hash)
+    /// The version with this `hash` of the file at `place`; for a file that did not have it (one of
+    /// another name, or moved since) the one of its notebook read last.
+    fn version(&self, place: &DrawingPlace, hash: &str) -> Option<&DrawingVersion> {
+        let those = self.files.iter().rev();
+        let mut those = those.filter(|v| v.hash == hash && v.place.notebook == place.notebook);
+        let there = those.clone().find(|v| v.place.path == place.path);
+        there.or_else(|| those.next())
     }
 
-    /// What `drawing`, made from the file `from`, does not have any more ([`DrawingVersion::erased`]).
-    fn erased(&self, from: &(Vec<u8>, DrawingFile), drawing: &Drawing) -> HashMap<String, String> {
+    /// What `drawing`, made from the file `from` for `place`, does not have any more
+    /// ([`DrawingVersion::erased`]).
+    fn erased(
+        &self,
+        place: &DrawingPlace,
+        from: &(Vec<u8>, DrawingFile),
+        drawing: &Drawing,
+    ) -> HashMap<String, String> {
         let hash = fnv1a64_hex(&from.0);
-        let Some(version) = self.version(&hash) else {
+        let Some(version) = self.version(place, &hash) else {
             return HashMap::new();
         };
         let there: HashSet<&str> = drawing.strokes.iter().map(|s| s.id.as_str()).collect();
@@ -1040,26 +1076,29 @@ impl DrawingBases {
         for s in from.1.drawing.strokes.iter().filter(|s| !s.id.is_empty()) {
             erased.insert(s.id.clone(), hash.clone());
         }
-        erased.retain(|id, hash| !there.contains(id.as_str()) && self.version(hash).is_some());
+        erased
+            .retain(|id, hash| !there.contains(id.as_str()) && self.version(place, hash).is_some());
         erased
     }
 
-    /// The elements of `scene` that the file `from` it was made from does not have any more, as they
-    /// were before they were erased: from the last version that had them, or the deleted ones a
-    /// plugin file keeps.
+    /// The elements of `scene`, on its way to `place`, that the file `from` it was made from does
+    /// not have any more, as they were before they were erased: from the last version that had them,
+    /// or the deleted ones a plugin file keeps.
     fn put_back(
         &self,
+        place: &DrawingPlace,
         (bytes, file): &(Vec<u8>, DrawingFile),
         scene: &[DrawingElementDto],
-    ) -> Vec<Returned> {
+    ) -> Vec<Returned<'_>> {
         let there: HashSet<&str> = file.drawing.strokes.iter().map(|s| s.id.as_str()).collect();
-        let version = self.version(&fnv1a64_hex(bytes));
+        let version = self.version(place, &fnv1a64_hex(bytes));
         let mut read: HashMap<&str, Option<DrawingFile>> = HashMap::new();
         let mut kept = |id: &str| {
             let hash = version?.erased.get(id)?;
+            let last = self.version(place, hash)?;
             let file = read
                 .entry(hash)
-                .or_insert_with(|| read_drawing_file(&self.version(hash)?.bytes).ok())
+                .or_insert_with(|| read_drawing_file(&last.bytes).ok())
                 .as_ref()?;
             let element = file.drawing.strokes.iter().find(|s| s.id == id)?;
             let picture = file.drawing.files.get(&element.file_id);
@@ -1067,7 +1106,7 @@ impl DrawingBases {
             Some(Returned {
                 element: element.clone(),
                 picture: picture.cloned(),
-                linked_in: (linked && file.markdown.is_some()).then(|| hash.clone()),
+                linked_in: (linked && file.markdown.is_some()).then_some(last),
             })
         };
         let deleted = |id: &str| {
@@ -1090,9 +1129,9 @@ impl DrawingBases {
         back
     }
 
-    /// The file that had this `hash`, and what it holds.
-    fn file(&self, hash: &str) -> Result<(Vec<u8>, DrawingFile), RpcError> {
-        self.version(hash)
+    /// The file that had this `hash` ([`Self::version`]), and what it holds.
+    fn file(&self, place: &DrawingPlace, hash: &str) -> Result<(Vec<u8>, DrawingFile), RpcError> {
+        self.version(place, hash)
             .and_then(|v| Some((v.bytes.clone(), read_drawing_file(&v.bytes).ok()?)))
             .ok_or_else(|| {
                 RpcError::new(
@@ -1113,7 +1152,7 @@ pub(crate) fn read_drawing_scene(
     let path = validate_readable_drawing_path(&params.path)?;
     let (bytes, parsed) = read_drawing_at(vault, &path)?
         .ok_or_else(|| RpcError::not_found(format!("Drawing not found: {path}")))?;
-    let hash = bases.keep(&path, bytes, HashMap::new());
+    let hash = bases.keep(DrawingPlace::new(vault, &path), bytes, HashMap::new());
     Ok(drawing_to_scene_dto(path, &parsed.drawing, hash))
 }
 
@@ -1234,6 +1273,10 @@ fn take_linked_pictures(
         let Some(picture) = index.resolve_link(&linked.link, path) else {
             continue;
         };
+        // Only a picture takes room, and nothing else is read whole.
+        if !starts_as_picture(vault, &picture) {
+            continue;
+        }
         // (Of all together: many links can name one large picture.)
         let size = vault.stat(&picture).map_or(0, |s| s.size);
         room = room
@@ -1249,6 +1292,15 @@ fn take_linked_pictures(
         }
     }
     Ok(())
+}
+
+/// Whether the file at `path` starts as a picture that a drawing can show.
+fn starts_as_picture(vault: &mut Vault, path: &str) -> bool {
+    let mut head = Vec::with_capacity(PICTURE_HEAD_BYTES);
+    vault.open_for_reading(path).is_some_and(|file| {
+        let read = file.take(PICTURE_HEAD_BYTES as u64).read_to_end(&mut head);
+        read.is_ok() && picture_mime(&head).is_some()
+    })
 }
 
 fn drawing_too_large() -> RpcError {
@@ -1431,25 +1483,28 @@ pub(crate) fn save_drawing_scene(
     };
 
     // Written only over what was read; a file that changed since is looked at again.
+    let place = DrawingPlace::new(vault, &target_path);
     let mut tries = 0;
     let (drawing, bytes, erased) = loop {
         let there = drawing_to_replace(vault, &target_path)?;
         let known = there.as_ref().map(|(bytes, _)| &bytes[..]);
         check_drawing_base(vault, &target_path, known, params)?;
         let base = match (&there, &params.expected_hash) {
-            (None, Some(hash)) => Some(bases.file(hash)?),
+            (None, Some(hash)) => Some(bases.file(&place, hash)?),
             _ => None,
         };
         let made_from = there.as_ref().or(base.as_ref());
         let mut before = made_from.map(|(_, file)| file.drawing.clone());
         let mut back = Vec::new();
         // The versions whose links lead to pictures of the drawing.
-        let mut linked_in: Vec<String> = match (&base, &params.expected_hash) {
-            (Some((_, file)), Some(hash)) if file.markdown.is_some() => vec![hash.clone()],
+        let mut linked_in: Vec<&DrawingVersion> = match (&base, &params.expected_hash) {
+            (Some((_, file)), Some(hash)) if file.markdown.is_some() => {
+                bases.version(&place, hash).into_iter().collect()
+            }
             _ => Vec::new(),
         };
         for returned in made_from
-            .map(|from| bases.put_back(from, &params.elements))
+            .map(|from| bases.put_back(&place, from, &params.elements))
             .unwrap_or_default()
         {
             if let (Some(before), Some(picture)) = (&mut before, returned.picture)
@@ -1459,7 +1514,11 @@ pub(crate) fn save_drawing_scene(
                     .files
                     .insert(returned.element.file_id.as_str(), picture);
             }
-            linked_in.extend(returned.linked_in.filter(|hash| !linked_in.contains(hash)));
+            if let Some(version) = returned.linked_in
+                && !linked_in.iter().any(|v| std::ptr::eq(*v, version))
+            {
+                linked_in.push(version);
+            }
             back.push(returned.element);
         }
         let mut drawing = scene_dto_to_drawing(params, now_ms, before, back);
@@ -1467,12 +1526,14 @@ pub(crate) fn save_drawing_scene(
             file.markdown.is_some() && goes_on(&target_path, file, there.is_some())
         });
         if !links_stay {
-            let versions = linked_in.iter().filter_map(|hash| bases.version(hash));
-            let files: Vec<_> = versions.map(|v| (v.path.as_str(), &v.bytes[..])).collect();
+            let files: Vec<_> = linked_in
+                .iter()
+                .map(|v| (v.place.path.as_str(), &v.bytes[..]))
+                .collect();
             take_linked_pictures(vault, index, &files, &mut drawing, now_ms)?;
         }
         let bytes = drawing_file(&target_path, &drawing, made_from, there.is_some(), now_ms)?;
-        let erased = made_from.map(|from| bases.erased(from, &drawing));
+        let erased = made_from.map(|from| bases.erased(&place, from, &drawing));
         tries += 1;
         match vault.write_binary_if_unchanged(&target_path, &bytes, known, ChangeSource::User) {
             WriteOutcome::Written => break (drawing, bytes, erased.unwrap_or_default()),
@@ -1495,7 +1556,7 @@ pub(crate) fn save_drawing_scene(
 
     sync_vault_events(vault, index);
     let size_bytes = bytes.len() as u64;
-    let hash = bases.keep(&target_path, bytes, erased);
+    let hash = bases.keep(place, bytes, erased);
     Ok((
         DrawingSaveResult {
             path: target_path,
@@ -2719,15 +2780,19 @@ mod tests {
             limit: files[0].len() + files[2].len(),
             ..DrawingBases::default()
         };
-        let mut keep = |file: &Vec<u8>| bases.keep("assets/Żółw.svg", file.clone(), HashMap::new());
+        let place = DrawingPlace {
+            notebook: "/vault".into(),
+            path: "assets/Żółw.svg".into(),
+        };
+        let mut keep = |file: &Vec<u8>| bases.keep(place.clone(), file.clone(), HashMap::new());
         let [first, second, again] = [&files[0], &files[1], &files[0]].map(&mut keep);
         assert_eq!(again, first);
         let third = keep(&files[2]);
         // The one read longest ago went.
-        let gone = bases.file(&second).expect_err("gone");
+        let gone = bases.file(&place, &second).expect_err("gone");
         assert_eq!(gone.code, "drawing_base_unknown", "{gone:?}");
         for (hash, id) in [(first, "raz"), (third, "trzy")] {
-            let (_, file) = bases.file(&hash).expect(id);
+            let (_, file) = bases.file(&place, &hash).expect(id);
             assert_eq!(file.drawing.strokes[0].id, id);
         }
     }

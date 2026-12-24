@@ -701,6 +701,32 @@ mod tests {
     }
 
     #[test]
+    fn what_must_not_wait_takes_a_backend_at_work_for_locked() {
+        use crate::ipc_server::backend_may_be_locked;
+        let notebooks = Notebooks::new();
+        let App { app, .. } = App::with(&notebooks);
+        let handle = app.handle();
+        assert!(!backend_may_be_locked(handle));
+        let backend = app.state::<Mutex<AppBackend>>();
+        let at_work = backend.lock().unwrap();
+        assert!(backend_may_be_locked(handle));
+        drop(at_work);
+        assert!(!backend_may_be_locked(handle));
+    }
+
+    #[test]
+    fn a_quit_waits_no_more_for_a_notes_window_that_is_gone() {
+        let notebooks = Notebooks::new();
+        let App { app, note, .. } = App::with(&notebooks);
+        let quit = app.state::<crate::tray::CloseToTray>();
+        let awaited = [MAIN_WINDOW, NOTE_WINDOW].map(str::to_owned).to_vec();
+        quit.begin_quit(awaited, true).expect("the first request");
+        // (As the system tells it; the mock runtime does not.)
+        crate::tray::on_window_event(&note.as_ref().window(), &tauri::WindowEvent::Destroyed);
+        assert!(quit.window_may_quit(MAIN_WINDOW), "no other window is left");
+    }
+
+    #[test]
     fn a_native_command_of_a_window_of_another_notebook_is_refused() {
         let notebooks = Notebooks::new();
         let App { app, note, .. } = App::with(&notebooks);

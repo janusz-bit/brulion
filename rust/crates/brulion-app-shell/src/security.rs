@@ -514,7 +514,8 @@ impl SecurityState {
 
     /// Configure App Lock PIN/passphrase and policy, persisting ONLY the salted hash and settings
     /// into `<device state>/applock.json` (`persist_ctx`: the file system and the open vault's
-    /// device state folder).
+    /// device state folder). When it is refused, or the file cannot be written, nothing of the lock
+    /// changes (a wrong PIN counts all the same).
     pub fn configure(
         &mut self,
         params: &LockConfigureParams,
@@ -563,6 +564,22 @@ impl SecurityState {
             }
         }
 
+        let new_hash = match new_secret {
+            Some(secret) if !wants_remove => Some(
+                hash_lock_secret(secret)
+                    .ok_or_else(|| RpcError::invalid_params(invalid_secret_message(language)))?,
+            ),
+            _ => None,
+        };
+
+        let before = (
+            self.lock_state.clone(),
+            self.pin_hash.clone(),
+            self.hint.clone(),
+            self.idle_timeout_minutes,
+            self.lock_on_background,
+            self.lock_on_start,
+        );
         if let Some(idle) = params.idle_timeout_minutes {
             self.idle_timeout_minutes = idle.min(MAX_IDLE_TIMEOUT_MINUTES);
         }
@@ -579,11 +596,8 @@ impl SecurityState {
             self.hint = None;
             self.lock_on_start = false;
             self.lock_state.disable();
-        } else if let Some(secret) = new_secret {
-            let Some(hashed) = hash_lock_secret(secret) else {
-                return Err(RpcError::invalid_params(invalid_secret_message(language)));
-            };
-            self.pin_hash = Some(hashed);
+        } else if new_hash.is_some() {
+            self.pin_hash = new_hash;
             self.lock_on_start = true;
             self.apply_policy(true);
             self.lock_state.unlocked(mono_now);
@@ -596,7 +610,17 @@ impl SecurityState {
         }
 
         if let Some((fs, state_dir)) = persist_ctx {
-            self.persist(fs, state_dir, language)?;
+            if let Err(not_written) = self.persist(fs, state_dir, language) {
+                (
+                    self.lock_state,
+                    self.pin_hash,
+                    self.hint,
+                    self.idle_timeout_minutes,
+                    self.lock_on_background,
+                    self.lock_on_start,
+                ) = before;
+                return Err(not_written);
+            }
             self.loaded_from_vault = true;
         }
         Ok(())

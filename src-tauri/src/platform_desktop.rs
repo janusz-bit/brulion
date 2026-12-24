@@ -1216,6 +1216,16 @@ fn quick_capture_url(initial_text: Option<&str>, locked: bool) -> String {
     url
 }
 
+/// The title a note's own window is made with, until its page has read the note. The system shows it
+/// wherever it lists the windows: behind the lock (`locked`) it names no note.
+#[cfg(any(desktop, test))]
+fn page_window_title(title: Option<&str>, locked: bool) -> String {
+    match title.map(str::trim).filter(|t| !t.is_empty() && !locked) {
+        Some(title) => format!("{title} — Brulion"),
+        None => "Brulion".to_owned(),
+    }
+}
+
 #[cfg(desktop)]
 fn build_quick_capture_window<R: Runtime>(
     app: &AppHandle<R>,
@@ -1477,12 +1487,9 @@ pub fn desktop_open_page_window<R: Runtime>(
             let _ = existing.set_focus();
             return Ok(label);
         }
-        let win_title = title
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(|t| format!("{t} — Brulion"))
-            .unwrap_or_else(|| "Brulion".to_owned());
+        // (The interface stands still while this command runs, so it waits for nothing.)
+        let locked = crate::ipc_server::backend_may_be_locked(&app);
+        let win_title = page_window_title(title.as_deref(), locked);
         let url_path = format!(
             "index.html?window=page&pageId={}",
             url_encode_query_value(trimmed_id)
@@ -1757,6 +1764,15 @@ mod tests {
             quick_capture_url(Some("żółw & 1"), true),
             "index.html?window=quick-capture&locked=1&text=%C5%BC%C3%B3%C5%82w%20%26%201"
         );
+    }
+
+    #[test]
+    fn a_notes_window_made_behind_the_lock_does_not_name_the_note() {
+        let title = Some(" Żółw i mrówka ");
+        assert_eq!(page_window_title(title, false), "Żółw i mrówka — Brulion");
+        assert_eq!(page_window_title(title, true), "Brulion");
+        assert_eq!(page_window_title(Some(" "), false), "Brulion");
+        assert_eq!(page_window_title(None, false), "Brulion");
     }
 
     #[test]

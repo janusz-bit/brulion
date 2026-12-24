@@ -703,6 +703,54 @@ fn a_new_file_reads_back_and_a_plugin_file_is_as_the_plugin_makes_it() {
     assert_eq!(more, excalidrawmd::plugin_text_id("u"));
 }
 
+/// A text gets an id the plugin's entries can have; the shape that holds it and the arrow that ends
+/// at it are in the file already.
+#[test]
+fn a_text_put_on_a_shape_of_a_plugin_file_is_the_one_the_shape_names() {
+    let mut drawing = Drawing::default();
+    let shape = |id: &str| Element {
+        id: id.into(),
+        r#type: ElementType::Rectangle,
+        r#box: geom::Rect::new(0.0, 0.0, 90.0, 40.0),
+        ..Element::default()
+    };
+    let arrow = Element {
+        r#type: ElementType::Arrow,
+        ..line("strzałka")
+    };
+    // (A text of the file with a short id of its own keeps it, and what is bound to it.)
+    let mut held = shape("ramka-2");
+    held.bound_ids.push("stary".into());
+    let mut old = label("stary", "Łąka");
+    old.container_id = "ramka-2".into();
+    drawing.strokes.extend([shape("ramka-1"), arrow, held, old]);
+    let plugin = |scene: &str| {
+        format!(
+            "---\nexcalidraw-plugin: parsed\n---\n# Excalidraw Data\n## Text Elements\nŁąka ^stary\n\n%%\n## Drawing\n```json\n{scene}\n```\n%%"
+        )
+    };
+    let scene = String::from_utf8(new_drawing_file(FileFormat::Excalidraw, &drawing));
+    let bytes = plugin(&scene.expect("UTF-8")).into_bytes();
+
+    let file = read_drawing_file(&bytes).expect("a drawing");
+    let mut drawing = file.drawing.clone();
+    let mut text = label("t", "Żółw");
+    text.container_id = "ramka-1".into();
+    drawing.strokes.push(text);
+    stroke(&mut drawing, "ramka-1").bound_ids.push("t".into());
+    stamp(stroke(&mut drawing, "ramka-1"));
+    stroke(&mut drawing, "strzałka").end_bound = "t".into();
+    stamp(stroke(&mut drawing, "strzałka"));
+    let written = write_into_file(&bytes, &file, &drawing, NOW).expect("written");
+    let mut read = read_drawing_file(&written).expect("reads back").drawing;
+    let id = excalidrawmd::plugin_text_id("t").into_owned();
+    assert_eq!(stroke(&mut read, &id).container_id, "ramka-1");
+    assert_eq!(stroke(&mut read, "ramka-1").bound_ids, [id.as_str()]);
+    assert_eq!(stroke(&mut read, "strzałka").end_bound, id);
+    assert_eq!(stroke(&mut read, "ramka-2").bound_ids, ["stary"]);
+    assert_eq!(stroke(&mut read, "stary").container_id, "ramka-2");
+}
+
 fn edited_ids(bytes: &[u8], added: Element) -> String {
     let file = read_drawing_file(bytes).expect("a drawing");
     let mut drawing = file.drawing.clone();
