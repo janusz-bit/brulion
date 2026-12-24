@@ -134,13 +134,15 @@ function levelOf(value: string): number | null {
   return level !== undefined && Number.isFinite(level) ? level : Number.POSITIVE_INFINITY;
 }
 
-/** What stands above the dialogs in `css`: `selector: z-index`. */
+/** What stands above the dialogs in `css`, or beside them by a number: `selector: z-index`. */
 function aboveTheDialogs(css: string): string[] {
   const dialogs = new Map(EXPECTED_Z_TOKENS).get('--brulion-z-modal')!;
   return parseStylesheet(css).rules.flatMap(({ selector, declarations }) =>
     declarations
-      .filter(({ property, value }) => property === 'z-index' && (levelOf(value) ?? 0) > dialogs)
-      .map(({ value }) => `${selector}: ${value.trim()}`),
+      .filter(({ property }) => property === 'z-index')
+      .map(({ value }) => value.trim())
+      .filter((value) => (levelOf(value) ?? 0) >= dialogs && value !== 'var(--brulion-z-modal)')
+      .map((value) => `${selector}: ${value}`),
   );
 }
 
@@ -217,6 +219,7 @@ describe('Design-system scale tokens and CSS ratchets', () => {
       '.token: var(--brulion-z-lock)',
       '.sum: calc(var(--brulion-z-modal) + 1)',
       '.own: var(--my-level)',
+      '.number: 90',
       '.phone: 110',
     ]);
   });

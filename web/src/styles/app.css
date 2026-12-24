@@ -11301,7 +11301,7 @@ input[type='checkbox'].b-switch:focus-visible {
    bottom keeps its one bar (the pill). */
 .bv-grid-bar {
   position: fixed;
-  z-index: 90;
+  z-index: var(--brulion-z-floating);
   left: 50%;
   bottom: calc(var(--brulion-statusbar-height) + var(--brulion-space-4) + var(--brulion-safe-bottom));
   transform: translateX(-50%);

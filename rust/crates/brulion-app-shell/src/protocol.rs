@@ -7881,6 +7881,9 @@ pub struct PagesBulkActionParams {
 #[serde(rename_all = "camelCase")]
 pub struct PagesBulkActionResult {
     pub affected: usize,
+    /// After `delete`: the notes that are gone, as the caller named them. One that could not be
+    /// deleted is not among them.
+    pub deleted_page_ids: Vec<String>,
     pub message: String,
 }
 

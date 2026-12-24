@@ -1,8 +1,16 @@
-import { useEffect } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { diagLogEvent, normalizeRpcError } from '@/rpc';
 
+function watch(onChange: () => void): () => void {
+  document.addEventListener('fullscreenchange', onChange);
+  return () => document.removeEventListener('fullscreenchange', onChange);
+}
+
+// (An engine without this full screen has no such property at all.)
+const isShown = () => Boolean(document.fullscreenElement);
+
 async function leave(): Promise<void> {
-  if (!document.fullscreenElement) return;
+  if (!isShown()) return;
   try {
     await document.exitFullscreen();
   } catch (err) {
@@ -10,6 +18,11 @@ async function leave(): Promise<void> {
     const reason = normalizeRpcError(err).message;
     void diagLogEvent('app', 'warning', `the full screen was not left: ${reason}`);
   }
+}
+
+/** Whether something is in the browser's full screen. Nothing outside it can have the focus then. */
+export function useNativeFullscreen(): boolean {
+  return useSyncExternalStore(watch, isShown);
 }
 
 /**
@@ -23,7 +36,6 @@ export function useNoNativeFullscreen(isForbidden: boolean): void {
     if (!isForbidden) return;
     const onChange = () => void leave();
     onChange();
-    document.addEventListener('fullscreenchange', onChange);
-    return () => document.removeEventListener('fullscreenchange', onChange);
+    return watch(onChange);
   }, [isForbidden]);
 }

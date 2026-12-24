@@ -158,9 +158,14 @@ export function LockScreenOverlay() {
     document.addEventListener('focusin', takeBack, true);
     // (An iframe that takes the focus only tells the window that it lost it.)
     window.addEventListener('blur', takeBack);
+    // (While something is in the browser's full screen, nothing outside it can have the focus. This
+    // event goes on to the others who listen.)
+    const afterFullscreen = () => takeBack();
+    document.addEventListener('fullscreenchange', afterFullscreen);
     return () => {
       document.removeEventListener('focusin', takeBack, true);
       window.removeEventListener('blur', takeBack);
+      document.removeEventListener('fullscreenchange', afterFullscreen);
       if (left && !useAppStore.getState().lockStatus.locked) void tellLeft(left);
     };
   }, [lockStatus.locked]);

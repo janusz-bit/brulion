@@ -608,8 +608,8 @@ go down.
 Only the toasts, the lock screen and the recovery screen stand above the Modal level: a question is
 over whatever the window shows, and the lock hides all of it. Within the Modal level the later
 element in the document is on top, so what can open while a dialog is open is put at the end of the
-body, as the dialog is. The browser's own full screen lies over every level: the lock and a question
-leave it.
+body, as the dialog is. The browser's own full screen lies over every level, and nothing outside it
+can have the keyboard: the lock and a question leave it, and take the keyboard then.
 
 ### Touch targets
 | Token | Value | For |

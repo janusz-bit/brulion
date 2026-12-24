@@ -23,7 +23,7 @@
     },
     "app.css": {
       "fontSizePx": 33,
-      "zIndex": 13,
+      "zIndex": 12,
       "touchTargetPx": 4
     },
     "automation-macros-plugins.css": {

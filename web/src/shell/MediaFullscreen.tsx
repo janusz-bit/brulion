@@ -19,6 +19,7 @@ import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { useAppStore } from '@/store/appStore';
 import { canPlayEmbeddedMedia } from './MediaEmbedTiles';
 import { formatMediaTime } from './MediaNowPlaying';
+import { useNativeFullscreen } from './nativeFullscreen';
 import { useUnsavedSources } from './sourceSaves';
 
 const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2] as const;
@@ -46,7 +47,7 @@ export function MediaFullscreen() {
   const [idle, setIdle] = useState(false);
   const [transcriptOpen, setTranscriptOpen] = useState(true);
   const [followPlayback, setFollowPlayback] = useState(true);
-  const [nativeFs, setNativeFs] = useState(false);
+  const nativeFs = useNativeFullscreen();
   const [transcribing, setTranscribing] = useState(false);
   const [announcement, setAnnouncement] = useState('');
   // A WebView without a media backend gets no `<video>` at all: loading a file there ends the
@@ -125,15 +126,6 @@ export function MediaFullscreen() {
       void containerRef.current?.requestFullscreen?.().catch(() => {});
     }
   }, []);
-
-  // (The window's lock and a question leave the full screen too: `useNoNativeFullscreen`.)
-  useEffect(() => {
-    if (!open) return;
-    const onChange = () => setNativeFs(document.fullscreenElement !== null);
-    onChange();
-    document.addEventListener('fullscreenchange', onChange);
-    return () => document.removeEventListener('fullscreenchange', onChange);
-  }, [open]);
 
   // Keyboard shortcuts per spec §6.2
   useEffect(() => {

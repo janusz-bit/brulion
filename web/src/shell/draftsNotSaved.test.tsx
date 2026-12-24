@@ -700,6 +700,28 @@ describe('a note that is deleted', () => {
     expect((await told())[0]).toBe('Your new drawing is not saved.');
   });
 
+  it('goes the same way with others; what is about one that stays is kept', async () => {
+    const { base } = await open();
+    const { pages } = await base.call('pages.listMeta', {});
+    const second = pages.find(({ id }) => id !== PAGE)!.id;
+    writeAbout(PAGE);
+    comment(second, { body: 'Czy grab?' });
+    // (No note of the notebook: it is not deleted.)
+    comment('Ogród.md', { body: 'Grab?' });
+    const pageIds = ['Ogród.md', second, PAGE];
+    await act(async () => {
+      await state().runPagesBulkAction({ action: 'favorite', pageIds });
+    });
+    expect(kept()).toHaveLength(6);
+    await act(async () => {
+      await state().runPagesBulkAction({ action: 'delete', pageIds });
+    });
+    expect(kept()).toEqual([
+      ['drawing', null],
+      ['comment', 'Ogród.md'],
+    ]);
+  });
+
   it('keeps everything when it could not be deleted', async () => {
     const { slow } = await open();
     writeAbout(PAGE);

@@ -73,6 +73,15 @@ async function openNote(app) {
   await app.waitFor({ text: BLOCK, exact: true }, 20_000);
 }
 
+/** Types a comment on the open note's block and leaves it unsaved. */
+async function writeComment(app) {
+  await app.click({ text: BLOCK, exact: true }, { button: 'right' });
+  await app.click({ objectName: 'block-menu-comment' });
+  await app.waitFor({ objectName: 'comment-target-block' });
+  await app.click({ objectName: 'comment-body-input' });
+  await app.type(SAID);
+}
+
 test('a stroke that is not saved is asked about before the app quits', async () => {
   const app = await session.app();
   await drawOn(app, 'the stroke');
@@ -96,11 +105,7 @@ test('a stroke that is not saved is asked about before the app quits', async () 
 test('a comment being written is asked about, together with a drawing', async () => {
   const app = await session.restart();
   await openNote(app);
-  await app.click({ text: BLOCK, exact: true }, { button: 'right' });
-  await app.click({ objectName: 'block-menu-comment' });
-  await app.waitFor({ objectName: 'comment-target-block' });
-  await app.click({ objectName: 'comment-body-input' });
-  await app.type(SAID);
+  await writeComment(app);
 
   const comment = `Twój komentarz do notatki „${NOTE}” nie jest zapisany.`;
   await quitAsks(app, [comment]);
@@ -111,6 +116,26 @@ test('a comment being written is asked about, together with a drawing', async ()
   await drawOn(app, 'the stroke beside the comment');
   await quitAsks(app, [comment, `Twój rysunek do notatki „${NOTE}” nie jest zapisany.`]);
   await discard(app);
+});
+
+test('a comment goes with its note when several notes are deleted at once', async () => {
+  const app = await session.restart();
+  await app.writeNote('Grab.md', '- liście\n');
+  await openNote(app);
+  await writeComment(app);
+  await app.control.call('navigate', { route: 'allPages' });
+  await app.waitFor({ objectName: 'all-pages-view' });
+  await app.click({ objectName: 'allpages-select-toggle' });
+  for (const file of ['Grab.md', `${NOTE}.md`]) {
+    await app.click({ objectName: `allpages-row-check-${file}` });
+  }
+  await app.click({ objectName: 'allpages-bulk-delete' });
+  await app.click({ objectName: 'allpages-bulk-delete-confirm' });
+  await app.waitFor({ objectName: `allpages-row-${NOTE}.md`, gone: true });
+  await app.idle();
+  await app.control.call('quit');
+  await until(() => !app.running, 'the app has quit without a question');
+  assert.equal(app.child.exitCode, 0);
 });
 
 test('drafts of a notebook that was left are there when it is back, and asked about from the other', async () => {

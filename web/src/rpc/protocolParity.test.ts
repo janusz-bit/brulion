@@ -1478,6 +1478,7 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
     params: { action: 'favorite', pageIds: ['page-nocny2'] },
     validate: (res) => {
       expect(res.affected).toBeGreaterThanOrEqual(1);
+      expect(res.deletedPageIds).toEqual([]);
     },
   },
   'tags.rename': {

@@ -582,11 +582,17 @@ describe('store navigation history', () => {
       expect(store().tabs.some((tab) => tab.target.pageId === zolw)).toBe(false);
     });
 
-    it('prunes history, stacked cards and the split pane by itself, before any refresh', async () => {
+    it.each([
+      ['alone', (id: string) => store().deletePage(id)],
+      [
+        'with another',
+        (id: string) => store().runPagesBulkAction({ action: 'delete', pageIds: ['Inna.md', id] }),
+      ],
+    ])('%s: prunes history, stacked cards and the split pane before any refresh', async (_name, remove) => {
       const { client } = await setup();
       const [zolw, a] = await createPages(client, ['Żółw ąćęłńóśźż', 'Kruk']);
       await store().openPage(a!);
-      // Without the follow-up refresh, only deletePage's own pruning can clear these.
+      // Without the follow-up refresh, only the deletion's own pruning can clear these.
       const refresh = vi.fn().mockResolvedValue(undefined);
       useAppStore.setState({
         refreshCoreData: refresh,
@@ -597,7 +603,7 @@ describe('store navigation history', () => {
         splitPage: { ...store().activePage!, id: zolw!, title: 'Żółw ąćęłńóśźż' },
       });
 
-      await store().deletePage(zolw!);
+      await remove(zolw!);
 
       expect(refresh).toHaveBeenCalled();
       expect(back()).toEqual(['journal']);

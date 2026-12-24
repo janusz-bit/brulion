@@ -2643,6 +2643,28 @@ function pageGotAnotherId(
   return { lastPageRename: { from, to } };
 }
 
+/**
+ * Notes were deleted: what is typed in them, about them and for them goes along, and so do their
+ * places on the screen. (Where the main view goes is up to the caller.)
+ */
+function leaveDeletedPages(set: StoreSetter, vaultPath: string | null, pageIds: string[]): void {
+  for (const pageId of pageIds) {
+    dropSources(pageId);
+    forgetPageDrafts(vaultPath, pageId);
+  }
+  const isGone = (pageId?: string | null) => !!pageId && pageIds.includes(pageId);
+  const isLeft = ({ destination, pageId }: NavigateTarget) =>
+    destination !== 'page' || !isGone(pageId);
+  set((state) => ({
+    ...nextWidgetRevisionPatch(state),
+    ...(isGone(state.drawingInsertTargetPageId) ? { drawingInsertTargetPageId: null } : {}),
+    ...(isGone(state.splitPageId) ? { splitPageId: null, splitPage: null } : {}),
+    stackedPages: state.stackedPages.filter((card) => !isGone(card.id)),
+    historyBack: state.historyBack.filter(isLeft),
+    historyForward: state.historyForward.filter(isLeft),
+  }));
+}
+
 /** The editor of this day in the journal's stream: it does not follow the note to another name. */
 function isDay(pageId: string): (editor: SourceEditor) => boolean {
   return ({ place, note }) => place === 'day' && note().id === pageId;
@@ -6569,20 +6591,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client, vaultPath } = get();
     if (!client) return;
     await client.call('page.delete', { pageId });
-    dropSources(pageId);
-    forgetPageDrafts(vaultPath, pageId);
-    set((state) => ({
-      ...nextWidgetRevisionPatch(state),
-      ...(state.drawingInsertTargetPageId === pageId ? { drawingInsertTargetPageId: null } : {}),
-      ...(state.splitPageId === pageId ? { splitPageId: null, splitPage: null } : {}),
-      stackedPages: state.stackedPages.filter((card) => card.id !== pageId),
-      historyBack: state.historyBack.filter(
-        (entry) => !(entry.destination === 'page' && entry.pageId === pageId),
-      ),
-      historyForward: state.historyForward.filter(
-        (entry) => !(entry.destination === 'page' && entry.pageId === pageId),
-      ),
-    }));
+    leaveDeletedPages(set, vaultPath, [pageId]);
     if (get().activePageId === pageId) {
       const tabsState = await client.call('tabs.state', {});
       set({ tabs: tabsState.tabs, activeTabId: tabsState.activeTabId });
@@ -11560,10 +11569,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   runPagesBulkAction: async (params) => {
-    const { client } = get();
+    const { client, vaultPath } = get();
     if (!client) return null;
     try {
       const res = await client.call('pages.bulkAction', params);
+      if (res.deletedPageIds.length > 0) leaveDeletedPages(set, vaultPath, res.deletedPageIds);
       await Promise.all([get().refreshCoreData(), get().loadPagesMeta()]);
       return res;
     } catch {

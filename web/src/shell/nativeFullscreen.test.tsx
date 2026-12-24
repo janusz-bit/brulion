@@ -26,6 +26,18 @@ function show(element: Element | null) {
 const setLocked = (locked: boolean) =>
   act(() => useAppStore.setState((s) => ({ lockStatus: { ...s.lockStatus, locked } })));
 
+/** As WebKit does it: nothing outside the full screen takes the focus, and leaving it takes time. */
+function takeTime() {
+  const { focus } = HTMLElement.prototype;
+  vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (this: HTMLElement) {
+    if (!shown || shown.contains(this)) focus.call(this);
+  });
+  document.exitFullscreen = vi.fn(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    act(() => show(null));
+  });
+}
+
 beforeEach(() => {
   useAppStore.setState({
     language: 'pl',
@@ -82,6 +94,47 @@ describe('the browser’s full screen', () => {
     setLocked(false);
     fireEvent.keyDown(document.body, { key: 'f' });
     expect(shown).toBe(screen.getByTestId('media-fs'));
+  });
+
+  it('leaves the keyboard to the field for the PIN', async () => {
+    takeTime();
+    useAppStore.setState((s) => ({ lockStatus: { ...s.lockStatus, pinConfigured: true } }));
+    render(
+      <>
+        <MediaFullscreen />
+        <LockScreenOverlay />
+      </>,
+    );
+    const toggle = screen.getByTestId('media-fs-fullscreen');
+    fireEvent.click(toggle);
+    toggle.focus();
+    setLocked(true);
+    expect(toggle).toHaveFocus();
+    await waitFor(() => expect(shown).toBeNull());
+    expect(screen.getByLabelText('Hasło odblokowujące')).toHaveFocus();
+  });
+
+  it('leaves the keyboard to a question', async () => {
+    takeTime();
+    render(
+      <>
+        <MediaFullscreen />
+        <UnsavedSourceQuestion />
+      </>,
+    );
+    const toggle = screen.getByTestId('media-fs-fullscreen');
+    fireEvent.click(toggle);
+    toggle.focus();
+    act(() => useUnsavedSources.setState({ asked: [], askedDrafts: [] }));
+    expect(toggle).toHaveFocus();
+    await waitFor(() => expect(shown).toBeNull());
+    expect(screen.getByRole('button', { name: 'Edytuj dalej' })).toHaveFocus();
+  });
+
+  it('is not on in an engine that has none', () => {
+    Reflect.deleteProperty(document, 'fullscreenElement');
+    render(<MediaFullscreen />);
+    expect(screen.getByTestId('media-fs-fullscreen')).toHaveAccessibleName('Włącz pełny ekran');
   });
 
   it('that is not left is in the log, with the reason', async () => {
