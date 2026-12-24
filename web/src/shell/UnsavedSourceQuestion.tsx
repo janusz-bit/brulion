@@ -69,12 +69,13 @@ export function UnsavedSourceQuestion() {
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, []);
   useNoNativeFullscreen(asked !== null);
-  // (It comes once the full screen is left: before, it could not take the keyboard.)
   const isFullscreen = useNativeFullscreen();
-  if (!asked || isLocked || isFullscreen) return null;
+  if (!asked || isLocked) return null;
 
   return (
+    // (A dialog of its own once the full screen is left: in it, none could take the keyboard.)
     <Modal
+      key={isFullscreen ? 'behind the full screen' : 'in the window'}
       open
       role="alertdialog"
       onClose={() => answer(false)}

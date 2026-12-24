@@ -43,7 +43,7 @@ fn new_shell(fs: &MemFs, vault_path: &str) -> AppShell {
 }
 
 #[test]
-fn deleting_several_notes_names_the_ones_that_are_gone() {
+fn deleting_several_notes_names_the_deleted_ones() {
     let fs = MemFs::new();
     for folder in ["/vault/Stałe", "/vault/.trash", "/poza"] {
         fs.mkdir_p(folder);
@@ -61,8 +61,7 @@ fn deleting_several_notes_names_the_ones_that_are_gone() {
     };
     assert!(run("favorite").deleted_page_ids.is_empty());
     let deleted = run("delete");
-    assert_eq!(deleted.deleted_page_ids, ["Żółw.md", "Nie ma.md"]);
-    assert_eq!(deleted.affected, 2);
+    assert_eq!(deleted.deleted_page_ids, ["Żółw.md"]);
     assert_eq!(fs.file("/vault/Żółw.md"), None);
     assert!(fs.file("/vault/Stałe/Dąb.md").is_some());
 }

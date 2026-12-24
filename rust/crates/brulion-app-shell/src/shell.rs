@@ -4565,8 +4565,10 @@ impl AppShell {
                         for pid in p.page_ids {
                             if let Ok(page) = self.trash_page(&pid) {
                                 affected += 1;
-                                deleted.extend(page.deleted.then_some(page.page_id));
-                                deleted_page_ids.push(pid);
+                                if page.deleted {
+                                    deleted.push(page.page_id);
+                                    deleted_page_ids.push(pid);
+                                }
                             }
                         }
                         self.follow_deleted_pages(&deleted)?;

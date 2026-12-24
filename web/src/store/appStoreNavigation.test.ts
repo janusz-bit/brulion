@@ -6,6 +6,7 @@ import {
   type RpcTransport,
   type TabItem,
 } from '@/rpc';
+import { openSourceSaves } from '@/shell/sourceSaves';
 import { useAppStore, type StackedSidebarPage } from './appStore';
 
 /**
@@ -490,6 +491,15 @@ describe('store navigation history', () => {
     });
   });
 
+  /** The ways a page can be deleted. */
+  const DELETIONS = [
+    ['alone', (id: string) => store().deletePage(id)],
+    [
+      'with another',
+      (id: string) => store().runPagesBulkAction({ action: 'delete', pageIds: ['Inna.md', id] }),
+    ],
+  ] as const;
+
   describe('deletePage', () => {
     it('prunes the open page everywhere and lands on the neighbour tab', async () => {
       const { client } = await setup();
@@ -582,13 +592,7 @@ describe('store navigation history', () => {
       expect(store().tabs.some((tab) => tab.target.pageId === zolw)).toBe(false);
     });
 
-    it.each([
-      ['alone', (id: string) => store().deletePage(id)],
-      [
-        'with another',
-        (id: string) => store().runPagesBulkAction({ action: 'delete', pageIds: ['Inna.md', id] }),
-      ],
-    ])('%s: prunes history, stacked cards and the split pane before any refresh', async (_name, remove) => {
+    it.each(DELETIONS)('%s: prunes history, stacked cards and the split pane before any refresh', async (_name, remove) => {
       const { client } = await setup();
       const [zolw, a] = await createPages(client, ['Żółw ąćęłńóśźż', 'Kruk']);
       await store().openPage(a!);
@@ -612,6 +616,42 @@ describe('store navigation history', () => {
       expect(store().splitPageId).toBeNull();
       expect(store().splitPage).toBeNull();
       expect(store().activePageId).toBe(a);
+    });
+
+    it.each(DELETIONS)('%s: touches nothing of a notebook that was opened meanwhile', async (_name, remove) => {
+      const { client } = await setup();
+      const [zolw] = await createPages(client, ['Żółw ąćęłńóśźż']);
+      const drop = vi.fn();
+      const editor = openSourceSaves({
+        place: 'split',
+        note: () => ({ id: zolw!, title: 'Żółw w drugim notatniku' }),
+        save: async () => {},
+        isLocked: () => false,
+        drop,
+        tell: () => {},
+      });
+      const call = client.call.bind(client);
+      vi.spyOn(client, 'call').mockImplementation(async (method, params) => {
+        const answer = await call(method, params);
+        if (method === 'page.delete' || method === 'pages.bulkAction') {
+          useAppStore.setState({
+            vaultPath: '/drugi',
+            refreshCoreData: async () => {},
+            historyBack: [pageTarget(zolw!)],
+            stackedPages: [stackedCard(zolw!, 'Żółw w drugim notatniku')],
+            splitPageId: zolw!,
+          });
+        }
+        return answer;
+      });
+
+      await remove(zolw!);
+      editor.close();
+
+      expect(back()).toEqual([`page:${zolw}`]);
+      expect(store().stackedPages.map((card) => card.id)).toEqual([zolw]);
+      expect(store().splitPageId).toBe(zolw);
+      expect(drop).not.toHaveBeenCalled();
     });
 
     it('keeps an unrelated split page', async () => {

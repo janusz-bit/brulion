@@ -2644,14 +2644,19 @@ function pageGotAnotherId(
 }
 
 /**
- * Notes were deleted: what is typed in them, about them and for them goes along, and so do their
- * places on the screen. (Where the main view goes is up to the caller.)
+ * Notes of the notebook `vaultPath` were deleted: what is typed in them, about them and for them goes
+ * along, and so do their places on the screen. (Where the main view goes is up to the caller.)
  */
-function leaveDeletedPages(set: StoreSetter, vaultPath: string | null, pageIds: string[]): void {
-  for (const pageId of pageIds) {
-    dropSources(pageId);
-    forgetPageDrafts(vaultPath, pageId);
-  }
+function leaveDeletedPages(
+  get: () => AppState,
+  set: StoreSetter,
+  vaultPath: string | null,
+  pageIds: string[],
+): void {
+  for (const pageId of pageIds) forgetPageDrafts(vaultPath, pageId);
+  // (The notebook that was opened meanwhile may have notes of the same names.)
+  if (get().vaultPath !== vaultPath) return;
+  for (const pageId of pageIds) dropSources(pageId);
   const isGone = (pageId?: string | null) => !!pageId && pageIds.includes(pageId);
   const isLeft = ({ destination, pageId }: NavigateTarget) =>
     destination !== 'page' || !isGone(pageId);
@@ -6591,7 +6596,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client, vaultPath } = get();
     if (!client) return;
     await client.call('page.delete', { pageId });
-    leaveDeletedPages(set, vaultPath, [pageId]);
+    leaveDeletedPages(get, set, vaultPath, [pageId]);
     if (get().activePageId === pageId) {
       const tabsState = await client.call('tabs.state', {});
       set({ tabs: tabsState.tabs, activeTabId: tabsState.activeTabId });
@@ -11573,7 +11578,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) return null;
     try {
       const res = await client.call('pages.bulkAction', params);
-      if (res.deletedPageIds.length > 0) leaveDeletedPages(set, vaultPath, res.deletedPageIds);
+      if (res.deletedPageIds.length > 0) {
+        leaveDeletedPages(get, set, vaultPath, res.deletedPageIds);
+      }
       await Promise.all([get().refreshCoreData(), get().loadPagesMeta()]);
       return res;
     } catch {

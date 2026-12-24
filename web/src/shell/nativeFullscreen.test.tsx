@@ -131,6 +131,24 @@ describe('the browser’s full screen', () => {
     expect(screen.getByRole('button', { name: 'Edytuj dalej' })).toHaveFocus();
   });
 
+  it('that is not left hides no question for good', async () => {
+    document.exitFullscreen = vi.fn(async () => {
+      throw new TypeError('Not in fullscreen mode');
+    });
+    vi.spyOn(rpc, 'diagLogEvent').mockResolvedValue(undefined);
+    render(
+      <>
+        <MediaFullscreen />
+        <UnsavedSourceQuestion />
+      </>,
+    );
+    fireEvent.click(screen.getByTestId('media-fs-fullscreen'));
+    act(() => useUnsavedSources.setState({ asked: [], askedDrafts: [] }));
+    await waitFor(() => expect(document.exitFullscreen).toHaveBeenCalled());
+    expect(shown).not.toBeNull();
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+  });
+
   it('is not on in an engine that has none', () => {
     Reflect.deleteProperty(document, 'fullscreenElement');
     render(<MediaFullscreen />);
