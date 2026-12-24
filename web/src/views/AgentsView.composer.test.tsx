@@ -541,6 +541,45 @@ describe('AgentsView unified composer draft preservation', () => {
     expect(screen.getByTestId('chat-composer-input')).toHaveValue('Drugi szkic — łąka');
   });
 
+  it.each([
+    ['a new thread', 'agents-draft-hero', makeThread()],
+    ['the first thread of all', 'agents-empty-canvas', null],
+  ])(
+    'goes on with the focus and the typing when the start of %s gives way to its conversation',
+    async (_name, start, emptyThread) => {
+      installTauri(nativeStub);
+      const threads = emptyThread ? [emptyThread] : [];
+      await bootstrap(threads, emptyThread?.id ?? null);
+      const pending = deferred<void>();
+      const send = vi.fn(() => pending.promise);
+      useAppStore.setState({ sendAgentMessage: send } as never);
+      render(<AgentsView />);
+      await screen.findByTestId(start);
+      const input = screen.getByTestId<HTMLTextAreaElement>('chat-composer-input');
+      input.focus();
+      fireEvent.change(input, { target: { value: 'Pierwsza — zażółć' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      fireEvent.change(input, { target: { value: 'Druga — gęśl' } });
+      input.setSelectionRange(5, 5);
+
+      // The shell has written the first message into the thread; its agent only starts.
+      const thread = makeThread({
+        messages: [{ id: 'm1', role: 'user', text: 'Pierwsza — zażółć', timestamp: '10:00' }],
+      });
+      threads.splice(0, threads.length, thread);
+      act(() => useAppStore.setState({ agentThreads: [thread], activeThreadId: thread.id }));
+      expect(await screen.findByRole('log')).toHaveTextContent('Pierwsza — zażółć');
+      expect(screen.queryByTestId(start)).toBeNull();
+
+      expect(screen.getByTestId('chat-composer-input')).toBe(input);
+      expect(input).toHaveFocus();
+      expect(input).toHaveValue('Druga — gęśl');
+      expect(input.selectionStart).toBe(5);
+      await act(async () => pending.resolve());
+    },
+  );
+
   it('never overwrites text typed meanwhile when the send fails, and gives back an empty draft', async () => {
     let pending = deferred<void>();
     const send = vi.fn(() => pending.promise);

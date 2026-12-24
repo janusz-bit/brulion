@@ -266,18 +266,36 @@ test('messages sent right after another, and one sent after a stopped turn, are 
   const answer = 'I can add a unit (try “add tablespoons”) or explain the converter.';
   const prompts = ['Pierwsza — zażółć', 'Druga — gęślą', 'Trzecia — jaźń'];
 
-  // 1. The agent still starts for the first message while the next two are written.
-  await runningApp.click({ objectName: 'agents-new-project-thread-btn' });
-  for (const prompt of prompts) {
-    await runningApp.click({ objectName: 'chat-composer-input' });
+  // 1. The agent still starts for the first message while the next ones are written. The field is
+  // clicked once: it keeps the keyboard when the conversation takes the place of the thread's start.
+  const write = async (prompt) => {
+    const { focusedItem } = await runningApp.state();
+    assert.equal(focusedItem?.objectName, 'chat-composer-input', `the keyboard's place before “${prompt}”`);
     await runningApp.type(prompt);
     await runningApp.key('Return');
-  }
+  };
+  await runningApp.click({ objectName: 'agents-new-project-thread-btn' });
+  await runningApp.waitFor({ objectName: 'agents-draft-hero' });
+  await runningApp.click({ objectName: 'chat-composer-input' });
+  await write(prompts[0]);
+  await write(prompts[1]);
+  await runningApp.waitFor({ objectName: 'agents-draft-hero', gone: true });
+  await write(prompts[2]);
   const answered = prompts.flatMap((prompt) => [
     ['user', prompt],
     ['assistant', answer],
   ]);
-  await until(() => savedAfter(prompts[0]).length >= answered.length, 'three answers saved', 45_000);
+  await until(
+    () => {
+      const saved = savedAfter(prompts[0]);
+      if (saved.length < answered.length) {
+        throw new Error(`the thread holds ${JSON.stringify(saved)}`);
+      }
+      return true;
+    },
+    'three answers saved',
+    45_000,
+  );
   assert.deepEqual(savedAfter(prompts[0]), answered);
 
   // 2. A turn stopped while its question waits: the next message is answered, and saved after it.

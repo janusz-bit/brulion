@@ -1074,6 +1074,12 @@
   border-color: var(--brulion-danger);
 }
 
+/* A thread with something said in it: `ThreadCanvas` has no box of its own there, the transcript and
+   the composer stand in the view's column. */
+.t3-thread-conversation {
+  display: contents;
+}
+
 /* Centered Draft Hero */
 .t3-draft-hero {
   flex: 1 1 auto;

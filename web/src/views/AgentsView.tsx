@@ -519,6 +519,32 @@ function isNotesThread(thread: AgentThread): boolean {
   return thread.mode === 'notes';
 }
 
+/**
+ * The open thread: its start, a question with the composer under it in the middle, or its
+ * conversation with the composer at the foot. They are one element with the composer in the same
+ * place of it, so that the first message, which turns the one into the other, takes neither the
+ * focus nor the text being typed from who writes the second.
+ */
+function ThreadCanvas({
+  start,
+  children,
+}: {
+  start?: 'agents-empty-canvas' | 'agents-draft-hero';
+  children: ReactNode;
+}) {
+  const noThreads = start === 'agents-empty-canvas' ? 't3-draft-hero--no-threads' : '';
+  return (
+    <div
+      className={
+        start ? `agents-empty-canvas t3-draft-hero ${noThreads}`.trim() : 't3-thread-conversation'
+      }
+      data-testid={start}
+    >
+      <div className={start ? 't3-draft-hero__inner' : 't3-thread-conversation'}>{children}</div>
+    </div>
+  );
+}
+
 export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsViewProps) {
   const { t, tp, language } = useI18n();
   const platform = useAppStore((s) => s.platform);
@@ -3267,7 +3293,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     };
 
     return (
-      <div className="t3-composer-shell">
+      <div key="composer" className="t3-composer-shell">
         {linkedThreadAcpSession &&
         (linkedThreadAcpSession.queuedPrompts.length > 0 || linkedThreadAcpSession.queueHeld) ? (
           <AgentsQueueBar
@@ -3666,86 +3692,81 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         ];
 
     return (
-      <div
-        className={`agents-empty-canvas t3-draft-hero ${isEmptyNoThreads ? 't3-draft-hero--no-threads' : ''}`.trim()}
-        data-testid={isEmptyNoThreads ? 'agents-empty-canvas' : 'agents-draft-hero'}
-      >
-        <div className="t3-draft-hero__inner">
-          <div className="agents-empty-canvas__card t3-draft-hero__head">
-            <div className="agents-empty-canvas__icon" aria-hidden="true">
-              <BrulionIcon name="sparkles" size={24} />
-            </div>
-            {showProjectHero ? (
-              <h2 className="agents-empty-canvas__title t3-draft-hero__title">
-                <span>{t('agentsHeroBuildIn')}</span>{' '}
-                <span className="t3-hero-project-inline">
-                  <select
-                    className="t3-hero-project-select"
-                    aria-label={t('agentsHeroChooseProject')}
-                    data-testid="agents-hero-project-select"
-                    value={activeSidebarProject?.id ?? ''}
-                    onChange={(e) => {
-                      handleSelectProject(e.target.value);
-                      setScope('projects');
-                    }}
-                  >
-                    {sidebarProjects.map((project) => (
-                      <option key={project.id} value={project.id}>
-                        {project.name}
-                      </option>
-                    ))}
-                  </select>
-                </span>
-                <span>?</span>
-              </h2>
-            ) : (
-              <h2 className="agents-empty-canvas__title t3-draft-hero__title">
-                {isEmptyNoThreads ? t('agentsEmptyCanvasTitle') : t('agentsHeroWorkOn')}
-              </h2>
-            )}
-            <div className="t3-draft-hero__starters" data-testid="agents-draft-starters">
-              {starterPrompts.map((prompt) => (
-                <button
-                  key={prompt}
-                  type="button"
-                  className="t3-starter-chip"
-                  onClick={() => {
-                    setDraft(prompt);
-                    composerTextareaRef.current?.focus();
+      <ThreadCanvas start={isEmptyNoThreads ? 'agents-empty-canvas' : 'agents-draft-hero'}>
+        <div key="start" className="agents-empty-canvas__card t3-draft-hero__head">
+          <div className="agents-empty-canvas__icon" aria-hidden="true">
+            <BrulionIcon name="sparkles" size={24} />
+          </div>
+          {showProjectHero ? (
+            <h2 className="agents-empty-canvas__title t3-draft-hero__title">
+              <span>{t('agentsHeroBuildIn')}</span>{' '}
+              <span className="t3-hero-project-inline">
+                <select
+                  className="t3-hero-project-select"
+                  aria-label={t('agentsHeroChooseProject')}
+                  data-testid="agents-hero-project-select"
+                  value={activeSidebarProject?.id ?? ''}
+                  onChange={(e) => {
+                    handleSelectProject(e.target.value);
+                    setScope('projects');
                   }}
                 >
-                  {prompt}
-                </button>
-              ))}
-            </div>
-            {isEmptyNoThreads ? (
-              <div className="agents-empty-canvas__actions t3-draft-hero__quick-actions">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  icon={<BrulionIcon name="plus" size={14} />}
-                  data-testid="agents-empty-new-thread-btn"
-                  onClick={() => void startNewThread()}
-                >
-                  {t('agentsUnifiedNewNoteThread')}
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  icon={<BrulionIcon name="code" size={14} />}
-                  data-testid="agents-empty-new-project-thread-btn"
-                  onClick={() => void startNewProjectThread()}
-                >
-                  {t('agentsUnifiedNewProjectThread')}
-                </Button>
-              </div>
-            ) : null}
+                  {sidebarProjects.map((project) => (
+                    <option key={project.id} value={project.id}>
+                      {project.name}
+                    </option>
+                  ))}
+                </select>
+              </span>
+              <span>?</span>
+            </h2>
+          ) : (
+            <h2 className="agents-empty-canvas__title t3-draft-hero__title">
+              {isEmptyNoThreads ? t('agentsEmptyCanvasTitle') : t('agentsHeroWorkOn')}
+            </h2>
+          )}
+          <div className="t3-draft-hero__starters" data-testid="agents-draft-starters">
+            {starterPrompts.map((prompt) => (
+              <button
+                key={prompt}
+                type="button"
+                className="t3-starter-chip"
+                onClick={() => {
+                  setDraft(prompt);
+                  composerTextareaRef.current?.focus();
+                }}
+              >
+                {prompt}
+              </button>
+            ))}
           </div>
-          {renderFloatingComposer()}
+          {isEmptyNoThreads ? (
+            <div className="agents-empty-canvas__actions t3-draft-hero__quick-actions">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                icon={<BrulionIcon name="plus" size={14} />}
+                data-testid="agents-empty-new-thread-btn"
+                onClick={() => void startNewThread()}
+              >
+                {t('agentsUnifiedNewNoteThread')}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                icon={<BrulionIcon name="code" size={14} />}
+                data-testid="agents-empty-new-project-thread-btn"
+                onClick={() => void startNewProjectThread()}
+              >
+                {t('agentsUnifiedNewProjectThread')}
+              </Button>
+            </div>
+          ) : null}
         </div>
-      </div>
+        {renderFloatingComposer()}
+      </ThreadCanvas>
     );
   };
 
@@ -4726,8 +4747,8 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
         ) : activeTab === 'chat' && activeThread && activeThreadIsEmptyDraft ? (
           renderDraftHero(false)
         ) : activeTab === 'chat' && activeThread ? (
-          <>
-            <div className="agents-transcript-wrap">
+          <ThreadCanvas>
+            <div key="transcript" className="agents-transcript-wrap">
               <div
                 ref={transcriptScrollRef}
                 className="agents-transcript-scroll"
@@ -5363,7 +5384,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
             </div>
 
             {renderFloatingComposer()}
-          </>
+          </ThreadCanvas>
         ) : activeTab === 'chat' ? (
           renderDraftHero(true)
         ) : null}
