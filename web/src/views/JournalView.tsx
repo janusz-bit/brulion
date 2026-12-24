@@ -723,21 +723,8 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
             </div>
 
             {day.encrypted ? (
-              // Its text is on its page only, behind the password.
-              <EmptyState
-                message={t('encLockedTitle')}
-                action={
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    data-testid={`journal-day-encrypted-open-${day.date}`}
-                    onClick={() => openDayAsPage(day.pageId)}
-                  >
-                    {t('openAsPage')}
-                  </Button>
-                }
-              />
+              // Its text is on its page only, behind the password: "Open as page" is above.
+              <EmptyState className="journal-day__encrypted" message={t('encLockedTitle')} />
             ) : editorSourceMode ? (
               <JournalDaySource
                 pageId={day.pageId}

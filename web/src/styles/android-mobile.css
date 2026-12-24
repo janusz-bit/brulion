@@ -789,6 +789,10 @@
   margin-bottom: var(--brulion-space-1);
 }
 
+.note-canvas--mobile .journal-day__encrypted {
+  padding-left: 0;
+}
+
 /* Crisp mobile editing cue: coral caret & active coral bullet (single bullet, no duplicate dot) */
 .note-canvas--mobile .block-input {
   caret-color: var(--brulion-accent);

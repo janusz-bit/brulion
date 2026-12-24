@@ -92,8 +92,8 @@ describe('today’s page is encrypted', () => {
     expect(within(today).queryByRole('textbox')).toBeNull();
     expect(within(today).queryByTestId('journal-today-insert-image-btn')).toBeNull();
 
-    const { date, pageId } = useAppStore.getState().journalDays.find((day) => day.isToday)!;
-    fireEvent.click(within(today).getByTestId(`journal-day-encrypted-open-${date}`));
+    const { pageId } = useAppStore.getState().journalDays.find((day) => day.isToday)!;
+    fireEvent.click(within(today).getByRole('button', { name: 'Open as page' }));
     await waitFor(() =>
       expect(calls).toContainEqual({ method: 'page.read', params: { pageId } }),
     );
