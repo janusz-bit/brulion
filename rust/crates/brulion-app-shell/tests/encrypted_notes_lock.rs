@@ -558,9 +558,13 @@ fn a_lock_by_hand_is_told_after_one_that_was_not() {
         ("vault.open", json!({ "path": "/drugi" })),
     ] {
         let mut app = App::with_open_note();
+        app.fs.mkdir_p("/drugi");
         app.shell.drain_events();
         let _: Value = app.rpc(method, params);
         assert_eq!(app.told_of_locks(), [(None, false)], "{method}");
+        if method == "lock.lock" {
+            let _: Value = app.rpc("lock.unlock", json!({ "passphrase": "" }));
+        }
         let _: Value = app.rpc("encryption.lockNote", json!({}));
         assert_eq!(app.told_of_locks(), [(None, true)], "{method}");
         let _: Value = app.rpc("encryption.lockNote", json!({}));
