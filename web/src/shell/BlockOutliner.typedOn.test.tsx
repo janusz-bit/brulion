@@ -658,6 +658,22 @@ describe('a block left with several keys waiting', () => {
   });
 });
 
+describe('the row for a new block, saved while it stays open', () => {
+  it('is no block above itself for the next key', async () => {
+    const { shell } = await openOutliner(['ala']);
+    fireEvent.click(document.querySelector('[data-testid="outliner-append-trigger"]')!);
+    type('druga');
+    act(() => void saveOpenFields());
+    press('ArrowUp');
+    type('!');
+    await shell.settle();
+    expect(shown()).toBe('ala!|');
+    await leave(shell);
+    expect(await shell.note()).toEqual(['ala!', 'druga']);
+    expect(toasts()).toEqual([]);
+  });
+});
+
 describe('another page shown while keys wait', () => {
   it('has bases and saves of its own, whatever its blocks are called', async () => {
     const { shell } = await openOutliner(['ala', 'druga'], ['beta', 'gamma', 'delta']);

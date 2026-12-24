@@ -468,6 +468,8 @@ function noteLanded(
     noteMoved(texts, blockId, base, text);
   }
   if (draftKeptAs || reads === undefined) return;
+  const isNoted = texts.page.moved.get(holder)?.some(({ from, to }) => from === base && to === reads);
+  if (!isNoted) noteMoved(texts, holder, base, reads);
   if (holder === blockId) {
     if (whole !== text) noteMoved(texts, blockId, text, reads);
     return;
@@ -708,6 +710,7 @@ export function BlockOutliner({
   };
   // A page that only got a new name is the same page, with what is typed into it.
   const visitRef = useRef<{ pageId: string; id: number; texts: BlockTexts } | null>(null);
+  const isOpened = visitRef.current?.pageId !== pageId;
   if (visitRef.current?.pageId !== pageId) {
     const { pageId: before, id, texts } = visitRef.current ?? { pageId, id: 0 };
     const isSame = texts !== undefined && wasRenamed(before, pageId);
@@ -720,7 +723,9 @@ export function BlockOutliner({
   const { id: visit, texts } = visitRef.current;
   if (texts.page.shown !== blocks) {
     texts.page.shown = blocks;
-    texts.page.blocks = blocks;
+    // (Opened again, it is read as the commands on their way left it, before they are answered.)
+    if (isOpened) noteBlocks(texts, blocks);
+    else texts.page.blocks = blocks;
   }
 
   // What is left over here once another notebook is open goes into no note of the same name there:
@@ -1759,11 +1764,18 @@ export function BlockOutliner({
     ): { written: Promise<unknown>; block: Promise<AppendRowBlock | null> } | null => {
       const { saved, saving } = standsFor;
       const text = row.text.trim();
+      let block: Promise<AppendRowBlock | null> | undefined;
       // Answered once the note has it: the row's next text waits for this one, and Android may not
       // leave the app the time to read the lists beside the note first.
       const save = (command: EditorCommand) =>
         new Promise<EditorStateResult | null>((resolve, reject) => {
-          runEditorCommand(onPageId, command, resolve, left).then(resolve, reject);
+          const onSaved = (res: EditorStateResult) => {
+            // (Before the window shows the block: it is no block above the row for the next key.)
+            const made = command.type === 'updateBlock' ? undefined : res.focus?.blockId;
+            if (keepOpen && made && appendRowBlockRef.current.saving === block) setAppendRowBlockId(made);
+            resolve(res);
+          };
+          runEditorCommand(onPageId, command, onSaved, left).then(resolve, reject);
         });
       const change = async (command: EditorCommand) => {
         try {
@@ -1815,7 +1827,7 @@ export function BlockOutliner({
 
       const isInNote = saving === null && (saved ? holdsRow(saved, row) : !text);
       const written = isInNote ? null : write();
-      const block = written?.catch(() => holder);
+      block = written?.catch(() => holder);
       // (Unless the row has gone on without it.)
       if (standsFor === appendRowBlockRef.current) {
         if (!keepOpen) standForNone();
