@@ -1355,12 +1355,13 @@ once, and each day's **check** is a task in that day's daily note — so it sync
 note, and a tick in the journal itself counts.
 
 **Definition** — a block (list item or paragraph) with the property `habit::` (or `nawyk::`); its
-text is the habit's name. A page whose page properties (YAML frontmatter or leading `key:: value`
-lines) have `habit` is a habit named by its title. Anywhere in the notebook; Brulion's "Add habit"
-appends `- Name` and `  habit:: schedule` (`codziennie` / `every day` when none was given) to the
-page holding the first habit a block defines, else to `Nawyki.md` (`Habits.md` in English), made
-where new pages go — or to `Lista nawyków.md` (`Habit list.md`) when that name is the habits' own code
-as an extension page ("Edit the code", §13). When a deleted habit is added again and its definition
+text is the habit's name. Of several in one block the last counts, `habit::` before `nawyk::`. A page
+whose page properties (YAML frontmatter or leading `key:: value` lines) have `habit` is a habit named
+by its title. Anywhere in the notebook; Brulion's "Add habit" appends `- Name` and
+`  habit:: schedule` (`codziennie` / `every day` when none was given) to the page holding the first
+habit a block defines, else to `Nawyki.md` (`Habits.md` in English), made where new pages go — or to
+`Lista nawyków.md` (`Habit list.md`) when that name is the habits' own code as an extension page
+("Edit the code", §13). When a deleted habit is added again and its definition
 still stands in a note, the Habits view changes that one instead of adding a second: the value of
 `habit::` / `nawyk::` becomes the schedule chosen, and the block's own `start::` / `od::` line goes
 (a block id at its end moves to the block's last line). Every other byte stays. Text that only looks

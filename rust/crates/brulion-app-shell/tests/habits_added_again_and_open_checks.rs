@@ -814,11 +814,38 @@ fn only_the_definition_itself_changes_when_a_habit_is_added_again() {
             "- Bieg\n  habit:: wtorek i czwartek\n",
             "- Bieg\n  habit:: wtorek i czwartek\n",
         ),
-        // Of two in one block the last counts, as for the command line.
+        // Of two in one block the last counts, and `habit::` before `nawyk::`, as for the command line.
         (
             "- Bieg\n  habit:: codziennie\n  habit:: pn\n",
             "- Bieg\n  habit:: codziennie\n  habit:: wt, czw\n",
         ),
+        (
+            "- Bieg\n  habit:: codziennie\n  habit:: codziennie\n",
+            "- Bieg\n  habit:: codziennie\n  habit:: wt, czw\n",
+        ),
+        (
+            "- Bieg\r\n  nawyk:: codziennie\r\n  habit:: codziennie\r\n",
+            "- Bieg\r\n  nawyk:: codziennie\r\n  habit:: wt, czw\r\n",
+        ),
+        (
+            "- Bieg\n  habit:: codziennie\n  nawyk:: codziennie\n",
+            "- Bieg\n  habit:: wt, czw\n  nawyk:: codziennie\n",
+        ),
+        // Their `start::` is one, on either side of both.
+        (
+            "- Bieg\n  start:: 2026-10-01\n  habit:: codziennie\n  habit:: pn\n",
+            "- Bieg\n  habit:: codziennie\n  habit:: wt, czw\n",
+        ),
+        (
+            "- Bieg\n  habit:: codziennie\n  nawyk:: pn\n  start:: 2026-10-01\n",
+            "- Bieg\n  habit:: wt, czw\n  nawyk:: pn\n",
+        ),
+        // No schedule yet, and blanks behind the id.
+        (
+            "- Bieg\n  habit:: ^bieg  \n",
+            "- Bieg\n  habit:: wt, czw ^bieg  \n",
+        ),
+        ("- Bieg\n  habit::  \n", "- Bieg\n  habit:: wt, czw\n"),
     ] {
         let (_, fs, _) = added_again_over(before);
         assert_eq!(note(&fs, "Nawyki.md"), after);
@@ -879,6 +906,11 @@ const NO_DEFINITIONS: &[&str] = &[
     // A heading has no properties, and the habit of the last one is "Zimą".
     "## Łyżwy\nhabit:: codziennie\n",
     "- Zimą\n  Łyżwy\n  habit:: codziennie\n",
+    // A block without a name defines nothing, and the next one is called "powód:: zdrowie".
+    "-\n  habit:: codziennie\n",
+    "-\n  powód:: zdrowie\n  habit:: codziennie\n  start:: 2026-10-01\n",
+    "- #zdrowie\n  habit:: codziennie\n",
+    "- [ ] #nawyk\n  habit:: codziennie\n",
 ];
 
 #[test]
@@ -947,7 +979,7 @@ fn a_note_that_comes_later_changes_nothing_of_a_habit_added_again_without_one() 
     assert!(fs.remove_file("/vault/Nawyki.md"));
     reopen(&mut shell);
     let added = shows(&add(&mut shell, "Łyżwy", &[2, 4], false));
-    assert_eq!(shown(&mut shell), [added.clone()]);
+    assert_eq!(shown(&mut shell), [added.as_str()]);
     put(&fs, "Nawyki.md", old);
     reopen(&mut shell);
     assert_eq!(shown(&mut shell), [added]);
@@ -1651,6 +1683,23 @@ fn habits_summary_and_nawyki_plugin_agree_on_table_of_notebooks_in_pl_and_en() {
                 ("journals/2026-12-06.md", "- [x] Ćwiczenia #nawyk\n"),
                 ("journals/2026-12-08.md", "- [x] Ćwiczenia #nawyk\n"),
                 ("journals/2026-12-10.md", "- [x] Ćwiczenia #nawyk\n"),
+            ],
+        },
+        Case {
+            label: "pl-two-schedules-and-one-start",
+            lang: UiLanguage::Pl,
+            lang_code: "pl",
+            today: date(2026, 12, 10),
+            files: &[
+                (
+                    "Nawyki.md",
+                    "- Ćwiczenia\n  start:: 2026-12-06\n  habit:: pn\n  habit:: codziennie\n\
+                     - Łyżwy\n  habit:: codziennie\n  nawyk:: pn\n  start:: 2026-12-07\n",
+                ),
+                (
+                    "journals/2026-12-08.md",
+                    "- [x] Ćwiczenia #nawyk\n- [x] Łyżwy #nawyk\n",
+                ),
             ],
         },
     ];

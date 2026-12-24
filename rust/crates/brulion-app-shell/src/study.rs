@@ -3291,6 +3291,12 @@ fn is_property_line_syntax(trimmed: &str) -> bool {
             .all(|c| c.is_alphanumeric() || is_mark(c) || c == '-' || c == '_')
 }
 
+/// Whether the line gives the property `key`, in letters of either case.
+fn is_property_line_of(trimmed: &str, key: &str) -> bool {
+    let name = trimmed.split_once("::").map(|(name, _)| name);
+    name.is_some_and(|name| name.eq_ignore_ascii_case(key))
+}
+
 fn strip_bullet_prefix(trimmed: &str) -> &str {
     if let Some(rest) = trimmed
         .strip_prefix("- ")
@@ -6500,7 +6506,9 @@ fn scan_markdown_habit_defs(
     let mut i = fm_end;
     // The text above a property, and its line.
     let mut prev_label: Option<(usize, String)> = None;
-    let mut out = Vec::new();
+    // The proper definition of each block, in `out`: the last one counts.
+    let mut proper_in = HashMap::new();
+    let mut out: Vec<MarkdownHabitDef> = Vec::new();
 
     while i < lines.len() {
         if let Some(open) = fence_open(lines[i]) {
@@ -6547,7 +6555,8 @@ fn scan_markdown_habit_defs(
                     .max_by_key(|(_, b)| b.line)
             };
             let block = block_of(i);
-            let is_own = |line: usize| block_of(line).map(|b| b.0) == block.map(|b| b.0);
+            let block_at = block.map(|(at, _)| at);
+            let is_own = |line: usize| block_of(line).map(|b| b.0) == block_at;
             let block = block.map(|(_, block)| block);
             let block_id = block.map_or("", |b| b.id.as_str());
             // An id is that of the block at the end of its first or last line alone.
@@ -6570,7 +6579,6 @@ fn scan_markdown_habit_defs(
                 let prev_trimmed = lines[back].trim();
                 if prev_trimmed.is_empty()
                     || !is_property_line_syntax(prev_trimmed)
-                    || extract_habit_property(prev_trimmed).is_some()
                     || !is_own(back)
                 {
                     break;
@@ -6587,7 +6595,6 @@ fn scan_markdown_habit_defs(
                 let next_trimmed = lines[look].trim();
                 if next_trimmed.is_empty()
                     || !is_property_line_syntax(next_trimmed)
-                    || extract_habit_property(next_trimmed).is_some()
                     || !is_own(look)
                 {
                     break;
@@ -6603,14 +6610,32 @@ fn scan_markdown_habit_defs(
                 let is_proper = !has_own_name
                     && block.is_some_and(|b| {
                         let is_named_here = match &prev_label {
-                            Some((label_line, _)) => *label_line == b.line,
+                            Some((label_line, _)) => {
+                                let text: &str = match &b.task {
+                                    Some(task) => &task.text,
+                                    None => &b.text,
+                                };
+                                // (An empty bullet has its name in the next line, or none.)
+                                let name = plain_words(text);
+                                let mut words = name.split_whitespace();
+                                let first = words.next();
+                                *label_line == b.line
+                                    && first.is_some_and(|word| lines[b.line].contains(word))
+                            }
                             None => b.kind == BlockKind::Frontmatter,
                         };
                         // The habits extension takes the last `habit::` of a block, else `nawyk::`.
-                        let property = b.properties.get("habit");
-                        let property = property.or_else(|| b.properties.get("nawyk"));
-                        is_named_here && property == Some(&parse_property_value("habit", schedule))
+                        let mut properties = ["habit", "nawyk"].into_iter();
+                        let property = properties.find_map(|p| Some((p, b.properties.get(p)?)));
+                        is_named_here
+                            && property.is_some_and(|(property, value)| {
+                                is_property_line_of(trimmed, property)
+                                    && *value == parse_property_value("habit", schedule)
+                            })
                     });
+                if is_proper && let Some(earlier) = proper_in.insert(block_at, out.len()) {
+                    out[earlier].is_proper = false;
+                }
                 let has_id =
                     |line: &usize| without_block_id(lines[*line], block_id) != lines[*line];
                 let id_moves_to = block
@@ -6714,7 +6739,8 @@ fn replace_habit_property_value(line: &str, old: &str, new: &str) -> Option<Stri
         .find_map(|marker| Some(lower.find(marker)? + marker.len()))?;
     let (head, rest) = line.split_at(after_marker);
     if old.is_empty() {
-        return Some(format!("{head} {new}{}", rest.trim_end()));
+        let behind = if rest.trim().is_empty() { "" } else { rest };
+        return Some(format!("{head} {new}{behind}"));
     }
     let value = rest.trim_start();
     let blank = &rest[..rest.len() - value.len()];
