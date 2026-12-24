@@ -327,8 +327,8 @@ interface BlockSave {
   /** Its editor stays open and is typed into again (`BlockItem`'s `onCommitText`). */
   keepOpen: boolean;
   /**
-   * What the block reads once this is answered, as far as its editor knows: the text, or what it
-   * was made from when it was refused. The next text is made from that.
+   * What the block reads after this, which the next text is made from: the text itself, or what it
+   * was made from once it is refused.
    */
   leaves: string | undefined;
   /** The block's editor is gone, and this was all it had: a failure is told. */
@@ -1126,7 +1126,6 @@ export function BlockOutliner({
       try {
         res = await runEditorCommand(pageId, () => {
           const baseText = previous ? previous.leaves : base;
-          save.leaves = baseText;
           return {
             type: 'updateBlock',
             blockId,
@@ -1134,9 +1133,9 @@ export function BlockOutliner({
             ...(baseText !== undefined ? { baseText } : {}),
           };
         });
-        save.leaves = text;
       } catch (err) {
         // It did not land: the next try, or the clean-up of a closed view, saves it again.
+        save.leaves = previous ? previous.leaves : base;
         for (const [ref, was] of [
           [draftBasesRef, save.leaves],
           [lastFlushedRef, flushedBefore],
@@ -1199,7 +1198,7 @@ export function BlockOutliner({
       const done = new Promise<SavedText>((resolve) => {
         follow = resolve;
       });
-      const save: BlockSave = { text, keepOpen, leaves: base, isOrphaned: false, done };
+      const save: BlockSave = { text, keepOpen, leaves: text, isOrphaned: false, done };
       savesRef.current.set(blockId, save);
       follow(sendBlockText(blockId, before, base, save, previous, how));
       return done;

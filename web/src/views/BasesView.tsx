@@ -1026,12 +1026,32 @@ export function BaseBlockRenderer({
   type CellBase = Omit<CellEdit, 'after'>;
   // Whether something was typed since the last `handOver`.
   const isTypedSinceRef = useRef(false);
+  // The text saved last from a cell that stayed open (a lock, a part of the window replaced), and
+  // what the cell holds after that: what is typed next is made from it, unless it was refused.
+  const sentCellRef = useRef<{
+    field: string;
+    text: string;
+    holds: Promise<string>;
+    isSaved: boolean;
+  } | null>(null);
+  const sentAsBaseOf = ({ field, base }: Typed<CellBase>) => {
+    const sent = sentCellRef.current;
+    return sent?.field === field && sent.text === base.before ? sent : null;
+  };
+  /** Saves the cell; answers whether it was written, and what the cell holds then. */
   const saveTypedCell = async (
-    { text, base }: Typed<CellBase>,
+    typed: Typed<CellBase>,
     opts: { refocus?: boolean; isQuiet?: boolean } = {},
-  ) =>
-    text === base.before ||
-    commitCellEdits([{ ...base, after: text }], { refocus: false, ...opts });
+  ) => {
+    const { text, base } = typed;
+    const before = (await sentAsBaseOf(typed)?.holds) ?? base.before;
+    const isSaved =
+      text === before ||
+      (await commitCellEdits([{ ...base, before, after: text }], { refocus: false, ...opts }));
+    return { isSaved, holds: isSaved ? text : before };
+  };
+  const isCellInNote = (typed: Typed<CellBase>) =>
+    typed.text === typed.base.before && sentAsBaseOf(typed)?.isSaved !== false;
   const {
     typed: typedCell,
     type: typeCell,
@@ -1045,7 +1065,7 @@ export function BaseBlockRenderer({
         await saveTypedCell(typed, closed);
         return;
       }
-      const { text, base, field } = typed;
+      const { text, field } = typed;
       isTypedSinceRef.current = false;
       const openHere = () => {
         const open = editingRef.current;
@@ -1055,25 +1075,30 @@ export function BaseBlockRenderer({
       // text handed over, and what is typed next is made from that.
       const open = openHere();
       if (open) setEditingCell({ ...open, original: text });
-      if (await saveTypedCell(typed)) return;
+      const saving = saveTypedCell(typed);
+      const sent = { field, text, holds: saving.then(({ holds }) => holds), isSaved: false };
+      sentCellRef.current = sent;
+      const { isSaved, holds } = await saving;
+      sent.isSaved = isSaved;
+      if (isSaved) return;
       const still = openHere();
       if (still?.original !== text || isTypedSinceRef.current) return;
       // Refused: the text is one typed over the old value again.
-      const before = { ...still, original: base.before };
+      const before = { ...still, original: holds };
       setEditingCell(before);
       typeInCell(text, before);
     },
     keep: (typed) => {
-      if (typed.text === typed.base.before) return null;
+      if (isCellInNote(typed)) return null;
       setHeld(block);
       return {
         base: { ...typed.base, before: typed.text },
-        saving: saveTypedCell(typed, { isQuiet: true }).then((isSaved) => {
+        saving: saveTypedCell(typed, { isQuiet: true }).then(({ isSaved }) => {
           if (!isSaved) throw new Error('the cell of a base was refused');
         }),
       };
     },
-    isInNote: ({ text, base }) => text === base.before,
+    isInNote: isCellInNote,
   });
   if (held && !typedCell) setHeld(null);
   const typeInCell = (text: string, { rowPath, property, valueType, original }: EditingCell) => {
