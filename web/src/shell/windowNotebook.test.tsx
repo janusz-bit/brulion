@@ -738,18 +738,33 @@ describe('the quick capture, when another notebook is opened', () => {
   const field = () => screen.getByTestId<HTMLTextAreaElement>('capture-textarea');
   const save = () => fireEvent.click(screen.getByTestId('capture-save-btn'));
 
-  it('keeps what is typed, and saves it in the one that is open', async () => {
+  it('keeps what is typed for the one it was typed in, and saves it there', async () => {
     const app = await openFollower('quick-capture');
     typeInto(field(), TYPED);
     await app.opened(SECOND);
     await waitFor(() => expect(state().ready).toBe(true));
     expect(state().vaultPath).toBe(SECOND);
+    expect(field()).toHaveValue('');
+    await app.opened(FIRST);
+    await waitFor(() => expect(state().ready).toBe(true));
     expect(field()).toHaveValue(TYPED);
     save();
     await waitFor(() => expect(field()).toHaveValue(''));
     expect(app.answered.filter((call) => call.endsWith('journal.capture'))).toEqual([
-      `${SECOND} journal.capture`,
+      `${FIRST} journal.capture`,
     ]);
+  });
+
+  it.each(['deleted', 'created'] as const)('forgets the draft of one that was %s', async (reason) => {
+    const app = await openFollower('quick-capture');
+    typeInto(field(), TYPED);
+    await app.opened(SECOND);
+    await waitFor(() => expect(state().ready).toBe(true));
+    await app.tell({ type: 'vault.changed', vaultPath: FIRST, reason });
+    await app.opened(FIRST);
+    await waitFor(() => expect(state().ready).toBe(true));
+    expect(field()).toHaveValue('');
+    expect(JSON.stringify({ ...window.localStorage })).not.toContain(TYPED);
   });
 
   it('puts no half of a page into the other one, and says why', async () => {
@@ -767,7 +782,9 @@ describe('the quick capture, when another notebook is opened', () => {
     await waitFor(() => expect(state().ready).toBe(true));
     expect(state().vaultPath).toBe(SECOND);
     expect(app.answered.filter((call) => call.endsWith('page.write'))).toEqual([]);
-    expect(field()).toHaveValue(`Zakupy\n${TYPED}`);
+    expect(field()).toHaveValue('');
+    await app.opened(FIRST);
+    await waitFor(() => expect(field()).toHaveValue(`Zakupy\n${TYPED}`));
     const tree = await app.notebooks.get(SECOND)!.call('tree.list', {});
     expect(JSON.stringify(tree)).not.toContain('Zakupy');
   });

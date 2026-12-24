@@ -16,7 +16,9 @@ function UnsavedDraftLine({ draft }: { draft: UnsavedDraft }) {
   const pagesMeta = useAppStore((s) => s.pagesMeta);
   const tree = useAppStore((s) => s.tree);
   const recentVaults = useAppStore((s) => s.recentVaults);
-  const isElsewhere = useAppStore((s) => s.notebookIsAway || s.vaultPath !== draft.vaultPath);
+  const isElsewhere = useAppStore(
+    (s) => draft.vaultPath !== '' && (s.notebookIsAway || s.vaultPath !== draft.vaultPath),
+  );
   const { file, hidden, kind, pageId, vaultPath } = draft;
   // (The lists of the open notebook may have another note at the same path.)
   const page = () => {

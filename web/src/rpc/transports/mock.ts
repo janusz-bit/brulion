@@ -3716,9 +3716,13 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
   const holdsSecrets = () =>
     sessionKeyring.size > 0 || unlockedNotes.size > 0 || revealedFragments.size > 0;
 
-  /** Every encrypted note locks; the windows are told when one was open. */
+  /** A lock that was not by hand: a window may keep a quick capture's draft for the note's unlock. */
+  let windowsHideDrafts = false;
+
+  /** Every encrypted note locks; the windows are told when one was open, or they keep such a draft. */
   const lockEveryNote = (byHand = false) => {
-    const held = holdsSecrets();
+    const held = holdsSecrets() || (byHand && windowsHideDrafts);
+    windowsHideDrafts = !byHand && (held || windowsHideDrafts);
     unlockedNotes.clear();
     sessionKeyring.clear();
     revealedFragments.clear();

@@ -3596,7 +3596,7 @@ export const en: TranslationDict = {
   captureSavedToast: 'Saved to {destination}',
   captureSavedOpen: 'Open',
   captureSaveError: "Couldn't save — nothing was lost",
-  captureNotebookChanged: 'Another notebook was opened before this was saved. Your text is still here: save it again to put it in the notebook that is open now.',
+  captureNotebookChanged: 'Another notebook was opened before this was saved. Your text is kept for the notebook you typed it in: open that one again to save it.',
   captureDraftRestored: 'Draft restored',
   captureDraftClear: 'Clear',
   captureDiscardRecording: 'Discard the recording?',

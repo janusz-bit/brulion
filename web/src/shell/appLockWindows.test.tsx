@@ -20,7 +20,13 @@ import { installShell } from '@/test/desktopShell';
  */
 
 const PIN = '4829';
-const DRAFT_KEY = 'brulion.quickCapture.draft.v1';
+/** The one draft of the older versions, and what a notebook's own begins with. */
+const OLD_DRAFT_KEY = 'brulion.quickCapture.draft.v1';
+const DRAFT_KEY = 'brulion.quickCapture.draft.v2:';
+const stored = () => {
+  const key = Object.keys(window.localStorage).find((it) => it.startsWith(DRAFT_KEY));
+  return key ? window.localStorage.getItem(key) : null;
+};
 
 /** The shell that every window asks; what this window asks of it is noted in `calls`. */
 let shell: RpcTransport;
@@ -422,11 +428,11 @@ describe('quick capture', () => {
     expect(lockScreen()).toBeNull();
     fireEvent.click(screen.getByTestId('capture-save-btn'));
     await waitFor(() => expect(captured()).toEqual(['Kupić chleb żytni']));
-    expect(window.localStorage.getItem(DRAFT_KEY)).toBeNull();
+    expect(stored()).toBeNull();
   });
 
   it('has the text again, after the earlier draft, when the app was quit without an unlock', async () => {
-    window.localStorage.setItem(DRAFT_KEY, 'Wcześniejsza myśl');
+    window.localStorage.setItem(OLD_DRAFT_KEY, 'Wcześniejsza myśl');
     await shell.call('lock.lock', {});
     let answer = () => {};
     before['app.bootstrap'] = () => new Promise<void>((resolve) => (answer = resolve));
@@ -469,7 +475,6 @@ describe('quick capture', () => {
       },
     };
   };
-  const stored = () => window.localStorage.getItem(DRAFT_KEY);
 
   it.each([
     { today: 'plain', kept: 'Prezent dla Łucji' },
@@ -604,7 +609,7 @@ describe('quick capture', () => {
       text: 'Wcześniejsza myśl\nhttps://przykład.pl',
     },
   ])('says that an earlier draft stands before what was $what', async ({ given, early, text }) => {
-    window.localStorage.setItem(DRAFT_KEY, 'Wcześniejsza myśl');
+    window.localStorage.setItem(OLD_DRAFT_KEY, 'Wcześniejsza myśl');
     let answer = () => {};
     before['app.bootstrap'] = () => new Promise<void>((resolve) => (answer = resolve));
     open('quick-capture', undefined, given);

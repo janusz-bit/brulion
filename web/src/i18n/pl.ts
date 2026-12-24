@@ -3625,7 +3625,7 @@ export const pl = {
   captureSavedToast: 'Zapisano w: {destination}',
   captureSavedOpen: 'Otwórz',
   captureSaveError: 'Nie udało się zapisać — nic nie przepadło',
-  captureNotebookChanged: 'Zanim to się zapisało, otwarto inny notatnik. Twój tekst nadal tu jest: zapisz go ponownie, a trafi do notatnika, który jest teraz otwarty.',
+  captureNotebookChanged: 'Zanim to się zapisało, otwarto inny notatnik. Twój tekst czeka w notatniku, w którym powstał: otwórz ten notatnik ponownie, aby go zapisać.',
   captureDraftRestored: 'Przywrócono szkic',
   captureDraftClear: 'Wyczyść',
   captureDiscardRecording: 'Odrzucić nagranie?',

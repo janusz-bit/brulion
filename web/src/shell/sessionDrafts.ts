@@ -2,6 +2,7 @@ import type { DrawingElementDto } from '@/rpc';
 import type { InkBackdrop, InkPaper } from '@/views/m10a/ink/InkControls';
 import {
   dropCaptureDrafts,
+  forgetAllCaptureDrafts,
   forgetCaptureDrafts,
   hideCaptureDrafts,
   moveCaptureDraftPage,
@@ -788,7 +789,7 @@ export function forgetNotebookSessionDrafts(vaultPath: string): void {
 }
 
 export function clearAllSessionDrafts(): void {
-  forgetCaptureDrafts();
+  forgetAllCaptureDrafts();
   commentDrafts.clear();
   hiddenCommentDrafts.clear();
   tableDrafts.clear();
@@ -861,9 +862,7 @@ export function unsavedDrafts(): UnsavedDraft[] {
   for (const [key, draft] of tableDrafts) {
     add('table', key, draft, { secret: draft.secret, hidden: Boolean(draft.hidden) });
   }
-  for (const { vaultPath, draft, ...about } of unsavedCaptureDrafts()) {
-    add('capture', `${vaultPath}\u0000${about.hidden}`, draft, { vaultPath, ...about });
-  }
+  for (const { key, draft, ...about } of unsavedCaptureDrafts()) add('capture', key, draft, about);
   // A PDF's card, its cited passage and its form are one note to the user.
   const pdfs = new Map<string, object[]>();
   const addToPdf = (key: string, draft: object) =>

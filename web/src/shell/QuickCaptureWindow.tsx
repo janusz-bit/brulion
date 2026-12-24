@@ -22,7 +22,7 @@ import {
   addCaptureText,
   captureText,
   endCaptureDraft,
-  hiddenCaptureDraftPage,
+  hiddenCaptureDraftPages,
   openCaptureDraft,
   secretCaptureDraftPage,
   setCaptureText,
@@ -101,14 +101,14 @@ function logUnknownToday(what: string, err: unknown): void {
 }
 
 /** Whether these encrypted pages are unlocked now; one that is brings its hidden draft back. */
-function useOpenPages(vaultPath: string, pages: string[]): ReadonlySet<string> {
+function useOpenPages(vaultPath: string, asked: string): ReadonlySet<string> {
   const client = useAppStore((s) => s.client);
   // Any answer about the keys is a reason to ask about these.
   const keys = useAppStore(
-    ({ lockStatus: l }) => `${l.locked} ${l.keyringCount} ${l.encryptedNotesOpen}`,
+    ({ encryptionLockRevision, lockStatus: l }) =>
+      `${encryptionLockRevision} ${l.locked} ${l.keyringCount} ${l.encryptedNotesOpen}`,
   );
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
-  const asked = pages.join('\u0000');
 
   useEffect(() => {
     setOpen(new Set());
@@ -150,10 +150,10 @@ function useCaptureDraft(vaultPath: string, target: CaptureTarget) {
   const read = <T,>(ask: (vaultPath: string) => T) => () => ask(vaultPath);
   const text = useSyncExternalStore(watchCaptureDrafts, read(captureText));
   const secretPage = useSyncExternalStore(watchCaptureDrafts, read(secretCaptureDraftPage));
-  const hiddenPage = useSyncExternalStore(watchCaptureDrafts, read(hiddenCaptureDraftPage));
+  const hiddenPages = useSyncExternalStore(watchCaptureDrafts, read(hiddenCaptureDraftPages));
 
-  const pages = [...new Set([encryptedPage, hiddenPage])].filter((page) => page !== null);
-  const openPages = useOpenPages(vaultPath, pages);
+  const pages = [...new Set([encryptedPage, ...hiddenPages.split('\u0000')])].filter(Boolean);
+  const openPages = useOpenPages(vaultPath, pages.join('\u0000'));
   const isOpen = encryptedPage !== null && openPages.has(encryptedPage);
   const isKnown = todayPage !== null;
   const isForNewPage = target === 'page';
@@ -215,6 +215,7 @@ export function QuickCaptureBody({
 
   useLayoutEffect(() => {
     setDraftRestored(openCaptureDraft(vaultPath));
+    setSaveError(null);
   }, [vaultPath]);
 
   // A text that was handed over goes after the draft that is there.
@@ -815,7 +816,9 @@ export function QuickCaptureWindow({
     let isCurrent = true;
     void client.call('app.bootstrap', {}).then(
       (boot) => {
-        if (isCurrent && boot.vaultPath !== '' && !boot.todayEncrypted) storeEarlyCaptureText();
+        if (isCurrent && boot.vaultPath && !boot.todayEncrypted) {
+          storeEarlyCaptureText(boot.vaultPath);
+        }
       },
       (err: unknown) => logUnknownToday('is encrypted', err),
     );

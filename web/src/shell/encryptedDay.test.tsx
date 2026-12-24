@@ -2,18 +2,10 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import { loadLanguage } from '@/i18n';
-import {
-  BrulionClient,
-  RpcCallError,
-  createMockTransport,
-  type RpcMethodName,
-  type RpcParams,
-  type RpcResult,
-  type RpcTransport,
-  type ShellEvent,
-} from '@/rpc';
+import { RpcCallError } from '@/rpc';
 import { TrayCalendarBody } from '@/shell/TrayCalendarPopup';
 import { useAppStore } from '@/store/appStore';
+import { DAY_IS_LOCKED, encryptedToday, OTHER_NOTEBOOK } from '@/test/encryptedToday';
 import {
   forgetPageDrafts,
   renamePageDrafts,
@@ -34,72 +26,9 @@ interface SpeechMock {
 }
 
 const initialState = useAppStore.getState();
-const DRAFT_KEY = 'brulion.quickCapture.draft.v1';
-const OTHER = '/home/user/Inny notatnik';
-/** The shell's `note_locked`, in the language of the app. */
-const LOCKED =
-  'The page “2026-12-24” is encrypted and locked. Unlock it, then try again.';
-
-/** The mock notebook; today's page in its first notebook is encrypted, and locked until `open`. */
-function encryptedToday() {
-  const base = createMockTransport({ language: 'en', platform: 'linux' });
-  const calls: Array<{ method: RpcMethodName; params: unknown }> = [];
-  const listeners = new Set<(event: ShellEvent) => void>();
-  const server = { open: false, calls, todayId: '', isOther: false, isPlain: false };
-  let plainId = '';
-  const transport: RpcTransport = {
-    kind: base.kind,
-    async call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
-      calls.push({ method, params });
-      const id = (params as { pageId?: string }).pageId;
-      const isToday = id !== undefined && id === server.todayId;
-      if (method === 'encryption.status' && isToday) {
-        const status = { pageId: id, path: id, isEncryptedNote: true, isUnlocked: server.open };
-        return { ...status, hint: '', inlineSpans: [], keyringCount: 0 } as unknown as RpcResult<M>;
-      }
-      if (method === 'encryption.decryptNotePermanently' && isToday) {
-        const page = await base.call('page.read', { pageId: plainId });
-        server.isPlain = true;
-        return { ok: true, pageId: plainId, path: plainId, page } as unknown as RpcResult<M>;
-      }
-      const writes =
-        method === 'journal.capture' ||
-        method === 'tasks.add' ||
-        (method === 'editor.command' && isToday);
-      if (writes && !server.open && !server.isOther) throw new RpcCallError(LOCKED, 'note_locked');
-      // (The page itself is the mock's plain one, under the name of the encrypted file.)
-      const asked = isToday ? { ...params, pageId: plainId } : params;
-      const answer = await base.call(method, asked);
-      if (method === 'vault.open') {
-        server.isOther = (params as RpcParams<'vault.open'>).path === OTHER;
-      }
-      if (method === 'journal.list' && !server.isOther && !server.isPlain) {
-        const list = answer as RpcResult<'journal.list'>;
-        const days = list.days.map((day) => {
-          if (!day.isToday) return day;
-          plainId = day.pageId;
-          server.todayId = `journals/${day.date}.mdenc`;
-          return { ...day, pageId: server.todayId, blocks: [], encrypted: true };
-        });
-        return { ...list, days } as RpcResult<M>;
-      }
-      return answer;
-    },
-    subscribe: (listener) => {
-      listeners.add(listener);
-      const stop = base.subscribe(listener);
-      return () => {
-        listeners.delete(listener);
-        stop();
-      };
-    },
-  };
-  const emit = (event: ShellEvent) =>
-    act(async () => {
-      for (const listener of listeners) listener(event);
-    });
-  return Object.assign(server, { client: new BrulionClient(transport), emit });
-}
+const OLD_DRAFT_KEY = 'brulion.quickCapture.draft.v1';
+const DRAFT_KEY = 'brulion.quickCapture.draft.v2:';
+const OTHER = OTHER_NOTEBOOK;
 
 async function openApp() {
   const server = encryptedToday();
@@ -126,7 +55,8 @@ const state = () => useAppStore.getState();
 const refresh = () => act(async () => void (await state().refreshCoreData()));
 const openNotebook = (path: string) =>
   act(async () => void (await useAppStore.getState().openVault(path)));
-const stored = () => window.localStorage.getItem(DRAFT_KEY);
+const stored = (vaultPath = state().vaultPath) =>
+  window.localStorage.getItem(DRAFT_KEY + vaultPath);
 const field = () => screen.getByTestId<HTMLTextAreaElement>('capture-textarea');
 
 beforeEach(async () => {
@@ -167,7 +97,7 @@ describe('today’s page is encrypted', () => {
       await openCapture('Prezent dla Łucji');
       fireEvent.click(screen.getByTestId(`capture-target-${target}`));
       fireEvent.click(screen.getByTestId('capture-save-btn'));
-      expect(await screen.findByTestId('capture-error')).toHaveTextContent(LOCKED);
+      expect(await screen.findByTestId('capture-error')).toHaveTextContent(DAY_IS_LOCKED);
       expect(field().value).toBe('Prezent dla Łucji');
       // The storage is a file on the disk, and the day is one the user encrypted.
       expect(stored()).toBeNull();
@@ -276,25 +206,111 @@ describe('today’s page is encrypted', () => {
     type('Jawna myśl');
     await openNotebook(home);
     expect(field().value).toBe('Prezent dla Łucji');
-    expect(stored()).toBe('Jawna myśl');
+    expect(stored(OTHER)).toBe('Jawna myśl');
     await openNotebook(OTHER);
     expect(field().value).toBe('Jawna myśl');
   }, 30_000);
 
-  it('the stored draft may be shown there, and stays on the disk', async () => {
-    window.localStorage.setItem(DRAFT_KEY, 'Jawna myśl');
-    await openApp();
+  it('a stored draft of another notebook is neither shown nor ended there', async () => {
+    const server = await openApp();
+    const home = state().vaultPath;
+    await openNotebook(OTHER);
     await openCapture();
-    expect(field().value).toBe('Jawna myśl');
-    expect(screen.getByTestId('capture-draft-restored')).toBeInTheDocument();
+    type('Jawna myśl');
+    await openNotebook(home);
+    expect(field().value).toBe('');
+    type('Prezent dla Łucji');
+    server.open = true;
+    fireEvent.click(screen.getByTestId('capture-save-btn'));
+    await waitFor(() => expect(screen.queryByTestId('quick-capture')).toBeNull());
+    await openCapture();
+    expect(field().value).toBe('');
+    expect(stored(OTHER)).toBe('Jawna myśl');
+
+    // Nor when the one that is typed there is hidden by a lock.
     await act(async () => {});
-    expect(stored()).toBe('Jawna myśl');
-    // What is typed on from it is this day's; the stored one is as it was.
-    type('Jawna myśl i prezent dla Łucji');
-    await closeCapture();
-    expect(stored()).toBe('Jawna myśl');
+    type('Prezent dla Zosi');
+    server.open = false;
+    await server.emit({ type: 'encryption.locked', timeOver: true });
+    expect(field().value).toBe('');
+    await openNotebook(OTHER);
+    expect(field().value).toBe('Jawna myśl');
+  }, 30_000);
+
+  it('the draft of an older version is for the notebook whose capture is opened first', async () => {
+    window.localStorage.setItem(OLD_DRAFT_KEY, 'Dawna myśl');
+    await openApp();
+    const home = state().vaultPath;
+    await openNotebook(OTHER);
+    expect(window.localStorage.getItem(OLD_DRAFT_KEY)).toBe('Dawna myśl');
     await openCapture();
-    expect(field().value).toBe('Jawna myśl i prezent dla Łucji');
+    expect(field().value).toBe('Dawna myśl');
+    expect(screen.getByTestId('capture-draft-restored')).toBeInTheDocument();
+    expect(window.localStorage.getItem(OLD_DRAFT_KEY)).toBeNull();
+    expect(stored()).toBe('Dawna myśl');
+    await openNotebook(home);
+    expect(field().value).toBe('');
+
+    // A storage that takes nothing keeps it where it is.
+    window.localStorage.setItem(OLD_DRAFT_KEY, 'Druga dawna myśl');
+    await openNotebook(OTHER);
+    await closeCapture();
+    window.localStorage.setItem(OLD_DRAFT_KEY, 'Trzecia dawna myśl');
+    const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('pełny', 'QuotaExceededError');
+    });
+    await openCapture();
+    full.mockRestore();
+    expect(window.localStorage.getItem(OLD_DRAFT_KEY)).toBe('Trzecia dawna myśl');
+  }, 30_000);
+
+  it('a storage that takes nothing leaves the draft in memory, and a quit asks about each', async () => {
+    const server = await openApp();
+    const home = state().vaultPath;
+    server.open = true;
+    await openCapture();
+    await act(async () => {});
+    type('Prezent dla Łucji');
+    const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('pełny', 'QuotaExceededError');
+    });
+    server.open = false;
+    await server.emit({ type: 'encryption.locked', timeOver: true });
+    fireEvent.click(screen.getByTestId('capture-target-page'));
+    type('Lista lektur');
+    expect(field().value).toBe('Lista lektur');
+    const found = unsavedDrafts();
+    expect(found.map(({ vaultPath, hidden }) => [vaultPath, hidden])).toEqual([
+      [home, true],
+      [home, false],
+    ]);
+    expect(new Set(found.map(({ key }) => key)).size).toBe(2);
+    full.mockRestore();
+  }, 30_000);
+
+  it('what is typed while its page is locked alone is no secret of it', async () => {
+    const server = await openApp();
+    server.open = true;
+    await openCapture();
+    await act(async () => {});
+    server.open = false;
+    await server.emit({ type: 'encryption.locked', pageId: server.todayId, byHand: true });
+    type('Prezent dla Łucji');
+    // (Another page's lock comes after it.)
+    await server.emit({ type: 'encryption.locked', byHand: true });
+    expect(field().value).toBe('Prezent dla Łucji');
+  }, 30_000);
+
+  it('every listener of the drafts hears of this one, also after another stopped', async () => {
+    await openApp();
+    const heard = vi.fn();
+    const stopFirst = watchSessionDrafts(() => {});
+    const stop = watchSessionDrafts(heard);
+    stopFirst();
+    await openCapture('Prezent dla Łucji');
+    await act(async () => {});
+    expect(heard).toHaveBeenCalled();
+    stop();
   }, 30_000);
 
   it('a text that is handed over goes after the draft that is there', async () => {
@@ -432,7 +448,7 @@ describe('today’s page is encrypted', () => {
     const input = await screen.findByTestId<HTMLInputElement>('tray-capture-input');
     fireEvent.change(input, { target: { value: 'Kupić żłobek' } });
     fireEvent.submit(input.closest('form')!);
-    expect(await screen.findByText(LOCKED)).toBeInTheDocument();
+    expect(await screen.findByText(DAY_IS_LOCKED)).toBeInTheDocument();
     expect(input.value).toBe('Kupić żłobek');
   }, 20_000);
 

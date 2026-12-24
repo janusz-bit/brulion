@@ -9506,7 +9506,7 @@ impl AppShell {
                 by_hand: true,
             });
         } else {
-            let held = self.security.windows_hold_secrets();
+            let held = self.security.windows_hold_for_a_lock_by_hand();
             self.security.clear_session_secrets();
             self.encrypted_notes_locked(held, true);
         }
@@ -10200,6 +10200,7 @@ impl AppShell {
     fn encrypted_notes_locked(&mut self, held: bool, by_hand: bool) {
         self.drop_encrypted_sessions();
         if held {
+            self.security.windows_told_of_lock(by_hand);
             self.vim_session.forget_text();
             self.emit(ShellEvent::EncryptionLocked {
                 page_id: None,

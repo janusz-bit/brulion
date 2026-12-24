@@ -3501,6 +3501,10 @@ function isAboutThisWindow(get: () => AppState, set: StoreSetter, event: ShellEv
   if (windowTie === 'leads') return true;
   if (event.type !== 'vault.changed') return !notebookIsAway || HEARD_WHILE_AWAY.has(event.type);
   const { reason } = event;
+  if (windowTie === 'follows' && (reason === 'deleted' || reason === 'created')) {
+    // (The quick capture keeps a draft for each notebook, also for one that is not open.)
+    forgetNotebookSessionDrafts(event.vaultPath);
+  }
   const isOwn = event.vaultPath === vaultPath;
   // (One made anew in the folder of a deleted one is another one.)
   const isAnother = reason === 'created' || (reason === 'opened' && !isOwn);

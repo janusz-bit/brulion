@@ -169,6 +169,9 @@ pub struct SecurityState {
     /// The time was over since the last lock of everything: the windows keep, hidden, what could
     /// not be saved into the notes, until such a lock tells them to drop it.
     kept_in_windows: bool,
+    /// The app's lock or another notebook took the keys since the last lock by hand: a window may
+    /// keep the draft of a quick capture, hidden, which only a lock by hand drops.
+    captures_hidden: bool,
 }
 
 impl fmt::Debug for SecurityState {
@@ -231,6 +234,7 @@ impl SecurityState {
             secrets_used: Moment::default(),
             closing: HashMap::new(),
             kept_in_windows: false,
+            captures_hidden: false,
         }
     }
 
@@ -684,6 +688,17 @@ impl SecurityState {
     /// what they kept when the time was over.
     pub fn windows_hold_secrets(&self) -> bool {
         self.holds_secrets() || self.kept_in_windows
+    }
+
+    /// Everything was locked, and the windows had something to drop: whether a lock by hand has
+    /// something left to tell them after it.
+    pub fn windows_told_of_lock(&mut self, by_hand: bool) {
+        self.captures_hidden = !by_hand;
+    }
+
+    /// Whether a lock by hand has something to tell the windows, also after another lock did.
+    pub fn windows_hold_for_a_lock_by_hand(&self) -> bool {
+        self.windows_hold_secrets() || self.captures_hidden
     }
 
     /// Locks every encrypted note once none was used for the time set, and later forgets the keys
