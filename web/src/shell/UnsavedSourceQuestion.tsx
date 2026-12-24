@@ -4,7 +4,7 @@ import { useI18n } from '@/i18n/useI18n';
 import { isTauriRuntime } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { InlineConfirm } from '@/views/SettingsM7Primitives';
-import { draftPageTitle, fileNameOf } from './draftNames';
+import { boardNameOf, draftPageTitle, fileNameOf } from './draftNames';
 import { unsavedDrafts, type UnsavedDraft } from './sessionDrafts';
 import { useNativeFullscreen, useNoNativeFullscreen } from './nativeFullscreen';
 import { someSourceIsRefused, useUnsavedSources } from './sourceSaves';
@@ -36,6 +36,8 @@ function UnsavedDraftLine({ draft }: { draft: UnsavedDraft }) {
         return hidden ? t('unsavedTableLocked') : t('unsavedTable', { page: page() });
       case 'pdfNote':
         return t('unsavedPdfNote', { name: fileNameOf(file ?? '') });
+      case 'canvas':
+        return t('unsavedCanvas', { name: boardNameOf(file ?? '') });
     }
   };
   const notebook =

@@ -7,6 +7,9 @@ import { createNewPage as createNewPageRpc } from '@/rpc/createNewPage';
 import { createAnswerOrder, createLatestWins, type LatestTicket } from '@/utils/latestWins';
 import { findVaultAttachment } from '@/shell/assetUrls';
 import { sentIsSaved } from '@/shell/androidRetire';
+import { canvasRefusal } from '@/shell/canvasErrors';
+import { boardNameOf } from '@/shell/draftNames';
+import { isSameBoard } from '@/views/canvasHistory';
 import {
   draftSavesOnTheirWay,
   flushActiveEdits,
@@ -97,6 +100,7 @@ import {
   isWasmRuntime,
   mergeAndroidReminders,
   normalizeRpcError,
+  RpcCallError,
   rpcConflictOf,
   runNativeSync,
   scheduleAndroidReminders,
@@ -1696,7 +1700,17 @@ export interface AppState {
   toggleGymExercise: (params: GymToggleExerciseParams) => Promise<GymMutationResult | null>;
   logGymWeight: (params: GymLogWeightParams) => Promise<GymMutationResult | null>;
   loadCanvas: (canvasId?: string) => Promise<void>;
-  saveCanvas: (canvas: CanvasDocument) => Promise<CanvasDocument | null>;
+  /**
+   * Writes the board. With `base` (the one it was made from) the shell merges it into what its file
+   * has by now, and answers both; without it the board there is replaced. With `vaultPath` nothing is
+   * written while another notebook is open (code `other_vault`).
+   */
+  saveCanvas: (
+    canvas: CanvasDocument,
+    options?: { base?: CanvasDocument; vaultPath?: string },
+  ) => Promise<CanvasDocument | null>;
+  /** Reads the board on the screen again: its file, or one it shows, may have changed. */
+  followCanvas: () => Promise<void>;
   setActiveBasePath: (path: string | null) => void;
   loadConflicts: () => Promise<void>;
   resolveConflict: (
@@ -2251,6 +2265,18 @@ const derivedRefreshGuard = createLatestWins();
 const androidReminderSyncGuard = createLatestWins();
 let docsVaultTransitionInFlight = false;
 const canvasLoadGuard = createLatestWins();
+/** Begun with each save of a board and each answer: a board read meanwhile may be the old one. */
+const canvasSaveGuard = createLatestWins();
+const canvasFollowGuard = createLatestWins();
+
+/** The board as its file has it, never as it was before a save that is over by now. */
+async function readCanvas(client: BrulionClient, canvasId: string): Promise<CanvasDocument> {
+  for (;;) {
+    const saves = canvasSaveGuard.watch();
+    const board = await client.call('canvas.read', { canvasId });
+    if (saves.isCurrent()) return board;
+  }
+}
 /**
  * Whether the day selected in the calendar is still the opened notebook's to set: a notebook that
  * loads starts on its today, unless the user picked a day meanwhile (the one on show included) or
@@ -3471,6 +3497,20 @@ function shownLockStatus(state: AppState, asked: number, answer: LockStatus): Pa
         }
       : {}),
   };
+}
+
+function sayCanvasNotOpened(get: () => AppState, canvasId: string, err: unknown): void {
+  const { language, pushToast } = get();
+  // (Behind the lock the unlock reads the notebook again.)
+  if (normalizeRpcError(err).code === 'locked') return;
+  pushToast({
+    id: `canvas-not-opened-${canvasId}`,
+    message: translate(language, 'canvasOpenFailedToast', {
+      name: boardNameOf(canvasId),
+      reason: canvasRefusal(language, err),
+    }),
+    tone: 'danger',
+  });
 }
 
 /** What a note's window hears while its notebook is not open: all else is about the open one. */
@@ -5847,7 +5887,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (target.canvasId) {
         tabTitle = target.canvasId.split('/').pop() || target.canvasId;
       }
-      void get().loadCanvas(target.canvasId ?? 'canvas-main');
+      const canvasId = target.canvasId ?? 'canvas-main';
+      get()
+        .loadCanvas(canvasId)
+        .catch((err: unknown) => sayCanvasNotOpened(get, canvasId, err));
     } else if (target.destination === 'attachments') {
       if (target.filePath) {
         set((s) => ({
@@ -9243,7 +9286,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     // A read of the synthetic `canvas-main` asks for no board in particular and lets it run.
     set({ canvasRequestedId: canvasId === 'canvas-main' ? null : canvasId });
     try {
-      const doc = await client.call('canvas.read', { canvasId });
+      const doc = await readCanvas(client, canvasId);
       if (ticket.isCurrent()) {
         set({ activeCanvas: doc, canvasRequestedId: null });
       }
@@ -9253,19 +9296,43 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  saveCanvas: async (canvas) => {
-    const { client } = get();
+  saveCanvas: async (canvas, { base, vaultPath } = {}) => {
+    const { client, language, vaultPath: notebook } = get();
     if (!client) return null;
-    // A save is the newest word on the board: a `canvas.read` that started before it must not
-    // put the pre-save board back, and a board read or save started after it wins over it.
-    const ticket = canvasLoadGuard.begin();
-    // The save supersedes any board read still on its way, so nothing is pending any more.
-    set({ canvasRequestedId: null });
-    const saved = await client.call('canvas.save', { canvas });
-    if (ticket.isCurrent()) {
+    if (vaultPath !== undefined && vaultPath !== notebook) {
+      throw new RpcCallError(translate(language, 'canvasReasonNotebook'), 'other_vault');
+    }
+    canvasSaveGuard.begin();
+    const saved = await client.call('canvas.save', { canvas, ...(base ? { base } : {}) });
+    canvasSaveGuard.begin();
+    // (Another board, or notebook, may be open by now.)
+    if (get().vaultPath === notebook && get().activeCanvas?.id === saved.id) {
       set({ activeCanvas: saved });
     }
     return saved;
+  },
+
+  followCanvas: async () => {
+    const { client, activeCanvas, vaultPath } = get();
+    if (!client || !activeCanvas) return;
+    const shown = canvasLoadGuard.watch();
+    const ticket = canvasFollowGuard.begin();
+    let board: CanvasDocument;
+    try {
+      board = await readCanvas(client, activeCanvas.id);
+    } catch (err) {
+      // It stays as it was read last. A save that meets the damaged file says so.
+      void diagLogEvent(
+        'app',
+        'warning',
+        `the open canvas could not be read again: ${normalizeRpcError(err).message}`,
+      );
+      return;
+    }
+    if (!shown.isCurrent() || !ticket.isCurrent() || get().vaultPath !== vaultPath) return;
+    set((state) =>
+      state.activeCanvas && !isSameBoard(state.activeCanvas, board) ? { activeCanvas: board } : {},
+    );
   },
 
   setActiveBasePath: (path) => set({ activeBasePath: path }),

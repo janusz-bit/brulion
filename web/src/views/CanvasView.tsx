@@ -33,6 +33,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import { Button, Chip, SegmentedControl } from '@/components';
@@ -44,11 +45,24 @@ import type {
   CanvasSummaryDto,
   PageDetail,
 } from '@/rpc';
+import { boardChanged, retryRefusedBoards, saveBoard } from '@/shell/canvasSaves';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
+import { canvasDraftKey, getCanvasDraft, watchSessionDrafts } from '@/shell/sessionDrafts';
 import { useViewport } from '@/shell/useViewport';
 import { useEncryptedTextOnScreen } from '@/shell/encryptedTextOnScreen';
 import { isOpenEncryptedPage, useAppStore } from '@/store/appStore';
 import { resolveTokenColorForSvg } from '@/styles/theme';
+import {
+  beginStep,
+  boardHistory,
+  endStep,
+  growStep,
+  pushStep,
+  redoStep,
+  takeFromFile,
+  undoStep,
+  type BoardHistory,
+} from './canvasHistory';
 import { CanvasPortalCard, projectPortalInnerNodeRect } from './CanvasPortalCard';
 import { DrawingBoard } from './DrawingBoard';
 import '@/styles/views/CanvasView.css';
@@ -73,7 +87,6 @@ const CUSTOM_HEX_COLOR_RE = new RegExp('^#[0-9a-f]{3,8}$', 'i');
 const MIN_ZOOM = 0.35;
 const MAX_ZOOM = 2.4;
 const GRID_STEP = 16;
-const HISTORY_LIMIT = 100;
 
 function nodeColorClass(color?: string): string {
   switch (color) {
@@ -418,6 +431,19 @@ function renderCanvasCardMarkdown(
   });
 }
 
+/** The board on the screen. It belongs to its notebook, whichever is open by now. */
+interface OpenBoard {
+  vaultPath: string;
+  key: string;
+  history: BoardHistory;
+}
+
+/** What was not saved yet when the board was left is there again. */
+function openBoard(vaultPath: string, doc: CanvasDocument): OpenBoard {
+  const key = canvasDraftKey(vaultPath, doc.id);
+  return { vaultPath, key, history: boardHistory(getCanvasDraft(key)?.canvas ?? doc) };
+}
+
 export function CanvasView() {
   const { t, tp } = useI18n();
   const client = useAppStore((s) => s.client);
@@ -425,27 +451,33 @@ export function CanvasView() {
   const tree = useAppStore((s) => s.tree);
   const loadCanvas = useAppStore((s) => s.loadCanvas);
   const saveCanvas = useAppStore((s) => s.saveCanvas);
+  const followCanvas = useAppStore((s) => s.followCanvas);
+  const vaultPath = useAppStore((s) => s.vaultPath);
   const openPage = useAppStore((s) => s.openPage);
   const followLink = useAppStore((s) => s.followLink);
   const navigate = useAppStore((s) => s.navigate);
   const pushToast = useAppStore((s) => s.pushToast);
   const { usesPill: compact } = useViewport();
 
-  const initialDoc = (): CanvasDocument =>
-    activeCanvas ?? {
-      id: 'canvas-main',
-      title: t('navCanvas'),
-      nodes: [],
-      edges: [],
-    };
+  const blankBoard = (): CanvasDocument => ({
+    id: 'canvas-main',
+    title: t('navCanvas'),
+    nodes: [],
+    edges: [],
+  });
 
   const [mode, setMode] = useState<BoardMode>('canvas');
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [canvasList, setCanvasList] = useState<CanvasSummaryDto[]>([]);
-  const [history, setHistory] = useState<CanvasDocument[]>(() => [initialDoc()]);
-  const [historyIndex, setHistoryIndex] = useState(0);
-
-  const draft = history[historyIndex] ?? history[0]!;
+  const [open, setOpen] = useState(() => openBoard(vaultPath, activeCanvas ?? blankBoard()));
+  // Read by events, written only by them: two events may come before one render.
+  const openRef = useRef(open);
+  const draft = open.history.doc;
+  /** Whether the file does not have all of it yet. */
+  const dirty = useSyncExternalStore(
+    watchSessionDrafts,
+    () => getCanvasDraft(open.key) !== null,
+  );
 
   const [selectedNodeIds, setSelectedNodeIds] = useState<string[]>([]);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
@@ -455,7 +487,6 @@ export function CanvasView() {
   const [creatingFileNode, setCreatingFileNode] = useState(false);
   const [creatingLinkNode, setCreatingLinkNode] = useState(false);
   const [linkUrlDraft, setLinkUrlDraft] = useState('https://');
-  const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
   const [zoom, setZoom] = useState(1);
@@ -488,7 +519,6 @@ export function CanvasView() {
         startX: number;
         startY: number;
         origins: Map<string, { x: number; y: number }>;
-        snapshot: CanvasDocument;
         moved: boolean;
       }
     | {
@@ -498,41 +528,35 @@ export function CanvasView() {
         startY: number;
         origW: number;
         origH: number;
-        snapshot: CanvasDocument;
         moved: boolean;
       }
     | null
   >(null);
-  const textEditSnapshotRef = useRef<CanvasDocument | null>(null);
   const newNodeSeqRef = useRef(0);
   const pointerSelectionHandledRef = useRef(false);
 
+  /** What the user does to the board. It is saved a moment later, a card held once it is let go of. */
+  const change = useCallback((step: (history: BoardHistory) => BoardHistory) => {
+    const before = openRef.current;
+    const history = step(before.history);
+    if (history === before.history) return;
+    openRef.current = { ...before, history };
+    setOpen(openRef.current);
+    if (history.doc === before.history.doc) return;
+    const isHeld = dragRef.current?.kind === 'nodes' || dragRef.current?.kind === 'resize';
+    boardChanged(before.vaultPath, history.doc, before.history.doc, { isHeld });
+  }, []);
+
   const pushDraft = useCallback(
-    (updater: CanvasDocument | ((prev: CanvasDocument) => CanvasDocument)) => {
-      setHistory((prev) => {
-        const current = prev[historyIndex] ?? prev[0]!;
-        const next = typeof updater === 'function' ? updater(current) : updater;
-        return [...prev.slice(0, historyIndex + 1), next].slice(-HISTORY_LIMIT);
-      });
-      setHistoryIndex((idx) => Math.min(idx + 1, HISTORY_LIMIT - 1));
-      setDirty(true);
-      setJustSaved(false);
-    },
-    [historyIndex],
+    (updater: (prev: CanvasDocument) => CanvasDocument) =>
+      change((history) => pushStep(history, updater(history.doc))),
+    [change],
   );
 
   const replaceCurrentDraft = useCallback(
-    (updater: (prev: CanvasDocument) => CanvasDocument) => {
-      setHistory((prev) => {
-        const copy = [...prev];
-        const cur = copy[historyIndex] ?? copy[0]!;
-        copy[historyIndex] = updater(cur);
-        return copy;
-      });
-      setDirty(true);
-      setJustSaved(false);
-    },
-    [historyIndex],
+    (updater: (prev: CanvasDocument) => CanvasDocument) =>
+      change((history) => growStep(history, updater(history.doc))),
+    [change],
   );
 
   const fitDocumentToView = useCallback((doc: CanvasDocument, forceFit = false) => {
@@ -564,53 +588,79 @@ export function CanvasView() {
     setPan({ x: nextPanX, y: nextPanY });
   }, []);
 
-  const resetHistory = useCallback(
-    (doc: CanvasDocument) => {
-      setHistory([doc]);
-      setHistoryIndex(0);
+  // The board is saved when it is left, and tried again when it is back.
+  const boardKey = open.key;
+  useEffect(() => {
+    fitDocumentToView(openRef.current.history.doc, false);
+    if (getCanvasDraft(boardKey)) void saveBoard(boardKey);
+    return () => {
+      if (getCanvasDraft(boardKey)) void saveBoard(boardKey);
+    };
+  }, [boardKey, fitDocumentToView]);
+
+  // The board the store has: another one, or this one as its file has it now. What is not saved
+  // yet stays on the screen, and its save brings both together (`canvasSaves.ts`).
+  useEffect(() => {
+    const now = openRef.current;
+    const isLeft = now.vaultPath !== vaultPath;
+    const board = activeCanvas ?? (isLeft ? blankBoard() : null);
+    if (!board) return;
+    if (canvasDraftKey(vaultPath, board.id) !== now.key) {
+      openRef.current = openBoard(vaultPath, board);
+      setOpen(openRef.current);
       setSelectedNodeIds([]);
       setSelectedEdgeId(null);
       setEditingNodeId(null);
-      setDirty(false);
-      setJustSaved(false);
-      fitDocumentToView(doc, false);
-    },
-    [fitDocumentToView],
-  );
+      dragRef.current = null;
+      return;
+    }
+    if (getCanvasDraft(now.key)) return;
+    const history = takeFromFile(now.history, board);
+    if (history === now.history) return;
+    openRef.current = { ...now, history };
+    setOpen(openRef.current);
+    const there = new Set(history.doc.nodes.map((n) => n.id));
+    setSelectedNodeIds((ids) => (ids.every((id) => there.has(id)) ? ids : ids.filter((id) => there.has(id))));
+    setEditingNodeId((id) => (id !== null && there.has(id) ? id : null));
+    if (now.history.doc.nodes.length === 0) fitDocumentToView(history.doc, false);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- the blank board's title is no reason
+  }, [activeCanvas, vaultPath, dirty, fitDocumentToView]);
 
-  // The board document the store last handed to this view, and whether the draft holds edits
-  // the store has not seen yet. A `canvas.read` answered in the background (navigation, a board
-  // reload) gives the store a new object for the same board; it replaces the draft only while
-  // nothing unsaved would be lost. A different board, or the first board after the notebook was
-  // closed, always starts a fresh history.
-  const adoptedCanvasRef = useRef<CanvasDocument | null>(null);
-  const keepDraftRef = useRef(false);
-  const latestDraftRef = useRef(draft);
+  // Another device or program changed the notebook, maybe this board or one it shows.
   useEffect(() => {
-    keepDraftRef.current = dirty || saving;
-  }, [dirty, saving]);
-  useEffect(() => {
-    latestDraftRef.current = draft;
-  }, [draft]);
+    if (!client) return;
+    return client.on('vault.changed', (event) => {
+      const { vaultPath: notebook, lockStatus } = useAppStore.getState();
+      if (event.vaultPath !== notebook || lockStatus.locked) return;
+      retryRefusedBoards();
+      void followCanvas();
+    });
+  }, [client, followCanvas]);
 
+  const unsavedKeyRef = useRef<string | null>(null);
   useEffect(() => {
-    const previous = adoptedCanvasRef.current;
-    adoptedCanvasRef.current = activeCanvas;
-    if (!activeCanvas || activeCanvas === previous) return;
-    if (previous && previous.id === activeCanvas.id && keepDraftRef.current) return;
-    resetHistory(activeCanvas);
-  }, [activeCanvas, resetHistory]);
+    setJustSaved(!dirty && unsavedKeyRef.current === boardKey);
+    unsavedKeyRef.current = dirty ? boardKey : null;
+  }, [dirty, boardKey]);
 
   const autoLoadedFirstCanvasRef = useRef<string | null>(null);
+  /** The boards last listed, of this notebook. A saved board that is not among them is a new one. */
+  const listedRef = useRef<{ vaultPath: string; keys: Set<string> } | null>(null);
 
   useEffect(() => {
     if (!client) return;
+    const listed = listedRef.current;
+    if (listed?.vaultPath === vaultPath && (!justSaved || listed.keys.has(boardKey))) return;
     let cancelled = false;
     void client
       .call('canvas.list', {})
       .then((res) => {
         if (cancelled) return;
         setCanvasList(res.canvases);
+        listedRef.current = {
+          vaultPath,
+          keys: new Set(res.canvases.map((c) => canvasDraftKey(vaultPath, c.id))),
+        };
         if (res.canvases.length === 0) return;
         const { activeCanvas: current, canvasRequestedId } = useAppStore.getState();
         // A board opened explicitly (link, switcher, tab, file tree) is still being read: its
@@ -622,7 +672,8 @@ export function CanvasView() {
         );
         const isEmptySynthetic =
           !current ||
-          (!matchesListed && current.nodes.length === 0 && current.edges.length === 0);
+          (!getCanvasDraft(canvasDraftKey(vaultPath, current.id)) &&
+            !matchesListed && current.nodes.length === 0 && current.edges.length === 0);
         const firstTarget = res.canvases[0]!.path || res.canvases[0]!.id;
         if (isEmptySynthetic && firstTarget && autoLoadedFirstCanvasRef.current !== firstTarget) {
           autoLoadedFirstCanvasRef.current = firstTarget;
@@ -635,7 +686,7 @@ export function CanvasView() {
     return () => {
       cancelled = true;
     };
-  }, [client, justSaved, loadCanvas]);
+  }, [client, vaultPath, justSaved, boardKey, loadCanvas]);
 
   const allPages = useMemo(() => {
     const list: Array<{ id: string; title: string }> = [];
@@ -776,18 +827,11 @@ export function CanvasView() {
 
   const snap = (v: number) => (snapToGrid ? Math.round(v / GRID_STEP) * GRID_STEP : Math.round(v));
 
-  const canUndo = historyIndex > 0;
-  const canRedo = historyIndex < history.length - 1;
+  const canUndo = open.history.past.length > 0;
+  const canRedo = open.history.future.length > 0;
 
-  const handleUndo = useCallback(() => {
-    setHistoryIndex((idx) => (idx > 0 ? idx - 1 : idx));
-    setDirty(true);
-  }, []);
-
-  const handleRedo = useCallback(() => {
-    setHistoryIndex((idx) => (idx < history.length - 1 ? idx + 1 : idx));
-    setDirty(true);
-  }, [history.length]);
+  const handleUndo = useCallback(() => change(undoStep), [change]);
+  const handleRedo = useCallback(() => change(redoStep), [change]);
 
   const appendNode = (node: CanvasNode) => {
     pushDraft((prev) => ({ ...prev, nodes: [...prev.nodes, node] }));
@@ -1035,13 +1079,14 @@ export function CanvasView() {
     }));
   };
 
+  const startTextEdit = (nodeId: string) => {
+    change(beginStep);
+    setSelectedNodeIds([nodeId]);
+    setEditingNodeId(nodeId);
+  };
+
   const commitTextEditHistory = () => {
-    if (textEditSnapshotRef.current) {
-      const snapDoc = textEditSnapshotRef.current;
-      textEditSnapshotRef.current = null;
-      setHistory((prev) => [...prev.slice(0, historyIndex), snapDoc, draft].slice(-HISTORY_LIMIT));
-      setHistoryIndex((idx) => Math.min(idx + 1, HISTORY_LIMIT - 1));
-    }
+    change(endStep);
     setEditingNodeId(null);
   };
 
@@ -1082,8 +1127,8 @@ export function CanvasView() {
       edges: [],
     };
     try {
-      const saved = await saveCanvas(fresh);
-      resetHistory(saved ?? fresh);
+      await saveCanvas(fresh, { vaultPath });
+      await loadCanvas(id);
       const listRes = await client.call('canvas.list', {});
       setCanvasList(listRes.canvases);
     } catch (err) {
@@ -1096,33 +1141,13 @@ export function CanvasView() {
   };
 
   const handleSave = async () => {
+    const { vaultPath: notebook, key, history } = openRef.current;
     setSaving(true);
-    keepDraftRef.current = true;
-    try {
-      const saved = await saveCanvas(draft);
-      // A board read or save started meanwhile (another board picked) superseded this save in
-      // the store; the view already shows that board, so leave it alone.
-      if (saved && useAppStore.getState().activeCanvas?.id !== saved.id) return;
-      // Edits made while the save was on its way are not in it: they stay unsaved.
-      if (latestDraftRef.current !== draft) return;
-      if (saved) {
-        setHistory((prev) => {
-          const copy = [...prev];
-          copy[historyIndex] = saved;
-          return copy;
-        });
-      }
-      setDirty(false);
-      setJustSaved(true);
-    } catch (err) {
-      pushToast({
-        id: `cvs-save-err-${Date.now()}`,
-        message: err instanceof Error ? err.message : String(err),
-        tone: 'danger',
-      });
-    } finally {
-      setSaving(false);
-    }
+    // (Also a board that is not changed: a new one has no file yet.)
+    if (!getCanvasDraft(key)) boardChanged(notebook, history.doc, history.doc);
+    await saveBoard(key, { isAsked: true });
+    setSaving(false);
+    if (!getCanvasDraft(key) && openRef.current.key === key) setJustSaved(true);
   };
 
   const buildCanvasSvgString = (selectionOnly: boolean): { svg: string; width: number; height: number } | null => {
@@ -1263,7 +1288,7 @@ export function CanvasView() {
   const handleBoardPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget) return;
     setSelectedEdgeId(null);
-    setEditingNodeId(null);
+    commitTextEditHistory();
     setConnectFromId(null);
     const startX = Number.isFinite(event.clientX) ? event.clientX : 0;
     const startY = Number.isFinite(event.clientY) ? event.clientY : 0;
@@ -1333,7 +1358,6 @@ export function CanvasView() {
       startX: Number.isFinite(event.clientX) ? event.clientX : 0,
       startY: Number.isFinite(event.clientY) ? event.clientY : 0,
       origins,
-      snapshot: draft,
       moved: false,
     };
   };
@@ -1351,7 +1375,6 @@ export function CanvasView() {
       startY: Number.isFinite(event.clientY) ? event.clientY : 0,
       origW: node.width,
       origH: node.height,
-      snapshot: draft,
       moved: false,
     };
   };
@@ -1394,6 +1417,8 @@ export function CanvasView() {
     } else if (active.kind === 'resize') {
       const dw = Math.round((clientX - active.startX) / zoom);
       const dh = Math.round((clientY - active.startY) / zoom);
+      if (!active.moved && dw === 0 && dh === 0) return;
+      if (!active.moved) change(beginStep);
       active.moved = true;
       replaceCurrentDraft((prev) => ({
         ...prev,
@@ -1410,7 +1435,9 @@ export function CanvasView() {
     } else {
       const dx = Math.round((clientX - active.startX) / zoom);
       const dy = Math.round((clientY - active.startY) / zoom);
-      if (dx !== 0 || dy !== 0) active.moved = true;
+      if (!active.moved && dx === 0 && dy === 0) return;
+      if (!active.moved) change(beginStep);
+      active.moved = true;
       replaceCurrentDraft((prev) => ({
         ...prev,
         nodes: prev.nodes.map((n) => {
@@ -1431,8 +1458,9 @@ export function CanvasView() {
     dragRef.current = null;
     setMarquee(null);
     if (active && (active.kind === 'nodes' || active.kind === 'resize') && active.moved) {
-      setHistory((prev) => [...prev.slice(0, historyIndex), active.snapshot, draft].slice(-HISTORY_LIMIT));
-      setHistoryIndex((idx) => Math.min(idx + 1, HISTORY_LIMIT - 1));
+      change(endStep);
+      const { vaultPath: notebook, history } = openRef.current;
+      boardChanged(notebook, history.doc, history.doc);
     }
     window.setTimeout(() => {
       pointerSelectionHandledRef.current = false;
@@ -1956,6 +1984,7 @@ export function CanvasView() {
             onPointerMove={handleBoardPointerMove}
             onPointerUp={handleBoardPointerUp}
             onPointerLeave={handleBoardPointerUp}
+            onPointerCancel={handleBoardPointerUp}
           >
             {/* Floating Multi-Selection Alignment / Distribution / Batch Bar */}
             {selectedNodes.length >= 2 ? (
@@ -2157,9 +2186,7 @@ export function CanvasView() {
                     }}
                     onDoubleClick={(e) => {
                       e.stopPropagation();
-                      textEditSnapshotRef.current = draft;
-                      setSelectedNodeIds([node.id]);
-                      setEditingNodeId(node.id);
+                      startTextEdit(node.id);
                     }}
                   >
                     <div
@@ -2401,9 +2428,7 @@ export function CanvasView() {
                         });
                         return;
                       }
-                      textEditSnapshotRef.current = draft;
-                      setSelectedNodeIds([node.id]);
-                      setEditingNodeId(node.id);
+                      startTextEdit(node.id);
                     }}
                   >
                     <div className="canvas-node__bar" aria-hidden="true" />
