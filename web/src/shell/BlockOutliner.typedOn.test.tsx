@@ -205,6 +205,201 @@ describe('typing while a Tab is on its way', () => {
   });
 });
 
+describe('a task typed with its mark', () => {
+  const start = async (text: string) => {
+    const app = await openOutliner(['ala', 'm', 'koń']);
+    app.shell.readsMarks = true;
+    openBlock(1);
+    press('Backspace');
+    type(text);
+    return app;
+  };
+  /** The caret after `text` in the field. */
+  const putCaret = (after: string) => {
+    const field = activeField()!;
+    const at = field.value.indexOf(after) + after.length;
+    field.setSelectionRange(at, at);
+  };
+
+  it.each(['TODO ', '[ ] ', ''])('is cut by Enter where the caret is (%j)', async (mark) => {
+    for (const [after, head, tail] of [
+      [mark, '', 'kup żółte mleko'],
+      ['k', 'k', 'up żółte mleko'],
+      ['kup żół', 'kup żół', 'te mleko'],
+      ['mleko', 'kup żółte mleko', ''],
+    ] as const) {
+      const { shell } = await start(`${mark}kup żółte mleko`);
+      putCaret(after);
+      press('Enter');
+      type('x');
+      await shell.settle();
+      expect(shown()).toBe(`x|${tail}`);
+      // (Counted after the mark, as the shell counts it.)
+      expect(shell.commands).toContainEqual(
+        expect.objectContaining({ type: 'splitBlock', offset: head.length }),
+      );
+      await leave(shell);
+      expect(await shell.note()).toEqual(['ala', head, `x${tail}`, 'koń']);
+      closeOutliner();
+    }
+  });
+
+  it('keeps the caret in its place when a Tab makes it one', async () => {
+    const { shell } = await start('TODO kup mleko');
+    putCaret('kup');
+    press('Tab');
+    type(' żółte');
+    await shell.settle();
+    expect(shown()).toBe('kup żółte| mleko');
+    await leave(shell);
+    expect(await shell.note()).toEqual(['ala', '  kup żółte mleko', 'koń']);
+  });
+
+  it('is joined without it, with what is typed meanwhile', async () => {
+    const { shell } = await start('TODO kup');
+    press('Home');
+    press('Backspace');
+    type(', ');
+    await shell.settle();
+    expect(shown()).toBe('ala, |kup');
+    await leave(shell);
+    expect(await shell.note()).toEqual(['ala, kup', 'koń']);
+  });
+});
+
+describe('keys that wait when an encrypted note locks', () => {
+  it.each([
+    ['the block is open', () => {}],
+    ['another block is', () => void openBlock(1)],
+  ])('are told, and nothing more is sent, when %s', async (_name, then) => {
+    for (const locked of ['updateBlock', 'splitBlock']) {
+      const { shell } = await openOutliner(['ala', 'inny']);
+      shell.locks = ({ type: kind }) => kind === locked;
+      openBlock(0);
+      type('!');
+      press('Enter');
+      type('żółw');
+      then();
+      await shell.settle();
+      expect(shell.commands.at(-1)?.type).toBe(locked);
+      expect(toasts()).toEqual([expect.stringContaining('żółw')]);
+      closeOutliner();
+    }
+  });
+});
+
+describe('a key that means what the step on its way makes', () => {
+  it('goes up from the block as it is moved', async () => {
+    const { shell } = await openOutliner(['ala', 'ma', 'kota']);
+    openBlock(0);
+    press('ArrowDown', { altKey: true });
+    press('ArrowUp');
+    type('!');
+    await shell.settle();
+    expect(shown()).toBe('ma!|');
+    await leave(shell);
+    expect(await shell.note()).toEqual(['ma!', 'ala', 'kota']);
+  });
+
+  it('goes to the end past the date a task gets', async () => {
+    const { shell } = await openOutliner(['kup']);
+    shell.readsMarks = true;
+    openBlock(0);
+    press('Enter', { ctrlKey: true });
+    press('End');
+    type('!');
+    await shell.settle();
+    expect(shown()).toBe('kup ✅ 2026-12-24!|');
+  });
+
+  it('goes before the text, not before a mark just typed', async () => {
+    const { shell } = await openOutliner(['ala', 'kup']);
+    shell.readsMarks = true;
+    openBlock(1, 0);
+    type('TODO ');
+    press('Tab');
+    press('Home');
+    type('ż');
+    press('End');
+    type('!');
+    await shell.settle();
+    expect(shown()).toBe('żkup!|');
+    await leave(shell);
+    expect(await shell.note()).toEqual(['ala', '  żkup!']);
+  });
+
+  it('goes back to the block just added from the row for the next one', async () => {
+    for (const back of ['Backspace', 'ArrowUp']) {
+      const { shell } = await openOutliner(['ala']);
+      fireEvent.click(document.querySelector('[data-testid="outliner-append-trigger"]')!);
+      type('druga');
+      press('Enter');
+      press(back);
+      type('!');
+      await shell.settle();
+      expect(shown()).toBe('druga!|');
+      await leave(shell);
+      expect(await shell.note()).toEqual(['ala', 'druga!']);
+      closeOutliner();
+    }
+  });
+});
+
+describe('typing while the box of a task is ticked', () => {
+  it.each(['stays', 'is left'])('goes on before its date, when the block %s', async (then) => {
+    const { shell } = await openOutliner(['kup', 'koń']);
+    shell.readsMarks = true;
+    openBlock(0);
+    type('!');
+    press('Enter', { ctrlKey: true });
+    type(' żur');
+    if (then === 'is left') openBlock(1);
+    await shell.settle();
+    if (then === 'stays') expect(shown()).toBe('kup! żur| ✅ 2026-12-24');
+    await leave(shell);
+    expect(await shell.note()).toEqual(['kup! żur ✅ 2026-12-24', 'koń']);
+    expect(toasts()).toEqual([]);
+  });
+});
+
+describe('a mark just typed on a task that is ticked at once', () => {
+  it('takes no text with it', async () => {
+    const { shell } = await openOutliner(['m']);
+    shell.readsMarks = true;
+    openBlock(0);
+    press('Backspace');
+    type('[ ] kup żur');
+    press('Enter', { ctrlKey: true });
+    press('Backspace');
+    type('k');
+    await shell.settle();
+    expect(shown()).toBe('kup żuk| ✅ 2026-12-24');
+  });
+});
+
+describe('typing in the row for a new block', () => {
+  /** What the row does a frame after an answer. */
+  const frames = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 60)));
+
+  it('goes on where the caret is when the block before it gets its answer', async () => {
+    const { shell } = await openOutliner(['ala']);
+    fireEvent.click(document.querySelector('[data-testid="outliner-append-trigger"]')!);
+    type('druga');
+    press('ArrowLeft');
+    await frames();
+    expect(shown()).toBe('drug|a');
+    press('Enter');
+    type('trzecia');
+    press('ArrowLeft');
+    await shell.settle();
+    await frames();
+    expect(shown()).toBe('trzeci|a');
+    type('!');
+    await leave(shell);
+    expect(await shell.note()).toEqual(['ala', 'druga', 'trzeci!a']);
+  });
+});
+
 describe('an undo and a redo', () => {
   it('keep what is typed until they are answered', async () => {
     const { shell } = await openOutliner(['ala']);

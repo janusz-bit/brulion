@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: MIT
+//
+// What is typed while the shell carries out a Backspace that joins two blocks, a Tab or an Enter is
+// in the note once and in its place. In a note this long the answer takes longer than the next
+// letters (30 ms apart, as fast typing is), and they used to go into the block that the join takes
+// away. And a task typed with its mark is cut where the caret is, and an empty one keeps its mark.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { after, afterEach, test } from 'node:test';
+import { until, useApp } from './lib/app.mjs';
+
+const session = useApp({ after, afterEach }, { setup: true });
+
+const LONG = Array.from({ length: 1500 }, (_, i) => `- blok ${i + 1} — żółta gęś i łoś`);
+
+/** Opens a note of `lines` with its first block open, the caret at its end. */
+async function openNote(app, name, lines, first) {
+  await app.writeNote(`${name}.md`, `${lines.join('\n')}\n`);
+  await until(async () => {
+    await app.control.call('open', { ref: name }).catch(() => {});
+    return (await app.state()).pageTitle === name;
+  }, `${name} is open`);
+  await app.openBlock({ text: first, exact: true });
+  await app.key('End');
+}
+
+/** Waits until the file holds `lines`, and names the first line that differs when it never does. */
+async function fileBecomes(app, name, lines, what) {
+  const read = async () => (await app.read(`${name}.md`)).trimEnd().split('\n');
+  try {
+    await until(async () => (await read()).join('\n') === lines.join('\n'), what);
+  } catch {
+    const found = await read();
+    const at = found.findIndex((line, i) => line !== lines[i]);
+    assert.deepEqual(found.slice(Math.max(0, at - 1), at + 4), lines.slice(Math.max(0, at - 1), at + 4), what);
+    assert.equal(found.length, lines.length, what);
+  }
+}
+
+const caretIn = (app, text) =>
+  until(async () => (await app.state()).focusedItem?.text === text, `the caret is in ${JSON.stringify(text)}`);
+
+test('letters typed right after a Backspace that joins two blocks are between their texts', async () => {
+  const app = await session.app();
+  await openNote(app, 'Długa', ['- pierwszy', ...LONG], 'pierwszy');
+  await app.key('Return');
+  await app.type('kot');
+  await caretIn(app, 'kot');
+  await app.key('Home, Backspace, q, u, ź, w');
+  await caretIn(app, 'pierwszyquźwkot');
+  // The caret goes on from there.
+  await app.key('x');
+  await caretIn(app, 'pierwszyquźwxkot');
+  await app.key('Escape');
+  await fileBecomes(app, 'Długa', ['- pierwszyquźwxkot', ...LONG], 'every letter is in the joined block');
+  assert.deepEqual((await app.state()).lastToasts, []);
+  await app.assertNoJsErrors();
+});
+
+test('keys pressed one after another, without waiting, do what they do slowly', async () => {
+  const app = await session.app();
+  await openNote(app, 'Szybka', ['- pierwszy', ...LONG], 'pierwszy');
+  // A new block one level down, another one, and that one taken back.
+  await app.key('Return, Tab, d, r, u, g, i, Return, t, Backspace, Backspace, Space, ż');
+  await caretIn(app, 'drugi ż');
+  // Typed on during a Tab, and during the join that follows it.
+  await app.key('Shift+Tab, ó, Home, Backspace, Comma, Space');
+  await caretIn(app, 'pierwszy, drugi żó');
+  await app.key('Escape');
+  await fileBecomes(app, 'Szybka', ['- pierwszy, drugi żó', ...LONG], 'the keys did their work in order');
+  assert.deepEqual((await app.state()).lastToasts, []);
+  await app.assertNoJsErrors();
+});
+
+test('a task just typed is cut by Enter where the caret is', async () => {
+  const app = await session.app();
+  await openNote(app, 'Zadania cięte', ['- lista', '- koniec'], 'lista');
+  for (const mark of ['TODO', '[ ]']) {
+    await app.key('Return');
+    await app.type(`${mark} kup żółte mleko`);
+    await caretIn(app, `${mark} kup żółte mleko`);
+    // Six letters back: before "mleko".
+    await app.key('Left', 6);
+    await app.key('Return');
+    await caretIn(app, 'mleko');
+    await app.key('End');
+  }
+  await app.key('Escape');
+  await fileBecomes(
+    app,
+    'Zadania cięte',
+    [
+      '- lista',
+      '- TODO kup żółte',
+      '- TODO mleko',
+      '- [ ] kup żółte',
+      '- [ ] mleko',
+      '- koniec',
+    ],
+    'each task is cut before "mleko"',
+  );
+  await app.assertNoJsErrors();
+});
+
+test('an empty task whose line ends with its mark stays a task', async () => {
+  const app = await session.app();
+  await openNote(app, 'Puste zadanie', ['- lista', '- [ ]', '- koniec'], 'lista');
+  await app.key('Down');
+  // (An empty field is named by its placeholder.)
+  await until(async () => {
+    const { tag, text } = (await app.state()).focusedItem ?? {};
+    return tag === 'textarea' && text !== 'lista';
+  }, 'the caret is in the empty task');
+  await app.type('kup mleko');
+  await caretIn(app, 'kup mleko');
+  await app.key('Escape');
+  await fileBecomes(app, 'Puste zadanie', ['- lista', '- [ ] kup mleko', '- koniec'], 'the task has its text');
+  await app.assertNoJsErrors();
+});
+
+test('a text whose first save is refused lands in its own block once it can be written', async () => {
+  const app = await session.app();
+  await openNote(app, 'Bez zapisu', ['- pierwszy', '- drugi', '- trzeci'], 'drugi');
+  // (A folder in the place of the file: a read-only file is no obstacle for root.)
+  const vault = await app.vault();
+  const file = path.join(vault, 'Bez zapisu.md');
+  const aside = path.join(path.dirname(vault), 'odłożone.md');
+  await app.type(' żółw');
+  fs.renameSync(file, aside);
+  fs.mkdirSync(file);
+  await app.key('Tab, Space, i');
+  await until(async () => (await app.state()).lastToasts.length > 0, 'the refusal is said');
+  fs.rmdirSync(file);
+  fs.renameSync(aside, file);
+  await caretIn(app, 'drugi żółw i');
+  await app.type(' ryś');
+  await app.key('Escape');
+  await fileBecomes(
+    app,
+    'Bez zapisu',
+    ['- pierwszy', '- drugi żółw i ryś', '- trzeci'],
+    'the whole text is in its block',
+  );
+  assert.equal(
+    (await app.state()).lastToasts.some(({ text }) => text.includes('zmienił się')),
+    false,
+    'nothing says that the block was changed in the file',
+  );
+});

@@ -217,6 +217,7 @@ describe('a composition while the block is being split', () => {
     const stepKeys: BlockItemProps['stepKeys'] = {
       isHolding: () => holding,
       isMoving: () => holding,
+      waitsFor: () => holding,
       holdKey: vi.fn(() => true),
       holdOp: vi.fn(),
       setComposing: vi.fn(),

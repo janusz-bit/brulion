@@ -137,6 +137,9 @@ describe('a text the note reads another way than it was typed', () => {
     ['- kup\n  drugi wi|ersz\n  ostatni', 'kup\ndrugi wi|ersz\nostatni'],
     ['- kup\n |  drugi', 'kup\n|drugi'],
     ['zwykły| tekst', 'zwykły| tekst'],
+    ['kup| mleko', 'kup| mleko ✅ 2026-12-24'],
+    ['kup ✅ 2026-12-24 ml|eko', 'kup ml|eko'],
+    ['kup ✅ 20|26-12-24 mleko', 'kup |mleko'],
     // (Read as something else altogether: counted from the end.)
     ['a\nb\nżół|w', 'żół|w'],
   ])('%j keeps its place in it', (typed, reads) => {

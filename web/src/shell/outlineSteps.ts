@@ -40,10 +40,12 @@ export type StepKind =
   | 'undo'
   | 'redo'
   | 'up'
-  | 'down';
+  | 'down'
+  /** Nothing of its own: a key in the "add a block" row that means the block still on its way. */
+  | 'wait';
 
 /** The key that asks for a step: one that has to wait is pressed again. */
-const KEY_OF: Record<StepKind, KeyboardEventInit> = {
+const KEY_OF: Record<Exclude<StepKind, 'wait'>, KeyboardEventInit> = {
   split: { key: 'Enter' },
   join: { key: 'Backspace' },
   indent: { key: 'Tab' },
@@ -71,6 +73,9 @@ const TYPED_ON: ReadonlySet<StepKind> = new Set<StepKind>([
   'toggleTask',
   'toggleFold',
 ]);
+
+/** Those of them that change the text themselves or take it to another block. */
+const TAKES_TEXT: ReadonlySet<StepKind> = new Set<StepKind>(['join', 'toggleTask']);
 
 /** The caret in a block's text. */
 export interface Spot extends TextSpot {
@@ -129,12 +134,16 @@ export interface StepHost {
   sayNotSaved: (err: unknown, text: string) => void;
 }
 
+type TextFieldLike = Pick<HTMLTextAreaElement, 'value' | 'selectionStart' | 'selectionEnd'>;
+
 /** What `BlockItem` asks. */
 export interface BlockStepKeys {
   /** The keys wait: the field takes none, and shows the text the step began with. */
   isHolding: (blockId: string) => boolean;
-  /** A step is on its way that may take the block away. */
+  /** A step is on its way that may take the block away, or change its text. */
   isMoving: (blockId: string) => boolean;
+  /** Whether a key pressed in `field` means what the step on its way makes of the text or its place. */
+  waitsFor: (blockId: string, key: SplitKeyLike, field: TextFieldLike) => boolean;
   /** Keeps a key that waits. `false`: it is no key of the editor's (`isCommand`: one of Vim's). */
   holdKey: (blockId: string, event: SplitKeyLike, isCommand?: boolean) => boolean;
   /** Keeps a change of the text that came without a key (a paste, an input method). */
@@ -150,6 +159,8 @@ interface StepRun extends StepContext {
   host: StepHost;
   blockId: string;
   field: HTMLTextAreaElement | null;
+  /** The text the step began with, which it saves. */
+  sent: string;
   /** The steps and the text left to do once the block was left. */
   ending: Promise<void>;
   /** What the field held when the keys began to wait, or when it was left. */
@@ -174,6 +185,27 @@ function stepOf({ key }: HeldKey, spot: Spot): StepKind | null {
   return null;
 }
 
+/**
+ * How long the start of `text` is that may be a list item's or a task's mark, just typed. The note
+ * takes it away from the text, so nothing typed before its end has a place there.
+ */
+function markLength(text: string): number {
+  const [mark] =
+    /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(?:(?:\[[^\]]\]|[A-Z]{3,9})(?=[ \t]|$)[ \t]*)?/.exec(text)!;
+  return mark.trim() === '' ? 0 : mark.length;
+}
+
+/** The key as it waits; none when it is no key of the editor's. */
+function heldKey(event: SplitKeyLike, isCommand = false): HeldKey[] {
+  const typed = classifySplitKey(event);
+  const op = typed && typed.type !== 'split' ? typed : undefined;
+  const { key, ctrlKey, metaKey, altKey, shiftKey } = event;
+  const isShortcut = (ctrlKey || metaKey) && EDITOR_SHORTCUTS.has(key.toLowerCase());
+  if (!typed && !isShortcut && !isCommand && !EDITOR_KEYS.has(key)) return [];
+  const modifierAltGraph = event.getModifierState?.('AltGraph') ?? false;
+  return [{ key: { key, ctrlKey, metaKey, altKey, shiftKey, modifierAltGraph }, op }];
+}
+
 const typedText = (keys: HeldKey[]) =>
   keys.map(({ op }) => (op?.type === 'insert' ? op.text : '')).join('');
 
@@ -194,15 +226,17 @@ export class OutlineSteps implements BlockStepKeys {
 
   /**
    * Takes a step from `spot`. `null`: another one is on its way, the key waits for it. Otherwise
-   * whether the text is in the note, once that is known; a failure is told here.
+   * whether the text is in the note, once that is known; a failure is told here. `key`: of a step
+   * that only waits (`wait`), the key that does its work after it.
    */
   begin(
     kind: StepKind,
     spot: Spot,
     field: HTMLTextAreaElement | null,
+    key?: SplitKeyLike,
   ): Promise<boolean> | null {
     if (this.run?.blockId === spot.blockId) {
-      this.hold(this.run, { key: KEY_OF[kind], ...OP_OF[kind] });
+      if (kind !== 'wait') this.hold(this.run, { key: KEY_OF[kind], ...OP_OF[kind] });
       return null;
     }
     this.leaveAny();
@@ -211,8 +245,9 @@ export class OutlineSteps implements BlockStepKeys {
       host: this.host(),
       blockId: spot.blockId,
       field,
+      sent: spot.text,
       frozen: null,
-      keys: this.waiting,
+      keys: [...(key ? heldKey(key) : []), ...this.waiting],
       answered: null,
       isComposing: false,
       after: null,
@@ -233,7 +268,8 @@ export class OutlineSteps implements BlockStepKeys {
     };
     this.waiting = [];
     this.run = run;
-    if (!TYPED_ON.has(kind) || run.keys.length > 0) run.holdTyping();
+    const isInMark = spot.start < markLength(spot.text);
+    if (!TYPED_ON.has(kind) || run.keys.length > 0 || isInMark) run.holdTyping();
     const saved = this.carryOut(run);
     run.done = saved;
     return saved;
@@ -256,7 +292,32 @@ export class OutlineSteps implements BlockStepKeys {
   }
 
   isMoving(blockId: string): boolean {
-    return this.run?.blockId === blockId && (this.run.frozen !== null || this.run.kind === 'join');
+    return this.run?.blockId === blockId && (this.run.frozen !== null || TAKES_TEXT.has(this.run.kind));
+  }
+
+  waitsFor(blockId: string, { key, shiftKey }: SplitKeyLike, field: TextFieldLike): boolean {
+    const { run } = this;
+    if (run?.blockId !== blockId) return false;
+    // The blocks above and below may be others then.
+    if (run.frozen || key === 'Escape' || key === 'ArrowUp' || key === 'ArrowDown') return true;
+    if (shiftKey) return false;
+    const { value, selectionStart: start, selectionEnd: end } = field;
+    const isAt = (place: number) => start === place && end === place;
+    const mark = markLength(value);
+    if (mark > 0 && (key === 'Home' || key === 'ArrowLeft' || key === 'Backspace')) {
+      return key === 'Home' || start <= mark;
+    }
+    if (run.kind === 'join') {
+      // Out of this text, into the one above.
+      if (key === 'Home') return !value.slice(0, start).includes('\n');
+      return key === 'ArrowLeft' && isAt(0);
+    }
+    if (run.kind === 'toggleTask') {
+      // Past the end, where a date may come.
+      if (key === 'End') return !value.slice(end).includes('\n');
+      return (key === 'ArrowRight' || key === 'Delete') && isAt(value.length);
+    }
+    return false;
   }
 
   private hold(run: StepRun, key: HeldKey) {
@@ -267,15 +328,9 @@ export class OutlineSteps implements BlockStepKeys {
   holdKey(blockId: string, event: SplitKeyLike, isCommand = false): boolean {
     const { run } = this;
     if (run?.blockId !== blockId) return false;
-    const typed = classifySplitKey(event);
-    const op = typed && typed.type !== 'split' ? typed : undefined;
-    const isShortcut =
-      (event.ctrlKey || event.metaKey) && EDITOR_SHORTCUTS.has(event.key.toLowerCase());
-    if (!typed && !isShortcut && !isCommand && !EDITOR_KEYS.has(event.key)) return false;
-    const { key, ctrlKey, metaKey, altKey, shiftKey } = event;
-    const modifierAltGraph = event.getModifierState?.('AltGraph') ?? false;
-    this.hold(run, { key: { key, ctrlKey, metaKey, altKey, shiftKey, modifierAltGraph }, op });
-    return true;
+    const held = heldKey(event, isCommand);
+    for (const key of held) this.hold(run, key);
+    return held.length > 0;
   }
 
   holdOp(blockId: string, op: TextOp) {
@@ -312,7 +367,7 @@ export class OutlineSteps implements BlockStepKeys {
     if (!run) return;
     this.run = null;
     // (The block of any other step stays, and what is typed into it is saved as after any blur.)
-    if (!run.frozen && run.kind !== 'join') return;
+    if (!run.frozen && !TAKES_TEXT.has(run.kind)) return;
     run.holdTyping();
     this.left.add(run);
     if (run.after) this.land(run, run.after);
@@ -349,14 +404,24 @@ export class OutlineSteps implements BlockStepKeys {
     run.hasLanded = true;
     if (isHere) this.run = null;
     else if (!this.left.has(run)) return;
+    if (after === 'gone') {
+      // Nothing more is sent into a note that is closing. (What a field shows it hands over itself.)
+      this.left.delete(run);
+      const { text } = run.now();
+      this.sayLocked(run, `${isHere || text === run.sent ? '' : text}${typedText(run.keys)}`);
+      return;
+    }
     if (isHere && this.goOn(run, after)) return;
     this.left.add(run);
     run.ending = this.endAway(run, after).finally(() => this.left.delete(run));
   }
 
+  private sayLocked(run: StepRun, unsaved: string) {
+    if (unsaved) run.host.sayNotSaved(new Error('the note is locked'), unsaved);
+  }
+
   /** The caret goes on from there, with the keys that waited. `false`: there is no field for them. */
-  private goOn(run: StepRun, after: AfterStep): boolean {
-    if (after === 'gone') return false;
+  private goOn(run: StepRun, after: Exclude<AfterStep, 'gone'>): boolean {
     const { host } = run;
     const field = () => host.focusedField()?.getAttribute('data-block-input');
     if (after === 'stays') {
@@ -404,7 +469,7 @@ export class OutlineSteps implements BlockStepKeys {
   }
 
   /** The rest of a run whose block nobody edits any more: its steps, and the text it leaves. */
-  private async endAway(run: StepRun, after: AfterStep): Promise<void> {
+  private async endAway(run: StepRun, after: Exclude<AfterStep, 'gone'>): Promise<void> {
     const { host } = run;
     let spot = typeof after === 'object' ? after : run.now();
     const step = (land: StepContext['land']): StepContext => ({
@@ -415,11 +480,9 @@ export class OutlineSteps implements BlockStepKeys {
       land,
     });
     for (const [at, key] of run.keys.entries()) {
-      if (after === 'gone' || after === 'row') {
+      if (after === 'row') {
         const text = typedText(run.keys.slice(at));
-        if (text && after === 'row') host.addRow(text);
-        // (Nothing more is sent into a note that is closing.)
-        else if (text) host.sayNotSaved(new Error('the note is locked'), text);
+        if (text) host.addRow(text);
         return;
       }
       const kind = stepOf(key, spot);
@@ -427,7 +490,7 @@ export class OutlineSteps implements BlockStepKeys {
         if (key.op) spot = { ...spot, ...applyTextOp(spot, key.op) };
         continue;
       }
-      let landed: AfterStep = 'stays';
+      let landed = 'stays' as AfterStep;
       const next = step((where) => {
         landed = where;
       });
@@ -438,10 +501,14 @@ export class OutlineSteps implements BlockStepKeys {
       } catch (err) {
         host.report(err);
       }
+      if (landed === 'gone') {
+        this.sayLocked(run, typedText(run.keys.slice(at + 1)));
+        return;
+      }
       after = landed;
       if (typeof after === 'object') spot = after;
     }
-    if (after === 'gone' || after === 'row' || spot.text === spot.base) return;
+    if (after === 'row' || spot.text === spot.base) return;
     await host.save(step(() => {}), spot).catch((err: unknown) => host.sayNotSaved(err, spot.text));
   }
 }

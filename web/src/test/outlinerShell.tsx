@@ -34,6 +34,13 @@ export class OutlinerShell {
   holds: (command: EditorCommand) => boolean = () => true;
   /** Whether a command is refused, the note left as it is. */
   refuses: (command: EditorCommand) => boolean = () => false;
+  /** An encrypted note whose time is over: a command is carried out, its answer has no text. */
+  locks: (command: EditorCommand) => boolean = () => false;
+  /**
+   * As the shell does and the mock does not: a task's mark typed before a block's text is the
+   * block's own, which reads without it, and a task that is ticked gets its date.
+   */
+  readsMarks = false;
 
   transport(): RpcTransport {
     return {
@@ -45,7 +52,7 @@ export class OutlinerShell {
         const outcome = (
           this.refuses(command)
             ? Promise.reject(new Error('dysk pełny'))
-            : this.base.call(method, params as never)
+            : this.carryOut(params as { pageId: string; command: EditorCommand })
         ).then(
           (value) => ({ value }),
           (error: unknown) => ({ error }),
@@ -55,9 +62,25 @@ export class OutlinerShell {
         }
         const done = await outcome;
         if ('error' in done) throw done.error;
-        return done.value;
+        const answer = done.value;
+        return this.locks(command) ? { ...answer, blocks: [], source: '', locked: true } : answer;
       }) as RpcTransport['call'],
     };
+  }
+
+  private async carryOut({ pageId, command }: { pageId: string; command: EditorCommand }) {
+    const read = (text: string) => text.replace(/^(?:TODO|\[ \]) /, '');
+    if (this.readsMarks && command.type === 'updateBlock') {
+      const { text, baseText } = command;
+      command = { ...command, text: read(text), baseText: baseText && read(baseText) };
+    }
+    if (this.readsMarks && command.type === 'toggleBlockTask') {
+      const { blockId } = command;
+      const { blocks } = await this.base.call('editor.command', { pageId, command });
+      const text = `${blocks.find((b) => b.id === blockId)?.text} ✅ 2026-12-24`;
+      command = { type: 'updateBlock', blockId, text };
+    }
+    return this.base.call('editor.command', { pageId, command });
   }
 
   /** Lets the answer at `at` through (the oldest one). */

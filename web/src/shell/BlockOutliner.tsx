@@ -106,7 +106,9 @@ import {
 import {
   asNoteReads,
   classifySplitKey,
+  extractSplitChangeOps,
   placeInReading,
+  splitKeyOf,
   type SplitBufferOp,
 } from './splitKeystrokeBuffer';
 import { SpellPopover } from './SpellPopover';
@@ -1701,7 +1703,8 @@ export function BlockOutliner({
       setAppendActive(true);
       requestAnimationFrame(() => {
         const el = appendTextareaRef.current;
-        if (el && focusIfAllowed(el)) {
+        // (Its caret stays where it is once the row has the keyboard: it may be typed into.)
+        if (el && document.activeElement !== el && focusIfAllowed(el)) {
           const len = el.value.length;
           el.setSelectionRange(len, len);
           setAppendCaret(len);
@@ -1764,6 +1767,11 @@ export function BlockOutliner({
   const performStep = async (kind: StepKind, step: StepContext): Promise<boolean> => {
     const begun = step.now();
     const { blockId, text } = begun;
+    if (kind === 'wait') {
+      while (answeredRef.current.has(pageId)) await answeredRef.current.get(pageId);
+      step.land(step.isAway() ? 'row' : 'stays');
+      return true;
+    }
     // (The last answer to this run comes before the window shows it.)
     const blocksNow = () => step.answered ?? shownRef.current.blocks;
     const blocksBefore = blocksNow();
@@ -1773,9 +1781,15 @@ export function BlockOutliner({
     const page = shownRef.current.pageId;
     const onPage = wasRenamed(pageId, page) ? page : pageId;
 
-    /** Where the caret is when the block stays, which reads `reads` now. */
-    const inBlock = (reads: string): AfterStep =>
-      reads === text ? 'stays' : { blockId, ...asNoteReads(text, step.now(), reads), base: reads };
+    /**
+     * Where the caret is when the block stays: it read `reads` once its text was saved, and `after`
+     * once the step was taken (a task that is done gets its date).
+     */
+    const inBlock = (reads: string, after = reads): AfterStep => {
+      if (reads === text && after === reads) return 'stays';
+      const saved = asNoteReads(text, step.now(), reads);
+      return { blockId, ...asNoteReads(reads, saved, after), base: after };
+    };
     /** Saves the text the step began with: what the block reads, `null` when the step ends here. */
     const save = async (): Promise<string | null> => {
       const saving = saveText(blockId, block.text, text, 'step', false, begun.base);
@@ -1806,7 +1820,7 @@ export function BlockOutliner({
     const inPlace = async (command: EditorCommand) => {
       const reads = await save();
       if (reads === null) return true;
-      await send(command, () => inBlock(reads));
+      await send(command, (after) => inBlock(reads, after.find((b) => b.id === blockId)?.text));
       return true;
     };
     const spotIn = ({ id }: EditorBlock, at?: number): NextSpot => {
@@ -1814,10 +1828,12 @@ export function BlockOutliner({
       const start = at ?? base.length;
       return { blockId: id, text: base, start, end: start, base };
     };
-    const visible = getVisibleBlocks(blocksBefore, zoomBlockId).filter(
-      (entry) => entry.block.id !== rowBlockId,
-    );
-    const visibleRow = visible.findIndex((entry) => entry.block.id === blockId);
+    /** The block seen above or below this one. */
+    const seenBeside = (blocks: EditorBlock[], by: -1 | 1) => {
+      const visible = getVisibleBlocks(blocks, zoomBlockId).filter((e) => e.block.id !== rowBlockId);
+      const at = visible.findIndex((e) => e.block.id === blockId);
+      return at < 0 ? undefined : visible[at + by]?.block;
+    };
 
     switch (kind) {
       case 'indent':
@@ -1866,8 +1882,8 @@ export function BlockOutliner({
         // The block right above in the file may be hidden under a collapsed sibling: text is never
         // merged into a block nobody sees. An empty block then just goes away; a block with text
         // stays as it is, and the caret moves to the end of the block seen above it.
-        const seenAbove = visible[visibleRow - 1]?.block;
-        if (visibleRow >= 0 && seenAbove?.id !== above.id) {
+        const seenAbove = seenBeside(blocksBefore, -1);
+        if (seenAbove?.id !== above.id) {
           if (!seenAbove) return false;
           step.holdTyping();
           if (text === '' && !block.hasChildren) {
@@ -1925,9 +1941,14 @@ export function BlockOutliner({
 
       case 'up':
       case 'down': {
-        const target = visible[visibleRow + (kind === 'up' ? -1 : 1)]?.block;
-        if (visibleRow < 0) return false;
+        const by = kind === 'up' ? -1 : 1;
+        let target = seenBeside(blocksBefore, by);
         if ((await save()) === null) return true;
+        if (!target && kind === 'down') {
+          // (A block added below may be on its way to the note.)
+          await answeredRef.current.get(onPage);
+          target = seenBeside(shownRef.current.blocks, by);
+        }
         if (target) step.land(spotIn(target));
         else if (kind === 'down') step.land('row');
         return true;
@@ -3746,6 +3767,28 @@ export function BlockOutliner({
     if (event.nativeEvent.isComposing) return;
     const mod = event.ctrlKey || event.metaKey;
 
+    // The row's last block is on its way to the note, and these keys mean it: they wait for it, and
+    // the keys after them do.
+    const { value, selectionStart, selectionEnd } = event.currentTarget;
+    const isAboutTheLast =
+      event.key === 'Tab' ||
+      event.key === 'ArrowUp' ||
+      (event.key === 'Backspace' && value === '');
+    const isHeld = steps.isHolding(APPEND_BLOCK_INPUT);
+    if (isHeld || (isAboutTheLast && answeredRef.current.has(pageId))) {
+      const key = splitKeyOf(event);
+      if (!isHeld) {
+        const spot = { text: value, start: selectionStart, end: selectionEnd, base: value };
+        const row = { blockId: APPEND_BLOCK_INPUT, ...spot };
+        void steps.begin('wait', row, event.currentTarget, key);
+      }
+      if (!isHeld || steps.holdKey(APPEND_BLOCK_INPUT, key)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      return;
+    }
+
     // Ctrl/Cmd+Shift+V: plain text (`BlockItem` does the same).
     if (isPlainPasteKey(event)) {
       appendPlainPasteArm.arm();
@@ -3915,10 +3958,8 @@ export function BlockOutliner({
         setAppendSlashSubPicker(null);
         addRowText(
           commitAppendDraft(text, indent, isTask).then(() => {
-            requestAnimationFrame(() => {
-              const el = appendTextareaRef.current;
-              if (el && focusIfAllowed(el)) el.setSelectionRange(0, 0);
-            });
+            // (The caret of the row, empty now, is where the next letters are typed meanwhile.)
+            requestAnimationFrame(() => focusIfAllowed(appendTextareaRef.current));
           }),
           text,
         );
@@ -4001,6 +4042,8 @@ export function BlockOutliner({
       return;
     }
     if (heldBlockRef.current === APPEND_BLOCK_INPUT) return;
+    // (The keys that waited there are a block of their own.)
+    steps.leave(APPEND_BLOCK_INPUT);
     if (skipAppendBlurCommitRef.current) {
       skipAppendBlurCommitRef.current = false;
       return;
@@ -5133,6 +5176,13 @@ export function BlockOutliner({
                       readOnly={appendPasting}
                       aria-busy={appendPasting || undefined}
                       onChange={(e) => {
+                        const isComposing = (e.nativeEvent as InputEvent).isComposing;
+                        if (steps.isHolding(APPEND_BLOCK_INPUT) && !isComposing) {
+                          for (const op of extractSplitChangeOps(appendDraft, e.target.value)) {
+                            steps.holdOp(APPEND_BLOCK_INPUT, op);
+                          }
+                          return;
+                        }
                         appendPendingSelectionRef.current = null;
                         setAppendDraft(e.target.value);
                         setAppendCaret(e.target.selectionStart ?? e.target.value.length);

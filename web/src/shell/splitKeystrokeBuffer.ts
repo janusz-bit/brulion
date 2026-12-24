@@ -16,6 +16,24 @@ export interface SplitKeyLike {
   getModifierState?: (key: 'AltGraph') => boolean;
 }
 
+/** What of a React key event tells the key. */
+export const splitKeyOf = (event: {
+  key: string;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+  nativeEvent: Pick<KeyboardEvent, 'isComposing' | 'getModifierState'>;
+}): SplitKeyLike => ({
+  key: event.key,
+  ctrlKey: event.ctrlKey,
+  metaKey: event.metaKey,
+  altKey: event.altKey,
+  shiftKey: event.shiftKey,
+  isComposing: event.nativeEvent.isComposing,
+  getModifierState: (name) => event.nativeEvent.getModifierState(name),
+});
+
 export type SplitBufferOp =
   | { type: 'insert'; text: string }
   | { type: 'backspace'; word?: boolean }
@@ -228,10 +246,22 @@ export function applyTextOp({ text, start, end }: TextSpot, op: TextOp): TextSpo
   }
 }
 
+/** The place in `line` that is `at` in `typed`: what a line lost it lost at its start, or in one place. */
+function placeInLine(typed: string, at: number, line: string): number {
+  if (typed.endsWith(line)) return Math.max(0, at - (typed.length - line.length));
+  const shorter = Math.min(typed.length, line.length);
+  let same = 0;
+  while (same < shorter && typed[same] === line[same]) same += 1;
+  if (at <= same) return at;
+  let tail = 0;
+  while (tail < shorter - same && typed.at(-1 - tail) === line.at(-1 - tail)) tail += 1;
+  return at >= typed.length - tail ? line.length - (typed.length - at) : same;
+}
+
 /**
  * The place in `reads` that is `at` in `typed`, the text as it was typed. The note reads some texts
- * another way: "TODO kup mleko" is a task that reads "kup mleko", and "- a" typed as a list item
- * reads "a", its next lines without the blanks before them. What a line lost, it lost at its start.
+ * another way: "TODO kup mleko" is a task that reads "kup mleko", "- a" typed as a list item reads
+ * "a", its next lines without the blanks before them, and a task that is ticked gets its date.
  */
 export function placeInReading(typed: string, at: number, reads: string): number {
   if (typed === reads) return Math.max(0, Math.min(at, reads.length));
@@ -242,8 +272,7 @@ export function placeInReading(typed: string, at: number, reads: string): number
   }
   const before = typed.slice(0, at).split('\n');
   const row = before.length - 1;
-  const lost = Math.max(0, typedLines[row]!.lastIndexOf(readLines[row]!));
-  const column = Math.max(0, Math.min(readLines[row]!.length, before[row]!.length - lost));
+  const column = placeInLine(typedLines[row]!, before[row]!.length, readLines[row]!);
   return readLines.slice(0, row).reduce((sum, line) => sum + line.length + 1, column);
 }
 

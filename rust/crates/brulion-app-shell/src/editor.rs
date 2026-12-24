@@ -358,6 +358,12 @@ impl PageEditorSession {
                     let stripped = self.doc.at(idx).body[m.content_start..].to_string();
                     self.doc.set_body(idx, &stripped);
                 }
+                // (An empty task whose line ends with its marker gets the blank before the text.)
+                let (marker, shown) = split_task_marker(&self.doc.at(idx - 1).body);
+                if shown.is_empty() && is_glued(marker, &self.doc.at(idx).body) {
+                    let above = format!("{marker} ");
+                    self.doc.set_body(idx - 1, &above);
+                }
                 self.doc.merge_with_previous(idx);
                 let changed = self.record_delta(&before);
                 Ok(self.finish_outcome(changed))
@@ -1094,8 +1100,10 @@ impl PageEditorSession {
         let kept_as = (holder != uid).then(|| format!("blk-{holder}"));
         // (The editor shows the block's own text after a paste.)
         self.typed.remove(&uid);
-        let from = utf16_to_byte_offset(text, range.0);
-        let to = utf16_to_byte_offset(text, range.1.max(range.0));
+        // (The range is counted in the text as it was typed, and applies to what the block reads.)
+        let reads = split_task_marker(&self.doc.at(idx).body).1;
+        let place = |at: usize| place_in_reading(text, utf16_to_byte_offset(text, at), reads);
+        let (from, to) = (place(range.0), place(range.1.max(range.0)));
         let (row, caret) = self.paste_into(idx, from, to, markdown, literal);
         let focus = EditorFocus {
             block_id: format!("blk-{}", self.doc.at(row).uid),
@@ -1140,15 +1148,19 @@ impl PageEditorSession {
             (Some(last), Some(row)) => Some((row, last.over.clone())),
             _ if is_as_shown => Some((idx, source.clone())),
             _ if base == Some(entry.body.as_str()) => Some((idx, entry.prefix.clone())),
-            _ if base == Some(source.as_str()) => Some((idx, String::new())),
-            _ if [shown, &entry.body, &source].contains(&text) => return Ok(idx),
+            _ if base.is_some_and(|base| is_written_as(base, &source)) => {
+                Some((idx, String::new()))
+            }
+            _ if text == shown || text == entry.body || is_written_as(text, &source) => {
+                return Ok(idx);
+            }
             _ => None,
         };
         if let Some((row, over)) = place {
             // A text without a task marker keeps the block's.
             let body = if match_task_marker(text, 0).is_none() {
                 let was = self.doc.entry_as(idx, &over);
-                format!("{}{text}", split_task_marker(&was.body).0)
+                after_marker(split_task_marker(&was.body).0, text)
             } else {
                 text.to_owned()
             };
@@ -1368,7 +1380,7 @@ impl PageEditorSession {
                 && (paste_doc.is_empty() || is_plain_text(paste_doc.at(0)) || whole));
         if !markdown.contains('\n') || !text_block || one_text_block {
             let pasted = format!("{}{markdown}{}", &shown[..from], &shown[to..]);
-            self.doc.set_body(idx, &format!("{marker}{pasted}"));
+            self.doc.set_body(idx, &after_marker(&marker, &pasted));
             let row = self.doc.index_of_uid(entry.uid).unwrap_or(idx);
             let now_shown = split_task_marker(&self.doc.at(row).body).1;
             // The caret after the paste; at the end when the block's text took another shape (a
@@ -1398,9 +1410,9 @@ impl PageEditorSession {
             // A list pasted at the start of a paragraph: the paragraph becomes its first item.
             paste_doc.block_source(0).to_owned()
         } else if !marker.is_empty() && prefix.is_empty() {
-            format!("{marker}{}", without_task_marker(first))
+            after_marker(&marker, &without_task_marker(first))
         } else {
-            format!("{marker}{prefix}{}", first.body)
+            after_marker(&marker, &format!("{prefix}{}", first.body))
         };
         self.doc.set_body(idx, &first_text);
         let current = self.doc.index_of_uid(entry.uid).unwrap_or(idx);
@@ -1566,6 +1578,64 @@ fn strip_completion_tokens(text: &str) -> String {
 fn split_task_marker(body: &str) -> (&str, &str) {
     let at = match_task_marker(body, 0).map_or(0, |m| m.content_start);
     body.split_at(at)
+}
+
+/// Whether `text` written right behind a task's `marker` would take it along ("- [ ]kup"): an empty
+/// task may have no blank there ("- [ ]", as another editor trims it).
+fn is_glued(marker: &str, text: &str) -> bool {
+    let is_blank = |c: char| c == ' ' || c == '\t' || c == '\n';
+    !marker.is_empty() && !marker.ends_with(is_blank) && text.starts_with(|c: char| !is_blank(c))
+}
+
+/// `text` after a task's `marker` (none: empty).
+fn after_marker(marker: &str, text: &str) -> String {
+    let blank = if is_glued(marker, text) { " " } else { "" };
+    format!("{marker}{blank}{text}")
+}
+
+/// Whether `source` is what the note makes of `text` typed as a list item: with its own line breaks,
+/// and with the number the item has in its list.
+fn is_written_as(text: &str, source: &str) -> bool {
+    let unnumbered = |line: &str| {
+        let item = line.trim_start_matches([' ', '\t']);
+        let rest = item.trim_start_matches(|c: char| c.is_ascii_digit());
+        let is_number = rest.len() < item.len() && rest.starts_with(['.', ')']);
+        let blanks = &line[..line.len() - item.len()];
+        if is_number {
+            format!("{blanks}1{rest}")
+        } else {
+            line.to_owned()
+        }
+    };
+    let as_typed = |text: &str| {
+        let text = text.replace("\r\n", "\n");
+        let (first, more) = text.split_once('\n').unwrap_or((&text, ""));
+        (unnumbered(first), more.to_owned())
+    };
+    as_typed(text) == as_typed(source)
+}
+
+/// The place (bytes) in `reads`, the text a block shows, that is `at` in `typed`, the text as it was
+/// typed: "TODO kup mleko" reads "kup mleko", and the lines after the first of "- a" lose the blanks
+/// before them. What a line lost, it lost at its start. The window counts the same way before a split
+/// (`placeInReading`, `web/src/shell/splitKeystrokeBuffer.ts`).
+fn place_in_reading(typed: &str, at: usize, reads: &str) -> usize {
+    let at = snap_to_character(typed, at.min(typed.len()));
+    let (typed_lines, read_lines) = (typed.split('\n'), reads.split('\n'));
+    if typed_lines.clone().count() != read_lines.clone().count() {
+        return snap_to_character(reads, reads.len().saturating_sub(typed.len() - at));
+    }
+    let (mut typed_start, mut read_start) = (0, 0);
+    for (typed_line, read_line) in typed_lines.zip(read_lines) {
+        if at <= typed_start + typed_line.len() {
+            let lost = typed_line.rfind(read_line).unwrap_or(0);
+            let column = (at - typed_start).saturating_sub(lost).min(read_line.len());
+            return read_start + snap_to_character(read_line, column);
+        }
+        typed_start += typed_line.len() + 1;
+        read_start += read_line.len() + 1;
+    }
+    reads.len()
 }
 
 /// The length of a block's shown text in UTF-16 code units.
@@ -2452,6 +2522,198 @@ mod tests {
             assert_eq!(outcome.source, "- TODO żółw i ryba\n");
             assert_eq!(outcome.draft_kept_as, None);
         }
+    }
+
+    /// Enter and a paste cut a text where the caret is in it, not that many letters after its marker.
+    #[test]
+    fn a_text_just_typed_with_a_marker_is_cut_where_the_caret_is() {
+        let today = Date::new(2026, 12, 24).expect("valid date");
+        for (note, mode, marker, line, next) in [
+            ("- drugi\n", NoteMode::Outline, "", "- ", "- "),
+            (
+                "- drugi\n",
+                NoteMode::Outline,
+                "TODO ",
+                "- TODO ",
+                "- TODO ",
+            ),
+            ("- drugi\n", NoteMode::Outline, "[ ] ", "- [ ] ", "- [ ] "),
+            ("drugi\n", NoteMode::Document, "- [ ] ", "- [ ] ", "- [ ] "),
+            ("drugi\n", NoteMode::Document, "- ", "- ", "- "),
+        ] {
+            let typed = format!("{marker}kup żółte 🍎 mleko");
+            for at in 0..=typed.encode_utf16().count() {
+                let mut session = PageEditorSession::from_source(note);
+                let id = id_of(&session, "drugi");
+                let (head, tail) = typed.split_at(utf16_to_byte_offset(&typed, at));
+                // (In the marker it is before the text; in the middle of a pair, before it.)
+                let head = head.get(marker.len()..).unwrap_or("");
+                let tail = if head.is_empty() {
+                    &typed[marker.len()..]
+                } else {
+                    tail
+                };
+
+                let pasted = session
+                    .paste_markdown(&id, Some("drugi"), &typed, (at, at), "X", true)
+                    .unwrap();
+                assert_eq!(
+                    pasted.source,
+                    format!("{line}{head}X{tail}\n"),
+                    "{typed:?} at {at}"
+                );
+                let focus = pasted.focus.expect("the caret after the paste");
+                assert_eq!(focus.offset, head.encode_utf16().count() + 1);
+
+                // The window saves the text first, and counts in what the block reads then.
+                let mut session = PageEditorSession::from_source(note);
+                let id = id_of(&session, "drugi");
+                run(&mut session, mode, &[update(&id, &typed, "drugi")]);
+                let reads = &typed[marker.len()..];
+                let place = place_in_reading(&typed, utf16_to_byte_offset(&typed, at), reads);
+                let split = EditorCommand::SplitBlock {
+                    block_id: id,
+                    offset: byte_to_utf16_offset(reads, place),
+                };
+                let outcome = session.apply_command(&split, mode, today).unwrap();
+                let tail = if next.trim() == "-" {
+                    tail
+                } else {
+                    tail.trim_start()
+                };
+                if head.is_empty() {
+                    assert_eq!(outcome.source, format!("{next}\n{line}{reads}\n"));
+                } else {
+                    assert_eq!(
+                        outcome.source,
+                        format!("{line}{head}\n{next}{tail}\n"),
+                        "{typed:?} at {at}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_paste_into_the_second_line_of_an_item_typed_into_a_paragraph_is_there() {
+        let mut session = PageEditorSession::from_source("akapit\r\n");
+        let id = id_of(&session, "akapit");
+        let typed = "- kup\n  drugi wiersz";
+        let at = "- kup\n  drugi".encode_utf16().count();
+        let outcome = session
+            .paste_markdown(&id, Some("akapit"), typed, (at, at), " żółty", true)
+            .unwrap();
+        assert_eq!(outcome.source, "- kup\r\n  drugi żółty wiersz\r\n");
+    }
+
+    /// "- [ ]" with nothing after it, as an editor that trims lines leaves it, or "TODO" and Esc.
+    #[test]
+    fn an_empty_task_without_a_blank_stays_a_task() {
+        for marker in ["[ ]", "[x]", "[/]", "TODO", "DOING", "DONE", "LATER", "NOW"] {
+            for eol in ["\n", "\r\n"] {
+                let note = format!("- {marker}{eol}- ryba{eol}");
+                let open = || {
+                    let session = PageEditorSession::from_source(&note);
+                    let id = id_of(&session, "");
+                    (session, id)
+                };
+                let (mut session, id) = open();
+                let outcome = run(&mut session, NoteMode::Outline, &[update(&id, "żółw", "")]);
+                let task = format!("- {marker} żółw{eol}- ryba{eol}");
+                assert_eq!(outcome.source, task);
+                // Emptied again and typed into anew.
+                let again = [update(&id, "", "żółw"), update(&id, "żółw", "")];
+                assert_eq!(run(&mut session, NoteMode::Outline, &again).source, task);
+
+                for (markdown, expected) in [
+                    ("żółw", task.clone()),
+                    (
+                        "- żółw\n- gęś",
+                        format!("- {marker} żółw{eol}- gęś{eol}- ryba{eol}"),
+                    ),
+                ] {
+                    let (mut session, id) = open();
+                    let outcome = session
+                        .paste_markdown(&id, Some(""), "", (0, 0), markdown, true)
+                        .unwrap();
+                    assert_eq!(outcome.source, expected);
+                }
+
+                // The next block joined to it.
+                let (mut session, _) = open();
+                let join = EditorCommand::MergeWithPrevious {
+                    block_id: id_of(&session, "ryba"),
+                };
+                let outcome = run(
+                    &mut session,
+                    NoteMode::Outline,
+                    &[join, EditorCommand::Undo],
+                );
+                assert_eq!(outcome.source, note, "one step of the undo");
+                let outcome = run(&mut session, NoteMode::Outline, &[EditorCommand::Redo]);
+                assert_eq!(outcome.source, format!("- {marker} ryba{eol}"));
+            }
+        }
+    }
+
+    /// The editor stayed open while the shell forgot what it had saved (the note opened anew).
+    #[test]
+    fn a_list_item_typed_into_a_paragraph_and_saved_again_after_that_is_there_once() {
+        for (note, typed, saved) in [
+            (
+                "akapit\r\n",
+                "- [ ] kup\n  mleko",
+                "- [ ] kup\r\n  mleko\r\n",
+            ),
+            ("akapit\n", "- [ ] kup\n  mleko", "- [ ] kup\n  mleko\n"),
+            ("akapit\r\n", "[ ] kup\n mleko", "[ ] kup\r\n mleko\r\n"),
+            (
+                "1. jeden\n2. dwa\n\nakapit\n",
+                "7. kup",
+                "1. jeden\n2. dwa\n\n3. kup\n",
+            ),
+            (
+                "1. jeden\r\n2. dwa\r\n\r\nakapit\r\n",
+                "1. kup\n   mleko",
+                "1. jeden\r\n2. dwa\r\n\r\n3. kup\r\n   mleko\r\n",
+            ),
+        ] {
+            for base in [typed, "akapit", "coś innego"] {
+                let mut session = PageEditorSession::from_source(note);
+                let id = id_of(&session, "akapit");
+                let first = run(
+                    &mut session,
+                    NoteMode::Document,
+                    &[update(&id, typed, "akapit")],
+                );
+                assert_eq!(first.source, saved);
+                session.typed.clear();
+                let again = run(
+                    &mut session,
+                    NoteMode::Document,
+                    &[update(&id, typed, base)],
+                );
+                assert_eq!(again.source, saved, "{typed:?} again, from {base:?}");
+                assert_eq!(again.draft_kept_as, None);
+                // Typed on.
+                let longer = update(&id, &format!("{typed} i chleb"), typed);
+                let outcome = run(&mut session, NoteMode::Document, &[longer]);
+                let eol = if note.contains('\r') { "\r\n" } else { "\n" };
+                let expected = format!("{} i chleb{eol}", saved.strip_suffix(eol).unwrap());
+                assert_eq!(outcome.source, expected);
+                assert_eq!(outcome.draft_kept_as, None);
+            }
+        }
+        // Another item is another text, and nothing is written over it.
+        let mut session = PageEditorSession::from_source("3. gęś\n");
+        let id = id_of(&session, "gęś");
+        let outcome = run(
+            &mut session,
+            NoteMode::Document,
+            &[update(&id, "1. żółw", "1. żółw")],
+        );
+        assert!(outcome.source.starts_with("3. gęś\n"), "{}", outcome.source);
+        assert!(outcome.draft_kept_as.is_some());
     }
 
     #[test]

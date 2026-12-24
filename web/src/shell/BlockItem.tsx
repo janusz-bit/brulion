@@ -101,7 +101,7 @@ import {
 import { SlashMenu } from './SlashMenu';
 import { findMatchesInText, type FindMatchOptions } from './sourceHighlight';
 import type { BlockStepKeys, Spot } from './outlineSteps';
-import { extractSplitChangeOps } from './splitKeystrokeBuffer';
+import { extractSplitChangeOps, splitKeyOf } from './splitKeystrokeBuffer';
 import type { TaskMenuAnchor, TaskStateValue } from './TaskStatusMenu';
 import {
   mapKeyboardEventToVimKey,
@@ -125,17 +125,6 @@ function isInsideInlineCodeOrMath(text: string, pos: number): boolean {
   if (dollars % 2 === 1) return true;
   return false;
 }
-
-/** What of a key event is kept while the key waits. */
-const keyOf = ({ key, ctrlKey, metaKey, altKey, shiftKey, nativeEvent }: KeyboardEvent) => ({
-  key,
-  ctrlKey,
-  metaKey,
-  altKey,
-  shiftKey,
-  isComposing: nativeEvent.isComposing,
-  getModifierState: (name: 'AltGraph') => nativeEvent.getModifierState(name),
-});
 
 export interface WikiLinkAtCaret {
   /** Target passed to `onOpenLink` (`Page`, `Page#Heading`, `Page^block`; alias stripped). */
@@ -1771,7 +1760,8 @@ export function BlockItem({
    * inline Markdown replaces the span here (as an input rule's answer does, IME compositions
    * respected); Markdown with blocks goes to the outliner's `pasteMarkdown`. Any other answer
    * leaves the plain text, and a failure says so. Not into a code or HTML block (its text is
-   * source), while a step is on its way that may take the block away, during an IME composition or in Vim's normal mode: the
+   * source), while a step is on its way that may take the block away, during an IME composition or in
+   * Vim's normal mode: the
    * browser's own paste goes on there.
    */
   const pasteRichText = (event: ClipboardEvent<HTMLTextAreaElement>) => {
@@ -1899,7 +1889,8 @@ export function BlockItem({
    * A paste of plain text only (`readPlainBlockPaste`: a list, several lines, a line that starts
    * a block) goes through the same block rules as converted HTML, so that a Markdown list lands
    * as list items and not as "- - a" inside one. Not into a code, HTML or table block (their
-   * text is source), while a step is on its way that may take the block away, during an IME composition or in Vim's normal
+   * text is source), while a step is on its way that may take the block away, during an IME
+   * composition or in Vim's normal
    * mode: the browser's own paste goes on there. When the editor cannot place it, the text goes
    * in as the browser would have put it. Returns whether the paste was taken.
    */
@@ -1994,17 +1985,6 @@ export function BlockItem({
     }, 0);
   };
 
-  /**
-   * Of the keys pressed in a block that is being joined to the one above, those that mean the
-   * joined text: they go out of this one. Any other goes on in the field.
-   */
-  const isAboutTheJoin = ({ key, currentTarget, shiftKey }: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (key === 'Escape' || (vimModeEnabled && vimMode !== 'insert')) return true;
-    const { selectionStart: start, selectionEnd: end, value } = currentTarget;
-    if (key === 'Home') return !shiftKey && !value.slice(0, start).includes('\n');
-    return key === 'ArrowLeft' && !shiftKey && start === 0 && end === 0;
-  };
-
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     // A block paste is on its way: no key acts on the text the answer is about to replace.
     if (pastingRef.current) {
@@ -2052,9 +2032,13 @@ export function BlockItem({
     // A step is on its way and the keys wait for it (`outlineSteps.ts`). IME and dead keys go on to
     // the browser: what they compose is taken from the field's change. A key that is not the
     // editor's (a shortcut of the app) goes on too.
-    if (stepKeys?.isHolding(block.id) || (stepKeys?.isMoving(block.id) && isAboutTheJoin(event))) {
+    const isVimCommand = vimModeEnabled && vimMode !== 'insert';
+    if (
+      stepKeys?.waitsFor(block.id, event, event.currentTarget) ||
+      (isVimCommand && stepKeys?.isMoving(block.id))
+    ) {
       const isVimKey = vimModeEnabled && mapKeyboardEventToVimKey(event, vimMode) !== null;
-      if (!composingRef.current && stepKeys.holdKey(block.id, keyOf(event), isVimKey)) {
+      if (!composingRef.current && stepKeys.holdKey(block.id, splitKeyOf(event), isVimKey)) {
         event.preventDefault();
         event.stopPropagation();
       }

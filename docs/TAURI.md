@@ -424,7 +424,7 @@ the journal for today and to the day's page for any other day.
 
 ### What is typed is never dropped
 
-A block's text is saved when the caret leaves it (`editor.command` `updateBlock`). Four things used
+A block's text is saved when the caret leaves it (`editor.command` `updateBlock`). Five things used
 to take typed text away without a word, and no longer do:
 
 * **The editor going away without a blur.** A shortcut to another view (Ctrl+, Ctrl+J, Ctrl+W,
@@ -448,10 +448,30 @@ to take typed text away without a word, and no longer do:
   the typing (it has left the page, and no command of the outliner was running): what was typed is
   added as a new block after the nearest block before it that is still there, with a toast, and
   the typing goes on in it.
+* **A key pressed while a step is on its way.** Enter, Backspace at the start of a block, Tab, an
+  undo are carried out by the shell, and in a long note its answer takes longer than the next
+  letters. Each key does what it would have done had the person waited (`OutlineSteps`,
+  `web/src/shell/outlineSteps.ts`). After a step that leaves the caret in its text (a join, a Tab, a
+  task's box) typing goes on in the field, at once on the screen, and a join takes that text along
+  to the block above, with the caret where it was in it. After any other step, and after a second
+  one pressed during the first, the keys wait in their order and are pressed again in the field the
+  caret is in then. When the block is left meanwhile (another block, another view, the lock), the
+  rest is carried out and saved without taking the keyboard back; a step that is refused is said,
+  and the keys after it go into the block as it is.
 * **Android making the window anew** (the navigation mode, a new system palette) with the caret still
   in the block: the plugin has the old page send it (docs/ANDROID.md "A window made anew").
 * **Android ending an app left with Home**, or for another app, with the caret still in the field
   ("Left with Home" below).
+
+The commands of a page go to the shell one at a time, each once the one before is answered
+(`runStoreEditorCommand` in `BlockOutliner`). So a block's next text is made from what the last save
+left: the text when it landed, what that was made from when it was refused. It is never compared
+with a text the note did not have, which would put it into a new block.
+
+A place in a text (`splitBlock`'s `offset`, the caret) is counted in what the block reads, without a
+task's mark and the blanks a list item's lines lose. The window saves the text first and carries the
+place over (`placeInReading`); `pasteMarkdown` brings the text with it, as it was typed, and the shell
+does the same (`place_in_reading`, `editor.rs`).
 
 The other open fields of a page (`useTypedField`, `web/src/shell/typedField.ts`) keep what is typed
 together with what they showed when the typing began, and as long as nothing is typed there is no
@@ -1477,6 +1497,9 @@ Each file starts the app with a new profile and notebook and stops it at its end
   the process that draws it has ended; an app asked to quit twice in a row asks too, and stays when the
   text gets saved meanwhile; a locked app asked to quit stays with such a text and asks after the PIN
   (those with a note's own window or the lock on Linux, X11 keys).
+- `typing-during-steps.test.mjs` — letters and keys 30 ms apart after Enter, Tab and a Backspace that
+  joins two blocks, in a note of 1500 blocks; a task cut right after it was typed, an empty task
+  whose line ends with its mark, and a text typed on after a save that was refused.
 - `typing-is-saved.test.mjs` — what is typed reaches the file when the view is closed with the
   caret still in the block: by a shortcut (Ctrl+,), from outside (the remote control's
   `navigate`, as a tray action does), and for the "Dodaj blok…" row.
