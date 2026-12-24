@@ -74,28 +74,37 @@ export function holdQuitFor(): () => void {
 }
 
 /**
- * For the time a thread is being started: once it is there, it takes what stands in the start field
- * of its project by then, and in that of all projects where no filter was on. Answers how to stop
- * waiting for it.
+ * For a thread that is about to be made for `project`. Once it is there it takes what stands in the
+ * start field of that project, and in that of all projects where no filter is on now. Each start
+ * waits for a thread of its own: it is on the screen, of that project, before the call knows its id
+ * (the typing goes on there), and `onThread` says which it was where that did not show it. `stop`
+ * ends the wait.
  */
-export function takeStartFieldAlong(vaultPath: string): () => void {
+export function takeStartFieldAlong(vaultPath: string, project: string) {
   const { agentThreads, activeProjectFilter } = useAppStore.getState();
   const known = new Set(agentThreads.map((th) => th.id));
-  const stop = useAppStore.subscribe((state) => {
-    const { activeThreadId } = state;
-    if (state.vaultPath !== vaultPath || !activeThreadId || known.has(activeThreadId)) return;
-    const thread = state.agentThreads.find((th) => th.id === activeThreadId);
-    if (!thread) return;
+  const starts = activeProjectFilter === null ? [project, ''] : [project];
+  let isTaken = false;
+  const threadOf = (threadId: string) =>
+    useAppStore.getState().agentThreads.find((th) => th.id === threadId);
+  const onThread = (threadId: string) => {
+    const thread = threadOf(threadId);
+    if (isTaken || useAppStore.getState().vaultPath !== vaultPath || !thread) return;
+    isTaken = true;
     stop();
-    for (const project of [thread.project, ...(activeProjectFilter === null ? [''] : [])]) {
+    for (const start of starts) {
       movePromptDraft(
-        { of: 'start', vaultPath, project },
-        { of: 'thread', vaultPath, threadId: thread.id },
+        { of: 'start', vaultPath, project: start },
+        { of: 'thread', vaultPath, threadId },
         thread.title,
       );
     }
+  };
+  const stop = useAppStore.subscribe(({ activeThreadId }) => {
+    if (!activeThreadId || known.has(activeThreadId)) return;
+    if (threadOf(activeThreadId)?.project === project) onThread(activeThreadId);
   });
-  return stop;
+  return { onThread, stop };
 }
 
 /**
@@ -125,17 +134,18 @@ export function useNewTaskDraft() {
   const vaultPath = useAppStore((s) => s.vaultPath);
   const isLocked = useAppStore((s) => s.lockStatus.locked);
   const draft = useSyncExternalStore(watchFieldDrafts, () => getNewTaskDraft(vaultPath));
-  const isShown = useRef(true);
+  /** The notebook whose field this view shows, while it shows one. */
+  const shownVaultRef = useRef<string | null>(null);
   const forgetIfEmpty = useCallback(() => {
     if (getNewTaskDraft(vaultPath).text === '') forgetNewTaskDraft(vaultPath);
   }, [vaultPath]);
   useEffect(() => {
-    isShown.current = true;
+    shownVaultRef.current = vaultPath;
     return () => {
-      isShown.current = false;
+      shownVaultRef.current = null;
       forgetIfEmpty();
     };
-  }, [forgetIfEmpty]);
+  }, [vaultPath, forgetIfEmpty]);
   const setText = useCallback(
     (next: string | ((now: string) => string)) =>
       updateNewTaskDraft(vaultPath, (now) => ({
@@ -159,8 +169,8 @@ export function useNewTaskDraft() {
         text: textAfterSend(now.text, sent),
         reminder: null,
       }));
-      // (The view that was left while it was added has said goodbye already.)
-      if (!isShown.current) forgetIfEmpty();
+      // (A field left while it was added, with its view or its notebook, has said goodbye already.)
+      if (shownVaultRef.current !== vaultPath) forgetIfEmpty();
     },
     [vaultPath, forgetIfEmpty],
   );

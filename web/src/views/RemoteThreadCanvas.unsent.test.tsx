@@ -4,7 +4,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadLanguage } from '@/i18n';
 import type { RemoteHostStateDto } from '@/rpc';
+import { draftSavesOnTheirWay } from '@/shell/draftFlush';
 import { unsavedDrafts } from '@/shell/sessionDrafts';
+import { useUnsavedSources } from '@/shell/sourceSaves';
 import { leaveWindow, useAppStore } from '@/store/appStore';
 import { RemoteNewThreadComposer, RemoteThreadCanvas } from './RemoteThreadCanvas';
 
@@ -34,6 +36,9 @@ interface Pending {
   reject: (err: unknown) => void;
 }
 
+/** What a test holds, answered at its end: one left hanging would hold up every later quit. */
+const unanswered: Array<() => void> = [];
+
 /** Reads of a thread answer at once; what changes something waits for the test. */
 function installTauri() {
   const pending: Pending[] = [];
@@ -56,7 +61,10 @@ function installTauri() {
         pageLoaded: true,
       });
     }
-    return new Promise((resolve, reject) => pending.push({ cmd, args, resolve, reject }));
+    return new Promise((resolve, reject) => {
+      pending.push({ cmd, args, resolve, reject });
+      unanswered.push(() => reject(new Error('koniec testu')));
+    });
   });
   window.__TAURI_INTERNALS__ = {
     invoke,
@@ -90,6 +98,13 @@ function canvas(path: string) {
   );
 }
 
+/** A quit that was asked for is still waiting for an answer: it has neither left nor asked. */
+async function expectStillWaiting(left: boolean | undefined) {
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(left).toBeUndefined();
+  expect(useUnsavedSources.getState().asked).toBeNull();
+}
+
 const composer = () => screen.getByTestId<HTMLTextAreaElement>('remote-composer-input');
 const type = (value: string) => fireEvent.change(composer(), { target: { value } });
 const pictures = () => screen.queryByTestId('remote-composer-pictures');
@@ -100,8 +115,11 @@ beforeEach(async () => {
   useAppStore.setState({ language: 'en' });
 });
 
-afterEach(() => {
+afterEach(async () => {
+  // (One answered already takes no other answer.)
+  await act(async () => unanswered.splice(0).forEach((answer) => answer()));
   cleanup();
+  await waitFor(() => expect(draftSavesOnTheirWay()).toEqual([]));
   delete window.__TAURI_INTERNALS__;
   vi.restoreAllMocks();
 });
@@ -205,6 +223,7 @@ describe('a quit while another computer is taking a message', () => {
     const send = await next('acp_remote_thread_send');
     let left: boolean | undefined;
     act(() => void leaveWindow().then((leave) => (left = leave)));
+    await expectStillWaiting(left);
     await act(async () => send.resolve({ ok: true, path: THREAD_A }));
     await waitFor(() => expect(left).toBe(true));
   });
@@ -224,6 +243,7 @@ describe('a quit while another computer is taking a message', () => {
     const start = await next('acp_remote_thread_start');
     let left: boolean | undefined;
     act(() => void leaveWindow().then((leave) => (left = leave)));
+    await expectStillWaiting(left);
     await act(async () => start.resolve({ ok: true, path: THREAD_A }));
     await waitFor(() => expect(left).toBe(true));
   });

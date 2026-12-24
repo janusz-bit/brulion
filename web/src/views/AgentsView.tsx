@@ -92,6 +92,8 @@ import {
   queueOutgoing,
   startOutgoingLine,
   takeOutgoing,
+  updatePromptDraft,
+  withdrawOutgoing,
   type PromptPlace,
 } from '@/shell/sessionDrafts';
 import {
@@ -1884,9 +1886,12 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     const finalNotesAccess = finalMode === 'notes' ? true : effectiveNotesAccess;
     const finalEnvMode: 'local' | 'worktree' | 'scratch' | 'notes' =
       finalMode === 'notes' ? 'notes' : resolvedEnvMode;
-    const deliver = async (delivery: 'send' | 'queue' | 'steer', onTaken: () => void) => {
+    const deliver = async (
+      delivery: 'send' | 'queue' | 'steer',
+      onThread: (threadId: string) => void,
+    ) => {
       await sendAgentMessage({
-        onTaken,
+        onThread,
         threadId: activeThread?.id,
         message: submittedText,
         project: finalProject,
@@ -1922,53 +1927,66 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     if (messagesAhead) {
       queueOutgoing(messagesAhead, {
         text: submittedText,
-        deliver: (onTaken) =>
-          deliver(effectiveDelivery === 'steer' ? 'steer' : 'queue', onTaken),
+        deliver: (onThread) =>
+          deliver(effectiveDelivery === 'steer' ? 'steer' : 'queue', onThread),
       });
       return;
     }
     const line = startOutgoingLine(composerPlace, activeThread?.title ?? '', {
       text: submittedText,
-      deliver: (onTaken) => deliver(effectiveDelivery, onTaken),
+      deliver: (onThread) => deliver(effectiveDelivery, onThread),
     });
     const notebook = useAppStore.getState().vaultPath;
     const threadId = activeThread?.id;
-    const stopTakingAlong = threadId ? null : takeStartFieldAlong(notebook);
+    const startField = threadId ? null : takeStartFieldAlong(notebook, finalProject);
     // A quit waits until the agent has the message, and asks about it if that takes longer.
     const settle = holdQuitFor();
-    const onTaken = () => {
+    const onThread = (id: string) => {
+      startField?.onThread(id);
       takeOutgoing(line);
       if (line.messages.length === 1) settle();
     };
     // Those that did not go come back into the composer, before what was typed since; not into
     // that of a thread deleted meanwhile.
     const putBack = async () => {
+      // (Out of the line before anything is waited for: what is sent meanwhile is not among them.)
+      const back = withdrawOutgoing(line).map((message) => message.text);
       if (threadId && (await isThreadGone(notebook, threadId))) return;
       if (line.isDropped) return;
-      const texts = line.messages.map((message) => message.text);
-      setDraft((cur) => [...texts, cur].filter((text) => text.trim()).join('\n\n'));
+      updatePromptDraft(composerPlace, (now) => ({
+        text: [...back, now.text].filter((text) => text.trim()).join('\n\n'),
+        // (The thread may have been renamed since the message was written.)
+        name: line.name,
+      }));
     };
     try {
-      for (let next = line.messages[0]; next; next = line.messages[0]) {
-        await next.deliver(onTaken);
-        passOutgoing(line);
-        const { activeAiStream: answering, vaultPath } = useAppStore.getState();
-        // (The built-in AI has no line: it takes the next message once it is done.)
-        const builtInAiAnswers = answering?.threadId === (threadId ?? '') && !answering.acpSessionId;
-        if (line.messages.length > 0 && (builtInAiAnswers || vaultPath !== notebook)) {
+      // (Nothing more goes to a thread that was deleted: it would be made anew.)
+      for (
+        let next = line.messages[0];
+        next && !line.isDropped;
+        next = line.messages[0]
+      ) {
+        try {
+          await next.deliver(onThread);
+          passOutgoing(line);
+          const { activeAiStream: answering, vaultPath } = useAppStore.getState();
+          // (The built-in AI has no line: it takes the next message once it is done.)
+          const builtInAiAnswers =
+            answering?.threadId === (threadId ?? '') && !answering.acpSessionId;
+          if (line.messages.length > 0 && (builtInAiAnswers || vaultPath !== notebook)) {
+            await putBack();
+          }
+        } catch (err) {
           await putBack();
-          break;
+          pushToast({
+            id: `agents-send-err-${Date.now()}`,
+            message: err instanceof Error ? err.message : String(err),
+            tone: 'danger',
+          });
         }
       }
-    } catch (err) {
-      await putBack();
-      pushToast({
-        id: `agents-send-err-${Date.now()}`,
-        message: err instanceof Error ? err.message : String(err),
-        tone: 'danger',
-      });
     } finally {
-      stopTakingAlong?.();
+      startField?.stop();
       endOutgoingLine(line);
       settle();
     }
@@ -1981,11 +1999,11 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
 
   /** A new thread with nothing said in it, which takes what stands in the start field. */
   const startThread = async (params: Parameters<typeof sendAgentMessage>[0]) => {
-    const stopTakingAlong = takeStartFieldAlong(vaultPath);
+    const startField = takeStartFieldAlong(vaultPath, params.project ?? '');
     try {
-      await sendAgentMessage(params);
+      await sendAgentMessage({ ...params, onThread: startField.onThread });
     } finally {
-      stopTakingAlong();
+      startField.stop();
     }
   };
 

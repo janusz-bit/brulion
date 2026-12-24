@@ -550,16 +550,19 @@ encrypted note would be in plain text. Whoever ends that memory asks first (`uns
   computer, the project it was opened for). Pictures attached to a message stay with it (one still
   being read when the thread is left is not attached), and "@" paths are part of the text. A new
   thread takes what stands in the start field of its project, and in that of all projects where no
-  filter is on, together with what was typed while it was being made. A thread deleted in this
+  filter is on, together with what was typed while it was being made; threads started at once each
+  wait for their own (`takeStartFieldAlong`). A thread deleted in this
   window takes its text along; one deleted elsewhere (another device, the command line) leaves what
   stood in its field in memory, where the question still names it. The question names a thread by its
   title and a device by its name.
 * **A message on its way** (sent, not answered) is not gone: what waits for the agent is kept
   beside the drafts (`OutgoingLine`), so a view opened again knows of it and starts no second thread,
   and a quit waits for the answer as for a save on its way (`holdQuitFor`) and names what takes
-  longer. A refused send puts the text back into its own field, never into that of a thread deleted
-  meanwhile. Once the agent has the message it is no draft, also while the answer is still coming
-  (`sendAgentMessage`'s `onTaken`).
+  longer. A refused send puts the text back into its own field, under the title the thread has by
+  then, never into that of a thread deleted meanwhile; what is sent after the refusal goes as any
+  message. Nothing more is sent to a thread once it is deleted here, or its notebook removed: it
+  would be made anew. Once the agent has the message it is no draft, also while the answer is still
+  coming (`sendAgentMessage`'s `onThread`).
 * **A new task** (the Tasks view's quick add field) keeps its text, with its day and reminder, until
   it is added; it is added once, however often Enter is pressed. With nothing typed, a day or a
   reminder chosen goes with the view.

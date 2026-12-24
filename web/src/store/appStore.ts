@@ -541,7 +541,8 @@ function workingThreadsCount(threads: readonly AgentThread[]): number {
   return threads.filter((th) => th.state === 'working').length;
 }
 
-async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<void> {
+/** Answers the thread of the turn; `null` where another notebook was opened meanwhile. */
+async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<string | null> {
   const {
     get,
     set,
@@ -586,7 +587,7 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<voi
   if (get().vaultPath !== notebook) {
     // (Another one was opened meanwhile: the shell keeps the thread of its own.)
     unsubAcp();
-    return;
+    return null;
   }
   const listAfterSend = listRead && listTicket.take() ? listRead : null;
   const baseThreads = listAfterSend ? listAfterSend.threads : get().agentThreads;
@@ -1020,6 +1021,7 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<voi
       });
     }, 1500);
   }
+  return targetThreadId;
 }
 
 export interface AiReportTarget {
@@ -1529,8 +1531,11 @@ export interface AppState {
     targetDeviceId?: string;
     deliveryMode?: 'send' | 'queue' | 'steer';
     sessionOptions?: Record<string, string>;
-    /** Called where the message is with the AI before the call answers: its reply is still coming. */
-    onTaken?: () => void;
+    /**
+     * Called once the thread that has the message, or was just made, is in the list: maybe long
+     * before the call answers, while the reply is still coming.
+     */
+    onThread?: (threadId: string) => void;
   }) => Promise<void>;
   acpSetupNotice: string | null;
   clearAcpSetupNotice: () => void;
@@ -7557,7 +7562,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
 
         if (acpRouted.routed && acpRouted.sessionId) {
-          await startAcpTurnStream({
+          const streamedThreadId = await startAcpTurnStream({
             get,
             set,
             acpRouted: { ...acpRouted, sessionId: acpRouted.sessionId },
@@ -7579,6 +7584,7 @@ export const useAppStore = create<AppState>((set, get) => ({
               onAcpEvent = handler;
             },
           });
+          if (streamedThreadId) params.onThread?.(streamedThreadId);
           return;
         }
 
@@ -7677,7 +7683,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           agentThreads: workingThreads,
           runningAgentsCount: workingThreads.filter((th) => th.state === 'working').length,
         });
-        params.onTaken?.();
+        params.onThread?.(targetThreadId);
 
         const activePageId = get().activePageId ?? get().activePage?.id ?? undefined;
         const streamId = `stream-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -8041,6 +8047,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           : [res.thread, ...state.agentThreads],
       }));
     }
+    params.onThread?.(res.thread.id);
   },
 
   setThreadNotesAccess: async (threadId, notesAccess) => {

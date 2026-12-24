@@ -11,7 +11,9 @@ import {
   type AgentThread,
   type RpcTransport,
 } from '@/rpc';
-import { unsavedDrafts } from '@/shell/sessionDrafts';
+import { draftSavesOnTheirWay } from '@/shell/draftFlush';
+import { forgetNotebookSessionDrafts, unsavedDrafts } from '@/shell/sessionDrafts';
+import { useUnsavedSources } from '@/shell/sourceSaves';
 import { UnsavedSourceQuestion } from '@/shell/UnsavedSourceQuestion';
 import { leaveWindow, useAppStore } from '@/store/appStore';
 import { AgentsView } from './AgentsView';
@@ -37,6 +39,9 @@ function makeThread(id: string, title: string): AgentThread {
   };
 }
 
+/** What a test holds back, answered at its end: one left hanging would hold up every later quit. */
+const unanswered: Array<() => void> = [];
+
 const GARDEN = makeThread('thread-ogrod', 'Ogród');
 const HOUSE = makeThread('thread-dom', 'Dom');
 
@@ -44,8 +49,10 @@ const HOUSE = makeThread('thread-dom', 'Dom');
 async function bootstrap(threads: AgentThread[]) {
   const base = createMockTransport({ language: 'en', platform: 'linux' });
   const list = [...threads];
-  const send: { next: null | (() => Promise<void>) } = { next: null };
+  /** `filedAs`: the project the shell files a new thread under, where not the one asked for. */
+  const send: { next: null | (() => Promise<void>); filedAs?: string } = { next: null };
   const calls: string[] = [];
+  const listing: { next: null | (() => Promise<void>) } = { next: null };
   const transport: RpcTransport = {
     ...base,
     call: (async (method: string, params: Record<string, unknown>) => {
@@ -57,6 +64,7 @@ async function bootstrap(threads: AgentThread[]) {
         return { thread: { ...list[at]! } };
       }
       if (method === 'agents.list') {
+        await listing.next?.();
         const res = (await raw(method, params)) as Record<string, unknown>;
         return { ...res, threads: list.map((th) => ({ ...th })) };
       }
@@ -70,7 +78,7 @@ async function bootstrap(threads: AgentThread[]) {
         const id = (params.threadId as string | undefined) ?? `thread-nowy-${list.length + 1}`;
         let thread = list.find((th) => th.id === id);
         if (!thread) {
-          const project = (params.project as string | undefined) ?? 'Notes';
+          const project = send.filedAs ?? (params.project as string | undefined) ?? 'Notes';
           thread = { ...makeThread(id, 'Nowy wątek'), project, messages: [] };
           list.unshift(thread);
         }
@@ -82,19 +90,20 @@ async function bootstrap(threads: AgentThread[]) {
   await state().bootstrap(new BrulionClient(transport));
   useAppStore.setState({ language: 'en', activeThreadId: threads[0]?.id ?? null });
   const sends = () => calls.filter((method) => method === 'agents.send').length;
-  return { send, sends, list };
+  return { send, sends, list, listing };
 }
 
 /** Every `agents.send` waits for the test. */
 function holdSends(send: { next: null | (() => Promise<void>) }) {
   const held: Array<{ accept: () => void; refuse: () => void }> = [];
   send.next = () =>
-    new Promise<void>((resolve, reject) =>
+    new Promise<void>((resolve, reject) => {
+      unanswered.push(resolve);
       held.push({
         accept: resolve,
         refuse: () => reject(new RpcCallError('Żółw odmawia', 'io_error')),
-      }),
-    );
+      });
+    });
   return held;
 }
 
@@ -142,10 +151,22 @@ beforeEach(async () => {
   await loadLanguage('en');
 });
 
-afterEach(() => {
+afterEach(async () => {
+  // (Answering one may send the next, which is held as well.)
+  while (unanswered.length > 0) {
+    await act(async () => unanswered.splice(0).forEach((answer) => answer()));
+  }
   cleanup();
+  await waitFor(() => expect(draftSavesOnTheirWay()).toEqual([]));
   state().dispose();
 });
+
+/** A quit that was asked for is still waiting for an answer: it has neither left nor asked. */
+async function expectStillWaiting(left: boolean | undefined) {
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(left).toBeUndefined();
+  expect(useUnsavedSources.getState().asked).toBeNull();
+}
 
 describe('a message being written to an agent', () => {
   it('stays with its own thread over a change of the thread and of the view', async () => {
@@ -379,6 +400,7 @@ describe('a message on its way to the agent', () => {
     await waitFor(() => expect(held).toHaveLength(1));
     let left: boolean | undefined;
     act(() => void leaveWindow().then((leave) => (left = leave)));
+    await expectStillWaiting(left);
     await act(async () => held[0]!.accept());
     await waitFor(() => expect(left).toBe(true));
   });
@@ -435,6 +457,138 @@ describe('a message on its way to the agent', () => {
     await act(async () => held[0]!.refuse());
     await act(async () => {});
     expect(unsavedDrafts()).toEqual([]);
+  });
+});
+
+describe('messages queued behind one on its way', () => {
+  async function queueTwo() {
+    const bootstrapped = await bootstrap([GARDEN, HOUSE]);
+    const held = holdSends(bootstrapped.send);
+    openView();
+    type(FIRST);
+    pressSend();
+    await waitFor(() => expect(held).toHaveLength(1));
+    type(SECOND);
+    pressSend();
+    return { ...bootstrapped, held };
+  }
+
+  it('are not sent to a thread deleted meanwhile', async () => {
+    const { held, sends } = await queueTwo();
+    await act(() => state().deleteAgentThread(GARDEN.id));
+    await act(async () => held[0]!.accept());
+    expect(sends()).toBe(1);
+    expect(unsavedDrafts()).toEqual([]);
+  });
+
+  it('are not sent once their notebook was removed', async () => {
+    const { held, sends } = await queueTwo();
+    act(() => forgetNotebookSessionDrafts(state().vaultPath));
+    await act(async () => held[0]!.accept());
+    expect(sends()).toBe(1);
+  });
+});
+
+describe('a message sent while the one before it fails', () => {
+  /**
+   * A send is refused while the list of threads is being read anew, as after a change of the
+   * notebook and back: whether its thread is still there is asked first, which takes a moment.
+   */
+  async function refuseWhileTheListIsRead() {
+    const bootstrapped = await bootstrap([GARDEN, HOUSE]);
+    const { send, listing } = bootstrapped;
+    const held = holdSends(send);
+    openView();
+    type(FIRST);
+    pressSend();
+    await waitFor(() => expect(held).toHaveLength(1));
+    const threads = state().agentThreads;
+    act(() => useAppStore.setState({ agentThreads: [] }));
+    let answer!: () => void;
+    listing.next = () =>
+      new Promise<void>((resolve) => {
+        answer = resolve;
+        unanswered.push(resolve);
+      });
+    await act(async () => held[0]!.refuse());
+    await waitFor(() => expect(answer).toBeDefined());
+    listing.next = null;
+    act(() => useAppStore.setState({ agentThreads: threads, activeThreadId: GARDEN.id }));
+    return { ...bootstrapped, held, answer: () => act(async () => answer()) };
+  }
+
+  it('is sent, and only the failed one comes back', async () => {
+    const { held, sends, answer } = await refuseWhileTheListIsRead();
+    type(SECOND);
+    pressSend();
+    await answer();
+    await waitFor(() => expect(sends()).toBe(2));
+    expect(field()).toHaveValue(FIRST);
+    await act(async () => held[1]!.accept());
+    expect(field()).toHaveValue(FIRST);
+  });
+
+  it('brings nothing back when the thread is deleted while the list is read', async () => {
+    const { answer } = await refuseWhileTheListIsRead();
+    await act(() => state().deleteAgentThread(GARDEN.id));
+    await answer();
+    expect(unsavedDrafts()).toEqual([]);
+  });
+});
+
+describe('threads being started at once', () => {
+  const newThread = () => fireEvent.click(screen.getByTestId('agents-new-note-thread-btn'));
+  const threadOf = (project: string) => state().agentThreads.find((th) => th.project === project)!;
+
+  it('each take the text of their own project', async () => {
+    const { send } = await bootstrap([]);
+    const held = holdSends(send);
+    openView();
+    filter('Alfa');
+    type(FIRST);
+    newThread();
+    filter('Beta');
+    type(SECOND);
+    newThread();
+    await waitFor(() => expect(held).toHaveLength(2));
+    await act(async () => held[0]!.accept());
+    expect(field()).toHaveValue(SECOND);
+    filter('Alfa');
+    expect(field()).toHaveValue(FIRST);
+    await act(async () => held[1]!.accept());
+    filter('Beta');
+    await waitFor(() => expect(threadOf('Beta')).toBeDefined());
+    expect(field()).toHaveValue(SECOND);
+  });
+
+  it('take their text also where the shell files a thread under another name', async () => {
+    const { send } = await bootstrap([]);
+    send.filedAs = 'notatki-zapisane';
+    openView();
+    type(FIRST);
+    newThread();
+    await waitFor(() => expect(state().agentThreads).toHaveLength(1));
+    await waitFor(() => expect(field()).toHaveValue(FIRST));
+    await act(() => state().deleteAgentThread(state().agentThreads[0]!.id));
+    expect(field()).toHaveValue('');
+  });
+
+  it('leave the text of all projects to the start it was written for', async () => {
+    const { send } = await bootstrap([]);
+    const held = holdSends(send);
+    openView();
+    type(FIRST);
+    newThread();
+    filter('Beta');
+    newThread();
+    await waitFor(() => expect(held).toHaveLength(2));
+    await act(async () => held[1]!.accept());
+    await waitFor(() => expect(threadOf('Beta')).toBeDefined());
+    expect(field()).toHaveValue('');
+    await act(async () => held[0]!.accept());
+    filter(null);
+    await select(threadOf('Notes').id);
+    expect(field()).toHaveValue(FIRST);
   });
 });
 
@@ -498,6 +652,21 @@ describe('a thread renamed after its message was written', () => {
   });
 });
 
+describe('a refused message of a renamed thread', () => {
+  it('goes back under the title the thread has now', async () => {
+    const { send } = await bootstrap([GARDEN]);
+    const held = holdSends(send);
+    openView();
+    type(FIRST);
+    pressSend();
+    await waitFor(() => expect(held).toHaveLength(1));
+    await act(() => state().renameAgentThread(GARDEN.id, 'Żywopłot'));
+    openNotebook(NOTEBOOK_B);
+    await act(async () => held[0]!.refuse());
+    expect(unsavedDrafts().map(({ name }) => name)).toEqual(['Żywopłot']);
+  });
+});
+
 describe('a new task being typed', () => {
   const input = () => screen.getByRole<HTMLInputElement>('textbox', { name: 'Add a task…' });
   const day = (name: 'Today' | 'Tomorrow') =>
@@ -536,7 +705,11 @@ describe('a new task being typed', () => {
     const { client } = state();
     const held: Array<() => void> = [];
     const addTask = vi.fn(
-      () => new Promise<void>((resolve) => held.push(resolve)),
+      () =>
+        new Promise<void>((resolve) => {
+          held.push(resolve);
+          unanswered.push(resolve);
+        }),
     ) as unknown as ReturnType<typeof state>['addTask'];
     useAppStore.setState({ client, addTask });
     const submit = () => fireEvent.submit(input().closest('form')!);
@@ -562,6 +735,7 @@ describe('a new task being typed', () => {
     submit();
     let left: boolean | undefined;
     act(() => void leaveWindow().then((leave) => (left = leave)));
+    await expectStillWaiting(left);
     await act(async () => held[0]!());
     await waitFor(() => expect(left).toBe(true));
   });
@@ -575,6 +749,20 @@ describe('a new task being typed', () => {
     cleanup();
     await act(async () => held[0]!());
     openTasks();
+    expect(input()).toHaveValue('');
+    expect(day('Today')).toBeInTheDocument();
+  });
+
+  it('leaves today chosen in a notebook that was left while it was added', async () => {
+    const { held, submit } = await holdAdds();
+    const notebook = state().vaultPath;
+    openTasks();
+    fireEvent.click(day('Today'));
+    fireEvent.change(input(), { target: { value: FIRST } });
+    submit();
+    openNotebook(NOTEBOOK_B);
+    await act(async () => held[0]!());
+    openNotebook(notebook);
     expect(input()).toHaveValue('');
     expect(day('Today')).toBeInTheDocument();
   });

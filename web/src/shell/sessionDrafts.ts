@@ -214,10 +214,13 @@ const newTaskDrafts = new FieldDrafts<NewTaskDraft>();
 /** The notebooks whose new task is being added. */
 const newTasksOnTheirWay = new Set<string>();
 
-/** One message that waits for the agent. `onTaken`: the agent has it, while it may still answer. */
+/**
+ * One message that waits for the agent. `onThread`: the thread of this id has it, while the answer
+ * may still be coming.
+ */
 export interface OutgoingMessage {
   text: string;
-  deliver: (onTaken: () => void) => Promise<void>;
+  deliver: (onThread: (threadId: string) => void) => Promise<void>;
 }
 
 /**
@@ -461,6 +464,17 @@ export function queueOutgoing(line: OutgoingLine, message: OutgoingMessage): voi
 export function takeOutgoing(line: OutgoingLine): void {
   line.isFirstTaken = true;
   outgoingChanged(line);
+}
+
+/**
+ * Takes all the messages out of the line, for them to go back into the field. The line stays: one
+ * sent from now on goes into it, to be delivered, and a deletion of its thread still marks it.
+ */
+export function withdrawOutgoing(line: OutgoingLine): OutgoingMessage[] {
+  const messages = line.messages.splice(0);
+  line.isFirstTaken = false;
+  outgoingChanged(line);
+  return messages;
 }
 
 /** The first message is done with; the next one's turn. */
