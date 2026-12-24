@@ -167,16 +167,15 @@ fn typed_differs(a: &Node, b: &Node) -> bool {
     a.text != b.text || a.label != b.label || a.url != b.url || a.file != b.file
 }
 
-/// The edges that lead to a node the canvas does not have: another program's (a plugin's portals).
-fn loose_edges(c: &Canvas) -> HashSet<&str> {
-    let nodes: HashSet<&str> = c.nodes.iter().map(|n| n.id.as_str()).collect();
+/// The edges of `c` that lead to a node neither `c` nor any of `others` has: another program's (a
+/// plugin's portals).
+fn loose_edges<'a>(c: &'a Canvas, others: &[&Canvas]) -> HashSet<&'a str> {
+    let all = others.iter().copied().chain([c]).flat_map(|c| &c.nodes);
+    let nodes: HashSet<&str> = all.map(|n| n.id.as_str()).collect();
     let is_loose =
         |e: &&Edge| !nodes.contains(e.from_node.as_str()) || !nodes.contains(e.to_node.as_str());
-    c.edges
-        .iter()
-        .filter(is_loose)
-        .map(|e| e.id.as_str())
-        .collect()
+    let loose = c.edges.iter().filter(is_loose);
+    loose.map(|e| e.id.as_str()).collect()
 }
 
 /// A canvas that is open here (`ours`, made from `base`) saved into its file, which may have changed
@@ -203,8 +202,9 @@ pub fn merge_into_file(base: &Canvas, ours: &Canvas, file: &Canvas) -> Canvas {
         base.nodes.retain(|n| !typed.contains(n.id.as_str()));
         base
     });
-    let mut loose = loose_edges(file);
-    loose.extend(loose_edges(ours));
+    let mut loose = loose_edges(file, &[]);
+    // (An edge whose card was deleted here goes with it.)
+    loose.extend(loose_edges(ours, &[base, file]));
     let mut out = merge_keeping(Some(trimmed.as_ref().unwrap_or(base)), ours, file, &loose);
     let mut seen: HashSet<String> = HashSet::new();
     out.edges.retain(|e| seen.insert(e.id.clone()));
@@ -216,7 +216,11 @@ pub fn merge_into_file(base: &Canvas, ours: &Canvas, file: &Canvas) -> Canvas {
 /// The order of the items merged ([`merge_into_file`]).
 fn put_in_order<T: Item>(items: &mut Vec<T>, base: &[T], ours: &[T], file: &[T]) {
     if file.iter().map(Item::id).eq(base.iter().map(Item::id)) {
-        let at: HashMap<&str, usize> = ours.iter().map(Item::id).zip(0..).collect();
+        // (Of an id that is there twice the first one is kept.)
+        let mut at: HashMap<&str, usize> = HashMap::with_capacity(ours.len());
+        for (i, o) in ours.iter().enumerate() {
+            at.entry(o.id()).or_insert(i);
+        }
         items.sort_by_key(|i| at.get(i.id()).copied());
     } else {
         put_in_place(items, ours, &file.iter().map(Item::id).collect());

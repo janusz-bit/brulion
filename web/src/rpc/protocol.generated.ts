@@ -741,7 +741,7 @@ export interface CanvasEdge {
 
 /**
  * What a `canvas.save` did to the board's file. Anything but `none` is told by one `vault.changed`
- * with the reason `pages`.
+ * with the reason `pages`, or `canvas` ([`CanvasSaveParams::from_view`]).
  */
 export type CanvasFileChange = 'changed' | 'none' | 'created';
 
@@ -844,6 +844,11 @@ export interface CanvasSaveParams {
    */
   base?: CanvasDocument;
   canvas: CanvasDocument;
+  /**
+   * Sent by the view that has this board on the screen and shows the answer: the `vault.changed` of
+   * a board that had a file already has the reason `canvas`.
+   */
+  fromView?: boolean;
 }
 
 export interface CanvasSaveResult {
@@ -4971,7 +4976,8 @@ export type VaultChangeReason =
   | 'deleted'
   | 'pages'
   | 'tasks'
-  | 'journal';
+  | 'journal'
+  | 'canvas';
 
 export interface VaultCloseResult {
   closed: boolean;

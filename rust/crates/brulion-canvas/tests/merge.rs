@@ -296,7 +296,7 @@ fn an_edge_to_a_card_the_file_never_had_stays() {
         write_canvas(&merge_into_file(&base, &ours, &base)),
         text.replace("\"A\"", "\"Ą\"")
     );
-    // It goes with its card, and when it is deleted here.
+    // It is deleted here like any other.
     let gone = remove_items(base.clone(), &none(), &set(&["e"]));
     assert!(merge_into_file(&base, &gone, &base).edges.is_empty());
 }
@@ -351,4 +351,42 @@ fn cards_put_in_front_here_are_there_unless_the_file_has_another_order() {
     assert_eq!(ids(&merge_into_file(&base, &ours, &base)), ids(&ours));
     let theirs = reorder(base.clone(), &set(&[NOTE]), Order::Front);
     assert_eq!(ids(&merge_into_file(&base, &ours, &theirs)), ids(&theirs));
+}
+
+#[test]
+fn an_edge_left_behind_by_a_card_deleted_here_goes_with_it() {
+    let base = read(fx::obsidian());
+    let (edge, card) = (&base.edges[0].id, &base.edges[0].from_node);
+    let mut ours = base.clone();
+    ours.nodes.retain(|n| n.id != *card);
+    let theirs = add_node(
+        base.clone(),
+        make_text_node(
+            "Dopisane",
+            &Rect::new(0.0, 0.0, 200.0, 60.0),
+            &mut fixed("other"),
+        ),
+    );
+    for file in [&base, &theirs] {
+        let saved = merge_into_file(&base, &ours, file);
+        assert!(saved.node(card).is_none());
+        assert!(saved.edge(edge).is_none(), "{edge} leads to {card}");
+    }
+}
+
+#[test]
+fn an_id_sent_twice_stands_where_it_was_first() {
+    let base = read(fx::obsidian());
+    let mut ours = base.clone();
+    let mut card = |at: usize, text: &str| {
+        let mut n = ours.nodes[0].clone();
+        n.id = "dup".to_owned();
+        n.text = text.to_owned();
+        ours.nodes.insert(at, n);
+    };
+    card(0, "pierwsza");
+    card(2, "druga");
+    let saved = merge_into_file(&base, &ours, &base);
+    assert_eq!(saved.index_of_node("dup"), Some(0), "{:?}", ids(&saved));
+    assert_eq!(saved.nodes[0].text, "pierwsza");
 }

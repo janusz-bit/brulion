@@ -3363,7 +3363,11 @@ impl AppShell {
                 if saved.change != CanvasFileChange::None {
                     self.emit(ShellEvent::VaultChanged {
                         vault_path,
-                        reason: VaultChangeReason::Pages,
+                        reason: if p.from_view && saved.change == CanvasFileChange::Changed {
+                            VaultChangeReason::Canvas
+                        } else {
+                            VaultChangeReason::Pages
+                        },
                     });
                 }
                 reply::<rpc_method::CanvasSave>(method, saved)

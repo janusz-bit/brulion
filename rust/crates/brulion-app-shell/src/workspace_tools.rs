@@ -690,7 +690,16 @@ fn canvas_from_dto(
         nodes: doc
             .nodes
             .iter()
-            .map(|n| node_from_dto(n, nodes.get(n.id.as_str()).copied(), left_out))
+            .map(|n| {
+                let there = nodes.get(n.id.as_str()).copied();
+                let node = node_from_dto(n, there, left_out)?;
+                let Some(there) = there.filter(|_| left_out == LeftOut::AsInFile) else {
+                    return Ok(node);
+                };
+                // (Its type may not show all that the file has of it.)
+                let was = node_from_dto(&node_dto(there), Some(there), left_out)?;
+                Ok(node_with_changes(there, &was, &node))
+            })
             .collect::<Result<_, _>>()?,
         edges: doc
             .edges

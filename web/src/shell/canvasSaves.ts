@@ -115,21 +115,32 @@ export function saveBoard(key: string, { isAsked = false } = {}): Promise<void> 
     saves.isAskedAgain = true;
     return saves.saving;
   }
-  saves.saving = (async () => {
-    do {
-      saves.isAskedAgain = false;
-      if (!(await saveOnce(key, saves, isAsked))) break;
-    } while (saves.isAskedAgain && getCanvasDraft(key));
-    saves.saving = null;
-    const draft = getCanvasDraft(key);
-    if (boards.get(key) !== saves) return;
-    if (!draft) forgetBoard(key);
-    // (Behind the lock, or with another notebook open, nothing is tried: `boardsFollowStore`.)
-    else if (saves.timer === null && isReachable(draft.vaultPath) && (saves.refusal || !saves.isHeld)) {
-      saveIn(saves.refusal ? saves.pause : CANVAS_AUTOSAVE_MS, key);
-    }
-  })();
-  return saves.saving;
+  // (Said before the first save is sent: its event may come before the call for it is back.)
+  let isOver = () => {};
+  const saving = new Promise<void>((resolve) => {
+    isOver = resolve;
+  });
+  saves.saving = saving;
+  void saveAll(key, saves, isAsked).finally(isOver);
+  return saving;
+}
+
+async function saveAll(key: string, saves: BoardSaves, isAsked: boolean): Promise<void> {
+  do {
+    saves.isAskedAgain = false;
+    if (!(await saveOnce(key, saves, isAsked))) break;
+  } while (saves.isAskedAgain && getCanvasDraft(key));
+  saves.saving = null;
+  if (boards.get(key) !== saves) return;
+  const draft = getCanvasDraft(key);
+  if (!draft) {
+    forgetBoard(key);
+    return;
+  }
+  // (Behind the lock, or with another notebook open, nothing is tried: `boardsFollowStore`.)
+  if (saves.timer !== null || !isReachable(draft.vaultPath)) return;
+  if (saves.refusal) saveIn(saves.pause, key);
+  else if (!saves.isHeld) saveIn(CANVAS_AUTOSAVE_MS, key);
 }
 
 /** One save. Whether the file has it. */

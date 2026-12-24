@@ -9,6 +9,7 @@ use std::sync::Arc;
 use brulion_app_shell::{
     AppShell, CanvasDocument, CanvasEdge, CanvasNode, CanvasSaveResult, ExternalChange,
     ExternalChangeKind, PlatformKind, RpcError, ShellConfig, ShellEvent, UiLanguage,
+    VaultChangeReason,
 };
 use brulion_host::testing::FixedClock;
 use brulion_vault::{MemFs, VaultFs};
@@ -470,4 +471,43 @@ fn a_save_says_what_became_of_the_file() {
         ..mine
     };
     assert_eq!(change(&new, None), "created");
+}
+
+#[test]
+fn a_save_without_a_base_keeps_what_a_card_does_not_show() {
+    let odd = r#"{"id":"a","type":"file","file":"Żółw.md","text":"obok","label":"etykieta","x":0,"y":0,"width":400,"height":300}"#;
+    let text = format!("{{\n\t\"nodes\":[\n\t\t{odd}\n\t],\n\t\"edges\":[]\n}}");
+    let mut board = Board::with(&text);
+    let mut mine = board.read();
+    mine.nodes[0].x = 60.0;
+    let params = json!({ "canvas": mine });
+    board.shell.handle_rpc("canvas.save", params).unwrap();
+    assert_eq!(board.file(), text.replace("\"x\":0", "\"x\":60"));
+}
+
+/// The view that shows the board knows its own save by the event itself.
+#[test]
+fn the_event_of_a_save_says_whether_the_view_that_shows_the_board_sent_it() {
+    let mut board = Board::with(OBSIDIAN);
+    let base = board.read();
+    let _ = board.shell.drain_events();
+    let mut reasons = |canvas: &CanvasDocument, from_view: bool| {
+        let params = json!({ "canvas": canvas, "base": base, "fromView": from_view });
+        board.shell.handle_rpc("canvas.save", params).unwrap();
+        let events = board.shell.drain_events().into_iter();
+        let reasons = events.filter_map(|e| match e {
+            ShellEvent::VaultChanged { reason, .. } => Some(reason),
+            _ => None,
+        });
+        reasons.collect::<Vec<_>>()
+    };
+    let mut mine = base.clone();
+    node(&mut mine, "zolw").y = 3.0;
+    assert_eq!(reasons(&mine, true), [VaultChangeReason::Canvas]);
+    assert_eq!(reasons(&mine, true), []);
+    node(&mut mine, "zolw").y = 4.0;
+    assert_eq!(reasons(&mine, false), [VaultChangeReason::Pages]);
+    // A new board belongs into the lists at once.
+    mine.id = "Nowa.canvas".to_string();
+    assert_eq!(reasons(&mine, true), [VaultChangeReason::Pages]);
 }

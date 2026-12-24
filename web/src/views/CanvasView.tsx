@@ -621,7 +621,8 @@ export function CanvasView() {
       dragRef.current = null;
       return;
     }
-    // (What is being composed in a card is not cut: the answer waits for the end of it.)
+    // (What is being composed in a card is not cut: the answer waits for the end of it, or of the
+    // editing, where nothing else may be told.)
     if (getCanvasDraft(now.key) || isComposing()) return;
     const history = takeFromFile(now.history, board);
     if (history === now.history) return;
@@ -632,7 +633,7 @@ export function CanvasView() {
     setEditingNodeId((id) => (id !== null && there.has(id) ? id : null));
     if (now.history.doc.nodes.length === 0) fitDocumentToView(history.doc, false);
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- the blank board's title is no reason
-  }, [activeCanvas, vaultPath, dirty, composed, isComposing, fitDocumentToView]);
+  }, [activeCanvas, vaultPath, dirty, composed, isComposing, editingNodeId, fitDocumentToView]);
 
   const unsavedKeyRef = useRef<string | null>(null);
   useEffect(() => {

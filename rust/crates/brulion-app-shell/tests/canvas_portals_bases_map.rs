@@ -166,6 +166,7 @@ fn canvas_read_resolves_portal_preview_interdimensional_edges_and_guards() {
                 serde_json::to_value(CanvasSaveParams {
                     canvas: moved_doc,
                     base: None,
+                    from_view: false,
                 })
                 .unwrap(),
             )
@@ -327,6 +328,7 @@ fn canvas_alternate_portal_schema_and_inline_base_map_block_work() {
             serde_json::to_value(CanvasSaveParams {
                 canvas: moved,
                 base: None,
+                from_view: false,
             })
             .unwrap(),
         )

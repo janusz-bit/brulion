@@ -83,10 +83,10 @@ function notebook() {
   let refusal: RpcCallError | null = null;
   let held: Array<() => void> | null = null;
   let isQuiet = false;
-  let isLate = false;
-  const tell = () => {
+  let lateBy: number | null = null;
+  const tell = (reason: 'pages' | 'canvas' = 'pages', vaultPath = VAULT) => {
     if (isQuiet) return;
-    const event: ShellEvent = { type: 'vault.changed', vaultPath: VAULT, reason: 'pages' };
+    const event: ShellEvent = { type: 'vault.changed', vaultPath, reason };
     for (const listener of listeners) listener(event);
   };
   const answers = {
@@ -115,15 +115,22 @@ function notebook() {
       const change = !file ? 'created' : isSameBoard(file, { ...saved, id }) ? 'none' : 'changed';
       files.set(id, { ...saved, id });
       if (held) await new Promise<void>((resolve) => held!.push(resolve));
-      if (change !== 'none' && !isLate) tell();
-      if (change !== 'none' && isLate) setTimeout(tell, 20);
+      const reason = sent.fromView && change === 'changed' ? 'canvas' : 'pages';
+      if (change !== 'none' && lateBy === null) tell(reason);
+      if (change !== 'none' && lateBy !== null) setTimeout(() => tell(reason), lateBy);
       return { canvas: { ...saved, id: sent.canvas.id }, change };
     },
   };
+  /** The commands of the split pane's editor, on their way: each is refused. */
+  const commands: Array<() => void> = [];
   const transport: RpcTransport = {
     kind: base.kind,
     async call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
       calls.set(method, (calls.get(method) ?? 0) + 1);
+      if (method === 'editor.command') {
+        await new Promise<void>((resolve) => commands.push(resolve));
+        throw new RpcCallError('Changed meanwhile', 'conflict');
+      }
       if (method in answers) {
         const answer = answers[method as keyof typeof answers] as (p: unknown) => unknown;
         return (await answer(params)) as RpcResult<M>;
@@ -140,10 +147,11 @@ function notebook() {
     saves,
     callsOf: (method: RpcMethodName) => calls.get(method) ?? 0,
     /** The event of a save comes after its answer, as Tauri may send it. */
-    tellLate: () => {
-      isLate = true;
+    tellLate: (ms = 20) => {
+      lateBy = ms;
     },
     tell,
+    refuseCommands: () => act(async () => commands.splice(0).forEach((go) => go())),
     files,
     texts: (id = OGROD) => files.get(id)!.nodes.map((n) => n.text),
     file: (id = OGROD) => files.get(id)!,
@@ -164,9 +172,9 @@ function notebook() {
       await new Promise((r) => setTimeout(r, 0));
     }),
     /** Another device or program writes the board. */
-    write: (doc: CanvasDocument) => act(async () => {
+    write: (doc: CanvasDocument, vaultPath?: string) => act(async () => {
       files.set(doc.id, doc);
-      tell();
+      tell('pages', vaultPath);
       await new Promise((r) => setTimeout(r, 0));
     }),
   };
@@ -432,9 +440,9 @@ describe('what the window reads again after a save', () => {
     await waitFor(() => expect(files.saves).toHaveLength(1));
     // After the shell wrote the board, before the window hears of it.
     const file = files.file();
+    const [, lists] = reads();
     await files.write({ ...file, nodes: [...file.nodes, card('telefon', 'Z telefonu')] });
     expect(screen.queryByText('Z telefonu')).not.toBeInTheDocument();
-    const [, lists] = reads();
     await files.releaseSaves();
     expect(await screen.findByText('Z telefonu')).toBeInTheDocument();
     expect(screen.getByText('Nowa karta')).toBeInTheDocument();
@@ -449,6 +457,72 @@ describe('what the window reads again after a save', () => {
     await files.write({ ...file, nodes: [...file.nodes, card('telefon', 'Z telefonu')] });
     await files.releaseSaves();
     expect(await screen.findByText('Z telefonu')).toBeInTheDocument();
+  });
+
+  it('is the lists, when the board was left before its save was through', async () => {
+    files.holdSaves();
+    addCard();
+    await waitFor(() => expect(files.saves).toHaveLength(1));
+    await goTo('journal');
+    const [, lists] = reads();
+    await files.releaseSaves();
+    await waitFor(() => expect(reads()[1]).toBeGreaterThan(lists!));
+  });
+
+  it('is asked for by the board on the screen only', async () => {
+    files.refuse(new RpcCallError('Damaged', 'canvas_unreadable'));
+    addCard();
+    await waitFor(() => expect(toastTexts()).toHaveLength(1));
+    await show(REMONT);
+    files.refuse(null);
+    await act(async () => files.tell());
+    await isSaved();
+    const sent = files.saves.map(({ canvas, fromView = false }) => [canvas.id, fromView]);
+    expect([sent[0], sent.at(-1)]).toEqual([
+      [OGROD, true],
+      [OGROD, false],
+    ]);
+  });
+
+  const withCard = (text: string) => ({
+    ...files.file(),
+    nodes: [...files.file().nodes, card(`inna-${text}`, text)],
+  });
+
+  it('is all of it in the notebook opened right after a save', async () => {
+    // (Its own event comes long after what this is about.)
+    files.tellLate(20_000);
+    addCard();
+    await waitFor(() => expect(files.saves).toHaveLength(1));
+    await isSaved();
+    await act(async () => useAppStore.setState({ vaultPath: '/drugi' }));
+    await files.write(withCard('Z drugiego notatnika'), '/drugi');
+    await waitFor(() => expect(screen.getByText('Z drugiego notatnika')).toBeInTheDocument());
+  });
+
+  it('is all that others write while a save never answers', async () => {
+    files.holdSaves();
+    addCard();
+    await waitFor(() => expect(files.saves).toHaveLength(1));
+    const [, lists] = reads();
+    await files.write(withCard('Z telefonu'));
+    await waitFor(() => expect(reads()[1]).toBeGreaterThan(lists!));
+    await act(async () => useAppStore.setState({ vaultPath: '/drugi' }));
+    await files.write(withCard('Z drugiego notatnika'), '/drugi');
+    expect(await screen.findByText('Z drugiego notatnika')).toBeInTheDocument();
+  });
+
+  it('is what Obsidian writes after a save beside a command of the split pane', async () => {
+    const command = store()
+      .runEditorCommand('Grządki.md', { type: 'undo' })
+      .catch((err: unknown) => err);
+    addCard();
+    await waitFor(() => expect(files.saves).toHaveLength(1));
+    await isSaved();
+    await files.refuseCommands();
+    expect(await command).toMatchObject({ code: 'conflict' });
+    await files.write(withCard('Z Obsidiana'));
+    expect(await screen.findByText('Z Obsidiana')).toBeInTheDocument();
   });
 
   it('is the lists at once for a new board', async () => {
@@ -641,5 +715,15 @@ describe('a card in which something is composed', () => {
     expect(field).toHaveValue('Żółw');
     fireEvent.compositionEnd(field);
     await waitFor(() => expect(field).toHaveValue('Z telefonu'));
+  });
+
+  it('is left with nobody told of the end, and shows what waited for it', async () => {
+    const field = typeInto('Ogród-1');
+    fireEvent.compositionStart(field);
+    await files.write({ ...files.file(), nodes: [...files.file().nodes, card('telefon', 'Z telefonu')] });
+    await waitFor(() => expect(store().activeCanvas?.nodes).toHaveLength(3));
+    expect(screen.queryByText('Z telefonu')).not.toBeInTheDocument();
+    fireEvent.blur(field);
+    expect(await screen.findByText('Z telefonu')).toBeInTheDocument();
   });
 });

@@ -4516,10 +4516,14 @@ pub struct CanvasSaveParams {
     /// since `base`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<CanvasDocument>,
+    /// Sent by the view that has this board on the screen and shows the answer: the `vault.changed` of
+    /// a board that had a file already has the reason `canvas`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_view: bool,
 }
 
 /// What a `canvas.save` did to the board's file. Anything but `none` is told by one `vault.changed`
-/// with the reason `pages`.
+/// with the reason `pages`, or `canvas` ([`CanvasSaveParams::from_view`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -7574,6 +7578,8 @@ pub enum VaultChangeReason {
     Pages,
     Tasks,
     Journal,
+    /// A board was saved by the view that shows it ([`CanvasSaveParams::from_view`]).
+    Canvas,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
