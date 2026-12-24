@@ -152,6 +152,13 @@ pub fn day_note(vault: &mut Vault, date: Date) -> DayNote {
     }
 }
 
+/// The encrypted note of the day `date`, also one beside a plain note of it, which is the page the
+/// day has then ([`day_note`]).
+pub fn encrypted_note_of(vault: &mut Vault, date: Date) -> Option<EncryptedDay> {
+    let plain = journal_file_for(vault, date);
+    encrypted_journal(vault, date, &plain)
+}
+
 /// The encrypted note of the day whose plain file `path` would be: for a writer that was given a
 /// path and is about to create that file. `None` when the file is there or is no day's.
 pub fn encrypted_day_at(vault: &mut Vault, path: &str) -> Option<EncryptedDay> {

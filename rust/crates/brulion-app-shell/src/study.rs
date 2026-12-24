@@ -25,7 +25,8 @@ use brulion_markdown::{
     set_task_status,
 };
 use brulion_notebook::{
-    append_block, dialect_config, journal_file_for, new_journal_text, notebook_weights, review_log,
+    append_block, dialect_config, encrypted_note_of, journal_file_for, new_journal_text,
+    notebook_weights, review_log,
 };
 use brulion_qt::simplified;
 use brulion_qtjson::{JsonString, Value as QtJsonValue};
@@ -6015,15 +6016,6 @@ fn encrypted_days(vault: &Vault) -> HashSet<Date> {
         .collect()
 }
 
-/// Whether `date` has an encrypted note, also one the notebook has not taken in yet.
-fn is_day_encrypted(vault: &mut Vault, date: Date) -> bool {
-    let day_file = journal_file_for(vault, date);
-    let stem = paths::strip_markdown_extension(&day_file);
-    encrypted_days(vault).contains(&date)
-        || on_disk(vault, &format!("{stem}.mdenc"))
-        || on_disk(vault, &format!("{stem}.encrypted"))
-}
-
 fn journal_paths_for_date(vault: &mut Vault, date: Date) -> Vec<String> {
     let config = vault.config();
     let dialect = dialect_config(config);
@@ -6118,7 +6110,7 @@ fn plan_habit_check(
         notes.extend(NoteEdit::of(vault, path)?);
     }
     let takes_new_line =
-        wanted.state != HabitDayState::Open && !is_day_encrypted(vault, wanted.day);
+        wanted.state != HabitDayState::Open && encrypted_note_of(vault, wanted.day).is_none();
     let day_file = journal_file_for(vault, wanted.day);
     if notes.is_empty() && takes_new_line {
         // The day begins with the journal template, which may list the habit already.

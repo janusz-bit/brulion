@@ -10,7 +10,9 @@ import {
   type RpcTransport,
   type ShellEvent,
 } from '@/rpc';
+import { QUIT_REQUESTED_EVENT } from '@/rpc/nativeBridge';
 import { useAppStore } from '@/store/appStore';
+import { installShell } from '@/test/desktopShell';
 
 /**
  * App Lock in the windows beside the main one: each is a page of its own with a store of its own,
@@ -551,6 +553,46 @@ describe('quick capture', () => {
     await told({ type: 'encryption.decrypted', pageId: 'journals/dzis.mdenc' });
     expect((await field()).value).toBe('Prezent dla Zosi');
     expect(stored()).toBeNull();
+  });
+
+  it('is asked about before a quit when it is in no file, also behind the lock', async () => {
+    encryptToday(() => false);
+    const app = installShell('quick-capture');
+    const quits = () => app.commands.filter((command) => command.startsWith('quit_'));
+    open('quick-capture');
+    fireEvent.change(await field(), { target: { value: 'Prezent dla Łucji' } });
+    await app.emit(QUIT_REQUESTED_EVENT);
+    const question = await screen.findByRole('alertdialog');
+    expect(question).toHaveTextContent('Twoja szybka notatka nie jest zapisana.');
+    expect(quits()).toEqual(['quit_hold']);
+    fireEvent.click(within(question).getByTestId('unsaved-source-keep'));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect((await field()).value).toBe('Prezent dla Łucji');
+
+    await lockElsewhere();
+    await app.emit(QUIT_REQUESTED_EVENT);
+    expect(await screen.findByTestId('lock-unsaved-text')).toBeVisible();
+    expect(quits()).toEqual(['quit_hold', 'quit_hold']);
+    fireEvent.click(screen.getByTestId('lock-unsaved-text-discard'));
+    await waitFor(() => expect(quits()).toEqual(['quit_hold', 'quit_hold', 'quit_request']));
+  });
+
+  it('of an app started locked is asked about before a quit, too', async () => {
+    encryptToday(() => false);
+    const app = installShell('quick-capture');
+    await shell.call('lock.lock', {});
+    let answer = () => {};
+    before['app.bootstrap'] = () => new Promise<void>((resolve) => (answer = resolve));
+    open('quick-capture');
+    fireEvent.change(await screen.findByTestId('capture-early-textarea'), {
+      target: { value: 'Prezent dla Łucji' },
+    });
+    await act(async () => answer());
+    await waitFor(() => expect(lockScreen()).not.toBeNull());
+    await app.emit(QUIT_REQUESTED_EVENT);
+    expect(await screen.findByTestId('lock-unsaved-text')).toBeVisible();
+    expect(app.commands).toContain('quit_hold');
+    expect(app.commands).not.toContain('quit_app');
   });
 
   it.each([

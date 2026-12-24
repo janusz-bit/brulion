@@ -69,8 +69,8 @@ pub use itemref::{
 };
 pub use journals::{
     DayNote, EncryptedDay, EnsuredJournal, append_block, block_from_text, day_note,
-    encrypted_day_at, ensure_journal, existing_journal, journal_file_for, new_journal_text,
-    template_text,
+    encrypted_day_at, encrypted_note_of, ensure_journal, existing_journal, journal_file_for,
+    new_journal_text, template_text,
 };
 pub use json::{
     block_json, block_kind_name, calendar_item_json, calendar_kind_name, dataview_inline_json,

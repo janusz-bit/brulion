@@ -121,9 +121,18 @@ test('a quick capture goes into the encrypted page of the day or nowhere', async
   // So is one of the command line and scripts, by the remote control.
   await assert.rejects(app.control.call('capture', { text: LOCKED_TEXT }), /zablokowana/);
 
-  // Closed, unlocked, opened again: the text is there, and goes into the page now.
+  // Closed, it is in no file, and a quit asks about it.
   await app.key('Escape');
   await app.waitFor({ objectName: 'quick-capture', gone: true });
+  await app.control.call('quit');
+  await app.waitFor({ objectName: 'unsaved-source' }, undefined, 'the app asks before it quits');
+  const lost = (await app.find({ objectName: 'unsaved-draft' })).map(({ text }) => text);
+  assert.deepEqual(lost, ['Twoja szybka notatka nie jest zapisana.']);
+  await app.click({ objectName: 'unsaved-source-keep' });
+  await app.waitFor({ objectName: 'unsaved-source', gone: true });
+  await assertOnlyTheEncryptedPage(app, today, [LOCKED_WORD], 'the draft is in memory');
+
+  // Unlocked, opened again: the text is there, and goes into the page now.
   await fill(app, 'encrypted-note-unlock-input', PASSWORD);
   await app.click({ objectName: 'encrypted-note-unlock-btn' });
   await app.waitFor({ objectName: 'encrypted-note-unlocked-banner' });

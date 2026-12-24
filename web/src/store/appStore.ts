@@ -2792,10 +2792,11 @@ async function saveOpenEditors(): Promise<void> {
 /**
  * Before another notebook is opened: what is typed goes into the one it was typed for, and the user
  * is asked about what cannot be saved, and about the drafts that are lost with it (`isLost`): those
- * of encrypted notes go with their keys, the others wait for their notebook. `false`: they stay.
+ * of encrypted notes go with their keys, the others wait for their notebook, and so does a quick
+ * capture, whatever it is for. `false`: they stay.
  */
 async function leaveNotebook(
-  isLost: (draft: UnsavedDraft) => boolean = ({ secret }) => secret,
+  isLost: (draft: UnsavedDraft) => boolean = ({ kind, secret }) => secret && kind !== 'capture',
 ): Promise<boolean> {
   await saveOpenEditors();
   return leaveSources(undefined, {
@@ -4714,9 +4715,8 @@ export const useAppStore = create<AppState>((set, get) => ({
           // Another notebook was shown until now (one that is locked was restored from a file).
           ...(pageStarts ? {} : createVaultScopedResetState(boot.vaultPath)),
           unsubscribe,
-          nativeCleanup: isDesktopTauri(boot.platform)
-            ? subscribeQuitRequested(() => Promise.resolve())
-            : null,
+          // (What was typed into a quick capture before the lock was known is only there.)
+          nativeCleanup: isDesktopTauri(boot.platform) ? subscribeQuit() : null,
           ready: false,
           loading: false,
           error: null,

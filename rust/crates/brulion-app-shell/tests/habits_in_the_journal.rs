@@ -530,6 +530,22 @@ fn a_day_whose_note_is_encrypted_keeps_its_ticks_and_can_be_changed() {
     assert_eq!(device.done("Medytacja"), ["2026-12-09"]);
 }
 
+/// The day's page can have come from another device a moment ago, under the name that one gave it.
+#[test]
+fn a_tick_makes_no_note_beside_an_encrypted_one_nobody_has_listed() {
+    for name in [
+        "journals/2026-12-09.mdenc",
+        "journals/2026_12_09.mdenc",
+        "journals/2026-12-09.MDENC",
+        "Journals/2026-12-09.encrypted",
+    ] {
+        let mut device = Device::with(&[("Nawyki.md", DEFINED)]);
+        device.put(name, "{}");
+        assert_eq!(device.log("Medytacja", "2026-12-09", "done").streak, 1);
+        assert_eq!(device.text(DAY), None, "{name}");
+    }
+}
+
 #[test]
 fn a_plain_note_beside_an_encrypted_one_takes_nothing_from_the_day() {
     let mut device = Device::with(&[("Nawyki.md", DEFINED)]);

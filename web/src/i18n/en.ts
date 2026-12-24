@@ -6320,6 +6320,8 @@ export const en: TranslationDict = {
   unsavedTable: 'Your table for “{page}” is not saved.',
   unsavedTableLocked: 'Your table for a locked note is not saved.',
   unsavedPdfNote: 'Your note on “{name}” is not saved.',
+  unsavedCapture: 'Your quick capture is not saved.',
+  unsavedCaptureLocked: 'Your quick capture for a locked page is not saved.',
   unsavedInNotebook: 'It is in the notebook “{name}”.',
   settingsToggleOn: "On",
   settingsToggleOff: "Off",

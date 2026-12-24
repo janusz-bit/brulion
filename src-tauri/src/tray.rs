@@ -11,7 +11,7 @@
 //! hidden to the tray) never tears the webview down in the middle of a save: the window is hidden,
 //! [`QUIT_EVENT`] is emitted so the frontend can flush pending writes and then call `quit_app`, and
 //! the app exits by itself after [`QUIT_GRACE`] when the frontend does not answer. Every window with
-//! notes answers for itself; one whose text cannot be saved calls `quit_hold` and asks the user, and
+//! text answers for itself; one whose text cannot be saved calls `quit_hold` and asks the user, and
 //! `quit_request` once they chose to go without it.
 //!
 //! A note's own window is closed by its page in the same way, once what is typed is saved, and by
@@ -827,14 +827,17 @@ fn is_page_window(label: &str) -> bool {
     label.starts_with(crate::platform_desktop::PAGE_WINDOW_PREFIX)
 }
 
-/// Whether notes are typed in the window (the quick capture keeps its text by itself).
+/// Whether the window may hold a text that is in no file: notes are typed in it, or it is the quick
+/// capture, whose draft for an encrypted day is in its memory alone.
 #[cfg_attr(mobile, allow(dead_code))]
-fn window_holds_notes(label: &str) -> bool {
-    label == MAIN_WINDOW || is_page_window(label)
+fn window_holds_text(label: &str) -> bool {
+    label == MAIN_WINDOW
+        || is_page_window(label)
+        || label == crate::platform_desktop::QUICK_CAPTURE_WINDOW
 }
 
 /// Quits after letting the frontend flush: hides the main window, emits [`QUIT_EVENT`] and
-/// exits after [`QUIT_GRACE`] unless every window with notes calls `quit_app` first, or one of
+/// exits after [`QUIT_GRACE`] unless every window with text calls `quit_app` first, or one of
 /// them `quit_hold`. A request that comes while a quit waits changes nothing: the windows answer
 /// within moments, and one that has a text to ask about must get to say so.
 #[cfg(desktop)]
@@ -847,7 +850,7 @@ pub fn request_quit<R: Runtime>(app: &AppHandle<R>) {
     let awaited = app
         .webview_windows()
         .into_keys()
-        .filter(|label| window_holds_notes(label))
+        .filter(|label| window_holds_text(label))
         .collect();
     let Some(id) = app.state::<CloseToTray>().begin_quit(awaited, was_visible) else {
         return;
@@ -875,8 +878,8 @@ pub fn request_quit<R: Runtime>(app: &AppHandle<R>) {
 }
 
 /// Closing the main window: hide it to the tray, or quit (with the flush handshake). Closing a
-/// note's own window: its page does it (`close_after_grace`). A window that is gone belongs to no
-/// notebook.
+/// note's own window: its page does it (`close_after_grace`). Closing the quick capture hides it, as
+/// its own button does: it keeps its draft. A window that is gone belongs to no notebook.
 #[cfg(desktop)]
 pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &tauri::WindowEvent) {
     match event {
@@ -890,6 +893,12 @@ pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &tauri::Win
                 }
                 CloseAction::Quit => request_quit(window.app_handle()),
             }
+        }
+        tauri::WindowEvent::CloseRequested { api, .. }
+            if window.label() == crate::platform_desktop::QUICK_CAPTURE_WINDOW =>
+        {
+            api.prevent_close();
+            let _ = window.hide();
         }
         tauri::WindowEvent::CloseRequested { .. } if is_page_window(window.label()) => {
             close_after_grace(window);
@@ -952,7 +961,7 @@ pub async fn set_close_to_tray(
     Ok(())
 }
 
-/// `quit_app` — the window has flushed: exits once the other windows with notes have answered
+/// `quit_app` — the window has flushed: exits once the other windows with text have answered
 /// `brulion://quit-requested` too.
 #[tauri::command]
 pub async fn quit_app<R: Runtime>(
@@ -1220,18 +1229,19 @@ mod tests {
         let s = CloseToTray::default();
         let windows = vec!["main".to_owned(), "page-0123456789ab".to_owned()];
         let id = s.begin_quit(windows, true).expect("the first request");
-        // The quick capture answers first, and ends nobody else's save.
-        assert!(!s.window_may_quit("quick-capture"));
+        // The tray's calendar answers first, and ends nobody else's save.
+        assert!(!s.window_may_quit("tray-calendar"));
         assert!(!s.window_may_quit("main"));
         assert!(!s.window_may_quit("main"), "an answer counts once");
         assert!(s.is_quitting(id));
         assert!(s.window_may_quit("page-0123456789ab"));
 
-        assert!(window_holds_notes("main"));
-        assert!(window_holds_notes("page-0123456789ab"));
-        assert!(!window_holds_notes("quick-capture"));
-        assert!(!window_holds_notes("tray-calendar"));
-        assert!(!window_holds_notes("code-preview-1"));
+        assert!(window_holds_text("main"));
+        assert!(window_holds_text("page-0123456789ab"));
+        // (Its draft for an encrypted day is in no file.)
+        assert!(window_holds_text("quick-capture"));
+        assert!(!window_holds_text("tray-calendar"));
+        assert!(!window_holds_text("code-preview-1"));
     }
 
     #[test]

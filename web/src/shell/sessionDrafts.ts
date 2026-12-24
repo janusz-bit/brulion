@@ -4,7 +4,10 @@ import {
   dropCaptureDrafts,
   forgetCaptureDrafts,
   hideCaptureDrafts,
+  moveCaptureDraftPage,
   showCaptureDrafts,
+  unsavedCaptureDrafts,
+  watchCaptureDrafts,
 } from './captureDraft';
 
 export interface CommentTargetDraft {
@@ -129,7 +132,11 @@ function tellWatchers(): void {
 /** `watcher` is called after the drafts changed, until the function answered here is. */
 export function watchSessionDrafts(watcher: () => void): () => void {
   watchers.add(watcher);
-  return () => watchers.delete(watcher);
+  const stopWatchingCapture = watchCaptureDrafts(tellWatchers);
+  return () => {
+    watchers.delete(watcher);
+    stopWatchingCapture();
+  };
 }
 
 /** Drafts of one kind. A draft that changes is another object, never the same one changed. */
@@ -327,16 +334,18 @@ export function renamePageDrafts(
   renameDraft(commentDrafts, ...keys);
   renameDraft(hiddenCommentDrafts, ...keys);
   renameDraft(tableDrafts, ...keys);
+  moveCaptureDraftPage({ vaultPath: vaultPath ?? '', pageId: fromPageId }, toPageId);
 }
 
 /**
  * The page was deleted: what is written about it, or for it, goes with it, also what a lock hid. A
- * drawing is a work of its own, and is for no note from now on.
+ * drawing is a work of its own, and is for no note from now on; so is a quick capture on the screen.
  */
 export function forgetPageDrafts(vaultPath: string | null | undefined, pageId: string): void {
   const key = scopedKey(vaultPath, pageId);
   for (const drafts of [commentDrafts, hiddenCommentDrafts, tableDrafts]) drafts.delete(key);
   renameDrawingDraftTarget(vaultPath, pageId, null);
+  moveCaptureDraftPage({ vaultPath: vaultPath ?? '', pageId }, null);
 }
 
 // ---- The table editor of a page -----------------------------------------------------------------
@@ -794,7 +803,7 @@ export function clearAllSessionDrafts(): void {
 /** Work that is in no file yet: it is lost when the window or the app ends. */
 export interface UnsavedDraft {
   key: string;
-  kind: 'drawing' | 'comment' | 'table' | 'pdfNote';
+  kind: 'drawing' | 'comment' | 'table' | 'pdfNote' | 'capture';
   vaultPath: string;
   /** The drawing's own file (`null`: it has none yet), or the PDF the note is on. */
   file: string | null;
@@ -851,6 +860,9 @@ export function unsavedDrafts(): UnsavedDraft[] {
   }
   for (const [key, draft] of tableDrafts) {
     add('table', key, draft, { secret: draft.secret, hidden: Boolean(draft.hidden) });
+  }
+  for (const { vaultPath, draft, ...about } of unsavedCaptureDrafts()) {
+    add('capture', `${vaultPath}\u0000${about.hidden}`, draft, { vaultPath, ...about });
   }
   // A PDF's card, its cited passage and its form are one note to the user.
   const pdfs = new Map<string, object[]>();

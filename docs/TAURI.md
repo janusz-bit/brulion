@@ -295,8 +295,8 @@ and the `brulion-android` plugin).
 * `brulion://quit-requested` — emitted on desktop quit (no payload): flush pending edits, then call
   `quit_app` (forced exit after 3 s grace period), or `quit_hold` to ask the user first about a text
   that could not be saved or work that is in no file yet, and `quit_request` when they let go of it.
-  The main window and the notes' own windows each answer (one that is gone meanwhile is not waited
-  for); the first `quit_hold` calls the quit off for all of them. A quit asked for while one waits
+  The main window, the notes' own windows and the quick capture each answer (one that is gone
+  meanwhile is not waited for); the first `quit_hold` calls the quit off for all of them. A quit asked for while one waits
   changes nothing: every window still gets to answer. A window whose question is still open answers `quit_hold` again and asks nothing
   new.
 
@@ -571,8 +571,8 @@ cannot be written, the disk is full, the note was locked meanwhile) leaves the t
   composition in the page's title does not rename the page.
 
 **Work that is in no file yet.** A drawing before "Save drawing", a comment or an answer before it is
-sent, a table before it is inserted and a note being written on a PDF are drafts in the memory of
-their window (`web/src/shell/sessionDrafts.ts`), one map of each kind over all notebooks. They wait
+sent, a table before it is inserted, a note being written on a PDF and a quick capture that must not
+be stored ("A day whose page is encrypted") are drafts in the memory of their window (`web/src/shell/sessionDrafts.ts`), one map of each kind over all notebooks. They wait
 there when their view goes away, and nothing of them is written to the disk, where a draft of an
 encrypted note would be in plain text. Whoever ends that memory asks first (`unsavedDrafts`):
 
@@ -582,7 +582,8 @@ encrypted note would be in plain text. Whoever ends that memory asks first (`uns
   comment and the rest as they are. "Discard" goes without them, and they stay in memory until the
   window ends: when another window is told to stay, the next quit asks about them anew, and a draft
   that changed since is asked about in any case (`letGoOfDrafts`, `keepDraftsAgain`). Closing the main
-  window to the tray asks nothing: nothing is lost.
+  window to the tray asks nothing: nothing is lost. The quick capture's window hides when it is closed
+  and keeps its draft; it is shown again to ask before a quit.
 * **A save that is on its way** (the button was pressed, the shell has not answered: `draftSave`) is
   waited for as the saves of typed texts are, before anything is asked. One that is refused, or takes
   longer than the quit waits, is asked about. A lock and the way to another notebook wait for it too,
@@ -591,7 +592,8 @@ encrypted note would be in plain text. Whoever ends that memory asks first (`uns
   question was saved, or a lock took it, and nothing tells the two apart: when none is left the
   question closes, and the app, the window or the notebook stays.
 * **Opening another notebook** in the main window keeps the drafts, which are there when their notebook
-  is open again. Only the drafts of encrypted notes go, with the keys, so it asks about those. A note's
+  is open again. Only the drafts of encrypted notes go, with the keys, so it asks about those; not
+  about a quick capture, which is hidden and waits for its page. A note's
   own window drops none and asks nothing then: it stays ("Each window has its notebook").
 * **Deleting a note** takes its comments and its table with it once it is deleted. A drawing for it stays,
   as a new drawing for no note (`forgetPageDrafts`).

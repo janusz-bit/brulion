@@ -6331,6 +6331,8 @@ export const de: TranslationDict = {
   unsavedTable: 'Deine Tabelle für „{page}“ ist nicht gespeichert.',
   unsavedTableLocked: 'Deine Tabelle für eine gesperrte Notiz ist nicht gespeichert.',
   unsavedPdfNote: 'Deine Notiz zu „{name}“ ist nicht gespeichert.',
+  unsavedCapture: 'Deine Schnellnotiz ist nicht gespeichert.',
+  unsavedCaptureLocked: 'Deine Schnellnotiz für eine gesperrte Seite ist nicht gespeichert.',
   unsavedInNotebook: 'Das Notizbuch dazu ist „{name}“.',
   settingsToggleOn: "Ein",
   settingsToggleOff: "Aus",

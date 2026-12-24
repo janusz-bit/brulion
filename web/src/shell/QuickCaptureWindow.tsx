@@ -35,6 +35,7 @@ import {
 } from './captureDraft';
 import { useEncryptedTextOnScreen } from './encryptedTextOnScreen';
 import { LockScreenOverlay } from './LockScreenOverlay';
+import { UnsavedSourceQuestion } from './UnsavedSourceQuestion';
 import { useAppLockActivity } from './useAppLockActivity';
 import { useEncryptedNotesLock } from './useEncryptedNotesLock';
 import {
@@ -852,6 +853,8 @@ export function QuickCaptureWindow({
           />
         </div>
       )}
+      {/* (Its draft can be in no file: a quit asks about it.) */}
+      <UnsavedSourceQuestion />
       {isLocked ? <LockScreenOverlay /> : null}
     </div>
   );

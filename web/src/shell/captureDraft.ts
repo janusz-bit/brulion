@@ -53,7 +53,7 @@ const drafts = new Map<string, OwnDraft>();
 /** Those a lock hid, until their page is unlocked. */
 const hiddenDrafts = new Map<string, OwnDraft>();
 /** The stored draft where the browser's storage takes none. */
-let notStored: string | null = null;
+let notStored: { text: string } | null = null;
 /** The notebook the stored draft was last typed in, when that was in this window. */
 let storedFrom: string | null = null;
 
@@ -77,7 +77,7 @@ export function watchCaptureDrafts(watcher: () => void): () => void {
 }
 
 function storedDraft(): string {
-  if (notStored !== null) return notStored;
+  if (notStored) return notStored.text;
   try {
     return localStorage.getItem(STORAGE_KEY) ?? '';
   } catch {
@@ -93,7 +93,7 @@ function store(text: string, vaultPath: string | null): void {
     else localStorage.removeItem(STORAGE_KEY);
   } catch {
     // (A full or forbidden storage: the draft lasts as long as the window.)
-    notStored = text;
+    notStored = { text };
   }
 }
 
@@ -227,6 +227,48 @@ export function endCaptureDraft(vaultPath: string, text: string): void {
     const draft = drafts.get(vaultPath);
     if (!draft || (draft.from !== '' && draft.from === storedDraft())) store('', null);
     drafts.delete(vaultPath);
+  }
+  changed();
+}
+
+/** A draft that is in no file: it is lost with the window. */
+export interface UnsavedCaptureDraft {
+  vaultPath: string;
+  draft: object;
+  pageId: string | null;
+  secret: boolean;
+  hidden: boolean;
+}
+
+export function unsavedCaptureDrafts(): UnsavedCaptureDraft[] {
+  const found: UnsavedCaptureDraft[] = [];
+  for (const kept of [drafts, hiddenDrafts]) {
+    for (const [vaultPath, draft] of kept) {
+      if (!draft.text.trim()) continue;
+      const { pageId, secret } = draft;
+      found.push({ vaultPath, draft, pageId, secret, hidden: kept === hiddenDrafts });
+    }
+  }
+  if (notStored?.text.trim()) {
+    const vaultPath = storedFrom ?? NO_NOTEBOOK;
+    found.push({ vaultPath, draft: notStored, pageId: null, secret: false, hidden: false });
+  }
+  return found;
+}
+
+/** The encrypted page has another id (`to`), or was deleted (`null`). */
+export function moveCaptureDraftPage(note: NonNullable<Note>, to: string | null): void {
+  const { vaultPath } = note;
+  const hidden = hiddenDrafts.get(vaultPath);
+  if (hidden && isOf(note, vaultPath, hidden)) {
+    // (Nothing brings back what was hidden for a page that is gone.)
+    if (to === null) hiddenDrafts.delete(vaultPath);
+    else hiddenDrafts.set(vaultPath, { ...hidden, pageId: to });
+  }
+  const draft = drafts.get(vaultPath);
+  if (draft && isOf(note, vaultPath, draft)) {
+    // (What is on the screen is a text of its own, and stays in memory.)
+    drafts.set(vaultPath, to === null ? { ...draft, secret: false } : { ...draft, pageId: to });
   }
   changed();
 }

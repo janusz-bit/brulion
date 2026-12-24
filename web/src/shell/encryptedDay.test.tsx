@@ -14,6 +14,13 @@ import {
 } from '@/rpc';
 import { TrayCalendarBody } from '@/shell/TrayCalendarPopup';
 import { useAppStore } from '@/store/appStore';
+import {
+  forgetPageDrafts,
+  renamePageDrafts,
+  showSecretSessionDrafts,
+  unsavedDrafts,
+  watchSessionDrafts,
+} from './sessionDrafts';
 
 // A day whose journal page is encrypted (`journals/2026-12-24.mdenc`): the journal leads to that
 // page, and what is typed for the day stays where it was typed when the page is locked.
@@ -340,6 +347,48 @@ describe('today’s page is encrypted', () => {
     // No lock has it any more: there is no key that would bring it back.
     await server.emit({ type: 'encryption.locked', timeOver: true });
     expect(field().value).toBe('Prezent dla Łucji');
+  }, 30_000);
+
+  it('a draft in memory alone is work that a quit asks about, and goes with its page', async () => {
+    const server = await openApp();
+    const vaultPath = state().vaultPath;
+    const found = () =>
+      unsavedDrafts().map(({ kind, vaultPath: of, pageId, hidden }) => [kind, of, pageId, hidden]);
+    let told = 0;
+    const stop = watchSessionDrafts(() => (told += 1));
+    server.open = true;
+    await openCapture('Prezent dla Łucji');
+    await act(async () => {});
+    expect(found()).toEqual([['capture', vaultPath, server.todayId, false]]);
+    expect(told).toBeGreaterThan(0);
+
+    // Hidden, it is named to nobody, and it follows its page to another name.
+    server.open = false;
+    await server.emit({ type: 'encryption.locked', timeOver: true });
+    expect(found()).toEqual([['capture', vaultPath, null, true]]);
+    act(() => renamePageDrafts(vaultPath, server.todayId, 'Wigilia.mdenc'));
+    act(() => showSecretSessionDrafts({ vaultPath, pageId: 'Wigilia.mdenc' }));
+    expect(field().value).toBe('Prezent dla Łucji');
+
+    // The page is deleted: a text on the screen stays, a hidden one has nothing to come back with.
+    act(() => forgetPageDrafts(vaultPath, 'Wigilia.mdenc'));
+    expect(field().value).toBe('Prezent dla Łucji');
+    server.open = true;
+    fireEvent.focus(window);
+    await act(async () => {});
+    type('');
+    type('Prezent dla Zosi');
+    server.open = false;
+    await server.emit({ type: 'encryption.locked', timeOver: true });
+    act(() => forgetPageDrafts(vaultPath, server.todayId));
+    expect(found()).toEqual([]);
+
+    // What is stored is in a file.
+    fireEvent.click(screen.getByTestId('capture-target-page'));
+    type('Lista lektur');
+    expect(stored()).toBe('Lista lektur');
+    expect(found()).toEqual([]);
+    stop();
   }, 30_000);
 
   it('nothing of the text is left in the store after a lock', async () => {

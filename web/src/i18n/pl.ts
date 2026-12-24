@@ -6350,6 +6350,8 @@ export const pl = {
   unsavedTable: 'Twoja tabela do notatki „{page}” nie jest zapisana.',
   unsavedTableLocked: 'Twoja tabela do zablokowanej notatki nie jest zapisana.',
   unsavedPdfNote: 'Twoja notatka do pliku „{name}” nie jest zapisana.',
+  unsavedCapture: 'Twoja szybka notatka nie jest zapisana.',
+  unsavedCaptureLocked: 'Twoja szybka notatka do zablokowanej strony nie jest zapisana.',
   unsavedInNotebook: 'Należy do notatnika „{name}”.',
   settingsToggleOn: "Wł.",
   settingsToggleOff: "Wył.",
