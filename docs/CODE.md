@@ -376,6 +376,9 @@ sub-conversations, scheduled conversations, notifications, unread marks, search.
   linked session with handoff context, while `acp_thread_delegate` spawns a linked child thread
   (`parentThreadId`, `forkFromMessageId`, `branchLabel`) delegated to another ACP agent in either the
   parent workspace (`envMode: "same"`) or a fresh isolated worktree (`envMode: "worktree"`).
+  Before a session ends — stopped, replaced on an agent or policy switch, its agent gone, the app
+  closed —, the answer it was writing and the messages still waiting in its queue are written into the
+  thread (`keep_ended_acp_session`).
 
 ## Projects of two computers with one id
 

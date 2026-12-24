@@ -1105,9 +1105,12 @@ fn mirror_acp_session<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> AcpMi
     }
 }
 
-/// Writes the last words of an ACP session whose agent is gone, or is about to go, into its thread:
-/// its follower would look for them too late.
+/// Writes the last words of an ACP session whose agent is gone, or is about to go, into its thread,
+/// with the messages that waited for it: its follower would look for them too late.
 pub(crate) fn keep_ended_acp_session<R: Runtime>(app: &AppHandle<R>, session_id: &str) {
+    if let Some(acp) = app.try_state::<AcpAgentsRuntime>() {
+        acp.end_conversation(session_id);
+    }
     if mirror_acp_session(app, session_id) == AcpMirror::Pending {
         log::warn!("The last words of the ACP session {session_id} could not be saved");
     }
@@ -6815,7 +6818,7 @@ fn acp_thread_send_blocking<R: Runtime>(
                     );
                 }
                 if resolved.already_linked {
-                    let _ = mirror_acp_session(app, &session.session_id);
+                    keep_ended_acp_session(app, &session.session_id);
                 }
                 let _ = acp.stop_session_sync(&session.session_id);
                 force_handoff = true;
@@ -7367,7 +7370,7 @@ fn acp_thread_set_notes_access_blocking<R: Runtime>(
                         .to_owned(),
                 );
             }
-            let _ = mirror_acp_session(app, &session.session_id);
+            keep_ended_acp_session(app, &session.session_id);
             let preserved_session_info = acp
                 .session_poll_by_id(&session.session_id)
                 .and_then(|p| p.session_info)
@@ -14408,9 +14411,9 @@ for line in sys.stdin:
         );
     }
 
-    /// An app with one project and one agent that writes half an answer to "DŁUGO …" and then waits:
+    /// An app with one project and an agent that writes half an answer to "DŁUGO …" and then waits:
     /// for `session/cancel`, for the file `end` (it writes the rest) or for `die` (it is gone).
-    /// Any other message is answered at once.
+    /// Any other message is answered at once. Another agent, "drugi", is the same.
     struct HalfAnswerStage {
         dir: tempfile::TempDir,
         handle: AppHandle<tauri::test::MockRuntime>,
@@ -14478,17 +14481,19 @@ for line in sys.stdin:
 
             let app = tauri::test::mock_app();
             let acp = AcpAgentsRuntime::with_paths(Some(state_path.clone()), None, None);
-            acp.manage_custom_agents(
-                "add",
-                Some("pol".to_owned()),
-                Some("Pół".to_owned()),
-                Some("python3".to_owned()),
-                Some(vec![
-                    script.to_string_lossy().into_owned(),
-                    dir.path().to_string_lossy().into_owned(),
-                ]),
-            )
-            .expect("register the agent");
+            for (id, name) in [("pol", "Pół"), ("drugi", "Drugi")] {
+                acp.manage_custom_agents(
+                    "add",
+                    Some(id.to_owned()),
+                    Some(name.to_owned()),
+                    Some("python3".to_owned()),
+                    Some(vec![
+                        script.to_string_lossy().into_owned(),
+                        dir.path().to_string_lossy().into_owned(),
+                    ]),
+                )
+                .expect("register the agent");
+            }
             app.manage(Mutex::new(AppBackend::with_paths(
                 Some(state_path.clone()),
                 Some(vault),
@@ -14541,6 +14546,13 @@ for line in sys.stdin:
 
         fn tell_agent(&self, file: &str) {
             std::fs::write(self.dir.path().join(file), "").unwrap();
+        }
+
+        /// A message sent while the agent still answers: it waits for the end of the answer.
+        fn queue(&self, message: &str) {
+            self.acp()
+                .session_send_with_mode(&self.session_id, message.to_owned(), "queue")
+                .unwrap();
         }
 
         fn session_is_ready(&self) {
@@ -14612,23 +14624,72 @@ for line in sys.stdin:
     }
 
     #[test]
-    fn an_answer_stopped_together_with_its_agent_is_kept_in_the_thread() {
+    fn an_answer_stopped_together_with_its_agent_is_kept_with_the_message_waiting_for_its_end() {
         let stage = HalfAnswerStage::new();
+        stage.queue("Czekam — jaźń");
         tauri::async_runtime::block_on(crate::acp_agents::acp_session_stop(
             stage.handle.clone(),
             stage.session_id.clone(),
         ))
         .unwrap();
-        assert_eq!(stage.thread_texts(), ["DŁUGO żółw", "Połowa"]);
+        assert_eq!(
+            stage.thread_texts(),
+            ["DŁUGO żółw", "Połowa", "Czekam — jaźń"]
+        );
+    }
+
+    #[test]
+    fn a_message_held_after_a_stop_is_kept_when_the_agent_gets_the_notes() {
+        let stage = HalfAnswerStage::new();
+        stage.queue("Czekam — jaźń");
+        stage.acp().session_cancel(&stage.session_id).unwrap();
+        let switched =
+            acp_thread_set_notes_access_blocking(&stage.handle, &stage.thread_id, true).unwrap();
+        assert!(switched.restarted, "the agent starts anew: {switched:?}");
+        assert_eq!(
+            stage.thread_texts(),
+            ["DŁUGO żółw", "Połowa", "Czekam — jaźń"]
+        );
+    }
+
+    #[test]
+    fn a_message_held_after_a_stop_is_kept_when_another_agent_takes_the_thread_over() {
+        let stage = HalfAnswerStage::new();
+        stage.queue("Czekam — jaźń");
+        stage.acp().session_cancel(&stage.session_id).unwrap();
+        let sent = acp_thread_send_blocking(
+            &stage.handle,
+            Some(&stage.thread_id),
+            "Przejmij — gęślą",
+            Some("Sklep"),
+            Some("build"),
+            None,
+            Some("drugi"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(true),
+            None,
+            Vec::new(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(sent.agent_id.as_deref(), Some("drugi"));
+        stage.thread_becomes(&[
+            "DŁUGO żółw",
+            "Połowa",
+            "Czekam — jaźń",
+            "Przejmij — gęślą",
+            "Odpowiedź: Przejmij — gęślą",
+        ]);
     }
 
     #[test]
     fn an_agent_gone_in_the_middle_leaves_its_words_the_waiting_message_and_the_reason() {
         let stage = HalfAnswerStage::new();
-        stage
-            .acp()
-            .session_send_with_mode(&stage.session_id, "Czekam — jaźń".to_owned(), "queue")
-            .unwrap();
+        stage.queue("Czekam — jaźń");
         stage.tell_agent("die");
         let texts = wait_for("the agent's end in the thread", || {
             let texts = stage.thread_texts();
@@ -14659,10 +14720,7 @@ for line in sys.stdin:
     #[test]
     fn an_answer_cut_by_the_end_of_the_app_is_kept_with_the_message_waiting_for_its_end() {
         let stage = HalfAnswerStage::new();
-        stage
-            .acp()
-            .session_send_with_mode(&stage.session_id, "Czekam — jaźń".to_owned(), "queue")
-            .unwrap();
+        stage.queue("Czekam — jaźń");
         stage.handle.manage(RemoteTerminalRuntime::new());
         crate::cleanup_on_exit(&stage.handle);
         assert_eq!(

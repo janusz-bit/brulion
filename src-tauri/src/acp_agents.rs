@@ -3620,22 +3620,30 @@ impl AcpAgentsRuntime {
         Ok(existed)
     }
 
+    /// Nothing more is said in this session: the answer being written ends as it stands, and the
+    /// messages still waiting in line join the conversation.
+    pub(crate) fn end_conversation(&self, session_id: &str) {
+        let snapshot = {
+            let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            sessions
+                .get(session_id.trim())
+                .map(|handle| Arc::clone(&handle.snapshot))
+        };
+        if let Some(snapshot) = snapshot {
+            let mut guard = snapshot.lock().unwrap_or_else(|e| e.into_inner());
+            guard.end_unfinished_answer();
+            guard.keep_waiting_prompts();
+        }
+    }
+
     /// The app quits and its agents end with it: what they were still writing, and what still
     /// waits for them, goes into the threads now.
     pub(crate) fn keep_conversations_on_exit<R: Runtime>(&self, app: &AppHandle<R>) {
-        let snapshots: Vec<_> = {
+        let session_ids: Vec<String> = {
             let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-            sessions
-                .iter()
-                .map(|(id, handle)| (id.clone(), handle.snapshot.clone()))
-                .collect()
+            sessions.keys().cloned().collect()
         };
-        for (session_id, snapshot) in snapshots {
-            {
-                let mut guard = snapshot.lock().unwrap_or_else(|e| e.into_inner());
-                guard.end_unfinished_answer();
-                guard.keep_waiting_prompts();
-            }
+        for session_id in session_ids {
             crate::remote_threads::keep_ended_acp_session(app, &session_id);
         }
     }
@@ -5589,7 +5597,8 @@ pub async fn acp_session_stop<R: Runtime>(
     let app_for_work = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let runtime = app_for_work.state::<AcpAgentsRuntime>();
-        // The answer it was writing stays in the thread, as far as it got.
+        // The answer it was writing stays in the thread, as far as it got, and so does what waited
+        // for its end.
         let _ = runtime.session_cancel(&session_id);
         crate::remote_threads::keep_ended_acp_session(&app_for_work, &session_id);
         let _ = runtime.stop_session_sync(&session_id)?;
