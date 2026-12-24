@@ -7,7 +7,8 @@
 # them on Linux, macOS and Windows in .github/workflows/desktop-e2e.yml.
 #
 # Usage:
-#   scripts/desktop-test.sh [--app FILE] [--cli FILE] [--tcp] [--artifacts DIR] [-- <node --test arguments>]
+#   scripts/desktop-test.sh [--app FILE] [--cli FILE] [--tcp] [--artifacts DIR] [--screen WxH]
+#                           [-- <node --test arguments>]
 #
 #   --app FILE        the app's binary (default: src-tauri/target/debug/brulion[.exe]; build it
 #                     with `npm --prefix web run build` and
@@ -20,6 +21,9 @@
 #                     Windows, which has no socket, always does
 #   --artifacts DIR   where a failed test leaves the window's picture, the app's state and its
 #                     output (default: tests/desktop/artifacts)
+#   --screen WxH      Linux: the display's size (default: 1280x800). With it the app's windows are
+#                     no larger than macOS leaves them on such a screen, clear of its menu bar and
+#                     the Dock: 1024x768, the screen of GitHub's Macs, gives at most 1024x656
 #   -- …              passed to `node --test` (e.g. -- --test-name-pattern 'journal')
 #
 # Linux: the app gets a display nobody sees (Xvfb) and a session bus of its own
@@ -35,15 +39,17 @@ root=$(cd "$(dirname "$script")/.." && pwd)
 app=""
 cli=""
 artifacts="$root/tests/desktop/artifacts"
+screen=""
 node_args=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --app | --cli | --artifacts)
+    --app | --cli | --artifacts | --screen)
       [[ $# -ge 2 ]] || { echo "desktop-test: $1 requires an argument" >&2; exit 2; }
       case "$1" in
         --app) app="$2" ;;
         --cli) cli="$2" ;;
         --artifacts) artifacts="$2" ;;
+        --screen) screen="$2" ;;
       esac
       shift 2
       ;;
@@ -53,6 +59,13 @@ while [[ $# -gt 0 ]]; do
     *) echo "desktop-test: unknown option $1" >&2; exit 2 ;;
   esac
 done
+
+if [[ -n $screen ]]; then
+  [[ $screen =~ ^[1-9][0-9]{2,4}x[1-9][0-9]{2,4}$ ]] || { echo "desktop-test: --screen takes WIDTHxHEIGHT, not $screen" >&2; exit 2; }
+  [[ $(uname -s) == Linux ]] || { echo "desktop-test: --screen is for Linux (Xvfb); here the screen is the machine's own" >&2; exit 2; }
+  # What tests/desktop/lib/app.mjs keeps the app's windows inside.
+  export BRULION_E2E_SCREEN=$screen
+fi
 
 command -v node > /dev/null || { echo "desktop-test: node (22 or newer) is not on PATH" >&2; exit 2; }
 
@@ -114,7 +127,7 @@ trap cleanup EXIT
 
 # Xvfb picks a free display itself and writes its number to the file. 96 dpi: one pixel of the
 # page is one pixel of the window (Xvfb's own default makes WebKitGTK zoom the page by 4 %).
-Xvfb -displayfd 3 -screen 0 1280x800x24 -dpi 96 -nolisten tcp -noreset 3> "$work/display" 2> "$work/xvfb.log" &
+Xvfb -displayfd 3 -screen 0 "${screen:-1280x800}x24" -dpi 96 -nolisten tcp -noreset 3> "$work/display" 2> "$work/xvfb.log" &
 xvfb_pid=$!
 for _ in $(seq 100); do
   [[ -s $work/display ]] && break

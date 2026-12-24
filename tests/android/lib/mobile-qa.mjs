@@ -713,6 +713,15 @@ export function renderCoverageReportMarkdown(report) {
     }
   }
 
+  const unjudged = layout.unjudgedTargets ?? [];
+  if (unjudged.length > 0) {
+    lines.push('', `### Touch targets not judged: read partly out of view (${unjudged.length})`, '');
+    for (const t of unjudged.slice(0, 50)) {
+      lines.push(`- \`${escapeCell(t.surface)}\`: ${escapeCell(t.objectName || t.text || '–')}`);
+    }
+    if (unjudged.length > 50) lines.push(`- … and ${unjudged.length - 50} more (see qa-report.json)`);
+  }
+
   if (pairwise.missingPairs.length > 0) {
     lines.push(
       '',

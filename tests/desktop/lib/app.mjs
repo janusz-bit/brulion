@@ -37,6 +37,23 @@ function deadline(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms).unref());
 }
 
+/**
+ * The app's arguments on the screen `scripts/desktop-test.sh --screen` gave: a window no larger
+ * than macOS leaves it there. Xvfb has no window manager to see to that; on GitHub's Macs a window
+ * on the 768 px of the screen, less the menu bar, its title bar and the Dock, has 656.
+ */
+function fittedToScreen(args) {
+  if (!process.env.BRULION_E2E_SCREEN) {
+    return args;
+  }
+  const [width, height] = process.env.BRULION_E2E_SCREEN.split('x').map(Number);
+  const at = args.indexOf('--size');
+  // (1200x800: the size of a window that is not asked for one, src-tauri/tauri.conf.json.)
+  const wanted = (at < 0 ? '1200x800' : args[at + 1]).split('x').map(Number);
+  const size = `${Math.min(wanted[0], width)}x${Math.min(wanted[1], height - 112)}`;
+  return at < 0 ? [...args, '--size', size] : args.with(at + 1, size);
+}
+
 /** What `until` does not wait out: after this error the thing waited for cannot come any more. */
 class Gone extends Error {}
 
@@ -285,7 +302,7 @@ export class App {
       throw new Error(`No app at ${binary} (build it, or set BRULION_APP)`);
     }
     const output = [];
-    const child = spawn(binary, ['--remote-control', ...args], {
+    const child = spawn(binary, ['--remote-control', ...fittedToScreen(args)], {
       env: profile.environment(),
       stdio: ['ignore', 'pipe', 'pipe'],
     });

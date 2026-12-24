@@ -211,6 +211,7 @@ export function createLayoutTracker({ list, platform, fullRun }) {
   const all = [];
   const newFindings = [];
   const allowed = [];
+  const unjudged = new Map();
   const usage = new Set();
   let lastSeq = 0;
 
@@ -260,6 +261,10 @@ export function createLayoutTracker({ list, platform, fullRun }) {
           newFindings.push({ kind: 'probe-cut', surface, text: issue });
         }
       }
+      // Neither is a target of which a part was out of view: no finding, and named in the report.
+      for (const { objectName, text } of (!kinds && health.checks?.targets?.cut) || []) {
+        unjudged.set(JSON.stringify([surface, objectName, text]), { surface, objectName, text });
+      }
       const seen = (health.findings ?? []).filter((f) => {
         if (kinds && !kinds.includes(f.kind)) return false;
         return f.kind !== 'focus-lost' || f.seq > lastSeq;
@@ -275,6 +280,7 @@ export function createLayoutTracker({ list, platform, fullRun }) {
         newFindings,
         allowed,
         staleAllowEntries: staleAllowEntries(list, usage, { platform, fullRun }),
+        unjudgedTargets: [...unjudged.values()],
       };
     },
   };

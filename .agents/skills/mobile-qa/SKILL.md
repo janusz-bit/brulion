@@ -92,9 +92,12 @@ these rules, named — never by "looks fine":
 | `docs/UI-COPY.md`: every `{placeholder}` is filled before the text is shown | `placeholder` | both |
 
 Background it cannot resolve (a gradient, an image, a filter) is counted in
-`layoutHealth.checks.contrast.unmeasured` and never passed: look at those frames yourself. Popups are
-also judged against the fixed chrome (status bar, the phone's pill) drawn over them and against the
-scrolling or clipping ancestors that cut them off.
+`layoutHealth.checks.contrast.unmeasured` and never passed: look at those frames yourself. A small
+control read partly out of view (past the edge of a scrolling area, under a sticky bar) is no finding
+but not judged either: scroll those the report lists ("Touch targets not judged",
+`checks.targets.cut`) into view and read again. Popups are also judged against the fixed chrome
+(status bar, the phone's pill) drawn over them and against the scrolling or clipping ancestors that
+cut them off.
 
 **Excuse a finding only in `tests/android/layout-health-allow.json`**, with the rule it breaks and a
 reason that says why it is accepted (the file's loader refuses a short or repeated reason); never by

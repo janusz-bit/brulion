@@ -255,7 +255,7 @@ describe('target size', () => {
     expect(found).toHaveLength(1);
     expect(found[0]).toMatchObject({ objectName: 'small', text: 'Usuń', rule: FINDING_RULES['target-size'] });
     expect(found[0]!.detail).toEqual({ width: 32, height: 32, min: 44 });
-    expect(health.checks.targets).toEqual({ scanned: 2, truncated: false });
+    expect(health.checks.targets).toEqual({ scanned: 2, truncated: false, byArea: [], cut: [] });
     expect(health.thresholds).toMatchObject({ touchTargetPx: 44, touchTargetSource: 'design-md' });
   });
 
@@ -328,7 +328,7 @@ describe('target size', () => {
     }
     const health = collectLayoutHealth();
     expect(ofKind(health.findings, 'target-size')).toEqual([]);
-    expect(health.checks.targets).toEqual({ scanned: 0, truncated: false });
+    expect(health.checks.targets).toEqual({ scanned: 0, truncated: false, byArea: [], cut: [] });
   });
 
   it('measures elements that act as controls through their role', () => {
@@ -817,7 +817,7 @@ describe('a control drawn small whose touch area is larger', () => {
     const spy = vi.spyOn(performance, 'now').mockImplementation(() => (clock += 10));
     try {
       const health = collectLayoutHealth({ budgetMs: 1 });
-      expect(health.checks.targets).toEqual({ scanned: 0, truncated: true });
+      expect(health.checks.targets).toEqual({ scanned: 0, truncated: true, byArea: [], cut: [] });
     } finally {
       spy.mockRestore();
     }
@@ -834,5 +834,629 @@ describe('a control drawn small whose touch area is larger', () => {
       ['over', 0, 133, 360, 600],
     ]);
     expect(small()).toEqual([]);
+  });
+
+  it('names what passes by its area alone, so that a reader knows it was judged', () => {
+    phone('<button data-testid="x">Żółw</button><button data-testid="y">Staw</button>');
+    setRect(document.querySelector('[data-testid="x"]')!, 100, 100, 20, 20);
+    setRect(document.querySelector('[data-testid="y"]')!, 200, 100, 80, 44);
+    mockHits([['x', 88, 88, 44, 44]]);
+    expect(collectLayoutHealth().checks.targets).toEqual({
+      scanned: 2,
+      truncated: false,
+      byArea: [{ objectName: 'x', text: 'Żółw' }],
+      cut: [],
+    });
+  });
+
+  describe('with a part of its area out of view', () => {
+    const at = (testid: string) => document.querySelector(`[data-testid="${testid}"]`)!;
+
+    /** What a scrolling area still scrolls: up to its start (`above`) and to its end (`below`). */
+    function setScroll(testid: string, above: number, below: number, sideways = [0, 0]): void {
+      const el = at(testid);
+      const { width, height } = el.getBoundingClientRect();
+      const [before = 0, after = 0] = sideways;
+      for (const [key, value] of [
+        ['clientWidth', width],
+        ['scrollWidth', before + width + after],
+        ['scrollLeft', before],
+        ['clientHeight', height],
+        ['scrollHeight', above + height + below],
+        ['scrollTop', above],
+      ] as const) {
+        Object.defineProperty(el, key, { value, configurable: true });
+      }
+    }
+
+    /** A list at (0, 100), 360×400 px (to y = 500) unless said otherwise. */
+    function phoneList(inside: string, above: number, below: number, height = 400): void {
+      phone(`<div data-testid="list" style="overflow-x: hidden; overflow-y: auto">${inside}</div>`);
+      setRect(at('list'), 0, 100, 360, height);
+      setScroll('list', above, below);
+    }
+
+    /** A control drawn 20×20 px in the middle of a 44 px square. */
+    function drawIn(testid: string, left: number, top: number): void {
+      setRect(at(testid), left + 12, top + 12, 20, 20);
+    }
+
+    function judged(): { small: string[]; cut: string[] } {
+      const { findings, checks } = collectLayoutHealth();
+      const cut = 'cut' in checks.targets ? checks.targets.cut.map((name) => name.objectName) : [];
+      return { small: ofKind(findings, 'target-size').map((f) => f.objectName), cut };
+    }
+
+    const LATER = { small: [], cut: ['x'] };
+    const SMALL = { small: ['x'], cut: [] };
+
+    it.each([
+      ['a scroll clears it', 436, 0, 14, LATER],
+      ['a scroll clears it, and the first pixel the footer has a part of', 435.6, 0, 14, LATER],
+      ['the scroll left is a pixel too short', 436, 60, 13, SMALL],
+      ['the list is at its end', 436, 60, 0, SMALL],
+    ])('under a sticky footer: %s', (_what, top, above, below, expected) => {
+      // The accent colours of the introduction in a window 656 px high.
+      phoneList(
+        '<button data-testid="x">Żółty</button><footer data-testid="bar" style="position: sticky; bottom: 0"></footer>',
+        above,
+        below,
+      );
+      drawIn('x', 88, 406);
+      setRect(at('bar'), 0, top, 360, 500 - top);
+      mockHits([
+        ['bar', 0, top, 360, 500 - top],
+        ['x', 88, 406, 44, 44],
+      ]);
+      expect(judged()).toEqual(expected);
+    });
+
+    it.each([
+      ['the bottom edge: a scroll brings it in', 470, 0, 14, LATER],
+      ['the bottom edge: the scroll left is a pixel too short', 470, 60, 13, SMALL],
+      ['the bottom edge: the list is at its end', 470, 60, 0, SMALL],
+      ['the top edge: a scroll brings it in', 86, 14, 0, LATER],
+      ['the top edge: the list is at its start', 86, 0, 60, SMALL],
+    ])('past %s', (_what, top, above, below, expected) => {
+      phoneList('<button data-testid="x">Żółty</button>', above, below);
+      drawIn('x', 88, top);
+      mockHits([['x', 88, Math.max(top, 100), 44, 30]]);
+      expect(judged()).toEqual(expected);
+    });
+
+    it("past the list's edge at which it is placed without being held there", () => {
+      phoneList('<button data-testid="x" style="position: absolute; bottom: 0">Żółty</button>', 0, 12);
+      drawIn('x', 88, 468);
+      mockHits([['x', 88, 468, 44, 32]]);
+      expect(judged()).toEqual(LATER);
+    });
+
+    it("past the bottom edge of a list that ends in the middle of a pixel: that pixel is the control's", () => {
+      phoneList('<button data-testid="x">Żółty</button>', 0, 13);
+      setRect(at('list'), 0, 100.4, 360, 400);
+      drawIn('x', 88, 470);
+      mockHits([['x', 88, 470, 44, 30.4]]);
+      expect(judged()).toEqual(LATER);
+    });
+
+    it.each([
+      ['bottom', 760, 760, 0, 4, LATER],
+      ['bottom, and the list is a pixel short of it', 760, 760, 60, 3, SMALL],
+      ['top', -4, 0, 4, 0, LATER],
+      ['top, and the list is a pixel short of it', -4, 0, 3, 60, SMALL],
+    ])('past the edge of the window, in a list that goes on beyond it: %s', (_what, top, seen, above, below, expected) => {
+      phoneList('<button data-testid="x">Żółty</button>', above, below);
+      // (jsdom has no `visible` of its own: without it the page would be an area that cuts.)
+      document.documentElement.style.cssText = 'overflow-x: visible; overflow-y: visible';
+      setRect(at('list'), 0, -50, 360, 900);
+      setScroll('list', above, below);
+      drawIn('x', 88, top);
+      mockHits([['x', 88, seen, 44, 40]]);
+      expect(judged()).toEqual(expected);
+    });
+
+    it('past the border of a list, which shows nothing of it', () => {
+      phone('<div data-testid="list" style="overflow-x: auto; overflow-y: auto"><button data-testid="x">Żółty</button></div>');
+      setRect(at('list'), 10, 110, 340, 380);
+      setScroll('list', 6, 0, [6, 0]);
+      setRect(at('list'), 0, 100, 360, 400);
+      for (const side of ['clientLeft', 'clientTop']) {
+        Object.defineProperty(at('list'), side, { value: 10, configurable: true });
+      }
+      drawIn('x', 4, 104);
+      mockHits([['x', 10, 110, 38, 38]]);
+      expect(judged()).toEqual(LATER);
+    });
+
+    it('takes a last pixel of a list for the rounding it is, not for a scroll left', () => {
+      phoneList('<button data-testid="x">Żółty</button>', 60, 1);
+      drawIn('x', 88, 457);
+      mockHits([['x', 88, 457, 44, 43]]);
+      expect(judged()).toEqual(SMALL);
+      setScroll('list', 60, 2);
+      expect(judged()).toEqual(LATER);
+    });
+
+    it('still finds a control whose area in view is not its own', () => {
+      phoneList('<button data-testid="x">Żółty</button>', 60, 60);
+      drawIn('x', 88, 470);
+      mockHits([['x', 100, 482, 20, 18]]);
+      expect(judged()).toEqual(SMALL);
+    });
+
+    it.each([
+      ['in the middle', 200, 'static'],
+      ['at its edge just now', 446, 'absolute; bottom: 0'],
+    ])('still finds a control that something in the list lies over, scrolled wherever: %s', (_what, top, position) => {
+      phoneList(
+        `<button data-testid="x">Żółty</button><span data-testid="label" style="position: ${position}">żaba</span>`,
+        60,
+        60,
+      );
+      drawIn('x', 88, top);
+      setRect(at('label'), 88, top + 34, 80, 20);
+      mockHits([
+        ['label', 88, top + 34, 80, 20],
+        ['x', 88, top, 44, 44],
+      ]);
+      expect(judged()).toEqual(SMALL);
+    });
+
+    it.each([
+      ['43 px between them: never in view whole', 143, SMALL],
+      ['44 px between them', 144, LATER],
+    ])('between a sticky header and a sticky footer, %s', (_what, footer, expected) => {
+      phoneList(
+        `<header data-testid="head" style="position: sticky; top: 0"></header><button data-testid="x">Żółty</button>
+        <footer data-testid="foot" style="position: sticky; bottom: 0"></footer>`,
+        60,
+        60,
+        footer - 36,
+      );
+      // The header is over the list down to y = 136, the footer from `footer` + 36 on.
+      setRect(at('head'), 0, 100, 360, 36);
+      setRect(at('foot'), 0, footer + 36, 360, 28);
+      drawIn('x', 88, 150);
+      mockHits([
+        ['head', 0, 100, 360, 36],
+        ['foot', 0, footer + 36, 360, 28],
+        ['x', 88, 150, 44, 44],
+      ]);
+      expect(judged()).toEqual(expected);
+    });
+
+    it.each([
+      ['a scroll clears both', 50, LATER],
+      ['the scroll left clears one of them', 49, SMALL],
+    ])('under two bars, one below the other: %s', (_what, above, expected) => {
+      phoneList(
+        `<header data-testid="head" style="position: sticky; top: 0"></header>
+        <nav data-testid="tabs" style="position: sticky; top: 30px"></nav><button data-testid="x">Żółty</button>`,
+        above,
+        0,
+      );
+      setRect(at('head'), 0, 100, 360, 30);
+      setRect(at('tabs'), 0, 130, 360, 30);
+      drawIn('x', 88, 110);
+      mockHits([
+        ['head', 0, 100, 360, 30],
+        ['tabs', 0, 130, 360, 30],
+        ['x', 88, 110, 44, 44],
+      ]);
+      expect(judged()).toEqual(expected);
+    });
+
+    it('finds one in a list too low for it, however far that scrolls', () => {
+      phoneList('<button data-testid="x">Żółty</button>', 500, 500, 40);
+      drawIn('x', 88, 98);
+      mockHits([['x', 88, 100, 44, 40]]);
+      expect(judged()).toEqual(SMALL);
+    });
+
+    it('finds one whose area a box that does not scroll cuts off, in a list that does', () => {
+      phoneList(
+        '<div data-testid="row" style="overflow-x: hidden; overflow-y: hidden"><button data-testid="x">Żółty</button></div>',
+        60,
+        60,
+      );
+      setRect(at('row'), 0, 200, 360, 30);
+      setScroll('row', 0, 14);
+      drawIn('x', 88, 193);
+      mockHits([['x', 88, 200, 44, 30]]);
+      expect(judged()).toEqual(SMALL);
+    });
+
+    it('finds one in a sticky header that the edge of the list cuts: no scroll moves it', () => {
+      phoneList(
+        '<header data-testid="head" style="position: sticky; top: 0"><button data-testid="x">Żółty</button></header>',
+        60,
+        60,
+      );
+      setRect(at('head'), 0, 100, 360, 24);
+      drawIn('x', 88, 90);
+      mockHits([['x', 88, 100, 44, 34]]);
+      expect(judged()).toEqual(SMALL);
+    });
+
+    it.each([
+      ['held at the edge of the list', 100, 0, LATER],
+      // (Half a pixel or so is rounding.)
+      ['held at the edge of a list with a padding', 100.6, 16, LATER],
+      ['held inside the padding of the list', 116.6, 16, LATER],
+      ['in its own place, from where it scrolls along', 176, 0, SMALL],
+    ])('under a sticky heading %s', (_what, top, padding, expected) => {
+      const height = 24;
+      phoneList(
+        '<h2 data-testid="head" style="position: sticky; top: 0">Środa</h2><button data-testid="x">Żółty</button>',
+        60,
+        60,
+      );
+      (at('list') as HTMLElement).style.paddingTop = `${padding}px`;
+      setRect(at('head'), 0, top, 360, height);
+      drawIn('x', 88, top + height - 10);
+      mockHits([
+        ['head', 0, top, 360, height],
+        ['x', 88, top + height - 10, 44, 44],
+      ]);
+      expect(judged()).toEqual(expected);
+    });
+
+    it.each([
+      ['the inner list can go on', 14, 0, LATER],
+      ['the inner list is at its end, and the outer one takes the footer along', 0, 60, SMALL],
+    ])('under a sticky footer of a list in a list: %s', (_what, inner, outer, expected) => {
+      phoneList(
+        `<div data-testid="inner" style="overflow-x: hidden; overflow-y: auto"><button data-testid="x">Żółty</button>
+        <footer data-testid="bar" style="position: sticky; bottom: 0"></footer></div>`,
+        outer,
+        outer,
+      );
+      setRect(at('inner'), 0, 200, 360, 200);
+      setScroll('inner', 60, inner);
+      setRect(at('bar'), 0, 360, 360, 40);
+      drawIn('x', 88, 330);
+      mockHits([
+        ['bar', 0, 360, 360, 40],
+        ['x', 88, 330, 44, 44],
+      ]);
+      expect(judged()).toEqual(expected);
+    });
+
+    it.each([
+      ['the table can go on sideways', 80, 0, LATER],
+      ['the table can go on 10 px, and the area around it takes the corner along', 10, 100, SMALL],
+    ])('under the corner of a table once scrolled into view: %s', (_what, inner, outer, expected) => {
+      phone(
+        `<div data-testid="list" style="overflow-x: auto; overflow-y: hidden">
+        <div data-testid="table" style="overflow-x: auto; overflow-y: auto"><div data-testid="corner" style="position: sticky; top: 0; left: 0"></div>
+        <button data-testid="x">Żółty</button></div></div>`,
+      );
+      setRect(at('list'), 0, 100, 360, 400);
+      setScroll('list', 0, 0, [outer, 0]);
+      setRect(at('table'), 40, 200, 300, 76);
+      setScroll('table', 0, 14, [inner, 0]);
+      setRect(at('corner'), 40, 200, 100, 40);
+      drawIn('x', 60, 246);
+      mockHits([
+        ['corner', 40, 200, 100, 40],
+        ['x', 60, 246, 44, 30],
+      ]);
+      expect(judged()).toEqual(expected);
+    });
+
+    it.each([
+      // (The phone's note is such a box: the sheet around it holds what sticks in it.)
+      ['a box that clips sideways', 'overflow-x: clip; overflow-y: visible'],
+      ['a box that clips up and down', 'overflow-x: visible; overflow-y: clip'],
+      ['a box that shows all of it', 'overflow-x: visible; overflow-y: visible'],
+    ])("finds one in a sticky header, in %s, that the list's edge cuts", (_what, style) => {
+      phoneList(
+        `<div data-testid="canvas" style="${style}"><header data-testid="head" style="position: sticky; top: 0">
+        <button data-testid="x">Żółty</button></header></div>`,
+        60,
+        60,
+      );
+      setRect(at('canvas'), 0, 40, 360, 520);
+      setScroll('canvas', 0, 0);
+      setRect(at('head'), 0, 100, 360, 24);
+      drawIn('x', 88, 90);
+      mockHits([['x', 88, 100, 44, 34]]);
+      expect(judged()).toEqual(SMALL);
+    });
+
+    it.each([
+      ['sideways', 'overflow-x: clip; overflow-y: visible', 0, 418, 360, 20],
+      ['up and down', 'overflow-x: visible; overflow-y: clip', 100, 100, 20, 400],
+    ])('takes a box that clips %s for no edge the other way', (_what, style, left, top, width, height) => {
+      phoneList(
+        `<div data-testid="box" style="${style}"><button data-testid="x">Żółty</button></div>
+        <footer data-testid="bar" style="position: sticky; bottom: 0"></footer>`,
+        0,
+        14,
+      );
+      setRect(at('box'), left, top, width, height);
+      setScroll('box', 0, 0);
+      setRect(at('bar'), 0, 436, 360, 64);
+      drawIn('x', 88, 406);
+      mockHits([
+        ['bar', 0, 436, 360, 64],
+        ['x', 88, 406, 44, 44],
+      ]);
+      expect(judged()).toEqual(LATER);
+    });
+
+    it('scrolls a heading that an inner list holds along with the outer one', () => {
+      phoneList(
+        `<header data-testid="head" style="position: sticky; top: 0"></header>
+        <div data-testid="inner" style="overflow-x: hidden; overflow-y: auto"><h2 data-testid="day" style="position: sticky; top: 0">
+        <button data-testid="x">Żółty</button></h2></div>`,
+        36,
+        60,
+      );
+      // The inner list starts right at the edge of the outer one, under that one's header.
+      setRect(at('head'), 0, 100, 360, 36);
+      setRect(at('inner'), 0, 100, 360, 200);
+      setScroll('inner', 60, 60);
+      setRect(at('day'), 0, 100, 360, 44);
+      drawIn('x', 88, 100);
+      mockHits([
+        ['head', 0, 100, 360, 36],
+        ['x', 88, 100, 44, 44],
+      ]);
+      expect(judged()).toEqual(LATER);
+    });
+
+    it('scrolls a sticky heading, with the control in it, into view from below', () => {
+      phoneList(
+        '<h2 data-testid="head" style="position: sticky; top: 0"><button data-testid="x">Żółty</button></h2>',
+        0,
+        60,
+      );
+      setRect(at('head'), 0, 474, 360, 44);
+      drawIn('x', 88, 474);
+      mockHits([['x', 88, 474, 44, 26]]);
+      expect(judged()).toEqual(LATER);
+    });
+
+    it('finds one in a sticky footer that a sticky header lies over: no scroll parts them', () => {
+      phoneList(
+        `<footer data-testid="foot" style="position: sticky; bottom: 0"><button data-testid="x">Żółty</button></footer>
+        <header data-testid="head" style="position: sticky; top: 0"></header>`,
+        60,
+        60,
+        80,
+      );
+      setRect(at('head'), 0, 100, 360, 40);
+      setRect(at('foot'), 0, 136, 360, 44);
+      drawIn('x', 88, 136);
+      mockHits([
+        ['head', 0, 100, 360, 40],
+        ['x', 88, 136, 44, 44],
+      ]);
+      expect(judged()).toEqual(SMALL);
+    });
+
+    it.each([
+      ['that can go on', 24, LATER],
+      ['at its end', 23, SMALL],
+    ])("under the phone's pill, over a list %s", (_what, below, expected) => {
+      phoneList('<button data-testid="x">Żółty</button>', 0, below);
+      document.body.insertAdjacentHTML(
+        'beforeend',
+        `<div data-testid="wrap" style="position: fixed; pointer-events: none"><nav data-testid="mobile-pill" style="pointer-events: auto">
+        <span data-testid="tab"></span></nav></div>`,
+      );
+      setRect(at('tab'), 98, 460, 20, 20);
+      setRect(at('wrap'), 0, 0, 360, 800);
+      setRect(at('mobile-pill'), 10, 440, 340, 60);
+      drawIn('x', 88, 420);
+      mockHits([
+        ['tab', 78, 440, 60, 60],
+        ['mobile-pill', 10, 440, 340, 60],
+        ['x', 88, 420, 44, 44],
+      ]);
+      expect(judged()).toEqual(expected);
+    });
+
+    it("under the phone's pill, when that stands in the list it is over", () => {
+      phoneList(
+        '<button data-testid="x">Żółty</button><nav data-testid="mobile-pill" style="position: fixed"></nav>',
+        0,
+        24,
+      );
+      setRect(at('mobile-pill'), 10, 440, 340, 60);
+      drawIn('x', 88, 420);
+      mockHits([
+        ['mobile-pill', 10, 440, 340, 60],
+        ['x', 88, 420, 44, 44],
+      ]);
+      expect(judged()).toEqual(LATER);
+    });
+
+    it('finds one in a fixed box that the edge of the window cuts: the list it stands in does not move it', () => {
+      phoneList('<div data-testid="fab" style="position: fixed"><button data-testid="x">Żółty</button></div>', 0, 400);
+      setRect(at('fab'), 88, 760, 44, 44);
+      drawIn('x', 88, 760);
+      mockHits([['x', 88, 760, 44, 40]]);
+      expect(judged()).toEqual(SMALL);
+    });
+
+    it('finds one under an enlarged area that spills out of a bar', () => {
+      phoneList(
+        `<button data-testid="x">Żółty</button><footer data-testid="bar" style="position: sticky; bottom: 0">
+        <button data-testid="y">Żółw</button></footer>`,
+        60,
+        0,
+      );
+      setRect(at('bar'), 0, 456, 360, 44);
+      setRect(at('y'), 88, 456, 44, 44);
+      drawIn('x', 88, 406);
+      mockHits([
+        ['y', 88, 440, 44, 60],
+        ['bar', 0, 456, 360, 44],
+        ['x', 88, 406, 44, 44],
+      ]);
+      expect(judged()).toEqual(SMALL);
+    });
+
+    it.each([
+      ['first column: a scroll clears it', 'left', 0, 40, [20, 0], LATER],
+      ['first column: the scroll left is a pixel too short', 'left', 0, 40, [19, 60], SMALL],
+      ['last column: a scroll clears it', 'right', 300, 270, [0, 14], LATER],
+      ['last column: the scroll left is a pixel too short', 'right', 300, 270, [60, 13], SMALL],
+    ])('in a strip, under its sticky %s', (_what, side, column, left, sideways, expected) => {
+      phoneList(
+        `<div data-testid="strip" style="overflow-x: auto; overflow-y: hidden"><button data-testid="x">Żółty</button>
+        <span data-testid="column" style="position: sticky; ${side}: 0">Środa</span></div>`,
+        60,
+        60,
+      );
+      setRect(at('strip'), 0, 200, 360, 44);
+      setScroll('strip', 0, 0, sideways);
+      setRect(at('column'), column, 200, 60, 44);
+      drawIn('x', left, 200);
+      mockHits([
+        ['column', column, 200, 60, 44],
+        ['x', left, 200, 44, 44],
+      ]);
+      expect(judged()).toEqual(expected);
+    });
+
+    it.each([
+      ['43 px between them: never in view whole', 103, SMALL],
+      ['44 px between them', 104, LATER],
+    ])('between the sticky first and last columns of a strip, %s', (_what, last, expected) => {
+      phoneList(
+        `<div data-testid="strip" style="overflow-x: auto; overflow-y: hidden"><button data-testid="x">Żółty</button>
+        <span data-testid="first" style="position: sticky; left: 0"></span><span data-testid="last" style="position: sticky; right: 0"></span></div>`,
+        60,
+        60,
+      );
+      setRect(at('strip'), 0, 200, 160, 44);
+      setScroll('strip', 0, 0, [60, 60]);
+      setRect(at('first'), 0, 200, 60, 44);
+      setRect(at('last'), last, 200, 160 - last, 44);
+      drawIn('x', 66, 200);
+      mockHits([
+        ['first', 0, 200, 60, 44],
+        ['last', last, 200, 160 - last, 44],
+        ['x', 66, 200, 44, 44],
+      ]);
+      expect(judged()).toEqual(expected);
+    });
+
+    it("finds one under a strip's sticky column, which the list takes along from under the pill", () => {
+      phoneList(
+        `<div data-testid="strip" style="overflow-x: auto; overflow-y: hidden"><button data-testid="x">Żółty</button>
+        <span data-testid="column" style="position: sticky; right: 0">Środa</span></div>`,
+        0,
+        100,
+      );
+      document.body.insertAdjacentHTML('beforeend', '<nav data-testid="mobile-pill" style="position: fixed"></nav>');
+      setRect(at('strip'), 0, 400, 360, 44);
+      setScroll('strip', 0, 0, [60, 0]);
+      setRect(at('column'), 300, 400, 60, 44);
+      setRect(at('mobile-pill'), 0, 380, 290, 120);
+      drawIn('x', 276, 400);
+      mockHits([
+        ['mobile-pill', 0, 380, 290, 120],
+        ['column', 300, 400, 60, 44],
+        ['x', 276, 400, 44, 44],
+      ]);
+      expect(judged()).toEqual(SMALL);
+    });
+
+    it.each([
+      ['scrolls sideways', 'auto', [0, 14], LATER],
+      ['always shows its scroll bar', 'scroll', [0, 14], LATER],
+      ['scrolls sideways, at its end', 'auto', [90, 0], SMALL],
+      ['cannot be scrolled by a finger', 'hidden', [0, 14], SMALL],
+    ])('past the side of a strip that %s', (_what, overflow, sideways, expected) => {
+      phoneList(
+        `<div data-testid="strip" style="overflow-x: ${overflow}; overflow-y: hidden"><button data-testid="x">Żółty</button></div>`,
+        60,
+        60,
+      );
+      setRect(at('strip'), 0, 200, 360, 44);
+      setScroll('strip', 0, 0, sideways);
+      drawIn('x', 330, 200);
+      mockHits([['x', 330, 200, 30, 44]]);
+      expect(judged()).toEqual(expected);
+    });
+
+    it('follows the strip and the list it is in, each its own way', () => {
+      phoneList(
+        '<div data-testid="strip" style="overflow-x: auto; overflow-y: hidden"><button data-testid="x">Żółty</button></div><p data-testid="text">żaba</p>',
+        0,
+        14,
+      );
+      setRect(at('strip'), 0, 470, 360, 44);
+      setScroll('strip', 0, 0, [0, 14]);
+      setRect(at('text'), 0, 100, 360, 370);
+      drawIn('x', 330, 470);
+      mockHits([
+        ['x', 330, 470, 30, 30],
+        ['text', 0, 100, 360, 370],
+      ]);
+      expect(judged()).toEqual(LATER);
+      setScroll('list', 0, 13);
+      expect(judged()).toEqual(SMALL);
+    });
+
+    it('leaves one grown upwards from its bottom edge for later, too', () => {
+      phoneList('<button data-testid="x">W trakcie</button>', 10, 0);
+      setRect(at('x'), 100, 114, 72, 20);
+      mockHits([['x', 100, 100, 72, 34]]);
+      expect(judged()).toEqual(LATER);
+      setScroll('list', 9, 0);
+      expect(judged()).toEqual(SMALL);
+    });
+
+    it('still finds one that shares an area wholly in view, whatever a scroll brings of the other', () => {
+      phoneList('<button data-testid="x">Żółty</button><button data-testid="y">Żółw</button>', 60, 60);
+      // Centred on it, y = 100 to 144, with the neighbour in it; grown upwards from y = 88.
+      setRect(at('x'), 100, 112, 32, 20);
+      setRect(at('y'), 134, 100, 60, 44);
+      mockHits([
+        ['x', 94, 100, 44, 44],
+        ['y', 134, 100, 60, 44],
+      ]);
+      expect(judged()).toEqual(SMALL);
+    });
+
+    type Rect = [left: number, top: number, width: number, height: number];
+    it.each<[string, [number, number], Rect, Rect, string[]]>([
+      ['above the list', [150, 156], [160, 192, 24, 20], [150, 200, 44, 24], ['y']],
+      ['below the list', [150, 400], [160, 388, 24, 20], [150, 376, 44, 24], ['y']],
+      ['left of the list', [56, 250], [92, 262, 20, 20], [100, 250, 24, 44], ['y']],
+      ['right of the list', [260, 250], [248, 262, 20, 20], [236, 250, 24, 44], ['y']],
+      ['above the list, the neighbour drawn large enough', [150, 156], [150, 178, 44, 46], [150, 200, 44, 24], []],
+    ])("does not count a neighbour's area where the edge of its list cuts it off: %s", (_what, x, y, seen, cut) => {
+      phone(
+        '<button data-testid="x">×</button><div data-testid="list" style="overflow-x: auto; overflow-y: auto"><button data-testid="y">Żółw</button></div>',
+      );
+      // The one right beside the list, the other in it and scrolled half out.
+      setRect(at('list'), 100, 200, 160, 200);
+      setScroll('list', 60, 60, [60, 60]);
+      drawIn('x', ...x);
+      setRect(at('y'), ...y);
+      mockHits([
+        ['x', ...x, 44, 44],
+        ['y', ...seen],
+      ]);
+      expect(judged()).toEqual({ small: [], cut });
+    });
+
+    it('counts of a neighbour the area it has once a scroll shows all of it', () => {
+      phoneList('<button data-testid="y">W trakcie</button><button data-testid="x">×</button>', 10, 0);
+      // Grown upwards from its bottom edge (y = 134), right above the other's area.
+      setRect(at('y'), 88, 114, 72, 20);
+      drawIn('x', 88, 134);
+      mockHits([
+        ['y', 88, 100, 72, 34],
+        ['x', 88, 134, 44, 44],
+      ]);
+      expect(judged()).toEqual({ small: [], cut: ['y'] });
+    });
   });
 });
