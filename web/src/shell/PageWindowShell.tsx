@@ -1,5 +1,13 @@
 import { AlertTriangle, ChevronLeft, ChevronRight, CornerDownLeft } from 'lucide-react';
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { Button, EmptyState, Spinner, ToastStack } from '@/components';
 import { translate } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
@@ -27,6 +35,7 @@ import { LockScreenOverlay } from './LockScreenOverlay';
 import { OverlayErrorBoundary } from './OverlayErrorBoundary';
 import { UnsavedSourceQuestion } from './UnsavedSourceQuestion';
 import { focusIfAllowed } from './focusGuard';
+import { unsavedDrafts, type UnsavedDraft, watchSessionDrafts } from './sessionDrafts';
 import { leaveSources, useUnsavedSources } from './sourceSaves';
 import { copyNotSaved } from './typedField';
 import { WritingDialog } from './WritingDialog';
@@ -102,17 +111,36 @@ async function closeWithNotebook(): Promise<void> {
   await closeCurrentOsWindow();
 }
 
+interface HeldWork {
+  /** The texts on the screen. */
+  texts: string[];
+  /** Drafts that are on the screen of nobody (a table is one of the texts while its editor is). */
+  hasDrafts: boolean;
+  /** Drafts of a note that is locked: they are there again once it is unlocked. */
+  hasLockedDrafts: boolean;
+}
+
 /**
  * The note is one of the notebook the window was opened from. What is typed is saved before that
- * notebook is left; after it the window closes, unless a text is only here: answered then, for the
- * window to say so.
+ * notebook is left; after it the window closes, unless a text or a draft is only here: what it holds
+ * is answered then, for the window to say so.
  */
-function useNotebookOfWindow(): string[] | null {
+function useNotebookOfWindow(): HeldWork | null {
   const notebookIsAway = useAppStore((s) => s.notebookIsAway);
   const hasMessage = useAppStore((s) => s.toasts.some(holdsNotSavedText));
   // (Read again without it: the text of an encrypted note goes with its key.)
   const showsSecret = useAppStore(showsEncryptedText);
+  const pageId = useAppStore((s) => s.activePage?.id);
   const [texts, setTexts] = useState<string[] | null>(null);
+  const hasDraft = (isHeld: (draft: UnsavedDraft) => boolean) => () => unsavedDrafts().some(isHeld);
+  const hasDrafts = useSyncExternalStore(
+    watchSessionDrafts,
+    hasDraft(
+      (draft) =>
+        !draft.hidden && !(texts?.length && draft.kind === 'table' && draft.pageId === pageId),
+    ),
+  );
+  const hasLockedDrafts = useSyncExternalStore(watchSessionDrafts, hasDraft(({ hidden }) => hidden));
   useEffect(
     () => subscribeNotebookLeaving(() => settleWithin(saveOpenFields(), SAVE_BEFORE_LEAVING_MS)),
     [],
@@ -130,11 +158,11 @@ function useNotebookOfWindow(): string[] | null {
       setTexts(null);
     };
   }, [notebookIsAway, showsSecret]);
-  const holdsNothing = texts?.length === 0 && !hasMessage;
+  const holdsNothing = texts?.length === 0 && !hasMessage && !hasDrafts && !hasLockedDrafts;
   useEffect(() => {
     if (holdsNothing) void closeWithNotebook();
   }, [holdsNothing]);
-  return holdsNothing ? null : texts;
+  return holdsNothing || !texts ? null : { texts, hasDrafts, hasLockedDrafts };
 }
 
 async function setCurrentOsWindowTitle(title: string): Promise<void> {
@@ -172,7 +200,7 @@ export function PageWindowShell({ initialPageId }: PageWindowShellProps) {
   const unsavedSources = useUnsavedSources((s) => s.asked);
   const notebookIsAway = useAppStore((s) => s.notebookIsAway);
   const vaultName = useAppStore((s) => s.vaultName);
-  const keptTexts = useNotebookOfWindow();
+  const kept = useNotebookOfWindow();
   const sheetRef = useRef<HTMLElement | null>(null);
   const leftFieldRef = useRef<HTMLElement | null>(null);
   // Nothing takes what a field hands over when it is left: it stays open, with its text. It has no
@@ -400,7 +428,7 @@ export function PageWindowShell({ initialPageId }: PageWindowShellProps) {
         </Button>
       </header>
 
-      {keptTexts ? (
+      {kept ? (
         <div
           className="m10a-banner m10a-banner--error page-window__away"
           role="alert"
@@ -409,9 +437,11 @@ export function PageWindowShell({ initialPageId }: PageWindowShellProps) {
           <AlertTriangle size={16} aria-hidden="true" />
           <span>
             {t('pageWindowNotebookNotOpen', { name: vaultName })}
-            {keptTexts.length > 0 ? ` ${t('pageWindowTextStays')}` : null}
+            {kept.texts.length > 0 ? ` ${t('pageWindowTextStays')}` : null}
+            {kept.hasDrafts ? ` ${t('pageWindowWorkStays')}` : null}
+            {kept.hasLockedDrafts ? ` ${t('pageWindowLockedWorkStays')}` : null}
           </span>
-          {keptTexts.length > 0 ? (
+          {kept.texts.length > 0 ? (
             <div className="m10a-banner__actions">
               <Button
                 type="button"

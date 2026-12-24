@@ -37,6 +37,8 @@
   touch-action: none;
   user-select: none;
 }
+/* Close to the edge: in a low window the buttons of the drop zone are right above. */
+.scan-stage > .b-toast-slot { bottom: var(--brulion-space-2); }
 .scan-stage__video,
 .scan-stage__photo { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
 .scan-stage__video[data-facing='user'] { transform: scaleX(-1); }

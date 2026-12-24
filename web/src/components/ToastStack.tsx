@@ -1,4 +1,5 @@
 import { AlertCircle, AlertTriangle, CheckCircle2, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
 import { Button } from './Button';
 
 export interface ToastItem {
@@ -25,14 +26,16 @@ export interface ToastStackProps {
   toasts: ToastItem[];
   onDismiss: (id: string) => void;
   closeLabel: string;
+  /** The element to stand in, in place of the corner of the window (`useToastSlot`). */
+  slot?: HTMLElement | undefined;
 }
 
-export function ToastStack({ toasts, onDismiss, closeLabel }: ToastStackProps) {
+export function ToastStack({ toasts, onDismiss, closeLabel, slot }: ToastStackProps) {
   if (toasts.length === 0) {
     return null;
   }
 
-  return (
+  const stack = (
     <div className="b-toast-stack" aria-live="polite" aria-atomic="false">
       {toasts.map((toast) => (
         <div
@@ -67,4 +70,5 @@ export function ToastStack({ toasts, onDismiss, closeLabel }: ToastStackProps) {
       ))}
     </div>
   );
+  return slot ? createPortal(stack, slot) : stack;
 }

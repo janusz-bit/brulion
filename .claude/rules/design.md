@@ -48,8 +48,10 @@ rule ends with the test that enforces it (`path :: test title`) or says that not
   Not enforced yet.
 - `z-index` takes a level of the stacking scale: `--brulion-z-raised`, `--brulion-z-sticky`,
   `--brulion-z-floating`, `--brulion-z-popover`, `--brulion-z-overlay`, `--brulion-z-modal`,
-  `--brulion-z-toast`, `--brulion-z-lock`, `--brulion-z-system`. No new number.
-  Enforced by: `web/src/styles/scaleRatchet.test.ts :: holds every stylesheet at its baseline of raw z-index values`
+  `--brulion-z-toast`, `--brulion-z-lock`, `--brulion-z-system`. No new number. What fills the
+  window takes `--brulion-z-modal`; only the toasts, the lock and the recovery screen are above it.
+  Enforced by: `web/src/styles/scaleRatchet.test.ts :: holds every stylesheet at its baseline of raw z-index values`;
+  `web/src/styles/scaleRatchet.test.ts :: lets nothing stand above the dialogs but the toasts, the lock screen and the recovery screen`
 - A control a finger uses is at least `var(--brulion-touch-target)` (44 px) in both directions, a
   row of a phone's list `var(--brulion-touch-target-comfortable)` (48 px). No new `44px` or `48px`
   as a width or a height.
@@ -76,8 +78,9 @@ rule ends with the test that enforces it (`path :: test title`) or says that not
   stripe on a row, a card or a block.
   Not enforced yet.
 - A message that needs no answer is a toast: the store's `pushToast`, drawn by `ToastStack` with a
-  tone's icon and at most one action.
-  Enforced by: `web/src/styles/designRules.test.tsx :: marks a toast's tone with an icon, never with a coloured edge`
+  tone's icon and at most one action; a dialog that fills the window takes it in by a `ToastSlot`.
+  Enforced by: `web/src/styles/designRules.test.tsx :: marks a toast's tone with an icon, never with a coloured edge`;
+  `web/src/shell/toastSlot.test.tsx :: stands on the surface of the dialog opened last, and in the corner of the window without one`
 - Nothing to show is `EmptyState` (one line, one action), a key hint is `Kbd`, waiting is `Spinner`
   or a `Button` with `loading`. Icons are `lucide-react` or, for the app's own set, `BrulionIcon`,
   in `currentColor`; never an emoji.

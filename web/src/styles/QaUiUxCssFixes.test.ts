@@ -320,6 +320,12 @@ describe('QA UI/UX CSS & Harness Regression Suite', () => {
     );
   });
 
+  it('breaks a long name in the question about unsaved work instead of cutting it', () => {
+    expect(
+      rulesFor(css('automation-macros-plugins.css'), '.m9b-question .m9b-dialog-body'),
+    ).toMatch(/overflow-wrap:\s*anywhere/);
+  });
+
   it('QA Harness: initializes matrix current.theme to null, waits past 320ms theme veil, and seeds templates/Spotkanie QA.md', () => {
     const desktopSweep = readFileSync(resolve(REPO_ROOT, 'tests/desktop/lib/sweep.mjs'), 'utf8');
     expect(desktopSweep).toMatch(/const current = \{\s*theme:\s*null,/);

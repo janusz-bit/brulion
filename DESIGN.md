@@ -421,7 +421,7 @@ its readable shades on the look's surfaces); the job colours do not follow the a
 | `Badge` | `web/src/components/Badge.tsx` | `.b-badge` | kinds `neutral`, `danger`, `agent`, `accent`, `success`, `warning`, `info` |
 | `SegmentedControl` | `web/src/components/SegmentedControl.tsx` | `.b-segmented` | `role` `tablist` or `radiogroup`; selected, a disabled option, block |
 | `Modal` | `web/src/components/Modal.tsx` | `.b-modal-backdrop`, `.b-modal` | `role` `dialog` or `alertdialog`; the focus trap, Esc, Android's Back, the focus's return |
-| `ToastStack` | `web/src/components/ToastStack.tsx` | `.b-toast-stack`, `.b-toast` | tones neutral, success, warning, danger, each with its icon; one action; dismiss |
+| `ToastStack` | `web/src/components/ToastStack.tsx` | `.b-toast-stack`, `.b-toast` | tones neutral, success, warning, danger, each with its icon; one action; dismiss; on the work surface of a dialog that has a `ToastSlot` (`web/src/shell/toastSlot.tsx`) |
 | `EmptyState` | `web/src/components/EmptyState.tsx` | `.b-empty` | a message, one action |
 | `Kbd` | `web/src/components/Kbd.tsx` | `.b-kbd` | keyboard shortcut cap |
 | `Spinner` | `web/src/components/Spinner.tsx` | `.b-spinner` | 14 px by default; with a label it is a `status` |
@@ -597,13 +597,19 @@ landscape. Other widths in today's media queries are recorded in
 | Floating | `--brulion-z-floating` | `40` | controls fixed over a view |
 | Popover | `--brulion-z-popover` | `60` | menus and popovers |
 | Overlay | `--brulion-z-overlay` | `85` | sheets, drawers and their scrims |
-| Modal | `--brulion-z-modal` | `90` | dialogs and their scrim |
+| Modal | `--brulion-z-modal` | `90` | dialogs and their scrim, everything that fills the window (the drawing board, the scanner, a presentation, the image viewer, the media player), the share sheet, the drag ghost |
 | Toast | `--brulion-z-toast` | `95` | toasts |
-| Lock | `--brulion-z-lock` | `120` | the lock screen |
+| Lock | `--brulion-z-lock` | `120` | the lock screen, and nothing else |
 | System | `--brulion-z-system` | `2000` | the recovery screen |
 
 A new `z-index` takes a level. The numbers still in the stylesheets are counted per file and only
 go down.
+
+Only the toasts, the lock screen and the recovery screen stand above the Modal level: a question is
+over whatever the window shows, and the lock hides all of it. Within the Modal level the later
+element in the document is on top, so what can open while a dialog is open is put at the end of the
+body, as the dialog is. The browser's own full screen lies over every level, and nothing outside it
+can have the keyboard: the lock and a question leave it, and take the keyboard then.
 
 ### Touch targets
 | Token | Value | For |
@@ -969,7 +975,10 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   with no visible on state.
 - **Toasts:** Layer 4 capsule with Float above the pill / status bar, one action at most. In the
   right corner; in the left one while "Replace in the whole notebook" is open (desktop and tablet),
-  whose toasts stay for half a minute and whose buttons are on the right.
+  whose toasts stay for half a minute and whose buttons are on the right. The drawing board and the
+  scanner fill the window and have their buttons in that corner: there the toasts stand in the lower
+  right corner of the canvas (`ToastSlot`), what is drawn goes on under them, and the keyboard, which
+  stays inside the dialog, reaches them.
 - **Empty states:** one line of what is missing, one action; no paragraphs, no illustration tiles.
 
 ### Motion

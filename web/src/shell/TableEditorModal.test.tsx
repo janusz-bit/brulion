@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAppStore } from '@/store/appStore';
+import { unsavedDrafts } from './sessionDrafts';
 import { TableEditorModal } from './TableEditorModal';
 
 describe('TableEditorModal', () => {
@@ -103,5 +104,29 @@ describe('TableEditorModal', () => {
         'textbox',
       ),
     ).toHaveLength(3);
+  });
+
+  it('keeps a draft of what is typed only: a table emptied again is none', () => {
+    const page = { id: 'Zakupy żółwia.md' };
+    const props = { open: true, page, onInsert: vi.fn(), onClose: vi.fn() };
+    const { unmount } = render(<TableEditorModal {...props} />);
+    const type = (label: string, value: string) =>
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    const drafts = () => unsavedDrafts().map(({ kind, pageId }) => [kind, pageId]);
+    const kept = [['table', page.id]];
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dodaj kolumnę' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dodaj wiersz' }));
+    expect(drafts()).toEqual([]);
+    type('Wiersz 1, kolumna 2', 'źdźbło');
+    expect(drafts()).toEqual(kept);
+    type('Wiersz 1, kolumna 2', ' ');
+    expect(drafts()).toEqual([]);
+    // (A header the user wrote is work, also one that only starts as the default does.)
+    type('Kolumna 1', 'Kolumna 1a');
+    expect(drafts()).toEqual(kept);
+    type('Kolumna 1', '');
+    expect(drafts()).toEqual([]);
+    unmount();
   });
 });

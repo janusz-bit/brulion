@@ -10,6 +10,9 @@
  * synchronous, the saves it starts are returned for a caller that can wait for them. An app going
  * to the background calls `saveOpenFields()`: the same, with the fields left as they are.
  *
+ * A draft whose own button saves it is not saved by this; a save of it that is on its way already
+ * (`draftSave`) is among the answered ones.
+ *
  * A listener gives a promise only for text that is not in its file yet: a save it starts, or the
  * one already on its way (not a second one of the same text). It handles that save's failure
  * itself, by telling or logging it, because most callers never look at the answer.
@@ -32,6 +35,25 @@ export interface FlushActiveEditDetail {
   keepOpen?: boolean;
 }
 
+/** The saves of drafts on their way (`draftSave`). */
+const draftSaves = new Set<Promise<unknown>>();
+
+/**
+ * A draft (a drawing, a comment, a note on a PDF) is being saved by its button: `save` settles once
+ * its answer is taken over, the draft gone or still there. Whoever waits for what is typed waits for
+ * it as well, so that nobody is asked about work that is as good as saved.
+ */
+export function draftSave(save: Promise<unknown>): void {
+  draftSaves.add(save);
+  const isOver = () => draftSaves.delete(save);
+  save.then(isOver, isOver);
+}
+
+/** The saves of drafts that have not answered yet. */
+export function draftSavesOnTheirWay(): Promise<unknown>[] {
+  return [...draftSaves];
+}
+
 /**
  * Tells every editor holding unsaved text to save it now. Returns the saves that were started or
  * are on their way (none when every text is in its file). Never throws: a listener that fails is
@@ -51,7 +73,7 @@ export function saveOpenFields(): Promise<unknown>[] {
 }
 
 function askEditors(how: Pick<FlushActiveEditDetail, 'keepOpen'>): Promise<unknown>[] {
-  const promises: Promise<unknown>[] = [];
+  const promises = draftSavesOnTheirWay();
   if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') {
     return promises;
   }

@@ -19,6 +19,8 @@ import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { useAppStore } from '@/store/appStore';
 import { canPlayEmbeddedMedia } from './MediaEmbedTiles';
 import { formatMediaTime } from './MediaNowPlaying';
+import { useNativeFullscreen } from './nativeFullscreen';
+import { useUnsavedSources } from './sourceSaves';
 
 const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2] as const;
 
@@ -45,7 +47,7 @@ export function MediaFullscreen() {
   const [idle, setIdle] = useState(false);
   const [transcriptOpen, setTranscriptOpen] = useState(true);
   const [followPlayback, setFollowPlayback] = useState(true);
-  const [nativeFs, setNativeFs] = useState(false);
+  const nativeFs = useNativeFullscreen();
   const [transcribing, setTranscribing] = useState(false);
   const [announcement, setAnnouncement] = useState('');
   // A WebView without a media backend gets no `<video>` at all: loading a file there ends the
@@ -120,10 +122,8 @@ export function MediaFullscreen() {
     if (typeof document === 'undefined') return;
     if (document.fullscreenElement) {
       void document.exitFullscreen?.().catch(() => {});
-      setNativeFs(false);
     } else {
       void containerRef.current?.requestFullscreen?.().catch(() => {});
-      setNativeFs(true);
     }
   }, []);
 
@@ -131,6 +131,8 @@ export function MediaFullscreen() {
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      // Behind the lock screen and behind a question the keys are not the player's.
+      if (useAppStore.getState().lockStatus.locked || useUnsavedSources.getState().asked) return;
       if (
         e.target instanceof HTMLInputElement &&
         e.target.type !== 'range'
@@ -221,7 +223,6 @@ export function MediaFullscreen() {
           e.preventDefault();
           if (typeof document !== 'undefined' && document.fullscreenElement) {
             void document.exitFullscreen?.().catch(() => {});
-            setNativeFs(false);
           } else {
             setFullscreenOpen(false);
           }

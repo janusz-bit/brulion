@@ -126,7 +126,7 @@ Brulion kopiert im selben Format wie Excalidraw, deshalb klappt es in beide Rich
 - Mit der **Maus** zeichnest du bei gedrückter linker Taste. Das Papier verschiebst du mit der mittleren oder rechten Taste, mit dem Mausrad oder bei gedrückter Leertaste, und du zoomst mit `Ctrl` und dem Mausrad oder mit einer Touchpad-Geste.
 
 ## Speichern und Synchronisierung
-**Zeichnung speichern** speichert die Zeichnung, und eine Notiz mit ihrem SVG-Bild zeigt das neue Aussehen. Schließt du eine nicht gespeicherte Zeichnung, fragt Brulion, bevor es deine Änderungen verwirft.
+**Zeichnung speichern** speichert die Zeichnung, und eine Notiz mit ihrem SVG-Bild zeigt das neue Aussehen. Schließt du eine nicht gespeicherte Zeichnung oder beendest du Brulion am Computer, bevor sie gespeichert ist, fragt Brulion, bevor es deine Änderungen verwirft.
 
 Neben dem Dateinamen wählst du das Format: **SVG-Bild** oder **Excalidraw-Notiz** (`.excalidraw.md`), die das Excalidraw-Plugin für Obsidian öffnet. Ein SVG kommt immer in den Ordner `assets`, eine Excalidraw-Notiz in den Ordner, den du eingibst; ohne Ordner kommt auch sie in `assets`. Gibst du nur einen Ordner ein (`Skizzen/`), bekommt die Zeichnung darin einen Namen aus Datum und Uhrzeit. Eine aus einer Excalidraw-Datei geöffnete Zeichnung wird in dieser Datei gespeichert.
 

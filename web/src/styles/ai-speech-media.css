@@ -884,7 +884,7 @@ button.chat-fork-chip:hover { text-decoration: underline; }
   --asm-fs-line: color-mix(in srgb, var(--brulion-preview-dark-ink) 28%, transparent);
   position: fixed;
   inset: 0;
-  z-index: 120;
+  z-index: var(--brulion-z-modal);
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-rows: minmax(0, 1fr);

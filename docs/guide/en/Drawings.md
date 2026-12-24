@@ -126,7 +126,7 @@ Brulion copies in the same format as Excalidraw, so it works both ways: elements
 - With the **mouse** you draw holding the left button. You move the paper with the middle or right button, with the wheel or holding the space bar, and zoom with `Ctrl` and the wheel or a touchpad gesture.
 
 ## Saving and sync
-**Save drawing** saves the drawing, and a note with its SVG picture shows the new look. When you close a drawing you have not saved, Brulion asks before it discards your changes.
+**Save drawing** saves the drawing, and a note with its SVG picture shows the new look. When you close a drawing you have not saved, or quit Brulion on your computer before it is saved, Brulion asks before it discards your changes.
 
 Next to the file name you choose the format: **SVG image** or **Excalidraw note** (`.excalidraw.md`), which the Excalidraw plugin for Obsidian opens. An SVG always goes into the `assets` folder, and an Excalidraw note into the folder you type; without a folder it goes into `assets` too. When you type only a folder (`Sketches/`), the drawing in it gets a name made of the date and time. A drawing opened from an Excalidraw file is saved into that file.
 

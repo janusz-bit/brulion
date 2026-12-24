@@ -722,7 +722,7 @@
   position: fixed;
   top: 0;
   left: 0;
-  z-index: 9999;
+  z-index: var(--brulion-z-modal);
   pointer-events: none;
   display: inline-flex;
   align-items: center;
