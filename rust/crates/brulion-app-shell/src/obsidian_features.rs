@@ -1304,7 +1304,7 @@ pub fn merge_pages_in_vault(
         let del = delete_path(vault, &source, ChangeSource::User);
         if del.problem.is_ok() {
             deleted = true;
-            own_habit_days_of(fs, vault, index, &source);
+            own_habit_days_of(fs, vault, index, std::slice::from_ref(&source));
         }
     }
     sync_vault_events(vault, index);

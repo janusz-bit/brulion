@@ -5042,14 +5042,10 @@ pub(crate) fn keep_habit_days_of(
         Err(unread) if has_ticks(index, path) => return Err(unread.refusal(language)),
         Err(_) => return Ok(()),
     };
-    let has_copies = |store: &HabitsStoreFile| {
-        let mut habits = store.habits.iter();
-        habits.any(|h| h.journal_dates.contains(&day))
-    };
     // A copy whose check was taken out by hand goes now: nothing contradicts it later.
-    let had_copies = has_copies(&store);
+    let had_copies = store.has_copies(&day);
     let (store, _) = merged_with_notes(store, vault, index, Some(path));
-    if had_copies || has_copies(&store) {
+    if had_copies || store.has_copies(&day) {
         save_habits_store(fs, vault.root_path(), &store, language)?;
     }
     Ok(())
@@ -5063,28 +5059,41 @@ fn has_ticks(index: &VaultIndex, path: &str) -> bool {
     })
 }
 
-/// After the daily note `path` was deleted or given another name, before the index hears of it: the
-/// days ticked in it are `.brulion/habits.json`'s own from now on, as a new note of that day says
-/// nothing of them. A file that cannot take them stays as it is: the checks are in the note still,
-/// in the trash or under its other name.
+/// After the notes `paths` were deleted or given other names, before the index hears of it: the
+/// days ticked in the daily ones are `.brulion/habits.json`'s own from now on, as a new note of
+/// such a day says nothing of them. A file that cannot take them stays as it is: the checks are in
+/// the notes still, in the trash or under their other names.
 pub(crate) fn own_habit_days_of(
     fs: &dyn VaultFs,
     vault: &mut Vault,
     index: &VaultIndex,
-    path: &str,
+    paths: &[String],
 ) {
-    let day = day_of_note(path, &dialect_config(vault.config())).map(iso_date);
-    let Some(day) = day.filter(|_| !vault.exists(path)) else {
+    let dialect = dialect_config(vault.config());
+    let gone = paths.iter().filter(|path| !vault.exists(path));
+    let days: Vec<(String, &String)> = gone
+        .filter_map(|path| Some((iso_date(day_of_note(path, &dialect)?), path)))
+        .collect();
+    if days.is_empty() {
         return;
-    };
+    }
     let language = UiLanguage::default(); // Of a reason nobody hears.
     let _ = with_newest(|| {
         let store = load_habits_file(fs, vault.root_path());
         let mut store = store.map_err(|e| e.refusal(language))?;
+        let had_copies = days.iter().any(|(day, _)| store.has_copies(day));
+        // Merging reads every note: not for days without a tick.
+        if !had_copies && !days.iter().any(|(_, path)| has_ticks(index, path)) {
+            return Ok(());
+        }
         // The index has no encrypted note: what was ticked in it is in the file alone.
-        let was_encrypted = is_encrypted_note_path(path) && store.own_day(&day);
+        for (day, _) in days.iter().filter(|(_, path)| is_encrypted_note_path(path)) {
+            store.own_day(day);
+        }
         let (mut store, _) = merged_with_notes(store, vault, index, None);
-        if store.own_day(&day) || was_encrypted {
+        let owned = days.iter().filter(|(day, _)| store.own_day(day)).count();
+        // A copy whose check was taken out by hand goes, or it would count again without the note.
+        if had_copies || owned > 0 {
             save_habits_store(fs, vault.root_path(), &store, language)?;
         }
         Ok(())
@@ -5410,6 +5419,11 @@ impl HabitChecks {
 }
 
 impl HabitsStoreFile {
+    /// Whether a habit has a copy of a check of `day`.
+    fn has_copies(&self, day: &str) -> bool {
+        self.habits.iter().any(|h| h.journal_dates.contains(day))
+    }
+
     /// The copies of checks of `day` are days of the file's own from now on; `false`: it has none.
     fn own_day(&mut self, day: &str) -> bool {
         let habits = self.habits.iter_mut();
@@ -5730,7 +5744,13 @@ fn plan_habit_check(
         };
         edit.after = text;
     }
-    notes.retain(|note| note.before.as_ref() != Some(&note.after));
+    // The day's first note is not made for a check that stands in a conflict copy alone.
+    let mut standing = mine.iter().filter(|c| c.state >= wanted.state);
+    let is_in_a_copy = standing.next().is_some_and(|c| c.note >= own_notes);
+    notes.retain(|note| match &note.before {
+        Some(before) => *before != note.after,
+        None => !is_in_a_copy,
+    });
     Ok(Some(notes))
 }
 

@@ -1413,10 +1413,11 @@ from the view, too, whoever changed the note: the person, another program, or a 
 older version of it. So is a day whose note another program deleted, once it has a new note without
 the check.
 
-The file is plain text: encrypting a note does not hide which habits were ticked that day, but a
-habit defined in that note alone is not written there. A file that is damaged, over 4 MiB or cannot
-be read is never written over: every change of a habit, and encrypting a daily note with ticks, is
-refused until it is restored or renamed.
+The file is plain text: encrypting a note does not hide which habits were ticked that day. A habit
+defined in that note alone is not written there by it, but one that an earlier change of any habit
+wrote there stays. A file that is damaged, over 4 MiB or cannot be read is never written over: every
+change of a habit, and encrypting a daily note with ticks, is refused until it is restored or
+renamed.
 
 **What Brulion writes** (the Habits view, `brulion-cli habit set`): it looks at the day's checks in
 every daily note of that day (two notes of one day, files named both ways, are one day here too).
