@@ -7,6 +7,8 @@ import { until, useApp } from './lib/app.mjs';
 
 const session = useApp({ after, afterEach }, { setup: true });
 
+const SNIPPET_FILE = '.brulion/snippets/większa-czcionka.css';
+
 /** The root font size in px, from that of `body` (`--brulion-text-body`, 0.875rem). */
 async function rootSize(app) {
   const { root } = await app.control.call('inspect', { depth: 0, properties: true });
@@ -91,8 +93,12 @@ test("the system's font size is a factor of its own", async () => {
   await app.click({ objectName: 'snippets-name-input' });
   await app.type('większa-czcionka.css');
   await app.click({ objectName: 'snippets-css-input' });
-  await app.type(':root[data-theme] { --brulion-font-scale: 1.15; }');
+  // (macOS makes "—" of "--" and curly quotes of straight ones, unless the app says no.)
+  const css = `:root[data-theme] { --brulion-font-scale: 1.15; } /* "ą" 'ę' -- ł */`;
+  await app.type(css);
   await clickIn(app, 'settings-snippets-panel', 'Zapisz');
+  await until(async () => (await app.read(SNIPPET_FILE)) !== '', 'the snippet is saved');
+  assert.equal(await app.read(SNIPPET_FILE), css, 'the CSS is saved as it was typed');
   await expectRoot(app, 18.4, "the system's size 1.15 without a zoom");
   await setZoom(app, 1.1);
   await expectRoot(app, 20.24, "the system's size 1.15 and the zoom 1.1");

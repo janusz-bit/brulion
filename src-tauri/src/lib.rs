@@ -56,6 +56,8 @@ pub mod speech;
 pub mod startup;
 pub mod sync;
 pub mod tray;
+#[cfg(target_os = "macos")]
+mod typed_text_macos;
 pub mod watch;
 pub mod webview_capture;
 pub mod webview_privacy;
@@ -97,6 +99,9 @@ pub fn run() {
     // Before the WebView and any thread: the environment a note's audio and video need.
     #[cfg(target_os = "linux")]
     media_linux::prepare_environment();
+    // Before the first window: WebKit reads it once.
+    #[cfg(target_os = "macos")]
+    typed_text_macos::keep_dashes_and_quotes();
     if log::set_logger(&LOGGER).is_ok() {
         log::set_max_level(log::LevelFilter::Debug);
     }
