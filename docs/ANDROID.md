@@ -364,8 +364,10 @@ Tapping **+** on a widget (or using a Quick Settings tile / launcher shortcut) o
   disk is writable, `JournalAppend.kt` appends the note or task straight into today's journal,
   updates the widget optimistically, and arms a provisional reminder in `AlarmScheduler` if the
   task has a future reminder time.
-* **Queued inbox fallback (`WidgetInbox.kt` & `DoneQueue.kt`):** if the app is locked or the
-  folder cannot be written directly (for example SAF-only or a busy file), quick-add items and
+* **Queued inbox fallback (`WidgetInbox.kt` & `DoneQueue.kt`):** if the app is locked, today's page
+  is encrypted (docs/TAURI.md "A day whose page is encrypted": the app adds to it once it is
+  unlocked) or the folder cannot be written directly (for example SAF-only or a busy file),
+  quick-add items and
   widget task check-offs are queued in `WidgetInbox` / `DoneQueue`. The next time Brulion opens
   (or unlocks), `AndroidPlatformBridge.tsx` runs `take_widget_inbox` → `widgets.applyInbox` →
   `ack_widget_inbox` for the open notebook, refreshes it, and republishes the widgets (you can also

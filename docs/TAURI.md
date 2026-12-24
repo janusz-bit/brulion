@@ -346,8 +346,8 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 | `theme.getCssVariables` / `theme.setAppearance` | Active `--brulion-*` CSS custom properties from `brulion-app-ui`; mutating emits `theme.changed` |
 | `vault.open` / `vault.create` / `vault.close` / `vault.delete` / `vault.openDocs` / `vault.status` | Open/create/close/delete/inspect user vaults (list-only or permanent folder removal) persisted in `<config_dir>/shell-state.json`, and open/toggle the embedded offline Brulion Documentation notebook (`en`/`pl`/`de`) without polluting recent vaults |
 | `tree.list` | Folders, pages, task/overdue counts, favorites, recent pages |
-| `journal.list` | Daily journal notes + today's state strip (overdue count, next alarm/reminder); today is listed before it has a note, as what it starts with |
-| `journal.capture` | `{ text }` → `{ kind, text, date, time, when, line, path }`: quick capture into today's journal, as `brulion-cli capture` and the remote control's `app capture --text` take a line down. The first date phrase of the line ("jutro o 18", "w piątek", "tomorrow at 9"; docs/SYNTAX.md §8, the UI's language) is taken out of the text and makes it a task: with a time a `⏰` reminder (`kind: "reminder"`), without one a `📅` due date (`"due"`); a line without a date is a plain block (`"note"`). Fails with `io_error` without writing if today's journal file exists and cannot be read, and appends via compare-and-swap (see "Writing a whole note"). The quick capture window's journal target calls it; a new page's text and the tray's note are never read for dates |
+| `journal.list` | Daily journal notes + today's state strip (overdue count, next alarm/reminder); today is listed before it has a note, as what it starts with. A today whose page is encrypted is listed with that page's id, `encrypted: true` and no blocks, also while the page is unlocked |
+| `journal.capture` | `{ text }` → `{ kind, text, date, time, when, line, path }`: quick capture into today's journal, as `brulion-cli capture` and the remote control's `app capture --text` take a line down. The first date phrase of the line ("jutro o 18", "w piątek", "tomorrow at 9"; docs/SYNTAX.md §8, the UI's language) is taken out of the text and makes it a task: with a time a `⏰` reminder (`kind: "reminder"`), without one a `📅` due date (`"due"`); a line without a date is a plain block (`"note"`). Fails with `io_error` without writing if today's journal file exists and cannot be read, with `note_locked` if today's page is encrypted and locked (see "A day whose page is encrypted"), and appends via compare-and-swap (see "Writing a whole note"). The quick capture window's journal target calls it; a new page's text and the tray's note are never read for dates |
 | `journal.dayPage` | `{ date }` → `{ date, pageId, exists }`: where a day's note is (also under another name the journal folder accepts) or will be. Never writes — see "Days without a note" below |
 | `page.read` / `page.write` / `page.create` / `page.rename` / `page.delete` | Note CRUD with link-preserving rename and trash; `page.read` of a journal day without a note answers with what the day starts with, marked `unwritten`; `page.write` with `baseContent` writes only over that text, otherwise it fails with a `conflict` error carrying the note's current text, and with `vaultPath` only while that notebook is open (`other_vault`; see "Writing a whole note") |
 | `page.append` / `page.unappend` | `{ pageId, text, separator: "blankLine" \| "line" }` → `{ page, created, undo }`: appends to the note as it is in the backend (read and written in one step), in the note's own line ending; a journal day without a note starts from its template and `created` says so; a note that cannot be read is never written. `page.unappend` takes the `undo` back and removes only that text, keeping what was typed since (see "Writing a whole note") |
@@ -415,12 +415,39 @@ For a day:
 * A page that is no journal day and has no file is `not_found`, as before; so is a day's file
   that is there and cannot be read (it is never taken for an empty day: a write would replace
   it).
+* **A day that got an encrypted page meanwhile** (a sync brought it while the empty day was open)
+  is `note_encrypted`: the change is refused, and no plain file is made beside that page.
 
 In the window a day is opened by its date through the store's `openJournalDay` ("Go to day", the
 palette's yesterday and tomorrow, the calendar's "Open journal"); the page of an unwritten day
 has no favourite star, no Delete and a title that cannot be edited — there is no file yet to
 keep, delete or rename. `resolve_open_ref` (the remote control's and the CLI's `open`) leads to
 the journal for today and to the day's page for any other day.
+
+### A day whose page is encrypted
+
+`journals/2026-12-24.mdenc` is that day's page, under every name a daily note may have
+(`brulion_notebook::day_note`, which answers `Plain` or `Encrypted`; a writer gets a path only from
+the first). Nothing plain is written into it or beside it:
+
+* **What the app adds to a day** — quick capture, `tasks.add`, a set, a plan or a weigh-in of the
+  gym, `page.append` (sharing on Android), the tray's note, the widgets' queue, a `brulion://`
+  address — goes into the page while it is unlocked: decrypted in memory, changed and encrypted with
+  the note's key, as the editor saves it (`rust/crates/brulion-app-shell/src/open_notes.rs`). While
+  it is locked the answer is `note_locked`, with a message in the app's language that names the page;
+  nothing is written, and the text stays where it was typed (the widgets' entries in their queue).
+  The draft of a quick capture for such a day is kept in memory only, not in the WebView's storage.
+* **Who has no key refuses always**: `brulion-cli` and its MCP server (`note_encrypted`, exit 4), an
+  extension's `brulion.appendToJournal`, and automations (schedules, webhooks, rules).
+* **The index never has its text**, so an added task is in the page and not in Tasks, and a set is
+  not in the gym's statistics.
+* **A habit's tick** of that day stays in `.brulion/habits.json` (docs/SYNTAX.md "Habits").
+* **A day with both files** — versions up to 0.54 made a plain page beside the encrypted one — is
+  its plain page: that is the one the journal, the calendar and links to the date show, so what is
+  added goes there. Neither file is deleted, merged or written over. To have one page again, open
+  both from the page tree, move the text into the one to keep and delete the other.
+
+The weekly and monthly notes do not know their encrypted pages yet.
 
 ### What is typed is never dropped
 
@@ -768,7 +795,7 @@ writes are guarded like block edits are (`baseText`, above):
   before the text, `"line"` one line break and fills a template's empty last bullet. A journal
   day without a note is started from its template (`created: true`); a note that is there but
   cannot be read fails (`io_error`) and nothing is written — it is never taken for an empty one.
-* **Quick capture (`journal.capture`)** — `append_capture_to_journal` (`rust/crates/brulion-app-shell/src/shell.rs`) reads today's journal and appends the captured block via compare-and-swap (`Vault::write_text_if_unchanged`, up to 3 attempts): if another program changed the journal meanwhile, the block is appended after the newer text instead of overwriting it, and if the file keeps changing it fails with `conflict` (`PageConflict`) without writing. If today's journal file exists and cannot be read, `journal.capture` fails with `io_error` and writes nothing — an unreadable file is never treated as an empty day.
+* **Quick capture (`journal.capture`)**, as everything the app adds to a day by itself — `OpenNotes::change_day` (`rust/crates/brulion-app-shell/src/open_notes.rs`) reads the day's page and appends the block via compare-and-swap (`Vault::write_text_if_unchanged`, up to 3 attempts): if another program changed the journal meanwhile, the block is appended after the newer text instead of overwriting it, and if the file keeps changing it fails with `conflict` (`PageConflict`) without writing. If today's journal file exists and cannot be read, `journal.capture` fails with `io_error` and writes nothing — an unreadable file is never treated as an empty day.
 * **Undoing an append** — the result's `undo` (`PageAppendUndo`: `appended`, the exact text
   added; `replaced`, what was taken off the note's end for it; `deleteIfRestoredTo`, set for a
   note the append made) goes back to `page.unappend`, which removes the last occurrence of

@@ -204,7 +204,7 @@ German; English when none of them is asked).
 | 1 | internal or I/O error |
 | 2 | usage: unknown command or option, missing or invalid argument, a path outside the notebook or in `.brulion/` / `.trash/` |
 | 3 | not found: page, block, line, heading, history version |
-| 4 | conflict: stale ref, hash mismatch, ambiguous page name (with candidates), target exists, a file that keeps changing, not UTF-8 |
+| 4 | conflict: stale ref, hash mismatch, ambiguous page name (with candidates), target exists, a file that keeps changing, not UTF-8, an encrypted page (`note_encrypted`) |
 | 5 | unavailable: no notebook, not a folder, lock timeout, no running app, the app's remote control off, a grant's token the app refused (`unauthorized`), no notebook open in the app |
 | 6 | not understood: a date phrase, a week or month phrase, a recurrence, a query, a calculation; an extension that does not load or fails (`extension_error`) |
 | 7 | refused by policy: `--read-only`, a destructive command without `--allow-destructive` |
@@ -257,7 +257,7 @@ Never compute a hash yourself.
 | `config get [<key>]` | | read notebook settings from `.brulion/config.json` (all settings or a single key, including dotted `flashcards.<key>` and `enabledExtensions` / `disabledExtensions`) | |
 | `config set <key> <value>` | | validate and update a notebook setting in `.brulion/config.json` (preserving unknown keys and formatting, updating the settings note when present); honors `--dry-run` | yes |
 | `journal read [<date>]` | `[--blocks]`; also `journal [<date>]` | a daily note (today by default) | |
-| `journal path [<date>]` | | where a daily note is (also under another accepted name) | |
+| `journal path [<date>]` | | where a daily note is (also under another accepted name; `encrypted: true` for an encrypted page) | |
 | `journal append <text>` | `[--date D] [--stdin]` | a block in a daily note, created from the journal template | yes |
 | `week read [<when>]` | also `week [<when>]` | a weekly note (ISO week; this week by default): `{period, start, end, week, weekYear, path, exists, hash, content}` | |
 | `week path [<when>]` | | where a weekly note is, else where it will be created | |
@@ -624,6 +624,13 @@ The command line is meant to run next to the app, Syncthing and Nextcloud:
   rewritten (`unsupported_encoding`, exit 4); a rename or a move, which rewrites the links of
   other notes, is not refused for such a note: it leaves the note as it is, byte for byte, and
   names it in `notUtf8` with the warning `not_utf8`.
+* **Never into an encrypted page.** `brulion-cli` has no key to a page encrypted in the app. A
+  command that reads a day whose page is encrypted (`journals/2026-12-24.mdenc`), or adds to it —
+  `capture`, `journal append`, `task add`, `remind add`, `habit tick`, `clip save`, `page append
+  today`, `uri run` … — ends with `note_encrypted` (exit 4, `details.path`), and no plain page is
+  made beside it. `app capture --text` asks the running app instead, which adds to the page while it
+  is unlocked there and answers `note_locked` while it is not. A day that has both files is its plain
+  one, as in the app.
 * **History.** The text a write replaces is kept in the device's version history with the reason
   `cli` — `history restore` brings it back, and the app on the same computer shows it as
   "Replaced from the command line (agent)" and can restore it. An agent on another device (the Pi

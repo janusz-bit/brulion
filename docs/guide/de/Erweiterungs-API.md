@@ -81,7 +81,7 @@ Um Notizen zu ändern, braucht die Seite der Erweiterung `permissions: [write]` 
 
 | Funktion | Was sie tut |
 |---|---|
-| `brulion.appendToJournal(date, text)` | fügt den Text am Ende der Notiz dieses Tages an; eine fehlende Notiz wird aus deiner Journalvorlage erstellt. Der Text kommt so hinein, wie er geschrieben ist: Beginne einen Eintrag mit `- ` |
+| `brulion.appendToJournal(date, text)` | fügt den Text am Ende der Notiz dieses Tages an; eine fehlende Notiz wird aus deiner Journalvorlage erstellt. Der Text kommt so hinein, wie er geschrieben ist: Beginne einen Eintrag mit `- `. Ist die Seite dieses Tages verschlüsselt, gibt es einen Fehler, und nichts wird geschrieben |
 | `brulion.appendToPage(name, text)` | dasselbe am Ende einer beliebigen Seite; eine Seite, die es nicht gibt, wird angelegt |
 | `brulion.write(name, text)` | legt die Seite an oder ersetzt ihren **ganzen** Text; `"Besprechungen/Budget"` legt auch den Ordner an |
 | `brulion.replaceBlock(ref, text, task)` | gibt der ersten Zeile eines Blocks den neuen Text; mit `task` (`"x"`, `" "`, `"/"`, `"-"`) setzt es auch das Kontrollkästchen so, wie ein Klick es tut (eine erledigte Aufgabe bekommt ihr Datum). Gibt den neuen `ref` des Blocks zurück |
