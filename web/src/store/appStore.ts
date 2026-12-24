@@ -9137,6 +9137,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) return null;
     const res = await client.call('habits.create', params);
     set((state) => ({ habits: [...state.habits, res.habit] }));
+    // Beside the new one another habit may be shown with its tags from now on.
+    await get().loadHabits();
     return res.habit;
   },
 
@@ -9147,6 +9149,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((state) => ({
       habits: state.habits.map((h) => (h.id === params.habitId ? res.habit : h)),
     }));
+    // A new name can change how another habit is shown.
+    await get().loadHabits();
     return res.habit;
   },
 

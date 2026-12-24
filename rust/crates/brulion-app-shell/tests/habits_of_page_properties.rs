@@ -587,6 +587,185 @@ fn a_habit_the_view_had_under_a_name_with_a_tag_gets_no_second_one_from_the_page
     }
 }
 
+/// How many definitions of a habit the notes of `paths` hold.
+fn definitions(fs: &MemFs, paths: &[&str]) -> usize {
+    let lines = |path: &&str| {
+        let text = note(fs, path);
+        let is_one = |line: &&str| line.contains("habit:") || line.contains("nawyk:");
+        text.lines().filter(is_one).count()
+    };
+    paths.iter().map(lines).sum()
+}
+
+#[test]
+fn the_name_that_is_shown_adds_its_habit_again_in_place() {
+    for (defined, shown_name) in [
+        (
+            "- Bieganie #zdrowie\n  habit:: pn, śr, pt\n  start:: 2026-10-05\n",
+            "Bieganie",
+        ),
+        ("- [[Nawyki/Joga|Joga]]\n  habit:: codziennie\n", "Joga"),
+    ] {
+        for write in [true, false] {
+            let (mut shell, fs) = notebook(&[("Nawyki.md", defined)]);
+            log(&mut shell, shown_name, "2026-12-21", "done");
+            let id = id_of(&mut shell, shown_name);
+            delete(&mut shell, &id);
+            let added = add(&mut shell, shown_name, &[2, 4], write);
+            assert_eq!(added.name, shown_name, "{defined:?}");
+            assert_eq!(added.completed_dates, ["2026-12-21"], "{defined:?}");
+            let after = shown_of(&mut shell, shown_name);
+            assert!(after.contains(": on [2, 4]"), "{after}");
+            assert!(after.contains("done [\"2026-12-21\"]"), "{after}");
+            assert_eq!(shown(&mut shell).len(), 1);
+            assert_eq!(definitions(&fs, &["Nawyki.md"]), 1, "{defined:?} {write}");
+        }
+    }
+}
+
+#[test]
+fn a_name_that_was_deleted_is_added_again_as_that_habit() {
+    // A habit made in the view beside a definition shown under its name, both gone since.
+    let (mut shell, _) = notebook(&[
+        ("Nawyki.md", "- Bieg #sport\n  habit:: pn\n"),
+        ("journals/2026-12-21.md", "- [x] Bieg #nawyk\n"),
+    ]);
+    let params = json!({ "habitId": id_of(&mut shell, "Bieg"), "name": "Trucht" });
+    rpc(&mut shell, "habits.update", params);
+    add(&mut shell, "Bieg", &[], false);
+    for name in ["Trucht", "Bieg"] {
+        let id = id_of(&mut shell, name);
+        delete(&mut shell, &id);
+    }
+    let added = add(&mut shell, "Bieg", &[], false);
+    assert_eq!(added.completed_dates, ["2026-12-21"]);
+}
+
+#[test]
+fn a_shown_name_that_two_definitions_have_decides_nothing() {
+    let defined = "- Leki #rano\n  habit:: codziennie\n- Leki #wieczór\n  habit:: codziennie\n";
+    let (mut shell, fs) = notebook(&[("Nawyki.md", defined)]);
+    for name in ["Leki #rano", "Leki #wieczór"] {
+        let id = id_of(&mut shell, name);
+        delete(&mut shell, &id);
+    }
+    add(&mut shell, "Leki", &[2], true);
+    assert_eq!(definitions(&fs, &["Nawyki.md"]), 3);
+    add(&mut shell, "Leki #rano", &[4], true);
+    assert_eq!(definitions(&fs, &["Nawyki.md"]), 3);
+    assert!(shown_of(&mut shell, "Leki #rano").contains(": on [4]"));
+}
+
+#[test]
+fn a_new_habit_is_answered_with_the_name_it_is_shown_with() {
+    let (mut shell, _) = notebook(&[]);
+    let added = add(&mut shell, "Rozciąganie #zdrowie", &[], true);
+    assert_eq!(added.name, "Rozciąganie");
+    assert_eq!(only_habit(&mut shell).name, "Rozciąganie");
+    // Without a definition it is called what was typed.
+    let added = add(&mut shell, "Woda #dom", &[], false);
+    assert_eq!(added.name, "Woda #dom");
+    assert_eq!(
+        find_habit(&summary(&mut shell), "Woda #dom").name,
+        "Woda #dom"
+    );
+}
+
+#[test]
+fn a_page_is_not_followed_on_the_day_of_the_update_for_its_start() {
+    // As 0.54.0 left it: a habit of a block, ticked on three days, beside a page it did not read.
+    let (mut shell, fs) = notebook(&[("Nawyki.md", "- Bieg\n  habit:: codziennie\n")]);
+    for day in ["2026-12-20", "2026-12-21", "2026-12-22"] {
+        log(&mut shell, "Bieg", day, "done");
+    }
+    let before = shown(&mut shell);
+    put(
+        &fs,
+        "Bieg.md",
+        "---\nhabit: codziennie\nstart: 2026-10-01\n---\n",
+    );
+    reopen(&mut shell);
+    assert_eq!(shown(&mut shell), before);
+    log(&mut shell, "Bieg", "2026-12-22", "done");
+    assert_eq!(shown(&mut shell), before);
+    // With its start in the block as well, the two say the same.
+    put(
+        &fs,
+        "Nawyki.md",
+        "- Bieg\n  habit:: codziennie\n  start:: 2026-10-01\n",
+    );
+    reopen(&mut shell);
+    log(&mut shell, "Bieg", "2026-12-22", "done");
+    put(&fs, "Bieg.md", "---\nhabit: sob\nstart: 2026-10-01\n---\n");
+    reopen(&mut shell);
+    assert_eq!(brief(&shown_of(&mut shell, "Bieg")), "Bieg: on [6]");
+}
+
+#[test]
+fn one_tick_after_block_and_page_agree_follows_the_page() {
+    let page = "---\nhabit: codziennie\n---\n";
+    let (mut shell, fs, _) = made_in_the_view(true, page);
+    let block = note(&fs, "Nawyki.md");
+    put(&fs, "Nawyki.md", &block.replace("wt, czw", "codziennie"));
+    reopen(&mut shell);
+    log(&mut shell, "Bieg", "2026-12-22", "done");
+    put(&fs, "Bieg.md", "---\nhabit: sob\n---\n");
+    reopen(&mut shell);
+    assert_eq!(brief(&shown_of(&mut shell, "Bieg")), "Bieg: on [6]");
+}
+
+#[test]
+fn the_line_that_makes_a_page_a_habit_is_the_one_that_counts() {
+    // `habit:` of the frontmatter goes before a leading `nawyk::`.
+    let page = "---\nhabit: pn\n---\nnawyk:: sob\n";
+    let (mut shell, fs) = page_added_again(page, &[3, 4]);
+    assert_eq!(
+        note(&fs, "Bieg.md"),
+        "---\nhabit: śr, czw\n---\nnawyk:: sob\n"
+    );
+    assert_eq!(brief(&shown_of(&mut shell, "Bieg")), "Bieg: on [3, 4]");
+    put(&fs, "Bieg.md", "---\nhabit: pt\n---\nnawyk:: sob\n");
+    reopen(&mut shell);
+    assert_eq!(brief(&shown_of(&mut shell, "Bieg")), "Bieg: on [5]");
+
+    // A habit of 0.54.0, which read the leading line alone, goes on with it.
+    let (mut shell, fs) = notebook(&[("Bieg.md", "nawyk:: sob\n")]);
+    log(&mut shell, "Bieg", "2026-12-19", "done");
+    put(&fs, "Bieg.md", page);
+    reopen(&mut shell);
+    assert_eq!(brief(&shown_of(&mut shell, "Bieg")), "Bieg: on [6]");
+}
+
+#[test]
+fn a_page_whose_name_a_link_cannot_say_is_ticked_in_the_file() {
+    for name in ["Bieg #sport", "C# nauka"] {
+        let path = format!("{name}.md");
+        let page = "---\nhabit: codziennie\n---\n";
+        let (mut shell, fs) = notebook(&[(&path, page)]);
+        log(&mut shell, name, "2026-12-22", "done");
+        assert!(
+            fs.file("/vault/journals/2026-12-22.md").is_none(),
+            "{name}: a line the command line reads otherwise"
+        );
+        let shown = shown_of(&mut shell, name);
+        assert!(shown.contains("done [\"2026-12-22\"]"), "{shown}");
+        agrees_on_names(name, &mut shell, &[(&path, page)]);
+    }
+}
+
+/// The view and the plugin call the habits of `files` the same.
+fn agrees_on_names(label: &str, shell: &mut AppShell, files: &[(&str, &str)]) {
+    let plugin = run_nawyki_list(files, TODAY, "pl", 30);
+    let plugin: Vec<String> = plugin
+        .get("habits")
+        .to_list()
+        .iter()
+        .map(|h| h.get("name").to_qstring())
+        .collect();
+    let view: Vec<String> = summary(shell).habits.into_iter().map(|h| h.name).collect();
+    assert_eq!(view, plugin, "{label}");
+}
+
 /// One thing that happens to a notebook with the habit "Bieg".
 #[derive(Debug, Clone, Copy)]
 enum Step {

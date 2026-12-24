@@ -1392,7 +1392,10 @@ real definition goes before it.
   diacritic-insensitive). A name defined twice: the first definition (by path, then document
   order) counts, the other is shown as a problem. A block without a name defines nothing. The
   Habits view shows a block's name the same way, unless only the tags tell a habit apart from
-  another one (see below); such a habit, and the file and the checks, keep the whole name.
+  another one (see below); such a habit, and the file and the checks, keep the whole name. A habit
+  added under a shown name, where one definition alone is shown so and no habit follows it, is that
+  definition's: it takes its whole name, and the days checked under it count again (not where a
+  habit of the typed name itself was deleted or renamed: that one is added again).
 * **Schedule** (the property's value; Polish, English or German, diacritics optional; the recurrence parser
   of §7 where it fits):
 
@@ -1423,14 +1426,16 @@ real definition goes before it.
   order cannot be told from a choice that still holds: the note edited to say what was chosen in the
   form and then edited again, with no tick or change in the view between — the chosen schedule goes
   on counting until the note says it again or the note's own is chosen there.
-* Brulion 0.54.0 and older did not show a habit of a YAML frontmatter. A habit that the view had
-  under that name by then keeps its schedule, start and days, and there is no second one beside it,
-  also where its name has a tag or a link. Where it says something else than the
-  page and another note defines the name too (the one "Add habit" wrote, say), it goes on following
-  that definition, until the two say the same at a tick or a change, the page's schedule is chosen
-  in the form, or the other definition is removed; `brulion-cli habit list` takes the first by path
-  meanwhile. Without another definition its schedule counts as chosen in the form, and it takes the
-  page's `start:`.
+* Brulion 0.54.0 and older did not show a habit of a YAML frontmatter. A habit that
+  `.brulion/habits.json` holds under that name by then (a tick or a change in the view writes all of
+  them there) keeps its schedule, start and days, and there is no second one beside it,
+  also where its name has a tag or a link. Where another note defines the name too (the one "Add
+  habit" wrote, say), it goes on following that definition until it and the page say the same,
+  schedule and start: from the next tick or change on it then follows the page. That is reached by
+  editing either note, or by choosing the page's schedule in the form where the two starts are the
+  same; or remove the other definition. `brulion-cli habit list` takes the first by path meanwhile.
+  Without another definition its schedule counts as chosen in the form, and it takes the page's
+  `start:`.
 * Deleting a habit in the view leaves its definition in the note and hides it there. Added again, the
   habit follows the note from the moment its definition was brought in line with what was chosen;
   where that is not done (the note could not be written, had just been changed or is not UTF-8, the
@@ -1511,7 +1516,8 @@ The Habits view does four things more, which `brulion-cli habit set` does not do
 * A day with no place for its check goes to `.brulion/habits.json`, and no note is changed or made:
   a day whose note is encrypted gets no plain line or note beside it (a check in a plain note of
   that day is still set); a line at the end of an unclosed code block or comment, or of a name that
-  is not read back (`Leki ⏫` is a task "Leki" of high priority), would be no check.
+  is not read back (`Leki ⏫` is a task "Leki" of high priority), would be no check — as would the
+  link to a page whose title a link cannot say (`Bieg #sport`, `C# nauka`, `A|B`).
 
 **Counting** (local calendar days — no times, no time zones, so DST and year boundaries change
 nothing; at most the last 3660 days):

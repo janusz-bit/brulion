@@ -19,7 +19,7 @@ use brulion_fsrsfit::{
 use brulion_index::VaultIndex;
 use brulion_markdown::frontmatter::{split_yaml_key_line, yaml_comment_start};
 use brulion_markdown::lines::{doc_comment_ranges, fence_open, is_fence_close};
-use brulion_markdown::properties::parse_property_value;
+use brulion_markdown::properties::{frontmatter_properties, parse_property_value};
 use brulion_markdown::types::ParsedNote;
 use brulion_markdown::value::Value;
 use brulion_markdown::{
@@ -4581,7 +4581,7 @@ pub fn build_habits_summary(
     // history.
     let (habits, file_problem) = match load_merged_habits(fs, vault, index) {
         Ok(merged) => {
-            let names = shown_names(&merged.store, &merged.defined);
+            let names = shown_names(&merged.store, &merged.defined, None);
             let habits = merged.store.habits.iter().zip(names);
             let habits = habits.map(|(habit, name)| HabitEntry {
                 name,
@@ -4625,6 +4625,7 @@ pub fn create_habit(
     let MergedHabits {
         mut store, defined, ..
     } = merged;
+    let name = name_of_definition_shown_as(&store, &defined, name);
     let key = fold_key(name);
     // An id of its own: a deleted habit's, or that of an entry that could not be read, is not free.
     let taken = |id: &str| {
@@ -4762,15 +4763,16 @@ pub fn create_habit(
     // The notes may have checks of this name already.
     apply_journal_checks(&mut store, vault, index);
     let habit = &store.habits[habit_idx];
-    let projected = project_habit_entry(habit, today, language, week_start);
+    let mut projected = project_habit_entry(habit, today, language, week_start);
     save_habits_store(fs, vault.root_path(), &store, language)?;
 
     // Best effort: a note that cannot be read or written, or is not UTF-8, is left as it is. The
     // habit is in `.brulion/habits.json` all the same, with the schedule chosen here.
+    let mut is_appended = false;
     match to_write {
         Some(DefinitionWrite::Append) => {
             let block = format!("- {}\n  habit:: {schedule_text}", habit.name);
-            append_definition(vault, habits_page(language), &block);
+            is_appended = append_definition(vault, habits_page(language), &block);
         }
         Some(DefinitionWrite::InLine(change)) => {
             let written = vault.write_text_if_unchanged(
@@ -4800,7 +4802,37 @@ pub fn create_habit(
         None => {}
     }
 
+    // The block written just now shows the name as any other does.
+    let shown = is_appended.then(|| (key, plain_words(&store.habits[habit_idx].name)));
+    projected.name = shown_names(&store, &defined, shown).swap_remove(habit_idx);
     Ok(HabitsToggleResult { habit: projected })
+}
+
+/// The name of the habit to make for `typed`: a definition no habit follows, which the view shows
+/// under that name (without its tags, a link as its label), is that habit's, and it takes its whole
+/// name with the days checked under it. Where two are shown so, the view shows their tags, and what
+/// was typed stands for itself; so does a name that was itself deleted or renamed in the view.
+fn name_of_definition_shown_as<'a>(
+    store: &HabitsStoreFile,
+    defined: &'a [NoteHabit],
+    typed: &'a str,
+) -> &'a str {
+    let key = fold_key(typed);
+    let was_typed = [hidden_name(&key), format!("{FORMER_NAME_PREFIX}{key}")];
+    if was_typed
+        .iter()
+        .any(|entry| store.deleted_ids.contains(entry))
+        || defined.iter().any(|def| def.key == key)
+    {
+        return typed;
+    }
+    let mut shown_so = defined
+        .iter()
+        .filter(|def| fold_key(&def.shown_name) == key);
+    match (shown_so.next(), shown_so.next()) {
+        (Some(def), None) if store.follower(&def.habit.id, &def.key).is_none() => &def.habit.name,
+        _ => typed,
+    }
 }
 
 /// The page new habits are defined on.
@@ -4842,15 +4874,16 @@ fn definition_in_line(
         defs.into_iter()
             .find(|found| found.key == def.key && found.is_proper && found.is_page == def.is_page)
     };
+    let note_of = |text: &str| parse_note(&def.path, text, &dialect, &TimeZone::UTC);
     // What a page is as a habit, its two blocks of properties taken together.
-    let of_page = |text: &str| {
-        let note = parse_note(&def.path, text, &dialect, &TimeZone::UTC);
-        page_habit(&note).map(|page| page.to_habit())
-    };
+    let of_page = |text: &str| page_habit(&note_of(text)).map(|page| page.to_habit());
     let is_page = def.is_page && def.is_proper;
+    // A page's leading line that the frontmatter overrules is not the one to change.
+    let changeable =
+        |text: &str| find(text).filter(|found| !is_page || makes_the_page(found, &note_of(text)));
     let after = if is_page && shows_same(&of_page(&before)?, habit) {
         before.clone()
-    } else if let Some(standing) = find(&before) {
+    } else if let Some(standing) = changeable(&before) {
         if standing.has_comment {
             return None;
         }
@@ -4940,18 +4973,19 @@ fn update_habit_in_frontmatter(content: &str, schedule: &str) -> Option<String> 
 
 /// Puts `block` at the end of the note `path`, once more when another program changed the note
 /// between the reading and the writing.
-fn append_definition(vault: &mut Vault, path: &str, block: &str) {
+fn append_definition(vault: &mut Vault, path: &str, block: &str) -> bool {
     for _ in 0..2 {
         let Ok(existing) = read_utf8_for_edit(vault, path) else {
-            return;
+            return false;
         };
         let before = existing.unwrap_or_default();
         let after = append_block(&before, block);
         let outcome = vault.write_text_if_unchanged(path, &after, &before, ChangeSource::User);
         if outcome != WriteOutcome::Changed {
-            return;
+            return outcome == WriteOutcome::Written;
         }
     }
+    false
 }
 
 /// Update an existing habit's name, schedule, or numeric goal in `.brulion/habits.json`.
@@ -5021,7 +5055,7 @@ pub fn update_habit(
     }
 
     // The form sends the name it shows: that is no other one.
-    let shown = shown_names(&store, &defined).swap_remove(habit_idx);
+    let shown = shown_names(&store, &defined, None).swap_remove(habit_idx);
     let habit = &mut store.habits[habit_idx];
     if let Some(name) = validated_name.filter(|name| *name != habit.name && *name != shown) {
         let former = habit.name.clone();
@@ -5122,7 +5156,7 @@ pub fn update_habit(
             // the habit says what it says by now.
             let taken = passed_over.iter().find(|page| {
                 store.follower(&page.habit.id, &page.key) == Some(habit_idx)
-                    && takes_over(&page.habit, &store.habits[habit_idx])
+                    && shows_same(&page.habit, &store.habits[habit_idx])
             });
             if let Some(page) = taken {
                 store.note_page(habit_idx, page);
@@ -5165,7 +5199,7 @@ pub fn update_habit(
 
     apply_journal_checks(&mut store, vault, index);
     let mut projected = project_habit_entry(&store.habits[habit_idx], today, language, week_start);
-    projected.name = shown_names(&store, &defined).swap_remove(habit_idx);
+    projected.name = shown_names(&store, &defined, None).swap_remove(habit_idx);
     save_habits_store(fs, vault.root_path(), &store, language)?;
     Ok(HabitsToggleResult { habit: projected })
 }
@@ -5376,7 +5410,7 @@ pub fn log_habit(
         None => {}
     }
     let mut projected = project_habit_entry(habit, today, language, week_start);
-    projected.name = shown_names(&store, &defined).swap_remove(habit_idx);
+    projected.name = shown_names(&store, &defined, None).swap_remove(habit_idx);
 
     // The file first, for it can be put back without touching a note of the person: the day is set
     // in both or in neither.
@@ -5968,15 +6002,6 @@ fn page_entry(habit_id: &str) -> String {
     format!("page:{habit_id}")
 }
 
-/// Whether the habit `stored`, made before the view read the frontmatter of `page`, loses nothing
-/// by following it: the same schedule, and no other start.
-fn takes_over(page: &StoredHabit, stored: &StoredHabit) -> bool {
-    let mut stored = stored.clone();
-    restore_schedule(&mut stored);
-    same_schedule(page, &stored)
-        && (stored.start_date.is_none() || stored.start_date == page.start_date)
-}
-
 /// Whether two habits have the same schedule and the same `start::`.
 fn shows_same(a: &StoredHabit, b: &StoredHabit) -> bool {
     same_schedule(a, b) && a.start_date == b.start_date
@@ -6355,7 +6380,11 @@ fn plan_habit_check(
                 .iter()
                 .filter_map(check_of)
                 .any(|(name, state)| {
-                    state == wanted.state && checks.owner(name) == Some(wanted.habit_idx)
+                    // The extension knows a page by its whole title.
+                    state == wanted.state
+                        && checks.owner(name) == Some(wanted.habit_idx)
+                        && (!wanted.is_page
+                            || fold_key(&plain_words(name)) == fold_key(wanted.habit_name))
                 })
         };
         let Some(text) = text.filter(read_back) else {
@@ -6440,12 +6469,20 @@ fn is_called_so_but_for_a_tag(habits: &[Stored<StoredHabit>], page: &NoteHabit) 
 /// The name each habit of `store` is shown with: that of its definition's block without tags, as
 /// `brulion-cli habit list` has it. A habit renamed in the view keeps what was typed, and so does
 /// one that only its tags tell apart from another habit, also a deleted or renamed one. The file
-/// and the checks keep the whole name.
-fn shown_names(store: &HabitsStoreFile, defined: &[NoteHabit]) -> Vec<String> {
-    let shown: HashMap<&str, &str> = defined
+/// and the checks keep the whole name. `appended`: the key and shown name of a definition written
+/// after the notes were read.
+fn shown_names(
+    store: &HabitsStoreFile,
+    defined: &[NoteHabit],
+    appended: Option<(String, String)>,
+) -> Vec<String> {
+    let mut shown: HashMap<&str, &str> = defined
         .iter()
         .map(|def| (def.key.as_str(), def.shown_name.as_str()))
         .collect();
+    if let Some((key, name)) = &appended {
+        shown.entry(key).or_insert(name);
+    }
     let keys: Vec<String> = store
         .habits
         .iter()
@@ -6482,6 +6519,29 @@ struct MergedHabits {
     passed_over: Vec<NoteHabit>,
 }
 
+/// What `habit` says once it follows `def`: the note is the source of truth for `start::` and
+/// (unless another one was chosen in the habit form) for the schedule.
+fn follow_definition(
+    habit: &mut Stored<StoredHabit>,
+    def: &NoteHabit,
+    deleted_ids: &BTreeSet<String>,
+) {
+    let candidate = &def.habit;
+    habit.schedule_edited =
+        schedule_chosen_in_form(habit, candidate, &def.read_by_053, deleted_ids);
+    habit.start_date.clone_from(&candidate.start_date);
+    if !habit.schedule_edited {
+        habit.target_per_week = candidate.target_per_week;
+        habit.schedule_kind = candidate.schedule_kind;
+        habit.weekdays.clone_from(&candidate.weekdays);
+        habit.schedule_interval = candidate.schedule_interval;
+        habit.month_day = candidate.month_day;
+        habit.schedule_period = candidate.schedule_period;
+        habit.schedule_times = candidate.schedule_times;
+        habit.schedule_raw.clone_from(&candidate.schedule_raw);
+    }
+}
+
 /// `store` with the habits the notes define, except for the note `except`, and with the checks of
 /// the daily notes.
 fn merged_with_notes(
@@ -6496,18 +6556,22 @@ fn merged_with_notes(
     let mut matched = vec![false; initial_len];
 
     for def in &mut defined {
-        // A habit that was there before the view read a page's frontmatter, and says something
-        // else, goes on with the definition it had: nothing of it is lost.
+        // A habit that was there before the view read a page's frontmatter goes on with the
+        // definition it had until that one and the page say the same, schedule and start: nothing
+        // of it is lost.
         if def.before.is_some()
             && let Some(idx) = store.follower(&def.habit.id, &def.key)
             && idx < initial_len
             && !store
                 .deleted_ids
                 .contains(&page_entry(&store.habits[idx].id))
-            && !takes_over(&def.habit, &store.habits[idx])
             && let Some(before) = def.before.take()
         {
-            passed_over.push(std::mem::replace(def, *before));
+            let mut followed = store.habits[idx].clone();
+            follow_definition(&mut followed, &before, &store.deleted_ids);
+            if !shows_same(&def.habit, &followed) {
+                passed_over.push(std::mem::replace(def, *before));
+            }
         }
         let candidate = &def.habit;
         if let Some(idx) = store.follower(&candidate.id, &def.key) {
@@ -6515,21 +6579,7 @@ fn merged_with_notes(
                 matched[idx] = true;
             }
             let existing = &mut store.habits[idx];
-            // The note is the source of truth for `start::` and (unless another one was chosen in
-            // the habit form) for the schedule.
-            existing.schedule_edited =
-                schedule_chosen_in_form(existing, candidate, &def.read_by_053, &store.deleted_ids);
-            existing.start_date.clone_from(&candidate.start_date);
-            if !existing.schedule_edited {
-                existing.target_per_week = candidate.target_per_week;
-                existing.schedule_kind = candidate.schedule_kind;
-                existing.weekdays.clone_from(&candidate.weekdays);
-                existing.schedule_interval = candidate.schedule_interval;
-                existing.month_day = candidate.month_day;
-                existing.schedule_period = candidate.schedule_period;
-                existing.schedule_times = candidate.schedule_times;
-                existing.schedule_raw.clone_from(&candidate.schedule_raw);
-            }
+            follow_definition(existing, def, &store.deleted_ids);
             remember_schedule(&mut store.deleted_ids, existing);
             store.note_page(idx, def);
         } else if !store.deleted_ids.contains(&candidate.id)
@@ -6550,7 +6600,30 @@ fn merged_with_notes(
         if idx >= initial_len || matched[idx] {
             continue;
         }
-        restore_schedule(habit);
+        if habit.schedule_kind == HabitScheduleKind::Daily
+            && !habit.schedule_edited
+            && let Some(raw) = habit.schedule_raw.clone()
+        {
+            let parsed = parse_habit_schedule(&raw);
+            habit.target_per_week = parsed.target_per_week;
+            habit.schedule_kind = parsed.schedule_kind;
+            habit.weekdays = parsed.weekdays;
+            habit.schedule_interval = parsed.schedule_interval;
+            habit.month_day = parsed.month_day;
+            habit.schedule_period = parsed.schedule_period;
+            habit.schedule_times = parsed.schedule_times;
+            habit.schedule_raw = if matches!(
+                parsed.schedule_kind,
+                HabitScheduleKind::EveryNDays
+                    | HabitScheduleKind::MonthDay
+                    | HabitScheduleKind::TimesPerPeriod
+                    | HabitScheduleKind::Invalid
+            ) {
+                Some(raw)
+            } else {
+                None
+            };
+        }
     }
     apply_journal_checks(&mut store, vault, index);
 
@@ -6558,35 +6631,6 @@ fn merged_with_notes(
         store,
         defined,
         passed_over,
-    }
-}
-
-/// Brulion 0.53.0 knows three kinds of schedules: the file holds `daily` for the others
-/// ([`save_habits_store`]), and the text of the schedule beside it says which it is.
-fn restore_schedule(habit: &mut StoredHabit) {
-    if habit.schedule_kind == HabitScheduleKind::Daily
-        && !habit.schedule_edited
-        && let Some(raw) = habit.schedule_raw.clone()
-    {
-        let parsed = parse_habit_schedule(&raw);
-        habit.target_per_week = parsed.target_per_week;
-        habit.schedule_kind = parsed.schedule_kind;
-        habit.weekdays = parsed.weekdays;
-        habit.schedule_interval = parsed.schedule_interval;
-        habit.month_day = parsed.month_day;
-        habit.schedule_period = parsed.schedule_period;
-        habit.schedule_times = parsed.schedule_times;
-        habit.schedule_raw = if matches!(
-            parsed.schedule_kind,
-            HabitScheduleKind::EveryNDays
-                | HabitScheduleKind::MonthDay
-                | HabitScheduleKind::TimesPerPeriod
-                | HabitScheduleKind::Invalid
-        ) {
-            Some(raw)
-        } else {
-            None
-        };
     }
 }
 
@@ -6686,6 +6730,8 @@ struct MarkdownHabitDef {
     is_proper: bool,
     /// A line that would change has a comment or stands in one (`<!-- … -->`, `%%…%%`).
     has_comment: bool,
+    /// Its line is a `nawyk::` one.
+    is_nawyk: bool,
 }
 
 /// The `<!-- … -->` of `text`, over any number of lines.
@@ -6899,6 +6945,7 @@ fn scan_markdown_habit_defs(
                     id_moves_to,
                     is_proper,
                     has_comment,
+                    is_nawyk: !is_property_line_of(trimmed, "habit"),
                 });
             }
         } else if !is_property_line_syntax(trimmed) {
@@ -6971,6 +7018,14 @@ fn defined_habit(name: &str, key: &str, schedule: &str, start_date: Option<Strin
         journal_dates: BTreeSet::new(),
         values_by_date: BTreeMap::new(),
     }
+}
+
+/// Whether `def`, of the leading lines of `note`, is what makes its page a habit: of the two blocks
+/// of properties `habit` counts before `nawyk`, and a leading line before the frontmatter's.
+fn makes_the_page(def: &MarkdownHabitDef, note: &ParsedNote) -> bool {
+    def.is_page
+        && def.is_proper
+        && (!def.is_nawyk || !frontmatter_properties(&note.frontmatter).contains_key("habit"))
 }
 
 /// The habit a page is by its properties.
@@ -7151,11 +7206,12 @@ fn discover_markdown_habits(
             }
         };
 
-        let own = note.and_then(page_habit).map(|page| {
+        let own = note.and_then(|note| {
+            let page = page_habit(note)?;
             // Its leading lines, the older view read as well.
-            let leading = defs.iter().find(|def| def.is_page && def.is_proper);
+            let leading = defs.iter().find(|def| makes_the_page(def, note));
             let leading = leading.map(note_habit);
-            NoteHabit {
+            Some(NoteHabit {
                 habit: page.to_habit(),
                 shown_name: page.name,
                 key: page.key,
@@ -7167,7 +7223,7 @@ fn discover_markdown_habits(
                 path: path.clone(),
                 page_title: page_title.clone(),
                 before: None,
-            }
+            })
         });
         of_notes.push((own, defs.iter().map(note_habit).collect()));
     }

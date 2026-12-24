@@ -83,3 +83,35 @@ test('the schedule of the note chosen again in the form leaves the note in charg
   await app.waitFor({ text: 'co 3 dni', exact: true }, 20_000);
   await app.assertNoJsErrors();
 });
+
+test('a tagged habit is added again under its shown name, and a second one brings the tags', async () => {
+  const app = await session.app();
+  const vault = await app.vault();
+  const note = path.join(vault, 'Nawyki.md');
+  await app.writeNote('Nawyki.md', '- Medytacja #rano\n  habit:: codziennie\n');
+
+  await app.control.call('navigate', { route: 'habits' });
+  await app.waitFor({ text: 'Medytacja', exact: true }, 20_000);
+  const today = await app.today();
+  await app.click({ text: `Medytacja — ${today}: nieukończono`, exact: true });
+  await app.waitFor({ text: `Medytacja — ${today}: ukończono`, exact: true }, 20_000);
+
+  await app.click({ text: 'Edytuj: Medytacja', exact: true });
+  await app.click({ objectName: 'habit-form-delete' });
+  await app.click({ objectName: 'habit-form-delete-confirm' });
+  await app.waitFor({ objectName: 'habits-empty-state' }, 20_000);
+  await app.click({ objectName: 'habits-empty-add-btn' });
+  await app.click({ objectName: 'habit-form-name' });
+  await app.type('Medytacja');
+  await app.click({ objectName: 'habit-form-save' });
+  await app.waitFor({ text: `Medytacja — ${today}: ukończono`, exact: true }, 20_000);
+  assert.equal(read(note).match(/habit::/g).length, 1, read(note));
+
+  await app.click({ objectName: 'habits-add-btn' });
+  await app.click({ objectName: 'habit-form-name' });
+  await app.type('Medytacja #wieczór');
+  await app.click({ objectName: 'habit-form-save' });
+  await app.waitFor({ text: 'Medytacja #wieczór', exact: true }, 20_000);
+  await app.waitFor({ text: 'Medytacja #rano', exact: true }, 20_000);
+  await app.assertNoJsErrors();
+});
