@@ -298,7 +298,8 @@ describe('today’s page is encrypted', () => {
     expect(field().value).toBe('Prezent dla Łucji\nhttps://przykład.pl');
     await closeCapture();
     await openCapture('https://przykład.pl');
-    fireEvent.click(screen.getByRole('button', { name: 'Clear draft' }));
+    const bar = screen.getByTestId('capture-draft-restored');
+    fireEvent.click(within(bar).getByRole('button'));
     expect(field().value).toBe('');
   }, 30_000);
 

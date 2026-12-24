@@ -288,8 +288,8 @@ and the `brulion-android` plugin).
 
 * `brulion:event` — typed `brulion_app_shell::ShellEvent` push notifications tagged by `type`
   (`vault.changed`, `theme.changed`, `settings.changed`, `extensions.changed`, `encryption.locked`,
-  `lock.changed`, `sync.status`, `reminder.upcoming`, `agent.status`, `navigate`, `toast`); the frontend's
-  `ShellEvent` type is generated from the Rust enum (see [The RPC contract](#the-rpc-contract)).
+  `encryption.decrypted`, `lock.changed`, `sync.status`, `reminder.upcoming`, `agent.status`,
+  `navigate`, `toast`); the frontend's `ShellEvent` type is generated from the Rust enum (see [The RPC contract](#the-rpc-contract)).
 * `brulion:sync-progress` — live file/byte synchronization progress `{ running, phase, done, total, path, bytesDone, changes, errors, elapsedMs }`.
 * `brulion://fs-events` — debounced (~300 ms) raw filesystem batches `{ root, events, rescan? }`.
 * `brulion://quit-requested` — emitted on desktop quit (no payload): flush pending edits, then call
@@ -438,16 +438,25 @@ name. Nothing plain is written into it or beside it:
   the note's key, as the editor saves it (`rust/crates/brulion-app-shell/src/open_notes.rs`). The
   10 s in which a closing note takes its last saves are not for these. While it is locked the answer is `note_locked`, with a message in the app's language that names the page;
   nothing is written, and the text stays where it was typed (the widgets' entries in their queue).
-* **A version that a sync brings is never written over.** Every save of an encrypted note (these,
-  `page.write`, `editor.command`, a property) replaces only the encrypted bytes it was made from.
-  When the file holds others by then, it is read and changed again, three times at most, then the
-  call fails with `conflict`; a save of a whole text fails at once, as it knows nothing of the other
-  version. A plain day that is encrypted meanwhile is asked for anew the same way.
-* **The draft of a quick capture for such a day** is in memory only, not in the WebView's storage,
-  which is a file; so is one typed before the window knows what today's page is. It belongs to its
-  notebook. What was typed while the page was open is hidden when the page's time is over, by the
-  app's lock and by another notebook, and is there again once the page is open; a lock by hand drops
-  it (`web/src/shell/captureDraft.ts`). A dictated text stays in its bar until the page has it.
+* **A version that a sync brings.** Every save of an encrypted note reads the file, changes the text
+  and replaces only the encrypted bytes it read (`Vault::write_text_over`), so a version that comes in
+  between is not written over. What is added to a day, and an `editor.command` for a part of the note,
+  then starts again with that version, three times at most, before it fails with `conflict`. A
+  property, the note's mode, an inline passage and `page.unappend` fail with `conflict` at once. A
+  version that was there before the call is safe with every change of a part, and with `page.write`
+  that has a `baseContent`. `page.write` without it and `replaceSource` are texts for the whole note:
+  they replace what is there when they come. A plain day that is encrypted meanwhile is asked for
+  anew the same way.
+* **Its history** holds the encrypted file as it was before each change, never the text.
+* **The draft of a quick capture for such a day** is in the memory of its window only, not in the
+  WebView's storage, which is a file; so is one typed before the window knows what today's page is.
+  `web/src/shell/captureDraft.ts` keeps it, with its notebook and its page: it is shown in that
+  notebook alone, and neither another target, another day nor a closed dialog lets it onto the disk.
+  The stored draft, one for all notebooks, may be shown on such a day and stays as it is until it is
+  saved or emptied. What was in the capture while the page was open is hidden when the page's time is
+  over, by the app's lock and by another notebook, and is there again once the page is open or was
+  decrypted for good (`encryption.decrypted`); a lock by hand (`byHand`) drops it. A dictated text
+  stays in its bar until the page has it.
 * **What waits elsewhere**: the widgets' queue is emptied once today's page is unlocked, and a
   picture or file shared on Android is copied into the notebook only when the page can take its link.
 * **Who has no key refuses always**: `brulion-cli` and its MCP server (`note_encrypted`, exit 4), an
@@ -709,7 +718,7 @@ whose time is over.
   saves go (below). The event is about the notes alone: App Lock's idle time neither starts nor ends
   with it. Sleep counts: the shell takes the longer of what the wall clock and the monotonic one say.
 * **Then** every window gets `encryption.locked`: with `timeOver` when the time was over; without it
-  after `encryption.lockNote` (with its `pageId`, if it had one), after the app's lock and when the
+  after `encryption.lockNote` (`byHand`, with its `pageId` if it had one), after the app's lock and when the
   notebook was closed, also when the time was over before that: the windows still keep what is below.
   When the time was over, a window that shows such a text saves what is typed first (after any other
   lock the keys are gone, and the text goes at once); every window takes the
@@ -775,8 +784,8 @@ and the desktop passes it on at once (`AppBackend::dispatch`).
   is never dropped"). The Source editor's text waits, unseen, for the note's unlock, as after any lock.
 * **Quick capture** made behind the lock is told so by the shell (`&locked=1` in its address,
   `open_quick_capture_window`) and has no field before its lock screen, so that a PIN typed at once is
-  in no text. What is typed while the notebook loads, after the unlock too, is stored as the draft and
-  is in the field once that is there. An earlier draft stands before it, as before a text given with a
+  in no text. What is typed while the notebook loads, after the unlock too, is in the field once
+  that is there; it is stored as the draft once today's page is known not to be encrypted. An earlier draft stands before it, as before a text given with a
   link; the window says so and offers to clear it.
 * **The idle time** counts a key or a click in any of these windows (`useAppLockActivity.ts`).
 * **The remote control** gives a script `state` without names and texts of notes, and refuses
@@ -808,7 +817,7 @@ writes are guarded like block edits are (`baseText`, above):
   before the text, `"line"` one line break and fills a template's empty last bullet. A journal
   day without a note is started from its template (`created: true`); a note that is there but
   cannot be read fails (`io_error`) and nothing is written — it is never taken for an empty one.
-* **Quick capture (`journal.capture`)**, as everything the app adds to a day by itself — `OpenNotes::change_day` (`rust/crates/brulion-app-shell/src/open_notes.rs`) reads the day's page and appends the block via compare-and-swap (`Vault::write_text_if_unchanged`, up to 3 attempts): if another program changed the journal meanwhile, the block is appended after the newer text instead of overwriting it, and if the file keeps changing it fails with `conflict` (`PageConflict`) without writing. If today's journal file exists and cannot be read, `journal.capture` fails with `io_error` and writes nothing — an unreadable file is never treated as an empty day.
+* **Quick capture (`journal.capture`)**, as everything the app adds to a day by itself — `OpenNotes::change_day` (`rust/crates/brulion-app-shell/src/open_notes.rs`) reads the day's page and appends the block via compare-and-swap (`Vault::write_text_over`, up to 3 attempts): if another program changed the journal meanwhile, the block is appended after the newer text instead of overwriting it, and if the file keeps changing it fails with `conflict` (`PageConflict`) without writing. If today's journal file exists and cannot be read, `journal.capture` fails with `io_error` and writes nothing — an unreadable file is never treated as an empty day.
 * **Undoing an append** — the result's `undo` (`PageAppendUndo`: `appended`, the exact text
   added; `replaced`, what was taken off the note's end for it; `deleteIfRestoredTo`, set for a
   note the append made) goes back to `page.unappend`, which removes the last occurrence of
