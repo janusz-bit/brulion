@@ -42,6 +42,8 @@ export interface TableDraft {
   rows: string[][];
   /** Typed for an encrypted note: a lock by hand drops it. */
   secret: boolean;
+  /** Its note is locked. (The editor is not drawn over it, so the draft itself stays in place.) */
+  hidden?: boolean;
 }
 
 export interface DrawingBaselineSnapshot {
@@ -105,16 +107,54 @@ export interface DrawingDraft {
 
 const PDF_ANCHOR_TOLERANCE = 0.03;
 
-const commentDrafts = new Map<string, PageCommentDraft>();
+const watchers = new Set<() => void>();
+let isTellingSoon = false;
+
+/** Tells the watchers once whatever changes the drafts now is through with all of them. */
+function tellWatchers(): void {
+  if (isTellingSoon || watchers.size === 0) return;
+  isTellingSoon = true;
+  queueMicrotask(() => {
+    isTellingSoon = false;
+    for (const watcher of watchers) watcher();
+  });
+}
+
+/** `watcher` is called after the drafts changed, until the function answered here is. */
+export function watchSessionDrafts(watcher: () => void): () => void {
+  watchers.add(watcher);
+  return () => watchers.delete(watcher);
+}
+
+/** Drafts of one kind. A draft that changes is another object, never the same one changed. */
+class Drafts<D extends object> extends Map<string, D> {
+  override set(key: string, draft: D): this {
+    super.set(key, draft);
+    tellWatchers();
+    return this;
+  }
+
+  override delete(key: string): boolean {
+    const isGone = super.delete(key);
+    if (isGone) tellWatchers();
+    return isGone;
+  }
+
+  override clear(): void {
+    super.clear();
+    tellWatchers();
+  }
+}
+
+const commentDrafts = new Drafts<PageCommentDraft>();
 /** Those written while a note was open that is locked now, until it is unlocked. */
-const hiddenCommentDrafts = new Map<string, PageCommentDraft>();
-/** (None is hidden: the editor is not drawn over a locked note.) */
-const tableDrafts = new Map<string, TableDraft>();
-const pdfNoteCardDrafts = new Map<string, PdfNoteCardDraft[]>();
-const pdfCiteDrafts = new Map<string, string>();
-const pdfAttachmentDrafts = new Map<string, PdfAttachmentAnnotationDraft>();
+const hiddenCommentDrafts = new Drafts<PageCommentDraft>();
+const tableDrafts = new Drafts<TableDraft>();
+const pdfNoteCardDrafts = new Drafts<PdfNoteCardDraft[]>();
+const pdfCiteDrafts = new Drafts<{ text: string }>();
+const pdfAttachmentDrafts = new Drafts<PdfAttachmentAnnotationDraft>();
 /** Every drawing board's unsaved work, by draft id. */
-const drawingDrafts = new Map<string, DrawingDraft>();
+const drawingDrafts = new Drafts<DrawingDraft>();
 let drawingDraftSeq = 0;
 
 function scopedKey(vaultPath: string | null | undefined, targetId: string): string {
@@ -263,7 +303,7 @@ export function clearPageCommentDraft(
   commentDrafts.delete(scopedKey(vaultPath, pageId));
 }
 
-function renameDraft<D>(drafts: Map<string, D>, fromKey: string, toKey: string): void {
+function renameDraft<D extends object>(drafts: Drafts<D>, fromKey: string, toKey: string): void {
   const existing = drafts.get(fromKey);
   if (existing === undefined) return;
   drafts.delete(fromKey);
@@ -412,7 +452,7 @@ export function getPdfCiteDraft(
   filePath: string | null | undefined,
 ): string {
   if (!filePath) return '';
-  return pdfCiteDrafts.get(scopedKey(vaultPath, filePath)) ?? '';
+  return pdfCiteDrafts.get(scopedKey(vaultPath, filePath))?.text ?? '';
 }
 
 export function setPdfCiteDraft(
@@ -426,7 +466,7 @@ export function setPdfCiteDraft(
     pdfCiteDrafts.delete(key);
     return;
   }
-  pdfCiteDrafts.set(key, text);
+  pdfCiteDrafts.set(key, { text });
 }
 
 // ---- PDF annotation note form (`AttachmentsView`) -----------------------------------------------
@@ -626,6 +666,11 @@ export function hideSecretSessionDrafts(note?: DraftNote): Set<string> {
     commentDrafts.delete(key);
     hiddenCommentDrafts.set(key, draft);
   }
+  for (const [key, draft] of tableDrafts) {
+    const { vaultPath, targetId } = splitScopedKey(key);
+    if (!draft.secret || !isOf(note, vaultPath, targetId)) continue;
+    tableDrafts.set(key, { ...draft, hidden: true });
+  }
   const hidden = new Set<string>();
   for (const draft of drawingDrafts.values()) {
     if (!draft.secret || !isOf(note, draft.vaultPath, draft.insertTargetPageId)) continue;
@@ -653,6 +698,8 @@ export function showSecretSessionDrafts(note: DraftNote): void {
       replyBody: both(draft.replyBody, since?.replyBody),
     });
   }
+  const table = tableDrafts.get(key);
+  if (table?.hidden) tableDrafts.set(key, { ...table, hidden: false });
   for (const drawing of drawingDrafts.values()) {
     if (drawing.hidden && isOf(note, drawing.vaultPath, drawing.insertTargetPageId)) {
       drawingDrafts.set(drawing.draftId, { ...drawing, hidden: false });
@@ -714,4 +761,101 @@ export function clearAllSessionDrafts(): void {
   pdfCiteDrafts.clear();
   pdfAttachmentDrafts.clear();
   drawingDrafts.clear();
+}
+
+// ---- What is lost with the window ---------------------------------------------------------------
+
+/** Work that is in no file yet: it is lost when the window or the app ends. */
+export interface UnsavedDraft {
+  key: string;
+  kind: 'drawing' | 'comment' | 'table' | 'pdfNote';
+  vaultPath: string;
+  /** The drawing's own file (`null`: it has none yet), or the PDF the note is on. */
+  file: string | null;
+  /** The note it is for. */
+  pageId: string | null;
+  /** It goes with the keys of the encrypted notes. */
+  secret: boolean;
+  /** Its note is locked, and nothing here names it. */
+  hidden: boolean;
+  /** The draft itself, to tell it from a later one; a PDF has up to three. */
+  work: object[];
+}
+
+/** Every draft with something in it, over all notebooks, on the screen or not. */
+export function unsavedDrafts(): UnsavedDraft[] {
+  const found: UnsavedDraft[] = [];
+  const add = (
+    kind: UnsavedDraft['kind'],
+    key: string,
+    draft: object,
+    about: Partial<UnsavedDraft>,
+  ) => {
+    const { vaultPath, targetId } = splitScopedKey(key);
+    const unsaved = {
+      key: `${kind}\u0000${key}`,
+      kind,
+      vaultPath,
+      file: null,
+      pageId: targetId,
+      secret: false,
+      hidden: false,
+      work: [draft],
+      ...about,
+    };
+    found.push(unsaved.hidden ? { ...unsaved, file: null, pageId: null } : unsaved);
+  };
+
+  for (const draft of drawingDrafts.values()) {
+    add('drawing', draft.draftId, draft, {
+      vaultPath: draft.vaultPath,
+      file: draft.activeDrawingPath ?? draft.diskPath,
+      pageId: draft.insertTargetPageId,
+      secret: draft.secret,
+      hidden: Boolean(draft.hidden),
+    });
+  }
+  for (const [key, draft] of commentDrafts) {
+    if (!hasNonEmptyCommentDraft(draft)) continue;
+    add('comment', key, draft, { secret: Boolean(draft.touchedUnlockedSecret) });
+  }
+  for (const [key, draft] of hiddenCommentDrafts) {
+    if (!hasNonEmptyCommentDraft(draft)) continue;
+    add('comment', `${key}\u0000hidden`, draft, { secret: true, hidden: true });
+  }
+  for (const [key, draft] of tableDrafts) {
+    add('table', key, draft, { secret: draft.secret, hidden: Boolean(draft.hidden) });
+  }
+  // A PDF's card, its cited passage and its form are one note to the user.
+  const pdfs = new Map<string, object[]>();
+  const addToPdf = (key: string, draft: object) =>
+    pdfs.set(key, [...(pdfs.get(key) ?? []), draft]);
+  for (const [key, cards] of pdfNoteCardDrafts) addToPdf(key, cards);
+  for (const [key, cite] of pdfCiteDrafts) addToPdf(key, cite);
+  for (const [key, form] of pdfAttachmentDrafts) if (form.text.trim()) addToPdf(key, form);
+  for (const [key, work] of pdfs) {
+    add('pdfNote', key, work, { file: splitScopedKey(key).targetId, pageId: null, work });
+  }
+  return found;
+}
+
+/** The drafts the user said may go, as they were then: one that changed since is not among them. */
+let letGo = new WeakSet<object>();
+
+/** The unsaved drafts the user has not let go of. */
+export function draftsToAskAbout(): UnsavedDraft[] {
+  return unsavedDrafts().filter(({ work }) => !work.every((draft) => letGo.has(draft)));
+}
+
+/**
+ * The user lets all of it go with the window. It stays where it is until the window ends, which
+ * another window may still call off (`keepDraftsAgain`).
+ */
+export function letGoOfDrafts(): void {
+  for (const { work } of unsavedDrafts()) work.forEach((draft) => letGo.add(draft));
+}
+
+/** The window stays after all: the next one who would end it asks anew. */
+export function keepDraftsAgain(): void {
+  letGo = new WeakSet();
 }

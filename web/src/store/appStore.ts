@@ -17,18 +17,23 @@ import {
 import {
   allocateDrawingDraftId,
   clearAllSessionDrafts,
+  draftsToAskAbout,
   findDrawingDraftFor,
   forgetNotebookSessionDrafts,
   forgetSecretSessionDrafts,
   hideSecretSessionDrafts,
+  keepDraftsAgain,
+  letGoOfDrafts,
   showSecretSessionDrafts,
   getDrawingDraft,
   renameDrawingDraftTarget,
   renamePageDrafts,
+  unsavedDrafts,
+  type UnsavedDraft,
 } from '@/shell/sessionDrafts';
 import { encryptedTextOnScreen } from '@/shell/encryptedTextOnScreen';
 import {
-  askAboutText,
+  askAboutTexts,
   dropSources,
   leaveSources,
   useUnsavedSources,
@@ -2662,18 +2667,38 @@ const flushActiveEditorBeforeQuit = (): Promise<void> => flushBeforeLeaving(500)
 
 /**
  * The app or a window closes, and what was typed was just tried: whether the user is not to be asked
- * about it first. (Behind the lock the lock screen asks, naming no note.)
+ * first about what is lost with it: a text that could not be saved, and the drafts of every notebook
+ * (`draftsToAskAbout`). (Behind the lock the lock screen asks, naming no note.)
  */
 function mayLeaveWindow({ staysWhenSaved = false } = {}): true | Promise<boolean> {
-  const { notebookIsAway, keptTextIsLetGo, toasts, activePage, language } = useAppStore.getState();
-  if (!notebookIsAway) return leaveSources(undefined, { isTried: true, staysWhenSaved });
-  const holdsText = toasts.some(holdsNotSavedText) || unsavedTexts().length > 0;
-  if (keptTextIsLetGo || !holdsText) return true;
-  return askAboutText({
+  const answer = useAppStore.getState().notebookIsAway
+    ? mayLeaveAway(staysWhenSaved)
+    : leaveSources(undefined, { isTried: true, staysWhenSaved, drafts: draftsToAskAbout });
+  if (answer === true) return true;
+  return answer.then((leave) => {
+    // They are there until the window ends: who asks again on the way there is told nothing more.
+    if (leave) letGoOfDrafts();
+    return leave;
+  });
+}
+
+/** The same of a note's window whose notebook is not open. */
+function mayLeaveAway(staysWhenSaved: boolean): true | Promise<boolean> {
+  const { keptTextIsLetGo, toasts, activePage, language } = useAppStore.getState();
+  const isTextOnScreen = unsavedTexts().length > 0;
+  const holdsText = !keptTextIsLetGo && (toasts.some(holdsNotSavedText) || isTextOnScreen);
+  // (The table being typed for the note on the screen is one of its texts already.)
+  const drafts = () =>
+    draftsToAskAbout().filter(
+      ({ kind, pageId }) => !(isTextOnScreen && kind === 'table' && pageId === activePage?.id),
+    );
+  if (!holdsText && drafts().length === 0) return true;
+  const text = {
     id: activePage?.id ?? '',
     title: activePage?.title || translate(language, 'untitledPage'),
     refusal: { code: 'other_vault', message: translate(language, 'notebookNotOpen') },
-  });
+  };
+  return askAboutTexts(holdsText ? [text] : [], drafts, { staysWhenSaved });
 }
 
 /**
@@ -2691,11 +2716,12 @@ function mayQuit(): true | Promise<boolean> {
 }
 
 /**
- * The quit is off: a window was told to stay. A text let go of for it is on the screen as before,
- * and the next quit asks about it anew; a question still open for it (`isAsking`) goes unanswered.
+ * The quit is off: a window was told to stay. What was let go of for it is there as before, and the
+ * next quit asks about it anew; a question still open for it (`isAsking`) goes unanswered.
  */
 function quitIsOff(isAsking: boolean): void {
   useAppStore.setState({ keptTextIsLetGo: false });
+  keepDraftsAgain();
   if (isAsking) useUnsavedSources.getState().answer(false);
 }
 
@@ -2734,11 +2760,17 @@ async function saveOpenEditors(): Promise<void> {
 
 /**
  * Before another notebook is opened: what is typed goes into the one it was typed for, and the user
- * is asked about what cannot be saved. `false`: they stay.
+ * is asked about what cannot be saved, and about the drafts that are lost with it (`isLost`): those
+ * of encrypted notes go with their keys, the others wait for their notebook. `false`: they stay.
  */
-async function leaveNotebook(): Promise<boolean> {
+async function leaveNotebook(
+  isLost: (draft: UnsavedDraft) => boolean = ({ secret }) => secret,
+): Promise<boolean> {
   await saveOpenEditors();
-  return leaveSources(undefined, { isTried: true });
+  return leaveSources(undefined, {
+    isTried: true,
+    drafts: () => unsavedDrafts().filter(isLost),
+  });
 }
 
 /**
@@ -3450,6 +3482,7 @@ function startAgainWith(vaultPath: string, get: () => AppState, set: StoreSetter
 /** The notebook of this note's window is open again: what waited here is saved, the note read. */
 async function goOnInNotebook(get: () => AppState, set: StoreSetter): Promise<void> {
   set({ notebookIsAway: false, keptTextIsLetGo: false });
+  keepDraftsAgain();
   // (Who was asked whether the window may go without its text stays: it can be saved again.)
   useUnsavedSources.getState().answer(false);
   await settleWithin(saveOpenFields(), 3000);
@@ -9623,8 +9656,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   openVault: async (path) => {
-    const { client } = get();
-    if (!client || !(await leaveNotebook())) return false;
+    const { client, vaultPath: openPath } = get();
+    // (The same one opened again keeps its keys.)
+    const isLost = path === openPath ? () => false : undefined;
+    if (!client || !(await leaveNotebook(isLost))) return false;
     const needsFullHydration = get().settings === null;
     const status = await client.call('vault.open', { path });
     const dayTicket = calendarPickGuard.begin();
@@ -9680,7 +9715,8 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   deleteVault: async (path, deleteFiles = false) => {
     const { client } = get();
-    if (!client || (path === get().vaultPath && !(await leaveNotebook()))) return null;
+    // (Its drafts are deleted with it: that was asked for.)
+    if (!client || (path === get().vaultPath && !(await leaveNotebook(() => false)))) return null;
     const needsFullHydration = get().settings === null;
     const prevActive = get().vaultPath;
     const res = await client.call('vault.delete', { path, deleteFiles });

@@ -38,6 +38,7 @@ import { diagLogEvent } from '@/rpc/nativeBridge';
 import { moveDrawingBoard, noteIsSecret, useAppStore } from '@/store/appStore';
 import { resolveTokenColorForSvg } from '@/styles/theme';
 import { findVaultAttachment, joinVaultPath, resolveNoteAssetUrl } from './assetUrls';
+import { draftPageTitle, fileNameOf } from './draftNames';
 import {
   drawingReadReason,
   drawingSaveError,
@@ -1790,17 +1791,9 @@ export function DrawingBoardModal() {
 
   const draftTargetLabel = (draft: DrawingDraft): string | null => {
     const pathLabel = draft.activeDrawingPath ?? draft.diskPath;
-    if (pathLabel) {
-      const parts = pathLabel.split(/[\\/]/);
-      return parts[parts.length - 1] || pathLabel;
-    }
+    if (pathLabel) return fileNameOf(pathLabel);
     const pid = draft.insertTargetPageId;
-    if (!pid) return null;
-    if (activePage?.id === pid && activePage.title) return activePage.title;
-    const title =
-      pagesMeta.find((p) => p.id === pid)?.title ??
-      tree?.folders.flatMap((f) => f.pages).find((p) => p.id === pid)?.title;
-    return title || pid.replace(/\.md$/i, '');
+    return pid ? draftPageTitle({ activePage, pagesMeta, tree }, pid) : null;
   };
 
   // Chips of one target tell their drafts apart by the time of the last change, and by a number

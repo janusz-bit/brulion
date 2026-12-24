@@ -27,6 +27,7 @@ import { LockScreenOverlay } from './LockScreenOverlay';
 import { OverlayErrorBoundary } from './OverlayErrorBoundary';
 import { UnsavedSourceQuestion } from './UnsavedSourceQuestion';
 import { focusIfAllowed } from './focusGuard';
+import { unsavedDrafts } from './sessionDrafts';
 import { leaveSources, useUnsavedSources } from './sourceSaves';
 import { copyNotSaved } from './typedField';
 import { WritingDialog } from './WritingDialog';
@@ -104,8 +105,8 @@ async function closeWithNotebook(): Promise<void> {
 
 /**
  * The note is one of the notebook the window was opened from. What is typed is saved before that
- * notebook is left; after it the window closes, unless a text is only here: answered then, for the
- * window to say so.
+ * notebook is left; after it the window closes, unless a text or a draft is only here: the texts are
+ * answered then, for the window to say so.
  */
 function useNotebookOfWindow(): string[] | null {
   const notebookIsAway = useAppStore((s) => s.notebookIsAway);
@@ -130,7 +131,7 @@ function useNotebookOfWindow(): string[] | null {
       setTexts(null);
     };
   }, [notebookIsAway, showsSecret]);
-  const holdsNothing = texts?.length === 0 && !hasMessage;
+  const holdsNothing = texts?.length === 0 && !hasMessage && unsavedDrafts().length === 0;
   useEffect(() => {
     if (holdsNothing) void closeWithNotebook();
   }, [holdsNothing]);

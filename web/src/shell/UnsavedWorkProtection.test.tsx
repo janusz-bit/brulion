@@ -23,6 +23,7 @@ import {
 } from '@/shell/sessionDrafts';
 import { ShellAiReportDialog } from '@/shell/ShellAiReportDialog';
 import { ShellMacroDialog } from '@/shell/ShellMacroDialog';
+import { useUnsavedSources } from '@/shell/sourceSaves';
 import { executeUiPaletteAction } from '@/shell/uiPaletteActions';
 import { useAppStore } from '@/store/appStore';
 import { drawingFile, refuseReplacing } from '@/test/drawingFiles';
@@ -3009,7 +3010,12 @@ describe('Drawing drafts — one map in the session', () => {
           }
           case 'switchNotebook':
             await switchNotebook(here() === '/vault-1' ? '/vault-2' : '/vault-1');
-            // Opening another notebook forgets every key.
+            // Opening another notebook forgets every key: the user is asked about what goes with them.
+            if (useUnsavedSources.getState().asked) {
+              const leaves = rand() < 0.5;
+              await run(() => useUnsavedSources.getState().answer(leaves));
+              if (!leaves) break;
+            }
             dropSecrets();
             break;
           case 'openSameNotebook':

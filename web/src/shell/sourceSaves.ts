@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { normalizeRpcError } from '@/rpc';
 import { settleWithin } from './draftFlush';
+import { watchSessionDrafts, type UnsavedDraft } from './sessionDrafts';
 
 /**
  * The Source editors on the screen (of a page, of a journal day) whose text could not be saved.
@@ -70,14 +71,17 @@ interface UnsavedSourcesState {
   isDayRefused: boolean;
   /** The texts the user is asked about, `null` while nobody asks. */
   asked: UnsavedSource[] | null;
+  /** The drafts the same question is about: a drawing, a comment, a table, a note on a PDF. */
+  askedDrafts: UnsavedDraft[];
   /** `true`: leave without them. */
   answer: (leave: boolean) => void;
 }
 
-const NOBODY_ASKS = { asked: null, answer: () => {} };
+const NOBODY_ASKS = { asked: null, askedDrafts: [], answer: () => {} };
 const open = new Set<OpenSource>();
 let askedAbout: OpenSource[] = [];
-let answerWhenSaved = true;
+/** Brings the open question up to what is not saved now. */
+let showQuestion: () => void = () => {};
 
 /** The question `UnsavedSourceQuestion` puts to the user. */
 export const useUnsavedSources = create<UnsavedSourcesState>(() => ({
@@ -93,11 +97,7 @@ function showRefusals(): void {
   if (useUnsavedSources.getState().isDayRefused !== isDayRefused) {
     useUnsavedSources.setState({ isDayRefused });
   }
-  if (askedAbout.length === 0) return;
-  // Nothing is left to ask about, or it is refused for another reason by now.
-  const asked = askedAbout.flatMap(describe);
-  if (asked.length === 0) useUnsavedSources.getState().answer(answerWhenSaved);
-  else useUnsavedSources.setState({ asked });
+  showQuestion();
 }
 
 function describe({ editor, saves }: OpenSource): UnsavedSource[] {
@@ -177,14 +177,21 @@ export function openSourceSaves(editor: SourceEditor): SourceSaves {
  * refused; else each is tried once more (not with `isTried`: the caller just did), and the user is
  * asked about what is still not saved. "Discard" lets go of it and answers `true`. A try that saves
  * it while the question is open answers `true` too, or `false` with `staysWhenSaved`.
+ *
+ * `drafts`: the work in no file yet that is lost too. The one question is about all of it, and
+ * letting go of the drafts is the caller's.
  */
 export function leaveSources(
   leaves: (editor: SourceEditor) => boolean = () => true,
-  { isTried = false, staysWhenSaved = false } = {},
+  {
+    isTried = false,
+    staysWhenSaved = false,
+    drafts = () => [],
+  }: { isTried?: boolean; staysWhenSaved?: boolean; drafts?: () => UnsavedDraft[] } = {},
 ): true | Promise<boolean> {
   const unsaved = () =>
     [...open].filter(({ editor, saves }) => saves.refusal !== null && leaves(editor));
-  if (unsaved().length === 0) return true;
+  if (unsaved().length === 0 && drafts().length === 0) return true;
   return (async () => {
     if (!isTried) {
       const tries = unsaved().filter(({ editor }) => !editor.isLocked());
@@ -194,7 +201,8 @@ export function leaveSources(
       );
     }
     const sources = unsaved();
-    return sources.length === 0 || ask(sources, !staysWhenSaved);
+    if (sources.length === 0 && drafts().length === 0) return true;
+    return ask({ sources, drafts, whenSaved: !staysWhenSaved });
   })();
 }
 
@@ -203,18 +211,35 @@ export function someSourceIsRefused(): boolean {
   return [...open].some(({ saves }) => saves.refusal !== null);
 }
 
-function ask(sources: OpenSource[], whenSaved: boolean): Promise<boolean> {
+interface Question {
+  sources?: OpenSource[];
+  /** Texts no Source editor holds. */
+  texts?: UnsavedSource[];
+  drafts: () => UnsavedDraft[];
+  /** The answer once nothing of it is unsaved any more. */
+  whenSaved: boolean;
+}
+
+function ask({ sources = [], texts = [], drafts, whenSaved }: Question): Promise<boolean> {
   // One question at a time: who asked before stays.
   useUnsavedSources.getState().answer(false);
   // The question says it meanwhile, where on a phone the message would lie over it.
   sources.forEach(({ editor }) => editor.tell(null));
   return new Promise((resolve) => {
     askedAbout = sources;
-    answerWhenSaved = whenSaved;
+    showQuestion = () => {
+      // A text is refused for another reason by now, a drawing was saved, a note was locked.
+      const asked = [...texts, ...sources.flatMap(describe)];
+      const askedDrafts = drafts();
+      if (asked.length + askedDrafts.length > 0) useUnsavedSources.setState({ asked, askedDrafts });
+      else useUnsavedSources.getState().answer(whenSaved);
+    };
+    const stopWatching = watchSessionDrafts(() => showQuestion());
     useUnsavedSources.setState({
-      asked: sources.flatMap(describe),
       answer: (leave) => {
+        stopWatching();
         askedAbout = [];
+        showQuestion = () => {};
         useUnsavedSources.setState(NOBODY_ASKS);
         const unsaved = sources.filter(({ saves }) => saves.refusal !== null);
         if (leave) unsaved.forEach(letGo);
@@ -222,21 +247,17 @@ function ask(sources: OpenSource[], whenSaved: boolean): Promise<boolean> {
         resolve(leave);
       },
     });
+    showQuestion();
   });
 }
 
-/** The same question about a text no Source editor holds: `true`, leave without it. */
-export function askAboutText(text: UnsavedSource): Promise<boolean> {
-  useUnsavedSources.getState().answer(false);
-  return new Promise((resolve) => {
-    useUnsavedSources.setState({
-      asked: [text],
-      answer: (leave) => {
-        useUnsavedSources.setState(NOBODY_ASKS);
-        resolve(leave);
-      },
-    });
-  });
+/** The same question in a window that has texts no Source editor holds: `true`, leave without them. */
+export function askAboutTexts(
+  texts: UnsavedSource[],
+  drafts: () => UnsavedDraft[],
+  { staysWhenSaved = false } = {},
+): Promise<boolean> {
+  return ask({ texts, drafts, whenSaved: !staysWhenSaved });
 }
 
 function letGo({ editor, saves }: OpenSource): void {
