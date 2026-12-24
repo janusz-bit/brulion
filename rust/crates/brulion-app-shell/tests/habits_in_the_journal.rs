@@ -1190,8 +1190,7 @@ fn a_new_habit_with_the_tags_of_the_checks_takes_no_day_of_the_one_they_were_of(
 
 // ---- The file of the habits ----------------------------------------------------------------------
 
-/// Every call that changes the file: what it answers.
-/// Every change of the habit `id`, one after the other.
+/// Every call that changes the file, with the habit `id`: what it answers.
 fn try_all_changes(device: &mut Device, id: &str) -> Vec<Result<Value, RpcError>> {
     [
         ("habits.log", json!({ "habitId": id, "state": "done" })),

@@ -299,10 +299,12 @@ and the `brulion-android` plugin).
   the quit off for all of them. A quit asked for while one waits changes nothing: every window still
   gets to answer. A window whose question is still open answers `quit_hold` again and asks nothing
   new.
-* `brulion://quit-called-off` — emitted by a window (no payload) whose user chose to stay: the quit
-  that went from window to window is over. A question another window still asks about it closes, and a
-  text it was told to go without, of a notebook that is not open, is asked about again by the next
-  quit (`quitIsOff` in `web/src/store/appStore.ts`).
+
+  A window whose user chose to stay tells the others with an event of its own, not the shell's:
+  `brulion://quit-called-off` (no payload). The quit that went from window to window is over then. A
+  question another window still asks about it closes, and a text it was told to go without, of a
+  notebook that is not open, is asked about again by the next quit (`quitIsOff` in
+  `web/src/store/appStore.ts`).
 * `brulion://notebook-leaving` — emitted before the open notebook is left `{ id }`: a note's window
   saves what is typed in it, then calls `notebook_window_saved` with the `id`, also when it could not
   save. The other notebook waits for the answers, at most 3 s (see
