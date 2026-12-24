@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadLanguage } from '@/i18n';
 import type { RemoteHostStateDto } from '@/rpc';
 import { unsavedDrafts } from '@/shell/sessionDrafts';
-import { useAppStore } from '@/store/appStore';
+import { leaveWindow, useAppStore } from '@/store/appStore';
 import { RemoteNewThreadComposer, RemoteThreadCanvas } from './RemoteThreadCanvas';
 
 const THREAD_A = 'AI/Wątek żółw — łąka.md';
@@ -64,7 +64,7 @@ function installTauri() {
     transformCallback: vi.fn(() => 1),
     unregisterCallback: vi.fn(),
   };
-  return async (cmd: string) => {
+  const next = async (cmd: string) => {
     let found: Pending | undefined;
     await waitFor(() => {
       found = pending.find((p) => p.cmd === cmd);
@@ -73,6 +73,9 @@ function installTauri() {
     pending.splice(pending.indexOf(found!), 1);
     return found!;
   };
+  /** How many more of `cmd` wait for an answer. */
+  next.waiting = (cmd: string) => pending.filter((p) => p.cmd === cmd).length;
+  return next;
 }
 
 function canvas(path: string) {
@@ -160,7 +163,94 @@ describe('a message for another computer’s thread', () => {
   });
 });
 
+describe('a press that comes before the field is drawn anew', () => {
+  const enterTwice = (testId: string) =>
+    act(() => {
+      fireEvent.keyDown(screen.getByTestId(testId), { key: 'Enter' });
+      fireEvent.keyDown(screen.getByTestId(testId), { key: 'Enter' });
+    });
+
+  it('sends a message once', async () => {
+    const next = installTauri();
+    render(canvas(THREAD_A));
+    type(TYPED);
+    enterTwice('remote-composer-input');
+    await next('acp_remote_thread_send');
+    expect(next.waiting('acp_remote_thread_send')).toBe(0);
+  });
+
+  it('starts a thread once', async () => {
+    const next = installTauri();
+    render(
+      <RemoteNewThreadComposer
+        host={HOST}
+        onCancel={() => {}}
+        onStarted={() => {}}
+        onNotify={() => {}}
+      />,
+    );
+    fireEvent.change(screen.getByTestId('remote-new-prompt-input'), { target: { value: TYPED } });
+    enterTwice('remote-new-prompt-input');
+    await next('acp_remote_thread_start');
+    expect(next.waiting('acp_remote_thread_start')).toBe(0);
+  });
+});
+
+describe('a quit while another computer is taking a message', () => {
+  it('waits for the answer and does not ask about what it takes', async () => {
+    const next = installTauri();
+    render(canvas(THREAD_A));
+    type(TYPED);
+    fireEvent.click(screen.getByTestId('remote-send-btn'));
+    const send = await next('acp_remote_thread_send');
+    let left: boolean | undefined;
+    act(() => void leaveWindow().then((leave) => (left = leave)));
+    await act(async () => send.resolve({ ok: true, path: THREAD_A }));
+    await waitFor(() => expect(left).toBe(true));
+  });
+
+  it('waits for a thread being started there as well', async () => {
+    const next = installTauri();
+    render(
+      <RemoteNewThreadComposer
+        host={HOST}
+        onCancel={() => {}}
+        onStarted={() => {}}
+        onNotify={() => {}}
+      />,
+    );
+    fireEvent.change(screen.getByTestId('remote-new-prompt-input'), { target: { value: TYPED } });
+    fireEvent.click(screen.getByTestId('remote-new-start-btn'));
+    const start = await next('acp_remote_thread_start');
+    let left: boolean | undefined;
+    act(() => void leaveWindow().then((leave) => (left = leave)));
+    await act(async () => start.resolve({ ok: true, path: THREAD_A }));
+    await waitFor(() => expect(left).toBe(true));
+  });
+});
+
 describe('the start field of another computer', () => {
+  it('is its own for each project it was opened for', () => {
+    installTauri();
+    const composerFor = (project: string) => (
+      <RemoteNewThreadComposer
+        host={HOST}
+        initialProject={project}
+        onCancel={() => {}}
+        onStarted={() => {}}
+        onNotify={() => {}}
+      />
+    );
+    const view = render(composerFor('brulion'));
+    fireEvent.change(screen.getByTestId('remote-new-prompt-input'), { target: { value: TYPED } });
+    view.unmount();
+    const other = render(composerFor('spiżarnia'));
+    expect(screen.getByTestId('remote-new-prompt-input')).toHaveValue('');
+    other.unmount();
+    render(composerFor('brulion'));
+    expect(screen.getByTestId('remote-new-prompt-input')).toHaveValue(TYPED);
+  });
+
   const field = () => screen.getByTestId<HTMLTextAreaElement>('remote-new-prompt-input');
   const open = (onStarted = vi.fn()) => {
     render(

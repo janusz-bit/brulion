@@ -6352,6 +6352,7 @@ export const pl = {
   unsavedInNotebook: 'Należy do notatnika „{name}”.',
   unsavedPrompt: 'Twoja wiadomość w wątku „{name}” nie jest wysłana.',
   unsavedPromptNew: 'Twoja wiadomość do nowego wątku nie jest wysłana.',
+  unsavedPromptNewIn: 'Twoja wiadomość do nowego wątku w projekcie „{project}” nie jest wysłana.',
   unsavedPromptNewOn: 'Twoja wiadomość do nowego wątku na urządzeniu {device} nie jest wysłana.',
   unsavedTerminalCommand: 'Twoje polecenie dla terminala na urządzeniu {device} nie jest wysłane.',
   unsavedNewTask: 'Twoje nowe zadanie nie jest dodane.',

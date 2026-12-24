@@ -1,6 +1,6 @@
 // The fields whose text outlives their view: a message to an agent and a new task. What they hold is
 // in `sessionDrafts`; behind the app's lock they show nothing of it.
-import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { useAppStore } from '@/store/appStore';
 import type { ComposerPicture } from '@/views/remotePictures';
 import {
@@ -16,6 +16,7 @@ import {
   type NewTaskDraft,
   type PromptPlace,
 } from './sessionDrafts';
+import { draftSave } from './draftFlush';
 
 const NO_PICTURES: ComposerPicture[] = [];
 
@@ -63,37 +64,78 @@ export function usePromptDraft(place: PromptPlace, name = '') {
 }
 
 /**
+ * Something is being sent: whoever waits for what is typed (a quit, a lock) waits for its answer,
+ * and asks then about what is still here. Answers how to say that it is settled.
+ */
+export function holdQuitFor(): () => void {
+  let settle!: () => void;
+  draftSave(new Promise<void>((resolve) => (settle = resolve)));
+  return settle;
+}
+
+/**
  * For the time a thread is being started: once it is there, it takes what stands in the start field
- * of the notebook by then. Answers how to stop waiting for it.
+ * of its project by then, and in that of all projects where no filter was on. Answers how to stop
+ * waiting for it.
  */
 export function takeStartFieldAlong(vaultPath: string): () => void {
-  const known = new Set(useAppStore.getState().agentThreads.map((th) => th.id));
+  const { agentThreads, activeProjectFilter } = useAppStore.getState();
+  const known = new Set(agentThreads.map((th) => th.id));
   const stop = useAppStore.subscribe((state) => {
     const { activeThreadId } = state;
     if (state.vaultPath !== vaultPath || !activeThreadId || known.has(activeThreadId)) return;
+    const thread = state.agentThreads.find((th) => th.id === activeThreadId);
+    if (!thread) return;
     stop();
-    movePromptDraft(
-      { of: 'thread', vaultPath, threadId: '' },
-      { of: 'thread', vaultPath, threadId: activeThreadId },
-      state.agentThreads.find((th) => th.id === activeThreadId)?.title ?? '',
-    );
+    for (const project of [thread.project, ...(activeProjectFilter === null ? [''] : [])]) {
+      movePromptDraft(
+        { of: 'start', vaultPath, project },
+        { of: 'thread', vaultPath, threadId: thread.id },
+        thread.title,
+      );
+    }
   });
   return stop;
 }
 
+/**
+ * Whether the thread of the notebook `vaultPath` is no more, for a text that would go back into its
+ * field. `false` where that cannot be told: a text kept for nothing is better than one dropped.
+ */
+export async function isThreadGone(vaultPath: string, threadId: string): Promise<boolean> {
+  const { client } = useAppStore.getState();
+  const isThere = (threads: { id: string }[]) => threads.some((th) => th.id === threadId);
+  const isOpen = () => useAppStore.getState().vaultPath === vaultPath;
+  if (!client || !isOpen() || isThere(useAppStore.getState().agentThreads)) return false;
+  try {
+    const { threads } = await client.call('agents.list', {});
+    return isOpen() && !isThere(threads);
+  } catch {
+    return false;
+  }
+}
+
 const NEW_TASK_LOCKED: NewTaskDraft = { text: '', due: 'today', reminder: null };
 
-/** The field for a new task. A day or a reminder chosen with nothing typed goes with the view. */
+/**
+ * The field for a new task. A day or a reminder chosen with nothing typed goes with the view.
+ * `added`: the task typed as `sent` is in its file now.
+ */
 export function useNewTaskDraft() {
   const vaultPath = useAppStore((s) => s.vaultPath);
   const isLocked = useAppStore((s) => s.lockStatus.locked);
   const draft = useSyncExternalStore(watchFieldDrafts, () => getNewTaskDraft(vaultPath));
-  useEffect(
-    () => () => {
-      if (getNewTaskDraft(vaultPath).text === '') forgetNewTaskDraft(vaultPath);
-    },
-    [vaultPath],
-  );
+  const isShown = useRef(true);
+  const forgetIfEmpty = useCallback(() => {
+    if (getNewTaskDraft(vaultPath).text === '') forgetNewTaskDraft(vaultPath);
+  }, [vaultPath]);
+  useEffect(() => {
+    isShown.current = true;
+    return () => {
+      isShown.current = false;
+      forgetIfEmpty();
+    };
+  }, [forgetIfEmpty]);
   const setText = useCallback(
     (next: string | ((now: string) => string)) =>
       updateNewTaskDraft(vaultPath, (now) => ({
@@ -110,5 +152,17 @@ export function useNewTaskDraft() {
     (reminder: string | null) => updateNewTaskDraft(vaultPath, () => ({ reminder })),
     [vaultPath],
   );
-  return { ...(isLocked ? NEW_TASK_LOCKED : draft), setText, setDue, setReminder };
+  const added = useCallback(
+    (sent: string) => {
+      // (What was typed while it was being added stays.)
+      updateNewTaskDraft(vaultPath, (now) => ({
+        text: textAfterSend(now.text, sent),
+        reminder: null,
+      }));
+      // (The view that was left while it was added has said goodbye already.)
+      if (!isShown.current) forgetIfEmpty();
+    },
+    [vaultPath, forgetIfEmpty],
+  );
+  return { ...(isLocked ? NEW_TASK_LOCKED : draft), vaultPath, setText, setDue, setReminder, added };
 }

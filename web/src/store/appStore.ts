@@ -21,7 +21,8 @@ import {
   draftsToAskAbout,
   findDrawingDraftFor,
   forgetNotebookSessionDrafts,
-  forgetPromptDraft,
+  forgetThreadPrompts,
+  renameThreadPrompts,
   forgetPageDrafts,
   forgetSecretSessionDrafts,
   hideSecretSessionDrafts,
@@ -1528,6 +1529,8 @@ export interface AppState {
     targetDeviceId?: string;
     deliveryMode?: 'send' | 'queue' | 'steer';
     sessionOptions?: Record<string, string>;
+    /** Called where the message is with the AI before the call answers: its reply is still coming. */
+    onTaken?: () => void;
   }) => Promise<void>;
   acpSetupNotice: string | null;
   clearAcpSetupNotice: () => void;
@@ -7674,6 +7677,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           agentThreads: workingThreads,
           runningAgentsCount: workingThreads.filter((th) => th.state === 'working').length,
         });
+        params.onTaken?.();
 
         const activePageId = get().activePageId ?? get().activePage?.id ?? undefined;
         const streamId = `stream-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -8225,10 +8229,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   renameAgentThread: async (threadId, title) => {
-    const { client } = get();
+    const { client, vaultPath } = get();
     if (!client || !title.trim()) return null;
     try {
       const res = await client.call('agents.rename', { threadId, title: title.trim() });
+      renameThreadPrompts(vaultPath, res.thread.id, res.thread.title);
       set((state) => ({
         agentThreads: state.agentThreads.map((th) =>
           th.id === res.thread.id ? res.thread : th,
@@ -8247,7 +8252,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const res = await client.call('agents.delete', { threadId });
       if (res.deleted) {
         // What was being written to it goes with it.
-        forgetPromptDraft({ of: 'thread', vaultPath, threadId });
+        forgetThreadPrompts(vaultPath, threadId);
         const ticket = agentsListOrder.begin();
         const list = await client.call('agents.list', {});
         const isNewest = ticket.take();

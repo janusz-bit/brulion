@@ -148,14 +148,15 @@ class Drafts<D extends object> extends Map<string, D> {
 }
 
 /**
- * Where a message to an agent is typed: a thread's composer (`threadId` empty: the start field,
- * before there is a thread), another computer's thread or start field, or the command line of its
- * terminal.
+ * Where a message to an agent is typed: a thread's composer, the start field before there is a
+ * thread (one for each project the threads are filtered by, `project` empty: all of them), another
+ * computer's thread or start field, or the command line of its terminal.
  */
 export type PromptPlace =
   | { of: 'thread'; vaultPath: string; threadId: string }
+  | { of: 'start'; vaultPath: string; project: string }
   | { of: 'remoteThread'; deviceId: string; path: string }
-  | { of: 'remoteStart'; deviceId: string }
+  | { of: 'remoteStart'; deviceId: string; project: string }
   | { of: 'remoteTerminal'; deviceId: string; project: string; worktree: string };
 
 /** What is typed there and not sent yet. */
@@ -210,6 +211,31 @@ const promptDrafts = new FieldDrafts<PromptDraft & { place: PromptPlace }>();
 /** The places whose text is being sent right now (and is still in the field). */
 const promptsOnTheirWay = new FieldDrafts<object>();
 const newTaskDrafts = new FieldDrafts<NewTaskDraft>();
+/** The notebooks whose new task is being added. */
+const newTasksOnTheirWay = new Set<string>();
+
+/** One message that waits for the agent. `onTaken`: the agent has it, while it may still answer. */
+export interface OutgoingMessage {
+  text: string;
+  deliver: (onTaken: () => void) => Promise<void>;
+}
+
+/**
+ * The messages sent from one composer that the agent does not have all of yet, in the order they
+ * were written. It lives beside the drafts, not in the view: one opened again knows of them.
+ */
+export interface OutgoingLine {
+  readonly place: PromptPlace;
+  name: string;
+  /** The first is the one being delivered. */
+  readonly messages: OutgoingMessage[];
+  /** The agent has the first: it is as good as sent. */
+  isFirstTaken: boolean;
+  /** Its thread was deleted: nothing of it comes back. */
+  isDropped: boolean;
+}
+
+const outgoingLines = new Drafts<OutgoingLine>();
 const commentDrafts = new Drafts<PageCommentDraft>();
 /** Those written while a note was open that is locked now, until it is unlocked. */
 const hiddenCommentDrafts = new Drafts<PageCommentDraft>();
@@ -327,10 +353,12 @@ export function promptKey(place: PromptPlace): string {
   switch (place.of) {
     case 'thread':
       return scopedKey(place.vaultPath, id(place.threadId));
+    case 'start':
+      return scopedKey(place.vaultPath, id(place.project));
     case 'remoteThread':
       return scopedKey('', id(place.deviceId, place.path));
     case 'remoteStart':
-      return scopedKey('', id(place.deviceId));
+      return scopedKey('', id(place.deviceId, place.project));
     case 'remoteTerminal':
       return scopedKey('', id(place.deviceId, place.project, place.worktree));
   }
@@ -375,6 +403,85 @@ export function isPromptOnItsWay(place: PromptPlace): boolean {
 export function setPromptOnItsWay(place: PromptPlace, isOnItsWay: boolean): void {
   if (isOnItsWay) promptsOnTheirWay.set(promptKey(place), {});
   else promptsOnTheirWay.delete(promptKey(place));
+}
+
+/**
+ * The thread was deleted: what is written to it goes with it, and so does what was on its way,
+ * which a refusal would bring back.
+ */
+export function forgetThreadPrompts(vaultPath: string, threadId: string): void {
+  const place: PromptPlace = { of: 'thread', vaultPath, threadId };
+  forgetPromptDraft(place);
+  const line = getOutgoingLine(place);
+  if (!line) return;
+  line.isDropped = true;
+  outgoingLines.delete(promptKey(place));
+}
+
+/** The thread has another title: what is written to it is named by that one. */
+export function renameThreadPrompts(vaultPath: string, threadId: string, name: string): void {
+  const place: PromptPlace = { of: 'thread', vaultPath, threadId };
+  if (promptDrafts.has(promptKey(place))) updatePromptDraft(place, () => ({ name }));
+  const line = getOutgoingLine(place);
+  if (line) line.name = name;
+}
+
+export function getOutgoingLine(place: PromptPlace): OutgoingLine | undefined {
+  return outgoingLines.get(promptKey(place));
+}
+
+/** Tells those who ask about unsent messages that the line is another now. */
+function outgoingChanged(line: OutgoingLine): void {
+  const key = promptKey(line.place);
+  if (outgoingLines.get(key) === line) outgoingLines.set(key, line);
+}
+
+export function startOutgoingLine(
+  place: PromptPlace,
+  name: string,
+  first: OutgoingMessage,
+): OutgoingLine {
+  const line: OutgoingLine = {
+    place,
+    name,
+    messages: [first],
+    isFirstTaken: false,
+    isDropped: false,
+  };
+  outgoingLines.set(promptKey(place), line);
+  return line;
+}
+
+export function queueOutgoing(line: OutgoingLine, message: OutgoingMessage): void {
+  line.messages.push(message);
+  outgoingChanged(line);
+}
+
+/** The agent has the first message of the line, which may answer it for a while yet. */
+export function takeOutgoing(line: OutgoingLine): void {
+  line.isFirstTaken = true;
+  outgoingChanged(line);
+}
+
+/** The first message is done with; the next one's turn. */
+export function passOutgoing(line: OutgoingLine): void {
+  line.messages.shift();
+  line.isFirstTaken = false;
+  outgoingChanged(line);
+}
+
+export function endOutgoingLine(line: OutgoingLine): void {
+  const key = promptKey(line.place);
+  if (outgoingLines.get(key) === line) outgoingLines.delete(key);
+}
+
+export function isNewTaskOnItsWay(vaultPath: string): boolean {
+  return newTasksOnTheirWay.has(vaultPath);
+}
+
+export function setNewTaskOnItsWay(vaultPath: string, isOnItsWay: boolean): void {
+  if (isOnItsWay) newTasksOnTheirWay.add(vaultPath);
+  else newTasksOnTheirWay.delete(vaultPath);
 }
 
 export function getNewTaskDraft(vaultPath: string): NewTaskDraft {
@@ -908,12 +1015,16 @@ export function forgetNotebookSessionDrafts(vaultPath: string): void {
   for (const draft of drawingDrafts.values()) {
     if (draft.vaultPath === vaultPath) drawingDrafts.delete(draft.draftId);
   }
-  for (const map of [promptDrafts, promptsOnTheirWay]) {
+  for (const line of outgoingLines.values()) {
+    if (splitScopedKey(promptKey(line.place)).vaultPath === vaultPath) line.isDropped = true;
+  }
+  for (const map of [promptDrafts, promptsOnTheirWay, outgoingLines]) {
     for (const key of map.keys()) {
       if (splitScopedKey(key).vaultPath === vaultPath) map.delete(key);
     }
   }
   newTaskDrafts.delete(vaultPath);
+  newTasksOnTheirWay.delete(vaultPath);
 }
 
 export function clearAllSessionDrafts(): void {
@@ -926,7 +1037,9 @@ export function clearAllSessionDrafts(): void {
   drawingDrafts.clear();
   promptDrafts.clear();
   promptsOnTheirWay.clear();
+  outgoingLines.clear();
   newTaskDrafts.clear();
+  newTasksOnTheirWay.clear();
 }
 
 // ---- What is lost with the window ---------------------------------------------------------------
@@ -949,6 +1062,8 @@ export interface UnsavedDraft {
   name?: string;
   /** Of a prompt for a thread of this computer, to name it by the title it has now. */
   threadId?: string;
+  /** Of the start of a new thread of this computer: the project it is for ('': none chosen). */
+  project?: string;
   /** The drawing's own file (`null`: it has none yet), or the PDF the note is on. */
   file: string | null;
   /** The note it is for. */
@@ -1015,15 +1130,32 @@ export function unsavedDrafts(): UnsavedDraft[] {
   for (const [key, work] of pdfs) {
     add('pdfNote', key, work, { file: splitScopedKey(key).targetId, pageId: null, work });
   }
+  // What stands in a field and what is on its way from it are one message to the user.
+  const prompts = new Map<string, { place: PromptPlace; name: string; work: object[] }>();
   for (const [key, draft] of promptDrafts) {
     if (!draft.text.trim() && draft.pictures.length === 0) continue;
-    const { place, name } = draft;
-    const isStart =
-      place.of === 'remoteStart' || (place.of === 'thread' && place.threadId === '');
+    prompts.set(key, { place: draft.place, name: draft.name, work: [draft] });
+  }
+  for (const [key, line] of outgoingLines) {
+    const waiting = line.messages.slice(line.isFirstTaken ? 1 : 0);
+    if (waiting.length === 0) continue;
+    const typed = prompts.get(key)?.work ?? [];
+    prompts.set(key, { place: line.place, name: line.name, work: [...typed, ...waiting] });
+  }
+  for (const [key, { place, name, work }] of prompts) {
     const kind =
-      place.of === 'remoteTerminal' ? 'terminalCommand' : isStart ? 'newPrompt' : 'prompt';
-    const threadId = place.of === 'thread' && !isStart ? place.threadId : undefined;
-    add(kind, key, draft, { pageId: null, name, threadId });
+      place.of === 'remoteTerminal'
+        ? 'terminalCommand'
+        : place.of === 'start' || place.of === 'remoteStart'
+          ? 'newPrompt'
+          : 'prompt';
+    add(kind, key, work, {
+      pageId: null,
+      name,
+      threadId: place.of === 'thread' ? place.threadId : undefined,
+      project: place.of === 'start' ? place.project : undefined,
+      work,
+    });
   }
   for (const [vaultPath, draft] of newTaskDrafts) {
     if (!draft.text.trim()) continue;

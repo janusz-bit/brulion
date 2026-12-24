@@ -85,11 +85,12 @@ import {
 import { enterSends } from '@/shell/composerEnter';
 import {
   getPromptDraft,
+  isPromptOnItsWay,
   movePromptDraft,
   setPromptOnItsWay,
   type PromptPlace,
 } from '@/shell/sessionDrafts';
-import { textAfterSend, usePromptDraft } from '@/shell/useTypedDrafts';
+import { holdQuitFor, textAfterSend, usePromptDraft } from '@/shell/useTypedDrafts';
 import { AgentMarkdown } from './AgentMarkdown';
 import { ChatThinking, computeSimpleDiff } from './ChatRichCards';
 import {
@@ -1391,11 +1392,14 @@ export function RemoteThreadCanvas({
     if (isOffline) return;
     const text = draft.trim();
     if ((!text && pictures.length === 0) || busy || attaching > 0) return;
+    // (Asked now: a second press may come before the field is drawn as sending.)
+    if (isPromptOnItsWay(promptPlace)) return;
     // What leaves now; the composer stays editable while it does.
     const ticket = currentTicket();
     const sentDraft = draft;
     const sentPictures = pictures;
     setPromptOnItsWay(promptPlace, true);
+    const settle = holdQuitFor();
     setError(null);
     setPictureError(null);
     try {
@@ -1413,6 +1417,7 @@ export function RemoteThreadCanvas({
       setDraft((current) => textAfterSend(current, sentDraft));
       const sentIds = new Set(sentPictures.map((p) => p.id));
       setPictures((list) => list.filter((p) => !sentIds.has(p.id)));
+      settle();
       if (!isCurrent(ticket)) {
         // Sent to a thread no longer open: the open one is another.
         onRefreshOverview();
@@ -1435,6 +1440,7 @@ export function RemoteThreadCanvas({
       }
     } finally {
       setPromptOnItsWay(promptPlace, false);
+      settle();
     }
   };
 
@@ -2732,12 +2738,20 @@ export function RemoteNewThreadComposer({
   const [envMode, setEnvMode] = useState<'local' | 'worktree'>('local');
   const [branches, setBranches] = useState<RemoteBranchDto[]>([]);
   const [baseBranch, setBaseBranch] = useState('');
-  const startPlace: PromptPlace = { of: 'remoteStart', deviceId: host.deviceId };
+  // One for each project it is opened for; a choice of another one inside keeps the text.
+  const startPlace: PromptPlace = {
+    of: 'remoteStart',
+    deviceId: host.deviceId,
+    project: initialProject,
+  };
   const {
     text: prompt,
     isOnItsWay: starting,
     setText: setPrompt,
-  } = usePromptDraft(startPlace, host.name);
+  } = usePromptDraft(
+    startPlace,
+    initialProject ? `${host.name} · ${initialProject}` : host.name,
+  );
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -2769,9 +2783,10 @@ export function RemoteNewThreadComposer({
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const trimmed = prompt.trim();
-    if (!trimmed || starting || isOffline) return;
+    if (!trimmed || starting || isPromptOnItsWay(startPlace) || isOffline) return;
     const sent = prompt;
     setPromptOnItsWay(startPlace, true);
+    const settle = holdQuitFor();
     setError(null);
     try {
       const res = await acpRemoteThreadStart({
@@ -2800,6 +2815,7 @@ export function RemoteNewThreadComposer({
       onNotify(msg, 'danger');
     } finally {
       setPromptOnItsWay(startPlace, false);
+      settle();
     }
   };
 

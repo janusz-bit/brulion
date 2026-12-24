@@ -19,7 +19,7 @@ function UnsavedDraftLine({ draft }: { draft: UnsavedDraft }) {
   const isElsewhere = useAppStore(
     (s) => draft.vaultPath !== '' && (s.notebookIsAway || s.vaultPath !== draft.vaultPath),
   );
-  const { file, hidden, kind, name = '', pageId, threadId, vaultPath } = draft;
+  const { file, hidden, kind, name = '', pageId, project, threadId, vaultPath } = draft;
   // (Renamed since it was typed, maybe.)
   const title = useAppStore((s) =>
     isElsewhere ? undefined : s.agentThreads.find((th) => th.id === threadId)?.title,
@@ -45,7 +45,11 @@ function UnsavedDraftLine({ draft }: { draft: UnsavedDraft }) {
       case 'prompt':
         return t('unsavedPrompt', { name: title || name });
       case 'newPrompt':
-        return name === '' ? t('unsavedPromptNew') : t('unsavedPromptNewOn', { device: name });
+        if (project) return t('unsavedPromptNewIn', { project });
+        // (Only another computer's start field belongs to no notebook, and is named by it.)
+        return vaultPath === ''
+          ? t('unsavedPromptNewOn', { device: name })
+          : t('unsavedPromptNew');
       case 'terminalCommand':
         return t('unsavedTerminalCommand', { device: name });
       case 'task':

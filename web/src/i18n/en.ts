@@ -6322,6 +6322,7 @@ export const en: TranslationDict = {
   unsavedInNotebook: 'It is in the notebook “{name}”.',
   unsavedPrompt: 'Your message in the thread “{name}” is not sent.',
   unsavedPromptNew: 'Your message for a new thread is not sent.',
+  unsavedPromptNewIn: 'Your message for a new thread in “{project}” is not sent.',
   unsavedPromptNewOn: 'Your message for a new thread on {device} is not sent.',
   unsavedTerminalCommand: 'Your command for the terminal on {device} is not sent.',
   unsavedNewTask: 'Your new task is not added.',

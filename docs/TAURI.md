@@ -546,15 +546,23 @@ encrypted note would be in plain text. Whoever ends that memory asks first (`uns
   another computer is not the one of this computer at the same path: each field shows its own text,
   also after its view, its thread or its notebook was left (`usePromptDraft`,
   `web/src/shell/useTypedDrafts.ts`), and so do the start field of another computer and the command
-  line of its terminal. Pictures attached to a message stay with it (one still being read when the
-  thread is left is not attached), and "@" paths are part of the text. A send that is refused puts
-  the text back into its own field; a thread started from the start field takes it once, together
-  with what was typed while it was being made, and so does a thread started with a button. A message
-  that waits in the queue or was sent is no draft. A thread deleted in this window takes its text
-  along; one deleted elsewhere (another device, the command line) leaves it in memory, where the
-  question still names it. The question names a thread by its title and a device by its name.
+  line of its terminal. A start field is one per project (the list's project filter; on another
+  computer, the project it was opened for). Pictures attached to a message stay with it (one still
+  being read when the thread is left is not attached), and "@" paths are part of the text. A new
+  thread takes what stands in the start field of its project, and in that of all projects where no
+  filter is on, together with what was typed while it was being made. A thread deleted in this
+  window takes its text along; one deleted elsewhere (another device, the command line) leaves what
+  stood in its field in memory, where the question still names it. The question names a thread by its
+  title and a device by its name.
+* **A message on its way** (sent, not answered) is not gone: what waits for the agent is kept
+  beside the drafts (`OutgoingLine`), so a view opened again knows of it and starts no second thread,
+  and a quit waits for the answer as for a save on its way (`holdQuitFor`) and names what takes
+  longer. A refused send puts the text back into its own field, never into that of a thread deleted
+  meanwhile. Once the agent has the message it is no draft, also while the answer is still coming
+  (`sendAgentMessage`'s `onTaken`).
 * **A new task** (the Tasks view's quick add field) keeps its text, with its day and reminder, until
-  it is added. With nothing typed, a day or a reminder chosen goes with the view.
+  it is added; it is added once, however often Enter is pressed. With nothing typed, a day or a
+  reminder chosen goes with the view.
 * **Opening another notebook** in the main window keeps the drafts, which are there when their notebook
   is open again. Only the drafts of encrypted notes go, with the keys, so it asks about those. A note's
   own window drops none and asks nothing then: it stays ("Each window has its notebook").

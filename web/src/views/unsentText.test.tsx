@@ -2,7 +2,7 @@
 // with their own thread and notebook over a change of the view, are named before the window goes,
 // and are shown to nobody behind the lock.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadLanguage } from '@/i18n';
 import {
   BrulionClient,
@@ -45,10 +45,17 @@ async function bootstrap(threads: AgentThread[]) {
   const base = createMockTransport({ language: 'en', platform: 'linux' });
   const list = [...threads];
   const send: { next: null | (() => Promise<void>) } = { next: null };
+  const calls: string[] = [];
   const transport: RpcTransport = {
     ...base,
     call: (async (method: string, params: Record<string, unknown>) => {
       const raw = base.call as (m: string, p: unknown) => Promise<unknown>;
+      calls.push(method);
+      if (method === 'agents.rename') {
+        const at = list.findIndex((th) => th.id === params.threadId);
+        list[at] = { ...list[at]!, title: params.title as string };
+        return { thread: { ...list[at]! } };
+      }
       if (method === 'agents.list') {
         const res = (await raw(method, params)) as Record<string, unknown>;
         return { ...res, threads: list.map((th) => ({ ...th })) };
@@ -63,7 +70,8 @@ async function bootstrap(threads: AgentThread[]) {
         const id = (params.threadId as string | undefined) ?? `thread-nowy-${list.length + 1}`;
         let thread = list.find((th) => th.id === id);
         if (!thread) {
-          thread = { ...makeThread(id, 'Nowy wątek'), messages: [] };
+          const project = (params.project as string | undefined) ?? 'Notes';
+          thread = { ...makeThread(id, 'Nowy wątek'), project, messages: [] };
           list.unshift(thread);
         }
         return { thread: { ...thread } };
@@ -73,8 +81,27 @@ async function bootstrap(threads: AgentThread[]) {
   };
   await state().bootstrap(new BrulionClient(transport));
   useAppStore.setState({ language: 'en', activeThreadId: threads[0]?.id ?? null });
-  return { send };
+  const sends = () => calls.filter((method) => method === 'agents.send').length;
+  return { send, sends, list };
 }
+
+/** Every `agents.send` waits for the test. */
+function holdSends(send: { next: null | (() => Promise<void>) }) {
+  const held: Array<{ accept: () => void; refuse: () => void }> = [];
+  send.next = () =>
+    new Promise<void>((resolve, reject) =>
+      held.push({
+        accept: resolve,
+        refuse: () => reject(new RpcCallError('Żółw odmawia', 'io_error')),
+      }),
+    );
+  return held;
+}
+
+const pressSend = () => fireEvent.click(screen.getByTestId('chat-send'));
+const NOTEBOOK_B = '/home/jan/Drugi żółty';
+const openNotebook = (vaultPath: string) => act(() => useAppStore.setState({ vaultPath }));
+const filter = (project: string | null) => act(() => state().setActiveProjectFilter(project));
 
 const field = () => screen.getByTestId<HTMLTextAreaElement>('chat-composer-input');
 const type = (value: string) => fireEvent.change(field(), { target: { value } });
@@ -310,6 +337,167 @@ describe('a message being written to an agent', () => {
   });
 });
 
+describe('a message on its way to the agent', () => {
+  it('has a line of its own in each notebook, also for threads of the same id', async () => {
+    const { send, sends } = await bootstrap([GARDEN]);
+    const held = holdSends(send);
+    openView();
+    const notebook = state().vaultPath;
+    type(FIRST);
+    pressSend();
+    openNotebook(NOTEBOOK_B);
+    type(SECOND);
+    pressSend();
+    await waitFor(() => expect(sends()).toBe(2));
+    expect(field()).toHaveValue('');
+    await act(async () => held.forEach(({ accept }) => accept()));
+    openNotebook(notebook);
+    expect(field()).toHaveValue('');
+  });
+
+  it('is waited for by a quit, and asked about when it takes longer', async () => {
+    const { send } = await bootstrap([GARDEN]);
+    const held = holdSends(send);
+    openView();
+    type(FIRST);
+    pressSend();
+    await waitFor(() => expect(held).toHaveLength(1));
+    const { leave, question, lines } = await askToLeave();
+    expect(lines).toEqual(['Your message in the thread “Ogród” is not sent.']);
+    await act(async () => held[0]!.refuse());
+    expect(field()).toHaveValue(FIRST);
+    fireEvent.click(within(question).getByRole('button', { name: 'Keep editing' }));
+    await expect(leave).resolves.toBe(false);
+  });
+
+  it('holds a quit up no longer than its answer takes', async () => {
+    const { send } = await bootstrap([GARDEN]);
+    const held = holdSends(send);
+    openView();
+    type(FIRST);
+    pressSend();
+    await waitFor(() => expect(held).toHaveLength(1));
+    let left: boolean | undefined;
+    act(() => void leaveWindow().then((leave) => (left = leave)));
+    await act(async () => held[0]!.accept());
+    await waitFor(() => expect(left).toBe(true));
+  });
+
+  it('is known to a view opened again: no second thread is started', async () => {
+    const { send, sends } = await bootstrap([]);
+    holdSends(send);
+    openView();
+    type(FIRST);
+    pressSend();
+    cleanup();
+    openView();
+    type(SECOND);
+    pressSend();
+    await act(async () => {});
+    expect(sends()).toBe(1);
+    expect(field()).toHaveValue(SECOND);
+  });
+
+  it('is not put back for a thread deleted meanwhile', async () => {
+    const { send } = await bootstrap([GARDEN, HOUSE]);
+    const held = holdSends(send);
+    openView();
+    type(FIRST);
+    pressSend();
+    await waitFor(() => expect(held).toHaveLength(1));
+    await act(() => state().deleteAgentThread(GARDEN.id));
+    await act(async () => held[0]!.refuse());
+    expect(unsavedDrafts()).toEqual([]);
+  });
+
+  it('is not put back for a thread deleted before its notebook was left', async () => {
+    const { send } = await bootstrap([GARDEN]);
+    const held = holdSends(send);
+    openView();
+    type(FIRST);
+    pressSend();
+    await waitFor(() => expect(held).toHaveLength(1));
+    await act(() => state().deleteAgentThread(GARDEN.id));
+    openNotebook(NOTEBOOK_B);
+    await act(async () => held[0]!.refuse());
+    expect(unsavedDrafts()).toEqual([]);
+  });
+
+  it('is not put back for a thread that was deleted elsewhere', async () => {
+    const { send, list } = await bootstrap([GARDEN, HOUSE]);
+    const held = holdSends(send);
+    openView();
+    type(FIRST);
+    pressSend();
+    await waitFor(() => expect(held).toHaveLength(1));
+    list.splice(0, 1);
+    act(() => useAppStore.setState({ agentThreads: [HOUSE] }));
+    await act(async () => held[0]!.refuse());
+    await act(async () => {});
+    expect(unsavedDrafts()).toEqual([]);
+  });
+});
+
+describe('the start field of each project', () => {
+  it('is that project’s own, and is named with it', async () => {
+    await bootstrap([]);
+    openView();
+    filter('Alfa');
+    type(FIRST);
+    filter('Beta');
+    expect(field()).toHaveValue('');
+    type(SECOND);
+    filter('Alfa');
+    expect(field()).toHaveValue(FIRST);
+    const { lines, question, leave } = await askToLeave();
+    expect(lines).toEqual([
+      'Your message for a new thread in “Alfa” is not sent.',
+      'Your message for a new thread in “Beta” is not sent.',
+    ]);
+    fireEvent.click(within(question).getByRole('button', { name: 'Keep editing' }));
+    await leave;
+  });
+
+  it('gives nothing to a new thread of another project', async () => {
+    await bootstrap([GARDEN]);
+    openView();
+    filter('Alfa');
+    type(FIRST);
+    filter(null);
+    fireEvent.click(screen.getByTestId('agents-new-note-thread-btn'));
+    await waitFor(() => expect(state().agentThreads).toHaveLength(2));
+    expect(field()).toHaveValue('');
+    filter('Alfa');
+    expect(field()).toHaveValue(FIRST);
+  });
+
+  it('gives its text to a new thread of the same project', async () => {
+    await bootstrap([GARDEN]);
+    openView();
+    filter('Alfa');
+    type(FIRST);
+    fireEvent.click(screen.getByTestId('agents-new-note-thread-btn'));
+    await waitFor(() => expect(state().agentThreads).toHaveLength(2));
+    expect(field()).toHaveValue(FIRST);
+    await act(() => state().deleteAgentThread(state().activeThreadId!));
+    expect(field()).toHaveValue('');
+  });
+});
+
+describe('a thread renamed after its message was written', () => {
+  it('is named by its new title also from another notebook', async () => {
+    await bootstrap([GARDEN]);
+    openView();
+    type(FIRST);
+    await act(() => state().renameAgentThread(GARDEN.id, 'Żywopłot'));
+    cleanup();
+    openNotebook(NOTEBOOK_B);
+    render(<UnsavedSourceQuestion />);
+    const { lines } = await askToLeave();
+    expect(lines[0]).toContain('“Żywopłot”');
+  });
+});
+
 describe('a new task being typed', () => {
   const input = () => screen.getByRole<HTMLInputElement>('textbox', { name: 'Add a task…' });
   const day = (name: 'Today' | 'Tomorrow') =>
@@ -340,6 +528,55 @@ describe('a new task being typed', () => {
     fireEvent.submit(input().closest('form')!);
     await waitFor(() => expect(input()).toHaveValue(''));
     expect(await leaveWindow()).toBe(true);
+  });
+
+  /** The mock's `tasks.add` waits for the test. */
+  async function holdAdds() {
+    await bootstrap([]);
+    const { client } = state();
+    const held: Array<() => void> = [];
+    const addTask = vi.fn(
+      () => new Promise<void>((resolve) => held.push(resolve)),
+    ) as unknown as ReturnType<typeof state>['addTask'];
+    useAppStore.setState({ client, addTask });
+    const submit = () => fireEvent.submit(input().closest('form')!);
+    return { held, addTask, submit };
+  }
+
+  it('is added once, however often Enter is pressed, also from a view opened again', async () => {
+    const { addTask, submit } = await holdAdds();
+    openTasks();
+    fireEvent.change(input(), { target: { value: FIRST } });
+    submit();
+    submit();
+    cleanup();
+    openTasks();
+    submit();
+    expect(addTask).toHaveBeenCalledTimes(1);
+  });
+
+  it('is not asked about when it is added while the quit waits', async () => {
+    const { held, submit } = await holdAdds();
+    openTasks();
+    fireEvent.change(input(), { target: { value: FIRST } });
+    submit();
+    let left: boolean | undefined;
+    act(() => void leaveWindow().then((leave) => (left = leave)));
+    await act(async () => held[0]!());
+    await waitFor(() => expect(left).toBe(true));
+  });
+
+  it('leaves today chosen when the view was left while it was added', async () => {
+    const { held, submit } = await holdAdds();
+    openTasks();
+    fireEvent.click(day('Today'));
+    fireEvent.change(input(), { target: { value: FIRST } });
+    submit();
+    cleanup();
+    await act(async () => held[0]!());
+    openTasks();
+    expect(input()).toHaveValue('');
+    expect(day('Today')).toBeInTheDocument();
   });
 
   it('starts with today again when nothing was typed', async () => {
