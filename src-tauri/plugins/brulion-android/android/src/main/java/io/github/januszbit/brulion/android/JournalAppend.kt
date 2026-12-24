@@ -17,6 +17,9 @@ import java.util.UUID
 internal object JournalAppend {
   private const val TEMP_PREFIX = ".brulion-tmp-"
 
+  /** A note encrypted as a whole (`brulion-markdown::is_encrypted_note_path()`). */
+  private val ENCRYPTED_EXTENSIONS = listOf(".mdenc", ".encrypted")
+
   fun actionBlock(action: WidgetAction): String {
     if (qtTrim(action.text).isEmpty()) return ""
     if (action.kind == WidgetAction.KIND_NOTE) return blockFromText(action.text)
@@ -121,6 +124,8 @@ internal object JournalAppend {
     try {
       val exists = target.exists()
       if (exists && !target.isFile) return Result(false, error = "not a file")
+      // The snapshot may be older than the day's encryption (another device's, synced since).
+      if (!exists && encryptedTwin(target)) return Result(false, error = "encrypted")
       val size = if (exists) target.length() else -1L
       val mtime = if (exists) target.lastModified() else 0L
       val content = if (exists) decodeUtf8(target.readBytes()) ?: return Result(false, error = "not UTF-8") else newText
@@ -147,6 +152,12 @@ internal object JournalAppend {
     } catch (e: SecurityException) {
       return Result(false, error = e.toString())
     }
+  }
+
+  /** Whether the note [target] is there as an encrypted file, which only the app can add to. */
+  private fun encryptedTwin(target: File): Boolean {
+    val stem = target.path.dropLast(".md".length)
+    return ENCRYPTED_EXTENSIONS.any { File(stem + it).exists() }
   }
 
   fun resolveInside(root: File, path: String): File? {
