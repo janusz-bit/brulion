@@ -34,6 +34,7 @@ struct Number {
     label: [&'static str; 3],
     min: f64,
     max: f64,
+    whole: bool,
 }
 
 const WEIGHT: Number = Number {
@@ -41,6 +42,7 @@ const WEIGHT: Number = Number {
     label: ["Ciężar", "Weight", "Gewicht"],
     min: 0.0,
     max: 1000.0,
+    whole: false,
 };
 /// What is added to the body's own weight; a negative one is help.
 const ADDED: Number = Number {
@@ -48,36 +50,42 @@ const ADDED: Number = Number {
     label: ["Dodatkowy ciężar", "Added weight", "Zusatzgewicht"],
     min: -500.0,
     max: 500.0,
+    whole: false,
 };
 const REPS: Number = Number {
     key: "reps",
     label: ["Powtórzenia", "Reps", "Wiederholungen"],
     min: 1.0,
     max: 1000.0,
+    whole: true,
 };
 const HOLD: Number = Number {
     key: "hold",
     label: ["Czas", "Time", "Zeit"],
     min: 1.0,
     max: 86_400.0,
+    whole: true,
 };
 const DISTANCE: Number = Number {
     key: "distance",
     label: ["Dystans", "Distance", "Distanz"],
     min: 0.1,
     max: 1000.0,
+    whole: false,
 };
 const MINUTES: Number = Number {
     key: "minutes",
     label: ["Minuty", "Minutes", "Minuten"],
     min: 0.0,
     max: 1440.0,
+    whole: true,
 };
 const SECONDS: Number = Number {
     key: "seconds",
     label: ["Sekundy", "Seconds", "Sekunden"],
     min: 0.0,
     max: 59.0,
+    whole: true,
 };
 
 impl Number {
@@ -106,18 +114,29 @@ impl Number {
         values
             .get(self.key)
             .and_then(JsonValue::as_f64)
-            .filter(|v| (self.min..=self.max).contains(v))
+            .filter(|v| (self.min..=self.max).contains(v) && (!self.whole || v.fract() == 0.0))
             .ok_or_else(|| {
                 let label = self.label(lang);
                 let (min, max) = (format_num(self.min, lang), format_num(self.max, lang));
-                RpcError::invalid_params(match lang {
-                    UiLanguage::Pl => {
+                RpcError::invalid_params(match (self.whole, lang) {
+                    (true, UiLanguage::Pl) => {
+                        format!("„{label}” to liczba całkowita od {min} do {max}. Nic nie zapisano.")
+                    }
+                    (true, UiLanguage::En) => {
+                        format!(
+                            "“{label}” is a whole number from {min} to {max}. Nothing was saved."
+                        )
+                    }
+                    (true, UiLanguage::De) => format!(
+                        "„{label}“ ist eine ganze Zahl von {min} bis {max}. Nichts wurde gespeichert."
+                    ),
+                    (false, UiLanguage::Pl) => {
                         format!("„{label}” to liczba od {min} do {max}. Nic nie zapisano.")
                     }
-                    UiLanguage::En => {
+                    (false, UiLanguage::En) => {
                         format!("“{label}” is a number from {min} to {max}. Nothing was saved.")
                     }
-                    UiLanguage::De => format!(
+                    (false, UiLanguage::De) => format!(
                         "„{label}“ ist eine Zahl von {min} bis {max}. Nichts wurde gespeichert."
                     ),
                 })
@@ -399,7 +418,23 @@ mod tests {
             ),
             (
                 json!({ "weight": 10 }),
-                "“Reps” is a number from 1 to 1000. Nothing was saved.",
+                "“Reps” is a whole number from 1 to 1000. Nothing was saved.",
+            ),
+            (
+                json!({ "weight": 10, "reps": 5.5 }),
+                "“Reps” is a whole number from 1 to 1000. Nothing was saved.",
+            ),
+            (
+                json!({ "hold": 45.5 }),
+                "“Time” is a whole number from 1 to 86400. Nothing was saved.",
+            ),
+            (
+                json!({ "distance": 5.25, "minutes": 27.5, "seconds": 30 }),
+                "“Minutes” is a whole number from 0 to 1440. Nothing was saved.",
+            ),
+            (
+                json!({ "distance": 5.25, "minutes": 27, "seconds": 30.5 }),
+                "“Seconds” is a whole number from 0 to 59. Nothing was saved.",
             ),
             (
                 json!({ "distance": "daleko" }),
@@ -413,5 +448,53 @@ mod tests {
             let refused = next(&exercises, GymUnit::Kg, &[&chosen, &values], UiLanguage::En);
             assert_eq!(refused.expect_err("refused").message, message, "{values}");
         }
+        // Polish/German whole-number refusal wording.
+        assert_eq!(
+            next(
+                &exercises,
+                GymUnit::Kg,
+                &[&chosen, &json!({ "weight": 61.25, "reps": 5.5 })],
+                UiLanguage::Pl
+            )
+            .expect_err("fractional reps refused in PL")
+            .message,
+            "„Powtórzenia” to liczba całkowita od 1 do 1000. Nic nie zapisano."
+        );
+        assert_eq!(
+            next(
+                &exercises,
+                GymUnit::Kg,
+                &[&chosen, &json!({ "weight": 61.25, "reps": 5.5 })],
+                UiLanguage::De
+            )
+            .expect_err("fractional reps refused in DE")
+            .message,
+            "„Wiederholungen“ ist eine ganze Zahl von 1 bis 1000. Nichts wurde gespeichert."
+        );
+        // Decimal weights/distances and integer-valued float reps are accepted.
+        let Ok(Step::Log(ok_weight)) = next(
+            &exercises,
+            GymUnit::Kg,
+            &[&chosen, &json!({ "weight": 61.25, "reps": 7.0 })],
+            UiLanguage::Pl,
+        ) else {
+            panic!("expected decimal weight + whole float reps to succeed");
+        };
+        assert_eq!((ok_weight.weight, ok_weight.reps), (Some(61.25), Some(7)));
+        let Ok(Step::Log(ok_run)) = next(
+            &exercises,
+            GymUnit::Kg,
+            &[
+                &chosen,
+                &json!({ "distance": 5.25, "minutes": 27.0, "seconds": 30.0 }),
+            ],
+            UiLanguage::Pl,
+        ) else {
+            panic!("expected decimal distance + whole minutes/seconds to succeed");
+        };
+        assert_eq!(
+            (ok_run.distance_km, ok_run.duration_sec),
+            (Some(5.25), Some(1650))
+        );
     }
 }

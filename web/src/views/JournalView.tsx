@@ -100,18 +100,6 @@ export function requestJournalTodayFocus({ editable = false } = {}): void {
   window.dispatchEvent(new CustomEvent('brulion:focus-journal-today'));
 }
 
-/**
- * Whether a keyboard is the way of typing here, so that a field (and the soft keyboard with it)
- * is wanted where a finger may have asked (the end of the introduction): not a touch screen, not
- * the phone's shell.
- */
-export function journalFieldFocusWanted(): boolean {
-  return (
-    document.documentElement.dataset.mobileShell !== 'true' &&
-    window.matchMedia?.('(pointer: coarse)').matches !== true
-  );
-}
-
 function splitDayHeading(heading: string): { weekday: string; dateText: string } {
   const commaIdx = heading.indexOf(', ');
   if (commaIdx <= 0) {
