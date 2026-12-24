@@ -8,6 +8,7 @@ import {
   type EditorCommand,
   type RichBaseBlock,
   type RichTableBlock,
+  RpcCallError,
   type RpcMethodName,
   type RpcTransport,
   type TableOp,
@@ -744,30 +745,60 @@ describe('the "add a block" row left open with Home', () => {
     expect(await texts(app)).toEqual([...before, TYPED, 'Następny']);
   });
 
-  it('is made anew when only its old block could be taken away', async () => {
+  it('is moved in one command, which one undo takes back', async () => {
     const app = await startApp();
     await openPage();
+    const before = await texts(app);
+    const row = openRow();
+    typeInto(row, TYPED);
+    await goHome();
+    await comeBack();
+    typeInto(row, `${TYPED} i źdźbło`);
+    fireEvent.keyDown(row, { key: 'Tab' });
+    fireEvent.blur(row);
+    await settle();
+    expect(app.commands().map((command) => command.type)).toEqual(['appendBlock', 'appendBlock']);
+    expect(await texts(app)).toEqual([...before, `${TYPED} i źdźbło`]);
+    await act(() => state().runEditorCommand(PAGE, { type: 'undo' }));
+    expect(await texts(app)).toEqual([...before, TYPED]);
+  });
+
+  it.each([
+    ['refused', 'before'],
+    ['cut off', 'after'],
+  ])('is in the note when the save that moves it is %s', async (_name, when) => {
+    const app = await startApp();
+    await openPage();
+    const before = await texts(app);
     const row = openRow();
     typeInto(row, TYPED);
     await goHome();
     await comeBack();
     fireEvent.keyDown(row, { key: 'Tab' });
-    // The next Home moves it: the old block goes, and the new one is refused.
-    const call = app.base.call.bind(app.base);
-    app.base.call = (async (method: RpcMethodName, params: { command?: EditorCommand }) => {
-      if (params.command?.type === 'appendBlock') throw new Error('dysk pełny');
-      return call(method, params as never);
+    // The next Home moves it. The first command it sends is the last one for now.
+    const { call } = app.base;
+    const pass = call.bind(app.base) as (method: string, params: unknown) => Promise<unknown>;
+    let sent = 0;
+    app.base.call = (async (method: string, params: unknown) => {
+      if (method !== 'editor.command') return pass(method, params);
+      sent += 1;
+      if (when === 'before' || sent > 1) throw new Error('dysk pełny');
+      return pass(method, params);
     }) as typeof app.base.call;
     await goHome();
+    expect(sent).toBeGreaterThan(0);
     app.base.call = call;
     await comeBack();
-    expect((await texts(app)).filter((text) => text === TYPED)).toEqual([]);
+    expect(await texts(app)).toEqual([...before, TYPED]);
     expectOpen(row, TYPED);
+    // Moved back and left: once in the note, where it was.
     fireEvent.keyDown(row, { key: 'Tab', shiftKey: true });
     fireEvent.blur(row);
     await settle();
     const { blocks } = await app.onDisk();
-    expect(blocks.filter((b) => b.text === TYPED).map((b) => b.indent)).toEqual([0]);
+    expect(blocks.map((b) => b.text)).toEqual([...before, TYPED]);
+    expect(blocks.at(-1)!.indent).toBe(0);
+    expect(state().toasts).toEqual([]);
   });
 
   it('is in the journal, with the composition in it untouched', async () => {
@@ -1252,6 +1283,148 @@ describe('a table cell left open with Home', () => {
   });
 });
 
+describe('a field typed on before Home has its answer', () => {
+  /** A value as the shell keeps it, which refuses a text made from another one; the test answers. */
+  const heldNote = () => {
+    const answers: Array<(err?: Error) => void> = [];
+    const note = { value: 'Kawa', sent: [] as string[], answer };
+    const write = (text: string, base: string | undefined) => {
+      note.sent.push(text);
+      return new Promise<void>((resolve, reject) => {
+        answers.push((err) => {
+          if (err) reject(err);
+          else if (base !== note.value) reject(new RpcCallError('changed meanwhile', 'conflict'));
+          else {
+            note.value = text;
+            resolve();
+          }
+        });
+      });
+    };
+    async function answer(err?: Error) {
+      act(() => answers.shift()!(err));
+      await settle();
+    }
+    return { note, write };
+  };
+  const fields: Array<[string, () => ReturnType<typeof openProperty>]> = [
+    ['a property', () => openProperty()],
+    ['a table cell', () => openCell()],
+  ];
+  const openProperty = () => {
+    const { note, write } = heldNote();
+    const { unmount } = renderBesideBridge(
+      <TypedPropertyRow
+        pageId="Żółw.md"
+        property={{ key: 'pole', value: 'Kawa', valueType: 'text' }}
+        onSave={(_key, value, _type, base) => write(value, base)}
+        onDelete={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('typed-prop-input-pole'));
+    return { note, unmount, input: screen.getByTestId<HTMLInputElement>('typed-prop-input-pole') };
+  };
+  const openCell = () => {
+    const { note, write } = heldNote();
+    const mutateTable = vi.fn(async (_page: string, _index: number, op: TableOp) => {
+      if (op.type === 'setCell') await write(op.value, op.base?.rows[0]![0]);
+      return {};
+    });
+    useAppStore.setState({ mutateTable: mutateTable as never });
+    const table: RichTableBlock = {
+      index: 0,
+      startLine: 0,
+      headers: ['Rzecz'],
+      alignments: ['left'],
+      rows: [['Kawa']],
+      evaluatedCells: [[{ value: 'Kawa', isFormula: false }]],
+      hasFormulas: false,
+    };
+    const { unmount } = renderBesideBridge(
+      <InteractiveTableBlock table={table} pageId="Żółw.md" />,
+    );
+    fireEvent.click(screen.getByTestId('itable-cell-0-0'));
+    return { note, unmount, input: screen.getByTestId<HTMLInputElement>('itable-cell-input') };
+  };
+
+  const TYPED = 'Żywa kawa';
+  const MORE = 'Żywa kawa i źdźbło';
+  const FULL = new Error('dysk pełny');
+  const ways: Array<[string, (app: ReturnType<typeof openProperty>) => unknown]> = [
+    ['a blur', ({ input }) => fireEvent.blur(input)],
+    [
+      'Enter',
+      ({ input }) =>
+        input.form ? fireEvent.submit(input.form) : fireEvent.keyDown(input, { key: 'Enter' }),
+    ],
+    ['Home', () => setVisible(false)],
+    ['a lock', () => flushActiveEdits()],
+    ['the end of its view', ({ unmount }) => unmount()],
+  ];
+  const cases = fields.flatMap(([field, open]) =>
+    ways.flatMap(([way, go]) =>
+      [undefined, FULL].map((err) => ({ field, open, way, go, err, first: err ? 'fails' : 'lands' })),
+    ),
+  );
+  it.each(cases)('$field is saved by $way when the first save $first', async ({ open, go, err }) => {
+    const app = open();
+    typeInto(app.input, TYPED);
+    await goHome();
+    await comeBack();
+    typeInto(app.input, MORE);
+    act(() => void go(app));
+    await app.note.answer(err);
+    await app.note.answer();
+    expect(app.note.value).toBe(MORE);
+    expect(app.note.sent).toEqual([TYPED, MORE]);
+    expect(state().toasts).toEqual([]);
+  });
+
+  it.each(cases.filter(({ way }) => way === 'a blur' || way === 'Home'))(
+    '$field left by $way stays out of a value changed meanwhile, when the first save $first',
+    async ({ open, go, err }) => {
+      const app = open();
+      typeInto(app.input, TYPED);
+      await goHome();
+      await comeBack();
+      typeInto(app.input, MORE);
+      act(() => void go(app));
+      await app.note.answer(err);
+      app.note.value = 'Cudze';
+      await app.note.answer();
+      expect(app.note.value).toBe('Cudze');
+      if (app.input.isConnected && app.input.value === MORE) {
+        // (After Home it is a draft again: whoever leaves it is told.)
+        await comeBack();
+        fireEvent.blur(app.input);
+        await settle();
+        await app.note.answer();
+      }
+      expect(app.note.value).toBe('Cudze');
+      expect(state().toasts).toEqual([
+        expect.objectContaining({ message: expect.stringContaining(MORE) as string }),
+      ]);
+    },
+  );
+
+  it.each(fields)('%s typed back is what it was, whatever became of the save', async (_name, open) => {
+    for (const err of [undefined, FULL]) {
+      const { input, note } = open();
+      typeInto(input, TYPED);
+      await goHome();
+      await comeBack();
+      typeInto(input, 'Kawa');
+      fireEvent.blur(input);
+      await note.answer(err);
+      if (!err) await note.answer();
+      expect(note.value).toBe('Kawa');
+      expect(note.sent).toEqual(err ? [TYPED] : [TYPED, 'Kawa']);
+      expect(state().toasts).toEqual([]);
+      cleanup();
+    }
+  });
+});
+
 describe('a cell of a base left open with Home', () => {
   const ROW = 'Projekty/Zażółć.md';
   const cellOf = (text: string) => ({ text, empty: text === '', markdown: text, error: false });
@@ -1315,6 +1488,8 @@ describe('a cell of a base left open with Home', () => {
     typeInto(input, 'W toku', 3);
     await goHome();
     expectOpen(input, 'W toku', 3);
+    // Not a word of it: it is a draft still, and whoever leaves it is told.
+    expect(state().toasts).toEqual([]);
     fireEvent.blur(input);
     await settle();
     expect(saves).toEqual(['W toku', 'W toku']);

@@ -692,7 +692,8 @@ describe('useTypedField', () => {
       result.current.type('dwunasta', 12, 'B2');
     });
     // Its own base, the one of its first key.
-    expect(handOver.mock.calls).toEqual([[{ text: 'ósma', base: 3, field: 'B1', secret: false }]]);
+    const handed = handOver.mock.calls.map(([typed]) => typed as unknown);
+    expect(handed).toEqual([{ text: 'ósma', base: 3, field: 'B1', secret: false }]);
   });
 });
 

@@ -302,6 +302,7 @@ import {
   applyEditorSettingsToDom,
   applyThemeCssVars,
   applyUiZoom,
+  clampUiZoom,
   readUiZoom,
   systemPrefersDark,
   UI_ZOOM_STORAGE_KEY,
@@ -1010,7 +1011,10 @@ export interface AppState {
   windowTie: WindowTie;
   /** A note's window whose notebook is not the open one: the shell answers nothing about it. */
   notebookIsAway: boolean;
-  /** Such a window was told to go without the text only it holds (`mayLeaveWindow`). */
+  /**
+   * Such a window was told to go without the text only it holds, by the quit that still waits for
+   * another window (`mayQuit`). The text is there until the app ends.
+   */
   keptTextIsLetGo: boolean;
   ready: boolean;
   loading: boolean;
@@ -2610,10 +2614,6 @@ function mayLeaveWindow({ staysWhenSaved = false } = {}): true | Promise<boolean
     id: activePage?.id ?? '',
     title: activePage?.title || translate(language, 'untitledPage'),
     refusal: { code: 'other_vault', message: translate(language, 'notebookNotOpen') },
-  }).then((leave) => {
-    // The app asks every window once more before it quits.
-    useAppStore.setState({ keptTextIsLetGo: leave });
-    return leave;
   });
 }
 
@@ -2621,7 +2621,27 @@ function mayLeaveWindow({ staysWhenSaved = false } = {}): true | Promise<boolean
  * The app quits (`mayLeaveWindow`). Only the user's own answer quits it once they are asked: they
  * may be at work in another window by the time the text gets saved.
  */
-const mayQuit = (): true | Promise<boolean> => mayLeaveWindow({ staysWhenSaved: true });
+function mayQuit(): true | Promise<boolean> {
+  const answer = mayLeaveWindow({ staysWhenSaved: true });
+  if (answer === true || !useAppStore.getState().notebookIsAway) return answer;
+  return answer.then((leave) => {
+    // The shell asks every window once more before it quits: this one says nothing again then.
+    useAppStore.setState({ keptTextIsLetGo: leave });
+    return leave;
+  });
+}
+
+/**
+ * The quit is off: a window was told to stay. A text let go of for it is on the screen as before,
+ * and the next quit asks about it anew; a question still open for it (`isAsking`) goes unanswered.
+ */
+function quitIsOff(isAsking: boolean): void {
+  useAppStore.setState({ keptTextIsLetGo: false });
+  if (isAsking) useUnsavedSources.getState().answer(false);
+}
+
+const subscribeQuit = () =>
+  subscribeQuitRequested(flushActiveEditorBeforeQuit, mayQuit, quitIsOff);
 
 /**
  * Before this window closes: saves what is typed; `false` when the user stays with it. `onAsk`: they
@@ -4852,9 +4872,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (!boot.vaultPath) {
         const emptyCleanups: Array<() => void> = [subscribeSystemColorScheme()];
         if (isDesktopTauri(boot.platform)) {
-          emptyCleanups.push(
-            subscribeQuitRequested(flushActiveEditorBeforeQuit, mayQuit),
-          );
+          emptyCleanups.push(subscribeQuit());
         }
         const todayIso = currentIsoDate();
         set({
@@ -4930,9 +4948,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       const nativeCleanups: Array<() => void> = [subscribeSystemColorScheme()];
       if (isDesktopTauri(boot.platform)) {
-        nativeCleanups.push(
-          subscribeQuitRequested(flushActiveEditorBeforeQuit, mayQuit),
-        );
+        nativeCleanups.push(subscribeQuit());
       }
       if (isAndroidTauri(boot.platform)) {
         nativeCleanups.push(
@@ -9404,7 +9420,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ uiZoom });
   },
 
-  setUiZoom: (uiZoom) => {
+  setUiZoom: (zoom) => {
+    const uiZoom = clampUiZoom(zoom);
     try {
       window.localStorage.setItem(UI_ZOOM_STORAGE_KEY, String(uiZoom));
     } catch (err) {
@@ -11507,7 +11524,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         clearToastTimer(existing.id);
         return false;
       });
-      return { toasts: [...kept, toast] };
+      return {
+        toasts: [...kept, toast],
+        // (Whoever let go of what this window holds was not asked about this one.)
+        ...(holdsNotSavedText(toast) ? { keptTextIsLetGo: false } : {}),
+      };
     });
 
     const durationMs =

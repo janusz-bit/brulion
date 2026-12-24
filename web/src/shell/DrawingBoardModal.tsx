@@ -62,6 +62,7 @@ import {
   isDrawingWorkDirty,
   listDrawingDrafts,
   putDrawingDraft,
+  targetAfterSave,
   type DrawingBaselineSnapshot,
   type DrawingDraft,
 } from './sessionDrafts';
@@ -854,7 +855,7 @@ export function DrawingBoardModal() {
           path: saved.diskPath,
           hash: saved.diskHash,
         };
-        setTarget((prev) => ({ ...prev, filePath: saved.diskPath }));
+        setTarget((prev) => targetAfterSave(prev, saved));
         setDiskPath(saved.diskPath);
         setBaseline(saved.baseline);
         setDiskBaseline(saved.diskBaseline);
@@ -1612,6 +1613,7 @@ export function DrawingBoardModal() {
         // What was saved is what the board held when Save was pressed; strokes drawn since stay
         // unsaved, on the board or in its draft if the board was closed meanwhile.
         const saved = {
+          target: { filePath, format },
           baseline: makeDrawingBaseline(width, height, elements, paper, paperSpacing, backdrop, darkBacking),
           diskBaseline: makeDrawingBaseline(
             width,

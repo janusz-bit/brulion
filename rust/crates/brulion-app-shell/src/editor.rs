@@ -29,7 +29,7 @@ use brulion_markdown::{
 
 use crate::protocol::{
     EditorBlock, EditorBlockKind, EditorCommand, EditorFocus, MarginTick, MarginTickKind,
-    MoveDirection, NoteMode, OutlineHeading, RpcError, UiLanguage,
+    MoveDirection, NoteMode, OutlineHeading, ReplacedBlock, RpcError, UiLanguage,
 };
 use crate::utf16::{byte_to_utf16_offset, utf16_to_byte_offset};
 
@@ -61,6 +61,14 @@ struct TypedText {
     /// The block's source before the text, and with it.
     over: String,
     source: String,
+}
+
+/// Where a new block goes: after the block `beside`, or `above` it.
+#[derive(Clone, Copy)]
+struct Place<'a> {
+    beside: &'a str,
+    above: bool,
+    instead_of: Option<&'a ReplacedBlock>,
 }
 
 /// Outcome of applying one [`EditorCommand`] to a [`PageEditorSession`].
@@ -171,8 +179,10 @@ impl PageEditorSession {
                 indent,
                 is_task,
                 paste,
+                instead_of,
             } => {
                 let before = self.doc.version();
+                self.take_out(instead_of.as_ref());
                 let depth = usize::try_from(indent.unwrap_or(0)).unwrap_or(0);
                 let body = format_new_block_body(text, is_task.unwrap_or(false));
                 let last_idx = if self.doc.count() > 0 {
@@ -205,8 +215,13 @@ impl PageEditorSession {
                 indent,
                 is_task,
                 paste,
+                instead_of,
             } => {
-                let place = (after_block_id.as_str(), false);
+                let place = Place {
+                    beside: after_block_id,
+                    above: false,
+                    instead_of: instead_of.as_ref(),
+                };
                 self.insert_block(
                     place,
                     text.as_deref(),
@@ -222,7 +237,11 @@ impl PageEditorSession {
                 indent,
                 is_task,
             } => {
-                let place = (before_block_id.as_str(), true);
+                let place = Place {
+                    beside: before_block_id,
+                    above: true,
+                    instead_of: None,
+                };
                 self.insert_block(place, text.as_deref(), *indent, *is_task, None, mode)
             }
             EditorCommand::UpdateBlock {
@@ -1186,22 +1205,38 @@ impl PageEditorSession {
         self.typed.insert(uid, typed);
     }
 
-    /// `insertBlockAfter` and `insertBlockBefore`: `place` is the block and whether the new one
-    /// goes above it.
+    /// Takes the block out that a new one is made instead of ([`ReplacedBlock`]), unless it is gone
+    /// or reads otherwise by now.
+    fn take_out(&mut self, old: Option<&ReplacedBlock>) {
+        if let Some(old) = old
+            && let Some(idx) = self.resolve_block_index(&old.block_id)
+            && split_task_marker(&self.doc.at(idx).body).1 == old.reads
+        {
+            self.doc.remove_lifting_children(idx);
+        }
+    }
+
+    /// `insertBlockAfter` and `insertBlockBefore`.
     fn insert_block(
         &mut self,
-        place: (&str, bool),
+        place: Place,
         text: Option<&str>,
         indent: Option<u32>,
         is_task: Option<bool>,
         paste: Option<&crate::protocol::BlockPaste>,
         mode: NoteMode,
     ) -> Result<CommandOutcome, RpcError> {
-        let (block_id, above) = place;
-        let idx = self
-            .resolve_block_index(block_id)
-            .ok_or_else(|| RpcError::not_found(format!("Block not found: {block_id}")))?;
+        let not_found = || RpcError::not_found(format!("Block not found: {}", place.beside));
+        let beside = self.resolve_block_index(place.beside);
+        let beside = self.doc.at(beside.ok_or_else(not_found)?).uid;
+        let old = place.instead_of.map(|old| old.block_id.as_str());
+        if old.and_then(|id| self.resolve_block_index(id)) == self.doc.index_of_uid(beside) {
+            let detail = "A block cannot go beside the one it is made instead of";
+            return Err(RpcError::invalid_params(detail));
+        }
         let before = self.doc.version();
+        self.take_out(place.instead_of);
+        let idx = self.doc.index_of_uid(beside).ok_or_else(not_found)?;
         let depth = indent.map_or_else(
             || self.doc.at(idx).depth,
             |d| usize::try_from(d).unwrap_or(0),
@@ -1218,7 +1253,9 @@ impl PageEditorSession {
         let focus = self.focus_new_block(placed, paste);
         let made = placed.filter(|&n| n < self.doc.count());
         let uid = made.map(|new| self.doc.at(new).uid);
-        if above && let Some(new) = made {
+        if place.above
+            && let Some(new) = made
+        {
             // Up over the block (and its subtree): the block itself is not touched.
             self.doc.move_up(new);
         }
@@ -2549,6 +2586,7 @@ mod tests {
             indent: Some(0),
             is_task: Some(is_task),
             paste: None,
+            instead_of: None,
         };
         let insert = |after: &str, text: &str, is_task: bool| EditorCommand::InsertBlockAfter {
             after_block_id: after.to_string(),
@@ -2556,6 +2594,7 @@ mod tests {
             indent: Some(1),
             is_task: Some(is_task),
             paste: None,
+            instead_of: None,
         };
         for (source, mode) in NOTES {
             for (first, then) in TYPED
@@ -2588,6 +2627,120 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_row_saved_and_moved_is_its_block_made_anew_in_one_step() {
+        let make = |after: Option<&str>, text: &str, to: (u32, bool), old: Option<(&str, &str)>| {
+            let (indent, is_task) = (Some(to.0), Some(to.1));
+            let instead_of = old.map(|(id, reads)| ReplacedBlock {
+                block_id: id.to_string(),
+                reads: reads.to_string(),
+            });
+            match after {
+                None => EditorCommand::AppendBlock {
+                    text: text.to_string(),
+                    indent,
+                    is_task,
+                    paste: None,
+                    instead_of,
+                },
+                Some(after) => EditorCommand::InsertBlockAfter {
+                    after_block_id: after.to_string(),
+                    text: Some(text.to_string()),
+                    indent,
+                    is_task,
+                    paste: None,
+                    instead_of,
+                },
+            }
+        };
+        let places = [(0, false), (1, false), (0, true), (1, true)];
+        for (source, mode) in NOTES {
+            for (from, to) in places
+                .into_iter()
+                .flat_map(|from| places.map(|to| (from, to)))
+            {
+                for is_below in [false, true] {
+                    let mut once = PageEditorSession::from_source(source);
+                    let akapit = id_of(&once, "akapit");
+                    let after = is_below.then_some(akapit.as_str());
+                    let expected = run(&mut once, mode, &[make(after, "żółw i gęś", to, None)]);
+
+                    let mut kept = PageEditorSession::from_source(source);
+                    let akapit = id_of(&kept, "akapit");
+                    let after = is_below.then_some(akapit.as_str());
+                    let saved = run(&mut kept, mode, &[make(after, "żółw", from, None)]);
+                    let old = id_of(&kept, "żółw");
+                    let moved = make(after, "żółw i gęś", to, Some((&old, "żółw")));
+                    let outcome = run(&mut kept, mode, &[moved]);
+                    let case = format!("{from:?} to {to:?} (below: {is_below}) in {source:?}");
+                    // (A last paragraph taken out leaves the blank line before it, as `deleteBlock`.)
+                    let (made, expected) = (outcome.source.trim_end(), expected.source.trim_end());
+                    assert_eq!(made, expected, "{case}");
+                    let new = outcome.focus.expect("the new block").block_id;
+                    assert_eq!(new, id_of(&kept, "żółw i gęś"), "{case}");
+                    let undone = run(&mut kept, mode, &[EditorCommand::Undo]);
+                    assert_eq!(undone.source, saved.source, "{case}");
+                    let undone = run(&mut kept, mode, &[EditorCommand::Undo]);
+                    assert_eq!(undone.source, source, "{case}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_row_made_anew_takes_away_nothing_but_what_it_was() {
+        let mut session = PageEditorSession::from_source("- akapit\n- żółw\n\t- źdźbło\n");
+        let old = id_of(&session, "żółw");
+        let instead_of = |block_id: &str, reads: &str| EditorCommand::AppendBlock {
+            text: "gęś".to_string(),
+            indent: Some(1),
+            is_task: None,
+            paste: None,
+            instead_of: Some(ReplacedBlock {
+                block_id: block_id.to_string(),
+                reads: reads.to_string(),
+            }),
+        };
+        // Another program has written into it since.
+        let other = run(
+            &mut session.clone(),
+            NoteMode::Outline,
+            &[instead_of(&old, "żó")],
+        );
+        assert_eq!(other.source, "- akapit\n- żółw\n\t- źdźbło\n\t- gęś\n");
+        // Or taken it away.
+        let gone = run(
+            &mut session.clone(),
+            NoteMode::Outline,
+            &[instead_of("blk-0", "żółw")],
+        );
+        assert_eq!(gone.source, other.source);
+        // What was put below it stays, also when it is folded.
+        let fold = EditorCommand::ToggleBlockFold {
+            block_id: old.clone(),
+        };
+        let commands = [fold, instead_of(&old, "żółw")];
+        let outcome = run(&mut session, NoteMode::Outline, &commands);
+        assert_eq!(outcome.source, "- akapit\n- źdźbło\n\t- gęś\n");
+
+        let own = id_of(&session, "źdźbło");
+        let beside_itself = EditorCommand::InsertBlockAfter {
+            after_block_id: own.clone(),
+            text: Some("gęś".to_string()),
+            indent: None,
+            is_task: None,
+            paste: None,
+            instead_of: Some(ReplacedBlock {
+                block_id: own,
+                reads: "źdźbło".to_string(),
+            }),
+        };
+        let today = Date::new(2026, 12, 9).expect("valid date");
+        let refused = session.apply_command(&beside_itself, NoteMode::Outline, today);
+        assert_eq!(refused.unwrap_err().code, "invalid_params");
+        assert_eq!(session.doc.text(), outcome.source);
     }
 
     #[test]

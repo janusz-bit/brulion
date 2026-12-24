@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BrulionClient, createMockTransport, type RpcTransport, type TransportKind } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { IntroView } from '@/views/IntroView';
 import { SettingsView } from '@/views/SettingsView';
 import { LockScreenOverlay } from './LockScreenOverlay';
 
@@ -95,6 +96,32 @@ describe('the field that was typed into when the lock came', () => {
     field.focus();
     await act(async () => {});
     expect(left).not.toHaveBeenCalled();
+  });
+});
+
+describe('a view behind the lock that hears each key before the lock does', () => {
+  afterEach(() => useAppStore.getState().dispose());
+
+  it('the introduction takes no step and does nothing with the notebook', async () => {
+    await useAppStore.getState().bootstrap(new BrulionClient(transportOfKind('mock')));
+    act(() => useAppStore.getState().setIntroOpen(true, true));
+    render(
+      <>
+        <IntroView />
+        <LockScreenOverlay />
+      </>,
+    );
+    const step = () => screen.getByTestId('intro-view').dataset.step;
+    fireEvent.keyDown(screen.getByTestId('intro-view'), { key: 'Enter', ctrlKey: true });
+    expect(step()).toBe('look');
+
+    const lockStatus = { ...useAppStore.getState().lockStatus, locked: true, pinConfigured: true };
+    act(() => useAppStore.setState({ lockStatus }));
+    const lock = screen.getByTestId('lock-screen-overlay');
+    fireEvent.keyDown(lock, { key: 'Enter', ctrlKey: true });
+    expect(step()).toBe('look');
+    fireEvent.keyDown(lock, { key: 'ArrowLeft', altKey: true });
+    expect(step()).toBe('look');
   });
 });
 

@@ -1258,7 +1258,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     if (!safeSvg) return null;
     const block = `\n\n\`\`\`svg\n${safeSvg}\n\`\`\`\n`;
     if (activePage) {
-      await saveMadeFrom(activePage.id, `${activePage.content}${block}`, activePage.content);
+      await saveMadeFrom(activePage, `${activePage.content}${block}`, activePage.content);
       pushToast({
         id: `agents-drawing-saved-${Date.now()}`,
         message: t('aiChatDrawingSaved', { page: activePage.title }),

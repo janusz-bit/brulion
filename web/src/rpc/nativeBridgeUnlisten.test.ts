@@ -474,8 +474,13 @@ describe('nativeBridge unlisten() teardown safety with mocked @tauri-apps/api/ev
 
     const bridge = await import('./nativeBridge');
 
-    const syncSubscribers: Array<{ name: string; subscribe: () => () => void }> = [
-      { name: 'subscribeQuitRequested', subscribe: () => bridge.subscribeQuitRequested(() => {}) },
+    /** `events`: how many it listens to, one unless said. */
+    const syncSubscribers: Array<{ name: string; subscribe: () => () => void; events?: number }> = [
+      {
+        name: 'subscribeQuitRequested',
+        subscribe: () => bridge.subscribeQuitRequested(() => {}),
+        events: 2,
+      },
       { name: 'subscribeSyncProgress', subscribe: () => bridge.subscribeSyncProgress(() => {}) },
       { name: 'subscribeDeepLink', subscribe: () => bridge.subscribeDeepLink(() => {}) },
       { name: 'subscribeTrayAction', subscribe: () => bridge.subscribeTrayAction(() => {}) },
@@ -507,13 +512,13 @@ describe('nativeBridge unlisten() teardown safety with mocked @tauri-apps/api/ev
     expect(unhandledRejections).toEqual([]);
 
     // 3. Synchronous throwing unlisten() on all 15 sync subscribers (post-resolve + pre-resolve)
-    for (const { subscribe } of syncSubscribers) {
+    for (const { subscribe, events = 1 } of syncSubscribers) {
       syncThrowCalls = 0;
       currentBehavior = async () => syncThrowUnlisten;
       const unsubPost = subscribe();
       await flushAsyncTurns();
       expect(() => unsubPost()).not.toThrow();
-      expect(syncThrowCalls).toBe(1);
+      expect(syncThrowCalls).toBe(events);
 
       syncThrowCalls = 0;
       const deferred = createDeferred<() => void>();
@@ -522,18 +527,18 @@ describe('nativeBridge unlisten() teardown safety with mocked @tauri-apps/api/ev
       expect(() => unsubPre()).not.toThrow();
       deferred.resolve(syncThrowUnlisten);
       await flushAsyncTurns();
-      expect(syncThrowCalls).toBe(1);
+      expect(syncThrowCalls).toBe(events);
     }
 
     // 4. Async rejecting unlisten() on all 15 sync subscribers (post-resolve + pre-resolve)
-    for (const { subscribe } of syncSubscribers) {
+    for (const { subscribe, events = 1 } of syncSubscribers) {
       asyncRejectCalls = 0;
       currentBehavior = async () => asyncRejectUnlisten as unknown as () => void;
       const unsubPost = subscribe();
       await flushAsyncTurns();
       expect(() => unsubPost()).not.toThrow();
       await flushAsyncTurns();
-      expect(asyncRejectCalls).toBe(1);
+      expect(asyncRejectCalls).toBe(events);
 
       asyncRejectCalls = 0;
       const deferred = createDeferred<() => void>();
@@ -542,7 +547,7 @@ describe('nativeBridge unlisten() teardown safety with mocked @tauri-apps/api/ev
       expect(() => unsubPre()).not.toThrow();
       deferred.resolve(asyncRejectUnlisten as unknown as () => void);
       await flushAsyncTurns();
-      expect(asyncRejectCalls).toBe(1);
+      expect(asyncRejectCalls).toBe(events);
     }
 
     expect(unhandledRejections).toEqual([]);

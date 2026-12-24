@@ -710,6 +710,37 @@ describe('A drawing file the board does not replace', () => {
     expect(strokesIn(COPY)).toEqual(mine);
   });
 
+  it.each([
+    ['another name', () => nameIt(COPY), COPY, 'svg'],
+    ['another format', () => click('drawing-format-excalidraw'), 'assets/Żółw.excalidraw.md', 'excalidraw'],
+  ])(
+    '%s chosen while the drawing is saved stays, on the board and in its draft',
+    async (_what, choose, path, format) => {
+      for (const isPutAside of [false, true]) {
+        disk = new Map([[FILE, scene(FILE, ['stary'])]]);
+        saves = [];
+        await openBoard({ path: FILE });
+        drawStroke();
+        let answerSave = () => {};
+        heldSave = new Promise((resolve) => (answerSave = resolve));
+        await click('drawing-save-btn');
+        await choose();
+        drawStroke();
+        const mine = elementIds();
+        if (isPutAside) closeByOverlay();
+        answerSave();
+        await settle();
+        if (isPutAside) await openBoard({ path: FILE });
+        expect(fileName()).toBe(path);
+        expect(screen.getByTestId(`drawing-format-${format}`)).toHaveAttribute('aria-selected', 'true');
+        await click('drawing-save-btn');
+        expect(saves).toEqual([FILE, path]);
+        expect(strokesIn(path)).toEqual(mine);
+        closeByOverlay();
+      }
+    },
+  );
+
   it('a draft brought back over a changed file does not replace it either', async () => {
     disk.set(FILE, scene(FILE, ['stary']));
     await openBoard({ path: FILE });

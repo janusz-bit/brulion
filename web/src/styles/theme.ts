@@ -110,11 +110,18 @@ export function applyBorderlessSheetPreference(enabled: boolean): void {
   document.documentElement.dataset.borderlessSheet = enabled ? 'true' : 'false';
 }
 
+const UI_ZOOM_RANGE = { min: 0.8, max: 1.4 };
+
+/** `zoom` in the range that the next start takes as well (`readUiZoom`). */
+export function clampUiZoom(zoom: number): number {
+  return Math.min(UI_ZOOM_RANGE.max, Math.max(UI_ZOOM_RANGE.min, zoom));
+}
+
 /** The stored "UI & editor zoom"; 1 when none, or none that can be used, is stored. */
 export function readUiZoom(): number {
   try {
     const zoom = Number.parseFloat(window.localStorage.getItem(UI_ZOOM_STORAGE_KEY) ?? '');
-    return zoom >= 0.8 && zoom <= 1.4 ? zoom : 1;
+    return zoom === clampUiZoom(zoom) ? zoom : 1;
   } catch {
     return 1;
   }

@@ -1341,20 +1341,23 @@ export function BlockOutliner({
           const res = await change({ type: 'updateBlock', blockId, text, baseText });
           if (res?.draftKeptAs) sayDraftKeptBeside();
           if (res) return asBlock(res, res.draftKeptAs ?? blockId);
-        } else if (holder) {
+          holder = null;
+        } else if (holder && !text) {
           const { blockId, reads } = holder;
           const now = shownRef.current.blocks.find((b) => b.id === blockId);
           // (Text another program put into it stays.)
           if (!now || now.text === reads) await change({ type: 'deleteBlock', blockId });
+          holder = null;
         }
-        holder = null;
         if (!text) return null;
         const { indent, isTask, afterBlockId } = row;
+        // One command: the note has the row's text throughout, also when the save fails.
+        const insteadOf = holder ? { blockId: holder.blockId, reads: holder.reads } : undefined;
         const res = await runEditorCommand(
           onPageId,
           afterBlockId
-            ? { type: 'insertBlockAfter', afterBlockId, text, indent, isTask }
-            : { type: 'appendBlock', text, indent, isTask },
+            ? { type: 'insertBlockAfter', afterBlockId, text, indent, isTask, insteadOf }
+            : { type: 'appendBlock', text, indent, isTask, insteadOf },
         );
         return asBlock(res, res?.focus?.blockId);
       };

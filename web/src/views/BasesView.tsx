@@ -981,11 +981,15 @@ export function BaseBlockRenderer({
 
   /**
    * Writes the cells as one step: one entry on the undo stack however many cells it holds. Answers
-   * whether every cell was written; one that was not is said in a toast.
+   * whether every cell was written; one that was not is said in a toast, unless `isQuiet`.
    */
   const commitCellEdits = async (
     edits: CellEdit[],
-    opts: { announce?: 'baseGridPasted' | 'baseGridCleared'; refocus?: boolean } = {},
+    opts: {
+      announce?: 'baseGridPasted' | 'baseGridCleared';
+      refocus?: boolean;
+      isQuiet?: boolean;
+    } = {},
   ): Promise<boolean> => {
     let refused = edits.length;
     if (refused === 0) return true;
@@ -997,7 +1001,7 @@ export function BaseBlockRenderer({
         if (undoStackRef.current.length > GRID_UNDO_LIMIT) undoStackRef.current.shift();
         redoStackRef.current = [];
       }
-      reportRefusedCells(edits.length - done.length, edits.length);
+      if (!opts.isQuiet) reportRefusedCells(refused, edits.length);
       if (opts.announce && done.length > 0) {
         const message = t(opts.announce, { count: done.length });
         setGridLiveMsg(message);
@@ -1022,16 +1026,25 @@ export function BaseBlockRenderer({
   type CellBase = Omit<CellEdit, 'after'>;
   // Whether something was typed since the last `handOver`.
   const isTypedSinceRef = useRef(false);
-  const saveTypedCell = async ({ text, base }: Typed<CellBase>, refocus = false) =>
-    text === base.before || commitCellEdits([{ ...base, after: text }], { refocus });
+  const saveTypedCell = async (
+    { text, base }: Typed<CellBase>,
+    opts: { refocus?: boolean; isQuiet?: boolean } = {},
+  ) =>
+    text === base.before ||
+    commitCellEdits([{ ...base, after: text }], { refocus: false, ...opts });
   const {
     typed: typedCell,
     type: typeCell,
+    leave: leaveTypedCell,
     take: takeTypedCell,
-  } = useTypedField<CellBase>({
+  } = useTypedField<CellBase, { refocus: boolean }>({
     pageId: editingCell?.rowPath,
     shown: editingCell && cellFieldOf(editingCell),
-    handOver: async (typed) => {
+    handOver: async (typed, closed) => {
+      if (closed) {
+        await saveTypedCell(typed, closed);
+        return;
+      }
       const { text, base, field } = typed;
       isTypedSinceRef.current = false;
       const openHere = () => {
@@ -1055,7 +1068,7 @@ export function BaseBlockRenderer({
       setHeld(block);
       return {
         base: { ...typed.base, before: typed.text },
-        saving: saveTypedCell(typed).then((isSaved) => {
+        saving: saveTypedCell(typed, { isQuiet: true }).then((isSaved) => {
           if (!isSaved) throw new Error('the cell of a base was refused');
         }),
       };
@@ -1123,11 +1136,12 @@ export function BaseBlockRenderer({
    * back, unless the editor lost it to something outside the grid (`refocus: false`). */
   const finishCellEdit = (commit: boolean, opts: { refocus?: boolean; moveTo?: GridPos } = {}) => {
     if (!editingRef.current) return;
-    const typed = takeTypedCell();
+    const refocus = opts.refocus !== false;
+    if (commit) void leaveTypedCell({ refocus });
+    else takeTypedCell();
     setEditingCell(null);
     if (opts.moveTo) placeGridCursor(opts.moveTo);
-    else if (opts.refocus !== false) focusCursorRef.current = true;
-    if (commit && typed) void saveTypedCell(typed, opts.refocus !== false);
+    else if (refocus) focusCursorRef.current = true;
   };
 
   const toggleGridCheckbox = (pos: GridPos) => {

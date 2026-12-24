@@ -380,6 +380,8 @@ export function IntroView() {
   useEffect(() => {
     if (!introOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
+      // (This hears a key typed into the lock screen before that one keeps it.)
+      if (useAppStore.getState().lockStatus.locked) return;
       if (event.altKey && event.key === 'ArrowLeft') {
         event.preventDefault();
         goBack();
