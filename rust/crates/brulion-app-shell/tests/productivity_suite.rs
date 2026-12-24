@@ -2296,11 +2296,7 @@ fn habit_tagged_and_linked_names_match_journal_checks() {
         .iter()
         .find(|h| h.name == "Medytacja")
         .unwrap();
-    let yoga = summary
-        .habits
-        .iter()
-        .find(|h| h.name == "Joga")
-        .unwrap();
+    let yoga = summary.habits.iter().find(|h| h.name == "Joga").unwrap();
 
     // Ticking a tagged/linked habit must write to the journal AND immediately read back as done
     // (both in the toggle response and on a subsequent habits.summary, plus for a stored-only habit).

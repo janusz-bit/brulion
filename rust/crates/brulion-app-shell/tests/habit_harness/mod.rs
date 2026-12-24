@@ -114,7 +114,12 @@ pub fn delete(shell: &mut AppShell, id: &str) {
 }
 
 /// Adds a habit in the form, due on `weekdays` or, without any, every day.
-pub fn add(shell: &mut AppShell, name: &str, weekdays: &[u8], write_to_markdown: bool) -> HabitEntry {
+pub fn add(
+    shell: &mut AppShell,
+    name: &str,
+    weekdays: &[u8],
+    write_to_markdown: bool,
+) -> HabitEntry {
     let kind = if weekdays.is_empty() {
         "daily"
     } else {
@@ -238,4 +243,3 @@ pub fn streak_unit_str(unit: Option<HabitStreakUnit>) -> &'static str {
         None => "",
     }
 }
-

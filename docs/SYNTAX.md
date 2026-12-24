@@ -1357,17 +1357,25 @@ note, and a tick in the journal itself counts.
 **Definition** — a block (list item or paragraph) with the property `habit::` (or `nawyk::`); its
 text is the habit's name. Of several in one block the last counts, `habit::` before `nawyk::`. A page
 whose page properties (YAML frontmatter or leading `key:: value` lines) have `habit` is a habit named
-by its title. Anywhere in the notebook; Brulion's "Add habit" appends `- Name` and
+by its title. A page's own definition is read as §4 reads page properties (the YAML and the
+leading lines together): `habit`, else `nawyk`, is the schedule, `start`, else `od`, the start, and
+the name is the page's title (its file name, not `title:`). A `habit:` with nothing behind it in
+YAML is no property; `habit: ""` is one. Of one page its own definition goes before those of its
+blocks. Anywhere in the notebook; Brulion's "Add habit" appends `- Name` and
 `  habit:: schedule` (`codziennie` / `every day` when none was given) to the page holding the first
 habit a block defines, else to `Nawyki.md` (`Habits.md` in English), made where new pages go — or to
 `Lista nawyków.md` (`Habit list.md`) when that name is the habits' own code as an extension page
 ("Edit the code", §13). When a deleted habit is added again and its definition
 still stands in a note, the Habits view changes that one instead of adding a second: the value of
 `habit::` / `nawyk::` becomes the schedule chosen, and the block's own `start::` / `od::` line goes
-(a block id at its end moves to the block's last line). Every other byte stays. Text that only looks
-like a definition is never changed: a cell of a table, a sentence with `habit::` in it, code, a
-formula, `habit::` right below a heading, or a line that has a comment or stands in one. The view
-shows such text as a habit where nothing else defines the name; a real definition goes before it.
+(a block id at its end moves to the block's last line). Every other byte stays. Of a YAML
+frontmatter only the value changes, where it stands on the line of its key, plain or in quotes
+(which stay): a list, a value over several lines, a key written twice, a line with a comment, or a
+`start:` that would have to go leave the page as it is. Text that only looks like a definition is
+never changed: a cell of a table, a sentence with `habit::` in it, code, a formula, `habit::` right
+below a heading, or a line that has a comment or stands in one. The view shows such text as a habit
+where nothing else defines the name, except for `habit::` between backticks, which is no habit; a
+real definition goes before it.
 
 ```markdown
 - Medytacja
@@ -1382,7 +1390,9 @@ shows such text as a habit where nothing else defines the name; a real definitio
 * **Name**: the block's first line with tags dropped and `[[links]]` as their labels (alias, else
   the target's last part); compared case-insensitively (NFC, case folded, spaces collapsed — not
   diacritic-insensitive). A name defined twice: the first definition (by path, then document
-  order) counts, the other is shown as a problem. A block without a name defines nothing.
+  order) counts, the other is shown as a problem. A block without a name defines nothing. The
+  Habits view shows a block's name the same way, unless only the tags tell a habit apart from
+  another one (see below); such a habit, and the file and the checks, keep the whole name.
 * **Schedule** (the property's value; Polish, English or German, diacritics optional; the recurrence parser
   of §7 where it fits):
 
@@ -1407,9 +1417,20 @@ shows such text as a habit where nothing else defines the name; a real definitio
   A habit renamed in the view goes on following its definition under the old name. The choice is
   kept in `.brulion/habits.json`, also when a synced device with Brulion 0.53.0
   writes that file. 0.53.0 did not say there where a schedule came from, so one that is not what
-  it read in the note counts as chosen. The file is written at a tick or a change in the Habits
-  view, not by looking at it: a note edited between two of them is compared with what the last one
-  left.
+  it read in the note counts as chosen. The schedule the definition writes, chosen again in the
+  form, is no other one. The file is written at a tick or a change in the Habits view, not by
+  looking at it: a note edited between two of them is compared with what the last one left. So one
+  order cannot be told from a choice that still holds: the note edited to say what was chosen in the
+  form and then edited again, with no tick or change in the view between — the chosen schedule goes
+  on counting until the note says it again or the note's own is chosen there.
+* Brulion 0.54.0 and older did not show a habit of a YAML frontmatter. A habit that the view had
+  under that name by then keeps its schedule, start and days, and there is no second one beside it,
+  also where its name has a tag or a link. Where it says something else than the
+  page and another note defines the name too (the one "Add habit" wrote, say), it goes on following
+  that definition, until the two say the same at a tick or a change, the page's schedule is chosen
+  in the form, or the other definition is removed; `brulion-cli habit list` takes the first by path
+  meanwhile. Without another definition its schedule counts as chosen in the form, and it takes the
+  page's `start:`.
 * Deleting a habit in the view leaves its definition in the note and hides it there. Added again, the
   habit follows the note from the moment its definition was brought in line with what was chosen;
   where that is not done (the note could not be written, had just been changed or is not UTF-8, the

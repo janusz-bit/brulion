@@ -16,7 +16,7 @@ use std::path::Path;
 use brulion_app_shell::{AppShell, HabitScheduleKind, UiLanguage};
 use brulion_extensions::VariantExt;
 use brulion_text::fnv1a64_hex;
-use brulion_vault::{MemFs, VaultFs};
+use brulion_vault::MemFs;
 use habit_harness::*;
 use jiff::civil::{Date, date};
 use serde_json::{Value, json};
@@ -40,13 +40,6 @@ fn agrees(label: &str, shell: &mut AppShell, files: &[(&str, &str)], lang: &str)
     plugin_names.sort();
     assert_eq!(names, plugin_names, "{label}: names");
 
-    let window: BTreeSet<String> = plugin_habits
-        .first()
-        .map(|h| h.get("days").to_list())
-        .unwrap_or_default()
-        .iter()
-        .map(|day| day.get("date").to_qstring())
-        .collect();
     for ours in &view.habits {
         let name = &ours.name;
         let theirs = plugin_habits
@@ -55,6 +48,12 @@ fn agrees(label: &str, shell: &mut AppShell, files: &[(&str, &str)], lang: &str)
                 h.get("problem").to_qstring() != "duplicate" && h.get("name").to_qstring() == *name
             })
             .unwrap_or_else(|| panic!("{label}: no {name:?}"));
+        // The plugin lists the last 30 days.
+        let days = theirs.get("days").to_list();
+        let window: BTreeSet<String> = days
+            .iter()
+            .map(|day| day.get("date").to_qstring())
+            .collect();
         let is_understood = ours.schedule_kind != HabitScheduleKind::Invalid;
         assert_eq!(
             is_understood,
@@ -62,7 +61,6 @@ fn agrees(label: &str, shell: &mut AppShell, files: &[(&str, &str)], lang: &str)
             "{label}: {name}: whether the schedule is understood"
         );
         let in_state = |state: &str| -> BTreeSet<String> {
-            let days = theirs.get("days").to_list();
             let days = days.iter().filter(|d| d.get("state").to_qstring() == state);
             days.map(|d| d.get("date").to_qstring()).collect()
         };
@@ -88,10 +86,7 @@ fn agrees(label: &str, shell: &mut AppShell, files: &[(&str, &str)], lang: &str)
             theirs.get("streak").get("current").to_i64(),
             "{label}: {name}: streak"
         );
-        let (expected, met) = (
-            theirs.get("expected").to_i64(),
-            theirs.get("met").to_i64(),
-        );
+        let (expected, met) = (theirs.get("expected").to_i64(), theirs.get("met").to_i64());
         let rate = (expected > 0).then(|| (met as f64 / expected as f64 * 100.0).round() as u32);
         assert_eq!(ours.completion_rate, rate, "{label}: {name}: rate");
         if matches!(
@@ -100,8 +95,14 @@ fn agrees(label: &str, shell: &mut AppShell, files: &[(&str, &str)], lang: &str)
         ) {
             let due = ours.scheduled_dates.as_deref().and_then(<[_]>::first);
             let start = theirs.get("start").to_qstring();
-            let start = start.as_str().max(window.first().map_or("", String::as_str));
-            assert_eq!(due.map(String::as_str), Some(start), "{label}: {name}: start");
+            let start = start
+                .as_str()
+                .max(window.first().map_or("", String::as_str));
+            assert_eq!(
+                due.map(String::as_str),
+                Some(start),
+                "{label}: {name}: start"
+            );
         }
     }
 }
@@ -187,17 +188,26 @@ fn a_page_is_a_habit_by_its_properties_in_every_form() {
         },
         Page {
             label: "start as a date",
-            files: &[("Bieg.md", "---\nhabit: codziennie\nstart: 2026-12-10\n---\n")],
+            files: &[(
+                "Bieg.md",
+                "---\nhabit: codziennie\nstart: 2026-12-10\n---\n",
+            )],
             habits: &["Bieg: daily, from 2026-12-10"],
         },
         Page {
             label: "start as a link",
-            files: &[("Bieg.md", "---\nhabit: codziennie\nstart: [[2026-12-11]]\n---\n")],
+            files: &[(
+                "Bieg.md",
+                "---\nhabit: codziennie\nstart: [[2026-12-11]]\n---\n",
+            )],
             habits: &["Bieg: daily, from 2026-12-11"],
         },
         Page {
             label: "od as a quoted link",
-            files: &[("Bieg.md", "---\nnawyk: codziennie\nod: \"[[2026-12-12]]\"\n---\n")],
+            files: &[(
+                "Bieg.md",
+                "---\nnawyk: codziennie\nod: \"[[2026-12-12]]\"\n---\n",
+            )],
             habits: &["Bieg: daily, from 2026-12-12"],
         },
         Page {
@@ -258,6 +268,14 @@ fn a_page_is_a_habit_by_its_properties_in_every_form() {
         Page {
             label: "in a folder with a # in its name",
             files: &[("C# i inne/Bieg.md", "---\nhabit: pn\n---\n")],
+            habits: &["Bieg: on [1]"],
+        },
+        Page {
+            label: "a page in a folder with a # beside another of its title",
+            files: &[
+                ("C# i inne/Bieg.md", "---\nhabit: pn\n---\n"),
+                ("Z/Bieg.md", "Notatka.\n"),
+            ],
             habits: &["Bieg: on [1]"],
         },
         Page {
@@ -453,7 +471,11 @@ fn made_in_the_view(write: bool, page: &str) -> (AppShell, MemFs, String) {
 fn a_habit_made_in_the_view_beside_a_page_keeps_what_it_has() {
     for write in [true, false] {
         let (mut shell, fs, before) = made_in_the_view(write, "---\nhabit: codziennie\n---\n");
-        assert_eq!(shown(&mut shell), [before.clone()], "write {write}");
+        assert_eq!(
+            shown(&mut shell),
+            std::slice::from_ref(&before),
+            "write {write}"
+        );
         log(&mut shell, "Bieg", "2026-12-22", "done");
         let ticked = shown_of(&mut shell, "Bieg");
         assert_eq!(brief(&ticked), brief(&before), "write {write}");
@@ -501,6 +523,27 @@ fn the_block_a_habit_was_made_with_is_followed_until_it_says_what_the_page_says(
 }
 
 #[test]
+fn a_schedule_the_file_holds_as_daily_is_not_the_every_day_of_a_page() {
+    for (value, schedule) in [
+        ("co drugi wtorek", "Invalid 0"),
+        ("co 2 dni", "every Some(2) days"),
+    ] {
+        let (mut shell, fs) = notebook(&[("Nawyki.md", &format!("- Bieg\n  habit:: {value}\n"))]);
+        // A tick of another day saves the habit, in the form the file has for it.
+        add(&mut shell, "Czytanie", &[], false);
+        log(&mut shell, "Czytanie", "2026-12-21", "done");
+        put(&fs, "A.md", "Treść\n");
+        put(&fs, "Bieg.md", "---\nhabit: codziennie\n---\n");
+        reopen(&mut shell);
+        let shown = brief(&shown_of(&mut shell, "Bieg"));
+        assert!(
+            shown.starts_with(&format!("Bieg: {schedule}")),
+            "{value}: {shown}"
+        );
+    }
+}
+
+#[test]
 fn a_habit_that_says_what_its_page_says_follows_the_page() {
     let (mut shell, fs) = notebook(&[]);
     add(&mut shell, "Bieg", &[], true);
@@ -510,10 +553,7 @@ fn a_habit_that_says_what_its_page_says_follows_the_page() {
     log(&mut shell, "Bieg", "2026-12-22", "done");
     put(&fs, "Bieg.md", "---\nhabit: wt\n---\n");
     reopen(&mut shell);
-    assert_eq!(
-        brief(&shown_of(&mut shell, "Bieg")),
-        "Bieg: on [2]"
-    );
+    assert_eq!(brief(&shown_of(&mut shell, "Bieg")), "Bieg: on [2]");
     assert_eq!(shown(&mut shell).len(), 1);
 }
 
@@ -524,11 +564,27 @@ fn a_habit_of_a_page_follows_the_page_when_a_block_of_its_name_comes_later() {
     put(&fs, "Nawyki.md", "- Bieg\n  habit:: sob\n");
     put(&fs, "Bieg.md", "---\nhabit: wt\n---\n");
     reopen(&mut shell);
-    assert_eq!(
-        brief(&shown_of(&mut shell, "Bieg")),
-        "Bieg: on [2]"
-    );
+    assert_eq!(brief(&shown_of(&mut shell, "Bieg")), "Bieg: on [2]");
     assert_eq!(shown(&mut shell).len(), 1);
+}
+
+#[test]
+fn a_habit_the_view_had_under_a_name_with_a_tag_gets_no_second_one_from_the_page() {
+    // Made in the view with and without its definition; the block's one was ticked, which saved it.
+    for write in [true, false] {
+        let (mut shell, fs) = notebook(&[]);
+        add(&mut shell, "Bieg #sport", &[2], write);
+        log(
+            &mut shell,
+            if write { "Bieg" } else { "Bieg #sport" },
+            "2026-12-15",
+            "done",
+        );
+        let before = shown(&mut shell);
+        put(&fs, "Bieg.md", "---\nhabit: codziennie\n---\n");
+        reopen(&mut shell);
+        assert_eq!(shown(&mut shell), before, "write {write}");
+    }
 }
 
 /// One thing that happens to a notebook with the habit "Bieg".
@@ -599,9 +655,15 @@ fn an_edit_of_the_definition_is_followed_in_every_order_of_events() {
         (&[Note("wt"), Note("śr")], "on [3]"),
         (&[Tick, Note("wt"), Note("śr")], "on [3]"),
         (&[Tick, Note("wt"), Start, Note("śr")], "on [3]"),
-        (&[Note("wt"), Tick, Note("śr"), Start, Note("czw")], "on [4]"),
+        (
+            &[Note("wt"), Tick, Note("śr"), Start, Note("czw")],
+            "on [4]",
+        ),
         (&[Tick, Note("co 2 dni"), Note("pt")], "on [5]"),
-        (&[Note("co 2 dni"), Tick, Note("codziennie"), Note("pt")], "on [5]"),
+        (
+            &[Note("co 2 dni"), Tick, Note("codziennie"), Note("pt")],
+            "on [5]",
+        ),
         (&[Rename, Note("wt")], "on [2]"),
         (&[Tick, Rename, Note("wt"), Note("śr")], "on [3]"),
         // Another one chosen in the form counts.
@@ -609,7 +671,10 @@ fn an_edit_of_the_definition_is_followed_in_every_order_of_events() {
         (&[Tick, Form(&[6]), Note("wt"), Note("śr")], "on [6]"),
         // The definition's own chosen again in the form is no other one.
         (&[Form(&[6]), Form(&[1]), Note("wt")], "on [2]"),
-        (&[Form(&[]), Form(&[1]), Start, Note("wt"), Note("śr")], "on [3]"),
+        (
+            &[Form(&[]), Form(&[1]), Start, Note("wt"), Note("śr")],
+            "on [3]",
+        ),
         (&[Note("wt"), Form(&[6]), Form(&[2]), Note("śr")], "on [3]"),
         // Once both are the same and a change in the view has seen it, the note leads again.
         (&[Form(&[6]), Note("sob"), Tick, Note("wt")], "on [2]"),
