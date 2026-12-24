@@ -42,7 +42,7 @@ next round runs on the new `origin/main` until one finds 0 bugs.
 * Round 2 (`269057add`, 2026-12-22): the items below, each reproduced twice in the running app and
   its cause read in the code unless it says otherwise. Line numbers are those of `269057add`.
   Merged so far: #1011–#1014, #1020–#1030, #1032, #1033, #1038–#1041, #1043–#1050, #1052, #1053,
-  #1055–#1060 (0.54.0).
+  #1055–#1060 (0.54.0), #1062, #1063.
   Found while they were fixed and reviewed: a note rewritten by another program is overwritten with its old text (P0, #1016), an
   app with a PIN that cannot be opened after a restart (P0, from v0.47.0 on, #1031), and the items
   marked "found in review", whose cause is read in the code at `72f12dc6d`.
@@ -61,20 +61,62 @@ next round runs on the new `origin/main` until one finds 0 bugs.
     keyboard does not cover the form (#1055, `fieldFocusWanted` in `useViewport.ts`): keep it so?
   * Home on Android saves a half-typed title too, which renames the file (#1057): keep it so?
 
-- [ ] **P2: habits — a habit deleted and added again no longer follows its note, and an open check does not start a habit**
-  - **Scope:** the habits part of `rust/crates/brulion-app-shell/src/study.rs` (`create_habit`, `delete_habit`, `load_merged_habits`, `discover_markdown_habits`, `habit_effective_start`), `tests/productivity_suite.rs` beside it, `docs/SYNTAX.md` "Habits". After #1049, which made a stored habit read the journal's checks: both points were tried in #1027 and taken back, because without those checks they gave wrong rates.
-  - **Problem:** found in review of #1027, read in the code. (1) `delete_habit` leaves a tombstone for the id and the name that nothing removes, and `load_merged_habits` skips such a definition before it copies the schedule and `start::` from the note. So a habit deleted and added again in the form ignores every later edit of its `habit::` and `start::` lines, although `docs/SYNTAX.md` calls the note the source of truth; the same happens when one of two habits of the same name, which the form allows, is deleted. Removing the tombstone alone is no fix: `create_habit` appends a second definition while the first one counts, so the old schedule and the old start would come back against an empty history (`brulion-cli habit list` follows that old definition already). (2) `docs/SYNTAX.md` starts a habit without `start::` on its first recorded day, "a check of any state"; `apply_journal_checks` drops every check that is neither done nor cancelled, and `habit_effective_start` looks at done and skipped days only. With a journal template that lists `- [ ] Medytacja #nawyk`, the days missed before the first tick are not counted: two open days, then two done, are 100% in the view and 50% in the plugin, and `co 2 dni` is due on other days than in `brulion-cli habit list`.
-  - **Acceptance criteria:** a habit added again has the schedule chosen in the form and one definition in the notes, and from then on follows its `habit::` and `start::` lines, also after a restart; deleting one of two habits of one name leaves the other with its note; a deleted habit whose definition stands unchanged stays hidden. Without `start::` a habit starts on its first day with a check of any state (`[ ]`, `[/]`, `TODO`, a number below the target), stored already or not, and clearing its earliest tick does not move the start. The view and `brulion-cli habit list` give the same start, due days, streak and rate for the same notes.
-  - **Test plan:** Rust: delete, create again with other weekdays, one definition with the bytes around it unchanged (CRLF too), then edits of `habit::`, `start::` and a schedule that is not understood, the notebook opened again after each; two habits of one name, either one deleted; daily and `co 2 dni` habits with open, `TODO`, skipped and done days, never stored and already stored; one table of notebooks answered by `habits.summary` and by the `nawyki` plugin, compared. `tests/desktop`: delete and add a habit in the view, edit its line in the file, look at the view.
+- [ ] **P1: canvas — a change of a board is lost without a word, and a save deletes what another device added**
+  - **Scope:** `web/src/views/CanvasView.tsx`, `loadCanvas` and `saveCanvas` in `web/src/store/appStore.ts`, `canvas.read` and `canvas.save` (`read_canvas_document`, `save_canvas_document`) in `rust/crates/brulion-app-shell/src/workspace_tools.rs`, `protocol.rs`, `shell.rs` and the generated RPC types, `docs/guide/{en,pl,de}/` on boards. After #1063.
+  - **Problem:** (1) Shown in the running desktop app (0.54.0): add a card, open the journal, open the board again: the card is gone, the file was never touched, nothing was asked. Quitting, another board and another notebook lose it the same way. The board lives in the `history` state of the view (`CanvasView.tsx:446`) until "Save" is pressed. The guide promises the opposite: "the board is saved by itself a moment after each change; when another device or Obsidian changes it while it is open, both versions are merged card by card". (2) Read in the code: `canvas.save` says nothing of the version it was read from, and `save_canvas_document` keeps only the cards it is given, so a board that was open while a sync or Obsidian added a card deletes that card with the next save. Nothing reads an open board again after `vault.changed`. (3) A file that does not parse at the moment of the save (half synced, conflict marks) counts as an empty one (`read_canvas(&raw).ok()`) and is replaced.
+  - **Acceptance criteria:** what the guide promises: a change is in the file a moment later, and at once when another view, board, notebook, the lock or a quit comes; a save that is refused is said and keeps the board, and leaving asks (`unsavedDrafts` of #1063). A board changed outside is merged card by card with what is open (`brulion_canvas::merge`, base = what was read), while a card is being typed too, and undo still works; a file that cannot be parsed is not overwritten and the board says why. Untouched parts of the file stay byte for byte. The desktop app, the phone and the browser edition alike.
+  - **Test plan:** Rust: a save with an old base (a card added, moved, deleted, edited on each side), a file cut in half, CRLF and unknown fields. Vitest: a change and each way of leaving, a refused save, an outside change while a card is typed (Polish text), undo after a merge. `tests/desktop`: a card added, the journal, back; a quit and a start; a card added to the file by another program while the board is open.
 
-- [ ] **P1: drawings — a stroke that is not saved is lost without a question when the desktop app quits**
-  - **Scope:** `mayLeaveWindow` and `mayQuit` in `web/src/store/appStore.ts`, `web/src/shell/sessionDrafts.ts`, `web/src/shell/DrawingBoardModal.tsx`. After #1057. Older than it.
-  - **Problem:** found in the last check of #1057 and shown in the running desktop app: draw on the board, do not save, quit from the tray or the menu. The app ends at once and the stroke is gone. The question before a quit looks at the texts of the Source editor, at the messages that hold a text and at `unsavedTexts()` only; the board asks when it is closed, but keeps its draft in memory alone, so a restart has nothing to bring back. The other drafts of `sessionDrafts.ts` (comments, notes of a PDF) go the same way.
-  - **Acceptance criteria:** a quit, the last window's close and a change of the notebook ask while the board has an unsaved change, or the draft is there after the restart; "Stay" leaves the board as it was; an app that waits in the tray asks nothing twice; nothing of a drawing of an encrypted note or of a locked app is written in plain text.
-  - **Test plan:** Vitest: the question with an unsaved stroke, with a saved one and with none; `tests/desktop`: a stroke, a quit, "Stay", the stroke is there; a quit again, "Discard", the app ends; the same with a comment being written.
+- [ ] **P1: agents — a prompt being written is lost when another view is opened**
+  - **Scope:** `draft` in `web/src/views/AgentsView.tsx`, `draft`, `prompt` and `commandDraft` in `web/src/views/RemoteThreadCanvas.tsx`, `web/src/shell/sessionDrafts.ts`; the field for a new task in `web/src/views/TasksView.tsx` (`newTaskText`). After #1063.
+  - **Problem:** shown in the running desktop app (0.54.0): write a prompt in Agents without sending it, open a note, come back: the field is empty. The same happens to the field for a new task. The text is state of the view (`AgentsView.tsx:602`), and there is one for all threads: what was written in one thread stands in the field of the next one.
+  - **Acceptance criteria:** each thread, and the start of a new one, keeps its own unsent text over a change of the view, of the thread and of the notebook until it is sent or cleared, and a prompt is never in the field of another thread; a quit does not lose it without a word (kept over the restart on this device, or asked about as #1063 does); a locked app shows and writes none of it; the new task's text stays, too.
+  - **Test plan:** Vitest: two threads with texts of their own, a new thread, the view left and opened again, a send that is refused, the lock; `tests/desktop`: a Polish prompt, a note, back; a quit.
+
+- [ ] **P1: bases — "New base" with the name of one that exists replaces it without a word, and an open base does not see a change from outside**
+  - **Scope:** `web/src/views/BasesView.tsx` (`handleCreateBase`, `handleSaveYaml`, `loadListAndEval`), `bases.save` (`save_base_or_row_edit` in `rust/crates/brulion-app-shell/src/obsidian_features.rs`, `BasesSaveParams` in `protocol.rs`) and the generated RPC types, the bases inside a note (`web/src/shell/{InlineRichBlock,RichPageBlocks}.tsx`). After the items on blocks, which change `BasesView.tsx`, too.
+  - **Problem:** both shown in the running desktop app on 2026-12-24. (1) With `Książki.base` in the notebook press "New base", type "Książki", Enter: the file has the three default views now, its filters and columns are gone, nothing was asked or said. `bases.save` writes what it is given whatever stands there (`vault.write_text`); so does "Save" of the YAML panel over a base that a sync has changed since it was opened (read in the code). (2) A base is open and another program adds a note that belongs to it: the table does not show it for 30 s and longer; opened again it does. `BasesView` reads the base when it opens and after its own actions only. (3) Read in the code (#1066): `bases.saveCells` takes the new value of a cell alone (`BaseCellEditDto`, `save_base_cells`), so a value that a sync brought while the cell was open is written over; a property and a table's cell are guarded since #1057.
+  - **Acceptance criteria:** a new base never replaces a file: a name that is taken is said, and the text stays in the field. A YAML saved over a file that changed meanwhile is refused with the reason and stays in the panel; nothing of either version is lost. An open base follows a change of the notebook as the other views do, without a jump of the scroll, and a cell that is being edited keeps what is typed. A cell whose value is another one than when the typing began is not written over: what was typed is said, with "Copy"; undo and redo of the grid follow the same rule.
+  - **Test plan:** Rust: `bases.save` for a new base over an existing one (another case of the letters, another spelling with diacritics, without `.base`), with an old version, for a file that is gone. Vitest: both refusals, a `vault.changed` while a cell is edited (Polish text). `tests/desktop`: both cases above, the file read from the disk.
+
+- [ ] **P1: encrypted notes — a week or a month whose page is encrypted gets a second, plain page**
+  - **Scope:** `periodic_file_for`, `existing_periodic_note` and `ensure_periodic_note` in `rust/crates/brulion-notebook/src/periodicnotes.rs`, their callers (`lifecycle.rs`: `build_periodic_list`, `periodic.open`, `periodic.append`; `unwritten.rs`; `brulion-cli/src/commands/journal.rs`). After #1064, which did it for the days (`day_note`).
+  - **Problem:** reproduced by two models in throwaway tests over `MemFs` (#1064): with `journals/2026-W52.mdenc` in place `periodic.open` answers `journals/2026-W52.md`, and the first change writes it in plain text beside the encrypted one.
+  - **Acceptance criteria:** as for a day: the encrypted note is the note of the week or the month; it takes what is added while it is unlocked, the answer names the lock while it is not, no plain file appears, other spellings of the name included.
+  - **Test plan:** Rust over `MemFs`: `periodic.open`, `page.read`, `page.write`, `editor.command`, `week append` and `month append` with an encrypted note, locked and unlocked; `tests/desktop`: the week opened from the calendar, the folder read from the disk.
+
+- [ ] **P1: encrypted notes — a new page with the name of an encrypted one is made beside it in plain text**
+  - **Scope:** `planned_page` and `create_page` in `rust/crates/brulion-notebook/src/pages.rs` and their callers: `page.create` and `page.followLink` (`shell.rs`), `create_page_from_template` (`lifecycle.rs`), `notebookhost.rs` (`brulion.write`, `append_to_page`), `plan.rs` of the automations (`brulion://new`), `brulion-cli` (`page create`, `template apply`, `clip save`, `extensions.rs`). After #1064.
+  - **Problem:** reproduced by two models over `MemFs` and with `brulion-cli` (#1064): with `Dom.mdenc` in place, following `[[Dom]]` makes an empty `Dom.md`, and later links lead there; `page.create` with the title `2026-12-24` in the journal's folder makes the day's plain page. What is written there next stands in plain text.
+  - **Acceptance criteria:** the encrypted page is the page of that name: links open it, creating it answers that it exists, nothing plain is written beside it.
+  - **Test plan:** Rust over `MemFs`: each caller with an encrypted page of the name, in another case of the letters, in NFD and with the older ending `.encrypted`; `tests/desktop`: a link to an encrypted page clicked, the folder read from the disk.
+
+- [ ] **P1: scanner — the lower half of a photo lies outside its frame, and its lower corners cannot be dragged**
+  - **Scope:** `.scan-stage__frame` and `.scan-stage__photo` in `web/src/styles/views/ScanView.css`, `web/src/views/m10a/scan/ScanView.tsx`.
+  - **Problem:** measured in Chromium with the frontend of `main`: a photo of 3000×4000 in a window of 1200×800 is drawn 836×1115 px in a frame of 836×444 that cuts it off; the two lower corner handles are 600 px below its edge. The same in 1920×1080, with a photo lying on its side, and on a phone of 360×800. `max-height: 100%` counts from `.scan-stage__frame`, which has no height of its own. The guide says "Drag a corner where it is wrong". On a phone held sideways (844×390) the work surface keeps its 240 px and lies over the strip of pages and the tools.
+  - **Acceptance criteria:** the whole photo is in the frame at every window size, upright and lying, also after a turn by 90°; all four handles are inside it and can be dragged; the corners that are sent stay the same shares of the photo.
+  - **Test plan:** `tests/web` (Playwright, Chromium): a picture of each shape imported at 1200×800, 1024×656, 412×915, 360×800 and 844×390, the four handles inside the frame, one dragged; before and after pictures at both widths.
+
+- [ ] **P1: agents — a message being written in the chat side pane is lost when the pane is closed**
+  - **Scope:** `draft` in `web/src/shell/ChatSidePane.tsx`, `renderLazyModal` for it in `web/src/shell/AppShell.tsx`. After #1065, which has the place for such texts (`useTypedDrafts.ts`).
+  - **Problem:** read in the code by two models (#1065): the pane is there only while it is open and its text is its own state, so closing it drops what was typed without a question; one field serves all the threads of the pane.
+  - **Acceptance criteria:** each thread's unsent text stays over closing and opening the pane, is the same text as in Agents, and a quit names it once.
+  - **Test plan:** Vitest: type, close, open; two threads; the question before a quit. `tests/desktop`: a Polish message, Esc, opened again.
+
+- [ ] **P1: agents — the dialog that hands a task to another agent throws the typed task away without asking**
+  - **Scope:** `handleClose` in `web/src/views/AcpDelegateModal.tsx`, `/delegate` in `web/src/views/AgentsView.tsx`. After #1065.
+  - **Problem:** read in the code by two models (#1065): Esc, Android's Back, "Close" and "Cancel" drop the typed task at once; `/delegate …` has emptied the composer by then, so a long task written there is gone with the dialog.
+  - **Acceptance criteria:** the dialog asks before it lets go of a typed task (`useDiscardConfirm`), or the task goes back to its composer; an empty one closes at once.
+  - **Test plan:** Vitest: Escape and Back with a typed task, with an empty one, and after `/delegate`; `tests/desktop`: `/delegate` with a Polish task, Esc.
+
+- [ ] **P1: drawings — on the drawing board a stroke lands elsewhere than the pointer, and is saved squashed**
+  - **Scope:** `toCanvasPoint`, the pan in `handlePointerMove`, `startScaleHandle` and `startRotateHandle` in `web/src/shell/DrawingBoardModal.tsx`; `toLocalPoint` in `web/src/views/DrawingBoard.tsx` once it is zoomed or panned. After #1068.
+  - **Problem:** found in the running app while #1068 was made; older than it. The pointer is counted as if the drawing were stretched over the whole canvas, but its `viewBox` is fitted into it and centred. Measured twice: what is drawn goes into the file with 85 % of its height at 1200×800, 82 % at 1028×749 and 43 % at 412×915, and lies up to 25 and 89 px off the pointer, and the handles of a selection cannot be taken where they are drawn.
+  - **Acceptance criteria:** at every window size, zoom and pan a stroke, a drag of a selection and of its handles stay under the pointer, and what is saved has the proportions of what was drawn; the paper and the backdrop cover the canvas as before. Drawings that are there already do not change.
+  - **Test plan:** Vitest on the mapping with a canvas taller and one wider than the drawing (`getScreenCTM` given); `tests/desktop`: strokes at 412×915 and 1024×656, their points in the file against the pointer's, a handle dragged; before and after pictures at both widths.
 
 - [ ] **P1: drawings — a sketch made in a Canvas is saved nearly invisible, and the board hides its selection bar and what it cannot draw**
-  - **Scope:** `web/src/views/DrawingBoard.tsx`, `web/src/shell/DrawingBoardModal.tsx`, `web/src/views/m10a/ink/InkControls.tsx`, `docs/guide/{en,pl,de}/` on drawings. After #1033 and #1057.
+  - **Scope:** `web/src/views/DrawingBoard.tsx`, `web/src/shell/DrawingBoardModal.tsx`, `web/src/views/m10a/ink/InkControls.tsx`, `docs/guide/{en,pl,de}/` on drawings. After #1033, #1057 and #1063.
   - **Problem:** read in the code unless it says otherwise. (1) The sketch (Canvas → Sketch) keeps an opacity from 0 to 1 and sends it as it is (`handleSaveToVault`); `drawing.save` takes whole percent (`opacity: Option<i32>`) and holds it at 5 at least (`editor_extras.rs`). So a plain stroke, `1`, is saved at 5%, and one of the highlighter, `0.4`, makes the save fail. The big board converts (`toProtocolOpacity`). (2) Seen in the app: at desktop width the bar over a selection (group, order, duplicate, delete) lies above the canvas, cut off and out of reach; `.ink-selbar` is absolute and never gets a place (`InkControls.tsx:616`). (3) The board has no case for a diamond and a picture (`DrawingBoardModal.tsx:328`): they stay in the file and nothing says that they are there. (4) The guide promises a picture view with "Edit drawing" and "Show as text"; the app has neither and opens the board.
   - **Acceptance criteria:** a sketch looks after saving and opening again as it was drawn, the highlighter too; the selection bar is whole inside the window at desktop and phone width; a diamond is drawn, a picture is drawn or has a frame that says what it is; the guide says what the app does.
   - **Test plan:** Vitest: what the sketch sends for a pen, a shape and a highlighter; the bar's place at the edges; an element of each kind. `tests/desktop`: a sketch in a Canvas, the file's opacity read, opened again; `layoutHealth` with a selection.
@@ -86,7 +128,7 @@ next round runs on the new `origin/main` until one finds 0 bugs.
   - **Test plan:** Rust over `MemFs`: each writer with an encrypted day, locked and unlocked; `tests/desktop`: quick capture into such a day, the folder read from the disk.
 
 - [ ] **P2: habits — a habit of a page's properties is not in the view, and a later edit of the note is not always followed**
-  - **Scope:** the habits part of `rust/crates/brulion-app-shell/src/study.rs` (`discover_markdown_habits`, `load_merged_habits`, `schedule_chosen_in_form`), `docs/SYNTAX.md` "Habits". After #1049, with the habit item above.
+  - **Scope:** the habits part of `rust/crates/brulion-app-shell/src/study.rs` (`discover_markdown_habits`, `load_merged_habits`, `schedule_chosen_in_form`), `docs/SYNTAX.md` "Habits". After #1049 and #1062.
   - **Problem:** found in the independent review of #1027, read again in the code of #1049. (1) A habit of the frontmatter (`habit:`) is not found by the view (`discover_markdown_habits` begins after `skip_frontmatter`); `brulion-cli habit list` has it. (2) Where a schedule comes from is worked out at every look and written at a tick or a change in the view only. A note edited twice between two of them can look like a choice made in the form, and is then not followed until the same schedule is chosen there.
   - **Acceptance criteria:** the view and `brulion-cli habit list` give the same names, checks and rates for the notes of `docs/SYNTAX.md` and the guide in three languages, page habits among them; an edit of `habit::` in the note is followed whenever no other schedule was chosen in the form since.
   - **Test plan:** Rust: the examples of the reference and the guide answered by both; two edits of the note without a tick between them, after an update and after a choice in the form.
@@ -149,6 +191,39 @@ next round runs on the new `origin/main` until one finds 0 bugs.
       (`updateBlock`).
     - macOS (#1057): Quit in the Dock, logging out and shutting down end the app without asking about
       a text the Source editor could not save (⌘Q and the menu ask; `docs/TAURI.md`).
+    - Notebooks (#1063): "Remove from list only" leaves the notebook's files and drops its drawings,
+      comments, tables and PDF notes that are not saved, without a word (`deleteVault` in
+      `web/src/store/appStore.ts` calls `forgetNotebookSessionDrafts` for this choice, too).
+    - Habits (#1062): a definition whose name carries a tag, a link or a check (`- Bieg #zdrowie`,
+      `- [[Bieg]]`, `- [ ] Bieg`, `+ Bieg`) is not known as the same habit when "Bieg" is added again:
+      a second one is appended. The view also takes for a definition what stands inside `<!-- -->`, in a
+      table's cell, in a sentence, in code within a list item or a quote and right below a heading;
+      `brulion-cli habit list` does not.
+    - Log: every start says that the previous session "ended without closing", after a proper quit too:
+      nothing calls `Logger::end_session` (`rust/crates/brulion-log/src/logger.rs`; its place is
+      `cleanup_on_exit` in `src-tauri/src/lib.rs`).
+    - Agents: while an agent takes long to start, the field is empty and the start screen stays, and
+      nothing says that the prompt is on its way (`submitComposerMessage` in
+      `web/src/views/AgentsView.tsx`; a start that fails puts the text back).
+    - Forms (#1063): what is typed in a form of the calendar or the habits, in the title of a quick capture
+      or in another dialog that asks before it closes (`useDiscardConfirm`) is not asked about at a quit.
+    - Start (read in the code, #1063): the start view closes although `openVault` answered `false`
+      (`web/src/views/StartView.tsx`), so the app shows the notebook that was open before.
+    - Tests (#1063): seed 62 of the random walk in `web/src/shell/UnsavedWorkProtection.test.tsx` (1–20
+      are run) fails on `main`, too; why is not known yet.
+    - Image viewer (seen in the desktop app, #1063): after the app was locked and unlocked over it, Escape and
+      the arrows do nothing until it is clicked: it hears keys on its own element alone (`ImageLightbox` in
+      `web/src/shell/OfmBlocks.tsx`, no `useOverlay`), and the lock gives the focus back to nothing.
+    - Media player (read in the code, #1063): where the engine has no full screen for elements
+      (`document.fullscreenEnabled` is false, Safari on an iPhone) the button "Full screen" does nothing
+      (`toggleNativeFullscreen` in `web/src/shell/MediaFullscreen.tsx`): it should not be there.
+    - Messages (#1063): a message closed with its button by the keyboard, or going by itself while the button
+      has the focus, leaves the focus nowhere (`ToastStack.tsx`): it should go back where it came from.
+    - Messages (seen in the pictures of #1067): on a phone a long message with a button is squeezed into a
+      column of about 130 px beside it, up to ten lines in a capsule that looks like a blot (`.b-toast` in
+      `web/src/styles/app.css`): below 600 px the button belongs under the text, and the corners of a card.
+    - Guide (#1068): the page on drawings still describes what the app does not have (eleven more shapes, copy
+      and paste with excalidraw.com, a background colour of one's own, buttons for the pages of a PDF).
     - Desktop tests: `agents-changes-reload.test.mjs` and `agents-thread-composer-acp.test.mjs` fail on a computer with a real `claude` on the `PATH`; they should bring a `PATH` of their own.
       `unsaved-work-question.test.mjs` presses Escape after the title is typed without waiting until it
       is saved.
@@ -309,7 +384,7 @@ docs, and grandfathered UI ratchet items — now creates measurable CI, rebase, 
     `docs/ARCHITECTURE.md`. (Done: the `brulion-qt*` ratchet in #1043; the unreachable crates but
     `brulion-app-extensions` in #1048 and #1052.)
   * **Wave 2 (UI stability ratchets):** burn down the 36 hand-written `role="dialog"` sites outside
-    `Modal` and the 112 raw `z-index` literals that directly feed focus and overlay-stacking bugs.
+    `Modal` and the 104 raw `z-index` literals that directly feed focus and overlay-stacking bugs.
   * **Wave 3 (monolith splits & IPC boundary, after active QA and Stage 1 extension patches land):**
     split `appStore.ts`, split `nativeBridge.ts` + `mock.ts` with typed Tauri command generation,
     and split the seven largest Rust monoliths in `brulion-app-shell` and `src-tauri` one module at
@@ -332,9 +407,9 @@ docs, and grandfathered UI ratchet items — now creates measurable CI, rebase, 
   - **Acceptance criteria:** `docs/THREAT_MODEL.md` Section 4 lists only genuinely open items, with the four completed items reflected accurately in Sections 1–2; `docs/ARCHITECTURE.md` documents today's Rust/Tauri/WASM implementation for every section heading cited elsewhere (`Logging`, `Vault threading`, `Data safety`, `Security`, `Build, test, packaging`, `Process memory`, `Sync guards`, `The model on the device`), with no stale `src/core/*.cpp` or CMake claims.
   - **Test plan:** verify with `rg` / a quick Python check that every `docs/ARCHITECTURE.md` section cited in `rust/`, `src-tauri/`, and `docs/` matches a heading in the updated file, and that every file path and symbol named in `docs/THREAT_MODEL.md` exists in the tree.
 
-- [ ] **P2: UI stability — burn down the 36 hand-written `role="dialog"` sites and 112 raw `z-index` literals**
-  - **Scope:** `web/src/components/usageRatchet.baseline.json` (36 `dialogs` across 30 files, led by `CodeModals.tsx`, `SlashMenu.tsx`, `InkControls.tsx`, `MobileChrome.tsx`), `web/src/styles/scaleRatchet.baseline.json` (112 `zIndex` values across 24 stylesheets, led by `app.css`, `views-polish.css`, `rich-blocks-views.css`, `ai-speech-media.css`, `AgentsView.css`, `views-parity-m10a.css`, `editor-outliner.css`), and shared `Modal` / `Popover` / `Menu` primitives.
-  - **Problem:** Live QA rounds keep uncovering broken `Esc`/Android Back handling, lost focus return, and scrollbars or popovers stacking over overlays — directly traced to the 36 non-`Modal` dialogs and 112 hard-coded `z-index` values grandfathered into the ratchets.
+- [ ] **P2: UI stability — burn down the 36 hand-written `role="dialog"` sites and 104 raw `z-index` literals**
+  - **Scope:** `web/src/components/usageRatchet.baseline.json` (36 `dialogs` across 30 files, led by `CodeModals.tsx`, `SlashMenu.tsx`, `InkControls.tsx`, `MobileChrome.tsx`), `web/src/styles/scaleRatchet.baseline.json` (104 `zIndex` values across 23 stylesheets, led by `app.css`, `rich-blocks-views.css`, `ai-speech-media.css`, `views-polish.css`, `editor-outliner.css`, `AgentsView.css`, `views-parity-m10a.css`), and shared `Modal` / `Popover` / `Menu` primitives.
+  - **Problem:** Live QA rounds keep uncovering broken `Esc`/Android Back handling, lost focus return, and scrollbars or popovers stacking over overlays — directly traced to the 36 non-`Modal` dialogs and 104 hard-coded `z-index` values grandfathered into the ratchets.
   - **Acceptance criteria:** every real dialog uses `Modal` (and popovers/drawers use `Popover` or `useOverlay` + `useAndroidBackHandler` + `useFocusReturn`), driving `usageRatchet.baseline.json` `dialogs` to `0` (or only documented non-modal drawer exceptions); every stylesheet uses `--brulion-z-*` stacking tokens so `scaleRatchet.baseline.json` reaches `zIndex: 0`; no visual or stacking regressions in Nocny 2 or Papier 2 at desktop and phone widths.
   - **Test plan:** `npm --prefix web run check` (`usageRatchet.test.ts`, `scaleRatchet.test.ts`, `tokenHygiene.test.ts`, `ResponsiveAndA11y.test.tsx`), `tests/scripts/tst_design_tokens.py`, `scripts/desktop-test.sh` (`layoutHealth`), and before/after desktop + 412×915 screenshots for migrated dialogs.
 
