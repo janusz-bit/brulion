@@ -34,6 +34,7 @@ import {
   type EditorStateResult,
   type MarginTick,
   type PageRichBlocksResult,
+  type ReplacedBlock,
   type RichInlineCalc,
   type SpellMarkDto,
   type VimFeedResult,
@@ -406,6 +407,11 @@ interface AppendRowBlock extends AppendRowText {
 /** Whether all of the row is in the block it was saved as. */
 function holdsRow(block: AppendRowBlock, { text, indent, isTask }: AppendRowText): boolean {
   return block.text === text.trim() && block.indent === indent && block.isTask === isTask;
+}
+
+/** The row's block, for the command that makes another one in its place. */
+function replacedBlock(block: AppendRowBlock | null): ReplacedBlock | undefined {
+  return block ? { blockId: block.blockId, reads: block.reads } : undefined;
 }
 
 /** Whether the page `to` is the page `from` under a new name. */
@@ -1358,7 +1364,7 @@ export function BlockOutliner({
         if (!text) return null;
         const { indent, isTask, afterBlockId } = row;
         // One command: the note has the row's text throughout, also when the save fails.
-        const insteadOf = holder ? { blockId: holder.blockId, reads: holder.reads } : undefined;
+        const insteadOf = replacedBlock(holder);
         const res = await save(
           afterBlockId
             ? { type: 'insertBlockAfter', afterBlockId, text, indent, isTask, insteadOf }
@@ -4490,7 +4496,8 @@ export function BlockOutliner({
     setAppendPasting(true);
     try {
       // The block the row was saved as while it stayed open gives way to the one with the paste.
-      if (isAppendRowSaved()) await commitAppendDraft('', indent, appendIsTask);
+      const { saved, saving } = appendRowBlockRef.current;
+      const insteadOf = replacedBlock(saving ? await saving : saved);
       const created = await runEditorCommand(
         pageId,
         afterBlockId
@@ -4501,8 +4508,9 @@ export function BlockOutliner({
               indent,
               isTask: appendIsTask,
               paste,
+              insteadOf,
             }
-          : { type: 'appendBlock', text: rest, indent, isTask: appendIsTask, paste },
+          : { type: 'appendBlock', text: rest, indent, isTask: appendIsTask, paste, insteadOf },
       );
       // (Saved as the note locked: no block of it is there to put the caret into.)
       const isLocked = created?.locked === true;

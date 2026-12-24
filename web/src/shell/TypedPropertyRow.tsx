@@ -913,6 +913,7 @@ interface YamlSave {
   base: string;
   next: string;
   isWritten: Promise<boolean>;
+  isAnswered: boolean;
 }
 
 export interface FrontmatterEditorProps {
@@ -964,16 +965,25 @@ export function FrontmatterEditor({
       base: madeFrom,
       next: replaceFrontmatterYaml(madeFrom, yaml),
       isWritten: Promise.resolve(true),
+      isAnswered: false,
     };
+    // Typed over the text on its way; or typed on from it, when it was saved while it stayed in the
+    // editor (`keep`): until the answer that one still says what it was typed over.
+    const isMadeFromIt =
+      madeFrom === before?.next || (madeFrom === before?.base && !before.isAnswered);
     const write = async () => {
-      // Typed over a text that did not reach the note: it was made from what that one was.
-      if (before && madeFrom === before.next && !(await before.isWritten)) mine.base = before.base;
+      // (One that did not reach the note was made from what is there still.)
+      if (before && isMadeFromIt) mine.base = (await before.isWritten) ? before.next : before.base;
       await onApplyContent(replaceFrontmatterYaml(mine.base, yaml), mine.base);
     };
     const writing = write();
+    const answered = (isWritten: boolean) => {
+      mine.isAnswered = true;
+      return isWritten;
+    };
     mine.isWritten = writing.then(
-      () => true,
-      () => false,
+      () => answered(true),
+      () => answered(false),
     );
     lastSaveRef.current = mine;
     setSending(mine);
@@ -1027,12 +1037,14 @@ export function FrontmatterEditor({
       setStatus({ error: true, text: problem });
       return;
     }
-    const secret = typed?.secret ?? noteIsSecret(useAppStore.getState(), pageId);
-    const text = yamlDraft;
-    const base = typed?.base ?? live;
     // Taken before the answer: what is typed until then is newer, and an editor that goes away
-    // meanwhile does not hand the same text over again.
-    take();
+    // meanwhile does not hand the same text over again. (`typed`: the notebook is away.)
+    const { text, base, secret } = take() ??
+      typed ?? {
+        text: yamlDraft,
+        base: live,
+        secret: noteIsSecret(useAppStore.getState(), pageId),
+      };
     const saving = save(text, base);
     const mine = lastSaveRef.current;
     try {

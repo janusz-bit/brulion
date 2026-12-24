@@ -539,9 +539,9 @@ a base, and the Source editors before their autosave. It is the request made whe
   the alarms) holds no field up: in a big notebook it takes longer than Android may leave the app
   after Home (`onSaved` of `runEditorCommand`, `readNotebookAgain` in `web/src/store/appStore.ts`).
 * The "add a block" row stands for the block it became, which is not listed beside it: typed on, the
-  row changes that block; emptied, it takes it away; moved in or out, or made a task, it is that block
-  made anew. That is one command (`insteadOf`) and one undo step: when it fails, or the app ends
-  before it, the note still has the block as it was saved.
+  row changes that block; emptied, it takes it away; moved in or out, made a task, or given a paste of
+  several blocks, it is that block made anew. That is one command (`insteadOf`) and one undo step:
+  when it fails, or the app ends before it, the note still has the block as it was saved.
 * The next save of a block replaces the one before it with its markers: `baseText` is then the text as
   it was typed ("- [ ] kup"), which the shell remembers for the block (`PageEditorSession::put_typed`),
   so a list marker is not there twice and a task mark deleted in the editor is deleted in the note.

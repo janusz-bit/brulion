@@ -19,7 +19,7 @@ import { AndroidPlatformBridge } from './AndroidPlatformBridge';
 import { flushActiveEdits } from './draftFlush';
 import { InteractiveTableBlock } from './InteractiveTableBlock';
 import { requestMobileBlockTarget } from './mobileBlockTarget';
-import { TypedPropertyRow } from './TypedPropertyRow';
+import { FrontmatterEditor, TypedPropertyRow } from './TypedPropertyRow';
 
 /**
  * The Android app left with Home while something is typed: Android may end the process without
@@ -826,6 +826,99 @@ describe('the "add a block" row left open with Home', () => {
     expect(state().toasts).toEqual([]);
   });
 
+  describe('gives way to what is pasted into it', () => {
+    const LIST = '- żółw\n- gęś';
+    const pasteList = (row: HTMLTextAreaElement) => {
+      const clipboardData = {
+        getData: (type: string) => (type === 'text/plain' ? LIST : ''),
+        types: ['text/plain'],
+        files: [],
+        items: [],
+      };
+      act(() => void fireEvent.paste(row, { clipboardData }));
+      return settle();
+    };
+
+    it.each([
+      ['on the page', 'appendBlock'],
+      ['below the block shown alone', 'insertBlockAfter'],
+    ])('in one command %s, which one undo takes back', async (where, type) => {
+      const app = await startApp();
+      await openPage();
+      if (where !== 'on the page') fireEvent.click(screen.getByTestId(`block-handle-${BLOCK}`));
+      const row = openRow();
+      typeInto(row, TYPED);
+      await goHome();
+      const saved = (await app.onDisk()).blocks;
+      const at = saved.findIndex((b) => b.text === TYPED);
+      await comeBack();
+      typeInto(row, `${TYPED}:`);
+      await pasteList(row);
+      expect(app.commands()).toHaveLength(2);
+      expect(app.commands()[1]).toMatchObject({
+        type,
+        text: `${TYPED}:`,
+        paste: { markdown: LIST },
+        insteadOf: { blockId: saved[at]!.id, reads: TYPED },
+      });
+      const now = saved.map((b) => b.text);
+      now.splice(at, 1, `${TYPED}:żółw`, 'gęś');
+      expect(await texts(app)).toEqual(now);
+      await act(() => state().runEditorCommand(PAGE, { type: 'undo' }));
+      expect(await texts(app)).toEqual(saved.map((b) => b.text));
+    });
+
+    it('before its save is answered', async () => {
+      const app = await startApp();
+      await openPage();
+      const before = await texts(app);
+      const row = openRow();
+      typeInto(row, TYPED);
+      const answer = holdAnswer(app);
+      await goHome();
+      await comeBack();
+      await pasteList(row);
+      await answer();
+      expect(await texts(app)).toEqual([...before, `${TYPED}żółw`, 'gęś']);
+      expect(state().toasts).toEqual([]);
+    });
+
+    it.each([
+      ['refused', 0],
+      ['cut off after its first command', 1],
+    ])('and stays in the note when the paste is %s', async (_name, carriedOut) => {
+      const app = await startApp();
+      await openPage();
+      const before = await texts(app);
+      const row = openRow();
+      typeInto(row, TYPED);
+      await goHome();
+      await comeBack();
+      const { call } = app.base;
+      const pass = call.bind(app.base) as (method: string, params: unknown) => Promise<unknown>;
+      let sent = 0;
+      app.base.call = (async (method: string, params: unknown) => {
+        if (method === 'editor.command') {
+          sent += 1;
+          if (sent > carriedOut) throw new Error('dysk pełny');
+        }
+        return pass(method, params);
+      }) as typeof app.base.call;
+      await pasteList(row);
+      app.base.call = call;
+      if (carriedOut > 0) {
+        expect(await texts(app)).toEqual([...before, `${TYPED}żółw`, 'gęś']);
+        return;
+      }
+      expect(await texts(app)).toEqual([...before, TYPED]);
+      // The row has both still, and stands for its block: left, it is in the note once.
+      expect(row).toHaveValue(`${TYPED}${LIST}`);
+      fireEvent.blur(row);
+      await settle();
+      expect(await texts(app)).toEqual([...before, `${TYPED}${LIST}`]);
+    });
+  });
+
   it('is one block below the block shown alone, moved right after it was saved', async () => {
     const app = await startApp();
     await openPage();
@@ -1502,6 +1595,43 @@ describe('a field typed on before Home has its answer', () => {
       ]);
     },
   );
+
+  it.each(fields)('%s given up with Escape is not written after all when the save fails', async (_name, open) => {
+    const { input, note } = open();
+    typeInto(input, TYPED);
+    await goHome();
+    await comeBack();
+    fireEvent.keyDown(input, { key: 'Escape' });
+    await note.answer(FULL);
+    expect(note.sent).toEqual([TYPED]);
+    expect(note.value).toBe('Kawa');
+    expect(state().toasts).toEqual([]);
+  });
+
+  it.each([
+    ['lands', undefined],
+    ['fails', FULL],
+  ])('front matter is applied once, made from what the note has after the first save %s', async (_name, err) => {
+    const { note, write } = heldNote();
+    const noteOf = (yaml: string) => `---\n${yaml}\n---\nTreść\n`;
+    note.value = noteOf('autor: Jan');
+    renderBesideBridge(
+      <FrontmatterEditor pageId="Żółw.md" content={note.value} onApplyContent={write} />,
+    );
+    const editor = screen.getByTestId<HTMLTextAreaElement>('properties-frontmatter-editor');
+    typeInto(editor, 'autor: Adam');
+    await goHome();
+    await comeBack();
+    typeInto(editor, 'autor: Adam Żółw');
+    fireEvent.click(screen.getByTestId('properties-frontmatter-apply'));
+    expect(editor).toHaveValue('autor: Adam Żółw');
+    await note.answer(err);
+    await note.answer();
+    expect(note.value).toBe(noteOf('autor: Adam Żółw'));
+    expect(note.sent).toEqual([noteOf('autor: Adam'), noteOf('autor: Adam Żółw')]);
+    expect(screen.getByTestId('properties-frontmatter-status').dataset.error).toBe('false');
+    expect(state().toasts).toEqual([]);
+  });
 
   it.each(fields)('%s typed back is what it was, whatever became of the save', async (_name, open) => {
     for (const err of [undefined, FULL]) {

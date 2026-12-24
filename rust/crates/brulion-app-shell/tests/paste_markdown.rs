@@ -621,3 +621,44 @@ fn a_list_pasted_with_the_row_paste_of_an_appended_block_is_one_undo_step() {
     let undone = command(&mut shell, "Plan.md", json!({ "type": "undo" }));
     assert_eq!(undone.source, "- Pierwszy\n- Drugi\n");
 }
+
+/// The add-a-block row was saved while it stayed open (the app left with Home): the block with the
+/// paste takes the place of the one it was saved as.
+#[test]
+fn a_paste_into_a_row_that_was_saved_replaces_its_block_in_one_undo_step() {
+    let note = "- Pierwszy\n- Drugi\n";
+    for (after, saved, pasted) in [
+        (
+            None,
+            "- Pierwszy\n- Drugi\n- żółw\n",
+            "- Pierwszy\n- Drugi\n- żółw: ą\n- ę\n",
+        ),
+        (
+            Some(0_usize),
+            "- Pierwszy\n- żółw\n- Drugi\n",
+            "- Pierwszy\n- żółw: ą\n- ę\n- Drugi\n",
+        ),
+    ] {
+        let (mut shell, fs) = shell_with("Plan.md", note);
+        let blocks = open(&mut shell, "Plan.md").blocks;
+        let row = |text: &str| match after {
+            None => json!({ "type": "appendBlock", "text": text, "indent": 0 }),
+            Some(at) => json!({
+                "type": "insertBlockAfter", "afterBlockId": blocks[at].id, "text": text, "indent": 0,
+            }),
+        };
+        let kept = command(&mut shell, "Plan.md", row("żółw"));
+        assert_eq!(read(&fs, "Plan.md"), saved);
+        let old = kept.focus.expect("the row's block").block_id;
+        let mut pasting = row("żółw: ");
+        pasting["paste"] = json!({ "markdown": "- ą\n- ę", "at": 6 });
+        pasting["insteadOf"] = json!({ "blockId": old, "reads": "żółw" });
+        let made = command(&mut shell, "Plan.md", pasting);
+        assert_eq!(read(&fs, "Plan.md"), pasted);
+        assert_eq!(focused(&made), ("ę".to_string(), 1));
+        let undone = command(&mut shell, "Plan.md", json!({ "type": "undo" }));
+        assert_eq!(undone.source, saved, "one undo brings the row's block back");
+        let undone = command(&mut shell, "Plan.md", json!({ "type": "undo" }));
+        assert_eq!(undone.source, note);
+    }
+}

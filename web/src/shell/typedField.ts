@@ -54,7 +54,10 @@ export interface TypedField<B, H = never> {
   type: (text: string, base: B, field?: string | null) => void;
   /** The field is left: what was typed is saved (`handOver`). Answers when it is done. */
   leave: (how?: H) => Promise<unknown> | void;
-  /** Ends the typing without a save: what was typed, once. */
+  /**
+   * Ends the typing without a save (it is given up, or the caller saves it): what was typed, once.
+   * `null` when nothing was, or while the note's notebook is away.
+   */
   take: () => Typed<B> | null;
 }
 
@@ -63,8 +66,6 @@ interface KeptText<B> {
   typed: Typed<B>;
   /** What the field's text is made from after the answer: as before when it was not written. */
   base: Promise<B>;
-  /** That very text was taken out of the field meanwhile. */
-  isLeft: boolean;
   done: Promise<unknown>;
 }
 
@@ -115,22 +116,16 @@ export function useTypedField<B, H = never>({
     const kept = keptRef.current;
     return kept?.typed.field === now?.field && kept?.typed.base === now?.base ? kept : null;
   };
-  const end = useCallback(() => {
+  const take = useCallback(() => {
     if (useAppStore.getState().notebookIsAway) return null;
     const taken = typedRef.current;
     typedRef.current = null;
     setTyped(null);
     return taken;
   }, []);
-  const take = useCallback(() => {
-    const taken = end();
-    const kept = keptOf(taken);
-    if (kept && taken?.text === kept.typed.text) kept.isLeft = true;
-    return taken;
-  }, [end]);
   const leave = useCallback(
     (how?: H) => {
-      const taken = end();
+      const taken = take();
       if (!taken) return undefined;
       const origin = originRef.current;
       const save = (typed: Typed<B>) => {
@@ -147,7 +142,7 @@ export function useTypedField<B, H = never>({
       kept.done = Promise.allSettled([kept.done, saving]);
       return saving;
     },
-    [end],
+    [take],
   );
   const keepOpen = useCallback(function keepNow(): Promise<unknown> | undefined {
     const before = typedRef.current;
@@ -156,14 +151,12 @@ export function useTypedField<B, H = never>({
     if (last) return last.typed.text === before.text ? last.done : last.base.then(keepNow);
     const sent = savers.current.keep(before);
     if (!sent) return undefined;
-    let isWritten = true;
     const base = sent.saving
       .then(
         (answered) => answered ?? sent.base,
         (err: unknown) => {
           const reason = normalizeRpcError(err).message;
           void diagLogEvent('app', 'warning', `an open field could not be saved yet: ${reason}`);
-          isWritten = false;
           return before.base;
         },
       )
@@ -176,13 +169,9 @@ export function useTypedField<B, H = never>({
         if (keptRef.current === mine) keptRef.current = null;
         return madeFrom;
       });
-    // Nobody holds the text any more when it was taken: saved again, and said when that fails too.
-    const done = base.then(() =>
-      !isWritten && mine.isLeft ? savers.current.handOver(before) : undefined,
-    );
-    const mine: KeptText<B> = { typed: before, base, isLeft: false, done };
+    const mine: KeptText<B> = { typed: before, base, done: base };
     keptRef.current = mine;
-    return done;
+    return base;
   }, []);
   const type = useCallback(
     (text: string, base: B, field: string | null = shown) => {
@@ -209,7 +198,7 @@ export function useTypedField<B, H = never>({
       const { detail } = event as CustomEvent<FlushActiveEditDetail | null>;
       const saving = detail?.keepOpen ? keepOpen() : leave();
       if (saving) detail?.promises.push(saving);
-      // (A text taken out of its field may be on its way still.)
+      // (The save of a text that is not in its field any more may be on its way still.)
       if (keptRef.current) detail?.promises.push(keptRef.current.done);
     };
     const onAskUnsaved = (event: Event) => {
