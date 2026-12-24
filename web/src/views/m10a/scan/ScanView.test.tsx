@@ -366,3 +366,87 @@ describe('ScanView Android vs desktop camera handling', () => {
     expect(allStopped(liveStream)).toBe(true);
   });
 });
+
+// The corners are shares of the photo; the stage draws the photo, turned as the page is, and the
+// handles stand at shares of the frame around it (the layout itself: tests/web, tests/desktop).
+describe('ScanView corners on a turned photo', () => {
+  const at = (corner: string) => {
+    const { left, top } = screen.getByTestId(`scan-handle-${corner}`).style;
+    return [parseFloat(left), parseFloat(top)].map(Math.round);
+  };
+  const frame = () => screen.getByTestId('scan-photo').parentElement as HTMLElement;
+  const loadPhoto = (width: number, height: number) => {
+    const img = screen.getByTestId('scan-photo');
+    Object.defineProperty(img, 'naturalWidth', { configurable: true, value: width });
+    Object.defineProperty(img, 'naturalHeight', { configurable: true, value: height });
+    fireEvent.load(img);
+  };
+
+  async function importPhoto(name = 'Faktura żółć.jpg', bytes = 'jpeg-bytes') {
+    const file = new File([bytes], name, { type: 'image/jpeg' });
+    fireEvent.change(screen.getByTestId('scan-file-input'), { target: { files: [file] } });
+    await waitFor(() => expect(screen.getByTestId('scan-handle-tl')).toBeInTheDocument());
+  }
+
+  const turnRight = () => fireEvent.click(screen.getByTestId('scan-rotate-right-btn'));
+
+  it.each([
+    [1, [94, 6], 'Prawy górny narożnik'],
+    [2, [94, 94], 'Prawy dolny narożnik'],
+    [3, [6, 94], 'Lewy dolny narożnik'],
+  ] as const)(
+    'after %i quarter turns the handle of the photo’s top left corner goes with it',
+    async (turns, expected, label) => {
+      openScanner('pl', 'android');
+      await importPhoto();
+      expect(at('tl')).toEqual([6, 6]);
+      expect(screen.getByTestId('scan-handle-tl')).toHaveAccessibleName('Lewy górny narożnik');
+
+      for (let i = 0; i < turns; i += 1) turnRight();
+
+      expect(at('tl')).toEqual(expected);
+      expect(screen.getByTestId('scan-handle-tl')).toHaveAccessibleName(label);
+      const [x, y] = expected;
+      const points = screen.getByTestId('scan-quad').querySelector('polygon')!.getAttribute('points')!;
+      expect(points.split(' ')[0]!.split(',').map((v) => Math.round(Number(v)))).toEqual([x, y]);
+    },
+  );
+
+  it.each([
+    ['ArrowLeft', [-1, 0]],
+    ['ArrowRight', [1, 0]],
+    ['ArrowUp', [0, -1]],
+    ['ArrowDown', [0, 1]],
+  ] as const)('%s moves a handle the way it points, at every turn', async (key, [dx, dy]) => {
+    openScanner('pl', 'android');
+    await importPhoto();
+    for (let turn = 0; turn < 4; turn += 1) {
+      const handle = screen.getByTestId('scan-handle-br');
+      const before = [parseFloat(handle.style.left), parseFloat(handle.style.top)];
+      fireEvent.keyDown(handle, { key, shiftKey: true });
+      expect(parseFloat(handle.style.left) - before[0]!).toBeCloseTo(3 * dx);
+      expect(parseFloat(handle.style.top) - before[1]!).toBeCloseTo(3 * dy);
+      turnRight();
+    }
+  });
+
+  it('sizes the frame as the photo, its sides swapped on its side, and never by another photo', async () => {
+    openScanner('pl', 'android');
+    await importPhoto();
+    expect(frame()).not.toHaveAttribute('data-sized');
+
+    loadPhoto(3000, 4000);
+    expect(frame()).toHaveAttribute('data-sized', 'true');
+    expect(frame().style.getPropertyValue('--scan-photo-width')).toBe('3000px');
+    expect(Number(frame().style.getPropertyValue('--scan-photo-ratio'))).toBeCloseTo(0.75);
+
+    turnRight();
+    expect(frame().style.getPropertyValue('--scan-photo-width')).toBe('4000px');
+    expect(Number(frame().style.getPropertyValue('--scan-photo-ratio'))).toBeCloseTo(4 / 3);
+
+    // The next page's photo is not loaded yet.
+    fireEvent.click(screen.getByTestId('scan-keep-page-btn'));
+    await importPhoto('Paragon źródło.jpg', 'other-bytes');
+    expect(frame()).not.toHaveAttribute('data-sized');
+  });
+});

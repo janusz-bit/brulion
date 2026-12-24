@@ -106,7 +106,19 @@ const KEY_CODES = {
   Tab: 23,
   Enter: 36,
   Control: 37,
+  Shift: 50,
+  '-': 20,
+  '.': 60,
+  '/': 61,
 };
+
+/** The chord that types `character` on the US keyboard of Xvfb. */
+function chordOf(character) {
+  if (/[A-Z]/.test(character)) {
+    return `Shift+${character.toLowerCase()}`;
+  }
+  return character === '_' ? 'Shift+-' : character;
+}
 
 /** Formats an RGB tuple as `#rrggbb`. */
 export function rgbToHex(r, g, b) {
@@ -608,6 +620,11 @@ export class X11Client {
         ];
       }),
     );
+  }
+
+  /** Types `text` (letters without accents, digits, `/ . - _`) as `pressKeys` does: a path. */
+  typeText(text) {
+    return this.pressKeys(...[...text].map(chordOf));
   }
 
   /** Captures a rectangle from the root framebuffer (what is actually visible on screen). */

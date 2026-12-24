@@ -22,6 +22,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type DragEvent,
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
@@ -77,6 +78,41 @@ const CORNERS_ORDER: ScanCorner[] = ['tl', 'tr', 'br', 'bl'];
 
 function clamp01(v: number): number {
   return Math.min(1, Math.max(0, v));
+}
+
+/** Where a point of the photo, in shares of it, is drawn once it is turned clockwise by `rotation`. */
+function turnedShare({ x, y }: { x: number; y: number }, rotation: ScanPage['rotation']) {
+  switch (rotation) {
+    case 90:
+      return { x: 1 - y, y: x };
+    case 180:
+      return { x: 1 - x, y: 1 - y };
+    case 270:
+      return { x: y, y: 1 - x };
+    default:
+      return { x, y };
+  }
+}
+
+/** The point of the photo that is drawn at `shown` of the turned photo. */
+function photoShare(shown: { x: number; y: number }, rotation: ScanPage['rotation']) {
+  return turnedShare(shown, ((360 - rotation) % 360) as ScanPage['rotation']);
+}
+
+/** A page's look and adjustments as a filter: the stage and the canvas draw with the same one. */
+function lookFilter({ look, brightness, contrast }: ScanPage): string {
+  const bPct = Math.max(20, 100 + brightness);
+  const cPct = Math.max(20, 100 + contrast);
+  switch (look) {
+    case 'gray':
+      return `grayscale(100%) brightness(${bPct + 8}%) contrast(${cPct + 18}%)`;
+    case 'bw':
+      return `grayscale(100%) brightness(${bPct + 14}%) contrast(${cPct + 85}%)`;
+    case 'color':
+      return `saturate(118%) brightness(${bPct + 6}%) contrast(${cPct + 16}%)`;
+    default:
+      return `brightness(${bPct}%) contrast(${cPct}%)`;
+  }
 }
 
 function quadToTuple(
@@ -170,17 +206,7 @@ async function renderPageClientCanvas(page: ScanPage, asJpeg = false): Promise<s
       ctx.save();
       ctx.translate(outW / 2, outH / 2);
       ctx.rotate((page.rotation * Math.PI) / 180);
-      const bPct = Math.max(20, 100 + page.brightness);
-      const cPct = Math.max(20, 100 + page.contrast);
-      let filter = `brightness(${bPct}%) contrast(${cPct}%)`;
-      if (page.look === 'gray') {
-        filter = `grayscale(100%) brightness(${bPct + 8}%) contrast(${cPct + 18}%)`;
-      } else if (page.look === 'bw') {
-        filter = `grayscale(100%) brightness(${bPct + 14}%) contrast(${cPct + 85}%)`;
-      } else if (page.look === 'color') {
-        filter = `saturate(118%) brightness(${bPct + 6}%) contrast(${cPct + 16}%)`;
-      }
-      ctx.filter = filter;
+      ctx.filter = lookFilter(page);
       ctx.drawImage(img, minX, minY, cropW, cropH, -cropW / 2, -cropH / 2, cropW, cropH);
       ctx.restore();
 
@@ -232,6 +258,8 @@ export function ScanView() {
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [liveMsg, setLiveMsg] = useState('');
   const [dragThumbIdx, setDragThumbIdx] = useState<number | null>(null);
+  /** The pixel size of the photo in the stage, known once it is loaded. */
+  const [photo, setPhoto] = useState<{ src: string; width: number; height: number } | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -669,12 +697,14 @@ export function ScanView() {
     if (!draggingCorner || !activePage || !frameRef.current) return;
     const rect = frameRef.current.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
-    const nx = clamp01((e.clientX - rect.left) / rect.width);
-    const ny = clamp01((e.clientY - rect.top) / rect.height);
+    const shown = {
+      x: clamp01((e.clientX - rect.left) / rect.width),
+      y: clamp01((e.clientY - rect.top) / rect.height),
+    };
     patchActivePage({
-      quad: { ...activePage.quad, [draggingCorner]: { x: nx, y: ny } },
+      quad: { ...activePage.quad, [draggingCorner]: photoShare(shown, activePage.rotation) },
     });
-    setLoupePos({ x: nx, y: ny });
+    setLoupePos(shown);
   };
 
   const handleFramePointerUp = () => {
@@ -685,7 +715,8 @@ export function ScanView() {
   const handleCornerKeyDown = (corner: ScanCorner, e: KeyboardEvent<HTMLButtonElement>) => {
     if (!activePage) return;
     const step = e.shiftKey ? 0.03 : 0.005;
-    const pt = activePage.quad[corner];
+    // The arrows move the handle the way they point on the photo as it is turned.
+    const pt = turnedShare(activePage.quad[corner], activePage.rotation);
     let dx = 0;
     let dy = 0;
     if (e.key === 'ArrowLeft') dx = -step;
@@ -694,8 +725,9 @@ export function ScanView() {
     else if (e.key === 'ArrowDown') dy = step;
     else return;
     e.preventDefault();
+    const shown = { x: clamp01(pt.x + dx), y: clamp01(pt.y + dy) };
     patchActivePage({
-      quad: { ...activePage.quad, [corner]: { x: clamp01(pt.x + dx), y: clamp01(pt.y + dy) } },
+      quad: { ...activePage.quad, [corner]: photoShare(shown, activePage.rotation) },
     });
   };
 
@@ -734,6 +766,23 @@ export function ScanView() {
   };
 
   if (!open) return null;
+
+  // The frame around the photo is sized from these (ScanView.css): it has to be the photo as it is
+  // drawn, because the corners are shares of the photo and the handles stand at shares of the frame.
+  const size = photo && photo.src === activePage?.sourceUrl ? photo : null;
+  const sideways = activePage?.rotation === 90 || activePage?.rotation === 270;
+  const shownWidth = size ? (sideways ? size.height : size.width) : 0;
+  const shownHeight = size ? (sideways ? size.width : size.height) : 0;
+  const frameStyle = size
+    ? ({
+        '--scan-photo-width': `${shownWidth}px`,
+        '--scan-photo-ratio': shownWidth / shownHeight,
+        '--scan-photo-turn': `${activePage?.rotation ?? 0}deg`,
+      } as CSSProperties)
+    : undefined;
+  const shownQuad = activePage
+    ? CORNERS_ORDER.map((corner) => turnedShare(activePage.quad[corner], activePage.rotation))
+    : [];
 
   return (
     <Modal
@@ -904,16 +953,24 @@ export function ScanView() {
                 <div
                   ref={frameRef}
                   className="scan-stage__frame"
+                  data-sized={size ? 'true' : undefined}
+                  data-turn={activePage.rotation}
+                  style={frameStyle}
                   onPointerMove={handleFramePointerMove}
                   onPointerUp={handleFramePointerUp}
                   onPointerCancel={handleFramePointerUp}
                 >
                   <img
-                    src={activePage.previewUrl}
+                    src={activePage.sourceUrl}
                     alt={t('scanPageThumbAria', { page: activeIdx >= 0 ? activeIdx + 1 : totalCount, total: Math.max(1, totalCount) })}
                     className="scan-stage__photo"
                     data-testid="scan-photo"
                     draggable={false}
+                    style={{ filter: lookFilter(activePage) }}
+                    onLoad={(e) => {
+                      const { naturalWidth: width, naturalHeight: height } = e.currentTarget;
+                      if (width > 0 && height > 0) setPhoto({ src: activePage.sourceUrl, width, height });
+                    }}
                   />
                   <svg
                     className="scan-stage__overlay"
@@ -930,14 +987,16 @@ export function ScanView() {
                       strokeWidth={2}
                       strokeLinejoin="round"
                       vectorEffect="non-scaling-stroke"
-                      points={`${activePage.quad.tl.x * 100},${activePage.quad.tl.y * 100} ${activePage.quad.tr.x * 100},${activePage.quad.tr.y * 100} ${activePage.quad.br.x * 100},${activePage.quad.br.y * 100} ${activePage.quad.bl.x * 100},${activePage.quad.bl.y * 100}`}
+                      points={shownQuad.map((pt) => `${pt.x * 100},${pt.y * 100}`).join(' ')}
                     />
                   </svg>
                   <span id="scan-corner-hint" className="sr-only">
                     {t('scanCornerHint')}
                   </span>
-                  {CORNERS_ORDER.map((corner) => {
-                    const pt = activePage.quad[corner];
+                  {CORNERS_ORDER.map((corner, index) => {
+                    const pt = turnedShare(activePage.quad[corner], activePage.rotation);
+                    // Named by where the handle stands on the photo as it is turned.
+                    const stands = CORNERS_ORDER[(index + activePage.rotation / 90) % 4]!;
                     return (
                       <button
                         key={corner}
@@ -945,7 +1004,7 @@ export function ScanView() {
                         className="scan-handle"
                         data-testid={`scan-handle-${corner}`}
                         data-dragging={draggingCorner === corner ? 'true' : undefined}
-                        aria-label={cornerLabel(corner)}
+                        aria-label={cornerLabel(stands)}
                         aria-describedby="scan-corner-hint"
                         style={{ left: `${pt.x * 100}%`, top: `${pt.y * 100}%` }}
                         onPointerDown={(e) => handleCornerPointerDown(corner, e)}
