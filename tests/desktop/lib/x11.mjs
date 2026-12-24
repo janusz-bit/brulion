@@ -11,9 +11,11 @@ const OPCODE_INTERN_ATOM = 16;
 const OPCODE_SEND_EVENT = 25;
 const OPCODE_QUERY_POINTER = 38;
 const OPCODE_WARP_POINTER = 41;
+const OPCODE_SET_INPUT_FOCUS = 42;
 const OPCODE_GET_IMAGE = 73;
 const OPCODE_QUERY_EXTENSION = 98;
 const XTEST_FAKE_INPUT = 2;
+const REVERT_TO_POINTER_ROOT = 1;
 
 const EVENT_KEY_PRESS = 2;
 const EVENT_KEY_RELEASE = 3;
@@ -100,6 +102,7 @@ const KEY_CODES = {
   ...Object.fromEntries([...'qwertyuiop'].map((key, i) => [key, 24 + i])),
   ...Object.fromEntries([...'asdfghjkl'].map((key, i) => [key, 38 + i])),
   ...Object.fromEntries([...'zxcvbnm'].map((key, i) => [key, 52 + i])),
+  Tab: 23,
   Enter: 36,
   Control: 37,
 };
@@ -456,6 +459,20 @@ export class X11Client {
     req.writeUInt16LE(name.length, 4);
     name.copy(req, 8);
     return (await this.#send(req, true)).readUInt32LE(8);
+  }
+
+  /**
+   * Gives the window the keyboard, as a window manager does on a click: a window that the app itself
+   * brought to the front has it, wherever the pointer is.
+   */
+  async focusWindow(windowId) {
+    const req = Buffer.alloc(12);
+    req[0] = OPCODE_SET_INPUT_FOCUS;
+    req[1] = REVERT_TO_POINTER_ROOT;
+    req.writeUInt16LE(3, 2);
+    req.writeUInt32LE(windowId, 4);
+    await this.#send(req, false);
+    await this.queryPointer();
   }
 
   /** Asks the window to close, as the close button a window manager draws does. */
