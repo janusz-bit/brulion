@@ -1119,27 +1119,41 @@ e2e('what is typed is in the note when the app is left with Home, and its field 
   const files = await resolvePrivateShell(adb, path.posix.dirname(file));
   const linesWith = async (text) =>
     (await files.run(`cat ${shellQuote(file)}`)).split('\n').filter((line) => line.includes(text));
-  const waitForLine = (text, expected) =>
-    waitUntil(async () => (await linesWith(text)).join('\n') === expected, {
-      timeoutMs: 15_000,
-      message: `"${expected}" once in ${file}`,
+  const waitForLine = async (text, expected) => {
+    let lines = [];
+    await waitUntil(
+      async () => {
+        lines = await linesWith(text);
+        return lines.join('\n') === expected;
+      },
+      { timeoutMs: 15_000, message: `"${expected}" once in ${file}` },
+    ).catch((err) => {
+      throw new Error(`${err.message}; there is ${JSON.stringify(lines)}`, { cause: err });
     });
+  };
 
   try {
     await app.launch();
     const input = await openAppendInput();
     await app.waitFor((sel) => document.activeElement === document.querySelector(sel), { args: [input] });
     // (The note reads it without "TODO": typed on, the mark must not be there twice.)
-    const typed = 'TODO Wpisane przed wyjściem — zażółć gęślą jaźń';
-    await app.insertText(typed);
-    await app.evaluate((sel) => {
-      document.querySelector(sel).setSelectionRange(8, 8);
+    const typed = 'TODO Wpisane przed wyjściem — zażółć gęślą jaźń!';
+    // Android's keyboard takes hold of the word the caret touches, and text put in by DevTools then
+    // takes that word's place. So the caret stands in no word: before the dash, and after the "!".
+    const caret = typed.indexOf('—');
+    const type = async (text, whole) => {
+      await app.insertText(text);
+      assert.equal(await app.evaluate((sel) => document.querySelector(sel)?.value, input), whole);
+    };
+    await type(typed, typed);
+    await app.evaluate((sel, at) => {
+      document.querySelector(sel).setSelectionRange(at, at);
       const seen = (window.__brulionHome = []);
       const note = (name) => seen.push(`${name} (${document.visibilityState})`);
       window.addEventListener('blur', () => note('window blur'));
       document.addEventListener('focusout', () => note('focusout'), true);
       document.addEventListener('visibilitychange', () => note('visibilitychange'));
-    }, input);
+    }, input, caret);
 
     await sendToBackground();
     await waitForLine('Wpisane przed wyjściem', `- ${typed}`);
@@ -1164,7 +1178,7 @@ e2e('what is typed is in the note when the app is left with Home, and its field 
     await app.screenshot('field-after-home');
     assert.deepEqual(
       { text: back.text, focused: back.focused, caret: back.caret },
-      { text: typed, focused: true, caret: [8, 8] },
+      { text: typed, focused: true, caret: [caret, caret] },
       `the field is open as it was left (${events})`,
     );
 
@@ -1174,7 +1188,7 @@ e2e('what is typed is in the note when the app is left with Home, and its field 
       const field = document.querySelector(sel);
       field.setSelectionRange(field.value.length, field.value.length);
     }, input);
-    await app.insertText(' i źdźbło');
+    await type(' i źdźbło', more);
     await sendToBackground();
     await waitForLine('Wpisane przed wyjściem', `- ${more}`);
     await app.disconnect();
