@@ -2,9 +2,11 @@ import { Redo2, Save, Trash2, Undo2 } from 'lucide-react';
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
@@ -17,17 +19,38 @@ import {
   type DrawingElementDto,
   type DrawingPointDto,
 } from '@/rpc';
+import { draftSave } from '@/shell/draftFlush';
 import { drawingSaveError, isDrawingBaseGone } from '@/shell/drawingErrors';
 import {
   drawingPathIn,
   drawingSaveTarget,
+  toProtocolOpacity,
   type DrawingFileVersion,
   type DrawingFormat,
 } from '@/shell/drawingFile';
+import {
+  endDrawingSave,
+  isDrawingSaveRunning,
+  onDrawingSaveEnd,
+  startDrawingSave,
+  watchDrawingSaves,
+  type DrawingSaveEnd,
+} from '@/shell/drawingSaves';
+import {
+  deleteDrawingDraft,
+  drawingBackdropKey,
+  getDrawingDraft,
+  isDrawingWorkDirty,
+  putDrawingDraft,
+  sketchDraftId,
+  targetAfterSave,
+  type DrawingBaselineSnapshot,
+} from '@/shell/sessionDrafts';
 import { useAppStore } from '@/store/appStore';
 import { resolveTokenColorForSvg } from '@/styles/theme';
 import {
   buildPressureStrokePath,
+  combinedBounds,
   dashArrayFor,
   DrawingBackdropDialog,
   DrawingPaperDialog,
@@ -55,6 +78,27 @@ const SKETCH_WIDTH = 960;
 const SKETCH_HEIGHT = 560;
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 6;
+const DEFAULT_PAPER_SPACING = 24;
+const NO_ELEMENTS: DrawingElementDto[] = [];
+const TEXT_SIZE = 18;
+
+/** A sketch as it is saved or, for a new one, begun. Its backing always follows the theme. */
+function sketchBaseline(
+  elements: DrawingElementDto[],
+  paper: InkPaper,
+  paperSpacing: number,
+  backdrop: InkBackdrop | null,
+): DrawingBaselineSnapshot {
+  return {
+    width: SKETCH_WIDTH,
+    height: SKETCH_HEIGHT,
+    elements,
+    paper,
+    paperSpacing,
+    backdropKey: drawingBackdropKey(backdrop),
+    darkBacking: null,
+  };
+}
 
 function sketchPath(format: DrawingFormat, typed: string, from: DrawingFileVersion | null): string {
   return drawingPathIn(format, typed, from?.path ?? null, 'sketch');
@@ -68,6 +112,12 @@ function buildArrowHead(x1: number, y1: number, x2: number, y2: number): string 
   return `${x2.toFixed(1)},${y2.toFixed(1)} ${(x2 - len * Math.cos(a1)).toFixed(1)},${(y2 - len * Math.sin(a1)).toFixed(1)} ${(x2 - len * Math.cos(a2)).toFixed(1)},${(y2 - len * Math.sin(a2)).toFixed(1)}`;
 }
 
+/** The highest number in the ids of a sketch's strokes (`stroke-7`), so that the next one is new. */
+function lastStrokeNumber(history: DrawingElementDto[][]): number {
+  const numbers = history.flat().map(({ id }) => Number(/^stroke-(\d+)$/.exec(id)?.[1] ?? 0));
+  return numbers.reduce((a, b) => Math.max(a, b), 0);
+}
+
 function translateEl(el: DrawingElementDto, dx: number, dy: number): DrawingElementDto {
   return {
     ...el,
@@ -78,12 +128,22 @@ function translateEl(el: DrawingElementDto, dx: number, dy: number): DrawingElem
   };
 }
 
+/** The sketch board of the Canvas view: each notebook has its sketch. */
 export function DrawingBoard() {
+  const vaultPath = useAppStore((s) => s.vaultPath);
+  return <SketchBoard key={vaultPath} vaultPath={vaultPath} />;
+}
+
+function SketchBoard({ vaultPath }: { vaultPath: string }) {
   const { t, tp } = useI18n();
   const client = useAppStore((s) => s.client);
   const dark = useAppStore((s) => s.dark);
   const saveDrawing = useAppStore((s) => s.saveDrawing);
   const pushToast = useAppStore((s) => s.pushToast);
+
+  // What was drawn and not saved when the view was left (docs/TAURI.md, "Work that is in no file yet").
+  const draftId = sketchDraftId(vaultPath);
+  const [left] = useState(() => getDrawingDraft(draftId));
 
   const [tool, setTool] = useState<InkTool>('freedraw');
   const [selectMode, setSelectMode] = useState<InkSelectMode>('box');
@@ -101,36 +161,121 @@ export function DrawingBoard() {
     stylusOnly: false,
   });
   const [stylePanelOpen, setStylePanelOpen] = useState(false);
-  const [paper, setPaper] = useState<InkPaper>('blank');
-  const [paperSpacing, setPaperSpacing] = useState(24);
+  const [paper, setPaper] = useState<InkPaper>(left?.paper ?? 'blank');
+  const [paperSpacing, setPaperSpacing] = useState(left?.paperSpacing ?? DEFAULT_PAPER_SPACING);
   const [paperOpen, setPaperOpen] = useState(false);
   const [backdropOpen, setBackdropOpen] = useState(false);
-  const [backdrop, setBackdrop] = useState<InkBackdrop | null>(null);
+  const [backdrop, setBackdrop] = useState<InkBackdrop | null>(left?.backdrop ?? null);
   const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
 
-  const [zoom, setZoom] = useState(1);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [zoom, setZoom] = useState(left?.zoom ?? 1);
+  const [pan, setPan] = useState(left?.pan ?? { x: 0, y: 0 });
   const [isPanning, setIsPanning] = useState(false);
 
-  const [history, setHistory] = useState<DrawingElementDto[][]>([[]]);
-  const [historyIdx, setHistoryIdx] = useState(0);
+  const [history, setHistory] = useState<DrawingElementDto[][]>(left?.history ?? [[]]);
+  const [historyIdx, setHistoryIdx] = useState(left?.historyIndex ?? 0);
   const [draft, setDraft] = useState<DrawingElementDto | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  // From the press on: the selection's bar must not come under the pointer that moves it.
+  const [isMoving, setIsMoving] = useState(false);
   const [marquee, setMarquee] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
   const [lassoPoints, setLassoPoints] = useState<Array<{ x: number; y: number }> | null>(null);
 
-  const [saveFormat, setSaveFormat] = useState<DrawingFormat>('svg');
-  const [savePath, setSavePath] = useState(() => sketchPath('svg', '', null));
-  const [savedFile, setSavedFile] = useState<DrawingFileVersion | null>(null);
-  const [saving, setSaving] = useState(false);
+  const [{ filePath: savePath, format: saveFormat }, setTarget] = useState(() => ({
+    filePath: left?.filePath ?? sketchPath('svg', '', null),
+    format: left?.format ?? ('svg' as DrawingFormat),
+  }));
+  const [savedFile, setSavedFile] = useState<DrawingFileVersion | null>(
+    left?.diskPath && left.diskHash ? { path: left.diskPath, hash: left.diskHash } : null,
+  );
+  const [baseline, setBaseline] = useState(
+    () => left?.baseline ?? sketchBaseline([], 'blank', DEFAULT_PAPER_SPACING, null),
+  );
+  const saving = useSyncExternalStore(watchDrawingSaves, () => isDrawingSaveRunning(draftId));
 
   const rectOriginRef = useRef<DrawingPointDto | null>(null);
   const panOriginRef = useRef<{ clientX: number; clientY: number; panX: number; panY: number } | null>(null);
   const moveRef = useRef<{ start: DrawingPointDto; snapshot: DrawingElementDto[] } | null>(null);
-  const seqRef = useRef(0);
+  const seqRef = useRef(left ? lastStrokeNumber(left.history) : 0);
   const svgRef = useRef<SVGSVGElement>(null);
 
-  const elements = history[historyIdx] ?? [];
+  const elements = history[historyIdx] ?? NO_ELEMENTS;
+
+  // A sketch without a stroke is none: it cannot be saved, and nobody asks about it.
+  const isUnsaved =
+    elements.length > 0 &&
+    isDrawingWorkDirty(
+      { elements, textDraft: '', paper, paperSpacing, backdrop, darkBacking: dark },
+      baseline,
+    );
+  // Before paint, so a quit right after a stroke sees it.
+  useLayoutEffect(() => {
+    if (!isUnsaved) {
+      deleteDrawingDraft(draftId);
+      return;
+    }
+    putDrawingDraft({
+      draftId,
+      vaultPath,
+      sketch: true,
+      activeDrawingPath: savedFile?.path ?? null,
+      startedNew: true,
+      insertTargetPageId: null,
+      insertChoice: null,
+      secret: false,
+      filePath: savePath,
+      format: saveFormat,
+      width: SKETCH_WIDTH,
+      height: SKETCH_HEIGHT,
+      darkBacking: dark,
+      paper,
+      paperSpacing,
+      backdrop,
+      history,
+      historyIndex: historyIdx,
+      textDraft: '',
+      zoom,
+      pan,
+      baseline,
+      diskPath: savedFile?.path ?? null,
+      diskBaseline: baseline,
+      diskHash: savedFile?.hash ?? null,
+    });
+  }, [
+    isUnsaved,
+    draftId,
+    vaultPath,
+    savedFile,
+    savePath,
+    saveFormat,
+    dark,
+    paper,
+    paperSpacing,
+    backdrop,
+    history,
+    historyIdx,
+    zoom,
+    pan,
+    baseline,
+  ]);
+
+  // How a save ended, also one begun before the view was left and opened again.
+  useEffect(
+    () =>
+      onDrawingSaveEnd((id, end) => {
+        if (id !== draftId) return false;
+        if ('error' in end) {
+          if (end.baseGone) setSavedFile(null);
+          return true;
+        }
+        const { saved } = end;
+        setTarget((prev) => targetAfterSave(prev, saved));
+        setSavedFile({ path: saved.diskPath, hash: saved.diskHash });
+        setBaseline(saved.baseline);
+        return true;
+      }),
+    [draftId],
+  );
 
   useEffect(() => {
     if (!client) return;
@@ -270,6 +415,7 @@ export function DrawingBoard() {
               : [el.id],
           );
           moveRef.current = { start: pt, snapshot: elements };
+          setIsMoving(true);
           return;
         }
       }
@@ -290,6 +436,7 @@ export function DrawingBoard() {
           y: pt.y,
           width: 100,
           height: 20,
+          fontSize: TEXT_SIZE,
           points: [],
           strokeColor: style.strokeColor,
           strokeWidth: style.strokeWidth,
@@ -430,6 +577,7 @@ export function DrawingBoard() {
     if (moveRef.current) {
       const snap = moveRef.current.snapshot;
       moveRef.current = null;
+      setIsMoving(false);
       setHistory((prev) => [...prev.slice(0, historyIdx), snap, elements].slice(-100));
       setHistoryIdx((idx) => Math.min(idx + 1, 99));
       return;
@@ -494,12 +642,14 @@ export function DrawingBoard() {
 
   const handleSaveToVault = async () => {
     if (saving) return;
-    setSaving(true);
+    startDrawingSave(draftId);
+    let end: DrawingSaveEnd | null = null;
     try {
       const portable = elements.map((el) => ({
         ...el,
         strokeColor: resolveTokenColorForSvg(el.strokeColor),
         ...(el.fillColor ? { fillColor: resolveTokenColorForSvg(el.fillColor) } : {}),
+        opacity: toProtocolOpacity(el.opacity),
       }));
       const res = await saveDrawing({
         ...drawingSaveTarget(sketchPath(saveFormat, savePath, savedFile), savedFile),
@@ -512,8 +662,17 @@ export function DrawingBoard() {
         ...(backdrop ? { backdropPath: backdrop.path, backdropPage: backdrop.page, backdropOpacity: backdrop.opacity } : {}),
       });
       if (res) {
-        setSavePath(res.path);
-        setSavedFile({ path: res.path, hash: res.hash });
+        // What was saved is what the board held when the button was pressed.
+        const saved = sketchBaseline(elements, paper, paperSpacing, backdrop);
+        end = {
+          saved: {
+            target: { filePath: savePath, format: saveFormat },
+            baseline: saved,
+            diskPath: res.path,
+            diskBaseline: saved,
+            diskHash: res.hash,
+          },
+        };
         pushToast({
           id: `sketch-saved-${Date.now()}`,
           message: t('drawingSavedToast', { path: res.path }),
@@ -521,15 +680,10 @@ export function DrawingBoard() {
         });
       }
     } catch (err) {
-      if (isDrawingBaseGone(err)) setSavedFile(null);
-      pushToast({
-        id: `sketch-save-err-${Date.now()}`,
-        message: drawingSaveError(t, err),
-        tone: 'danger',
-      });
-    } finally {
-      setSaving(false);
+      end = { error: drawingSaveError(t, err), baseGone: isDrawingBaseGone(err) };
+      pushToast({ id: `sketch-save-err-${Date.now()}`, message: end.error, tone: 'danger' });
     }
+    endDrawingSave(draftId, end);
   };
 
   const selectedElements = useMemo(() => {
@@ -651,7 +805,7 @@ export function DrawingBoard() {
         x={el.x}
         y={el.y}
         fill={el.strokeColor}
-        fontSize={18}
+        fontSize={el.fontSize ?? TEXT_SIZE}
         fontFamily="var(--brulion-font-ui)"
       >
         {el.text ?? ''}
@@ -843,6 +997,8 @@ export function DrawingBoard() {
           ) : null}
 
           <DrawingSelectionBar
+            canvas={svgRef}
+            bounds={isMoving ? null : combinedBounds(selectedElements)}
             count={selectedIds.length}
             canGroup={selectedIds.length >= 2}
             canUngroup={selectedElements.some((el) => Boolean(el.groupId))}
@@ -907,16 +1063,21 @@ export function DrawingBoard() {
           value={savePath}
           aria-label={t('drawingFilenameAria')}
           data-testid="drawing-sketch-path-input"
-          onChange={(e) => setSavePath(e.target.value)}
+          onChange={(e) => {
+            const typed = e.target.value;
+            setTarget((prev) => ({ ...prev, filePath: typed }));
+          }}
         />
         <SegmentedControl<DrawingFormat>
           ariaLabel={t('drawingSaveFormatAria')}
           testIdPrefix="drawing-sketch-format"
           value={saveFormat}
-          onChange={(fmt) => {
-            setSaveFormat(fmt);
-            setSavePath((prev) => sketchPath(fmt, prev, savedFile));
-          }}
+          onChange={(format) =>
+            setTarget((prev) => ({
+              filePath: sketchPath(format, prev.filePath, savedFile),
+              format,
+            }))
+          }
           options={[
             { value: 'svg', label: t('drawingFormatSvg') },
             { value: 'excalidraw', label: t('drawingFormatExcalidraw') },
@@ -930,7 +1091,7 @@ export function DrawingBoard() {
           disabled={elements.length === 0}
           icon={<Save size={14} />}
           data-testid="drawing-sketch-save-btn"
-          onClick={() => void handleSaveToVault()}
+          onClick={() => draftSave(handleSaveToVault())}
         >
           {t('drawingSaveToVault')}
         </Button>

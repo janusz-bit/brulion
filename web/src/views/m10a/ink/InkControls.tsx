@@ -30,11 +30,12 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { Button, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import type { AttachmentItem, DrawingElementDto, DrawingPointDto } from '@/rpc';
 import '@/styles/views/InkControls.css';
+import { useSelectionBarPlace, type Box } from './selectionBarPlace';
 
 export type InkTool =
   | 'select'
@@ -185,6 +186,28 @@ export function getElementBounds(el: DrawingElementDto): {
     y: el.height < 0 ? el.y + el.height : el.y,
     width: Math.max(10, w || 48),
     height: Math.max(10, h || 24),
+  };
+}
+
+/** What `items` take up together (`null` for none). */
+export function combinedBounds(items: DrawingElementDto[]): Box | null {
+  if (items.length === 0) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const el of items) {
+    const b = getElementBounds(el);
+    if (b.x < minX) minX = b.x;
+    if (b.y < minY) minY = b.y;
+    if (b.x + b.width > maxX) maxX = b.x + b.width;
+    if (b.y + b.height > maxY) maxY = b.y + b.height;
+  }
+  return {
+    x: minX,
+    y: minY,
+    width: Math.max(12, maxX - minX),
+    height: Math.max(12, maxY - minY),
   };
 }
 
@@ -589,7 +612,10 @@ export function DrawingStylePanel({
   );
 }
 
+/** The actions for what is selected; none while it is moved. `bounds`: what it takes up on `canvas`. */
 export function DrawingSelectionBar({
+  canvas,
+  bounds,
   count,
   canGroup,
   canUngroup,
@@ -599,6 +625,8 @@ export function DrawingSelectionBar({
   onDuplicate,
   onDelete,
 }: {
+  canvas: RefObject<SVGSVGElement | null>;
+  bounds: Box | null;
   count: number;
   canGroup: boolean;
   canUngroup: boolean;
@@ -609,102 +637,108 @@ export function DrawingSelectionBar({
   onDelete: () => void;
 }) {
   const { t } = useI18n();
-  if (count <= 0) return null;
+  const barRef = useRef<HTMLDivElement>(null);
+  useSelectionBarPlace(barRef, canvas, bounds);
+  if (!bounds) return null;
 
   return (
     <div
+      ref={barRef}
       className="m10a-pill ink-selbar"
       role="toolbar"
       aria-label={t('drawingSelectionBarAria')}
       data-testid="drawing-selection-bar"
     >
-      <span className="m10a-count" data-testid="drawing-selection-count">
-        {count}
+      <span className="ink-selbar__group">
+        <span className="m10a-count" data-testid="drawing-selection-count">
+          {count}
+        </span>
+        <button
+          type="button"
+          className="m10a-iconbtn"
+          aria-label={t('drawingGroup')}
+          title={t('drawingGroup')}
+          disabled={!canGroup}
+          data-testid="drawing-group-btn"
+          onClick={onGroup}
+        >
+          <Group size={15} />
+        </button>
+        <button
+          type="button"
+          className="m10a-iconbtn"
+          aria-label={t('drawingUngroup')}
+          title={t('drawingUngroup')}
+          disabled={!canUngroup}
+          data-testid="drawing-ungroup-btn"
+          onClick={onUngroup}
+        >
+          <Ungroup size={15} />
+        </button>
+        <span className="ink-selbar__sep" aria-hidden="true" />
+        <button
+          type="button"
+          className="m10a-iconbtn"
+          aria-label={t('drawingToFront')}
+          title={t('drawingToFront')}
+          data-testid="drawing-order-front"
+          onClick={() => onOrder('front')}
+        >
+          <BringToFront size={15} />
+        </button>
+        <button
+          type="button"
+          className="m10a-iconbtn"
+          aria-label={t('drawingBringForward')}
+          title={t('drawingBringForward')}
+          data-testid="drawing-order-forward"
+          onClick={() => onOrder('forward')}
+        >
+          <ArrowUp size={15} />
+        </button>
+        <button
+          type="button"
+          className="m10a-iconbtn"
+          aria-label={t('drawingSendBackward')}
+          title={t('drawingSendBackward')}
+          data-testid="drawing-order-backward"
+          onClick={() => onOrder('backward')}
+        >
+          <ArrowDown size={15} />
+        </button>
+        <button
+          type="button"
+          className="m10a-iconbtn"
+          aria-label={t('drawingToBack')}
+          title={t('drawingToBack')}
+          data-testid="drawing-order-back"
+          onClick={() => onOrder('back')}
+        >
+          <SendToBack size={15} />
+        </button>
       </span>
-      <button
-        type="button"
-        className="m10a-iconbtn"
-        aria-label={t('drawingGroup')}
-        title={t('drawingGroup')}
-        disabled={!canGroup}
-        data-testid="drawing-group-btn"
-        onClick={onGroup}
-      >
-        <Group size={15} />
-      </button>
-      <button
-        type="button"
-        className="m10a-iconbtn"
-        aria-label={t('drawingUngroup')}
-        title={t('drawingUngroup')}
-        disabled={!canUngroup}
-        data-testid="drawing-ungroup-btn"
-        onClick={onUngroup}
-      >
-        <Ungroup size={15} />
-      </button>
-      <span className="ink-selbar__sep" aria-hidden="true" />
-      <button
-        type="button"
-        className="m10a-iconbtn"
-        aria-label={t('drawingToFront')}
-        title={t('drawingToFront')}
-        data-testid="drawing-order-front"
-        onClick={() => onOrder('front')}
-      >
-        <BringToFront size={15} />
-      </button>
-      <button
-        type="button"
-        className="m10a-iconbtn"
-        aria-label={t('drawingBringForward')}
-        title={t('drawingBringForward')}
-        data-testid="drawing-order-forward"
-        onClick={() => onOrder('forward')}
-      >
-        <ArrowUp size={15} />
-      </button>
-      <button
-        type="button"
-        className="m10a-iconbtn"
-        aria-label={t('drawingSendBackward')}
-        title={t('drawingSendBackward')}
-        data-testid="drawing-order-backward"
-        onClick={() => onOrder('backward')}
-      >
-        <ArrowDown size={15} />
-      </button>
-      <button
-        type="button"
-        className="m10a-iconbtn"
-        aria-label={t('drawingToBack')}
-        title={t('drawingToBack')}
-        data-testid="drawing-order-back"
-        onClick={() => onOrder('back')}
-      >
-        <SendToBack size={15} />
-      </button>
-      <span className="ink-selbar__sep" aria-hidden="true" />
-      <button
-        type="button"
-        className="m10a-iconbtn"
-        aria-label={t('duplicateAction')}
-        title={t('duplicateAction')}
-        data-testid="drawing-duplicate-btn"
-        onClick={onDuplicate}
-      >
-        <Copy size={15} />
-      </button>
-      <button
-        type="button"
-        className="m10a-iconbtn m10a-iconbtn--danger"
-        aria-label={t('delete')}
-        title={t('delete')}
-        data-testid="drawing-delete-selection-btn"
-        onClick={onDelete}
-      >
-        <Trash2 size={15} />
-      </button>
+      <span className="ink-selbar__group">
+        <button
+          type="button"
+          className="m10a-iconbtn"
+          aria-label={t('duplicateAction')}
+          title={t('duplicateAction')}
+          data-testid="drawing-duplicate-btn"
+          onClick={onDuplicate}
+        >
+          <Copy size={15} />
+        </button>
+        <button
+          type="button"
+          className="m10a-iconbtn m10a-iconbtn--danger"
+          aria-label={t('delete')}
+          title={t('delete')}
+          data-testid="drawing-delete-selection-btn"
+          onClick={onDelete}
+        >
+          <Trash2 size={15} />
+        </button>
+      </span>
     </div>
   );
 }

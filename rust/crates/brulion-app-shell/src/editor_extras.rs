@@ -6,7 +6,7 @@
 //! - Persistent interactive SVG drawings & Excalidraw import (`drawing.*` via `brulion-drawing`)
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::io::Read as _;
 
@@ -28,7 +28,7 @@ use brulion_drawing::model::{
 };
 use brulion_drawing::palette::FALLBACK_INK;
 use brulion_drawing::stroke::{StrokePoint, outline_options, outline_to_svg_path, stroke_outline};
-use brulion_drawing::svgwrite::{picture_rect, safe_color};
+use brulion_drawing::svgwrite::{picture_rect, safe_color, safe_data_url};
 use brulion_extensions::appapi::ThemeLayer;
 use brulion_extensions::themepage::{
     ThemeIssue, ThemeIssueKind, is_theme_page, parse_theme_page, theme_description,
@@ -1146,12 +1146,18 @@ impl DrawingBases {
 /// `.excalidraw.md`) into an editable [`DrawingSceneDto`].
 pub(crate) fn read_drawing_scene(
     vault: &mut Vault,
+    index: &VaultIndex,
     bases: &mut DrawingBases,
     params: &DrawingReadParams,
 ) -> Result<DrawingSceneDto, RpcError> {
     let path = validate_readable_drawing_path(&params.path)?;
-    let (bytes, parsed) = read_drawing_at(vault, &path)?
+    let (bytes, mut parsed) = read_drawing_at(vault, &path)?
         .ok_or_else(|| RpcError::not_found(format!("Drawing not found: {path}")))?;
+    if parsed.format == FileFormat::ExcalidrawMarkdown {
+        // Pictures over the limit are no reason not to show the drawing: those are left out.
+        let files = [(path.as_str(), &bytes[..])];
+        let _ = take_linked_pictures(vault, index, &files, &mut parsed.drawing, 0);
+    }
     let hash = bases.keep(DrawingPlace::new(vault, &path), bytes, HashMap::new());
     Ok(drawing_to_scene_dto(path, &parsed.drawing, hash))
 }
@@ -1670,8 +1676,19 @@ fn drawing_to_scene_dto(path: String, drawing: &Drawing, hash: String) -> Drawin
         backdrop_path,
         backdrop_page,
         backdrop_opacity,
+        pictures: pictures_shown(drawing),
         hash,
     }
+}
+
+/// The pictures of the drawing's elements that can be shown, by `file_id`. (Nothing but a picture's
+/// data: an address in a note's drawing would be asked for as soon as it is looked at.)
+fn pictures_shown(drawing: &Drawing) -> BTreeMap<String, String> {
+    let images = drawing.strokes.iter().filter(|s| !s.file_id.is_empty());
+    images
+        .map(|s| (s.file_id.clone(), safe_data_url(&drawing.files, &s.file_id)))
+        .filter(|(_, url)| !url.is_empty())
+        .collect()
 }
 
 fn paper_pattern(drawing: &Drawing) -> Option<String> {
@@ -1755,6 +1772,7 @@ fn element_to_dto(el: &Element, idx: usize) -> Option<DrawingElementDto> {
     let group_id = el.group_ids.first().cloned();
     let group_ids = el.group_ids.clone();
     let highlighter = (el.tool == Tool::Highlighter).then_some(true);
+    let locked = el.locked.then_some(true);
     let roundness = (el.roundness != 0).then_some(el.roundness);
 
     match el.r#type {
@@ -1792,6 +1810,9 @@ fn element_to_dto(el: &Element, idx: usize) -> Option<DrawingElementDto> {
                 start_arrowhead: None,
                 end_arrowhead: None,
                 file_id: None,
+                flip_x: None,
+                flip_y: None,
+                locked,
                 roundness,
             })
         }
@@ -1822,6 +1843,9 @@ fn element_to_dto(el: &Element, idx: usize) -> Option<DrawingElementDto> {
             start_arrowhead: None,
             end_arrowhead: None,
             file_id: None,
+            flip_x: None,
+            flip_y: None,
+            locked,
             roundness,
         }),
         ElementType::Ellipse => Some(DrawingElementDto {
@@ -1847,6 +1871,9 @@ fn element_to_dto(el: &Element, idx: usize) -> Option<DrawingElementDto> {
             start_arrowhead: None,
             end_arrowhead: None,
             file_id: None,
+            flip_x: None,
+            flip_y: None,
+            locked,
             roundness,
         }),
         ElementType::Line | ElementType::Arrow => {
@@ -1900,6 +1927,9 @@ fn element_to_dto(el: &Element, idx: usize) -> Option<DrawingElementDto> {
                 start_arrowhead: arrowhead_to_option(el.start_arrowhead),
                 end_arrowhead: arrowhead_to_option(el.end_arrowhead),
                 file_id: None,
+                flip_x: None,
+                flip_y: None,
+                locked,
                 roundness,
             })
         }
@@ -1926,6 +1956,9 @@ fn element_to_dto(el: &Element, idx: usize) -> Option<DrawingElementDto> {
             start_arrowhead: None,
             end_arrowhead: None,
             file_id: None,
+            flip_x: None,
+            flip_y: None,
+            locked,
             roundness,
         }),
         ElementType::Image => Some(DrawingElementDto {
@@ -1951,6 +1984,9 @@ fn element_to_dto(el: &Element, idx: usize) -> Option<DrawingElementDto> {
             start_arrowhead: None,
             end_arrowhead: None,
             file_id: (!el.file_id.is_empty()).then(|| el.file_id.clone()),
+            flip_x: el.flip_x.then_some(true),
+            flip_y: el.flip_y.then_some(true),
+            locked,
             roundness,
         }),
     }
@@ -2251,6 +2287,7 @@ fn element_of(dto: &DrawingElementDto) -> Element {
             trimmed(&mut dto.group_ids.iter())
         },
         roundness: dto.roundness.unwrap_or(0).clamp(0, 3),
+        locked: dto.locked.unwrap_or(false),
         ..Element::default()
     };
     match dto.kind {
@@ -2324,6 +2361,8 @@ fn element_of(dto: &DrawingElementDto) -> Element {
                 .unwrap_or_default()
                 .trim()
                 .to_string();
+            el.flip_x = dto.flip_x.unwrap_or(false);
+            el.flip_y = dto.flip_y.unwrap_or(false);
             el.r#box = boxed(1.0, 1.0);
         }
     }
@@ -2566,6 +2605,9 @@ mod tests {
             start_arrowhead: None,
             end_arrowhead: None,
             file_id: None,
+            flip_x: None,
+            flip_y: None,
+            locked: None,
             roundness: None,
         }
     }
@@ -2610,6 +2652,9 @@ mod tests {
             start_arrowhead: None,
             end_arrowhead: None,
             file_id: None,
+            flip_x: None,
+            flip_y: None,
+            locked: None,
             roundness: None,
         }
     }
@@ -2672,6 +2717,7 @@ mod tests {
         );
         let loaded_opaque = read_drawing_scene(
             &mut vault,
+            &index,
             &mut DrawingBases::default(),
             &DrawingReadParams {
                 path: saved_opaque.path,
@@ -2728,6 +2774,7 @@ mod tests {
         );
         let loaded_half = read_drawing_scene(
             &mut vault,
+            &index,
             &mut DrawingBases::default(),
             &DrawingReadParams {
                 path: saved_half.path,
@@ -2943,6 +2990,7 @@ mod tests {
         let path = "assets/Żółw.svg".to_owned();
         let read = read_drawing_scene(
             &mut vault,
+            &index,
             &mut DrawingBases::default(),
             &DrawingReadParams { path },
         )

@@ -132,8 +132,8 @@ instead of a path) is skipped with a warning, and Brulion keeps its own.
 * **Drawings of the Excalidraw plugin for Obsidian**
   (`Drawing 2026-10-28 14.32.05.excalidraw.md` — any `.md` file with the `excalidraw-plugin` key in
   its frontmatter) are shown by Brulion as drawings: in notes (`![[Drawing.excalidraw]]`,
-  `![[Drawing.excalidraw.md]]`, `![[Drawing]]`), when opened from the page list (a picture view
-  with "Edit drawing") and in the drawing editor. Brulion saves them in the same format (the scene
+  `![[Drawing.excalidraw.md]]`, `![[Drawing]]`), when opened from the page list and on the drawing
+  board. Brulion saves them in the same format (the scene
   in the `## Drawing` block: `compressed-json` — LZ-String — or `json`), changing only that block
   and the entries of texts changed or deleted in Brulion; the frontmatter, the notes "on the back"
   of the drawing, element links and embedded files stay byte for byte — Obsidian still opens the

@@ -1103,6 +1103,9 @@ export interface DrawingElementDto {
   /** Embedded file identifier for `Image` elements. */
   fileId?: string;
   fillColor?: string;
+  /** An `Image` mirrored left to right, and upside down. A save keeps what the file says. */
+  flipX?: boolean;
+  flipY?: boolean;
   /** Explicit font size in scene pixels for `Text` elements. */
   fontSize?: number;
   /** Optional group identifier shared by grouped elements. */
@@ -1114,6 +1117,11 @@ export interface DrawingElementDto {
   highlighter?: boolean;
   id: string;
   kind: DrawingElementKind;
+  /**
+   * Locked in Excalidraw (the slide under a drawing): neither selected nor erased. A save keeps
+   * what the file says.
+   */
+  locked?: boolean;
   /** Opacity in 0..=100 (optional, defaults to 100). */
   opacity?: number;
   points: DrawingPointDto[];
@@ -1141,6 +1149,9 @@ export interface DrawingElementDtoInput {
   /** Embedded file identifier for `Image` elements. */
   fileId?: string;
   fillColor?: string;
+  /** An `Image` mirrored left to right, and upside down. A save keeps what the file says. */
+  flipX?: boolean;
+  flipY?: boolean;
   /** Explicit font size in scene pixels for `Text` elements. */
   fontSize?: number;
   /** Optional group identifier shared by grouped elements. */
@@ -1152,6 +1163,11 @@ export interface DrawingElementDtoInput {
   highlighter?: boolean;
   id: string;
   kind: DrawingElementKind;
+  /**
+   * Locked in Excalidraw (the slide under a drawing): neither selected nor erased. A save keeps
+   * what the file says.
+   */
+  locked?: boolean;
   /** Opacity in 0..=100 (optional, defaults to 100). */
   opacity?: number;
   points?: DrawingPointDto[];
@@ -1270,6 +1286,11 @@ export interface DrawingSceneDto {
   paperPattern?: string;
   paperSpacing?: number;
   path: string;
+  /**
+   * The pictures of the `Image` elements by `file_id`, as data URLs: those in the file, and those
+   * an Excalidraw note links to in the notebook. One that cannot be shown is left out.
+   */
+  pictures?: Record<string, string>;
   width: number;
 }
 

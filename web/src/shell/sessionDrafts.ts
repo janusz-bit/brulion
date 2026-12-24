@@ -66,6 +66,8 @@ export interface DrawingBaselineSnapshot {
 export interface DrawingDraft {
   draftId: string;
   vaultPath: string;
+  /** The sketch of the Canvas view (`sketchDraftId`): it is on that board only, and named as one. */
+  sketch?: boolean;
   /** When the work last changed. */
   changedAtMs: number;
   /** The drawing file the board is on: the one it was opened on or its work was saved to (`null`
@@ -94,6 +96,8 @@ export interface DrawingDraft {
   textDraft: string;
   zoom: number;
   pan: { x: number; y: number };
+  /** The pictures the drawing shows, by their file ids, as its file had them. */
+  pictures?: Record<string, string>;
   /** What the work is compared with to tell whether it is unsaved. */
   baseline: DrawingBaselineSnapshot;
   /** The file the baseline came from or went to (`null` before any read or save), and the
@@ -518,6 +522,11 @@ export function allocateDrawingDraftId(): string {
   return `drawing-draft-${drawingDraftSeq}`;
 }
 
+/** The draft of a notebook's sketch in the Canvas view: it has one. */
+export function sketchDraftId(vaultPath: string): string {
+  return `sketch\u0000${vaultPath}`;
+}
+
 export function drawingBackdropKey(backdrop: InkBackdrop | null): string {
   return backdrop
     ? `${backdrop.path}\u0000${backdrop.page}\u0000${backdrop.opacity}\u0000${backdrop.visible}`
@@ -565,11 +574,11 @@ export function deleteDrawingDraft(draftId: string | null | undefined): void {
   if (draftId) drawingDrafts.delete(draftId);
 }
 
-/** A notebook's drawing drafts, the last changed first. */
+/** The drafts of a notebook's drawing board, the last changed first. */
 export function listDrawingDrafts(vaultPath: string | null | undefined): DrawingDraft[] {
   const vault = vaultPath ?? '';
   return [...drawingDrafts.values()]
-    .filter((draft) => draft.vaultPath === vault && !draft.hidden)
+    .filter((draft) => draft.vaultPath === vault && !draft.hidden && !draft.sketch)
     .sort((a, b) => b.changedAtMs - a.changedAtMs);
 }
 
@@ -779,7 +788,7 @@ export function clearAllSessionDrafts(): void {
 /** Work that is in no file yet: it is lost when the window or the app ends. */
 export interface UnsavedDraft {
   key: string;
-  kind: 'drawing' | 'comment' | 'table' | 'pdfNote';
+  kind: 'drawing' | 'sketch' | 'comment' | 'table' | 'pdfNote';
   vaultPath: string;
   /** The drawing's own file (`null`: it has none yet), or the PDF the note is on. */
   file: string | null;
@@ -818,7 +827,7 @@ export function unsavedDrafts(): UnsavedDraft[] {
   };
 
   for (const draft of drawingDrafts.values()) {
-    add('drawing', draft.draftId, draft, {
+    add(draft.sketch ? 'sketch' : 'drawing', draft.draftId, draft, {
       vaultPath: draft.vaultPath,
       file: draft.activeDrawingPath ?? draft.diskPath,
       pageId: draft.insertTargetPageId,

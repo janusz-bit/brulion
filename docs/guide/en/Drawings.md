@@ -8,9 +8,9 @@ brulion: document
 In a note you can draw and write by hand — with a stylus on a tablet, a finger on a phone or the mouse on a computer — and also draw diagrams: rectangles, ellipses, diamonds, lines, arrows, triangles, stars, speech bubbles, clouds and other shapes, plus text. A drawing is an ordinary picture in the notebook, so you can also see it in Obsidian, in a web browser and in a file manager, and Syncthing syncs it like any other file.
 
 ## New drawing
-Type `/Drawing` in a block (or `/sketch`, `/draw`) and press Enter. On a phone there is also a **Drawing** button in the toolbar above the keyboard, and in the block menu (right click or a long press on the bullet) — **Insert drawing**. Brulion saves an empty drawing `Drawing 2026-10-27 14.32.svg` in the attachments folder, inserts it into the note as `![[Drawing 2026-10-27 14.32.svg]]` and opens it for drawing right away.
+Type `/Drawing` in a block and press Enter, or choose **Insert drawing** in the block menu (right click or a long press on the bullet). On a phone there is also a **Drawing** button in the toolbar above the keyboard. The drawing board opens. **Save drawing** puts the drawing into the `assets` folder and, with **Embed in current note** ticked, into the note as `![[…svg]]`.
 
-A drawing in a note has a pen icon in its corner. Click or tap it to keep drawing. In the view of the picture alone (a link to the file) there is an **Edit drawing** button.
+A note shows the drawing as its picture. To go on drawing, open the drawing board and choose the drawing under **Saved SVGs**, or click a link to its file (`[[…svg]]`): the link opens the board with the drawing on it.
 
 ## Tools
 - **Pen** (key P) — the line gets thicker when you press the stylus harder. With the mouse and a finger the line gets thinner when you move faster, like real ink.
@@ -45,9 +45,8 @@ The shape button in the toolbar shows the last used shape (the small arrow in it
 ## Lasso selection
 Choose **Select** (V) and draw around what you want to select with the stylus, finger or mouse — everything that is at least half inside gets selected. Click **Select** again while it is already chosen (it has the small arrow in its corner too) to pick the way: **Lasso** or **Rectangle selection** (you drag a rectangle instead of drawing around). Brulion remembers the choice on this device. A tap selects a single element, a tap on an empty spot clears the selection, and `Shift` adds to the selection (with the mouse).
 - **Drag** inside the selection frame to move it. Arrows attached to the moved shapes follow them.
-- A bar appears above the selection: **colors** (change the color), **Style** (see [[#Selection style|Selection style]] below), **Duplicate** (`Ctrl+D`), **Bring to front** (`Ctrl+Shift+]`), **Send to back** (`Ctrl+Shift+[`), **More** and **Delete** (`Delete`). On a phone **Bring to front** and **Send to back** are under **More**.
-- **More** also has **Copy** (`Ctrl+C`), **Cut** (`Ctrl+X`), **Rotate by 90°**, **Flip horizontally** (`Shift+H`), **Flip vertically** (`Shift+V`), **Group** (`Ctrl+G`) and **Ungroup** (`Ctrl+Shift+G`). Text stays readable when flipped — only its place changes. A group is selected and moved as a whole.
-- Keys: `Ctrl+A` selects everything, the arrows move the selection (with `Shift` ten times further), `Ctrl+]` and `Ctrl+[` move it one layer up and down, `Ctrl+Shift+←`, `→`, `↑`, `↓` align left, right, top and bottom, `Alt+H` and `Alt+V` distribute evenly horizontally and vertically, `Esc` clears the selection.
+- A bar appears above the selection, or below it when there is no room: **Group** (`Ctrl+G`), **Ungroup** (`Ctrl+Shift+G`), **Bring to front**, **Bring forward**, **Send backward**, **Send to back**, **Duplicate** (`Ctrl+D`) and **Delete** (`Delete`). A group is selected and moved as a whole.
+- Keys: the arrows move the selection (with `Shift` ten times further), `Esc` clears it.
 - Groups from Excalidraw are selected as a whole. Elements locked in Excalidraw — and text in locked shapes — can't be selected, erased or changed.
 - When **Draw with finger** is off, a finger only moves the paper — a hand resting on the selection doesn't move it.
 
@@ -60,17 +59,7 @@ A selection has handles on its frame — drag them with the stylus, the mouse or
 - `Esc` while dragging cancels the change.
 
 ## Selection style
-The **Style** button in the bar above the selection shows what the selected elements have:
-- **Fill** and **Fill pattern** (solid, hatched, cross-hatched) — shapes;
-- **Line thickness** (fine, medium, thick) — everything drawn with a line;
-- **Line style** (solid, dashed, dotted) — shapes, lines and arrows;
-- **Corners** (sharp, rounded) — rectangles, diamonds, and on lines and arrows a gentle curve instead of sharp bends;
-- **Line start** and **Line end** (none, arrow, triangle, circle, bar, diamond) — lines and arrows;
-- **Text size**;
-- **Align** — when at least two things are selected: left, center horizontally, right, top, center vertically, bottom; with three or more also **Distribute horizontally** and **Distribute vertically** (the outermost stay in place, the others get equal gaps). A group, a shape with text and every other element move as a whole, by the frame they take up — a rotated element by its rotated outline. Arrows attached to shapes follow them;
-- **Opacity** (100, 75, 50, 25 %).
-
-Each choice is one undo step. The panel stays open, so you can change several things in a row.
+The style panel on the left of the board changes what is selected, too: **Stroke** and **Fill** (the color), **Width**, the line style (solid, dashed, dotted) and **Opacity**. When it is not on the screen, the button with sliders in the toolbar shows it. Each choice is one undo step.
 
 ## Light and dark background
 The **Drawing background** button (sun with moon, sun or moon in the toolbar) has three options:
@@ -128,6 +117,8 @@ Brulion copies in the same format as Excalidraw, so it works both ways: elements
 ## Saving and sync
 **Save drawing** saves the drawing, and a note with its SVG picture shows the new look. When you close a drawing you have not saved, or quit Brulion on your computer before it is saved, Brulion asks before it discards your changes.
 
+The **Canvas** view has a small board for a quick drawing: **Sketch / drawing**. **Save to vault** makes a drawing file of it, which looks as you drew it and opens in the drawing board. A sketch you have not saved is there again when you come back to the view, until you quit Brulion; on your computer Brulion asks before that.
+
 Next to the file name you choose the format: **SVG image** or **Excalidraw note** (`.excalidraw.md`), which the Excalidraw plugin for Obsidian opens. An SVG always goes into the `assets` folder, and an Excalidraw note into the folder you type; without a folder it goes into `assets` too. When you type only a folder (`Sketches/`), the drawing in it gets a name made of the date and time. A drawing opened from an Excalidraw file is saved into that file.
 
 **Embed in current note** is ticked for an SVG. For an Excalidraw note you tick it yourself, because in Brulion the note shows such a drawing as a card with text, not as a picture.
@@ -146,6 +137,7 @@ A drawing file is an SVG picture with an Excalidraw scene hidden inside:
 - **excalidraw.com** opens it for editing (drag the file onto the page) — shapes, arrows and text from Brulion are ordinary Excalidraw elements there;
 - a drawing from Excalidraw exported as SVG with the **Embed scene** option can be opened by Brulion too, and you can keep editing it: handwriting, shapes, arrows, text and pasted pictures. Brulion draws them smoothly — Excalidraw's “hand-drawn” look stays in the file, but in Brulion the strokes are straight — and shows text in its own font, so it may stick out of its box a little. Brulion doesn't re-route elbow arrows, it only moves them;
 - *canvas* drawings from **Trilium** are saved by the import as the same kind of SVG files: the picture drawn by Trilium with the Excalidraw scene inside and the pictures pasted into the drawing — you open them in the drawing editor like any other drawing (see [[Import and export|Import and export]]);
+- the drawing board shows the pictures in a drawing; one that can't be shown has a frame there that says so, and stays in the file;
 - **frames** and **embedded web pages** are not on Brulion's drawing board, but stay in the file when you save the drawing (you change them in excalidraw.com). In the dark theme such a drawing darkens too, as in Excalidraw's dark mode, and the photos and emoji pasted into it keep their colors.
 
 **`.excalidraw`** files (excalidraw.com: “Save to disk”, the Excalidraw plugins for Logseq and Obsidian in compatibility mode) are also opened and edited by Brulion — it keeps saving them as `.excalidraw` and changes only what you changed.
@@ -153,10 +145,10 @@ A drawing file is an SVG picture with an Excalidraw scene hidden inside:
 ## Drawings from Obsidian (Excalidraw)
 Drawings of the **Excalidraw plugin for Obsidian** are `*.excalidraw.md` files (for example `Drawing 2026-10-28 14.32.05.excalidraw.md`) — notes whose header (front matter) has the `excalidraw-plugin` key. Brulion recognizes them by that key, even when the name doesn't end in `.excalidraw.md`.
 - **In a note** `![[Drawing.excalidraw.md]]` shows as a card with the text of that file, not as a picture. A click on the card's title opens the drawing editor. Obsidian and Brulion's exports show the picture there.
-- **From the page list, a link or search** such a file opens as the drawing's picture with an “Edit drawing” button. “Show as text” shows its Markdown (read-only) — the notes “behind” the drawing aren't edited in Brulion, only in Obsidian.
+- **From the page list, a link or search** such a file opens in the drawing board. The notes “behind” the drawing are not shown there: you edit them in Obsidian.
 - **Editing:** handwriting, shapes, arrows, text and selection work just as in Brulion's drawings.
 - **Saving in the same format:** Brulion changes only what you changed in the `## Drawing` block with the scene (compressed — `compressed-json` — stays compressed, `json` stays JSON) and the “Text Elements” entries of texts you changed or deleted (text that was only moved, recolored or moved together with its shape keeps its links). The front matter, the notes behind the drawing, element links (“Element Links”), embedded files (“Embedded Files”) and `%%` markers stay byte for byte. Obsidian keeps opening the drawing, and what you erased in Brulion disappears in Obsidian too, even if it has the drawing open.
-- **Pictures pasted in Obsidian** (the “Embedded Files” section, e.g. `Pasted Image ….png`) stay in their own files; the drawing only has a link to them, as in Obsidian. The drawing board doesn't show them, but they stay in the drawing when you save it. When you save the drawing as an SVG or an `.excalidraw` file, Brulion looks for the pictures the way Obsidian looks up links in that drawing and puts them into the new file. LaTeX formulas and addresses from that section, and a picture that isn't in the notebook, are grey rectangles there.
+- **Pictures pasted in Obsidian** (the “Embedded Files” section, e.g. `Pasted Image ….png`) stay in their own files; the drawing only has a link to them, as in Obsidian. The drawing board shows them. A picture that isn't in the notebook, a LaTeX formula and an address have a frame there that says so, and stay in the drawing when you save it. When you save the drawing as an SVG or an `.excalidraw` file, Brulion looks for the pictures the way Obsidian looks up links in that drawing and puts them into the new file. LaTeX formulas and addresses from that section, and a picture that isn't in the notebook, are grey rectangles there.
 - **Export:** in export to HTML (site and document) and to Pandoc such a drawing is a picture — inserted into a note, pointed to by a link `![[Drawing.excalidraw]]` and on its own page — not the plugin's text. Brulion takes the plugin's export lying next to it (`Drawing.excalidraw.svg` or `.png`), and when there is none, it makes an SVG picture from the drawing by itself (with the pasted pictures).
 - **Limitations:** a link in text changed in Brulion becomes plain text. **Frames** and **embedded pages** stay in the file, but you change them only in Obsidian; the preview of such a drawing is the plugin's export next to it (`Drawing.excalidraw.svg` or `.png`), and when there is none — the drawing with dashed frames in place of those elements. A drawing in a very old format of the plugin (without a code block) can't be saved in place: open it in Obsidian once, or save it under another name (the copy keeps the notes and the links to the pictures).
 - **Sync:** when such a drawing changes on two devices at once, Nextcloud merges it element by element, like Brulion's drawings, and never joins it line by line. The notes behind the drawing and the front matter are taken from the version in which they were changed; when they were changed on both devices, Nextcloud keeps both versions (a conflict copy).

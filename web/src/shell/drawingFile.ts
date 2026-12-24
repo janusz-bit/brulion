@@ -68,6 +68,21 @@ export function drawingSaveTarget(
     : { path, onlyNew: true, ...(from ? { expectedHash: from.hash } : {}) };
 }
 
+/**
+ * The opacity of an element of a file (whole percent) as the boards have it, from 0 to 1. One that
+ * says none is opaque, a highlighter too: a save would write another one over it.
+ */
+export function toBoardOpacity(opacity: number | undefined): number {
+  if (typeof opacity !== 'number' || !Number.isFinite(opacity)) return 1;
+  const unit = opacity > 1 ? opacity / 100 : opacity;
+  return Math.max(0.05, Math.min(1, unit));
+}
+
+/** The opacity of an element on a board as `drawing.save` takes it. */
+export function toProtocolOpacity(opacity: number | undefined): number {
+  return Math.round(toBoardOpacity(opacity) * 100);
+}
+
 let lastNamedAt = 0;
 
 /** A name for a new drawing, by the clock: a save takes only a free one, so two boards started in

@@ -469,6 +469,92 @@ fn pictures_a_plugin_file_links_to_go_into_a_file_of_another_format() {
     assert_eq!(drawing(&fs, "Mix.excalidraw.md").drawing.files.len(), 0);
 }
 
+/// The board drew nothing in the place of a picture: the scene did not have it.
+#[test]
+fn the_pictures_of_a_drawing_are_read_with_its_scene() {
+    let read = |files: &[(&str, &[u8])], path: &str| {
+        let (_, mut shell) = shell_with(files);
+        let scene = shell.handle_rpc("drawing.read", json!({ "path": path }));
+        scene.unwrap_or_else(|e| panic!("{path}: {e:?}"))
+    };
+
+    let image = |id: &str, scale: [i32; 2]| {
+        json!({
+            "id": id, "type": "image", "fileId": id, "scale": scale,
+            "x": 1, "y": 2, "width": 30, "height": 40, "version": 1,
+        })
+    };
+    let entry = |url: &str| json!({ "mimeType": "image/png", "dataURL": url });
+    let own = json!({
+        "type": "excalidraw", "version": 2, "appState": {},
+        "elements": [
+            image("żółw", [1, 1]), image("lustro", [-1, 1]), image("adres", [1, -1]),
+            image("brak", [1, 1]),
+            {
+                "id": "romb", "type": "diamond", "x": 1, "y": 2, "width": 8, "height": 8,
+                "locked": true,
+            },
+        ],
+        "files": {
+            "żółw": entry(PNG_URL), "lustro": entry(PNG_URL),
+            // Whoever wrote the note would learn when it is looked at.
+            "adres": entry("https://example.org/a.png"),
+            "niczyj": entry(PNG_URL),
+        },
+    });
+    let own = own.to_string().into_bytes();
+    let path = "Szkice/Łąka.excalidraw";
+    let scene = read(&[(path, &own)], path);
+    assert_eq!(
+        scene["pictures"],
+        json!({ "lustro": PNG_URL, "żółw": PNG_URL })
+    );
+    let kinds: Vec<_> = scene["elements"]
+        .as_array()
+        .expect("elements")
+        .iter()
+        .map(|e| {
+            (
+                e["kind"].as_str(),
+                e["flipX"].as_bool(),
+                e["flipY"].as_bool(),
+            )
+        })
+        .collect();
+    let locked = scene["elements"].as_array().expect("elements").iter();
+    let locked: Vec<_> = locked.map(|e| e["locked"].as_bool()).collect();
+    assert_eq!(locked, [None, None, None, None, Some(true)]);
+    let plain = (Some("image"), None, None);
+    assert_eq!(
+        kinds,
+        [
+            plain,
+            (Some("image"), Some(true), None),
+            (Some("image"), None, Some(true)),
+            plain,
+            (Some("diamond"), None, None),
+        ]
+    );
+
+    // Those a note of the plugin links to are in files of their own.
+    let theirs = fixture("obsidian_mixed.excalidraw.md");
+    let path = "Szkice/Łąka.excalidraw.md";
+    let beside = "Szkice/Pasted Image 20261028143205.png";
+    let scene = read(&[(path, &theirs), (beside, PNG)], path);
+    assert_eq!(scene["pictures"], json!({ "a1b2c3d4e5f60718": PNG_URL }));
+    // One that is not there, is none or is too large leaves the rest of the drawing as it is.
+    let large = [PNG, &vec![0; 16 * 1024 * 1024]].concat();
+    for files in [
+        vec![(path, &theirs[..])],
+        vec![(path, &theirs), (beside, b"%PDF-1.7\n")],
+        vec![(path, &theirs), (beside, &large)],
+    ] {
+        let without = read(&files, path);
+        assert_eq!(without["pictures"], Value::Null);
+        assert_eq!(without["elements"], scene["elements"]);
+    }
+}
+
 /// Only a picture takes room in the new file: one a link names that is something else, or that no
 /// drawing can show, stays the empty frame it is.
 #[test]

@@ -8800,6 +8800,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
       case 'drawing.save': {
         const p = params as RpcParams<'drawing.save'>;
+        // Whole percent (`Option<i32>`), as the shell takes it.
+        const odd = p.elements.find((el) => el.opacity !== undefined && !Number.isInteger(el.opacity));
+        if (odd) {
+          throw new RpcCallError(`Invalid RPC params: ${odd.opacity}, expected i32`, 'invalid_params');
+        }
         const rawPath = p.path?.trim();
         let targetPath: string;
         if (rawPath) {

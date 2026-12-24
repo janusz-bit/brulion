@@ -46,7 +46,14 @@ import {
   isDrawingBaseGone,
   isDrawingFileThere,
 } from './drawingErrors';
-import { drawingFormatOf, drawingPathIn, drawingSaveTarget, type DrawingFormat } from './drawingFile';
+import {
+  drawingFormatOf,
+  drawingPathIn,
+  drawingSaveTarget,
+  toBoardOpacity,
+  toProtocolOpacity,
+  type DrawingFormat,
+} from './drawingFile';
 import {
   endDrawingSave,
   isDrawingSaveRunning,
@@ -73,6 +80,7 @@ import { DiscardConfirm, useDiscardConfirm } from './useDiscardConfirm';
 import { useViewport } from './useViewport';
 import {
   buildPressureStrokePath,
+  combinedBounds,
   dashArrayFor,
   DrawingBackdropDialog,
   DrawingPaperDialog,
@@ -182,22 +190,11 @@ function showFile(fromId: string | null, path: string): boolean {
   return true;
 }
 
-/** An element that says none is opaque, a highlighter too: a save would write another one over it. */
-function normalizeLoadedOpacity(opacity: number | undefined): number {
-  if (typeof opacity !== 'number' || !Number.isFinite(opacity)) return 1;
-  const unit = opacity > 1 ? opacity / 100 : opacity;
-  return Math.max(0.05, Math.min(1, unit));
-}
-
 function normalizeLoadedElements(items: DrawingElementDto[]): DrawingElementDto[] {
   return items.map((el) => ({
     ...el,
-    opacity: normalizeLoadedOpacity(el.opacity),
+    opacity: toBoardOpacity(el.opacity),
   }));
-}
-
-function toProtocolOpacity(opacity: number | undefined): number {
-  return Math.round(normalizeLoadedOpacity(opacity) * 100);
 }
 
 function buildArrowHeadPoints(x1: number, y1: number, x2: number, y2: number): string {
@@ -272,35 +269,86 @@ function scaleElementInBounds(
   };
 }
 
-function combinedBounds(items: DrawingElementDto[]): {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-} | null {
-  if (items.length === 0) return null;
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const el of items) {
-    const b = getElementBounds(el);
-    if (b.x < minX) minX = b.x;
-    if (b.y < minY) minY = b.y;
-    if (b.x + b.width > maxX) maxX = b.x + b.width;
-    if (b.y + b.height > maxY) maxY = b.y + b.height;
+const NO_PICTURES: Record<string, string> = {};
+
+/** A diamond as Excalidraw draws it: corners in the middle of the sides, rounded when it says so. */
+function diamondPath({ x, y, width, height, roundness }: DrawingElementDto): string {
+  const corners = [
+    { x: x + width / 2, y },
+    { x: x + width, y: y + height / 2 },
+    { x: x + width / 2, y: y + height },
+    { x, y: y + height / 2 },
+  ];
+  const radius = roundness ? Math.min(width, height) / 8 : 0;
+  const side = Math.hypot(width, height) / 2 || 1;
+  const step = Math.min(radius, side / 2) / side;
+  const at = (from: { x: number; y: number }, to: { x: number; y: number }) =>
+    `${(from.x + (to.x - from.x) * step).toFixed(2)} ${(from.y + (to.y - from.y) * step).toFixed(2)}`;
+  const path = corners.map((corner, i) => {
+    const before = at(corner, corners[(i + 3) % 4]!);
+    if (step === 0) return `${i === 0 ? 'M' : 'L'} ${before}`;
+    const after = at(corner, corners[(i + 1) % 4]!);
+    return `${i === 0 ? 'M' : 'L'} ${before} Q ${corner.x} ${corner.y} ${after}`;
+  });
+  return `${path.join(' ')} Z`;
+}
+
+/** `text` in two lines, cut between the words where the longer one is the shortest. */
+function inTwoLines(text: string): [string, string] {
+  const words = text.split(' ');
+  const cuts = words.map((_, i): [string, string] => [
+    words.slice(0, i + 1).join(' '),
+    words.slice(i + 1).join(' '),
+  ]);
+  const length = (lines: [string, string]) => Math.max(...lines.map((line) => line.length));
+  return cuts.reduce((best, cut) => (length(cut) < length(best) ? cut : best));
+}
+
+/** A picture in its box, or a frame that says so where the picture is not to be had. */
+function DrawingPicture({ el, url }: { el: DrawingElementDto; url: string | undefined }) {
+  const { t } = useI18n();
+  const [brokenUrl, setBrokenUrl] = useState<string>();
+  const { x, y, width, height } = el;
+  if (url && url !== brokenUrl) {
+    const [cx, cy] = [x + width / 2, y + height / 2];
+    const mirrored = `translate(${cx} ${cy}) scale(${el.flipX ? -1 : 1} ${el.flipY ? -1 : 1}) translate(${-cx} ${-cy})`;
+    return (
+      <image
+        href={url}
+        x={x}
+        y={y}
+        width={width}
+        height={height}
+        preserveAspectRatio="none"
+        transform={el.flipX || el.flipY ? mirrored : undefined}
+        onError={() => setBrokenUrl(url)}
+      />
+    );
   }
-  return {
-    x: minX,
-    y: minY,
-    width: Math.max(12, maxX - minX),
-    height: Math.max(12, maxY - minY),
-  };
+  const label = t('drawingPictureNotShown');
+  const lines = inTwoLines(label);
+  // As large as fits: a letter is about six tenths of its height wide.
+  const longest = Math.max(...lines.map((line) => line.length));
+  const size = Math.max(1, Math.min(14, height / 3, (width - 8) / (longest * 0.6)));
+  return (
+    <g className="ink-picture-frame" data-testid="drawing-picture-frame">
+      <title>{label}</title>
+      <rect x={x} y={y} width={width} height={height} strokeDasharray="6 4" />
+      <text fontSize={size} textAnchor="middle">
+        {lines.map((line, i) => (
+          <tspan key={line} x={x + width / 2} y={y + height / 2 + (i - 0.15) * size * 1.3}>
+            {line}
+          </tspan>
+        ))}
+      </text>
+    </g>
+  );
 }
 
 function renderDrawingElement(
   el: DrawingElementDto,
   index: number,
+  pictures: Record<string, string>,
   isEraser: boolean,
   usePressure: boolean,
   onErase: (id: string) => void,
@@ -310,7 +358,7 @@ function renderDrawingElement(
   const cy = b.y + b.height / 2;
   const rotation = ((el.rotation ?? 0) * 180) / Math.PI;
   const transform = Math.abs(rotation) > 0.05 ? `rotate(${rotation.toFixed(1)} ${cx.toFixed(1)} ${cy.toFixed(1)})` : undefined;
-  const opacity = normalizeLoadedOpacity(el.opacity);
+  const opacity = toBoardOpacity(el.opacity);
   const dashArray = dashArrayFor(el.strokeDash as InkDash | undefined, el.strokeWidth);
   const highlighterClass = el.highlighter ? 'ink-highlighter' : undefined;
 
@@ -320,8 +368,8 @@ function renderDrawingElement(
     className: highlighterClass,
     opacity,
     transform,
-    style: isEraser ? { cursor: 'pointer' } : undefined,
-    onClick: isEraser
+    style: el.locked ? { pointerEvents: 'none' as const } : isEraser ? { cursor: 'pointer' } : undefined,
+    onClick: isEraser && !el.locked
       ? (e: ReactMouseEvent) => {
           e.stopPropagation();
           onErase(el.id);
@@ -383,6 +431,27 @@ function renderDrawingElement(
           strokeWidth={el.strokeWidth}
           strokeDasharray={dashArray}
         />
+      );
+    }
+    case 'diamond': {
+      return (
+        <path
+          key={elKey}
+          {...commonProps}
+          d={diamondPath(el)}
+          fill={el.fillColor && el.fillColor !== 'none' ? el.fillColor : 'none'}
+          stroke={el.strokeColor}
+          strokeWidth={el.strokeWidth}
+          strokeDasharray={dashArray}
+          strokeLinejoin="round"
+        />
+      );
+    }
+    case 'image': {
+      return (
+        <g key={elKey} {...commonProps}>
+          <DrawingPicture el={el} url={el.fileId ? pictures[el.fileId] : undefined} />
+        </g>
       );
     }
     case 'ellipse': {
@@ -448,7 +517,7 @@ function renderDrawingElement(
           x={el.x}
           y={el.y}
           fill={el.strokeColor}
-          fontSize={Math.max(14, Math.min(28, el.height || 18))}
+          fontSize={el.fontSize ?? Math.max(14, Math.min(28, el.height || 18))}
           fontFamily="var(--brulion-font-ui)"
         >
           {el.text ?? ''}
@@ -543,6 +612,8 @@ export function DrawingBoardModal() {
   const [boardId, setBoardId] = useState<string | null>(null);
   const saving = useSyncExternalStore(watchDrawingSaves, () => isDrawingSaveRunning(boardId));
   const [baseline, setBaseline] = useState<DrawingBaselineSnapshot>(blankBaseline);
+  // The drawing's pictures by their file ids. They stay in its file whatever the board does.
+  const [pictures, setPictures] = useState(NO_PICTURES);
   const [diskPath, setDiskPath] = useState<string | null>(null);
   const [diskBaseline, setDiskBaseline] = useState<DrawingBaselineSnapshot | null>(null);
   const [diskHash, setDiskHash] = useState<string | null>(null);
@@ -551,6 +622,8 @@ export function DrawingBoardModal() {
   const [staleDraftId, setStaleDraftId] = useState<string | null>(null);
   const [draftElement, setDraftElement] = useState<DrawingElementDto | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  // From the press on: the selection's bar must not come under the pointer that moves it.
+  const [isTransforming, setIsTransforming] = useState(false);
   const [marquee, setMarquee] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
   const [lassoPoints, setLassoPoints] = useState<Array<{ x: number; y: number }> | null>(null);
 
@@ -776,6 +849,7 @@ export function DrawingBoardModal() {
       setZoom(draft.zoom);
       setPan(draft.pan);
       setBaseline(draft.baseline);
+      setPictures(draft.pictures ?? NO_PICTURES);
       setDiskPath(draft.diskPath);
       setDiskBaseline(draft.diskBaseline);
       setDiskHash(draft.diskHash);
@@ -812,6 +886,7 @@ export function DrawingBoardModal() {
     setZoom(1);
     setPan({ x: 0, y: 0 });
     setBaseline(blankBaseline());
+    setPictures(NO_PICTURES);
     setDiskPath(path);
     setDiskBaseline(null);
     setDiskHash(null);
@@ -834,6 +909,7 @@ export function DrawingBoardModal() {
           : [loaded.elements, ...prev.slice(1).map((step) => [...loaded.elements, ...step])],
       );
       setBaseline(loaded);
+      setPictures(scene.pictures ?? NO_PICTURES);
       setDiskBaseline(loaded);
       setDiskHash(scene.hash);
     }, (err: unknown) => leaveFile(path, err));
@@ -903,6 +979,7 @@ export function DrawingBoardModal() {
       zoom,
       pan,
       baseline,
+      pictures,
       diskPath,
       diskBaseline,
       diskHash,
@@ -931,6 +1008,7 @@ export function DrawingBoardModal() {
     zoom,
     pan,
     baseline,
+    pictures,
     diskPath,
     diskBaseline,
     diskHash,
@@ -1115,12 +1193,14 @@ export function DrawingBoardModal() {
         !e.shiftKey
       ) {
         transformRef.current = { kind: 'move', start: pt, snapshot: elements };
+        setIsTransforming(true);
         return;
       }
 
       // Hit-test topmost element
       for (let i = elements.length - 1; i >= 0; i -= 1) {
         const el = elements[i]!;
+        if (el.locked) continue;
         const b = getElementBounds(el);
         const pad = 6;
         if (
@@ -1136,6 +1216,7 @@ export function DrawingBoardModal() {
             : expandSelectionWithGroups([el.id]);
           setSelectedIds(nextSel);
           transformRef.current = { kind: 'move', start: pt, snapshot: elements };
+          setIsTransforming(true);
           return;
         }
       }
@@ -1164,6 +1245,7 @@ export function DrawingBoardModal() {
           y: pt.y,
           width: Math.max(60, label.length * 10),
           height: 20,
+          fontSize: 20,
           points: [],
           strokeColor: style.strokeColor,
           strokeWidth: style.strokeWidth,
@@ -1341,6 +1423,7 @@ export function DrawingBoardModal() {
     if (transformRef.current) {
       const snapshot = transformRef.current.snapshot;
       transformRef.current = null;
+      setIsTransforming(false);
       // Push committed transform onto undo stack
       setHistory((prev) => {
         const before = prev.slice(0, historyIndex);
@@ -1354,6 +1437,7 @@ export function DrawingBoardModal() {
       if (marquee) {
         const hits = elements
           .filter((el) => {
+            if (el.locked) return false;
             const b = getElementBounds(el);
             return (
               b.x < marquee.x + marquee.width &&
@@ -1368,6 +1452,7 @@ export function DrawingBoardModal() {
       } else if (lassoPoints && lassoPoints.length >= 3) {
         const hits = elements
           .filter((el) => {
+            if (el.locked) return false;
             const b = getElementBounds(el);
             return pointInPolygon(b.x + b.width / 2, b.y + b.height / 2, lassoPoints);
           })
@@ -1678,6 +1763,7 @@ export function DrawingBoardModal() {
       origBox: selectionBounds,
       snapshot: elements,
     };
+    setIsTransforming(true);
   };
 
   const startRotateHandle = (e: ReactPointerEvent<SVGCircleElement>) => {
@@ -1700,6 +1786,7 @@ export function DrawingBoardModal() {
       startAngle: Math.atan2(pt.y - center.y, pt.x - center.x),
       snapshot: elements,
     };
+    setIsTransforming(true);
   };
 
   const handleStageKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -2086,6 +2173,7 @@ export function DrawingBoardModal() {
                   renderDrawingElement(
                     el,
                     idx,
+                    pictures,
                     tool === 'eraser',
                     stylus.pressureEnabled,
                     handleEraseElement,
@@ -2095,6 +2183,7 @@ export function DrawingBoardModal() {
                   ? renderDrawingElement(
                       draftElement,
                       elements.length,
+                      pictures,
                       false,
                       stylus.pressureEnabled,
                       () => {},
@@ -2261,6 +2350,18 @@ export function DrawingBoardModal() {
             </div>
 
             <DrawingSelectionBar
+              canvas={svgRef}
+              bounds={
+                // (With its handles.)
+                selectionBounds && !isTransforming
+                  ? {
+                      x: selectionBounds.x - 8,
+                      y: selectionBounds.y - 29,
+                      width: selectionBounds.width + 16,
+                      height: selectionBounds.height + 37,
+                    }
+                  : null
+              }
               count={selectedIds.length}
               canGroup={canGroup}
               canUngroup={canUngroup}
