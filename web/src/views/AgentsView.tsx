@@ -176,7 +176,6 @@ const NO_MODEL_PLACEHOLDER = 'local-shell';
 /** The height the model popover takes when nothing is in its way. */
 const MODEL_POPOVER_HEIGHT = 420;
 
-/** A message on its way to a thread's agent, or waiting for the one before it to get there. */
 /** Where the composer's popovers open, and how tall they may be there. */
 interface ComposerPopoverPlacement {
   side: 'up' | 'down';
