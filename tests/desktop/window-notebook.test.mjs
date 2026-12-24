@@ -195,6 +195,39 @@ test('a text that cannot be saved stays in its window, and is saved in its own n
   assert.doesNotMatch(textIn(first), /grzyby/);
   assert.doesNotMatch(textIn(first), late);
 
+  // The app is asked to quit, and the main window has a text it cannot save as well. The user lets go
+  // of the one here, and stays for the other: no quit takes the first one without a question then.
+  const OTHER = 'Bez zapisu';
+  const otherFile = await app.writeNote(`${OTHER}.md`, 'woda\n');
+  await until(async () => {
+    await app.control.call('open', { ref: OTHER }).catch(() => {});
+    return (await app.state()).pageTitle === OTHER;
+  }, 'the note is open');
+  await app.click({ text: 'Źródło', exact: true, type: 'tab' });
+  await app.click({ objectName: 'source-editor' });
+  await app.key('Ctrl+End');
+  fs.renameSync(otherFile, aside);
+  fs.mkdirSync(otherFile);
+  await app.type('kapusta');
+  await app.waitFor({ text: `Nie udało się zapisać „${OTHER}”` });
+  await app.control.call('quit');
+  await app.waitFor({ objectName: 'unsaved-source' }, undefined, 'the main window asks');
+  await sleep(2_000);
+  await x11.focusWindow(page.windowId);
+  // "Edytuj dalej" has the focus; the key takes it to "Odrzuć". The app is asked to quit once more
+  // then, and shows its main window again when that one still asks.
+  await Promise.all([
+    x11.waitForMappedWindow({ minWidth: 900, minHeight: 700 }),
+    x11.pressKeys('Tab', 'Enter'),
+  ]);
+  await app.waitFor({ objectName: 'unsaved-source' });
+  await app.click({ objectName: 'unsaved-source-keep' });
+  await app.waitFor({ objectName: 'unsaved-source', gone: true });
+  fs.rmdirSync(otherFile);
+  fs.renameSync(aside, otherFile);
+  await app.click({ text: 'Spróbuj ponownie', exact: true });
+  await until(() => textIn(second, OTHER).includes('kapusta'), 'the main window has saved its text');
+
   // The app is asked to quit, and then the window to close: it asks about the text first, and nobody
   // answers here.
   await app.control.call('quit');

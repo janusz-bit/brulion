@@ -213,7 +213,12 @@ export function TypedPropertyRow({
       (typedAs === 'number' && !!now && !!typedOver && Number(now) === Number(typedOver));
     return isSame ? now : typedOver;
   };
-  const saveScalar = async ({ text, base, secret }: Typed<ScalarBase>) => {
+  /** `as`: the type chosen for the property from its menu, with what is typed. */
+  const saveScalar = async ({ text, base, secret }: Typed<ScalarBase>, as?: TypedPropKind) => {
+    if (as) {
+      await save(text, readsAs(base), as, secret);
+      return;
+    }
     const next = readScalar(text, base.kind);
     if (next.problem) {
       sayNotSaved(new Error(next.problem), { field: property.key, text, pageId, secret });
@@ -224,6 +229,7 @@ export function TypedPropertyRow({
   const {
     typed: typedValue,
     type: typeValue,
+    leave: leaveValue,
     take: takeValue,
   } = useTypedField({
     pageId,
@@ -306,6 +312,7 @@ export function TypedPropertyRow({
   const {
     typed: typedKey,
     type: typeKey,
+    leave: leaveKey,
     take: takeKey,
   } = useTypedField({
     pageId,
@@ -382,8 +389,7 @@ export function TypedPropertyRow({
     }
     setError(null);
     setEditingScalar(false);
-    const taken = takeValue();
-    if (taken) void saveScalar(taken);
+    void leaveValue();
   };
 
   const addChip = (rawItem: string) => {
@@ -410,8 +416,7 @@ export function TypedPropertyRow({
 
   const commitRenameKey = () => {
     setRenamingKey(false);
-    const taken = takeKey();
-    if (taken) void saveKey(taken);
+    void leaveKey();
   };
 
   const isChipKind =
@@ -581,8 +586,8 @@ export function TypedPropertyRow({
             checked: option === kind,
             icon: renderKindIcon(option),
             run: () => {
-              const taken = takeValue();
-              void save(taken?.text ?? value, taken?.base.value ?? value, option, taken?.secret);
+              if (typedValue) void leaveValue(option);
+              else void save(value, value, option);
             },
           }))}
         />

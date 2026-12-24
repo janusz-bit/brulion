@@ -541,10 +541,21 @@ export function findDrawingDraftFor(
 
 /** What a save wrote, as its board and draft take it over. */
 export interface SavedDrawing {
+  /** The name and the format on the board when it was saved. */
+  target: Pick<DrawingDraft, 'filePath' | 'format'>;
   baseline: DrawingBaselineSnapshot;
   diskPath: string;
   diskBaseline: DrawingBaselineSnapshot;
   diskHash: string;
+}
+
+/** The board's name and format after a save: the file's, unless others were chosen meanwhile. */
+export function targetAfterSave(
+  now: SavedDrawing['target'],
+  { target, diskPath }: SavedDrawing,
+): SavedDrawing['target'] {
+  const isAsSaved = now.filePath === target.filePath && now.format === target.format;
+  return isAsSaved ? { filePath: diskPath, format: now.format } : now;
 }
 
 /**
@@ -554,11 +565,15 @@ export interface SavedDrawing {
 export function settleSavedDrawingDraft(draftId: string, saved: SavedDrawing): void {
   const draft = drawingDrafts.get(draftId);
   if (!draft) return;
+  const { baseline, diskPath, diskBaseline, diskHash } = saved;
   const next: DrawingDraft = {
     ...draft,
-    ...saved,
-    filePath: saved.diskPath,
-    activeDrawingPath: saved.diskPath,
+    ...targetAfterSave({ filePath: draft.filePath, format: draft.format }, saved),
+    baseline,
+    diskPath,
+    diskBaseline,
+    diskHash,
+    activeDrawingPath: diskPath,
   };
   const elements = next.history[next.historyIndex] ?? [];
   if (isDrawingWorkDirty({ ...next, elements }, next.baseline)) {

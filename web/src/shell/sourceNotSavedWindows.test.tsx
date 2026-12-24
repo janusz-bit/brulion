@@ -118,6 +118,9 @@ afterEach(() => {
 describe('the app asked to quit', () => {
   const QUIT = 'brulion://quit-requested';
   const quits = (commands: string[]) => commands.filter((command) => command.startsWith('quit_'));
+  /** How often the other windows were told that the app stays. */
+  const calledOff = (commands: string[]) =>
+    commands.filter((command) => command === 'plugin:event|emit').length;
 
   it('saves what is typed and quits', async () => {
     const { onDisk, shell, type } = await open(null, 'main');
@@ -137,6 +140,7 @@ describe('the app asked to quit', () => {
     await answer('Keep editing');
     await settle();
     expect(quits(shell.commands)).toEqual(['quit_hold']);
+    expect(calledOff(shell.commands)).toBe(1);
     expect(field.value).toContain(TYPED);
 
     await shell.emit(QUIT);
@@ -144,9 +148,33 @@ describe('the app asked to quit', () => {
     await waitFor(() =>
       expect(quits(shell.commands)).toEqual(['quit_hold', 'quit_hold', 'quit_request']),
     );
+    expect(calledOff(shell.commands)).toBe(1);
     // The shell asks once more, and nothing is left to save.
     await shell.emit(QUIT);
     await waitFor(() => expect(quits(shell.commands).at(-1)).toBe('quit_app'));
+  });
+
+  it('asks once in a quit that another window has go on, and not after one called it off', async () => {
+    const { field, file, shell, type } = await open(null, 'main');
+    file.isWritable = false;
+    type();
+    await shell.emit(QUIT);
+    const asked = await question();
+    // "Discard" in the window of a note: the shell asks every window once more.
+    await shell.emit(QUIT);
+    await settle();
+    expect(quits(shell.commands)).toEqual(['quit_hold', 'quit_hold']);
+    expect(await question()).toBe(asked);
+    expect(calledOff(shell.commands)).toBe(0);
+
+    // "Keep editing" there: the app stays, and the text with it.
+    await shell.emit('brulion://quit-called-off');
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await settle();
+    expect(calledOff(shell.commands)).toBe(0);
+    expect(field.value).toContain(TYPED);
+    await screen.findByText(/^Could not save “.+” \(No space left on device\)\./);
+    expect(quits(shell.commands)).toEqual(['quit_hold', 'quit_hold']);
   });
 
   it('stays when the text gets saved while the question is open: only an answer quits', async () => {
@@ -163,6 +191,7 @@ describe('the app asked to quit', () => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     await settle();
     expect(quits(shell.commands)).toEqual(['quit_hold']);
+    expect(calledOff(shell.commands)).toBe(1);
     expect(await onDisk()).toContain(TYPED);
 
     // Nothing holds up the next one.
@@ -315,6 +344,22 @@ describe('a note in a window of its own', () => {
     await save();
     expect(await onDisk()).toBe(`${before}\n${TYPED}`);
     expect(screen.queryByTestId('page-window-away')).toBeNull();
+  });
+
+  it('does not return to a main window that opened another notebook while it asked', async () => {
+    const { base, file, shell } = await open('page', 'page-1');
+    const field = (await screen.findByLabelText('Page Markdown source')) as HTMLTextAreaElement;
+    file.isWritable = false;
+    fireEvent.change(field, { target: { value: `${field.value}\n${TYPED}` } });
+    await screen.findByText(/^Could not save “/, undefined, { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('page-window-return-btn'));
+    await screen.findByRole('button', { name: 'Discard' });
+    await act(async () => {
+      await base.call('vault.open', { path: '/home/jan/Drugi' });
+    });
+    await answer('Discard');
+    await settle();
+    expect(shell.commands).not.toContain('desktop_return_to_main');
   });
 
   it('asks before its way back and forward, and before the return to the main window', async () => {

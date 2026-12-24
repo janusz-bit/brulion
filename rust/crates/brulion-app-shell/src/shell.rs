@@ -6506,16 +6506,24 @@ impl AppShell {
             }
             let dialect = dialect_config(self.require_vault()?.vault.config());
             let current_mode: NoteMode = resolve_note_mode(&existing, false, &dialect).mode.into();
+            let before;
             let outcome = {
                 let session = self
                     .sessions
                     .entry(norm.clone())
                     .or_insert_with(|| PageEditorSession::from_source(&existing));
                 session.sync_from_source(&existing);
+                before = session.clone();
                 session.apply_command(&params.command, current_mode, today)?
             };
             if outcome.source_changed {
-                let _ = self.encrypt_and_write_unlocked_note(&norm, &outcome.source)?;
+                if let Err(err) = self.encrypt_and_write_unlocked_note(&norm, &outcome.source) {
+                    // (As below. A note that got locked meanwhile has no session any more.)
+                    if let Some(session) = self.sessions.get_mut(&norm) {
+                        *session = before;
+                    }
+                    return Err(err);
+                }
                 let vault_path = self.require_vault()?.vault.root_path().to_string();
                 self.emit(ShellEvent::VaultChanged {
                     vault_path,
@@ -6570,6 +6578,8 @@ impl AppShell {
             .or_insert_with(|| PageEditorSession::from_source(&existing));
         session.sync_from_source(&existing);
 
+        // A change that cannot be written is none: the blocks keep their ids, and the undo its steps.
+        let before = session.clone();
         let outcome = session.apply_command(&params.command, current_mode, today)?;
         if outcome.source_changed {
             open.vault.set_history_reason("edit");
@@ -6578,6 +6588,7 @@ impl AppShell {
                 .write_text(&norm, &outcome.source, ChangeSource::User);
             open.vault.set_history_reason("");
             if !wrote {
+                *session = before;
                 return Err(RpcError::io(open.vault.error_string().to_string()));
             }
             open.sync_events();

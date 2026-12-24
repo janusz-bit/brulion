@@ -1359,6 +1359,7 @@ export type EditorCommand =
   | {
       type: 'appendBlock';
       indent?: number;
+      insteadOf?: ReplacedBlock;
       isTask?: boolean;
       /**
        * Markdown pasted into the new block, in the same command (one undo step): the add-a-block
@@ -1403,6 +1404,7 @@ export type EditorCommand =
       type: 'insertBlockAfter';
       afterBlockId: string;
       indent?: number;
+      insteadOf?: ReplacedBlock;
       isTask?: boolean;
       /** As `appendBlock`'s `paste`. */
       paste?: BlockPaste;
@@ -3868,6 +3870,21 @@ export interface ReplaceUndoResult {
   /** Could not be written; the same token tries these again. */
   failed: ReplacePageRef[];
   restoredPages: number;
+}
+
+/**
+ * The block a new one is made instead of (`appendBlock`, `insertBlockAfter`): an "add a block" row
+ * that was saved while it stayed open, and then moved in or out or made a task. It goes in the same
+ * command, so the note has the row's text throughout, and one undo step brings the old block back.
+ * Its children stay, one level up. A block that is gone already is no error.
+ */
+export interface ReplacedBlock {
+  blockId: string;
+  /**
+   * Its `text` as the window has it. A block that reads otherwise by now stays, beside the new
+   * one: another program has written into it.
+   */
+  reads: string;
 }
 
 export interface RichBaseBlock {

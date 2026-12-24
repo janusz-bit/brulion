@@ -10,8 +10,13 @@ import {
   type RpcTransport,
   type ShellEvent,
 } from '@/rpc';
-import { NOTEBOOK_LEAVING_EVENT, QUIT_REQUESTED_EVENT } from '@/rpc/nativeBridge';
+import {
+  NOTEBOOK_LEAVING_EVENT,
+  QUIT_CALLED_OFF_EVENT,
+  QUIT_REQUESTED_EVENT,
+} from '@/rpc/nativeBridge';
 import { useAppStore } from '@/store/appStore';
+import { useUnsavedSources } from './sourceSaves';
 
 /**
  * The windows beside the main one, when another notebook is opened: a note's window saves for its
@@ -214,6 +219,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  useUnsavedSources.getState().answer(false);
   cleanup();
   state().dispose();
   useAppStore.setState(useAppStore.getInitialState(), true);
@@ -405,6 +411,103 @@ describe('a note in a window of its own, when another notebook is opened', () =>
       await waitFor(() => expect(app.isClosed()).toBe(true));
     },
   );
+
+  describe('told to go without its text by a quit that another window holds', () => {
+    /** The window asked, and heard "Discard"; the quit goes on with the windows that still ask. */
+    const letGo = async () => {
+      const app = await openNoteWindow();
+      typeInto(openBlock('Pierwsza linia'), TYPED);
+      await app.opened(SECOND);
+      await away();
+      const answer = async (name: string) => {
+        fireEvent.click(within(await question()).getByRole('button', { name }));
+        await settle();
+      };
+      await app.shell.emit(QUIT_REQUESTED_EVENT);
+      await answer('Discard');
+      expect(app.shell.sent('quit_request')).toHaveLength(1);
+      await app.shell.emit(QUIT_REQUESTED_EVENT);
+      await settle();
+      expect(app.shell.sent('quit_app')).toHaveLength(1);
+      expect(onScreen()).toContain(TYPED);
+      return { ...app, answer };
+    };
+
+    it('is not asked twice within that quit, however often it is asked for', async () => {
+      const app = await letGo();
+      await app.shell.emit(QUIT_REQUESTED_EVENT);
+      await settle();
+      expect(app.shell.sent('quit_app')).toHaveLength(2);
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+    });
+
+    it.each([
+      ['the next quit', QUIT_REQUESTED_EVENT],
+      ['the close of the window', 'tauri://close-requested'],
+    ])('asks again at %s once that quit was called off', async (_name, event) => {
+      const app = await letGo();
+      // ("Keep editing" in the main window, or in that of another note.)
+      await app.shell.emit(QUIT_CALLED_OFF_EVENT);
+      await app.shell.emit(event);
+      expect(await question()).toHaveTextContent('The notebook it belongs to is not open now');
+      await app.answer('Keep editing');
+      expect(app.shell.sent('quit_app')).toHaveLength(1);
+      expect(app.isClosed()).toBe(false);
+      expect(onScreen()).toContain(TYPED);
+    });
+
+    it('asks about a text that was not saved since', async () => {
+      const app = await letGo();
+      // (The answer to a save that was on its way when the notebook was left.)
+      act(() =>
+        state().pushToast({
+          id: 'draft-not-saved-99',
+          message: 'Could not save: gżegżółka',
+          onAction: () => {},
+          durationMs: 0,
+        }),
+      );
+      await app.shell.emit(QUIT_REQUESTED_EVENT);
+      await question();
+      expect(app.shell.sent('quit_app')).toHaveLength(1);
+    });
+
+    it('asks again when its notebook was open meanwhile, and the text could not be saved', async () => {
+      const app = await letGo();
+      app.failing.add('editor.command');
+      await app.opened(FIRST);
+      await waitFor(() => expect(screen.queryByTestId('page-window-away')).toBeNull());
+      await settle();
+      await app.opened(SECOND);
+      await away();
+      expect(onScreen()).toContain(TYPED);
+      await app.shell.emit(QUIT_REQUESTED_EVENT);
+      await question();
+      expect(app.shell.sent('quit_app')).toHaveLength(1);
+    });
+  });
+
+  it('asks no more about a quit that was called off in another window, and tells nobody', async () => {
+    const app = await openNoteWindow();
+    typeInto(openBlock('Pierwsza linia'), TYPED);
+    await app.opened(SECOND);
+    await away();
+    await app.shell.emit(QUIT_REQUESTED_EVENT);
+    await question();
+    await app.shell.emit(QUIT_CALLED_OFF_EVENT);
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await settle();
+    expect(app.shell.sent('plugin:event|emit')).toEqual([]);
+    expect(app.shell.sent('quit_request')).toEqual([]);
+    expect(onScreen()).toContain(TYPED);
+
+    // A question about something else is none of the quit's.
+    await app.shell.emit('tauri://close-requested');
+    await question();
+    await app.shell.emit(QUIT_CALLED_OFF_EVENT);
+    await settle();
+    await question();
+  });
 
   it('asks no more once its notebook is open again: the text is saved and the window stays', async () => {
     const app = await openNoteWindow();

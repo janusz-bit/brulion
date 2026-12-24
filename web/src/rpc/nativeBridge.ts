@@ -4,7 +4,7 @@ import {
   invoke as tauriInvoke,
   type PluginListener,
 } from '@tauri-apps/api/core';
-import { emitTo, listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { emit, emitTo, listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type {
   AgentDrawingPreview,
   AgentProposedChange,
@@ -32,6 +32,8 @@ import {
 
 export const CLOSE_TO_TRAY_STORAGE_KEY = 'brulion.closeToTray';
 export const QUIT_REQUESTED_EVENT = 'brulion://quit-requested';
+/** A window was told to stay, and tells all of them: the quit they were asked about is off. */
+export const QUIT_CALLED_OFF_EVENT = 'brulion://quit-called-off';
 export const NOTEBOOK_LEAVING_EVENT = 'brulion://notebook-leaving';
 export const ANDROID_PLUGIN_NAME = 'brulion-android';
 
@@ -1582,21 +1584,65 @@ export async function setCloseToTray(enabled: boolean): Promise<void> {
  * `quit_app` when `mayQuit` says `true` at once, also when the flush failed. Else the user is being
  * asked, which takes longer than the shell waits: `quit_hold` keeps the app, and `quit_request`
  * quits once they answer `true`.
+ *
+ * With that the shell asks every window once more, and the quit goes on until one of them is told to
+ * stay: that window says so to all (`QUIT_CALLED_OFF_EVENT`), and `onCalledOff` hears whether this
+ * one still asks about it. What was answered for that quit counts for no other.
  */
 export function subscribeQuitRequested(
   onFlush: () => Promise<void> | void,
   mayQuit: () => true | Promise<boolean> = () => true,
+  onCalledOff: (isAsking: boolean) => void = () => {},
 ): () => void {
   if (!isTauriRuntime()) {
     return () => {};
   }
 
   let disposed = false;
-  let unlisten: UnlistenFn | null = null;
+  const stops: UnlistenFn[] = [];
+  const hear = (event: string, onHeard: () => void) => {
+    listen<void>(event, () => {
+      if (!disposed) onHeard();
+    })
+      .then((stop) => {
+        if (disposed) safeUnlisten(stop);
+        else stops.push(stop);
+      })
+      .catch(() => {
+        // Ignore event plugin setup errors when unavailable.
+      });
+  };
   let quitting = false;
+  // The question on the screen, and the shell's word that the app waits for it.
+  let question: { held: Promise<unknown> } | null = null;
+  const hold = () => Promise.allSettled([invoke<void>('quit_hold')]);
 
-  void listen<void>(QUIT_REQUESTED_EVENT, () => {
-    if (disposed || quitting) {
+  const ask = async (answer: Promise<boolean>) => {
+    const mine = { held: hold() };
+    question = mine;
+    const leave = await answer;
+    // (Another window was told to stay, and this question went with that.)
+    if (question !== mine) return;
+    question = null;
+    if (!leave) {
+      await emit(QUIT_CALLED_OFF_EVENT);
+      return;
+    }
+    try {
+      // (The shell takes its calls in no fixed order: held after it, the quit would be off.)
+      await mine.held;
+      await invoke<void>('quit_request');
+    } catch (err) {
+      onCalledOff(false);
+      throw err;
+    }
+  };
+
+  hear(QUIT_REQUESTED_EVENT, () => {
+    if (quitting) return;
+    if (question) {
+      // The same quit, asked for once more by another window or the user: one answer is for both.
+      question.held = Promise.all([question.held, hold()]);
       return;
     }
     quitting = true;
@@ -1613,30 +1659,21 @@ export function subscribeQuitRequested(
       // answers.)
       quitting = false;
       try {
-        if (answer === true) await invoke<void>('quit_app');
-        else await invoke<void>('quit_hold');
-        if (answer !== true && (await answer)) await invoke<void>('quit_request');
+        await (answer === true ? invoke<void>('quit_app') : ask(answer));
       } catch {
         // Ignore errors if the app is already exiting.
       }
     })();
-  })
-    .then((fn) => {
-      if (disposed) {
-        safeUnlisten(fn);
-        return;
-      }
-      unlisten = fn;
-    })
-    .catch(() => {
-      // Ignore event plugin setup errors when unavailable.
-    });
+  });
+  hear(QUIT_CALLED_OFF_EVENT, () => {
+    const isAsking = question !== null;
+    question = null;
+    onCalledOff(isAsking);
+  });
 
   return () => {
     disposed = true;
-    const current = unlisten;
-    unlisten = null;
-    safeUnlisten(current);
+    stops.splice(0).forEach(safeUnlisten);
   };
 }
 

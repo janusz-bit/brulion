@@ -207,7 +207,7 @@ export function ChatSidePane({ compact = false }: { compact?: boolean }) {
     const safeSvg = sanitizeSvgMarkup(drawing.svg);
     if (!safeSvg) return null;
     const block = `\n\n\`\`\`svg\n${safeSvg}\n\`\`\`\n`;
-    await saveMadeFrom(activePage.id, `${activePage.content}${block}`, activePage.content);
+    await saveMadeFrom(activePage, `${activePage.content}${block}`, activePage.content);
     pushToast({
       id: `chat-drawing-saved-${Date.now()}`,
       message: t('aiChatDrawingSaved', { page: activePage.title }),

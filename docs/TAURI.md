@@ -296,7 +296,12 @@ and the `brulion-android` plugin).
   `quit_app` (forced exit after 3 s grace period), or `quit_hold` to ask the user first about a text
   that could not be saved, and `quit_request` when they let go of it. The main window and the notes'
   own windows each answer; the first `quit_hold` calls the quit off for all of them. A quit asked for
-  while one waits changes nothing: every window still gets to answer.
+  while one waits changes nothing: every window still gets to answer. A window whose question is still
+  open answers `quit_hold` again and asks nothing new.
+* `brulion://quit-called-off` — emitted by a window (no payload) whose user chose to stay: the quit
+  that went from window to window is over. A question another window still asks about it closes, and a
+  text it was told to go without, of a notebook that is not open, is asked about again by the next
+  quit (`quitIsOff` in `web/src/store/appStore.ts`).
 * `brulion://notebook-leaving` — emitted before the open notebook is left `{ id }`: a note's window
   saves what is typed in it, then calls `notebook_window_saved` with the `id`, also when it could not
   save. The other notebook waits for the answers, at most 3 s (see
@@ -346,7 +351,7 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 | `page.followLink` | The note a clicked `[[link]]` opens: the one it resolves to (path, relative path, base name, alias), otherwise a new empty page where the unresolved link points (`newPagesFolder`). A link to a day without a note opens that day and makes nothing — docs/SYNTAX.md §2 |
 | `page.backlinks` / `page.outline` / `page.richBlocks` | Incoming links, unlinked mentions, parsed Markdown headings, and live rich note blocks (calc, inline `{=}`, formula tables, Dataview queries, `bases`, `footnotes`, Mermaid SVG, charts, transclusions, and X post embeds `xEmbeds`) |
 | `page.toggleFavorite` / `page.setProperty` / `page.deleteProperty` | Persistent favorites and YAML/Logseq page properties; with `baseValue` (the value the change was made from) a property changed meanwhile is not written over (`conflict`) |
-| `editor.open` / `editor.blocks` / `editor.command` | Outliner & document editor sessions (`appendBlock`, `insertBlockAfter` and `insertBlockBefore` — all three answer with the block they made as `focus`; `appendBlock` and `insertBlockAfter` may carry a `paste` of Markdown into it, one undo step —, `updateBlock` — with `baseText` it never writes over a block changed meanwhile, see "What is typed is never dropped" —, `splitBlock`, `mergeWithPrevious`, `deleteBlock` (the block alone: its children stay, one level up; a folded block takes the children it hides), `indentBlock`, `outdentBlock`, `moveBlock`, `toggleBlockTask`, `toggleBlockFold`, `setMode`, `replaceSource`, `undo`, `redo`) |
+| `editor.open` / `editor.blocks` / `editor.command` | Outliner & document editor sessions (`appendBlock`, `insertBlockAfter` and `insertBlockBefore` — all three answer with the block they made as `focus`; `appendBlock` and `insertBlockAfter` may carry a `paste` of Markdown into it, one undo step, and `insteadOf`, the block they take out in the same step unless it reads otherwise by now —, `updateBlock` — with `baseText` it never writes over a block changed meanwhile, see "What is typed is never dropped" —, `splitBlock`, `mergeWithPrevious`, `deleteBlock` (the block alone: its children stay, one level up; a folded block takes the children it hides), `indentBlock`, `outdentBlock`, `moveBlock`, `toggleBlockTask`, `toggleBlockFold`, `setMode`, `replaceSource`, `undo`, `redo`). A command whose note cannot be written changes neither the blocks' ids nor the undo |
 | `tasks.list` / `tasks.toggle` / `tasks.add` | Task listing/filtering, status toggling, and task capture into journals or pages; each `TaskItem` carries its dependency state (`dependsOn` per `⛔` id with the task it waits for, `blocked`, `blockingCount`, `dependencyMissing`, `dependencyCycle`), worked out once per list by `VaultIndex::task_dependency_overview` (docs/SYNTAX.md §5 "Dependencies") |
 | `calendar.range` | Date-range items via `brulion-reminders::calendar_items` |
 | `search.query` | Full-text BM25+ / prefix / fuzzy search with Polish diacritic folding over the notes and the text of the notebook's attachments: PDFs page by page (a pure-Rust reader, `brulion-app-shell`'s `pdf_text`), DOCX, PPTX, ODT, EPUB, XLSX, ODS, ODP, RTF, DOC and PPT by part, slide or sheet (`brulion-attachments`), pictures by name. A file found is a result of `kind: "attachment"` with `attachment: { path, format, page?, pageCount? }` (`page` 1-based, absent when only the name matched; `extraMatches` its other pages that match). The query's `in:` filters narrow the kinds (`in:pdf`, `in:documents`, `in:pictures`, `in:attachments`, `in:notes`, `in:pages`, `in:journals`; also `type:`, Polish `w:` / `typ:`); a query with operators, a regular expression or the case-sensitive option finds notes only. The files are read by the queries themselves, about 200 ms each (the shell starts no thread): `attachmentsPending` says how many are left, and the interface asks again until it is gone. What was read is cached by `brulion-app-attachments` in `<device state>/attachments/` (records by content hash, the notebook's manifest) — in memory on a host without a data folder (the browser build), never in the notebook |
@@ -524,9 +529,16 @@ a base, and the Source editors before their autosave. It is the request made whe
   date for the note), and a base, a filtered or a sorted table keeps its rows as they are, until the
   field is left.
 * The text is written once. What is typed next is made from the text saved, and Home again or a blur
-  with nothing more typed sends nothing. The "add a block" row stands for the block it became, which
-  is not listed beside it: typed on, the row changes that block; emptied, it takes it away; moved in
-  or out, it is that block made anew.
+  with nothing more typed sends nothing. What is typed on in a property, a cell or the title before
+  the save has answered is sent after the answer, which says what it is made from: the text saved, or
+  the one before it when the save failed (`leave` in `web/src/shell/typedField.ts`).
+* The answer is that the note is written. What is read again after it (the tree, the tasks, the tags,
+  the alarms) holds no field up: in a big notebook it takes longer than Android may leave the app
+  after Home (`onSaved` of `runEditorCommand`, `readNotebookAgain` in `web/src/store/appStore.ts`).
+* The "add a block" row stands for the block it became, which is not listed beside it: typed on, the
+  row changes that block; emptied, it takes it away; moved in or out, or made a task, it is that block
+  made anew. That is one command (`insteadOf`) and one undo step: when it fails, or the app ends
+  before it, the note still has the block as it was saved.
 * The next save of a block replaces the one before it with its markers: `baseText` is then the text as
   it was typed ("- [ ] kup"), which the shell remembers for the block (`PageEditorSession::put_typed`),
   so a list marker is not there twice and a task mark deleted in the editor is deleted in the note.

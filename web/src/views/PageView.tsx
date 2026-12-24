@@ -1744,7 +1744,12 @@ export function PageView({
   };
   const titleName = `title:${noteNr}`;
   // Below the clean-up that saves the Source draft of a page left: that save goes first.
-  const { typed: typedTitle, type: typeTitle, take: takeTitle } = useTypedField<TitleBase>({
+  const {
+    typed: typedTitle,
+    type: typeTitle,
+    leave: leaveTitle,
+    take: takeTitle,
+  } = useTypedField<TitleBase>({
     pageId: page?.id,
     shown: page ? titleName : null,
     handOver: renameTo,
@@ -2110,7 +2115,7 @@ export function PageView({
       const nextContent = page.content.endsWith('\n')
         ? `${page.content}${text}\n`
         : `${page.content}\n${text}\n`;
-      void saveMadeFromRef.current(page.id, nextContent, page.content).catch((err) => {
+      void saveMadeFromRef.current(page, nextContent, page.content).catch((err) => {
         say(err, {
           field: tRef.current('dictationBarAria'),
           text,
@@ -2407,10 +2412,7 @@ export function PageView({
   };
 
   const shownTitle = titleSent?.pageId === page.id ? titleSent.title : page.title;
-  const commitTitle = () => {
-    const taken = takeTitle();
-    if (taken) void renameTo(taken);
-  };
+  const commitTitle = () => void leaveTitle();
 
   const closeDesktopMore = () => setDesktopMoreOpen(false);
   const desktopPropsVisible = desktopPropsOpen || addingProp;
@@ -4353,7 +4355,7 @@ export function PageView({
                     } else {
                       await saveQueueRef.current;
                     }
-                    await saveMadeFrom(page.id, nextContent, baseContent);
+                    await saveMadeFrom(page, nextContent, baseContent);
                   }}
                 />
               </div>

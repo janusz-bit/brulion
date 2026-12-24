@@ -63,6 +63,7 @@ import type {
   QrPartDto,
   RecentVault,
   ReplaceFileMatch,
+  ReplacedBlock,
   ReplacePageRef,
   RichBaseBlock,
   RichCalcBlock,
@@ -5613,6 +5614,18 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             if (paste) pasteIntoBlock(idx, own, paste.at, paste.at, paste.markdown, paste.plain === true);
           };
 
+          const removeBlock = (idx: number) => {
+            const removed = blocks[idx]!;
+            blocks.splice(idx, 1);
+            for (let j = idx; j < blocks.length && blocks[j]!.indent > removed.indent; j += 1) {
+              blocks[j] = { ...blocks[j]!, indent: Math.max(0, blocks[j]!.indent - 1) };
+            }
+          };
+          const takeOut = (old: ReplacedBlock | undefined) => {
+            const idx = blocks.findIndex((b) => b.id === old?.blockId && b.text === old.reads);
+            if (idx >= 0) removeBlock(idx);
+          };
+
           switch (cmd.type) {
             case 'appendBlock': {
               // As the shell: an empty text appends an empty block (a rich-text paste into the
@@ -5620,6 +5633,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               const text = cmd.text.trim();
               {
                 pushUndoSnapshot(page);
+                takeOut(cmd.insteadOf);
                 blocks.push({
                   id: nextId('blk'),
                   indent: Math.max(0, Math.min(6, cmd.indent ?? 0)),
@@ -5664,8 +5678,9 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               break;
             }
             case 'insertBlockAfter': {
-              const idx = blocks.findIndex((b) => b.id === cmd.afterBlockId);
               pushUndoSnapshot(page);
+              takeOut(cmd.insteadOf);
+              const idx = blocks.findIndex((b) => b.id === cmd.afterBlockId);
               const ref = idx >= 0 ? blocks[idx] : blocks[blocks.length - 1];
               const insertAt = idx >= 0 ? idx + 1 : blocks.length;
               blocks.splice(insertAt, 0, {
@@ -5748,15 +5763,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
                 if (blocks.length === 1) {
                   blocks[0] = { ...blocks[0]!, text: '', isTask: false, done: false };
                 } else {
-                  const removed = blocks[idx]!;
-                  blocks.splice(idx, 1);
-                  for (let j = idx; j < blocks.length; j += 1) {
-                    if (blocks[j]!.indent > removed.indent) {
-                      blocks[j] = { ...blocks[j]!, indent: Math.max(0, blocks[j]!.indent - 1) };
-                    } else {
-                      break;
-                    }
-                  }
+                  removeBlock(idx);
                 }
                 mutated = true;
               }

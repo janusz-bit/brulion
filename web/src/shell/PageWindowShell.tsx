@@ -282,7 +282,7 @@ export function PageWindowShell({ initialPageId }: PageWindowShellProps) {
   const handleReturnToMain = useCallback(async () => {
     if (useAppStore.getState().notebookIsAway) return;
     // (The window is about to close, which would ask too: after the main one shows the page.)
-    if (!(await leaveWindow())) return;
+    if (!(await leaveWindow()) || useAppStore.getState().notebookIsAway) return;
     const label = await getCurrentWindowLabel();
     await desktopReturnToMain(currentPageId, label);
     if (!isTauriRuntime()) {

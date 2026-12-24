@@ -462,11 +462,11 @@ export function BlockOutliner({
   // What is left over here once another notebook is open goes into no note of the same name there:
   // it is refused, as by the shell, and said.
   const runStoreEditorCommand = useCallback<typeof runInOpenNotebook>(
-    async (commandPageId, command) => {
+    async (commandPageId, command, onSaved) => {
       if (useAppStore.getState().vaultPath !== vaultPath) {
         throw new RpcCallError(tRef.current('notebookNotOpen'), 'other_vault');
       }
-      return runInOpenNotebook(commandPageId, command);
+      return runInOpenNotebook(commandPageId, command, onSaved);
     },
     [runInOpenNotebook, vaultPath],
   );
@@ -475,10 +475,10 @@ export function BlockOutliner({
   // (`handleDraftOrphaned`).
   const ownCommandsRef = useRef(0);
   const runEditorCommand = useCallback<typeof runStoreEditorCommand>(
-    async (commandPageId, command) => {
+    async (commandPageId, command, onSaved) => {
       ownCommandsRef.current += 1;
       try {
-        return await runStoreEditorCommand(commandPageId, command);
+        return await runStoreEditorCommand(commandPageId, command, onSaved);
       } finally {
         // Past the render that shows the command's result (and the clean-ups of that render).
         window.setTimeout(() => {
@@ -1313,9 +1313,15 @@ export function BlockOutliner({
     ): { written: Promise<unknown>; block: Promise<AppendRowBlock | null> } | null => {
       const { saved, saving } = appendRowBlockRef.current;
       const text = row.text.trim();
+      // Answered once the note has it: the row's next text waits for this one, and Android may not
+      // leave the app the time to read the lists beside the note first.
+      const save = (command: EditorCommand) =>
+        new Promise<EditorStateResult | null>((resolve, reject) => {
+          runEditorCommand(onPageId, command, resolve).then(resolve, reject);
+        });
       const change = async (command: EditorCommand) => {
         try {
-          return await runEditorCommand(onPageId, command);
+          return await save(command);
         } catch (err) {
           // Another program took the row's block away: the row is a new one.
           if (normalizeRpcError(err).code === 'not_found') return null;
@@ -1341,20 +1347,22 @@ export function BlockOutliner({
           const res = await change({ type: 'updateBlock', blockId, text, baseText });
           if (res?.draftKeptAs) sayDraftKeptBeside();
           if (res) return asBlock(res, res.draftKeptAs ?? blockId);
-        } else if (holder) {
+          holder = null;
+        } else if (holder && !text) {
           const { blockId, reads } = holder;
           const now = shownRef.current.blocks.find((b) => b.id === blockId);
           // (Text another program put into it stays.)
           if (!now || now.text === reads) await change({ type: 'deleteBlock', blockId });
+          holder = null;
         }
-        holder = null;
         if (!text) return null;
         const { indent, isTask, afterBlockId } = row;
-        const res = await runEditorCommand(
-          onPageId,
+        // One command: the note has the row's text throughout, also when the save fails.
+        const insteadOf = holder ? { blockId: holder.blockId, reads: holder.reads } : undefined;
+        const res = await save(
           afterBlockId
-            ? { type: 'insertBlockAfter', afterBlockId, text, indent, isTask }
-            : { type: 'appendBlock', text, indent, isTask },
+            ? { type: 'insertBlockAfter', afterBlockId, text, indent, isTask, insteadOf }
+            : { type: 'appendBlock', text, indent, isTask, insteadOf },
         );
         return asBlock(res, res?.focus?.blockId);
       };

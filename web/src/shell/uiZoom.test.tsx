@@ -206,4 +206,16 @@ describe("the user's zoom and Android's font size", () => {
       expect(slider()).toHaveValue('1.1');
     });
   });
+
+  it.each([
+    [2, 1.4],
+    [0.1, 0.8],
+    [1.25, 1.25],
+  ])('sets %d as a zoom that the next start takes too', (asked, used) => {
+    act(() => useAppStore.getState().setUiZoom(asked));
+    expect(useAppStore.getState().uiZoom).toBe(used);
+    expect(rootPx()).toBeCloseTo(16 * used, 5);
+    act(() => useAppStore.getState().restoreUiZoom());
+    expect(useAppStore.getState().uiZoom).toBe(used);
+  });
 });

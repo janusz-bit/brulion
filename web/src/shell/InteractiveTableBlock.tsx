@@ -273,7 +273,7 @@ export function InteractiveTableBlock({
   const isCellShown =
     isCellThere &&
     (formulaFocused || displayRows.some((entry) => entry.origIdx === selectedCell.row));
-  const { typed, type, take } = useTypedField({
+  const { typed, type, leave, take } = useTypedField({
     pageId,
     shown: isCellShown ? fieldOf(pageId, selectedCell) : null,
     handOver: saveCell,
@@ -354,8 +354,7 @@ export function InteractiveTableBlock({
   const commitCurrentCell = async () => {
     setEditing(false);
     setOpenedCell(null);
-    const taken = take();
-    if (taken) await saveCell(taken);
+    await leave();
   };
 
   const moveNextCell = async (reverse = false) => {

@@ -21,7 +21,8 @@ export interface Typed<B> {
   secret: boolean;
 }
 
-export interface TypedFieldOptions<B> {
+/** `H`: what the view that is leaving the field tells `handOver` of how (`TypedField.leave`). */
+export interface TypedFieldOptions<B, H = never> {
   /** The note the field is of. */
   pageId: string | undefined;
   /**
@@ -30,11 +31,12 @@ export interface TypedFieldOptions<B> {
    */
   shown: string | null;
   /** Saves what was typed. Called once for each text, also when nobody left the field. */
-  handOver: (typed: Typed<B>) => Promise<unknown> | void;
+  handOver: (typed: Typed<B>, how?: H) => Promise<unknown> | void;
   /**
    * Saves what is typed while the field stays open with it (`saveOpenFields`), without a message:
    * `saving` rejects when the text was not written, and it is a draft again. `base` is what the text
    * is made from once it is written; `saving` may answer it anew (a renamed page has another id).
+   * What is typed on meanwhile is saved after the answer: only that says what it is made from.
    * `null` when the note holds the text already, or it cannot be saved as it is.
    */
   keep: (typed: Typed<B>) => { base: B; saving: Promise<B | void> } | null;
@@ -42,7 +44,7 @@ export interface TypedFieldOptions<B> {
   isInNote: (typed: Typed<B>) => boolean;
 }
 
-export interface TypedField<B> {
+export interface TypedField<B, H = never> {
   /** `null` while nothing is typed: the field shows the live value, and leaving it writes nothing. */
   typed: Typed<B> | null;
   /**
@@ -50,8 +52,20 @@ export interface TypedField<B> {
    * the text is taken. What waits from another field is handed over first.
    */
   type: (text: string, base: B, field?: string | null) => void;
-  /** Ends the typing: what was typed, to be saved or dropped, once. */
+  /** The field is left: what was typed is saved (`handOver`). Answers when it is done. */
+  leave: (how?: H) => Promise<unknown> | void;
+  /** Ends the typing without a save: what was typed, once. */
   take: () => Typed<B> | null;
+}
+
+/** A text on its way to the note while it stays in its field. */
+interface KeptText<B> {
+  typed: Typed<B>;
+  /** What the field's text is made from after the answer: as before when it was not written. */
+  base: Promise<B>;
+  /** That very text was taken out of the field meanwhile. */
+  isLeft: boolean;
+  done: Promise<unknown>;
 }
 
 /**
@@ -71,13 +85,13 @@ export interface TypedField<B> {
  * in the main window the field is gone, and the text is said, never written into the note of the same
  * name there.
  */
-export function useTypedField<B>({
+export function useTypedField<B, H = never>({
   pageId,
   shown,
   handOver,
   keep,
   isInNote,
-}: TypedFieldOptions<B>): TypedField<B> {
+}: TypedFieldOptions<B, H>): TypedField<B, H> {
   const { t } = useI18n();
   const sayNotSaved = useSayNotSaved();
   const [typed, setTyped] = useState<Typed<B> | null>(null);
@@ -85,11 +99,9 @@ export function useTypedField<B>({
   const typedRef = useRef<Typed<B> | null>(null);
   // The note it was typed into. (The hook may have another one, or none, by the time it is taken.)
   const originRef = useRef<{ vaultPath: string; pageId: string | undefined } | null>(null);
-  // The save of a text that stayed in its field, until its answer; `isLeft` once that very text was
-  // taken out of the field meanwhile.
-  const keptRef = useRef<{ text: string; isLeft: boolean; done: Promise<unknown> } | null>(null);
-  const sayLeftOver = ({ text, secret }: Typed<B>) => {
-    const origin = originRef.current?.pageId;
+  // The save of a text that stayed in its field, until its answer.
+  const keptRef = useRef<KeptText<B> | null>(null);
+  const sayLeftOver = ({ text, secret }: Typed<B>, origin: string | undefined) => {
     const err = new RpcCallError(t('notebookNotOpen'), 'other_vault');
     sayNotSaved(err, { field: noteName(origin), text, pageId: origin, secret });
   };
@@ -98,53 +110,79 @@ export function useTypedField<B>({
     savers.current = { handOver, keep, isInNote, sayLeftOver };
   });
 
-  const take = useCallback(() => {
+  /** The save on its way of the text that `now` is, or is typed on from. */
+  const keptOf = (now: Typed<B> | null) => {
+    const kept = keptRef.current;
+    return kept?.typed.field === now?.field && kept?.typed.base === now?.base ? kept : null;
+  };
+  const end = useCallback(() => {
     if (useAppStore.getState().notebookIsAway) return null;
     const taken = typedRef.current;
-    const kept = keptRef.current;
-    if (kept && taken?.text === kept.text) kept.isLeft = true;
     typedRef.current = null;
     setTyped(null);
     return taken;
   }, []);
-  const leave = useCallback(() => {
-    const taken = take();
-    if (!taken) return undefined;
-    if (originRef.current?.vaultPath === useAppStore.getState().vaultPath) {
-      return savers.current.handOver(taken);
-    }
-    if (!savers.current.isInNote(taken)) savers.current.sayLeftOver(taken);
-    return undefined;
-  }, [take]);
-  const keepOpen = useCallback(() => {
+  const take = useCallback(() => {
+    const taken = end();
+    const kept = keptOf(taken);
+    if (kept && taken?.text === kept.typed.text) kept.isLeft = true;
+    return taken;
+  }, [end]);
+  const leave = useCallback(
+    (how?: H) => {
+      const taken = end();
+      if (!taken) return undefined;
+      const origin = originRef.current;
+      const save = (typed: Typed<B>) => {
+        if (origin?.vaultPath === useAppStore.getState().vaultPath) {
+          return savers.current.handOver(typed, how);
+        }
+        if (!savers.current.isInNote(typed)) savers.current.sayLeftOver(typed, origin?.pageId);
+        return undefined;
+      };
+      const kept = keptOf(taken);
+      if (!kept) return save(taken);
+      const saving = kept.base.then((base) => save({ ...taken, base }));
+      // (Whoever waits for the one on its way waits for this one too.)
+      kept.done = Promise.allSettled([kept.done, saving]);
+      return saving;
+    },
+    [end],
+  );
+  const keepOpen = useCallback(function keepNow(): Promise<unknown> | undefined {
     const before = typedRef.current;
-    const sent = before && savers.current.keep(before);
-    if (!before || !sent) return;
-    const makeFrom = (base: B, instead: B) => {
-      const now = typedRef.current;
-      if (!now || now.field !== before.field || now.base !== instead) return;
-      typedRef.current = { ...now, base };
-      setTyped(typedRef.current);
-    };
-    makeFrom(sent.base, before.base);
-    const mine = { text: before.text, isLeft: false, done: Promise.resolve() };
-    mine.done = sent.saving
+    if (!before) return undefined;
+    const last = keptOf(before);
+    if (last) return last.typed.text === before.text ? last.done : last.base.then(keepNow);
+    const sent = savers.current.keep(before);
+    if (!sent) return undefined;
+    let isWritten = true;
+    const base = sent.saving
       .then(
-        (base) => {
-          if (base !== undefined) makeFrom(base, sent.base);
-        },
-        async (err: unknown) => {
+        (answered) => answered ?? sent.base,
+        (err: unknown) => {
           const reason = normalizeRpcError(err).message;
           void diagLogEvent('app', 'warning', `an open field could not be saved yet: ${reason}`);
-          makeFrom(before.base, sent.base);
-          // Nobody holds the text any more: saved again, and said when that fails too.
-          if (mine.isLeft) await savers.current.handOver(before);
+          isWritten = false;
+          return before.base;
         },
       )
-      .finally(() => {
+      .then((madeFrom) => {
+        const now = typedRef.current;
+        if (now && keptOf(now) === mine) {
+          typedRef.current = { ...now, base: madeFrom };
+          setTyped(typedRef.current);
+        }
         if (keptRef.current === mine) keptRef.current = null;
+        return madeFrom;
       });
+    // Nobody holds the text any more when it was taken: saved again, and said when that fails too.
+    const done = base.then(() =>
+      !isWritten && mine.isLeft ? savers.current.handOver(before) : undefined,
+    );
+    const mine: KeptText<B> = { typed: before, base, isLeft: false, done };
     keptRef.current = mine;
+    return done;
   }, []);
   const type = useCallback(
     (text: string, base: B, field: string | null = shown) => {
@@ -171,6 +209,7 @@ export function useTypedField<B>({
       const { detail } = event as CustomEvent<FlushActiveEditDetail | null>;
       const saving = detail?.keepOpen ? keepOpen() : leave();
       if (saving) detail?.promises.push(saving);
+      // (A text taken out of its field may be on its way still.)
       if (keptRef.current) detail?.promises.push(keptRef.current.done);
     };
     const onAskUnsaved = (event: Event) => {
@@ -187,7 +226,7 @@ export function useTypedField<B>({
     };
   }, [keepOpen, leave]);
 
-  return { typed, type, take };
+  return { typed, type, leave, take };
 }
 
 /** What the user knows a note by, of its id. */

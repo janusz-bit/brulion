@@ -302,6 +302,7 @@ import {
   applyEditorSettingsToDom,
   applyThemeCssVars,
   applyUiZoom,
+  clampUiZoom,
   readUiZoom,
   systemPrefersDark,
   UI_ZOOM_STORAGE_KEY,
@@ -1010,7 +1011,10 @@ export interface AppState {
   windowTie: WindowTie;
   /** A note's window whose notebook is not the open one: the shell answers nothing about it. */
   notebookIsAway: boolean;
-  /** Such a window was told to go without the text only it holds (`mayLeaveWindow`). */
+  /**
+   * Such a window was told to go without the text only it holds, by the quit that still waits for
+   * another window (`mayQuit`). The text is there until the app ends.
+   */
   keptTextIsLetGo: boolean;
   ready: boolean;
   loading: boolean;
@@ -1357,12 +1361,17 @@ export interface AppState {
    */
   createNewPage: (title?: string, folderId?: string) => Promise<PageDetail | null>;
   createFolder: (name: string, parentFolderId?: string) => Promise<FolderCreateResult | null>;
+  /** Answers once the page has its new name, as `setPageProperty` once the note is written. */
   renamePage: (pageId: string, title: string) => Promise<void>;
   movePage: (pageId: string, folderId: string) => Promise<PageDetail | null>;
   togglePageFavorite: (pageId: string) => Promise<void>;
   /**
    * `baseValue`: the value the change was made from; another one in the note is a `conflict`.
    * `onlyNew`: adds the property and changes none; a name the note has already is `exists`.
+   *
+   * Answers once the note is written and shown. The lists beside it are read again after that: what
+   * is typed on in the field waits for this answer (`useTypedField`), and Android may not leave the
+   * app the time to read a whole notebook first.
    */
   setPageProperty: (
     pageId: string,
@@ -1386,7 +1395,16 @@ export interface AppState {
     options?: { baseContent?: string; vaultPath?: string },
   ) => Promise<void>;
   deletePage: (pageId: string) => Promise<void>;
-  runEditorCommand: (pageId: string, command: EditorCommand) => Promise<EditorStateResult | null>;
+  /**
+   * Runs `command` on the note. The answer waits for what is read again after it (the tree, the
+   * tasks, the tags, on Android the alarms too); `onSaved` has it as soon as the note is written and
+   * its blocks are shown.
+   */
+  runEditorCommand: (
+    pageId: string,
+    command: EditorCommand,
+    onSaved?: (res: EditorStateResult) => void,
+  ) => Promise<EditorStateResult | null>;
   captureToToday: (text: string) => Promise<void>;
   /**
    * Quick capture: `text` goes to today's journal as the shell reads it — a date phrase in it
@@ -2610,10 +2628,6 @@ function mayLeaveWindow({ staysWhenSaved = false } = {}): true | Promise<boolean
     id: activePage?.id ?? '',
     title: activePage?.title || translate(language, 'untitledPage'),
     refusal: { code: 'other_vault', message: translate(language, 'notebookNotOpen') },
-  }).then((leave) => {
-    // The app asks every window once more before it quits.
-    useAppStore.setState({ keptTextIsLetGo: leave });
-    return leave;
   });
 }
 
@@ -2621,7 +2635,27 @@ function mayLeaveWindow({ staysWhenSaved = false } = {}): true | Promise<boolean
  * The app quits (`mayLeaveWindow`). Only the user's own answer quits it once they are asked: they
  * may be at work in another window by the time the text gets saved.
  */
-const mayQuit = (): true | Promise<boolean> => mayLeaveWindow({ staysWhenSaved: true });
+function mayQuit(): true | Promise<boolean> {
+  const answer = mayLeaveWindow({ staysWhenSaved: true });
+  if (answer === true || !useAppStore.getState().notebookIsAway) return answer;
+  return answer.then((leave) => {
+    // The shell asks every window once more before it quits: this one says nothing again then.
+    useAppStore.setState({ keptTextIsLetGo: leave });
+    return leave;
+  });
+}
+
+/**
+ * The quit is off: a window was told to stay. A text let go of for it is on the screen as before,
+ * and the next quit asks about it anew; a question still open for it (`isAsking`) goes unanswered.
+ */
+function quitIsOff(isAsking: boolean): void {
+  useAppStore.setState({ keptTextIsLetGo: false });
+  if (isAsking) useUnsavedSources.getState().answer(false);
+}
+
+const subscribeQuit = () =>
+  subscribeQuitRequested(flushActiveEditorBeforeQuit, mayQuit, quitIsOff);
 
 /**
  * Before this window closes: saves what is typed; `false` when the user stays with it. `onAsk`: they
@@ -3406,14 +3440,19 @@ async function readAppLock(get: () => AppState, set: StoreSetter): Promise<void>
   // What was typed here and not saved when another window locked the app was refused since.
   flushActiveEdits();
   // The page shows the notebook as it was when the app was locked.
+  readNotebookAgain(get, 'the unlock');
+  followHabits(get);
+  void followConflicts(get);
+}
+
+/** `refreshCoreData` after something that is done, for a caller that does not wait for it. */
+function readNotebookAgain(get: () => AppState, after: string): void {
   get()
     .refreshCoreData()
     .catch((err: unknown) => {
       const reason = normalizeRpcError(err).message;
-      void diagLogEvent('app', 'warning', `the notebook was not read after the unlock: ${reason}`);
+      void diagLogEvent('app', 'warning', `the notebook was not read after ${after}: ${reason}`);
     });
-  followHabits(get);
-  void followConflicts(get);
 }
 
 /**
@@ -4864,9 +4903,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (!boot.vaultPath) {
         const emptyCleanups: Array<() => void> = [subscribeSystemColorScheme()];
         if (isDesktopTauri(boot.platform)) {
-          emptyCleanups.push(
-            subscribeQuitRequested(flushActiveEditorBeforeQuit, mayQuit),
-          );
+          emptyCleanups.push(subscribeQuit());
         }
         const todayIso = currentIsoDate();
         set({
@@ -4942,9 +4979,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       const nativeCleanups: Array<() => void> = [subscribeSystemColorScheme()];
       if (isDesktopTauri(boot.platform)) {
-        nativeCleanups.push(
-          subscribeQuitRequested(flushActiveEditorBeforeQuit, mayQuit),
-        );
+        nativeCleanups.push(subscribeQuit());
       }
       if (isAndroidTauri(boot.platform)) {
         nativeCleanups.push(
@@ -6245,7 +6280,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           : card,
       ),
     }));
-    await get().refreshCoreData();
+    readNotebookAgain(get, 'a new title');
   },
 
   movePage: async (pageId, folderId) => {
@@ -6335,7 +6370,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...options,
     });
     set((state) => shownProperties(state, pageId, res));
-    await get().refreshCoreData();
+    readNotebookAgain(get, 'a property');
   },
 
   deletePageProperty: async (pageId, key, baseValue) => {
@@ -6347,7 +6382,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...(baseValue !== undefined ? { baseValue } : {}),
     });
     set((state) => shownProperties(state, pageId, res));
-    await get().refreshCoreData();
+    readNotebookAgain(get, 'a property');
   },
 
   savePageContent: sentIsSaved(async (pageId, content, title, options) => {
@@ -6473,7 +6508,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().refreshCoreData();
   },
 
-  runEditorCommand: async (pageId, command) => {
+  runEditorCommand: async (pageId, command, onSaved) => {
     const beforeState = get();
     const { client, vaultPath: expectedVaultPath } = beforeState;
     if (!client) return null;
@@ -6549,6 +6584,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         day.pageId === pageId ? { ...day, blocks: res.blocks } : day,
       ),
     }));
+    onSaved?.(res);
 
     if (!sourceChanged) {
       return res;
@@ -9416,7 +9452,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ uiZoom });
   },
 
-  setUiZoom: (uiZoom) => {
+  setUiZoom: (zoom) => {
+    const uiZoom = clampUiZoom(zoom);
     try {
       window.localStorage.setItem(UI_ZOOM_STORAGE_KEY, String(uiZoom));
     } catch (err) {
@@ -11519,7 +11556,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         clearToastTimer(existing.id);
         return false;
       });
-      return { toasts: [...kept, toast] };
+      return {
+        toasts: [...kept, toast],
+        // (Whoever let go of what this window holds was not asked about this one.)
+        ...(holdsNotSavedText(toast) ? { keptTextIsLetGo: false } : {}),
+      };
     });
 
     const durationMs =

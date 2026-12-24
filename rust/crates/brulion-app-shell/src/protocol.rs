@@ -1467,6 +1467,8 @@ pub enum EditorCommand {
         /// row's paste.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         paste: Option<BlockPaste>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        instead_of: Option<ReplacedBlock>,
     },
     #[serde(rename_all = "camelCase")]
     UpdateBlock {
@@ -1511,6 +1513,8 @@ pub enum EditorCommand {
         /// As `appendBlock`'s `paste`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         paste: Option<BlockPaste>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        instead_of: Option<ReplacedBlock>,
     },
     /// A new block right above `beforeBlockId` (at its depth unless `indent` says another), in one
     /// undo step: `insertBlockAfter` and a move up over the block, as Vim's `O` needs. The block
@@ -1695,6 +1699,20 @@ pub struct BlockPaste {
     /// As `pasteMarkdown`'s `plain`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plain: Option<bool>,
+}
+
+/// The block a new one is made instead of (`appendBlock`, `insertBlockAfter`): an "add a block" row
+/// that was saved while it stayed open, and then moved in or out or made a task. It goes in the same
+/// command, so the note has the row's text throughout, and one undo step brings the old block back.
+/// Its children stay, one level up. A block that is gone already is no error.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ReplacedBlock {
+    pub block_id: String,
+    /// Its `text` as the window has it. A block that reads otherwise by now stays, beside the new
+    /// one: another program has written into it.
+    pub reads: String,
 }
 
 /// A caret in a block's text as the editor shows it (after any task marker).
