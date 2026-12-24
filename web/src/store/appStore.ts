@@ -4,7 +4,7 @@ import type { ToastItem } from '@/components';
 import { normalizePolishCountdown, translate, translatePlural } from '@/i18n';
 import { caldavSyncResultText } from '@/i18n/caldavSyncText';
 import { createNewPage as createNewPageRpc } from '@/rpc/createNewPage';
-import { createLatestWins, type LatestTicket } from '@/utils/latestWins';
+import { createAnswerOrder, createLatestWins, type LatestTicket } from '@/utils/latestWins';
 import { findVaultAttachment } from '@/shell/assetUrls';
 import { sentIsSaved } from '@/shell/androidRetire';
 import { flushActiveEdits, settleWithin } from '@/shell/draftFlush';
@@ -489,6 +489,8 @@ interface StartAcpTurnStreamParams {
   ) => void;
   acpRouted: AcpThreadSendResultDto & { sessionId: string };
   trimmedMessage: string;
+  /** The messages of the thread before the send. */
+  knownMessageIds: ReadonlySet<string>;
   fallbackThreadId?: string;
   effectiveProject?: string;
   effectiveMode?: AgentMode;
@@ -508,6 +510,7 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<voi
     set,
     acpRouted,
     trimmedMessage,
+    knownMessageIds,
     fallbackThreadId,
     effectiveProject,
     effectiveMode,
@@ -540,7 +543,9 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<voi
   const replyMessageId = `acp-assistant-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const startedAtMs = Date.now();
 
-  const listAfterSend = client ? await client.call('agents.list', {}).catch(() => null) : null;
+  const listTicket = agentsListOrder.begin();
+  const listRead = client ? await client.call('agents.list', {}).catch(() => null) : null;
+  const listAfterSend = listRead && listTicket.take() ? listRead : null;
   const baseThreads = listAfterSend ? listAfterSend.threads : get().agentThreads;
   const existingIdx = baseThreads.findIndex((th) => th.id === targetThreadId);
   let nextThreads: AgentThread[];
@@ -548,20 +553,25 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<voi
 
   if (existingIdx >= 0) {
     const current = baseThreads[existingIdx]!;
-    const lastMsg = current.messages.at(-1);
-    const hasUserPrompt = lastMsg?.role === 'user' && lastMsg.text.trim() === trimmedMessage;
-    const nextMessages = hasUserPrompt
-      ? current.messages
-      : [
-          ...current.messages,
-          {
-            id: `acp-user-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-            role: 'user' as const,
-            text: trimmedMessage,
-            timestamp,
-          },
-        ];
-    baseMessageCount = nextMessages.length;
+    // The message is recorded before the send returns; a quick agent's answer may stand after it
+    // already.
+    const promptIdx = current.messages.findLastIndex(
+      (msg) =>
+        msg.role === 'user' && msg.text.trim() === trimmedMessage && !knownMessageIds.has(msg.id),
+    );
+    const nextMessages =
+      promptIdx >= 0
+        ? current.messages
+        : [
+            ...current.messages,
+            {
+              id: `acp-user-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              role: 'user' as const,
+              text: trimmedMessage,
+              timestamp,
+            },
+          ];
+    baseMessageCount = promptIdx >= 0 ? promptIdx + 1 : nextMessages.length;
     const mergedNotesAccess = resolvedNotesAccess ?? current.notesAccess;
     const mergedAgentId = resolvedAgentId ?? current.acpAgentId;
     const mergedAcpSessionId = acpRouted.acpSessionId ?? current.acpSessionId;
@@ -685,9 +695,11 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<voi
       sync: true,
     });
     const currentClient = get().client;
+    const ticket = agentsListOrder.begin();
     const refreshed = currentClient
       ? await currentClient.call('agents.list', {}).catch(() => null)
       : null;
+    const isNewestList = refreshed !== null && ticket.take();
 
     const refreshedThread = refreshed?.threads.find((th) => th.id === targetThreadId);
     const backendRecordedReply = Boolean(
@@ -702,13 +714,23 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<voi
     const finalThinking = streamSnapshot?.thinking || undefined;
     const errMsg = outcome.error || streamSnapshot?.error || 'ACP agent error';
 
-    if (backendRecordedReply && refreshed) {
+    if (backendRecordedReply && refreshed && refreshedThread) {
       set((state) => ({
         ...(state.activeAiStream?.streamId === streamId ? { activeAiStream: null } : {}),
-        agentThreads: refreshed.threads,
-        agentDevices: refreshed.devices,
-        waitingAgentsCount: refreshed.waitingCount,
-        runningAgentsCount: refreshed.runningCount,
+        ...(isNewestList
+          ? {
+              agentThreads: refreshed.threads,
+              agentDevices: refreshed.devices,
+              waitingAgentsCount: refreshed.waitingCount,
+              runningAgentsCount: refreshed.runningCount,
+            }
+          : {
+              agentThreads: state.agentThreads.map((th) =>
+                th.id === targetThreadId && th.messages.length < refreshedThread.messages.length
+                  ? refreshedThread
+                  : th,
+              ),
+            }),
       }));
     } else if (outcome.kind === 'error') {
       const errorText = failedAiReplyText(get().language, finalText, errMsg);
@@ -823,7 +845,7 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<voi
     } else {
       set((state) => ({
         ...(state.activeAiStream?.streamId === streamId ? { activeAiStream: null } : {}),
-        ...(refreshed
+        ...(refreshed && isNewestList
           ? {
               agentThreads: refreshed.threads,
               agentDevices: refreshed.devices,
@@ -2145,6 +2167,12 @@ const tasksLoadGuard = createLatestWins();
  */
 const searchGuard = createLatestWins();
 const attachmentsLoadGuard = createLatestWins();
+/**
+ * The order of the lists of the agents' threads. A turn has the list read several times (a message
+ * recorded, the turn's start and end), and a change of the notebook reads it with everything else:
+ * the answer of a reading begun before an answer was recorded must not take it off the screen again.
+ */
+const agentsListOrder = createAnswerOrder();
 
 /** The parts of the state a `tasks.list` answer fills. */
 function taskListState(res: TasksListResult, fallbackQueryText: string) {
@@ -3453,6 +3481,7 @@ async function hydrateBootstrapData(args: {
   const attachmentsTicket = attachmentsLoadGuard.watch();
   const calendarTicket = calendarLoadGuard.watch();
   const conflictsTicket = conflictsGuard.watch();
+  const agentsTicket = agentsListOrder.begin();
   const initialCalRange = currentMonthRange();
 
   // In the order the views are likely to be wanted: the shell answers one call at a time.
@@ -3510,6 +3539,7 @@ async function hydrateBootstrapData(args: {
       set({ syncStatus: normalizeSyncStatus(res) }),
     ),
     settle(client.call('agents.list', {}), (res) => {
+      if (!agentsTicket.take()) return;
       set((state) => ({
         agentThreads: res.threads,
         agentDevices: res.devices,
@@ -3610,6 +3640,7 @@ async function reloadVaultSecondaryData(
   const canvasTicket = canvasLoadGuard.begin();
   const lockAsked = askLock();
   const conflictsTicket = conflictsGuard.begin();
+  const agentsTicket = agentsListOrder.begin();
   set({ canvasRequestedId: null });
   const [
     cmdList,
@@ -3652,7 +3683,7 @@ async function reloadVaultSecondaryData(
           flashcardsReviewedToday: flashcardsRes.reviewedToday,
         }
       : {}),
-    ...(agentsRes
+    ...(agentsRes && agentsTicket.take()
       ? {
           agentThreads: agentsRes.threads,
           agentDevices: agentsRes.devices,
@@ -4337,9 +4368,11 @@ export const useAppStore = create<AppState>((set, get) => ({
               waitingAgentsCount: event.waitingCount,
               runningAgentsCount: event.runningCount,
             });
+            const ticket = agentsListOrder.begin();
             void client
               .call('agents.list', {})
               .then((list) => {
+                if (!ticket.take()) return;
                 set({
                   agentThreads: list.threads,
                   agentDevices: list.devices,
@@ -4917,6 +4950,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const shouldFetchGraph = activeDestination === 'graph' || get().inspectorTab === 'graph';
       const coreEditorTicket = editorMutationGuard.watch();
       const coreDerivedTicket = derivedRefreshGuard.watch();
+      const agentsTicket = agentsListOrder.begin();
       const [tree, journal, tasksRes, tagsRes, graphRes, tabsRes, notificationsRes, agentsRes] =
         await Promise.all([
           client.call('tree.list', {}),
@@ -4956,6 +4990,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const editorMutatedDuringCore =
         !coreEditorTicket.isCurrent() || inFlightEditorCommands.length > 0;
       const derivedStaleDuringCore = !coreDerivedTicket.isCurrent();
+      const agentsListIsNewest = agentsRes !== null && agentsTicket.take();
 
       set((state) => ({
         ...nextWidgetRevisionPatch(state),
@@ -4994,7 +5029,7 @@ export const useAppStore = create<AppState>((set, get) => ({
               calendarRange: state.calendarRange ?? calQuery,
             }
           : {}),
-        ...(agentsRes
+        ...(agentsRes && agentsListIsNewest
           ? (() => {
               const streamingId = state.activeAiStream?.threadId ?? null;
               const streamingThread = streamingId
@@ -7048,9 +7083,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         if (acpRouted.routed && acpRouted.queued) {
           unsubAcp();
           set({ acpSetupNotice: null });
+          const ticket = agentsListOrder.begin();
           void client
             .call('agents.list', {})
             .then((refreshed) => {
+              if (!ticket.take()) return;
               set({
                 agentThreads: refreshed.threads,
                 agentDevices: refreshed.devices,
@@ -7079,6 +7116,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             set,
             acpRouted: { ...acpRouted, sessionId: acpRouted.sessionId },
             trimmedMessage,
+            knownMessageIds: new Set(existingThread?.messages.map((msg) => msg.id)),
             fallbackThreadId: params.threadId,
             effectiveProject,
             effectiveMode,
@@ -7537,8 +7575,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...(params.targetDeviceId ? { targetDeviceId: params.targetDeviceId } : {}),
     };
     const res = await client.call('agents.send', sendPayload);
+    const ticket = agentsListOrder.begin();
     const list = await client.call('agents.list', {}).catch(() => null);
-    if (list) {
+    if (list && ticket.take()) {
       set({
         activeThreadId: res.thread.id,
         agentThreads: list.threads,
@@ -7575,10 +7614,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         }));
         const currentClient = get().client;
         if (currentClient) {
+          const ticket = agentsListOrder.begin();
           void currentClient
             .call('agents.list', {})
             .then((refreshed) => {
-              if (!refreshed.threads.some((th) => th.id === trimmedId)) return;
+              if (!refreshed.threads.some((th) => th.id === trimmedId) || !ticket.take()) return;
               set({
                 agentThreads: refreshed.threads,
                 agentDevices: refreshed.devices,
@@ -7662,6 +7702,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         set,
         acpRouted: { ...acpRouted, sessionId: acpRouted.sessionId },
         trimmedMessage: trimmedPrompt,
+        knownMessageIds: new Set(),
         fallbackThreadId: acpRouted.threadId,
         effectiveProject: parentThread?.project,
         effectiveMode: parentThread?.mode ?? 'build',
@@ -7713,13 +7754,18 @@ export const useAppStore = create<AppState>((set, get) => ({
         ...(fromMessageId ? { fromMessageId } : {}),
         ...(title ? { title } : {}),
       });
+      const ticket = agentsListOrder.begin();
       const list = await client.call('agents.list', {});
       set({
         activeThreadId: res.thread.id,
-        agentThreads: list.threads,
-        agentDevices: list.devices,
-        waitingAgentsCount: list.waitingCount,
-        runningAgentsCount: list.runningCount,
+        ...(ticket.take()
+          ? {
+              agentThreads: list.threads,
+              agentDevices: list.devices,
+              waitingAgentsCount: list.waitingCount,
+              runningAgentsCount: list.runningCount,
+            }
+          : {}),
       });
       get().pushToast({
         id: `ai-fork-${Date.now()}`,
@@ -7754,12 +7800,18 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       const res = await client.call('agents.delete', { threadId });
       if (res.deleted) {
+        const ticket = agentsListOrder.begin();
         const list = await client.call('agents.list', {});
+        const isNewest = ticket.take();
         set((state) => ({
-          agentThreads: list.threads,
-          agentDevices: list.devices,
-          waitingAgentsCount: list.waitingCount,
-          runningAgentsCount: list.runningCount,
+          ...(isNewest
+            ? {
+                agentThreads: list.threads,
+                agentDevices: list.devices,
+                waitingAgentsCount: list.waitingCount,
+                runningAgentsCount: list.runningCount,
+              }
+            : {}),
           activeThreadId:
             state.activeThreadId === threadId ? (list.threads[0]?.id ?? null) : state.activeThreadId,
         }));

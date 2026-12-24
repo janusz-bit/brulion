@@ -39,6 +39,39 @@ export function createLatestWins(): LatestWins {
   };
 }
 
+/** One reading's place among the readings of the same thing. */
+export interface AnswerTicket {
+  /**
+   * Asked right before the answer is shown: false when that of a reading begun later is shown
+   * already. Unlike with `LatestTicket.isCurrent()` an answer is not lost because a newer one is
+   * only on its way, or fails.
+   */
+  take(): boolean;
+}
+
+export interface AnswerOrder {
+  begin(): AnswerTicket;
+}
+
+/** Keeps the answers of several readings of one thing from going back in time. */
+export function createAnswerOrder(): AnswerOrder {
+  let begun = 0;
+  let shown = 0;
+  return {
+    begin() {
+      begun += 1;
+      const own = begun;
+      return {
+        take() {
+          if (own < shown) return false;
+          shown = own;
+          return true;
+        },
+      };
+    },
+  };
+}
+
 /**
  * The guard of a component: the same object on every render, invalidated when the component
  * unmounts — unless the answer of a request must still be reported after that.

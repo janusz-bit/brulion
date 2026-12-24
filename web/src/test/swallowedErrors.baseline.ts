@@ -64,7 +64,7 @@ export const SWALLOWED_ERRORS_BASELINE: Readonly<Record<string, readonly [number
   "store/appStore.ts": [28, 121],
   "utils/pointerDnd.ts": [2, 0],
   "views/AcpDevicesPanel.tsx": [2, 0],
-  "views/AgentsView.tsx": [6, 5],
+  "views/AgentsView.tsx": [6, 4],
   "views/AttachmentsView.tsx": [5, 2],
   "views/BackupsView.tsx": [1, 0],
   "views/BasesView.tsx": [1, 1],

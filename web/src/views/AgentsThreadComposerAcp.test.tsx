@@ -103,6 +103,8 @@ function createSpyPlatformTransport(
 
 function installMockTauriHarness(
   handler: (cmd: string, args: Record<string, unknown>) => unknown | Promise<unknown>,
+  /** Holds back a `listen` as a busy machine does: the listener hears nothing until it resolves. */
+  beforeListen?: (event: string) => Promise<void> | undefined,
 ) {
   let nextCbId = 1;
   let nextEventId = 100;
@@ -116,6 +118,7 @@ function installMockTauriHarness(
       const event = String(args.event ?? '');
       const callbackId = Number(args.handler);
       const eventId = nextEventId++;
+      await beforeListen?.(event);
       const list = eventListeners.get(event) ?? [];
       list.push({ eventId, callbackId });
       eventListeners.set(event, list);
@@ -746,5 +749,285 @@ describe('Project thread composer routing to linked live ACP agent session', () 
     expect(harness.calls.filter((c) => c.cmd === 'acp_thread_send').length).toBe(
       acpSendCountBefore,
     );
+  });
+});
+
+/** The bench agent's session as the shell knows it: what `acp_thread_session` answers is read from
+ *  here at the moment of the call, the events are told by the test. */
+function benchSession(threadId: string) {
+  const sessionId = 'acp_bench_race';
+  return {
+    sessionId,
+    status: 'ready',
+    streamingText: '',
+    pendingApprovals: [] as unknown[],
+    read() {
+      return {
+        linked: true,
+        sessionId,
+        threadId,
+        agentId: 'bench',
+        agentName: 'Bench Agent',
+        status: this.status,
+        streamingText: this.streamingText,
+        pendingApprovals: [...this.pendingApprovals],
+      };
+    },
+    sent() {
+      return {
+        routed: true,
+        sessionId,
+        threadId,
+        agentId: 'bench',
+        agentName: 'Bench Agent',
+        status: 'working',
+      };
+    },
+  };
+}
+
+const UNITTEST_APPROVAL = {
+  requestId: 'perm_race_1',
+  title: 'python3 -m unittest -q',
+  kind: 'execute',
+  details: '',
+  plan: '',
+  options: [
+    { id: 'allow-once', name: 'Allow once', kind: 'allow_once' },
+    { id: 'reject', name: 'Reject', kind: 'reject_once' },
+  ],
+  diffs: [],
+};
+
+describe('A linked ACP thread on a slow machine: answers and events cross on the way', () => {
+  const FOLLOW_UP = 'Dodaj łyżkę stołową — add tablespoons';
+
+  function addMessage(
+    spy: ReturnType<typeof createSpyPlatformTransport>,
+    role: 'user' | 'assistant',
+    text: string,
+  ) {
+    const threads = spy.getThreads();
+    const thread = threads[0]!;
+    thread.messages = [
+      ...thread.messages,
+      { id: `msg-${thread.messages.length + 1}`, role, text, timestamp: '10:07' },
+    ];
+    spy.setThreads(threads);
+  }
+
+  async function sendFollowUp() {
+    const composer = await screen.findByPlaceholderText(/What should the agent do/i);
+    fireEvent.change(composer, { target: { value: FOLLOW_UP } });
+    await waitFor(() => expect(screen.getByTestId('chat-send')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('chat-send'));
+    await waitFor(() => {
+      expect(useAppStore.getState().activeAiStream?.acpSessionId).toBe('acp_bench_race');
+    });
+  }
+
+  it('keeps the approval card when a reading of the session begun before the question answers after it', async () => {
+    const thread = makeProjectThread();
+    const spy = createSpyPlatformTransport('linux', [thread]);
+    const session = benchSession(thread.id);
+    const held: Array<() => void> = [];
+    let hold = false;
+    const harness = installMockTauriHarness((cmd, args) => {
+      if (cmd === 'acp_thread_session') {
+        const snapshot = session.read();
+        return hold
+          ? new Promise((resolve) => held.push(() => resolve(snapshot)))
+          : snapshot;
+      }
+      if (cmd === 'acp_thread_send') {
+        session.status = 'working';
+        hold = true;
+        addMessage(spy, 'user', String(args.prompt));
+        return session.sent();
+      }
+      return defaultNativeStubs(cmd);
+    });
+    await useAppStore.getState().bootstrap(new BrulionClient(spy.transport));
+    useAppStore.setState({ language: 'en', activeThreadId: thread.id });
+    render(<AgentsView />);
+    await sendFollowUp();
+    await waitFor(() => expect(held.length).toBeGreaterThan(0));
+
+    session.status = 'waiting_approval';
+    session.pendingApprovals = [UNITTEST_APPROVAL];
+    act(() => {
+      harness.emitEvent(ACP_EVENT, {
+        sessionId: session.sessionId,
+        kind: 'toolApproval',
+        turnId: 'turn_race',
+        status: 'waiting_approval',
+        approval: UNITTEST_APPROVAL,
+        timestampMs: Date.now(),
+      });
+    });
+    await act(async () => {
+      for (const answer of held.splice(0)) answer();
+    });
+
+    expect(await screen.findByTestId('acp-approval-card')).toHaveTextContent(
+      'python3 -m unittest -q',
+    );
+  });
+
+  it('is not left with half an answer when a reading begun while it was written answers after its end', async () => {
+    const thread = makeProjectThread();
+    const spy = createSpyPlatformTransport('linux', [thread]);
+    const session = benchSession(thread.id);
+    // A turn begun elsewhere (`brulion-cli app chat start`): the thread is opened while it goes on.
+    session.status = 'working';
+    session.streamingText = 'I can add';
+    const held: Array<() => void> = [];
+    let hold = true;
+    const harness = installMockTauriHarness((cmd) => {
+      if (cmd === 'acp_thread_session') {
+        const snapshot = session.read();
+        return hold
+          ? new Promise((resolve) => held.push(() => resolve(snapshot)))
+          : snapshot;
+      }
+      return defaultNativeStubs(cmd);
+    });
+    await useAppStore.getState().bootstrap(new BrulionClient(spy.transport));
+    useAppStore.setState({ language: 'en', activeThreadId: thread.id });
+    render(<AgentsView />);
+    await waitFor(() => expect(held.length).toBeGreaterThan(0));
+
+    hold = false;
+    session.status = 'ready';
+    session.streamingText = '';
+    act(() => {
+      harness.emitEvent(ACP_EVENT, {
+        sessionId: session.sessionId,
+        kind: 'delta',
+        turnId: 'turn_race',
+        text: 'I can add a unit',
+        timestampMs: Date.now(),
+      });
+      harness.emitEvent(ACP_EVENT, {
+        sessionId: session.sessionId,
+        kind: 'done',
+        turnId: 'turn_race',
+        text: 'I can add a unit or explain the converter.',
+        status: 'ready',
+        stopReason: 'end_turn',
+        timestampMs: Date.now(),
+      });
+    });
+    await act(async () => {
+      for (const reading of held.splice(0)) reading();
+    });
+
+    // The whole answer is in the thread; the one being written is gone and the next message can go.
+    expect(screen.queryByText(/I can add/)).toBeNull();
+    fireEvent.change(await screen.findByTestId('chat-composer-input'), {
+      target: { value: 'Jeszcze jedno — zażółć' },
+    });
+    expect(screen.getByTestId('chat-send')).toBeEnabled();
+  });
+
+  it('shows the approval card when the question comes while the view (re)joins the events', async () => {
+    const thread = makeProjectThread();
+    const spy = createSpyPlatformTransport('linux', [thread]);
+    const session = benchSession(thread.id);
+    let slow = false;
+    const joining: Array<() => void> = [];
+    const harness = installMockTauriHarness(
+      (cmd, args) => {
+        if (cmd === 'acp_thread_session') return session.read();
+        if (cmd === 'acp_thread_send') {
+          session.status = 'working';
+          slow = true;
+          addMessage(spy, 'user', String(args.prompt));
+          return session.sent();
+        }
+        return defaultNativeStubs(cmd);
+      },
+      (event) =>
+        slow && event === ACP_EVENT
+          ? new Promise<void>((resolve) => joining.push(resolve))
+          : undefined,
+    );
+    await useAppStore.getState().bootstrap(new BrulionClient(spy.transport));
+    useAppStore.setState({ language: 'en', activeThreadId: thread.id });
+    render(<AgentsView />);
+    await sendFollowUp();
+    // (Whatever the view reads at the turn's start is read: the agent asks only now.)
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    session.status = 'waiting_approval';
+    session.pendingApprovals = [UNITTEST_APPROVAL];
+    act(() => {
+      harness.emitEvent(ACP_EVENT, {
+        sessionId: session.sessionId,
+        kind: 'toolApproval',
+        turnId: 'turn_race',
+        status: 'waiting_approval',
+        approval: UNITTEST_APPROVAL,
+        timestampMs: Date.now(),
+      });
+    });
+    await act(async () => {
+      for (const join of joining.splice(0)) join();
+    });
+
+    expect(await screen.findByTestId('acp-approval-card')).toHaveTextContent(
+      'python3 -m unittest -q',
+    );
+  });
+
+  it('shows a turn that ended before the list of threads was read once, not twice', async () => {
+    const thread = makeProjectThread();
+    const spy = createSpyPlatformTransport('linux', [thread]);
+    const session = benchSession(thread.id);
+    const answer = 'I can add a unit or explain the converter.';
+    const harness = installMockTauriHarness((cmd, args) => {
+      if (cmd === 'acp_thread_session') return session.read();
+      if (cmd === 'acp_thread_send') {
+        // The whole turn passes before the window asks for the list of threads.
+        addMessage(spy, 'user', String(args.prompt));
+        harness.emitEvent(ACP_EVENT, {
+          sessionId: session.sessionId,
+          kind: 'delta',
+          turnId: 'turn_race',
+          text: 'I can add a unit',
+          timestampMs: Date.now(),
+        });
+        addMessage(spy, 'assistant', answer);
+        harness.emitEvent(ACP_EVENT, {
+          sessionId: session.sessionId,
+          kind: 'done',
+          turnId: 'turn_race',
+          text: answer,
+          status: 'ready',
+          stopReason: 'end_turn',
+          timestampMs: Date.now(),
+        });
+        return session.sent();
+      }
+      return defaultNativeStubs(cmd);
+    });
+    await useAppStore.getState().bootstrap(new BrulionClient(spy.transport));
+    useAppStore.setState({ language: 'en', activeThreadId: thread.id });
+
+    await useAppStore.getState().sendAgentMessage({
+      threadId: thread.id,
+      message: FOLLOW_UP,
+      project: 'pantry',
+      mode: 'build',
+    });
+    await waitFor(() => expect(useAppStore.getState().activeAiStream).toBeNull());
+
+    const shown = useAppStore.getState().agentThreads.find((th) => th.id === thread.id)!;
+    expect(shown.messages.map((m) => `${m.role}: ${m.text}`).slice(2)).toEqual([
+      `user: ${FOLLOW_UP}`,
+      `assistant: ${answer}`,
+    ]);
   });
 });
