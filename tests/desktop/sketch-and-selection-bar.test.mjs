@@ -93,6 +93,8 @@ test('a sketch is there again after another view, is asked about at a quit, and 
   assert.equal(app.child.exitCode, 0);
 });
 
+/** What the bar keeps between itself and all else (`selectionBarPlace.ts`). */
+const GAP = 8;
 const BAR = { objectName: 'drawing-selection-bar', visibleOnly: false };
 const overlap = (a, b) => a.x < right(b) && b.x < right(a) && a.y < bottom(b) && b.y < bottom(a);
 
@@ -100,7 +102,7 @@ const overlap = (a, b) => a.x < right(b) && b.x < right(a) && a.y < bottom(b) &&
  * The bar of the selection is whole on its canvas and in the window, with nothing over or under it
  * (or a message under it, where there is no room for both).
  */
-async function assertBarIsFree(app, stageName, label, { mayCoverMessages = false } = {}) {
+async function assertBarIsFree(app, stageName, label) {
   await app.idle();
   const [stage] = await app.find({ objectName: stageName });
   const [bar] = await app.find(BAR);
@@ -118,15 +120,28 @@ async function assertBarIsFree(app, stageName, label, { mayCoverMessages = false
     const isWhole = geometry.x >= g.x && right(geometry) <= right(g);
     assert.deepEqual([isWhole, obscured ?? false], [true, false], `${where}: ${objectName}`);
   }
-  const over = [
+  const controls = [
     ...(await app.find({ objectName: 'drawing-tool-dock' })),
     ...(await app.find({ objectName: 'drawing-zoom-pill' })),
-    ...(mayCoverMessages ? [] : await app.find({ type: 'status' })),
   ];
-  for (const item of over) {
+  const isClearOf = (item) => {
     const name = item.objectName || item.text;
     assert.equal(overlap(g, item.geometry), false, `${where}: clear of ${name} ${JSON.stringify(item.geometry)}`);
-  }
+  };
+  controls.forEach(isClearOf);
+  // A message as well, unless the canvas has no such place between them all, from its top to its end.
+  const messages = await app.find({ type: 'status' });
+  const taken = [...controls, ...messages]
+    .map(({ geometry }) => geometry)
+    .filter((other) => overlap(other, s))
+    .sort((a, b) => a.y - b.y);
+  let free = s.y;
+  const gaps = [...taken, { y: bottom(s), height: 0 }].map((other) => {
+    const gap = other.y - free;
+    free = Math.max(free, bottom(other));
+    return gap;
+  });
+  if (Math.max(...gaps) >= g.height + 2 * GAP) messages.forEach(isClearOf);
 }
 
 const BOARDS = {
@@ -188,9 +203,7 @@ for (const size of ['1200x800', '1028x749', '1024x656', '412x915', '360x800']) {
       if (width > 412 || height >= Number(size.split('x')[1])) {
         await app.click({ objectName: board.save });
         await app.waitFor({ type: 'status', text: 'Zapisano rysunek' });
-        // At 360 px the bar takes two rows, and the message three.
-        const mayCoverMessages = width < 412;
-        await assertBarIsFree(app, board.canvas, 'with a message', { mayCoverMessages });
+        await assertBarIsFree(app, board.canvas, 'with a message');
       }
       await board.close(app);
     });
