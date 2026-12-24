@@ -231,7 +231,13 @@ fn an_update_from_0_53_0_changes_no_number() {
         },
     ] });
     let mut device = Device::with(&[(STORE, &store.to_string())]);
-    for day in ["2026-12-02", "2026-12-06", "2026-12-07", "2026-12-08"] {
+    // Open template lines on days the habits already existed: open checks never erase 0.53.0 ticks
+    // (an open check *before* a habit's first tick starts the habit per docs/SYNTAX.md).
+    device.put(
+        "journals/2026-12-02.md",
+        "- [ ] Ćwiczenia #nawyk\n- [ ] Bieg #nawyk\n",
+    );
+    for day in ["2026-12-06", "2026-12-07", "2026-12-08"] {
         let template = "- [ ] Ćwiczenia #nawyk\n- [ ] Źródlana woda #nawyk\n- [ ] Bieg #nawyk\n";
         device.put(&format!("journals/{day}.md"), template);
     }

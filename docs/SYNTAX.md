@@ -1360,7 +1360,10 @@ lines) have `habit` is a habit named by its title. Anywhere in the notebook; Bru
 appends `- Name` and `  habit:: schedule` (`codziennie` / `every day` when none was given) to the
 page holding the first habit a block defines, else to `Nawyki.md` (`Habits.md` in English), made
 where new pages go — or to `Lista nawyków.md` (`Habit list.md`) when that name is the habits' own code
-as an extension page ("Edit the code", §13).
+as an extension page ("Edit the code", §13). When a deleted habit is added again with its
+definition still standing in a note, the Habits view updates that definition's `habit::` /
+`nawyk::` line in place and removes its `start::` / `od::` line so one definition remains in the
+notes, leaving the rest of the file byte for byte unchanged.
 
 ```markdown
 - Medytacja
@@ -1389,9 +1392,18 @@ as an extension page ("Edit the code", §13).
   Not understood (`co drugi wtorek`, `8 razy w tygodniu`, `every month on the 2nd Tuesday`): the
   habit is listed with a problem and has no statistics. `when done` / `po wykonaniu` is ignored.
 * `start::` (or `od::`): the first day counted (`2026-10-05`, `[[2026-10-05]]`, a YAML date);
-  without it, the habit's first recorded day (a check of any state), else today.
+  without it, the habit's earliest recorded day up to today — a check of any state in a daily note
+  (`[x]`, `[-]`, `[ ]`, `[/]`, `[>]`, `TODO`…), or a day kept in `.brulion/habits.json` (including
+  a numeric value below the target or a day ticked in an older version) —, else today. Clearing
+  the earliest tick in the view sets the daily note's check back to `[ ]` (or keeps that day as
+  open in `.brulion/habits.json` when no plain note holds it), so clearing a tick does not move
+  the start by itself; removing the check line from the note moves the start to the next recorded
+  day (or today). An encrypted or unreadable daily note neither moves the start on its own nor
+  erases a start day kept in `.brulion/habits.json`.
 * A habit's definition in a note is the source of truth for its schedule and `start::`, unless
   another schedule was chosen in the habit form: that one counts until both are the same again.
+  Deleting a habit keeps its unchanged definition hidden until a habit of that name is added
+  again; when two habits share one name, deleting either leaves the other with its note.
   The choice is kept in `.brulion/habits.json`, also when a synced device with Brulion 0.53.0
   writes that file. 0.53.0 did not say there where a schedule came from, so one that is not what
   it read in the note counts as chosen. The file is written at a tick or a change in the Habits
@@ -1428,12 +1440,12 @@ the view. An **open** check of that day takes nothing from them, as a journal te
 every day, nor does a **skipped** one from a day that is done in the file: to skip such a day, set it
 in the view. A done check makes the day the note's.
 
-Of the days ticked in the notes the file has copies (`journalDates`): for older versions, which read
-this file alone, and for a day whose note is encrypted, not synced yet or deleted by another program.
-Where the day's note can be read, it says what the day is. A check opened or deleted there is gone
-from the view, too, whoever changed the note: the person, another program, or a sync that brings an
-older version of it. So is a day whose note another program deleted, once it has a new note without
-the check.
+Of the days recorded in the notes the file has copies (`journalDates`, with open checks in
+`openDates`): for older versions, which read this file alone, and for a day whose note is
+encrypted, not synced yet or deleted by another program. Where the day's note can be read, it says
+what the day is. A check opened or deleted there is gone from the view, too, whoever changed the
+note: the person, another program, or a sync that brings an older version of it. So is a day whose
+note another program deleted, once it has a new note without the check.
 
 The file is plain text: encrypting a note does not hide which habits were ticked that day. A habit
 defined in that note alone is not written there by it, but one that an earlier change of any habit

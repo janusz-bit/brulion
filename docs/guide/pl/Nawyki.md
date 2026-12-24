@@ -30,7 +30,7 @@ Możesz też napisać nawyk sam, w dowolnej notatce: to punkt listy z właściwo
 - Czytanie
   habit:: 3 razy w tygodniu
 
-Nazwą jest tekst punktu (tagi i nawiasy linków się nie liczą, wielkość liter też nie). Całą stronę zrobisz nawykiem, dopisując `habit: codziennie` w jej nagłówku YAML — nazwą jest wtedy tytuł strony. Właściwość `start::` z datą (`start:: 2026-11-01`) mówi, od kiedy liczyć; bez niej liczenie zaczyna się od pierwszego odhaczenia.
+Nazwą jest tekst punktu (tagi i nawiasy linków się nie liczą, wielkość liter też nie). Całą stronę zrobisz nawykiem, dopisując `habit: codziennie` w jej nagłówku YAML — nazwą jest wtedy tytuł strony. Właściwość `start::` z datą (`start:: 2026-11-01`) mówi, od kiedy liczyć; bez niej liczenie zaczyna się od pierwszego dnia z dowolnym wpisem nawyku (także otwartym `[ ]` z szablonu dziennika albo wynikiem poniżej celu), a cofnięcie najwcześniejszego odhaczenia samo nie przesuwa początku.
 
 ## Harmonogramy
 | Zapis | Kiedy |

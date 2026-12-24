@@ -30,7 +30,7 @@ You can also write a habit yourself, in any note: it is a list item with a `habi
 - Reading
   habit:: 3 times a week
 
-The name is the item's text (tags and link brackets don't count, and neither does letter case). You make a whole page a habit by adding `habit: every day` to its YAML front matter — the name is then the page's title. A `start::` property with a date (`start:: 2026-11-01`) says when to start counting; without it, counting starts with the first check-off.
+The name is the item's text (tags and link brackets don't count, and neither does letter case). You make a whole page a habit by adding `habit: every day` to its YAML front matter — the name is then the page's title. A `start::` property with a date (`start:: 2026-11-01`) says when to start counting; without it, counting starts on the first day with a check of any state (including an open `[ ]` from a journal template or a partial number), and clearing the earliest tick does not move the start.
 
 ## Schedules
 | Notation | When |

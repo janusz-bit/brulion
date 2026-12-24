@@ -30,7 +30,7 @@ Du kannst eine Gewohnheit auch selbst schreiben, in jeder beliebigen Notiz: Es i
 - Lesen
   habit:: 3 times a week
 
-Der Name ist der Text des Punkts (Tags und Linkklammern zählen nicht, Groß- und Kleinschreibung auch nicht). Eine ganze Seite machst du zur Gewohnheit, indem du `habit: every day` in ihren YAML-Frontmatter schreibst — der Name ist dann der Titel der Seite. Eine Eigenschaft `start::` mit einem Datum (`start:: 2026-11-01`) gibt an, ab wann gezählt wird; ohne sie beginnt die Zählung mit dem ersten Abhaken.
+Der Name ist der Text des Punkts (Tags und Linkklammern zählen nicht, Groß- und Kleinschreibung auch nicht). Eine ganze Seite machst du zur Gewohnheit, indem du `habit: every day` in ihren YAML-Frontmatter schreibst — der Name ist dann der Titel der Seite. Eine Eigenschaft `start::` mit einem Datum (`start:: 2026-11-01`) gibt an, ab wann gezählt wird; ohne sie beginnt die Zählung am ersten Tag mit einem beliebigen Eintrag der Gewohnheit (auch einem offenen `[ ]` aus der Journalvorlage oder einem Teilwert unter dem Ziel), und das Zurücknehmen des frühesten Häkchens verschiebt den Start nicht.
 
 ## Zeitpläne
 | Schreibweise | Wann |
