@@ -403,6 +403,17 @@ impl CloseToTray {
         Some(id)
     }
 
+    /// The window is gone: nothing waits for it any more. True when a quit waited for it, and for no
+    /// other window.
+    pub fn window_gone(&self, label: &str) -> bool {
+        self.end_close(label);
+        self.waits().quit.as_mut().is_some_and(|quit| {
+            let waited = quit.awaited.len();
+            quit.awaited.retain(|awaited| awaited != label);
+            quit.awaited.len() < waited && quit.awaited.is_empty()
+        })
+    }
+
     /// The window is gone, or its page answered that it asks the user: the request waits no more.
     pub fn end_close(&self, label: &str) {
         self.waits().closes.remove(label);
@@ -884,10 +895,12 @@ pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &tauri::Win
             close_after_grace(window);
         }
         tauri::WindowEvent::Destroyed => {
-            window.state::<CloseToTray>().end_close(window.label());
             window
                 .state::<crate::notebook_windows::NotebookWindows>()
                 .forget(window.label());
+            if window.state::<CloseToTray>().window_gone(window.label()) {
+                window.app_handle().exit(0);
+            }
         }
         _ => {}
     }
@@ -1219,6 +1232,28 @@ mod tests {
         assert!(!window_holds_notes("quick-capture"));
         assert!(!window_holds_notes("tray-calendar"));
         assert!(!window_holds_notes("code-preview-1"));
+    }
+
+    #[test]
+    fn a_quit_does_not_wait_for_a_window_that_is_gone() {
+        let s = CloseToTray::default();
+        let (first, other) = ("page-0123456789ab", "page-ba9876543210");
+        assert!(!s.window_gone(first), "nothing waits");
+        let windows = ["main", first, other].map(str::to_owned).to_vec();
+        let id = s.begin_quit(windows, true).expect("the first request");
+        assert!(!s.window_gone(first));
+        assert!(!s.window_gone("quick-capture"));
+        assert!(!s.window_may_quit("main"), "the other note's window saves");
+        assert!(s.is_quitting(id));
+        assert!(s.window_gone(other), "it was the last one");
+        // The windows that go with the app end it once.
+        assert!(!s.window_gone(other));
+        assert!(!s.window_gone("main"));
+
+        // Its request to close waits no more either.
+        let close = s.begin_close(first).expect("asked to close");
+        s.window_gone(first);
+        assert!(!s.is_closing(first, close));
     }
 
     #[test]

@@ -313,15 +313,15 @@ pub fn plugin_text_id(id: &str) -> Cow<'_, str> {
     }
 }
 
-/// Gives the texts of `elements` ids of [`plugin_text_id`], also where a shape holds them or an
-/// arrow is bound to them.
-pub(crate) fn fit_text_ids(elements: &mut [&mut Object]) {
+/// Gives the texts of `elements` that are new to the file (`is_new`, by their place) ids of
+/// [`plugin_text_id`], also where a shape holds them or an arrow is bound to them, new or not.
+pub(crate) fn fit_text_ids(elements: &mut [Object], is_new: impl Fn(usize) -> bool) {
     let mut fitted: HashMap<String, String> = HashMap::new();
-    for e in elements.iter_mut() {
-        let id = e.value("id").to_qstring();
-        if e.value("type").as_str() != Some("text") {
+    for (i, e) in elements.iter_mut().enumerate() {
+        if !is_new(i) || e.value("type").as_str() != Some("text") {
             continue;
         }
+        let id = e.value("id").to_qstring();
         if let Cow::Owned(fit) = plugin_text_id(&id) {
             e.insert("id", fit.as_str());
             fitted.insert(id, fit);
@@ -329,6 +329,10 @@ pub(crate) fn fit_text_ids(elements: &mut [&mut Object]) {
     }
     if fitted.is_empty() {
         return;
+    }
+    // (In a damaged scene one that stays can have the same id: what names it goes on naming it.)
+    for e in elements.iter() {
+        fitted.remove(&e.value("id").to_qstring());
     }
     for e in elements.iter_mut() {
         let mut bound = e.value("boundElements").to_array();
@@ -619,25 +623,34 @@ pub fn embedded_files(bytes: &[u8]) -> Vec<EmbeddedFile> {
     out
 }
 
-/// The scene file entry showing an embedded picture's bytes (`None` for anything but a PNG,
-/// JPEG, GIF, WebP or SVG, or beyond the scene limit).
+/// How much of a file's start [`picture_mime`] looks at.
+pub const PICTURE_HEAD_BYTES: usize = 1024;
+
+/// The type of the picture whose file starts with `head`; `None` for anything but a PNG, JPEG,
+/// GIF, WebP or SVG.
+pub fn picture_mime(head: &[u8]) -> Option<&'static str> {
+    if head.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if head.starts_with(b"\xff\xd8\xff") {
+        Some("image/jpeg")
+    } else if head.starts_with(b"GIF87a") || head.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if head.len() >= 12 && head.starts_with(b"RIFF") && &head[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else if find(&head[..head.len().min(PICTURE_HEAD_BYTES)], b"<svg", 0).is_some() {
+        Some("image/svg+xml")
+    } else {
+        None
+    }
+}
+
+/// The scene file entry showing an embedded picture's bytes (`None` for anything but a picture of
+/// [`picture_mime`], or beyond the scene limit).
 pub fn embedded_file_entry(file_id: &str, bytes: &[u8]) -> Option<Object> {
     if file_id.is_empty() || bytes.is_empty() || bytes.len() > MAX_SCENE_BYTES {
         return None;
     }
-    let mime = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        "image/png"
-    } else if bytes.starts_with(b"\xff\xd8\xff") {
-        "image/jpeg"
-    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        "image/gif"
-    } else if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
-        "image/webp"
-    } else if find(&bytes[..bytes.len().min(1024)], b"<svg", 0).is_some() {
-        "image/svg+xml"
-    } else {
-        return None;
-    };
+    let mime = picture_mime(bytes)?;
     let mut o = Object::new();
     o.insert("id", file_id);
     o.insert("mimeType", mime);
@@ -895,7 +908,7 @@ pub fn new_excalidraw_markdown(drawing: &Drawing) -> Vec<u8> {
             e.insert("rawText", shown);
         }
     }
-    fit_text_ids(&mut elements.iter_mut().collect::<Vec<_>>());
+    fit_text_ids(&mut elements, |_| true);
     scene.insert(
         "elements",
         Value::Array(elements.into_iter().map(Value::Object).collect()),

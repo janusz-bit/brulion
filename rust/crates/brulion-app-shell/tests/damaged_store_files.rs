@@ -1132,3 +1132,73 @@ fn a_value_of_the_app_lock_that_is_not_understood_leaves_the_notebook_locked() {
         assert_eq!(status.file_problem, None, "{key}: {value}");
     }
 }
+
+/// What a restart would undo has not happened either: the app lock is as its file says.
+#[test]
+fn a_change_of_the_app_lock_that_cannot_be_written_did_not_happen() {
+    let write = |fs: &MemFs, on: bool| {
+        assert!(fs.set_permissions("/vault/.brulion/state", true, on, true));
+    };
+    let refused = |fs: &MemFs, shell: &mut AppShell, params: Value| {
+        let before = (lock_status(shell), fs.file(APPLOCK));
+        write(fs, false);
+        let error = fails(shell, "lock.configure", params.clone());
+        write(fs, true);
+        assert_eq!(error.code, "io_error", "{params}: {error:?}");
+        assert_eq!((lock_status(shell), fs.file(APPLOCK)), before, "{params}");
+    };
+    let fs = notebook();
+
+    // A notebook without a PIN, then one whose file cannot be read: that is still told.
+    let mut shell = open(&fs);
+    refused(&fs, &mut shell, json!({ "newPassphrase": "1234" }));
+    assert!(!lock_status(&mut shell).pin_configured);
+    let whole = applock_file(&fs);
+    for (what, bytes) in damaged_applock(&whole) {
+        fs.write_file(APPLOCK, &bytes, None);
+        let mut shell = open(&fs);
+        refused(&fs, &mut shell, json!({ "newPassphrase": "1234" }));
+        assert_told(
+            lock_status(&mut shell).file_problem.as_deref(),
+            "PIN-u",
+            what,
+        );
+        set_pin(&mut shell, "1234");
+        assert_eq!(lock_status(&mut shell).file_problem, None, "{what}");
+    }
+
+    // With a PIN nothing of the lock changes.
+    fs.write_file(APPLOCK, &whole, None);
+    let mut shell = open(&fs);
+    let unlock = json!({ "passphrase": "4829" });
+    let _: LockUnlockResult = call(&mut shell, "lock.unlock", unlock.clone());
+    let new = json!({
+        "newPassphrase": "1234", "currentPassphrase": "4829", "hint": "żółw",
+        "idleTimeoutMinutes": 7, "lockOnBackground": true,
+    });
+    refused(&fs, &mut shell, new);
+    let remove = json!({ "removePin": true, "currentPassphrase": "4829" });
+    refused(&fs, &mut shell, remove);
+    refused(
+        &fs,
+        &mut shell,
+        json!({ "idleTimeoutMinutes": 7, "hint": "żółw" }),
+    );
+    // Nor by a call that is refused for its PIN alone.
+    let before = (lock_status(&mut shell), fs.file(APPLOCK));
+    let short = json!({
+        "newPassphrase": "12", "currentPassphrase": "4829", "hint": "żółw",
+        "idleTimeoutMinutes": 7, "lockOnBackground": true,
+    });
+    assert_eq!(
+        fails(&mut shell, "lock.configure", short).code,
+        "invalid_params"
+    );
+    assert_eq!((lock_status(&mut shell), fs.file(APPLOCK)), before);
+
+    let _: Value = call(&mut shell, "lock.lock", json!({}));
+    let wrong: LockUnlockResult = call(&mut shell, "lock.unlock", json!({ "passphrase": "1234" }));
+    assert!(!wrong.unlocked);
+    let right: LockUnlockResult = call(&mut shell, "lock.unlock", unlock);
+    assert!(right.unlocked);
+}

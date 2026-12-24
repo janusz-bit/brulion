@@ -469,6 +469,108 @@ fn pictures_a_plugin_file_links_to_go_into_a_file_of_another_format() {
     assert_eq!(drawing(&fs, "Mix.excalidraw.md").drawing.files.len(), 0);
 }
 
+/// Only a picture takes room in the new file: one a link names that is something else, or that no
+/// drawing can show, stays the empty frame it is.
+#[test]
+fn a_large_file_that_is_no_picture_does_not_stop_the_save() {
+    let theirs = fixture("obsidian_mixed.excalidraw.md");
+    let elements = read_drawing_file(&theirs)
+        .expect("a drawing")
+        .drawing
+        .strokes;
+    let path = "Szkice/Łąka.excalidraw.md";
+    let large = [&b"%PDF-1.7\n"[..], &vec![0; 16 * 1024 * 1024]].concat();
+    let files: [(&str, &[u8]); 2] = [
+        (path, &theirs),
+        ("Szkice/Pasted Image 20261028143205.png", &large),
+    ];
+    for target in ["assets/Mix.svg", "Mix 2.excalidraw"] {
+        let (fs, mut shell) = shell_with(&files);
+        let mut scene = on_the_board(&mut shell, path);
+        scene["path"] = json!(target);
+        scene["onlyNew"] = json!(true);
+        save(&mut shell, &scene).expect(target);
+        let made = drawing(&fs, target).drawing;
+        assert_eq!(made.strokes.len(), elements.len(), "{target}");
+        assert_eq!(made.files.len(), 0, "{target}");
+    }
+}
+
+fn go_to(shell: &mut AppShell, notebook: &str) {
+    let opened = shell.handle_rpc("vault.open", json!({ "path": notebook }));
+    opened.unwrap_or_else(|e| panic!("{notebook}: {e:?}"));
+}
+
+/// The links of a drawing mean the pictures beside it, not those beside a file with the same bytes
+/// in another notebook.
+#[test]
+fn the_pictures_of_a_drawing_are_not_those_beside_a_copy_of_it() {
+    let picture = "Pasted Image 20261028143205.png";
+    let theirs = fixture("obsidian_mixed.excalidraw.md");
+    let (fs, mut shell) = shell_with(&[
+        ("Szkice/Łąka.excalidraw.md", &theirs),
+        (&format!("Szkice/{picture}"), PNG),
+        (&format!("Inne/{picture}"), b"GIF89a"),
+    ]);
+    fs.mkdir_p("/kopia/Inne");
+    assert!(fs.write_file("/kopia/Inne/Łąka.excalidraw.md", &theirs, None));
+
+    let mut scene = on_the_board(&mut shell, "Szkice/Łąka.excalidraw.md");
+    go_to(&mut shell, "/kopia");
+    on_the_board(&mut shell, "Inne/Łąka.excalidraw.md");
+    go_to(&mut shell, "/vault");
+    scene["path"] = json!("assets/Mix.svg");
+    scene["onlyNew"] = json!(true);
+    save(&mut shell, &scene).expect("saved");
+    let made = drawing(&fs, "assets/Mix.svg").drawing;
+    let entry = made.files.value("a1b2c3d4e5f60718").to_object();
+    assert_eq!(entry.value("dataURL").as_str(), Some(PNG_URL));
+}
+
+/// An erased element comes back as it was in its own file, also when a copy of the drawing (in
+/// another folder, or another notebook) differed in it alone.
+#[test]
+fn what_was_erased_comes_back_from_the_drawing_itself_and_not_from_a_copy() {
+    let (fs, mut shell) = shell_with(&[]);
+    fs.mkdir_p("/vault/Kopie");
+    fs.mkdir_p("/kopia");
+    let of = |link: &str| HELD.replace("[[Plan żółwia]]", link).into_bytes();
+    let copies = [
+        ("/vault", "Łąka.excalidraw", "[[Plan żółwia]]"),
+        ("/vault", "Kopie/Łąka.excalidraw", "[[Plan z kopii]]"),
+        ("/kopia", "Łąka.excalidraw", "[[Plan z notesu]]"),
+    ];
+    for (notebook, path, link) in copies {
+        assert!(fs.write_file(&format!("{notebook}/{path}"), &of(link), None));
+    }
+    let mut boards = Vec::new();
+    for (notebook, path, link) in copies {
+        go_to(&mut shell, notebook);
+        let mut scene = on_the_board(&mut shell, path);
+        let all = scene["elements"].take();
+        scene["elements"] = json!([]);
+        let saved = save(&mut shell, &scene).expect(path);
+        scene["expectedHash"] = saved["hash"].clone();
+        scene["elements"] = all;
+        boards.push((notebook, path, link, scene));
+    }
+    let hashes: Vec<_> = boards.iter().map(|b| &b.3["expectedHash"]).collect();
+    assert!(hashes.iter().all(|hash| *hash == hashes[0]), "{hashes:?}");
+    for (notebook, path, link, scene) in &boards {
+        go_to(&mut shell, notebook);
+        save(&mut shell, scene).expect(path);
+        let bytes = fs.file(&format!("{notebook}/{path}")).expect("there");
+        let made = read_drawing_file(&bytes).expect("a drawing").drawing;
+        let shape = made.strokes.iter().find(|s| s.id == "prostokąt");
+        let shape = shape.expect("the shape");
+        assert_eq!(
+            shape.element.value("link").as_str(),
+            Some(*link),
+            "{notebook} {path}"
+        );
+    }
+}
+
 /// What the board does not know of its elements: links, fields of others, bindings, how a shape is
 /// hatched, a picture's data.
 const HELD: &str = r##"{"type":"excalidraw","version":2,"elements":[

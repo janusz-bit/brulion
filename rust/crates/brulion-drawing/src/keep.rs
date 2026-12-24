@@ -304,12 +304,7 @@ fn write_raw_texts(
             }
         }
     }
-    let mut added: Vec<&mut Object> = now
-        .iter_mut()
-        .zip(partner)
-        .filter_map(|(e, k)| k.is_none().then_some(e))
-        .collect();
-    fit_text_ids(&mut added);
+    fit_text_ids(now, |j| partner[j].is_none());
 }
 
 /// The pictures' data that goes with the last element showing it, and that a new one brings.
