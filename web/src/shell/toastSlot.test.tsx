@@ -1,78 +1,89 @@
-import { act, cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { App } from '@/App';
 import { Modal, ToastStack } from '@/components';
-import { createAutoClient } from '@/rpc';
+import { BrulionClient, createMockTransport } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
-import { ScanView } from '@/views/m10a/scan/ScanView';
-import { DrawingBoardModal } from './DrawingBoardModal';
-import { ToastSlot } from './toastSlot';
+import { ToastSlot, useToastSlot } from './toastSlot';
 
 const MESSAGE = 'Zapisano rysunek „Żółw na łące”';
+const SAMPLE = 'Wzór komunikatu';
 
-const messages = (
-  <ToastStack toasts={[{ id: 'zapis', message: MESSAGE }]} onDismiss={vi.fn()} closeLabel="Zamknij" />
-);
+const state = useAppStore.getState;
 
-/** The dialogs, opened one after another, each with a work surface. */
-function Dialogs({ names }: { names: string[] }) {
+/** The messages as the window draws them, and a list of messages that is part of the page. */
+function Messages() {
+  const slot = useToastSlot();
+  const rest = { onDismiss: vi.fn(), closeLabel: 'Zamknij' };
   return (
     <>
-      {names.map((name) => (
-        <Modal key={name} open onClose={vi.fn()} ariaLabel={name}>
-          <ToastSlot />
-        </Modal>
-      ))}
-      {messages}
+      <ToastStack toasts={[{ id: 'zapis', message: MESSAGE }]} slot={slot} {...rest} />
+      <ToastStack toasts={[{ id: 'wzor', message: SAMPLE }]} {...rest} />
     </>
   );
 }
 
+beforeEach(() => {
+  window.localStorage.clear();
+  state().dispose();
+});
+
+afterEach(() => {
+  cleanup();
+  state().dispose();
+  useAppStore.setState(useAppStore.getInitialState(), true);
+});
+
 describe('A message, while a dialog fills the window', () => {
-  beforeEach(() => {
-    useAppStore.setState({ client: createAutoClient() });
-  });
-
-  afterEach(() => {
-    cleanup();
-    act(() => {
-      useAppStore.getState().closeDrawingBoard();
-      useAppStore.getState().closeScanView();
-    });
-  });
-
   it('stands on the surface of the dialog opened last, and in the corner of the window without one', () => {
-    const { rerender } = render(<Dialogs names={[]} />);
-    const inDialogs = () =>
+    /** The dialogs, opened one after another, each with a work surface. */
+    const withDialogs = (names: string[]) => (
+      <>
+        {names.map((name) => (
+          <Modal key={name} open onClose={vi.fn()} ariaLabel={name}>
+            <ToastSlot />
+          </Modal>
+        ))}
+        <Messages />
+      </>
+    );
+    const holding = (text: string) =>
       screen
         .queryAllByRole('dialog')
-        .filter((dialog) => within(dialog).queryByText(MESSAGE))
+        .filter((dialog) => within(dialog).queryByText(text))
         .map((dialog) => dialog.getAttribute('aria-label'));
-    expect(screen.getByText(MESSAGE)).toBeInTheDocument();
 
+    const { rerender } = render(withDialogs([]));
+    expect(screen.getByText(MESSAGE)).toBeInTheDocument();
     for (const [names, expected] of [
       [['Tablica'], ['Tablica']],
       [['Tablica', 'Skaner'], ['Skaner']],
       [['Tablica'], ['Tablica']],
       [[], []],
     ]) {
-      rerender(<Dialogs names={names!} />);
-      expect(inDialogs()).toEqual(expected);
+      rerender(withDialogs(names!));
+      expect(holding(MESSAGE)).toEqual(expected);
       expect(screen.getAllByText(MESSAGE)).toHaveLength(1);
+      expect(holding(SAMPLE)).toEqual([]);
     }
   });
 
   it.each([
-    ['the drawing board', () => useAppStore.getState().openDrawingBoard(), 'drawing-ink-stage'],
-    ['the scanner', () => useAppStore.getState().openScanView(), 'scan-stage'],
-  ])('is off the buttons of %s', async (_name, open, surface) => {
-    act(open);
-    render(
-      <>
-        <DrawingBoardModal />
-        <ScanView />
-        {messages}
-      </>,
-    );
-    expect(within(await screen.findByTestId(surface)).getByText(MESSAGE)).toBeInTheDocument();
+    ['the drawing board', 'drawing-ink-stage', () => state().openDrawingBoard(), () => state().closeDrawingBoard()],
+    ['the scanner', 'scan-stage', () => state().openScanView(), () => state().closeScanView()],
+  ])('is on the canvas of %s, and stays when that is closed', async (_name, canvas, open, close) => {
+    render(<App client={new BrulionClient(createMockTransport({ language: 'pl' }))} />);
+    await screen.findByTestId('journal-view');
+    await waitFor(() => expect(state().ready).toBe(true));
+    act(() => {
+      state().pushToast({ id: 'zapis', message: MESSAGE, durationMs: 0 });
+      open();
+    });
+    const surface = await screen.findByTestId(canvas);
+    await waitFor(() => expect(within(surface).getByText(MESSAGE)).toBeInTheDocument());
+
+    act(close);
+    await waitFor(() => expect(screen.queryByTestId(canvas)).toBeNull());
+    expect(screen.getAllByText(MESSAGE)).toHaveLength(1);
   });
 });

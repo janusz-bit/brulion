@@ -9,7 +9,7 @@ function takeMessages(slot: HTMLElement | null) {
   return () => useSlots.setState(({ slots }) => ({ slots: slots.filter((other) => other !== slot) }));
 }
 
-/** Where `ToastStack` draws the messages in place of the window's corner, if anywhere. */
+/** Where the window's messages (`ToastStack`) stand in place of its corner, if anywhere. */
 export function useToastSlot(): HTMLElement | undefined {
   return useSlots(({ slots }) => slots.at(-1));
 }
