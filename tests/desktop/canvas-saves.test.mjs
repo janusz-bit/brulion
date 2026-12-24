@@ -105,7 +105,14 @@ test('a file cut in half is not written over: it is said, asked about, and saved
   const half = board(TURTLE, SALAD).slice(0, 150);
   fs.writeFileSync(file, half);
   await addCard(app);
-  await app.waitFor({ text: 'Nie udało się zapisać tablicy „Żywopłot”' }, 20_000);
+  await app.waitFor({ text: 'Tablica „Żywopłot” nie jest zapisana' }, 20_000);
+  assert.equal(fs.readFileSync(file, 'utf8'), half);
+
+  // It is there again after another board, though its file still cannot be read.
+  await start(app, 'Grab');
+  assert.equal(await app.exists({ text: 'Nowa karta', exact: true }), false);
+  await openBoard(app, 'Żywopłot');
+  await app.waitFor({ text: 'Nowa karta', exact: true });
   assert.equal(fs.readFileSync(file, 'utf8'), half);
 
   await app.control.call('quit');
@@ -125,7 +132,7 @@ test('a file cut in half is not written over: it is said, asked about, and saved
     }
   }, 'the board is saved into the whole file', 20_000);
   assert.deepEqual(cards(file), ['Żółw', 'Sałata', 'Z telefonu: ćma', 'Nowa karta']);
-  await app.waitFor({ text: 'Nie udało się zapisać tablicy „Żywopłot”', gone: true });
+  await app.waitFor({ text: 'Tablica „Żywopłot” nie jest zapisana', gone: true });
   await sleep(1_000);
   assert.deepEqual(cards(file), ['Żółw', 'Sałata', 'Z telefonu: ćma', 'Nowa karta']);
 });

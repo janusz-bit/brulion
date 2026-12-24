@@ -371,7 +371,7 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 | `flashcards.due` / `flashcards.review` | Spaced-repetition flashcards extracted from notes and scheduled with FSRS-6 via `brulion-fsrsfit` |
 | `habits.summary` / `habits.toggle` | Habit streaks and 14-day check-in grids of the habits defined in notes (`habit::`/`nawyk::`) and in `.brulion/habits.json`. A tick is a check in the day's daily note (`- [x] Name #habit ✅ date`; `VaultChanged` with the reason `journal` follows), and a check changed in the note shows here; the file keeps the days no note has: ticked by older versions, in an encrypted note, or without a place for the line (docs/SYNTAX.md "Habits"). When either cannot be written, the call fails and neither is changed; a file that is damaged or cannot be read stays as it is and refuses every change (`store_unreadable`, "Damaged files in `.brulion`") (`completionRate` / legacy-named `completionRate30d` hold the overall completion rate since the habit's start, up to 3660 days) |
 | `gym.exercises` | The full bundled exercise catalog (879 exercises of `brulion-extensions/builtin/exercises.json` with their Polish/English instructions and free-exercise-db `pictures`): `{ query?, muscles?, muscleGroup?, equipment?, locale?, limit? }` → `{ total, locale, muscles, equipment, items }`, case- and diacritic-folded matching of ids, names and aliases (exact, then prefix, then words), primary-muscle and equipment filters (any of each), no notebook needed; the Gym view's Catalog tab on every platform |
-| `canvas.read` / `canvas.save` | JSON Canvas 1.0 `.canvas` read/write via `brulion-canvas`. `canvas.save` with `base` (the board `canvas` was made from: as read, as an earlier save answered, or as it was last sent) puts only what differs between the two into the file and answers both, merged card by card with what the file has got meanwhile (`merge_into_file`); without `base` the board there is replaced whole. What the file has beyond the model stays byte for byte either way, and a node's or edge's `source` carries it, so that a card put back after a save has all of it. A save that changes nothing writes nothing and tells no `vault.changed`. A file that cannot be read as a board is never written over (`canvas_unreadable`, also the answer of `canvas.read`), one that would be over the limits (10 000 nodes, 20 000 edges, 16 M characters) is not written (`canvas_too_large`); a file that is gone or blank gets the whole board |
+| `canvas.read` / `canvas.save` | JSON Canvas 1.0 `.canvas` read/write via `brulion-canvas`. `canvas.save` with `base` (the board `canvas` was made from: as read, as an earlier save answered, or as it was last sent) puts only what differs between the two into the file, merged card by card with what the file has got meanwhile (`merge_into_file`); without `base` the board there is replaced whole. The order of the cards is that of `canvas`, unless the file's changed since `base`: then it is the file's. The answer is `{ canvas, change }`: the board as the file has it now, and whether the file was `created`, `changed` (each told by one `vault.changed` with the reason `pages`) or not written, because it said all of it already (`none`). What the file has beyond the model stays byte for byte either way, and a node's or edge's `source` carries what the document does not, so that a card put back after a save has all of it. A file that cannot be read as a board is never written over (`canvas_unreadable`), nor one over the limits (10 000 nodes, 20 000 edges, 16 M characters; `canvas_too_large`, also for a board that would be): `canvas.read` answers the same codes. A file that is gone or blank gets the whole board |
 | `conflicts.list` / `conflicts.resolve` | Sync conflict sibling discovery and resolution (`local`, `remote`, `both`, `merged`); `both` gives a note one frontmatter with the properties of both versions (docs/SYNTAX.md "Two versions of a note kept in one") and refuses a file that is not UTF-8 (`invalid_params`). A conflict copy, or the file it is of, that is written, changed or removed is announced with the event `sync.status` after `vault.changed`, also when a call of the app's own did it |
 | `replace.preview` / `replace.apply` / `replace.undo` | Global literal/regex search-and-replace across vault notes with live `VaultIndex` refresh. `replace.preview` gives each page's `hash`; `replace.apply` with `expectedHashes` (page → hash) leaves a page alone whose file holds something else by now, and answers `{ replacedCount, modifiedPages, changed, failed, undoToken }` (`changed`, `failed`: `{ pageId, pageTitle }` of the pages left alone). `replace.undo` `{ token }` → `{ restoredPages, changed, failed }` puts back the files that still hold what was written; the texts are in memory until the next replace that writes, another notebook or the app lock, then `not_found`; a replace whose texts (before and after) are over 64 MiB is written with `undoToken: null`, and the version history has the old ones. Encrypted fragments are never searched |
 | `attachments.list` | Vault attachment gallery (image/PDF/audio/other) with backlinks, PDF page counts, and filters |
@@ -529,21 +529,29 @@ with `base`, above), so every edition does the same:
 * What is changed is a draft (`CanvasDraft` in `sessionDrafts.ts`): the board as the user has it and the
   one it was made from. A board changed again before the answer of its save is made from the board
   that was sent; the answer is shown once nothing is unsaved, so it never takes a letter or moves a card
-  that is held. A board with nothing unsaved is read again after each `vault.changed`
-  (`followCanvas`), and a read that began before a save was answered is read once more.
+  that is held, nor cuts a composition. A read that began before a save was answered is read once
+  more.
+* A board with nothing unsaved is read again when the notebook changes (`followCanvas`), but not after
+  its own saves: their answer has all of it. One comes after every pause in the work, so the tree,
+  the tags and the rest are read once the board is left. `isOwnCanvasEvent` counts the events heard
+  while a save is on its way against the answer's `change`; any more are of another program, and a new
+  board is followed like any other change.
 * A field both sides changed is ours, a card deleted on either side is gone, except one that is
   typed into here: it comes back with what was typed.
 * Undo puts back what the user did, not the board as it was then (`canvasHistory.ts`): a card another
   device added since stays.
 * A save that is refused leaves the draft: told once for each reason, tried again by the clock as a
-  Source editor's, after each change of the notebook, and after the unlock. It is there when the board
-  is opened again, goes into its own notebook only, and is asked about as the drafts below.
+  Source editor's, after each change of the notebook whichever view is open, and after the unlock. It
+  is there when the board is opened again, also while its file cannot be read, goes into its own
+  notebook only (nothing is tried or told while another one is open), and is asked about as the drafts
+  below. It ends with its notebook, and what was told of it, too.
 
 **Work that is in no file yet.** A drawing before "Save drawing", a comment or an answer before it is
 sent, a table before it is inserted, a note being written on a PDF and the last changes of a board
-that could not be saved are drafts in the memory of their window (`web/src/shell/sessionDrafts.ts`), one map of each kind over all notebooks. They wait
-there when their view goes away, and nothing of them is written to the disk, where a draft of an
-encrypted note would be in plain text. Whoever ends that memory asks first (`unsavedDrafts`):
+that could not be saved are drafts in the memory of their window
+(`web/src/shell/sessionDrafts.ts`), one map of each kind over all notebooks. They wait there when
+their view goes away, and nothing of them is written to the disk, where a draft of an encrypted note
+would be in plain text. Whoever ends that memory asks first (`unsavedDrafts`):
 
 * **Quitting and closing a note's window** ask about every draft with something in it, on the screen or
   not, in the same question as the texts that could not be saved: one question names all of it, and

@@ -4512,7 +4512,8 @@ pub struct CanvasSaveParams {
     /// The board `canvas` was made from, as `canvas.read` or an earlier `canvas.save` gave it, or as
     /// it was last sent. What differs between the two goes into the file, and what the file has got
     /// meanwhile from elsewhere stays: the answer is both, merged card by card. Left out, the board
-    /// there is replaced whole.
+    /// there is replaced whole. The order of the cards is `canvas`'s, or the file's when that changed
+    /// since `base`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<CanvasDocument>,
 }

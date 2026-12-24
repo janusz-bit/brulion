@@ -821,8 +821,9 @@ copy); the sync center merges such a copy with the original ("Merge canvases": a
 
 **A canvas that is open** (`merge_into_file`) is saved into its file by the same rule, against the
 version the board was made from. Because somebody is at work in it, a card typed into here and
-deleted there comes back with what was typed, and a deletion undone goes back to its place in the
-order; an edge that led to no node before (a plugin's) stays.
+deleted there comes back with what was typed, and an edge that led to no node before (a plugin's)
+stays. The order is the board's; when the file's changed meanwhile, it is the file's, and a deletion
+undone goes back to its place in it.
 
 ### Headings and blocks in links
 
