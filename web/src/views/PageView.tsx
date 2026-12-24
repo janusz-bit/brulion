@@ -64,6 +64,7 @@ import {
   desktopOpenPageWindow,
   isDesktopTauri,
   normalizeRpcError,
+  RpcCallError,
   rpcConflictOf,
   type CommentListResult,
   type EditorBlock,
@@ -78,9 +79,26 @@ import {
 import { diagLogEvent } from '@/rpc/nativeBridge';
 import { resolveNoteAssetUrl } from '@/shell/assetUrls';
 import { isFlashcardDeckPage, ReadOnlyTaskChips, taskDisplayText } from '@/shell/BlockItem';
-import { BlockOutliner, type BlockOutlinerImageHandle } from '@/shell/BlockOutliner';
-import { FLUSH_ACTIVE_EDIT_EVENT, type FlushActiveEditDetail } from '@/shell/draftFlush';
+import {
+  BlockOutliner,
+  wasRenamed,
+  type BlockOutlinerImageHandle,
+} from '@/shell/BlockOutliner';
+import {
+  FLUSH_ACTIVE_EDIT_EVENT,
+  UNSAVED_TEXT_EVENT,
+  type FlushActiveEditDetail,
+  type UnsavedTextDetail,
+} from '@/shell/draftFlush';
 import { FindBar } from '@/shell/FindBar';
+import {
+  dropSources,
+  leaveSources,
+  openSourceSaves,
+  type SourceSaves,
+} from '@/shell/sourceSaves';
+import { tellSourceMerged, tellSourceNotSaved } from '@/shell/sourceToasts';
+import { useComposition } from '@/shell/useComposition';
 import { focusIfAllowed } from '@/shell/focusGuard';
 import { foldText } from '@/shell/fuzzy';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
@@ -555,9 +573,34 @@ export function mergeSourceDraft(base: string, draft: string, outside: string): 
   return { text, keptBoth, mapOffset };
 }
 
+/**
+ * An outside change that came during a composition. The field keeps its text until that ends: the
+ * draft is still made from the text before the change, and both are merged for each save.
+ */
+export interface HeldOutsideChange {
+  /** The note as it was changed outside. */
+  outside: string;
+  /** What its file reads now: `outside`, or the draft merged into it once that was written. */
+  written: string;
+}
+
+/**
+ * The note reads `now`, changed outside once more. As far as the draft was merged into `held` and
+ * written, `now` has it too, and it is no outside change: it is taken out, so that the draft as it
+ * is by now goes in once.
+ */
+export function holdOutsideChange(held: HeldOutsideChange | null, now: string): HeldOutsideChange {
+  const isWritten = held !== null && held.written !== held.outside;
+  const outside = isWritten ? mergeSourceDraft(held.written, held.outside, now).text : now;
+  return { outside, written: now };
+}
+
 /** The Source editor's state for one page: its draft and the note's text the draft is made from. */
 interface SourceSession {
+  /** Changes when the page gets another name: the session goes on with it. */
   pageId: string | null;
+  /** The notebook `savedContent` was read from: a save goes into no other one. */
+  vaultPath: string | undefined;
   draft: string;
   /**
    * The note's text as it was last read or written here, which `draft` is made from. A save
@@ -568,20 +611,42 @@ interface SourceSession {
   savedContent: string;
   lastSubmittedContent: string | null;
   inFlightCount: number;
+  /** The last save asked for: it rejects when that one is refused. */
+  lastSave: Promise<void> | null;
   dirty: boolean;
   /** How many outside changes were merged into `draft`: a save queued before one writes `draft`. */
   mergeCount: number;
+  /** An outside change that is not in `draft` yet, because it came during a composition. */
+  held: HeldOutsideChange | null;
+  /**
+   * What the note read when it changed under the unsaved draft since the last save. It goes with
+   * that draft: `null` once the draft is saved, is taken back or lets a newer text in.
+   */
+  passedOver: string | null;
+  /** What to do when a save is refused; `null` for a session with no editor on the screen. */
+  saves: SourceSaves | null;
+  /** Set once the page is left: nobody holds a text that is refused then, so it is handed over. */
+  handOver: ((err: unknown) => void) | null;
 }
 
-function newSourceSession(pageId: string | null, content: string): SourceSession {
+type SourceNote = Pick<PageDetail, 'id' | 'content' | 'vaultPath'>;
+
+function newSourceSession(page: SourceNote | null | undefined): SourceSession {
+  const content = page?.content ?? '';
   return {
-    pageId,
+    pageId: page?.id ?? null,
+    vaultPath: page?.vaultPath,
     draft: content,
     savedContent: content,
     lastSubmittedContent: null,
     inFlightCount: 0,
+    lastSave: null,
     dirty: false,
     mergeCount: 0,
+    held: null,
+    passedOver: null,
+    saves: null,
+    handOver: null,
   };
 }
 
@@ -938,6 +1003,15 @@ export function PageView({
   const loadSpellConfig = useAppStore((s) => s.loadSpellConfig);
   const pushToast = useAppStore((s) => s.pushToast);
 
+  // The number of the note shown. It is the same note when the page gets another name or folder, and
+  // so another id: what is typed into its title and its Source stays, and is typed on after that.
+  const [noteShown, setNoteShown] = useState({ pageId: page?.id, nr: 0 });
+  if (noteShown.pageId !== page?.id) {
+    const isSame = noteShown.pageId && page && wasRenamed(noteShown.pageId, page.id);
+    setNoteShown({ pageId: page?.id, nr: noteShown.nr + (isSame ? 0 : 1) });
+  }
+  const noteNr = noteShown.nr;
+
   const articleRef = useRef<HTMLElement>(null);
   const splitDragCleanupRef = useRef<(() => void) | null>(null);
   const sourceTextareaRef = useRef<HTMLTextAreaElement>(null);
@@ -952,14 +1026,16 @@ export function PageView({
   const sourceDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
   // One session per page shown: a save still on its way when the page changes keeps its own.
-  const sourceSessionRef = useRef<SourceSession>(
-    newSourceSession(page?.id ?? null, page?.content ?? ''),
-  );
+  const sourceSessionRef = useRef<SourceSession>(newSourceSession(page));
   const tRef = useRef(t);
   tRef.current = t;
   const sayNotSaved = useSayNotSaved();
   const sayNotSavedRef = useRef(sayNotSaved);
   sayNotSavedRef.current = sayNotSaved;
+  // Written after the clean-up of a page left, which still needs those of that page.
+  const sourceNoteRef = useRef({ id: '', title: '', secret: false });
+  const shownPageRef = useRef<SourceNote | null>(null);
+  const isPageLockedRef = useRef(isPageLocked);
 
   // A title on its way to the shell, shown until the page carries it.
   const [titleSent, setTitleSent] = useState<{ pageId: string; title: string } | null>(null);
@@ -1028,16 +1104,15 @@ export function PageView({
 
   /**
    * The note was changed outside (sync, an agent, a hook) since the session's draft was made from
-   * it, and reads as `outside` now: the draft becomes both changes in one text, made from
-   * `outside`, and that text is returned to be written. Neither is put over the other
-   * (`mergeSourceDraft`), and the user is told — as block editing does for a block that changed
-   * in the file while it was typed in.
+   * it, and reads as `written` now: the draft becomes both changes in one text, made from
+   * `written`. Neither is put over the other (`mergeSourceDraft`).
    */
   const mergeOutsideIntoSourceDraft = useCallback(
-    (session: SourceSession, outside: string): string => {
+    (session: SourceSession, { outside, written }: HeldOutsideChange): SourceDraftMerge => {
       const before = session.draft;
       const merged = mergeSourceDraft(session.savedContent, before, outside);
-      session.savedContent = outside;
+      session.held = null;
+      session.savedContent = written;
       session.draft = merged.text;
       session.lastSubmittedContent = merged.text;
       session.mergeCount += 1;
@@ -1072,23 +1147,54 @@ export function PageView({
           shown.setSelectionRange(caret.start, caret.end);
         }
       }
-      if (merged.keptBoth) {
-        useAppStore.getState().pushToast({
-          id: 'source-draft-kept-beside',
-          message: tRef.current('sourceDraftKeptBesideToast'),
-          tone: 'warning',
-          durationMs: 0,
-        });
-      } else if (merged.text !== before) {
-        // (The draft already holding all of the outside change is nothing to tell.)
-        useAppStore.getState().pushToast({
-          id: 'source-draft-merged',
-          message: tRef.current('sourceDraftMergedToast'),
-        });
-      }
-      return merged.text;
+      return merged;
     },
     [],
+  );
+
+  /** The composition ended: the outside change that came during it goes into the text. */
+  const showHeldChange = useCallback(
+    (session: SourceSession) => {
+      const { held, draft } = session;
+      if (!held) return;
+      const isTold = held.written !== held.outside || draft === session.savedContent;
+      const merged = mergeOutsideIntoSourceDraft(session, held);
+      if (!isTold) tellSourceMerged(draft, merged);
+      session.dirty = session.draft !== session.savedContent;
+      if (session.dirty) return;
+      // Nothing is left to save, and so to meet a change that came after the last save.
+      const { passedOver } = session;
+      session.passedOver = null;
+      if (passedOver !== null && passedOver !== session.savedContent) {
+        mergeOutsideIntoSourceDraft(session, { outside: passedOver, written: passedOver });
+        session.dirty = false;
+      }
+      session.lastSubmittedContent = null;
+      session.saves?.saved();
+    },
+    [mergeOutsideIntoSourceDraft],
+  );
+  const sourceComposition = useComposition(() => {
+    // (A save on its way knows what the note reads now, and shows it once it is answered.)
+    if (sourceSessionRef.current.inFlightCount === 0) showHeldChange(sourceSessionRef.current);
+  });
+  const { isComposing: isComposingSource } = sourceComposition;
+
+  /**
+   * The typing was taken back, so no save will meet the change that came under it: it is shown now,
+   * or after the composition.
+   */
+  const showPassedOver = useCallback(
+    (session: SourceSession) => {
+      const { passedOver } = session;
+      // (With a change held already, the end of the composition shows both.)
+      if (passedOver === null || session.held) return;
+      session.passedOver = null;
+      if (passedOver === session.savedContent) return;
+      session.held = { outside: passedOver, written: passedOver };
+      if (!isComposingSource()) showHeldChange(session);
+    },
+    [isComposingSource, showHeldChange],
   );
 
   const persistSourceContent = useCallback(
@@ -1121,27 +1227,55 @@ export function PageView({
             toWrite = session.draft;
             session.lastSubmittedContent = toWrite;
           }
+          let base = session.savedContent;
+          if (session.held) {
+            session.lastSubmittedContent = session.draft;
+            toWrite = mergeSourceDraft(base, session.draft, session.held.outside).text;
+            base = session.held.written;
+            if (toWrite === base) return;
+          }
           for (let attempt = 0; ; attempt += 1) {
             try {
               // `baseContent`: the shell writes only while the note still reads as the text
               // the draft was made from, and answers with the note's text when it does not.
-              await savePageContentRef.current(pageId, toWrite, options?.title, {
-                baseContent: session.savedContent,
+              // (Under the name the page has by now.)
+              await savePageContentRef.current(session.pageId ?? pageId, toWrite, options?.title, {
+                baseContent: base,
+                vaultPath: session.vaultPath,
               });
-              session.savedContent = toWrite;
+              if (session.held) session.held.written = toWrite;
+              else session.savedContent = toWrite;
+              session.passedOver = null;
               break;
             } catch (err) {
               const conflict = rpcConflictOf(err);
               if (!conflict || attempt >= SOURCE_SAVE_MERGE_ATTEMPTS) throw err;
-              toWrite = mergeOutsideIntoSourceDraft(session, conflict.currentContent);
+              const before = session.draft;
+              const change = holdOutsideChange(session.held, conflict.currentContent);
+              let merged: SourceDraftMerge;
+              if (sourceSessionRef.current === session && isComposingSource()) {
+                // Both changes go into the file now, and into the field after the composition.
+                session.held = change;
+                session.lastSubmittedContent = before;
+                merged = mergeSourceDraft(session.savedContent, before, change.outside);
+              } else {
+                merged = mergeOutsideIntoSourceDraft(session, change);
+              }
+              toWrite = merged.text;
+              base = change.written;
+              tellSourceMerged(before, merged);
             }
           }
         } finally {
           if (session) {
             session.inFlightCount = Math.max(0, session.inFlightCount - 1);
+            if (sourceSessionRef.current === session && !isComposingSource()) {
+              showHeldChange(session);
+            }
             if (session.draft === session.savedContent && session.inFlightCount === 0) {
               session.dirty = false;
               session.lastSubmittedContent = null;
+              if (sourceSessionRef.current === session) showPassedOver(session);
               if (
                 options?.markSaved !== false &&
                 sourceSessionRef.current === session &&
@@ -1159,12 +1293,23 @@ export function PageView({
       };
 
       const next = saveQueueRef.current.then(run, run);
-      saveQueueRef.current = next.catch(() => undefined);
+      if (session) session.lastSave = next;
+      saveQueueRef.current = next.then(
+        () => session?.saves?.saved(),
+        (err: unknown) => {
+          if (!session) return;
+          // A text let go of meanwhile, or taken back by the typing: nothing is unsaved.
+          if (session.draft === session.savedContent) session.saves?.saved();
+          else if (!session.handOver) session.saves?.refused(err);
+          else if (session.inFlightCount === 0) session.handOver(err);
+        },
+      );
       return next;
     },
-    [mergeOutsideIntoSourceDraft],
+    [isComposingSource, mergeOutsideIntoSourceDraft, showHeldChange, showPassedOver],
   );
 
+  /** Saves what is typed, and rejects when that cannot be saved (also by the save on its way). */
   const flushSourceSave = useCallback(
     async (options?: { title?: string; markSaved?: boolean }) => {
       cancelSourceDebounce();
@@ -1175,25 +1320,33 @@ export function PageView({
       const alreadyQueued =
         session.inFlightCount > 0 && session.lastSubmittedContent === session.draft;
 
-      if (session.dirty && !alreadyQueued) {
-        await persistSourceContent(targetPageId, session.draft, options);
-      } else if (session.inFlightCount > 0) {
-        await saveQueueRef.current;
+      try {
+        if (session.dirty && !alreadyQueued) {
+          await persistSourceContent(targetPageId, session.draft, options);
+        } else if (session.inFlightCount > 0) {
+          await session.lastSave;
+        }
+      } catch (err) {
+        if (session.draft !== session.savedContent) throw err;
       }
     },
     [cancelSourceDebounce, persistSourceContent],
   );
 
   // Somebody needs what is typed in its file now (`flushActiveEdits`: a replace in the whole
-  // notebook or its undo, the app quitting or locking, the note locking), before the autosave
-  // would write it. The one who asks may never look at the answer, so a failure is told here; the
-  // text stays a draft.
+  // notebook or its undo, the app quitting or locking, the note locking, the app left), before the
+  // autosave would write it. The one who asks may never look at the answer, so a failure is told
+  // here; the text stays a draft.
   useEffect(() => {
+    let told: unknown = null;
     const flush = (event: Event) => {
       const session = sourceSessionRef.current;
       if (!session.pageId || (!session.dirty && session.inFlightCount === 0)) return;
       (event as CustomEvent<FlushActiveEditDetail>).detail?.promises?.push(
         flushSourceSave({ markSaved: false }).catch((err: unknown) => {
+          // (Two who ask can wait for one save.)
+          if (err === told) return;
+          told = err;
           void diagLogEvent(
             'app',
             'warning',
@@ -1202,9 +1355,29 @@ export function PageView({
         }),
       );
     };
+    const nameUnsavedText = (event: Event) => {
+      const session = sourceSessionRef.current;
+      if (!session.pageId || (!session.dirty && session.inFlightCount === 0)) return;
+      (event as CustomEvent<UnsavedTextDetail>).detail.texts.push(session.draft);
+    };
     window.addEventListener(FLUSH_ACTIVE_EDIT_EVENT, flush);
-    return () => window.removeEventListener(FLUSH_ACTIVE_EDIT_EVENT, flush);
+    window.addEventListener(UNSAVED_TEXT_EVENT, nameUnsavedText);
+    return () => {
+      window.removeEventListener(FLUSH_ACTIVE_EDIT_EVENT, flush);
+      window.removeEventListener(UNSAVED_TEXT_EVENT, nameUnsavedText);
+    };
   }, [flushSourceSave]);
+
+  // An encrypted note locked while its notebook is not open: what is typed goes with its key, as
+  // that of a block does, and that is said.
+  const notebookIsAway = useAppStore((s) => s.notebookIsAway);
+  useEffect(() => {
+    const session = sourceSessionRef.current;
+    if (!isPageLocked || !notebookIsAway || !session.pageId || !session.dirty) return;
+    const lost = { field: tRef.current('modeSource'), text: '', pageId: session.pageId };
+    sayNotSavedRef.current(new RpcCallError('', 'other_vault'), { ...lost, secret: true });
+    dropSources(session.pageId);
+  }, [isPageLocked, notebookIsAway]);
 
   // Inline property editor state
   const [addingProp, setAddingProp] = useState(false);
@@ -1212,6 +1385,16 @@ export function PageView({
   const [propKeyDraft, setPropKeyDraft] = useState('');
   const [propValueDraft, setPropValueDraft] = useState('');
   const [propTypeDraft, setPropTypeDraft] = useState<string>('text');
+  // By a property's new name, the row it was renamed in: the row stays, as its name may be typed on
+  // (the app went to the background). The old and the new name are both there for a moment.
+  const renamedInRow = useRef(new Map<string, string>());
+  const propertyRows = new Map<string, string>();
+  const takenRows = new Set(page?.properties.map((prop) => prop.key));
+  for (const { key } of page?.properties ?? []) {
+    const row = renamedInRow.current.get(key);
+    propertyRows.set(key, row && !takenRows.has(row) ? row : key);
+    if (row) takenRows.add(row);
+  }
 
   // Wave 10 Obsidian parity modals & in-file Find & Replace
   const [propertiesModalOpen, setPropertiesModalOpen] = useState(false);
@@ -1374,16 +1557,35 @@ export function PageView({
     });
   }, [page, activePageStats, editorView, sourceDraft, t, tp]);
 
+  useLayoutEffect(() => {
+    sourceNoteRef.current = {
+      id: page?.id ?? '',
+      title: page?.title || t('untitledPage'),
+      secret: Boolean(page?.encrypted),
+    };
+    shownPageRef.current = page ?? null;
+    isPageLockedRef.current = isPageLocked;
+  });
+
   // Both in the layout phase: the text field shows another page's (or an outside change's) text
   // before any key can be typed into it. The flush of the page left comes first, as a clean-up.
   useLayoutEffect(() => {
-    const activePageId = page?.id ?? null;
     // (Of this page's notebook: another one may be open when the save is answered.)
     const say = sayNotSavedRef.current;
     return () => {
       cancelSourceDebounce();
       const session = sourceSessionRef.current;
-      if (!activePageId || session.pageId !== activePageId) return;
+      const { pageId } = session;
+      if (!pageId) return;
+      const { title, secret } = sourceNoteRef.current;
+      session.handOver = (err) =>
+        say(err, {
+          field: tRef.current('modeSource'),
+          text: session.draft,
+          pageId,
+          secret: secret || normalizeRpcError(err).code === 'note_locked',
+          note: title,
+        });
       const alreadyQueued =
         session.inFlightCount > 0 && session.lastSubmittedContent === session.draft;
       if (session.dirty && !alreadyQueued) {
@@ -1391,31 +1593,26 @@ export function PageView({
         const draftToFlush = session.draft;
         session.dirty = false;
         session.lastSubmittedContent = draftToFlush;
-        void persistSourceContent(activePageId, draftToFlush, { markSaved: false }).catch((err) => {
-          // The note was locked before its last lines were saved, and nobody unlocked it here.
-          if (normalizeRpcError(err).code !== 'note_locked') return;
-          say(err, {
-            field: tRef.current('modeSource'),
-            text: draftToFlush,
-            pageId: activePageId,
-            secret: true,
-          });
-        });
+        void Promise.allSettled([
+          persistSourceContent(pageId, draftToFlush, { markSaved: false }),
+        ]);
       }
     };
-  }, [page?.id, cancelSourceDebounce, persistSourceContent]);
+  }, [noteNr, cancelSourceDebounce, persistSourceContent]);
 
   useLayoutEffect(() => {
-    const nextPageId = page?.id ?? null;
+    sourceSessionRef.current = newSourceSession(shownPageRef.current);
+    setSourceDraft(sourceSessionRef.current.draft);
+    setSavedFlag(false);
+  }, [noteNr]);
+
+  const sourcePageId = page?.id ?? null;
+  const sourceVaultPath = page?.vaultPath;
+  useLayoutEffect(() => {
     const nextContent = page?.content ?? '';
     const session = sourceSessionRef.current;
-
-    if (session.pageId !== nextPageId) {
-      sourceSessionRef.current = newSourceSession(nextPageId, nextContent);
-      setSourceDraft(nextContent);
-      setSavedFlag(false);
-      return;
-    }
+    session.pageId = sourcePageId;
+    const isSameVault = session.vaultPath === sourceVaultPath;
 
     if (session.dirty || session.inFlightCount > 0) {
       // The note's text changed under a draft not saved yet: this session's own save coming
@@ -1424,41 +1621,117 @@ export function PageView({
       // change made outside with a conflict, which is merged into the draft then
       // (`persistSourceContent`). Taking `nextContent` for the base here is what once let the
       // draft be written over the outside change.
+      // (Nor is it a change of this note when it comes from another notebook, opened in another
+      // window: the text waits for its own.)
+      if (!isSameVault) return;
+      session.passedOver = nextContent;
       if (session.draft === nextContent && session.inFlightCount === 0) {
         session.savedContent = nextContent;
+        session.passedOver = null;
+        session.held = null;
         session.dirty = false;
         session.lastSubmittedContent = null;
+        session.saves?.saved();
       }
       return;
     }
 
+    session.passedOver = null;
+    if (session.draft !== nextContent && isComposingSource()) {
+      if (isSameVault) session.held = holdOutsideChange(session.held, nextContent);
+      return;
+    }
+    session.held = null;
+    session.savedContent = nextContent;
+    session.vaultPath = sourceVaultPath;
     if (session.draft !== nextContent) {
       session.draft = nextContent;
-      session.savedContent = nextContent;
       setSourceDraft(nextContent);
       setSavedFlag(false);
-    } else {
-      session.savedContent = nextContent;
     }
-  }, [page?.id, page?.content]);
+  }, [sourcePageId, page?.content, sourceVaultPath, isComposingSource]);
 
-  // Renames the page the title was typed for, also after another page is shown.
-  const renameTo = async ({ text, base }: Typed<{ pageId: string; title: string }>) => {
-    // A page cannot be nameless: an emptied title goes back to the one it had.
-    const title = text.trim();
-    if (!title || title === base.title) return;
+  // What to say, try and ask while a save of this page's Source is refused.
+  const sourcePlace = isSplitPane ? 'split' : 'page';
+  useLayoutEffect(() => {
+    const session = sourceSessionRef.current;
+    if (!session.pageId) return;
+    const editor = {
+      place: sourcePlace,
+      note: () => sourceNoteRef.current,
+      isLocked: () => isPageLockedRef.current || useAppStore.getState().lockStatus.locked,
+      save: () => Promise.allSettled([flushSourceSave()]),
+      drop: () => {
+        // The note as it is in its file, if that was read since the typing began.
+        const text = shownPageRef.current?.content ?? '';
+        session.vaultPath = shownPageRef.current?.vaultPath;
+        session.draft = text;
+        session.savedContent = text;
+        session.dirty = false;
+        session.lastSubmittedContent = null;
+        session.held = null;
+        session.passedOver = null;
+        setSourceDraft(text);
+      },
+    } as const;
+    const saves = openSourceSaves({ ...editor, tell: tellSourceNotSaved(editor) });
+    session.saves = saves;
+    return () => saves.close();
+  }, [noteNr, sourcePlace, flushSourceSave]);
+
+  // The rename on its way: the page `from` has the id `to` answers after it.
+  const renamingRef = useRef<{ from: string; to: Promise<string> } | null>(null);
+  type TitleBase = { pageId: string; title: string };
+  /** Renames the page a title was typed for, also after another page is shown. Answers its id. */
+  const writeTitle = async (title: string, base: TitleBase): Promise<string> => {
     const sent = { pageId: base.pageId, title };
     setTitleSent(sent);
-    try {
+    const { vaultPath: ownVaultPath } = useAppStore.getState();
+    const before = renamingRef.current?.from === base.pageId ? renamingRef.current : null;
+    const renamed = (async () => {
+      const pageId = before ? await before.to : base.pageId;
       const session = sourceSessionRef.current;
-      if (session.pageId === base.pageId && editorView === 'source') {
-        await flushSourceSave({ markSaved: false }).catch(() => undefined);
+      if (session.pageId === pageId && editorView === 'source') {
+        // A text that is refused stays with the page it is in: no rename, and why.
+        await flushSourceSave({ markSaved: false });
       } else {
         // The text of a page just left is on its way under the name the page still has.
         await saveQueueRef.current;
       }
-      await renamePage(base.pageId, title);
+      // (Another notebook may be open by now, with a page of the same name.)
+      if (useAppStore.getState().vaultPath !== ownVaultPath) {
+        throw new RpcCallError(t('notebookNotOpen'), 'other_vault');
+      }
+      await renamePage(pageId, title);
+      const last = useAppStore.getState().lastPageRename;
+      return last?.from === pageId ? last.to : pageId;
+    })();
+    const mine = { from: base.pageId, to: renamed.catch(() => before?.to ?? base.pageId) };
+    renamingRef.current = mine;
+    try {
+      return await renamed;
+    } finally {
+      if (renamingRef.current === mine) renamingRef.current = null;
+      setTitleSent((cur) => (cur === sent ? null : cur));
+    }
+  };
+  /** The page's new title, or `null`: it has it already, or none (a page cannot be nameless). */
+  const newTitle = ({ text, base }: Typed<TitleBase>) => {
+    const title = text.trim();
+    return title && title !== base.title ? title : null;
+  };
+  const renameTo = async (typed: Typed<TitleBase>) => {
+    const title = newTitle(typed);
+    if (!title) return;
+    const { base, secret } = typed;
+    try {
+      await writeTitle(title, base);
     } catch (err) {
+      // (A note's window may be about to go with its notebook, and the field with it.)
+      if (isStandaloneWindow || normalizeRpcError(err).code === 'other_vault') {
+        sayNotSaved(err, { field: t('pageTitleAria'), text: title, pageId: base.pageId, secret });
+        return;
+      }
       // The page keeps its name: the field shows it again, and why.
       pushToast({
         id: `page-rename-failed-${Date.now()}`,
@@ -1467,15 +1740,29 @@ export function PageView({
         }),
         tone: 'danger',
       });
-    } finally {
-      setTitleSent((cur) => (cur === sent ? null : cur));
     }
   };
+  const titleName = `title:${noteNr}`;
   // Below the clean-up that saves the Source draft of a page left: that save goes first.
-  const { typed: typedTitle, type: typeTitle, take: takeTitle } = useTypedField({
+  const {
+    typed: typedTitle,
+    type: typeTitle,
+    leave: leaveTitle,
+    take: takeTitle,
+  } = useTypedField<TitleBase>({
     pageId: page?.id,
-    shown: page?.id ?? null,
+    shown: page ? titleName : null,
     handOver: renameTo,
+    keep: (typed) => {
+      const title = newTitle(typed);
+      if (!title) return null;
+      const { base } = typed;
+      return {
+        base: { ...base, title },
+        saving: writeTitle(title, base).then((pageId) => ({ pageId, title })),
+      };
+    },
+    isInNote: (typed) => !newTitle(typed),
   });
 
   useEffect(() => {
@@ -1495,10 +1782,11 @@ export function PageView({
     sourceDebounceTimerRef.current = setTimeout(() => {
       sourceDebounceTimerRef.current = null;
       const current = sourceSessionRef.current;
+      if (current.saves?.isByClock) return;
       if (current.pageId === targetPageId && current.dirty && current.draft === targetContent) {
-        void persistSourceContent(targetPageId, targetContent, { markSaved: true }).catch(
-          () => undefined,
-        );
+        void Promise.allSettled([
+          persistSourceContent(targetPageId, targetContent, { markSaved: true }),
+        ]);
       }
     }, SOURCE_AUTOSAVE_DEBOUNCE_MS);
     return () => {
@@ -1542,6 +1830,9 @@ export function PageView({
     // (It may name a word looked for in the note that was here.)
     setVimMessage('');
     setVimMessageError(false);
+  }, [noteNr]);
+
+  useEffect(() => {
     if (page?.id && !isSplitPane) {
       void loadStatsSummary(page.id);
       void loadPageEncryptionStatus(page.id);
@@ -1824,7 +2115,7 @@ export function PageView({
       const nextContent = page.content.endsWith('\n')
         ? `${page.content}${text}\n`
         : `${page.content}\n${text}\n`;
-      void saveMadeFromRef.current(page.id, nextContent, page.content).catch((err) => {
+      void saveMadeFromRef.current(page, nextContent, page.content).catch((err) => {
         say(err, {
           field: tRef.current('dictationBarAria'),
           text,
@@ -1923,6 +2214,10 @@ export function PageView({
     setSourceDraft(nextValue);
     if (session.dirty) {
       setSavedFlag(false);
+    } else if (session.inFlightCount === 0 && !session.held) {
+      // Back to what the note read: nothing is unsaved.
+      session.saves?.saved();
+      showPassedOver(session);
     }
   };
 
@@ -1933,7 +2228,8 @@ export function PageView({
     session.draft = nextValue;
     session.dirty = true;
     setSourceDraft(nextValue);
-    await persistSourceContent(page.id, nextValue, { markSaved: false });
+    // (The text is in the editor: a refusal is told, and tried again, by the session's `saves`.)
+    await Promise.allSettled([persistSourceContent(page.id, nextValue, { markSaved: false })]);
   };
 
   const insertImagesIntoSource = async (
@@ -1992,15 +2288,7 @@ export function PageView({
       embedGroup,
     );
 
-    try {
-      await applyAndSaveSource(nextText, currentDraft);
-    } catch (err) {
-      pushToast({
-        id: `page-img-save-err-${Date.now()}`,
-        message: err instanceof Error ? err.message : String(err),
-        tone: 'danger',
-      });
-    }
+    await applyAndSaveSource(nextText, currentDraft);
 
     requestAnimationFrame(() => {
       const textarea = sourceTextareaRef.current;
@@ -2124,10 +2412,7 @@ export function PageView({
   };
 
   const shownTitle = titleSent?.pageId === page.id ? titleSent.title : page.title;
-  const commitTitle = () => {
-    const taken = takeTitle();
-    if (taken) void renameTo(taken);
-  };
+  const commitTitle = () => void leaveTitle();
 
   const closeDesktopMore = () => setDesktopMoreOpen(false);
   const desktopPropsVisible = desktopPropsOpen || addingProp;
@@ -2167,47 +2452,38 @@ export function PageView({
 
   const handleModeChoice = async (next: PageModeChoice) => {
     if (next === 'document' || next === 'outline') {
-      await handleModeChange('outline');
-      if (page.mode !== next) {
-        void runEditorCommand(page.id, { type: 'setMode', mode: next });
+      if (!(await handleModeChange('outline')) || page.mode === next) return;
+      try {
+        await runEditorCommand(page.id, { type: 'setMode', mode: next });
+      } catch (err) {
+        // (The mode is written in the note, whose file may be the one that cannot be.)
+        pushToast({
+          id: `page-mode-failed-${Date.now()}`,
+          message: normalizeRpcError(err).message,
+          tone: 'danger',
+        });
       }
       return;
     }
     await handleModeChange(next);
   };
 
-  const handleModeChange = async (next: PageEditorView) => {
-    if (next === editorView) return;
+  /** Answers `false` when the view stays, with a text the user does not want to leave. */
+  const handleModeChange = async (next: PageEditorView): Promise<boolean> => {
+    if (next === editorView) return true;
     const targetPageId = page.id;
     const session = sourceSessionRef.current;
     if (editorView === 'source' && (session.dirty || session.inFlightCount > 0)) {
-      try {
-        await flushSourceSave({ markSaved: false });
-        // A save already under way that failed is swallowed by the queue: the edits are still
-        // unsaved then.
-        const after = sourceSessionRef.current;
-        if (after.pageId === targetPageId && after.dirty && after.inFlightCount === 0) {
-          throw new Error(t('settingsSaveFailed'));
-        }
-      } catch (err) {
-        // The edits are not saved: Source stays open with them (leaving would show the note
-        // without them), and the user is told.
-        if (mountedRef.current) {
-          pushToast({
-            id: `page-source-flush-failed-${Date.now()}`,
-            message: t('pageSourceSaveFailed', {
-              error: err instanceof Error ? err.message : String(err),
-            }),
-            tone: 'danger',
-          });
-        }
-        return;
-      }
-      if (!mountedRef.current || sourceSessionRef.current.pageId !== targetPageId) {
-        return;
-      }
+      await Promise.allSettled([flushSourceSave({ markSaved: false })]);
+      // Edits that cannot be saved are on the screen only, and the other views show the note
+      // without them: Source stays, unless the user lets go of them.
+      const leave = leaveSources(({ place }) => place === sourcePlace, { isTried: true });
+      if (leave !== true && !(await leave)) return false;
+      const after = sourceSessionRef.current;
+      if (!mountedRef.current || after.pageId !== targetPageId || after.dirty) return false;
     }
     setEditorView(next);
+    return true;
   };
 
   // The setting turned on or off while the note is open: the note follows it (leaving Source
@@ -2222,7 +2498,8 @@ export function PageView({
     void handleModeChange(editorView === mode ? 'outline' : mode);
   };
 
-  const handleSaveSource = async () => {
+  /** Answers whether the text is saved. */
+  const handleSaveSource = async (): Promise<boolean> => {
     cancelSourceDebounce();
     const targetPageId = page.id;
     const content =
@@ -2239,25 +2516,26 @@ export function PageView({
         title: titleArg,
         markSaved: true,
       });
+      return true;
     } catch (err) {
       if (takenTitle) typeTitle(takenTitle.text, takenTitle.base);
-      pushToast({
-        id: `page-save-err-${Date.now()}`,
-        message: err instanceof Error ? err.message : String(err),
-        tone: 'danger',
-      });
+      sourceSessionRef.current.saves?.tellAgain();
+      if (titleArg) {
+        // (The next try sends the text alone, and may do.)
+        pushToast({
+          id: `page-rename-failed-${Date.now()}`,
+          message: t('pageRenameFailed', { error: normalizeRpcError(err).message }),
+          tone: 'danger',
+        });
+      }
+      return false;
     } finally {
       if (titleArg) setTitleSent(null);
     }
   };
 
-  const handleDeletePage = () => {
-    cancelSourceDebounce();
-    if (sourceSessionRef.current.pageId === page.id) {
-      sourceSessionRef.current.dirty = false;
-    }
-    void deletePage(page.id);
-  };
+  // (Once it is deleted, what is typed into it and not saved goes with it.)
+  const handleDeletePage = () => void deletePage(page.id);
 
   const handleSaveProperty = async (event: FormEvent) => {
     event.preventDefault();
@@ -2372,15 +2650,7 @@ export function PageView({
     }
 
     const next = sourceDraft.slice(0, targetFrom) + replaceQuery + sourceDraft.slice(targetTo);
-    try {
-      await applyAndSaveSource(next);
-    } catch (err) {
-      pushToast({
-        id: `page-replace-err-${Date.now()}`,
-        message: err instanceof Error ? err.message : String(err),
-        tone: 'danger',
-      });
-    }
+    await applyAndSaveSource(next);
   };
 
   const handleReplaceAllInFile = async () => {
@@ -2389,15 +2659,7 @@ export function PageView({
     const next = activeSearchOptions.regex
       ? sourceDraft.replace(re, replaceQuery)
       : sourceDraft.replace(re, () => replaceQuery);
-    try {
-      await applyAndSaveSource(next);
-    } catch (err) {
-      pushToast({
-        id: `page-replace-all-err-${Date.now()}`,
-        message: err instanceof Error ? err.message : String(err),
-        tone: 'danger',
-      });
-    }
+    await applyAndSaveSource(next);
   };
 
   const handleVimSubmitEx = async (rawCmd: string) => {
@@ -2405,9 +2667,10 @@ export function PageView({
     const cmd = rawCmd.trim();
     if (!cmd) return;
     if (cmd === 'w' || cmd === 'write' || cmd === 'wq') {
-      await handleSaveSource();
-      setVimMessage(t('vimMsgWritten'));
-      setVimMessageError(false);
+      if (await handleSaveSource()) {
+        setVimMessage(t('vimMsgWritten'));
+        setVimMessageError(false);
+      }
       await resetVimMode('normal');
       return;
     }
@@ -2648,7 +2911,7 @@ export function PageView({
       void handleSaveSource();
       return;
     }
-    if (!vimModeEnabled) return;
+    if (!vimModeEnabled || event.nativeEvent.isComposing || event.keyCode === 229) return;
     const lowerMode = vimMode.toLowerCase();
     if (!lowerMode.includes('insert') && !event.ctrlKey && !event.metaKey && !event.altKey) {
       if (event.key === ':') {
@@ -3629,13 +3892,15 @@ export function PageView({
               type="text"
               className="page-title-input"
               aria-label={t('pageTitleAria')}
-              value={typedTitle?.field === page.id ? typedTitle.text : shownTitle}
+              value={typedTitle?.field === titleName ? typedTitle.text : shownTitle}
               readOnly={isUnwritten}
               onChange={(e) =>
                 typeTitle(e.target.value, { pageId: page.id, title: shownTitle })
               }
               onBlur={commitTitle}
               onKeyDown={(e) => {
+                // The Enter of a composition ends the composition, not the typing.
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                 if (e.key === 'Enter') {
                   e.preventDefault();
                   commitTitle();
@@ -4090,7 +4355,7 @@ export function PageView({
                     } else {
                       await saveQueueRef.current;
                     }
-                    await saveMadeFrom(page.id, nextContent, baseContent);
+                    await saveMadeFrom(page, nextContent, baseContent);
                   }}
                 />
               </div>
@@ -4100,17 +4365,17 @@ export function PageView({
                   <div className="tp-list" style={{ width: '100%' }}>
                     {page.properties.map((prop) => (
                       <TypedPropertyRow
-                        key={`${page.id}:${prop.key}`}
+                        key={`${page.id}:${propertyRows.get(prop.key)}`}
                         property={prop}
                         pageId={page.id}
                         vaultTags={tags}
                         vaultPages={allVaultPages}
                         onSave={(k, val, kind, baseValue) =>
-                          setPageProperty(page.id, k, val, kind === 'text' ? undefined : kind, {
-                            baseValue,
-                          })
+                          // (With 'text' too: the note may read the value typed so far as a date.)
+                          setPageProperty(page.id, k, val, kind, { baseValue })
                         }
-                        onRenameKey={async (oldKey, newKey, val, kind) => {
+                        onRenameKey={async (oldKey, newKey, val, kind, oldValue) => {
+                          renamedInRow.current.set(newKey, propertyRows.get(oldKey) ?? oldKey);
                           await setPageProperty(
                             page.id,
                             newKey,
@@ -4119,7 +4384,7 @@ export function PageView({
                             { onlyNew: true },
                           );
                           try {
-                            await deletePageProperty(page.id, oldKey, val);
+                            await deletePageProperty(page.id, oldKey, oldValue);
                           } catch {
                             // The new name is written; the old one was changed meanwhile, or could
                             // not be taken out. (The message holds no typed text.)
@@ -4787,6 +5052,8 @@ export function PageView({
                 data-testid="source-editor"
                 aria-label={t('pageSourceAria')}
                 value={sourceDraft}
+                onCompositionStart={sourceComposition.onCompositionStart}
+                onCompositionEnd={sourceComposition.onCompositionEnd}
                 onKeyDown={handleSourceKeyDown}
                 onPaste={handleSourcePaste}
                 onScroll={(e) => {

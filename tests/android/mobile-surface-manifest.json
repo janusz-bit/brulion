@@ -724,6 +724,13 @@
       "automated": "agent",
       "howToReach": "ExtensionsView -> extension settings button",
       "optionsToCheck": ["edit and persist extension settings"]
+    },
+    {
+      "id": "unsaved-source",
+      "domain": "editor",
+      "automated": "agent",
+      "howToReach": "Type in a page's Source while its file cannot be written, then leave the page",
+      "optionsToCheck": ["Keep editing stays with the text, Discard leaves without it", "Back keeps editing"]
     }
   ],
   "surfaces": [

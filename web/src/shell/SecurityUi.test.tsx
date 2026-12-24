@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { describe, expect, it } from 'vitest';
 import { App } from '@/App';
 import { SearchView } from '@/views/SearchView';
-import { BrulionClient, createMockTransport } from '@/rpc';
+import { BrulionClient, createMockTransport, type RpcParams } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 
 function setViewportWidth(width: number) {
@@ -70,6 +70,48 @@ describe('Wave 8 Security UI: App Lock & Real Encrypted Notes', () => {
     const cooldown = await within(overlay).findByTestId('lock-cooldown');
     expect(cooldown).toHaveTextContent(/\d+\s*s/);
     expect(input).toBeDisabled();
+  });
+
+  it('tells at the start, and in the App Lock window, of a PIN that could not be read, until there is a new one', async () => {
+    setViewportWidth(1280);
+    const unread = 'Nie udało się odczytać pliku blokady aplikacji. Ustaw PIN ponownie.';
+    const mock = createMockTransport();
+    let fileProblem: string | undefined = unread;
+    const client = new BrulionClient({
+      kind: 'mock',
+      async call(method, params) {
+        if (method === 'lock.configure') {
+          const answer = await mock.call('lock.configure', {
+            ...(params as RpcParams<'lock.configure'>),
+            // The PIN of the mock notebook, which stands for the one that could not be read.
+            currentPassphrase: 'brulion',
+          });
+          fileProblem = undefined;
+          return answer as never;
+        }
+        const answer = await mock.call(method, params);
+        const isStatus = method === 'lock.status' || method === 'lock.activity';
+        return isStatus && fileProblem
+          ? ({ ...(answer as object), enabled: false, pinConfigured: false, fileProblem } as never)
+          : answer;
+      },
+      subscribe: (listener) => mock.subscribe(listener),
+    });
+    render(<App client={client} />);
+    await screen.findByTestId('journal-view');
+    expect(screen.getAllByText(unread)).toHaveLength(1);
+
+    fireEvent.click(screen.getByTestId('statusbar-applock-settings-btn'));
+    const modal = await screen.findByTestId('applock-modal');
+    expect(within(modal).getByTestId('applock-file-problem')).toHaveTextContent(unread);
+    // The toast is gone: on a phone it lay on the window's buttons.
+    expect(screen.getAllByText(unread)).toHaveLength(1);
+    for (const field of ['applock-new-input', 'applock-confirm-input']) {
+      fireEvent.change(within(modal).getByTestId(field), { target: { value: '4829' } });
+    }
+    fireEvent.click(within(modal).getByTestId('applock-save-btn'));
+    await waitFor(() => expect(screen.queryByText(unread)).toBeNull());
+    expect(within(modal).getByTestId('applock-remove-btn')).toBeInTheDocument();
   });
 
   it('locks, unlocks, re-locks, and permanently decrypts a .mdenc note without leaking plaintext', async () => {

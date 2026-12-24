@@ -10,6 +10,7 @@ import {
   type RpcResult,
   type RpcTransport,
 } from '@/rpc';
+import { flushActiveEdits, unsavedTexts } from '@/shell/draftFlush';
 import { useAppStore } from '@/store/appStore';
 import { BaseBlockRenderer, BasesView } from './BasesView';
 import {
@@ -495,6 +496,59 @@ describe('Bases table keyboard grid', () => {
       valueType: 'checkbox',
     });
     expect(saves).toHaveLength(3);
+  });
+
+  it('saves the open cell when the window asks for what is typed, and leaves it open', async () => {
+    const saves: SaveCall[] = [];
+    let isRefused = true;
+    render(<Harness saves={saves} refuse={() => isRefused} />);
+    expect(flushActiveEdits()).toEqual([]);
+    focusCell(ROW_A, 'note.status');
+    press('Enter');
+    const input = screen.getByTestId<HTMLInputElement>('base-cell-input');
+    expect(unsavedTexts()).toEqual([]);
+    fireEvent.change(input, { target: { value: 'Zakończone — źdźbło' } });
+    expect(unsavedTexts()).toEqual(['Zakończone — źdźbło']);
+
+    // Refused, it is still what is typed there.
+    await act(async () => void (await Promise.all(flushActiveEdits())));
+    expect(saves).toHaveLength(1);
+    expect(unsavedTexts()).toEqual(['Zakończone — źdźbło']);
+
+    isRefused = false;
+    await act(async () => void (await Promise.all(flushActiveEdits())));
+    expect(saves[1]).toEqual({
+      rowPageId: ROW_A,
+      property: 'status',
+      value: 'Zakończone — źdźbło',
+      valueType: 'text',
+    });
+    expect(unsavedTexts()).toEqual([]);
+    expect(flushActiveEdits()).toEqual([]);
+    expect(screen.getByTestId('base-cell-input')).toBe(input);
+    expect(input).toHaveValue('Zakończone — źdźbło');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(cell(ROW_A, 'note.status')).toHaveTextContent('Zakończone — źdźbło'));
+    expect(saves).toHaveLength(2);
+  });
+
+  it('keeps the open cell while the notebook of its window is not open', async () => {
+    const saves: SaveCall[] = [];
+    render(<Harness saves={saves} />);
+    focusCell(ROW_A, 'note.status');
+    press('Enter');
+    const input = screen.getByTestId<HTMLInputElement>('base-cell-input');
+    fireEvent.change(input, { target: { value: 'żółty' } });
+    act(() => useAppStore.setState({ notebookIsAway: true }));
+    fireEvent.blur(input);
+    await act(async () => void (await Promise.all(flushActiveEdits())));
+    expect(saves).toEqual([]);
+    expect(unsavedTexts()).toEqual(['żółty']);
+
+    act(() => useAppStore.setState({ notebookIsAway: false }));
+    await act(async () => void (await Promise.all(flushActiveEdits())));
+    expect(saves).toHaveLength(1);
+    expect(unsavedTexts()).toEqual([]);
   });
 
   it('copies the cell or the selected rectangle as tab-separated text', () => {

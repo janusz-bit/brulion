@@ -9,7 +9,14 @@ import {
   Type,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react';
 import { Button, Menu } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { normalizeRpcError, type PageProperty, type TagEntry, type TreePageRef } from '@/rpc';
@@ -114,9 +121,15 @@ export interface TypedPropertyRowProps {
   ) => void | Promise<void>;
   /**
    * Rejects when the property does not carry the new name alone; with code `exists` when another
-   * one has that name.
+   * one has that name. `oldValue`: what the property holds under the old name.
    */
-  onRenameKey?: (oldKey: string, newKey: string, value: string, valueType: TypedPropKind) => void | Promise<void>;
+  onRenameKey?: (
+    oldKey: string,
+    newKey: string,
+    value: string,
+    valueType: TypedPropKind,
+    oldValue: string,
+  ) => void | Promise<void>;
   onDelete: (key: string) => void | Promise<void>;
   onOpenLink?: (title: string) => void;
 }
@@ -133,7 +146,11 @@ export function TypedPropertyRow({
   onOpenLink,
 }: TypedPropertyRowProps) {
   const { t } = useI18n();
-  const kind = normalizePropKind(property.valueType, property.key);
+  const noteKind = normalizePropKind(property.valueType, property.key);
+  // The type a value is typed as, while its field stays open over a save (`saveOpenFields`): the
+  // note may read the text so far as another one ("2026-12-25" of "2026-12-25 rano" is a date).
+  const [heldKind, setHeldKind] = useState<TypedPropKind | null>(null);
+  const kind = heldKind ?? noteKind;
   // A value handed over to be saved is shown until the note's own follows (`over`: the one it
   // replaces), so that the next change is made from it.
   const [sent, setSent] = useState<{ value: string; over: string } | null>(null);
@@ -153,20 +170,25 @@ export function TypedPropertyRow({
 
   const pushToast = useAppStore((s) => s.pushToast);
   const sayNotSaved = useSayNotSaved();
+  const write = async (next: string, base: string, nextKind: TypedPropKind) => {
+    const mine = { value: next, over: property.value };
+    setSent(mine);
+    try {
+      await onSave(property.key, next, nextKind, base);
+    } finally {
+      setSent((cur) => (cur === mine ? null : cur));
+    }
+  };
   const save = async (
     next: string,
     base: string,
     nextKind: TypedPropKind = kind,
     secret = noteIsSecret(useAppStore.getState(), pageId),
   ) => {
-    const mine = { value: next, over: property.value };
-    setSent(mine);
     try {
-      await onSave(property.key, next, nextKind, base);
+      await write(next, base, nextKind);
     } catch (err) {
       sayNotSaved(err, { field: property.key, text: next, pageId, secret });
-    } finally {
-      setSent((cur) => (cur === mine ? null : cur));
     }
   };
 
@@ -182,52 +204,127 @@ export function TypedPropertyRow({
       ? { value: text, problem: t('typedPropInvalidDate') }
       : { value: text };
   };
-  const saveScalar = async ({
-    text,
-    base,
-    secret,
-  }: Typed<{ value: string; kind: TypedPropKind }>) => {
+  type ScalarBase = { value: string; kind: TypedPropKind };
+  /** The value a text was typed over, as the note writes it: `1.50` is `1.5`, `Nowe ` is `Nowe`. */
+  const readsAs = ({ value: typedOver, kind: typedAs }: ScalarBase): string => {
+    const now = property.value;
+    const isSame =
+      now.trim() === typedOver.trim() ||
+      (typedAs === 'number' && !!now && !!typedOver && Number(now) === Number(typedOver));
+    return isSame ? now : typedOver;
+  };
+  /** `as`: the type chosen for the property from its menu, with what is typed. */
+  const saveScalar = async ({ text, base, secret }: Typed<ScalarBase>, as?: TypedPropKind) => {
+    if (as) {
+      await save(text, readsAs(base), as, secret);
+      return;
+    }
     const next = readScalar(text, base.kind);
     if (next.problem) {
       sayNotSaved(new Error(next.problem), { field: property.key, text, pageId, secret });
     } else if (next.value !== base.value) {
-      await save(next.value, base.value, base.kind, secret);
+      await save(next.value, readsAs(base), base.kind, secret);
     }
   };
   const {
     typed: typedValue,
     type: typeValue,
+    leave: leaveValue,
     take: takeValue,
   } = useTypedField({
     pageId,
     // A property of another type has another field.
     shown: `value:${kind}`,
     handOver: saveScalar,
+    keep: ({ text, base }) => {
+      const next = readScalar(text, base.kind);
+      if (next.problem || next.value === base.value) return null;
+      setHeldKind(base.kind);
+      return {
+        base: { value: next.value, kind: base.kind },
+        saving: write(next.value, readsAs(base), base.kind),
+      };
+    },
+    isInNote: ({ text, base }) => readScalar(text, base.kind).value === base.value,
   });
   const draft = typedValue?.text ?? value;
+  if (heldKind && !typedValue) setHeldKind(null);
 
-  const saveKey = async ({ text, secret }: Typed<null>) => {
-    const newKey = text.trim();
-    if (!onRenameKey || !newKey || newKey === property.key) return;
+  type KeyBase = { key: string; value: string; kind: TypedPropKind };
+  // The name the property has once the rename on its way is answered, for the next one.
+  const renamingRef = useRef<Promise<string> | null>(null);
+  const shownRef = useRef<KeyBase>({ key: property.key, value, kind });
+  // What the note made of the value under the name this row gave it last: some names have a type of
+  // their own ("alias" of "alias ulicy" makes a list of a text with a comma).
+  const renamedRef = useRef<{ key: string; made?: KeyBase } | null>(null);
+  useLayoutEffect(() => {
+    shownRef.current = { key: property.key, value, kind };
+    const renamed = renamedRef.current;
+    if (renamed?.key === property.key) renamed.made ??= shownRef.current;
+  });
+  /** Gives the property the name `to`, with the value it had when the typing of the name began. */
+  const rename = async (base: KeyBase, to: string) => {
+    if (!onRenameKey) return;
+    const before = renamingRef.current;
+    const renamed = (async () => {
+      const now = before ? await before : base.key;
+      if (now === to) return to;
+      const shown = shownRef.current;
+      const last = renamedRef.current;
+      // (Another value by now is someone else's.)
+      const isOurs = last?.made?.value === shown.value && last.made.kind === shown.kind;
+      const { value: carried, kind: carriedKind } = isOurs ? base : shown;
+      renamedRef.current = { key: to };
+      try {
+        await onRenameKey(now, to, carried, carriedKind, shown.value);
+      } catch (err) {
+        renamedRef.current = last;
+        throw err;
+      }
+      return to;
+    })();
+    const mine = renamed.catch(() => before ?? base.key);
+    renamingRef.current = mine;
     try {
-      await onRenameKey(property.key, newKey, value, kind);
+      await renamed;
+    } finally {
+      if (renamingRef.current === mine) renamingRef.current = null;
+    }
+  };
+  // Typed over the property's name, as this field last wrote it.
+  const saveKey = async ({ text, base, secret }: Typed<KeyBase>) => {
+    const newKey = text.trim();
+    if (!newKey || newKey === base.key) return;
+    try {
+      await rename(base, newKey);
     } catch (err) {
       if (normalizeRpcError(err).code === 'exists') {
         pushToast({
-          id: `property-name-taken-${property.key}`,
-          message: t('propertyNameTakenToast', { key: property.key }),
+          id: `property-name-taken-${base.key}`,
+          message: t('propertyNameTakenToast', { key: base.key }),
           tone: 'warning',
         });
         return;
       }
-      sayNotSaved(err, { field: property.key, text: newKey, pageId, secret });
+      sayNotSaved(err, { field: base.key, text: newKey, pageId, secret });
     }
   };
   const {
     typed: typedKey,
     type: typeKey,
+    leave: leaveKey,
     take: takeKey,
-  } = useTypedField({ pageId, shown: 'key', handOver: saveKey });
+  } = useTypedField({
+    pageId,
+    shown: 'key',
+    handOver: saveKey,
+    keep: ({ text, base }) => {
+      const newKey = text.trim();
+      if (!onRenameKey || !newKey || newKey === base.key) return null;
+      return { base: { ...base, key: newKey }, saving: rename(base, newKey) };
+    },
+    isInNote: ({ text, base }) => !text.trim() || text.trim() === base.key,
+  });
 
   useEffect(() => {
     if (!suggestOpen) return;
@@ -292,8 +389,7 @@ export function TypedPropertyRow({
     }
     setError(null);
     setEditingScalar(false);
-    const taken = takeValue();
-    if (taken) void saveScalar(taken);
+    void leaveValue();
   };
 
   const addChip = (rawItem: string) => {
@@ -320,8 +416,7 @@ export function TypedPropertyRow({
 
   const commitRenameKey = () => {
     setRenamingKey(false);
-    const taken = takeKey();
-    if (taken) void saveKey(taken);
+    void leaveKey();
   };
 
   const isChipKind =
@@ -436,7 +531,7 @@ export function TypedPropertyRow({
             value={typedKey?.text ?? property.key}
             // oxlint-disable-next-line jsx-a11y/no-autofocus -- an inline editor the user has just opened: focus moves into it (WAI-ARIA APG)
             autoFocus
-            onChange={(e) => typeKey(e.target.value, null)}
+            onChange={(e) => typeKey(e.target.value, { key: property.key, value, kind })}
             onBlur={commitRenameKey}
             onKeyDown={(e) => {
               // Enter or Escape inside an IME composition belongs to the composition.
@@ -491,8 +586,8 @@ export function TypedPropertyRow({
             checked: option === kind,
             icon: renderKindIcon(option),
             run: () => {
-              const taken = takeValue();
-              void save(taken?.text ?? value, taken?.base.value ?? value, option, taken?.secret);
+              if (typedValue) void leaveValue(option);
+              else void save(value, value, option);
             },
           }))}
         />
@@ -818,6 +913,7 @@ interface YamlSave {
   base: string;
   next: string;
   isWritten: Promise<boolean>;
+  isAnswered: boolean;
 }
 
 export interface FrontmatterEditorProps {
@@ -869,16 +965,25 @@ export function FrontmatterEditor({
       base: madeFrom,
       next: replaceFrontmatterYaml(madeFrom, yaml),
       isWritten: Promise.resolve(true),
+      isAnswered: false,
     };
+    // Typed over the text on its way; or typed on from it, when it was saved while it stayed in the
+    // editor (`keep`): until the answer that one still says what it was typed over.
+    const isMadeFromIt =
+      madeFrom === before?.next || (madeFrom === before?.base && !before.isAnswered);
     const write = async () => {
-      // Typed over a text that did not reach the note: it was made from what that one was.
-      if (before && madeFrom === before.next && !(await before.isWritten)) mine.base = before.base;
+      // (One that did not reach the note was made from what is there still.)
+      if (before && isMadeFromIt) mine.base = (await before.isWritten) ? before.next : before.base;
       await onApplyContent(replaceFrontmatterYaml(mine.base, yaml), mine.base);
     };
     const writing = write();
+    const answered = (isWritten: boolean) => {
+      mine.isAnswered = true;
+      return isWritten;
+    };
     mine.isWritten = writing.then(
-      () => true,
-      () => false,
+      () => answered(true),
+      () => answered(false),
     );
     lastSaveRef.current = mine;
     setSending(mine);
@@ -892,11 +997,13 @@ export function FrontmatterEditor({
   // What is typed stays with the note it was typed over: another program's change neither takes it
   // away nor is written over by it.
   const sayNotSaved = useSayNotSaved();
+  const isInNote = (yaml: string, note: string) =>
+    yaml === extractFrontmatterYaml(note) || replaceFrontmatterYaml(note, yaml) === note;
   const { typed, type, take } = useTypedField<string>({
     pageId,
     shown: 'yaml',
     handOver: async ({ text, base, secret }) => {
-      if (text === extractFrontmatterYaml(base)) return;
+      if (isInNote(text, base)) return;
       try {
         const problem = problemOf(text);
         if (problem) throw new Error(problem);
@@ -905,6 +1012,12 @@ export function FrontmatterEditor({
         sayNotSaved(err, { field: t('propertiesViewTabFrontmatter'), text, pageId, secret });
       }
     },
+    // An unfinished YAML is not saved: it stays in the editor.
+    keep: ({ text, base }) =>
+      isInNote(text, base) || problemOf(text)
+        ? null
+        : { base: replaceFrontmatterYaml(base, text), saving: save(text, base) },
+    isInNote: ({ text, base }) => isInNote(text, base),
   });
   const yamlDraft = typed?.text ?? initialYaml;
   // For the answer of a save: what is typed by then, and whether the editor is still there.
@@ -924,12 +1037,14 @@ export function FrontmatterEditor({
       setStatus({ error: true, text: problem });
       return;
     }
-    const secret = typed?.secret ?? noteIsSecret(useAppStore.getState(), pageId);
-    const text = yamlDraft;
-    const base = typed?.base ?? live;
     // Taken before the answer: what is typed until then is newer, and an editor that goes away
-    // meanwhile does not hand the same text over again.
-    take();
+    // meanwhile does not hand the same text over again. (`typed`: the notebook is away.)
+    const { text, base, secret } = take() ??
+      typed ?? {
+        text: yamlDraft,
+        base: live,
+        secret: noteIsSecret(useAppStore.getState(), pageId),
+      };
     const saving = save(text, base);
     const mine = lastSaveRef.current;
     try {

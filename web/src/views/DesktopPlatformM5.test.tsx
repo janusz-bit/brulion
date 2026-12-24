@@ -190,6 +190,50 @@ describe('Milestone 5 — Desktop Platform, Windows, Diagnostics & Onboarding', 
     });
   });
 
+  it('StartView keeps a missing notebook in the list when the folder picked for it was not opened', async () => {
+    const missing = '/mnt/usb/Żółte notatki';
+    const base = createMockTransport();
+    const client = new BrulionClient({
+      ...base,
+      async call(method, params) {
+        const res = await base.call(method, params);
+        if (method !== 'vault.status') return res;
+        const recent = { name: 'Żółte notatki', path: missing, lastOpened: '2026-11-02' };
+        return { ...(res as object), recentVaults: [{ ...recent, available: false }] } as typeof res;
+      },
+    });
+    render(<App client={client} />);
+    await screen.findByTestId('app-shell');
+    const { openVault, deleteVault } = useAppStore.getState();
+    const open = vi.fn(async () => false);
+    const remove = vi.fn(async () => null);
+    window.__TAURI_INTERNALS__ = {
+      invoke: vi.fn(async (...args: unknown[]) =>
+        args[0] === 'plugin:dialog|open' ? '/home/demo/Notatki' : {},
+      ),
+      transformCallback: vi.fn(() => 0),
+    };
+    useAppStore.setState({ platform: 'linux', language: 'pl', openVault: open, deleteVault: remove });
+    try {
+      useAppStore.getState().setStartScreenOpen(true, 'switch');
+      const locate = async () => {
+        fireEvent.click(await screen.findByText('Nie znaleziono folderu'));
+        fireEvent.click(await screen.findByRole('button', { name: 'Wskaż folder…' }));
+        await waitFor(() => expect(screen.queryByTestId('start-view')).not.toBeInTheDocument());
+      };
+      await locate();
+      expect(open).toHaveBeenCalledExactlyOnceWith('/home/demo/Notatki');
+      expect(remove).not.toHaveBeenCalled();
+
+      open.mockResolvedValue(true);
+      act(() => useAppStore.getState().setStartScreenOpen(true, 'switch'));
+      await locate();
+      expect(remove).toHaveBeenCalledExactlyOnceWith(missing, false);
+    } finally {
+      useAppStore.setState({ openVault, deleteVault });
+    }
+  });
+
   it('LogsView folds its filters behind a button that says when one is on (low windows show only the button)', async () => {
     await diagLogEvent('sync', 'error', 'Upload failed: 507 Insufficient Storage');
     await diagLogEvent('index', 'info', 'Indexed 120 pages');

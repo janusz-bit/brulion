@@ -7,7 +7,13 @@ import { createNewPage as createNewPageRpc } from '@/rpc/createNewPage';
 import { createAnswerOrder, createLatestWins, type LatestTicket } from '@/utils/latestWins';
 import { findVaultAttachment } from '@/shell/assetUrls';
 import { sentIsSaved } from '@/shell/androidRetire';
-import { flushActiveEdits, settleWithin } from '@/shell/draftFlush';
+import {
+  flushActiveEdits,
+  holdsNotSavedText,
+  saveOpenFields,
+  settleWithin,
+  unsavedTexts,
+} from '@/shell/draftFlush';
 import {
   allocateDrawingDraftId,
   clearAllSessionDrafts,
@@ -21,6 +27,13 @@ import {
   renamePageDrafts,
 } from '@/shell/sessionDrafts';
 import { encryptedTextOnScreen } from '@/shell/encryptedTextOnScreen';
+import {
+  askAboutText,
+  dropSources,
+  leaveSources,
+  useUnsavedSources,
+  type SourceEditor,
+} from '@/shell/sourceSaves';
 import { slugifyHeading } from '@/shell/OfmBlocks';
 import {
   canonicalExtensionId,
@@ -239,6 +252,7 @@ import {
   type ReplaceUndoResult,
   type ReplacePreviewResult,
   type RpcParams,
+  type RpcResult,
   type SavedSearchDto,
   type SavedTaskQuery,
   type ScheduleListDto,
@@ -284,7 +298,15 @@ import {
   type VimFeedResult,
   type WebhookListDto,
 } from '@/rpc';
-import { applyEditorSettingsToDom, applyThemeCssVars, systemPrefersDark } from '@/styles/theme';
+import {
+  applyEditorSettingsToDom,
+  applyThemeCssVars,
+  applyUiZoom,
+  clampUiZoom,
+  readUiZoom,
+  systemPrefersDark,
+  UI_ZOOM_STORAGE_KEY,
+} from '@/styles/theme';
 
 /** `record` without `key` (the same object when it has none). */
 function omitKey<T>(record: Record<string, T>, key: string): Record<string, T> {
@@ -491,6 +513,8 @@ interface StartAcpTurnStreamParams {
   trimmedMessage: string;
   /** The messages of the thread before the send. */
   knownMessageIds: ReadonlySet<string>;
+  /** The notebook the thread is in: the one open at the send. */
+  notebook: string;
   fallbackThreadId?: string;
   effectiveProject?: string;
   effectiveMode?: AgentMode;
@@ -504,6 +528,10 @@ interface StartAcpTurnStreamParams {
   bindSubscription: (targetSessionId: string, onEvent: (ev: AcpEventDto) => void) => void;
 }
 
+function workingThreadsCount(threads: readonly AgentThread[]): number {
+  return threads.filter((th) => th.state === 'working').length;
+}
+
 async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<void> {
   const {
     get,
@@ -511,6 +539,7 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<voi
     acpRouted,
     trimmedMessage,
     knownMessageIds,
+    notebook,
     fallbackThreadId,
     effectiveProject,
     effectiveMode,
@@ -545,6 +574,11 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<voi
 
   const listTicket = agentsListOrder.begin();
   const listRead = client ? await client.call('agents.list', {}).catch(() => null) : null;
+  if (get().vaultPath !== notebook) {
+    // (Another one was opened meanwhile: the shell keeps the thread of its own.)
+    unsubAcp();
+    return;
+  }
   const listAfterSend = listRead && listTicket.take() ? listRead : null;
   const baseThreads = listAfterSend ? listAfterSend.threads : get().agentThreads;
   const existingIdx = baseThreads.findIndex((th) => th.id === targetThreadId);
@@ -714,7 +748,11 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<voi
     const finalThinking = streamSnapshot?.thinking || undefined;
     const errMsg = outcome.error || streamSnapshot?.error || 'ACP agent error';
 
-    if (backendRecordedReply && refreshed && refreshedThread) {
+    if (get().vaultPath !== notebook) {
+      // Another notebook is open: nothing of this thread belongs there. The shell writes the
+      // answer into its own once that is open again.
+      set((state) => (state.activeAiStream?.streamId === streamId ? { activeAiStream: null } : {}));
+    } else if (backendRecordedReply && refreshed && refreshedThread) {
       set((state) => ({
         ...(state.activeAiStream?.streamId === streamId ? { activeAiStream: null } : {}),
         ...(isNewestList
@@ -730,6 +768,7 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<voi
                   ? refreshedThread
                   : th,
               ),
+              runningAgentsCount: workingThreadsCount(state.agentThreads),
             }),
       }));
     } else if (outcome.kind === 'error') {
@@ -852,7 +891,7 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<voi
               waitingAgentsCount: refreshed.waitingCount,
               runningAgentsCount: refreshed.runningCount,
             }
-          : {}),
+          : { runningAgentsCount: workingThreadsCount(state.agentThreads) }),
       }));
     }
 
@@ -1000,7 +1039,22 @@ export interface ExtensionQuestionNativeContext {
   onResolved?: (res: ExtCommandResultDto) => void;
 }
 
+/**
+ * What a window does when another notebook is opened (docs/TAURI.md "Each window has its notebook"):
+ * the main one opens it, the quick capture and the tray's calendar start again with it, and a note's
+ * window is of its own notebook only.
+ */
+export type WindowTie = 'leads' | 'follows' | 'stays';
+
 export interface AppState {
+  windowTie: WindowTie;
+  /** A note's window whose notebook is not the open one: the shell answers nothing about it. */
+  notebookIsAway: boolean;
+  /**
+   * Such a window was told to go without the text only it holds, by the quit that still waits for
+   * another window (`mayQuit`). The text is there until the app ends.
+   */
+  keptTextIsLetGo: boolean;
   ready: boolean;
   loading: boolean;
   error: string | null;
@@ -1015,6 +1069,8 @@ export interface AppState {
   themeMode: ThemeMode;
   newLook: boolean;
   borderlessSheet: boolean;
+  /** The user's "UI & editor zoom", 1 = 100% (this device's, as `borderlessSheet`). */
+  uiZoom: number;
   accent: AccentName;
   customAccent: string;
   lightSurface: string;
@@ -1211,6 +1267,8 @@ export interface AppState {
   flashcardsSettings: FlashcardsSettingsDto | null;
   habits: HabitEntry[];
   habitsToday: string;
+  /** Why the file of the habits' ticks cannot be read: no habit is shown and none is changed. */
+  habitsFileProblem: string | null;
   gymSummary: GymSummaryResult | null;
   gymUnit: GymUnit;
   activeCanvas: CanvasDocument | null;
@@ -1268,9 +1326,9 @@ export interface AppState {
   pendingInlineEncrypt: { pageId: string; text: string } | null;
   pendingJumpLine: { pageId: string; line: number } | null;
   /**
-   * The last rename of a page: its id before and after (a page's id is its path). A view showing
-   * the page under its old id keeps what the user does in it — the caret, a block being typed —
-   * when the id it is handed next is this one's `to`.
+   * The last rename or move of a page: its id before and after (a page's id is its path). A view
+   * showing the page under its old id keeps what the user does in it — the caret, a block being
+   * typed, a Source text not saved — when the id it is handed next is this one's `to`.
    */
   lastPageRename: { from: string; to: string } | null;
 
@@ -1342,12 +1400,17 @@ export interface AppState {
    */
   createNewPage: (title?: string, folderId?: string) => Promise<PageDetail | null>;
   createFolder: (name: string, parentFolderId?: string) => Promise<FolderCreateResult | null>;
+  /** Answers once the page has its new name, as `setPageProperty` once the note is written. */
   renamePage: (pageId: string, title: string) => Promise<void>;
   movePage: (pageId: string, folderId: string) => Promise<PageDetail | null>;
   togglePageFavorite: (pageId: string) => Promise<void>;
   /**
    * `baseValue`: the value the change was made from; another one in the note is a `conflict`.
    * `onlyNew`: adds the property and changes none; a name the note has already is `exists`.
+   *
+   * Answers once the note is written and shown. The lists beside it are read again after that: what
+   * is typed on in the field waits for this answer (`useTypedField`), and Android may not leave the
+   * app the time to read a whole notebook first.
    */
   setPageProperty: (
     pageId: string,
@@ -1361,16 +1424,26 @@ export interface AppState {
    * Writes the page whole. With `options.baseContent` (the note's text `content` was made from)
    * the write is compare-and-swap: when the note no longer reads as that, nothing is written and
    * the call fails with an error `rpcConflictOf` reads the note's current text from. Without it
-   * the write is unconditional.
+   * the write is unconditional. With `options.vaultPath` (the notebook the note was read from)
+   * nothing is written while another one is open (code `other_vault`).
    */
   savePageContent: (
     pageId: string,
     content: string,
     title?: string,
-    options?: { baseContent?: string },
+    options?: { baseContent?: string; vaultPath?: string },
   ) => Promise<void>;
   deletePage: (pageId: string) => Promise<void>;
-  runEditorCommand: (pageId: string, command: EditorCommand) => Promise<EditorStateResult | null>;
+  /**
+   * Runs `command` on the note. The answer waits for what is read again after it (the tree, the
+   * tasks, the tags, on Android the alarms too); `onSaved` has it as soon as the note is written and
+   * its blocks are shown.
+   */
+  runEditorCommand: (
+    pageId: string,
+    command: EditorCommand,
+    onSaved?: (res: EditorStateResult) => void,
+  ) => Promise<EditorStateResult | null>;
   captureToToday: (text: string) => Promise<void>;
   /**
    * Quick capture: `text` goes to today's journal as the shell reads it — a date phrase in it
@@ -1509,6 +1582,8 @@ export interface AppState {
   stopDictation: () => void;
   // Milestone 9B: User Macros & Plugin/Extension UX
   userMacros: UserMacroEntry[];
+  /** Why the file of the user's macros cannot be read: only the built-in ones are listed. */
+  macrosFileProblem: string | null;
   loadUserMacros: () => Promise<UserMacroEntry[]>;
   saveUserMacro: (params: MacrosSaveParams) => Promise<UserMacroEntry | null>;
   deleteUserMacro: (id: string) => Promise<boolean>;
@@ -1632,6 +1707,9 @@ export interface AppState {
   resetAllHotkeys: () => Promise<HotkeyBindingDto[]>;
   refreshExtensions: () => Promise<void>;
   setBorderlessSheet: (enabled: boolean) => void;
+  /** Applies the stored zoom, as the shell starts. */
+  restoreUiZoom: () => void;
+  setUiZoom: (zoom: number) => void;
   setArrivedFromPage: (origin: { id: string; title: string } | null) => void;
   setPendingCommentQuote: (quote: string | null) => void;
   setPendingCommentBlock: (block: PendingCommentBlock | null) => void;
@@ -1640,8 +1718,12 @@ export interface AppState {
   requestInlineEncrypt: (pageId: string, text: string) => void;
   clearPendingInlineEncrypt: () => void;
   updateSettings: (patch: Partial<AppSettingsSnapshot>) => Promise<void>;
-  openVault: (path: string) => Promise<void>;
-  createVault: (name: string, path: string) => Promise<void>;
+  /**
+   * These three leave the open notebook. When the user stays with a text of a Source editor that
+   * cannot be saved, nothing is done: `false`, or `null` from `deleteVault`.
+   */
+  openVault: (path: string) => Promise<boolean>;
+  createVault: (name: string, path: string) => Promise<boolean>;
   deleteVault: (path: string, deleteFiles?: boolean) => Promise<VaultDeleteResult | null>;
   openDocsVault: (options?: {
     toggle?: boolean;
@@ -1781,7 +1863,8 @@ export interface AppState {
   setTemplatePickerOpen: (open: boolean) => void;
   setAppLockModalOpen: (open: boolean) => void;
   openInSplitPane: (pageId: string) => Promise<void>;
-  closeSplitPane: () => void;
+  /** Answers `false` when the user stays with a text of its Source that cannot be saved. */
+  closeSplitPane: () => Promise<boolean>;
   swapSplitPane: () => Promise<void>;
   pushToSidebarStack: (pageIdOrTitle: string) => Promise<void>;
   toggleStackCard: (pageId: string) => void;
@@ -2033,6 +2116,19 @@ function findExactAttachmentPath(
  */
 function drawingErrorOpensBoard(code: string | undefined): boolean {
   return code === 'drawing_damaged' || code === 'io_error';
+}
+
+/**
+ * The drawing of Obsidian's Excalidraw plugin that a link means: such a file is a page
+ * (`Plan.excalidraw.md`), and Obsidian writes the link without the `.md` (docs/SYNTAX.md, "Embeds of
+ * drawings").
+ */
+function drawingPageOf(target: string, state: AppState): string | undefined {
+  const pages = (state.tree?.folders ?? [])
+    .flatMap((folder) => folder.pages)
+    .filter((page) => /\.excalidraw\.md$/i.test(page.id));
+  const id = /\.md$/i.test(target) ? target : `${target}.md`;
+  return (pages.find((page) => page.id === id) ?? resolvePageByWikilink(pages, target))?.id;
 }
 
 function resolveSpecialFileRoute(
@@ -2519,8 +2615,102 @@ function consumeOwnEditorVaultEvent(vaultPath: string, reason: string): boolean 
   return false;
 }
 
-async function flushActiveEditorBeforeQuit(): Promise<void> {
-  await settleWithin(flushActiveEdits(), 500);
+/** The editors a navigation of the main view takes off the screen; the split pane stays. */
+function isInMainView({ place }: SourceEditor): boolean {
+  return place !== 'split';
+}
+
+/**
+ * A page renamed or moved: the drafts kept for it go with it. What it answers is set in one update
+ * with the page's new id, so that the views that show it see both at once.
+ */
+function pageGotAnotherId(
+  get: () => AppState,
+  from: string,
+  to: string,
+): Partial<Pick<AppState, 'lastPageRename'>> {
+  if (from === to) return {};
+  const { vaultPath } = get();
+  renamePageDrafts(vaultPath, from, to);
+  renameDrawingDraftTarget(vaultPath, from, to);
+  return { lastPageRename: { from, to } };
+}
+
+/** The editor of this day in the journal's stream: it does not follow the note to another name. */
+function isDay(pageId: string): (editor: SourceEditor) => boolean {
+  return ({ place, note }) => place === 'day' && note().id === pageId;
+}
+
+function isInSplitPane({ place }: SourceEditor): boolean {
+  return place === 'split';
+}
+
+function navigationLeaves(editor: SourceEditor, target: NavigateTarget): boolean {
+  if (!isInMainView(editor)) return false;
+  return editor.place === 'day'
+    ? target.destination !== 'journal'
+    : target.destination !== 'page' ||
+        stripPageTargetFragment(target.pageId ?? '') !== editor.note().id;
+}
+
+/** What is typed goes to the shell before the window does. (One whose notebook is not open keeps it.) */
+async function flushBeforeLeaving(ms: number): Promise<void> {
+  if (!useAppStore.getState().notebookIsAway) await settleWithin(flushActiveEdits(), ms);
+}
+
+const flushActiveEditorBeforeQuit = (): Promise<void> => flushBeforeLeaving(500);
+
+/**
+ * The app or a window closes, and what was typed was just tried: whether the user is not to be asked
+ * about it first. (Behind the lock the lock screen asks, naming no note.)
+ */
+function mayLeaveWindow({ staysWhenSaved = false } = {}): true | Promise<boolean> {
+  const { notebookIsAway, keptTextIsLetGo, toasts, activePage, language } = useAppStore.getState();
+  if (!notebookIsAway) return leaveSources(undefined, { isTried: true, staysWhenSaved });
+  const holdsText = toasts.some(holdsNotSavedText) || unsavedTexts().length > 0;
+  if (keptTextIsLetGo || !holdsText) return true;
+  return askAboutText({
+    id: activePage?.id ?? '',
+    title: activePage?.title || translate(language, 'untitledPage'),
+    refusal: { code: 'other_vault', message: translate(language, 'notebookNotOpen') },
+  });
+}
+
+/**
+ * The app quits (`mayLeaveWindow`). Only the user's own answer quits it once they are asked: they
+ * may be at work in another window by the time the text gets saved.
+ */
+function mayQuit(): true | Promise<boolean> {
+  const answer = mayLeaveWindow({ staysWhenSaved: true });
+  if (answer === true || !useAppStore.getState().notebookIsAway) return answer;
+  return answer.then((leave) => {
+    // The shell asks every window once more before it quits: this one says nothing again then.
+    useAppStore.setState({ keptTextIsLetGo: leave });
+    return leave;
+  });
+}
+
+/**
+ * The quit is off: a window was told to stay. A text let go of for it is on the screen as before,
+ * and the next quit asks about it anew; a question still open for it (`isAsking`) goes unanswered.
+ */
+function quitIsOff(isAsking: boolean): void {
+  useAppStore.setState({ keptTextIsLetGo: false });
+  if (isAsking) useUnsavedSources.getState().answer(false);
+}
+
+const subscribeQuit = () =>
+  subscribeQuitRequested(flushActiveEditorBeforeQuit, mayQuit, quitIsOff);
+
+/**
+ * Before this window closes: saves what is typed; `false` when the user stays with it. `onAsk`: they
+ * are being asked, which takes as long as they like.
+ */
+export async function leaveWindow(onAsk?: () => void): Promise<boolean> {
+  await flushBeforeLeaving(1000);
+  const leave = mayLeaveWindow();
+  if (leave !== true) onAsk?.();
+  return leave;
 }
 
 /**
@@ -2540,6 +2730,15 @@ let lastLockActivityAt = 0;
  */
 async function saveOpenEditors(): Promise<void> {
   await settleWithin(flushActiveEdits(), 3000);
+}
+
+/**
+ * Before another notebook is opened: what is typed goes into the one it was typed for, and the user
+ * is asked about what cannot be saved. `false`: they stay.
+ */
+async function leaveNotebook(): Promise<boolean> {
+  await saveOpenEditors();
+  return leaveSources(undefined, { isTried: true });
 }
 
 /**
@@ -3015,6 +3214,17 @@ function suspendDrawingBoard(state: AppState, until: SuspendedDrawingBoard['unti
   };
 }
 
+/** The work of draft `draftId` was saved to `path`: its board is on that file now, also one a lock
+ * hid. */
+export function moveDrawingBoard(draftId: string, path: string): void {
+  if (suspendedDrawingBoard?.draftId === draftId) {
+    suspendedDrawingBoard = { ...suspendedDrawingBoard, activeDrawingPath: path };
+  }
+  if (useAppStore.getState().drawingDraftId === draftId) {
+    useAppStore.setState({ activeDrawingPath: path });
+  }
+}
+
 function resumeDrawingBoard(get: () => AppState, until: SuspendedDrawingBoard['until']): void {
   const board = suspendedDrawingBoard;
   if (board?.until !== until) return;
@@ -3201,6 +3411,121 @@ function shownLockStatus(state: AppState, asked: number, answer: LockStatus): Pa
   };
 }
 
+/** What a note's window hears while its notebook is not open: all else is about the open one. */
+const HEARD_WHILE_AWAY: ReadonlySet<ShellEvent['type']> = new Set(['lock.changed', 'theme.changed']);
+
+/**
+ * Whether the event is about what this window shows. Every window hears of every notebook, and a
+ * page's id is a path in its own (docs/TAURI.md "Each window has its notebook"). Another notebook, or
+ * none, has the quick capture and the tray's calendar start again; a note's window stays as it is
+ * until its own is open again.
+ */
+function isAboutThisWindow(get: () => AppState, set: StoreSetter, event: ShellEvent): boolean {
+  const { windowTie, vaultPath, notebookIsAway } = get();
+  if (windowTie === 'leads') return true;
+  if (event.type !== 'vault.changed') return !notebookIsAway || HEARD_WHILE_AWAY.has(event.type);
+  const { reason } = event;
+  const isOwn = event.vaultPath === vaultPath;
+  // (One made anew in the folder of a deleted one is another one.)
+  const isAnother = reason === 'created' || (reason === 'opened' && !isOwn);
+  if (isAnother || (isOwn && (reason === 'closed' || reason === 'deleted'))) {
+    if (windowTie === 'stays') set({ notebookIsAway: true });
+    else startAgainWith(isAnother ? event.vaultPath : '', get, set);
+    return false;
+  }
+  if (notebookIsAway && isOwn && reason === 'opened') {
+    void goOnInNotebook(get, set);
+    return false;
+  }
+  return isOwn && !notebookIsAway;
+}
+
+/** The notebook at `vaultPath` (`''`: none) is the open one, in a window that follows it. */
+function startAgainWith(vaultPath: string, get: () => AppState, set: StoreSetter): void {
+  set({ ...createVaultScopedResetState(vaultPath), vaultPath, ready: false });
+  // (A start without a notebook would open the default one.)
+  if (vaultPath) void get().bootstrap();
+}
+
+/** The notebook of this note's window is open again: what waited here is saved, the note read. */
+async function goOnInNotebook(get: () => AppState, set: StoreSetter): Promise<void> {
+  set({ notebookIsAway: false, keptTextIsLetGo: false });
+  // (Who was asked whether the window may go without its text stays: it can be saved again.)
+  useUnsavedSources.getState().answer(false);
+  await settleWithin(saveOpenFields(), 3000);
+  try {
+    await get().refreshCoreData();
+  } catch (err) {
+    const reason = normalizeRpcError(err).message;
+    void diagLogEvent('app', 'warning', `a note's window was not read again: ${reason}`);
+  }
+}
+
+/**
+ * Asks the shell whether the app is locked, and shows it. A window that opens with the answer
+ * catches up with what the lock kept from it — once, whoever unlocked the app and however many
+ * answers say so.
+ */
+async function readAppLock(get: () => AppState, set: StoreSetter): Promise<void> {
+  const { client } = get();
+  if (!client) return;
+  const asked = askLock();
+  const status = await client.call('lock.status', {}).catch(() => null);
+  if (!status || get().client !== client) return;
+  const wasLocked = get().lockStatus.locked;
+  set((state) => shownLockStatus(state, asked, status));
+  if (!wasLocked || get().lockStatus.locked) return;
+  resumeDrawingBoard(get, 'app');
+  // Locked since the start: nothing of the notebook has been loaded yet (`bootstrap`).
+  if (!get().ready) {
+    void get().bootstrap();
+    return;
+  }
+  if (get().notebookIsAway) return;
+  // What was typed here and not saved when another window locked the app was refused since.
+  flushActiveEdits();
+  // The page shows the notebook as it was when the app was locked.
+  readNotebookAgain(get, 'the unlock');
+  followHabits(get);
+  void followConflicts(get);
+}
+
+/** `refreshCoreData` after something that is done, for a caller that does not wait for it. */
+function readNotebookAgain(get: () => AppState, after: string): void {
+  get()
+    .refreshCoreData()
+    .catch((err: unknown) => {
+      const reason = normalizeRpcError(err).message;
+      void diagLogEvent('app', 'warning', `the notebook was not read after ${after}: ${reason}`);
+    });
+}
+
+/**
+ * The checks of the habits stand in the notes: the Habits view that is open reads them again with
+ * the notebook. (Opening the view reads them, too.)
+ */
+function followHabits(get: () => AppState): void {
+  if (get().activeDestination === 'habits') void get().loadHabits();
+}
+
+/**
+ * `lock.changed`: the app was locked or unlocked, here or in another window. A lock is on the
+ * screen at once. The rest — the hint, the wait after wrong PINs, and that the app is open — is
+ * what the shell says when it is asked: two events may come in the other order.
+ */
+function followAppLock(get: () => AppState, set: StoreSetter, locked: boolean): void {
+  const asked = askLock();
+  if (locked) {
+    set((state) =>
+      shownLockStatus(state, asked, { ...state.lockStatus, locked: true, keyringCount: 0 }),
+    );
+  } else {
+    openedLock('unlocked', asked);
+    lastLockActivityAt = Date.now();
+  }
+  void readAppLock(get, set);
+}
+
 /**
  * What is typed and not saved yet goes to the shell before its notes lock (`pageId`: this one
  * alone). A window that shows none of their text has nothing to save for them: an unfinished text
@@ -3312,7 +3637,9 @@ function createVaultScopedResetState(nextVaultPath: string) {
   conflictsGuard.invalidate();
   return {
     ...CLOSED_DRAWING_BOARD,
-    lockStatus: keysGone ? { ...lockStatus, keyringCount: 0 } : lockStatus,
+    lockStatus: keysGone
+      ? { ...lockStatus, keyringCount: 0, fileProblem: undefined }
+      : lockStatus,
     toasts: keysGone ? toasts.map((toast) => lockedToast(toast, 'drop')) : toasts,
     activePageId: null as string | null,
     activeFilePath: null as string | null,
@@ -3389,6 +3716,9 @@ function createVaultScopedResetState(nextVaultPath: string) {
     flashcardsStats: null as FlashcardsStatsResult | null,
     flashcardsSettings: null as FlashcardsSettingsDto | null,
     habits: [] as HabitEntry[],
+    habitsFileProblem: null as string | null,
+    // Its macros are those of the notebook that is left, and so would be what it saves.
+    macroDialog: null as AppState['macroDialog'],
     gymSummary: null as GymSummaryResult | null,
     gymUnit: 'kg' as GymUnit,
     activeCanvas: null as CanvasDocument | null,
@@ -3424,6 +3754,18 @@ function createVaultScopedResetState(nextVaultPath: string) {
     userMacros: [] as UserMacroEntry[],
     // Its matches and its question are those of the notebook that is left.
     globalReplaceOpen: false,
+    macrosFileProblem: null as string | null,
+  };
+}
+
+/** The state after a `habits.summary`. */
+function habitsPatch(
+  res: RpcResult<'habits.summary'>,
+): Pick<AppState, 'habits' | 'habitsToday' | 'habitsFileProblem'> {
+  return {
+    habits: res.habits,
+    habitsToday: res.today,
+    habitsFileProblem: res.fileProblem ?? null,
   };
 }
 
@@ -3596,7 +3938,7 @@ async function hydrateBootstrapData(args: {
       },
     ),
     settle(client.call('habits.summary', {}), (res) => {
-      set({ habits: res.habits, habitsToday: res.today });
+      set(habitsPatch(res));
     }),
     settle(client.call('flashcards.due', {}), (res) => {
       set({
@@ -3674,7 +4016,7 @@ async function reloadVaultSecondaryData(
   if (get().vaultPath !== expectedVaultPath) return;
   set((state) => ({
     ...(cmdList ? { commands: cmdList.commands, recentCommandIds: cmdList.recentIds } : {}),
-    ...(habitsRes ? { habits: habitsRes.habits, habitsToday: habitsRes.today } : {}),
+    ...(habitsRes ? habitsPatch(habitsRes) : {}),
     ...(flashcardsRes
       ? {
           flashcards: flashcardsRes.cards,
@@ -3881,7 +4223,7 @@ async function refreshLocalizedData(
     ...(dayCtxRes ? { journalDayContext: dayCtxRes } : {}),
     ...(pagesMetaRes ? { pagesMeta: pagesMetaRes.pages } : {}),
     ...(periodicRes ? { periodicNotes: periodicRes } : {}),
-    ...(habitsRes ? { habits: habitsRes.habits, habitsToday: habitsRes.today } : {}),
+    ...(habitsRes ? habitsPatch(habitsRes) : {}),
     ...(flashcardsRes
       ? {
           flashcards: flashcardsRes.cards,
@@ -3922,6 +4264,9 @@ async function refreshLocalizedData(
 }
 
 const INITIAL_DATA_STATE = {
+  windowTie: 'leads' as WindowTie,
+  notebookIsAway: false,
+  keptTextIsLetGo: false,
   ready: false,
   loading: false,
   error: null as string | null,
@@ -3935,6 +4280,7 @@ const INITIAL_DATA_STATE = {
   themeMode: 'system' as ThemeMode,
   newLook: true,
   borderlessSheet: INITIAL_BORDERLESS_SHEET,
+  uiZoom: 1,
   accent: 'coral' as AccentName,
   customAccent: '',
   lightSurface: 'papier2',
@@ -4118,6 +4464,7 @@ const INITIAL_DATA_STATE = {
   flashcardsSettings: null as FlashcardsSettingsDto | null,
   habits: [] as HabitEntry[],
   habitsToday: '2026-12-07',
+  habitsFileProblem: null,
   gymSummary: null as GymSummaryResult | null,
   gymUnit: 'kg' as GymUnit,
   activeCanvas: null as CanvasDocument | null,
@@ -4168,6 +4515,7 @@ const INITIAL_DATA_STATE = {
   dictationOpen: false,
   dictationTarget: 'editor' as 'editor' | 'chat',
   userMacros: [] as UserMacroEntry[],
+  macrosFileProblem: null as string | null,
   macroDialog: null as AppState['macroDialog'],
   extensionApprovalTarget: null as { extensionId: string; path?: string } | null,
   extensionQuestion: null as ExtSuspendedQuestionDto | null,
@@ -4226,8 +4574,12 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
       }
 
+      // From here on another window may open the app, or lock it.
+      unsubscribe = client.onAny((event) => {
+        if (event.type === 'lock.changed') followAppLock(get, set, event.locked);
+      });
       // Asked before anything else of the notebook: a locked shell refuses all of it. The start
-      // ends at the lock screen then, and `unlockVault` starts again.
+      // ends at the lock screen then, and the unlock, in whichever window, starts again.
       const lockAsked = askLock();
       const lockRes = boot.vaultPath ? await client.call('lock.status', {}) : null;
       const locked = lockRes?.locked === true;
@@ -4269,11 +4621,21 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       if (locked) {
         const settings = await client.call('settings.get', {});
-        if (!myBootstrap.isCurrent()) return;
+        if (!myBootstrap.isCurrent()) {
+          unsubscribe();
+          return;
+        }
         const lockStatus = answeredLock(get(), lockAsked, lockRes);
+        if (!lockStatus.locked) {
+          // Another window opened the app while this one was starting.
+          unsubscribe();
+          await get().bootstrap();
+          return;
+        }
         set({
           // Another notebook was shown until now (one that is locked was restored from a file).
           ...(pageStarts ? {} : createVaultScopedResetState(boot.vaultPath)),
+          unsubscribe,
           nativeCleanup: isDesktopTauri(boot.platform)
             ? subscribeQuitRequested(() => Promise.resolve())
             : null,
@@ -4297,6 +4659,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
 
       const handleEvent = (event: ShellEvent) => {
+        if (!isAboutThisWindow(get, set, event)) return;
         switch (event.type) {
           case 'theme.changed': {
             const surface = event.dark
@@ -4395,8 +4758,7 @@ export const useAppStore = create<AppState>((set, get) => ({
               // A locked shell answers nothing of the notebook: `unlockVault` reads it again.
               if (!get().lockStatus.locked) {
                 void get().refreshCoreData();
-                // The checks of the habits stand in the notes. (Opening the view reads them, too.)
-                if (get().activeDestination === 'habits') void get().loadHabits();
+                followHabits(get);
               }
             }
             break;
@@ -4412,6 +4774,10 @@ export const useAppStore = create<AppState>((set, get) => ({
               if (get().client !== client) return;
               return showNotesLocked(get, set, asked, keys, timeOver ? 'hide' : 'drop', pageId);
             });
+            break;
+          }
+          case 'lock.changed': {
+            followAppLock(get, set, event.locked);
             break;
           }
           case 'extensions.changed': {
@@ -4549,6 +4915,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
       };
 
+      unsubscribe();
       unsubscribe = client.onAny(handleEvent);
 
       const subscribeSystemColorScheme = (): (() => void) => {
@@ -4586,11 +4953,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (!boot.vaultPath) {
         const emptyCleanups: Array<() => void> = [subscribeSystemColorScheme()];
         if (isDesktopTauri(boot.platform)) {
-          emptyCleanups.push(
-            subscribeQuitRequested(async () => {
-              await flushActiveEditorBeforeQuit();
-            }),
-          );
+          emptyCleanups.push(subscribeQuit());
         }
         const todayIso = currentIsoDate();
         set({
@@ -4666,11 +5029,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       const nativeCleanups: Array<() => void> = [subscribeSystemColorScheme()];
       if (isDesktopTauri(boot.platform)) {
-        nativeCleanups.push(
-          subscribeQuitRequested(async () => {
-            await flushActiveEditorBeforeQuit();
-          }),
-        );
+        nativeCleanups.push(subscribeQuit());
       }
       if (isAndroidTauri(boot.platform)) {
         nativeCleanups.push(
@@ -4885,6 +5244,12 @@ export const useAppStore = create<AppState>((set, get) => ({
         // The lock was taken while the notebook was loading (the phone put away right after the
         // unlock): the next start asks for it first and ends at the lock screen.
         await get().bootstrap();
+        return;
+      }
+      if (failure.code === 'other_vault') {
+        // Another notebook was opened meanwhile. A note's window starts with its own or not at all.
+        if (get().windowTie === 'stays') set({ notebookIsAway: true, loading: false });
+        else await get().bootstrap();
         return;
       }
       set({
@@ -5146,7 +5511,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         try {
           await executePass();
         } catch (err) {
-          errors.push(err);
+          // (The notebook it was about is not open any more: that is read anew by whoever opened
+          // another one.)
+          if (normalizeRpcError(err).code !== 'other_vault') errors.push(err);
         }
       };
       await pass();
@@ -5170,6 +5537,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   navigate: async (rawTarget, options = {}) => {
+    if (!get().client) return;
+    // (Its ticket is taken before the first await: `openPage` counts on it.)
+    const navTicket = navGuard.begin();
+    const leave = leaveSources((editor) => navigationLeaves(editor, rawTarget));
+    if (leave !== true && (!(await leave) || !navTicket.isCurrent())) return;
     const state = get();
     const { client } = state;
     if (!client) return;
@@ -5195,7 +5567,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       target = { destination: 'journal' };
     }
 
-    const navTicket = navGuard.begin();
     cancelScrollToFragment();
     const recordHistory = options.recordHistory !== false;
     const prev = currentTargetFromState(state);
@@ -5455,6 +5826,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   goBack: async () => {
+    // Asked before the history changes, not only by `navigate`: the user may stay.
+    const leave = get().historyBack.length === 0 || leaveSources(isInMainView);
+    if (leave !== true && !(await leave)) return;
     const state = get();
     const { historyBack } = state;
     if (historyBack.length === 0) return;
@@ -5482,6 +5856,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   goForward: async () => {
+    const leave = get().historyForward.length === 0 || leaveSources(isInMainView);
+    if (leave !== true && !(await leave)) return;
     const state = get();
     const { historyForward } = state;
     if (historyForward.length === 0) return;
@@ -5507,6 +5883,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   selectTab: async (tabId) => {
+    const wanted = get().tabs.find((t) => t.id === tabId);
+    if (!wanted) return;
+    const leave = leaveSources((editor) => navigationLeaves(editor, wanted.target));
+    if (leave !== true && !(await leave)) return;
     const state = get();
     const { client, tabs } = state;
     if (!client) return;
@@ -5527,8 +5907,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   closeTab: async (tabId) => {
-    const { client } = get();
+    const { client, activeTabId } = get();
     if (!client) return;
+    const leave = tabId !== activeTabId || leaveSources(isInMainView);
+    if (leave !== true && !(await leave)) return;
     const res = await client.call('tabs.close', { tabId });
     set({ tabs: res.tabs, activeTabId: res.activeTabId });
     const active = res.tabs.find((t) => t.id === res.activeTabId);
@@ -5736,7 +6118,8 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     if (/\.(?:svg|excalidraw|excalidraw\.md)$/i.test(pagePart)) {
       const hit = await resolveOrRefreshAttachment(pagePart);
-      const resolvedPath = hit ? hit.path : pagePart.includes('/') ? pagePart : null;
+      const resolvedPath =
+        hit?.path ?? drawingPageOf(pagePart, get()) ?? (pagePart.includes('/') ? pagePart : null);
       if (resolvedPath) {
         get().openDrawingBoard({ path: resolvedPath, insertIntoPageId: options?.fromPageId });
       }
@@ -5760,6 +6143,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     const { client } = get();
     if (!client || NON_NOTE_FILE_RE.test(pagePart)) return;
+    // (As in `createPage`: a link that leads to no page yet makes one.)
+    const leave = leaveSources(isInMainView);
+    if (leave !== true && !(await leave)) return;
     try {
       const followed = await client.call('page.followLink', {
         target: pagePart,
@@ -5862,7 +6248,9 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   createPage: async (title, folderId) => {
     const { client } = get();
-    if (!client) return null;
+    // Asked before the page is made, not only by `navigate`: whoever stays wants no empty one.
+    const leave = leaveSources(isInMainView);
+    if (!client || (leave !== true && !(await leave))) return null;
     const created = await client.call('page.create', { title, folderId });
     set((state) => nextWidgetRevisionPatch(state));
     await get().refreshCoreData();
@@ -5915,16 +6303,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   renamePage: async (pageId, title) => {
     const { client } = get();
     if (!client) return;
+    const leave = leaveSources(isDay(pageId));
+    if (leave !== true && !(await leave)) return;
     const updated = await client.call('page.rename', { pageId, title });
-    if (updated.id !== pageId) {
-      const vp = get().vaultPath;
-      renamePageDrafts(vp, pageId, updated.id);
-      renameDrawingDraftTarget(vp, pageId, updated.id);
-    }
+    const renamed = pageGotAnotherId(get, pageId, updated.id);
     set((state) => ({
-      // In the same update as the page's new id, so the views that show it see both at once.
-      lastPageRename:
-        updated.id !== pageId ? { from: pageId, to: updated.id } : state.lastPageRename,
+      ...renamed,
       activePage:
         state.activePage && state.activePage.id === pageId ? updated : state.activePage,
       activePageId: state.activePageId === pageId ? updated.id : state.activePageId,
@@ -5948,20 +6332,19 @@ export const useAppStore = create<AppState>((set, get) => ({
           : card,
       ),
     }));
-    await get().refreshCoreData();
+    readNotebookAgain(get, 'a new title');
   },
 
   movePage: async (pageId, folderId) => {
     const { client, language } = get();
     if (!client) return null;
+    const leave = leaveSources(isDay(pageId));
+    if (leave !== true && !(await leave)) return null;
     try {
       const updated = await client.call('page.move', { pageId, folderId });
-      if (updated.id !== pageId) {
-        const vp = get().vaultPath;
-        renamePageDrafts(vp, pageId, updated.id);
-        renameDrawingDraftTarget(vp, pageId, updated.id);
-      }
+      const renamed = pageGotAnotherId(get, pageId, updated.id);
       set((state) => ({
+        ...renamed,
         activePage:
           state.activePage && (state.activePage.id === pageId || state.activePageId === pageId)
             ? updated
@@ -6039,7 +6422,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...options,
     });
     set((state) => shownProperties(state, pageId, res));
-    await get().refreshCoreData();
+    readNotebookAgain(get, 'a property');
   },
 
   deletePageProperty: async (pageId, key, baseValue) => {
@@ -6051,7 +6434,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...(baseValue !== undefined ? { baseValue } : {}),
     });
     set((state) => shownProperties(state, pageId, res));
-    await get().refreshCoreData();
+    readNotebookAgain(get, 'a property');
   },
 
   savePageContent: sentIsSaved(async (pageId, content, title, options) => {
@@ -6072,6 +6455,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       content,
       title,
       ...(options?.baseContent !== undefined ? { baseContent: options.baseContent } : {}),
+      ...(options?.vaultPath !== undefined ? { vaultPath: options.vaultPath } : {}),
     });
     const journalDayAfterWrite = get().journalDays.find((day) => day.pageId === pageId);
     const lockAsked = askLock();
@@ -6149,6 +6533,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client } = get();
     if (!client) return;
     await client.call('page.delete', { pageId });
+    dropSources(pageId);
     set((state) => ({
       ...nextWidgetRevisionPatch(state),
       ...(state.splitPageId === pageId ? { splitPageId: null, splitPage: null } : {}),
@@ -6175,7 +6560,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().refreshCoreData();
   },
 
-  runEditorCommand: async (pageId, command) => {
+  runEditorCommand: async (pageId, command, onSaved) => {
     const beforeState = get();
     const { client, vaultPath: expectedVaultPath } = beforeState;
     if (!client) return null;
@@ -6251,6 +6636,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         day.pageId === pageId ? { ...day, blocks: res.blocks } : day,
       ),
     }));
+    onSaved?.(res);
 
     if (!sourceChanged) {
       return res;
@@ -7031,7 +7417,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   clearAcpSetupNotice: () => set({ acpSetupNotice: null }),
 
   sendAgentMessage: async (params) => {
-    const { client, language } = get();
+    const { client, language, vaultPath: notebook } = get();
     if (!client) return;
 
     const trimmedMessage = params.message?.trim() ?? '';
@@ -7121,6 +7507,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             acpRouted: { ...acpRouted, sessionId: acpRouted.sessionId },
             trimmedMessage,
             knownMessageIds: new Set(existingThread?.messages.map((msg) => msg.id)),
+            notebook,
             fallbackThreadId: params.threadId,
             effectiveProject,
             effectiveMode,
@@ -7663,6 +8050,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   delegateAgentThread: async (args) => {
     if (!isTauriRuntime()) return null;
+    const notebook = get().vaultPath;
     const trimmedPrompt = args.prompt.trim();
     if (!args.parentThreadId.trim() || !trimmedPrompt) return null;
 
@@ -7707,6 +8095,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         acpRouted: { ...acpRouted, sessionId: acpRouted.sessionId },
         trimmedMessage: trimmedPrompt,
         knownMessageIds: new Set(),
+        notebook,
         fallbackThreadId: acpRouted.threadId,
         effectiveProject: parentThread?.project,
         effectiveMode: parentThread?.mode ?? 'build',
@@ -8082,7 +8471,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       const res = await client.call('macros.list', {});
       if (!ticket.isCurrent()) return get().userMacros;
-      set({ userMacros: res.macros });
+      set({ userMacros: res.macros, macrosFileProblem: res.fileProblem ?? null });
       return res.macros;
     } catch {
       return get().userMacros;
@@ -8094,7 +8483,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) return null;
     const ticket = macrosGuard.begin();
     const res = await client.call('macros.save', params);
-    if (ticket.isCurrent()) set({ userMacros: res.macros });
+    if (ticket.isCurrent()) set({ userMacros: res.macros, macrosFileProblem: null });
     // A list asked for meanwhile may have been read before the save, or may have failed.
     else void get().loadUserMacros();
     return res.macro;
@@ -8105,7 +8494,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!client) return false;
     const ticket = macrosGuard.begin();
     const res = await client.call('macros.delete', { id });
-    if (ticket.isCurrent()) set({ userMacros: res.macros });
+    if (ticket.isCurrent()) set({ userMacros: res.macros, macrosFileProblem: null });
     else void get().loadUserMacros();
     return res.deleted;
   },
@@ -8671,11 +9060,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   loadHabits: async () => {
-    const { client, extensions } = get();
+    const { client, extensions, vaultPath: expectedVaultPath } = get();
     if (!client || !isExtensionEnabled(extensions, 'nawyki')) return;
     try {
       const res = await client.call('habits.summary', {});
-      set({ habits: res.habits, habitsToday: res.today });
+      if (get().vaultPath !== expectedVaultPath) return;
+      set(habitsPatch(res));
     } catch {
       // Extension disabled.
     }
@@ -8989,7 +9379,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       window.localStorage.removeItem('brulion.fontUi');
       window.localStorage.removeItem('brulion.fontReading');
       window.localStorage.removeItem('brulion.fontMono');
-      window.localStorage.removeItem('brulion.fontScale');
+      window.localStorage.removeItem(UI_ZOOM_STORAGE_KEY);
     } catch {
       // Ignore storage restriction errors.
     }
@@ -9004,6 +9394,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       readingFont: '',
       monoFont: '',
     });
+    applyUiZoom(1);
+    set({ uiZoom: 1 }); // with the page: the slider can be moved while the commands are awaited
     const cmdList = await client.call('commands.list', {});
     set((state) => ({
       themeCssVars: res.cssVars,
@@ -9126,6 +9518,23 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ borderlessSheet: enabled });
   },
 
+  restoreUiZoom: () => {
+    const uiZoom = readUiZoom();
+    applyUiZoom(uiZoom);
+    set({ uiZoom });
+  },
+
+  setUiZoom: (zoom) => {
+    const uiZoom = clampUiZoom(zoom);
+    try {
+      window.localStorage.setItem(UI_ZOOM_STORAGE_KEY, String(uiZoom));
+    } catch (err) {
+      console.warn('zoom: not stored, it holds until the next start', err);
+    }
+    applyUiZoom(uiZoom);
+    set({ uiZoom });
+  },
+
   setArrivedFromPage: (origin) => set({ arrivedFromPage: origin }),
   setPendingCommentQuote: (quote) => set({ pendingCommentQuote: quote }),
   setPendingCommentBlock: (block) => set({ pendingCommentBlock: block }),
@@ -9215,7 +9624,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   openVault: async (path) => {
     const { client } = get();
-    if (!client) return;
+    if (!client || !(await leaveNotebook())) return false;
     const needsFullHydration = get().settings === null;
     const status = await client.call('vault.open', { path });
     const dayTicket = calendarPickGuard.begin();
@@ -9240,11 +9649,12 @@ export const useAppStore = create<AppState>((set, get) => ({
         await get().navigate({ destination: 'journal' });
       }
     }
+    return true;
   },
 
   createVault: async (name, path) => {
     const { client } = get();
-    if (!client) return;
+    if (!client || !(await leaveNotebook())) return false;
     const needsFullHydration = get().settings === null;
     const status = await client.call('vault.create', { name, path });
     const dayTicket = calendarPickGuard.begin();
@@ -9265,11 +9675,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       await reloadVaultSecondaryData(client, status.path, get, set, dayTicket);
       await get().navigate({ destination: 'journal' });
     }
+    return true;
   },
 
   deleteVault: async (path, deleteFiles = false) => {
     const { client } = get();
-    if (!client) return null;
+    if (!client || (path === get().vaultPath && !(await leaveNotebook()))) return null;
     const needsFullHydration = get().settings === null;
     const prevActive = get().vaultPath;
     const res = await client.call('vault.delete', { path, deleteFiles });
@@ -9314,7 +9725,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   openDocsVault: async (options) => {
     const { client } = get();
-    if (!client) return;
+    if (!client || !(await leaveNotebook())) return;
     const needsFullHydration = get().settings === null;
     const wasInDocs = get().isDocsVault;
     const enteringDocs = !wasInDocs || !options?.toggle;
@@ -9520,24 +9931,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       openedLock('unlocked', act);
       lastLockActivityAt = Date.now();
     }
-    const asked = askLock();
-    const status = await client.call('lock.status', {}).catch(() => null);
-    set((state) => ({ lockStatus: answeredLock(state, asked, status) }));
-    if (res.unlocked) resumeDrawingBoard(get, 'app');
-    // Locked since the start: nothing of the notebook has been loaded yet (`bootstrap`).
-    // Else the page shows the notebook as it was when the app was locked.
-    if (res.unlocked) {
-      if (!get().ready) void get().bootstrap();
-      else {
-        get()
-          .refreshCoreData()
-          .catch((err: unknown) => {
-            const reason = normalizeRpcError(err).message;
-            void diagLogEvent('app', 'warning', `the notebook was not read after the unlock: ${reason}`);
-          });
-        void followConflicts(get);
-      }
-    }
+    await readAppLock(get, set);
     return res;
   },
 
@@ -9911,6 +10305,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   createPageFromTemplate: async (templatePath, title, folder) => {
     const { client, language } = get();
     if (!client) return;
+    // (As in `createPage`. Whoever stays is back with the text.)
+    const leave = leaveSources(isInMainView);
+    if (leave !== true && !(await leave)) {
+      set({ templatePickerOpen: false });
+      return;
+    }
     const res = await client.call('templates.createPage', {
       templatePath,
       title,
@@ -10205,16 +10605,32 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     try {
       const page = await client.call('page.read', { pageId });
+      const leave = page.id === get().splitPageId || leaveSources(isInSplitPane);
+      if (leave !== true && !(await leave)) return;
       set({ splitPageId: page.id, splitPage: page });
     } catch {
       // Ignore if page no longer exists.
     }
   },
-  closeSplitPane: () => set({ splitPageId: null, splitPage: null }),
+  closeSplitPane: async () => {
+    const leave = leaveSources(isInSplitPane);
+    if (leave !== true && !(await leave)) return false;
+    set({ splitPageId: null, splitPage: null });
+    return true;
+  },
 
   swapSplitPane: async () => {
-    const { activePage, splitPageId } = get();
-    if (!activePage?.id || !splitPageId || activePage.id === splitPageId) return;
+    const swapped = () => {
+      const { activePage, splitPageId } = get();
+      if (!activePage?.id || !splitPageId || activePage.id === splitPageId) return null;
+      return { activePage, splitPageId };
+    };
+    if (!swapped()) return;
+    const leave = leaveSources();
+    if (leave !== true && !(await leave)) return;
+    const panes = swapped();
+    if (!panes) return;
+    const { activePage, splitPageId } = panes;
     const oldMainPage = activePage;
     const oldMainId = activePage.id;
     const oldSplitId = splitPageId;
@@ -10487,11 +10903,22 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { client, language } = get();
     if (!client) return null;
     const res = await client.call('drawing.save', params);
-    await Promise.all([get().loadDrawings(), get().refreshCoreData()]);
+    // Saved, whatever comes of the lists: the board waits for the save alone.
+    Promise.all([get().loadDrawings(), get().refreshCoreData()]).catch((err: unknown) => {
+      const reason = normalizeRpcError(err).message;
+      void diagLogEvent('app', 'warning', `the notebook was not read after a drawing was saved: ${reason}`);
+    });
     get().pushToast({
       id: `drawing-save-${Date.now()}`,
-      message: translate(language, 'drawingSavedToast', { path: res.path }),
-      tone: 'success',
+      ...(res.insertError
+        ? {
+            message: translate(language, 'drawingNotInsertedToast', { error: res.insertError }),
+            tone: 'warning',
+          }
+        : {
+            message: translate(language, 'drawingSavedToast', { path: res.path }),
+            tone: 'success',
+          }),
     });
     return res;
   },
@@ -10626,7 +11053,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     let created = false;
     try {
-      await get().openVault(trimmed);
+      if (!(await get().openVault(trimmed))) return;
     } catch {
       const segments = trimmed.replace(/[\\/]+$/g, '').split(/[\\/]/).filter(Boolean);
       const fallbackName = segments[segments.length - 1] || 'Brulion';
@@ -11201,7 +11628,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         clearToastTimer(existing.id);
         return false;
       });
-      return { toasts: [...kept, toast] };
+      return {
+        toasts: [...kept, toast],
+        // (Whoever let go of what this window holds was not asked about this one.)
+        ...(holdsNotSavedText(toast) ? { keptTextIsLetGo: false } : {}),
+      };
     });
 
     const durationMs =
@@ -11278,5 +11709,28 @@ useAppStore.subscribe((state, prev) => {
   }
   for (const pageId of open) {
     if (!wasOpen.has(pageId)) showSecretDrafts(get, set, pageId);
+  }
+});
+
+let unreadAppLockToast = '';
+
+// A notebook that opened without the PIN it may have says so once, whichever answer brings it
+// first (the start's, or that of another notebook opened): it is state in the shell, as an event
+// of the start would find nobody listening. The toast stays until it is closed, no longer true, or
+// in the way: the App Lock window says the same, and on a phone the toast lies on its buttons.
+useAppStore.subscribe((state, prev) => {
+  const { fileProblem } = state.lockStatus;
+  if (fileProblem && !prev.lockStatus.fileProblem) {
+    unreadAppLockToast = `app-lock-unread-${Date.now()}`;
+    state.pushToast({
+      id: unreadAppLockToast,
+      message: fileProblem,
+      tone: 'warning',
+      durationMs: 0,
+    });
+  } else if (unreadAppLockToast && (!fileProblem || state.appLockModalOpen)) {
+    const told = unreadAppLockToast;
+    unreadAppLockToast = '';
+    state.dismissToast(told);
   }
 });

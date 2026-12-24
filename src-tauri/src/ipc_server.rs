@@ -95,11 +95,21 @@ pub const UI_CONTROL_METHODS: &[&str] = &[
 ];
 
 /// What the shell itself asks of the window: what it shows (for `state`), to wait until it
-/// settled (before a screenshot), and to drop the input of a client that left.
-pub const UI_INTERNAL_METHODS: &[&str] = &[UI_STATE_METHOD, UI_SETTLE_METHOD, UI_CANCEL_METHOD];
+/// settled (before a screenshot), to drop the input of a client that left, and to open the
+/// documentation or leave it (for `command`).
+pub const UI_INTERNAL_METHODS: &[&str] = &[
+    UI_STATE_METHOD,
+    UI_SETTLE_METHOD,
+    UI_CANCEL_METHOD,
+    UI_DOCS_METHOD,
+];
 const UI_STATE_METHOD: &str = "uiState";
 const UI_SETTLE_METHOD: &str = "settle";
 const UI_CANCEL_METHOD: &str = "cancel";
+const UI_DOCS_METHOD: &str = "toggleDocs";
+
+/// The palette's command that opens the documentation, and leads back from it.
+const DOCS_COMMAND: &str = "open-docs";
 
 /// Emitted to the main window when an IPC client triggers a navigation or shell command.
 pub const IPC_ACTION_EVENT: &str = "brulion://ipc-action";
@@ -2263,6 +2273,8 @@ impl ControlPump {
             }
         }
 
+        self.refuse_held_when_locked(app, shared);
+
         let replies =
             std::mem::take(&mut *shared.ui_replies.lock().unwrap_or_else(|e| e.into_inner()));
         for answer in replies {
@@ -2409,6 +2421,44 @@ impl ControlPump {
                     &serde_json::json!({ "reqId": req_id }),
                 );
             }
+        }
+    }
+
+    /// The app may be locked while a request waits — for a wait of two minutes, a conversation's
+    /// next words, the letters still to be typed. It is refused then like one that comes now, and
+    /// the window drops the input it was giving. (`state` is let in and told what it may hear.)
+    fn refuse_held_when_locked<R: Runtime>(&mut self, app: &AppHandle<R>, shared: &IpcShared) {
+        let asked_of_window: Vec<u64> = self
+            .pending
+            .iter()
+            .filter(|(_, p)| !method_allowed_when_locked(&p.method))
+            .map(|(id, _)| *id)
+            .chain(self.pending_reverts.keys().copied())
+            .collect();
+        let holds = !(asked_of_window.is_empty()
+            && self.pending_events.is_empty()
+            && self.pending_chat_live.is_empty()
+            && self.pending_chat_wait.is_empty());
+        if !holds || !backend_is_locked(app) {
+            return;
+        }
+        let mut refused: Vec<(usize, ControlReply)> = Vec::new();
+        for req_id in asked_of_window {
+            let _ = emit_ui_request(
+                app,
+                shared,
+                UI_CANCEL_METHOD,
+                &serde_json::json!({ "reqId": req_id }),
+            );
+            refused.extend(self.pending.remove(&req_id).map(|p| (p.line, p.reply)));
+            let revert = self.pending_reverts.remove(&req_id);
+            refused.extend(revert.map(|p| (p.line, p.reply)));
+        }
+        refused.extend(self.pending_events.drain(..).map(|p| (p.line, p.reply)));
+        refused.extend(self.pending_chat_live.drain(..).map(|p| (p.line, p.reply)));
+        refused.extend(self.pending_chat_wait.drain(..).map(|p| (p.line, p.reply)));
+        for (line, reply) in refused {
+            self.answer_fail(line, &reply, &locked_failure());
         }
     }
 
@@ -3339,7 +3389,7 @@ pub fn resolve_command_id(raw: &str) -> &str {
         "sync.now" => "sync-now",
         "backup.now" => "backup-now",
         "vault.switch" => "switch-vault",
-        "docs.open" | "help.docs" | "toggle-docs" => "open-docs",
+        "docs.open" | "help.docs" | "toggle-docs" => DOCS_COMMAND,
         other => {
             for entry in ui_only_commands() {
                 if entry.id == other || entry.aliases.iter().any(|a| a == other) {
@@ -4173,6 +4223,9 @@ enum UiThen {
     Screenshot(PathBuf),
     /// `setProperty`: the change is noted for `changes` and `revert`.
     SetProperty { client: String },
+    /// `command` with [`DOCS_COMMAND`], asked for as `id`: the answer of every command, with the
+    /// view the window shows then.
+    Docs { id: String },
 }
 
 /// A request passed on to the window.
@@ -4495,7 +4548,10 @@ fn finish_ui_call<R: Runtime>(
         UiThen::Answer => window_result(method, answer),
         UiThen::State(base) => {
             let shown = answer.filter(|a| a.ok).map(|a| a.result);
-            Ok(merge_window_state(base, shown.as_ref()))
+            Ok(state_told(
+                merge_window_state(base, shown.as_ref()),
+                backend_is_locked(app),
+            ))
         }
         UiThen::Screenshot(path) => {
             let ratio = answer
@@ -4530,6 +4586,17 @@ fn finish_ui_call<R: Runtime>(
                 serde_json::json!({ "action": "setProperty", "client": client }),
             );
             Ok(result)
+        }
+        UiThen::Docs { id } => {
+            let result = window_result(method, answer)?;
+            Ok(serde_json::json!({
+                "ok": true,
+                "id": id,
+                "commandId": DOCS_COMMAND,
+                "route": result.get("route"),
+                "message": serde_json::Value::Null,
+                "navigate": serde_json::Value::Null,
+            }))
         }
     }
 }
@@ -4589,20 +4656,114 @@ fn state_base<R: Runtime>(app: &AppHandle<R>, shared: &IpcShared) -> serde_json:
     })
 }
 
-fn backend_is_locked<R: Runtime>(app: &AppHandle<R>) -> bool {
-    let Some(state) = app.try_state::<Mutex<AppBackend>>() else {
-        return false;
-    };
-    let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
-    backend
-        .dispatch("lock.status", serde_json::json!({}))
-        .ok()
-        .and_then(|v| v.get("locked").and_then(serde_json::Value::as_bool))
-        .unwrap_or(false)
+/// What `state` tells of a locked app as it is; `state_told` adds what it tells in part. A list of
+/// what may be told, not of what may not: what `state` learns later stays behind the lock until it
+/// is written here.
+const STATE_WHEN_LOCKED: &[&str] = &[
+    "status",
+    "ready",
+    "version",
+    "platform",
+    "vault",
+    "vaultPath",
+    "vaultName",
+    "destination",
+    "focused",
+    "theme",
+    "language",
+    "window",
+    "touchUi",
+];
+
+/// `state` as a script hears it, with `locked`. Of a locked app neither names nor texts of notes:
+/// not the open page, nor what stands behind the lock (a dialog's title, a toast, the field that
+/// had the focus, the elements a layout check names). Of the page's errors it hears how many there
+/// were: their text may hold a note's.
+fn state_told(mut state: serde_json::Value, locked: bool) -> serde_json::Value {
+    if locked {
+        let mut told = serde_json::Map::new();
+        for key in STATE_WHEN_LOCKED {
+            if let Some(value) = state.get(*key) {
+                told.insert((*key).to_owned(), value.clone());
+            }
+        }
+        told.insert("pageId".to_owned(), "".into());
+        told.insert("pageTitle".to_owned(), "".into());
+        let view = state
+            .pointer("/currentRoute/view")
+            .cloned()
+            .unwrap_or_default();
+        told.insert(
+            "currentRoute".to_owned(),
+            serde_json::json!({ "view": view }),
+        );
+        if let Some(popups) = state
+            .get("openPopups")
+            .and_then(serde_json::Value::as_array)
+        {
+            let lock: Vec<_> = popups
+                .iter()
+                .filter(|p| p.get("objectName").is_some_and(|n| n == LOCK_SCREEN_OBJECT))
+                .cloned()
+                .collect();
+            told.insert("openPopups".to_owned(), lock.into());
+        }
+        if let Some(errors) = state.get("jsErrors") {
+            told.insert(
+                "jsErrors".to_owned(),
+                serde_json::json!({
+                    "since": errors["since"],
+                    "count": errors["count"],
+                    "ignored": errors["ignored"],
+                    "entries": [],
+                }),
+            );
+        }
+        state = told.into();
+    }
+    state["locked"] = locked.into();
+    state
+}
+
+/// The lock screen's object name (`web/src/shell/LockScreenOverlay.tsx`).
+const LOCK_SCREEN_OBJECT: &str = "lock-screen-overlay";
+
+/// Whether App Lock is in front of the app.
+pub(crate) fn backend_is_locked<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.try_state::<Mutex<AppBackend>>()
+        .is_some_and(|state| state.lock().unwrap_or_else(|e| e.into_inner()).is_locked())
+}
+
+/// Whether the app may be locked, for what must not wait: a backend at work counts as locked.
+#[cfg(any(desktop, test))]
+pub(crate) fn backend_may_be_locked<R: Runtime>(app: &AppHandle<R>) -> bool {
+    use std::sync::TryLockError;
+    app.try_state::<Mutex<AppBackend>>()
+        .is_some_and(|state| match state.try_lock() {
+            Ok(backend) => backend.is_locked(),
+            Err(TryLockError::Poisoned(e)) => e.into_inner().is_locked(),
+            Err(TryLockError::WouldBlock) => true,
+        })
 }
 
 fn method_allowed_when_locked(method: &str) -> bool {
     matches!(method, "hello" | "state" | "quit")
+}
+
+fn locked_failure() -> MethodFailure {
+    MethodFailure::new(
+        "locked",
+        "Brulion is locked; unlock the app before invoking IPC commands",
+    )
+}
+
+/// The command a `command` request names, as it was written.
+fn command_id(params: &serde_json::Value) -> &str {
+    params
+        .get("id")
+        .or_else(|| params.get("command"))
+        .and_then(serde_json::Value::as_str)
+        .map_or("", str::trim)
 }
 
 /// Answers a control request, or names the request for the window that answers it.
@@ -4629,10 +4790,7 @@ fn dispatch_control_method<R: Runtime>(
         );
     }
     if !method_allowed_when_locked(method) && backend_is_locked(app) {
-        return Dispatched::Ready(Err(MethodFailure::new(
-            "locked",
-            "Brulion is locked; unlock the app before invoking IPC commands",
-        )));
+        return Dispatched::Ready(Err(locked_failure()));
     }
     if method == "events" {
         let since = params.get("since").and_then(serde_json::Value::as_u64);
@@ -4724,6 +4882,18 @@ fn dispatch_control_method<R: Runtime>(
             }),
             Err(failure) => Dispatched::Ready(Err(failure)),
         };
+    }
+    if method == "command" && resolve_command_id(command_id(params)) == DOCS_COMMAND {
+        // Another notebook: the window opens it, which saves what is typed there and in the notes'
+        // windows first ([`crate::notebook_windows`]).
+        return Dispatched::Window(UiCall {
+            method: UI_DOCS_METHOD,
+            params: serde_json::json!({}),
+            timeout: ui_timeout(UI_DOCS_METHOD, params),
+            then: UiThen::Docs {
+                id: command_id(params).to_owned(),
+            },
+        });
     }
     if let Some(name) = UI_CONTROL_METHODS.iter().copied().find(|m| *m == method) {
         return match window_params(app, name, params) {
@@ -5224,10 +5394,7 @@ fn dispatch_sync_method<R: Runtime>(
     params: &serde_json::Value,
 ) -> Result<serde_json::Value, MethodFailure> {
     if !method_allowed_when_locked(method) && backend_is_locked(app) {
-        return Err(MethodFailure::new(
-            "locked",
-            "Brulion is locked; unlock the app before invoking IPC commands",
-        ));
+        return Err(locked_failure());
     }
     match method {
         "hello" => Ok(serde_json::json!({
@@ -5424,12 +5591,7 @@ fn dispatch_sync_method<R: Runtime>(
         }
 
         "command" => {
-            let raw_id = params
-                .get("id")
-                .or_else(|| params.get("command"))
-                .and_then(serde_json::Value::as_str)
-                .map(str::trim)
-                .unwrap_or("");
+            let raw_id = command_id(params);
             if raw_id.is_empty() {
                 return Err(MethodFailure::new(
                     control_error::BAD_PARAMS,
@@ -8557,6 +8719,151 @@ done
         }
     }
 
+    fn set_pin(handle: &AppHandle<tauri::test::MockRuntime>) {
+        let state = handle.state::<Mutex<AppBackend>>();
+        let mut backend = state.lock().unwrap();
+        backend
+            .dispatch(
+                "lock.configure",
+                serde_json::json!({ "newPassphrase": "źdźbło" }),
+            )
+            .unwrap();
+    }
+
+    fn lock_app(handle: &AppHandle<tauri::test::MockRuntime>) {
+        let state = handle.state::<Mutex<AppBackend>>();
+        let mut backend = state.lock().unwrap();
+        backend
+            .dispatch("lock.lock", serde_json::json!({}))
+            .unwrap();
+        assert!(backend.is_locked());
+    }
+
+    #[test]
+    fn state_of_a_locked_app_tells_neither_names_nor_texts_of_notes() {
+        const LOCK: &str = "lock-screen-overlay";
+        let popup = |name: &str, text: &str| serde_json::json!({ "type": "dialog", "objectName": name, "handle": "h1", "text": text });
+        let shown = serde_json::json!({
+            "currentRoute": { "view": "page", "path": "Zażółć.md", "tag": "gęślą" },
+            "canGoBack": true,
+            "focusedItem": { "objectName": "block-editor", "text": "gęślą jaźń" },
+            "openPopups": [popup("rename-dialog", "Zmień nazwę: Zażółć"), popup(LOCK, "Zablokowane")],
+            "lastToasts": [{ "text": "Zapisano „Zażółć”", "kind": "success" }],
+            "window": { "width": 1280, "height": 800, "visible": true, "active": true },
+            "touchUi": false,
+            "qaCoverage": { "destinations": ["page"] },
+            "layoutHealth": { "findings": [{ "text": "gęślą jaźń" }] },
+            "jsErrors": {
+                "since": "2026-07-01T08:00:00.000Z",
+                "count": 1,
+                "ignored": 0,
+                "entries": [{ "message": "Error: Zażółć.md" }],
+            },
+        });
+        let answer = shown.clone();
+        let mut stage = Stage::new(Box::new(move |_| Some(Ok(answer.clone()))));
+        stage.runtime.report_ui_state(UiLiveState {
+            destination: "page".to_owned(),
+            page_id: "Zażółć.md".to_owned(),
+            page_title: "Zażółć".to_owned(),
+            focused: true,
+        });
+        set_pin(&stage.handle);
+
+        let open = stage.call("state", serde_json::json!({}));
+        assert_eq!(open.result["locked"], false);
+        assert_eq!(open.result["pageId"], "Zażółć.md");
+        assert_eq!(open.result["pageTitle"], "Zażółć");
+        assert_eq!(open.result["openPopups"], shown["openPopups"]);
+        assert_eq!(open.result["layoutHealth"], shown["layoutHealth"]);
+
+        lock_app(&stage.handle);
+        let locked = stage.call("state", serde_json::json!({}));
+        assert!(locked.ok, "{} {}", locked.code, locked.message);
+        let told = locked.result.to_string();
+        for secret in ["Zażółć", "gęślą", "jaźń"] {
+            assert!(!told.contains(secret), "{secret} in {told}");
+        }
+        // What the script needs to know: that it is locked, in which window and which language.
+        let result = &locked.result;
+        assert_eq!(result["locked"], true);
+        assert_eq!(result["status"], "ready");
+        assert_eq!(result["pageId"], "");
+        assert_eq!(result["pageTitle"], "");
+        assert_eq!(
+            result["currentRoute"],
+            serde_json::json!({ "view": "page" })
+        );
+        assert_eq!(
+            result["openPopups"],
+            serde_json::json!([popup(LOCK, "Zablokowane")])
+        );
+        assert_eq!(
+            result["jsErrors"],
+            serde_json::json!({ "since": "2026-07-01T08:00:00.000Z", "count": 1, "ignored": 0, "entries": [] })
+        );
+        assert_eq!(result["window"], shown["window"]);
+        assert_eq!(result["language"], open.result["language"]);
+        assert_eq!(result["vault"], open.result["vault"]);
+        for left_out in ["focusedItem", "lastToasts", "layoutHealth", "qaCoverage"] {
+            assert!(result.get(left_out).is_none(), "{left_out}: {told}");
+        }
+    }
+
+    /// Asked for while the app was open and answered once it is locked, each of these would tell
+    /// a script what the lock hides.
+    #[test]
+    fn requests_that_wait_are_refused_when_the_app_locks() {
+        let mut stage = Stage::new(silent());
+        set_pin(&stage.handle);
+        let since = stage.runtime.shared.last_event_id() + 1_000_000;
+        let handle = stage.handle.clone();
+        let answers = stage.serve(move |socket| {
+            let waiting: Vec<_> = [
+                (
+                    "events",
+                    serde_json::json!({ "since": since, "wait": 20_000 }),
+                ),
+                (
+                    "chatLive",
+                    serde_json::json!({ "since": 1_000_000_000, "timeout": 20_000 }),
+                ),
+                (
+                    "waitFor",
+                    serde_json::json!({ "text": "Zażółć", "ms": 20_000 }),
+                ),
+            ]
+            .into_iter()
+            .map(|(method, params)| {
+                let socket = socket.clone();
+                std::thread::spawn(move || {
+                    (
+                        method,
+                        ask(&socket, method, &params, Duration::from_secs(10)),
+                    )
+                })
+            })
+            .collect();
+            std::thread::sleep(Duration::from_millis(200));
+            assert!(waiting.iter().all(|w| !w.is_finished()), "all of them wait");
+            lock_app(&handle);
+            waiting
+                .into_iter()
+                .map(|w| w.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        for (method, answer) in answers {
+            assert_eq!(answer.code, "locked", "{method}: {answer:?}");
+        }
+        // The window gives up what it was asked for as well.
+        let asked: Vec<String> = stage
+            .asked()
+            .into_iter()
+            .map(|(method, _)| method)
+            .collect();
+        assert_eq!(asked, ["waitFor", UI_CANCEL_METHOD]);
+    }
+
     #[test]
     fn ipc_open_passes_through_base_and_canvas_files_to_frontend() {
         use tauri::Listener;
@@ -9755,6 +10062,61 @@ done
                 .any(|e| e["action"] == "command" && e["id"] == "sync-now"),
             "expected sync-now event in {events:?}"
         );
+    }
+
+    /// It is another notebook, which only the window may open: it saves what is typed first.
+    #[test]
+    fn the_documentation_is_opened_by_the_window() {
+        let mut stage = Stage::new(Box::new(|_| {
+            Some(Ok(serde_json::json!({
+                "route": { "view": "page", "path": "Spis treści.md" },
+            })))
+        }));
+        let vault_dir = tempfile::tempdir().unwrap();
+        let vault = vault_dir.path().to_string_lossy().into_owned();
+        let handle = stage.handle.clone();
+        let backend = |method: &str, params: serde_json::Value| {
+            let state = handle.state::<Mutex<AppBackend>>();
+            let mut backend = state.lock().unwrap();
+            backend.dispatch(method, params).expect(method)
+        };
+        backend("vault.open", serde_json::json!({ "path": vault }));
+        let before = backend("vault.status", serde_json::json!({}));
+
+        let ids = ["open-docs", "docs.open", "help.docs", "toggle-docs"];
+        for id in ids {
+            let answer = stage.call("command", serde_json::json!({ "id": id }));
+            assert!(answer.ok, "{id}: {} {}", answer.code, answer.message);
+            assert_eq!(
+                answer.result,
+                serde_json::json!({
+                    "ok": true,
+                    "id": id,
+                    "commandId": "open-docs",
+                    "route": { "view": "page", "path": "Spis treści.md" },
+                    "message": null,
+                    "navigate": null,
+                })
+            );
+        }
+        let asked = ("toggleDocs".to_owned(), serde_json::json!({}));
+        assert_eq!(stage.asked(), vec![asked; ids.len()]);
+        let after = backend("vault.status", serde_json::json!({}));
+        assert_eq!(after, before, "the shell itself left the notebook");
+    }
+
+    #[test]
+    fn a_documentation_the_window_did_not_open_is_a_failure() {
+        let mut stage = Stage::new(Box::new(|_| {
+            Some(Err(MethodFailure::new(
+                control_error::FAILED,
+                "The notebook that is open was not left",
+            )))
+        }));
+        let answer = stage.call("command", serde_json::json!({ "id": "open-docs" }));
+        assert!(!answer.ok);
+        assert_eq!(answer.code, control_error::FAILED);
+        assert_eq!(answer.message, "The notebook that is open was not left");
     }
 
     #[test]

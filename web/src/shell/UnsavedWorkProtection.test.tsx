@@ -4,6 +4,7 @@ import type {
   AttachmentItem,
   DrawingElementDto,
   DrawingPointDto,
+  DrawingSaveParams,
   DrawingSceneDto,
   PageDetail,
   ShellEvent,
@@ -24,6 +25,7 @@ import { ShellAiReportDialog } from '@/shell/ShellAiReportDialog';
 import { ShellMacroDialog } from '@/shell/ShellMacroDialog';
 import { executeUiPaletteAction } from '@/shell/uiPaletteActions';
 import { useAppStore } from '@/store/appStore';
+import { drawingFile, refuseReplacing } from '@/test/drawingFiles';
 import { AttachmentsView } from '@/views/AttachmentsView';
 import { CalendarAddDialog, type CalendarAddInitial } from '@/views/CalendarAddDialog';
 import { PdfViewer } from '@/views/m10a/pdf/PdfViewer';
@@ -82,14 +84,14 @@ function makeScene(
   elements: DrawingElementDto[],
   extra: Partial<DrawingSceneDto> = {},
 ): DrawingSceneDto {
-  return {
+  return drawingFile({
     path,
     width: 800,
     height: 480,
     darkBacking: false,
     elements,
     ...extra,
-  };
+  });
 }
 
 function makePage(
@@ -565,12 +567,11 @@ describe('Unsaved work protection — dialogs and view drafts', () => {
           elements: DrawingElementDto[];
           darkBacking: boolean;
           insertIntoPageId?: string;
-        };
-        savedScenes.set(
-          p.path,
-          makeScene(p.path, p.elements, { darkBacking: p.darkBacking }),
-        );
-        return { path: p.path };
+        } & Pick<DrawingSaveParams, 'expectedHash' | 'onlyNew'>;
+        refuseReplacing(savedScenes.get(p.path), p);
+        const saved = makeScene(p.path, p.elements, { darkBacking: p.darkBacking });
+        savedScenes.set(p.path, saved);
+        return { path: p.path, hash: saved.hash };
       }
       return (origCall as (m: string, p: unknown) => Promise<unknown>)(method, params);
     }) as typeof client.call);
@@ -1249,18 +1250,17 @@ describe('Unsaved work protection — dialogs and view drafts', () => {
           darkBacking: boolean;
           paperPattern?: string;
           paperSpacing?: number;
-        };
-        savedScenes.set(
-          p.path,
-          makeScene(p.path, p.elements, {
-            width: p.width,
-            height: p.height,
-            darkBacking: p.darkBacking,
-            paperPattern: p.paperPattern,
-            paperSpacing: p.paperSpacing,
-          }),
-        );
-        return { path: p.path };
+        } & Pick<DrawingSaveParams, 'expectedHash' | 'onlyNew'>;
+        refuseReplacing(savedScenes.get(p.path), p);
+        const saved = makeScene(p.path, p.elements, {
+          width: p.width,
+          height: p.height,
+          darkBacking: p.darkBacking,
+          paperPattern: p.paperPattern,
+          paperSpacing: p.paperSpacing,
+        });
+        savedScenes.set(p.path, saved);
+        return { path: p.path, hash: saved.hash };
       }
       if (method === 'lock.lock') {
         locked = true;
@@ -1822,12 +1822,14 @@ async function startDrawingEnv(): Promise<DrawingEnv> {
         env.disk.get(sim.vault)?.set(IMPORTED, makeScene(IMPORTED, [makeRect('z-excalidraw')]));
         return { path: IMPORTED, elementCount: 1 };
       case 'drawing.save': {
-        const { path, elements, insertIntoPageId, ...rest } = params as DrawingSceneDto & {
-          insertIntoPageId?: string;
-        };
-        env.disk.get(sim.vault)?.set(path, makeScene(path, elements, rest));
+        const { path, elements, insertIntoPageId, expectedHash, onlyNew, ...rest } =
+          params as DrawingSceneDto & Pick<DrawingSaveParams, 'insertIntoPageId' | 'expectedHash' | 'onlyNew'>;
+        const files = env.disk.get(sim.vault);
+        refuseReplacing(files?.get(path), { expectedHash, onlyNew });
+        const saved = makeScene(path, elements, rest);
+        files?.set(path, saved);
         if (insertIntoPageId) env.embeds.push(`${insertIntoPageId} ← ${path}`);
-        return { path };
+        return { path, hash: saved.hash };
       }
       case 'lock.lock':
         sim.appLocked = true;
@@ -1865,11 +1867,14 @@ async function startDrawingEnv(): Promise<DrawingEnv> {
       env.waiting -= 1;
     };
     if (held?.taken === 'later') await wait();
+    let saved = false;
     try {
-      return await answer(method, params);
+      const res = await answer(method, params);
+      saved = method === 'drawing.save';
+      return res;
     } finally {
       if (held?.taken === 'now') await wait();
-      if (method === 'drawing.save') {
+      if (saved) {
         for (const el of (params as DrawingSceneDto).elements) env.savedIds.add(el.id);
       }
     }
@@ -2050,6 +2055,57 @@ describe('Drawing drafts — one map in the session', () => {
     await run(() => useAppStore.getState().lockEncryptedNote());
     await unlock();
     expect(draftElementIds('/vault-1').has(stroke)).toBe(false);
+  });
+
+  it.each([
+    ['all it holds was sent', false],
+    ['a stroke came after it', true],
+  ])('a save that finds the notes\' time over: %s, and the unlock brings the board on the file it wrote', async (_what, drawsOn) => {
+    const env = await startDrawingEnv();
+    render(<MountedBoard />);
+    await openBoardFor(SECRET);
+    const strokes = new Set([drawNewStroke(0)]);
+    // The shell locks first and tells, then writes the drawing: its answer comes after the lock.
+    const answerSave = holdNext(env, 'drawing.save');
+    fireEvent.click(screen.getByTestId('drawing-save-btn'));
+    if (drawsOn) strokes.add(drawNewStroke(40));
+    await run(() => {
+      env.expireKeys();
+      env.tell({ type: 'encryption.locked', timeOver: true });
+    });
+    expect(useAppStore.getState().drawingBoardOpen).toBe(false);
+    await answerSave();
+    expect(useAppStore.getState().drawingBoardOpen).toBe(false);
+    expect(draftElementIds('/vault-1')).toEqual(new Set());
+
+    await run(() => useAppStore.getState().unlockEncryptedNote(SECRET, 'hasło'));
+    expect(boardElementIds()).toEqual(strokes);
+    expect(Boolean(screen.queryByTestId('drawing-unsaved-badge'))).toBe(drawsOn);
+    const files = env.disk.get('/vault-1')!;
+    const [path] = [...files.keys()].filter((file) => file !== FILE);
+    expect(screen.getByTestId('drawing-filename-input')).toHaveValue(path);
+
+    // Its own file: saved in place, not refused as a name that is taken.
+    strokes.add(drawNewStroke(80));
+    await run(() => fireEvent.click(screen.getByTestId('drawing-save-btn')));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect([...files.keys()]).toEqual([FILE, path]);
+    expect(new Set(files.get(path!)!.elements.map((el) => el.id))).toEqual(strokes);
+  });
+
+  it('a lock by hand while a drawing of the note is saved brings nothing of it back', async () => {
+    const env = await startDrawingEnv();
+    render(<MountedBoard />);
+    await openBoardFor(SECRET);
+    drawNewStroke(0);
+    const answerSave = holdNext(env, 'drawing.save');
+    fireEvent.click(screen.getByTestId('drawing-save-btn'));
+    drawNewStroke(40);
+    await run(() => useAppStore.getState().lockEncryptedNote(SECRET));
+    await answerSave();
+    await run(() => useAppStore.getState().unlockEncryptedNote(SECRET, 'hasło'));
+    expect(useAppStore.getState().drawingBoardOpen).toBe(false);
+    expect(draftElementIds('/vault-1')).toEqual(new Set());
   });
 
   it('deleting a notebook drops its drafts; a notebook made later at its path starts without them (S1)', async () => {
@@ -2511,6 +2567,44 @@ describe('Drawing drafts — one map in the session', () => {
     expect(draftElementIds('/vault-1')).toEqual(new Set([drawn, beside]));
     await run(() => useAppStore.getState().lockVault());
     expect(draftElementIds('/vault-1')).toEqual(new Set());
+  });
+
+  it('strokes drawn for a secret note as an Excalidraw note go with its lock too, though the tick is off', async () => {
+    const env = await startDrawingEnv();
+    render(<MountedBoard />);
+    const drawExcalidraw = async () => {
+      await openBoardFor(SECRET);
+      fireEvent.click(screen.getByTestId('drawing-format-excalidraw'));
+      expect(insertTick()).toBe(false);
+      return drawNewStroke(0);
+    };
+
+    // The time is over: out of reach until the note is unlocked.
+    const stroke = await drawExcalidraw();
+    await run(() => {
+      env.expireKeys();
+      env.tell({ type: 'encryption.locked', timeOver: true });
+    });
+    expect(useAppStore.getState().drawingBoardOpen).toBe(false);
+    expect(draftElementIds('/vault-1')).toEqual(new Set());
+    await run(() => useAppStore.getState().unlockEncryptedNote(SECRET, 'hasło'));
+    expect(boardElementIds()).toEqual(new Set([stroke]));
+
+    // Locked by hand: gone, and no other board offers it.
+    await run(() => useAppStore.getState().lockEncryptedNote(SECRET));
+    expect(draftElementIds('/vault-1')).toEqual(new Set());
+    await openBoardFor('NoteA.md');
+    expect(screen.queryByTestId('drawing-stash-restore')).toBeNull();
+    putBoardAside();
+
+    // Ticked and unticked before anything is drawn: not for the note, as the user says.
+    await openBoardFor(SECRET);
+    fireEvent.click(screen.getByTestId('drawing-format-excalidraw'));
+    fireEvent.click(screen.getByTestId('drawing-insert-checkbox'));
+    fireEvent.click(screen.getByTestId('drawing-insert-checkbox'));
+    const plain = drawNewStroke(0);
+    await run(() => useAppStore.getState().lockEncryptedNote(SECRET));
+    expect(draftElementIds('/vault-1')).toEqual(new Set([plain]));
   });
 
   it.each([

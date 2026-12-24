@@ -2,7 +2,7 @@ import { Edit2, ListFilter, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Badge, Button, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import { rpcConflictOf, type VaultPropertySummaryDto } from '@/rpc';
+import { rpcConflictOf, type PageDetail, type VaultPropertySummaryDto } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { mergeSourceDraft } from '@/views/PageView';
 import {
@@ -21,19 +21,20 @@ export interface PropertiesModalProps {
 /**
  * Saves a note's whole text that was made from `base`, the text this window shows of it (new front
  * matter, a dictated line, a template); a note changed meanwhile keeps both changes. The base also
- * tells a note that is locked, whose text this window does not have, from an empty one.
+ * tells a note that is locked, whose text this window does not have, from an empty one; and the
+ * note's notebook, one of the same name in another that was opened meanwhile (`other_vault`).
  */
 export function useSaveMadeFrom(): (
-  pageId: string,
+  note: Pick<PageDetail, 'id' | 'vaultPath'>,
   next: string,
   base: string,
 ) => Promise<void> {
   const { t } = useI18n();
   const savePageContent = useAppStore((s) => s.savePageContent);
   const pushToast = useAppStore((s) => s.pushToast);
-  return async (pageId, next, base) => {
+  return async ({ id: pageId, vaultPath }, next, base) => {
     try {
-      await savePageContent(pageId, next, undefined, { baseContent: base });
+      await savePageContent(pageId, next, undefined, { baseContent: base, vaultPath });
     } catch (err) {
       const conflict = rpcConflictOf(err);
       if (!conflict) throw err;
@@ -43,6 +44,7 @@ export function useSaveMadeFrom(): (
       if (lines(merged.text) === lines(conflict.currentContent)) return;
       await savePageContent(pageId, merged.text, undefined, {
         baseContent: conflict.currentContent,
+        vaultPath,
       });
       pushToast({
         id: 'source-draft-merged',
@@ -184,7 +186,7 @@ export function PropertiesModal({ open, onClose }: PropertiesModalProps) {
             pageId={activePage.id}
             content={activePage.content}
             onApplyContent={async (nextContent, baseContent) => {
-              await saveMadeFrom(activePage.id, nextContent, baseContent);
+              await saveMadeFrom(activePage, nextContent, baseContent);
               await refresh();
             }}
           />

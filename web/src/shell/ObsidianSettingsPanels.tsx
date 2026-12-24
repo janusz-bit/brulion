@@ -7,13 +7,13 @@ import { useAppStore } from '@/store/appStore';
 
 const STORAGE_READABLE = 'brulion.readableLineLength';
 const STORAGE_STRICT_BREAKS = 'brulion.strictLineBreaks';
-const STORAGE_FONT_SCALE = 'brulion.fontScale';
 const STORAGE_FONT_READING = 'brulion.fontReading';
 const STORAGE_FONT_UI = 'brulion.fontUi';
 const STORAGE_FONT_MONO = 'brulion.fontMono';
 
 export function applyStoredTypographyPreferences(): void {
   if (typeof document === 'undefined' || typeof window === 'undefined') return;
+  useAppStore.getState().restoreUiZoom();
   try {
     const root = document.documentElement;
     const readable = window.localStorage.getItem(STORAGE_READABLE) !== 'false';
@@ -21,12 +21,6 @@ export function applyStoredTypographyPreferences(): void {
 
     const strictBreaks = window.localStorage.getItem(STORAGE_STRICT_BREAKS) === 'true';
     root.dataset.strictLineBreaks = strictBreaks ? 'true' : 'false';
-
-    const scaleRaw = window.localStorage.getItem(STORAGE_FONT_SCALE);
-    const scale = scaleRaw ? Number.parseFloat(scaleRaw) : 1;
-    if (Number.isFinite(scale) && scale >= 0.8 && scale <= 1.4) {
-      root.style.setProperty('--brulion-font-scale', String(scale));
-    }
 
     const reading = window.localStorage.getItem(STORAGE_FONT_READING);
     if (reading) root.style.setProperty('--brulion-font-reading', reading);
@@ -52,6 +46,8 @@ export function ObsidianSettingsPanels() {
   const navigate = useAppStore((s) => s.navigate);
   const openSettingsSection = useAppStore((s) => s.openSettingsSection);
   const pushToast = useAppStore((s) => s.pushToast);
+  const uiZoom = useAppStore((s) => s.uiZoom);
+  const setUiZoom = useAppStore((s) => s.setUiZoom);
 
   // Typography & reading preferences
   const [readableLineLength, setReadableLineLength] = useState<boolean>(() => {
@@ -66,14 +62,6 @@ export function ObsidianSettingsPanels() {
       return window.localStorage.getItem(STORAGE_STRICT_BREAKS) === 'true';
     } catch {
       return false;
-    }
-  });
-  const [fontScale, setFontScale] = useState<number>(() => {
-    try {
-      const v = Number.parseFloat(window.localStorage.getItem(STORAGE_FONT_SCALE) ?? '1');
-      return Number.isFinite(v) && v >= 0.8 && v <= 1.4 ? v : 1;
-    } catch {
-      return 1;
     }
   });
   const [fontReading, setFontReading] = useState<string>(() => {
@@ -146,16 +134,6 @@ export function ObsidianSettingsPanels() {
       // ignore
     }
     document.documentElement.dataset.strictLineBreaks = next ? 'true' : 'false';
-  };
-
-  const handleFontScale = (next: number) => {
-    setFontScale(next);
-    try {
-      window.localStorage.setItem(STORAGE_FONT_SCALE, String(next));
-    } catch {
-      // ignore
-    }
-    document.documentElement.style.setProperty('--brulion-font-scale', String(next));
   };
 
   const handleCustomFont = (
@@ -332,7 +310,7 @@ export function ObsidianSettingsPanels() {
       <div className="sheet-row" data-testid="settings-font-scale-row">
         <div>
           <div className="settings-field-title">
-            {t('settingsFontScale')} ({Math.round(fontScale * 100)}%)
+            {t('settingsFontScale')} ({Math.round(uiZoom * 100)}%)
           </div>
         </div>
         <input
@@ -340,10 +318,10 @@ export function ObsidianSettingsPanels() {
           min={0.85}
           max={1.25}
           step={0.05}
-          value={fontScale}
+          value={uiZoom}
           aria-label={t('settingsFontScale')}
           data-testid="settings-font-scale-slider"
-          onChange={(e) => handleFontScale(Number(e.target.value))}
+          onChange={(e) => setUiZoom(Number(e.target.value))}
         />
       </div>
 

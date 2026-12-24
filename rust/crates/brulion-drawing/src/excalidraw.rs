@@ -554,12 +554,21 @@ fn new_element(s: &Element) -> Object {
 /// read; else `e.element` (or Excalidraw's template of its kind) with every field Brulion models
 /// written over. `types` (id → kind) names the kinds of the elements in boundElements.
 pub fn element_json(s: &Element, types: Option<&HashMap<String, ElementType>>) -> Object {
-    if !s.element.is_empty()
+    if as_read(s) {
+        s.element.clone()
+    } else {
+        rewritten_element(s, types)
+    }
+}
+
+/// Not changed since it was read.
+pub(crate) fn as_read(s: &Element) -> bool {
+    !s.element.is_empty()
         && s.version == s.element.value("version").to_int_or(1)
         && s.id == s.element.value("id").to_qstring()
-    {
-        return s.element.clone();
-    }
+}
+
+fn rewritten_element(s: &Element, types: Option<&HashMap<String, ElementType>>) -> Object {
     let mut e = if s.element.is_empty() {
         new_element(s)
     } else {
@@ -894,6 +903,52 @@ pub fn parse_scene(json: &[u8]) -> Option<Drawing> {
     scene_from_object(&scene_root(json)?)
 }
 
+/// `strokes` as the scene stores them; those `rewrite` names with every field Brulion models
+/// written over, the others as they were read.
+pub(crate) fn written_elements(strokes: &[Element], rewrite: &[bool]) -> Vec<Object> {
+    let mut types: HashMap<String, ElementType> = HashMap::with_capacity(strokes.len());
+    for s in strokes {
+        types.insert(s.id.clone(), s.r#type);
+    }
+    let mut written: Vec<Object> = strokes
+        .iter()
+        .zip(rewrite)
+        .map(|(s, &rewrite)| {
+            if rewrite {
+                rewritten_element(s, Some(&types))
+            } else {
+                s.element.clone()
+            }
+        })
+        .collect();
+    detach_polygon_labels(strokes, &mut written);
+    written
+}
+
+/// The scene's `appState`.
+pub(crate) fn app_state_json(drawing: &Drawing) -> Object {
+    let mut app_state = drawing.app_state.clone();
+    app_state.insert("viewBackgroundColor", drawing.paper.as_str());
+    if drawing.background == Background::Plain {
+        app_state.remove("brulionBackground");
+    } else {
+        app_state.insert("brulionBackground", background_name(drawing.background));
+    }
+    if drawing.theme == PaperTheme::Auto {
+        app_state.remove("brulionTheme");
+    } else {
+        app_state.insert("brulionTheme", paper_theme_name(drawing.theme));
+    }
+    app_state
+}
+
+/// Excalidraw's fractional indices `list` rise.
+pub(crate) fn indices_rise<'a>(list: impl Iterator<Item = &'a str>) -> bool {
+    let list: Vec<&str> = list.collect();
+    list.windows(2)
+        .all(|w| utf16_cmp(w[0], w[1]) == std::cmp::Ordering::Less)
+}
+
 /// The scene [`scene_json`] writes, as an object.
 pub fn scene_object(drawing: &Drawing) -> Object {
     let mut root = drawing.scene.clone();
@@ -902,26 +957,12 @@ pub fn scene_object(drawing: &Drawing) -> Object {
     if !root.value("source").is_string() {
         root.insert("source", SCENE_SOURCE);
     }
-    let mut types: HashMap<String, ElementType> = HashMap::with_capacity(drawing.strokes.len());
-    for s in &drawing.strokes {
-        types.insert(s.id.clone(), s.r#type);
-    }
-    let mut written: Vec<Object> = drawing
-        .strokes
-        .iter()
-        .map(|s| element_json(s, Some(&types)))
-        .collect();
-    detach_polygon_labels(&drawing.strokes, &mut written);
+    let changed: Vec<bool> = drawing.strokes.iter().map(|s| !as_read(s)).collect();
+    let mut written = written_elements(&drawing.strokes, &changed);
     for v in &drawing.foreign {
         written.push(v.to_object());
     }
-    let indices: Vec<String> = written
-        .iter()
-        .filter_map(|e| e.value("index").as_str().map(str::to_owned))
-        .collect();
-    let rising = indices
-        .windows(2)
-        .all(|w| utf16_cmp(&w[0], &w[1]) == std::cmp::Ordering::Less);
+    let rising = indices_rise(written.iter().filter_map(|e| e.value("index").as_str()));
     let mut elements = Vec::with_capacity(written.len());
     let mut file_ids: HashSet<String> = HashSet::new();
     let n = drawing.strokes.len();
@@ -939,19 +980,7 @@ pub fn scene_object(drawing: &Drawing) -> Object {
         }
     }
     root.insert("elements", Value::Array(elements));
-    let mut app_state = drawing.app_state.clone();
-    app_state.insert("viewBackgroundColor", drawing.paper.as_str());
-    if drawing.background == Background::Plain {
-        app_state.remove("brulionBackground");
-    } else {
-        app_state.insert("brulionBackground", background_name(drawing.background));
-    }
-    if drawing.theme == PaperTheme::Auto {
-        app_state.remove("brulionTheme");
-    } else {
-        app_state.insert("brulionTheme", paper_theme_name(drawing.theme));
-    }
-    root.insert("appState", app_state);
+    root.insert("appState", app_state_json(drawing));
     let mut files = Object::new();
     for (key, value) in drawing.files.iter() {
         if file_ids.contains(key.as_str()) {

@@ -113,9 +113,9 @@ describe('the contract with the shell (src-tauri/src/ipc_server.rs)', () => {
     };
     expect(list('UI_CONTROL_METHODS')).toEqual([...IPC_UI_CONTROL_METHODS]);
     const constant = (name: string) => rust.match(new RegExp(`const ${name}: &str = "([A-Za-z]+)"`))?.[1];
-    expect(['UI_STATE_METHOD', 'UI_SETTLE_METHOD', 'UI_CANCEL_METHOD'].map(constant)).toEqual([
-      ...IPC_UI_INTERNAL_METHODS,
-    ]);
+    expect(
+      ['UI_STATE_METHOD', 'UI_SETTLE_METHOD', 'UI_CANCEL_METHOD', 'UI_DOCS_METHOD'].map(constant),
+    ).toEqual([...IPC_UI_INTERNAL_METHODS]);
   });
 });
 
@@ -1264,6 +1264,40 @@ describe('setProperty on a list', () => {
     // An enabled option beside the disabled ones still works.
     expect(await ok('setProperty', { handle: mixed, name: 'value', value: 'd' })).toMatchObject({ after: 'd' });
     expect(heard).toEqual(['d']);
+  });
+});
+
+describe('the documentation (command open-docs)', () => {
+  const OWN = '/home/jan/Notatki żółwia';
+  const DOCS = '/home/jan/.local/share/brulion/Dokumentacja Brulionu';
+  const toggleDocsVault = vi.fn(async () => {});
+
+  beforeEach(() => {
+    toggleDocsVault.mockReset();
+    useAppStore.setState({ vaultPath: OWN, activeDestination: 'journal', toggleDocsVault });
+  });
+
+  afterEach(() => {
+    useAppStore.setState(useAppStore.getInitialState(), true);
+  });
+
+  it('is opened the way the palette does it, and answered once the window shows it', async () => {
+    toggleDocsVault.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      useAppStore.setState({
+        vaultPath: DOCS,
+        activeDestination: 'page',
+        activePageId: 'Spis treści.md',
+      });
+    });
+    expect(await ok('toggleDocs')).toEqual({ route: { view: 'page', path: 'Spis treści.md' } });
+    expect(toggleDocsVault).toHaveBeenCalledTimes(1);
+  });
+
+  it('is a failure while the notebook that is open was not left', async () => {
+    const reply = await ask('toggleDocs');
+    expect(toggleDocsVault).toHaveBeenCalledTimes(1);
+    expect(reply).toMatchObject({ ok: false, errorCode: 'failed' });
   });
 });
 

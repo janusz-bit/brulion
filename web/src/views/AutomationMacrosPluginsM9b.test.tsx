@@ -1,6 +1,13 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { BrulionClient, createMockTransport } from '@/rpc';
+import { translate } from '@/i18n';
+import {
+  BrulionClient,
+  createMockTransport,
+  type RpcMethodName,
+  type RpcParams,
+  type RpcResult,
+} from '@/rpc';
 import { buildAutocompleteOptions, EditorAutocomplete } from '@/shell/EditorAutocomplete';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import { ShellContributionItems } from '@/shell/ShellContributionItems';
@@ -137,6 +144,27 @@ describe('Milestone 9B — Automations, User Macros, Extension UX, Contributions
     await waitFor(() => {
       expect(useAppStore.getState().extensionApprovalTarget).toBeNull();
     });
+  });
+
+  it('does not call an extension new whose approved code is no longer stored', async () => {
+    const base = createMockTransport();
+    await useAppStore.getState().bootstrap(
+      new BrulionClient({
+        kind: 'mock',
+        async call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
+          const result = await base.call(method, params);
+          if (method !== 'extensions.approvalReview') return result;
+          return { ...result, before: false, approved: false, approvedCodeGone: true, added: 2007 };
+        },
+        subscribe: (listener) => base.subscribe(listener),
+      }),
+    );
+    useAppStore.getState().openExtensionApproval('silownia');
+    render(<ShellExtensionApproval />);
+
+    const summary = await screen.findByTestId('ext-approval-summary');
+    expect(summary).toHaveTextContent(translate('pl', 'extReviewModifiedWhole'));
+    expect(summary).not.toHaveTextContent('+2007');
   });
 
   it('renders ShellExtensionQuestion for ask, choose, and form kinds', async () => {

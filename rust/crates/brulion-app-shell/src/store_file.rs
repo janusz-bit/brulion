@@ -1,14 +1,22 @@
-//! A JSON file Brulion keeps in the notebook's `.brulion` folder: `habits.json`.
+//! The JSON files Brulion keeps in the notebook's `.brulion` folder: `habits.json` (the ticks
+//! entered in the view), `macros.json` and `ext-approvals.json`.
 //!
-//! What it holds is written nowhere else, so a file that cannot be read is never taken for one
+//! What they hold is written nowhere else, so a file that cannot be read is never taken for one
 //! that is not there: reading it is an error, and with it every change that would write over it.
 //! Written over is only the file that was read ([`with_newest`]), and never with more than is read
 //! of it again ([`StoreFile::limit`]).
+//! A single value this version does not understand (a hand edit, a newer Brulion on another
+//! device) costs that value and not the file: it is left out, and written back as it was until
+//! the value itself is changed here ([`Kept`]).
+
+use std::collections::{BTreeMap, HashMap};
+use std::ops::{Deref, DerefMut};
 
 use brulion_vault::VaultFs;
 use brulion_vault::util::{ReadMark, mark_before_read, parent_dir, save_atomically_stamped};
-use serde::Serialize;
-use serde_json::Value;
+use serde::de::DeserializeOwned;
+use serde::{Serialize, Serializer};
+use serde_json::{Map, Value};
 
 use crate::protocol::{RpcError, UiLanguage};
 
@@ -97,6 +105,8 @@ pub(crate) fn store_path(vault_root: &str, rel: &str) -> String {
 pub(crate) struct StoreRead {
     /// `None` when there is no such file, or nothing at all in it.
     pub json: Option<Value>,
+    /// There is no such file.
+    pub absent: bool,
     /// The file that was read, for [`write_store`].
     pub mark: ReadMark,
 }
@@ -117,7 +127,11 @@ pub(crate) fn read_store(
         Ok(Some(bytes)) => bytes,
         Ok(None) => return Err(unread(StoreProblem::TooLarge)),
         Err(_) if is_missing(fs, &path) => {
-            return Ok(StoreRead { json: None, mark });
+            return Ok(StoreRead {
+                json: None,
+                absent: true,
+                mark,
+            });
         }
         Err(why) => return Err(unread(StoreProblem::Unreadable(why))),
     };
@@ -128,7 +142,11 @@ pub(crate) fn read_store(
         Some(json.map_err(|e| unread(StoreProblem::Damaged(e.to_string())))?)
     };
     mark.bytes = bytes;
-    Ok(StoreRead { json, mark })
+    Ok(StoreRead {
+        json,
+        absent: false,
+        mark,
+    })
 }
 
 /// Whether nothing is at `path`, which could not be read. [`VaultFs::metadata`] has no answer for
@@ -144,6 +162,18 @@ fn is_missing(fs: &dyn VaultFs, path: &str) -> bool {
         Ok(names) => names.iter().all(|other| other != name),
         Err(_) => dir != path && is_missing(fs, &dir),
     }
+}
+
+/// `json` read as `T` with what was not understood in it; damaged when not even `must` can be.
+pub(crate) fn understand_store<T: Serialize + DeserializeOwned>(
+    file: StoreFile,
+    json: &Value,
+    must: &[&str],
+) -> Result<(T, Vec<KeptValue>), UnreadStore> {
+    understand(json, must).ok_or_else(|| UnreadStore {
+        rel: file.rel,
+        problem: StoreProblem::Damaged(format!("unexpected content: {must:?}")),
+    })
 }
 
 /// The error of a write that found another file than the one that was read.
@@ -270,4 +300,298 @@ fn still_changing(rel: &str, language: UiLanguage) -> String {
              gespeichert. Versuche es erneut."
         ),
     }
+}
+
+/// A value of an entry this version could not read, or does not know.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct KeptValue {
+    key: String,
+    raw: Value,
+    /// What the entry has at `key` instead; while it still has it, `raw` is written back.
+    read_as: Option<Value>,
+}
+
+/// An entry of a list with the values of it this version could not read. They go where it goes,
+/// not by its id: two entries can have the same one.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Stored<T> {
+    entry: T,
+    kept: Vec<KeptValue>,
+}
+
+impl<T> Stored<T> {
+    pub(crate) fn into_entry(self) -> T {
+        self.entry
+    }
+
+    /// Whether the file has another value at `key` than the entry, one that was not understood.
+    pub(crate) fn is_unread(&self, key: &str) -> bool {
+        self.kept.iter().any(|value| value.key == key)
+    }
+
+    /// What was not understood at `key` is about a value that is no more: it is not written back.
+    pub(crate) fn forget_unread(&mut self, key: &str) {
+        self.kept.retain(|value| value.key != key);
+    }
+}
+
+impl<T: Serialize> Stored<T> {
+    /// The lists (or maps) at `keys` of the entry are now what the notes say: nobody changed them
+    /// here, so what was not understood in them stays beside what the notes brought.
+    pub(crate) fn follow_notes(&mut self, keys: &[&str]) {
+        if !keys.iter().any(|key| self.is_unread(key)) {
+            return;
+        }
+        let Ok(Value::Object(entry)) = serde_json::to_value(&self.entry) else {
+            return;
+        };
+        for value in &mut self.kept {
+            if keys.contains(&value.key.as_str()) {
+                value.rebase(entry.get(&value.key).cloned());
+            }
+        }
+    }
+}
+
+impl KeptValue {
+    /// The entry has `now` in place of what was read of `raw`.
+    fn rebase(&mut self, now: Option<Value>) {
+        if now == self.read_as {
+            return;
+        }
+        match (&mut self.raw, &now) {
+            (Value::Array(raw), Some(Value::Array(now))) => {
+                let read = self.read_as.as_ref().and_then(Value::as_array);
+                raw.retain(|item| read.is_none_or(|read| !read.contains(item)));
+                raw.splice(0..0, now.iter().cloned());
+            }
+            (Value::Object(raw), now) => {
+                let read = self.read_as.as_ref().and_then(Value::as_object);
+                raw.retain(|key, _| read.is_none_or(|read| !read.contains_key(key)));
+                if let Some(Value::Object(now)) = now {
+                    raw.extend(now.clone());
+                }
+            }
+            _ => {}
+        }
+        self.read_as = now;
+    }
+}
+
+impl<T> From<T> for Stored<T> {
+    fn from(entry: T) -> Self {
+        Self {
+            entry,
+            kept: Vec::new(),
+        }
+    }
+}
+
+impl<T> Deref for Stored<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.entry
+    }
+}
+
+impl<T> DerefMut for Stored<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        &mut self.entry
+    }
+}
+
+/// What of a store file this version could not read, to be written back as it was, and the file it
+/// was read from.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Kept {
+    pub mark: Option<ReadMark>,
+    /// Values of the file itself, beside its entries.
+    pub file: Vec<KeptValue>,
+    /// Values of the entries of a map that were read, by the entry's key.
+    pub values: HashMap<String, Vec<KeptValue>>,
+    /// Entries of a list of which nothing could be read.
+    pub entries: Vec<Value>,
+    /// Entries of a map of which nothing could be read.
+    pub keyed: BTreeMap<String, Value>,
+}
+
+impl Kept {
+    /// The entries of a list that can be read; the others are kept.
+    pub(crate) fn read_list<T: Serialize + DeserializeOwned>(
+        &mut self,
+        list: Vec<Value>,
+        must: &[&str],
+    ) -> Vec<Stored<T>> {
+        let mut entries = Vec::with_capacity(list.len());
+        for raw in list {
+            match understand::<T>(&raw, must) {
+                Some((entry, kept)) => entries.push(Stored { entry, kept }),
+                None => self.entries.push(raw),
+            }
+        }
+        entries
+    }
+
+    /// `entries` as they go into the file, those nothing could be read of after them.
+    pub(crate) fn write_list<'a, T: Serialize>(
+        &self,
+        entries: &'a [Stored<T>],
+    ) -> Vec<Written<'a, T>> {
+        entries
+            .iter()
+            .map(|stored| written(&stored.entry, &stored.kept))
+            .chain(self.entries.iter().map(|raw| Written::Json(raw.clone())))
+            .collect()
+    }
+
+    /// The entries of a map that can be read; the others are kept.
+    pub(crate) fn read_map<T: Serialize + DeserializeOwned>(
+        &mut self,
+        map: BTreeMap<String, Value>,
+        must: &[&str],
+    ) -> BTreeMap<String, T> {
+        let mut entries = BTreeMap::new();
+        for (key, raw) in map {
+            match understand::<T>(&raw, must) {
+                Some((entry, kept)) => {
+                    if !kept.is_empty() {
+                        self.values.insert(key.clone(), kept);
+                    }
+                    entries.insert(key, entry);
+                }
+                None => {
+                    self.keyed.insert(key, raw);
+                }
+            }
+        }
+        entries
+    }
+
+    /// `entries` as they go into the file, with those nothing could be read of whose place no
+    /// other one took.
+    pub(crate) fn write_map<'a, T: Serialize>(
+        &self,
+        entries: &'a BTreeMap<String, T>,
+    ) -> BTreeMap<String, Written<'a, T>> {
+        let raw = self
+            .keyed
+            .iter()
+            .map(|(key, raw)| (key.clone(), Written::Json(raw.clone())));
+        let own = entries.iter().map(|(key, entry)| {
+            let kept = self.values.get(key).map_or(&[][..], Vec::as_slice);
+            (key.clone(), written(entry, kept))
+        });
+        raw.chain(own).collect()
+    }
+}
+
+/// An entry on its way into the file: as this version writes it, or with the values kept for it.
+#[derive(Debug)]
+pub(crate) enum Written<'a, T> {
+    Own(&'a T),
+    Json(Value),
+}
+
+impl<T: Serialize> Serialize for Written<'_, T> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Own(entry) => entry.serialize(serializer),
+            Self::Json(value) => value.serialize(serializer),
+        }
+    }
+}
+
+/// `entry` with the values of `kept` it did not change.
+pub(crate) fn written<'a, T: Serialize>(entry: &'a T, kept: &[KeptValue]) -> Written<'a, T> {
+    if kept.is_empty() {
+        return Written::Own(entry);
+    }
+    let Ok(Value::Object(mut out)) = serde_json::to_value(entry) else {
+        return Written::Own(entry);
+    };
+    for value in kept {
+        if out.get(&value.key) == value.read_as.as_ref() {
+            out.insert(value.key.clone(), value.raw.clone());
+        }
+    }
+    Written::Json(Value::Object(out))
+}
+
+/// `raw` read as a `T` value by value, with those that are not understood or not known; `None`
+/// when it is no object or one of its `must` values cannot be read.
+fn understand<T: Serialize + DeserializeOwned>(
+    raw: &Value,
+    must: &[&str],
+) -> Option<(T, Vec<KeptValue>)> {
+    let raw = raw.as_object()?;
+    let mut bad: Vec<&String> = Vec::new();
+    let whole = parse::<T>(raw);
+    let value = match whole {
+        Some(value) => value,
+        None => {
+            let base: Map<String, Value> = raw
+                .iter()
+                .filter(|(key, _)| must.contains(&key.as_str()))
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect();
+            parse::<T>(&base)?;
+            let mut good = base.clone();
+            for (key, value) in raw.iter().filter(|(key, _)| !base.contains_key(*key)) {
+                let reads = |value: &Value| {
+                    let mut probe = base.clone();
+                    probe.insert(key.clone(), value.clone());
+                    parse::<T>(&probe).is_some()
+                };
+                if reads(value) {
+                    good.insert(key.clone(), value.clone());
+                    continue;
+                }
+                bad.push(key);
+                if let Some(part) = readable_part(value, reads) {
+                    good.insert(key.clone(), part);
+                }
+            }
+            parse::<T>(&good)?
+        }
+    };
+    let read = serde_json::to_value(&value).ok()?;
+    let kept = raw
+        .iter()
+        .filter(|(key, _)| bad.contains(key) || read.get(key.as_str()).is_none())
+        .map(|(key, raw)| KeptValue {
+            key: key.clone(),
+            raw: raw.clone(),
+            read_as: read.get(key.as_str()).cloned(),
+        })
+        .collect();
+    Some((value, kept))
+}
+
+/// A list or a map without the elements that `reads` refuses; `None` when nothing is left to ask.
+fn readable_part(value: &Value, reads: impl Fn(&Value) -> bool) -> Option<Value> {
+    let part = match value {
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .filter(|item| reads(&Value::Array(vec![(*item).clone()])))
+                .cloned()
+                .collect(),
+        ),
+        Value::Object(items) => Value::Object(
+            items
+                .iter()
+                .filter(|(key, item)| {
+                    let one = Map::from_iter([((*key).clone(), (*item).clone())]);
+                    reads(&Value::Object(one))
+                })
+                .map(|(key, item)| (key.clone(), item.clone()))
+                .collect(),
+        ),
+        _ => return None,
+    };
+    reads(&part).then_some(part)
+}
+
+fn parse<T: DeserializeOwned>(object: &Map<String, Value>) -> Option<T> {
+    serde_json::from_value(Value::Object(object.clone())).ok()
 }

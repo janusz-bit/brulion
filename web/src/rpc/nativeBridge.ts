@@ -4,7 +4,7 @@ import {
   invoke as tauriInvoke,
   type PluginListener,
 } from '@tauri-apps/api/core';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { emit, emitTo, listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type {
   AgentDrawingPreview,
   AgentProposedChange,
@@ -18,10 +18,12 @@ import type {
   PlatformKind,
   ReminderSoundConfig,
   ReminderSoundMode,
+  ShellEvent,
+  ToastTone,
   WidgetDoneItem,
 } from './protocol';
 import { loadBrowserParity } from './browserClient';
-import { isTauriRuntime } from './transports/tauri';
+import { isTauriRuntime, TAURI_EVENT_CHANNEL } from './transports/tauri';
 import { isWasmRuntime } from './transports/wasm';
 import {
   getWebNotificationPermission,
@@ -30,6 +32,9 @@ import {
 
 export const CLOSE_TO_TRAY_STORAGE_KEY = 'brulion.closeToTray';
 export const QUIT_REQUESTED_EVENT = 'brulion://quit-requested';
+/** A window was told to stay, and tells all of them: the quit they were asked about is off. */
+export const QUIT_CALLED_OFF_EVENT = 'brulion://quit-called-off';
+export const NOTEBOOK_LEAVING_EVENT = 'brulion://notebook-leaving';
 export const ANDROID_PLUGIN_NAME = 'brulion-android';
 
 let androidPageRetired = false;
@@ -509,7 +514,6 @@ export interface GitHubCommitPayload {
 export interface GitHubClonePayload {
   config: SaveGitHubConfigPayload;
   targetDir: string;
-  vaultName?: string;
 }
 
 export interface GitHubCloneResult {
@@ -1576,54 +1580,144 @@ export async function setCloseToTray(enabled: boolean): Promise<void> {
 }
 
 /**
- * Subscribes to desktop `brulion://quit-requested`, flushes via `onFlush`, and always invokes
- * `quit_app` in `finally` to finish the graceful quit handshake.
+ * Subscribes to desktop `brulion://quit-requested`, flushes via `onFlush`, and always answers:
+ * `quit_app` when `mayQuit` says `true` at once, also when the flush failed. Else the user is being
+ * asked, which takes longer than the shell waits: `quit_hold` keeps the app, and `quit_request`
+ * quits once they answer `true`.
+ *
+ * With that the shell asks every window once more, and the quit goes on until one of them is told to
+ * stay: that window says so to all (`QUIT_CALLED_OFF_EVENT`), and `onCalledOff` hears whether this
+ * one still asks about it. What was answered for that quit counts for no other.
  */
-export function subscribeQuitRequested(onFlush: () => Promise<void> | void): () => void {
+export function subscribeQuitRequested(
+  onFlush: () => Promise<void> | void,
+  mayQuit: () => true | Promise<boolean> = () => true,
+  onCalledOff: (isAsking: boolean) => void = () => {},
+): () => void {
   if (!isTauriRuntime()) {
     return () => {};
   }
 
   let disposed = false;
-  let unlisten: UnlistenFn | null = null;
+  const stops: UnlistenFn[] = [];
+  const hear = (event: string, onHeard: () => void) => {
+    listen<void>(event, () => {
+      if (!disposed) onHeard();
+    })
+      .then((stop) => {
+        if (disposed) safeUnlisten(stop);
+        else stops.push(stop);
+      })
+      .catch(() => {
+        // Ignore event plugin setup errors when unavailable.
+      });
+  };
   let quitting = false;
+  // The question on the screen, and the shell's word that the app waits for it.
+  let question: { held: Promise<unknown> } | null = null;
+  const hold = () => Promise.allSettled([invoke<void>('quit_hold')]);
 
-  void listen<void>(QUIT_REQUESTED_EVENT, () => {
-    if (disposed || quitting) {
+  const ask = async (answer: Promise<boolean>) => {
+    const mine = { held: hold() };
+    question = mine;
+    const leave = await answer;
+    // (Another window was told to stay, and this question went with that.)
+    if (question !== mine) return;
+    question = null;
+    if (!leave) {
+      await emit(QUIT_CALLED_OFF_EVENT);
+      return;
+    }
+    try {
+      // (The shell takes its calls in no fixed order: held after it, the quit would be off.)
+      await mine.held;
+      await invoke<void>('quit_request');
+    } catch (err) {
+      onCalledOff(false);
+      throw err;
+    }
+  };
+
+  hear(QUIT_REQUESTED_EVENT, () => {
+    if (quitting) return;
+    if (question) {
+      // The same quit, asked for once more by another window or the user: one answer is for both.
+      question.held = Promise.all([question.held, hold()]);
       return;
     }
     quitting = true;
     void (async () => {
+      let answer: true | Promise<boolean> = true;
       try {
         await onFlush();
+        answer = mayQuit();
       } catch {
         // Always complete the quit handshake even if flushing fails.
-      } finally {
-        try {
-          await invoke<void>('quit_app');
-        } catch {
-          // Ignore errors if the app is already exiting.
-        }
+      }
+      // The app may stay, for this window or for another one, and be asked to quit again: as soon as
+      // the shell has this answer, which is before it is known here. (What was asked up to now, this
+      // answers.)
+      quitting = false;
+      try {
+        await (answer === true ? invoke<void>('quit_app') : ask(answer));
+      } catch {
+        // Ignore errors if the app is already exiting.
       }
     })();
-  })
-    .then((fn) => {
-      if (disposed) {
-        safeUnlisten(fn);
-        return;
-      }
-      unlisten = fn;
-    })
-    .catch(() => {
-      // Ignore event plugin setup errors when unavailable.
-    });
+  });
+  hear(QUIT_CALLED_OFF_EVENT, () => {
+    const isAsking = question !== null;
+    question = null;
+    onCalledOff(isAsking);
+  });
 
   return () => {
     disposed = true;
-    const current = unlisten;
-    unlisten = null;
-    safeUnlisten(current);
+    stops.splice(0).forEach(safeUnlisten);
   };
+}
+
+/**
+ * A note's window: before its notebook is left, `save` saves what is typed there, and the shell,
+ * which waits a moment for it, hears that it is done — also when it could not be saved.
+ */
+export function subscribeNotebookLeaving(save: () => Promise<void>): () => void {
+  if (!isTauriRuntime()) return () => {};
+  let isDisposed = false;
+  let unlisten: UnlistenFn | null = null;
+  const logFailure = (err: unknown) => {
+    const reason = err instanceof Error ? err.message : String(err);
+    void diagLogEvent('app', 'warning', `a note's window and the notebook left: ${reason}`);
+  };
+  const answer = async (id: number) => {
+    try {
+      await save();
+    } finally {
+      await invoke<void>('notebook_window_saved', { id });
+    }
+  };
+  listen<{ id: number }>(NOTEBOOK_LEAVING_EVENT, ({ payload }) => {
+    if (!isDisposed) answer(payload.id).catch(logFailure);
+  }).then((stop) => {
+    if (isDisposed) safeUnlisten(stop);
+    else unlisten = stop;
+  }, logFailure);
+  return () => {
+    isDisposed = true;
+    safeUnlisten(unlisten);
+    unlisten = null;
+  };
+}
+
+/** Shows a message in the main window, from one that is about to close. */
+export async function toastInMainWindow(
+  id: string,
+  message: string,
+  tone: ToastTone = 'neutral',
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  const event: ShellEvent = { type: 'toast', tone, id, message };
+  await emitTo('main', TAURI_EVENT_CHANNEL, event);
 }
 
 async function checkAndroidPermissionCommand(command: string): Promise<boolean> {
@@ -2961,7 +3055,8 @@ export async function githubCommitChanges(
 }
 
 /**
- * Clones a GitHub/GitLab/Forgejo repository into a local folder and opens it as a Brulion notebook (`github_clone_as_vault`).
+ * Clones a GitHub/GitLab/Forgejo repository into a local folder (`github_clone_as_vault`). The caller
+ * opens it as a notebook, with the store's `openVault`.
  */
 export async function githubCloneAsVault(payload: GitHubClonePayload): Promise<GitHubCloneResult> {
   if (!isTauriRuntime()) {
@@ -7309,6 +7404,17 @@ export async function desktopReturnToMain(
     return;
   }
   await invoke<void>('desktop_return_to_main', { pageId, closeWindowLabel });
+}
+
+/**
+ * The note's own window that calls it was asked to close, and asks the user first: the shell waits
+ * for them, and not only as long as for a page that does not answer.
+ */
+export async function windowHold(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await invoke<void>('window_hold');
 }
 
 /** What the app notes when the page's process ended and it loaded the page again. */

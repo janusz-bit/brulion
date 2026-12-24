@@ -53,6 +53,15 @@ describe('threadAcpSessionOf', () => {
     ).toMatchObject({ status: 'waiting_approval', pendingApprovals: [approval] });
   });
 
+  it('still waits for the answer when the words before the question are heard after the reading', () => {
+    const waiting = reading({ status: 'waiting_approval', pendingApprovals: [approval] });
+    expect(of(waiting, [event({ text: 'Zażółć gęślą' })])).toMatchObject({
+      status: 'waiting_approval',
+      streamingText: 'Zażółć gęślą',
+      pendingApprovals: [approval],
+    });
+  });
+
   it('goes on with the text and ends with the turn that ended meanwhile', () => {
     const more = event({ text: 'Zażółć gęślą' });
     expect(of(reading(), [more])?.streamingText).toBe('Zażółć gęślą');

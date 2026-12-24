@@ -135,7 +135,9 @@ fn new_id_of(s: &EditStamp) -> String {
     format!("e{}", COUNTER.fetch_add(1, Ordering::Relaxed) + 1)
 }
 
-pub(crate) fn stamp(e: &mut Element, s: &EditStamp) {
+/// Marks `e` as changed now: without it the scene keeps the element as it was read
+/// ([`crate::excalidraw::element_json`]).
+pub fn stamp(e: &mut Element, s: &EditStamp) {
     e.version = if e.version < i32::MAX {
         e.version + 1
     } else {

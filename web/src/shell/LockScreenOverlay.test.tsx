@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BrulionClient, createMockTransport, type RpcTransport, type TransportKind } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { IntroView } from '@/views/IntroView';
 import { SettingsView } from '@/views/SettingsView';
 import { LockScreenOverlay } from './LockScreenOverlay';
 
@@ -50,6 +51,77 @@ describe('LockScreenOverlay demo passphrase hint', () => {
     render(<LockScreenOverlay />);
     expect(screen.getByTestId('lock-custom-hint')).toHaveTextContent('imię żółwia');
     expect(screen.queryByTestId('lock-demo-hint')).not.toBeInTheDocument();
+  });
+});
+
+// Many a field saves what is typed when it is left, and a locked shell refuses every save.
+describe('the field that was typed into when the lock came', () => {
+  const setLocked = (locked: boolean) =>
+    act(() => useAppStore.setState((s) => ({ lockStatus: { ...s.lockStatus, locked } })));
+
+  async function typedField() {
+    await useAppStore.getState().bootstrap(new BrulionClient(transportOfKind('wasm')));
+    const left = vi.fn();
+    render(
+      <>
+        <input aria-label="Łączna długość" onBlur={left} />
+        <LockScreenOverlay />
+      </>,
+    );
+    const field = screen.getByLabelText('Łączna długość');
+    field.focus();
+    return { field, left };
+  }
+
+  afterEach(() => useAppStore.getState().dispose());
+
+  it('hears that it was left once the app is open again', async () => {
+    const { field, left } = await typedField();
+    setLocked(true);
+    expect(field).not.toHaveFocus();
+    // A late answer of the shell puts the caret there: the lock takes it back.
+    act(() => field.focus());
+    expect(field).not.toHaveFocus();
+    await act(async () => {});
+    expect(left).not.toHaveBeenCalled();
+
+    setLocked(false);
+    await waitFor(() => expect(left).toHaveBeenCalledTimes(1));
+  });
+
+  it('is not told so when it has the focus again', async () => {
+    const { field, left } = await typedField();
+    setLocked(true);
+    setLocked(false);
+    field.focus();
+    await act(async () => {});
+    expect(left).not.toHaveBeenCalled();
+  });
+});
+
+describe('a view behind the lock that hears each key before the lock does', () => {
+  afterEach(() => useAppStore.getState().dispose());
+
+  it('the introduction takes no step and does nothing with the notebook', async () => {
+    await useAppStore.getState().bootstrap(new BrulionClient(transportOfKind('mock')));
+    act(() => useAppStore.getState().setIntroOpen(true, true));
+    render(
+      <>
+        <IntroView />
+        <LockScreenOverlay />
+      </>,
+    );
+    const step = () => screen.getByTestId('intro-view').dataset.step;
+    fireEvent.keyDown(screen.getByTestId('intro-view'), { key: 'Enter', ctrlKey: true });
+    expect(step()).toBe('look');
+
+    const lockStatus = { ...useAppStore.getState().lockStatus, locked: true, pinConfigured: true };
+    act(() => useAppStore.setState({ lockStatus }));
+    const lock = screen.getByTestId('lock-screen-overlay');
+    fireEvent.keyDown(lock, { key: 'Enter', ctrlKey: true });
+    expect(step()).toBe('look');
+    fireEvent.keyDown(lock, { key: 'ArrowLeft', altKey: true });
+    expect(step()).toBe('look');
   });
 });
 

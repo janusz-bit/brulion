@@ -1,14 +1,36 @@
-import { ChevronLeft, ChevronRight, CornerDownLeft } from 'lucide-react';
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
-import { Button, EmptyState, Spinner } from '@/components';
+import { AlertTriangle, ChevronLeft, ChevronRight, CornerDownLeft } from 'lucide-react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Button, EmptyState, Spinner, ToastStack } from '@/components';
+import { translate } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
-import { desktopReturnToMain, isTauriRuntime, type PageDetail } from '@/rpc';
-import { useAppStore } from '@/store/appStore';
+import {
+  desktopReturnToMain,
+  diagLogEvent,
+  isTauriRuntime,
+  normalizeRpcError,
+  subscribeNotebookLeaving,
+  toastInMainWindow,
+  windowHold,
+  type PageDetail,
+} from '@/rpc';
+import { leaveWindow, showsEncryptedText, useAppStore } from '@/store/appStore';
 import { PageView } from '@/views/PageView';
+import {
+  holdsNotSavedText,
+  isNotSavedToast,
+  saveOpenFields,
+  settleWithin,
+  unsavedTexts,
+} from './draftFlush';
 import { ViewErrorBoundary } from './ErrorBoundary';
 import { LockScreenOverlay } from './LockScreenOverlay';
 import { OverlayErrorBoundary } from './OverlayErrorBoundary';
+import { UnsavedSourceQuestion } from './UnsavedSourceQuestion';
+import { focusIfAllowed } from './focusGuard';
+import { leaveSources, useUnsavedSources } from './sourceSaves';
+import { copyNotSaved } from './typedField';
 import { WritingDialog } from './WritingDialog';
+import { useAppLockActivity } from './useAppLockActivity';
 import { useEncryptedNotesLock } from './useEncryptedNotesLock';
 
 export interface PageWindowShellProps {
@@ -22,6 +44,107 @@ async function closeCurrentOsWindow(): Promise<void> {
     await getCurrentWindow().close();
   } catch {
     window.close();
+  }
+}
+
+/** The shell closes the window when nothing is heard of it; it is told that the user is asked. */
+function holdWindow(): void {
+  windowHold().catch((err: unknown) => {
+    const reason = normalizeRpcError(err).message;
+    void diagLogEvent('app', 'error', `a note's window closes while it asks: ${reason}`);
+  });
+}
+
+/** Whoever closes this window (its button, Ctrl+W, the shell): what is typed in it is saved first. */
+function useCloseAfterSaving(): void {
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let isDisposed = false;
+    let unlisten: (() => void) | null = null;
+    void (async () => {
+      try {
+        const { getCurrentWindow } = await import('@tauri-apps/api/window');
+        const stop = await getCurrentWindow().onCloseRequested(async (event) => {
+          if (!(await leaveWindow(holdWindow))) event.preventDefault();
+        });
+        if (isDisposed) stop();
+        else unlisten = stop;
+      } catch (err) {
+        const reason = normalizeRpcError(err).message;
+        void diagLogEvent('app', 'warning', `a note's window closes without saving: ${reason}`);
+      }
+    })();
+    return () => {
+      isDisposed = true;
+      unlisten?.();
+    };
+  }, []);
+}
+
+/** How long a save before the notebook is left is waited for here: a little less than the shell waits. */
+const SAVE_BEFORE_LEAVING_MS = 2_500;
+
+/** The window goes with its notebook, and the main window says so, and what was lost here. */
+async function closeWithNotebook(): Promise<void> {
+  const { ready, language, vaultName, toasts } = useAppStore.getState();
+  try {
+    if (ready) {
+      const message = translate(language, 'pageWindowsClosedToast', { name: vaultName });
+      await toastInMainWindow(`note-windows-closed-${Date.now()}`, message);
+    }
+    for (const { id, message, tone } of toasts.filter(isNotSavedToast)) {
+      await toastInMainWindow(`${id}-${Date.now()}`, message, tone);
+    }
+  } catch (err) {
+    const reason = normalizeRpcError(err).message;
+    void diagLogEvent('app', 'warning', `a note's window closes and nobody says so: ${reason}`);
+  }
+  await closeCurrentOsWindow();
+}
+
+/**
+ * The note is one of the notebook the window was opened from. What is typed is saved before that
+ * notebook is left; after it the window closes, unless a text is only here: answered then, for the
+ * window to say so.
+ */
+function useNotebookOfWindow(): string[] | null {
+  const notebookIsAway = useAppStore((s) => s.notebookIsAway);
+  const hasMessage = useAppStore((s) => s.toasts.some(holdsNotSavedText));
+  // (Read again without it: the text of an encrypted note goes with its key.)
+  const showsSecret = useAppStore(showsEncryptedText);
+  const [texts, setTexts] = useState<string[] | null>(null);
+  useEffect(
+    () => subscribeNotebookLeaving(() => settleWithin(saveOpenFields(), SAVE_BEFORE_LEAVING_MS)),
+    [],
+  );
+  useEffect(() => {
+    if (!notebookIsAway) return;
+    let isOver = false;
+    void (async () => {
+      // (A save still on its way is answered first.)
+      await Promise.allSettled(saveOpenFields());
+      if (!isOver) setTexts(unsavedTexts());
+    })();
+    return () => {
+      isOver = true;
+      setTexts(null);
+    };
+  }, [notebookIsAway, showsSecret]);
+  const holdsNothing = texts?.length === 0 && !hasMessage;
+  useEffect(() => {
+    if (holdsNothing) void closeWithNotebook();
+  }, [holdsNothing]);
+  return holdsNothing ? null : texts;
+}
+
+async function setCurrentOsWindowTitle(title: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    await getCurrentWindow().setTitle(title);
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    void diagLogEvent('app', 'warning', `the title of a note's window was not changed: ${reason}`);
   }
 }
 
@@ -44,6 +167,30 @@ export function PageWindowShell({ initialPageId }: PageWindowShellProps) {
   const isLocked = useAppStore((s) => s.lockStatus.locked);
   const writingDialog = useAppStore((s) => s.writingDialog);
   const closeWritingDialog = useAppStore((s) => s.closeWritingDialog);
+  const toasts = useAppStore((s) => s.toasts);
+  const dismissToast = useAppStore((s) => s.dismissToast);
+  const unsavedSources = useUnsavedSources((s) => s.asked);
+  const notebookIsAway = useAppStore((s) => s.notebookIsAway);
+  const vaultName = useAppStore((s) => s.vaultName);
+  const keptTexts = useNotebookOfWindow();
+  const sheetRef = useRef<HTMLElement | null>(null);
+  const leftFieldRef = useRef<HTMLElement | null>(null);
+  // Nothing takes what a field hands over when it is left: it stays open, with its text. It has no
+  // keys meanwhile (WebKitGTK leaves the focus in a field that becomes inert, and writes there).
+  useLayoutEffect(() => {
+    const sheet = sheetRef.current;
+    if (!notebookIsAway || !sheet) return;
+    const hold = (event: FocusEvent) => event.stopPropagation();
+    sheet.addEventListener('focusout', hold, true);
+    const field = document.activeElement;
+    leftFieldRef.current = field instanceof HTMLElement && sheet.contains(field) ? field : null;
+    leftFieldRef.current?.blur();
+    return () => sheet.removeEventListener('focusout', hold, true);
+  }, [notebookIsAway]);
+  useLayoutEffect(() => {
+    if (!notebookIsAway) focusIfAllowed(leftFieldRef.current);
+  }, [notebookIsAway]);
+  useCloseAfterSaving();
 
   const [history, setHistory] = useState<string[]>([initialPageId]);
   const [historyIdx, setHistoryIdx] = useState(0);
@@ -55,9 +202,12 @@ export function PageWindowShell({ initialPageId }: PageWindowShellProps) {
   const currentPageId = history[historyIdx] ?? initialPageId;
 
   useEncryptedNotesLock();
+  useAppLockActivity(true);
 
+  // Nothing is read behind the lock. A note it kept from being read is read after the unlock.
+  const awaitsUnlock = isLocked && loading;
   useEffect(() => {
-    if (!ready || !client || !currentPageId) return;
+    if (!ready || !client || !currentPageId || awaitsUnlock) return;
     let cancelled = false;
     pendingNavIdRef.current = currentPageId;
     setLoading(true);
@@ -75,8 +225,9 @@ export function PageWindowShell({ initialPageId }: PageWindowShellProps) {
           setLoading(false);
         }
       })
-      .catch(() => {
-        if (!cancelled) {
+      .catch((err: unknown) => {
+        // (`lock.changed` is on its way: the note still loads.)
+        if (!cancelled && normalizeRpcError(err).code !== 'locked') {
           if (pendingNavIdRef.current === currentPageId) {
             pendingNavIdRef.current = null;
           }
@@ -88,7 +239,7 @@ export function PageWindowShell({ initialPageId }: PageWindowShellProps) {
     return () => {
       cancelled = true;
     };
-  }, [ready, client, currentPageId, openPage]);
+  }, [ready, client, currentPageId, openPage, awaitsUnlock]);
 
   // Keep synced with store edits to the open page
   useEffect(() => {
@@ -97,31 +248,41 @@ export function PageWindowShell({ initialPageId }: PageWindowShellProps) {
     }
   }, [activePage, currentPageId]);
 
+  // The system shows the title wherever it lists the windows: behind the lock it names no note.
+  const windowTitle = isLocked
+    ? t('appName')
+    : t('pageWindowTitle', { title: page?.title || t('untitledPage') });
+  // (Until the note is read, the system's title is the one the window was made with.)
+  const titleKnown = isLocked || page !== null;
   useEffect(() => {
-    const pageTitle = page?.title || t('untitledPage');
-    document.title = t('pageWindowTitle', { title: pageTitle });
-  }, [page?.title, t]);
+    document.title = windowTitle;
+    if (titleKnown) void setCurrentOsWindowTitle(windowTitle);
+  }, [windowTitle, titleKnown]);
 
-  const canBack = historyIdx > 0;
-  const canForward = historyIdx < history.length - 1;
+  // (The other notebook may have a page of the same name.)
+  const canBack = !notebookIsAway && historyIdx > 0;
+  const canForward = !notebookIsAway && historyIdx < history.length - 1;
 
-  const goBack = useCallback(() => {
-    setHistoryIdx((i) => {
-      const next = Math.max(0, i - 1);
-      pendingNavIdRef.current = history[next] ?? null;
-      return next;
-    });
-  }, [history]);
-
-  const goForward = useCallback(() => {
-    setHistoryIdx((i) => {
-      const next = Math.min(history.length - 1, i + 1);
-      pendingNavIdRef.current = history[next] ?? null;
-      return next;
-    });
-  }, [history]);
+  const goBy = useCallback(
+    async (step: number) => {
+      if (useAppStore.getState().notebookIsAway) return;
+      const leave = leaveSources();
+      if (leave !== true && !(await leave)) return;
+      setHistoryIdx((i) => {
+        const next = Math.min(history.length - 1, Math.max(0, i + step));
+        pendingNavIdRef.current = history[next] ?? null;
+        return next;
+      });
+    },
+    [history],
+  );
+  const goBack = useCallback(() => void goBy(-1), [goBy]);
+  const goForward = useCallback(() => void goBy(1), [goBy]);
 
   const handleReturnToMain = useCallback(async () => {
+    if (useAppStore.getState().notebookIsAway) return;
+    // (The window is about to close, which would ask too: after the main one shows the page.)
+    if (!(await leaveWindow()) || useAppStore.getState().notebookIsAway) return;
     const label = await getCurrentWindowLabel();
     await desktopReturnToMain(currentPageId, label);
     if (!isTauriRuntime()) {
@@ -131,6 +292,7 @@ export function PageWindowShell({ initialPageId }: PageWindowShellProps) {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (useAppStore.getState().lockStatus.locked) return;
       const mod = event.ctrlKey || event.metaKey;
       if (event.altKey && event.key === 'ArrowLeft') {
         event.preventDefault();
@@ -227,6 +389,7 @@ export function PageWindowShell({ initialPageId }: PageWindowShellProps) {
           type="button"
           variant="ghost"
           size="sm"
+          disabled={notebookIsAway}
           icon={<CornerDownLeft size={14} />}
           aria-label={t('pageWindowReturn')}
           title={`${t('pageWindowReturn')} (Ctrl+Shift+M)`}
@@ -237,7 +400,37 @@ export function PageWindowShell({ initialPageId }: PageWindowShellProps) {
         </Button>
       </header>
 
-      <main className="page-window__sheet">
+      {keptTexts ? (
+        <div
+          className="m10a-banner m10a-banner--error page-window__away"
+          role="alert"
+          data-testid="page-window-away"
+        >
+          <AlertTriangle size={16} aria-hidden="true" />
+          <span>
+            {t('pageWindowNotebookNotOpen', { name: vaultName })}
+            {keptTexts.length > 0 ? ` ${t('pageWindowTextStays')}` : null}
+          </span>
+          {keptTexts.length > 0 ? (
+            <div className="m10a-banner__actions">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                data-testid="page-window-copy-btn"
+                onClick={() => void copyNotSaved(unsavedTexts().join('\n\n'), 'page-window')}
+              >
+                {t('pageWindowCopyUnsaved')}
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      <main
+        ref={sheetRef}
+        className="page-window__sheet"
+        {...(notebookIsAway ? { inert: true } : {})}
+      >
         {loading || !ready ? (
           <div className="shell-lazy-fallback">
             <Spinner size={20} label={t('loading')} />
@@ -270,7 +463,15 @@ export function PageWindowShell({ initialPageId }: PageWindowShellProps) {
       >
         <WritingDialog />
       </OverlayErrorBoundary>
+      <OverlayErrorBoundary
+        name="unsaved-source"
+        open={Boolean(unsavedSources)}
+        onClose={() => useUnsavedSources.getState().answer(false)}
+      >
+        <UnsavedSourceQuestion />
+      </OverlayErrorBoundary>
       {isLocked ? <LockScreenOverlay /> : null}
+      <ToastStack toasts={toasts} onDismiss={dismissToast} closeLabel={t('close')} />
     </div>
   );
 }

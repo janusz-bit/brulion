@@ -16,7 +16,8 @@
 //! * [`svgwrite`] — the SVG Brulion writes (light, dark, as the app), a scene embedded in another
 //!   program's picture; [`palette`] — the colours of the dark theme, `dark_svg`;
 //! * [`excalidrawmd`] — the Obsidian Excalidraw plugin's `*.excalidraw.md` files; [`lzstring`];
-//! * [`drawingfile`] — one API for the three formats; [`backdrop`] — a picture or a PDF page under
+//! * [`drawingfile`] — one API for the three formats, a drawing written back into its file with
+//!   every byte that did not change (`keep`); [`backdrop`] — a picture or a PDF page under
 //!   the ink; [`clipboard`] — Excalidraw's clipboard both ways;
 //! * [`stroke`] — the outline of a freehand line (perfect-freehand); [`xml`] — the first start
 //!   tag and the dark SVG over `brulion-qxml` (Qt's `QXmlStreamReader`/`QXmlStreamWriter`).
@@ -92,6 +93,7 @@ pub mod edit;
 pub mod excalidraw;
 pub mod excalidrawmd;
 pub mod geometry;
+mod keep;
 pub mod lzstring;
 pub mod merge;
 pub mod model;

@@ -770,7 +770,7 @@ pub fn reset_ui_layout(
 
 // ---- 3. Built-in & Notebook Extension Source Editor + Restore -----------------------------------
 
-fn builtin_override_rel_path(id: &str) -> Option<String> {
+pub(crate) fn builtin_override_rel_path(id: &str) -> Option<String> {
     let clean = id.trim();
     if matches!(clean, "silownia" | "asystent" | "nawyki" | "fiszki") {
         Some(format!("{EXTENSIONS_OVERRIDE_DIR}/{clean}.luau"))

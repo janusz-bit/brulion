@@ -21,7 +21,11 @@ and the `brulion-android` plugin).
 | `watch_start` | `{ root }` | `null`; starts recursive watcher, emits `brulion://fs-events` and refreshes `AppBackend` on genuine external edits (emitting `vault.changed` on `brulion:event`) |
 | `watch_stop` | `{ root }` | `null` (for one root the last `watch_start`/`watch_stop` call wins, even while a start is still running) |
 | `set_close_to_tray` | `{ enabled }` | `null` (desktop: closing the main window hides it to the tray; ignored without a tray; no-op on mobile) |
-| `quit_app` | – | `null` (exits the app at once; the answer to `brulion://quit-requested`) |
+| `quit_app` | – | `null` (the window has saved what is typed in it: the answer to `brulion://quit-requested`; the app exits once every window with notes has; nothing happens when another one held the quit) |
+| `quit_hold` | – | `null` (the other answer: the window asks the user about a text it could not save; the quit is off, the main window shown again if it was, the asking one in front) |
+| `quit_request` | – | `null` (quits as the tray's "Quit" does, `brulion://quit-requested` first: the user chose to go without that text; no-op on mobile) |
+| `window_hold` | – | `null` (a note's own window that was asked to close asks the user about a text it could not save: it stays until they answer; without this the shell closes it after 3 s, "When the page's process ends") |
+| `notebook_window_saved` | `{ id }` | `null` (a note's window has saved what is typed in it, as far as it could: its answer to `brulion://notebook-leaving`) |
 | `show_main_window` | – | `null` (shows, un-minimises and focuses the main window) |
 | `desktop_get_startup_theme` | – | `{ dark, themeMode, newLook, lightSurface, darkSurface, backgroundHex }`; returns the startup appearance resolved from `shell-state.json` before the notebook finishes opening (bypasses `StartupGate`) |
 | `desktop_mark_first_paint` | `{ dark? }` | `null`; called once the frontend has hydrated the startup theme and painted its first frame, updating the native window ground colour if `system` mode differed and revealing the main window (unless `--hidden`; bypasses `StartupGate`) |
@@ -85,7 +89,7 @@ and the `brulion-android` plugin).
 | `github_sync_now` | `{ mode, commitMessage? }` (`mode`: `"pull" \| "push" \| "sync"`) | `{ ok, pulledFiles, pushedFiles, headSha, conflicts, message, proposalUrl? }`; runs real `brulion-github::RepoSync` against the active vault, updates last sync metadata, refreshes `AppBackend`, and emits `vault.changed` on `brulion:event` when vault files changed |
 | `github_local_changes` | – | `{ hasPulled, headCommit, changes: [{ path, kind, proposed, diffPreview }] }`; inspects local uncommitted repository changes and diff previews without network calls |
 | `github_commit_changes` | `{ args: { message, paths, propose, proposalTitle, proposalBody } }` | `GitHubSyncResultDto`; commits selected files directly or creates a Pull/Merge Request proposal via `brulion-github::RepoSync` |
-| `github_clone_as_vault` | `{ args: { config, targetDir, vaultName? } }` | `{ ok, vaultPath, pulledFiles, headSha, message }`; clones a remote GitHub/GitLab/Forgejo repository into a new local notebook folder and opens it in `AppBackend` |
+| `github_clone_as_vault` | `{ args: { config, targetDir } }` | `{ ok, vaultPath, pulledFiles, headSha, message }`; clones a remote GitHub/GitLab/Forgejo repository into a new local notebook folder. The dialog opens it with `vault.open`, as any notebook |
 | `caldav_get_config` | – | `{ enabled, serverUrl, username, hasPassword, emailAddresses, calendarUrl, taskListUrl, icsFeedUrls, syncTasksBidirectional, alarmsEnabled, extraAccounts, lastSyncedAt }` (persisted multi-account CalDAV & ICS config; never returns plaintext passwords) |
 | `caldav_save_config` | `{ config: { enabled, serverUrl, username, password?, clearPassword?, emailAddresses?, calendarUrl, taskListUrl, icsFeedUrls, syncTasksBidirectional, alarmsEnabled?, extraAccounts? } }` | Updated `CalDavConfigDto`; validates all CalDAV account and ICS feed URLs, preserves saved passwords unless replaced or `clearPassword: true`, persists to `shell-state.json` (`0600` on Unix), updates local `CalendarStore` settings, and refreshes `VALARM` reminders |
 | `caldav_test_connection` | `{ config? }` | `{ ok, message, calendars: [{ url, displayName, supportsEvents, supportsTasks }] }`; runs CalDAV discovery via `brulion_caldav::client::CalDavClient` over `reqwest` (supports testing primary or an extra account via `accountId`) |
@@ -284,15 +288,30 @@ and the `brulion-android` plugin).
 
 * `brulion:event` — typed `brulion_app_shell::ShellEvent` push notifications tagged by `type`
   (`vault.changed`, `theme.changed`, `settings.changed`, `extensions.changed`, `encryption.locked`,
-  `sync.status`, `reminder.upcoming`, `agent.status`, `navigate`, `toast`); the frontend's
+  `lock.changed`, `sync.status`, `reminder.upcoming`, `agent.status`, `navigate`, `toast`); the frontend's
   `ShellEvent` type is generated from the Rust enum (see [The RPC contract](#the-rpc-contract)).
 * `brulion:sync-progress` — live file/byte synchronization progress `{ running, phase, done, total, path, bytesDone, changes, errors, elapsedMs }`.
 * `brulion://fs-events` — debounced (~300 ms) raw filesystem batches `{ root, events, rescan? }`.
 * `brulion://quit-requested` — emitted on desktop quit (no payload): flush pending edits, then call
-  `quit_app` (forced exit after 3 s grace period).
+  `quit_app` (forced exit after 3 s grace period), or `quit_hold` to ask the user first about a text
+  that could not be saved, and `quit_request` when they let go of it. The main window and the notes'
+  own windows each answer (one that is gone meanwhile is not waited for); the first `quit_hold` calls
+  the quit off for all of them. A quit asked for while one waits changes nothing: every window still
+  gets to answer. A window whose question is still open answers `quit_hold` again and asks nothing
+  new.
+
+  A window whose user chose to stay tells the others with an event of its own, not the shell's:
+  `brulion://quit-called-off` (no payload). The quit that went from window to window is over then. A
+  question another window still asks about it closes, and a text it was told to go without, of a
+  notebook that is not open, is asked about again by the next quit (`quitIsOff` in
+  `web/src/store/appStore.ts`).
+* `brulion://notebook-leaving` — emitted before the open notebook is left `{ id }`: a note's window
+  saves what is typed in it, then calls `notebook_window_saved` with the `id`, also when it could not
+  save. The other notebook waits for the answers, at most 3 s (see
+  [Each window has its notebook](#each-window-has-its-notebook)).
 * `brulion://deep-link` — parsed `brulion://` deep-link action `{ rawUrl, kind, path?, page?, title?, folder?, content?, text?, target?, code?, host?, destination?, seq }`. `seq` is the number of a link the shell also keeps for `desktop_take_pending_deep_links` (1, 2, …), so that the page acts once on a link it both hears and takes; 0 for an action that is only emitted (the control socket's `open`, a window handing a page back to the main one).
 * `brulion://tray-action` — system tray menu action `{ action: "sync" }`.
-* `brulion://ipc-ui-request` — a request for the window `{ reqId, method, params }`, answered via `ipc_ui_reply` by the main window's `web/src/shell/ipcDomBridge.ts` — a chunk of its own, loaded with the first request (`web/src/shell/ipcUiRequests.ts`: requests that come while it loads wait and are answered in order; a failed load is answered `failed`, not left to time out; the toasts `state` reports are noted from the start by `ipcToastLog.ts`). `method` is the control protocol's own name: one of `find`, `click`, `longPress`, `doubleClick`, `drag`, `scroll`, `type`, `paste`, `key`, `waitFor`, `inspect`, `setProperty` from a `brulion-cli app ...` client (parameters as docs/CLI.md "Remote control" lists them; a `waitFor` route arrives as a `NavigateTarget`), or one the shell asks for itself — `uiState` (what the window shows, for `state`), `settle` (wait until the page stopped changing, before a screenshot) and `cancel` (`{ reqId }`: that request's client left). Both sides read the list from `web/src/shell/ipcUiMethods.json`'s tests. `screenshot` is not passed on: the shell reads the WebView's own picture (`src-tauri/src/webview_capture.rs`: WebKitGTK's snapshot on Linux).
+* `brulion://ipc-ui-request` — a request for the window `{ reqId, method, params }`, answered via `ipc_ui_reply` by the main window's `web/src/shell/ipcDomBridge.ts` — a chunk of its own, loaded with the first request (`web/src/shell/ipcUiRequests.ts`: requests that come while it loads wait and are answered in order; a failed load is answered `failed`, not left to time out; the toasts `state` reports are noted from the start by `ipcToastLog.ts`). `method` is the control protocol's own name: one of `find`, `click`, `longPress`, `doubleClick`, `drag`, `scroll`, `type`, `paste`, `key`, `waitFor`, `inspect`, `setProperty` from a `brulion-cli app ...` client (parameters as docs/CLI.md "Remote control" lists them; a `waitFor` route arrives as a `NavigateTarget`), or one the shell asks for itself — `uiState` (what the window shows, for `state`), `settle` (wait until the page stopped changing, before a screenshot), `cancel` (`{ reqId }`: that request's client left) and `toggleDocs` (opens the documentation or leaves it, for `command open-docs`; `{ route }`, or `failed` while the open notebook was not left). Both sides read the list from `web/src/shell/ipcUiMethods.json`'s tests. `screenshot` is not passed on: the shell reads the WebView's own picture (`src-tauri/src/webview_capture.rs`: WebKitGTK's snapshot on Linux).
 * `brulion://ipc-action` — remote navigation/command/chat action `{ action, ... }` dispatched from a `brulion-cli app ...` client. An `open` or `navigate` carries `seq`, the number it is kept under for `ipc_take_pending_actions`.
 
   The main window subscribes to `brulion://deep-link`, `brulion://tray-action`,
@@ -330,17 +349,17 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 | `journal.list` | Daily journal notes + today's state strip (overdue count, next alarm/reminder); today is listed before it has a note, as what it starts with |
 | `journal.capture` | `{ text }` → `{ kind, text, date, time, when, line, path }`: quick capture into today's journal, as `brulion-cli capture` and the remote control's `app capture --text` take a line down. The first date phrase of the line ("jutro o 18", "w piątek", "tomorrow at 9"; docs/SYNTAX.md §8, the UI's language) is taken out of the text and makes it a task: with a time a `⏰` reminder (`kind: "reminder"`), without one a `📅` due date (`"due"`); a line without a date is a plain block (`"note"`). Fails with `io_error` without writing if today's journal file exists and cannot be read, and appends via compare-and-swap (see "Writing a whole note"). The quick capture window's journal target calls it; a new page's text and the tray's note are never read for dates |
 | `journal.dayPage` | `{ date }` → `{ date, pageId, exists }`: where a day's note is (also under another name the journal folder accepts) or will be. Never writes — see "Days without a note" below |
-| `page.read` / `page.write` / `page.create` / `page.rename` / `page.delete` | Note CRUD with link-preserving rename and trash; `page.read` of a journal day without a note answers with what the day starts with, marked `unwritten`; `page.write` with `baseContent` writes only over that text, otherwise it fails with a `conflict` error carrying the note's current text (see "Writing a whole note") |
+| `page.read` / `page.write` / `page.create` / `page.rename` / `page.delete` | Note CRUD with link-preserving rename and trash; `page.read` of a journal day without a note answers with what the day starts with, marked `unwritten`; `page.write` with `baseContent` writes only over that text, otherwise it fails with a `conflict` error carrying the note's current text, and with `vaultPath` only while that notebook is open (`other_vault`; see "Writing a whole note") |
 | `page.append` / `page.unappend` | `{ pageId, text, separator: "blankLine" \| "line" }` → `{ page, created, undo }`: appends to the note as it is in the backend (read and written in one step), in the note's own line ending; a journal day without a note starts from its template and `created` says so; a note that cannot be read is never written. `page.unappend` takes the `undo` back and removes only that text, keeping what was typed since (see "Writing a whole note") |
 | `page.followLink` | The note a clicked `[[link]]` opens: the one it resolves to (path, relative path, base name, alias), otherwise a new empty page where the unresolved link points (`newPagesFolder`). A link to a day without a note opens that day and makes nothing — docs/SYNTAX.md §2 |
 | `page.backlinks` / `page.outline` / `page.richBlocks` | Incoming links, unlinked mentions, parsed Markdown headings, and live rich note blocks (calc, inline `{=}`, formula tables, Dataview queries, `bases`, `footnotes`, Mermaid SVG, charts, transclusions, and X post embeds `xEmbeds`) |
 | `page.toggleFavorite` / `page.setProperty` / `page.deleteProperty` | Persistent favorites and YAML/Logseq page properties; with `baseValue` (the value the change was made from) a property changed meanwhile is not written over (`conflict`) |
-| `editor.open` / `editor.blocks` / `editor.command` | Outliner & document editor sessions (`appendBlock`, `insertBlockAfter` and `insertBlockBefore` — all three answer with the block they made as `focus`; `appendBlock` and `insertBlockAfter` may carry a `paste` of Markdown into it, one undo step —, `updateBlock` — with `baseText` it never writes over a block changed meanwhile, see "What is typed is never dropped" —, `splitBlock`, `mergeWithPrevious`, `deleteBlock` (the block alone: its children stay, one level up; a folded block takes the children it hides), `indentBlock`, `outdentBlock`, `moveBlock`, `toggleBlockTask`, `toggleBlockFold`, `setMode`, `replaceSource`, `undo`, `redo`) |
+| `editor.open` / `editor.blocks` / `editor.command` | Outliner & document editor sessions (`appendBlock`, `insertBlockAfter` and `insertBlockBefore` — all three answer with the block they made as `focus`; `appendBlock` and `insertBlockAfter` may carry a `paste` of Markdown into it, one undo step, and `insteadOf`, the block they take out in the same step unless it reads otherwise by now —, `updateBlock` — with `baseText` it never writes over a block changed meanwhile, see "What is typed is never dropped" —, `splitBlock`, `mergeWithPrevious`, `deleteBlock` (the block alone: its children stay, one level up; a folded block takes the children it hides), `indentBlock`, `outdentBlock`, `moveBlock`, `toggleBlockTask`, `toggleBlockFold`, `setMode`, `replaceSource`, `undo`, `redo`). A command whose note cannot be written changes neither the blocks' ids nor the undo |
 | `tasks.list` / `tasks.toggle` / `tasks.add` | Task listing/filtering, status toggling, and task capture into journals or pages; each `TaskItem` carries its dependency state (`dependsOn` per `⛔` id with the task it waits for, `blocked`, `blockingCount`, `dependencyMissing`, `dependencyCycle`), worked out once per list by `VaultIndex::task_dependency_overview` (docs/SYNTAX.md §5 "Dependencies") |
 | `calendar.range` | Date-range items via `brulion-reminders::calendar_items` |
 | `search.query` | Full-text BM25+ / prefix / fuzzy search with Polish diacritic folding over the notes and the text of the notebook's attachments: PDFs page by page (a pure-Rust reader, `brulion-app-shell`'s `pdf_text`), DOCX, PPTX, ODT, EPUB, XLSX, ODS, ODP, RTF, DOC and PPT by part, slide or sheet (`brulion-attachments`), pictures by name. A file found is a result of `kind: "attachment"` with `attachment: { path, format, page?, pageCount? }` (`page` 1-based, absent when only the name matched; `extraMatches` its other pages that match). The query's `in:` filters narrow the kinds (`in:pdf`, `in:documents`, `in:pictures`, `in:attachments`, `in:notes`, `in:pages`, `in:journals`; also `type:`, Polish `w:` / `typ:`); a query with operators, a regular expression or the case-sensitive option finds notes only. The files are read by the queries themselves, about 200 ms each (the shell starts no thread): `attachmentsPending` says how many are left, and the interface asks again until it is gone. What was read is cached by `brulion-app-attachments` in `<device state>/attachments/` (records by content hash, the notebook's manifest) — in memory on a host without a data folder (the browser build), never in the notebook |
 | `tags.list` / `graph.data` | Hierarchical tag index and link graph nodes/edges |
-| `commands.list` / `commands.run` | Localized command palette and execution |
+| `commands.list` / `commands.run` | Localized command palette and execution. No command leaves the open notebook: `open-docs` is `refused`, the window opens the documentation with `vault.openDocs` |
 | `tabs.state` / `tabs.open` / `tabs.close` / `tabs.select` | Workspace tab bar management |
 | `sync.status` / `sync.trigger` | Local sync status and conflict detection |
 | `agents.list` / `agents.send` / `agents.fork` / `agents.rename` / `agents.delete` / `agents.recordTurn` | Persistent `.brulion/chats/` AI threads, tool artifacts, approval responses, and branching lineage |
@@ -350,13 +369,13 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 | `io.formats` / `io.exportPlan` / `io.analyzeCsv` / `io.importFiles` / `io.exportPage` | All 19 import formats (including in-memory/WASM & dry-run), CSV column mapping analysis, and 12+ export formats including native vector PDF and `BRL1` password-protected single HTML via `brulion-io` + `brulion-publish` |
 | `projects.list` | Code project summaries |
 | `flashcards.due` / `flashcards.review` | Spaced-repetition flashcards extracted from notes and scheduled with FSRS-6 via `brulion-fsrsfit` |
-| `habits.summary` / `habits.toggle` | Habit streaks and 14-day check-in grids of the habits defined in notes (`habit::`/`nawyk::`) and in `.brulion/habits.json`. A tick is a check in the day's daily note (`- [x] Name #habit ✅ date`; `VaultChanged` with the reason `journal` follows), and a check changed in the note shows here; the file keeps the days no note has: ticked by older versions, in an encrypted note, or without a place for the line (docs/SYNTAX.md "Habits"). When either cannot be written, the call fails and neither is changed; a file that is damaged or cannot be read stays as it is and refuses every change (`store_unreadable`) (`completionRate` / legacy-named `completionRate30d` hold the overall completion rate since the habit's start, up to 3660 days) |
+| `habits.summary` / `habits.toggle` | Habit streaks and 14-day check-in grids of the habits defined in notes (`habit::`/`nawyk::`) and in `.brulion/habits.json`. A tick is a check in the day's daily note (`- [x] Name #habit ✅ date`; `VaultChanged` with the reason `journal` follows), and a check changed in the note shows here; the file keeps the days no note has: ticked by older versions, in an encrypted note, or without a place for the line (docs/SYNTAX.md "Habits"). When either cannot be written, the call fails and neither is changed; a file that is damaged or cannot be read stays as it is and refuses every change (`store_unreadable`, "Damaged files in `.brulion`") (`completionRate` / legacy-named `completionRate30d` hold the overall completion rate since the habit's start, up to 3660 days) |
 | `gym.exercises` | The full bundled exercise catalog (879 exercises of `brulion-extensions/builtin/exercises.json` with their Polish/English instructions and free-exercise-db `pictures`): `{ query?, muscles?, muscleGroup?, equipment?, locale?, limit? }` → `{ total, locale, muscles, equipment, items }`, case- and diacritic-folded matching of ids, names and aliases (exact, then prefix, then words), primary-muscle and equipment filters (any of each), no notebook needed; the Gym view's Catalog tab on every platform |
 | `canvas.read` / `canvas.save` | JSON Canvas 1.0 `.canvas` read/write via `brulion-canvas` |
 | `conflicts.list` / `conflicts.resolve` | Sync conflict sibling discovery and resolution (`local`, `remote`, `both`, `merged`); `both` gives a note one frontmatter with the properties of both versions (docs/SYNTAX.md "Two versions of a note kept in one") and refuses a file that is not UTF-8 (`invalid_params`). A conflict copy, or the file it is of, that is written, changed or removed is announced with the event `sync.status` after `vault.changed`, also when a call of the app's own did it |
 | `replace.preview` / `replace.apply` / `replace.undo` | Global literal/regex search-and-replace across vault notes with live `VaultIndex` refresh. `replace.preview` gives each page's `hash`; `replace.apply` with `expectedHashes` (page → hash) leaves a page alone whose file holds something else by now, and answers `{ replacedCount, modifiedPages, changed, failed, undoToken }` (`changed`, `failed`: `{ pageId, pageTitle }` of the pages left alone). `replace.undo` `{ token }` → `{ restoredPages, changed, failed }` puts back the files that still hold what was written; the texts are in memory until the next replace that writes, another notebook or the app lock, then `not_found`; a replace whose texts (before and after) are over 64 MiB is written with `undoToken: null`, and the version history has the old ones. Encrypted fragments are never searched |
 | `attachments.list` | Vault attachment gallery (image/PDF/audio/other) with backlinks, PDF page counts, and filters |
-| `lock.status` / `lock.lock` / `lock.unlock` / `lock.configure` / `lock.activity` | Real cryptographic App Lock (`brulion-applock` + `brulion-crypto` PBKDF2-SHA512 PIN/passphrase hashing, exponential backoff, idle & background auto-lock persisted in `<device state>/applock.json`, "Device state"). `lock.activity` `encryptedNotes` is about the time of the open encrypted notes alone ("Encrypted notes lock on time") |
+| `lock.status` / `lock.lock` / `lock.unlock` / `lock.configure` / `lock.activity` | Real cryptographic App Lock (`brulion-applock` + `brulion-crypto` PBKDF2-SHA512 PIN/passphrase hashing, exponential backoff, idle & background auto-lock persisted in `<device state>/applock.json`, "Device state"); a file that cannot be read: "Damaged files in `.brulion`". `lock.activity` `encryptedNotes` is about the time of the open encrypted notes alone ("Encrypted notes lock on time") |
 | `encryption.status` / `encryption.unlockNote` / `encryption.lockNote` / `encryption.encryptNote` / `encryption.decryptNotePermanently` / `encryption.encryptInline` / `encryption.decryptInline` | Real Meld Encrypt `.mdenc` full-note encryption and `%%🔐...🔐%%` inline encrypted fragments with session-only wiped `Keyring` via `brulion-encryption` |
 | `notifications.list` / `notifications.markAllRead` | Live notification center aggregating reminders, sync conflicts, agent threads, and backups |
 | `trash.list` / `trash.restore` / `trash.deletePermanent` / `trash.empty` | Vault trash inspection, one-click restore, permanent single-item deletion, and empty trash via `brulion-vault` |
@@ -370,7 +389,7 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 | `vim.feed` / `vim.reset` | Stateful modal Vim keystroke engine (Normal / Insert / Replace / Visual / Command-line) backed by `brulion-vim::Engine` |
 | `comments.list` / `comments.add` / `comments.resolve` / `comments.delete` | Threaded per-note comments persisted in `.brulion/comments/` via `brulion-comments::CommentStore`. A comment is on the page or on one of its blocks: `comments.add` takes an optional `blockId` (the block's `^id`, with or without the caret; anything that is no block id is refused), every `CommentItemDto` of a block's comment carries `blockId` (left out for the page's). `comments.add` writes the comment's file **once**, with its `block` and its `quote` (`CommentStore::add_with_extra`), so the notebook's history and a sync running meanwhile never hold a half-written comment |
 | `themes.list` / `themes.apply` | Custom `theme::` / `#theme` vault theme page discovery and live allowlisted `--brulion-*` CSS token override application via `brulion-extensions::themepage` |
-| `drawing.list` / `drawing.read` / `drawing.save` / `drawing.importExcalidraw` | Persistent interactive SVG drawings saved under `assets/` with lossless Excalidraw scene metadata and Obsidian `*.excalidraw.md` import via `brulion-drawing`. A file that is there and cannot be read as a drawing is never written over: `drawing.save` answers `drawing_unreadable`. `drawing.importExcalidraw` replaces no file at all: a taken name gets a number (`plan 2.svg`), with `targetName` too, and the answer's `path` says where the drawing went. `drawing.read` says why with its code: `not_found`, `drawing_damaged`, `drawing_too_large` (over 16 MiB), `not_a_drawing` (a picture or note without a scene) or `io_error` |
+| `drawing.list` / `drawing.read` / `drawing.save` / `drawing.importExcalidraw` | Persistent interactive drawings via `brulion-drawing`. The ending of `drawing.save`'s `path` (or `name`) is the format: an `.svg` under `assets/` with lossless Excalidraw scene metadata, or a `.excalidraw` or Obsidian `*.excalidraw.md` file in any folder that is not hidden; one of these that is there keeps every byte that did not change, also what the board does not know and the note around the scene, and the plugin's oldest form is refused before anything is written (`drawing_read_only`; under another name it is saved with its note, its scene in a code block). Any other `path` is `drawing_misplaced`. A folder that is there in other letter case is taken as it is spelled, and the answer's `path` says so. A file that is there and cannot be read as a drawing is never written over: `drawing.save` answers `drawing_unreadable`. `drawing.read` and `drawing.save` give the file's `hash`; `drawing.save` with `expectedHash` leaves a file alone that holds something else by now (`conflict`; one that is gone is made again), and with `onlyNew` any file there (`exists`). The boards always send one of the two; without either the drawing there is replaced. A save says the whole scene: a paper or backdrop left out is taken off. What a scene does not carry (pictures, frames, bindings, a plugin file's note) stays as the file there has it; under another name and for a file that is gone it comes from the version `expectedHash` names, which the shell keeps for the files it last read or saved (64 MiB together), and one it no longer has is refused (`drawing_base_unknown`) rather than saved without them. An element erased in an earlier save and sent again goes on as it was in the last of these versions that has it. A plugin file saved as an `.svg` or `.excalidraw`, or imported, takes the pictures it links to (`## Embedded Files`) into the new file. A drawing saved but not put into `insertIntoPageId` (that note keeps changing, or cannot be written) is a result with `insertError`. `drawing.importExcalidraw` makes an SVG of an Excalidraw file and replaces no file at all: a taken name gets a number (`plan 2.svg`), with `targetName` too, and the answer's `path` says where the drawing went. `drawing.read` says why with its code: `not_found`, `drawing_damaged`, `drawing_too_large` (over 16 MiB), `not_a_drawing` (a picture or note without a scene) or `io_error` |
 
 ### Days without a note
 
@@ -405,7 +424,7 @@ the journal for today and to the day's page for any other day.
 
 ### What is typed is never dropped
 
-A block's text is saved when the caret leaves it (`editor.command` `updateBlock`). Three things used
+A block's text is saved when the caret leaves it (`editor.command` `updateBlock`). Four things used
 to take typed text away without a word, and no longer do:
 
 * **The editor going away without a blur.** A shortcut to another view (Ctrl+, Ctrl+J, Ctrl+W,
@@ -422,15 +441,17 @@ to take typed text away without a word, and no longer do:
   typed was changed meanwhile: the shell leaves it as it is and puts what was typed into a new
   block after its subtree — the same kind of block, a task an open one — and names it in the
   result (`draftKeptAs`); the window says so in a toast and, unless the editor was being left,
-  goes on editing that block. An editor that stays open after a save (a Vim key, a lock) still
-  holds a task as it was typed ("TODO kup"), while the block shows "kup": such a text, sent again
-  or typed on from, is taken for what the block reads, marker included
-  (`PageEditorSession::body_with_typed`), not for a change made meanwhile. A block removed under
+  goes on editing that block. An editor that stays open after a save (a Vim key, a lock, Home)
+  still holds a task as it was typed ("TODO kup"), while the block shows "kup": such a text, sent
+  again or typed on from, is taken for what the block reads, marker included
+  (`PageEditorSession::put_typed`), not for a change made meanwhile. A block removed under
   the typing (it has left the page, and no command of the outliner was running): what was typed is
   added as a new block after the nearest block before it that is still there, with a toast, and
   the typing goes on in it.
 * **Android making the window anew** (the navigation mode, a new system palette) with the caret still
   in the block: the plugin has the old page send it (docs/ANDROID.md "A window made anew").
+* **Android ending an app left with Home**, or for another app, with the caret still in the field
+  ("Left with Home" below).
 
 The other open fields of a page (`useTypedField`, `web/src/shell/typedField.ts`) keep what is typed
 together with what they showed when the typing began, and as long as nothing is typed there is no
@@ -455,11 +476,139 @@ the page, never the text (`useSayNotSaved`).
   over it.
 * **The Source editors** (a page, a journal day, the properties as YAML) send the text the draft was
   made from ("Writing a whole note") and merge an outside change into it.
-  The YAML is also saved when its editor goes away without "Apply"; Escape and "Revert" drop it. A locked note shows neither its
-  properties nor their editor.
+  The YAML is also saved when its editor goes away without "Apply"; Escape and "Revert" drop it. A
+  locked note shows neither its properties nor their editor. A page or a day that cannot be saved is
+  told and asked about ("A Source editor that cannot save", below).
 
-Not covered: text typed since the last blur when the app's process ends (a crash, a kill) —
-docs/TAURI.md "When the page's process ends".
+**A Source editor that cannot save.** The Source of a page (also in the split pane and in a window of
+its own) and of a journal day saves while it is typed in. A save that is refused (the file is gone or
+cannot be written, the disk is full, the note was locked meanwhile) leaves the text on the screen only
+(`web/src/shell/sourceSaves.ts`):
+
+* **It is told once for each reason** (the note was locked; it is unlocked, and now the disk is full)
+  and stays told, in a toast with "Try again", until a save succeeds or the text is what the note
+  reads again. Closing the toast is the user's own act; a save they ask for (Ctrl+S) that is refused
+  says it again. While the question below is open, that says it.
+* **It is tried again by the clock**, 5 s later and then after twice the time, up to a minute, however
+  much is typed meanwhile: a text that was refused always has a next try or a save on its way. Behind
+  the app lock nothing is tried or told.
+* **It goes into its own note only.** The text stays in the editor when its page is renamed or moved,
+  and is saved under the new name (a journal day is asked about before that). Each save names the
+  notebook the text was read in (`vaultPath`, "Writing a whole note"): a window that still holds a
+  text of the notebook another window closed is refused with `other_vault`, says so, and saves it
+  once that notebook is open again ("Each window has its notebook", below).
+* **Whoever takes the editor away asks first** (`leaveSources`): another page, view or tab, back and
+  forward, a new page, another view of the page or the setting turned off, the split pane, another
+  notebook, quitting, closing a note's window. The text is tried once more; when that fails too,
+  "Keep editing" stays with it and "Discard" goes without it. In the browser the tab asks with the
+  browser's own question. Nothing is asked when no save was refused, so leaving stays as quick as it was: a text
+  whose first try fails after its page was left is handed over in a toast with "Copy". So is one
+  whose split pane or day goes away by itself (a narrower window, focus mode, the file gone). Behind
+  the app lock the quit or the closing is held too, and the lock screen says that a text could not be
+  saved, naming no note: "Discard the text" goes without it, and the unlock tries it once more and
+  asks the question above. A text that gets saved while the question is open closes it, and the user
+  goes where they were going; only a quit does not go on by itself, as they may be at work in another
+  window by then. A deleted note takes its text with it. The journal shows its blocks, when the
+  setting was turned off, once the text is saved and no day is typed in.
+* **On macOS** "Quit Brulion" of the app menu (Cmd+Q) asks as the tray's "Quit" does: it is an item of
+  the app's own in the place of the system's (`app_menu` in `src-tauri/src/tray.rs`). "Quit" in the
+  Dock, and logging out or shutting down, end the app without asking: the system sends them as
+  `terminate:`, which the window library (tao 0.37) gives an app no way to hold. A text that was
+  refused is lost then.
+* **A composition is not cut** (an input method, a dead key, the word an Android keyboard is on;
+  `useComposition`). Saves go on during one, and an outside change is merged into the file as ever,
+  but neither the text nor the caret of the field is set before it ends. The Enter that ends a
+  composition in the page's title does not rename the page.
+
+**Left with Home.** On Android the page saves what is typed as soon as it is hidden
+(`visibilitychange` in `AndroidPlatformBridge`, `saveOpenFields` in `web/src/shell/draftFlush.ts`):
+a block, the "add a block" row, a property's value, name and YAML, a table cell, the title, a cell of
+a base, and the Source editors before their autosave. It is the request made when the app quits
+(`flushActiveEdits`), with one difference: every field stays open (`keepOpen`).
+
+* The field keeps its text, its caret and a composition, also when the note reads the text another
+  way ("TODO kup mleko" is a task that reads "kup mleko"): the block shows that once it is left.
+  A property keeps the field of the type it was typed as ("2026-12-25" of "2026-12-25 late" is a
+  date for the note), and a base, a filtered or a sorted table keeps its rows as they are, until the
+  field is left.
+* The text is written once. What is typed next is made from the text saved, and Home again or a blur
+  with nothing more typed sends nothing. What is typed on in a property, a cell or the title before
+  the save has answered is sent after the answer, which says what it is made from: the text saved, or
+  the one before it when the save failed (`leave` in `web/src/shell/typedField.ts`).
+* The answer is that the note is written. What is read again after it (the tree, the tasks, the tags,
+  the alarms) holds no field up: in a big notebook it takes longer than Android may leave the app
+  after Home (`onSaved` of `runEditorCommand`, `readNotebookAgain` in `web/src/store/appStore.ts`).
+* The "add a block" row stands for the block it became, which is not listed beside it: typed on, the
+  row changes that block; emptied, it takes it away; moved in or out, made a task, or given a paste of
+  several blocks, it is that block made anew. That is one command (`insteadOf`) and one undo step:
+  when it fails, or the app ends before it, the note still has the block as it was saved.
+* The next save of a block replaces the one before it with its markers: `baseText` is then the text as
+  it was typed ("- [ ] kup"), which the shell remembers for the block (`PageEditorSession::put_typed`),
+  so a list marker is not there twice and a task mark deleted in the editor is deleted in the note.
+  Typing kept beside a block changed meanwhile goes on in that new block, while the editor stays
+  where it is.
+* **A half-typed name of a property renames it**, as a blur does. The value a next name gets is the
+  one the property had when the renaming began: names with a type of their own on the way ("alias" of
+  "alias street", "tags") make a list of it only while they last. A value another program wrote
+  meanwhile is taken instead.
+* **A half-typed title renames the file**, as a blur does. The title is the file's name and there is
+  no other place in the note to keep it; the field stays, and the next rename starts from the new
+  name. An emptied title renames nothing.
+* A text that cannot be saved as it is (an unfinished YAML, a number that is not one, a name the note
+  has already) stays in its field without a message; leaving the field says why, as always. After a
+  save that failed the text is a draft again.
+* Escape and "Revert" go back to what was saved then.
+* With App Lock's "lock in the background" the text is sent before the lock is asked for.
+
+Not covered: what was typed since the last blur or Home when the app's process ends in front of the
+user (a crash, a kill; "When the page's process ends"), and what is no text of a note yet: a tag, link
+or list item in the field of a list before Enter, and a form with a button of its own (a new
+property, a comment).
+
+### Each window has its notebook
+
+One notebook is open at a time, for all windows, and a page's id is a path in its notebook. A window
+that still showed another one would read and write the note of the same name in the open one. The
+shell knows the notebook of each window (`src-tauri/src/notebook_windows.rs`):
+
+| Window | When another notebook is opened |
+|---|---|
+| The main one | opens it itself, also for the command line and the remote control: they show the notebook switcher, and `app command open-docs` is the window's own command (`toggleDocs`) |
+| A note's own | closes with its notebook, or stays with a text that could not be saved |
+| Quick capture, the tray's calendar | start again with it (`app.bootstrap`); what is typed into the capture stays, and is saved there |
+
+* **One guard for every call.** `rpc` refuses a call about the open notebook with `other_vault`,
+  before anything is read or written, when the window is of another one, and when another one was
+  opened while the call waited its turn (the main window's calls too). Which methods are not about the
+  open notebook is a list in `rust/crates/brulion-app-shell/src/notebook_scope.rs`: the app's lock and
+  those that choose a notebook. `tests/notebook_scope.rs` there puts every method of the table on one
+  side, so a new one has to be decided; until then it counts as one about the notebook. The native
+  commands of a note's window are refused the same way, all but `COMMANDS_ABOUT_THE_APP`.
+* **What is typed is saved first.** Before `vault.open`, `vault.create`, `vault.close`, `vault.delete`
+  and `vault.openDocs` the shell emits `brulion://notebook-leaving` and waits for the notes' windows
+  of the open notebook, at most 3 s. They save as when the app goes to the background
+  (`saveOpenFields`): every field stays open, because the notebook may stay too. The main window saves
+  its own before it asks for another notebook (`leaveNotebook`), and asks the user about a Source text
+  that cannot be saved.
+* **Then a note's window closes**, and the main window says so in a toast. One with a text that could
+  not be saved stays (`useNotebookOfWindow` in `PageWindowShell.tsx`): it names its notebook, offers
+  to copy the text, and takes no more typing: the field gives up the keyboard, and has it back later.
+  It hears nothing of the open notebook but the lock and the theme (`isAboutThisWindow` in
+  `appStore.ts`). A text counts whether a field, a dialog or a message has it (`unsavedTexts`,
+  `holdsNotSavedText`), and closing the window, or quitting, asks about it first. The text of an
+  encrypted note goes with its key: then the window closes, and the main one says that it was lost.
+  Once its notebook is open again the text is saved and the window goes on. A note of the same name in
+  the other notebook opens in a window of its own (`page_window_label`).
+* **A dialog whose text is in no note before its button is pressed** (the table editor, the writing
+  assistant, a note made of a passage) says so with `useDialogText` (`web/src/shell/dialogText.ts`).
+  It is out of the way while that notebook is not open, and is back with its text afterwards.
+* **What the main window could not save** (a block, a title, a property, a table cell, a Source text
+  typed while the other notebook was opening) is handed over in a toast with "Copy" once that one is
+  open, and goes into no note there. The text of an encrypted note is not: it goes with its key, as
+  when the app is locked.
+* **Quick capture** puts all of one entry into one notebook. When another is opened between two of its
+  calls it stops, says so and keeps the text. Several tasks are saved one by one: those saved before
+  that stay in the first notebook.
 
 ### Encrypted notes lock on time
 
@@ -525,6 +674,36 @@ whose time is over.
   that chat, in its field or sent, and stays there when the note locks. One no chat has taken yet
   (`pendingAgentPrompt`) goes with the note.
 
+### App Lock in every window
+
+One lock is in front of the main window, a page's own, quick capture and the tray's calendar. Each is
+a page with a store of its own, so the shell tells them all: `AppShell::handle_rpc` emits
+`lock.changed` `{ locked }` when a request — of any window, or the shell's own — changed the lock,
+and the desktop passes it on at once (`AppBackend::dispatch`).
+
+* **A lock** is on the screen of every window with that event. Nothing behind it takes a key
+  (`LockScreenOverlay.tsx`), and a page's own window drops the note's name from its title, the
+  system's too.
+* **An unlock** in one window opens them all. Each asks `lock.status` first and catches up once
+  (`readAppLock` in `appStore.ts`): a window that was started locked loads the notebook, any other
+  saves what was being typed when the lock came and reads the notebook again. A page's window whose
+  note the lock kept from being read reads it then.
+* **What was being typed** when another window locked the app stays in its field: a field saves its
+  text when it is left, which the locked shell refuses, so the lock screen takes the focus without the
+  field hearing of it, and the field is told that it was left once the app is open (`withoutBlur`,
+  `tellLeft` in `LockScreenOverlay.tsx`). An encrypted note is the exception: its key and its text
+  leave every window with the lock (`encryption.locked` comes with `lock.changed`), and what was typed
+  into a block of it and not saved yet goes with them. The window says so in a toast ("What is typed
+  is never dropped"). The Source editor's text waits, unseen, for the note's unlock, as after any lock.
+* **Quick capture** made behind the lock is told so by the shell (`&locked=1` in its address,
+  `open_quick_capture_window`) and has no field before its lock screen, so that a PIN typed at once is
+  in no text. What is typed while the notebook loads, after the unlock too, is stored as the draft and
+  is in the field once that is there. An earlier draft stands before it, as before a text given with a
+  link; the window says so and offers to clear it.
+* **The idle time** counts a key or a click in any of these windows (`useAppLockActivity.ts`).
+* **The remote control** gives a script `state` without names and texts of notes, and refuses
+  everything else, also a request that was waiting when the lock came (docs/CLI.md "Remote control").
+
 ### Writing a whole note
 
 `page.write` replaces a note's text. A caller that computed the new text from an earlier read
@@ -541,6 +720,10 @@ writes are guarded like block edits are (`baseText`, above):
   and write in one step of the backend), but for an encrypted note that is locked: `note_locked`
   ("Encrypted notes lock on time", "The last saves"). The web client's `RpcCallError` keeps the payload
   (`error.conflict`, `rpcConflictOf`).
+* **The notebook** — notes of two notebooks can have the same `pageId` (every one has today's
+  journal). `page.write`'s optional `vaultPath` is the notebook the note was read from, as a
+  `PageDetail` gives it: while another one is open nothing is written and the call fails with code
+  `other_vault`, before any `conflict`. The Source editors send it with every save.
 * **Appending** — `page.append` reads the note and writes it back with the text added, in one
   step under the backend's lock: nothing typed in the meantime is lost and no stale copy from
   the window is involved. Trailing blank lines go; `separator: "blankLine"` puts a blank line
@@ -674,6 +857,16 @@ neutral values (`granted: true`, `scheduled: 0`, empty activation).
 
 The plugin also emits the events `notification-activated` `{ path, line }`, `share-received` `{ json }`, `automation-uri` `{ uri }`, `widget-inbox-updated` `{ pendingCount }`, and `agent-stop-requested` `{}` — Stop tapped in the `AgentService` notification (listen with
 `addPluginListener('brulion-android', '<event>', cb)`).
+
+## Typed text on macOS
+
+macOS makes a long dash of a typed `--` and curly quotes of straight ones, in every field of a
+WKWebView that does not turn spell checking off. That breaks what is syntax in Brulion: a CSS
+snippet, an agent's command line, a query, a path. The app turns both off for itself before its first
+window (`src-tauri/src/typed_text_macos.rs`: the user defaults `WebAutomaticDashSubstitutionEnabled`
+and `WebAutomaticQuoteSubstitutionEnabled`; `defaults write` still wins). The words a user has the
+system replace, and Brulion's own input rules in notes, work as before.
+`tests/desktop/ui-zoom.test.mjs` types a snippet with both.
 
 ## Desktop spell-check dictionaries
 
@@ -846,6 +1039,50 @@ bookkeeping, the backups' folder, flashcard schedules, saved task queries, favou
   moved is logged and tried again at the next open; `.brulion/state/` is removed once it is empty.
   `brulion-cli` never moves that folder: an app of an earlier version may still be using it.
 
+### Damaged files in `.brulion`
+
+The ticks of the habits (`.brulion/habits.json`), the user's macros (`.brulion/macros.json`) and
+the approvals of extensions (`.brulion/ext-approvals.json`) are written nowhere else, so
+`brulion-app-shell` reads them through one module (`store_file.rs`) that never takes a damaged file
+for one that is not there:
+
+* **No file, or an empty one**, is an empty store.
+* **A file that cannot be read** — cut off, no JSON, another shape, over the size limit, refused by
+  the file system — stays as it is. `habits.summary` answers with no habits and `macros.list` with
+  the built-in macros alone, each with `fileProblem`: what to tell the user, in the interface's
+  language. Every change of it is refused (`store_unreadable`, the same words), and so is
+  `extensions.approvalReview`; nothing counts as approved. A file whose `lstat` fails as well is
+  taken for a missing one only when the listing of its folder does not have it. A tick refused for
+  the file writes no line into the day's note either, and a daily note with a done or skipped check
+  is not encrypted meanwhile: its days would have no place in the file. One that is deleted, moved or
+  renamed takes its checks along, into the trash or under its new name. The Habits view and the
+  Macros window show the message in place of an empty list, with "Try again"; a macro that is open in
+  the window stays there as it was last read, with what was typed into it.
+* **One value that is not understood** — a hand edit, a newer Brulion on another device — costs that
+  value: its habit, macro or approval has the default there (the schedule of a habit defined in a
+  note is the note's), and an entry without what it needs is left out. Both are written back as they
+  were until that value is changed here; days that come from the checks in the notes go beside what
+  was not understood in a habit's list of days.
+* **A change** replaces the file whole or not at all (a temporary file, then a rename), and only the
+  file it was made to: one that another program wrote in between (a sync) is read again and the
+  change made to that, once; when it changed again, the change is refused (`store_changed`).
+* **What is written can be read again**: a change that would take the file past its size limit
+  (4 MiB for the habits, 2 MiB for the others) is refused (`store_too_large`). Of the approvals only
+  the hashes must have room: the approved code, which the next version is compared with, is kept up
+  to 1 MiB in all, each version once and the newest first; an extension whose code had no room is
+  shown whole when it changes, and the dialog says why (`approvedCodeGone`).
+
+This device's `applock.json` is read through the same module, but one with nothing in it, or without
+its `enabled` or `pinHash`, is a damaged one too: Brulion writes both also when there is no PIN. When
+the file cannot be read the notebook opens without a PIN, as nothing could unlock it, and
+`lock.status` answers with `fileProblem` — state, not an event, as the events of a start are dropped
+before the interface listens — until there is a new PIN or the file can be read. The interface shows
+it once each time such a notebook opens, as a toast that stays until it is closed or the App Lock
+window is opened, which says the same. Only a new PIN takes the file's place: any other
+`lock.configure` is refused (`store_unreadable`), and one whose file cannot be written changes
+nothing of the lock. A refresh of the open notebook keeps the PIN it has. Of the other values one
+that is not understood has its default and is not written back; that of `lockOnStart` is to lock.
+
 ## The cold start
 
 `.setup(...)` (`src-tauri/src/lib.rs`) is kept short so the window and its WebView load while the
@@ -864,8 +1101,8 @@ notebook opens:
 3. Opening and indexing the notebook (`AppBackend::with_persisted_and_legacy`, the legacy Qt
    import when it is due) runs on the `brulion-startup` thread. The rest of the setup — managing
    every runtime state in the order it always had, the reminders, the webhook, MCP and hook
-   servers, the tray, the remote control and the deep links — follows on the main thread once the
-   notebook is open (`finish_setup`).
+   servers, the tray (its menu in the saved language), the remote control and the deep links —
+   follows on the main thread once the notebook is open (`finish_setup`).
 4. The startup gate (`src-tauri/src/startup.rs`) holds **every** IPC command that arrives before
    then: the app's invoke handler (`startup::gated_handler`) queues it and runs the queue in
    order on the main thread as the gate opens, so no command meets state that is not managed yet.
@@ -961,6 +1198,12 @@ On macOS Tauri loads the page again by itself (the page does not learn of it); o
 shows its own error page; on Android the system ends the app together with its WebView's process
 and the next start is a fresh one. `tests/desktop/recovery.test.mjs` ends the page's process of
 the real app and checks all of the above on Linux.
+
+A note's own window is not loaded again, but it can be closed. Its page listens for the closing, to
+save what is typed first, so Tauri leaves the window to it; a page that has died or hangs would keep
+the window for as long as the app runs. The shell therefore closes it after 3 s (`close_after_grace` in
+`src-tauri/src/tray.rs`, on every desktop system), unless the page closed it or called `window_hold`
+because it asks the user.
 
 A request of the remote control for the window that arrives while the page loads — at the start
 of the app, or after a reload — is lost and answered `timeout` when its time is up. `state` asks
@@ -1149,6 +1392,9 @@ Each file starts the app with a new profile and notebook and stops it at its end
 - `profile-web-storage.test.mjs` — the driver itself: what the page stores (`localStorage`: whether
   the filters of Tasks are open) outlives a restart and does not reach another profile's app. On
   macOS the profile sets `CFFIXED_USER_HOME` for that, because WebKit does not look at `HOME`.
+- `ui-zoom.test.mjs` — the root font size in the real WebView is the "UI & editor zoom" times the
+  interface scale at four of each; the zoom is there after a change of theme and a restart, "Reset
+  look" ends it at once, and a font size of the system (here from a CSS snippet) multiplies it.
 - `notebook-files.test.mjs` — a note written by another program shows up in the page tree, opens,
   and follows the file when it changes under the open page; an edit in the app changes that very
   file and nothing else in it; quick capture lands in today's journal while another page is
@@ -1186,8 +1432,18 @@ Each file starts the app with a new profile and notebook and stops it at its end
   note, added one and deleted one while the app was closed, exactly two notes are parsed and
   Search finds both.
 - `locked-start.test.mjs` — an app with a PIN (App Lock) that is started again shows its lock screen
-  in the language chosen before, and a script gets nothing but `state` and `quit`. The unlock itself
-  is tested in the browser edition (`tests/web/wasm-app.e2e.mjs`): no script can enter a PIN here.
+  in the language chosen before, and a script gets nothing but `quit` and a `state` without the open
+  note's name. On Linux quick capture is opened then, the PIN is typed into it with the keys of the X
+  display (no script can enter one), the main window opens with it, and what is typed next is in the
+  journal, the PIN not. A line typed in a note's own window when the main window locks the app is in
+  the note after the unlock. The unlock is tested in the browser edition too
+  (`tests/web/wasm-app.e2e.mjs`).
+- `damaged-store-files.test.mjs` — "Damaged files in `.brulion`" in the window: a cut-off file of
+  habits is told in place of the figures and the list, N opens no form, "Spróbuj ponownie" says that
+  the file still cannot be read, keeps the focus and leaves the file as it is, and shows the habits
+  once the file is out of the way; the Macros window tells of its file above both panes; an app
+  whose `applock.json` was cut off between two starts says in a toast that it opened without a PIN,
+  and then in the App Lock window, until a new PIN is set.
 - `dates.test.mjs` — the app runs 14 hours from UTC (`TZ`, Linux and macOS): a reminder is on its
   day of the calendar and is the side panel's next alarm at the wall-clock time written.
 - `journal-days.test.mjs` — a day gone to and written in gets its own file and no other day one;
@@ -1208,6 +1464,19 @@ Each file starts the app with a new profile and notebook and stops it at its end
 - `open-field-outside-change.test.mjs` — a page's file rewritten by another program while a table
   cell, a property or the title has the focus: leaving the field writes nothing, a typed cell goes
   to its own row, and one that was changed meanwhile keeps both.
+- `window-notebook.test.mjs` — a note's own window ("Each window has its notebook"), typed into with
+  X11 keys, while the main window opens, makes and deletes a notebook with a note of the same name:
+  the text is in its own file and the window is gone; the same when `command open-docs` opens the
+  documentation; one that could not be saved stays, takes no more keys, and is saved when its notebook
+  is open again; both files are read from the disk (Linux).
+- `source-not-saved.test.mjs` — a note and a journal day in Source mode whose file cannot be written
+  (a folder stands in its place): told once, asked about before another view, the outline and the
+  end of the app, saved once the file can be written, let go of with "Odrzuć"; a note's own window
+  saves what is typed before Ctrl+W closes it, and stays when it cannot; a text of that window goes
+  into no note of the same name when the main window opens another notebook; that window closes though
+  the process that draws it has ended; an app asked to quit twice in a row asks too, and stays when the
+  text gets saved meanwhile; a locked app asked to quit stays with such a text and asks after the PIN
+  (those with a note's own window or the lock on Linux, X11 keys).
 - `typing-is-saved.test.mjs` — what is typed reaches the file when the view is closed with the
   caret still in the block: by a shortcut (Ctrl+,), from outside (the remote control's
   `navigate`, as a tray action does), and for the "Dodaj blok…" row.
@@ -1518,11 +1787,18 @@ the previous one left:
    time, and after each pair the new page gets an answer, in the same process
    (`BRULION_E2E_WINDOW_CHANGES`: 40 changes on a pull request, 500 nightly and on demand;
    docs/ANDROID.md "The copy of wry").
-10. **Private device state & adoption**: opening a shared-storage notebook seeded with legacy
+10. **Font size and zoom**: with `font_scale 1.15` the root font size is 18.4 px in each of 12 cold
+   starts and with the keyboard up; "UI & editor zoom" at 110 % makes it 20.24 px, also with the
+   keyboard, in both themes and after `am force-stop`.
+11. **Home with a field open**: a text typed into the "add a block" row is in the day's file, read
+   through adb, once the app is in the background; back in the app the row has the focus, the text and
+   the caret it had, and the job log says which of `blur`, `focusout` and `visibilitychange` came. It
+   is typed on, and after Home and `am kill` the next start shows the text once.
+12. **Private device state & adoption**: opening a shared-storage notebook seeded with legacy
    `<notebook>/.brulion/state` (Polish version history and `store.json`) adopts it into private
    `<app data>/vaults/<id>`, removes `.brulion/state`, keeps new history and App Lock out of the
    synced folder, and preserves both across `am force-stop` and relaunch.
-11. **Index cache on background & cold start**: seeds 220 Polish notes (above the 200-note cache
+13. **Index cache on background & cold start**: seeds 220 Polish notes (above the 200-note cache
    threshold) into a shared-storage notebook before a cold start, reads the start's `startup:
    index:` line (`cache absent`, from logcat or `diag_get_logs` through the WebView), sends the app
    to the background (`input keyevent KEYCODE_HOME`) so `WindowEvent::Suspended` saves
@@ -1533,7 +1809,7 @@ the previous one left:
    `KEYCODE_HOME` verify that `WindowEvent::Suspended` rewrites `index-cache.bin` immediately
    (without waiting for the 10-minute periodic dirty timer) and the next cold start still parses
    0 notes.
-12. **Mobile QA surface & pairwise option sweep**: seeds a kitchen-sink Polish/EN/DE QA vault
+14. **Mobile QA surface & pairwise option sweep**: seeds a kitchen-sink Polish/EN/DE QA vault
     (`tests/android/lib/qa-vault.mjs`), sweeps every reachable mobile destination, all 20 Android
     Settings sections, mobile chrome surfaces/overlays, and the 9-profile 2-way pairwise option
     matrix (`theme × language × density × borderlessSheet × editorMode × viewport`) via
@@ -1562,10 +1838,11 @@ the whole `logcat.txt`.
   inspecting private `<app data>/vaults/<id>` files (via direct root shell, `run-as`, `su`, or
   `adb root` on AOSP `userdebug` emulators). Pure unit tests live in `tests/android/unit/`
   (`node --test tests/android/unit/*.test.mjs`).
-- `app.mjs` — `BrulionApp`: `launch`, `forceStop`, `clearData`, `connect` (`pidof` →
+- `app.mjs` — `BrulionApp`: `launch`, `forceStop`, `clearData`, `removeStored` (a `localStorage`
+  entry, gone for the starts to come), `connect` (`pidof` →
   `adb forward tcp:<port> localabstract:webview_devtools_remote_<pid>` → `/json` →
   `webSocketDebuggerUrl` of the `http://tauri.localhost` page on the screen), `evaluate`, `waitFor`,
-  `waitForSelector`, `tap` (`Input.dispatchTouchEvent` at the element's centre), `click`
+  `waitForSelector`, `tap` (`Input.dispatchTouchEvent` at the element's centre), `tapSlider`, `click`
   (`Input.dispatchMouseEvent`), `insertText`, `press`, `systemBack`, `screenshot`, and `rpc(method,
   params)`, which calls the app's typed RPC from inside the page as its own frontend does:
   `window.__TAURI_INTERNALS__.invoke('rpc', { method, params })` (present although

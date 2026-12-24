@@ -1032,20 +1032,28 @@ impl AppBackend {
     /// Dispatches a single typed JSON-RPC request via [`AppShell::handle_rpc`].
     ///
     /// Emitted [`ShellEvent`]s remain queued and can be retrieved with [`Self::drain_events`],
-    /// except that encrypted notes were locked: any request may find their time over, the windows
-    /// still show them, and what is typed there can be saved for a few seconds only.
+    /// except that encrypted notes were locked — any request may find their time over, the windows
+    /// still show them, and what is typed there can be saved for a few seconds only — and that the
+    /// app was: every window goes behind the lock then.
     pub fn dispatch(&mut self, method: &str, params: Value) -> Result<Value, RpcError> {
         let outcome = self.dispatch_with_effects(method, params);
         for event in outcome.events {
             match &self.tell_windows {
-                Some(tell) if matches!(event, ShellEvent::EncryptionLocked { .. }) => tell(event),
+                Some(tell)
+                    if matches!(
+                        event,
+                        ShellEvent::EncryptionLocked { .. } | ShellEvent::LockChanged { .. }
+                    ) =>
+                {
+                    tell(event);
+                }
                 _ => self.pending_events.push(event),
             }
         }
         outcome.result
     }
 
-    /// Whom [`Self::dispatch`] tells at once that encrypted notes were locked.
+    /// Whom [`Self::dispatch`] tells at once that encrypted notes, or the app, were locked.
     pub fn set_tell_windows(&mut self, tell: TellWindows) {
         self.tell_windows = Some(tell);
     }
@@ -1236,6 +1244,10 @@ impl AppBackend {
                 {
                     let is_docs = status.is_docs_vault == Some(true)
                         || is_docs_vault_path(self.shell.docs_base_dir(), &status.path);
+                    if self.active_vault_path.as_ref() != Some(&status.path) {
+                        // The echoes name paths in the notebook that was left.
+                        self.own_write_echoes.clear();
+                    }
                     self.active_vault_path = Some(status.path.clone());
                     self.native_sync_status = None;
                     if !is_docs {
@@ -2266,6 +2278,41 @@ mod tests {
                 .any(|e| matches!(e, ShellEvent::EncryptionLocked { .. })),
             "told once: {queued:?}"
         );
+    }
+
+    /// A lock that waited for a window's own next request would leave the note on its screen.
+    #[test]
+    fn the_windows_hear_at_once_that_the_app_was_locked_and_unlocked() {
+        use std::sync::Arc;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let mut backend = AppBackend::new();
+        backend
+            .dispatch(
+                "vault.open",
+                json!({ "path": tmp.path().to_string_lossy() }),
+            )
+            .unwrap();
+        backend
+            .dispatch("lock.configure", json!({ "newPassphrase": "źdźbło" }))
+            .unwrap();
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let tell = Arc::clone(&told);
+        backend.set_tell_windows(Box::new(move |event| tell.lock().unwrap().push(event)));
+        backend.drain_events();
+
+        backend.dispatch("lock.lock", json!({})).unwrap();
+        backend
+            .dispatch("lock.unlock", json!({ "passphrase": "źdźbło" }))
+            .unwrap();
+        assert_eq!(
+            *told.lock().unwrap(),
+            [
+                ShellEvent::LockChanged { locked: true },
+                ShellEvent::LockChanged { locked: false }
+            ]
+        );
+        assert!(backend.drain_events().is_empty(), "told once");
     }
 
     #[test]
@@ -4679,6 +4726,42 @@ mod tests {
         assert_eq!(status.recent_vaults.len(), 2);
     }
 
+    /// The events of a start are dropped before the interface listens, so what became of the PIN is
+    /// asked for (`lock.status`), in the language of the saved settings.
+    #[test]
+    fn a_pin_that_cannot_be_read_at_the_start_is_told_when_asked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = tmp.path().join("Notes");
+        let state_file = tmp.path().join("config").join("shell-state.json");
+        let start = || AppBackend::with_state_path(Some(state_file.clone()));
+        let applock = {
+            let mut backend = start();
+            for (method, params) in [
+                (
+                    "vault.create",
+                    json!({ "name": "Notes", "path": vault.to_str().unwrap() }),
+                ),
+                ("settings.set", json!({ "patch": { "language": "de" } })),
+                ("lock.configure", json!({ "newPassphrase": "4829" })),
+            ] {
+                backend.dispatch(method, params).unwrap();
+            }
+            Path::new(backend.device_state_dir().unwrap()).join("applock.json")
+        };
+        let status = |backend: &mut AppBackend| -> LockStatus {
+            serde_json::from_value(backend.dispatch("lock.status", json!({})).unwrap()).unwrap()
+        };
+        let whole = status(&mut start());
+        assert!(whole.locked && whole.file_problem.is_none(), "{whole:?}");
+
+        let bytes = std::fs::read(&applock).unwrap();
+        std::fs::write(&applock, &bytes[..bytes.len() / 2]).unwrap();
+        let cut = status(&mut start());
+        assert!(!cut.locked && !cut.pin_configured, "{cut:?}");
+        let told = cut.file_problem.expect("the interface is told");
+        assert!(told.contains("ohne PIN"), "{told}");
+    }
+
     #[test]
     fn page_created_by_a_followed_link_is_an_own_write_not_an_external_change() {
         let tmp = tempfile::tempdir().unwrap();
@@ -6214,6 +6297,35 @@ mod tests {
             },
             "an echo is neither followed nor loaded again"
         );
+    }
+
+    #[test]
+    fn a_write_in_one_notebook_hides_no_change_of_the_note_of_that_name_in_another() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
+        let mut backend = AppBackend::new();
+        let second = json!({ "name": "Drugi", "path": root("Drugi") });
+        backend.dispatch("vault.create", second).unwrap();
+        let first = json!({ "name": "Pierwszy", "path": root("Pierwszy") });
+        backend.dispatch("vault.create", first).unwrap();
+        backend
+            .dispatch("page.create", json!({ "title": "Wspólna" }))
+            .unwrap();
+
+        for (method, name) in [("vault.open", "Drugi"), ("vault.create", "Trzeci")] {
+            let params = json!({ "name": name, "path": root(name) });
+            backend.dispatch(method, params).unwrap();
+            let open = backend.active_vault_path().unwrap().to_owned();
+            let _ = backend.drain_events();
+            std::fs::write(dir.path().join(name).join("Wspólna.md"), "- żółw\n").unwrap();
+            backend.on_watcher_events(&open, &[ev(FsEventType::Create, "Wspólna.md")], false);
+            let is_told = backend.drain_events().iter().any(|event| {
+                matches!(event, ShellEvent::VaultChanged { vault_path, .. } if *vault_path == open)
+            });
+            assert!(is_told, "{method}");
+            let written = json!({ "pageId": "Wspólna.md", "content": "- gęś\n" });
+            backend.dispatch("page.write", written).unwrap();
+        }
     }
 
     #[test]

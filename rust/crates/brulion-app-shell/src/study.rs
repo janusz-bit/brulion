@@ -31,7 +31,6 @@ use brulion_text::{fnv1a64_hex, fold_key};
 use brulion_util::paths;
 use brulion_util::unicode::is_mark;
 use brulion_vault::config::{FlashcardsConfig, normalize_flashcard_tags};
-use brulion_vault::util::ReadMark;
 use brulion_vault::{ChangeSource, Vault, VaultFs, WriteOutcome};
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
@@ -49,7 +48,8 @@ use crate::protocol::{
     HabitsToggleResult, HabitsUpdateParams, RpcError, UiLanguage,
 };
 use crate::store_file::{
-    StoreFile, StoreProblem, UnreadStore, put_back_store, read_store, with_newest, write_store,
+    Kept, StoreFile, Stored, UnreadStore, put_back_store, read_store, understand_store,
+    with_newest, write_store, written,
 };
 use crate::unwritten::{on_disk, read_utf8_for_edit};
 use crate::vault_ops::sync_vault_events;
@@ -4401,20 +4401,29 @@ pub(crate) mod occlusion {
 
 // ---- Habits (.brulion/habits.json + Markdown habit:: / nawyk:: discovery) -----------------------
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// `.brulion/habits.json`: its habits, and what of it this version could not read.
+#[derive(Debug, Clone, Default)]
 struct HabitsStoreFile {
-    #[serde(default)]
-    habits: Vec<StoredHabit>,
+    habits: Vec<Stored<StoredHabit>>,
     /// Tombstones of deleted habits (canonical IDs and folded names) so Markdown-discovered habits
     /// (`#nawyk` / `#habit` journal check-ins) never resurrect after deletion. It also holds what
     /// [`remember_schedule`] writes: Brulion 0.53.0 drops every field it does not know when it
     /// saves this file, but carries this list along as it is.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     deleted_ids: BTreeSet<String>,
-    /// The file these habits were read from.
-    #[serde(skip)]
-    mark: Option<ReadMark>,
+    /// What that list has in the file beside texts. Kept apart, not with the list as a whole:
+    /// nearly every habit read in a note changes it.
+    unread_ids: Vec<serde_json::Value>,
+    kept: Kept,
+}
+
+/// The file as it is written, with a habit as `H`.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HabitsFileJson<H> {
+    #[serde(default = "Vec::new")]
+    habits: Vec<H>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    deleted_ids: Vec<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -4465,6 +4474,11 @@ struct StoredHabit {
     #[serde(default)]
     values_by_date: BTreeMap<String, f64>,
 }
+
+/// [`StoredHabit::journal_dates`] in the file.
+const JOURNAL_DATES: &str = "journalDates";
+/// What of a habit in the file changes with the checks in the notes ([`apply_journal_checks`]).
+const DAYS_FROM_NOTES: [&str; 3] = ["completedDates", "skippedDates", JOURNAL_DATES];
 
 /// Days as `{"2026-12": "03 05"}`. One string a day would, with ten years of thirty habits, take
 /// `.brulion/habits.json` past the 4 MB up to which Brulion 0.53.0 reads it.
@@ -4522,18 +4536,28 @@ pub fn build_habits_summary(
     language: UiLanguage,
 ) -> HabitsSummaryResult {
     let week_start = sanitize_week_start(i64::from(vault.config().week_starts_on));
-    // A file that cannot be read is shown as an empty one here; every change of it is refused.
-    let store = load_habits_file(fs, vault.root_path()).unwrap_or_default();
-    let (store, _) = merged_with_notes(store, vault, index, None);
-    let habits = store
-        .habits
-        .iter()
-        .map(|h| project_habit_entry(h, today, language, week_start))
-        .collect();
+    // Without the file no habit has its ticks: none is shown rather than each with an empty
+    // history.
+    let (habits, file_problem) = match load_merged_habits(fs, vault, index) {
+        Ok(store) => (
+            store
+                .habits
+                .iter()
+                .map(|h| project_habit_entry(h, today, language, week_start))
+                .collect(),
+            None,
+        ),
+        Err(unread) => (Vec::new(), Some(unread.message(language))),
+    };
     HabitsSummaryResult {
         today: iso_date(today),
         habits,
+        file_problem,
     }
+}
+
+fn habit_id(key: &str) -> String {
+    format!("hab-{}", fnv1a64_hex(key.as_bytes()))
 }
 
 /// Create a new habit (daily / N times per week / specific weekdays; boolean or numeric target)
@@ -4557,15 +4581,18 @@ pub fn create_habit(
     let week_start = sanitize_week_start(i64::from(vault.config().week_starts_on));
     let mut store = load_merged_habits(fs, vault, index).map_err(|e| e.refusal(language))?;
     let key = fold_key(name);
-    let base_id = format!("hab-{}", fnv1a64_hex(key.as_bytes()));
-    let id = if store.habits.iter().any(|h| h.id == base_id) {
-        format!(
-            "hab-{}",
-            fnv1a64_hex(format!("{key}#{}", store.habits.len() + 1).as_bytes())
-        )
-    } else {
-        base_id
+    // An id of its own: a deleted habit's, or that of an entry that could not be read, is not free.
+    let taken = |id: &str| {
+        store.habits.iter().any(|h| h.id == id)
+            || store.deleted_ids.contains(id)
+            || store.kept.entries.iter().any(|raw| raw["id"] == *id)
     };
+    let mut id = habit_id(&key);
+    let mut number = 1;
+    while taken(&id) {
+        number += 1;
+        id = habit_id(&format!("{key}#{number}"));
+    }
 
     let weekdays = normalize_weekdays(&params.weekdays);
     let (schedule_kind, target_per_week, norm_weekdays) = match params.schedule_kind {
@@ -4641,7 +4668,7 @@ pub fn create_habit(
     }
     let habit_idx = store.habits.len();
     store.keep_days_of_name(name);
-    store.habits.push(new_habit.clone());
+    store.habits.push(new_habit.clone().into());
     // The notes may have checks of this name already.
     apply_journal_checks(&mut store, vault, index);
     let projected = project_habit_entry(&store.habits[habit_idx], today, language, week_start);
@@ -4734,6 +4761,7 @@ pub fn update_habit(
         // The checks in the notes keep the old name: its days become the file's own, and none of
         // another habit that is called the same but for a tag.
         habit.journal_dates.clear();
+        habit.forget_unread(JOURNAL_DATES);
         if HabitChecks::new(&store).owner(&former) != Some(habit_idx) {
             let former = format!("{FORMER_NAME_PREFIX}{}", fold_key(&former));
             store.deleted_ids.insert(former);
@@ -5014,7 +5042,7 @@ pub fn log_habit(
     sync_vault_events(vault, index);
     if let Err(error) = in_notes {
         // Failing as well, it leaves a copy no check of the note bears out: the note wins.
-        if let Some(before) = &store.mark {
+        if let Some(before) = &store.kept.mark {
             put_back_store(fs, vault.root_path(), HABITS_FILE, before, &in_file);
         }
         return Err(error);
@@ -5290,15 +5318,23 @@ fn format_habit_schedule_label(habit: &StoredHabit, language: UiLanguage) -> Opt
 /// The habits of `.brulion/habits.json`; an empty store only when there is no such file.
 fn load_habits_file(fs: &dyn VaultFs, vault_root: &str) -> Result<HabitsStoreFile, UnreadStore> {
     let read = read_store(fs, vault_root, HABITS_FILE)?;
-    let store = read.json.map(serde_json::from_value::<HabitsStoreFile>);
-    let store = store.transpose().map_err(|e| UnreadStore {
-        rel: HABITS_FILE.rel,
-        problem: StoreProblem::Damaged(e.to_string()),
-    })?;
-    Ok(HabitsStoreFile {
-        mark: Some(read.mark),
-        ..store.unwrap_or_default()
-    })
+    let mut store = HabitsStoreFile::default();
+    store.kept.mark = Some(read.mark);
+    let Some(json) = read.json else {
+        return Ok(store);
+    };
+    let (file, unread): (HabitsFileJson<serde_json::Value>, _) =
+        understand_store(HABITS_FILE, &json, &["habits"])?;
+    store.kept.file = unread;
+    store.habits = store.kept.read_list(file.habits, &["id", "name"]);
+    for id in file.deleted_ids {
+        if let serde_json::Value::String(id) = id {
+            store.deleted_ids.insert(id);
+        } else {
+            store.unread_ids.push(id);
+        }
+    }
+    Ok(store)
 }
 
 /// Writes the habits and gives what the file holds now ([`write_store`]).
@@ -5324,12 +5360,21 @@ fn save_habits_store(
             h.weekdays.clear();
         }
     }
+    let file = HabitsFileJson {
+        habits: compat.kept.write_list(&compat.habits),
+        deleted_ids: compat
+            .deleted_ids
+            .iter()
+            .map(|id| serde_json::Value::from(id.as_str()))
+            .chain(compat.unread_ids.iter().cloned())
+            .collect(),
+    };
     write_store(
         fs,
         vault_root,
         HABITS_FILE,
-        compat.mark.as_ref(),
-        &compat,
+        compat.kept.mark.as_ref(),
+        &written(&file, &compat.kept.file),
         language,
     )
 }
@@ -5426,8 +5471,12 @@ impl HabitsStoreFile {
 
     /// The copies of checks of `day` are days of the file's own from now on; `false`: it has none.
     fn own_day(&mut self, day: &str) -> bool {
-        let habits = self.habits.iter_mut();
-        habits.filter_map(|h| h.journal_dates.take(day)).count() > 0
+        let mut had_copies = false;
+        for habit in &mut self.habits {
+            had_copies |= habit.journal_dates.remove(day);
+            habit.follow_notes(&DAYS_FROM_NOTES);
+        }
+        had_copies
     }
 
     /// Before a habit gets `name`, and with it the checks that have its very tags: the habit of the
@@ -5437,6 +5486,7 @@ impl HabitsStoreFile {
         for habit in &mut self.habits {
             if habit_check_key(&habit.name) == key {
                 habit.journal_dates.clear();
+                habit.forget_unread(JOURNAL_DATES);
             }
         }
     }
@@ -5517,6 +5567,7 @@ fn apply_journal_checks(store: &mut HabitsStoreFile, vault: &mut Vault, index: &
                 habit.set_day(&day, state, true);
             }
         }
+        habit.follow_notes(&DAYS_FROM_NOTES);
     }
 }
 
@@ -5865,7 +5916,7 @@ fn merged_with_notes(
             remember_schedule(&mut store.deleted_ids, existing);
         } else {
             remember_schedule(&mut store.deleted_ids, &candidate);
-            store.habits.push(candidate);
+            store.habits.push(candidate.into());
         }
     }
 
@@ -5945,11 +5996,22 @@ fn remember_schedule(deleted_ids: &mut BTreeSet<String>, habit: &StoredHabit) {
 /// the note's (`candidate`). A record this version has never written says nothing about that:
 /// there, a schedule that is not what 0.53.0 read in the note (`read_by_053`) was chosen.
 fn schedule_chosen_in_form(
-    stored: &StoredHabit,
+    stored: &Stored<StoredHabit>,
     candidate: &StoredHabit,
     read_by_053: &str,
     deleted_ids: &BTreeSet<String>,
 ) -> bool {
+    let prefix = schedule_memory_prefix(&stored.id);
+    let remembered = deleted_ids
+        .iter()
+        .find_map(|entry| entry.strip_prefix(&prefix));
+    // Of a schedule that is not understood `stored` has a default, which nobody chose.
+    if ["scheduleKind", "targetPerWeek", "weekdays"]
+        .iter()
+        .any(|key| stored.is_unread(key))
+    {
+        return stored.schedule_edited || remembered == Some("form");
+    }
     let of = |h: &StoredHabit| schedule_in_file(h.schedule_kind, h.target_per_week, &h.weekdays);
     let in_file = of(stored);
     if stored.schedule_kind == candidate.schedule_kind
@@ -5958,11 +6020,7 @@ fn schedule_chosen_in_form(
     {
         return false;
     }
-    let prefix = schedule_memory_prefix(&stored.id);
-    let from_note = deleted_ids
-        .iter()
-        .find_map(|entry| entry.strip_prefix(&prefix))
-        .unwrap_or(read_by_053);
+    let from_note = remembered.unwrap_or(read_by_053);
     // Brulion 0.43.0 and older had no form and stored the times a week alone, read as `daily`.
     let before_the_form = stored.schedule_kind == HabitScheduleKind::Daily
         && stored.target_per_week != default_target_per_week();
@@ -6088,7 +6146,7 @@ fn discover_markdown_habits(
                     // invalid so fixing the note restores history; `project_habit_entry` hides
                     // statistics for invalid schedules.
                     let habit = StoredHabit {
-                        id: format!("hab-{}", fnv1a64_hex(key.as_bytes())),
+                        id: habit_id(&key),
                         name,
                         target_per_week: parsed.target_per_week,
                         schedule_kind: parsed.schedule_kind,
@@ -8114,6 +8172,7 @@ mod habit_schedule_tests {
             ("invalid", parse_habit_schedule("every other Tuesday")),
         ];
         let store = HabitsStoreFile {
+            kept: Kept::default(),
             habits: kinds
                 .into_iter()
                 .map(|(id, p)| StoredHabit {
@@ -8137,9 +8196,10 @@ mod habit_schedule_tests {
                     journal_dates: BTreeSet::new(),
                     values_by_date: BTreeMap::new(),
                 })
+                .map(Stored::from)
                 .collect(),
             deleted_ids: BTreeSet::new(),
-            mark: None,
+            unread_ids: Vec::new(),
         };
 
         let fs = MemFs::new();

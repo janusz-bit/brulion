@@ -52,6 +52,6 @@ Du wählst, wann Brulion sich sperrt: beim Start, nachdem du es verlassen hast (
 - zeigen Erinnerungen nur „Erinnerung“ und die Uhrzeit (**Text der Notiz in Benachrichtigungen verbergen**);
 - zeigen unter Android die Widgets auf dem Startbildschirm „Brulion ist gesperrt“ (schnelles Hinzufügen funktioniert weiterhin), und der Bildschirm von Brulion fehlt in der Vorschau der letzten Apps; **Bildschirm von Brulion verbergen** → **Immer** blockiert außerdem Screenshots und Bildschirmaufnahmen.
 
-Nach fünf falschen PINs lässt Brulion dich warten — 30 Sekunden, dann länger, bis zu 15 Minuten. Eine vergessene PIN lässt sich nur entfernen, indem du die Einstellungen von Brulion auf diesem Gerät löschst; deine Notizen sind davon nicht betroffen. Im Browser gibt es nur die PIN.
+Nach fünf falschen PINs lässt Brulion dich warten — 30 Sekunden, dann länger, bis zu 15 Minuten. Eine vergessene PIN lässt sich nur entfernen, indem du die Einstellungen von Brulion auf diesem Gerät löschst; deine Notizen sind davon nicht betroffen. Ist die Datei der App-Sperre auf dem Gerät beschädigt, öffnet sich Brulion ohne PIN und bittet dich, sie neu festzulegen. Im Browser gibt es nur die PIN.
 
 Siehe auch: [[Synchronisierung|Synchronisierung]], [[Sicherungen|Sicherungen]], [[Dateiformat|Dateiformat]].

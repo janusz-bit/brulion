@@ -164,6 +164,12 @@ webview2-com = "0.39.1"
 # already in `src-tauri/Cargo.lock` via `tauri` and `tauri-plugin-single-instance`.
 tokio = { version = "1", features = ["net", "io-util", "rt", "sync", "time", "macros"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# The app's own word on the system's dash and quote substitution (`src/typed_text_macos.rs`).
+# Both are in Cargo.lock already, through `tauri`.
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSDictionary", "NSObject", "NSString", "NSUserDefaults", "NSValue"] }
+
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 # A secret is copied with the platform's word that it is one (`src/secret_clipboard.rs`), and
 # notebook images are placed on the system clipboard (`src/image_actions.rs` via `image-data`):

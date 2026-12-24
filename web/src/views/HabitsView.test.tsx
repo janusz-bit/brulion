@@ -1000,7 +1000,8 @@ describe('HabitsView — invalid and monthly schedules', () => {
       throw new Error('journal write failed');
     });
     const pushToast = vi.fn();
-    renderView({ toggleHabit: failingToggle, pushToast });
+    const loadHabits = vi.fn(async () => {});
+    renderView({ toggleHabit: failingToggle, pushToast, loadHabits });
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Książka' }));
     await act(async () => {
@@ -1023,6 +1024,7 @@ describe('HabitsView — invalid and monthly schedules', () => {
       });
       expect(failingToggle).toHaveBeenCalledTimes(calls);
       expect(pushToast).toHaveBeenCalledTimes(calls);
+      expect(loadHabits, 'the view shows what is saved').toHaveBeenCalledTimes(calls);
     }
   });
 });

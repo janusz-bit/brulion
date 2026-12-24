@@ -109,6 +109,10 @@ describe('lists, cells and capsules', () => {
     expect(failed!.querySelector('svg.b-toast__mark')).not.toBeNull();
     expect(plain!.querySelector('.b-toast__mark')).toBeNull();
   });
+
+  it("wraps a toast's message, never squeezes its buttons into each other", () => {
+    expect(rule(css('app.css'), '.b-toast > .b-btn')).toContain('flex-shrink: 0');
+  });
 });
 
 describe('the palette and the switcher', () => {

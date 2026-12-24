@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AttachmentItem, DrawingElementDto, DrawingSceneDto } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { drawingFile } from '@/test/drawingFiles';
 import { DrawingBoardModal } from './DrawingBoardModal';
 
 type Deferred<T> = { promise: Promise<T>; resolve: (v: T) => void };
@@ -31,14 +32,14 @@ function rect(id: string): DrawingElementDto {
 }
 
 function scene(path: string, elements: DrawingElementDto[], extra: Partial<DrawingSceneDto> = {}): DrawingSceneDto {
-  return {
+  return drawingFile({
     path,
     width: 800,
     height: 480,
     darkBacking: false,
     elements,
     ...extra,
-  };
+  });
 }
 
 function attachment(path: string, previewUrl?: string): AttachmentItem {

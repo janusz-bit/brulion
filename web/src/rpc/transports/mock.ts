@@ -63,6 +63,7 @@ import type {
   QrPartDto,
   RecentVault,
   ReplaceFileMatch,
+  ReplacedBlock,
   ReplacePageRef,
   RichBaseBlock,
   RichCalcBlock,
@@ -2911,6 +2912,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             text: 'Brulion SVG',
           },
         ],
+        hash: 'drawing-1',
       },
     ],
     [
@@ -2933,9 +2935,12 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             strokeWidth: 2,
           },
         ],
+        hash: 'drawing-2',
       },
     ],
   ]);
+  /** Each write of a drawing is a version of its own. */
+  let mockDrawingVersion = 2;
 
   const cloneDrawingScene = (scene: DrawingSceneDto): DrawingSceneDto => ({
     ...scene,
@@ -3718,6 +3723,14 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     sessionKeyring.clear();
     revealedFragments.clear();
     if (held) emit({ type: 'encryption.locked' });
+  };
+
+  /** The app locks or opens; the windows are told of a change. */
+  const setLocked = (locked: boolean) => {
+    const changed = isLocked !== locked;
+    isLocked = locked;
+    if (locked) lockEveryNote();
+    if (changed) emit({ type: 'lock.changed', locked });
   };
 
   const buildLockStatus = (): LockStatus => {
@@ -5097,6 +5110,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           if (!unlockedNotes.has(page.id)) {
             return reply<'page.read'>({
               ...page,
+              vaultPath,
               content: '',
               blocks: [],
               properties: [],
@@ -5109,6 +5123,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           const blocks = recomputeBlockMeta(markdownToBlocks(page.id, enc.plaintext));
           return reply<'page.read'>({
             ...page,
+            vaultPath,
             content: enc.plaintext,
             blocks,
             encrypted: true,
@@ -5116,11 +5131,17 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             ...(enc.hint ? { encryptionHint: enc.hint } : {}),
           });
         }
-        return reply<'page.read'>({ ...page });
+        return reply<'page.read'>({ ...page, vaultPath });
       }
 
       case 'page.write': {
         const p = params as RpcParams<'page.write'>;
+        if (p.vaultPath !== undefined && p.vaultPath !== vaultPath) {
+          throw new RpcCallError(
+            'The notebook this note is in is not open: nothing was written',
+            'other_vault',
+          );
+        }
         // A day without a note is written by this, its first change.
         const { unwritten: wasUnwritten, ...page } = getPageOrUnwrittenDay(p.pageId);
         const enc = encryptedNotes.get(page.id);
@@ -5152,7 +5173,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           };
           pages.set(page.id, updated);
           emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-          return reply<'page.write'>({ ...updated });
+          return reply<'page.write'>({ ...updated, vaultPath });
         }
         if (page.content !== p.content) {
           recordPageHistory(page.id, page.content, 'edit');
@@ -5172,7 +5193,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           vaultPath,
           reason: page.folderId === 'folder-journals' ? 'journal' : 'pages',
         });
-        return reply<'page.write'>({ ...updated });
+        return reply<'page.write'>({ ...updated, vaultPath });
       }
 
       case 'page.append': {
@@ -5249,7 +5270,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         };
         pages.set(id, created);
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return reply<'page.create'>({ ...created });
+        return reply<'page.create'>({ ...created, vaultPath });
       }
 
       case 'page.followLink': {
@@ -5301,7 +5322,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             : tab,
         );
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return reply<'page.rename'>({ ...updated });
+        return reply<'page.rename'>({ ...updated, vaultPath });
       }
 
       case 'page.move': {
@@ -5326,7 +5347,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         };
         pages.set(page.id, updated);
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return reply<'page.move'>({ ...updated });
+        return reply<'page.move'>({ ...updated, vaultPath });
       }
 
       case 'page.delete': {
@@ -5593,6 +5614,18 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             if (paste) pasteIntoBlock(idx, own, paste.at, paste.at, paste.markdown, paste.plain === true);
           };
 
+          const removeBlock = (idx: number) => {
+            const removed = blocks[idx]!;
+            blocks.splice(idx, 1);
+            for (let j = idx; j < blocks.length && blocks[j]!.indent > removed.indent; j += 1) {
+              blocks[j] = { ...blocks[j]!, indent: Math.max(0, blocks[j]!.indent - 1) };
+            }
+          };
+          const takeOut = (old: ReplacedBlock | undefined) => {
+            const idx = blocks.findIndex((b) => b.id === old?.blockId && b.text === old.reads);
+            if (idx >= 0) removeBlock(idx);
+          };
+
           switch (cmd.type) {
             case 'appendBlock': {
               // As the shell: an empty text appends an empty block (a rich-text paste into the
@@ -5600,6 +5633,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               const text = cmd.text.trim();
               {
                 pushUndoSnapshot(page);
+                takeOut(cmd.insteadOf);
                 blocks.push({
                   id: nextId('blk'),
                   indent: Math.max(0, Math.min(6, cmd.indent ?? 0)),
@@ -5644,8 +5678,9 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
               break;
             }
             case 'insertBlockAfter': {
-              const idx = blocks.findIndex((b) => b.id === cmd.afterBlockId);
               pushUndoSnapshot(page);
+              takeOut(cmd.insteadOf);
+              const idx = blocks.findIndex((b) => b.id === cmd.afterBlockId);
               const ref = idx >= 0 ? blocks[idx] : blocks[blocks.length - 1];
               const insertAt = idx >= 0 ? idx + 1 : blocks.length;
               blocks.splice(insertAt, 0, {
@@ -5728,15 +5763,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
                 if (blocks.length === 1) {
                   blocks[0] = { ...blocks[0]!, text: '', isTask: false, done: false };
                 } else {
-                  const removed = blocks[idx]!;
-                  blocks.splice(idx, 1);
-                  for (let j = idx; j < blocks.length; j += 1) {
-                    if (blocks[j]!.indent > removed.indent) {
-                      blocks[j] = { ...blocks[j]!, indent: Math.max(0, blocks[j]!.indent - 1) };
-                    } else {
-                      break;
-                    }
-                  }
+                  removeBlock(idx);
                 }
                 mutated = true;
               }
@@ -6390,6 +6417,11 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             await call('sync.trigger', {});
             return reply<'commands.run'>({ ok: true });
           }
+          case 'open-docs':
+            throw new RpcCallError(
+              'The documentation is a notebook of its own: open it with vault.openDocs',
+              'refused',
+            );
           default:
             return reply<'commands.run'>({ ok: true });
         }
@@ -7514,8 +7546,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
 
       case 'lock.lock': {
         replaceUndo = null;
-        isLocked = true;
-        lockEveryNote();
+        setLocked(true);
         return reply<'lock.lock'>({ locked: true });
       }
 
@@ -7523,7 +7554,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const p = params as RpcParams<'lock.unlock'>;
         const now = Date.now();
         if (mockPassphrase === null) {
-          isLocked = false;
+          setLocked(false);
           failedAttempts = 0;
           retryUntilMs = 0;
           lastActivityMs = now;
@@ -7547,7 +7578,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           });
         }
         if (p.biometricVerified && settings.biometricUnlock) {
-          isLocked = false;
+          setLocked(false);
           failedAttempts = 0;
           retryUntilMs = 0;
           lastActivityMs = now;
@@ -7555,7 +7586,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         }
         const candidate = (p.passphrase ?? '').trim();
         if (candidate === mockPassphrase) {
-          isLocked = false;
+          setLocked(false);
           failedAttempts = 0;
           retryUntilMs = 0;
           lastActivityMs = now;
@@ -7647,8 +7678,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         } else if (p.event === 'foreground') {
           if (inBackground && mockPassphrase !== null && lockOnBackground) {
             inBackground = false;
-            isLocked = true;
-            lockEveryNote();
+            setLocked(true);
           } else {
             inBackground = false;
             lastActivityMs = now;
@@ -7660,8 +7690,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             autoLockMinutes > 0 &&
             now - lastActivityMs >= autoLockMinutes * 60_000
           ) {
-            isLocked = true;
-            lockEveryNote();
+            setLocked(true);
           }
         }
         return reply<'lock.activity'>(buildLockStatus());
@@ -8774,17 +8803,29 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         const rawPath = p.path?.trim();
         let targetPath: string;
         if (rawPath) {
-          if (rawPath.includes('..') || rawPath.startsWith('/') || !rawPath.startsWith('assets/')) {
-            throw new RpcCallError(`Invalid drawing path: ${rawPath}`, 'invalid_params');
+          const allowed = /\.excalidraw(\.md)?$/i.test(rawPath)
+            ? !/(^|\/)\./.test(rawPath)
+            : /^assets\/.*\.svg$/i.test(rawPath);
+          if (rawPath.includes('..') || rawPath.startsWith('/') || !allowed) {
+            throw new RpcCallError(`Invalid drawing path: ${rawPath}`, 'drawing_misplaced');
           }
-          targetPath = rawPath.endsWith('.svg') ? rawPath : `${rawPath}.svg`;
+          targetPath = rawPath;
         } else {
+          const suffix = /\.(svg|excalidraw\.md|excalidraw)$/i.exec(p.name?.trim() ?? '')?.[0];
           const slug = (p.name?.trim() || 'drawing')
             .replace(/\.(svg|excalidraw\.md|excalidraw)$/i, '')
             .replace(/[^a-zA-Z0-9_-]+/g, '-')
             .replace(/^-+|-+$/g, '') || 'drawing';
-          targetPath = `assets/${slug}.svg`;
+          targetPath = `assets/${slug}${suffix?.toLowerCase() ?? '.svg'}`;
         }
+        const there = mockDrawings.get(targetPath);
+        if (there && p.onlyNew) {
+          throw new RpcCallError(`There is a file named ${targetPath} already`, 'exists');
+        }
+        if (there && p.expectedHash !== undefined && p.expectedHash !== there.hash) {
+          throw new RpcCallError(`${targetPath} changed since it was read`, 'conflict');
+        }
+        mockDrawingVersion += 1;
         const savedScene: DrawingSceneDto = {
           path: targetPath,
           width: p.width,
@@ -8794,6 +8835,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             ...el,
             points: (el.points ?? []).map((pt) => ({ ...pt })),
           })),
+          hash: `drawing-${mockDrawingVersion}`,
         };
         mockDrawings.set(targetPath, savedScene);
         if (p.insertIntoPageId && pages.has(p.insertIntoPageId)) {
@@ -8810,6 +8852,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           path: targetPath,
           sizeBytes: Math.max(512, p.elements.length * 420),
           elementCount: p.elements.length,
+          hash: savedScene.hash,
         });
       }
 

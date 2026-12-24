@@ -1,9 +1,11 @@
 import { AlertCircle, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { Button, Kbd, Modal, SegmentedControl } from '@/components';
+import { Button, Kbd, Modal, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import { isTauriRuntime, type BrulionClient } from '@/rpc';
+import { isTauriRuntime, normalizeRpcError, RpcCallError, type BrulionClient } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { LockScreenOverlay } from './LockScreenOverlay';
+import { useAppLockActivity } from './useAppLockActivity';
 import {
   formatVoiceDuration,
   VoiceNoteStrip,
@@ -84,6 +86,8 @@ async function closeOrHideWindow(): Promise<void> {
 export interface QuickCaptureBodyProps {
   host: 'window' | 'modal';
   initialText?: string;
+  /** `initialText` begins with a draft stored before: the window says so. */
+  draftInInitialText?: boolean;
   compact?: boolean;
   onClose?: () => void;
 }
@@ -91,6 +95,7 @@ export interface QuickCaptureBodyProps {
 export function QuickCaptureBody({
   host,
   initialText = '',
+  draftInInitialText = false,
   compact = false,
   onClose,
 }: QuickCaptureBodyProps) {
@@ -103,6 +108,7 @@ export function QuickCaptureBody({
   const openPage = useAppStore((s) => s.openPage);
   const navigate = useAppStore((s) => s.navigate);
   const pushToast = useAppStore((s) => s.pushToast);
+  const isLocked = useAppStore((s) => s.lockStatus.locked);
 
   const [target, setTarget] = useState<CaptureTarget>(readStoredTarget);
   const [title, setTitle] = useState('');
@@ -110,8 +116,8 @@ export function QuickCaptureBody({
     if (initialText.trim()) return initialText;
     return readStoredDraft();
   });
-  const [draftRestored, setDraftRestored] = useState(
-    () => !initialText.trim() && readStoredDraft().trim().length > 0,
+  const [draftRestored, setDraftRestored] = useState(() =>
+    initialText.trim() ? draftInInitialText : readStoredDraft().trim().length > 0,
   );
   const [voiceNote, setVoiceNote] = useState<RecordedVoiceNote | null>(null);
   const [isRecording, setIsRecording] = useState(false);
@@ -125,9 +131,9 @@ export function QuickCaptureBody({
   useEffect(() => {
     if (initialText.trim()) {
       setText(initialText);
-      setDraftRestored(false);
+      setDraftRestored(draftInInitialText);
     }
-  }, [initialText]);
+  }, [initialText, draftInInitialText]);
 
   useEffect(() => {
     try {
@@ -142,6 +148,8 @@ export function QuickCaptureBody({
   }, [text]);
 
   useEffect(() => {
+    // (The lock holds the focus; it is given back here once the app is open.)
+    if (isLocked) return;
     const focusArea = () => {
       textareaRef.current?.focus();
     };
@@ -162,7 +170,7 @@ export function QuickCaptureBody({
         window.removeEventListener('focus', focusArea);
       }
     };
-  }, [host]);
+  }, [host, isLocked]);
 
   const finishClose = useCallback(() => {
     setDiscardConfirm(false);
@@ -255,6 +263,13 @@ export function QuickCaptureBody({
 
     setSaving(true);
     setSaveError(null);
+    // All of it goes into one notebook: another may be opened between two calls.
+    const { vaultPath } = useAppStore.getState();
+    const checkNotebook = () => {
+      if (useAppStore.getState().vaultPath !== vaultPath) {
+        throw new RpcCallError(t('captureNotebookChanged'), 'other_vault');
+      }
+    };
     try {
       let createdPageId: string | null = null;
       let createdPageTitle: string | null = null;
@@ -268,6 +283,7 @@ export function QuickCaptureBody({
             `journal/${localTodayIso()}`,
           );
           if (embed) body = body ? `${body}\n${embed}` : embed;
+          checkNotebook();
         }
         const captured = await quickCapture(body);
         if (captured && (captured.kind === 'reminder' || captured.kind === 'due')) {
@@ -282,9 +298,11 @@ export function QuickCaptureBody({
           createdPageId = page.id;
           createdPageTitle = page.title;
           let body = trimmed;
+          checkNotebook();
           if (recorded) {
             const embed = await uploadVoiceAttachment(recorded, page.id);
             if (embed) body = body ? `${body}\n\n${embed}` : embed;
+            checkNotebook();
           }
           if (body) {
             await savePageContent(page.id, body, page.title);
@@ -307,6 +325,7 @@ export function QuickCaptureBody({
         for (let i = 0; i < taskLines.length; i++) {
           const line = taskLines[i]!;
           const withVoice = i === 0 && voiceEmbed ? `${line}\n  ${voiceEmbed}` : line;
+          checkNotebook();
           await addTask(withVoice);
         }
       }
@@ -344,7 +363,13 @@ export function QuickCaptureBody({
       });
       finishClose();
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : t('captureSaveError'));
+      setSaveError(
+        normalizeRpcError(err).code === 'other_vault'
+          ? t('captureNotebookChanged')
+          : err instanceof Error
+            ? err.message
+            : t('captureSaveError'),
+      );
     } finally {
       setSaving(false);
     }
@@ -656,18 +681,57 @@ export function QuickCaptureModal({ compact = false }: { compact?: boolean }) {
   );
 }
 
-export function QuickCaptureWindow({ initialText = '' }: { initialText?: string }) {
+export function QuickCaptureWindow({
+  initialText = '',
+  startsLocked = false,
+}: {
+  initialText?: string;
+  /** The shell made the window behind the lock (`open_quick_capture_window`). */
+  startsLocked?: boolean;
+}) {
   const ready = useAppStore((s) => s.ready);
+  const isLocked = useAppStore((s) => s.lockStatus.locked);
   // A text handed to the window while it was open (a capture link, the tray).
   const handedText = useAppStore((s) => s.quickCaptureInitialText);
   const { t } = useI18n();
   // What is typed while the notebook loads — the window opens with the keyboard's shortcut, and
-  // a quick hand types at once — is kept and becomes the capture's text.
+  // a quick hand types at once — is kept and becomes the capture's text. An app that turns out to
+  // be locked can take it only later, maybe in another run: it is stored as a draft, after the
+  // one that is there.
   const [earlyText, setEarlyText] = useState('');
+  const [earlierDraft] = useState(() => readStoredDraft().trim());
+  // Behind the lock a quick hand types the PIN, which belongs in no text: no field takes it
+  // before the lock screen's own is there.
+  const awaitsLockRef = useRef(startsLocked);
+  if (isLocked) awaitsLockRef.current = false;
+  // The window starts again with another notebook, and what is typed into it stays.
+  const hasStartedRef = useRef(false);
+  if (ready) hasStartedRef.current = true;
+  useAppLockActivity(true);
 
-  if (!ready) {
-    return (
-      <div className="window-root window-root--quick-capture" data-testid="window-root" data-window="quick-capture">
+  const given = handedText.trim() ? handedText : initialText;
+  const startTextWith = (typed: string) => {
+    const text = [given, typed].filter((part) => part.trim()).join(' ');
+    return text && earlierDraft ? `${earlierDraft}\n${text}` : text;
+  };
+
+  return (
+    <div
+      className="window-root window-root--quick-capture"
+      data-testid="window-root"
+      data-window="quick-capture"
+    >
+      {ready || hasStartedRef.current ? (
+        <QuickCaptureBody
+          host="window"
+          initialText={startTextWith(earlyText)}
+          draftInInitialText={earlierDraft !== ''}
+        />
+      ) : isLocked || awaitsLockRef.current ? (
+        <div className="shell-lazy-fallback">
+          <Spinner size={20} label={t('loading')} />
+        </div>
+      ) : (
         <div className="capture capture--loading">
           <textarea
             className="capture__text"
@@ -677,27 +741,15 @@ export function QuickCaptureWindow({ initialText = '' }: { initialText?: string 
             // oxlint-disable-next-line jsx-a11y/no-autofocus -- the first control of a dialog the user has just opened: focus moves into it (WAI-ARIA APG dialog)
             autoFocus
             value={earlyText}
-            onChange={(e) => setEarlyText(e.target.value)}
+            onChange={(e) => {
+              const typed = e.target.value;
+              setEarlyText(typed);
+              saveStoredDraft(typed.trim() ? startTextWith(typed) : earlierDraft);
+            }}
           />
         </div>
-      </div>
-    );
-  }
-
-  const given = handedText.trim() ? handedText : initialText;
-  const startText = earlyText.trim()
-    ? given.trim()
-      ? `${given} ${earlyText}`
-      : earlyText
-    : given;
-
-  return (
-    <div
-      className="window-root window-root--quick-capture"
-      data-testid="window-root"
-      data-window="quick-capture"
-    >
-      <QuickCaptureBody host="window" initialText={startText} />
+      )}
+      {isLocked ? <LockScreenOverlay /> : null}
     </div>
   );
 }

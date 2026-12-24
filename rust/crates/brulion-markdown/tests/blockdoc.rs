@@ -298,6 +298,10 @@ fn delta_operations() -> Vec<(&'static str, Operation)> {
                 d.set_body(i, &body)
             }
         }),
+        ("typed over", |d, i| match i {
+            None => EditResult::default(),
+            Some(i) => d.set_body_over(i, "- [ ] było", "Zażółć\ndalej"),
+        }),
         ("rule", |d, i| d.set_body(ix(i), "---")),
         ("formula", |d, i| d.set_body(ix(i), "$$")),
         ("split at 0", |d, i| d.split(ix(i), 0, false)),
@@ -937,6 +941,52 @@ fn delta_refuses_other_versions() {
         assert_eq!(other.to_string(), text, "{how}");
         assert_eq!(uids(&other), rows, "{how}");
     }
+}
+
+#[test]
+fn set_body_over_takes_the_marker_with_the_text_it_came_with() {
+    // (What the block was, the text typed into it first, the one typed over that, the result.)
+    for (was, first, then, expected) in [
+        ("akapit", "- punkt", "punkt", "a\n\npunkt\n\nz\n"),
+        (
+            "akapit",
+            "- [ ] żółw",
+            "- [ ] żółw i jeż",
+            "a\n\n- [ ] żółw i jeż\n\nz\n",
+        ),
+        (
+            "- [ ] było",
+            "TODO jest",
+            "[ ] jest",
+            "a\n\n- [ ] jest\n\nz\n",
+        ),
+        (
+            "3. trzy",
+            "drugi\nwiersz",
+            "inny\nwiersz",
+            "a\n\n3. inny\n   wiersz\n\nz\n",
+        ),
+    ] {
+        let mut doc = BlockDocument::new(&format!("a\n\n{was}\n\nz\n"));
+        doc.set_body(1, first);
+        let entry = doc.entry_as(1, was);
+        let fresh = BlockDocument::new(&format!("a\n\n{was}\n\nz\n"));
+        assert_eq!(
+            (entry.kind, &entry.prefix, &entry.body),
+            (fresh.at(1).kind, &fresh.at(1).prefix, &fresh.at(1).body)
+        );
+        let uid = doc.at(1).uid;
+        let v = doc.version();
+        doc.set_body_over(1, was, then);
+        assert_eq!(doc.to_string(), expected);
+        assert_eq!(doc.at(1).uid, uid);
+        // Undone and saved again: nothing is left of either step.
+        let delta = doc.diff_from(&v);
+        assert!(doc.revert(&delta).is_some());
+        assert!(!doc.set_body_over(1, was, first).changed());
+    }
+    let mut doc = BlockDocument::new("a\n");
+    assert!(!doc.set_body_over(7, "a", "b").changed());
 }
 
 #[test]

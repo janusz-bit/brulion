@@ -2002,15 +2002,10 @@ const EXT_OVERRIDE_DIR_REL: &str = ".brulion/extensions";
 const MAX_POLICY_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
 #[derive(Debug, Default, Deserialize)]
-struct ApprovalEntry {
-    #[serde(default)]
-    hash: String,
-}
-
-#[derive(Debug, Default, Deserialize)]
 struct ApprovalsFile {
+    /// By path or id; an entry that is not understood approves nothing, the others stay.
     #[serde(default)]
-    approvals: BTreeMap<String, ApprovalEntry>,
+    approvals: BTreeMap<String, JsonValue>,
 }
 
 /// The digest an approval is kept by: `brulion-app-shell`'s `source_fingerprint` (two 64-bit
@@ -2047,8 +2042,12 @@ fn parse_approvals(raw: &[u8]) -> BTreeMap<String, String> {
         .map(|file| {
             file.approvals
                 .into_iter()
-                .filter(|(_, entry)| !entry.hash.is_empty())
-                .map(|(key, entry)| (key, entry.hash))
+                .filter_map(|(key, entry)| {
+                    let hash = entry.get("hash")?.as_str()?;
+                    // `brulion-app-shell` lists one without it as not approved.
+                    entry.get("source")?.as_str()?;
+                    (!hash.is_empty()).then(|| (key, hash.to_owned()))
+                })
                 .collect()
         })
         .unwrap_or_default()
@@ -6197,6 +6196,31 @@ pub(crate) mod tests {
     use super::*;
     use serde_json::json;
     use tempfile::tempdir;
+
+    /// As `brulion-app-shell` reads the file: an entry that is not understood approves nothing and
+    /// does not take the others with it.
+    #[test]
+    fn an_approval_that_is_not_understood_leaves_the_others() {
+        let raw = json!({ "approvals": {
+            "Wtyczki/Żółw.md": { "hash": "abc", "source": "x", "approvedAtMs": "wczoraj" },
+            "Wtyczki/Duży.md": { "hash": "def", "source": "" },
+            "Wtyczki/Zły.md": { "hash": 5, "source": "x" },
+            "Wtyczki/Zły kod.md": { "hash": "abc", "source": 5 },
+            "Wtyczki/Bez kodu.md": { "hash": "abc" },
+            "Wtyczki/Pusty.md": { "hash": "", "source": "x" },
+            "Wtyczki/Inny.md": "abc",
+        } });
+        let approved = parse_approvals(raw.to_string().as_bytes());
+        assert_eq!(
+            approved.into_iter().collect::<Vec<_>>(),
+            [
+                // Its code had no room in the file (`MAX_APPROVED_SOURCES` in the shell).
+                ("Wtyczki/Duży.md".to_owned(), "def".to_owned()),
+                ("Wtyczki/Żółw.md".to_owned(), "abc".to_owned()),
+            ]
+        );
+        assert!(parse_approvals(b"{ \"approvals\": {").is_empty());
+    }
 
     /// The list of extensions names the built-ins as the rest of the interface does
     /// (`brulion-app-shell`'s `builtin_extension_title`), and the German flashcards are

@@ -10,7 +10,7 @@
 }
 
 html {
-  font-size: calc(100% * var(--brulion-font-scale, 1));
+  font-size: calc(100% * var(--brulion-font-scale, 1) * var(--brulion-ui-zoom, 1));
 }
 
 html,
@@ -680,6 +680,11 @@ input[type='radio'] {
 .b-toast > span {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+/* The message wraps, not the buttons: squeezed, the action ran under the ✕ on a phone. */
+.b-toast > .b-btn {
+  flex-shrink: 0;
 }
 
 .b-toast {
@@ -5539,14 +5544,15 @@ input[type='checkbox'].b-switch:focus-visible {
   inset: 0;
   z-index: var(--brulion-z-lock);
   display: flex;
-  align-items: center;
-  justify-content: center;
   padding: var(--brulion-space-6);
   background: var(--brulion-bg);
+  /* The quick capture window, or a low one, may be lower than the card with its notice. */
+  overflow: auto;
 }
 
 .lock-card {
   width: 100%;
+  margin: auto;
   max-width: 400px;
   display: flex;
   flex-direction: column;
@@ -7077,6 +7083,10 @@ input[type='checkbox'].b-switch:focus-visible {
   background: var(--brulion-warning-bg);
   color: var(--brulion-warning-text);
   font-size: var(--brulion-text-label);
+}
+
+.lock-form__cooldown > svg {
+  flex: none;
 }
 
 .lock-form__attempts {

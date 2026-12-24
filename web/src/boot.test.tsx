@@ -140,6 +140,49 @@ describe('App before its dictionary is loaded', () => {
     }
   });
 
+  it("keeps the font size Android reported while the dictionary was loading, times the user's zoom", async () => {
+    vi.resetModules();
+    let releaseGerman!: () => void;
+    const germanGate = new Promise<void>((resolve) => {
+      releaseGerman = resolve;
+    });
+    vi.doMock('@/i18n/de', async (importOriginal: () => Promise<Record<string, unknown>>) => {
+      await germanGate;
+      return importOriginal();
+    });
+    const { style } = document.documentElement;
+    try {
+      const fresh = await import('./boot');
+      const rpc = await import('@/rpc');
+      const store = await import('@/store/appStore');
+      const i18n = await import('@/i18n');
+      await i18n.loadLanguage('pl');
+      window.localStorage.setItem('brulion.fontScale', '1.1');
+
+      const { el, createRootFn } = mountPoint();
+      const client = new rpc.BrulionClient(rpc.createMockTransport({ language: 'de' }));
+      await act(async () => {
+        await fresh.startApp(el, { initRuntime: async () => ({ client }), createRootFn });
+      });
+      await waitFor(() => expect(store.useAppStore.getState().ready).toBe(true));
+      expect(screen.getByTestId('boot-frame')).toBeInTheDocument();
+      // The plugin's last report of the start (AndroidInsetsObserver.kt): it sends no equal one.
+      style.setProperty('--brulion-font-scale', '1.15');
+
+      await act(async () => {
+        releaseGerman();
+        await i18n.loadLanguage('de');
+      });
+      await screen.findByTestId('journal-view');
+      expect(style.getPropertyValue('--brulion-font-scale')).toBe('1.15');
+      expect(style.getPropertyValue('--brulion-ui-zoom')).toBe('1.1');
+      store.useAppStore.getState().dispose();
+    } finally {
+      vi.doUnmock('@/i18n/de');
+      window.localStorage.clear();
+    }
+  });
+
   it('keeps the app mounted when switching to an unloaded language after startup', async () => {
     vi.resetModules();
     let releaseEnglish!: () => void;

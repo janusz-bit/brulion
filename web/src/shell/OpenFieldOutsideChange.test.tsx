@@ -404,7 +404,7 @@ describe('a property another program changes', () => {
     );
     if (isKey) {
       // The value goes over as it is now, not as it was when the key was opened.
-      expect(onRenameKey.mock.calls).toEqual([['stan', 'świeże', NEW.value, 'text']]);
+      expect(onRenameKey.mock.calls).toEqual([['stan', 'świeże', NEW.value, 'text', NEW.value]]);
     } else {
       expect(onSave.mock.calls).toEqual([['stan', 'świeże', 'text', OLD.value]]);
     }
@@ -678,7 +678,13 @@ describe('useTypedField', () => {
   it('hands over what waits from one field before another is typed into', () => {
     const handOver = vi.fn();
     const { result } = renderHook(() =>
-      useTypedField<number>({ pageId: 'Żółw.md', shown: 'B1', handOver }),
+      useTypedField<number>({
+        pageId: 'Żółw.md',
+        shown: 'B1',
+        handOver,
+        keep: () => null,
+        isInNote: () => false,
+      }),
     );
     act(() => {
       result.current.type('ósm', 3);
@@ -686,7 +692,8 @@ describe('useTypedField', () => {
       result.current.type('dwunasta', 12, 'B2');
     });
     // Its own base, the one of its first key.
-    expect(handOver.mock.calls).toEqual([[{ text: 'ósma', base: 3, field: 'B1', secret: false }]]);
+    const handed = handOver.mock.calls.map(([typed]) => typed as unknown);
+    expect(handed).toEqual([{ text: 'ósma', base: 3, field: 'B1', secret: false }]);
   });
 });
 

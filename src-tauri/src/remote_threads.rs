@@ -67,6 +67,7 @@ use brulion_qtjson::{
 };
 use brulion_term::keys::encode_paste;
 use brulion_term::{Event as TermEvent, Terminal};
+use brulion_tr::tr;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
@@ -99,6 +100,9 @@ const BAD_PICTURES: &str = "bad_pictures";
 const MAX_LONG_POLL_SECS: u32 = 20;
 /// How often a conversation with an AI agent is looked at for messages its thread lacks.
 const ACP_THREAD_MIRROR_POLL: Duration = Duration::from_millis(200);
+/// How much longer to wait before trying again to write what could not be written
+/// ([`AcpMirror::Pending`]): another notebook may stay open, or the app locked, for hours.
+const ACP_THREAD_MIRROR_RETRY: Duration = Duration::from_secs(1);
 /// The conversations with AI agents whose threads are remembered (the oldest forgotten first).
 const MAX_ACP_THREAD_LINKS: usize = 256;
 /// Persistent offline remote-threads cache bounds.
@@ -257,16 +261,17 @@ fn dispatch_backend_json<R: Runtime>(
 }
 
 fn load_saved_threads<R: Runtime>(app: &AppHandle<R>) -> Vec<AgentThread> {
-    let Some(state) = app.try_state::<Mutex<AppBackend>>() else {
-        return Vec::new();
-    };
+    read_saved_threads(app).unwrap_or_default()
+}
+
+/// The open notebook's threads; `None` when they cannot be read now (App Lock is engaged).
+fn read_saved_threads<R: Runtime>(app: &AppHandle<R>) -> Option<Vec<AgentThread>> {
+    let state = app.try_state::<Mutex<AppBackend>>()?;
     let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
-    let Ok(val) = backend.dispatch("agents.list", json!({})) else {
-        return Vec::new();
-    };
+    let val = backend.dispatch("agents.list", json!({})).ok()?;
     serde_json::from_value::<AgentsListResult>(val)
         .map(|r| r.threads)
-        .unwrap_or_default()
+        .ok()
 }
 
 fn resolve_project_slug_for_thread<R: Runtime>(app: &AppHandle<R>, thread: &AgentThread) -> String {
@@ -312,6 +317,8 @@ fn resolve_code_project<R: Runtime>(
 struct AcpThreadLink {
     session_id: String,
     thread_id: String,
+    /// The notebook the thread is in: nothing is written, nor missed, while another one is open.
+    vault: Option<String>,
     /// The session's messages the thread holds already (their ids).
     mirrored: HashSet<String>,
     /// The session's failure is written into the thread.
@@ -407,6 +414,7 @@ fn register_acp_thread_link_with_notes<R: Runtime>(
     initial_mirrored: HashSet<String>,
     requested_notes_access: Option<bool>,
 ) {
+    let vault = read_active_vault_path_from_backend(app);
     let links = acp_thread_links(app);
     let mut guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(existing) = guard
@@ -428,6 +436,7 @@ fn register_acp_thread_link_with_notes<R: Runtime>(
     guard.push(AcpThreadLink {
         session_id: session_id.to_owned(),
         thread_id: thread_id.to_owned(),
+        vault,
         mirrored: initial_mirrored,
         failure_noted: false,
         watched: false,
@@ -777,7 +786,19 @@ fn resolve_live_acp_session_for_thread<R: Runtime>(
     }
     let links = snapshot_thread_links(app);
     let saved_threads = load_saved_threads(app);
-    let saved_thread_ids: HashSet<String> = saved_threads.iter().map(|t| t.id.clone()).collect();
+    let mut saved_thread_ids: HashSet<String> =
+        saved_threads.iter().map(|t| t.id.clone()).collect();
+    // A thread of a notebook that is not open now keeps its session: it is not a deleted one.
+    let notebook = read_active_vault_path_from_backend(app);
+    saved_thread_ids.extend(
+        acp_thread_links(app)
+            .links
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|l| l.vault != notebook)
+            .map(|l| l.thread_id.clone()),
+    );
     let trimmed_tid = thread_id.map(str::trim).filter(|s| !s.is_empty());
     let saved = trimmed_tid.and_then(|tid| saved_threads.iter().find(|t| t.id == tid));
 
@@ -907,9 +928,28 @@ fn messages_to_mirror<'a>(
         .collect()
 }
 
-/// Writes what the ACP session `session_id` said since the last time into its thread. `false`
-/// when there is nothing left to follow: no thread is kept for it (any more), or it has ended.
-fn mirror_acp_session<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> bool {
+/// What a thread says in place of an answer that failed: the words the window writes there too.
+fn failed_ai_reply_text(reason: &str) -> String {
+    tr!(
+        "brulion::remote_threads",
+        "AI provider error: %1",
+        reason.to_owned()
+    )
+}
+
+/// What is left to do for an ACP session after [`mirror_acp_session`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AcpMirror {
+    /// All it said is in its thread; it may say more.
+    UpToDate,
+    /// Something could not be written now — another notebook is open, or the app is locked.
+    Pending,
+    /// Nothing: no thread is kept for it (any more), or it has ended.
+    Ended,
+}
+
+/// Writes what the ACP session `session_id` said since the last time into its thread.
+fn mirror_acp_session<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> AcpMirror {
     let links = acp_thread_links(app);
     let _mirror_guard = links.mirror_lock.lock().unwrap_or_else(|e| e.into_inner());
     let Some(link) = links
@@ -921,7 +961,7 @@ fn mirror_acp_session<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> bool 
         .find(|l| l.session_id == session_id)
         .cloned()
     else {
-        return false;
+        return AcpMirror::Ended;
     };
     let Some((session, live_acp_session_id)) =
         app.try_state::<AcpAgentsRuntime>().and_then(|acp| {
@@ -930,7 +970,7 @@ fn mirror_acp_session<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> bool 
             Some((snap, acp_sid))
         })
     else {
-        return false;
+        return AcpMirror::Ended;
     };
     let pending = messages_to_mirror(&session, &link.mirrored);
     let failure = session
@@ -941,15 +981,20 @@ fn mirror_acp_session<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> bool 
     let needs_acp_sid_sync = live_acp_session_id.is_some()
         && link.mirrored_acp_session_id.as_deref() != live_acp_session_id.as_deref();
     if !pending.is_empty() || failure.is_some() || needs_acp_sid_sync {
+        if link.vault != read_active_vault_path_from_backend(app) {
+            return AcpMirror::Pending;
+        }
+        let Some(saved_threads) = read_saved_threads(app) else {
+            return AcpMirror::Pending;
+        };
         // A thread deleted in the app stays deleted: `agents.recordTurn` would make it anew.
-        let saved_threads = load_saved_threads(app);
         let Some(saved_thread) = saved_threads.iter().find(|t| t.id == link.thread_id) else {
             links
                 .links
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .retain(|l| l.session_id != session_id);
-            return false;
+            return AcpMirror::Ended;
         };
         if needs_acp_sid_sync
             && let Some(ref real_acp_sid) = live_acp_session_id
@@ -963,7 +1008,7 @@ fn mirror_acp_session<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> bool 
             )
             .is_err()
         {
-            return true;
+            return AcpMirror::Pending;
         }
         if needs_acp_sid_sync {
             let mut guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
@@ -984,8 +1029,7 @@ fn mirror_acp_session<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> bool 
                 })
             };
             if record_turn(app, params).is_err() {
-                // (E.g. the app is locked: tried again at the session's next change.)
-                return true;
+                return AcpMirror::Pending;
             }
         }
         let mut guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
@@ -998,12 +1042,12 @@ fn mirror_acp_session<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> bool 
             app,
             json!({
                 "threadId": link.thread_id,
-                "assistantMessage": format!("AI error: {failure}"),
+                "assistantMessage": failed_ai_reply_text(failure),
             }),
         )
         .is_err()
         {
-            return true;
+            return AcpMirror::Pending;
         }
         let mut guard = links.links.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(l) = guard.iter_mut().rev().find(|l| l.session_id == session_id) {
@@ -1026,7 +1070,6 @@ fn mirror_acp_session<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> bool 
     } else {
         None
     };
-    let keep_watching = !matches!(session.status.as_str(), "stopped" | "error");
     // Release `mirror_lock` before waking the parent, since `wake_parent_conversation` may mirror
     // the parent's own ACP session and re-acquire `mirror_lock`.
     drop(_mirror_guard);
@@ -1055,7 +1098,22 @@ fn mirror_acp_session<R: Runtime>(app: &AppHandle<R>, session_id: &str) -> bool 
     }
     // A stopped agent says nothing more; one that failed may be written to again
     // ([`host_chat_send`] then follows it anew).
-    keep_watching
+    if matches!(session.status.as_str(), "stopped" | "error") {
+        AcpMirror::Ended
+    } else {
+        AcpMirror::UpToDate
+    }
+}
+
+/// Writes the last words of an ACP session whose agent is gone, or is about to go, into its thread,
+/// with the messages that waited for it: its follower would look for them too late.
+pub(crate) fn keep_ended_acp_session<R: Runtime>(app: &AppHandle<R>, session_id: &str) {
+    if let Some(acp) = app.try_state::<AcpAgentsRuntime>() {
+        acp.end_conversation(session_id);
+    }
+    if mirror_acp_session(app, session_id) == AcpMirror::Pending {
+        log::warn!("The last words of the ACP session {session_id} could not be saved");
+    }
 }
 
 /// Follows the ACP session `session_id` on a thread of its own — unless one does already —
@@ -1080,9 +1138,10 @@ fn ensure_acp_thread_mirror<R: Runtime>(app: &AppHandle<R>, session_id: &str) {
         loop {
             let revision = chat_live_revision();
             if seen != Some(revision) {
-                seen = Some(revision);
-                if !mirror_acp_session(&app, &session_id) {
-                    break;
+                match mirror_acp_session(&app, &session_id) {
+                    AcpMirror::UpToDate => seen = Some(revision),
+                    AcpMirror::Pending => std::thread::sleep(ACP_THREAD_MIRROR_RETRY),
+                    AcpMirror::Ended => break,
                 }
             }
             std::thread::sleep(ACP_THREAD_MIRROR_POLL);
@@ -6759,7 +6818,7 @@ fn acp_thread_send_blocking<R: Runtime>(
                     );
                 }
                 if resolved.already_linked {
-                    let _ = mirror_acp_session(app, &session.session_id);
+                    keep_ended_acp_session(app, &session.session_id);
                 }
                 let _ = acp.stop_session_sync(&session.session_id);
                 force_handoff = true;
@@ -7147,6 +7206,11 @@ fn acp_thread_send_blocking<R: Runtime>(
         );
     }
     let bind_and_send = (|| -> Result<String, String> {
+        // (An agent takes seconds to start: the thread is not made anew in the notebook opened
+        // meanwhile.)
+        if read_active_vault_path_from_backend(app) != active_vault {
+            return Err("Another notebook was opened while the ACP agent was starting".to_owned());
+        }
         let recorded = record_turn(app, Value::Object(meta_params)).map_err(|(_, msg)| msg)?;
         let target_thread_id = recorded
             .get("thread")
@@ -7306,7 +7370,7 @@ fn acp_thread_set_notes_access_blocking<R: Runtime>(
                         .to_owned(),
                 );
             }
-            let _ = mirror_acp_session(app, &session.session_id);
+            keep_ended_acp_session(app, &session.session_id);
             let preserved_session_info = acp
                 .session_poll_by_id(&session.session_id)
                 .and_then(|p| p.session_info)
@@ -14345,6 +14409,374 @@ for line in sys.stdin:
                 .all(|t| t.id != thread_id),
             "deleted thread must be gone from saved threads"
         );
+    }
+
+    /// An app with one project and an agent that writes half an answer to "DŁUGO …" and then waits:
+    /// for `session/cancel`, for the file `end` (it writes the rest) or for `die` (it is gone).
+    /// Any other message is answered at once. Another agent, "drugi", is the same.
+    struct HalfAnswerStage {
+        dir: tempfile::TempDir,
+        handle: AppHandle<tauri::test::MockRuntime>,
+        thread_id: String,
+        session_id: String,
+        _app: tauri::App<tauri::test::MockRuntime>,
+    }
+
+    const HALF_ANSWER_AGENT: &str = r#"import json, os, sys, threading, time
+folder = sys.argv[1]
+lock = threading.Lock()
+def send(msg):
+    with lock:
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", **msg}, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+def say(sid, text):
+    send({"method": "session/update", "params": {"sessionId": sid, "update": {
+        "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}})
+cancelled = threading.Event()
+def half(req_id, sid):
+    say(sid, "Połowa")
+    while not cancelled.is_set():
+        if os.path.exists(os.path.join(folder, "die")):
+            os._exit(1)
+        if os.path.exists(os.path.join(folder, "end")):
+            say(sid, " i reszta.")
+            send({"id": req_id, "result": {"stopReason": "end_turn"}})
+            return
+        time.sleep(0.01)
+    send({"id": req_id, "result": {"stopReason": "cancelled"}})
+for line in sys.stdin:
+    req = json.loads(line)
+    req_id, method, params = req.get("id"), req.get("method", ""), req.get("params") or {}
+    if method == "initialize":
+        send({"id": req_id, "result": {"protocolVersion": 1,
+            "agentInfo": {"name": "Pół", "version": "1.0"}, "agentCapabilities": {}}})
+    elif method == "session/new":
+        send({"id": req_id, "result": {"sessionId": "pol-1"}})
+    elif method == "session/cancel":
+        cancelled.set()
+    elif method == "session/prompt":
+        text = params["prompt"][-1]["text"]
+        cancelled.clear()
+        if text.startswith("DŁUGO"):
+            threading.Thread(target=half, args=(req_id, "pol-1"), daemon=True).start()
+        else:
+            say("pol-1", "Odpowiedź: " + text)
+            send({"id": req_id, "result": {"stopReason": "end_turn"}})
+"#;
+
+    impl HalfAnswerStage {
+        /// The app with its thread, half an answer written in it.
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let folder = |name: &str| {
+                let path = dir.path().join(name);
+                std::fs::create_dir_all(&path).unwrap();
+                path
+            };
+            let (vault, docs, repo) = (folder("notatnik"), folder("docs"), folder("sklep"));
+            folder("inny");
+            let state_path = dir.path().join("state.json");
+            let script = dir.path().join("agent.py");
+            std::fs::write(&script, HALF_ANSWER_AGENT).unwrap();
+
+            let app = tauri::test::mock_app();
+            let acp = AcpAgentsRuntime::with_paths(Some(state_path.clone()), None, None);
+            for (id, name) in [("pol", "Pół"), ("drugi", "Drugi")] {
+                acp.manage_custom_agents(
+                    "add",
+                    Some(id.to_owned()),
+                    Some(name.to_owned()),
+                    Some("python3".to_owned()),
+                    Some(vec![
+                        script.to_string_lossy().into_owned(),
+                        dir.path().to_string_lossy().into_owned(),
+                    ]),
+                )
+                .expect("register the agent");
+            }
+            app.manage(Mutex::new(AppBackend::with_paths(
+                Some(state_path.clone()),
+                Some(vault),
+                Some(docs),
+            )));
+            app.manage(CodeModeRuntime::from_persisted(
+                Some(state_path),
+                crate::paths::PersistedCodeModeState {
+                    code_projects: vec![crate::paths::PersistedCodeProject {
+                        id: "sklep".to_owned(),
+                        name: "Sklep".to_owned(),
+                        root_path: repo.to_string_lossy().into_owned(),
+                        added_at: "2026-12-24T00:00:00Z".to_owned(),
+                    }],
+                },
+            ));
+            app.manage(acp);
+            let handle = app.handle().clone();
+            let started = host_chat_start(
+                &handle,
+                &json!({ "text": "DŁUGO żółw", "partner": "acp:pol", "project": "Sklep" }),
+            )
+            .expect("host_chat_start");
+            let stage = Self {
+                dir,
+                handle,
+                thread_id: started["thread"]["id"].as_str().unwrap().to_owned(),
+                session_id: started["sessionId"].as_str().unwrap().to_owned(),
+                _app: app,
+            };
+            wait_for("half an answer", || {
+                let session = stage.acp().session_live_by_id(&stage.session_id)?;
+                (session.messages.last()?.text == "Połowa").then_some(())
+            });
+            stage
+        }
+
+        fn acp(&self) -> tauri::State<'_, AcpAgentsRuntime> {
+            self.handle.state::<AcpAgentsRuntime>()
+        }
+
+        fn rpc(&self, method: &str, params: Value) {
+            dispatch_backend_json(&self.handle, method, params).expect(method);
+        }
+
+        fn open(&self, notebook: &str) {
+            let path = self.dir.path().join(notebook);
+            self.rpc("vault.open", json!({ "path": path.to_string_lossy() }));
+        }
+
+        fn tell_agent(&self, file: &str) {
+            std::fs::write(self.dir.path().join(file), "").unwrap();
+        }
+
+        /// A message sent while the agent still answers: it waits for the end of the answer.
+        fn queue(&self, message: &str) {
+            self.acp()
+                .session_send_with_mode(&self.session_id, message.to_owned(), "queue")
+                .unwrap();
+        }
+
+        fn session_is_ready(&self) {
+            wait_for("the turn's end", || {
+                let session = self.acp().session_live_by_id(&self.session_id)?;
+                (session.status == "ready").then_some(())
+            });
+        }
+
+        /// Waits until the follower of the session has written these messages, and no other, into
+        /// the thread.
+        fn thread_becomes(&self, expected: &[&str]) {
+            let mut seen = Vec::new();
+            let end = Instant::now() + Duration::from_secs(10);
+            while seen != expected && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(20));
+                seen = self.thread_texts();
+            }
+            assert_eq!(seen, expected);
+        }
+
+        fn thread_texts(&self) -> Vec<String> {
+            load_saved_threads(&self.handle)
+                .into_iter()
+                .find(|t| t.id == self.thread_id)
+                .map(|t| t.messages.into_iter().map(|m| m.text).collect())
+                .unwrap_or_default()
+        }
+    }
+
+    #[test]
+    fn a_stopped_answer_and_what_is_said_after_it_are_kept_in_the_thread() {
+        let stage = HalfAnswerStage::new();
+        stage.acp().session_cancel(&stage.session_id).unwrap();
+        stage.thread_becomes(&["DŁUGO żółw", "Połowa"]);
+        stage
+            .acp()
+            .session_send_with_mode(&stage.session_id, "Dalej — zażółć".to_owned(), "")
+            .unwrap();
+        stage.thread_becomes(&[
+            "DŁUGO żółw",
+            "Połowa",
+            "Dalej — zażółć",
+            "Odpowiedź: Dalej — zażółć",
+        ]);
+        let live = stage.acp().session_live_by_id(&stage.session_id).unwrap();
+        assert!(
+            live.messages
+                .iter()
+                .all(|m| m.status.as_deref() != Some("streaming")),
+            "no answer is being written any more: {:?}",
+            live.messages
+        );
+    }
+
+    #[test]
+    fn an_answer_stopped_by_the_message_sent_at_once_is_kept_in_the_thread() {
+        let stage = HalfAnswerStage::new();
+        stage
+            .acp()
+            .session_send_with_mode(&stage.session_id, "Inaczej — gęślą".to_owned(), "steer")
+            .unwrap();
+        stage.thread_becomes(&[
+            "DŁUGO żółw",
+            "Połowa",
+            "Inaczej — gęślą",
+            "Odpowiedź: Inaczej — gęślą",
+        ]);
+    }
+
+    #[test]
+    fn an_answer_stopped_together_with_its_agent_is_kept_with_the_message_waiting_for_its_end() {
+        let stage = HalfAnswerStage::new();
+        stage.queue("Czekam — jaźń");
+        tauri::async_runtime::block_on(crate::acp_agents::acp_session_stop(
+            stage.handle.clone(),
+            stage.session_id.clone(),
+        ))
+        .unwrap();
+        assert_eq!(
+            stage.thread_texts(),
+            ["DŁUGO żółw", "Połowa", "Czekam — jaźń"]
+        );
+    }
+
+    #[test]
+    fn a_message_held_after_a_stop_is_kept_when_the_agent_gets_the_notes() {
+        let stage = HalfAnswerStage::new();
+        stage.queue("Czekam — jaźń");
+        stage.acp().session_cancel(&stage.session_id).unwrap();
+        let switched =
+            acp_thread_set_notes_access_blocking(&stage.handle, &stage.thread_id, true).unwrap();
+        assert!(switched.restarted, "the agent starts anew: {switched:?}");
+        assert_eq!(
+            stage.thread_texts(),
+            ["DŁUGO żółw", "Połowa", "Czekam — jaźń"]
+        );
+    }
+
+    #[test]
+    fn a_message_held_after_a_stop_is_kept_when_another_agent_takes_the_thread_over() {
+        let stage = HalfAnswerStage::new();
+        stage.queue("Czekam — jaźń");
+        stage.acp().session_cancel(&stage.session_id).unwrap();
+        let sent = acp_thread_send_blocking(
+            &stage.handle,
+            Some(&stage.thread_id),
+            "Przejmij — gęślą",
+            Some("Sklep"),
+            Some("build"),
+            None,
+            Some("drugi"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(true),
+            None,
+            Vec::new(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(sent.agent_id.as_deref(), Some("drugi"));
+        stage.thread_becomes(&[
+            "DŁUGO żółw",
+            "Połowa",
+            "Czekam — jaźń",
+            "Przejmij — gęślą",
+            "Odpowiedź: Przejmij — gęślą",
+        ]);
+    }
+
+    #[test]
+    fn an_agent_gone_in_the_middle_leaves_its_words_the_waiting_message_and_the_reason() {
+        let stage = HalfAnswerStage::new();
+        stage.queue("Czekam — jaźń");
+        stage.tell_agent("die");
+        let texts = wait_for("the agent's end in the thread", || {
+            let texts = stage.thread_texts();
+            (texts.len() > 3).then_some(texts)
+        });
+        assert_eq!(texts[..3], ["DŁUGO żółw", "Połowa", "Czekam — jaźń"]);
+        // (Other tests change the process's language: only the reason itself is the same in all.)
+        assert!(
+            texts[3].ends_with(": ACP agent closed its standard output"),
+            "{texts:?}"
+        );
+        assert_eq!(texts.len(), 4, "{texts:?}");
+    }
+
+    #[test]
+    fn a_failed_answer_is_told_in_the_interface_language() {
+        let _isolated = brulion_tr::isolate_thread();
+        for (language, text) in [
+            ("en", "AI provider error: brak sieci"),
+            ("pl", "Błąd dostawcy AI: brak sieci"),
+            ("de", "KI-Anbieterfehler: brak sieci"),
+        ] {
+            brulion_tr::set_translator(brulion_tr::catalog_translator(language));
+            assert_eq!(failed_ai_reply_text("brak sieci"), text);
+        }
+    }
+
+    #[test]
+    fn an_answer_cut_by_the_end_of_the_app_is_kept_with_the_message_waiting_for_its_end() {
+        let stage = HalfAnswerStage::new();
+        stage.queue("Czekam — jaźń");
+        stage.handle.manage(RemoteTerminalRuntime::new());
+        crate::cleanup_on_exit(&stage.handle);
+        assert_eq!(
+            stage.thread_texts(),
+            ["DŁUGO żółw", "Połowa", "Czekam — jaźń"]
+        );
+    }
+
+    #[test]
+    fn an_answer_ended_while_another_notebook_is_open_waits_for_its_own() {
+        let stage = HalfAnswerStage::new();
+        stage.open("inny");
+        stage.tell_agent("end");
+        stage.session_is_ready();
+        // (The follower looks at the session several times meanwhile.)
+        std::thread::sleep(ACP_THREAD_MIRROR_POLL * 3);
+        assert!(
+            load_saved_threads(&stage.handle).is_empty(),
+            "nothing of the thread is written into the other notebook"
+        );
+        stage.open("notatnik");
+        stage.thread_becomes(&["DŁUGO żółw", "Połowa i reszta."]);
+    }
+
+    #[test]
+    fn a_thread_of_another_notebook_does_not_take_over_the_session_of_the_same_project() {
+        let stage = HalfAnswerStage::new();
+        let session_for = |thread_id: &str| {
+            resolve_live_acp_session_for_thread(
+                &stage.handle,
+                Some(thread_id),
+                Some("Sklep"),
+                Some("build"),
+                Some("Pół"),
+            )
+        };
+        assert_eq!(session_for("nowy-wątek"), None, "it is the first thread's");
+        stage.open("inny");
+        assert_eq!(session_for("nowy-wątek"), None, "it still is");
+        stage.open("notatnik");
+        assert_eq!(
+            session_for(&stage.thread_id).map(|s| s.session_id),
+            Some(stage.session_id.clone())
+        );
+    }
+
+    #[test]
+    fn an_answer_ended_while_the_app_is_locked_waits_for_the_unlock() {
+        let stage = HalfAnswerStage::new();
+        stage.rpc("lock.configure", json!({ "newPassphrase": "4829" }));
+        stage.rpc("lock.lock", json!({}));
+        stage.tell_agent("end");
+        stage.session_is_ready();
+        std::thread::sleep(ACP_THREAD_MIRROR_POLL * 3);
+        stage.rpc("lock.unlock", json!({ "passphrase": "4829" }));
+        stage.thread_becomes(&["DŁUGO żółw", "Połowa i reszta."]);
     }
 
     #[test]

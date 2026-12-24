@@ -252,7 +252,9 @@ export function ShellExtensionApproval() {
       ? 'replacesBuiltin'
       : review.before
         ? 'modified'
-        : 'new'
+        : review.approvedCodeGone
+          ? 'modifiedWhole'
+          : 'new'
     : 'new';
 
   return (
@@ -304,7 +306,9 @@ export function ShellExtensionApproval() {
                   ? t('extReviewReplaces', { name: review.builtin })
                   : summaryKind === 'modified'
                     ? t('extReviewModified')
-                    : t('extReviewNew')}
+                    : summaryKind === 'modifiedWhole'
+                      ? t('extReviewModifiedWhole')
+                      : t('extReviewNew')}
               </span>
               {summaryKind === 'modified' ? (
                 <>

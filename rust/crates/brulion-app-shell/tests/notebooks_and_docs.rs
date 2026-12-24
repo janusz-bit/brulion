@@ -321,6 +321,28 @@ fn open_docs_vault_seeds_preserves_edits_skips_recent_and_toggles_back() {
     )));
 }
 
+/// A window saves what is typed before a `vault` method opens another notebook; nothing asks it to
+/// for a command.
+#[test]
+fn no_command_leaves_the_open_notebook() {
+    let fs = MemFs::new();
+    let mut shell = new_shell(&fs, UiLanguage::Pl);
+    let open_notebook = |shell: &mut AppShell| -> VaultStatus {
+        serde_json::from_value(shell.handle_rpc("vault.status", json!({})).unwrap()).unwrap()
+    };
+    let cmds: CommandsListResult =
+        serde_json::from_value(shell.handle_rpc("commands.list", json!({})).unwrap()).unwrap();
+    assert!(cmds.commands.iter().any(|c| c.id == "open-docs"));
+    for command in cmds.commands {
+        let answer = shell.handle_rpc("commands.run", json!({ "commandId": command.id }));
+        let status = open_notebook(&mut shell);
+        assert_eq!(status.path, "/vaults/main", "{} left it", command.id);
+        if command.id == "open-docs" {
+            assert_eq!(answer.unwrap_err().code, "refused");
+        }
+    }
+}
+
 #[test]
 fn legacy_ai_markdown_conversations_load_and_recent_vault_availability_tracks_disk() {
     let fs = MemFs::new();

@@ -128,7 +128,7 @@ export function VaultSwitcherModal() {
     if (submitting) return;
     setSubmitting(true);
     try {
-      await openVault(path);
+      if (!(await openVault(path))) return;
       pushToast({
         id: `vault-open-${Date.now()}`,
         message: t('vaultSwitcherSwitchedToast', { name }),
@@ -171,9 +171,9 @@ export function VaultSwitcherModal() {
     setSubmitting(true);
     try {
       try {
-        await openVault(ANDROID_SHARED_VAULT_PATH);
+        if (!(await openVault(ANDROID_SHARED_VAULT_PATH))) return;
       } catch {
-        await createVault('Brulion', ANDROID_SHARED_VAULT_PATH);
+        if (!(await createVault('Brulion', ANDROID_SHARED_VAULT_PATH))) return;
       }
       pushToast({
         id: `vault-open-${Date.now()}`,
@@ -195,7 +195,7 @@ export function VaultSwitcherModal() {
     if (submitting) return;
     setSubmitting(true);
     try {
-      await deleteVault(path, deleteFiles);
+      if (!(await deleteVault(path, deleteFiles))) return;
       setConfirmDeletePath(null);
       pushToast({
         id: `vault-delete-${Date.now()}`,
@@ -238,7 +238,7 @@ export function VaultSwitcherModal() {
 
     setSubmitting(true);
     try {
-      await createVault(cleanName, cleanPath);
+      if (!(await createVault(cleanName, cleanPath))) return;
       pushToast({
         id: `vault-create-${Date.now()}`,
         message: t('vaultSwitcherCreatedToast', { name: cleanName }),

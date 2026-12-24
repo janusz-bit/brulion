@@ -29,6 +29,7 @@ import {
   type TaskItem,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { useAppLockActivity } from './useAppLockActivity';
 
 type TrayCaptureKind = 'task' | 'note';
 
@@ -172,13 +173,17 @@ export function TrayCalendarBody({ host, onClose }: TrayCalendarBodyProps) {
     return () => window.removeEventListener('blur', onBlur);
   }, [host]);
 
-  // Clear pending undo timeouts ONLY on unmount so checking a 2nd task never cancels the 1st task's timer.
+  // Clear pending undo timeouts ONLY on unmount so checking a 2nd task never cancels the 1st task's
+  // timer — and when another notebook is open: its task may have the id of one checked before.
+  const vaultPath = useAppStore((s) => s.vaultPath);
   useEffect(() => {
     return () => {
       Object.values(pendingUndoTimersRef.current).forEach((timerId) => window.clearTimeout(timerId));
       pendingUndoTimersRef.current = {};
+      setPendingUndoTasks({});
+      setHiddenDoneIds(new Set());
     };
-  }, []);
+  }, [vaultPath]);
 
   const allTasks = useMemo<TaskItem[]>(
     () => taskSections.flatMap((sec) => sec.items),
@@ -790,6 +795,7 @@ export function TrayCalendarPreviewModal() {
 }
 
 export function TrayCalendarWindow() {
+  useAppLockActivity(true);
   return (
     <div
       className="window-root window-root--tray-calendar"

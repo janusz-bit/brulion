@@ -1177,3 +1177,50 @@ fn deleting_one_block_lifts_its_children_and_a_folded_one_takes_them_along() {
     );
     assert_eq!(source_of(&fs, "Plan.md"), "- Drugi\n");
 }
+
+/// A change that could not be written is none: every block has its id still, and the undo its steps.
+#[test]
+fn a_command_that_cannot_be_written_leaves_the_blocks_and_the_undo_as_they_were() {
+    let (mut shell, fs) = make_shell();
+    let on_disk = || String::from_utf8(fs.file("/vault/Plan.md").unwrap()).unwrap();
+    let note = on_disk();
+    let row = |text: &str, indent: u32, old: Option<&str>| {
+        let instead_of = old.map(|id| json!({ "blockId": id, "reads": "Kup żółty ser" }));
+        json!({
+            "type": "appendBlock", "text": text, "indent": indent, "isTask": false,
+            "insteadOf": instead_of,
+        })
+    };
+    let saved = run_editor_cmd(&mut shell, "Plan.md", row("Kup żółty ser", 0, None));
+    let old = saved.focus.clone().expect("the new block").block_id;
+    let ids = |state: &EditorStateResult| -> Vec<String> {
+        state.blocks.iter().map(|block| block.id.clone()).collect()
+    };
+
+    fs.set_syncs(true);
+    fs.set_fail_syncs(true);
+    let refused = [
+        row("Kup żółty ser i gęś", 1, Some(&old)),
+        json!({ "type": "deleteBlock", "blockId": old }),
+        json!({ "type": "splitBlock", "blockId": old, "offset": 3 }),
+    ];
+    for command in refused {
+        let params = json!({ "pageId": "Plan.md", "command": command });
+        let err = shell.handle_rpc("editor.command", params).unwrap_err();
+        assert_eq!(err.code, "io_error", "{command}");
+        assert_eq!(on_disk(), saved.source, "{command}");
+    }
+    fs.set_fail_syncs(false);
+
+    let read = shell.handle_rpc("editor.open", json!({ "pageId": "Plan.md" }));
+    let read: EditorStateResult = serde_json::from_value(read.unwrap()).unwrap();
+    assert_eq!(ids(&read), ids(&saved));
+    // Sent again, the row is there once; and one undo brings its block back.
+    let command = row("Kup żółty ser i gęś", 1, Some(&old));
+    let moved = run_editor_cmd(&mut shell, "Plan.md", command);
+    assert_eq!(moved.source, format!("{note}\t- Kup żółty ser i gęś\n"));
+    let undone = run_editor_cmd(&mut shell, "Plan.md", json!({ "type": "undo" }));
+    assert_eq!(undone.source, saved.source);
+    let undone = run_editor_cmd(&mut shell, "Plan.md", json!({ "type": "undo" }));
+    assert_eq!(undone.source, note);
+}

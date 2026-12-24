@@ -739,11 +739,14 @@ fn a_day_is_set_in_both_files_or_in_neither() {
     let note = "- [ ] Medytacja #nawyk\n";
     // `.brulion/habits.json` cannot be written.
     let mut device = Device::with(&[("Nawyki.md", DEFINED), (DAY, note)]);
-    device.fs.mkdir_p(&format!("/vault/{STORE}"));
     device.shell.drain_events();
+    device
+        .fs
+        .refuse_replaces(Some("habits.json"), 100, false, "dysk pełny", None);
     device
         .try_log("Medytacja", "2026-12-09", "done")
         .unwrap_err();
+    assert_eq!(device.text(STORE), None);
     assert_eq!(device.text(DAY).unwrap(), note);
     assert!(!device.habit("Medytacja").completed_today);
     assert_eq!(device.shell.drain_events(), []);
@@ -1270,9 +1273,8 @@ fn a_new_habit_with_the_tags_of_the_checks_takes_no_day_of_the_one_they_were_of(
 
 // ---- The file of the habits ----------------------------------------------------------------------
 
-/// Every call that changes the file: what it answers.
-fn try_all_changes(device: &mut Device) -> Vec<Result<Value, RpcError>> {
-    let id = device.habit("Medytacja").id;
+/// Every call that changes the file, with the habit `id`: what it answers.
+fn try_all_changes(device: &mut Device, id: &str) -> Vec<Result<Value, RpcError>> {
     [
         ("habits.log", json!({ "habitId": id, "state": "done" })),
         ("habits.toggle", json!({ "habitId": id })),
@@ -1304,9 +1306,17 @@ fn a_file_that_cannot_be_read_is_never_written_over() {
             ("Nawyki.md", DEFINED),
             (past, note),
             (plain, "- [ ] Medytacja #nawyk\n"),
-            (STORE, &text),
+            (STORE, &whole),
         ]);
-        for answer in try_all_changes(&mut device) {
+        let id = device.habit("Medytacja").id;
+        device.put(STORE, &text);
+        device.open();
+        // Shown is no habit, rather than each without its days, and why.
+        let summary = device.call("habits.summary", json!({}));
+        assert_eq!(summary["habits"], json!([]));
+        let why = summary["fileProblem"].as_str().unwrap();
+        assert!(why.contains("habits.json"), "{why}");
+        for answer in try_all_changes(&mut device, &id) {
             assert_eq!(answer.unwrap_err().code, "store_unreadable");
         }
         assert_eq!(device.text(past).unwrap(), note);
@@ -1343,7 +1353,8 @@ fn a_write_refused_halfway_leaves_the_file_whole() {
     device
         .fs
         .refuse_replaces(refuse, 1000, false, "dysk pełny", None);
-    for answer in try_all_changes(&mut device) {
+    let id = device.habit("Medytacja").id;
+    for answer in try_all_changes(&mut device, &id) {
         assert_eq!(answer.unwrap_err().code, "io_error");
     }
     device.fs.refuse_replaces(None, 0, false, "", None);

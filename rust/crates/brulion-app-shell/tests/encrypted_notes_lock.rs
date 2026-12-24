@@ -785,6 +785,39 @@ fn a_revealed_passage_is_hidden_when_the_time_is_over() {
     assert_eq!(app.locked_events(), 1);
 }
 
+/// The save of a drawing can be the first request past the time: the notes lock with it, and the
+/// drawing goes into its note, whose passage stays encrypted.
+#[test]
+fn a_drawing_saved_past_the_time_locks_the_notes_and_goes_into_its_note() {
+    let mut app = App::with_open_note();
+    let _: Value = app.rpc(
+        "encryption.encryptInline",
+        json!({ "pageId": "Zwykła.md", "text": SECRET, "password": PASSWORD }),
+    );
+    let text = |app: &App| {
+        String::from_utf8(app.fs.file("/vault/Zwykła.md").expect("note")).expect("UTF-8")
+    };
+    let before = text(&app);
+    app.shell.drain_events();
+    app.clock.advance(5 * MINUTE);
+    let saved: Value = app.rpc(
+        "drawing.save",
+        json!({
+            "path": "assets/Żółw.svg", "onlyNew": true, "insertIntoPageId": "Zwykła.md",
+            "width": 200.0, "height": 100.0,
+            "elements": [{
+                "id": "a", "kind": "rect", "x": 1.0, "y": 2.0, "width": 30.0, "height": 40.0,
+                "points": [], "strokeColor": "#112233", "strokeWidth": 2.0,
+            }],
+        }),
+    );
+    assert_eq!(saved["insertError"], Value::Null);
+    assert_eq!(app.locked_events(), 1);
+    assert!(app.fs.file("/vault/assets/Żółw.svg").is_some());
+    assert!(!before.contains("gęślą"), "{before}");
+    assert_eq!(text(&app), format!("{before}- ![[assets/Żółw.svg]]\n"));
+}
+
 /// A page with a passage is on the screen and another device changes the passage again and again:
 /// the app opens it with the password it remembers, and nobody uses anything.
 #[test]
@@ -809,4 +842,36 @@ fn a_passage_that_comes_by_sync_is_no_use() {
     app.tick(None);
     assert_eq!(app.locked_events(), 1);
     assert_eq!(app.page().unlocked, Some(false));
+}
+
+/// As a plain note's: `a_command_that_cannot_be_written_leaves_the_blocks_and_the_undo_as_they_were`
+/// (editor_outliner.rs).
+#[test]
+fn a_change_of_an_encrypted_note_that_cannot_be_written_leaves_its_blocks_and_undo_as_they_were() {
+    let mut app = App::with_open_note();
+    let command = |command: Value| json!({ "pageId": NOTE, "command": command });
+    let row = |indent: u32, old: Option<&str>| {
+        let instead_of = old.map(|id| json!({ "blockId": id, "reads": "żółw" }));
+        command(json!({
+            "type": "appendBlock", "text": "żółw", "indent": indent, "insteadOf": instead_of,
+        }))
+    };
+    let saved: EditorStateResult = app.rpc("editor.command", row(0, None));
+    let old = saved.focus.clone().expect("the new block").block_id;
+
+    app.fs.set_syncs(true);
+    app.fs.set_fail_syncs(true);
+    let refused = app.shell.handle_rpc("editor.command", row(1, Some(&old)));
+    assert_eq!(refused.unwrap_err().code, "io_error");
+    app.fs.set_fail_syncs(false);
+
+    let read: EditorStateResult = app.rpc("editor.open", json!({ "pageId": NOTE }));
+    let ids = |state: &EditorStateResult| -> Vec<String> {
+        state.blocks.iter().map(|block| block.id.clone()).collect()
+    };
+    assert_eq!(ids(&read), ids(&saved));
+    let moved: EditorStateResult = app.rpc("editor.command", row(1, Some(&old)));
+    assert_eq!(moved.source, format!("- {SECRET}\n\t- żółw\n"));
+    let undone: EditorStateResult = app.rpc("editor.command", command(json!({ "type": "undo" })));
+    assert_eq!(undone.source, saved.source);
 }

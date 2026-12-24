@@ -30,14 +30,25 @@ export function drawingReadReason(t: Translate, code: string | undefined, messag
   return t(READ_REASONS[code ?? ''] ?? 'drawingReasonOther', { error: message });
 }
 
+/** Why a drawing was not saved, by the shell's code (`save_drawing_scene`). */
+const SAVE_REASONS: Partial<Record<string, TranslationKey>> = {
+  conflict: 'drawingReasonChanged',
+  exists: 'drawingReasonExists',
+  drawing_unreadable: 'drawingReasonNameTaken',
+  drawing_read_only: 'drawingReasonReadOnly',
+  drawing_misplaced: 'drawingReasonMisplaced',
+  drawing_too_large: 'drawingReasonTooLarge',
+  drawing_base_unknown: 'drawingReasonBaseGone',
+};
+
+/** The shell no longer has the version a drawing was made from: the next save goes without it. */
+export function isDrawingBaseGone(err: unknown): boolean {
+  return normalizeRpcError(err).code === 'drawing_base_unknown';
+}
+
 /** The message for a drawing that was not saved. */
 export function drawingSaveError(t: Translate, err: unknown): string {
   const { code, message } = normalizeRpcError(err);
-  const error =
-    code === 'drawing_unreadable'
-      ? t('drawingReasonNameTaken')
-      : code === 'drawing_too_large'
-        ? t('drawingReasonTooLarge')
-        : message;
-  return t('drawingSaveFailed', { error });
+  const reason = SAVE_REASONS[code ?? ''];
+  return t('drawingSaveFailed', { error: reason ? t(reason) : message });
 }

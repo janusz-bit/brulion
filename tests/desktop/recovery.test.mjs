@@ -2,41 +2,12 @@
 // as far as the app can tell (src-tauri/src/webview_recovery.rs). Linux only: there the page's
 // process is a child of the app, which a test can find and end without touching anything else.
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import { after, afterEach, test } from 'node:test';
 import { sleep, until, useApp } from './lib/app.mjs';
+import { webProcesses } from './lib/web-processes.mjs';
 
 const skip = process.platform !== 'linux' && 'the page is loaded again on Linux only';
 const session = useApp({ after, afterEach }, { setup: true });
-
-/** The PIDs of the WebKit web processes among the descendants of the process `root`. */
-function webProcesses(root) {
-  const parents = new Map();
-  const names = new Map();
-  for (const entry of fs.readdirSync('/proc')) {
-    if (!/^\d+$/.test(entry)) {
-      continue;
-    }
-    try {
-      // "pid (name) state ppid …": the name may hold spaces and brackets, so it ends at the last ')'.
-      const stat = fs.readFileSync(`/proc/${entry}/stat`, 'utf8');
-      const end = stat.lastIndexOf(')');
-      names.set(Number(entry), stat.slice(stat.indexOf('(') + 1, end));
-      parents.set(Number(entry), Number(stat.slice(end + 2).split(' ')[1]));
-    } catch {
-      // Gone since the folder was listed.
-    }
-  }
-  const below = (pid) => {
-    for (let at = parents.get(pid); at && at !== 1; at = parents.get(at)) {
-      if (at === root) {
-        return true;
-      }
-    }
-    return false;
-  };
-  return [...names].filter(([pid, name]) => name.startsWith('WebKitWebProces') && below(pid)).map(([pid]) => pid);
-}
 
 /** The page's one process, once there is one that is not `not`. */
 function pageProcess(app, not = 0, ms = 30_000) {

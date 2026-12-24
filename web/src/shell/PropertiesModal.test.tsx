@@ -1,6 +1,11 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { BrulionClient, PageDetail, VaultPropertySummaryDto } from '@/rpc';
+import {
+  RpcCallError,
+  type BrulionClient,
+  type PageDetail,
+  type VaultPropertySummaryDto,
+} from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { PropertiesModal } from './PropertiesModal';
 
@@ -58,6 +63,7 @@ describe('PropertiesModal', () => {
       setPageProperty: originalState.setPageProperty,
       deletePageProperty: originalState.deletePageProperty,
       pushToast: originalState.pushToast,
+      vaultPath: originalState.vaultPath,
       toasts: [],
     });
     vi.restoreAllMocks();
@@ -210,5 +216,43 @@ describe('PropertiesModal', () => {
     const frontmatterBtn = screen.getByTestId('properties-view-tab-frontmatter');
     fireEvent.click(frontmatterBtn);
     expect(screen.getByDisplayValue(/autor: Jan/)).toBeInTheDocument();
+  });
+
+  it('writes the front matter into the notebook it was read in, also after a conflict', async () => {
+    const { client } = makeClient({});
+    const content = '---\nautor: Jan\n---\nTreść';
+    const theirs = '---\nautor: Jan\n---\nTreść z dysku — źdźbło';
+    const savePageContent = vi
+      .fn()
+      .mockRejectedValueOnce(new RpcCallError('changed', 'conflict', { pageId: 'Notatki/Żółć.md', currentContent: theirs }))
+      .mockResolvedValue(undefined);
+    useAppStore.setState({
+      client,
+      savePageContent,
+      vaultPath: '/inny/zeszyt',
+      activePage: {
+        id: 'Notatki/Żółć.md',
+        title: 'Żółć',
+        content,
+        properties: [{ key: 'autor', value: 'Jan' }],
+        tags: [],
+        vaultPath: '/pierwszy/zeszyt',
+      } as unknown as PageDetail,
+    });
+    render(<PropertiesModal open onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByTestId('properties-view-tab-frontmatter'));
+    const editor = screen.getByDisplayValue(/autor: Jan/);
+    fireEvent.change(editor, { target: { value: 'autor: Józef' } });
+    fireEvent.keyDown(editor, { key: 'Enter', ctrlKey: true });
+    await waitFor(() => expect(savePageContent).toHaveBeenCalledTimes(2));
+    const vaultPath = '/pierwszy/zeszyt';
+    expect(savePageContent.mock.calls.map((call) => call.slice(1))).toEqual([
+      ['---\nautor: Józef\n---\nTreść', undefined, { baseContent: content, vaultPath }],
+      [
+        '---\nautor: Józef\n---\nTreść z dysku — źdźbło',
+        undefined,
+        { baseContent: theirs, vaultPath },
+      ],
+    ]);
   });
 });

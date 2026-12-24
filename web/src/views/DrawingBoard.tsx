@@ -17,7 +17,13 @@ import {
   type DrawingElementDto,
   type DrawingPointDto,
 } from '@/rpc';
-import { drawingSaveError } from '@/shell/drawingErrors';
+import { drawingSaveError, isDrawingBaseGone } from '@/shell/drawingErrors';
+import {
+  drawingPathIn,
+  drawingSaveTarget,
+  type DrawingFileVersion,
+  type DrawingFormat,
+} from '@/shell/drawingFile';
 import { useAppStore } from '@/store/appStore';
 import { resolveTokenColorForSvg } from '@/styles/theme';
 import {
@@ -45,18 +51,13 @@ import {
   type InkTool,
 } from '@/views/m10a/ink/InkControls';
 
-type SketchFormat = 'svg' | 'excalidraw';
-
 const SKETCH_WIDTH = 960;
 const SKETCH_HEIGHT = 560;
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 6;
 
-function defaultSketchPath(fmt: SketchFormat): string {
-  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
-  return fmt === 'excalidraw'
-    ? `assets/sketch-${stamp}.excalidraw.md`
-    : `assets/sketch-${stamp}.svg`;
+function sketchPath(format: DrawingFormat, typed: string, from: DrawingFileVersion | null): string {
+  return drawingPathIn(format, typed, from?.path ?? null, 'sketch');
 }
 
 function buildArrowHead(x1: number, y1: number, x2: number, y2: number): string {
@@ -118,8 +119,9 @@ export function DrawingBoard() {
   const [marquee, setMarquee] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
   const [lassoPoints, setLassoPoints] = useState<Array<{ x: number; y: number }> | null>(null);
 
-  const [saveFormat, setSaveFormat] = useState<SketchFormat>('svg');
-  const [savePath, setSavePath] = useState(() => defaultSketchPath('svg'));
+  const [saveFormat, setSaveFormat] = useState<DrawingFormat>('svg');
+  const [savePath, setSavePath] = useState(() => sketchPath('svg', '', null));
+  const [savedFile, setSavedFile] = useState<DrawingFileVersion | null>(null);
   const [saving, setSaving] = useState(false);
 
   const rectOriginRef = useRef<DrawingPointDto | null>(null);
@@ -494,19 +496,13 @@ export function DrawingBoard() {
     if (saving) return;
     setSaving(true);
     try {
-      const raw = savePath.trim() || defaultSketchPath(saveFormat);
-      const prefixed = raw.startsWith('assets/') ? raw : `assets/${raw.replace(/^\/+/, '')}`;
-      const base = prefixed
-        .replace(/\.excalidraw\.md$/i, '')
-        .replace(/\.svg$/i, '');
-      const finalPath = saveFormat === 'excalidraw' ? `${base}.excalidraw.md` : `${base}.svg`;
       const portable = elements.map((el) => ({
         ...el,
         strokeColor: resolveTokenColorForSvg(el.strokeColor),
         ...(el.fillColor ? { fillColor: resolveTokenColorForSvg(el.fillColor) } : {}),
       }));
       const res = await saveDrawing({
-        path: finalPath,
+        ...drawingSaveTarget(sketchPath(saveFormat, savePath, savedFile), savedFile),
         width: SKETCH_WIDTH,
         height: SKETCH_HEIGHT,
         darkBacking: dark,
@@ -517,6 +513,7 @@ export function DrawingBoard() {
       });
       if (res) {
         setSavePath(res.path);
+        setSavedFile({ path: res.path, hash: res.hash });
         pushToast({
           id: `sketch-saved-${Date.now()}`,
           message: t('drawingSavedToast', { path: res.path }),
@@ -524,6 +521,7 @@ export function DrawingBoard() {
         });
       }
     } catch (err) {
+      if (isDrawingBaseGone(err)) setSavedFile(null);
       pushToast({
         id: `sketch-save-err-${Date.now()}`,
         message: drawingSaveError(t, err),
@@ -911,16 +909,13 @@ export function DrawingBoard() {
           data-testid="drawing-sketch-path-input"
           onChange={(e) => setSavePath(e.target.value)}
         />
-        <SegmentedControl<SketchFormat>
+        <SegmentedControl<DrawingFormat>
           ariaLabel={t('drawingSaveFormatAria')}
           testIdPrefix="drawing-sketch-format"
           value={saveFormat}
           onChange={(fmt) => {
             setSaveFormat(fmt);
-            setSavePath((prev) => {
-              const base = prev.replace(/\.excalidraw\.md$/i, '').replace(/\.svg$/i, '');
-              return fmt === 'excalidraw' ? `${base}.excalidraw.md` : `${base}.svg`;
-            });
+            setSavePath((prev) => sketchPath(fmt, prev, savedFile));
           }}
           options={[
             { value: 'svg', label: t('drawingFormatSvg') },

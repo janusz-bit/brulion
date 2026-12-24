@@ -145,7 +145,7 @@ export function TemplatePickerModal() {
         title: title.trim() || activePage.title,
       });
       const nextContent = mergeTemplateIntoContent(activePage.content, res.expanded);
-      await saveMadeFrom(activePage.id, nextContent, activePage.content);
+      await saveMadeFrom(activePage, nextContent, activePage.content);
       setOpen(false);
     } catch (err) {
       pushToast({ id: `tpl-err-${Date.now()}`, message: String(err), tone: 'danger' });

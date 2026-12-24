@@ -8,17 +8,25 @@ import zlib from 'node:zlib';
 const OPCODE_CHANGE_WINDOW_ATTRIBUTES = 2;
 const OPCODE_GET_GEOMETRY = 14;
 const OPCODE_QUERY_TREE = 15;
+const OPCODE_INTERN_ATOM = 16;
+const OPCODE_SEND_EVENT = 25;
 const OPCODE_QUERY_POINTER = 38;
 const OPCODE_WARP_POINTER = 41;
+const OPCODE_SET_INPUT_FOCUS = 42;
 const OPCODE_GET_IMAGE = 73;
 const OPCODE_QUERY_EXTENSION = 98;
 const XTEST_FAKE_INPUT = 2;
+const REVERT_TO_POINTER_ROOT = 1;
 
+const EVENT_KEY_PRESS = 2;
+const EVENT_KEY_RELEASE = 3;
 const EVENT_BUTTON_PRESS = 4;
 const EVENT_BUTTON_RELEASE = 5;
+const BUTTON_LEFT = 1;
 const BUTTON_WHEEL_DOWN = 5;
 
 const EVENT_MAP_NOTIFY = 19;
+const EVENT_CLIENT_MESSAGE = 33;
 const CW_EVENT_MASK = 0x00000800;
 const SUBSTRUCTURE_NOTIFY_MASK = 0x00080000;
 const Z_PIXMAP = 2;
@@ -88,6 +96,17 @@ export function encodePng(width, height, rgba) {
     pngChunk('IEND', Buffer.alloc(0)),
   ]);
 }
+
+/** The codes of the keys the tests press, as every PC keyboard of the X server has them. */
+const KEY_CODES = {
+  ...Object.fromEntries([...'1234567890'].map((key, i) => [key, 10 + i])),
+  ...Object.fromEntries([...'qwertyuiop'].map((key, i) => [key, 24 + i])),
+  ...Object.fromEntries([...'asdfghjkl'].map((key, i) => [key, 38 + i])),
+  ...Object.fromEntries([...'zxcvbnm'].map((key, i) => [key, 52 + i])),
+  Tab: 23,
+  Enter: 36,
+  Control: 37,
+};
 
 /** Formats an RGB tuple as `#rrggbb`. */
 export function rgbToHex(r, g, b) {
@@ -433,6 +452,46 @@ export class X11Client {
     };
   }
 
+  async #atom(text) {
+    const name = Buffer.from(text, 'ascii');
+    const req = Buffer.alloc(8 + pad4(name.length));
+    req[0] = OPCODE_INTERN_ATOM;
+    req.writeUInt16LE(req.length / 4, 2);
+    req.writeUInt16LE(name.length, 4);
+    name.copy(req, 8);
+    return (await this.#send(req, true)).readUInt32LE(8);
+  }
+
+  /**
+   * Gives the window the keyboard, as a window manager does on a click: a window that the app itself
+   * brought to the front has it, wherever the pointer is.
+   */
+  async focusWindow(windowId) {
+    const req = Buffer.alloc(12);
+    req[0] = OPCODE_SET_INPUT_FOCUS;
+    req[1] = REVERT_TO_POINTER_ROOT;
+    req.writeUInt16LE(3, 2);
+    req.writeUInt32LE(windowId, 4);
+    await this.#send(req, false);
+    await this.queryPointer();
+  }
+
+  /** Asks the window to close, as the close button a window manager draws does. */
+  async askToClose(windowId) {
+    const req = Buffer.alloc(44);
+    req[0] = OPCODE_SEND_EVENT;
+    req.writeUInt16LE(11, 2);
+    req.writeUInt32LE(windowId, 4);
+    const event = req.subarray(12);
+    event[0] = EVENT_CLIENT_MESSAGE;
+    event[1] = 32;
+    event.writeUInt32LE(windowId, 4);
+    event.writeUInt32LE(await this.#atom('WM_PROTOCOLS'), 8);
+    event.writeUInt32LE(await this.#atom('WM_DELETE_WINDOW'), 12);
+    await this.#send(req, false);
+    await this.queryPointer();
+  }
+
   /**
    * Where a window of this size stands on the display. Xvfb has no window manager to put a frame
    * around the app's window: it is one of the root's own children.
@@ -487,11 +546,8 @@ export class X11Client {
     await this.queryPointer();
   }
 
-  /**
-   * Turns the mouse wheel down `clicks` notches where the pointer is, as a person's mouse would (the
-   * remote control's scrolling moves the content without it, and shows no overlay scrollbar).
-   */
-  async wheelDown(clicks) {
+  /** Plays input as the devices of a person would give it: `[event, detail]` pairs. */
+  async #fakeInput(events) {
     const name = Buffer.from('XTEST', 'ascii');
     const query = Buffer.alloc(8 + pad4(name.length));
     query[0] = OPCODE_QUERY_EXTENSION;
@@ -502,18 +558,56 @@ export class X11Client {
     if (reply[8] !== 1) {
       throw new Error('The display has no XTEST extension');
     }
-    for (let i = 0; i < clicks; i += 1) {
-      for (const event of [EVENT_BUTTON_PRESS, EVENT_BUTTON_RELEASE]) {
-        const req = Buffer.alloc(36);
-        req[0] = reply[9];
-        req[1] = XTEST_FAKE_INPUT;
-        req.writeUInt16LE(9, 2);
-        req[4] = event;
-        req[5] = BUTTON_WHEEL_DOWN;
-        await this.#send(req, false);
-      }
+    for (const [event, detail] of events) {
+      const req = Buffer.alloc(36);
+      req[0] = reply[9];
+      req[1] = XTEST_FAKE_INPUT;
+      req.writeUInt16LE(9, 2);
+      req[4] = event;
+      req[5] = detail;
+      await this.#send(req, false);
     }
     await this.queryPointer();
+  }
+
+  /**
+   * Turns the mouse wheel down `clicks` notches where the pointer is, as a person's mouse would (the
+   * remote control's scrolling moves the content without it, and shows no overlay scrollbar).
+   */
+  wheelDown(clicks) {
+    const notch = [
+      [EVENT_BUTTON_PRESS, BUTTON_WHEEL_DOWN],
+      [EVENT_BUTTON_RELEASE, BUTTON_WHEEL_DOWN],
+    ];
+    return this.#fakeInput(Array.from({ length: clicks }, () => notch).flat());
+  }
+
+  /** Clicks where the pointer is. */
+  click() {
+    return this.#fakeInput([
+      [EVENT_BUTTON_PRESS, BUTTON_LEFT],
+      [EVENT_BUTTON_RELEASE, BUTTON_LEFT],
+    ]);
+  }
+
+  /**
+   * Presses `keys` (`KEY_CODES`) one after another, or a chord like `Control+Enter`, in the window
+   * under the pointer: the display has no window manager to give the keyboard to another. (The
+   * remote control types in the main window alone, and not while the app is locked.)
+   */
+  pressKeys(...keys) {
+    return this.#fakeInput(
+      keys.flatMap((key) => {
+        const codes = key.split('+').map((part) => KEY_CODES[part]);
+        if (codes.includes(undefined)) {
+          throw new Error(`no code for the key ${key}`);
+        }
+        return [
+          ...codes.map((code) => [EVENT_KEY_PRESS, code]),
+          ...codes.toReversed().map((code) => [EVENT_KEY_RELEASE, code]),
+        ];
+      }),
+    );
   }
 
   /** Captures a rectangle from the root framebuffer (what is actually visible on screen). */

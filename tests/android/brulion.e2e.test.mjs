@@ -1029,6 +1029,196 @@ e2e('a window made anew again and again while the page keeps asking never hangs 
   }
 });
 
+e2e("every cold start has Android's font size, and the zoom set in Brulion multiplies it", async () => {
+  // Both go into the root font size, the plugin's part and the page's, in either order at a start.
+  const rootSize = () =>
+    app.evaluate(() => Number(Number.parseFloat(getComputedStyle(document.documentElement).fontSize).toFixed(2)));
+  const coldStart = async () => {
+    await app.forceStop();
+    await app.launch();
+    await app.waitForSelector(tid('journal-day-today'), { timeoutMs: 60_000 });
+    await app.waitFor(() => window.__BRULION_ANDROID_INSETS__?.fontScale === 1.15, {
+      message: "the plugin's report of the font size 1.15",
+    });
+    return rootSize();
+  };
+  const sizeWithKeyboard = async () => {
+    await openAppendInput();
+    await app.waitFor(
+      () => {
+        const now = window.__BRULION_ANDROID_INSETS__;
+        return now.imeVisible && !now.imeAnimating;
+      },
+      { message: 'the keyboard to be up' },
+    );
+    const size = await rootSize();
+    await app.press('Escape');
+    return size;
+  };
+
+  await app.launch();
+  await app.waitForSelector(tid('journal-day-today'));
+  const { themeMode } = await app.rpc('app.bootstrap');
+  // The emulator has a hardware keyboard: Android shows its own beside it only when told to.
+  const withHardKeyboard = 'secure show_ime_with_hard_keyboard';
+  const shownBefore = (await adb.shell(`settings get ${withHardKeyboard}`)).trim();
+  try {
+    await adb.shell(`settings put ${withHardKeyboard} 1`);
+    await adb.shell('settings put system font_scale 1.15');
+    const starts = [];
+    for (let start = 0; start < 12; start += 1) {
+      starts.push(await coldStart());
+    }
+    assert.deepEqual(starts, Array(12).fill(18.4), 'the root font size (px) of 12 cold starts');
+    assert.equal(await sizeWithKeyboard(), 18.4, 'the keyboard leaves it as it is');
+    await app.screenshot('font-size-115');
+
+    await navigateMobileDestination(
+      app,
+      { id: 'settings', reach: 'drawer-settings', testid: 'settings-view' },
+      { adb },
+    );
+    await app.tap(tid('settings-nav-appearance'));
+    await app.tapSlider(tid('settings-font-scale-slider'), 1.1);
+    const zoomedAt = Date.now();
+    assert.equal(await rootSize(), 20.24, 'the zoom of 110% times 1.15');
+    await app.screenshot('font-size-115-zoom-110');
+    for (const mode of ['light', 'dark']) {
+      await app.rpc('theme.setAppearance', { themeMode: mode, dark: mode === 'dark' });
+      await waitUntil(async () => (await lightBars()) === (mode === 'light'), {
+        message: `the bars of the ${mode} theme`,
+      });
+      assert.equal(await rootSize(), 20.24, `the zoom in the ${mode} theme`);
+    }
+
+    // Chromium writes localStorage to the disk 5 s after a change, and about once a minute at most.
+    await sleep(Math.max(0, zoomedAt + 75_000 - Date.now()));
+    assert.equal(await coldStart(), 20.24, 'the zoom after a restart');
+    assert.equal(await sizeWithKeyboard(), 20.24, 'the zoom with the keyboard up');
+  } finally {
+    await adb.shell('settings put system font_scale 1.0');
+    await adb.shell(
+      /^\d+$/.test(shownBefore)
+        ? `settings put ${withHardKeyboard} ${shownBefore}`
+        : `settings delete ${withHardKeyboard}`,
+    );
+    await app.removeStored('brulion.fontScale');
+    await app.waitForSelector(tid('journal-day-today'), { timeoutMs: 60_000 });
+    await app.rpc('theme.setAppearance', { themeMode, dark: themeMode === 'dark' });
+  }
+});
+
+e2e('what is typed is in the note when the app is left with Home, and its field stays open', async (t) => {
+  await app.launch();
+  await app.waitForSelector(tid('journal-day-today'));
+  const journalBefore = await todayPage();
+  const file = `${(await app.rpc('vault.status')).path}/${journalBefore.id}`;
+  // The file is read past the app, which is in the background or gone. (`adb root`, where that is
+  // the only way to the notebook, drops the forwarded port: no session is open while it is tried.)
+  await app.disconnect();
+  const files = await resolvePrivateShell(adb, path.posix.dirname(file));
+  const linesWith = async (text) =>
+    (await files.run(`cat ${shellQuote(file)}`)).split('\n').filter((line) => line.includes(text));
+  const waitForLine = async (text, expected) => {
+    let lines = [];
+    await waitUntil(
+      async () => {
+        lines = await linesWith(text);
+        return lines.join('\n') === expected;
+      },
+      { timeoutMs: 15_000, message: `"${expected}" once in ${file}` },
+    ).catch((err) => {
+      throw new Error(`${err.message}; there is ${JSON.stringify(lines)}`, { cause: err });
+    });
+  };
+
+  try {
+    await app.launch();
+    const input = await openAppendInput();
+    await app.waitFor((sel) => document.activeElement === document.querySelector(sel), { args: [input] });
+    // (The note reads it without "TODO": typed on, the mark must not be there twice.)
+    const typed = 'TODO Wpisane przed wyjściem — zażółć gęślą jaźń!';
+    // Android's keyboard takes hold of the word the caret touches, and text put in by DevTools then
+    // takes that word's place. So the caret stands in no word: before the dash, and after the "!".
+    const caret = typed.indexOf('—');
+    const type = async (text, whole) => {
+      await app.insertText(text);
+      assert.equal(await app.evaluate((sel) => document.querySelector(sel)?.value, input), whole);
+    };
+    await type(typed, typed);
+    await app.evaluate((sel, at) => {
+      document.querySelector(sel).setSelectionRange(at, at);
+      const seen = (window.__brulionHome = []);
+      const note = (name) => seen.push(`${name} (${document.visibilityState})`);
+      window.addEventListener('blur', () => note('window blur'));
+      document.addEventListener('focusout', () => note('focusout'), true);
+      document.addEventListener('visibilitychange', () => note('visibilitychange'));
+    }, input, caret);
+
+    await sendToBackground();
+    await waitForLine('Wpisane przed wyjściem', `- ${typed}`);
+    await app.launch();
+    const back = await app.waitFor(
+      (sel) => {
+        if (document.visibilityState !== 'visible') return null;
+        const field = document.querySelector(sel);
+        return {
+          events: window.__brulionHome ?? 'another page',
+          text: field?.value,
+          focused: !!field && document.activeElement === field,
+          caret: [field?.selectionStart, field?.selectionEnd],
+        };
+      },
+      { args: [input], message: 'the page to be on the screen again' },
+    );
+    // Whether Home sends `blur` and `visibilitychange` is Android's and the WebView's choice.
+    const events = `Home and back: ${JSON.stringify(back.events)}`;
+    t.diagnostic(events);
+    console.log(events);
+    await app.screenshot('field-after-home');
+    assert.deepEqual(
+      { text: back.text, focused: back.focused, caret: back.caret },
+      { text: typed, focused: true, caret: [caret, caret] },
+      `the field is open as it was left (${events})`,
+    );
+
+    // Typed on: the same block, and Android ends the app before it is opened again.
+    const more = `${typed} i źdźbło`;
+    await app.evaluate((sel) => {
+      const field = document.querySelector(sel);
+      field.setSelectionRange(field.value.length, field.value.length);
+    }, input);
+    await type(' i źdźbło', more);
+    await sendToBackground();
+    await waitForLine('Wpisane przed wyjściem', `- ${more}`);
+    await app.disconnect();
+    // (`am kill` ends only an app Android counts as being in the background, a moment after Home.)
+    await waitUntil(
+      async () => {
+        await adb.shell(`am kill ${PACKAGE}`);
+        return (await adb.pidOf()) === null;
+      },
+      { timeoutMs: 60_000, intervalMs: 1_000, message: 'am kill to end the app in the background' },
+    );
+    await app.launch();
+    await app.waitFor((sel, text) => document.querySelector(sel)?.innerText.includes(text), {
+      args: [tid('journal-day-today'), more.replace('TODO ', '')],
+      timeoutMs: 60_000,
+      message: 'the text typed before the app was ended',
+    });
+    assert.deepEqual(await linesWith('Wpisane przed wyjściem'), [`- ${more}`], 'the text is there once');
+    await app.screenshot('text-after-home-and-kill');
+  } finally {
+    // The sweep below counts the journal's blocks.
+    await app.forceStop();
+    await app.launch();
+    await app.waitForSelector(tid('journal-day-today'), { timeoutMs: 60_000 });
+    await app.rpc('page.write', { pageId: journalBefore.id, content: journalBefore.content });
+    await app.disconnect();
+    await files.cleanup();
+  }
+});
+
 /** 64-bit FNV-1a lowercase hex digest (matches `brulion_text::fnv1a64_hex`). */
 function fnv1a64Hex(text) {
   let hash = 0xcbf29ce484222325n;

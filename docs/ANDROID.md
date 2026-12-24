@@ -433,7 +433,9 @@ action **`io.github.januszbit.brulion.action.RUN`** (both as a broadcast and on
   `AndroidInsetsObserver.kt`):** `MainActivity` handles them itself (`configChanges` with `fontScale`
   and `density`), so the page goes on with everything typed, open dialogs and the keyboard. The
   insets are sent again, and after a change of density the WebView is laid out one pixel shorter for
-  one pass: it keeps the old page width otherwise.
+  one pass: it keeps the old page width otherwise. Only the plugin writes `--brulion-font-scale`,
+  Android's font size; the zoom set in Brulion ("UI & editor zoom") is `--brulion-ui-zoom`, and the
+  two are multiplied, so neither the start nor the keyboard makes one replace the other.
 * **A window made anew (`BrulionAndroidPlugin.load`, `PageEvents.kt`, `androidRetire.ts`):** the
   navigation mode, a new system palette and other overlays, and bold text cannot be handled, or are
   not: Android destroys `MainActivity` and makes a new one in the same process. wry loads the page in

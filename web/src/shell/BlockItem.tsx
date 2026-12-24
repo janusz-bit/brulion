@@ -51,6 +51,12 @@ import type {
 } from '@/rpc';
 import { diagLogEvent } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import {
+  FLUSH_ACTIVE_EDIT_EVENT,
+  UNSAVED_TEXT_EVENT,
+  type FlushActiveEditDetail,
+  type UnsavedTextDetail,
+} from './draftFlush';
 import { focusIfAllowed } from './focusGuard';
 import { BACK_PRIORITY, useAndroidBackHandler } from './androidBack';
 import type { DateChipKind } from './DateChipMenu';
@@ -300,7 +306,11 @@ export interface BlockItemProps {
   todayDate?: string;
   onFocusBlock?: (blockId: string) => void;
   onBlurBlock?: (blockId: string) => void;
-  onCommitText?: (blockId: string, text: string) => void | Promise<void>;
+  /**
+   * Saves the block's text. `keepOpen`: its editor stays open and is typed into again
+   * (`saveOpenFields`), so its draft is not set to the text the note makes of it.
+   */
+  onCommitText?: (blockId: string, text: string, keepOpen?: boolean) => void | Promise<void>;
   /**
    * The text the block's draft was made from — the block's text when the typing began, or when
    * the block last took a change with nothing typed over it — and `null` once the block is gone.
@@ -924,6 +934,11 @@ export function BlockItem({
   const baseRef = useRef(block.text);
   const blockTextRef = useRef(block.text);
   const draftRef = useRef(draft);
+  // The text saved last while the editor stays open (`saveOpenFields`), as it was typed. The note
+  // may read it another way ("TODO kup mleko" is a task that reads "kup mleko"); the editor goes on
+  // from what it shows until it is left. So a draft is weighed against this text, not the block's:
+  // "kup mleko", the mark deleted, is a change.
+  const keptRef = useRef<{ text: string; isSaved: boolean } | null>(null);
   // With the commit, not while rendering: a render thrown away leaves the draft on screen as it is.
   useLayoutEffect(() => {
     blockTextRef.current = block.text;
@@ -956,13 +971,15 @@ export function BlockItem({
   const forced = followed.version !== draftSyncVersion;
   if ((forced || followed.text !== block.text) && !hostsSplitComposition()) {
     setFollowed({ text: block.text, version: draftSyncVersion });
-    if (forced || draft === baseRef.current || draft === lastCommittedRef.current) {
-      setDraft(block.text);
-    }
+    const isUntyped = !keptRef.current && draft === baseRef.current;
+    if (forced || isUntyped || draft === lastCommittedRef.current) setDraft(block.text);
   }
 
   useLayoutEffect(() => {
     if (draftRef.current !== block.text || hostsSplitComposition()) return;
+    const wasForced = lastSyncVersionRef.current !== draftSyncVersion;
+    if (keptRef.current && keptRef.current.text !== block.text && !wasForced) return;
+    keptRef.current = null;
     lastCommittedRef.current = null;
     baseRef.current = block.text;
     // React forgets a state set while rendering when an older update of it was left out of that
@@ -1001,21 +1018,44 @@ export function BlockItem({
     }
   }, [block.id, draft, isFocused, splitCapture]);
 
+  const isKept = (text: string) => keptRef.current?.text === text;
+  /** Whether `text` holds something typed that was not handed over. */
+  const isTyped = (text: string) => text !== (keptRef.current ?? { text: baseRef.current }).text;
   /**
    * Hands `text` to the shell as the block's own; after a save that failed it is a draft again.
    * Most callers do not wait for the answer: the outliner tells the user, the log keeps the reason.
    */
-  const saveDraft = (text: string): Promise<void> | undefined => {
+  const saveDraft = (text: string, keepOpen = false): Promise<void> | undefined => {
     const commit = onCommitTextRef.current;
     if (!commit) return undefined;
-    lastCommittedRef.current = text;
-    const saved = new Promise<void>((resolve) => resolve(commit(block.id, text)));
-    saved.catch((err: unknown) => {
-      if (lastCommittedRef.current === text) lastCommittedRef.current = null;
-      const reason = err instanceof Error ? err.message : String(err);
-      void diagLogEvent('app', 'warning', `a typed block could not be saved yet: ${reason}`);
-    });
+    const before = keptRef.current;
+    const kept = keepOpen ? { text, isSaved: false } : null;
+    keptRef.current = kept;
+    lastCommittedRef.current = kept ? null : text;
+    const saved = new Promise<void>((resolve) =>
+      resolve(keepOpen ? commit(block.id, text, true) : commit(block.id, text)),
+    );
+    saved.then(
+      () => {
+        if (!kept) return;
+        kept.isSaved = true;
+        // The editor was left meanwhile, and nothing is typed into it since.
+        if (lastCommittedRef.current === text && draftRef.current === text) showNoteText();
+      },
+      (err: unknown) => {
+        if (lastCommittedRef.current === text) lastCommittedRef.current = null;
+        if (keptRef.current === kept) keptRef.current = before;
+        const reason = err instanceof Error ? err.message : String(err);
+        void diagLogEvent('app', 'warning', `a typed block could not be saved yet: ${reason}`);
+      },
+    );
     return saved;
+  };
+  /** The draft is in the note: the block shows it as the note reads it. */
+  const showNoteText = () => {
+    keptRef.current = null;
+    setDraft(blockTextRef.current);
+    setFollowed((cur) => ({ ...cur, text: blockTextRef.current }));
   };
 
   // Flush dirty drafts synchronously when Tauri requests a clean shutdown.
@@ -1023,11 +1063,10 @@ export function BlockItem({
     if (typeof window === 'undefined') return;
     // The save an earlier request started: a second one waits for it, and sends nothing twice.
     let saving: { text: string; done: Promise<void> } | null = null;
-    const saveTyped = (): Promise<void> | undefined => {
+    const saveTyped = (keepOpen?: boolean): Promise<void> | undefined => {
       const typed = splitCompBaseRef.current ?? draftRef.current;
-      // (A draft equal to its base holds nothing typed.)
-      if (typed !== baseRef.current && saving?.text !== typed) {
-        const done = saveDraft(typed);
+      if (isTyped(typed) && saving?.text !== typed) {
+        const done = saveDraft(typed, keepOpen);
         if (!done) return undefined;
         const settled = () => {
           if (saving?.done === done) saving = null;
@@ -1038,18 +1077,25 @@ export function BlockItem({
       return saving?.done;
     };
     const handleFlushOnQuit = (event: Event) => {
+      const { detail } = event as CustomEvent<FlushActiveEditDetail | null>;
+      const keepOpen = detail?.keepOpen;
       // A paste on its way saves the draft with it: only what it leaves is saved after it.
       // (Settled, not failed: `saveDraft` told of a failure.)
       const done = pastingRef.current
-        ? pastingRef.current.then(() => Promise.allSettled([saveTyped()]))
-        : saveTyped();
-      if (!done) return;
-      const detail = (event as CustomEvent<{ promises?: Promise<unknown>[] }>).detail;
-      detail?.promises?.push(done);
+        ? pastingRef.current.then(() => Promise.allSettled([saveTyped(keepOpen)]))
+        : saveTyped(keepOpen);
+      if (done) detail?.promises.push(done);
     };
-    window.addEventListener('brulion:flush-active-edit', handleFlushOnQuit);
+    const nameUnsavedText = (event: Event) => {
+      const typed = splitCompBaseRef.current ?? draftRef.current;
+      if (!isTyped(typed) && keptRef.current?.isSaved !== false) return;
+      (event as CustomEvent<UnsavedTextDetail>).detail.texts.push(typed);
+    };
+    window.addEventListener(FLUSH_ACTIVE_EDIT_EVENT, handleFlushOnQuit);
+    window.addEventListener(UNSAVED_TEXT_EVENT, nameUnsavedText);
     return () => {
-      window.removeEventListener('brulion:flush-active-edit', handleFlushOnQuit);
+      window.removeEventListener(FLUSH_ACTIVE_EDIT_EVENT, handleFlushOnQuit);
+      window.removeEventListener(UNSAVED_TEXT_EVENT, nameUnsavedText);
     };
   }, [block.id]);
 
@@ -1060,7 +1106,8 @@ export function BlockItem({
     return () => {
       const handOver = () => {
         const typed = splitCompBaseRef.current ?? draftRef.current;
-        if (typed !== baseRef.current) {
+        // (Saved with the editor open and not answered yet: the outliner says so if it is refused.)
+        if (isTyped(typed) || keptRef.current?.isSaved === false) {
           onDraftOrphanedRef.current?.(blockId, typed, baseRef.current);
         }
       };
@@ -1800,6 +1847,7 @@ export function BlockItem({
       const saved = await onPasteMarkdown(block.id, rest, at, at, markdown, plain);
       if (saved === null) return;
       isSaved = true;
+      keptRef.current = null;
       baseRef.current = saved;
       // (Here too for an editor that is gone: nothing draws the new draft any more.)
       draftRef.current = saved;
@@ -2064,7 +2112,7 @@ export function BlockItem({
         if (openTarget) {
           event.preventDefault();
           event.stopPropagation();
-          const isDirty = draft !== block.text || draft !== baseRef.current;
+          const isDirty = draft !== block.text || isTyped(draft);
           if (isDirty) {
             skipBlurCommitRef.current = true;
             lastCommittedRef.current = draft;
@@ -2372,7 +2420,10 @@ export function BlockItem({
     }
     if (skipBlurCommitRef.current) {
       skipBlurCommitRef.current = false;
-    } else if (draft !== block.text || draft !== baseRef.current) {
+    } else if (isKept(draft)) {
+      if (keptRef.current?.isSaved) showNoteText();
+      else lastCommittedRef.current = draft;
+    } else if (draft !== block.text || isTyped(draft)) {
       void saveDraft(draft);
     }
     onBlurBlock?.(block.id);

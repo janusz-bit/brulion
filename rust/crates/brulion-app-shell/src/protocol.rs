@@ -96,6 +96,14 @@ impl RpcError {
         Self::new("vault_not_found", format!("Vault folder not found: {path}"))
     }
 
+    /// The call is about a note of a notebook that is not the open one.
+    pub fn other_vault() -> Self {
+        Self::new(
+            "other_vault",
+            "The notebook this note is in is not open: nothing was written",
+        )
+    }
+
     pub fn not_found(what: impl Into<String>) -> Self {
         Self::new("not_found", what)
     }
@@ -916,6 +924,10 @@ pub struct PageDetail {
     /// note must not write it over this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub existing: Option<bool>,
+    /// The notebook the note was read from: another one may have a note with the same `id`
+    /// (`PageWriteParams::vault_path`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vault_path: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1246,6 +1258,11 @@ pub struct PageWriteParams {
     /// unconditional.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_content: Option<String>,
+    /// The notebook the note was read from (`PageDetail::vault_path`). When another one is open,
+    /// nothing is written and the call fails with code `other_vault`: a window may still hold a
+    /// text of the notebook that was open before, whose notes have the same names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vault_path: Option<String>,
 }
 
 /// How `page.append` separates the appended text from the note's last line.
@@ -1450,6 +1467,8 @@ pub enum EditorCommand {
         /// row's paste.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         paste: Option<BlockPaste>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        instead_of: Option<ReplacedBlock>,
     },
     #[serde(rename_all = "camelCase")]
     UpdateBlock {
@@ -1459,6 +1478,10 @@ pub enum EditorCommand {
         /// otherwise by now — changed by another program, a sync, another window — is not
         /// written over: it stays as it is, `text` goes into a new block right below it, and the
         /// result names that block (`draftKeptAs`).
+        ///
+        /// An editor that still shows the text it saved last, with a marker the note has taken for
+        /// the block's own (`- [ ] kup` reads "kup"), gives that text: `text` then replaces it with
+        /// its markers, also where the last save went into a block beside this one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         base_text: Option<String>,
     },
@@ -1490,6 +1513,8 @@ pub enum EditorCommand {
         /// As `appendBlock`'s `paste`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         paste: Option<BlockPaste>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        instead_of: Option<ReplacedBlock>,
     },
     /// A new block right above `beforeBlockId` (at its depth unless `indent` says another), in one
     /// undo step: `insertBlockAfter` and a move up over the block, as Vim's `O` needs. The block
@@ -1674,6 +1699,20 @@ pub struct BlockPaste {
     /// As `pasteMarkdown`'s `plain`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plain: Option<bool>,
+}
+
+/// The block a new one is made instead of (`appendBlock`, `insertBlockAfter`): an "add a block" row
+/// that was saved while it stayed open, and then moved in or out or made a task. It goes in the same
+/// command, so the note has the row's text throughout, and one undo step brings the old block back.
+/// Its children stay, one level up. A block that is gone already is no error.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ReplacedBlock {
+    pub block_id: String,
+    /// Its `text` as the window has it. A block that reads otherwise by now stays, beside the new
+    /// one: another program has written into it.
+    pub reads: String,
 }
 
 /// A caret in a block's text as the editor shows it (after any task marker).
@@ -4197,6 +4236,10 @@ pub struct HabitEntry {
 pub struct HabitsSummaryResult {
     pub today: String,
     pub habits: Vec<HabitEntry>,
+    /// Why `.brulion/habits.json` could not be read, in the user's words; `habits` is empty then
+    /// and every change is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_problem: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -4744,6 +4787,11 @@ pub struct LockStatus {
     /// is nothing to wait for (none is open, or they stay open until the notebook is locked).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub encrypted_notes_check_in_ms: Option<i64>,
+    /// Why the notebook is open without a PIN although it may have one, in the user's words: this
+    /// device's `applock.json` is there and cannot be read. Gone with a new PIN, or once the file
+    /// can be read; until then only `lock.configure` with a new PIN writes over it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_problem: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -5772,6 +5820,8 @@ pub struct DrawingSceneDto {
     pub backdrop_page: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backdrop_opacity: Option<f64>,
+    /// The file as read, for [`DrawingSaveParams::expected_hash`].
+    pub hash: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -5781,12 +5831,18 @@ pub struct DrawingReadParams {
     pub path: String,
 }
 
+/// The whole scene: a paper or a backdrop left out is taken off the drawing. What a scene does not
+/// carry (pictures, frames, bindings) stays as it is in the file the scene was made from; an
+/// Excalidraw file saved as one keeps every byte that did not change, also around its scene.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct DrawingSaveParams {
+    /// The ending is the format: `.svg` (inside `assets/`), `.excalidraw`, or `.excalidraw.md`, a
+    /// note of the Obsidian Excalidraw plugin (both in any folder that is not hidden).
     #[serde(default)]
     pub path: Option<String>,
+    /// Without a `path`: the file's name in `assets/`; an `.svg` when it has none of these endings.
     #[serde(default)]
     pub name: Option<String>,
     pub width: f64,
@@ -5806,15 +5862,33 @@ pub struct DrawingSaveParams {
     pub backdrop_page: Option<u32>,
     #[serde(default)]
     pub backdrop_opacity: Option<f64>,
+    /// `hash` of the `drawing.read` or `drawing.save` the scene was made from. When the file holds
+    /// something else by now, nothing is written and the call fails with code `conflict`. With
+    /// `only_new`, and for a file deleted since, it says what the new file takes over from (code
+    /// `drawing_base_unknown` when the app no longer has that version). Left out, a drawing of this
+    /// name is replaced whatever it holds, and a new one has only what the scene says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_hash: Option<String>,
+    /// Makes a drawing and never replaces one: when the name is taken, nothing is written and the
+    /// call fails with code `exists`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub only_new: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct DrawingSaveResult {
+    /// Where the drawing is. A folder that is there in other letter case than asked for is taken
+    /// as it is spelled.
     pub path: String,
     pub size_bytes: u64,
     pub element_count: usize,
+    /// The file as written, for the next [`DrawingSaveParams::expected_hash`].
+    pub hash: String,
+    /// The drawing is saved, but could not be put into `insert_into_page_id`: why.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub insert_error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -7527,6 +7601,9 @@ pub enum ShellEvent {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         time_over: bool,
     },
+    /// The app was locked or unlocked, in whichever window: each shows the lock, or opens with it.
+    #[serde(rename = "lock.changed", rename_all = "camelCase")]
+    LockChanged { locked: bool },
     #[serde(rename = "sync.status", rename_all = "camelCase")]
     SyncStatus { status: SyncStatus },
     #[serde(rename = "reminder.upcoming", rename_all = "camelCase")]
@@ -8199,6 +8276,10 @@ pub struct UserMacroEntry {
 #[serde(rename_all = "camelCase")]
 pub struct MacrosListResult {
     pub macros: Vec<UserMacroEntry>,
+    /// Why `.brulion/macros.json` could not be read, in the user's words; `macros` holds the
+    /// built-in ones only then and every change is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_problem: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -8303,7 +8384,12 @@ pub struct ExtensionApprovalReviewResult {
     pub path: String,
     pub title: String,
     pub hash: String,
+    /// There is an earlier version to compare with: the approved one, or the built-in it replaces.
     pub before: bool,
+    /// An earlier version was approved, but its code had no room in the store: `before` is false
+    /// and all of the code is in `diff_lines`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub approved_code_gone: bool,
     pub builtin: String,
     pub added: usize,
     pub removed: usize,

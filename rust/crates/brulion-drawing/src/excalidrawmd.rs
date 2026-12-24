@@ -5,11 +5,13 @@
 //! block and the entries of text elements whose text it changed or removed; every other byte
 //! stays as it was. Elements read and gone are written as tombstones (`isDeleted: true`).
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use brulion_qtjson::{JsonFormat, Object, Value, to_json};
 
 use crate::excalidraw::{MAX_SCENE_BYTES, find, scene_from_object, scene_object, scene_root};
+use crate::keep::scene_with;
 use crate::lzstring;
 use crate::model::*;
 use brulion_qtjson::value_eq;
@@ -269,7 +271,7 @@ fn text_entries(b: &[u8], from: usize, to: usize) -> Vec<TextEntry> {
     out
 }
 
-fn shown_text(e: &Object) -> String {
+pub(crate) fn shown_text(e: &Object) -> String {
     match e.value("originalText").as_str() {
         Some(t) => t.to_owned(),
         None => e.value("text").to_qstring(),
@@ -283,6 +285,78 @@ fn fnv1a(data: &[u8]) -> u32 {
         h = h.wrapping_mul(16777619);
     }
     h
+}
+
+/// `e` as a deleted element.
+pub(crate) fn bury(e: &Object, now: i64) -> Object {
+    let mut e = e.clone();
+    e.insert("isDeleted", true);
+    let version = e.value("version").to_integer_or(1).wrapping_add(1);
+    e.insert("version", version);
+    let seed = format!("{}\n{now}", e.value("id").to_qstring());
+    e.insert(
+        "versionNonce",
+        i64::from(fnv1a(seed.as_bytes()) & 0x7fff_ffff),
+    );
+    e.insert("updated", now);
+    e
+}
+
+/// The id of a text in a plugin file. The plugin finds the end of an entry of "## Text Elements" by
+/// an id of 8 characters and gives a longer id a new one itself; a shorter one it would write as
+/// it is, and read this text and the next as one.
+pub fn plugin_text_id(id: &str) -> Cow<'_, str> {
+    if id.encode_utf16().count() < 8 {
+        Cow::Owned(format!("{:08x}", fnv1a(id.as_bytes())))
+    } else {
+        Cow::Borrowed(id)
+    }
+}
+
+/// Gives the texts of `elements` that are new to the file (`is_new`, by their place) ids of
+/// [`plugin_text_id`], also where a shape holds them or an arrow is bound to them, new or not.
+pub(crate) fn fit_text_ids(elements: &mut [Object], is_new: impl Fn(usize) -> bool) {
+    let mut fitted: HashMap<String, String> = HashMap::new();
+    for (i, e) in elements.iter_mut().enumerate() {
+        if !is_new(i) || e.value("type").as_str() != Some("text") {
+            continue;
+        }
+        let id = e.value("id").to_qstring();
+        if let Cow::Owned(fit) = plugin_text_id(&id) {
+            e.insert("id", fit.as_str());
+            fitted.insert(id, fit);
+        }
+    }
+    if fitted.is_empty() {
+        return;
+    }
+    // (In a damaged scene one that stays can have the same id: what names it goes on naming it.)
+    for e in elements.iter() {
+        fitted.remove(&e.value("id").to_qstring());
+    }
+    for e in elements.iter_mut() {
+        let mut bound = e.value("boundElements").to_array();
+        let mut changed = false;
+        for v in &mut bound {
+            if let Some(fit) = fitted.get(&v.get("id").to_qstring()) {
+                let mut entry = v.to_object();
+                entry.insert("id", fit.as_str());
+                *v = Value::Object(entry);
+                changed = true;
+            }
+        }
+        if changed {
+            e.insert("boundElements", Value::Array(bound));
+        }
+        for end in ["startBinding", "endBinding"] {
+            let binding = e.value(end);
+            if let Some(fit) = fitted.get(&binding.get("elementId").to_qstring()) {
+                let mut binding = binding.to_object();
+                binding.insert("elementId", fit.as_str());
+                e.insert(end, binding);
+            }
+        }
+    }
 }
 
 /// The start of a file is an Excalidraw plugin file: YAML frontmatter with the key
@@ -303,6 +377,20 @@ pub fn looks_like_excalidraw_json(head: &[u8]) -> bool {
         i += 1;
     }
     i < head.len() && head[i] == b'{' && find(head, b"\"excalidraw\"", i).is_some()
+}
+
+/// The scene's JSON in the file's block; of one that is not compressed all up to its last `}`.
+fn block_json(layout: &ExcalidrawMarkdown) -> Option<Vec<u8>> {
+    let content = &layout.bytes[layout.scene_from..layout.scene_to];
+    if layout.encoding == Encoding::CompressedJson {
+        if !content.is_ascii() {
+            return None;
+        }
+        let text = std::str::from_utf8(content).ok()?;
+        return lzstring::decompress_from_base64(text, MAX_SCENE_BYTES).map(String::into_bytes);
+    }
+    let last = content.iter().rposition(|&c| c == b'}')?;
+    Some(content[..=last].to_vec())
 }
 
 /// The drawing of an Excalidraw plugin file (`Err(NoScene)`: no plugin file or too large;
@@ -402,22 +490,7 @@ pub fn read_excalidraw_markdown(bytes: &[u8]) -> Result<ExcalidrawMarkdownRead, 
     }
     let heading = heading.unwrap_or(0);
 
-    let content = &b[layout.scene_from..layout.scene_to];
-    let json: Vec<u8> = if layout.encoding == Encoding::CompressedJson {
-        if content.iter().any(|&c| c >= 0x80) {
-            return Err(ReadError::Corrupt);
-        }
-        let text = std::str::from_utf8(content).map_err(|_| ReadError::Corrupt)?;
-        lzstring::decompress_from_base64(text, MAX_SCENE_BYTES)
-            .ok_or(ReadError::Corrupt)?
-            .into_bytes()
-    } else {
-        let last = content
-            .iter()
-            .rposition(|&c| c == b'}')
-            .ok_or(ReadError::Corrupt)?;
-        content[..=last].to_vec()
-    };
+    let json = block_json(&layout).ok_or(ReadError::Corrupt)?;
     let root = scene_root(&json).ok_or(ReadError::Corrupt)?;
     for v in root.value("elements").items() {
         if v.get("isDeleted").to_bool() {
@@ -439,6 +512,7 @@ pub fn read_excalidraw_markdown(bytes: &[u8]) -> Result<ExcalidrawMarkdownRead, 
             b"## Embedded Files",
             b"# Element Links",
             b"# Embedded Files",
+            b"# Embedded files",
         ] {
             if let Some(at) = find_line(b, end, from, to) {
                 to = at;
@@ -467,8 +541,8 @@ pub struct EmbeddedFile {
     pub link: String,
 }
 
-/// The heading `^#{1,2} Embedded Files[ \t]*\r?$` (multi-line) at the start of a line: where
-/// the match ends.
+/// The heading `^#{1,2} Embedded Files[ \t]*\r?$` (multi-line) at the start of a line, or the
+/// `# Embedded files` of the plugin's older versions: where the match ends.
 fn embedded_files_heading(text: &str) -> Option<usize> {
     let mut start = 0;
     loop {
@@ -476,7 +550,8 @@ fn embedded_files_heading(text: &str) -> Option<usize> {
         let line = &text[start..line_end];
         let rest = line
             .strip_prefix("## Embedded Files")
-            .or_else(|| line.strip_prefix("# Embedded Files"));
+            .or_else(|| line.strip_prefix("# Embedded Files"))
+            .or_else(|| line.strip_prefix("# Embedded files"));
         if let Some(rest) = rest {
             let body = rest.trim_start_matches([' ', '\t']);
             if body.is_empty() || body == "\r" {
@@ -548,25 +623,34 @@ pub fn embedded_files(bytes: &[u8]) -> Vec<EmbeddedFile> {
     out
 }
 
-/// The scene file entry showing an embedded picture's bytes (`None` for anything but a PNG,
-/// JPEG, GIF, WebP or SVG, or beyond the scene limit).
+/// How much of a file's start [`picture_mime`] looks at.
+pub const PICTURE_HEAD_BYTES: usize = 1024;
+
+/// The type of the picture whose file starts with `head`; `None` for anything but a PNG, JPEG,
+/// GIF, WebP or SVG.
+pub fn picture_mime(head: &[u8]) -> Option<&'static str> {
+    if head.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if head.starts_with(b"\xff\xd8\xff") {
+        Some("image/jpeg")
+    } else if head.starts_with(b"GIF87a") || head.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if head.len() >= 12 && head.starts_with(b"RIFF") && &head[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else if find(&head[..head.len().min(PICTURE_HEAD_BYTES)], b"<svg", 0).is_some() {
+        Some("image/svg+xml")
+    } else {
+        None
+    }
+}
+
+/// The scene file entry showing an embedded picture's bytes (`None` for anything but a picture of
+/// [`picture_mime`], or beyond the scene limit).
 pub fn embedded_file_entry(file_id: &str, bytes: &[u8]) -> Option<Object> {
     if file_id.is_empty() || bytes.is_empty() || bytes.len() > MAX_SCENE_BYTES {
         return None;
     }
-    let mime = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        "image/png"
-    } else if bytes.starts_with(b"\xff\xd8\xff") {
-        "image/jpeg"
-    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        "image/gif"
-    } else if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
-        "image/webp"
-    } else if find(&bytes[..bytes.len().min(1024)], b"<svg", 0).is_some() {
-        "image/svg+xml"
-    } else {
-        return None;
-    };
+    let mime = picture_mime(bytes)?;
     let mut o = Object::new();
     o.insert("id", file_id);
     o.insert("mimeType", mime);
@@ -624,7 +708,7 @@ pub fn write_excalidraw_markdown(
         }
     }
     let mut present: HashSet<String> = HashSet::with_capacity(elements.len());
-    let mut new_text: HashMap<String, String> = HashMap::new();
+    let mut texts: HashMap<String, Option<String>> = HashMap::new();
     for i in 0..elements.len() {
         let mut e = elements[i].to_object();
         let id = e.value("id").to_qstring();
@@ -657,7 +741,7 @@ pub fn write_excalidraw_markdown(
             elements[i] = Value::Object(e);
         }
         if it.is_some() && !as_in_file {
-            new_text.insert(id, raw.to_qstring());
+            texts.insert(id, Some(raw.to_qstring()));
         }
     }
     let mut buried: HashSet<String> = HashSet::new();
@@ -670,62 +754,65 @@ pub fn write_excalidraw_markdown(
         buried.insert(id);
     }
     for v in &layout.elements {
-        let mut e = v.to_object();
+        let e = v.to_object();
         let id = e.value("id").to_qstring();
         if id.is_empty() || present.contains(&id) || buried.contains(&id) {
             continue;
         }
-        buried.insert(id.clone());
-        e.insert("isDeleted", true);
-        let version = e.value("version").to_integer_or(1).wrapping_add(1);
-        e.insert("version", version);
-        let seed = format!("{id}\n{now}");
-        e.insert(
-            "versionNonce",
-            i64::from(fnv1a(seed.as_bytes()) & 0x7fff_ffff),
-        );
-        e.insert("updated", now);
-        elements.push(Value::Object(e));
+        buried.insert(id);
+        elements.push(Value::Object(bury(&e, now)));
     }
     scene.insert("elements", Value::Array(elements));
 
     let json = stringify_json(&Value::Object(scene), b"\t");
-    let mut block: Vec<u8>;
-    if layout.encoding == Encoding::Json {
-        block = if layout.eol == b"\n" {
-            json
-        } else {
-            replace_bytes(&json, b"\n", &layout.eol)
-        };
+    let block = if layout.encoding == Encoding::Json {
+        let mut block = replace_bytes(&json, b"\n", &layout.eol);
         block.extend_from_slice(&layout.eol);
+        block
     } else {
-        let text = String::from_utf8_lossy(&json);
-        let b64 = lzstring::compress_to_base64(&text);
-        let b64 = b64.as_bytes();
-        block =
-            Vec::with_capacity(b64.len() + b64.len() / COMPRESSED_LINE * 2 * layout.eol.len() + 4);
-        let mut i = 0;
-        while i < b64.len() {
-            if i > 0 {
-                block.extend_from_slice(&layout.eol);
-                block.extend_from_slice(&layout.eol);
-            }
-            block.extend_from_slice(&b64[i..(i + COMPRESSED_LINE).min(b64.len())]);
-            i += COMPRESSED_LINE;
-        }
-        block.extend_from_slice(&layout.eol);
+        compressed_block(&json, &layout.eol)
+    };
+    for id in read.into_keys().filter(|id| !present.contains(id)) {
+        texts.insert(id, None);
     }
+    with_block(layout, block, &texts)
+}
 
+/// The lines of a `compressed-json` block.
+fn compressed_block(json: &[u8], eol: &[u8]) -> Vec<u8> {
+    let b64 = lzstring::compress_to_base64(&String::from_utf8_lossy(json));
+    let b64 = b64.as_bytes();
+    let mut block = Vec::with_capacity(b64.len() + b64.len() / COMPRESSED_LINE * 2 * eol.len() + 4);
+    for (i, line) in b64.chunks(COMPRESSED_LINE).enumerate() {
+        if i > 0 {
+            block.extend_from_slice(eol);
+            block.extend_from_slice(eol);
+        }
+        block.extend_from_slice(line);
+    }
+    block.extend_from_slice(eol);
+    block
+}
+
+/// The file with `block` for its scene and the entries `texts` names (by the element's id) with
+/// their new text; those with none go.
+fn with_block(
+    layout: &ExcalidrawMarkdown,
+    block: Vec<u8>,
+    texts: &HashMap<String, Option<String>>,
+) -> Vec<u8> {
     let mut edits: Vec<(usize, usize, Vec<u8>)> = Vec::new();
     for entry in &layout.text_entries {
-        if let Some(text) = new_text.get(&entry.id) {
-            let mut raw = text.as_bytes().to_vec();
-            if layout.eol != b"\n" {
-                raw = replace_bytes(&replace_bytes(&raw, b"\r\n", b"\n"), b"\n", &layout.eol);
+        match texts.get(&entry.id) {
+            Some(Some(text)) => {
+                let mut raw = text.as_bytes().to_vec();
+                if layout.eol != b"\n" {
+                    raw = replace_bytes(&replace_bytes(&raw, b"\r\n", b"\n"), b"\n", &layout.eol);
+                }
+                edits.push((entry.from, entry.to, raw));
             }
-            edits.push((entry.from, entry.to, raw));
-        } else if read.contains_key(&entry.id) && !present.contains(&entry.id) {
-            edits.push((entry.from, entry.end, Vec::new()));
+            Some(None) => edits.push((entry.from, entry.end, Vec::new())),
+            None => {}
         }
     }
     edits.push((layout.scene_from, layout.scene_to, block));
@@ -742,6 +829,97 @@ pub fn write_excalidraw_markdown(
     }
     out.extend_from_slice(&layout.bytes[at..]);
     out
+}
+
+/// `layout`'s file with `drawing` in place of `read`, the drawing it holds: what did not change
+/// stays byte for byte, also inside the scene. `None`: the plugin's oldest form, never written.
+pub fn keep_excalidraw_markdown(
+    layout: &ExcalidrawMarkdown,
+    read: &Drawing,
+    drawing: &Drawing,
+    now: i64,
+) -> Option<Vec<u8>> {
+    if layout.encoding == Encoding::Legacy {
+        return None;
+    }
+    let content = &layout.bytes[layout.scene_from..layout.scene_to];
+    let json = block_json(layout)?;
+    let kept = scene_with(&json, read, drawing, Some(now))?;
+    let block = if kept.json == json {
+        content.to_vec()
+    } else if layout.encoding == Encoding::Json {
+        [&kept.json, &content[json.len()..]].concat()
+    } else {
+        compressed_block(&kept.json, &layout.eol)
+    };
+    Some(with_block(layout, block, &kept.texts))
+}
+
+/// The file of the plugin's oldest form `layout` describes with its scene in a code block, as the
+/// plugin's later versions write it: the text around it and the scene's JSON are as they were.
+pub(crate) fn with_code_block(layout: &ExcalidrawMarkdown) -> Option<Vec<u8>> {
+    let json = block_json(layout)?;
+    let (head, rest) = layout.bytes.split_at(layout.scene_from);
+    let rest = &rest[json.len()..];
+    let eol = &layout.eol[..];
+    let block = compressed_block(&json, eol);
+    let after = if eol_at(rest, 0) > 0 || rest.is_empty() {
+        &b""[..]
+    } else {
+        eol
+    };
+    Some(
+        [
+            head,
+            b"```compressed-json",
+            eol,
+            &block,
+            b"```",
+            after,
+            rest,
+        ]
+        .concat(),
+    )
+}
+
+/// What the plugin writes around the scene of a new drawing.
+const NEW_FILE: [&str; 2] = [
+    "---\n\nexcalidraw-plugin: parsed\ntags: [excalidraw]\n\n---\n\
+     ==⚠  Switch to EXCALIDRAW VIEW in the MORE OPTIONS menu of this document. ⚠== You can \
+     decompress Drawing data with the command palette: 'Decompress current Excalidraw file'. For \
+     more info check in plugin settings under 'Saving'\n\n\n# Excalidraw Data\n\n\
+     ## Text Elements\n%%\n## Drawing\n```compressed-json\n",
+    "```\n%%",
+];
+
+/// A new file of the plugin with `drawing`. (Its texts get no entries: the plugin adds the entry
+/// of a text that has none.)
+pub fn new_excalidraw_markdown(drawing: &Drawing) -> Vec<u8> {
+    let mut scene = scene_object(drawing);
+    let mut elements: Vec<Object> = scene
+        .value("elements")
+        .items()
+        .iter()
+        .map(Value::to_object)
+        .collect();
+    for e in &mut elements {
+        if e.value("type").as_str() == Some("text") && !e.value("rawText").is_string() {
+            let shown = shown_text(e);
+            e.insert("rawText", shown);
+        }
+    }
+    fit_text_ids(&mut elements, |_| true);
+    scene.insert(
+        "elements",
+        Value::Array(elements.into_iter().map(Value::Object).collect()),
+    );
+    let json = stringify_json(&Value::Object(scene), b"\t");
+    [
+        NEW_FILE[0].as_bytes(),
+        &compressed_block(&json, b"\n"),
+        NEW_FILE[1].as_bytes(),
+    ]
+    .concat()
 }
 
 /// JSON.stringify(value, null, indent)'s layout: one member or item a line, `"key": value`,

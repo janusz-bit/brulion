@@ -11,6 +11,7 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::backend::{AppBackend, WatcherTransition};
+use crate::notebook_windows::{NotebookWindows, let_note_windows_save, may_leave_notebook};
 use crate::reminders::ReminderRuntime;
 use crate::rpc::{RpcError, SHELL_EVENT, ShellEvent};
 use crate::{shell, watch};
@@ -20,9 +21,13 @@ use crate::{shell, watch};
 /// Runs off the async executor via `spawn_blocking`, applies native host side-effects (updating
 /// the asset-protocol scope and recursive vault watcher on `vault.open`/`vault.create`/`vault.close`),
 /// and emits every drained [`crate::rpc::ShellEvent`] on [`SHELL_EVENT`] (`"brulion:event"`).
+///
+/// A call about a notebook that is not the open one (any more) is refused with `other_vault`, and
+/// before the open one is left its notes' windows save ([`crate::notebook_windows`]).
 #[tauri::command]
 pub async fn rpc<R: Runtime>(
     app: AppHandle<R>,
+    window: tauri::WebviewWindow<R>,
     method: String,
     params: Option<serde_json::Value>,
 ) -> Result<serde_json::Value, RpcError> {
@@ -32,6 +37,7 @@ pub async fn rpc<R: Runtime>(
         .map_err(RpcError::internal)?;
     let gate_wait = gate_started.elapsed();
     let is_bootstrap = method == "app.bootstrap";
+    let call = app.state::<NotebookWindows>().call_from(window.label());
 
     let app_for_work = app.clone();
     let params = params.unwrap_or(serde_json::Value::Null);
@@ -43,10 +49,22 @@ pub async fn rpc<R: Runtime>(
             let state = app_for_work
                 .try_state::<Mutex<AppBackend>>()
                 .ok_or_else(|| RpcError::internal("Backend state is not initialized"))?;
+            {
+                let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+                app_for_work.state::<NotebookWindows>().check(
+                    &call,
+                    &method,
+                    backend.active_vault_path(),
+                )?;
+            }
             crate::backend::spell_suggest_without_holding(&state, params)
         })
         .await
         .map_err(|e| RpcError::internal(format!("RPC worker task failed: {e}")))?;
+    }
+
+    if may_leave_notebook(&method) {
+        let_note_windows_save(&app).await;
     }
 
     // Release any OS directory watch before permanently deleting a notebook folder (especially
@@ -74,16 +92,19 @@ pub async fn rpc<R: Runtime>(
 
     let method_for_reminders = method.clone();
     let params_for_automation = params.clone();
-    let outcome = tauri::async_runtime::spawn_blocking(move || {
+    let (outcome, opened) = tauri::async_runtime::spawn_blocking(move || {
         let Some(state) = app_for_work.try_state::<Mutex<AppBackend>>() else {
-            return crate::backend::DispatchOutcome {
+            let outcome = crate::backend::DispatchOutcome {
                 result: Err(RpcError::internal("Backend state is not initialized")),
                 events: Vec::new(),
                 watcher: WatcherTransition::default(),
             };
+            return (outcome, None);
         };
         let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
-        backend.dispatch_with_effects(&method, params)
+        app_for_work
+            .state::<NotebookWindows>()
+            .dispatch(&mut backend, &call, &method, params)
     })
     .await
     .map_err(|e| RpcError::internal(format!("RPC worker task failed: {e}")))?;
@@ -100,6 +121,9 @@ pub async fn rpc<R: Runtime>(
     }
     apply_host_effects(&app, watcher).await;
 
+    if let Some(opened) = opened {
+        app.state::<NotebookWindows>().tell(opened);
+    }
     let mut vault_changed = false;
     for ev in outcome.events {
         if matches!(ev, ShellEvent::VaultChanged { .. }) {

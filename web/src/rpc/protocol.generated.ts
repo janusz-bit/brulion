@@ -1206,23 +1206,54 @@ export interface DrawingReadParams {
   path: string;
 }
 
+/**
+ * The whole scene: a paper or a backdrop left out is taken off the drawing. What a scene does not
+ * carry (pictures, frames, bindings) stays as it is in the file the scene was made from; an
+ * Excalidraw file saved as one keeps every byte that did not change, also around its scene.
+ */
 export interface DrawingSaveParams {
   backdropOpacity?: number;
   backdropPage?: number;
   backdropPath?: string;
   darkBacking?: boolean;
   elements: DrawingElementDtoInput[];
+  /**
+   * `hash` of the `drawing.read` or `drawing.save` the scene was made from. When the file holds
+   * something else by now, nothing is written and the call fails with code `conflict`. With
+   * `only_new`, and for a file deleted since, it says what the new file takes over from (code
+   * `drawing_base_unknown` when the app no longer has that version). Left out, a drawing of this
+   * name is replaced whatever it holds, and a new one has only what the scene says.
+   */
+  expectedHash?: string;
   height: number;
   insertIntoPageId?: string;
+  /** Without a `path`: the file's name in `assets/`; an `.svg` when it has none of these endings. */
   name?: string;
+  /**
+   * Makes a drawing and never replaces one: when the name is taken, nothing is written and the
+   * call fails with code `exists`.
+   */
+  onlyNew?: boolean;
   paperPattern?: string;
   paperSpacing?: number;
+  /**
+   * The ending is the format: `.svg` (inside `assets/`), `.excalidraw`, or `.excalidraw.md`, a
+   * note of the Obsidian Excalidraw plugin (both in any folder that is not hidden).
+   */
   path?: string;
   width: number;
 }
 
 export interface DrawingSaveResult {
   elementCount: number;
+  /** The file as written, for the next [`DrawingSaveParams::expected_hash`]. */
+  hash: string;
+  /** The drawing is saved, but could not be put into `insert_into_page_id`: why. */
+  insertError?: string;
+  /**
+   * Where the drawing is. A folder that is there in other letter case than asked for is taken
+   * as it is spelled.
+   */
   path: string;
   sizeBytes: number;
 }
@@ -1233,6 +1264,8 @@ export interface DrawingSceneDto {
   backdropPath?: string;
   darkBacking: boolean;
   elements: DrawingElementDto[];
+  /** The file as read, for [`DrawingSaveParams::expected_hash`]. */
+  hash: string;
   height: number;
   paperPattern?: string;
   paperSpacing?: number;
@@ -1326,6 +1359,7 @@ export type EditorCommand =
   | {
       type: 'appendBlock';
       indent?: number;
+      insteadOf?: ReplacedBlock;
       isTask?: boolean;
       /**
        * Markdown pasted into the new block, in the same command (one undo step): the add-a-block
@@ -1341,6 +1375,10 @@ export type EditorCommand =
        * otherwise by now — changed by another program, a sync, another window — is not
        * written over: it stays as it is, `text` goes into a new block right below it, and the
        * result names that block (`draftKeptAs`).
+       *
+       * An editor that still shows the text it saved last, with a marker the note has taken for
+       * the block's own (`- [ ] kup` reads "kup"), gives that text: `text` then replaces it with
+       * its markers, also where the last save went into a block beside this one.
        */
       baseText?: string;
       blockId: string;
@@ -1366,6 +1404,7 @@ export type EditorCommand =
       type: 'insertBlockAfter';
       afterBlockId: string;
       indent?: number;
+      insteadOf?: ReplacedBlock;
       isTask?: boolean;
       /** As `appendBlock`'s `paste`. */
       paste?: BlockPaste;
@@ -1729,6 +1768,12 @@ export interface ExtensionApprovalReviewParams {
 export interface ExtensionApprovalReviewResult {
   added: number;
   approved: boolean;
+  /**
+   * An earlier version was approved, but its code had no room in the store: `before` is false
+   * and all of the code is in `diff_lines`.
+   */
+  approvedCodeGone?: boolean;
+  /** There is an earlier version to compare with: the approved one, or the built-in it replaces. */
   before: boolean;
   builtin: string;
   diffLines: ExtensionDiffLineDto[];
@@ -2719,6 +2764,11 @@ export interface HabitsLogParams {
 }
 
 export interface HabitsSummaryResult {
+  /**
+   * Why `.brulion/habits.json` could not be read, in the user's words; `habits` is empty then
+   * and every change is refused.
+   */
+  fileProblem?: string;
   habits: HabitEntry[];
   today: string;
 }
@@ -3041,6 +3091,12 @@ export interface LockStatus {
   encryptedNotesOpen: boolean;
   encryptedVault: boolean;
   failedAttempts: number;
+  /**
+   * Why the notebook is open without a PIN although it may have one, in the user's words: this
+   * device's `applock.json` is there and cannot be read. Gone with a new PIN, or once the file
+   * can be read; until then only `lock.configure` with a new PIN writes over it.
+   */
+  fileProblem?: string;
   hint?: string;
   idleTimeoutMinutes: number;
   keyringCount: number;
@@ -3097,6 +3153,11 @@ export interface MacrosExpandResult {
 }
 
 export interface MacrosListResult {
+  /**
+   * Why `.brulion/macros.json` could not be read, in the user's words; `macros` holds the
+   * built-in ones only then and every change is refused.
+   */
+  fileProblem?: string;
   macros: UserMacroEntry[];
 }
 
@@ -3331,6 +3392,11 @@ export interface PageDetail {
    */
   unwritten?: boolean;
   updatedAt: string;
+  /**
+   * The notebook the note was read from: another one may have a note with the same `id`
+   * (`PageWriteParams::vault_path`).
+   */
+  vaultPath?: string;
 }
 
 export interface PageExtractParams {
@@ -3550,6 +3616,12 @@ export interface PageWriteParams {
   content: string;
   pageId: string;
   title?: string;
+  /**
+   * The notebook the note was read from (`PageDetail::vault_path`). When another one is open,
+   * nothing is written and the call fails with code `other_vault`: a window may still hold a
+   * text of the notebook that was open before, whose notes have the same names.
+   */
+  vaultPath?: string;
 }
 
 export type PagesBulkActionKind = 'addTag' | 'favorite' | 'unfavorite' | 'delete';
@@ -3803,6 +3875,21 @@ export interface ReplaceUndoResult {
   /** Could not be written; the same token tries these again. */
   failed: ReplacePageRef[];
   restoredPages: number;
+}
+
+/**
+ * The block a new one is made instead of (`appendBlock`, `insertBlockAfter`): an "add a block" row
+ * that was saved while it stayed open, and then moved in or out or made a task. It goes in the same
+ * command, so the note has the row's text throughout, and one undo step brings the old block back.
+ * Its children stay, one level up. A block that is gone already is no error.
+ */
+export interface ReplacedBlock {
+  blockId: string;
+  /**
+   * Its `text` as the window has it. A block that reads otherwise by now stays, beside the new
+   * one: another program has written into it.
+   */
+  reads: string;
 }
 
 export interface RichBaseBlock {
@@ -4118,6 +4205,10 @@ export type ShellEvent =
       type: 'encryption.locked';
       pageId?: string;
       timeOver?: boolean;
+    }
+  | {
+      type: 'lock.changed';
+      locked: boolean;
     }
   | {
       type: 'sync.status';

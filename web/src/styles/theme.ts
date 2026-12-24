@@ -5,6 +5,7 @@ const appliedKeys = new Set<string>();
 
 export const BORDERLESS_SHEET_STORAGE_KEY = 'brulion.borderlessSheet';
 export const STARTUP_THEME_STORAGE_KEY = 'brulion.startupTheme';
+export const UI_ZOOM_STORAGE_KEY = 'brulion.fontScale';
 
 export interface StartupThemeHint {
   dark: boolean;
@@ -109,6 +110,31 @@ export function applyBorderlessSheetPreference(enabled: boolean): void {
   document.documentElement.dataset.borderlessSheet = enabled ? 'true' : 'false';
 }
 
+const UI_ZOOM_RANGE = { min: 0.8, max: 1.4 };
+
+/** `zoom` in the range that the next start takes as well (`readUiZoom`). */
+export function clampUiZoom(zoom: number): number {
+  return Math.min(UI_ZOOM_RANGE.max, Math.max(UI_ZOOM_RANGE.min, zoom));
+}
+
+/** The stored "UI & editor zoom"; 1 when none, or none that can be used, is stored. */
+export function readUiZoom(): number {
+  try {
+    const zoom = Number.parseFloat(window.localStorage.getItem(UI_ZOOM_STORAGE_KEY) ?? '');
+    return zoom === clampUiZoom(zoom) ? zoom : 1;
+  } catch {
+    return 1;
+  }
+}
+
+/**
+ * Applies the user's zoom. `--brulion-font-scale` is not the place for it: that is the system's
+ * font size, which AndroidInsetsObserver.kt writes at its own times.
+ */
+export function applyUiZoom(zoom: number): void {
+  document.documentElement.style.setProperty('--brulion-ui-zoom', String(zoom));
+}
+
 /**
  * Applies `--brulion-*` custom properties emitted by Rust (`brulion-app-ui::palette::css_variables()`)
  * onto `document.documentElement`, keeping light/dark mode, surface, density, scale, fonts,
@@ -173,7 +199,9 @@ export function applyThemeCssVars(
     const clamped = Math.min(125, Math.max(85, Math.round(options.interfaceScale)));
     root.dataset.interfaceScale = String(clamped);
     root.style.fontSize =
-      clamped === 100 ? '' : `calc(${clamped}% * var(--brulion-font-scale, 1))`;
+      clamped === 100
+        ? ''
+        : `calc(${clamped}% * var(--brulion-font-scale, 1) * var(--brulion-ui-zoom, 1))`;
   }
   const readStoredFont = (storageKey: string): string => {
     try {

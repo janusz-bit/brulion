@@ -27,11 +27,13 @@ function isEditable(el: Element): boolean {
 
 /**
  * Whether `target` may take the keyboard now. No while the app is locked or the window hidden,
- * while a window over the page is open that `target` is not in, and while the focus is in an
- * iframe or in an editable field of another view (`[data-focus-scope]`).
+ * while the view it is in is `inert`, while a window over the page is open that `target` is not
+ * in, and while the focus is in an iframe or in an editable field of another view
+ * (`[data-focus-scope]`).
  */
 export function mayTakeFocus(target: Element): boolean {
   if (useAppStore.getState().lockStatus.locked || document.visibilityState === 'hidden') return false;
+  if (target.closest('[inert]')) return false;
   // (A dialog that does not say it is modal is a popover: the page under it stays usable.)
   const windows = Array.from(document.querySelectorAll('[aria-modal="true"], dialog[open]'));
   if (!windows.some((el) => el.contains(target)) && (windows.length > 0 || hasBlockingOverlay())) {

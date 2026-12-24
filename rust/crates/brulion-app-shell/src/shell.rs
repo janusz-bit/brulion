@@ -55,10 +55,10 @@ use crate::docs_vault::{
 };
 use crate::editor::PageEditorSession;
 use crate::editor_extras::{
-    VimSession, add_page_comment, delete_page_comment, follow_comment_rename,
+    DrawingBases, VimSession, add_page_comment, delete_page_comment, follow_comment_rename,
     import_excalidraw_drawing, list_drawings, list_page_comments, list_theme_pages,
-    load_theme_page_layer, parse_date_phrase, read_drawing_scene, resolve_page_comment,
-    save_drawing_scene,
+    load_theme_page_layer, opens_as_drawing, parse_date_phrase, read_drawing_scene,
+    resolve_page_comment, save_drawing_scene,
 };
 use crate::ext_overlay::{ExtensionRuntimeState, one_line_label};
 use crate::ext_registry::{
@@ -66,7 +66,7 @@ use crate::ext_registry::{
     filter_layout_for_extensions, is_extension_enabled_for_vault, required_extension_for_command,
     required_extension_for_rpc, set_extension_enabled_state,
 };
-use crate::extensions_m9b::record_device_approval;
+use crate::extensions_m9b::{SavedSource, approvals_can_be_written, record_device_approval};
 use crate::external_changes::{self, ExternalChange, ExternalChangesApplied, FullReloadReason};
 use crate::gym::{
     build_gym_summary, log_gym_set, log_gym_weight, start_gym_plan, toggle_gym_exercise,
@@ -167,12 +167,13 @@ use crate::security::{
     strip_encrypted_extension,
 };
 use crate::settings_parity_m7::{
-    get_extension_source, get_ui_layout, get_vault_config, list_customized_builtins,
-    media_model_action, media_models_status, normalize_background_lock_minutes,
-    normalize_editor_font_size, normalize_editor_line_spacing, normalize_editor_width,
-    normalize_encryption_key_timeout_minutes, normalize_interface_scale, normalize_ocr_formats,
-    reset_ui_layout, restore_builtin_extension, restore_vault_prefs_on_mount, sanitize_font_name,
-    save_extension_source, set_ui_layout, set_vault_config,
+    builtin_override_rel_path, get_extension_source, get_ui_layout, get_vault_config,
+    list_customized_builtins, media_model_action, media_models_status,
+    normalize_background_lock_minutes, normalize_editor_font_size, normalize_editor_line_spacing,
+    normalize_editor_width, normalize_encryption_key_timeout_minutes, normalize_interface_scale,
+    normalize_ocr_formats, reset_ui_layout, restore_builtin_extension,
+    restore_vault_prefs_on_mount, sanitize_font_name, save_extension_source, set_ui_layout,
+    set_vault_config,
 };
 use crate::store_file::with_newest;
 use crate::study::{
@@ -417,6 +418,8 @@ pub struct AppShell {
     replace_undo: Option<ReplaceUndo>,
     /// How many bytes of notes `replace_undo` may hold ([`MAX_REPLACE_UNDO_BYTES`]).
     replace_undo_limit: usize,
+    /// Of every notebook opened: a board keeps its work over a switch.
+    drawing_bases: DrawingBases,
     tabs: Vec<TabItem>,
     active_tab_id: String,
     recent_command_ids: Vec<String>,
@@ -751,6 +754,7 @@ impl AppShell {
             unwritten: UnwrittenNotes::default(),
             replace_undo: None,
             replace_undo_limit: MAX_REPLACE_UNDO_BYTES,
+            drawing_bases: DrawingBases::default(),
             tabs: vec![default_tab],
             active_tab_id,
             recent_command_ids: Vec::new(),
@@ -2005,15 +2009,7 @@ impl AppShell {
             let is_drawing = (path_lower.ends_with(".svg")
                 || path_lower.ends_with(".excalidraw")
                 || path_lower.ends_with(".excalidraw.md"))
-                && match read_drawing_scene(
-                    &mut open.vault,
-                    &DrawingReadParams { path: path.clone() },
-                ) {
-                    Ok(_) => true,
-                    // The board says why it cannot show the file; the viewer would show a broken
-                    // picture.
-                    Err(err) => matches!(err.code.as_str(), "drawing_damaged" | "io_error"),
-                };
+                && opens_as_drawing(&mut open.vault, &path);
             let view = if path_lower.ends_with(".pdf") {
                 "pdf"
             } else if is_drawing {
@@ -2283,9 +2279,14 @@ impl AppShell {
 
     /// Dispatch a JSON-RPC request given a pre-parsed `serde_json::Value` payload.
     pub fn handle_rpc(&mut self, method: &str, params: JsonValue) -> Result<JsonValue, RpcError> {
+        let was_locked = self.security.is_locked();
         let result = self
             .dispatch_rpc(method, params)
             .map_err(|err| self.without_locked_text(err));
+        let locked = self.security.is_locked();
+        if locked != was_locked {
+            self.emit(ShellEvent::LockChanged { locked });
+        }
         self.follow_changed_agent_threads();
         // The request wrote a file in conflict, or a conflict copy: the list shown is another.
         if self.fs_tracker.take_watched_changed() {
@@ -2759,6 +2760,12 @@ impl AppShell {
                     parse_params::<rpc_method::ExtensionsSaveSource>(method, params)?;
                 let fs = Arc::clone(&self.fs);
                 let lang = self.settings.language;
+                // Saved here is approved here: not saved when that cannot be written down.
+                if let Some(open) = &self.open
+                    && builtin_override_rel_path(p.id.trim()).is_some()
+                {
+                    approvals_can_be_written(fs.as_ref(), open.vault.root_path(), lang)?;
+                }
                 let res = {
                     let vault = self.open.as_mut().map(|o| &mut o.vault);
                     save_extension_source(fs.as_ref(), vault, &p, lang)?
@@ -2769,15 +2776,20 @@ impl AppShell {
                 {
                     let now_ms = self.clock.now_utc_ms();
                     let index = self.open.as_ref().map(|o| &o.index);
-                    record_device_approval(
-                        fs.as_ref(),
-                        &root,
-                        rel,
-                        &res.id,
-                        &res.source,
-                        index,
-                        now_ms,
-                    )?;
+                    with_newest(|| {
+                        record_device_approval(
+                            fs.as_ref(),
+                            &root,
+                            SavedSource {
+                                rel_path: rel,
+                                id: &res.id,
+                                source: &res.source,
+                            },
+                            index,
+                            now_ms,
+                            lang,
+                        )
+                    })?;
                 }
                 if let Some(open) = self.open.as_mut() {
                     open.sync_events();
@@ -2823,13 +2835,15 @@ impl AppShell {
                 let now_ms = self.clock.now_utc_ms();
                 reply::<rpc_method::MacrosSave>(
                     method,
-                    crate::extensions_m9b::macros_save(
-                        self.fs.as_ref(),
-                        &root,
-                        &p,
-                        self.settings.language,
-                        now_ms,
-                    )?,
+                    with_newest(|| {
+                        crate::extensions_m9b::macros_save(
+                            self.fs.as_ref(),
+                            &root,
+                            &p,
+                            self.settings.language,
+                            now_ms,
+                        )
+                    })?,
                 )
             }
             "macros.delete" => {
@@ -2842,12 +2856,14 @@ impl AppShell {
                     .ok_or_else(RpcError::vault_not_open)?;
                 reply::<rpc_method::MacrosDelete>(
                     method,
-                    crate::extensions_m9b::macros_delete(
-                        self.fs.as_ref(),
-                        &root,
-                        &p,
-                        self.settings.language,
-                    )?,
+                    with_newest(|| {
+                        crate::extensions_m9b::macros_delete(
+                            self.fs.as_ref(),
+                            &root,
+                            &p,
+                            self.settings.language,
+                        )
+                    })?,
                 )
             }
             "macros.expand" => {
@@ -3113,6 +3129,7 @@ impl AppShell {
                         content: next,
                         title: None,
                         base_content: Some(current),
+                        vault_path: None,
                     })?;
                 }
                 reply::<rpc_method::FlashcardsSaveOcclusion>(
@@ -3706,15 +3723,21 @@ impl AppShell {
             "drawing.read" => {
                 let p: DrawingReadParams = parse_params::<rpc_method::DrawingRead>(method, params)?;
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                reply::<rpc_method::DrawingRead>(method, read_drawing_scene(&mut open.vault, &p)?)
+                let scene = read_drawing_scene(&mut open.vault, &mut self.drawing_bases, &p)?;
+                reply::<rpc_method::DrawingRead>(method, scene)
             }
             "drawing.save" => {
                 let p: DrawingSaveParams = parse_params::<rpc_method::DrawingSave>(method, params)?;
                 let now_ms = self.clock.now_utc_ms();
                 let (result, inserted_page, vault_path) = {
                     let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                    let (res, inserted) =
-                        save_drawing_scene(&mut open.vault, &mut open.index, &p, now_ms)?;
+                    let (res, inserted) = save_drawing_scene(
+                        &mut open.vault,
+                        &mut open.index,
+                        &mut self.drawing_bases,
+                        &p,
+                        now_ms,
+                    )?;
                     (res, inserted, open.vault.root_path().to_string())
                 };
                 if let Some(page_id) = inserted_page
@@ -4371,6 +4394,7 @@ impl AppShell {
                     content: edit.content,
                     title: None,
                     base_content: Some(current_content.clone()),
+                    vault_path: None,
                 })?;
                 let rich_blocks = self.page_rich_blocks(&p.page_id)?;
                 reply::<rpc_method::TableMutate>(
@@ -4512,6 +4536,7 @@ impl AppShell {
                                         content: next,
                                         title: None,
                                         base_content: None,
+                                        vault_path: None,
                                     })?;
                                     affected += 1;
                                 }
@@ -5362,6 +5387,7 @@ impl AppShell {
             content: appended.content,
             title: None,
             base_content: Some(current.clone()),
+            vault_path: None,
         })?;
         Ok(PageAppendResult {
             undo: PageAppendUndo {
@@ -5405,6 +5431,7 @@ impl AppShell {
             content: restored,
             title: None,
             base_content: Some(current),
+            vault_path: None,
         })?;
         Ok(PageUnappendResult {
             page_id: page.id.clone(),
@@ -5417,6 +5444,12 @@ impl AppShell {
         let mut norm = normalize_page_id(&params.page_id)?;
         let ctx = self.view_context();
 
+        if let Some(wanted) = params.vault_path.as_deref() {
+            let open = self.open.as_ref().ok_or_else(RpcError::vault_not_open)?;
+            if !same_root_path(open.vault.root_path(), wanted) {
+                return Err(RpcError::other_vault());
+            }
+        }
         if let Some(base) = params.base_content.as_deref() {
             let (current, _) = self.page_text_for_write(&norm)?;
             if !crate::page_append::same_note_text(base, &current) {
@@ -6499,16 +6532,24 @@ impl AppShell {
             }
             let dialect = dialect_config(self.require_vault()?.vault.config());
             let current_mode: NoteMode = resolve_note_mode(&existing, false, &dialect).mode.into();
+            let before;
             let outcome = {
                 let session = self
                     .sessions
                     .entry(norm.clone())
                     .or_insert_with(|| PageEditorSession::from_source(&existing));
                 session.sync_from_source(&existing);
+                before = session.clone();
                 session.apply_command(&params.command, current_mode, today)?
             };
             if outcome.source_changed {
-                let _ = self.encrypt_and_write_unlocked_note(&norm, &outcome.source)?;
+                if let Err(err) = self.encrypt_and_write_unlocked_note(&norm, &outcome.source) {
+                    // (As below. A note that got locked meanwhile has no session any more.)
+                    if let Some(session) = self.sessions.get_mut(&norm) {
+                        *session = before;
+                    }
+                    return Err(err);
+                }
                 let vault_path = self.require_vault()?.vault.root_path().to_string();
                 self.emit(ShellEvent::VaultChanged {
                     vault_path,
@@ -6563,6 +6604,8 @@ impl AppShell {
             .or_insert_with(|| PageEditorSession::from_source(&existing));
         session.sync_from_source(&existing);
 
+        // A change that cannot be written is none: the blocks keep their ids, and the undo its steps.
+        let before = session.clone();
         let outcome = session.apply_command(&params.command, current_mode, today)?;
         if outcome.source_changed {
             open.vault.set_history_reason("edit");
@@ -6571,6 +6614,7 @@ impl AppShell {
                 .write_text(&norm, &outcome.source, ChangeSource::User);
             open.vault.set_history_reason("");
             if !wrote {
+                *session = before;
                 return Err(RpcError::io(open.vault.error_string().to_string()));
             }
             open.sync_events();
@@ -6830,23 +6874,12 @@ impl AppShell {
                 message: None,
                 navigate: None,
             }),
-            "open-docs" => {
-                let res = self.open_docs_vault(true, None)?;
-                let target = res
-                    .welcome_page_id
-                    .map(NavigateTarget::page)
-                    .or_else(|| Some(NavigateTarget::destination(DestinationKind::Journal)));
-                if let Some(ref nav) = target {
-                    self.emit(ShellEvent::Navigate {
-                        target: nav.clone(),
-                    });
-                }
-                Ok(CommandRunResult {
-                    ok: true,
-                    message: None,
-                    navigate: target,
-                })
-            }
+            // The documentation is another notebook, and no command leaves the open one: a host
+            // with windows has them save what is typed in it before a `vault` method does.
+            "open-docs" => Err(RpcError::new(
+                "refused",
+                "The documentation is a notebook of its own: open it with vault.openDocs",
+            )),
             _ => Err(RpcError::not_found(format!("Unknown command: {id}"))),
         }
     }
@@ -8352,14 +8385,16 @@ impl AppShell {
             title = one_line_label(&name, &id);
             params.id = id;
         }
-        let approved = crate::extensions_m9b::extensions_approve_version(
-            self.fs.as_ref(),
-            &root,
-            self.open.as_ref().map(|o| &o.index),
-            &params,
-            lang,
-            now_ms,
-        )?;
+        let approved = with_newest(|| {
+            crate::extensions_m9b::extensions_approve_version(
+                self.fs.as_ref(),
+                &root,
+                self.open.as_ref().map(|o| &o.index),
+                &params,
+                lang,
+                now_ms,
+            )
+        })?;
         if approved.outcome != "ok" || params.enable != Some(true) {
             let rev = self.ext_runtime.bump_revision();
             self.emit(ShellEvent::ExtensionsChanged { revision: rev });
@@ -9241,7 +9276,8 @@ impl AppShell {
             .open
             .as_ref()
             .is_some_and(|o| detect_encrypted_vault(self.fs.as_ref(), &o.vault, &o.index));
-        self.security.lock_status(self.moment(), encrypted_vault)
+        self.security
+            .lock_status(self.moment(), encrypted_vault, self.settings.language)
     }
 
     fn lock_now(&mut self) -> LockLockResult {
@@ -10870,7 +10906,7 @@ fn clean_root_path(path: &str) -> Result<String, RpcError> {
     Ok(clean)
 }
 
-fn same_root_path(a: &str, b: &str) -> bool {
+pub(crate) fn same_root_path(a: &str, b: &str) -> bool {
     let a = a.trim().trim_end_matches('/');
     let b = b.trim().trim_end_matches('/');
     if cfg!(windows) {

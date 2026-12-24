@@ -52,6 +52,6 @@ Sam wybierasz, kiedy Brulion się blokuje: przy uruchomieniu, po wyjściu z nieg
 - przypomnienia pokazują tylko „Przypomnienie” i godzinę (**Ukrywaj treść notatki w powiadomieniach**);
 - na Androidzie widżety na ekranie głównym pokazują „Brulion jest zablokowany” (szybkie dodawanie nadal działa), a ekran Brulionu nie pojawia się w podglądzie ostatnich aplikacji; **Ukrywaj ekran Brulionu** → **Zawsze** blokuje też zrzuty i nagrywanie ekranu.
 
-Po pięciu błędnych PIN-ach Brulion każe poczekać — 30 sekund, potem dłużej, aż do 15 minut. Zapomniany PIN da się usunąć tylko, czyszcząc ustawienia Brulionu na tym urządzeniu; notatki pozostaną nietknięte. W przeglądarce dostępny jest tylko PIN.
+Po pięciu błędnych PIN-ach Brulion każe poczekać — 30 sekund, potem dłużej, aż do 15 minut. Zapomniany PIN da się usunąć tylko, czyszcząc ustawienia Brulionu na tym urządzeniu; notatki pozostaną nietknięte. Jeśli plik blokady na urządzeniu jest uszkodzony, Brulion otwiera się bez PIN-u i prosi o ustawienie go ponownie. W przeglądarce dostępny jest tylko PIN.
 
 Zobacz też: [[Synchronizacja|Synchronizacja]], [[Kopie zapasowe|Kopie zapasowe]], [[Format plików|Format plików]].

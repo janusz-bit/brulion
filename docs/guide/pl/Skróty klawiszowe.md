@@ -46,7 +46,7 @@ Kilka stron może być otwartych naraz, każda w swojej karcie. Każda karta ma 
 * **Nowa karta**: Ctrl+T albo „+” na pasku kart. Stronę z paska bocznego, listy wszystkich stron, wyników wyszukiwania czy odnośników otworzysz w nowej karcie **środkowym przyciskiem myszy** albo **Ctrl+kliknięciem**. Link w notatce — środkowym przyciskiem albo z menu linku (prawy przycisk): „Otwórz w nowej karcie” (w edytorze Ctrl+kliknięcie zaznacza bloki).
 * **Pasek kart** pojawia się, gdy kart jest co najmniej dwie. Karty można przeciągać, środkowy przycisk albo × zamyka kartę, prawy przycisk otwiera jej menu.
 * **Podział widoku** (w szerokim oknie): *Więcej* → *Otwórz w* → „Podziel” (albo paleta poleceń) pokazuje drugą stronę obok — kliknij w połowę okna, w której chcesz pracować. „Zamknij podział” wraca do jednego widoku.
-* **Osobne okno** (komputer): „Otwórz w nowym oknie” z menu linku, menu strony w drzewku albo *Więcej* → *Otwórz w* → „Okno”. Zmiany w jednym oknie od razu widać w drugim. „Przenieś do okna głównego” robi z okna z powrotem kartę.
+* **Osobne okno** (komputer): „Otwórz w nowym oknie” z menu linku, menu strony w drzewku albo *Więcej* → *Otwórz w* → „Okno”. Zmiany w jednym oknie od razu widać w drugim. „Przenieś do okna głównego” robi z okna z powrotem kartę. Gdy otworzysz inny notatnik, okno zapisze wpisany tekst i zamknie się razem ze swoim; jeśli tekstu nie udało się zapisać, okno zostaje, podaje nazwę swojego notatnika i zapisuje tekst, gdy znów go otworzysz.
 * **Na telefonie** nie ma paska kart: gdy kart jest kilka, na górnym pasku pojawia się kwadracik z ich liczbą — dotknij go, żeby przełączyć kartę albo zamknąć pozostałe.
 
 ## Własne skróty

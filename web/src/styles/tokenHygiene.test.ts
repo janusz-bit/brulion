@@ -100,6 +100,17 @@ describe('CSS design token hygiene (Nocny 2 & Papier 2)', () => {
     expect(appCss).toContain('var(--brulion-accent)');
   });
 
+  it("leaves the system's font scale to the Android plugin and writes the user's zoom in one place", () => {
+    const writers = (name: string) =>
+      walkSourceFiles(SRC_ROOT).flatMap((filePath) => {
+        const writes = readFileSync(filePath, 'utf8').matchAll(new RegExp(`setProperty\\(\\s*'${name}'`, 'g'));
+        return [...writes].map(() => toPosixRelative(filePath));
+      });
+    // (AndroidInsetsObserverTest.kt holds the plugin to its variable.)
+    expect(writers('--brulion-font-scale')).toEqual([]);
+    expect(writers('--brulion-ui-zoom')).toEqual(['styles/theme.ts']);
+  });
+
   it('keeps dark (Nocny 2) and light (Papier 2) color token coverage 100% symmetric across tokens.css and mock CSS vars', () => {
     const tokensCss = readFileSync(TOKENS_CSS_PATH, 'utf8');
     const lightIdx = tokensCss.indexOf(":root[data-theme='light']");

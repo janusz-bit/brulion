@@ -122,6 +122,11 @@
   grid-template-columns: var(--m9b-list-w) minmax(0, 1fr);
   border-top: 1px solid var(--brulion-border-subtle);
 }
+.m9b-macros__problem {
+  flex-wrap: wrap;
+  padding: var(--brulion-space-3) var(--brulion-space-4);
+}
+.m9b-macros__problem > span { flex: 1 1 16rem; }
 .m9b-macros__side {
   display: flex;
   flex-direction: column;

@@ -18,7 +18,7 @@ use brulion_app_shell::{
     EncryptionNoteTransformResult, EncryptionStatusResult, EncryptionUnlockNoteParams,
     EncryptionUnlockNoteResult, LockConfigureParams, LockLockResult, LockStatus, LockUnlockParams,
     LockUnlockResult, PageDetail, PageOutlineResult, PlatformKind, SearchQueryResult, ShellConfig,
-    TreeListResult, UiLanguage,
+    ShellEvent, TreeListResult, UiLanguage,
 };
 use brulion_host::testing::FixedClock;
 use brulion_vault::MemFs;
@@ -378,6 +378,94 @@ fn applock_clock_set_back_never_skips_the_wrong_pin_wait() {
         json!({ "currentPassphrase": "4829", "newPassphrase": "1111" }),
     );
     assert!(changed.pin_configured);
+}
+
+/// Every window shows the lock and opens with it, so each hears of a change whoever made it, and
+/// of nothing that left the lock as it was.
+#[test]
+fn a_change_of_the_app_lock_is_told_once() {
+    fn told(shell: &mut AppShell) -> Vec<bool> {
+        shell
+            .drain_events()
+            .into_iter()
+            .filter_map(|event| match event {
+                ShellEvent::LockChanged { locked } => Some(locked),
+                _ => None,
+            })
+            .collect()
+    }
+
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault");
+    fs.write_file("/vault/Zażółć.md", "- gęślą jaźń\n".as_bytes(), None);
+    let clock = make_clock();
+    let mut shell = lock_shell(&fs, &clock);
+    let _: LockStatus = rpc(
+        &mut shell,
+        "lock.configure",
+        json!({ "newPassphrase": "4829", "idleTimeoutMinutes": 5, "lockOnBackground": true }),
+    );
+    assert!(told(&mut shell).is_empty(), "a PIN set locks nothing");
+
+    let _: LockLockResult = rpc(&mut shell, "lock.lock", json!({}));
+    assert_eq!(told(&mut shell), [true]);
+    let _: LockLockResult = rpc(&mut shell, "lock.lock", json!({}));
+    let _: LockUnlockResult = rpc(&mut shell, "lock.unlock", json!({ "passphrase": "0000" }));
+    shell
+        .handle_rpc("page.read", json!({ "pageId": "Zażółć.md" }))
+        .expect_err("locked");
+    assert!(told(&mut shell).is_empty(), "still locked");
+    let _: LockUnlockResult = rpc(&mut shell, "lock.unlock", json!({ "passphrase": "4829" }));
+    assert_eq!(told(&mut shell), [false]);
+
+    // The time the app was not used, and the way back to its window.
+    clock.advance(6 * 60 * 1000);
+    let _: LockStatus = rpc(&mut shell, "lock.activity", json!({ "event": "tick" }));
+    assert_eq!(told(&mut shell), [true]);
+    let _: LockUnlockResult = rpc(&mut shell, "lock.unlock", json!({ "passphrase": "4829" }));
+    let _: LockStatus = rpc(
+        &mut shell,
+        "lock.activity",
+        json!({ "event": "background" }),
+    );
+    assert_eq!(told(&mut shell), [false]);
+    let _: LockStatus = rpc(
+        &mut shell,
+        "lock.activity",
+        json!({ "event": "foreground" }),
+    );
+    assert_eq!(told(&mut shell), [true]);
+
+    assert_eq!(
+        serde_json::to_value(ShellEvent::LockChanged { locked: true }).unwrap(),
+        json!({ "type": "lock.changed", "locked": true })
+    );
+}
+
+/// The notebook opened instead has a PIN of its own (or none), and the windows show what it says.
+#[test]
+fn opening_a_notebook_with_a_pin_tells_that_the_app_is_locked() {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault");
+    fs.mkdir_p("/zwykły");
+    let clock = make_clock();
+    let mut shell = lock_shell(&fs, &clock);
+    let _: LockStatus = rpc(
+        &mut shell,
+        "lock.configure",
+        json!({ "newPassphrase": "4829" }),
+    );
+    let _: Value = rpc(&mut shell, "vault.open", json!({ "path": "/zwykły" }));
+    let _ = shell.drain_events();
+
+    let _: Value = rpc(&mut shell, "vault.open", json!({ "path": "/vault" }));
+    let status: LockStatus = rpc(&mut shell, "lock.status", json!({}));
+    assert!(status.locked);
+    assert!(
+        shell
+            .drain_events()
+            .contains(&ShellEvent::LockChanged { locked: true })
+    );
 }
 
 #[test]

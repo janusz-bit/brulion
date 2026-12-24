@@ -358,8 +358,6 @@ pub struct GitHubCommitArgs {
 pub struct GitHubCloneArgs {
     pub config: SaveGitHubConfigArgs,
     pub target_dir: String,
-    #[serde(default)]
-    pub vault_name: Option<String>,
 }
 
 /// Result of `github_clone_as_vault`.
@@ -4186,9 +4184,10 @@ pub async fn github_commit_changes<R: Runtime>(
     Ok(result)
 }
 
-/// Clones a remote GitHub / GitLab / Forgejo repository into a new local folder, persists its
-/// sync configuration, pulls files via `brulion-github`, and opens the cloned folder as the
-/// active Brulion notebook (`GitHubOpenDialog`).
+/// Clones a remote GitHub / GitLab / Forgejo repository into a new local folder, pulls files via
+/// `brulion-github` and persists its sync configuration. The window that asked opens the folder as
+/// any notebook, with `vault.open`: what is typed in the open one is saved before
+/// (`GitHubOpenDialog`).
 #[tauri::command]
 pub async fn github_clone_as_vault<R: Runtime>(
     app: AppHandle<R>,
@@ -4253,7 +4252,6 @@ pub async fn github_clone_as_vault<R: Runtime>(
         });
     }
 
-    // Persist GitHub config and open the newly cloned notebook in AppBackend.
     {
         let state = app.state::<Mutex<IntegrationsState>>();
         let mut integrations = state.lock().unwrap_or_else(|e| e.into_inner());
@@ -4263,31 +4261,6 @@ pub async fn github_clone_as_vault<R: Runtime>(
             persisted.last_commit_sha = pull_res.head_sha.clone();
         }
         let _ = integrations.set_github_config(persisted);
-    }
-
-    let vault_open_path = vault_norm.clone();
-    let vault_name = args.vault_name;
-    let app_for_open = app.clone();
-    let open_outcome = tauri::async_runtime::spawn_blocking(move || {
-        let state = app_for_open.state::<Mutex<AppBackend>>();
-        let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
-        let params = serde_json::json!({
-            "path": vault_open_path,
-            "name": vault_name,
-        });
-        backend.dispatch_with_effects("vault.open", params)
-    })
-    .await
-    .map_err(|e| format!("Failed opening cloned notebook: {e}"))?;
-    if let Err(err) = open_outcome.result {
-        return Err(err.message);
-    }
-    crate::commands::apply_host_effects(&app, open_outcome.watcher).await;
-
-    for ev in open_outcome.events {
-        if let Err(e) = app.emit(SHELL_EVENT, ev) {
-            log::warn!("cannot emit {SHELL_EVENT}: {e}");
-        }
     }
 
     Ok(GitHubCloneResultDto {

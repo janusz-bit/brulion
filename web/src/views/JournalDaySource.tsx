@@ -3,8 +3,17 @@ import { flushSync } from 'react-dom';
 import { useI18n } from '@/i18n/useI18n';
 import { normalizeRpcError, rpcConflictOf } from '@/rpc';
 import { FLUSH_ACTIVE_EDIT_EVENT, type FlushActiveEditDetail } from '@/shell/draftFlush';
+import { openSourceSaves, type SourceSaves } from '@/shell/sourceSaves';
+import { tellSourceMerged, tellSourceNotSaved } from '@/shell/sourceToasts';
+import { useSayNotSaved } from '@/shell/typedField';
+import { useComposition } from '@/shell/useComposition';
 import { useAppStore } from '@/store/appStore';
-import { mergeSourceDraft } from './PageView';
+import {
+  holdOutsideChange,
+  mergeSourceDraft,
+  type HeldOutsideChange,
+  type SourceDraftMerge,
+} from './PageView';
 
 /** How long typing pauses before the day's text is written. */
 const DAY_SOURCE_AUTOSAVE_DEBOUNCE_MS = 450;
@@ -39,17 +48,29 @@ export function JournalDaySource({ pageId, heading, revision }: JournalDaySource
   const draftRef = useRef('');
   // The day's text as it was last read or written here: what `draft` is made from.
   const savedRef = useRef('');
+  // The notebook that text was read from: a save goes into no other one.
+  const vaultPathRef = useRef<string | undefined>(undefined);
+  const isEncryptedRef = useRef(false);
   // Saves asked for and not done yet, and the text the one at work writes (`null` before it starts).
   const inFlightRef = useRef(0);
   const writingRef = useRef<string | null>(null);
   const queueRef = useRef<Promise<void>>(Promise.resolve());
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
+  // An outside change that is not in the draft yet, because it came during a composition.
+  const heldRef = useRef<HeldOutsideChange | null>(null);
+  // What to do when a save is refused; `null` while the editor is not on the screen.
+  const savesRef = useRef<SourceSaves | null>(null);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const pageIdRef = useRef(pageId);
   pageIdRef.current = pageId;
+  const headingRef = useRef(heading);
+  headingRef.current = heading;
   const tRef = useRef(t);
   tRef.current = t;
+  const sayNotSaved = useSayNotSaved();
+  const sayNotSavedRef = useRef(sayNotSaved);
+  sayNotSavedRef.current = sayNotSaved;
 
   const clearTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -62,6 +83,62 @@ export function JournalDaySource({ pageId, heading, revision }: JournalDaySource
     draftRef.current = text;
     if (mountedRef.current) setDraft(text);
   }, []);
+
+  /**
+   * The draft becomes one text with the day as it was changed outside (`mergeSourceDraft`), made
+   * from what its file reads now, with the caret where it was.
+   */
+  const mergeOutside = useCallback(({ outside, written }: HeldOutsideChange): SourceDraftMerge => {
+    const before = draftRef.current;
+    const merged = mergeSourceDraft(savedRef.current, before, outside);
+    heldRef.current = null;
+    savedRef.current = written;
+    draftRef.current = merged.text;
+    if (mountedRef.current && merged.text !== before) {
+      const el = fieldRef.current;
+      const caret =
+        el && document.activeElement === el && el.value === before
+          ? {
+              start: merged.mapOffset(el.selectionStart ?? before.length),
+              end: merged.mapOffset(el.selectionEnd ?? before.length),
+            }
+          : null;
+      flushSync(() => setDraft(merged.text));
+      const shown = fieldRef.current;
+      if (caret && shown && shown.value === merged.text) {
+        shown.setSelectionRange(caret.start, caret.end);
+      }
+    }
+    return merged;
+  }, []);
+  const saveRef = useRef<() => Promise<void>>(() => Promise.resolve());
+  /** A save nobody asked for. */
+  const autosave = useCallback(() => {
+    if (!savesRef.current?.isByClock) void saveRef.current();
+  }, []);
+  const autosaveSoon = useCallback(() => {
+    clearTimer();
+    timerRef.current = setTimeout(autosave, DAY_SOURCE_AUTOSAVE_DEBOUNCE_MS);
+  }, [autosave, clearTimer]);
+  /** The composition ended: the outside change that came during it goes into the text. */
+  const showHeldChange = useCallback(() => {
+    const held = heldRef.current;
+    if (!held) return;
+    const before = draftRef.current;
+    const isTold = held.written !== held.outside || before === savedRef.current;
+    const merged = mergeOutside(held);
+    if (!isTold) tellSourceMerged(before, merged);
+    if (draftRef.current !== savedRef.current) autosaveSoon();
+    else {
+      savesRef.current?.saved();
+      // (With nothing to save it reads the day again, if that changed since.)
+      void saveRef.current();
+    }
+  }, [autosaveSoon, mergeOutside]);
+  const { isComposing, onCompositionStart, onCompositionEnd } = useComposition(() => {
+    // (A save on its way knows what the day reads now, and shows it once it is answered.)
+    if (inFlightRef.current === 0) showHeldChange();
+  });
 
   const save = useCallback((): Promise<void> => {
     clearTimer();
@@ -83,65 +160,48 @@ export function JournalDaySource({ pageId, heading, revision }: JournalDaySource
       return queueRef.current;
     }
     inFlightRef.current += 1;
-    const run = async () => {
+    const write = async () => {
       try {
         let toWrite = draftRef.current;
-        for (let attempt = 0; ; attempt += 1) {
-          if (toWrite === savedRef.current) return;
-          writingRef.current = toWrite;
+        let base = savedRef.current;
+        writingRef.current = toWrite;
+        if (heldRef.current) {
+          toWrite = mergeSourceDraft(base, toWrite, heldRef.current.outside).text;
+          base = heldRef.current.written;
+        }
+        for (let attempt = 0; toWrite !== base; attempt += 1) {
           try {
             await savePageContent(targetPageId, toWrite, undefined, {
-              baseContent: savedRef.current,
+              baseContent: base,
+              vaultPath: vaultPathRef.current,
             });
-            savedRef.current = toWrite;
-            return;
+            break;
           } catch (err) {
             const conflict = rpcConflictOf(err);
             if (!conflict || attempt >= DAY_SOURCE_MERGE_ATTEMPTS) throw err;
             const before = draftRef.current;
-            const merged = mergeSourceDraft(savedRef.current, before, conflict.currentContent);
-            savedRef.current = conflict.currentContent;
+            const change = holdOutsideChange(heldRef.current, conflict.currentContent);
+            let merged: SourceDraftMerge;
+            if (mountedRef.current && isComposing()) {
+              // Both changes go into the file now, and into the field after the composition.
+              heldRef.current = change;
+              merged = mergeSourceDraft(savedRef.current, before, change.outside);
+              writingRef.current = before;
+            } else {
+              merged = mergeOutside(change);
+              writingRef.current = merged.text;
+            }
             toWrite = merged.text;
-            draftRef.current = merged.text;
-            if (mountedRef.current && merged.text !== before) {
-              const el = fieldRef.current;
-              const caret =
-                el && document.activeElement === el && el.value === before
-                  ? {
-                      start: merged.mapOffset(el.selectionStart ?? before.length),
-                      end: merged.mapOffset(el.selectionEnd ?? before.length),
-                    }
-                  : null;
-              flushSync(() => setDraft(merged.text));
-              const shown = fieldRef.current;
-              if (caret && shown && shown.value === merged.text) {
-                shown.setSelectionRange(caret.start, caret.end);
-              }
-            }
-            if (merged.keptBoth) {
-              pushToast({
-                id: 'source-draft-kept-beside',
-                message: tRef.current('sourceDraftKeptBesideToast'),
-                tone: 'warning',
-                durationMs: 0,
-              });
-            } else if (merged.text !== before) {
-              pushToast({
-                id: 'source-draft-merged',
-                message: tRef.current('sourceDraftMergedToast'),
-              });
-            }
+            base = change.written;
+            tellSourceMerged(before, merged);
           }
         }
-      } catch (err) {
-        pushToast({
-          id: `journal-day-source-save-failed-${Date.now()}`,
-          message: tRef.current('pageSourceSaveFailed', { error: normalizeRpcError(err).message }),
-          tone: 'danger',
-        });
+        if (heldRef.current) heldRef.current.written = toWrite;
+        else savedRef.current = toWrite;
       } finally {
         writingRef.current = null;
         inFlightRef.current = Math.max(0, inFlightRef.current - 1);
+        if (mountedRef.current && !isComposing()) showHeldChange();
         if (
           inFlightRef.current === 0 &&
           reloadPendingRef.current &&
@@ -153,11 +213,28 @@ export function JournalDaySource({ pageId, heading, revision }: JournalDaySource
         }
       }
     };
-    // `run` answers every failure itself (a toast), so the queue never holds a rejection.
-    const next = queueRef.current.then(run);
+    // Every failure is answered here, so the queue never holds a rejection.
+    const next = queueRef.current.then(write).then(
+      () => savesRef.current?.saved(),
+      (err: unknown) => {
+        // A text let go of meanwhile, or taken back by the typing: nothing is unsaved.
+        if (draftRef.current === savedRef.current) savesRef.current?.saved();
+        else if (mountedRef.current) savesRef.current?.refused(err);
+        else if (inFlightRef.current === 0) {
+          sayNotSavedRef.current(err, {
+            field: tRef.current('modeSource'),
+            text: draftRef.current,
+            pageId: targetPageId,
+            secret: isEncryptedRef.current,
+            note: headingRef.current,
+          });
+        }
+      },
+    );
     queueRef.current = next;
     return next;
-  }, [clearTimer, pushToast, savePageContent]);
+  }, [clearTimer, isComposing, mergeOutside, savePageContent, showHeldChange]);
+  saveRef.current = save;
 
   // Reads the day's text: first, and again when the day's blocks changed under a clean editor.
   // While the user has unsaved edits or a save is in flight, remember the skipped revision and
@@ -176,16 +253,24 @@ export function JournalDaySource({ pageId, heading, revision }: JournalDaySource
       .then((page) => {
         if (cancelled || !mountedRef.current) return;
         const outside = page.content ?? '';
+        const isSameVault = page.vaultPath === vaultPathRef.current;
         if (loadedRef.current && (inFlightRef.current > 0 || draftRef.current !== savedRef.current)) {
-          if (inFlightRef.current === 0 && outside === draftRef.current) {
+          if (isSameVault && inFlightRef.current === 0 && outside === draftRef.current) {
             savedRef.current = outside;
+            savesRef.current?.saved();
           } else {
             reloadPendingRef.current = true;
           }
           return;
         }
-        if (outside === savedRef.current && loadedRef.current) return;
+        if (outside === savedRef.current && isSameVault && loadedRef.current) return;
+        if (isComposing()) {
+          if (isSameVault) heldRef.current = holdOutsideChange(heldRef.current, outside);
+          return;
+        }
         savedRef.current = outside;
+        vaultPathRef.current = page.vaultPath;
+        isEncryptedRef.current = Boolean(page.encrypted);
         showDraft(outside);
         loadedRef.current = true;
         setLoaded(true);
@@ -201,16 +286,31 @@ export function JournalDaySource({ pageId, heading, revision }: JournalDaySource
     return () => {
       cancelled = true;
     };
-  }, [pageId, revision, reloadTick, pushToast, showDraft]);
+  }, [pageId, revision, reloadTick, pushToast, showDraft, isComposing]);
 
   // Leaving the stream (another view, Source mode turned off) writes what was typed last.
   useEffect(() => {
     mountedRef.current = true;
+    const editor = {
+      place: 'day',
+      note: () => ({ id: pageIdRef.current, title: headingRef.current }),
+      isLocked: () => useAppStore.getState().lockStatus.locked,
+      save,
+      drop: () => {
+        heldRef.current = null;
+        showDraft(savedRef.current);
+        // The day may read otherwise by now.
+        setReloadTick((n) => n + 1);
+      },
+    } as const;
+    const saves = openSourceSaves({ ...editor, tell: tellSourceNotSaved(editor) });
+    savesRef.current = saves;
     return () => {
       mountedRef.current = false;
       void save();
+      saves.close();
     };
-  }, [save]);
+  }, [save, showDraft]);
 
   // Somebody needs what is typed in its file now (`flushActiveEdits`). A day with nothing typed
   // and nothing on its way has nothing to give.
@@ -262,10 +362,15 @@ export function JournalDaySource({ pageId, heading, revision }: JournalDaySource
         }
         draftRef.current = e.target.value;
         setDraft(e.target.value);
-        clearTimer();
-        timerRef.current = setTimeout(() => void save(), DAY_SOURCE_AUTOSAVE_DEBOUNCE_MS);
+        if (e.target.value === savedRef.current && inFlightRef.current === 0 && !heldRef.current) {
+          // Back to what the day reads: nothing is unsaved.
+          savesRef.current?.saved();
+        }
+        autosaveSoon();
       }}
-      onBlur={() => void save()}
+      onCompositionStart={onCompositionStart}
+      onCompositionEnd={onCompositionEnd}
+      onBlur={autosave}
     />
   );
 }

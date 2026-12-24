@@ -1,5 +1,5 @@
 import { AlarmClock, Bell, Check, ImagePlus, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BrulionIcon, Button, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { normalizeRpcError, type MarginTick } from '@/rpc';
@@ -8,6 +8,7 @@ import { BlockOutliner, type BlockOutlinerImageHandle } from '@/shell/BlockOutli
 import { collectLightboxGallery, ImageLightbox, type LightboxImageItem } from '@/shell/OfmBlocks';
 import { markdownToPreviewText } from '@/shell/plainText';
 import { mayTakeFocus } from '@/shell/focusGuard';
+import { leaveSources, useUnsavedSources } from '@/shell/sourceSaves';
 import { useAppStore } from '@/store/appStore';
 import { JournalDaySource } from './JournalDaySource';
 import { useJournalRichBlocks } from './journalRichBlocks';
@@ -172,7 +173,37 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
   const dismissMissedReminders = useAppStore((s) => s.dismissMissedReminders);
   const snoozeMinutes = useAppStore((s) => s.settings?.snoozeMinutes ?? 10);
   // Settings → Editor → Source mode: each day shows the Markdown written in its file.
-  const editorSourceMode = useAppStore((s) => Boolean(s.settings?.editorSourceMode));
+  const sourceModeSetting = useAppStore((s) => Boolean(s.settings?.editorSourceMode));
+  const [editorSourceMode, setEditorSourceMode] = useState(sourceModeSetting);
+  useLayoutEffect(() => {
+    // Turned off: a day whose text cannot be saved is asked about first, and may stay as it is.
+    const leave = sourceModeSetting || leaveSources(({ place }) => place === 'day');
+    if (leave === true) {
+      setEditorSourceMode(sourceModeSetting);
+      return;
+    }
+    let isCurrent = true;
+    void leave.then((mayGo) => {
+      if (mayGo && isCurrent) setEditorSourceMode(false);
+    });
+    return () => {
+      isCurrent = false;
+    };
+  }, [sourceModeSetting]);
+  // Whoever stayed with the text sees the days as the setting has them once it is saved, and once
+  // no day is typed in any more.
+  const isDayRefused = useUnsavedSources((s) => s.isDayRefused);
+  useEffect(() => {
+    if (sourceModeSetting || !editorSourceMode || isDayRefused) return;
+    const follow = () => setEditorSourceMode(false);
+    const typedIn = document.activeElement?.closest('.journal-day__source');
+    if (!typedIn) {
+      follow();
+      return;
+    }
+    typedIn.addEventListener('blur', follow, { once: true });
+    return () => typedIn.removeEventListener('blur', follow);
+  }, [sourceModeSetting, editorSourceMode, isDayRefused]);
   const loadJournalDayContext = useAppStore((s) => s.loadJournalDayContext);
   const parseNaturalDate = useAppStore((s) => s.parseNaturalDate);
   const fetchPageRichBlocks = useAppStore((s) => s.fetchPageRichBlocks);

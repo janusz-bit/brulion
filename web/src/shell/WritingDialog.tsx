@@ -13,6 +13,7 @@ import {
 import { isAiConfigConfigured, useAppStore } from '@/store/appStore';
 import { useLatestWins } from '@/utils/latestWins';
 import { InlineConfirm } from '@/views/SettingsM7Primitives';
+import { useDialogText } from './dialogText';
 
 const PRESET_IDS = ['shorter', 'clearer', 'grammar', 'formal', 'casual', 'translate'] as const;
 type PresetId = (typeof PRESET_IDS)[number];
@@ -132,6 +133,7 @@ export function WritingDialog() {
   // (a run that fails or is stopped keeps it), whatever the status is meanwhile.
   const hasUnusedResult = resultText.length > 0;
   const hasWork = hasInstruction || hasUnusedResult;
+  const isPutAside = useDialogText(() => (open ? [instruction, resultText] : []));
 
   /**
    * Every way out except "Replace" and "Insert below". An answer that is coming is stopped first;
@@ -263,7 +265,7 @@ export function WritingDialog() {
     void openSettingsSection('ai');
   };
 
-  if (!open || !writingDialog) return null;
+  if (!open || !writingDialog || isPutAside) return null;
 
   const presetLabel = (id: PresetId): string => {
     switch (id) {

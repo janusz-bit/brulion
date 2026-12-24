@@ -44,6 +44,8 @@ import { useI18n } from '@/i18n/useI18n';
 import { normalizeRpcError, type BaseFileSummaryDto, type BaseRowDto, type RichBaseBlock } from '@/rpc';
 import { createNewPage } from '@/rpc/createNewPage';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
+import { FLUSH_ACTIVE_EDIT_EVENT, type FlushActiveEditDetail } from '@/shell/draftFlush';
+import { useTypedField, type Typed } from '@/shell/typedField';
 import { useAppStore } from '@/store/appStore';
 import { findDropTargetAtPoint, usePointerDrag } from '@/utils/pointerDnd';
 import { PointerDragGhost } from '@/utils/PointerDragGhost';
@@ -103,11 +105,10 @@ interface GridCellRef extends GridPos {
   colId: string;
 }
 
-/** The cell being edited and the text typed so far. */
+/** The cell whose editor is open; what is typed into it is `useTypedField`'s. */
 interface EditingCell {
   rowPath: string;
   colIdx: number;
-  draft: string;
   original: string;
   property: string;
   valueType: string;
@@ -412,7 +413,7 @@ export function extractBaseFilterTags(source: string): string[] {
 }
 
 export function BaseBlockRenderer({
-  block,
+  block: given,
   querySource = '',
   onSelectView,
   onCellSave,
@@ -432,6 +433,11 @@ export function BaseBlockRenderer({
 
   const [localKindOverride, setLocalKindOverride] = useState<BaseViewKind | null>(null);
   const [editingCell, setEditingCellState] = useState<EditingCell | null>(null);
+  // The base as it is shown while a cell saved with its editor open (`saveOpenFields`) is typed
+  // into: by its new value the row may be filtered out or stand elsewhere, and the field with it.
+  const [held, setHeld] = useState<RichBaseBlock | null>(null);
+  const isHeld = held?.path === given.path && held?.activeView === given.activeView;
+  const block = held && isHeld ? held : given;
   const [savingKeys, setSavingKeys] = useState<ReadonlySet<string>>(NO_CELL_KEYS);
   const [cellErrorKeys, setCellErrorKeys] = useState<ReadonlySet<string>>(NO_CELL_KEYS);
 
@@ -455,6 +461,7 @@ export function BaseBlockRenderer({
   const undoStackRef = useRef<CellEdit[][]>([]);
   const redoStackRef = useRef<CellEdit[][]>([]);
   const gridQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const gridStepsLeftRef = useRef(0);
   const cellSaversRef = useRef({ onCellSave, onCellsSave });
   useEffect(() => {
     cellSaversRef.current = { onCellSave, onCellsSave };
@@ -907,9 +914,26 @@ export function BaseBlockRenderer({
   };
 
   /** Saves run one after another, so that an undo pressed during a save waits for it. */
-  const enqueueGridStep = (step: () => Promise<void>) => {
-    gridQueueRef.current = gridQueueRef.current.then(step).catch(() => {});
+  const enqueueGridStep = (step: () => Promise<void>): Promise<void> => {
+    gridStepsLeftRef.current += 1;
+    gridQueueRef.current = gridQueueRef.current
+      .then(step)
+      .catch(() => {})
+      .finally(() => {
+        gridStepsLeftRef.current -= 1;
+      });
+    return gridQueueRef.current;
   };
+  // Whoever has the open cell saved waits for the steps before it too: another notebook that is
+  // opened then takes none of them.
+  useEffect(() => {
+    const onFlush = (event: Event) => {
+      if (gridStepsLeftRef.current === 0) return;
+      (event as CustomEvent<FlushActiveEditDetail>).detail.promises.push(gridQueueRef.current);
+    };
+    window.addEventListener(FLUSH_ACTIVE_EDIT_EVENT, onFlush);
+    return () => window.removeEventListener(FLUSH_ACTIVE_EDIT_EVENT, onFlush);
+  }, []);
 
   /** Gives the focus back to the cursor's cell when a redraw of the rows dropped it. */
   const restoreGridFocus = () => {
@@ -930,7 +954,7 @@ export function BaseBlockRenderer({
 
   /** Takes back the last step — every cell of it. With `only`, just when that step is the last. */
   const undoGridStep = (only?: CellEdit[]) => {
-    enqueueGridStep(async () => {
+    void enqueueGridStep(async () => {
       const stack = undoStackRef.current;
       const step = stack[stack.length - 1];
       if (!step || (only && step !== only)) return;
@@ -944,7 +968,7 @@ export function BaseBlockRenderer({
   };
 
   const redoGridStep = () => {
-    enqueueGridStep(async () => {
+    void enqueueGridStep(async () => {
       const step = redoStackRef.current.pop();
       if (!step) return;
       const done = await saveCellEdits(step, false);
@@ -955,20 +979,29 @@ export function BaseBlockRenderer({
     });
   };
 
-  /** Writes the cells as one step: one entry on the undo stack however many cells it holds. */
-  const commitCellEdits = (
+  /**
+   * Writes the cells as one step: one entry on the undo stack however many cells it holds. Answers
+   * whether every cell was written; one that was not is said in a toast, unless `isQuiet`.
+   */
+  const commitCellEdits = async (
     edits: CellEdit[],
-    opts: { announce?: 'baseGridPasted' | 'baseGridCleared'; refocus?: boolean } = {},
-  ) => {
-    if (edits.length === 0) return;
-    enqueueGridStep(async () => {
+    opts: {
+      announce?: 'baseGridPasted' | 'baseGridCleared';
+      refocus?: boolean;
+      isQuiet?: boolean;
+    } = {},
+  ): Promise<boolean> => {
+    let refused = edits.length;
+    if (refused === 0) return true;
+    await enqueueGridStep(async () => {
       const done = await saveCellEdits(edits, false);
+      refused = edits.length - done.length;
       if (done.length > 0) {
         undoStackRef.current.push(done);
         if (undoStackRef.current.length > GRID_UNDO_LIMIT) undoStackRef.current.shift();
         redoStackRef.current = [];
       }
-      reportRefusedCells(edits.length - done.length, edits.length);
+      if (!opts.isQuiet) reportRefusedCells(refused, edits.length);
       if (opts.announce && done.length > 0) {
         const message = t(opts.announce, { count: done.length });
         setGridLiveMsg(message);
@@ -983,6 +1016,73 @@ export function BaseBlockRenderer({
       }
       if (opts.refocus !== false) restoreGridFocus();
     });
+    return refused === 0;
+  };
+
+  // What is typed into the open cell, and the value it is typed over (docs/TAURI.md "What is typed
+  // is never dropped").
+  const cellFieldOf = ({ rowPath, property }: { rowPath: string; property: string }) =>
+    [gridIdentity, rowPath, property].join('\u0000');
+  type CellBase = Omit<CellEdit, 'after'>;
+  // Whether something was typed since the last `handOver`.
+  const isTypedSinceRef = useRef(false);
+  const saveTypedCell = async (
+    { text, base }: Typed<CellBase>,
+    opts: { refocus?: boolean; isQuiet?: boolean } = {},
+  ) =>
+    text === base.before ||
+    commitCellEdits([{ ...base, after: text }], { refocus: false, ...opts });
+  const {
+    typed: typedCell,
+    type: typeCell,
+    leave: leaveTypedCell,
+    take: takeTypedCell,
+  } = useTypedField<CellBase, { refocus: boolean }>({
+    pageId: editingCell?.rowPath,
+    shown: editingCell && cellFieldOf(editingCell),
+    handOver: async (typed, closed) => {
+      if (closed) {
+        await saveTypedCell(typed, closed);
+        return;
+      }
+      const { text, base, field } = typed;
+      isTypedSinceRef.current = false;
+      const openHere = () => {
+        const open = editingRef.current;
+        return open && cellFieldOf(open) === field ? open : null;
+      };
+      // Asked for while the cell stays open (a lock, a part of the window replaced): it shows the
+      // text handed over, and what is typed next is made from that.
+      const open = openHere();
+      if (open) setEditingCell({ ...open, original: text });
+      if (await saveTypedCell(typed)) return;
+      const still = openHere();
+      if (still?.original !== text || isTypedSinceRef.current) return;
+      // Refused: the text is one typed over the old value again.
+      const before = { ...still, original: base.before };
+      setEditingCell(before);
+      typeInCell(text, before);
+    },
+    keep: (typed) => {
+      if (typed.text === typed.base.before) return null;
+      setHeld(block);
+      return {
+        base: { ...typed.base, before: typed.text },
+        saving: saveTypedCell(typed, { isQuiet: true }).then((isSaved) => {
+          if (!isSaved) throw new Error('the cell of a base was refused');
+        }),
+      };
+    },
+    isInNote: ({ text, base }) => text === base.before,
+  });
+  if (held && !typedCell) setHeld(null);
+  const typeInCell = (text: string, { rowPath, property, valueType, original }: EditingCell) => {
+    isTypedSinceRef.current = true;
+    typeCell(
+      text,
+      { rowPath, property, valueType, before: original },
+      cellFieldOf({ rowPath, property }),
+    );
   };
 
   /** The changes that writing `targets` makes: cells that are not editable, values a checkbox
@@ -1019,47 +1119,36 @@ export function BaseBlockRenderer({
     const info = gridCellAt(pos);
     if (!info || !info.writable || info.isCheckbox) return false;
     placeGridCursor(pos, { focus: false });
-    setEditingCell({
+    const editing = {
       rowPath: info.row.path,
       colIdx: info.origIdx,
-      // A date field takes whole dates only: a typed character opens it on the date it has.
-      draft: typed !== undefined && info.col.typeName !== 'date' ? typed : info.text,
       original: info.text,
       property: info.propKey,
       valueType: info.col.typeName,
-    });
+    };
+    setEditingCell(editing);
+    // A date field takes whole dates only: a typed character opens it on the date it has.
+    if (typed !== undefined && info.col.typeName !== 'date') typeInCell(typed, editing);
     return true;
   };
 
   /** Closes the cell editor. The cursor keeps its cell (or goes to `moveTo`) and takes the focus
    * back, unless the editor lost it to something outside the grid (`refocus: false`). */
   const finishCellEdit = (commit: boolean, opts: { refocus?: boolean; moveTo?: GridPos } = {}) => {
-    const editing = editingRef.current;
-    if (!editing) return;
+    if (!editingRef.current) return;
+    const refocus = opts.refocus !== false;
+    if (commit) void leaveTypedCell({ refocus });
+    else takeTypedCell();
     setEditingCell(null);
     if (opts.moveTo) placeGridCursor(opts.moveTo);
-    else if (opts.refocus !== false) focusCursorRef.current = true;
-    if (commit && editing.draft !== editing.original) {
-      commitCellEdits(
-        [
-          {
-            rowPath: editing.rowPath,
-            property: editing.property,
-            valueType: editing.valueType,
-            before: editing.original,
-            after: editing.draft,
-          },
-        ],
-        { refocus: opts.refocus !== false },
-      );
-    }
+    else if (refocus) focusCursorRef.current = true;
   };
 
   const toggleGridCheckbox = (pos: GridPos) => {
     const info = gridCellAt(pos);
     if (!info?.isCheckbox) return;
     const ticked = info.text.toLowerCase() === 'true';
-    commitCellEdits(
+    void commitCellEdits(
       collectGridEdits([{ ...pos, value: ticked ? 'false' : 'true' }]),
     );
   };
@@ -1077,7 +1166,7 @@ export function BaseBlockRenderer({
 
   /** Delete: empties the selection's editable cells (a checkbox is unticked) as one step. */
   const clearGridSelection = () => {
-    commitCellEdits(
+    void commitCellEdits(
       collectGridEdits(gridSelectionCells().map((pos) => ({ ...pos, value: '' }))),
       { announce: 'baseGridCleared' },
     );
@@ -1118,7 +1207,7 @@ export function BaseBlockRenderer({
       setGridLiveMsg(t('baseGridNothingToPaste'));
       return;
     }
-    commitCellEdits(edits, { announce: 'baseGridPasted' });
+    void commitCellEdits(edits, { announce: 'baseGridPasted' });
   };
 
   // Copy, cut and paste. The browser sends these events to the element that holds the text
@@ -3004,7 +3093,7 @@ export function BaseBlockRenderer({
                                 aria-label={t('baseViewCellEditAria', { property: colLabel })}
                                 checked={(cell?.text ?? '').toLowerCase() === 'true'}
                                 onChange={(e) =>
-                                  commitCellEdits(
+                                  void commitCellEdits(
                                     collectGridEdits([
                                       { ...pos, value: e.target.checked ? 'true' : 'false' },
                                     ]),
@@ -3019,10 +3108,11 @@ export function BaseBlockRenderer({
                                 aria-label={t('baseViewCellEditAria', { property: colLabel })}
                                 // oxlint-disable-next-line jsx-a11y/no-autofocus -- an inline editor the user has just opened: focus moves into it (WAI-ARIA APG)
                                 autoFocus
-                                value={editingCell.draft}
+                                value={typedCell?.text ?? editingCell.original}
                                 onChange={(e) => {
-                                  const editing = editingRef.current;
-                                  if (editing) setEditingCell({ ...editing, draft: e.target.value });
+                                  if (editingRef.current) {
+                                    typeInCell(e.target.value, editingRef.current);
+                                  }
                                 }}
                                 onBlur={() => finishCellEdit(true, { refocus: false })}
                                 onKeyDown={(e) => {

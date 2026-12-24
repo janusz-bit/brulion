@@ -233,7 +233,14 @@ describe('PageView Source mode: an outside change that arrives while typing', ()
   const BASE = '# Notatka\n\n- Pierwsza linia\n- Druga linia\n';
   const TYPED = '# Notatka\n\n- Pierwsza linia: Zażółć gęślą jaźń\n- Druga linia\n';
 
-  type WriteCall = { pageId: string; content: string; title?: string; baseContent?: string };
+  type WriteCall = {
+    pageId: string;
+    content: string;
+    title?: string;
+    baseContent?: string;
+    vaultPath?: string;
+  };
+  const vaultPath = '~/Brulion';
 
   /**
    * The note holding `base`, open in Source mode; `writes` are Source mode's own `page.write`s,
@@ -314,12 +321,12 @@ describe('PageView Source mode: an outside change that arrives while typing', ()
     });
 
     // The draft was made from the note before the outside change, and its save says so.
-    expect(writes[0]).toEqual({ pageId: PAGE, content: TYPED, baseContent: BASE });
+    expect(writes[0]).toEqual({ pageId: PAGE, content: TYPED, baseContent: BASE, vaultPath });
     await waitFor(async () => {
       expect(await onDisk()).toBe(merged);
     });
     // What is written in the end was made from the note as the other program left it.
-    expect(writes.at(-1)).toEqual({ pageId: PAGE, content: merged, baseContent: outside });
+    expect(writes.at(-1)).toEqual({ pageId: PAGE, content: merged, baseContent: outside, vaultPath });
     await waitFor(() => {
       expect(editor.value).toBe(merged);
     });
@@ -336,7 +343,7 @@ describe('PageView Source mode: an outside change that arrives while typing', ()
 
     await typeThenAutosave(editor, TYPED, () => outsideEdit(outside));
 
-    expect(writes[0]).toEqual({ pageId: PAGE, content: TYPED, baseContent: BASE });
+    expect(writes[0]).toEqual({ pageId: PAGE, content: TYPED, baseContent: BASE, vaultPath });
     await waitFor(async () => {
       expect(await onDisk()).toBe(both);
     });
@@ -408,7 +415,7 @@ describe('PageView Source mode: an outside change that arrives while typing', ()
       expect(await onDisk()).toBe(merged);
     });
     expect(editor.value).toBe(merged);
-    expect(writes[0]).toEqual({ pageId: PAGE, content: TYPED, baseContent: BASE });
+    expect(writes[0]).toEqual({ pageId: PAGE, content: TYPED, baseContent: BASE, vaultPath });
     // Nothing made from the note before the outside change is written over it later.
     for (const write of writes.slice(1)) {
       expect(write.content).toBe(merged);
@@ -473,7 +480,7 @@ describe('PageView Source mode: an outside change that arrives while typing', ()
     await waitFor(async () => {
       expect(await onDisk()).toBe(`${TYPED}- Notatka z telefonu: żółw\n`);
     });
-    expect(writes[0]).toEqual({ pageId: PAGE, content: TYPED, baseContent: BASE });
+    expect(writes[0]).toEqual({ pageId: PAGE, content: TYPED, baseContent: BASE, vaultPath });
   });
 
   it('saves one edit after another with no conflict, each made from the one before', async () => {
@@ -489,8 +496,8 @@ describe('PageView Source mode: an outside change that arrives while typing', ()
     await within(pageView).findByText('Saved');
 
     expect(writes).toEqual([
-      { pageId: PAGE, content: TYPED, baseContent: BASE },
-      { pageId: PAGE, content: second, baseContent: TYPED },
+      { pageId: PAGE, content: TYPED, baseContent: BASE, vaultPath },
+      { pageId: PAGE, content: second, baseContent: TYPED, vaultPath },
     ]);
     expect(editor.value).toBe(second);
     expect(toastMessages()).toEqual([]);
@@ -502,7 +509,9 @@ describe('PageView Source mode: an outside change that arrives while typing', ()
     await waitFor(async () => {
       expect(await onDisk()).toBe('Pierwsze słowa: żółć\n');
     });
-    expect(writes).toEqual([{ pageId: PAGE, content: 'Pierwsze słowa: żółć\n', baseContent: '' }]);
+    expect(writes).toEqual([
+      { pageId: PAGE, content: 'Pierwsze słowa: żółć\n', baseContent: '', vaultPath },
+    ]);
     expect(toastMessages()).toEqual([]);
   });
 
@@ -519,7 +528,7 @@ describe('PageView Source mode: an outside change that arrives while typing', ()
     await waitFor(async () => {
       expect(await onDisk()).toBe(written);
     });
-    expect(writes).toEqual([{ pageId: PAGE, content: written, baseContent: crlfBase }]);
+    expect(writes).toEqual([{ pageId: PAGE, content: written, baseContent: crlfBase, vaultPath }]);
     expect(toastMessages()).toEqual([]);
   });
 });

@@ -1370,6 +1370,34 @@ impl AcpSessionSnapshot {
         }
     }
 
+    /// The answer being written ends as it stands: its turn was stopped or failed, and nothing
+    /// tells its end any more ([`Client::cancel`]). Left as one still being written it would keep
+    /// itself and everything said after it out of the saved thread, which waits for its end.
+    fn end_unfinished_answer(&mut self) {
+        let unfinished = |m: &AcpMessageDto| m.status.as_deref() == Some("streaming");
+        self.messages
+            .retain(|m| !unfinished(m) || !m.text.trim().is_empty());
+        for message in self.messages.iter_mut().filter(|m| unfinished(m)) {
+            message.status = Some("done".to_owned());
+        }
+    }
+
+    /// The messages still waiting in line join the conversation unanswered: its agent is gone and
+    /// the line goes with it, but not what the user wrote.
+    fn keep_waiting_prompts(&mut self) {
+        for prompt in std::mem::take(&mut self.queued_prompts) {
+            self.push_message(AcpMessageDto {
+                id: next_id("acp_msg"),
+                role: "user".to_owned(),
+                text: prompt,
+                thoughts: None,
+                status: Some("done".to_owned()),
+                turn_id: None,
+                timestamp_ms: current_utc_ms(),
+            });
+        }
+    }
+
     fn to_poll_dto(&self) -> AcpSessionPollDto {
         AcpSessionPollDto {
             session_id: self.session_id.clone(),
@@ -2216,6 +2244,7 @@ fn handle_client_events<R: Runtime>(
                 let turn_id = tracker.turn_id.clone();
                 {
                     let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.end_unfinished_answer();
                     guard.status = "error".to_owned();
                     guard.error = Some(detail.clone());
                     guard.ended_at_ms = Some(current_utc_ms());
@@ -2596,6 +2625,11 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
                 handle_client_events(&mut ctx, &mut client, &mut tracker);
             }
             Ok(SessionMsg::StdoutEof(reason)) => {
+                {
+                    let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.end_unfinished_answer();
+                    guard.keep_waiting_prompts();
+                }
                 client.closed(&reason);
                 handle_client_events(&mut ctx, &mut client, &mut tracker);
                 let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
@@ -2604,6 +2638,8 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
                 }
                 guard.pending_approvals.clear();
                 drop(guard);
+                // (The session is forgotten below, before its follower would look again.)
+                crate::remote_threads::keep_ended_acp_session(&ctx.app, &ctx.session_id);
                 if let Some(reply) = ctx.startup_tx.take() {
                     let _ = reply.send(Err(reason));
                 }
@@ -2681,6 +2717,7 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
                     tracker.reset();
                     {
                         let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+                        guard.end_unfinished_answer();
                         guard.pending_approvals.clear();
                         guard.queue_held = false;
                     }
@@ -2828,6 +2865,7 @@ fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
                     if guard.status == "working" || guard.status == "waiting_approval" {
                         guard.status = "ready".to_owned();
                     }
+                    guard.end_unfinished_answer();
                     guard.ended_at_ms = Some(current_utc_ms());
                     guard.pending_approvals.clear();
                     if !guard.queued_prompts.is_empty() {
@@ -3580,6 +3618,34 @@ impl AcpAgentsRuntime {
             let _ = drops.discard_owner_at(&sid, now);
         }
         Ok(existed)
+    }
+
+    /// Nothing more is said in this session: the answer being written ends as it stands, and the
+    /// messages still waiting in line join the conversation.
+    pub(crate) fn end_conversation(&self, session_id: &str) {
+        let snapshot = {
+            let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            sessions
+                .get(session_id.trim())
+                .map(|handle| Arc::clone(&handle.snapshot))
+        };
+        if let Some(snapshot) = snapshot {
+            let mut guard = snapshot.lock().unwrap_or_else(|e| e.into_inner());
+            guard.end_unfinished_answer();
+            guard.keep_waiting_prompts();
+        }
+    }
+
+    /// The app quits and its agents end with it: what they were still writing, and what still
+    /// waits for them, goes into the threads now.
+    pub(crate) fn keep_conversations_on_exit<R: Runtime>(&self, app: &AppHandle<R>) {
+        let session_ids: Vec<String> = {
+            let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            sessions.keys().cloned().collect()
+        };
+        for session_id in session_ids {
+            crate::remote_threads::keep_ended_acp_session(app, &session_id);
+        }
     }
 
     /// Applies a session config option (model, mode, effort, boolean flag) and returns the latest
@@ -5531,6 +5597,10 @@ pub async fn acp_session_stop<R: Runtime>(
     let app_for_work = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let runtime = app_for_work.state::<AcpAgentsRuntime>();
+        // The answer it was writing stays in the thread, as far as it got, and so does what waited
+        // for its end.
+        let _ = runtime.session_cancel(&session_id);
+        crate::remote_threads::keep_ended_acp_session(&app_for_work, &session_id);
         let _ = runtime.stop_session_sync(&session_id)?;
         Ok::<_, String>(AcpOkDto { ok: true })
     })

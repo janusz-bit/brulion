@@ -528,7 +528,7 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
     if (deletingVault) return;
     setDeletingVault(true);
     try {
-      await deleteVault(path, deleteFiles);
+      if (!(await deleteVault(path, deleteFiles))) return;
       setConfirmDeleteVaultPath(null);
       pushToast({
         id: `settings-vault-delete-${Date.now()}`,

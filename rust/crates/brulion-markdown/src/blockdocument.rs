@@ -2623,6 +2623,34 @@ impl BlockDocument {
         self.normalised_body(&before, i)
     }
 
+    /// What the block at `i` is with the text `source` (as [`block_source`](Self::block_source)
+    /// gives it) in its place: its kind, its prefix and its body.
+    pub fn entry_as(&self, i: usize, source: &str) -> BlockEntry {
+        self.item_as(i, source).entry
+    }
+
+    fn item_as(&self, i: usize, source: &str) -> Item {
+        let mut item = Self::make_item(source, self.items[i].eol, "");
+        Self::derive_item(&mut item, self.positional_options(i));
+        item
+    }
+
+    /// As [`set_body`](Self::set_body), on what block `i` was as `source`: a marker that came with
+    /// the body it has now goes with that body ("- punkt" typed into a paragraph made a list item;
+    /// "punkt" typed over the paragraph's `source` makes it a paragraph again).
+    pub fn set_body_over(&mut self, i: usize, source: &str, text: &str) -> EditResult {
+        if i >= self.count() {
+            return EditResult::default();
+        }
+        let own = self.serialize_body(&self.item_as(i, source), text);
+        if *own == *self.items[i].own {
+            return EditResult::default();
+        }
+        let before = self.snapshot();
+        self.set_own(i, &own);
+        self.normalised_body(&before, i)
+    }
+
     /// The rest of set_body() after the block's text is in place: the long way.
     fn normalised_body(&mut self, before: &Snapshot, i: usize) -> EditResult {
         let uid = self.at(i).uid;
