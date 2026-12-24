@@ -251,4 +251,29 @@ describe('the bar over a selection', () => {
     fireEvent(canvas, new MouseEvent('pointerup', at));
     expect(screen.getByTestId('drawing-selection-bar')).toBeInTheDocument();
   });
+
+  it('is there again, and the shape where it stands, when the system takes the pointer', () => {
+    render(<DrawingBoard />);
+    drag('rect', [80, 10], [140, 60]);
+    fireEvent.click(screen.getByTestId('drawing-tool-select'));
+    const canvas = screen.getByTestId('drawing-svg');
+    const pointer = (type: string, clientX: number, pointerId: number) => {
+      const event = new MouseEvent(type, { bubbles: true, clientX, clientY: 30 });
+      Object.defineProperty(event, 'pointerId', { value: pointerId });
+      fireEvent(canvas, event);
+    };
+    const x = () => canvas.querySelector('rect[data-stroke-id]')?.getAttribute('x');
+    pointer('pointerdown', 100, 3);
+    pointer('pointermove', 125, 3);
+    // (A palm beside it.)
+    pointer('pointerdown', 400, 4);
+    pointer('pointercancel', 400, 4);
+    expect(screen.queryByTestId('drawing-selection-bar')).toBeNull();
+    pointer('pointercancel', 125, 3);
+    expect(screen.getByTestId('drawing-selection-bar')).toBeInTheDocument();
+    pointer('pointermove', 300, 3);
+    expect(x()).toBe('105');
+    fireEvent.click(screen.getByText(translate('en', 'drawingUndo')));
+    expect(x()).toBe('80');
+  });
 });

@@ -95,6 +95,7 @@ import {
   InkToolDock,
   InkZoomPill,
   pointInPolygon,
+  turnedBounds,
   type InkBackdrop,
   type InkDash,
   type InkPaper,
@@ -103,6 +104,8 @@ import {
   type InkStylusState,
   type InkTool,
 } from '@/views/m10a/ink/InkControls';
+import { useGesturePointer } from '@/views/m10a/ink/gesturePointer';
+import type { Box } from '@/views/m10a/ink/selectionBarPlace';
 
 type HandleDir = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 
@@ -646,6 +649,7 @@ export function DrawingBoardModal() {
       }
     | null
   >(null);
+  const gesture = useGesturePointer();
   const svgRef = useRef<SVGSVGElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const darkToggledByHandRef = useRef(false);
@@ -1131,7 +1135,9 @@ export function DrawingBoardModal() {
       return Array.from(
         new Set([
           ...ids,
-          ...elements.filter((el) => el.groupId && groupIds.has(el.groupId)).map((el) => el.id),
+          ...elements
+            .filter((el) => !el.locked && el.groupId && groupIds.has(el.groupId))
+            .map((el) => el.id),
         ]),
       );
     },
@@ -1144,6 +1150,20 @@ export function DrawingBoardModal() {
   }, [elements, selectedIds]);
 
   const selectionBounds = useMemo(() => combinedBounds(selectedElements), [selectedElements]);
+  // With the handles around it, and with what sticks out of the frame of a turned element.
+  const barBounds = useMemo((): Box | null => {
+    const turned = combinedBounds(selectedElements, turnedBounds);
+    if (!selectionBounds || !turned) return null;
+    const { x, y, width: w, height: h } = selectionBounds;
+    const left = Math.min(x - 8, turned.x);
+    const top = Math.min(y - 29, turned.y);
+    return {
+      x: left,
+      y: top,
+      width: Math.max(x + w + 8, turned.x + turned.width) - left,
+      height: Math.max(y + h + 8, turned.y + turned.height) - top,
+    };
+  }, [selectedElements, selectionBounds]);
 
   /**
    * The canvas hears a gesture to its end, also when it is let go over the floating tools or outside
@@ -1165,7 +1185,10 @@ export function DrawingBoardModal() {
     }
     trackStylus(e);
     // The eraser takes the click on an element, which a captured pointer would take away from it.
-    if (tool !== 'eraser') captureGesture(e.pointerId);
+    if (tool !== 'eraser') {
+      if (!gesture.begin(e)) return;
+      captureGesture(e.pointerId);
+    }
 
     if (tool === 'hand' || spaceHeld || e.button === 1) {
       setIsPanning(true);
@@ -1307,7 +1330,7 @@ export function DrawingBoardModal() {
   };
 
   const handlePointerMove = (e: ReactPointerEvent<SVGSVGElement>) => {
-    if (stylus.stylusOnly && e.pointerType === 'touch') return;
+    if (gesture.isOther(e) || (stylus.stylusOnly && e.pointerType === 'touch')) return;
     trackStylus(e);
 
     if (panOriginRef.current) {
@@ -1413,7 +1436,8 @@ export function DrawingBoardModal() {
     }
   };
 
-  const handlePointerUp = () => {
+  const handlePointerUp = (e: ReactPointerEvent<SVGSVGElement>) => {
+    if (!gesture.end(e)) return;
     if (panOriginRef.current) {
       panOriginRef.current = null;
       setIsPanning(false);
@@ -1747,7 +1771,7 @@ export function DrawingBoardModal() {
 
   const startScaleHandle = (dir: HandleDir, e: ReactPointerEvent<SVGRectElement>) => {
     e.stopPropagation();
-    if (!selectionBounds || !svgRef.current) return;
+    if (!selectionBounds || !svgRef.current || !gesture.begin(e)) return;
     captureGesture(e.pointerId);
     const svg = svgRef.current;
     const rect = svg.getBoundingClientRect();
@@ -1768,7 +1792,7 @@ export function DrawingBoardModal() {
 
   const startRotateHandle = (e: ReactPointerEvent<SVGCircleElement>) => {
     e.stopPropagation();
-    if (!selectionBounds || !svgRef.current) return;
+    if (!selectionBounds || !svgRef.current || !gesture.begin(e)) return;
     captureGesture(e.pointerId);
     const svg = svgRef.current;
     const rect = svg.getBoundingClientRect();
@@ -2132,6 +2156,8 @@ export function DrawingBoardModal() {
                 onPointerDown={handlePointerDown}
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerUp}
+                // (A palm, a call, a gesture of the system: the gesture ends as it stands.)
+                onPointerCancel={handlePointerUp}
               >
                 {darkBacking ? (
                   <rect
@@ -2349,29 +2375,6 @@ export function DrawingBoardModal() {
               ) : null}
             </div>
 
-            <DrawingSelectionBar
-              canvas={svgRef}
-              bounds={
-                // (With its handles.)
-                selectionBounds && !isTransforming
-                  ? {
-                      x: selectionBounds.x - 8,
-                      y: selectionBounds.y - 29,
-                      width: selectionBounds.width + 16,
-                      height: selectionBounds.height + 37,
-                    }
-                  : null
-              }
-              count={selectedIds.length}
-              canGroup={canGroup}
-              canUngroup={canUngroup}
-              onGroup={handleGroupSelection}
-              onUngroup={handleUngroupSelection}
-              onOrder={handleOrderSelection}
-              onDuplicate={handleDuplicateSelection}
-              onDelete={handleDeleteSelection}
-            />
-
             <InkZoomPill
               zoom={zoom}
               onZoomIn={handleZoomIn}
@@ -2382,6 +2385,19 @@ export function DrawingBoardModal() {
 
             <InkStatusBadges stylus={stylus} />
             <ToastSlot />
+            {/* (The last one: where it covers a message, its buttons are on top.) */}
+            <DrawingSelectionBar
+              canvas={svgRef}
+              bounds={isTransforming ? null : barBounds}
+              count={selectedIds.length}
+              canGroup={canGroup}
+              canUngroup={canUngroup}
+              onGroup={handleGroupSelection}
+              onUngroup={handleUngroupSelection}
+              onOrder={handleOrderSelection}
+              onDuplicate={handleDuplicateSelection}
+              onDelete={handleDeleteSelection}
+            />
           </div>
         </div>
 

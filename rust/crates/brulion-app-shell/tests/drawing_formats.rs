@@ -542,8 +542,26 @@ fn the_pictures_of_a_drawing_are_read_with_its_scene() {
     let beside = "Szkice/Pasted Image 20261028143205.png";
     let scene = read(&[(path, &theirs), (beside, PNG)], path);
     assert_eq!(scene["pictures"], json!({ "a1b2c3d4e5f60718": PNG_URL }));
-    // One that is not there, is none or is too large leaves the rest of the drawing as it is.
+    // One that does not fit is left out alone, wherever its link stands.
+    let two = json!({
+        "type": "excalidraw", "version": 2, "appState": {}, "files": {},
+        "elements": [image("zaduzy", [1, 1]), image("miesci", [1, 1])],
+    });
+    let two = format!(
+        "---\n\nexcalidraw-plugin: parsed\n\n---\n\n# Excalidraw Data\n\n## Embedded Files\n\
+         zaduzy: [[Szkice/Duży.png]]\nmiesci: [[Pasted Image 20261028143205.png]]\n\n\
+         %%\n## Drawing\n```json\n{two}\n```\n%%"
+    );
     let large = [PNG, &vec![0; 16 * 1024 * 1024]].concat();
+    let files: [(&str, &[u8]); 3] = [
+        (path, two.as_bytes()),
+        (beside, PNG),
+        ("Szkice/Duży.png", &large),
+    ];
+    let with_both = read(&files, path);
+    assert_eq!(with_both["elements"].as_array().map(Vec::len), Some(2));
+    assert_eq!(with_both["pictures"], json!({ "miesci": PNG_URL }));
+    // One that is not there, is none or is too large leaves the rest of the drawing as it is.
     for files in [
         vec![(path, &theirs[..])],
         vec![(path, &theirs), (beside, b"%PDF-1.7\n")],
@@ -553,6 +571,35 @@ fn the_pictures_of_a_drawing_are_read_with_its_scene() {
         assert_eq!(without["pictures"], Value::Null);
         assert_eq!(without["elements"], scene["elements"]);
     }
+}
+
+/// A drawing with one picture shown thousands of times took minutes to read, and as many copies of it.
+#[test]
+fn a_picture_shown_many_times_is_read_once() {
+    let elements: Vec<_> = (0..5000)
+        .map(|i| {
+            json!({
+                "id": format!("ż{i}"), "type": "image", "fileId": "żółw",
+                "x": i, "y": 2, "width": 30, "height": 40, "version": 1,
+            })
+        })
+        .collect();
+    let url = format!("data:image/png;base64,{}", "A".repeat(4 * 1024 * 1024));
+    let scene = json!({
+        "type": "excalidraw", "version": 2, "appState": {}, "elements": elements,
+        "files": { "żółw": { "mimeType": "image/png", "dataURL": url } },
+    });
+    let path = "Szkice/Łąka.excalidraw";
+    let (_, mut shell) = shell_with(&[(path, scene.to_string().as_bytes())]);
+    let began = std::time::Instant::now();
+    let scene = shell
+        .handle_rpc("drawing.read", json!({ "path": path }))
+        .expect(path);
+    let took = began.elapsed();
+    assert_eq!(scene["elements"].as_array().map(Vec::len), Some(5000));
+    assert_eq!(scene["pictures"], json!({ "żółw": url }));
+    // (Under a second. Read for every element, it is 20 GB to look through.)
+    assert!(took < std::time::Duration::from_secs(20), "{took:?}");
 }
 
 /// Only a picture takes room in the new file: one a link names that is something else, or that no

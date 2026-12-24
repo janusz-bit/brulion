@@ -1154,9 +1154,9 @@ pub(crate) fn read_drawing_scene(
     let (bytes, mut parsed) = read_drawing_at(vault, &path)?
         .ok_or_else(|| RpcError::not_found(format!("Drawing not found: {path}")))?;
     if parsed.format == FileFormat::ExcalidrawMarkdown {
-        // Pictures over the limit are no reason not to show the drawing: those are left out.
+        // (One that does not fit has a frame on the board, and the rest is shown.)
         let files = [(path.as_str(), &bytes[..])];
-        let _ = take_linked_pictures(vault, index, &files, &mut parsed.drawing, 0);
+        take_linked_pictures(vault, index, &files, &mut parsed.drawing, 0);
     }
     let hash = bases.keep(DrawingPlace::new(vault, &path), bytes, HashMap::new());
     Ok(drawing_to_scene_dto(path, &parsed.drawing, hash))
@@ -1254,14 +1254,14 @@ fn drawing_format(path: &str) -> FileFormat {
 /// The pictures of `drawing` that the plugin files it comes from (`made_from`: each one's path and
 /// bytes) have in files of their own ("## Embedded Files"), put into it: a file of another format has
 /// no place for the links. One that is no picture, or not in the notebook, stays the empty frame it
-/// is in the plugin file.
+/// is in the plugin file. Answers whether all fitted: one too large for the room left is left out.
 fn take_linked_pictures(
     vault: &mut Vault,
     index: &VaultIndex,
     made_from: &[(&str, &[u8])],
     drawing: &mut Drawing,
     now_ms: i64,
-) -> Result<(), RpcError> {
+) -> bool {
     let shown: HashSet<String> = drawing
         .strokes
         .iter()
@@ -1269,6 +1269,7 @@ fn take_linked_pictures(
         .chain(drawing.foreign.iter().map(|v| v.get("fileId").to_qstring()))
         .collect();
     let mut room = MAX_DRAWING_BYTES;
+    let mut all_fitted = true;
     let links = made_from
         .iter()
         .flat_map(|&(path, bytes)| embedded_files(bytes).into_iter().map(move |l| (path, l)));
@@ -1285,9 +1286,11 @@ fn take_linked_pictures(
         }
         // (Of all together: many links can name one large picture.)
         let size = vault.stat(&picture).map_or(0, |s| s.size);
-        room = room
-            .checked_sub(u64::try_from(size).unwrap_or(0))
-            .ok_or_else(drawing_too_large)?;
+        let Some(left) = room.checked_sub(u64::try_from(size).unwrap_or(0)) else {
+            all_fitted = false;
+            continue;
+        };
+        room = left;
         let data = vault.read_binary(&picture);
         let entry = data.and_then(|data| embedded_file_entry(&linked.file_id, &data));
         if let Some(mut entry) = entry {
@@ -1297,7 +1300,7 @@ fn take_linked_pictures(
             drawing.files.insert(linked.file_id, entry);
         }
     }
-    Ok(())
+    all_fitted
 }
 
 /// Whether the file at `path` starts as a picture that a drawing can show.
@@ -1536,7 +1539,9 @@ pub(crate) fn save_drawing_scene(
                 .iter()
                 .map(|v| (v.place.path.as_str(), &v.bytes[..]))
                 .collect();
-            take_linked_pictures(vault, index, &files, &mut drawing, now_ms)?;
+            if !take_linked_pictures(vault, index, &files, &mut drawing, now_ms) {
+                return Err(drawing_too_large());
+            }
         }
         let bytes = drawing_file(&target_path, &drawing, made_from, there.is_some(), now_ms)?;
         let erased = made_from.map(|from| bases.erased(&place, from, &drawing));
@@ -1598,7 +1603,9 @@ pub fn import_excalidraw_drawing(
 
     if parsed.format == FileFormat::ExcalidrawMarkdown {
         let files = [(source_path.as_str(), &bytes[..])];
-        take_linked_pictures(vault, index, &files, &mut parsed.drawing, now_ms)?;
+        if !take_linked_pictures(vault, index, &files, &mut parsed.drawing, now_ms) {
+            return Err(drawing_too_large());
+        }
     }
 
     let default_name = drawing_display_name(&source_path);
@@ -1684,9 +1691,11 @@ fn drawing_to_scene_dto(path: String, drawing: &Drawing, hash: String) -> Drawin
 /// The pictures of the drawing's elements that can be shown, by `file_id`. (Nothing but a picture's
 /// data: an address in a note's drawing would be asked for as soon as it is looked at.)
 fn pictures_shown(drawing: &Drawing) -> BTreeMap<String, String> {
-    let images = drawing.strokes.iter().filter(|s| !s.file_id.is_empty());
-    images
-        .map(|s| (s.file_id.clone(), safe_data_url(&drawing.files, &s.file_id)))
+    // Each once: thousands of elements can show one large picture.
+    let shown: HashSet<&str> = drawing.strokes.iter().map(|s| s.file_id.as_str()).collect();
+    shown
+        .into_iter()
+        .map(|id| (id.to_owned(), safe_data_url(&drawing.files, id)))
         .filter(|(_, url)| !url.is_empty())
         .collect()
 }

@@ -58,6 +58,13 @@ function Board() {
   return useAppStore((s) => s.drawingBoardOpen) ? <DrawingBoardModal /> : null;
 }
 
+type At = [clientX: number, clientY: number];
+function pointer(type: string, [clientX, clientY]: At, pointerId = 1, on = 'drawing-svg-canvas') {
+  const event = new MouseEvent(type, { bubbles: true, clientX, clientY });
+  Object.defineProperty(event, 'pointerId', { value: pointerId });
+  fireEvent(screen.getByTestId(on), event);
+}
+
 const shown = (id: string) =>
   screen.getByTestId('drawing-svg-canvas').querySelector(`[data-element-id="${id}"]`);
 
@@ -196,6 +203,55 @@ describe('What the drawing board draws', () => {
     fireEvent.click(shown('na nim')!);
     expect(shown('slajd')).not.toBeNull();
     expect(shown('na nim')).toBeNull();
+  });
+
+  it('leaves what is locked in its place when the rest of its group is moved or deleted', async () => {
+    const group = { groupId: 'g', groupIds: ['g'] };
+    await open([
+      element('kłódka', 'rect', { x: 300, y: 300, ...group, locked: true }),
+      element('luzem', 'rect', { x: 100, y: 100, ...group }),
+      element('też luzem', 'rect', { x: 100, y: 200, ...group }),
+    ]);
+    fireEvent.click(screen.getByTestId('drawing-tool-select'));
+    pointer('pointerdown', [110, 110]);
+    pointer('pointermove', [160, 130]);
+    pointer('pointerup', [160, 130]);
+    expect(screen.getByTestId('drawing-selection-count')).toHaveTextContent('2');
+    expect(shown('kłódka')).toHaveAttribute('x', '300');
+    expect(shown('luzem')).toHaveAttribute('x', '150');
+    fireEvent.click(screen.getByTestId('drawing-delete-selection-btn'));
+    expect([shown('kłódka'), shown('luzem'), shown('też luzem')].map(Boolean)).toEqual([
+      true,
+      false,
+      false,
+    ]);
+  });
+
+  it.each([
+    ['a move', 'drawing-svg-canvas', [120, 110], [150, 130], { x: '130', y: '120', width: '80' }],
+  ] as const)('ends %s as it stands when the system takes the pointer', async (_, on, from, to, is) => {
+    await open([element('a', 'rect', { x: 100, y: 100 })]);
+    fireEvent.click(screen.getByTestId('drawing-tool-select'));
+    pointer('pointerdown', [110, 110]);
+    pointer('pointerup', [110, 110]);
+    pointer('pointerdown', [...from], 7, on);
+    expect(screen.queryByTestId('drawing-selection-bar')).toBeNull();
+    pointer('pointermove', [...to], 7);
+    // A palm beside the pen ends nothing, and does not draw.
+    pointer('pointerdown', [500, 400], 8);
+    pointer('pointermove', [600, 400], 8);
+    pointer('pointercancel', [600, 400], 8);
+    expect(screen.queryByTestId('drawing-selection-bar')).toBeNull();
+
+    pointer('pointercancel', [...to], 7);
+    expect(screen.getByTestId('drawing-selection-bar')).toBeInTheDocument();
+    for (const [name, value] of Object.entries(is)) expect(shown('a')).toHaveAttribute(name, value);
+    // It is over: the pointer moves on alone, and the next one begins anew.
+    pointer('pointermove', [700, 400], 7);
+    for (const [name, value] of Object.entries(is)) expect(shown('a')).toHaveAttribute(name, value);
+    fireEvent.click(screen.getByTestId('drawing-undo-btn'));
+    expect(shown('a')).toHaveAttribute('x', '100');
+    expect(shown('a')).not.toHaveAttribute('transform');
   });
 
   it('keeps the pictures while the drawing is put aside, and sends them back as they were', async () => {

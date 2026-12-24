@@ -189,15 +189,29 @@ export function getElementBounds(el: DrawingElementDto): {
   };
 }
 
-/** What `items` take up together (`null` for none). */
-export function combinedBounds(items: DrawingElementDto[]): Box | null {
+/** What an element takes up as it is seen, turned by its rotation. */
+export function turnedBounds(el: DrawingElementDto): Box {
+  const { x, y, width, height } = getElementBounds(el);
+  const [cos, sin] = [Math.cos(el.rotation ?? 0), Math.sin(el.rotation ?? 0)].map(Math.abs) as [
+    number,
+    number,
+  ];
+  const [w, h] = [width * cos + height * sin, width * sin + height * cos];
+  return { x: x + (width - w) / 2, y: y + (height - h) / 2, width: w, height: h };
+}
+
+/** What `items` take up together (`null` for none), each as `boundsOf` says. */
+export function combinedBounds(
+  items: DrawingElementDto[],
+  boundsOf: (el: DrawingElementDto) => Box = getElementBounds,
+): Box | null {
   if (items.length === 0) return null;
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
   for (const el of items) {
-    const b = getElementBounds(el);
+    const b = boundsOf(el);
     if (b.x < minX) minX = b.x;
     if (b.y < minY) minY = b.y;
     if (b.x + b.width > maxX) maxX = b.x + b.width;

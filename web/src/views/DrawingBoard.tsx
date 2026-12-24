@@ -73,6 +73,7 @@ import {
   type InkStylusState,
   type InkTool,
 } from '@/views/m10a/ink/InkControls';
+import { useGesturePointer } from '@/views/m10a/ink/gesturePointer';
 
 const SKETCH_WIDTH = 960;
 const SKETCH_HEIGHT = 560;
@@ -197,6 +198,7 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
   const panOriginRef = useRef<{ clientX: number; clientY: number; panX: number; panY: number } | null>(null);
   const moveRef = useRef<{ start: DrawingPointDto; snapshot: DrawingElementDto[] } | null>(null);
   const seqRef = useRef(left ? lastStrokeNumber(left.history) : 0);
+  const gesture = useGesturePointer();
   const svgRef = useRef<SVGSVGElement>(null);
 
   const elements = history[historyIdx] ?? NO_ELEMENTS;
@@ -388,6 +390,7 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
       return;
     }
     trackStylus(event);
+    if (tool !== 'eraser' && !gesture.begin(event)) return;
 
     if (tool === 'hand' || event.button === 1) {
       setIsPanning(true);
@@ -498,7 +501,7 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
   };
 
   const handlePointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
-    if (stylus.stylusOnly && event.pointerType === 'touch') return;
+    if (gesture.isOther(event) || (stylus.stylusOnly && event.pointerType === 'touch')) return;
     trackStylus(event);
 
     if (panOriginRef.current) {
@@ -568,7 +571,8 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
     }
   };
 
-  const commitDraft = useCallback(() => {
+  const endGesture = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (!gesture.end(event)) return;
     if (panOriginRef.current) {
       panOriginRef.current = null;
       setIsPanning(false);
@@ -620,7 +624,7 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
     }
     setDraft(null);
     rectOriginRef.current = null;
-  }, [draft, elements, historyIdx, lassoPoints, marquee, pushElements, tool]);
+  };
 
   const handleUndo = useCallback(() => {
     setHistoryIdx((idx) => (idx > 0 ? idx - 1 : idx));
@@ -917,8 +921,10 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
             viewBox={viewBoxStr}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
-            onPointerUp={commitDraft}
-            onPointerLeave={commitDraft}
+            onPointerUp={endGesture}
+            // (A palm, a call, a gesture of the system: the gesture ends as it stands.)
+            onPointerCancel={endGesture}
+            onPointerLeave={endGesture}
           >
             <InkPaperPatternSvg
               pattern={paper}
