@@ -27,10 +27,10 @@ use std::time::{Duration, Instant};
 use brulion_app_shell::RpcError;
 use brulion_automation::{
     Access as UriAccess, Action as UriAction, Context as AutomationContext,
-    Decision as UriDecision, KeyStore, NotebookWriter, Plan as UriPlan, Request as UriRequest,
-    Writer as UriWriter, access_of, action_from_name, action_name, build_uri, decide,
-    execute as execute_uri_plan, key_state, parse_uri, plan as plan_uri, planned as planned_uri,
-    policy_from_name, policy_name, redacted_uri, uri_error_code,
+    Decision as UriDecision, KeyStore, NotebookWriter, Outcome as UriOutcome, Plan as UriPlan,
+    Request as UriRequest, Writer as UriWriter, access_of, action_from_name, action_name,
+    build_uri, decide, execute as execute_uri_plan, key_state, parse_uri, plan as plan_uri,
+    planned as planned_uri, policy_from_name, policy_name, redacted_uri, uri_error_code,
 };
 use brulion_dates::{
     DateSpec, Freq, Now, RecurrenceRule, UiLocale, iso_date, make_time, normalize_rule,
@@ -3743,6 +3743,27 @@ impl UriWriter for UnlockedNoteWriter<'_> {
     }
 }
 
+/// Carries `plan`, a write into a day's encrypted page, out in the app: it has the page's key while
+/// the page is unlocked. The events are for the windows.
+fn execute_in_open_note(
+    plan: &UriPlan,
+    backend: &Mutex<AppBackend>,
+    vault_root: &str,
+    request_id: &str,
+) -> (UriOutcome, Vec<brulion_app_shell::ShellEvent>) {
+    let mut writer = UnlockedNoteWriter {
+        backend,
+        vault_root,
+        events: Vec::new(),
+    };
+    let plan = UriPlan {
+        encrypted: false,
+        ..plan.clone()
+    };
+    let outcome = execute_uri_plan(&plan, &mut writer, request_id);
+    (outcome, writer.events)
+}
+
 /// Executes a `brulion://` URI against the open notebook via `brulion_automation::execute`.
 #[tauri::command]
 pub async fn automation_uri_execute<R: Runtime>(
@@ -3839,18 +3860,8 @@ pub async fn automation_uri_execute<R: Runtime>(
         }
         let outcome = if plan.encrypted && plan.access == UriAccess::Write {
             let state = app_for_run.state::<Mutex<AppBackend>>();
-            let mut writer = UnlockedNoteWriter {
-                backend: &state,
-                vault_root: &vault_for_run,
-                events: Vec::new(),
-            };
-            // The app has the key while the page is unlocked, so its writer may carry it out.
-            let open_plan = UriPlan {
-                encrypted: false,
-                ..plan
-            };
-            let outcome = execute_uri_plan(&open_plan, &mut writer, &req.id);
-            for event in writer.events {
+            let (outcome, events) = execute_in_open_note(&plan, &state, &vault_for_run, &req.id);
+            for event in events {
                 if let Err(e) = app_for_run.emit(SHELL_EVENT, event) {
                     log::warn!("cannot emit {SHELL_EVENT}: {e}");
                 }
@@ -4949,6 +4960,100 @@ mod tests {
             return None;
         }
         Some(guard)
+    }
+
+    /// Neither into the encrypted page of the day nor beside it, also when the target is a page
+    /// named by the day.
+    #[test]
+    fn automation_output_leaves_an_encrypted_day_alone() {
+        let vault_dir = tempfile::tempdir().unwrap();
+        let root = vault_dir.path().to_string_lossy().into_owned();
+        let journals_dir = vault_dir.path().join("journals");
+        fs::create_dir_all(&journals_dir).unwrap();
+        let encrypted = journals_dir.join("2026-12-24.mdenc");
+        fs::write(&encrypted, "{}").unwrap();
+        let now = utc_now(2026, 12, 24, 10, 15);
+        for (mode, title) in [
+            (AutomationTargetMode::Journal, ""),
+            (AutomationTargetMode::Page, "2026-12-24"),
+        ] {
+            let refused =
+                write_automation_output_to_vault(&root, mode, title, "Żółw", "tajne", &now)
+                    .unwrap_err();
+            assert_eq!(
+                refused,
+                "Cannot append automation output to encrypted note journals/2026-12-24.mdenc"
+            );
+            let left: Vec<_> = fs::read_dir(&journals_dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect();
+            assert_eq!(left, ["2026-12-24.mdenc"]);
+            assert_eq!(fs::read(&encrypted).unwrap(), b"{}");
+        }
+    }
+
+    /// What a `brulion://` address adds to a day's encrypted page goes through the app, which has
+    /// the key while the page is unlocked, and nowhere else.
+    #[test]
+    fn an_address_writes_into_an_unlocked_encrypted_day() {
+        const PASSWORD: &str = "Źdźbło trawy";
+        let dir = tempfile::tempdir().unwrap();
+        let vault_dir = dir.path().join("Notatnik");
+        fs::create_dir_all(vault_dir.join("journals")).unwrap();
+        let today = current_now().date().to_string();
+        fs::write(vault_dir.join(format!("journals/{today}.md")), "- wpis\n").unwrap();
+        let root = validate_root(&vault_dir.to_string_lossy()).unwrap();
+        let root = root.to_string_lossy().into_owned();
+        let mut backend = AppBackend::with_state_path(Some(dir.path().join("settings.json")));
+        backend
+            .dispatch("vault.open", serde_json::json!({ "path": root }))
+            .unwrap();
+        let done = backend
+            .dispatch(
+                "encryption.encryptNote",
+                serde_json::json!({ "pageId": format!("journals/{today}.md"), "password": PASSWORD }),
+            )
+            .unwrap();
+        let page_id = format!("journals/{today}.mdenc");
+        assert_eq!(done["pageId"], page_id.as_str());
+        let backend = Mutex::new(backend);
+
+        let run = |uri: &str| {
+            let request = parse_uri(uri).request.expect("an address");
+            let mut notebook = open_automation_notebook(&root, None).unwrap();
+            let ctx = AutomationContext {
+                now: current_now(),
+                locale: UiLocale::English,
+            };
+            let (vault, index) = notebook.vault_and_index();
+            let plan = plan_uri(&request, vault, index, &ctx);
+            assert!(plan.encrypted, "{plan:?}");
+            execute_in_open_note(&plan, &backend, &root, "")
+        };
+        let (added, events) = run("brulion://append?text=z+linku");
+        assert!(added.ok, "{added:?}");
+        assert_eq!(added.path, page_id);
+        assert_eq!(added.line, Some(1));
+        assert!(!events.is_empty());
+        let (gone, _) = run("brulion://append?heading=Brak&text=z+linku");
+        assert_eq!(gone.error, "heading_not_found");
+
+        let call = |method: &str, params: serde_json::Value| {
+            backend.lock().unwrap().dispatch(method, params).unwrap()
+        };
+        let page = call("page.read", serde_json::json!({ "pageId": page_id }));
+        assert_eq!(page["content"], "- wpis\n- z linku\n");
+        call(
+            "encryption.lockNote",
+            serde_json::json!({ "pageId": page_id }),
+        );
+        let before = fs::read(vault_dir.join(&page_id)).unwrap();
+        let (locked, _) = run("brulion://append?text=z+linku");
+        assert!(!locked.ok);
+        assert!(locked.message.contains(&today), "{}", locked.message);
+        assert_eq!(fs::read(vault_dir.join(&page_id)).unwrap(), before);
+        assert!(!vault_dir.join(format!("journals/{today}.md")).exists());
     }
 
     #[test]
