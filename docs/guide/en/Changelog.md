@@ -7,11 +7,14 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
-## 0.54.0 — December 23, 2026
+## 0.54.0 — December 24, 2026
 
 **Your text and data are not lost**
 - **Flashcard schedules, favorites and saved queries** — they reached the disk only when the notebook was closed properly, so a restart could lose them. Every change is now written at once, also on Android.
+- **Damaged files** — a file of habits, macros or extension approvals that was cut off or could not be read was taken for an empty one, and the next change wrote over it. Now Brulion says so and leaves the file as it is.
 - **Changes from a sync or another program** — a block, a table cell, a property, a title or the Source view that was open could write its old text back over such a change. Now a field you typed nothing in writes nothing, and when you did type, neither text is dropped without a word.
+- **Source mode** — when a note could not be saved, nothing said so, and the text was lost once you left the note. Now Brulion tells you, keeps the text in the editor, tries again by itself, and asks before you leave the note or quit. On macOS, Quit in the Dock and logging out still end the app without asking.
+- **A note in its own window** — after you opened another notebook, that window could write into the note of the same name there. Now it saves what you typed and closes with its own notebook. If the text cannot be saved, the window stays, names its notebook, and saves the text once you open that notebook again; only unsaved text of an encrypted note is lost, and Brulion says so.
 - **Vim keys and pasted lists** — text typed after `o`, `O` or `i` could disappear, and `dd` only emptied the block. Both work now, and a list pasted as plain text keeps its shape.
 - **The first letters** — what you type right after opening the command palette is no longer erased, and Enter there runs the row you chose, not the one under a resting pointer. Ctrl+J puts the cursor into today's journal, so you can start typing.
 - **A question before work is thrown away** — the drawing board, a new calendar event, the report of an AI answer and the writing assistant ask before they close with unsaved work. Comments and PDF notes keep their drafts while Brulion runs.
@@ -21,14 +24,18 @@ Here you'll find what changed in every version of Brulion, newest first. Full re
 
 **Encrypted notes and app lock**
 - **A PIN no longer locks you out** — after a restart, an app with a PIN showed an error instead of the lock screen. In the browser, loading the page again opened the notebook without the PIN; both are fixed.
+- **One lock for all windows** — a note's own window and quick capture did not follow the lock. Now it holds in every window, and one unlock opens them all. What you were typing is saved after the unlock; only text in an encrypted note that was not saved yet is lost with the lock. While Brulion is locked, a script that controls the app gets no names or texts of your notes.
+- **Damaged lock file** — when the file of the app lock is damaged, Brulion opens without a PIN, as before, but now it tells you, so that you can set a new PIN.
 - **Android widgets** — they no longer show tasks and titles while Brulion is locked.
 - **Encrypted notes lock on time** — an open encrypted note could stay on the screen after its time was over. Now it is saved and hidden after 5 minutes without use, or after the time you chose, also when the computer slept meanwhile. A time you set earlier stays; 1 minute can now be chosen too.
 
 **Drawings, PDFs and attachments**
 - **Damaged drawings** — a drawing file that could not be read opened as an empty page, and saving replaced it. Now Brulion names the file and the reason, leaves it alone and saves what you draw as a new drawing.
+- **Drawings changed elsewhere** — saving replaced a drawing that had changed on another device or in another app while you had it open. Now Brulion says so and leaves the file alone: save yours under another name, and you have both.
+- **Excalidraw notes** — the format **Excalidraw note** was offered, but saving in it always failed, and so did saving a drawing opened from an Excalidraw file. Now both are saved, and a drawing from an Excalidraw file goes back into that file with everything you did not change. A link to such a drawing, as Obsidian writes it, opens the drawing and no longer an empty board.
 - **Importing from Excalidraw** — a second import of the same file no longer replaces the drawing you have edited since.
 - **Cleanup and bases** — **Cleanup** no longer offers `.base` files as unused attachments.
-- **Cleanup and other files** — it no longer offers canvases, drawings, encrypted notes or favorites either.
+- **Cleanup and other files** — it no longer offers canvases, the background picture of a canvas group, drawings, encrypted notes, favorites, files of plugins, your own extensions or the page of your theme either.
 - **PDF pages** — upright pages are no longer squashed, and PDFs, drawings and other attachments open in their own viewers.
 
 **Extensions**
@@ -39,29 +46,36 @@ Here you'll find what changed in every version of Brulion, newest first. Full re
 **Gym, habits and flashcards**
 - **One unit and rest time** — the Gym view ignored the unit and rest time of its settings; now both places set the same. Ticking a set no longer converts its weight.
 - **Weights without a unit** — a line such as `60 5×5` is read in the gym's unit, a workout takes the rest time of its plan (`rest::`), and a progression step in kg or lb is converted correctly.
+- **Two workouts in a day** — a set you logged always went into the first one, even when that was a run noted in one line. Now it goes into the workout that has or plans its exercise.
+- **Times and decimals in plans** — a planned plank (`3×60 s`) turned into repetitions, and 61.25 kg into 61.3 kg. Now a plan keeps its times, distances and weights, and **Log workout set** asks for the time of a plank.
+- **Habits in the journal** — a habit you tick in the app is now also a line in that day's journal note, and a check you change in the note shows in the **Habits** view. A day without a note gets one, made from the journal template. Checks in your notes that 0.53.0 did not count now count, so your completion rate may change; days ticked in older versions stay done. A day whose note is encrypted gets no line.
 - **Habit schedules** — schedules such as `every 2 days` or `every month on the 15th` counted as daily. Now they are read as written, and one Brulion does not understand is marked as a problem. The completion rate counts from the habit's start, and extra check-offs do not lengthen a streak, so your numbers may change.
 - **Flashcards** — the **Type answer** and **Folders as decks** switches can be clicked, and every `Q :: A` line of a block is shown as a card of its own.
 
 **Tasks, search and writing**
-- **Dependencies of tasks** — the Tasks view shows what a task waits for, and marks a missing task or a cycle. A task's details stay in the window instead of opening below the whole list.
+- **Dependencies of tasks** — the Tasks view shows what a task waits for, and marks a missing task or a cycle; a click on `⛔` brings the other task into view. A task's details stay in the window, also in a split one, instead of opening below the whole list.
 - **Graph** — the **Tags** switch adds tags and no longer missing pages.
 - **Search, tags and calendar** — a wrong regular expression is reported instead of showing no results, a tag's page can show more than its first blocks, and changing the month also moves the selected day.
 - **Spell checking** — a note with many unknown words no longer freezes the app, and a correction changes the word you clicked, not another copy of it.
 - **Writing assistant** — the style buttons can be clicked, and the style, the language and your instruction all reach the model.
 - **Agents** — `@` in a message of a project's thread offers the project's files and folders.
+- **Agents' answers** — on a busy computer an answer or your question could go missing in a thread, stop halfway or stand there twice. Now each is there once. What an agent wrote before you stopped it is kept too, and so is a message still waiting when you stop the agent, choose another one or quit Brulion. The cursor stays in the field after the first message of a thread, so you can write the next one at once.
 
 **Android and small screens**
 - **Typing and touch** — the bar above the keyboard follows the field you edit, Enter on a phone starts a new line in chats, small buttons are easier to hit, and **All pages** has a **Select** button.
+- **Leaving with Home** — what you had typed into a field of a note without leaving it was lost when Android later ended the app. Now it is saved as you leave, and the field stays open, so you can go on typing.
 - **Reminders** — the settings show whether Android's battery optimisation may delay them, with a button to change it.
 - **Font and display size** — changing them in Android with Brulion open put the page under the status bar, lost the text being typed and made Back close the app instead of an open window. This no longer happens. The first tap or click on a table cell now opens it, also on a computer.
+- **Font size and zoom** — some starts ignored the font size set in Android, and the **UI & editor zoom** set in Brulion was gone once the keyboard came up. Now the two are multiplied, so if you use both, text may be larger than before. **Reset look** also ends the zoom at once.
 - **A rare hang** — Brulion could stop responding while Android made its window anew. This cause is gone.
 
 **Windows, menus and pasting**
 - **Menus on right-click** — tabs, links, search results, calendar events and agent threads have one, also with a long press or the menu key.
 - **Formatted text** — text copied from a web page or a document is pasted as Markdown; Ctrl+Shift+V pastes it as plain text.
 - **Focus and small windows** — after a menu or dialog closes, the keyboard focus returns to where it was, and menus stay inside the window. Focus mode (F8) no longer squeezes the text into a narrow strip, and the **Source mode** setting works.
-- **Start and shortcuts** — the window opens in your theme without a flash, and on Windows browser shortcuts such as F5 no longer reload Brulion.
+- **Start and shortcuts** — the window opens in your theme without a flash, the tray menu is in your language from the start, and on Windows browser shortcuts such as F5 no longer reload Brulion.
 - **macOS 13.3 or later** — the interface needs a newer web engine than older macOS versions have, so the stated minimum has been raised from macOS 11.
+- **Dashes and quotes on a Mac** — while you typed, macOS turned `--` into a long dash and straight quotes into curly ones, which broke a CSS snippet, a query or an agent's command. Now they stay as you type them; Brulion's own replacement of `--` in notes works as before.
 
 ## 0.53.0 — December 20, 2026
 
