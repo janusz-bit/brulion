@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useReducer, type RefObject } from 'react';
 import { useAppStore } from '@/store/appStore';
+import { inWindow } from './canvasView';
 
 export interface Box {
   x: number;
@@ -29,19 +30,19 @@ const isApart = (a: Box, b: Box) =>
  * place is not known.)
  */
 export function placeSelectionBar(
-  bar: { width: number; height: number },
+  { width, height }: { width: number; height: number },
   area: Box,
   { controls, messages }: { controls: Box[]; messages: Box[] },
   selection: Box | null,
 ): { x: number; y: number } | null {
   const highest = area.y + GAP;
-  const lowest = area.y + area.height - bar.height - GAP;
+  const lowest = area.y + area.height - height - GAP;
   const centre = selection ? selection.x + selection.width / 2 : area.x + area.width / 2;
-  const rightmost = area.x + area.width - bar.width - GAP;
-  const x = Math.round(Math.max(area.x + GAP, Math.min(centre - bar.width / 2, rightmost)));
+  const rightmost = area.x + area.width - width - GAP;
+  const x = Math.round(Math.max(area.x + GAP, Math.min(centre - width / 2, rightmost)));
 
   const beside = selection
-    ? [selection.y - GAP - bar.height, selection.y + selection.height + GAP].map(Math.round)
+    ? [selection.y - GAP - height, selection.y + selection.height + GAP].map(Math.round)
     : [];
   const clearOf = (taken: Box[]) => {
     // From the top: the edge, then right under each thing that may be in the way.
@@ -50,7 +51,7 @@ export function placeSelectionBar(
       .sort((a, b) => a - b);
     return [...beside, ...fromTheTop].find(
       (y) =>
-        y >= highest && y <= lowest && taken.every((box) => isApart({ x, y, ...bar }, box)),
+        y >= highest && y <= lowest && taken.every((box) => isApart({ x, y, width, height }, box)),
     );
   };
   const y = clearOf([...controls, ...messages]) ?? clearOf(controls);
@@ -87,20 +88,14 @@ const isOnScreen = ({ width, height }: Box) => width > 0 && height > 0;
 const boxesOf = (elements: Iterable<Element>) =>
   [...elements].map((element): Box => element.getBoundingClientRect()).filter(isOnScreen);
 
-/** `bounds` of the drawing, as `canvas` shows them, in pixels of the window. */
-function onScreen(canvas: SVGSVGElement, bounds: Box): Box | null {
-  const matrix = canvas.getScreenCTM?.();
-  if (!matrix) return null;
-  const corner = (x: number, y: number) => new DOMPoint(x, y).matrixTransform(matrix);
-  const from = corner(bounds.x, bounds.y);
-  const to = corner(bounds.x + bounds.width, bounds.y + bounds.height);
-  return { x: from.x, y: from.y, width: to.x - from.x, height: to.y - from.y };
-}
-
-/** Keeps the bar of what is selected at `bounds` on `canvas` in its place (`placeSelectionBar`). */
+/**
+ * Keeps the bar of what is selected at `bounds` in its place (`placeSelectionBar`) on `canvas`, which
+ * shows `view` of the drawing.
+ */
 export function useSelectionBarPlace(
   barRef: RefObject<HTMLDivElement | null>,
   canvas: RefObject<SVGSVGElement | null>,
+  view: Box | null,
   bounds: Box | null,
 ): void {
   const [, placeAgain] = useReducer((n: number) => n + 1, 0);
@@ -124,7 +119,7 @@ export function useSelectionBarPlace(
         ]),
         messages: boxesOf(messages.filter((message) => stage.contains(message))),
       },
-      bounds && canvas.current && onScreen(canvas.current, bounds),
+      bounds && canvas.current && inWindow(canvas.current.getBoundingClientRect(), view, bounds),
     );
     bar.style.visibility = place ? '' : 'hidden';
     if (!place) return;

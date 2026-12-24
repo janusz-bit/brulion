@@ -22,11 +22,13 @@ function show(onStage = <i className="ink-zoom" data-area="zoom" />) {
   render(
     <>
       <div className="ink-stage" data-area="stage">
-        <svg ref={canvas} />
+        <svg ref={canvas} data-area="stage" />
         {onStage}
         <DrawingSelectionBar
           canvas={canvas}
-          bounds={{ x: 0, y: 0, width: 10, height: 10 }}
+          view={null}
+          // (All of the canvas: the bar stands at the top of it.)
+          bounds={{ x: 0, y: 0, width: 600, height: 400 }}
           count={1}
           canGroup={false}
           canUngroup={false}
@@ -66,6 +68,7 @@ afterEach(() => {
 
 describe('the bar of a selection', () => {
   it('looks at what lies over its own canvas, not over another one', () => {
+    place('zoom', 112, 450, 576, 40);
     place('other zoom', 250, 100, 300, 40);
     show();
     expect(bar()).toEqual([150, 8]);

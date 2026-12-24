@@ -104,6 +104,8 @@ import {
   type InkStylusState,
   type InkTool,
 } from '@/views/m10a/ink/InkControls';
+import { panToHold, pointUnder, viewBoxOf, type Point } from '@/views/m10a/ink/canvasView';
+import { useDrawnState } from '@/views/m10a/ink/drawnState';
 import { useGesturePointer } from '@/views/m10a/ink/gesturePointer';
 import type { Box } from '@/views/m10a/ink/selectionBarPlace';
 
@@ -131,6 +133,28 @@ function makeDrawingBaseline(
 /** A new, empty board: its backing follows the app theme until something is drawn or saved. */
 function blankBaseline(): DrawingBaselineSnapshot {
   return makeDrawingBaseline(CANVAS_WIDTH, CANVAS_HEIGHT, EMPTY_DRAWING_ELEMENTS, 'blank', 24, null, null);
+}
+
+/** The zoom, up to `most`, and the place at which a sheet of `width` and `height` shows all of `b`. */
+function fittedView(b: Box, width: number, height: number, most: number): { zoom: number; pan: Point } {
+  const pad = 32;
+  const zoom = Math.min(width / (b.width + pad * 2), height / (b.height + pad * 2), most);
+  return {
+    // (Rounded down: a hundredth more cuts off a long drawing.)
+    zoom: Math.max(MIN_ZOOM, Math.floor(zoom * 100) / 100),
+    pan: { x: Math.round(b.x - pad), y: Math.round(b.y - pad) },
+  };
+}
+
+/**
+ * How a drawing is shown first: its sheet, as it is; all of it when something is drawn outside the
+ * sheet. (The canvas of a phone is higher than the sheet, and is drawn on up to its edges.)
+ */
+function firstView({ elements, width, height }: DrawingBaselineSnapshot): { zoom: number; pan: Point } {
+  const b = combinedBounds(elements, turnedBounds);
+  const isOnSheet =
+    !b || (b.x >= 0 && b.y >= 0 && b.x + b.width <= width && b.y + b.height <= height);
+  return isOnSheet ? { zoom: 1, pan: { x: 0, y: 0 } } : fittedView(b, width, height, 1);
 }
 
 /** A drawing file as the board shows it: its backdrop, and the baseline it gives. */
@@ -623,15 +647,16 @@ export function DrawingBoardModal() {
   const [draftRestored, setDraftRestored] = useState(false);
   // A draft whose file was changed elsewhere since: the board shows the file, a chip brings it back.
   const [staleDraftId, setStaleDraftId] = useState<string | null>(null);
-  const [draftElement, setDraftElement] = useState<DrawingElementDto | null>(null);
+  const [draftElement, draftNow, setDraftElement] = useDrawnState<DrawingElementDto | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   // From the press on: the selection's bar must not come under the pointer that moves it.
   const [isTransforming, setIsTransforming] = useState(false);
-  const [marquee, setMarquee] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
-  const [lassoPoints, setLassoPoints] = useState<Array<{ x: number; y: number }> | null>(null);
+  const [marquee, marqueeNow, setMarquee] = useDrawnState<Box | null>(null);
+  const [lassoPoints, lassoNow, setLassoPoints] = useDrawnState<Point[] | null>(null);
 
   const dragStartRef = useRef<DrawingPointDto | null>(null);
-  const panOriginRef = useRef<{ clientX: number; clientY: number; panX: number; panY: number } | null>(null);
+  // The point of the drawing that the hand holds.
+  const heldRef = useRef<Point | null>(null);
   const transformRef = useRef<
     | { kind: 'move'; start: DrawingPointDto; snapshot: DrawingElementDto[] }
     | {
@@ -905,6 +930,9 @@ export function DrawingBoardModal() {
       setDarkBacking(scene.darkBacking);
       setPaper(loaded.paper);
       setPaperSpacing(loaded.paperSpacing);
+      const first = firstView(loaded);
+      setZoom(first.zoom);
+      setPan(first.pan);
       setBackdrop(loadedBackdrop);
       // Strokes drawn while the file was read go on top of it.
       setHistory((prev) =>
@@ -918,7 +946,16 @@ export function DrawingBoardModal() {
       setDiskHash(scene.hash);
     }, (err: unknown) => leaveFile(path, err));
     return stopShowing;
-  }, [open, storeDraftId, activeDrawingPath, readDrawing, resetDiscard]);
+  }, [
+    open,
+    storeDraftId,
+    activeDrawingPath,
+    readDrawing,
+    resetDiscard,
+    setDraftElement,
+    setMarquee,
+    setLassoPoints,
+  ]);
 
   // How a save ended, also one begun before this board was put aside and opened again.
   useEffect(
@@ -1056,32 +1093,16 @@ export function DrawingBoardModal() {
     };
   }, [backdrop?.path, backdrop?.page, backdrop?.kind]);
 
-  const viewBoxW = width / zoom;
-  const viewBoxH = height / zoom;
-  const viewBoxStr = `${pan.x} ${pan.y} ${viewBoxW} ${viewBoxH}`;
+  const view: Box = { ...pan, width: width / zoom, height: height / zoom };
+  const viewBoxStr = viewBoxOf(view);
 
-  const toCanvasPoint = (e: ReactPointerEvent<SVGSVGElement>): DrawingPointDto => {
-    const svg = svgRef.current;
-    const rawPressure =
+  const canvasBox = (): Box => svgRef.current!.getBoundingClientRect();
+  const toCanvasPoint = (e: ReactPointerEvent): DrawingPointDto => {
+    const pressure =
       typeof e.pressure === 'number' && Number.isFinite(e.pressure) && e.pressure > 0
         ? e.pressure
         : 0.5;
-    if (!svg) return { x: 100, y: 100, pressure: rawPressure };
-    const rect = svg.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) {
-      return {
-        x: Math.round(e.clientX || 120),
-        y: Math.round(e.clientY || 120),
-        pressure: rawPressure,
-      };
-    }
-    const x = pan.x + ((e.clientX - rect.left) / rect.width) * viewBoxW;
-    const y = pan.y + ((e.clientY - rect.top) / rect.height) * viewBoxH;
-    return {
-      x: Math.round(x * 10) / 10,
-      y: Math.round(y * 10) / 10,
-      pressure: rawPressure,
-    };
+    return { ...pointUnder(canvasBox(), view, e), pressure };
   };
 
   const trackStylus = (e: ReactPointerEvent<SVGSVGElement>) => {
@@ -1192,12 +1213,7 @@ export function DrawingBoardModal() {
 
     if (tool === 'hand' || spaceHeld || e.button === 1) {
       setIsPanning(true);
-      panOriginRef.current = {
-        clientX: e.clientX,
-        clientY: e.clientY,
-        panX: pan.x,
-        panY: pan.y,
-      };
+      heldRef.current = pointUnder(canvasBox(), view, e);
       return;
     }
 
@@ -1333,17 +1349,8 @@ export function DrawingBoardModal() {
     if (gesture.isOther(e) || (stylus.stylusOnly && e.pointerType === 'touch')) return;
     trackStylus(e);
 
-    if (panOriginRef.current) {
-      const svg = svgRef.current;
-      const rect = svg?.getBoundingClientRect();
-      const scaleX = rect && rect.width > 0 ? viewBoxW / rect.width : 1;
-      const scaleY = rect && rect.height > 0 ? viewBoxH / rect.height : 1;
-      const dx = (e.clientX - panOriginRef.current.clientX) * scaleX;
-      const dy = (e.clientY - panOriginRef.current.clientY) * scaleY;
-      setPan({
-        x: Math.round(panOriginRef.current.panX - dx),
-        y: Math.round(panOriginRef.current.panY - dy),
-      });
+    if (heldRef.current) {
+      setPan(panToHold(canvasBox(), view, heldRef.current, e));
       return;
     }
 
@@ -1400,9 +1407,9 @@ export function DrawingBoardModal() {
     const pt = toCanvasPoint(e);
 
     if (tool === 'select') {
-      if (selectMode === 'lasso' && lassoPoints) {
-        setLassoPoints((prev) => (prev ? [...prev, pt] : [pt]));
-      } else if (marquee) {
+      if (lassoNow.current) {
+        setLassoPoints([...lassoNow.current, pt]);
+      } else if (marqueeNow.current) {
         setMarquee({
           x: Math.min(start.x, pt.x),
           y: Math.min(start.y, pt.y),
@@ -1413,20 +1420,21 @@ export function DrawingBoardModal() {
       return;
     }
 
-    if (!draftElement) return;
-    if (draftElement.kind === 'freedraw') {
-      setDraftElement({ ...draftElement, points: [...draftElement.points, pt] });
-    } else if (draftElement.kind === 'rect' || draftElement.kind === 'ellipse') {
+    const drawn = draftNow.current;
+    if (!drawn) return;
+    if (drawn.kind === 'freedraw') {
+      setDraftElement({ ...drawn, points: [...drawn.points, pt] });
+    } else if (drawn.kind === 'rect' || drawn.kind === 'ellipse') {
       setDraftElement({
-        ...draftElement,
+        ...drawn,
         x: Math.min(start.x, pt.x),
         y: Math.min(start.y, pt.y),
         width: Math.abs(pt.x - start.x),
         height: Math.abs(pt.y - start.y),
       });
-    } else if (draftElement.kind === 'line' || draftElement.kind === 'arrow') {
+    } else if (drawn.kind === 'line' || drawn.kind === 'arrow') {
       setDraftElement({
-        ...draftElement,
+        ...drawn,
         x: start.x,
         y: start.y,
         width: pt.x - start.x,
@@ -1438,8 +1446,8 @@ export function DrawingBoardModal() {
 
   const handlePointerUp = (e: ReactPointerEvent<SVGSVGElement>) => {
     if (!gesture.end(e)) return;
-    if (panOriginRef.current) {
-      panOriginRef.current = null;
+    if (heldRef.current) {
+      heldRef.current = null;
       setIsPanning(false);
       return;
     }
@@ -1451,13 +1459,15 @@ export function DrawingBoardModal() {
       // Push committed transform onto undo stack
       setHistory((prev) => {
         const before = prev.slice(0, historyIndex);
-        return [...before, snapshot, elements].slice(-100);
+        const now = prev[historyIndex] ?? snapshot;
+        return [...before, snapshot, now].slice(-100);
       });
       setHistoryIndex((idx) => Math.min(idx + 1, 99));
       return;
     }
 
     if (tool === 'select') {
+      const [marquee, lasso] = [marqueeNow.current, lassoNow.current];
       if (marquee) {
         const hits = elements
           .filter((el) => {
@@ -1473,12 +1483,12 @@ export function DrawingBoardModal() {
           .map((el) => el.id);
         setSelectedIds(expandSelectionWithGroups(hits));
         setMarquee(null);
-      } else if (lassoPoints && lassoPoints.length >= 3) {
+      } else if (lasso && lasso.length >= 3) {
         const hits = elements
           .filter((el) => {
             if (el.locked) return false;
             const b = getElementBounds(el);
-            return pointInPolygon(b.x + b.width / 2, b.y + b.height / 2, lassoPoints);
+            return pointInPolygon(b.x + b.width / 2, b.y + b.height / 2, lasso);
           })
           .map((el) => el.id);
         setSelectedIds(expandSelectionWithGroups(hits));
@@ -1490,8 +1500,8 @@ export function DrawingBoardModal() {
       return;
     }
 
-    if (!draftElement) return;
-    let committed = draftElement;
+    let committed = draftNow.current;
+    if (!committed) return;
     if (
       (committed.kind === 'rect' || committed.kind === 'ellipse') &&
       committed.width < 4 &&
@@ -1542,13 +1552,9 @@ export function DrawingBoardModal() {
       handleZoomReset();
       return;
     }
-    const pad = 32;
-    const z = Math.max(
-      MIN_ZOOM,
-      Math.min(MAX_ZOOM, Math.min(width / (b.width + pad * 2), height / (b.height + pad * 2))),
-    );
-    setZoom(Number(z.toFixed(2)));
-    setPan({ x: Math.round(b.x - pad), y: Math.round(b.y - pad) });
+    const fitted = fittedView(b, width, height, MAX_ZOOM);
+    setZoom(fitted.zoom);
+    setPan(fitted.pan);
   };
 
   const handleGroupSelection = () => {
@@ -1773,13 +1779,7 @@ export function DrawingBoardModal() {
     e.stopPropagation();
     if (!selectionBounds || !svgRef.current || !gesture.begin(e)) return;
     captureGesture(e.pointerId);
-    const svg = svgRef.current;
-    const rect = svg.getBoundingClientRect();
-    const pt = {
-      x: pan.x + ((e.clientX - rect.left) / (rect.width || 1)) * viewBoxW,
-      y: pan.y + ((e.clientY - rect.top) / (rect.height || 1)) * viewBoxH,
-      pressure: 0.5,
-    };
+    const pt = toCanvasPoint(e);
     transformRef.current = {
       kind: 'scale',
       dir,
@@ -1794,12 +1794,7 @@ export function DrawingBoardModal() {
     e.stopPropagation();
     if (!selectionBounds || !svgRef.current || !gesture.begin(e)) return;
     captureGesture(e.pointerId);
-    const svg = svgRef.current;
-    const rect = svg.getBoundingClientRect();
-    const pt = {
-      x: pan.x + ((e.clientX - rect.left) / (rect.width || 1)) * viewBoxW,
-      y: pan.y + ((e.clientY - rect.top) / (rect.height || 1)) * viewBoxH,
-    };
+    const pt = toCanvasPoint(e);
     const center = {
       x: selectionBounds.x + selectionBounds.width / 2,
       y: selectionBounds.y + selectionBounds.height / 2,
@@ -2161,26 +2156,25 @@ export function DrawingBoardModal() {
               >
                 {darkBacking ? (
                   <rect
-                    x={pan.x - width}
-                    y={pan.y - height}
-                    width={width * 3}
-                    height={height * 3}
+                    x={view.x - view.width}
+                    y={view.y - view.height}
+                    width={view.width * 3}
+                    height={view.height * 3}
                     fill="var(--brulion-preview-dark-bg)"
                   />
                 ) : (
                   <rect
-                    x={pan.x - width}
-                    y={pan.y - height}
-                    width={width * 3}
-                    height={height * 3}
+                    x={view.x - view.width}
+                    y={view.y - view.height}
+                    width={view.width * 3}
+                    height={view.height * 3}
                     fill="var(--brulion-preview-light-bg)"
                   />
                 )}
                 <InkPaperPatternSvg
                   pattern={paper}
                   spacing={paperSpacing}
-                  width={width}
-                  height={height}
+                  view={view}
                   idPrefix="modal-ink"
                 />
                 {backdrop && backdrop.visible && backdrop.url ? (
@@ -2388,6 +2382,7 @@ export function DrawingBoardModal() {
             {/* (The last one: where it covers a message, its buttons are on top.) */}
             <DrawingSelectionBar
               canvas={svgRef}
+              view={view}
               bounds={isTransforming ? null : barBounds}
               count={selectedIds.length}
               canGroup={canGroup}

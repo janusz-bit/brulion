@@ -229,6 +229,8 @@ describe('What the drawing board draws', () => {
 
   it.each([
     ['a move', 'drawing-svg-canvas', [120, 110], [150, 130], { x: '130', y: '120', width: '80' }],
+    ['a scaling', 'drawing-handle-e', [184, 120], [214, 120], { x: '100', y: '100', width: '110' }],
+    ['a turn', 'drawing-handle-rotate', [140, 76], [190, 120], { transform: 'rotate(90.0 140.0 120.0)' }],
   ] as const)('ends %s as it stands when the system takes the pointer', async (_, on, from, to, is) => {
     await open([element('a', 'rect', { x: 100, y: 100 })]);
     fireEvent.click(screen.getByTestId('drawing-tool-select'));
@@ -275,5 +277,136 @@ describe('What the drawing board draws', () => {
       { ...image, opacity: 100 },
       { ...element('romb', 'diamond'), opacity: 100 },
     ]);
+  });
+});
+
+describe('Where a stroke lands', () => {
+  const PHONE = [21, 123, 370, 611] as const;
+  const WIDE = [10, 20, 1600, 480] as const;
+
+  function layOut(canvas: readonly [number, number, number, number]) {
+    vi.spyOn(SVGElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(...canvas));
+  }
+  const line = (id = 'el') => {
+    const path = shown(id) ?? screen.getByTestId('drawing-svg-canvas').querySelector('line')!;
+    return ['x1', 'y1', 'x2', 'y2'].map((name) => Number(path.getAttribute(name)));
+  };
+  const drawLine = (from: At, to: At) => {
+    fireEvent.click(screen.getByTestId('drawing-tool-line'));
+    pointer('pointerdown', from);
+    pointer('pointermove', to);
+    pointer('pointerup', to);
+  };
+
+  it.each([
+    // The sheet is 800x480: at 412x915 its unit is 0.4625 px, and it is 222 px high.
+    ['higher than the sheet', PHONE, [40, 260], [370, 660]],
+    ['wider than the sheet', WIDE, [40, 60], [340, 360]],
+  ] as const)('is under the pointer on a canvas %s', async (_, canvas, from, to) => {
+    layOut(canvas);
+    render(<Board />);
+    act(() => useAppStore.getState().openDrawingBoard());
+    await settle();
+    drawLine([...from], [...to]);
+    const [x1, y1, x2, y2] = line() as [number, number, number, number];
+    const unit = Math.min(canvas[2] / 800, canvas[3] / 480);
+    // As long, and as steep, as the way of the pointer.
+    expect((x2 - x1) * unit).toBeCloseTo(to[0] - from[0], 0);
+    expect((y2 - y1) * unit).toBeCloseTo(to[1] - from[1], 0);
+    // From the middle of the canvas, which is the middle of the sheet.
+    expect((x1 - 400) * unit).toBeCloseTo(from[0] - (canvas[0] + canvas[2] / 2), 0);
+    expect((y1 - 240) * unit).toBeCloseTo(from[1] - (canvas[1] + canvas[3] / 2), 0);
+
+    // The hand takes the sheet by the place it holds, and a stroke is under the pointer again.
+    fireEvent.click(screen.getByTestId('drawing-tool-hand'));
+    pointer('pointerdown', [100, 300]);
+    pointer('pointermove', [160, 340]);
+    pointer('pointerup', [160, 340]);
+    fireEvent.click(screen.getByTestId('drawing-undo-btn'));
+    drawLine([from[0] + 60, from[1] + 40], [to[0] + 60, to[1] + 40]);
+    line().forEach((value, i) => expect(Math.abs(value - [x1, y1, x2, y2][i]!)).toBeLessThan(0.2));
+  });
+
+  it('is under the pointer when a selection is moved and scaled', async () => {
+    layOut(PHONE);
+    await open([element('a', 'rect', { x: 300, y: 200, width: 200, height: 80 })]);
+    fireEvent.click(screen.getByTestId('drawing-tool-select'));
+    // The middle of the canvas is on the shape.
+    pointer('pointerdown', [206, 428]);
+    pointer('pointermove', [206 + 37, 428 + 74]);
+    pointer('pointerup', [206 + 37, 428 + 74]);
+    expect(Number(shown('a')!.getAttribute('x'))).toBeCloseTo(380);
+    expect(Number(shown('a')!.getAttribute('y'))).toBeCloseTo(360);
+    const right = [300, 520] as At;
+    pointer('pointerdown', right, 1, 'drawing-handle-e');
+    pointer('pointermove', [right[0] + 37, right[1]]);
+    pointer('pointerup', [right[0] + 37, right[1]]);
+    expect(Number(shown('a')!.getAttribute('width'))).toBeCloseTo(280);
+  });
+
+  it('ends at the last move, also when React has drawn none of them yet', async () => {
+    await open([element('a', 'rect', { x: 100, y: 100 }), element('b', 'rect', { x: 300, y: 300 })]);
+    const canvas = screen.getByTestId('drawing-svg-canvas');
+    /** Two moves and the release at once: a flick, or a slow computer. */
+    const flick = (...[from, over, to]: [At, At, At]) => {
+      pointer('pointerdown', from);
+      act(() => {
+        pointer('pointermove', over);
+        pointer('pointermove', to);
+        pointer('pointerup', to);
+      });
+    };
+    fireEvent.click(screen.getByTestId('drawing-tool-freedraw'));
+    flick([500, 50], [520, 60], [540, 90]);
+    expect([...canvas.querySelectorAll('path[data-element-id]')].at(-1)).toHaveAttribute(
+      'd',
+      'M 500.0 50.0 L 520.0 60.0 L 540.0 90.0',
+    );
+    fireEvent.click(screen.getByTestId('drawing-tool-ellipse'));
+    flick([600, 100], [610, 110], [700, 160]);
+    expect(canvas.querySelector('ellipse')).toHaveAttribute('rx', '50');
+
+    fireEvent.click(screen.getByTestId('drawing-tool-select'));
+    const selected = () => screen.queryByTestId('drawing-selection-count')?.textContent;
+    flick([10, 10], [20, 20], [450, 450]);
+    expect(selected()).toBe('2');
+    fireEvent.click(screen.getByTestId('drawing-select-mode-lasso'));
+    flick([10, 10], [300, 10], [10, 300]);
+    expect(selected()).toBe('1');
+    // (On the shape that is selected.)
+    flick([110, 110], [120, 120], [150, 160]);
+    expect(shown('a')).toHaveAttribute('x', '140');
+    fireEvent.click(screen.getByTestId('drawing-undo-btn'));
+    expect(shown('a')).toHaveAttribute('x', '100');
+  });
+
+  it('shows all of a drawing at first when some of it is beside the sheet', async () => {
+    const sheet = () => screen.getByTestId('drawing-svg-canvas').getAttribute('viewBox');
+    await open([element('a', 'rect'), element('b', 'rect', { x: 700, y: 440, width: 100 })]);
+    expect(sheet()).toBe('0 0 800 480');
+    act(() => useAppStore.getState().closeDrawingBoard());
+    cleanup();
+
+    // Drawn on a phone, up to the edges of its canvas.
+    await open([
+      element('u góry', 'rect', { x: 10, y: -400 }),
+      element('na dole', 'rect', { x: 700, y: 800 }),
+    ]);
+    const [x, y, w, h] = sheet()!.split(' ').map(Number) as [number, number, number, number];
+    expect(x).toBeLessThanOrEqual(10);
+    expect(y).toBeLessThanOrEqual(-400);
+    expect(x + w).toBeGreaterThanOrEqual(780);
+    expect(y + h).toBeGreaterThanOrEqual(840);
+    // The sheet's colour and its lines go on as far as a canvas shows them, higher than the sheet too.
+    const [backing] = screen.getByTestId('drawing-svg-canvas').querySelectorAll('rect');
+    const covered = ['x', 'y', 'width', 'height'].map((n) => Number(backing!.getAttribute(n)));
+    expect(covered).toEqual([x - w, y - h, w * 3, h * 3]);
+    fireEvent.click(screen.getByTestId('drawing-paper-btn'));
+    fireEvent.click(screen.getByTestId('drawing-paper-grid'));
+    const lines = document.querySelector('.ink-paper-layer > path');
+    expect(lines).toHaveAttribute('d', `M ${x - w} ${y - h} H ${x - w + w * 3} V ${y - h + h * 3} H ${x - w} Z`);
+    fireEvent.click(screen.getByTestId('drawing-paper-blank'));
+    // It is a look alone: nothing is there to save.
+    expect(screen.queryByTestId('drawing-unsaved-badge')).toBeNull();
   });
 });

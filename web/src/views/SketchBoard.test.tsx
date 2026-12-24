@@ -277,3 +277,74 @@ describe('the bar over a selection', () => {
     expect(x()).toBe('80');
   });
 });
+
+describe('where a stroke of a sketch lands', () => {
+  it('is under the pointer as it begins, zoomed and moved', () => {
+    const canvas = { x: 16, y: 262, width: 380, height: 443 };
+    vi.spyOn(SVGElement.prototype, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(canvas.x, canvas.y, canvas.width, canvas.height),
+    );
+    render(<DrawingBoard />);
+    const svg = () => screen.getByTestId('drawing-svg');
+    /** Where the last line is in the window, as the SVG shows it: whole and centred. */
+    const seen = () => {
+      const line = [...svg().querySelectorAll('line')].at(-1)!;
+      const [x1, y1, x2, y2] = ['x1', 'y1', 'x2', 'y2'].map((n) => Number(line.getAttribute(n)));
+      const box = svg().getAttribute('viewBox')?.split(' ').map(Number);
+      if (!box) return [x1! + canvas.x, y1! + canvas.y, x2! + canvas.x, y2! + canvas.y];
+      const [x, y, w, h] = box as [number, number, number, number];
+      const unit = Math.min(canvas.width / w, canvas.height / h);
+      const left = canvas.x + (canvas.width - w * unit) / 2;
+      const top = canvas.y + (canvas.height - h * unit) / 2;
+      return [x1!, x2!, y1!, y2!].flatMap((v, i) => (i < 2 ? [left + (v - x) * unit] : [])).concat(
+        [y1!, y2!].map((v) => top + (v - y) * unit),
+      );
+    };
+    const lands = () => {
+      drag('line', [40, 300], [360, 680]);
+      return seen().map(Math.round).sort((a, b) => a - b);
+    };
+    expect(lands()).toEqual([40, 300, 360, 680]);
+    fireEvent.click(screen.getByTestId('drawing-zoom-in'));
+    expect(lands()).toEqual([40, 300, 360, 680]);
+    // What the hand holds goes with it.
+    drag('hand', [100, 400], [180, 370]);
+    expect(seen().map(Math.round).sort((a, b) => a - b)).toEqual([120, 270, 440, 650]);
+    expect(lands()).toEqual([40, 300, 360, 680]);
+  });
+  it('ends at the last move, also when React has drawn none of them yet', () => {
+    render(<DrawingBoard />);
+    const canvas = screen.getByTestId('drawing-svg');
+    /** Two moves and the release at once: a flick, or a slow computer. */
+    const flick = (...points: Array<[number, number]>) => {
+      const send = (type: string, [clientX, clientY]: [number, number]) =>
+        fireEvent(canvas, new MouseEvent(type, { bubbles: true, clientX, clientY }));
+      send('pointerdown', points[0]!);
+      act(() => {
+        for (const point of points.slice(1)) send('pointermove', point);
+        send('pointerup', points.at(-1)!);
+      });
+    };
+    const choose = (id: string) => fireEvent.click(screen.getByTestId(id));
+    choose('drawing-tool-freedraw');
+    flick([300, 10], [320, 20], [340, 50]);
+    expect(canvas.querySelector('path[data-stroke-id]')).toHaveAttribute(
+      'd',
+      'M 300.0 10.0 L 320.0 20.0 L 340.0 50.0',
+    );
+    choose('drawing-tool-rect');
+    flick([80, 10], [90, 20], [140, 60]);
+    const shape = canvas.querySelector('rect[data-stroke-id]')!;
+    expect(shape).toHaveAttribute('width', '60');
+
+    choose('drawing-tool-select');
+    const selected = () => screen.queryByTestId('drawing-selection-count')?.textContent;
+    flick([10, 5], [20, 6], [200, 100]);
+    expect(selected()).toBe('1');
+    choose('drawing-select-mode-lasso');
+    flick([10, 5], [390, 5], [10, 200]);
+    expect(selected()).toBe('2');
+    flick([100, 30], [105, 35], [130, 50]);
+    expect(shape).toHaveAttribute('x', '110');
+  });
+});

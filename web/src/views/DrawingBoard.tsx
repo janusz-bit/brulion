@@ -73,7 +73,10 @@ import {
   type InkStylusState,
   type InkTool,
 } from '@/views/m10a/ink/InkControls';
+import { panToHold, pointUnder, viewBoxOf, type Point } from '@/views/m10a/ink/canvasView';
+import { useDrawnState } from '@/views/m10a/ink/drawnState';
 import { useGesturePointer } from '@/views/m10a/ink/gesturePointer';
+import type { Box } from '@/views/m10a/ink/selectionBarPlace';
 
 const SKETCH_WIDTH = 960;
 const SKETCH_HEIGHT = 560;
@@ -175,12 +178,12 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
 
   const [history, setHistory] = useState<DrawingElementDto[][]>(left?.history ?? [[]]);
   const [historyIdx, setHistoryIdx] = useState(left?.historyIndex ?? 0);
-  const [draft, setDraft] = useState<DrawingElementDto | null>(null);
+  const [draft, draftNow, setDraft] = useDrawnState<DrawingElementDto | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   // From the press on: the selection's bar must not come under the pointer that moves it.
   const [isMoving, setIsMoving] = useState(false);
-  const [marquee, setMarquee] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
-  const [lassoPoints, setLassoPoints] = useState<Array<{ x: number; y: number }> | null>(null);
+  const [marquee, marqueeNow, setMarquee] = useDrawnState<Box | null>(null);
+  const [lassoPoints, lassoNow, setLassoPoints] = useDrawnState<Point[] | null>(null);
 
   const [{ filePath: savePath, format: saveFormat }, setTarget] = useState(() => ({
     filePath: left?.filePath ?? sketchPath('svg', '', null),
@@ -195,7 +198,8 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
   const saving = useSyncExternalStore(watchDrawingSaves, () => isDrawingSaveRunning(draftId));
 
   const rectOriginRef = useRef<DrawingPointDto | null>(null);
-  const panOriginRef = useRef<{ clientX: number; clientY: number; panX: number; panY: number } | null>(null);
+  // The point of the sketch that the hand holds.
+  const heldRef = useRef<Point | null>(null);
   const moveRef = useRef<{ start: DrawingPointDto; snapshot: DrawingElementDto[] } | null>(null);
   const seqRef = useRef(left ? lastStrokeNumber(left.history) : 0);
   const gesture = useGesturePointer();
@@ -318,35 +322,18 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
     [historyIdx],
   );
 
-  const viewBoxW = SKETCH_WIDTH / zoom;
-  const viewBoxH = SKETCH_HEIGHT / zoom;
-  const viewBoxStr =
-    zoom === 1 && pan.x === 0 && pan.y === 0
-      ? undefined
-      : `${pan.x} ${pan.y} ${viewBoxW} ${viewBoxH}`;
+  const sheet: Box = { ...pan, width: SKETCH_WIDTH / zoom, height: SKETCH_HEIGHT / zoom };
+  // As it begins, a sketch is shown in pixels, whatever the size of its canvas.
+  const view = zoom === 1 && pan.x === 0 && pan.y === 0 ? null : sheet;
+  const viewBoxStr = view ? viewBoxOf(view) : undefined;
 
-  const toLocalPoint = (event: ReactPointerEvent<SVGSVGElement>): DrawingPointDto => {
-    const rect = event.currentTarget.getBoundingClientRect();
-    const rawX = Number.isFinite(event.clientX) ? event.clientX : 0;
-    const rawY = Number.isFinite(event.clientY) ? event.clientY : 0;
+  const canvasBox = (): Box => svgRef.current!.getBoundingClientRect();
+  const toLocalPoint = (event: ReactPointerEvent): DrawingPointDto => {
     const pressure =
       typeof event.pressure === 'number' && Number.isFinite(event.pressure) && event.pressure > 0
         ? event.pressure
         : 0.5;
-    if (zoom === 1 && pan.x === 0 && pan.y === 0) {
-      return {
-        x: Math.round(rawX - rect.left),
-        y: Math.round(rawY - rect.top),
-        pressure,
-      };
-    }
-    const w = rect.width || SKETCH_WIDTH;
-    const h = rect.height || SKETCH_HEIGHT;
-    return {
-      x: Math.round(pan.x + ((rawX - rect.left) / w) * viewBoxW),
-      y: Math.round(pan.y + ((rawY - rect.top) / h) * viewBoxH),
-      pressure,
-    };
+    return { ...pointUnder(canvasBox(), view, event), pressure };
   };
 
   const trackStylus = (event: ReactPointerEvent<SVGSVGElement>) => {
@@ -394,12 +381,7 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
 
     if (tool === 'hand' || event.button === 1) {
       setIsPanning(true);
-      panOriginRef.current = {
-        clientX: event.clientX,
-        clientY: event.clientY,
-        panX: pan.x,
-        panY: pan.y,
-      };
+      heldRef.current = pointUnder(canvasBox(), view, event);
       return;
     }
     if (tool === 'eraser') return;
@@ -504,24 +486,20 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
     if (gesture.isOther(event) || (stylus.stylusOnly && event.pointerType === 'touch')) return;
     trackStylus(event);
 
-    if (panOriginRef.current) {
-      const dx = (event.clientX - panOriginRef.current.clientX) / zoom;
-      const dy = (event.clientY - panOriginRef.current.clientY) / zoom;
-      setPan({
-        x: Math.round(panOriginRef.current.panX - dx),
-        y: Math.round(panOriginRef.current.panY - dy),
-      });
+    if (heldRef.current) {
+      setPan(panToHold(canvasBox(), sheet, heldRef.current, event));
       return;
     }
 
     if (moveRef.current) {
+      const { start, snapshot } = moveRef.current;
       const pt = toLocalPoint(event);
-      const dx = pt.x - moveRef.current.start.x;
-      const dy = pt.y - moveRef.current.start.y;
+      const dx = pt.x - start.x;
+      const dy = pt.y - start.y;
       const idSet = new Set(selectedIds);
       setHistory((prev) => {
         const copy = [...prev];
-        copy[historyIdx] = moveRef.current!.snapshot.map((el) =>
+        copy[historyIdx] = snapshot.map((el) =>
           idSet.has(el.id) ? translateEl(el, dx, dy) : el,
         );
         return copy;
@@ -531,8 +509,8 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
 
     if (tool === 'select' && rectOriginRef.current) {
       const pt = toLocalPoint(event);
-      if (selectMode === 'lasso') {
-        setLassoPoints((prev) => (prev ? [...prev, pt] : [pt]));
+      if (lassoNow.current) {
+        setLassoPoints([...lassoNow.current, pt]);
       } else {
         const origin = rectOriginRef.current;
         setMarquee({
@@ -545,23 +523,24 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
       return;
     }
 
-    if (!draft) return;
+    const drawn = draftNow.current;
+    if (!drawn) return;
     const pt = toLocalPoint(event);
-    if (draft.kind === 'freedraw') {
-      setDraft({ ...draft, points: [...draft.points, pt] });
-    } else if (draft.kind === 'rect' || draft.kind === 'ellipse') {
+    if (drawn.kind === 'freedraw') {
+      setDraft({ ...drawn, points: [...drawn.points, pt] });
+    } else if (drawn.kind === 'rect' || drawn.kind === 'ellipse') {
       const origin = rectOriginRef.current ?? pt;
       setDraft({
-        ...draft,
+        ...drawn,
         x: Math.min(origin.x, pt.x),
         y: Math.min(origin.y, pt.y),
         width: Math.abs(pt.x - origin.x),
         height: Math.abs(pt.y - origin.y),
       });
-    } else if (draft.kind === 'line' || draft.kind === 'arrow') {
+    } else if (drawn.kind === 'line' || drawn.kind === 'arrow') {
       const origin = rectOriginRef.current ?? pt;
       setDraft({
-        ...draft,
+        ...drawn,
         x: origin.x,
         y: origin.y,
         width: pt.x - origin.x,
@@ -573,8 +552,8 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
 
   const endGesture = (event: ReactPointerEvent<SVGSVGElement>) => {
     if (!gesture.end(event)) return;
-    if (panOriginRef.current) {
-      panOriginRef.current = null;
+    if (heldRef.current) {
+      heldRef.current = null;
       setIsPanning(false);
       return;
     }
@@ -582,11 +561,14 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
       const snap = moveRef.current.snapshot;
       moveRef.current = null;
       setIsMoving(false);
-      setHistory((prev) => [...prev.slice(0, historyIdx), snap, elements].slice(-100));
+      setHistory((prev) =>
+        [...prev.slice(0, historyIdx), snap, prev[historyIdx] ?? snap].slice(-100),
+      );
       setHistoryIdx((idx) => Math.min(idx + 1, 99));
       return;
     }
     if (tool === 'select') {
+      const [marquee, lasso] = [marqueeNow.current, lassoNow.current];
       if (marquee) {
         const hits = elements
           .filter((el) => {
@@ -601,11 +583,11 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
           .map((el) => el.id);
         setSelectedIds(hits);
         setMarquee(null);
-      } else if (lassoPoints && lassoPoints.length >= 3) {
+      } else if (lasso && lasso.length >= 3) {
         const hits = elements
           .filter((el) => {
             const b = getElementBounds(el);
-            return pointInPolygon(b.x + b.width / 2, b.y + b.height / 2, lassoPoints);
+            return pointInPolygon(b.x + b.width / 2, b.y + b.height / 2, lasso);
           })
           .map((el) => el.id);
         setSelectedIds(hits);
@@ -616,11 +598,12 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
       rectOriginRef.current = null;
       return;
     }
-    if (!draft) return;
-    if ((draft.kind === 'rect' || draft.kind === 'ellipse') && draft.width < 2 && draft.height < 2) {
-      pushElements([...elements, { ...draft, width: 48, height: 32 }]);
+    const drawn = draftNow.current;
+    if (!drawn) return;
+    if ((drawn.kind === 'rect' || drawn.kind === 'ellipse') && drawn.width < 2 && drawn.height < 2) {
+      pushElements([...elements, { ...drawn, width: 48, height: 32 }]);
     } else {
-      pushElements([...elements, draft]);
+      pushElements([...elements, drawn]);
     }
     setDraft(null);
     rectOriginRef.current = null;
@@ -929,8 +912,7 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
             <InkPaperPatternSvg
               pattern={paper}
               spacing={paperSpacing}
-              width={SKETCH_WIDTH}
-              height={SKETCH_HEIGHT}
+              view={sheet}
               idPrefix="sketch-ink"
             />
             {backdrop && backdrop.visible && backdrop.url ? (
@@ -1004,6 +986,7 @@ function SketchBoard({ vaultPath }: { vaultPath: string }) {
 
           <DrawingSelectionBar
             canvas={svgRef}
+            view={view}
             bounds={isMoving ? null : combinedBounds(selectedElements)}
             count={selectedIds.length}
             canGroup={selectedIds.length >= 2}

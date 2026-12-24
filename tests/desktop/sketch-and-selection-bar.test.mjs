@@ -96,8 +96,11 @@ test('a sketch is there again after another view, is asked about at a quit, and 
 const BAR = { objectName: 'drawing-selection-bar', visibleOnly: false };
 const overlap = (a, b) => a.x < right(b) && b.x < right(a) && a.y < bottom(b) && b.y < bottom(a);
 
-/** The bar of the selection is whole on its canvas and in the window, with nothing over or under it. */
-async function assertBarIsFree(app, stageName, label) {
+/**
+ * The bar of the selection is whole on its canvas and in the window, with nothing over or under it
+ * (or a message under it, where there is no room for both).
+ */
+async function assertBarIsFree(app, stageName, label, { mayCoverMessages = false } = {}) {
   await app.idle();
   const [stage] = await app.find({ objectName: stageName });
   const [bar] = await app.find(BAR);
@@ -118,7 +121,7 @@ async function assertBarIsFree(app, stageName, label) {
   const over = [
     ...(await app.find({ objectName: 'drawing-tool-dock' })),
     ...(await app.find({ objectName: 'drawing-zoom-pill' })),
-    ...(await app.find({ type: 'status' })),
+    ...(mayCoverMessages ? [] : await app.find({ type: 'status' })),
   ];
   for (const item of over) {
     const name = item.objectName || item.text;
@@ -129,12 +132,14 @@ async function assertBarIsFree(app, stageName, label) {
 const BOARDS = {
   'the sketch board': {
     canvas: 'drawing-svg',
+    one: '1 element',
     save: 'drawing-sketch-save-btn',
     open: openSketch,
     close: (app) => app.click({ text: 'Wyczyść', exact: true }),
   },
   'the drawing board': {
     canvas: 'drawing-svg-canvas',
+    one: '1 elem.',
     save: 'drawing-save-btn',
     async open(app) {
       await app.control.call('command', { id: 'open-drawing' });
@@ -150,17 +155,19 @@ const BOARDS = {
   },
 };
 
-// A shape at each edge (at the right one a board that scrolls has its scrollbar), and where a drag begins that ends on it: on the canvas, beside the tools, the
-// zoom and the shape. (On a phone the tools take three rows while one selects: 42% of a low canvas.)
+// A shape at each edge (at the right one a board that scrolls has its scrollbar), and where a drag
+// begins that ends on it: on the canvas, beside the tools, the zoom and the shape. (On a phone the
+// tools take 42% of a low canvas: three rows while one selects, and on Windows, whose scrollbar has a
+// width, while one draws, too.)
 const PLACES = {
   'on the left': [[0.01, 0.5], [0.08, 0.6], [0.3, 0.7]],
   'on the right': [[0.87, 0.5], [0.94, 0.6], [0.7, 0.7]],
-  'under the tools': [[0.4, 0.44], [0.6, 0.48], [0.3, 0.7]],
+  'under the tools': [[0.4, 0.46], [0.6, 0.5], [0.3, 0.7]],
   'at the bottom': [[0.65, 0.9], [0.85, 0.97], [0.5, 0.6]],
-  'over all of it': [[0.1, 0.33], [0.94, 0.97], [0.03, 0.6]],
+  'over all of it': [[0.1, 0.46], [0.94, 0.97], [0.03, 0.6]],
 };
 
-for (const size of ['1200x800', '1028x749', '1024x656', '412x915']) {
+for (const size of ['1200x800', '1028x749', '1024x656', '412x915', '360x800']) {
   for (const [name, board] of Object.entries(BOARDS)) {
     test(`${size}, ${name}: the bar of a selection is whole and free, wherever that is`, async () => {
       const app = await session.restart(['--size', size]);
@@ -169,18 +176,22 @@ for (const size of ['1200x800', '1028x749', '1024x656', '412x915']) {
       for (const [place, [from, to, beside]] of Object.entries(PLACES)) {
         if (place !== 'on the left') await app.click({ text: 'Wyczyść', exact: true });
         await draw(app, board.canvas, 'rect', from, to);
+        await app.waitFor({ text: board.one, exact: true }, undefined, `${place}: a shape is drawn`);
         await app.click({ objectName: 'drawing-tool-select' });
         const middle = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2];
         await drag(app, board.canvas, beside, middle);
         await assertBarIsFree(app, board.canvas, place);
       }
-      // And with a message on the canvas, or over it.
-      await app.click({ objectName: board.save });
-      await app.waitFor({ type: 'status', text: 'Zapisano rysunek' });
-      // (412x656, all that a CI Mac's screen gives of the phone's size: the board scrolls to its
-      // button, and too little of the canvas is left for a bar, a message and the zoom.)
+      // And with a message on the canvas, or over it. (CI's Mac and Windows give a phone's window less
+      // of a height: "Save" is then under the bottom bar, or has scrolled the canvas away.)
       const { width, height } = (await app.state()).window;
-      if (width > 412 || height > 656) await assertBarIsFree(app, board.canvas, 'with a message');
+      if (width > 412 || height >= Number(size.split('x')[1])) {
+        await app.click({ objectName: board.save });
+        await app.waitFor({ type: 'status', text: 'Zapisano rysunek' });
+        // At 360 px the bar takes two rows, and the message three.
+        const mayCoverMessages = width < 412;
+        await assertBarIsFree(app, board.canvas, 'with a message', { mayCoverMessages });
+      }
       await board.close(app);
     });
   }

@@ -250,23 +250,22 @@ export function pointInPolygon(
 export function InkPaperPatternSvg({
   pattern,
   spacing,
-  width,
-  height,
+  view,
   idPrefix,
 }: {
   pattern: InkPaper;
   spacing: number;
-  width: number;
-  height: number;
+  view: Box;
   idPrefix: string;
 }) {
   if (pattern === 'blank') return null;
   const s = Math.max(8, Math.min(64, Math.round(spacing)));
   const patId = `${idPrefix}-paper-${pattern}-${s}`;
-  const bigX = -width;
-  const bigY = -height;
-  const bigW = width * 3;
-  const bigH = height * 3;
+  // (A canvas shows more than the view on the side it is longer.)
+  const bigX = view.x - view.width;
+  const bigY = view.y - view.height;
+  const bigW = view.width * 3;
+  const bigH = view.height * 3;
   const isoH = Math.round(s * 0.866);
 
   return (
@@ -626,9 +625,13 @@ export function DrawingStylePanel({
   );
 }
 
-/** The actions for what is selected; none while it is moved. `bounds`: what it takes up on `canvas`. */
+/**
+ * The actions for what is selected; none while it is moved. `bounds`: what it takes up of the
+ * drawing, of which `canvas` shows `view`.
+ */
 export function DrawingSelectionBar({
   canvas,
+  view,
   bounds,
   count,
   canGroup,
@@ -640,6 +643,7 @@ export function DrawingSelectionBar({
   onDelete,
 }: {
   canvas: RefObject<SVGSVGElement | null>;
+  view: Box | null;
   bounds: Box | null;
   count: number;
   canGroup: boolean;
@@ -652,7 +656,7 @@ export function DrawingSelectionBar({
 }) {
   const { t } = useI18n();
   const barRef = useRef<HTMLDivElement>(null);
-  useSelectionBarPlace(barRef, canvas, bounds);
+  useSelectionBarPlace(barRef, canvas, view, bounds);
   if (!bounds) return null;
 
   return (

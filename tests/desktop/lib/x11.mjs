@@ -590,6 +590,18 @@ export class X11Client {
     ]);
   }
 
+  /** Drags from one place of the display to another as a hand does, in `steps` moves. */
+  async drag(from, to, steps = 12) {
+    await this.warpPointer(from.x, from.y);
+    await this.#fakeInput([[EVENT_BUTTON_PRESS, BUTTON_LEFT]]);
+    for (let step = 1; step <= steps; step += 1) {
+      const part = (a, b) => Math.round(a + ((b - a) * step) / steps);
+      await this.warpPointer(part(from.x, to.x), part(from.y, to.y));
+      await new Promise((resolve) => setTimeout(resolve, 16));
+    }
+    await this.#fakeInput([[EVENT_BUTTON_RELEASE, BUTTON_LEFT]]);
+  }
+
   /**
    * Presses `keys` (`KEY_CODES`) one after another, or a chord like `Control+Enter`, in the window
    * under the pointer: the display has no window manager to give the keyboard to another. (The
