@@ -177,7 +177,7 @@ pub(crate) fn understand_store<T: Serialize + DeserializeOwned>(
 }
 
 /// The error of a write that found another file than the one that was read.
-const STORE_CHANGED: &str = "store_changed";
+pub(crate) const STORE_CHANGED: &str = "store_changed";
 
 /// Writes `value` over `file`, whole or not at all: refused when it would be too large to be read
 /// again, or when the file is no longer the one of `mark` ([`with_newest`]; `None` asks for none).

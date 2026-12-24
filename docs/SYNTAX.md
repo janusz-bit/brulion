@@ -1355,12 +1355,19 @@ once, and each day's **check** is a task in that day's daily note — so it sync
 note, and a tick in the journal itself counts.
 
 **Definition** — a block (list item or paragraph) with the property `habit::` (or `nawyk::`); its
-text is the habit's name. A page whose page properties (YAML frontmatter or leading `key:: value`
-lines) have `habit` is a habit named by its title. Anywhere in the notebook; Brulion's "Add habit"
-appends `- Name` and `  habit:: schedule` (`codziennie` / `every day` when none was given) to the
-page holding the first habit a block defines, else to `Nawyki.md` (`Habits.md` in English), made
-where new pages go — or to `Lista nawyków.md` (`Habit list.md`) when that name is the habits' own code
-as an extension page ("Edit the code", §13).
+text is the habit's name. Of several in one block the last counts, `habit::` before `nawyk::`. A page
+whose page properties (YAML frontmatter or leading `key:: value` lines) have `habit` is a habit named
+by its title. Anywhere in the notebook; Brulion's "Add habit" appends `- Name` and
+`  habit:: schedule` (`codziennie` / `every day` when none was given) to the page holding the first
+habit a block defines, else to `Nawyki.md` (`Habits.md` in English), made where new pages go — or to
+`Lista nawyków.md` (`Habit list.md`) when that name is the habits' own code as an extension page
+("Edit the code", §13). When a deleted habit is added again and its definition
+still stands in a note, the Habits view changes that one instead of adding a second: the value of
+`habit::` / `nawyk::` becomes the schedule chosen, and the block's own `start::` / `od::` line goes
+(a block id at its end moves to the block's last line). Every other byte stays. Text that only looks
+like a definition is never changed: a cell of a table, a sentence with `habit::` in it, code, a
+formula, `habit::` right below a heading, or a line that has a comment or stands in one. The view
+shows such text as a habit where nothing else defines the name; a real definition goes before it.
 
 ```markdown
 - Medytacja
@@ -1389,14 +1396,31 @@ as an extension page ("Edit the code", §13).
   Not understood (`co drugi wtorek`, `8 razy w tygodniu`, `every month on the 2nd Tuesday`): the
   habit is listed with a problem and has no statistics. `when done` / `po wykonaniu` is ignored.
 * `start::` (or `od::`): the first day counted (`2026-10-05`, `[[2026-10-05]]`, a YAML date);
-  without it, the habit's first recorded day (a check of any state), else today.
+  without it, the habit's earliest recorded day up to today — a check of any state in a daily note
+  (`[x]`, `[-]`, `[ ]`, `[/]`, `[>]`, `TODO`…), or a day kept in `.brulion/habits.json` (also one
+  with a number below the target) —, else today. Taking the earliest tick back in the view does not
+  move the start: the check in the note is `[ ]` then, and a day no note has a check for stays in
+  `.brulion/habits.json` as open (`clearedDates`). Taking the check out of the note, or deleting the
+  note, does: an open check goes with it.
 * A habit's definition in a note is the source of truth for its schedule and `start::`, unless
   another schedule was chosen in the habit form: that one counts until both are the same again.
-  The choice is kept in `.brulion/habits.json`, also when a synced device with Brulion 0.53.0
+  A habit renamed in the view goes on following its definition under the old name. The choice is
+  kept in `.brulion/habits.json`, also when a synced device with Brulion 0.53.0
   writes that file. 0.53.0 did not say there where a schedule came from, so one that is not what
   it read in the note counts as chosen. The file is written at a tick or a change in the Habits
   view, not by looking at it: a note edited between two of them is compared with what the last one
   left.
+* Deleting a habit in the view leaves its definition in the note and hides it there. Added again, the
+  habit follows the note from the moment its definition was brought in line with what was chosen;
+  where that is not done (the note could not be written, had just been changed or is not UTF-8, the
+  text only looks like a definition, or the notes were not to be written, also while that note is not
+  here yet), it follows no note and keeps the schedule and start it has. So does a habit that was
+  added again in 0.54.0 or older, and a new one with the old name of a renamed habit: that one keeps
+  the definition, and no second one is written. Of two habits of one name the first follows the
+  definition; when it is deleted, the other one takes its place only if it has the same schedule and
+  start. In short: adding, renaming or deleting a habit never changes the schedule or `start::`
+  another one counts by. Days that only `.brulion/habits.json` has go with a deleted habit; days
+  checked in the notes come back with a habit of that name.
 
 **Check** — in a daily note, a task tagged `#nawyk` or `#habit` (the block's own tags) whose name
 (the same rule as above) is the habit's; a Logseq keyword task counts too:
@@ -1433,7 +1457,8 @@ this file alone, and for a day whose note is encrypted, not synced yet or delete
 Where the day's note can be read, it says what the day is. A check opened or deleted there is gone
 from the view, too, whoever changed the note: the person, another program, or a sync that brings an
 older version of it. So is a day whose note another program deleted, once it has a new note without
-the check.
+the check. Of open checks the file has copies of their own (`openDates`), which count only while the
+day's note is there and cannot be read, as when it is encrypted: they keep the habit's start.
 
 The file is plain text: encrypting a note does not hide which habits were ticked that day. A habit
 defined in that note alone is not written there by it, but one that an earlier change of any habit

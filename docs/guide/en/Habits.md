@@ -19,7 +19,7 @@ Open **Habits** from the sidebar (below Tasks) or from the command palette (Ctrl
 Every check-off from the view can be undone with the **Undo** button in the notification. A habit whose schedule Brulion doesn't understand, or one written twice, has a card that says so, with a link to where it is written.
 
 ## New habit
-The **Add habit** button (or the N key in the view) asks for a name and how often — “every day”, “mon, wed, fri”, “3 times a week”; left empty, it is every day. When Brulion doesn't understand the schedule, or a habit of that name exists already, it says so and asks again, with what you typed still there. The habit goes onto the page with your first habit, and when there is none yet — onto a new page “Habits”; the notification's **Open** button takes you there.
+The **Add habit** button (or the N key in the view) asks for a name and how often — “every day”, “mon, wed, fri”, “3 times a week”; left empty, it is every day. When Brulion doesn't understand the schedule, or a habit of that name exists already, it says so and asks again, with what you typed still there. The habit goes onto the page with your first habit, and when there is none yet — onto a new page “Habits”; the notification's **Open** button takes you there. When you add a habit you deleted before, and its lines still stand in a note, the Habits view changes those to the new schedule and takes out their `start::`, instead of adding the habit a second time.
 
 You can also write a habit yourself, in any note: it is a list item with a `habit::` property (or `nawyk::`), whose value is the schedule. For example, these three items are real habits of this notebook — take a look at the Habits view:
 
@@ -30,7 +30,7 @@ You can also write a habit yourself, in any note: it is a list item with a `habi
 - Reading
   habit:: 3 times a week
 
-The name is the item's text (tags and link brackets don't count, and neither does letter case). You make a whole page a habit by adding `habit: every day` to its YAML front matter — the name is then the page's title. A `start::` property with a date (`start:: 2026-11-01`) says when to start counting; without it, counting starts with the first check-off.
+The name is the item's text (tags and link brackets don't count, and neither does letter case). You make a whole page a habit by adding `habit: every day` to its YAML front matter — the name is then the page's title. A `start::` property with a date (`start:: 2026-11-01`) says when to start counting; without it, counting starts on the first day with a check of any state (including an open `[ ]` from a journal template or a partial number), and clearing the earliest tick does not move the start.
 
 ## Schedules
 | Notation | When |
