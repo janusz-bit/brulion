@@ -68,6 +68,7 @@ use crate::protocol::{
     UiLanguage, VaultPropertySummaryDto, WorkspaceLayoutDto, WorkspacesListResult,
     WorkspacesSaveParams,
 };
+use crate::study::own_habit_days_of;
 use crate::unwritten::read_utf8_for_edit;
 use crate::utf16::byte_to_utf16_offset;
 use crate::vault_ops::{ViewContext, folder_meta_for_path, format_updated_at, sync_vault_events};
@@ -1158,6 +1159,7 @@ fn strip_frontmatter_body(content: &str) -> &str {
 }
 
 pub fn merge_pages_in_vault(
+    fs: &dyn VaultFs,
     vault: &mut Vault,
     index: &mut VaultIndex,
     params: &PageMergeParams,
@@ -1302,6 +1304,7 @@ pub fn merge_pages_in_vault(
         let del = delete_path(vault, &source, ChangeSource::User);
         if del.problem.is_ok() {
             deleted = true;
+            own_habit_days_of(fs, vault, index, &source);
         }
     }
     sync_vault_events(vault, index);

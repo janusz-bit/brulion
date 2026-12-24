@@ -1064,7 +1064,8 @@ and their month grids need the width.
   the view is drawn again when the index changes. The app's own view
   (`web/src/views/HabitsView.tsx`, `habits.log`) keeps a day without a place in the notes — the
   day's note is encrypted, say — in `.brulion/habits.json`, and a day ticked there by an older
-  version stays done beside an open check (docs/SYNTAX.md "Days in `.brulion/habits.json`").
+  version stays done beside an open or a skipped check (docs/SYNTAX.md "Days in
+  `.brulion/habits.json`").
 * **Add habit** (the header's button, N, the palette's "Habits: add a habit"): `nawyki`'s command
   `add`, a `brulion.form` of two text fields (ShellExtensionQuestion, "Questions" below) — the name ("e.g.
   Meditation") and how often ("every day, Mon Wed Fri, 3 times a week…"). A name in use, none, or a
