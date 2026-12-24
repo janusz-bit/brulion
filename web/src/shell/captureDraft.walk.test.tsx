@@ -413,9 +413,10 @@ describe('the draft of the quick capture, over random steps', () => {
       save: async () => {
         const text = field()?.value ?? '';
         if (!text.trim()) return;
-        const { encryptedPage, isForNewPage, isOpen } = day();
+        const isLocked = !server.isOther && !server.isPlain && !server.open;
+        const { isForNewPage } = day();
         fireEvent.click(screen.getByTestId('capture-save-btn'));
-        if (encryptedPage !== null && !isForNewPage && !isOpen) {
+        if (isLocked && !isForNewPage) {
           await screen.findByTestId('capture-error');
           return;
         }

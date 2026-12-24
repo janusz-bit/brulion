@@ -46,7 +46,8 @@ export function encryptedToday() {
         method === 'journal.capture' ||
         method === 'tasks.add' ||
         (method === 'editor.command' && isToday);
-      if (writes && !server.open && !server.isOther) throw new RpcCallError(DAY_IS_LOCKED, 'note_locked');
+      const isLocked = !server.open && !server.isOther && !server.isPlain;
+      if (writes && isLocked) throw new RpcCallError(DAY_IS_LOCKED, 'note_locked');
       // (The page itself is the mock's plain one, under the name of the encrypted file.)
       const asked = isToday ? { ...params, pageId: plainId } : params;
       const answer = await base.call(method, asked);
