@@ -11,7 +11,7 @@ import {
   listCanvasDrafts,
   putCanvasDraft,
 } from './sessionDrafts';
-import { SOURCE_RETRY_FIRST_MS, SOURCE_RETRY_LONGEST_MS } from './sourceSaves';
+import { SOURCE_RETRY_FIRST_MS, SOURCE_RETRY_LONGEST_MS, useUnsavedSources } from './sourceSaves';
 
 /**
  * A board (`CanvasView`) saves itself. Every change makes its draft (`sessionDrafts.ts`): the board
@@ -35,8 +35,8 @@ interface BoardSaves {
   isAskedAgain: boolean;
   /** A card is held or stretched: the board is saved when it is let go of. */
   isHeld: boolean;
-  /** Why the last save was refused, by its code. */
-  refusal: { code: string | undefined } | null;
+  /** Why the last save was refused. */
+  refusal: { code: string | undefined; reason: string } | null;
   pause: number;
 }
 
@@ -96,7 +96,7 @@ export function boardChanged(
  */
 export function saveBoard(key: string, { isAsked = false } = {}): Promise<void> {
   const saves = savesOf(key);
-  if (isAsked) saves.refusal &&= { code: '' };
+  if (isAsked) saves.refusal &&= { ...saves.refusal, code: '' };
   if (saves.saving) {
     saves.isAskedAgain = true;
     return saves.saving;
@@ -112,7 +112,7 @@ export function saveBoard(key: string, { isAsked = false } = {}): Promise<void> 
     } while (saves.isAskedAgain && getCanvasDraft(key));
     saves.saving = null;
     if (!getCanvasDraft(key)) forgetBoard(key, saves);
-    else if (saves.timer === null && !saves.isHeld) {
+    else if (saves.timer === null && (saves.refusal || !saves.isHeld)) {
       saveIn(saves.refusal ? saves.pause : CANVAS_AUTOSAVE_MS, key);
     }
   })();
@@ -128,41 +128,47 @@ async function saveOnce(key: string, saves: BoardSaves): Promise<boolean> {
   const { canvas: sent, base, vaultPath } = draft;
   const { lockStatus, saveCanvas } = useAppStore.getState();
   if (lockStatus.locked) {
-    saves.refusal ??= { code: 'locked' };
+    saves.refusal ??= { code: 'locked', reason: '' };
     return false;
   }
   try {
     await saveCanvas(sent, { base, vaultPath });
   } catch (err) {
-    refused(key, saves, sent, err);
+    refused(key, saves, err);
     return false;
   }
+  if (saves.refusal) useAppStore.getState().dismissToast(toastId(key));
   saves.refusal = null;
   saves.pause = SOURCE_RETRY_FIRST_MS;
-  useAppStore.getState().dismissToast(toastId(key));
   const now = getCanvasDraft(key);
   if (now?.canvas === sent) deleteCanvasDraft(key);
   else if (now) putCanvasDraft({ ...now, base: sent });
   return true;
 }
 
-function refused(key: string, saves: BoardSaves, board: CanvasDocument, err: unknown): void {
+function refused(key: string, saves: BoardSaves, err: unknown): void {
   const { code } = normalizeRpcError(err);
   if (saves.refusal) saves.pause = Math.min(saves.pause * 2, SOURCE_RETRY_LONGEST_MS);
   const isTold = saves.refusal !== null && saves.refusal.code === code;
-  // Behind the app's lock nothing is told; the unlock saves it.
+  // Behind the app's lock nothing is told, and why it was refused before stays: the unlock saves it.
   if (code === 'locked') {
-    saves.refusal ??= { code };
+    saves.refusal ??= { code, reason: '' };
     return;
   }
-  saves.refusal = { code };
-  if (isTold || !getCanvasDraft(key)) return;
+  saves.refusal = { code, reason: canvasRefusal(useAppStore.getState().language, err) };
+  if (!isTold) tell(key, saves);
+}
+
+/** The message stays until the board is saved. (The question before a quit says it meanwhile.) */
+function tell(key: string, { refusal }: BoardSaves): void {
+  const draft = getCanvasDraft(key);
+  if (!draft || !refusal?.reason || useUnsavedSources.getState().asked) return;
   const { language, pushToast } = useAppStore.getState();
   pushToast({
     id: toastId(key),
     message: translate(language, 'canvasNotSavedToast', {
-      name: boardNameOf(board.id),
-      reason: canvasRefusal(language, err),
+      name: boardNameOf(draft.canvas.id),
+      reason: refusal.reason,
     }),
     tone: 'danger',
     durationMs: 0,
@@ -195,6 +201,15 @@ export function retryRefusedBoards(): void {
 useAppStore.subscribe((now, before) => {
   const isUnlocked = before.lockStatus.locked && !now.lockStatus.locked;
   if (isUnlocked || now.vaultPath !== before.vaultPath) retryRefusedBoards();
+});
+
+// On a phone the messages would lie over the question.
+useUnsavedSources.subscribe((now, before) => {
+  if ((now.asked === null) === (before.asked === null)) return;
+  for (const [key, saves] of boards) {
+    if (now.asked) useAppStore.getState().dismissToast(toastId(key));
+    else tell(key, saves);
+  }
 });
 
 if (typeof window !== 'undefined') {

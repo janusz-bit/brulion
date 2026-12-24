@@ -391,8 +391,11 @@ describe('a save that is refused', () => {
     });
     const line = await screen.findByTestId('unsaved-draft');
     expect(line).toHaveTextContent('Twoje ostatnie zmiany na tablicy „Ogród” nie są zapisane.');
+    // (On a phone the message would lie over the question.)
+    expect(toastTexts()).toEqual([]);
     fireEvent.click(screen.getByTestId('unsaved-source-keep'));
     expect(await leave).toBe(false);
+    expect(toastTexts()).toEqual([said]);
     expect(screen.getByText('Nowa karta')).toBeInTheDocument();
   });
 
