@@ -13,8 +13,8 @@
 //   the user has it, also while a search is typed;
 // - with a pane split top and bottom at 1200×800 the card is shorter than its pane and stays inside
 //   its pane;
-// - jumping via a `⛔` chip to a picked row wholly below the docked card scrolls that row above
-//   the card;
+// - a `⛔` chip leads to a row wholly below the docked card and to one above the pane, and brings
+//   either into view above the card;
 // - on a phone on its side (844×390) the list and the card stay beside each other and the card, taller
 //   than what is left of the window, ends above the pill and scrolls inside itself to its buttons;
 // - Esc in a date field of the card closes the popover and gives the focus back to its button, and
@@ -78,6 +78,18 @@ async function openTasks(app, text, ready) {
   await app.waitFor({ route: 'tasks' });
   await until(async () => (await ready()).length > 0, 'the watcher indexes the note and Tasks lists it', 30_000);
   await app.idle();
+}
+
+/**
+ * The app started anew in a notebook without the notes of the tests before: the list is sorted by
+ * date and then by text, so their tasks (hundreds) would stand above those of `note`.
+ */
+async function restartWithOnly(note, args) {
+  const vault = await (await session.app()).vault();
+  for (const name of fs.readdirSync(vault)) {
+    if (name.endsWith('.md') && name !== `${note}.md`) fs.rmSync(path.join(vault, name));
+  }
+  return session.restart(args);
 }
 
 const rowItems = async (app) =>
@@ -426,7 +438,7 @@ test('opening the filters while a task card is open keeps the filters in the pan
     ['1200x800', '1200×800', 'desktop'],
     ['412x915', '412×915', 'phone'],
   ]) {
-    const app = await session.restart(['--size', size]);
+    const app = await restartWithOnly(LIST_NOTE, ['--size', size]);
     await assertShell(app, shell);
     await openTasks(app, { note: LIST_NOTE, body: LIST_BODY }, () =>
       app.find({ objectName: `task-row-text-${taskId(COUNT - 1)}`, visibleOnly: false }),
@@ -516,7 +528,7 @@ test('opening the filters while a task card is open keeps the filters in the pan
 });
 
 test('1200×800 with a pane split top and bottom: the card is shorter than its pane and stays inside it', async () => {
-  const app = await session.restart(['--size', '1200x800']);
+  const app = await restartWithOnly(LIST_NOTE, ['--size', '1200x800']);
   await openTasks(app, { note: LIST_NOTE, body: LIST_BODY }, () =>
     app.find({ objectName: `task-row-text-${taskId(COUNT - 1)}`, visibleOnly: false }),
   );
@@ -579,19 +591,20 @@ test('1200×800 with a pane split top and bottom: the card is shorter than its p
 
 test('1200×800: a ⛔ chip brings the row it leads to into view above the card, from far below and from far above', async () => {
   const deepNote = 'Głęboka zależność';
+  // In the order of the list: the one with a date first, the others by their text (ż after z).
   const deepBody = [
     `# ${deepNote}`,
     '',
     '- [ ] Pierwsze zadanie z zależnością ⛔ dolne 📅 2020-01-01',
-    '- [ ] Górne zadanie blokujące — łąka 🆔 gorne',
+    '- [ ] Aż na górze listy — łąka 🆔 gorne',
     ...Array.from({ length: 54 }, (_, i) => `- [ ] Zadanie wypełniające ${String(i + 1).padStart(2, '0')}`),
-    '- [ ] Dolne zadanie blokujące — zażółć gęślą jaźń 🆔 dolne ⛔ gorne',
+    '- [ ] Żadne nie stoi niżej — zażółć gęślą jaźń 🆔 dolne ⛔ gorne',
     '',
   ].join('\n');
   const topId = `${deepNote}.md#L2`;
   const upperId = `${deepNote}.md#L3`;
   const bottomId = `${deepNote}.md#L58`;
-  const app = await session.restart(['--size', '1200x800']);
+  const app = await restartWithOnly(deepNote, ['--size', '1200x800']);
   await openTasks(app, { note: deepNote, body: deepBody }, async () => {
     const top = await app.find({ objectName: `task-row-text-${topId}`, visibleOnly: false });
     const bottom = await app.find({ objectName: `task-row-text-${bottomId}`, visibleOnly: false });
@@ -616,7 +629,7 @@ test('1200×800: a ⛔ chip brings the row it leads to into view above the card,
   await app.click({ handle: chip.handle });
   await until(async () => {
     const [detailText] = await app.find({ objectName: 'task-detail-text' });
-    return detailText?.text?.includes('Dolne zadanie blokujące') ? detailText : null;
+    return detailText?.text?.includes('Żadne nie stoi niżej') ? detailText : null;
   }, 'detail card switched to the bottom blocking task');
   await app.idle();
   const [cardAfter] = await app.find({ objectName: 'task-detail-card' });
@@ -644,7 +657,7 @@ test('1200×800: a ⛔ chip brings the row it leads to into view above the card,
   await app.click({ handle: chipUp.handle });
   await until(async () => {
     const [detailText] = await app.find({ objectName: 'task-detail-text' });
-    return detailText?.text?.includes('Górne zadanie blokujące') ? detailText : null;
+    return detailText?.text?.includes('Aż na górze listy') ? detailText : null;
   }, 'detail card switched to the upper blocking task');
   await app.idle();
   const [cardUp] = await app.find({ objectName: 'task-detail-card' });
