@@ -2,7 +2,13 @@ import { AlertCircle, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Button, Kbd, Modal, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import { isTauriRuntime, normalizeRpcError, RpcCallError, type BrulionClient } from '@/rpc';
+import {
+  diagLogEvent,
+  isTauriRuntime,
+  normalizeRpcError,
+  RpcCallError,
+  type BrulionClient,
+} from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import {
   getCaptureDraft,
@@ -97,6 +103,12 @@ async function closeOrHideWindow(): Promise<void> {
   }
 }
 
+/** The draft stays in memory, or out of sight, then: the window goes on as if nothing were known. */
+function logUnknownToday(what: string, err: unknown): void {
+  const reason = normalizeRpcError(err).message;
+  void diagLogEvent('app', 'warning', `quick capture: whether today's page ${what} is unknown: ${reason}`);
+}
+
 /**
  * Keeps what is typed until it is saved: in the browser's storage, or, for a today whose page is
  * encrypted or not known yet, in memory (`captureDraft.ts`). A text that was once for an encrypted
@@ -164,10 +176,14 @@ function useCaptureDraft({
     if (!client || !page) return;
     let isCurrent = true;
     const ask = async () => {
-      const status = await client.call('encryption.status', { pageId: page }).catch(() => null);
-      if (!isCurrent || !status) return;
-      setPageOpen(status.isUnlocked);
-      if (status.isUnlocked) showCaptureDrafts({ vaultPath, pageId: page });
+      try {
+        const { isUnlocked } = await client.call('encryption.status', { pageId: page });
+        if (!isCurrent) return;
+        setPageOpen(isUnlocked);
+        if (isUnlocked) showCaptureDrafts({ vaultPath, pageId: page });
+      } catch (err) {
+        logUnknownToday('is open', err);
+      }
     };
     void ask();
     // (The window of its own is hidden, not closed, and another one unlocks the page.)
@@ -828,7 +844,7 @@ export function QuickCaptureWindow({
       (boot) => {
         if (isCurrent) setTodayPlain(boot.vaultPath !== '' && !boot.todayEncrypted);
       },
-      () => {},
+      (err: unknown) => logUnknownToday('is encrypted', err),
     );
     return () => {
       isCurrent = false;

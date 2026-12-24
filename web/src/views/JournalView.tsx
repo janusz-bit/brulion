@@ -334,18 +334,19 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
       detail.handled = true;
       ev.preventDefault();
       // (Today's page can be encrypted and locked: the bar keeps what was dictated then.)
-      detail.saved = captureToToday(text).catch((err: unknown) => {
-        const { code, message } = normalizeRpcError(err);
-        const isLocked = code === 'note_locked';
-        pushToast({
-          id: isLocked ? 'dictation-page-locked' : `journal-dictation-err-${Date.now()}`,
-          message: isLocked ? t('dictationPageLocked') : message,
-          tone: isLocked ? 'warning' : 'danger',
-        });
-        throw err;
-      });
-      // (The bar answers for a failure; an event nobody waits for has none to answer.)
-      detail.saved.catch(() => {});
+      detail.saved = captureToToday(text).then(
+        () => true,
+        (err: unknown) => {
+          const { code, message } = normalizeRpcError(err);
+          const isLocked = code === 'note_locked';
+          pushToast({
+            id: isLocked ? 'dictation-page-locked' : `journal-dictation-err-${Date.now()}`,
+            message: isLocked ? t('dictationPageLocked') : message,
+            tone: isLocked ? 'warning' : 'danger',
+          });
+          return false;
+        },
+      );
     };
     window.addEventListener('brulion:dictation-insert', onDictationInsert);
     return () => window.removeEventListener('brulion:dictation-insert', onDictationInsert);

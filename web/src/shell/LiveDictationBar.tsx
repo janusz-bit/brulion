@@ -51,9 +51,10 @@ export interface DictationInsertDetail {
   handled?: boolean;
   /**
    * Set beside `handled` when the text is only on its way into the note: the bar keeps it until
-   * then, and for another try when it could not be saved (the taker says why).
+   * then, and for another try when it could not be saved: `false`, never a rejection, once the
+   * taker has said why.
    */
-  saved?: Promise<unknown>;
+  saved?: Promise<boolean>;
 }
 
 export function LiveDictationBar() {
@@ -307,15 +308,13 @@ export function LiveDictationBar() {
     // The text stays here until it is in the note: whoever could not save it has said why.
     setInserting(true);
     detail.saved
-      .then(
-        () => {
-          // (More may have been dictated meanwhile.)
-          setCommitted((now) => (now.startsWith(committed) ? now.slice(committed.length) : now));
-          setInterim((now) => (now === interim ? '' : now));
-          inserted();
-        },
-        () => {},
-      )
+      .then((isSaved) => {
+        if (!isSaved) return;
+        // (More may have been dictated meanwhile.)
+        setCommitted((now) => (now.startsWith(committed) ? now.slice(committed.length) : now));
+        setInterim((now) => (now === interim ? '' : now));
+        inserted();
+      })
       .finally(() => setInserting(false));
   }, [fullText, committed, interim, inserting, target, pushToast, t]);
 
