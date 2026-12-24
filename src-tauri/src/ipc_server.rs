@@ -4734,6 +4734,18 @@ pub(crate) fn backend_is_locked<R: Runtime>(app: &AppHandle<R>) -> bool {
         .is_some_and(|state| state.lock().unwrap_or_else(|e| e.into_inner()).is_locked())
 }
 
+/// Whether the app may be locked, for what must not wait: a backend at work counts as locked.
+#[cfg(any(desktop, test))]
+pub(crate) fn backend_may_be_locked<R: Runtime>(app: &AppHandle<R>) -> bool {
+    use std::sync::TryLockError;
+    app.try_state::<Mutex<AppBackend>>()
+        .is_some_and(|state| match state.try_lock() {
+            Ok(backend) => backend.is_locked(),
+            Err(TryLockError::Poisoned(e)) => e.into_inner().is_locked(),
+            Err(TryLockError::WouldBlock) => true,
+        })
+}
+
 fn method_allowed_when_locked(method: &str) -> bool {
     matches!(method, "hello" | "state" | "quit")
 }

@@ -1487,7 +1487,8 @@ pub fn desktop_open_page_window<R: Runtime>(
             let _ = existing.set_focus();
             return Ok(label);
         }
-        let locked = crate::ipc_server::backend_is_locked(&app);
+        // (The interface stands still while this command runs, so it waits for nothing.)
+        let locked = crate::ipc_server::backend_may_be_locked(&app);
         let win_title = page_window_title(title.as_deref(), locked);
         let url_path = format!(
             "index.html?window=page&pageId={}",

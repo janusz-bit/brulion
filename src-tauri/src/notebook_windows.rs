@@ -701,6 +701,20 @@ mod tests {
     }
 
     #[test]
+    fn what_must_not_wait_takes_a_backend_at_work_for_locked() {
+        use crate::ipc_server::backend_may_be_locked;
+        let notebooks = Notebooks::new();
+        let App { app, .. } = App::with(&notebooks);
+        let handle = app.handle();
+        assert!(!backend_may_be_locked(handle));
+        let backend = app.state::<Mutex<AppBackend>>();
+        let at_work = backend.lock().unwrap();
+        assert!(backend_may_be_locked(handle));
+        drop(at_work);
+        assert!(!backend_may_be_locked(handle));
+    }
+
+    #[test]
     fn a_quit_waits_no_more_for_a_notes_window_that_is_gone() {
         let notebooks = Notebooks::new();
         let App { app, note, .. } = App::with(&notebooks);
