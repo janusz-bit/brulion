@@ -46,7 +46,10 @@ async function stay(app) {
 }
 
 async function discard(app) {
-  await app.click({ objectName: 'unsaved-source-discard' });
+  // The app may be gone before it has answered the click.
+  await app.click({ objectName: 'unsaved-source-discard' }).catch((err) => {
+    assert.match(err.message, /^click: the app closed the connection/);
+  });
   await until(() => !app.running, 'the app has quit');
   assert.equal(app.child.exitCode, 0);
 }
