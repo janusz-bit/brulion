@@ -342,7 +342,7 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 
 | Method | Purpose |
 |---|---|
-| `app.bootstrap` | Platform (`linux`/`macos`/`windows`/`android`/`ios`), language, Nocny 2 `--brulion-*` CSS variables, open vault metadata, persisted recent vaults |
+| `app.bootstrap` | Platform (`linux`/`macos`/`windows`/`android`/`ios`), language, Nocny 2 `--brulion-*` CSS variables, open vault metadata, persisted recent vaults, and `todayEncrypted` when today's journal page is encrypted (said by a locked app, too) |
 | `theme.getCssVariables` / `theme.setAppearance` | Active `--brulion-*` CSS custom properties from `brulion-app-ui`; mutating emits `theme.changed` |
 | `vault.open` / `vault.create` / `vault.close` / `vault.delete` / `vault.openDocs` / `vault.status` | Open/create/close/delete/inspect user vaults (list-only or permanent folder removal) persisted in `<config_dir>/shell-state.json`, and open/toggle the embedded offline Brulion Documentation notebook (`en`/`pl`/`de`) without polluting recent vaults |
 | `tree.list` | Folders, pages, task/overdue counts, favorites, recent pages |
@@ -428,15 +428,28 @@ the journal for today and to the day's page for any other day.
 
 `journals/2026-12-24.mdenc` is that day's page, under every name a daily note may have
 (`brulion_notebook::day_note`, which answers `Plain` or `Encrypted`; a writer gets a path only from
-the first). Nothing plain is written into it or beside it:
+the first). The day's folder on the disk is asked, not only the list of the notebook's files: a page
+that a sync brought just now counts, and so do another letter case and another Unicode form of its
+name. Nothing plain is written into it or beside it:
 
 * **What the app adds to a day** — quick capture, `tasks.add`, a set, a plan or a weigh-in of the
   gym, `page.append` (sharing on Android), the tray's note, the widgets' queue, a `brulion://`
   address — goes into the page while it is unlocked: decrypted in memory, changed and encrypted with
-  the note's key, as the editor saves it (`rust/crates/brulion-app-shell/src/open_notes.rs`). While
-  it is locked the answer is `note_locked`, with a message in the app's language that names the page;
+  the note's key, as the editor saves it (`rust/crates/brulion-app-shell/src/open_notes.rs`). The
+  10 s in which a closing note takes its last saves are not for these. While it is locked the answer is `note_locked`, with a message in the app's language that names the page;
   nothing is written, and the text stays where it was typed (the widgets' entries in their queue).
-  The draft of a quick capture for such a day is kept in memory only, not in the WebView's storage.
+* **A version that a sync brings is never written over.** Every save of an encrypted note (these,
+  `page.write`, `editor.command`, a property) replaces only the encrypted bytes it was made from.
+  When the file holds others by then, it is read and changed again, three times at most, then the
+  call fails with `conflict`; a save of a whole text fails at once, as it knows nothing of the other
+  version. A plain day that is encrypted meanwhile is asked for anew the same way.
+* **The draft of a quick capture for such a day** is in memory only, not in the WebView's storage,
+  which is a file; so is one typed before the window knows what today's page is. It belongs to its
+  notebook. What was typed while the page was open is hidden when the page's time is over, by the
+  app's lock and by another notebook, and is there again once the page is open; a lock by hand drops
+  it (`web/src/shell/captureDraft.ts`). A dictated text stays in its bar until the page has it.
+* **What waits elsewhere**: the widgets' queue is emptied once today's page is unlocked, and a
+  picture or file shared on Android is copied into the notebook only when the page can take its link.
 * **Who has no key refuses always**: `brulion-cli` and its MCP server (`note_encrypted`, exit 4), an
   extension's `brulion.appendToJournal`, and automations (schedules, webhooks, rules).
 * **The index never has its text**, so an added task is in the page and not in Tasks, a set is not in
@@ -635,7 +648,7 @@ shell knows the notebook of each window (`src-tauri/src/notebook_windows.rs`):
 |---|---|
 | The main one | opens it itself, also for the command line and the remote control: they show the notebook switcher, and `app command open-docs` is the window's own command (`toggleDocs`) |
 | A note's own | closes with its notebook, or stays with a text that could not be saved or a draft |
-| Quick capture, the tray's calendar | start again with it (`app.bootstrap`); what is typed into the capture stays, and is saved there |
+| Quick capture, the tray's calendar | start again with it (`app.bootstrap`); what is typed into the capture stays, and is saved there; a draft for an encrypted day waits for its own notebook |
 
 * **One guard for every call.** `rpc` refuses a call about the open notebook with `other_vault`,
   before anything is read or written, when the window is of another one, and when another one was

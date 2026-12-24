@@ -365,10 +365,10 @@ Tapping **+** on a widget (or using a Quick Settings tile / launcher shortcut) o
   updates the widget optimistically, and arms a provisional reminder in `AlarmScheduler` if the
   task has a future reminder time.
 * **Queued inbox fallback (`WidgetInbox.kt` & `DoneQueue.kt`):** if the app is locked, today's page
-  is encrypted (docs/TAURI.md "A day whose page is encrypted": the app adds to it once it is
-  unlocked) or the folder cannot be written directly (for example SAF-only or a busy file),
-  quick-add items and
-  widget task check-offs are queued in `WidgetInbox` / `DoneQueue`. The next time Brulion opens
+  is encrypted (docs/TAURI.md "A day whose page is encrypted": the app adds to it once that page is
+  unlocked; `JournalAppend.kt` looks through the day's folder for it, and again right before it
+  writes) or the folder cannot be written directly (for example SAF-only or a busy file),
+  quick-add items and widget task check-offs are queued in `WidgetInbox` / `DoneQueue`. The next time Brulion opens
   (or unlocks), `AndroidPlatformBridge.tsx` runs `take_widget_inbox` → `widgets.applyInbox` →
   `ack_widget_inbox` for the open notebook, refreshes it, and republishes the widgets (you can also
   trigger this manually under *Settings → Android → Home-screen widgets → Process widget inbox*).

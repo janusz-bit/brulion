@@ -626,9 +626,9 @@ The command line is meant to run next to the app, Syncthing and Nextcloud:
   names it in `notUtf8` with the warning `not_utf8`.
 * **Never into an encrypted page.** `brulion-cli` has no key to a page encrypted in the app. A
   command that reads a day whose page is encrypted (`journals/2026-12-24.mdenc`), or adds to it —
-  `capture`, `journal append`, `task add`, `remind add`, `habit tick`, `clip save`, `page append
-  today`, `uri run` … — ends with `note_encrypted` (exit 4, `details.path`), and no plain page is
-  made beside it. `app capture --text` asks the running app instead, which adds to the page while it
+  `capture`, `journal append`, `task add`, `remind add`, `habit tick`, `gym weigh`, `clip save`,
+  `page append today`, `uri run` … — ends with `note_encrypted` (exit 4, `details.path`), and no
+  plain page is made beside it. `app capture --text` asks the running app instead, which adds to the page while it
   is unlocked there and answers `note_locked` while it is not. A day that has both files is its plain
   one, as in the app.
 * **History.** The text a write replaces is kept in the device's version history with the reason
