@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  applyTextOp,
+  asNoteReads,
   classifySplitKey,
   extractSplitChangeOps,
   isPrintableSplitKey,
-  SplitKeystrokeBuffer,
+  placeInReading,
   type SplitKeyLike,
+  type TextOp,
+  type TextSpot,
 } from './splitKeystrokeBuffer';
 
 function keyEvent(
@@ -87,71 +91,72 @@ describe('splitKeystrokeBuffer pure helpers', () => {
     expect(extractSplitChangeOps('😀', '😁')).toEqual([{ type: 'insert', text: '😁' }]);
   });
 
-  it('handles typing, backspace, word-backspace, surrogate pairs, caret movement, and tail prepending', () => {
-    const buf = new SplitKeystrokeBuffer();
-    // Backspace on empty buffer is a safe no-op
-    buf.apply({ type: 'backspace' });
-    expect(buf.applyToTail('Ogon')).toEqual({
-      text: 'Ogon',
-      caret: 0,
-      hasBufferedEdits: false,
-    });
+  it('does to a text what a field does: letters, whole characters and words, the caret by lines', () => {
+    const drawn = ({ text, start, end }: TextSpot) =>
+      start === end
+        ? `${text.slice(0, start)}|${text.slice(start)}`
+        : `${text.slice(0, start)}[${text.slice(start, end)}]${text.slice(end)}`;
+    const spotOf = (text: string): TextSpot => {
+      const plain = text.replace(/[[\]|]/g, '');
+      const start = text.search(/[[|]/);
+      return { text: plain, start, end: text.includes(']') ? text.indexOf(']') - 1 : start };
+    };
+    const cases: Array<[string, TextOp, string]> = [
+      ['|Ogon', { type: 'insert', text: 'Żółć ' }, 'Żółć |Ogon'],
+      ['Ża[ba]Ogon', { type: 'insert', text: 'ł' }, 'Żał|Ogon'],
+      ['|Ogon', { type: 'backspace' }, '|Ogon'],
+      ['Żółć 🚀|x', { type: 'backspace' }, 'Żółć |x'],
+      ['Żółć gęślą |Ogon', { type: 'backspace', word: true }, 'Żółć |Ogon'],
+      ['Żó[łć ]Ogon', { type: 'backspace' }, 'Żó|Ogon'],
+      ['Żół|🚀x', { type: 'delete' }, 'Żół|x'],
+      ['Żół|ć gęś', { type: 'delete', word: true }, 'Żół| gęś'],
+      ['Żół|', { type: 'delete' }, 'Żół|'],
+      ['Żó[łć] x', { type: 'delete' }, 'Żó| x'],
+      ['ala\nma ko|ta\ni psa', { type: 'move', direction: 'home' }, 'ala\n|ma kota\ni psa'],
+      ['|ala', { type: 'move', direction: 'home' }, '|ala'],
+      ['ala\nma ko|ta\ni psa', { type: 'move', direction: 'end' }, 'ala\nma kota|\ni psa'],
+      ['a🚀|b', { type: 'move', direction: 'left' }, 'a|🚀b'],
+      ['a|🚀b', { type: 'move', direction: 'right' }, 'a🚀|b'],
+      ['a[la] ma', { type: 'move', direction: 'left' }, 'a|la ma'],
+      ['a[la] ma', { type: 'move', direction: 'right' }, 'ala| ma'],
+    ];
+    for (const [before, op, after] of cases) {
+      expect(drawn(applyTextOp(spotOf(before), op)), `${before} ${JSON.stringify(op)}`).toBe(after);
+    }
+  });
+});
 
-    buf.apply({ type: 'insert', text: 'Żółć 🚀x' });
-    buf.apply({ type: 'backspace' }); // removes 'x'
-    buf.apply({ type: 'backspace' }); // removes whole surrogate pair '🚀'
-    buf.apply({ type: 'insert', text: 'gęślą ' });
-    expect(buf.applyToTail('Ogon')).toEqual({
-      text: 'Żółć gęślą Ogon',
-      caret: 'Żółć gęślą '.length,
-      hasBufferedEdits: true,
-    });
-
-    // Move left, insert, delete
-    buf.apply({ type: 'move', direction: 'home' });
-    buf.apply({ type: 'insert', text: 'Nowy ' });
-    expect(buf.applyToTail('Ogon')).toEqual({
-      text: 'Nowy Żółć gęślą Ogon',
-      caret: 5,
-      hasBufferedEdits: true,
-    });
-
-    buf.apply({ type: 'move', direction: 'end' });
-    buf.apply({ type: 'backspace', word: true }); // removes 'gęślą '
-    expect(buf.applyToTail('Ogon')).toEqual({
-      text: 'Nowy Żółć Ogon',
-      caret: 'Nowy Żółć '.length,
-      hasBufferedEdits: true,
-    });
+describe('a text the note reads another way than it was typed', () => {
+  it.each([
+    // typed, with the caret; what the note reads, with the caret where it belongs
+    ['TODO kup| mleko', 'kup| mleko'],
+    ['[ ] żół|w', 'żół|w'],
+    ['- [ ] kup|', 'kup|'],
+    ['TO|DO kup', '|kup'],
+    ['TODO |kup', '|kup'],
+    ['- kup\n  drugi wi|ersz\n  ostatni', 'kup\ndrugi wi|ersz\nostatni'],
+    ['- kup\n |  drugi', 'kup\n|drugi'],
+    ['zwykły| tekst', 'zwykły| tekst'],
+    // (Read as something else altogether: counted from the end.)
+    ['a\nb\nżół|w', 'żół|w'],
+  ])('%j keeps its place in it', (typed, reads) => {
+    const [text, now] = [typed.replace('|', ''), reads.replace('|', '')];
+    expect(placeInReading(text, typed.indexOf('|'), now)).toBe(reads.indexOf('|'));
   });
 
-  it('supports chained Enter splits and Backspace merging across queued segments', () => {
-    const buf = new SplitKeystrokeBuffer();
-    buf.apply({ type: 'insert', text: 'Drugi' });
-    buf.apply({ type: 'split' });
-    buf.apply({ type: 'insert', text: 'Trzeci' });
-    expect(buf.hasQueuedSplit()).toBe(true);
-
-    // Backspacing all of 'Trzeci' + one more Backspace merges back into 'Drugi'
-    for (let i = 0; i < 'Trzeci'.length + 1; i += 1) {
-      buf.apply({ type: 'backspace' });
-    }
-    expect(buf.hasQueuedSplit()).toBe(false);
-    expect(buf.applyToTail('')).toEqual({
-      text: 'Drugi',
-      caret: 5,
-      hasBufferedEdits: true,
-    });
-
-    // Queue again and drain leading segment
-    buf.apply({ type: 'split' });
-    buf.apply({ type: 'insert', text: 'Ostatni' });
-    expect(buf.shiftLeadingSplit()).toEqual({ text: 'Drugi' });
-    expect(buf.hasQueuedSplit()).toBe(false);
-    expect(buf.applyToTail('Tail')).toEqual({
-      text: 'OstatniTail',
-      caret: 7,
-      hasBufferedEdits: true,
-    });
+  it.each([
+    // saved, what the editor holds now, what the note reads; the editor made over
+    ['TODO kup', 'TODO kup|', 'kup', 'kup|'],
+    ['TODO kup', 'TODO kup mleko|', 'kup', 'kup mleko|'],
+    ['TODO kup', 'TODO |kup', 'kup', '|kup'],
+    ['TODO kup', 'TODO ż|kup', 'kup', 'ż|kup'],
+    ['TODO kup', 'ż|TODO kup', 'kup', 'ż|kup'],
+    ['TODO kup', 'TODO k|p', 'kup', 'k|p'],
+    ['kup', 'kup| mleko', 'kup', 'kup| mleko'],
+  ])('%j typed on as %j', (sent, held, reads, expected) => {
+    const at = held.indexOf('|');
+    const now = asNoteReads(sent, { text: held.replace('|', ''), start: at, end: at }, reads);
+    expect(`${now.text.slice(0, now.start)}|${now.text.slice(now.start)}`).toBe(expected);
+    expect(now.end).toBe(now.start);
   });
 });

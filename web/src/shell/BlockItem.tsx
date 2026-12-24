@@ -100,11 +100,8 @@ import {
 } from './SelectionToolbar';
 import { SlashMenu } from './SlashMenu';
 import { findMatchesInText, type FindMatchOptions } from './sourceHighlight';
-import {
-  classifySplitKey,
-  extractSplitChangeOps,
-  type BlockSplitCapture,
-} from './splitKeystrokeBuffer';
+import type { BlockStepKeys, Spot } from './outlineSteps';
+import { extractSplitChangeOps } from './splitKeystrokeBuffer';
 import type { TaskMenuAnchor, TaskStateValue } from './TaskStatusMenu';
 import {
   mapKeyboardEventToVimKey,
@@ -128,6 +125,17 @@ function isInsideInlineCodeOrMath(text: string, pos: number): boolean {
   if (dollars % 2 === 1) return true;
   return false;
 }
+
+/** What of a key event is kept while the key waits. */
+const keyOf = ({ key, ctrlKey, metaKey, altKey, shiftKey, nativeEvent }: KeyboardEvent) => ({
+  key,
+  ctrlKey,
+  metaKey,
+  altKey,
+  shiftKey,
+  isComposing: nativeEvent.isComposing,
+  getModifierState: (name: 'AltGraph') => nativeEvent.getModifierState(name),
+});
 
 export interface WikiLinkAtCaret {
   /** Target passed to `onOpenLink` (`Page`, `Page#Heading`, `Page^block`; alias stripped). */
@@ -290,6 +298,12 @@ function normalizeTaskState(block: EditorBlock): TaskStateValue {
   return block.done ? 'done' : 'todo';
 }
 
+/**
+ * What the outliner answers to a step that was given the block's draft: whether the draft is in the
+ * note, once that is known. `null`: the key waits for the step before it, and nothing was taken.
+ */
+type StepAnswer = void | null | Promise<boolean | void>;
+
 export interface BlockItemProps {
   block: EditorBlock;
   displayIndent?: number;
@@ -323,24 +337,25 @@ export interface BlockItemProps {
    * blur: the view was closed by a shortcut, the block left the page): `text`, made from `base`.
    */
   onDraftOrphaned?: (blockId: string, text: string, base: string) => void;
-  onSplitBlock?: (blockId: string, offset: number, currentText: string) => void | Promise<void>;
-  onMergePrevious?: (blockId: string, currentText: string) => void | Promise<void>;
-  onIndentBlock?: (blockId: string, currentText: string) => void | Promise<void>;
-  onOutdentBlock?: (blockId: string, currentText: string) => void | Promise<void>;
+  // The steps a key asks for, each with the draft: see `StepAnswer`.
+  onSplitBlock?: (blockId: string, offset: number, currentText: string) => StepAnswer;
+  onMergePrevious?: (blockId: string, currentText: string) => StepAnswer;
+  onIndentBlock?: (blockId: string, currentText: string) => StepAnswer;
+  onOutdentBlock?: (blockId: string, currentText: string) => StepAnswer;
   onMoveBlock?: (
     blockId: string,
     direction: 'up' | 'down',
     currentText: string,
-  ) => void | Promise<void>;
+  ) => StepAnswer;
   onNavigateVertical?: (
     blockId: string,
     direction: 'up' | 'down',
     currentText: string,
-  ) => void | Promise<void>;
-  onToggleTask?: (blockId: string, currentText?: string) => void | Promise<void>;
-  onToggleFold?: (blockId: string, currentText?: string) => void | Promise<void>;
-  onUndo?: (blockId: string, currentText: string) => void | Promise<void>;
-  onRedo?: (blockId: string) => void | Promise<void>;
+  ) => StepAnswer;
+  onToggleTask?: (blockId: string, currentText?: string) => StepAnswer;
+  onToggleFold?: (blockId: string, currentText?: string) => StepAnswer;
+  onUndo?: (blockId: string, currentText: string) => StepAnswer;
+  onRedo?: (blockId: string, currentText: string) => StepAnswer;
   onZoomBlock?: (blockId: string) => void;
   onOpenLink?: (title: string) => void;
   onClickTag?: (tag: string) => void;
@@ -439,7 +454,6 @@ export interface BlockItemProps {
   onOpenImage?: (src: string, alt: string, vaultPath?: string) => void;
   draftSyncVersion?: number;
   canNavigateUp?: boolean;
-  canMergePrevious?: boolean;
   onEscapeBlock?: (blockId: string) => void;
   onLiveDraftChange?: (blockId: string, text: string | null) => void;
   resolveAssetUrl?: (target: string) => string | null;
@@ -448,11 +462,11 @@ export interface BlockItemProps {
   onClickFootnote?: (id: string) => void;
   /** Evaluated inline calculations of the page; defaults to `richBlocks.inlineCalcs`. */
   inlineCalcs?: RichInlineCalc[];
-  /** Outliner-owned synchronous keystroke capture while `splitBlock` RPC is in flight. */
-  splitCapture?: BlockSplitCapture | null;
-  /** Buffered text & caret handed off to a newly created block once `splitBlock` resolves. */
-  pendingSplitDraft?: { text: string; caret: number } | null;
-  onConsumePendingSplitDraft?: () => void;
+  /** Where a key goes while the outliner waits for the shell (`outlineSteps.ts`). */
+  stepKeys?: BlockStepKeys | null;
+  /** The text and the caret this block is given with the focus, which the note does not have yet. */
+  pendingDraft?: Spot | null;
+  onConsumePendingDraft?: () => void;
 }
 
 /** A block's comment threads: the open ones and all of them. */
@@ -827,7 +841,6 @@ export function BlockItem({
   onOpenImage,
   draftSyncVersion = 0,
   canNavigateUp = true,
-  canMergePrevious = true,
   onEscapeBlock,
   onLiveDraftChange,
   resolveAssetUrl,
@@ -835,9 +848,9 @@ export function BlockItem({
   refLinks,
   onClickFootnote,
   inlineCalcs,
-  splitCapture = null,
-  pendingSplitDraft = null,
-  onConsumePendingSplitDraft,
+  stepKeys = null,
+  pendingDraft = null,
+  onConsumePendingDraft,
 }: BlockItemProps) {
   const { t, tp } = useI18n();
   // A finger held on the task's checkbox opens its status menu, as a right-click does.
@@ -950,6 +963,8 @@ export function BlockItem({
   const onConsumePendingCaretRef = useRef(onConsumePendingCaret);
   onConsumePendingCaretRef.current = onConsumePendingCaret;
   const lastCommittedRef = useRef<string | null>(null);
+  const stepKeysRef = useRef(stepKeys);
+  stepKeysRef.current = stepKeys;
   const onCommitTextRef = useRef(onCommitText);
   onCommitTextRef.current = onCommitText;
   const onDraftBaseRef = useRef(onDraftBase);
@@ -963,7 +978,7 @@ export function BlockItem({
 
   // Do not clobber an active IME composition hosted while an async split is still pending.
   const hostsSplitComposition = () =>
-    splitCompBaseRef.current !== null && Boolean(splitCapture?.isCapturing(block.id));
+    splitCompBaseRef.current !== null && Boolean(stepKeys?.isHolding(block.id));
 
   // The text and the version the draft has taken in; what comes during a composition waits for its
   // end.
@@ -986,9 +1001,10 @@ export function BlockItem({
     // render, and would bring the old draft back over the new base. One set here is kept in order.
     setDraft(block.text);
     onDraftBaseRef.current?.(block.id, block.text);
-  }, [block.id, block.text, draftSyncVersion, splitCapture, followed]);
+  }, [block.id, block.text, draftSyncVersion, stepKeys, followed]);
 
-  useEffect(() => {
+  // (Before the next key: with `flushSync` a passive effect's caret would come after it.)
+  useLayoutEffect(() => {
     if (lastSyncVersionRef.current === draftSyncVersion || hostsSplitComposition()) return;
     lastSyncVersionRef.current = draftSyncVersion;
     const requestedCaret = pendingCaretOffsetRef.current;
@@ -1007,16 +1023,16 @@ export function BlockItem({
       pendingProgrammaticSelectionRef.current = null;
       setCaret(block.text.length);
     }
-  }, [block.id, block.text, draftSyncVersion, splitCapture, followed]);
+  }, [block.id, block.text, draftSyncVersion, stepKeys, followed]);
 
   useEffect(() => {
-    if (splitCapture?.isCapturing(block.id)) return;
+    if (stepKeys?.isHolding(block.id)) return;
     if (isFocused) {
       onLiveDraftChangeRef.current?.(block.id, draft);
     } else {
       onLiveDraftChangeRef.current?.(block.id, null);
     }
-  }, [block.id, draft, isFocused, splitCapture]);
+  }, [block.id, draft, isFocused, stepKeys]);
 
   const isKept = (text: string) => keptRef.current?.text === text;
   /** Whether `text` holds something typed that was not handed over. */
@@ -1051,6 +1067,21 @@ export function BlockItem({
     );
     return saved;
   };
+  /**
+   * The draft goes to the outliner with a step and stays in the field, which is typed into
+   * meanwhile: what differs from it then was typed since. A step that did not save it leaves it a
+   * draft.
+   */
+  const takeStep = (step: StepAnswer) => {
+    if (!step || !isTyped(draft)) return;
+    const before = keptRef.current;
+    const kept = { text: draft, isSaved: false };
+    keptRef.current = kept;
+    void step.then((isSaved) => {
+      if (isSaved !== false) kept.isSaved = true;
+      else if (keptRef.current === kept) keptRef.current = before;
+    });
+  };
   /** The draft is in the note: the block shows it as the note reads it. */
   const showNoteText = () => {
     keptRef.current = null;
@@ -1077,6 +1108,8 @@ export function BlockItem({
       return saving?.done;
     };
     const handleFlushOnQuit = (event: Event) => {
+      // (The outliner saves it with the steps on their way.)
+      if (stepKeysRef.current?.isMoving(block.id)) return;
       const { detail } = event as CustomEvent<FlushActiveEditDetail | null>;
       const keepOpen = detail?.keepOpen;
       // A paste on its way saves the draft with it: only what it leaves is saved after it.
@@ -1139,30 +1172,26 @@ export function BlockItem({
     };
   }, []);
 
-  // Apply buffered keystrokes typed during an async block split synchronously before paint,
-  // keeping `baseRef` at the backend's `block.text` so blur/unmount persists the new draft.
+  // Takes the text the caret comes with (typed while a step was on its way) before paint, keeping
+  // `baseRef` at the note's `block.text` so that a blur or an unmount saves it.
   useLayoutEffect(() => {
-    if (!isFocused || !editable || !pendingSplitDraft) return;
+    if (!isFocused || !editable || !pendingDraft) return;
+    keptRef.current = null;
     baseRef.current = blockTextRef.current;
     onDraftBaseRef.current?.(block.id, blockTextRef.current);
     lastCommittedRef.current = null;
     skipBlurCommitRef.current = false;
-    const clamped = Math.max(0, Math.min(pendingSplitDraft.text.length, pendingSplitDraft.caret));
-    pendingProgrammaticSelectionRef.current = {
-      expectedDraft: pendingSplitDraft.text,
-      start: clamped,
-      end: clamped,
-      focus: true,
-    };
-    editLog.note(draftRef.current, pendingSplitDraft.text);
-    draftRef.current = pendingSplitDraft.text;
-    setDraft(pendingSplitDraft.text);
-    setCaret(clamped);
-    onCaretPositionChangeRef.current?.(block.id, clamped);
-    setSelectionRange(null);
+    const { text, start, end } = pendingDraft;
+    pendingProgrammaticSelectionRef.current = { expectedDraft: text, start, end, focus: true };
+    editLog.note(draftRef.current, text);
+    draftRef.current = text;
+    setDraft(text);
+    setCaret(start);
+    onCaretPositionChangeRef.current?.(block.id, start);
+    setSelectionRange(start < end ? { start, end } : null);
     setSelectionSyncSeq((n) => n + 1);
-    onConsumePendingSplitDraft?.();
-  }, [isFocused, editable, pendingSplitDraft, onConsumePendingSplitDraft, block.id, editLog]);
+    onConsumePendingDraft?.();
+  }, [isFocused, editable, pendingDraft, onConsumePendingDraft, block.id, editLog]);
 
   useLayoutEffect(() => {
     if (!isFocused) {
@@ -1595,7 +1624,7 @@ export function BlockItem({
   };
 
   const handleDraftChange = (val: string, el: HTMLTextAreaElement) => {
-    if (splitCapture?.isCapturing(block.id)) {
+    if (stepKeys?.isHolding(block.id)) {
       if (composingRef.current) {
         splitCompLatestRef.current = val;
         setDraft(val);
@@ -1616,7 +1645,7 @@ export function BlockItem({
         return;
       }
       for (const op of ops) {
-        splitCapture.applyOp(block.id, op);
+        stepKeys.holdOp(block.id, op);
       }
       return;
     }
@@ -1742,14 +1771,14 @@ export function BlockItem({
    * inline Markdown replaces the span here (as an input rule's answer does, IME compositions
    * respected); Markdown with blocks goes to the outliner's `pasteMarkdown`. Any other answer
    * leaves the plain text, and a failure says so. Not into a code or HTML block (its text is
-   * source), while a split is pending, during an IME composition or in Vim's normal mode: the
+   * source), while a step is on its way that may take the block away, during an IME composition or in Vim's normal mode: the
    * browser's own paste goes on there.
    */
   const pasteRichText = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     if (
       block.kind === 'code' ||
       block.kind === 'html' ||
-      splitCapture?.isCapturing(block.id) ||
+      stepKeys?.isMoving(block.id) ||
       composingRef.current ||
       (vimModeEnabled && vimMode === 'normal')
     ) {
@@ -1870,7 +1899,7 @@ export function BlockItem({
    * A paste of plain text only (`readPlainBlockPaste`: a list, several lines, a line that starts
    * a block) goes through the same block rules as converted HTML, so that a Markdown list lands
    * as list items and not as "- - a" inside one. Not into a code, HTML or table block (their
-   * text is source), while a split is pending, during an IME composition or in Vim's normal
+   * text is source), while a step is on its way that may take the block away, during an IME composition or in Vim's normal
    * mode: the browser's own paste goes on there. When the editor cannot place it, the text goes
    * in as the browser would have put it. Returns whether the paste was taken.
    */
@@ -1879,7 +1908,7 @@ export function BlockItem({
     block.kind !== 'code' &&
     block.kind !== 'html' &&
     block.kind !== 'table' &&
-    !splitCapture?.isCapturing(block.id) &&
+    !stepKeys?.isMoving(block.id) &&
     !composingRef.current &&
     !pastingRef.current &&
     !(vimModeEnabled && vimMode === 'normal');
@@ -1916,10 +1945,10 @@ export function BlockItem({
 
   const handleCompositionStart = () => {
     composingRef.current = true;
-    if (splitCapture?.isCapturing(block.id)) {
+    if (stepKeys?.isHolding(block.id)) {
       splitCompBaseRef.current = draftRef.current;
       splitCompLatestRef.current = draftRef.current;
-      splitCapture.setComposing(block.id, true);
+      stepKeys.setComposing(block.id, true);
     }
   };
 
@@ -1930,14 +1959,14 @@ export function BlockItem({
       const latest = splitCompLatestRef.current ?? base;
       splitCompBaseRef.current = null;
       splitCompLatestRef.current = null;
-      if (splitCapture?.isCapturing(block.id)) {
+      if (stepKeys?.isHolding(block.id)) {
         const ops = extractSplitChangeOps(base, latest);
         if (ops.length > 0) {
           for (const op of ops) {
-            splitCapture.applyOp(block.id, op);
+            stepKeys.holdOp(block.id, op);
           }
         } else if (event.data) {
-          splitCapture.applyOp(block.id, { type: 'insert', text: event.data });
+          stepKeys.holdOp(block.id, { type: 'insert', text: event.data });
           splitCompSettledRef.current = event.data;
           if (splitCompSettledTimerRef.current !== null) {
             window.clearTimeout(splitCompSettledTimerRef.current);
@@ -1948,7 +1977,7 @@ export function BlockItem({
           }, 0);
         }
         setDraft(base);
-        splitCapture.setComposing(block.id, false);
+        stepKeys.setComposing(block.id, false);
         return;
       }
       setDraft(base);
@@ -1963,6 +1992,17 @@ export function BlockItem({
       heldInputRulesRef.current = [];
       for (const { mark, hit } of held) applyInputRule(mark, hit);
     }, 0);
+  };
+
+  /**
+   * Of the keys pressed in a block that is being joined to the one above, those that mean the
+   * joined text: they go out of this one. Any other goes on in the field.
+   */
+  const isAboutTheJoin = ({ key, currentTarget, shiftKey }: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (key === 'Escape' || (vimModeEnabled && vimMode !== 'insert')) return true;
+    const { selectionStart: start, selectionEnd: end, value } = currentTarget;
+    if (key === 'Home') return !shiftKey && !value.slice(0, start).includes('\n');
+    return key === 'ArrowLeft' && !shiftKey && start === 0 && end === 0;
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -1998,7 +2038,7 @@ export function BlockItem({
       editable &&
       isPlainPasteKey(event) &&
       !(vimModeEnabled && vimMode === 'normal') &&
-      !splitCapture?.isCapturing(block.id)
+      !stepKeys?.isHolding(block.id)
     ) {
       plainPasteArm.arm();
       const el = event.currentTarget;
@@ -2009,43 +2049,16 @@ export function BlockItem({
       }, 0);
     }
 
-    // While a `splitBlock` RPC is in flight on this block, divert typing/editing keys into the
-    // outliner's pending split buffer so they land in the newly created block instead of
-    // corrupting the source block (IME / dead keys pass through for native composition).
-    if (splitCapture?.isCapturing(block.id)) {
-      if (
-        composingRef.current ||
-        event.key === 'Process' ||
-        event.key === 'Dead' ||
-        event.key === 'Unidentified'
-      ) {
-        return;
-      }
-      const splitOp = classifySplitKey({
-        key: event.key,
-        ctrlKey: event.ctrlKey,
-        metaKey: event.metaKey,
-        altKey: event.altKey,
-        shiftKey: event.shiftKey,
-        isComposing: event.nativeEvent.isComposing,
-        getModifierState: (k) => event.getModifierState(k),
-      });
-      if (splitOp !== null) {
+    // A step is on its way and the keys wait for it (`outlineSteps.ts`). IME and dead keys go on to
+    // the browser: what they compose is taken from the field's change. A key that is not the
+    // editor's (a shortcut of the app) goes on too.
+    if (stepKeys?.isHolding(block.id) || (stepKeys?.isMoving(block.id) && isAboutTheJoin(event))) {
+      const isVimKey = vimModeEnabled && mapKeyboardEventToVimKey(event, vimMode) !== null;
+      if (!composingRef.current && stepKeys.holdKey(block.id, keyOf(event), isVimKey)) {
         event.preventDefault();
         event.stopPropagation();
-        splitCapture.applyOp(block.id, splitOp);
-        return;
       }
-      if (
-        event.key === 'Tab' ||
-        (mod && (event.key === 'Enter' || event.key === '.' || lower === 'z' || lower === 'y')) ||
-        (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) ||
-        (!mod && !event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown'))
-      ) {
-        event.preventDefault();
-        event.stopPropagation();
-        return;
-      }
+      return;
     }
 
     // Autocomplete navigation takes priority while popover is open
@@ -2252,13 +2265,13 @@ export function BlockItem({
     if (mod && lower === 'z' && !event.shiftKey) {
       event.preventDefault();
       event.stopPropagation();
-      void onUndo?.(block.id, draft);
+      takeStep(onUndo?.(block.id, draft));
       return;
     }
     if ((mod && lower === 'z' && event.shiftKey) || (mod && lower === 'y')) {
       event.preventDefault();
       event.stopPropagation();
-      void onRedo?.(block.id);
+      takeStep(onRedo?.(block.id, draft));
       return;
     }
 
@@ -2266,7 +2279,7 @@ export function BlockItem({
     if (mod && event.key === 'Enter') {
       event.preventDefault();
       event.stopPropagation();
-      void onToggleTask?.(block.id, draft);
+      takeStep(onToggleTask?.(block.id, draft));
       return;
     }
 
@@ -2274,7 +2287,7 @@ export function BlockItem({
     if (mod && event.key === '.') {
       event.preventDefault();
       event.stopPropagation();
-      void onToggleFold?.(block.id, draft);
+      takeStep(onToggleFold?.(block.id, draft));
       return;
     }
 
@@ -2282,7 +2295,7 @@ export function BlockItem({
     if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
       event.preventDefault();
       event.stopPropagation();
-      void onMoveBlock?.(block.id, event.key === 'ArrowUp' ? 'up' : 'down', draft);
+      takeStep(onMoveBlock?.(block.id, event.key === 'ArrowUp' ? 'up' : 'down', draft));
       return;
     }
 
@@ -2291,9 +2304,9 @@ export function BlockItem({
       event.preventDefault();
       event.stopPropagation();
       if (event.shiftKey) {
-        void onOutdentBlock?.(block.id, draft);
+        takeStep(onOutdentBlock?.(block.id, draft));
       } else {
-        void onIndentBlock?.(block.id, draft);
+        takeStep(onIndentBlock?.(block.id, draft));
       }
       return;
     }
@@ -2302,19 +2315,7 @@ export function BlockItem({
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       event.stopPropagation();
-      const offset = event.currentTarget.selectionStart ?? draft.length;
-      skipBlurCommitRef.current = true;
-      lastCommittedRef.current = draft;
-      void Promise.resolve(onSplitBlock?.(block.id, offset, draft)).finally(() => {
-        if (
-          textareaRef.current &&
-          document.activeElement === textareaRef.current &&
-          !splitCapture?.isCapturing(block.id)
-        ) {
-          skipBlurCommitRef.current = false;
-          lastCommittedRef.current = null;
-        }
-      });
+      takeStep(onSplitBlock?.(block.id, event.currentTarget.selectionStart, draft));
       return;
     }
 
@@ -2325,14 +2326,7 @@ export function BlockItem({
       if (start === 0 && end === 0) {
         event.preventDefault();
         event.stopPropagation();
-        if (canMergePrevious) {
-          skipBlurCommitRef.current = true;
-        }
-        void Promise.resolve(onMergePrevious?.(block.id, draft)).finally(() => {
-          if (textareaRef.current && document.activeElement === textareaRef.current) {
-            skipBlurCommitRef.current = false;
-          }
-        });
+        takeStep(onMergePrevious?.(block.id, draft));
         return;
       }
     }
@@ -2368,12 +2362,7 @@ export function BlockItem({
         if (!canNavigateUp) {
           return;
         }
-        skipBlurCommitRef.current = true;
-        void Promise.resolve(onNavigateVertical?.(block.id, 'up', draft)).finally(() => {
-          if (textareaRef.current && document.activeElement === textareaRef.current) {
-            skipBlurCommitRef.current = false;
-          }
-        });
+        takeStep(onNavigateVertical?.(block.id, 'up', draft));
         return;
       }
     }
@@ -2383,12 +2372,7 @@ export function BlockItem({
       const afterCursor = draft.slice(pos);
       if (!afterCursor.includes('\n')) {
         event.preventDefault();
-        skipBlurCommitRef.current = true;
-        void Promise.resolve(onNavigateVertical?.(block.id, 'down', draft)).finally(() => {
-          if (textareaRef.current && document.activeElement === textareaRef.current) {
-            skipBlurCommitRef.current = false;
-          }
-        });
+        takeStep(onNavigateVertical?.(block.id, 'down', draft));
         return;
       }
     }
@@ -2406,14 +2390,14 @@ export function BlockItem({
     if (nextFocused && editorWrapRef.current?.contains(nextFocused)) {
       return;
     }
-    if (splitCapture?.isCapturing(block.id)) {
-      splitCapture.cancel(block.id);
+    if (stepKeys?.leave(block.id)) {
+      // What was typed is saved with the steps on their way: the block shows it once the note does.
       if (splitCompBaseRef.current !== null) {
-        const base = splitCompBaseRef.current;
+        setDraft(splitCompBaseRef.current);
         splitCompBaseRef.current = null;
         splitCompLatestRef.current = null;
-        setDraft(base);
       }
+      lastCommittedRef.current = draft;
       skipBlurCommitRef.current = false;
       onBlurBlock?.(block.id);
       return;

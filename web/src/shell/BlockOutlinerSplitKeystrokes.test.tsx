@@ -142,6 +142,14 @@ describe('BlockOutliner: preserving keystrokes typed immediately after Enter dur
             ...currentBlocks.slice(idx + 1),
           ];
         }
+      } else if (command.type === 'mergeWithPrevious') {
+        const idx = currentBlocks.findIndex((b) => b.id === command.blockId);
+        const [above, cur] = [currentBlocks[idx - 1]!, currentBlocks[idx]!];
+        currentBlocks = [
+          ...currentBlocks.slice(0, idx - 1),
+          { ...above, text: `${above.text}${cur.text}` },
+          ...currentBlocks.slice(idx + 1),
+        ];
       } else if (command.type === 'deleteBlock') {
         currentBlocks = currentBlocks.filter((b) => b.id !== command.blockId);
       }
@@ -367,7 +375,7 @@ describe('BlockOutliner: preserving keystrokes typed immediately after Enter dur
     });
   });
 
-  it('handles Backspace typed during a pending split without corrupting the old block', async () => {
+  it('handles Backspace typed during a pending split: in the new text, and as the join that takes the Enter back', async () => {
     const { container, getBlocks, resolveNextPending } = renderOutliner([
       makeBlock('b1', 'Stary'),
     ]);
@@ -380,8 +388,7 @@ describe('BlockOutliner: preserving keystrokes typed immediately after Enter dur
       expect(pendingCommands.some((c) => c.command.type === 'splitBlock')).toBe(true),
     );
 
-    // Backspace on empty buffer does not touch the old block; then type with a typo and fix it
-    pressTypingKey(input, 'Backspace');
+    // Type with a typo and fix it
     typeFast(input, 'Żółx');
     pressTypingKey(input, 'Backspace');
     typeFast(input, 'ć');
@@ -395,6 +402,17 @@ describe('BlockOutliner: preserving keystrokes typed immediately after Enter dur
     expect(newInput.value).toBe('Żółć');
     expect(caretOf(newInput)).toEqual([4, 4]);
     expect(getBlocks().find((b) => b.id === 'b1')?.text).toBe('Stary');
+
+    // Enter, and Backspace at once: the new block goes, and what is typed goes on where it was
+    fireEvent.keyDown(newInput, { key: 'Enter' });
+    await waitFor(() =>
+      expect(pendingCommands.some((c) => c.command.type === 'splitBlock')).toBe(true),
+    );
+    pressTypingKey(newInput, 'Backspace');
+    typeFast(newInput, '!');
+    await resolveNextPending('splitBlock');
+    await waitFor(() => expect(activeBlockInput(container).value).toBe('Żółć!'));
+    expect(getBlocks().map((b) => b.text)).toEqual(['Stary', 'Żółć']);
   });
 
   it('supports AltGr (Windows Ctrl+Alt) and Option (macOS Alt) Polish diacritics during split', async () => {
@@ -477,7 +495,7 @@ describe('BlockOutliner: preserving keystrokes typed immediately after Enter dur
     expect(getBlocks().find((b) => b.id === 'b1')?.text).toBe('Akapit');
   });
 
-  it('cleans up pending buffer cleanly if splitBlock fails without leaking to another block', async () => {
+  it('keeps what was typed in the block it was typed in if splitBlock fails, without leaking to another block', async () => {
     const { container, getBlocks, rejectNextPending } = renderOutliner([
       makeBlock('b1', 'Pierwszy'),
       makeBlock('b2', 'Drugi'),
@@ -490,25 +508,26 @@ describe('BlockOutliner: preserving keystrokes typed immediately after Enter dur
       expect(pendingCommands.some((c) => c.command.type === 'splitBlock')).toBe(true),
     );
 
-    typeFast(input, 'ZgubionyBufor');
+    typeFast(input, ' dalej');
     expect(input.value).toBe('Pierwszy');
 
     await rejectNextPending(new Error('disk full'));
 
-    // Old block stays clean and focused; no stray characters applied
+    // There is no new block: the letters go on where the caret is
     expect(activeBlockInput(container).dataset.blockInput).toBe('b1');
-    expect(activeBlockInput(container).value).toBe('Pierwszy');
+    expect(activeBlockInput(container).value).toBe('Pierwszy dalej');
 
-    // Focusing an unrelated block must NOT receive the failed split's buffer
+    // An unrelated block must NOT receive them
+    fireEvent.blur(activeBlockInput(container));
     const secondInput = focusBlock(container, 'b2');
     expect(secondInput.value).toBe('Drugi');
-    expect(getBlocks().map((b) => b.text)).toEqual(['Pierwszy', 'Drugi']);
+    await waitFor(() => expect(getBlocks().map((b) => b.text)).toEqual(['Pierwszy dalej', 'Drugi']));
 
     // Typing normally in the original block after failure works cleanly again
     const refocusedFirst = focusBlock(container, 'b1');
     refocusedFirst.setSelectionRange(refocusedFirst.value.length, refocusedFirst.value.length);
     typeFast(refocusedFirst, ' OK');
-    expect(refocusedFirst.value).toBe('Pierwszy OK');
+    expect(refocusedFirst.value).toBe('Pierwszy dalej OK');
   });
 
   it('cleans up pending buffer cleanly on unmount or page switch while splitBlock is pending', async () => {
@@ -627,8 +646,8 @@ describe('BlockOutliner: preserving keystrokes typed immediately after Enter dur
     expect(getBlocks().map((b) => b.text)).toEqual(['Pierwszy', 'Drugi', 'Ogon']);
   });
 
-  it('cancels pending split buffer when the user clicks another block before splitBlock resolves', async () => {
-    const { container, resolveNextPending } = renderOutliner([
+  it('saves what was typed for the new block when the user clicks another block before splitBlock resolves', async () => {
+    const { container, getBlocks, resolveNextPending } = renderOutliner([
       makeBlock('b1', 'Pierwszy'),
       makeBlock('b2', 'Inny blok'),
     ]);
@@ -650,10 +669,13 @@ describe('BlockOutliner: preserving keystrokes typed immediately after Enter dur
     await resolveNextPending('splitBlock');
     expect(activeBlockInput(container).dataset.blockInput).toBe('b2');
     expect(activeBlockInput(container).value).toBe('Inny blok');
+    await waitFor(() =>
+      expect(getBlocks().map((b) => b.text)).toEqual(['Pierwszy', 'Przerwane', 'Inny blok']),
+    );
   });
 
-  it('discards pending split buffer cleanly if flushTextIfDirty aborts due to draftKeptAs conflict', async () => {
-    const { container, resolveNextWith } = renderOutliner(
+  it('goes on in the block that holds the text if the split is not taken due to a draftKeptAs conflict', async () => {
+    const { container, resolveNextWith, switchPage } = renderOutliner(
       [makeBlock('b1', 'Stara wersja'), makeBlock('b2', 'Drugi')],
       { holdUpdateBlock: true },
     );
@@ -666,22 +688,26 @@ describe('BlockOutliner: preserving keystrokes typed immediately after Enter dur
     await waitFor(() =>
       expect(pendingCommands.some((c) => c.command.type === 'updateBlock')).toBe(true),
     );
-    typeFast(input, 'Nie powinno wyciec');
+    typeFast(input, ' i dalej');
 
     // Simulate backend conflict (`draftKeptAs`) aborting the split
+    const blocks = [
+      makeBlock('b1', 'Zewnętrzna'),
+      makeBlock('b-kept', 'Moja wersja'),
+      makeBlock('b2', 'Drugi'),
+    ];
+    switchPage('page-1', blocks);
     await resolveNextWith({
       pageId: 'page-1',
       mode: 'outline',
       source: '- Zewnętrzna\n- Moja wersja\n- Drugi',
-      blocks: [
-        makeBlock('b1', 'Zewnętrzna'),
-        makeBlock('b-kept', 'Moja wersja'),
-        makeBlock('b2', 'Drugi'),
-      ],
+      blocks,
       draftKeptAs: 'b-kept',
     });
 
-    // Neither b2 nor any subsequent block receives the aborted split buffer
+    // The block kept beside the changed one has the typing; b2 has nothing of it
+    expect(activeBlockInput(container).dataset.blockInput).toBe('b-kept');
+    expect(activeBlockInput(container).value).toBe('Moja wersja i dalej');
     const secondInput = focusBlock(container, 'b2');
     expect(secondInput.value).toBe('Drugi');
   });

@@ -1,6 +1,6 @@
 /**
- * Pure keystroke buffer for typing that arrives between pressing `Enter` to split a block
- * and the newly created block receiving DOM focus (`BlockOutliner` / `BlockItem`).
+ * What a key does to the text of a block, for keys pressed while the outliner waits for the shell
+ * (`outlineSteps.ts`): between `Enter` and the new block, say.
  *
  * All offsets are UTF-16 code units, matching `<textarea>` selection offsets, while Backspace,
  * Delete, and caret stepping keep UTF-16 surrogate pairs whole.
@@ -23,25 +23,14 @@ export type SplitBufferOp =
   | { type: 'move'; direction: 'left' | 'right' | 'home' | 'end' }
   | { type: 'split' };
 
-export interface SplitBufferApplied {
-  /** Final initial draft for the newly created block (buffered prefix + moved split tail). */
-  text: string;
-  /** Caret offset right after the buffered edits (before any moved split tail). */
-  caret: number;
-  /** Whether the buffered edits modified the newly created block relative to `tail`. */
-  hasBufferedEdits: boolean;
-}
+/** A key that changes the text or moves the caret in it, and leaves the block whole. */
+export type TextOp = Exclude<SplitBufferOp, { type: 'split' }>;
 
-/**
- * Controller shared by `BlockOutliner` with `BlockItem` so keystrokes and IME compositions
- * arriving during an in-flight `splitBlock` RPC are captured synchronously without waiting
- * for a React re-render.
- */
-export interface BlockSplitCapture {
-  isCapturing: (blockId: string) => boolean;
-  applyOp: (blockId: string, op: SplitBufferOp) => boolean;
-  setComposing: (blockId: string, composing: boolean) => void;
-  cancel: (blockId: string) => void;
+/** A text with the caret in it; `start` and `end` part where it is selected. */
+export interface TextSpot {
+  text: string;
+  start: number;
+  end: number;
 }
 
 function isHighSurrogate(code: number): boolean {
@@ -158,7 +147,7 @@ export function classifySplitKey(event: SplitKeyLike): SplitBufferOp | null {
  * Extracts buffer operations from a non-keydown `<textarea>` value change (paste, soft keyboard,
  * IME commit) by minimal prefix/suffix diffing without splitting UTF-16 surrogate pairs.
  */
-export function extractSplitChangeOps(prev: string, next: string): SplitBufferOp[] {
+export function extractSplitChangeOps(prev: string, next: string): TextOp[] {
   if (prev === next) return [];
 
   const shorter = Math.min(prev.length, next.length);
@@ -209,91 +198,78 @@ export function extractSplitChangeOps(prev: string, next: string): SplitBufferOp
   return [];
 }
 
-interface BufferSegment {
-  text: string;
-  caret: number;
+/** The text and the caret after `op`, as a text field makes them. */
+export function applyTextOp({ text, start, end }: TextSpot, op: TextOp): TextSpot {
+  const spliced = (from: number, to: number, inserted = ''): TextSpot => ({
+    text: `${text.slice(0, from)}${inserted}${text.slice(to)}`,
+    start: from + inserted.length,
+    end: from + inserted.length,
+  });
+  const caret = (at: number): TextSpot => ({ text, start: at, end: at });
+  switch (op.type) {
+    case 'insert':
+      return spliced(start, end, op.text);
+    case 'backspace':
+      if (start !== end) return spliced(start, end);
+      return spliced((op.word ? previousWordOffset : previousCodePointOffset)(text, start), end);
+    case 'delete':
+      if (start !== end) return spliced(start, end);
+      return spliced(start, (op.word ? nextWordOffset : nextCodePointOffset)(text, end));
+    case 'move': {
+      const { direction } = op;
+      if (direction === 'home') return caret(start === 0 ? 0 : text.lastIndexOf('\n', start - 1) + 1);
+      if (direction === 'end') {
+        const lineEnd = text.indexOf('\n', end);
+        return caret(lineEnd < 0 ? text.length : lineEnd);
+      }
+      if (start !== end) return caret(direction === 'left' ? start : end);
+      return caret(direction === 'left' ? previousCodePointOffset(text, start) : nextCodePointOffset(text, end));
+    }
+  }
 }
 
 /**
- * Stateful buffer holding keystrokes (and optional chained `Enter` splits) typed for the
- * not-yet-focused new block while `splitBlock` is in flight.
+ * The place in `reads` that is `at` in `typed`, the text as it was typed. The note reads some texts
+ * another way: "TODO kup mleko" is a task that reads "kup mleko", and "- a" typed as a list item
+ * reads "a", its next lines without the blanks before them. What a line lost, it lost at its start.
  */
-export class SplitKeystrokeBuffer {
-  private segments: BufferSegment[] = [{ text: '', caret: 0 }];
-
-  apply(op: SplitBufferOp): void {
-    const current = this.segments[this.segments.length - 1]!;
-    switch (op.type) {
-      case 'insert': {
-        if (op.text.length === 0) return;
-        current.text = `${current.text.slice(0, current.caret)}${op.text}${current.text.slice(current.caret)}`;
-        current.caret += op.text.length;
-        return;
-      }
-      case 'backspace': {
-        if (current.caret > 0) {
-          const target = op.word
-            ? previousWordOffset(current.text, current.caret)
-            : previousCodePointOffset(current.text, current.caret);
-          current.text = `${current.text.slice(0, target)}${current.text.slice(current.caret)}`;
-          current.caret = target;
-          return;
-        }
-        if (this.segments.length > 1) {
-          const popped = this.segments.pop()!;
-          const prev = this.segments[this.segments.length - 1]!;
-          prev.caret = prev.text.length;
-          prev.text = `${prev.text}${popped.text}`;
-        }
-        return;
-      }
-      case 'delete': {
-        if (current.caret < current.text.length) {
-          const target = op.word
-            ? nextWordOffset(current.text, current.caret)
-            : nextCodePointOffset(current.text, current.caret);
-          current.text = `${current.text.slice(0, current.caret)}${current.text.slice(target)}`;
-        }
-        return;
-      }
-      case 'move': {
-        if (op.direction === 'left') {
-          current.caret = previousCodePointOffset(current.text, current.caret);
-        } else if (op.direction === 'right') {
-          current.caret = nextCodePointOffset(current.text, current.caret);
-        } else if (op.direction === 'home') {
-          current.caret = 0;
-        } else {
-          current.caret = current.text.length;
-        }
-        return;
-      }
-      case 'split': {
-        const head = current.text.slice(0, current.caret);
-        const tail = current.text.slice(current.caret);
-        current.text = head;
-        current.caret = head.length;
-        this.segments.push({ text: tail, caret: 0 });
-      }
-    }
+export function placeInReading(typed: string, at: number, reads: string): number {
+  if (typed === reads) return Math.max(0, Math.min(at, reads.length));
+  const typedLines = typed.split('\n');
+  const readLines = reads.split('\n');
+  if (typedLines.length !== readLines.length) {
+    return Math.max(0, reads.length - Math.max(0, typed.length - at));
   }
+  const before = typed.slice(0, at).split('\n');
+  const row = before.length - 1;
+  const lost = Math.max(0, typedLines[row]!.lastIndexOf(readLines[row]!));
+  const column = Math.max(0, Math.min(readLines[row]!.length, before[row]!.length - lost));
+  return readLines.slice(0, row).reduce((sum, line) => sum + line.length + 1, column);
+}
 
-  hasQueuedSplit(): boolean {
-    return this.segments.length > 1;
-  }
-
-  shiftLeadingSplit(): { text: string } | null {
-    if (this.segments.length <= 1) return null;
-    const head = this.segments.shift()!;
-    return { text: head.text };
-  }
-
-  applyToTail(tail: string): SplitBufferApplied {
-    const active = this.segments[this.segments.length - 1]!;
-    return {
-      text: `${active.text}${tail}`,
-      caret: active.caret,
-      hasBufferedEdits: active.text.length > 0,
-    };
-  }
+/**
+ * What an editor that saved `sent` holds `now`, made over into the text the note reads for it: with
+ * what was typed since the save, and the caret where it was in it.
+ */
+export function asNoteReads(sent: string, now: TextSpot, reads: string): TextSpot {
+  if (sent === reads) return now;
+  const place = (at: number) => placeInReading(sent, at, reads);
+  const { text } = now;
+  let from = 0;
+  while (from < Math.min(sent.length, text.length) && sent[from] === text[from]) from += 1;
+  let tail = 0;
+  const maxTail = Math.min(sent.length, text.length) - from;
+  while (tail < maxTail && sent[sent.length - 1 - tail] === text[text.length - 1 - tail]) tail += 1;
+  const typed = text.slice(from, text.length - tail);
+  const [start, end] = [place(from), place(sent.length - tail)];
+  const caret = (at: number) => {
+    if (at <= from) return place(at);
+    if (at <= from + typed.length) return start + (at - from);
+    return start + typed.length + place(at - text.length + sent.length) - end;
+  };
+  return {
+    text: `${reads.slice(0, start)}${typed}${reads.slice(end)}`,
+    start: caret(now.start),
+    end: caret(now.end),
+  };
 }

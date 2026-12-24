@@ -24,7 +24,7 @@ type Spies = Pick<
   | 'onFocusBlock'
   | 'onBlurBlock'
   | 'draftSyncVersion'
-  | 'splitCapture'
+  | 'stepKeys'
 >;
 
 /**
@@ -213,15 +213,20 @@ describe('a render that is thrown away', () => {
 
 describe('a composition while the block is being split', () => {
   it('is no reason to miss the text that came meanwhile', async () => {
-    let capturing = true;
-    const splitCapture = {
-      isCapturing: () => capturing,
-      applyOp: vi.fn(),
+    let holding = true;
+    const stepKeys: BlockItemProps['stepKeys'] = {
+      isHolding: () => holding,
+      isMoving: () => holding,
+      holdKey: vi.fn(() => true),
+      holdOp: vi.fn(),
       setComposing: vi.fn(),
-      cancel: () => void (capturing = false),
-    } as unknown as NonNullable<BlockItemProps['splitCapture']>;
+      leave: () => {
+        holding = false;
+        return true;
+      },
+    };
     const onCommitText = vi.fn();
-    const props = { splitCapture, onCommitText };
+    const props = { stepKeys, onCommitText };
     const { rerender } = render(<Harness text={OLD} {...props} focused />);
     fireEvent.compositionStart(input());
     await act(async () => rerender(<Harness text={NEW} {...props} focused />));
