@@ -352,7 +352,6 @@ fn no_answer_holds_the_text_once_the_time_is_over() {
             "type": "setCell", "row": 0, "col": 1, "value": "2",
             "base": { "headers": ["Inna", "Tabela"], "rows": [["x", "y"]] } } }]),
         json!(["page.unappend", { "pageId": NOTE, "appended": "- tego nie ma\n" }]),
-        json!(["page.append", { "pageId": NOTE, "text": "Dopisek" }]),
     ];
     let mut saved = 0;
     for request in requests {
@@ -371,10 +370,15 @@ fn no_answer_holds_the_text_once_the_time_is_over() {
             assert!(!answer.contains(word), "{method} answered {answer}");
         }
     }
-    assert!(saved >= 5, "the saves themselves are taken: {saved}");
+    assert!(saved >= 4, "the saves themselves are taken: {saved}");
+    // What is added to the note from outside is no save of what was typed in it.
+    let append = json!({ "pageId": NOTE, "text": "Dopisek" });
+    let refused = app.shell.handle_rpc("page.append", append).unwrap_err();
+    assert_eq!(refused.code, "note_locked");
     app.unlock();
     let content = app.page().content;
-    for kept in ["nastrój: żwawy", "pora: świt", "Dopisek", "| Ćma | 1 |"] {
+    assert!(!content.contains("Dopisek"), "{content}");
+    for kept in ["nastrój: żwawy", "pora: świt", "| Ćma | 1 |"] {
         assert!(content.contains(kept), "{kept}: {content}");
     }
 }

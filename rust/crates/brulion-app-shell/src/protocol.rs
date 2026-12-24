@@ -432,6 +432,10 @@ pub struct BootstrapResult {
     pub is_docs_vault: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous_vault_path: Option<String>,
+    /// Today's journal page is encrypted. Also said by a locked app: a window that takes a text for
+    /// today before the unlock does not put it on the disk then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub today_encrypted: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

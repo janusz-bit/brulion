@@ -24,7 +24,7 @@ use brulion_markdown::{
     set_note_mode_key, set_task_status,
 };
 use brulion_notebook::{
-    CaptureKind, LoaderStats, PathProblemKind, Relocation, WorkerPool, append_block,
+    CaptureKind, DayNote, LoaderStats, PathProblemKind, Relocation, WorkerPool, append_block,
     build_capture_line, build_index, capture_kind_name, create_folder, create_page, day_note,
     delete_path, dialect_config, move_path, new_page_path, parse_item_ref, rename_page,
     resolve as resolve_item_ref,
@@ -90,7 +90,7 @@ use crate::obsidian_features::{
     run_notebook_search, save_base_cells, save_base_or_row_edit, save_base64_attachment,
     save_bookmarks, save_graph_config, save_snippet, save_workspace, set_hotkey, toggle_snippet,
 };
-use crate::open_notes::OpenNotes;
+use crate::open_notes::{OpenNotes, WRITE_ATTEMPTS};
 use crate::planning::{
     PlanningContext, add_task_item, build_calendar_range, build_journal_list, build_tasks_list,
     build_tasks_time_summary, delete_task_query, list_saved_task_queries, next_upcoming_reminder,
@@ -471,7 +471,7 @@ fn day_without_place(
             .note(&path)
             .map(|n| n.title.clone())
             .filter(|t| !t.is_empty())
-            .unwrap_or_else(|| paths::page_title(&path).to_string());
+            .unwrap_or_else(|| note_display_title(&path));
         ("page", title)
     };
     ResolvedOpenRef {
@@ -4996,6 +4996,11 @@ impl AppShell {
             None => (String::new(), String::new()),
         };
         let in_docs = self.is_in_docs_vault();
+        let today = self.clock.now_local().date();
+        let is_today_encrypted = self
+            .open
+            .as_mut()
+            .is_some_and(|open| matches!(day_note(&mut open.vault, today), DayNote::Encrypted(_)));
         let mut theme_css_vars = compute_css_variables_full(
             self.settings.dark,
             self.settings.new_look,
@@ -5034,6 +5039,7 @@ impl AppShell {
             recent_vaults: self.recent_vaults_with_availability(),
             is_docs_vault: in_docs.then_some(true),
             previous_vault_path: in_docs.then(|| self.previous_user_vault.clone()).flatten(),
+            today_encrypted: is_today_encrypted.then_some(true),
         }
     }
 
@@ -5332,12 +5338,36 @@ impl AppShell {
                 "page.append requires non-empty text",
             ));
         }
+        let blank_line = params.separator == PageAppendSeparator::BlankLine;
+        if is_encrypted_note_path(&norm) {
+            // No save of what was typed in the note: a locked one takes nothing, not even in the
+            // moment left for those.
+            let mut notes = self.open_notes()?;
+            let vault_path = notes.vault.root_path().to_string();
+            let changed = notes.change_note(&norm, |_, text| {
+                let made = crate::page_append::append_text(text, &params.text, blank_line);
+                Ok((made.content.clone(), made))
+            })?;
+            let warning = notes.warning;
+            self.emit(ShellEvent::VaultChanged {
+                vault_path,
+                reason: VaultChangeReason::Pages,
+            });
+            self.warn(warning);
+            let page = self.page_read(&norm)?;
+            return Ok(PageAppendResult {
+                undo: PageAppendUndo {
+                    page_id: norm,
+                    appended: changed.made.appended,
+                    replaced: changed.made.replaced,
+                    delete_if_restored_to: None,
+                },
+                created: false,
+                page,
+            });
+        }
         let (current, unwritten) = self.page_text_for_write(&norm)?;
-        let appended = crate::page_append::append_text(
-            &current,
-            &params.text,
-            params.separator == PageAppendSeparator::BlankLine,
-        );
+        let appended = crate::page_append::append_text(&current, &params.text, blank_line);
         let page = self.page_write(&PageWriteParams {
             page_id: norm.clone(),
             content: appended.content,
@@ -5429,6 +5459,8 @@ impl AppShell {
             }
             if params.base_content.is_none() {
                 self.refuse_whole_text_when_locked(&norm)?;
+                // (With a base it was read above: a save writes over what was read only.)
+                self.encrypted_text_to_change(&norm)?;
             }
             let hint = self.encrypt_and_write_unlocked_note(&norm, &params.content)?;
             let mut retarget: Option<(String, String, String)> = None;
@@ -5688,7 +5720,7 @@ impl AppShell {
             index
                 .note(path)
                 .map(|n| n.title.clone())
-                .unwrap_or_else(|| paths::page_title(path).to_string())
+                .unwrap_or_else(|| note_display_title(path))
         };
 
         let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
@@ -6482,36 +6514,45 @@ impl AppShell {
         let language = self.settings.language;
 
         if is_encrypted_note_path(&norm) {
-            let existing = self.encrypted_text_to_change(&norm)?;
-            if matches!(params.command, EditorCommand::ReplaceSource { .. }) {
-                self.refuse_whole_text_when_locked(&norm)?;
-            }
+            let replaces_all = matches!(params.command, EditorCommand::ReplaceSource { .. });
             let dialect = dialect_config(self.require_vault()?.vault.config());
-            let current_mode: NoteMode = resolve_note_mode(&existing, false, &dialect).mode.into();
-            let before;
-            let outcome = {
+            let mut attempts = 0;
+            let outcome = loop {
+                attempts += 1;
+                let existing = self.encrypted_text_to_change(&norm)?;
+                if replaces_all {
+                    self.refuse_whole_text_when_locked(&norm)?;
+                }
+                let current_mode: NoteMode =
+                    resolve_note_mode(&existing, false, &dialect).mode.into();
                 let session = self
                     .sessions
                     .entry(norm.clone())
                     .or_insert_with(|| PageEditorSession::from_source(&existing));
                 session.sync_from_source(&existing);
-                before = session.clone();
-                session.apply_command(&params.command, current_mode, today)?
-            };
-            if outcome.source_changed {
-                if let Err(err) = self.encrypt_and_write_unlocked_note(&norm, &outcome.source) {
-                    // (As below. A note that got locked meanwhile has no session any more.)
-                    if let Some(session) = self.sessions.get_mut(&norm) {
-                        *session = before;
-                    }
+                let before = session.clone();
+                let outcome = session.apply_command(&params.command, current_mode, today)?;
+                if !outcome.source_changed {
+                    break outcome;
+                }
+                let Err(err) = self.encrypt_and_write_unlocked_note(&norm, &outcome.source) else {
+                    let vault_path = self.require_vault()?.vault.root_path().to_string();
+                    self.emit(ShellEvent::VaultChanged {
+                        vault_path,
+                        reason: VaultChangeReason::Pages,
+                    });
+                    break outcome;
+                };
+                // (As below. A note that got locked meanwhile has no session any more.)
+                if let Some(session) = self.sessions.get_mut(&norm) {
+                    *session = before;
+                }
+                // A sync wrote the note between the read and the write: the command is for the
+                // note as it is now, unless it brings a whole text made of the old one.
+                if err.conflict.is_none() || replaces_all || attempts >= WRITE_ATTEMPTS {
                     return Err(err);
                 }
-                let vault_path = self.require_vault()?.vault.root_path().to_string();
-                self.emit(ShellEvent::VaultChanged {
-                    vault_path,
-                    reason: VaultChangeReason::Pages,
-                });
-            }
+            };
             let new_mode: NoteMode = resolve_note_mode(&outcome.source, false, &dialect)
                 .mode
                 .into();
@@ -9382,12 +9423,13 @@ impl AppShell {
                 "Page is not an encrypted .mdenc note: {norm}"
             )));
         }
-        let raw = {
+        let read = {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
             open.vault
-                .read_text(&norm)
+                .read_binary(&norm)
                 .ok_or_else(|| RpcError::not_found(format!("Page not found: {norm}")))?
         };
+        let raw = brulion_vault::util::decode_utf8(&read);
         let pw = SecureBytes::from_utf8(&params.password);
         let opened = meld::open_note(&raw, &pw, None);
         if let Some(failure) = opened.failure {
@@ -9411,6 +9453,7 @@ impl AppShell {
             UnlockedNoteEntry {
                 key: opened.key,
                 hint: opened.hint,
+                read,
             },
         );
 
@@ -9567,6 +9610,7 @@ impl AppShell {
             UnlockedNoteEntry {
                 key: note_key,
                 hint,
+                read: encrypted_json.into_bytes(),
             },
         );
         self.retarget_tabs(&norm, &target_path, &detail.title);

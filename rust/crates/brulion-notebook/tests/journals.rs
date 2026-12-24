@@ -11,7 +11,7 @@ use brulion_notebook::{
     DayNote, EncryptedDay, append_block, block_from_text, day_note, encrypted_day_at,
     ensure_journal, existing_journal, journal_file_for, new_journal_text, template_text,
 };
-use brulion_vault::ChangeSource;
+use brulion_vault::{ChangeSource, VaultFs};
 use common::{Fixture, now};
 use jiff::civil::date;
 
@@ -256,12 +256,66 @@ fn an_encrypted_day_is_no_place_for_plain_text() {
         );
     }
 
-    // One that a sync wrote a moment ago, which the vault has not listed.
-    let mut f = Fixture::open(&[]);
-    f.write_behind("journals/2026-12-24.mdenc", b"{}");
+    // Ones that a sync wrote a moment ago, which the vault has not listed: the disk has the names
+    // their own devices gave them, in another letter case, Unicode form or format.
+    for (folder, arrived) in [
+        ("journals", "journals/2026-12-24.mdenc"),
+        ("journals", "journals/2026-12-24.MDENC"),
+        ("journals", "journals/2026_12_24.mdenc"),
+        ("journals", "Journals/2026-12-24.encrypted"),
+        (
+            "Świąteczny/Dziennik",
+            "S\u{301}wia\u{328}teczny/Dziennik/2026-12-24.mdenc",
+        ),
+    ] {
+        let config = format!(r#"{{"journalsFolder": "{folder}"}}"#);
+        let mut f = Fixture::open(&[(".brulion/config.json", &config)]);
+        f.write_behind(arrived, b"{}");
+        let expected = brulion_util::paths::normalize(arrived);
+        assert_eq!(day_note(&mut f.vault, day).to_open(), expected);
+        let refused = ensure_journal(
+            &mut f.vault,
+            day,
+            &now(),
+            UiLocale::Polish,
+            ChangeSource::User,
+        );
+        assert_eq!(
+            refused,
+            Err(EncryptedDay {
+                path: expected.clone()
+            })
+        );
+        // The name it is answered by is the one it is read by.
+        assert_eq!(f.vault.read_binary(&expected), Some(b"{}".to_vec()));
+    }
+
+    // One the vault lists and another device took away since is no page of the day any more.
+    let mut f = Fixture::open(&[("journals/2026-12-24.mdenc", "{}")]);
+    let gone = format!("{}/journals/2026-12-24.mdenc", f.vault.root_path());
+    assert!(f.fs.remove_file(&gone));
     assert_eq!(
-        day_note(&mut f.vault, day).to_open(),
-        "journals/2026-12-24.mdenc"
+        day_note(&mut f.vault, day),
+        DayNote::Plain("journals/2026-12-24.md".to_owned())
+    );
+}
+
+/// macOS and Windows keep the letter case of a name and ignore it: the day is answered by the name
+/// its file has, the one its key is kept under.
+#[test]
+fn an_encrypted_day_has_the_name_of_its_file_where_case_is_ignored() {
+    let day = date(2026, 12, 24);
+    let mut listed = Fixture::open(&[]);
+    listed.fs.set_case_insensitive(true);
+    listed.write_behind("Journals/2026-12-24.mdenc", b"{}");
+    assert_eq!(
+        day_note(&mut listed.vault, day).to_open(),
+        "Journals/2026-12-24.mdenc"
+    );
+    assert!(listed.vault.open().is_ok());
+    assert_eq!(
+        day_note(&mut listed.vault, day).to_open(),
+        "Journals/2026-12-24.mdenc"
     );
 }
 

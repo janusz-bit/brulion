@@ -3,14 +3,18 @@
 //! locked — the answer names the lock. No plain page appears beside it, and no file of the disk
 //! holds a word of what was added.
 
+#[path = "support/sync_after_read.rs"]
+mod sync_after_read;
+
 use std::sync::Arc;
 
 use brulion_app_shell::{AppShell, PlatformKind, RpcError, ShellConfig, ShellEvent, UiLanguage};
 use brulion_crypto::SecureBytes;
 use brulion_encryption::meld;
 use brulion_host::testing::FixedClock;
-use brulion_vault::MemFs;
+use brulion_vault::{MemFs, VaultFs};
 use serde_json::{Value, json};
+use sync_after_read::SyncAfterRead;
 
 const TODAY: &str = "journals/2026-12-24.mdenc";
 const PLAIN: &str = "journals/2026-12-24.md";
@@ -22,23 +26,40 @@ struct App {
     shell: AppShell,
     clock: Arc<FixedClock>,
     fs: MemFs,
+    /// What the shell reads the disk through.
+    sync: Arc<SyncAfterRead>,
+}
+
+/// `text` encrypted, as any device does it with the password: with a key of its own.
+fn encrypt(text: &str) -> Vec<u8> {
+    meld::write_note_file(
+        text,
+        &SecureBytes::from_utf8(PASSWORD),
+        "trawa",
+        None,
+        1_000,
+    )
+    .into_bytes()
 }
 
 /// Thursday 2026-12-24, 17:30, in a notebook whose page of today is `DAY`, encrypted and locked.
 fn app(files: &[(&str, &str)]) -> App {
     let fs = MemFs::new();
     fs.mkdir_p("/vault");
-    let cipher =
-        meld::write_note_file(DAY, &SecureBytes::from_utf8(PASSWORD), "trawa", None, 1_000);
-    fs.write_file(&format!("/vault/{TODAY}"), cipher.as_bytes(), None);
+    fs.write_file(&format!("/vault/{TODAY}"), &encrypt(DAY), None);
+    app_over(fs, files)
+}
+
+fn app_over(fs: MemFs, files: &[(&str, &str)]) -> App {
     fs.write_file("/vault/Plan.md", PLAN.as_bytes(), None);
     for (path, text) in files {
         fs.write_file(&format!("/vault/{path}"), text.as_bytes(), None);
     }
     let start = jiff::civil::date(2026, 12, 24).at(17, 30, 0, 0);
     let clock = Arc::new(FixedClock::new(start, 1_798_133_400_000));
+    let sync = Arc::new(SyncAfterRead::new(fs.clone()));
     let shell = AppShell::new(
-        Arc::new(fs.clone()),
+        Arc::<SyncAfterRead>::clone(&sync),
         Arc::<FixedClock>::clone(&clock),
         ShellConfig {
             platform: PlatformKind::Linux,
@@ -47,7 +68,12 @@ fn app(files: &[(&str, &str)]) -> App {
             ..ShellConfig::default()
         },
     );
-    App { shell, clock, fs }
+    App {
+        shell,
+        clock,
+        fs,
+        sync,
+    }
 }
 
 impl App {
@@ -210,6 +236,10 @@ fn a_reminder_that_will_not_ring_is_told() {
             "widgets.applyInbox",
             json!({ "actionsJson": r#"[{"id":"a1","kind":"task","text":"Prezent","date":"2026-12-25","time":"18:00"}]"# }),
         ),
+        (
+            "page.append",
+            json!({ "pageId": TODAY, "text": "- [ ] Prezent ⏰ 2026-12-25 18:00", "separator": "line" }),
+        ),
     ];
     for (method, params) in with_reminder {
         let mut encrypted = app(&[]);
@@ -219,6 +249,10 @@ fn a_reminder_that_will_not_ring_is_told() {
         // On a plain page it rings.
         let mut plain = app(&[(PLAIN, "- jawne\n")]);
         let _ = plain.shell.drain_events();
+        let mut params = params;
+        if params.get("pageId").is_some() {
+            params["pageId"] = json!(PLAIN);
+        }
         plain.rpc(method, params);
         assert_eq!(warnings(&mut plain), [""; 0], "{method}");
     }
@@ -261,6 +295,144 @@ fn a_locked_day_takes_nothing_and_the_answer_names_the_lock() {
             w.method
         );
     }
+}
+
+/// A sync brings another version of the page between the read and the write: what the other device
+/// added stays, and what is added here goes after it.
+#[test]
+fn a_version_that_comes_between_read_and_write_is_kept() {
+    let file = format!("/vault/{TODAY}");
+    let phone = format!("{DAY}- wpis z telefonu\r\n");
+    for w in writers() {
+        let mut app = app(&[]);
+        app.unlock();
+        let (at, bytes) = (file.clone(), encrypt(&phone));
+        app.sync.after_reads(&file, 1, move |fs| {
+            assert!(fs.write_file(&at, &bytes, None));
+        });
+        app.rpc(w.method, w.params);
+        assert!(app.sync.is_done(), "{}", w.method);
+        assert_eq!(app.day(), format!("{phone}{}", w.added), "{}", w.method);
+    }
+
+    // A text for the whole page was made of the one it had: the window joins the two.
+    let mut app = app(&[]);
+    app.unlock();
+    for (method, params) in [
+        (
+            "page.write",
+            json!({ "pageId": TODAY, "content": "- całkiem inaczej\n", "baseContent": DAY }),
+        ),
+        (
+            "editor.command",
+            json!({ "pageId": TODAY, "command": { "type": "replaceSource", "source": "- całkiem inaczej\n" } }),
+        ),
+    ] {
+        app.fs.write_file(&file, &encrypt(DAY), None);
+        let (at, bytes) = (file.clone(), encrypt(&phone));
+        app.sync.after_reads(&file, 1, move |fs| {
+            assert!(fs.write_file(&at, &bytes, None));
+        });
+        let refused = app.shell.handle_rpc(method, params).expect_err(method);
+        assert_eq!(refused.code, "conflict", "{method}: {refused:?}");
+        let conflict = refused.conflict.expect("the text of now");
+        assert_eq!(conflict.current_content, phone, "{method}");
+        assert_eq!(app.day(), phone, "{method}");
+    }
+}
+
+/// A page that is written again at every look is given up on, with nothing written over it.
+#[test]
+fn a_page_that_keeps_changing_is_left_alone() {
+    let file = format!("/vault/{TODAY}");
+    for w in writers() {
+        let mut app = app(&[]);
+        app.unlock();
+        let (at, mut n) = (file.clone(), 0);
+        app.sync.after_reads(&file, 100, move |fs| {
+            n += 1;
+            let text = format!("{DAY}- wersja {n}\r\n");
+            assert!(fs.write_file(&at, &encrypt(&text), None));
+        });
+        let refused = app
+            .shell
+            .handle_rpc(w.method, w.params)
+            .expect_err(w.method);
+        assert_eq!(refused.code, "conflict", "{}: {refused:?}", w.method);
+        let day = app.day();
+        assert!(day.starts_with(&format!("{DAY}- wersja ")), "{day}");
+        app.assert_nowhere(w.words, w.method);
+    }
+}
+
+/// A plain day that another device encrypts while something is added to it: its text does not come
+/// back in plain beside the encrypted page.
+#[test]
+fn a_day_encrypted_between_read_and_write_does_not_come_back() {
+    let plain = format!("/vault/{PLAIN}");
+    let encrypted = format!("/vault/{TODAY}");
+    let of_the_app = ["page.append", "editor.command"];
+    for w in writers()
+        .into_iter()
+        .filter(|w| !of_the_app.contains(&w.method))
+    {
+        let fs = MemFs::new();
+        fs.mkdir_p("/vault");
+        let mut app = app_over(fs, &[(PLAIN, DAY)]);
+        let (from, to) = (plain.clone(), encrypted.clone());
+        app.sync.after_reads(&plain, 1, move |fs| {
+            assert!(fs.remove_file(&from));
+            assert!(fs.write_file(&to, &encrypt(DAY), None));
+        });
+        let refused = app
+            .shell
+            .handle_rpc(w.method, w.params)
+            .expect_err(w.method);
+        assert_eq!(refused.code, "note_locked", "{}: {refused:?}", w.method);
+        app.assert_no_plain_page(w.method);
+        assert_eq!(app.day(), DAY, "{}", w.method);
+        app.assert_nowhere(w.words, w.method);
+    }
+}
+
+/// A file system that ignores letter case (macOS, Windows), with the folder as another device
+/// spelled it: the page is unlocked and written to under the one name.
+#[test]
+fn a_day_in_a_folder_of_another_letter_case_opens_and_takes() {
+    let fs = MemFs::new();
+    fs.set_case_insensitive(true);
+    fs.mkdir_p("/vault");
+    fs.write_file("/vault/Journals/2026-12-24.mdenc", &encrypt(DAY), None);
+    let mut app = app_over(fs, &[]);
+    let day = app.rpc("journal.dayPage", json!({ "date": "2026-12-24" }));
+    assert_eq!(day["pageId"], "Journals/2026-12-24.mdenc");
+    let done = app.rpc(
+        "encryption.unlockNote",
+        json!({ "pageId": day["pageId"], "password": PASSWORD }),
+    );
+    assert_eq!(done["ok"], true);
+    let captured = app.rpc("journal.capture", json!({ "text": "Prezent" }));
+    assert_eq!(captured["path"], "Journals/2026-12-24.mdenc");
+    assert_eq!(app.day(), format!("{DAY}- Prezent\r\n"));
+}
+
+/// A window that starts behind the app's lock is told that today is encrypted, and no more.
+#[test]
+fn a_locked_app_tells_that_today_is_encrypted() {
+    let mut app = app(&[]);
+    assert_eq!(app.rpc("app.bootstrap", json!({}))["todayEncrypted"], true);
+    app.rpc(
+        "lock.configure",
+        json!({ "enabled": true, "passphrase": "4829" }),
+    );
+    app.rpc("lock.lock", json!({}));
+    let boot = app.rpc("app.bootstrap", json!({}));
+    assert_eq!(boot["todayEncrypted"], true);
+    assert!(!boot.to_string().contains("Wigilia"));
+
+    let mut plain = app_over(MemFs::new(), &[(PLAIN, "- jawne\n")]);
+    let boot = plain.rpc("app.bootstrap", json!({}));
+    assert_eq!(boot.get("todayEncrypted"), None);
 }
 
 /// Locked by hand again, and by its time: the host asks for a capture without a request, which
@@ -414,6 +586,7 @@ fn the_journal_leads_to_the_encrypted_page() {
     assert_eq!(day["exists"], true);
     let link = app.rpc("page.followLink", json!({ "target": "2026-12-24" }));
     assert_eq!(link["pageId"], TODAY);
+    assert_eq!(link["title"], "2026-12-24");
     let opened = app
         .shell
         .resolve_open_ref("2026-12-24", None, None, None)

@@ -362,6 +362,12 @@ pub(crate) fn uri_run(call: &mut Call<'_>) -> CommandResult {
             details,
         );
     }
+    if built_plan.encrypted && built_plan.access == Access::Write {
+        // (Answered as every command does, before the plan's own refusal.)
+        if call.is_encrypted(&built_plan.path) {
+            return call.failed();
+        }
+    }
     if built_plan.access == Access::Write && call.ctx.globals.read_only {
         return call.fail(
             EXIT_REFUSED,

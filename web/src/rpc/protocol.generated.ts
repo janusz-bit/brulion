@@ -681,6 +681,11 @@ export interface BootstrapResult {
   reduceMotion: boolean;
   themeCssVars: Record<string, string>;
   themeMode: ThemeMode;
+  /**
+   * Today's journal page is encrypted. Also said by a locked app: a window that takes a text for
+   * today before the unlock does not put it on the disk then.
+   */
+  todayEncrypted?: boolean;
   uiFont: string;
   vaultName: string;
   vaultPath: string;

@@ -540,6 +540,16 @@ impl Call<'_> {
         true
     }
 
+    /// [`Self::is_encrypted`] of the daily note of `day`: for a command whose day is written by an
+    /// extension, which would answer for it with an error of its own.
+    pub(crate) fn is_day_encrypted(&mut self, day: Date) -> bool {
+        let Some(nb) = self.nb() else {
+            return false;
+        };
+        let path = day_note(nb.vault(), day).to_open().to_owned();
+        self.is_encrypted(&path)
+    }
+
     /// Resolves a page ref (see [`resolve_page`]) for a command that reads or changes the page.
     pub(crate) fn page(&mut self, raw: &str, must_exist: bool) -> Option<PageRef> {
         self.page_to_open(raw, must_exist)

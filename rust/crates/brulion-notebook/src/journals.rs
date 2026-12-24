@@ -5,11 +5,12 @@
 use brulion_dates::{Now, QtLocale, UiLocale};
 use brulion_markdown::templates::{TemplateVars, apply_template};
 use brulion_markdown::{
-    ENCRYPTED_NOTE_EXTENSION, VaultConfig as DialectConfig, is_encrypted_note_path,
-    journal_date_from_path, journal_path_for_date,
+    VaultConfig as DialectConfig, is_encrypted_note_path, journal_date_from_path,
+    journal_path_for_date,
 };
 use brulion_text::{Line, detect_eol, join_lines, split_lines};
 use brulion_util::paths;
+use brulion_util::unicode::{case_fold, nfc};
 use brulion_vault::{ChangeSource, Vault, VaultPath, WriteOutcome};
 use jiff::civil::{Date, DateTime};
 
@@ -102,30 +103,68 @@ fn day_of_encrypted(path: &str, dialect: &DialectConfig) -> Option<Date> {
 /// The encrypted note of `date` under any name a daily note may have; `plain` is where its plain
 /// file would be.
 fn encrypted_journal(vault: &Vault, date: Date, plain: &str) -> Option<EncryptedDay> {
-    let stem = paths::strip_markdown_extension(plain);
-    // Also on the disk only: a file that just arrived.
-    for extension in [ENCRYPTED_NOTE_EXTENSION, "encrypted"] {
-        let path = format!("{stem}.{extension}");
-        if on_disk(vault, &path) {
-            return Some(EncryptedDay { path });
-        }
-    }
     let config = vault.config();
     let dialect = dialect_config(config);
-    let preferred = format!("{}/", config.journals_folder);
-    let mut found: Option<VaultPath> = None;
-    for f in vault.files() {
-        if f.is_dir || day_of_encrypted(&f.path, &dialect) != Some(date) {
-            continue;
-        }
-        let is_better = found
-            .as_ref()
-            .is_none_or(|old| f.path.starts_with(&preferred) && !old.starts_with(&preferred));
-        if is_better {
-            found = Some(f.path);
-        }
+    let is_of_day = |path: &str| day_of_encrypted(path, &dialect) == Some(date);
+    // What a scan found, then the folders a day's file may be in as they are on the disk: a file
+    // that just arrived is in no list yet, and has the name its own device gave it.
+    let mut found: Vec<VaultPath> = vault
+        .files()
+        .into_iter()
+        .filter(|f| !f.is_dir && is_of_day(&f.path) && on_disk(vault, &f.path))
+        .map(|f| f.path)
+        .collect();
+    if found.is_empty() {
+        found = files_on_disk(vault, paths::dirname(plain));
+        found.extend(files_on_disk(vault, &config.journals_folder));
+        found.retain(|path| is_of_day(path));
     }
-    found.map(|path| EncryptedDay { path })
+    // Several: the name a plain file would have, the configured folder's spelling, else the first.
+    let stem = paths::strip_markdown_extension(plain);
+    let folder = format!("{}/", config.journals_folder);
+    let rank = |path: &str| (!path.starts_with(stem), !path.starts_with(&folder));
+    found.sort_by(|a, b| (rank(a), a).cmp(&(rank(b), b)));
+    let path = found.into_iter().next()?;
+    Some(EncryptedDay { path })
+}
+
+/// A name as names are compared here: letter case and Unicode form aside, as a sync between
+/// devices may change both.
+fn name_key(name: &str) -> String {
+    case_fold(&nfc(name))
+}
+
+/// The files in the folder `folder` names, in any spelling it has on the disk ([`name_key`]), by
+/// the vault's paths; also those no scan has listed yet.
+fn files_on_disk(vault: &Vault, folder: &str) -> Vec<VaultPath> {
+    let fs = vault.fs();
+    let root = vault.root_path().trim_end_matches('/').to_owned();
+    let absolute = |relative: &str| format!("{root}/{relative}");
+    let join = |parent: &str, name: &str| match parent {
+        "" => name.to_owned(),
+        _ => format!("{parent}/{name}"),
+    };
+    let names_in = |folder: &str| fs.read_dir(&absolute(folder)).unwrap_or_default();
+    let mut folders = vec![String::new()];
+    for segment in folder.split('/').filter(|s| !s.is_empty()) {
+        let wanted = name_key(segment);
+        let below = |parent: &String| {
+            names_in(parent)
+                .into_iter()
+                .filter(|name| name_key(name) == wanted)
+                .map(|name| join(parent, &name))
+                .collect::<Vec<_>>()
+        };
+        folders = folders.iter().flat_map(below).collect();
+    }
+    let is_file = |path: &String| fs.metadata(&absolute(path)).is_some_and(|m| m.is_file());
+    folders
+        .iter()
+        .flat_map(|folder| names_in(folder).into_iter().map(|name| join(folder, &name)))
+        .filter(is_file)
+        .map(|path| paths::normalize(&path))
+        .filter(|path| vault.reaches(path))
+        .collect()
 }
 
 /// The note of the day `date`, plain or encrypted: its existing file (also one that just arrived on
@@ -136,11 +175,20 @@ fn encrypted_journal(vault: &Vault, date: Date, plain: &str) -> Option<Encrypted
 /// links to a date show.
 pub fn day_note(vault: &mut Vault, date: Date) -> DayNote {
     let path = journal_file_for(vault, date);
-    if path.is_empty() || vault.exists(&path) || on_disk(vault, &path) {
+    // (The disk decides: a plain page that was encrypted on another device a moment ago can still
+    // be in the vault's list.)
+    if path.is_empty() || on_disk(vault, &path) {
         return DayNote::Plain(path);
     }
     match encrypted_journal(vault, date, &path) {
-        Some(day) => DayNote::Encrypted(day),
+        Some(day) => {
+            if !on_disk(vault, &day.path) {
+                // In a folder spelled in another Unicode form, which the vault finds by its path
+                // once it has listed it.
+                vault.rescan();
+            }
+            DayNote::Encrypted(day)
+        }
         None => DayNote::Plain(path),
     }
 }
@@ -148,7 +196,7 @@ pub fn day_note(vault: &mut Vault, date: Date) -> DayNote {
 /// The encrypted note of the day whose plain file `path` would be: for a writer that was given a
 /// path and is about to create that file. `None` when the file is there or is no day's.
 pub fn encrypted_day_at(vault: &mut Vault, path: &str) -> Option<EncryptedDay> {
-    if vault.exists(path) || on_disk(vault, path) {
+    if on_disk(vault, path) {
         return None;
     }
     let date = journal_date_from_path(path, &dialect_config(vault.config()))?;

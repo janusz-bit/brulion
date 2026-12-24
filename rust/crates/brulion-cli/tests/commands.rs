@@ -420,12 +420,20 @@ fn an_encrypted_day_is_refused_by_name() {
             &["page", "read", "today"],
             &["habit", "tick", "Medytacja"],
             &["habit", "skip", "Medytacja", "--date", "2026-10-14"],
+            &["gym", "weigh", "81,5 kg"],
+            &["gym", "weigh", "81,5 kg", "--date", "2026-10-14"],
             &["uri", "run", "brulion://append?text=tajne"],
         ] {
             let r = sandbox.run(&dir, args);
             assert_eq!(r.code, 4, "{args:?}: {}", r.describe());
             assert_eq!(r.error_code(), "note_encrypted", "{args:?}");
-            assert!(r.out.contains(encrypted), "{args:?}: {}", r.describe());
+            let path = r
+                .json
+                .value("error")
+                .get("details")
+                .get("path")
+                .to_qstring();
+            assert_eq!(path, encrypted, "{args:?}: {}", r.describe());
             assert!(
                 !exists(&dir, "journals/2026-10-14.md"),
                 "{args:?}: a plain page"
@@ -445,11 +453,6 @@ fn an_encrypted_day_is_refused_by_name() {
             read_text(&dir, "journals/2026-10-15.md"),
             "## Thursday\n- jawne\n"
         );
-        // A gym command of the extension that writes a day.
-        let r = sandbox.run(&dir, &["gym", "weigh", "81,5 kg"]);
-        assert_ne!(r.code, 0, "{}", r.describe());
-        assert!(r.out.contains("encrypted"), "{}", r.describe());
-        assert!(!exists(&dir, "journals/2026-10-14.md"));
     }
 
     // Both files: the plain page is the day, as in the app.

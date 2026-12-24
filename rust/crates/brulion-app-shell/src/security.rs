@@ -91,6 +91,9 @@ const fn locks_on_start() -> bool {
 pub struct UnlockedNoteEntry {
     pub key: NoteKey,
     pub hint: String,
+    /// The bytes of the note's file (encrypted) as they were last read: what the next save may
+    /// write over.
+    pub read: Vec<u8>,
 }
 
 impl fmt::Debug for UnlockedNoteEntry {
@@ -790,6 +793,13 @@ impl SecurityState {
         self.unlocked_notes
             .get(path)
             .or_else(|| self.closing.get(path).map(|note| &note.entry))
+    }
+
+    /// The file of a note whose time was over a moment ago was read for a last save.
+    pub fn note_was_read(&mut self, path: &str, bytes: Vec<u8>) {
+        if let Some(note) = self.closing.get_mut(path) {
+            note.entry.read = bytes;
+        }
     }
 
     pub fn unlocked_note_mut(&mut self, path: &str) -> Option<&mut UnlockedNoteEntry> {

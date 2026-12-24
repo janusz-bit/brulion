@@ -8,6 +8,8 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
+import java.text.Normalizer
+import java.util.Locale
 import java.util.UUID
 
 /**
@@ -112,7 +114,18 @@ internal object JournalAppend {
     val error: String = ""
   )
 
-  fun appendToFile(root: File, path: String, newText: String, block: String): Result {
+  /**
+   * [day]: whose note [path] is; its encrypted page may have another of the names a day may have.
+   * [beforeRename]: tests play another program there.
+   */
+  fun appendToFile(
+    root: File,
+    path: String,
+    newText: String,
+    block: String,
+    day: YmdDate? = null,
+    beforeRename: () -> Unit = {}
+  ): Result {
     if (qtTrim(block).isEmpty()) return Result(false, error = "empty")
     if (!path.endsWith(".md", ignoreCase = true)) return Result(false, error = "not a note")
     try {
@@ -125,7 +138,7 @@ internal object JournalAppend {
       val exists = target.exists()
       if (exists && !target.isFile) return Result(false, error = "not a file")
       // The snapshot may be older than the day's encryption (another device's, synced since).
-      if (!exists && encryptedTwin(target)) return Result(false, error = "encrypted")
+      if (!exists && isEncrypted(target, day)) return Result(false, error = "encrypted")
       val size = if (exists) target.length() else -1L
       val mtime = if (exists) target.lastModified() else 0L
       val content = if (exists) decodeUtf8(target.readBytes()) ?: return Result(false, error = "not UTF-8") else newText
@@ -138,8 +151,11 @@ internal object JournalAppend {
           stream.write(out.toByteArray(Charsets.UTF_8))
           stream.fd.sync()
         }
+        beforeRename()
         val unchanged = if (exists) target.isFile && target.length() == size && target.lastModified() == mtime else !target.exists()
         if (!unchanged) return Result(false, error = "changed meanwhile")
+        // Looked again as late as can be: a sync may have brought the page while this was written.
+        if (!exists && isEncrypted(target, day)) return Result(false, error = "encrypted")
         if (!temp.renameTo(target)) return Result(false, error = "cannot replace the note")
       } finally {
         if (temp.exists()) temp.delete()
@@ -154,11 +170,23 @@ internal object JournalAppend {
     }
   }
 
-  /** Whether the note [target] is there as an encrypted file, which only the app can add to. */
-  private fun encryptedTwin(target: File): Boolean {
-    val stem = target.path.dropLast(".md".length)
-    return ENCRYPTED_EXTENSIONS.any { File(stem + it).exists() }
+  /**
+   * Whether the note [target] is there as an encrypted file, which only the app can add to: under
+   * any name of its folder that stands for it, whatever the device that wrote it made of the letter
+   * case and the Unicode form (as `brulion-notebook::day_note()`).
+   */
+  private fun isEncrypted(target: File, day: YmdDate?): Boolean {
+    val stems = mutableSetOf(nameKey(target.name.dropLast(".md".length)))
+    if (day != null) stems += listOf(day.toString(), day.toString().replace('-', '_'))
+    val names = target.parentFile?.list() ?: return false
+    return names.any { name ->
+      val key = nameKey(name)
+      ENCRYPTED_EXTENSIONS.any { key.endsWith(it) && key.dropLast(it.length) in stems }
+    }
   }
+
+  private fun nameKey(name: String): String =
+    Normalizer.normalize(name, Normalizer.Form.NFC).lowercase(Locale.ROOT)
 
   fun resolveInside(root: File, path: String): File? {
     if (path.isEmpty() || path.startsWith("/") || path.contains('\u0000')) return null

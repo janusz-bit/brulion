@@ -5808,14 +5808,14 @@ fn dispatch_sync_method<R: Runtime>(
             let (captured, events) = {
                 let state = app.state::<Mutex<AppBackend>>();
                 let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
-                backend
-                    .quick_capture(text)
-                    .map_err(map_rpc_error)
-                    .map_err(MethodFailure::from)?
+                backend.quick_capture(text)
             };
             for ev in events {
                 let _ = app.emit(SHELL_EVENT, ev);
             }
+            let captured = captured
+                .map_err(map_rpc_error)
+                .map_err(MethodFailure::from)?;
             let val = serde_json::to_value(&captured)
                 .map_err(|e| MethodFailure::new(control_error::FAILED, e.to_string()))?;
             shared.record_event("notes", serde_json::json!({ "paths": [captured.path] }));
@@ -7422,7 +7422,8 @@ mod tests {
         assert_eq!(map_rpc_error(missing).0, control_error::NOT_FOUND);
 
         // `capture` appends a line to today's journal and emits VaultChanged.
-        let (cap, events) = backend.quick_capture("Kupić żółty ser").unwrap();
+        let (cap, events) = backend.quick_capture("Kupić żółty ser");
+        let cap = cap.unwrap();
         assert_eq!(cap.kind, "note");
         assert_eq!(cap.text, "Kupić żółty ser");
         assert!(!cap.path.is_empty());
