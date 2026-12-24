@@ -718,13 +718,17 @@ fn a_renamed_habit_keeps_its_history() {
 
 #[test]
 fn a_new_or_renamed_habit_shows_the_checks_its_name_has_at_once() {
-    let mut device = Device::with(&[(DAY, "- [x] Łyżwy #nawyk\n- [-] Narty #nawyk\n")]);
+    let mut device = Device::with(&[
+        (DAY, "- [x] Łyżwy #nawyk\n"),
+        ("journals/2026-12-08.md", "- [-] Narty #nawyk\n"),
+    ]);
     let new = json!({ "name": "łyżwy", "scheduleKind": "daily" });
     let made = device.call("habits.create", new)["habit"].clone();
     assert_eq!(made["completedDates"], json!(["2026-12-09"]));
     let renamed = json!({ "habitId": made["id"], "name": "Narty" });
     let renamed = device.call("habits.update", renamed)["habit"].clone();
-    assert_eq!(renamed["skippedDates"], json!(["2026-12-09"]));
+    assert_eq!(renamed["skippedDates"], json!(["2026-12-08"]));
+    assert_eq!(renamed["completedDates"], json!(["2026-12-09"]));
     assert_eq!(renamed, json!(device.habit("Narty")));
 }
 
@@ -746,6 +750,17 @@ fn a_day_is_set_in_both_files_or_in_neither() {
     assert_eq!(device.text(DAY).unwrap(), note);
     assert!(!device.habit("Medytacja").completed_today);
     assert_eq!(device.shell.drain_events(), []);
+
+    // The note cannot be written: a file that was not there is not there.
+    let mut device = Device::with(&[("Nawyki.md", DEFINED), (DAY, note)]);
+    let name = Some("2026-12-09.md");
+    device
+        .fs
+        .refuse_replaces(name, 100, false, "dysk pełny", None);
+    device
+        .try_log("Medytacja", "2026-12-09", "done")
+        .unwrap_err();
+    assert_eq!(device.text(STORE), None);
 
     // The second of the day's two notes cannot be written.
     let two = "journals/2026_12_09.md";
@@ -899,5 +914,421 @@ fn a_day_of_any_note_can_be_set() {
         assert_eq!(bom(&after), bom(&note), "{what}");
         device.call("habits.log", set);
         assert_eq!(device.text(DAY).unwrap(), after, "{what}, once more");
+    }
+}
+
+// ---- Days nobody took back -----------------------------------------------------------------------
+
+#[test]
+fn a_day_outlives_its_note_deleted_or_given_another_name_in_the_app() {
+    let page = "Zebrane.md";
+    // One day ticked in the view, one skipped by hand since: no tick has saved it yet.
+    let note = "- [x] Medytacja #nawyk ✅ 2026-12-09\n- [-] Bieg #nawyk\n";
+    for (method, params) in [
+        ("page.delete", json!({ "pageId": DAY })),
+        (
+            "pages.bulkAction",
+            json!({ "action": "delete", "pageIds": [DAY] }),
+        ),
+        ("page.rename", json!({ "pageId": DAY, "title": "Dzień" })),
+        (
+            "page.write",
+            json!({ "pageId": DAY, "title": "Dzień", "content": note }),
+        ),
+        (
+            "page.move",
+            json!({ "pageId": DAY, "folderId": "Archiwum" }),
+        ),
+        (
+            "page.merge",
+            json!({ "sourcePageId": DAY, "targetPageId": page }),
+        ),
+    ] {
+        let mut device = Device::with(&[("Nawyki.md", DEFINED), (page, "- a\n")]);
+        device.log("Medytacja", "2026-12-09", "done");
+        device.put(DAY, note);
+        device.open();
+        device.call(method, params);
+        assert_eq!(device.text(DAY), None, "{method}");
+        assert_eq!(device.done("Medytacja"), ["2026-12-09"], "{method}");
+
+        // The day gets a new note: a plain one, and one of the journal template.
+        for text in ["- wpis\n", "- [ ] Medytacja #nawyk\n"] {
+            device.put(DAY, text);
+            device.open();
+            assert_eq!(device.done("Medytacja"), ["2026-12-09"], "{method} {text}");
+        }
+        assert_eq!(device.habit("Bieg").skipped_dates.len(), 1, "{method}");
+        device.log("Medytacja", "2026-12-09", "clear");
+    }
+}
+
+#[test]
+fn a_day_outlives_one_of_its_two_notes() {
+    let two = "journals/2026_12_09.md";
+    let notes = [
+        ("Nawyki.md", DEFINED),
+        (DAY, "- [x] Medytacja #nawyk\n"),
+        (two, "- wpis\n"),
+    ];
+    let mut device = Device::with(&notes);
+    device.call("page.delete", json!({ "pageId": DAY }));
+    device.open();
+    assert_eq!(device.done("Medytacja"), ["2026-12-09"]);
+
+    // The check taken out of the one that is left takes no day that was ticked in the other.
+    device.put(two, "- [x] Medytacja #nawyk\n");
+    device.open();
+    device.put(two, "- wpis\n");
+    device.open();
+    assert_eq!(device.done("Medytacja"), ["2026-12-09"]);
+
+    // A rename that is refused takes nothing over: the note still says what the day is.
+    let mut device = Device::with(&[("journals/Dzień.md", "- a\n"), notes[0], notes[1]]);
+    device.log("Bieg", "2026-12-08", "done");
+    let store = device.text(STORE);
+    let name = json!({ "pageId": DAY, "title": "Dzień" });
+    device.shell.handle_rpc("page.rename", name).unwrap_err();
+    assert_eq!(device.text(STORE), store);
+}
+
+#[test]
+fn a_day_outlives_its_encrypted_note() {
+    let encrypted = "journals/2026-12-09.mdenc";
+    let title = json!({ "pageId": encrypted, "title": "Sekret" });
+    let mut written = title.clone();
+    written["content"] = json!("- tajne\n");
+    for (method, params) in [
+        ("page.delete", json!({ "pageId": encrypted })),
+        ("page.rename", title),
+        ("page.write", written),
+    ] {
+        // The day has a plain note, too, which says nothing of what was ticked in the other.
+        let note = "- [x] Medytacja #nawyk\n";
+        let two = "journals/2026_12_09.md";
+        let mut device = Device::with(&[("Nawyki.md", DEFINED), (DAY, note), (two, "- a\n")]);
+        let password = "zażółć-gęślą-12";
+        let encrypt = json!({ "pageId": DAY, "password": password });
+        device.call("encryption.encryptNote", encrypt);
+        let unlock = json!({ "pageId": encrypted, "password": password });
+        device.call("encryption.unlockNote", unlock);
+        device.call(method, params);
+        assert_eq!(device.text(encrypted), None, "{method}");
+        device.open();
+        assert_eq!(device.done("Medytacja"), ["2026-12-09"], "{method}");
+        device.log("Bieg", "2026-12-09", "done");
+        assert_eq!(device.done("Medytacja"), ["2026-12-09"], "{method}");
+    }
+}
+
+#[test]
+fn a_skipped_check_takes_no_day_that_is_done_in_the_file() {
+    let skipped = "- [-] Medytacja #nawyk\n";
+    // A device with 0.53.0 ticks the day over the skip: it writes the file alone.
+    let mut device = Device::with(&[("Nawyki.md", DEFINED), (DAY, skipped)]);
+    device.log("Bieg", "2026-12-08", "done");
+    device.saved_by_0_53_0(|store| {
+        let habits = store["habits"].as_array_mut().unwrap();
+        let habit = habits.iter_mut().find(|h| h["name"] == "Medytacja");
+        let habit = habit.unwrap();
+        habit["skippedDates"] = json!([]);
+        habit["completedDates"] = json!(["2026-12-09"]);
+    });
+    device.open();
+    assert_eq!(device.done("Medytacja"), ["2026-12-09"]);
+    device.log("Bieg", "2026-12-07", "done");
+    assert_eq!(device.done("Medytacja"), ["2026-12-09"]);
+    device.log("Medytacja", "2026-12-09", "skipped");
+
+    // Ticked while the note is encrypted, and the note decrypted.
+    let mut device = Device::with(&[("Nawyki.md", DEFINED), (DAY, skipped)]);
+    let password = "zażółć-gęślą-12";
+    let params = json!({ "pageId": DAY, "password": password });
+    device.call("encryption.encryptNote", params);
+    device.log("Medytacja", "2026-12-09", "done");
+    let params = json!({ "pageId": "journals/2026-12-09.mdenc", "password": password });
+    device.call("encryption.decryptNotePermanently", params);
+    device.open();
+    assert_eq!(device.done("Medytacja"), ["2026-12-09"]);
+
+    // Done in the encrypted one of the day's two notes, skipped in the other.
+    let two = "journals/2026_12_09.md";
+    let mut device = Device::with(&[("Nawyki.md", DEFINED), (DAY, "- [x] Medytacja #nawyk\n")]);
+    let params = json!({ "pageId": DAY, "password": password });
+    device.call("encryption.encryptNote", params);
+    device.put(two, skipped);
+    device.open();
+    assert_eq!(device.done("Medytacja"), ["2026-12-09"]);
+}
+
+#[test]
+fn encrypting_a_note_puts_no_more_of_it_into_the_file_than_the_day() {
+    let note = "- [x] Medytacja #nawyk\n- Terapia u dr Nowak\n  habit:: co 3 dni\n  \
+                start:: 2026-11-02\n- [x] Terapia u dr Nowak #nawyk\n- tajne\n";
+    let mut device = Device::with(&[("Nawyki.md", DEFINED), (DAY, note)]);
+    let encrypt = json!({ "pageId": DAY, "password": "zażółć-gęślą-12" });
+    device.call("encryption.encryptNote", encrypt.clone());
+    let store = device.text(STORE).unwrap();
+    for secret in ["Terapia", "co 3 dni", "2026-11-02", "tajne"] {
+        assert!(!store.contains(secret), "{secret} in {store}");
+    }
+    assert_eq!(device.done("Medytacja"), ["2026-12-09"]);
+
+    // A tick taken out by hand does not come back with the encryption.
+    let mut device = Device::with(&[("Nawyki.md", DEFINED)]);
+    device.log("Medytacja", "2026-12-09", "done");
+    device.put(DAY, "- wpis\n");
+    device.open();
+    device.call("encryption.encryptNote", encrypt.clone());
+    assert_eq!(device.done("Medytacja"), Vec::<String>::new());
+
+    // A note without habits makes no file.
+    let mut device = Device::with(&[("Nawyki.md", DEFINED), (DAY, "- wpis\n")]);
+    device.call("encryption.encryptNote", encrypt);
+    assert_eq!(device.text(STORE), None);
+}
+
+#[test]
+fn a_tick_in_a_sync_conflict_copy_of_the_day_counts() {
+    for copy in [
+        "journals/2026-12-09.sync-conflict-20261209-101010-ABCDEFG.md",
+        "journals/2026-12-09.conflict-laptop-20261209-101010.md",
+    ] {
+        let mut device = Device::with(&[("Nawyki.md", DEFINED)]);
+        device.log("Medytacja", "2026-12-09", "done");
+        let ticked = device.text(DAY).unwrap();
+        // The note of the other device wins, this one's lies beside it.
+        device.put(DAY, "- wpis\n");
+        device.put(copy, &ticked);
+        device.open();
+        assert_eq!(device.done("Medytacja"), ["2026-12-09"], "{copy}");
+
+        // A new line goes into the note, never into the copy.
+        device.log("Bieg", "2026-12-09", "done");
+        assert_eq!(device.text(copy).unwrap(), ticked);
+        assert_eq!(
+            device.text(DAY).unwrap(),
+            "- wpis\n- [x] Bieg #nawyk ✅ 2026-12-09\n"
+        );
+        assert_eq!(device.done("Medytacja"), ["2026-12-09"], "{copy}");
+        device.log("Medytacja", "2026-12-09", "clear");
+        device.log("Medytacja", "2026-12-09", "done");
+        assert_eq!(
+            device.text(copy).unwrap(),
+            "- [ ] Medytacja #nawyk\n",
+            "taken back there"
+        );
+        assert_eq!(
+            device.text(DAY).unwrap(),
+            "- wpis\n- [x] Bieg #nawyk ✅ 2026-12-09\n- [x] Medytacja #nawyk ✅ 2026-12-09\n"
+        );
+
+        // The copy comes before the note, or the note is gone: it says nothing against the file.
+        device.fs.remove_file(&format!("/vault/{DAY}"));
+        device.open();
+        assert_eq!(device.done("Medytacja"), ["2026-12-09"], "{copy}");
+    }
+}
+
+#[test]
+fn a_deleted_or_renamed_habit_leaves_its_checks_to_no_other() {
+    let defined = "- Leki #rano\n  habit:: codziennie\n- Leki #wieczór\n  habit:: codziennie\n";
+    // The new name of the one or the other; `None`: it is deleted.
+    for (habit, other, new_name) in [
+        ("Leki #rano", "Leki #wieczór", None),
+        ("Leki #rano", "Leki #wieczór", Some("Witaminy")),
+        ("Leki #wieczór", "Leki #rano", Some("Leki #noc")),
+    ] {
+        let mut device = Device::with(&[("Nawyki.md", defined)]);
+        for day in days(5..=8) {
+            device.log(habit, &day, "done");
+        }
+        device.log(other, "2026-12-08", "done");
+        let id = device.habit(habit).id;
+        if let Some(name) = new_name {
+            let params = json!({ "habitId": id, "name": name });
+            device.call("habits.update", params);
+            assert_eq!(device.done(name), days(5..=8));
+        } else {
+            device.call("habits.delete", json!({ "habitId": id }));
+        }
+        device.open();
+        assert_eq!(device.done(other), ["2026-12-08"], "{habit} {new_name:?}");
+        let note = "journals/2026-12-05.md";
+        let before = device.text(note);
+        device.log(other, "2026-12-05", "clear");
+        assert_eq!(device.text(note), before, "{habit} {new_name:?}");
+    }
+
+    // The checks without the tag stay the habit's own when it gets one.
+    let mut device = Device::with(&[("Nawyki.md", DEFINED)]);
+    let id = device.habit("Medytacja").id;
+    let name = json!({ "habitId": id, "name": "Medytacja #rano" });
+    device.call("habits.update", name);
+    device.put(DAY, "- [x] Medytacja #nawyk\n");
+    device.open();
+    assert_eq!(device.done("Medytacja #rano"), ["2026-12-09"]);
+}
+
+#[test]
+fn a_new_habit_with_the_tags_of_the_checks_takes_no_day_of_the_one_they_were_of() {
+    for new_name in ["Leki #zdrowie", "Woda"] {
+        let mut device = Device::with(&[
+            ("Nawyki.md", "- Leki\n  habit:: codziennie\n"),
+            (DAY, "- [x] Leki #zdrowie #nawyk\n"),
+        ]);
+        assert_eq!(device.done("Leki"), ["2026-12-09"]);
+        let new = json!({ "name": new_name, "scheduleKind": "daily" });
+        let made = device.call("habits.create", new)["habit"].clone();
+        let name = json!({ "habitId": made["id"], "name": "Leki #zdrowie" });
+        device.call("habits.update", name);
+        device.open();
+        assert_eq!(device.done("Leki"), ["2026-12-09"], "{new_name}");
+        assert_eq!(device.done("Leki #zdrowie"), ["2026-12-09"], "{new_name}");
+    }
+}
+
+// ---- The file of the habits ----------------------------------------------------------------------
+
+/// Every call that changes the file: what it answers.
+/// Every change of the habit `id`, one after the other.
+fn try_all_changes(device: &mut Device, id: &str) -> Vec<Result<Value, RpcError>> {
+    [
+        ("habits.log", json!({ "habitId": id, "state": "done" })),
+        ("habits.toggle", json!({ "habitId": id })),
+        (
+            "habits.create",
+            json!({ "name": "Woda", "scheduleKind": "daily" }),
+        ),
+        ("habits.update", json!({ "habitId": id, "name": "Cisza" })),
+        ("habits.delete", json!({ "habitId": id })),
+        (
+            "encryption.encryptNote",
+            json!({ "pageId": "journals/2026-12-08.md", "password": "zażółć-gęślą-12" }),
+        ),
+    ]
+    .into_iter()
+    .map(|(method, params)| device.shell.handle_rpc(method, params))
+    .collect()
+}
+
+#[test]
+fn a_file_that_cannot_be_read_is_never_written_over() {
+    let whole = of_0_53_0("Medytacja", json!({ "completedDates": days(1..=5) }));
+    let damaged = whole[..whole.len() - 20].to_string();
+    let too_large = format!("{whole}{}", " ".repeat(4 << 20));
+    for text in [damaged, too_large, "[1]".to_string()] {
+        let note = "- [x] Medytacja #nawyk\n";
+        let (past, plain) = ("journals/2026-12-08.md", "journals/2026-12-07.md");
+        let mut device = Device::with(&[
+            ("Nawyki.md", DEFINED),
+            (past, note),
+            (plain, "- [ ] Medytacja #nawyk\n"),
+            (STORE, &whole),
+        ]);
+        let id = device.habit("Medytacja").id;
+        device.put(STORE, &text);
+        device.open();
+        // Shown is no habit, rather than each without its days, and why.
+        let summary = device.call("habits.summary", json!({}));
+        assert_eq!(summary["habits"], json!([]));
+        let why = summary["fileProblem"].as_str().unwrap();
+        assert!(why.contains("habits.json"), "{why}");
+        for answer in try_all_changes(&mut device, &id) {
+            assert_eq!(answer.unwrap_err().code, "store_unreadable");
+        }
+        assert_eq!(device.text(past).unwrap(), note);
+        // A note with no tick can be encrypted, and one with a tick deleted: it is in the trash.
+        let encrypt = json!({ "pageId": plain, "password": "zażółć-gęślą-12" });
+        device.call("encryption.encryptNote", encrypt);
+        assert_eq!(device.text(DAY), None);
+        device.call("page.delete", json!({ "pageId": past }));
+        assert!(device.text(STORE).unwrap() == text, "the file was changed");
+    }
+}
+
+#[test]
+fn a_file_is_never_made_larger_than_is_read_of_it() {
+    const LIMIT: usize = 4 << 20;
+    let with_unit = |unit: &str| of_0_53_0("Medytacja", json!({ "unit": unit }));
+    let room = LIMIT - with_unit("").len();
+    let full = with_unit(&"a".repeat(room));
+    assert_eq!(full.len(), LIMIT);
+    let mut device = Device::with(&[("Nawyki.md", DEFINED), (STORE, &full)]);
+    let refused = device.try_log("Medytacja", "2026-12-09", "done");
+    assert_eq!(refused.unwrap_err().code, "store_too_large");
+    assert!(device.text(STORE).unwrap() == full, "the file was changed");
+    assert_eq!(device.text(DAY), None);
+}
+
+#[test]
+fn a_write_refused_halfway_leaves_the_file_whole() {
+    let store = of_0_53_0("Medytacja", json!({ "completedDates": days(1..=5) }));
+    let past = "journals/2026-12-08.md";
+    let notes = [("Nawyki.md", DEFINED), (past, "- [x] Medytacja #nawyk\n")];
+    let mut device = Device::with(&[notes[0], notes[1], (STORE, &store)]);
+    let refuse = Some("habits.json");
+    device
+        .fs
+        .refuse_replaces(refuse, 1000, false, "dysk pełny", None);
+    let id = device.habit("Medytacja").id;
+    for answer in try_all_changes(&mut device, &id) {
+        assert_eq!(answer.unwrap_err().code, "io_error");
+    }
+    device.fs.refuse_replaces(None, 0, false, "", None);
+    assert_eq!(device.text(STORE).unwrap(), store);
+    assert_eq!(device.text(DAY), None);
+    let mut done = days(1..=5);
+    done.push("2026-12-08".to_string());
+    assert_eq!(device.done("Medytacja"), done);
+}
+
+#[test]
+fn what_a_sync_brings_beside_a_change_stays() {
+    let changes: [(&str, Value); 3] = [
+        (
+            "habits.log",
+            json!({ "date": "2026-12-07", "state": "done" }),
+        ),
+        (
+            "encryption.encryptNote",
+            json!({ "pageId": DAY, "password": "zażółć-gęślą-12" }),
+        ),
+        ("page.delete", json!({ "pageId": DAY })),
+    ];
+    for (method, mut params) in changes {
+        let mut device = Device::with(&[("Nawyki.md", DEFINED)]);
+        device.log("Bieg", "2026-12-08", "done");
+        device.put(DAY, "- [x] Medytacja #nawyk\n");
+        device.open();
+        let id = device.habit("Medytacja").id;
+        let brought = json!({ "id": id, "completedDates": days(1..=5) });
+        let brought = of_0_53_0("Medytacja", brought);
+        params["habitId"] = json!(id);
+        // Between the reading of the file and its writing.
+        let sync = {
+            let fs = device.fs.clone();
+            move || {
+                fs.write_file(&format!("/vault/{STORE}"), brought.as_bytes(), None);
+            }
+        };
+        let name = Some("habits.json");
+        device
+            .fs
+            .refuse_replaces(name, 1, true, "zajęty", Some(Arc::new(sync)));
+        device.call(method, params);
+        assert_ne!(
+            device.fs.replace_calls(),
+            0,
+            "{method}: the sync never came"
+        );
+        device.fs.refuse_replaces(None, 0, false, "", None);
+        let mut done = days(1..=5);
+        if method == "habits.log" {
+            done.push("2026-12-07".to_string());
+        }
+        done.push("2026-12-09".to_string());
+        assert_eq!(device.done("Medytacja"), done, "{method}");
+        assert_eq!(device.stored("Medytacja")["completedDates"], json!(done));
     }
 }

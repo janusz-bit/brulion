@@ -179,8 +179,8 @@ use crate::store_file::with_newest;
 use crate::study::{
     build_flashcards_due, build_flashcards_stats, build_habits_summary, create_habit, delete_habit,
     fit_flashcards_fsrs, get_flashcards_settings, keep_habit_days_of, log_habit,
-    note_with_occlusion_masks, review_flashcard, save_flashcards_settings, toggle_habit,
-    update_habit, utc_offset_ms,
+    note_with_occlusion_masks, own_habit_days_of, review_flashcard, save_flashcards_settings,
+    toggle_habit, update_habit, utc_offset_ms,
 };
 use crate::theme::{
     build_theme_response, compute_css_variables_full, normalize_dark_surface,
@@ -385,6 +385,12 @@ impl OpenVault {
         if sync_vault_events_with_stats(&mut self.vault, &mut self.index, &mut self.stats_cache) {
             self.threads_changed = true;
         }
+    }
+
+    /// [`Self::sync_events`] after the note `path` was deleted or given another name.
+    fn sync_note_gone(&mut self, fs: &dyn VaultFs, path: &str) {
+        own_habit_days_of(fs, &mut self.vault, &self.index, path);
+        self.sync_events();
     }
 }
 
@@ -3872,7 +3878,12 @@ impl AppShell {
                 let src_norm = paths::normalize(&p.source_page_id);
                 let (target_id, updated_links, deleted_source, vault_path) = {
                     let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                    let (t, u, d) = merge_pages_in_vault(&mut open.vault, &mut open.index, &p)?;
+                    let (t, u, d) = merge_pages_in_vault(
+                        self.fs.as_ref(),
+                        &mut open.vault,
+                        &mut open.index,
+                        &p,
+                    )?;
                     // The merged-away page lives on in the target: its favourite follows it there,
                     // as on a rename, rather than pointing at the trash.
                     if d && open.favorites.remove(&src_norm) {
@@ -5478,7 +5489,7 @@ impl AppShell {
                         None,
                     );
                     if !r.path.is_empty() && r.path != norm {
-                        open.sync_events();
+                        open.sync_note_gone(self.fs.as_ref(), &norm);
                     }
                     r
                 };
@@ -5573,7 +5584,7 @@ impl AppShell {
                     None,
                 );
                 if !reloc.path.is_empty() && reloc.path != norm {
-                    open.sync_events();
+                    open.sync_note_gone(self.fs.as_ref(), &norm);
                     let old_path = norm;
                     norm = reloc.path;
                     migrate_relocated_page_state(
@@ -5959,7 +5970,7 @@ impl AppShell {
 
         let (vault_path, new_path) = {
             let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-            open.sync_events();
+            open.sync_note_gone(self.fs.as_ref(), old_path);
             let new_path = reloc.path;
             migrate_relocated_page_state(
                 open,
@@ -6025,7 +6036,7 @@ impl AppShell {
             return Err(RpcError::io(deleted.problem.detail));
         }
 
-        open.sync_events();
+        open.sync_note_gone(self.fs.as_ref(), &norm);
         if open.favorites.remove(&norm) {
             save_favorite(&mut open.vault, &norm, false);
         }

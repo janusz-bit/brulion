@@ -2006,7 +2006,7 @@ fn habit_journal_edits_and_deletions_reflect_in_view_and_legacy_habits_json_surv
         None,
     );
 
-    // Journal overrides 12-03 (skipped to [-]) and adds 12-05 ([x]).
+    // The journal adds 12-05 ([x]); 12-03, done in the view over the skip in its note, stays done.
     fs.mkdir_p("/vault/journals");
     fs.write_file(
         "/vault/journals/2026-12-02.md",
@@ -2035,8 +2035,8 @@ fn habit_journal_edits_and_deletions_reflect_in_view_and_legacy_habits_json_surv
     // one into every day, also into those ticked in an older version, which wrote no notes.
     assert!(med.completed_dates.contains(&"2026-12-02".to_string()));
     assert!(!med.skipped_dates.contains(&"2026-12-02".to_string()));
-    assert!(!med.completed_dates.contains(&"2026-12-03".to_string()));
-    assert!(med.skipped_dates.contains(&"2026-12-03".to_string()));
+    assert!(med.completed_dates.contains(&"2026-12-03".to_string()));
+    assert!(!med.skipped_dates.contains(&"2026-12-03".to_string()));
     assert!(med.completed_dates.contains(&"2026-12-05".to_string()));
 
     // Tick 2026-12-06 from the view: stored in the journal, its copy in habits.json marked as one.
@@ -2062,7 +2062,7 @@ fn habit_journal_edits_and_deletions_reflect_in_view_and_legacy_habits_json_surv
     assert!(stored_done.iter().any(|d| d == "2026-12-06"));
     assert_eq!(
         raw_store["habits"][0]["journalDates"],
-        json!({ "2026-12": "03 05 06" })
+        json!({ "2026-12": "05 06" })
     );
 
     // Deleting the check line in the journal removes 2026-12-06 from the view while legacy 12-01 stays.

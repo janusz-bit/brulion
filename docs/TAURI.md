@@ -361,7 +361,7 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 | `io.formats` / `io.exportPlan` / `io.analyzeCsv` / `io.importFiles` / `io.exportPage` | All 19 import formats (including in-memory/WASM & dry-run), CSV column mapping analysis, and 12+ export formats including native vector PDF and `BRL1` password-protected single HTML via `brulion-io` + `brulion-publish` |
 | `projects.list` | Code project summaries |
 | `flashcards.due` / `flashcards.review` | Spaced-repetition flashcards extracted from notes and scheduled with FSRS-6 via `brulion-fsrsfit` |
-| `habits.summary` / `habits.toggle` | Habit streaks and 14-day check-in grids of the habits defined in notes (`habit::`/`nawyk::`) and in `.brulion/habits.json`. A tick is a check in the day's daily note (`- [x] Name #habit ✅ date`; `VaultChanged` with the reason `journal` follows), and a check changed in the note shows here; the file keeps the days no note has: ticked by older versions, in an encrypted note, or without a place for the line (docs/SYNTAX.md "Habits"). When either cannot be written, the call fails and neither is changed; a file that cannot be read: "Damaged files in `.brulion`" (`completionRate` / legacy-named `completionRate30d` hold the overall completion rate since the habit's start, up to 3660 days) |
+| `habits.summary` / `habits.toggle` | Habit streaks and 14-day check-in grids of the habits defined in notes (`habit::`/`nawyk::`) and in `.brulion/habits.json`. A tick is a check in the day's daily note (`- [x] Name #habit ✅ date`; `VaultChanged` with the reason `journal` follows), and a check changed in the note shows here; the file keeps the days no note has: ticked by older versions, in an encrypted note, or without a place for the line (docs/SYNTAX.md "Habits"). When either cannot be written, the call fails and neither is changed; a file that is damaged or cannot be read stays as it is and refuses every change (`store_unreadable`, "Damaged files in `.brulion`") (`completionRate` / legacy-named `completionRate30d` hold the overall completion rate since the habit's start, up to 3660 days) |
 | `gym.exercises` | The full bundled exercise catalog (879 exercises of `brulion-extensions/builtin/exercises.json` with their Polish/English instructions and free-exercise-db `pictures`): `{ query?, muscles?, muscleGroup?, equipment?, locale?, limit? }` → `{ total, locale, muscles, equipment, items }`, case- and diacritic-folded matching of ids, names and aliases (exact, then prefix, then words), primary-muscle and equipment filters (any of each), no notebook needed; the Gym view's Catalog tab on every platform |
 | `canvas.read` / `canvas.save` | JSON Canvas 1.0 `.canvas` read/write via `brulion-canvas` |
 | `conflicts.list` / `conflicts.resolve` | Sync conflict sibling discovery and resolution (`local`, `remote`, `both`, `merged`); `both` gives a note one frontmatter with the properties of both versions (docs/SYNTAX.md "Two versions of a note kept in one") and refuses a file that is not UTF-8 (`invalid_params`). A conflict copy, or the file it is of, that is written, changed or removed is announced with the event `sync.status` after `vault.changed`, also when a call of the app's own did it |
@@ -1029,9 +1029,10 @@ for one that is not there:
   `extensions.approvalReview`; nothing counts as approved. A file whose `lstat` fails as well is
   taken for a missing one only when the listing of its folder does not have it. A tick refused for
   the file writes no line into the day's note either, and a daily note with a done or skipped check
-  is not encrypted meanwhile: its days would have no place in the file. The Habits view and
-  the Macros window show the message in place of an empty list, with "Try again"; a macro that is
-  open in the window stays there as it was last read, with what was typed into it.
+  is not encrypted meanwhile: its days would have no place in the file. One that is deleted, moved or
+  renamed takes its checks along, into the trash or under its new name. The Habits view and the
+  Macros window show the message in place of an empty list, with "Try again"; a macro that is open in
+  the window stays there as it was last read, with what was typed into it.
 * **One value that is not understood** — a hand edit, a newer Brulion on another device — costs that
   value: its habit, macro or approval has the default there (the schedule of a habit defined in a
   note is the note's), and an entry without what it needs is left out. Both are written back as they
