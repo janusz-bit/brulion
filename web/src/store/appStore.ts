@@ -8,6 +8,7 @@ import { createAnswerOrder, createLatestWins, type LatestTicket } from '@/utils/
 import { findVaultAttachment } from '@/shell/assetUrls';
 import { sentIsSaved } from '@/shell/androidRetire';
 import { canvasRefusal } from '@/shell/canvasErrors';
+import { boardsFollowStore, retryRefusedBoards } from '@/shell/canvasSaves';
 import { boardNameOf } from '@/shell/draftNames';
 import { isSameBoard } from '@/views/canvasHistory';
 import {
@@ -24,6 +25,7 @@ import {
   clearAllSessionDrafts,
   draftsToAskAbout,
   findDrawingDraftFor,
+  getCanvasDraft,
   forgetNotebookSessionDrafts,
   forgetPageDrafts,
   forgetSecretSessionDrafts,
@@ -174,6 +176,7 @@ import {
   type CalendarItem,
   type CalendarViewMode,
   type CanvasDocument,
+  type CanvasSaveResult,
   type CleanupItemDto,
   type CodeProjectSummary,
   type CommandEntry,
@@ -2473,6 +2476,9 @@ function resetCoreRefreshCoordination(): void {
   disabledTabsReconcileInFlight = null;
   inFlightEditorCommands = [];
   pendingOwnEditorEvents = [];
+  canvasEvents = noCanvasEvents();
+  lateCanvasEvents = [];
+  isCoreBehindCanvas = false;
   editorMutationGuard.invalidate();
   derivedRefreshGuard.invalidate();
   androidReminderSyncGuard.invalidate();
@@ -2647,6 +2653,69 @@ function consumeOwnEditorVaultEvent(vaultPath: string, reason: string): boolean 
     return true;
   }
   return false;
+}
+
+/**
+ * The `vault.changed` of the board's own saves, one for each save that wrote its file. A board on the
+ * screen saves after every pause in the work on it, and its answer has all of the board already: to
+ * read the notebook again each time would keep a phone busy. What is heard while a save is on its way
+ * waits for the answer, which says whether one of them was its own; any more are of somebody else.
+ */
+interface CanvasEvents {
+  onTheirWay: number;
+  heard: number;
+  own: number;
+  /** One of the saves is to be followed like any other change. */
+  isToFollow: boolean;
+}
+
+const noCanvasEvents = (): CanvasEvents => ({ onTheirWay: 0, heard: 0, own: 0, isToFollow: false });
+let canvasEvents = noCanvasEvents();
+/** Until when an own event is waited for that comes after its answer. */
+let lateCanvasEvents: number[] = [];
+/** The tree, the tags and the rest do not know of the last saves yet: they are read on leaving. */
+let isCoreBehindCanvas = false;
+
+function isOwnCanvasEvent(reason: string): boolean {
+  if (reason !== 'pages') return false;
+  if (canvasEvents.onTheirWay > 0) {
+    canvasEvents.heard += 1;
+    return true;
+  }
+  lateCanvasEvents = lateCanvasEvents.filter((until) => until > Date.now());
+  return lateCanvasEvents.shift() !== undefined;
+}
+
+/** A save of a board is over. `isOwn`: it wrote the file; `isToFollow`: not only this view shows it. */
+function canvasSaveIsOver(
+  get: () => AppState,
+  events: CanvasEvents,
+  { isOwn = false, isToFollow = false } = {},
+): void {
+  events.onTheirWay -= 1;
+  events.own += isOwn ? 1 : 0;
+  events.isToFollow ||= isToFollow;
+  if (events !== canvasEvents || events.onTheirWay > 0) return;
+  canvasEvents = noCanvasEvents();
+  const { heard, own } = events;
+  if (heard > own || (events.isToFollow && heard > 0)) {
+    followNotebook(get);
+  } else if (!events.isToFollow) {
+    isCoreBehindCanvas ||= own > 0;
+    const until = Date.now() + OWN_EDITOR_EVENT_TTL_MS;
+    for (let i = heard; i < own; i += 1) lateCanvasEvents.push(until);
+  }
+}
+
+/** The files of the open notebook changed: what is shown of them is read again. */
+function followNotebook(get: () => AppState): void {
+  // A locked shell answers nothing of the notebook: `unlockVault` reads it again.
+  if (get().lockStatus.locked) return;
+  isCoreBehindCanvas = false;
+  void get().refreshCoreData();
+  followHabits(get);
+  retryRefusedBoards();
+  if (get().activeDestination === 'canvas') void get().followCanvas();
 }
 
 /** The editors a navigation of the main view takes off the screen; the split pane stays. */
@@ -4856,14 +4925,13 @@ export const useAppStore = create<AppState>((set, get) => ({
               forgetNotebookSessionDrafts(event.vaultPath);
             }
             if (event.reason !== 'closed' && get().vaultPath) {
-              if (consumeOwnEditorVaultEvent(event.vaultPath, event.reason)) {
+              if (
+                consumeOwnEditorVaultEvent(event.vaultPath, event.reason) ||
+                isOwnCanvasEvent(event.reason)
+              ) {
                 break;
               }
-              // A locked shell answers nothing of the notebook: `unlockVault` reads it again.
-              if (!get().lockStatus.locked) {
-                void get().refreshCoreData();
-                followHabits(get);
-              }
+              followNotebook(get);
             }
             break;
           }
@@ -9281,7 +9349,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   loadCanvas: async (canvasId = 'canvas-main') => {
-    const { client } = get();
+    const { client, vaultPath } = get();
     if (!client) return;
     const ticket = canvasLoadGuard.begin();
     // An explicit board is on its way: `CanvasView`'s first-listed-board fallback waits for it.
@@ -9293,8 +9361,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         set({ activeCanvas: doc, canvasRequestedId: null });
       }
     } catch (err) {
+      const draft = getCanvasDraft(canvasDraftKey(vaultPath, canvasId));
       if (ticket.isCurrent()) set({ canvasRequestedId: null });
-      throw err;
+      if (!draft) throw err;
+      // What could not be saved into the file is there all the same (`CanvasView` shows the draft).
+      if (ticket.isCurrent()) set({ activeCanvas: { ...draft.base, id: canvasId } });
     }
   },
 
@@ -9304,15 +9375,37 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (vaultPath !== undefined && vaultPath !== notebook) {
       throw new RpcCallError(translate(language, 'canvasReasonNotebook'), 'other_vault');
     }
+    const keyOf = (id: string) => canvasDraftKey(notebook, id);
+    const isOnScreen = () => {
+      const { activeCanvas, activeDestination, vaultPath: openNotebook } = get();
+      return (
+        activeDestination === 'canvas' &&
+        openNotebook === notebook &&
+        activeCanvas !== null &&
+        keyOf(activeCanvas.id) === keyOf(canvas.id)
+      );
+    };
     canvasSaveGuard.begin();
-    const saved = await client.call('canvas.save', { canvas, ...(base ? { base } : {}) });
+    const events = canvasEvents;
+    events.onTheirWay += 1;
+    let res: CanvasSaveResult;
+    try {
+      res = await client.call('canvas.save', { canvas, ...(base ? { base } : {}) });
+    } catch (err) {
+      canvasSaveIsOver(get, events);
+      throw err;
+    }
+    const { canvas: saved, change } = res;
     canvasSaveGuard.begin();
     // (Another board, or notebook, may be open by now, or this one by its other name.)
     const { activeCanvas, vaultPath: openNotebook } = get();
-    const keyOf = ({ id }: CanvasDocument) => canvasDraftKey(notebook, id);
-    if (openNotebook === notebook && activeCanvas && keyOf(activeCanvas) === keyOf(saved)) {
+    if (openNotebook === notebook && activeCanvas && keyOf(activeCanvas.id) === keyOf(saved.id)) {
       set({ activeCanvas: { ...saved, id: activeCanvas.id } });
     }
+    canvasSaveIsOver(get, events, {
+      isOwn: change !== 'none',
+      isToFollow: change === 'created' || !isOnScreen(),
+    });
     return saved;
   },
 
@@ -11862,4 +11955,12 @@ useAppStore.subscribe((state, prev) => {
     unreadAppLockToast = '';
     state.dismissToast(told);
   }
+});
+
+useAppStore.subscribe(boardsFollowStore);
+useAppStore.subscribe((now, before) => {
+  if (!isCoreBehindCanvas || now.activeDestination === 'canvas') return;
+  if (before.activeDestination !== 'canvas' || now.lockStatus.locked) return;
+  isCoreBehindCanvas = false;
+  void now.refreshCoreData();
 });

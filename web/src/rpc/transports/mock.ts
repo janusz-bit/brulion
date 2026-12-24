@@ -7322,8 +7322,9 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       case 'canvas.save': {
         const p = params as RpcParams<'canvas.save'>;
         const saved = cloneCanvas(p.canvas);
+        const change = canvases.has(saved.id) ? 'changed' : 'created';
         canvases.set(saved.id, saved);
-        return reply<'canvas.save'>(cloneCanvas(saved));
+        return reply<'canvas.save'>({ canvas: cloneCanvas(saved), change });
       }
 
       case 'conflicts.list': {

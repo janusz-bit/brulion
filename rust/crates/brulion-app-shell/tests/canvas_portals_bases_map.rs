@@ -5,7 +5,8 @@
 use std::sync::Arc;
 
 use brulion_app_shell::protocol::{
-    BasesEvaluateResult, CanvasDocument, CanvasPortalStatus, CanvasSaveParams, PageRichBlocksResult,
+    BasesEvaluateResult, CanvasDocument, CanvasPortalStatus, CanvasSaveParams, CanvasSaveResult,
+    PageRichBlocksResult,
 };
 use brulion_app_shell::{AppShell, PlatformKind, ShellConfig, UiLanguage};
 use brulion_host::Clock;
@@ -158,7 +159,7 @@ fn canvas_read_resolves_portal_preview_interdimensional_edges_and_guards() {
         .find(|n| n.id == "p-ok")
         .unwrap()
         .x = 120.0;
-    let saved: CanvasDocument = serde_json::from_value(
+    let CanvasSaveResult { canvas: saved, .. } = serde_json::from_value(
         shell
             .handle_rpc(
                 "canvas.save",

@@ -316,3 +316,39 @@ fn a_node_as_its_file_has_it() {
         assert!(read_edge(damaged).is_none(), "{damaged}");
     }
 }
+
+#[test]
+fn an_id_sent_twice_is_there_once() {
+    let base = read(fx::obsidian());
+    let twice = |mut c: Canvas| {
+        let mut card = c.nodes[0].clone();
+        card.id = "dup".to_owned();
+        c.nodes.splice(0..0, [card.clone(), card]);
+        let mut edge = c.edges[0].clone();
+        edge.id = "edup".to_owned();
+        c.edges.splice(0..0, [edge.clone(), edge]);
+        c
+    };
+    // The order the file has, and one another program changed.
+    for file in [
+        base.clone(),
+        reorder(base.clone(), &set(&[NOTE]), Order::Front),
+    ] {
+        let saved = merge_into_file(&base, &twice(base.clone()), &file);
+        let count = |id: &str| {
+            saved.nodes.iter().filter(|n| n.id == id).count()
+                + saved.edges.iter().filter(|e| e.id == id).count()
+        };
+        assert_eq!((count("dup"), count("edup")), (1, 1), "{:?}", ids(&saved));
+    }
+}
+
+#[test]
+fn cards_put_in_front_here_are_there_unless_the_file_has_another_order() {
+    let base = read(fx::obsidian());
+    let ours = reorder(base.clone(), &set(&[SECTION]), Order::Front);
+    assert_ne!(ids(&ours), ids(&base));
+    assert_eq!(ids(&merge_into_file(&base, &ours, &base)), ids(&ours));
+    let theirs = reorder(base.clone(), &set(&[NOTE]), Order::Front);
+    assert_eq!(ids(&merge_into_file(&base, &ours, &theirs)), ids(&theirs));
+}

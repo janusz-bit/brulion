@@ -157,6 +157,11 @@ fn merge_keeping(
     out
 }
 
+/// `node` with what differs between `was` and `now`, field by field. Its id and origin stay.
+pub fn node_with_changes(node: &Node, was: &Node, now: &Node) -> Node {
+    Node::merged(was, now, node)
+}
+
 /// What was typed into a card (its words, the note or the address it shows) differs.
 fn typed_differs(a: &Node, b: &Node) -> bool {
     a.text != b.text || a.label != b.label || a.url != b.url || a.file != b.file
@@ -178,8 +183,9 @@ fn loose_edges(c: &Canvas) -> HashSet<&str> {
 /// since (`file`). [`merge`], and because somebody is at work in it:
 ///
 /// * a card typed into here and deleted there comes back with what was typed;
-/// * a card or an edge the file does not have and `ours` has below others (a deletion undone) goes
-///   back to its place in the order instead of on top;
+/// * the order is ours as long as the file's is that of the base. When the file's changed, it is the
+///   file's, and what it does not have and `ours` has below others (a deletion undone) goes back to
+///   its place in it instead of on top;
 /// * an edge that led to no node before (another program's) stays.
 pub fn merge_into_file(base: &Canvas, ours: &Canvas, file: &Canvas) -> Canvas {
     let there: HashSet<&str> = file.nodes.iter().map(|n| n.id.as_str()).collect();
@@ -200,10 +206,21 @@ pub fn merge_into_file(base: &Canvas, ours: &Canvas, file: &Canvas) -> Canvas {
     let mut loose = loose_edges(file);
     loose.extend(loose_edges(ours));
     let mut out = merge_keeping(Some(trimmed.as_ref().unwrap_or(base)), ours, file, &loose);
-    let edges: HashSet<&str> = file.edges.iter().map(|e| e.id.as_str()).collect();
-    put_in_place(&mut out.nodes, &ours.nodes, &there);
-    put_in_place(&mut out.edges, &ours.edges, &edges);
+    let mut seen: HashSet<String> = HashSet::new();
+    out.edges.retain(|e| seen.insert(e.id.clone()));
+    put_in_order(&mut out.nodes, &base.nodes, &ours.nodes, &file.nodes);
+    put_in_order(&mut out.edges, &base.edges, &ours.edges, &file.edges);
     out
+}
+
+/// The order of the items merged ([`merge_into_file`]).
+fn put_in_order<T: Item>(items: &mut Vec<T>, base: &[T], ours: &[T], file: &[T]) {
+    if file.iter().map(Item::id).eq(base.iter().map(Item::id)) {
+        let at: HashMap<&str, usize> = ours.iter().map(Item::id).zip(0..).collect();
+        items.sort_by_key(|i| at.get(i.id()).copied());
+    } else {
+        put_in_place(items, ours, &file.iter().map(Item::id).collect());
+    }
 }
 
 /// Moves the items the file does not have (`there`: the ids it has) before the item they stand
@@ -213,7 +230,11 @@ fn put_in_place<T: Item>(items: &mut Vec<T>, ours: &[T], there: &HashSet<&str>) 
     // By the id of the item they go before, in our order.
     let mut before: HashMap<&str, Vec<&str>> = HashMap::new();
     let mut next: Option<&str> = None;
-    for o in ours.iter().rev().filter(|o| kept.contains(o.id())) {
+    let mut seen: HashSet<&str> = HashSet::new();
+    for o in ours.iter().rev() {
+        if !kept.contains(o.id()) || !seen.insert(o.id()) {
+            continue;
+        }
         if there.contains(o.id()) {
             next = Some(o.id());
         } else if let Some(next) = next {

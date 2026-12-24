@@ -739,6 +739,12 @@ export interface CanvasEdge {
   toSide?: string;
 }
 
+/**
+ * What a `canvas.save` did to the board's file. Anything but `none` is told by one `vault.changed`
+ * with the reason `pages`.
+ */
+export type CanvasFileChange = 'changed' | 'none' | 'created';
+
 export interface CanvasInterdimensionalEdge {
   color?: string;
   fromEnd?: string;
@@ -771,7 +777,7 @@ export interface CanvasNode {
   portal?: CanvasPortalInfo;
   /**
    * The node as the file has it, when that says more than the other fields (another program's
-   * keys). It goes with the node, so that one put back after a save has all of it again.
+   * keys, a kind of its own). It goes with the node, so that one put back after a save has all of it again.
    */
   source?: string;
   subpath?: string;
@@ -837,6 +843,12 @@ export interface CanvasSaveParams {
    */
   base?: CanvasDocument;
   canvas: CanvasDocument;
+}
+
+export interface CanvasSaveResult {
+  /** The board as its file has it now. */
+  canvas: CanvasDocument;
+  change: CanvasFileChange;
 }
 
 export interface CanvasSummaryDto {
@@ -5303,7 +5315,7 @@ export interface RpcMethods {
   'calendar.range': { params: CalendarRangeParams; result: CalendarRangeResult };
   'canvas.list': { params: NoParams; result: CanvasListResult };
   'canvas.read': { params: CanvasReadParams; result: CanvasDocument };
-  'canvas.save': { params: CanvasSaveParams; result: CanvasDocument };
+  'canvas.save': { params: CanvasSaveParams; result: CanvasSaveResult };
   'cleanup.scan': { params: NoParams; result: CleanupScanResult };
   'cleanup.trash': { params: CleanupTrashParams; result: CleanupTrashResult };
   'commands.list': { params: CommandsListParams; result: CommandsListResult };

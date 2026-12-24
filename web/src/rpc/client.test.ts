@@ -437,7 +437,7 @@ describe('BrulionClient & RPC transports', () => {
       ],
     };
 
-    const saved = await client.call('canvas.save', { canvas: updated });
+    const { canvas: saved } = await client.call('canvas.save', { canvas: updated });
     expect(saved.nodes.some((n) => n.id === 'cn-extra')).toBe(true);
 
     const reread = await client.call('canvas.read', { canvasId: 'canvas-main' });

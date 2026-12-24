@@ -45,11 +45,12 @@ import type {
   CanvasSummaryDto,
   PageDetail,
 } from '@/rpc';
-import { boardChanged, retryRefusedBoards, saveBoard } from '@/shell/canvasSaves';
+import { boardChanged, saveBoard } from '@/shell/canvasSaves';
 import { canvasRefusal } from '@/shell/canvasErrors';
 import { boardNameOf } from '@/shell/draftNames';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import { canvasDraftKey, getCanvasDraft, watchSessionDrafts } from '@/shell/sessionDrafts';
+import { useComposition } from '@/shell/useComposition';
 import { useViewport } from '@/shell/useViewport';
 import { useEncryptedTextOnScreen } from '@/shell/encryptedTextOnScreen';
 import { isOpenEncryptedPage, useAppStore } from '@/store/appStore';
@@ -453,7 +454,6 @@ export function CanvasView() {
   const tree = useAppStore((s) => s.tree);
   const loadCanvas = useAppStore((s) => s.loadCanvas);
   const saveCanvas = useAppStore((s) => s.saveCanvas);
-  const followCanvas = useAppStore((s) => s.followCanvas);
   const vaultPath = useAppStore((s) => s.vaultPath);
   const openPage = useAppStore((s) => s.openPage);
   const followLink = useAppStore((s) => s.followLink);
@@ -600,6 +600,11 @@ export function CanvasView() {
     };
   }, [boardKey, fitDocumentToView]);
 
+  const [composed, setComposed] = useState(0);
+  const { isComposing, onCompositionStart, onCompositionEnd } = useComposition(() =>
+    setComposed((count) => count + 1),
+  );
+
   // The board the store has: another one, or this one as its file has it now. What is not saved
   // yet stays on the screen, and its save brings both together (`canvasSaves.ts`).
   useEffect(() => {
@@ -616,7 +621,8 @@ export function CanvasView() {
       dragRef.current = null;
       return;
     }
-    if (getCanvasDraft(now.key)) return;
+    // (What is being composed in a card is not cut: the answer waits for the end of it.)
+    if (getCanvasDraft(now.key) || isComposing()) return;
     const history = takeFromFile(now.history, board);
     if (history === now.history) return;
     openRef.current = { ...now, history };
@@ -626,24 +632,32 @@ export function CanvasView() {
     setEditingNodeId((id) => (id !== null && there.has(id) ? id : null));
     if (now.history.doc.nodes.length === 0) fitDocumentToView(history.doc, false);
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- the blank board's title is no reason
-  }, [activeCanvas, vaultPath, dirty, fitDocumentToView]);
-
-  // Another device or program changed the notebook, maybe this board or one it shows.
-  useEffect(() => {
-    if (!client) return;
-    return client.on('vault.changed', (event) => {
-      const { vaultPath: notebook, lockStatus } = useAppStore.getState();
-      if (event.vaultPath !== notebook || lockStatus.locked) return;
-      retryRefusedBoards();
-      void followCanvas();
-    });
-  }, [client, followCanvas]);
+  }, [activeCanvas, vaultPath, dirty, composed, isComposing, fitDocumentToView]);
 
   const unsavedKeyRef = useRef<string | null>(null);
   useEffect(() => {
     setJustSaved(!dirty && unsavedKeyRef.current === boardKey);
     unsavedKeyRef.current = dirty ? boardKey : null;
   }, [dirty, boardKey]);
+
+  const switchCanvas = useCallback(
+    async (canvasId: string) => {
+      if (!canvasId) return;
+      try {
+        await loadCanvas(canvasId);
+      } catch (err) {
+        pushToast({
+          id: `cvs-switch-err-${Date.now()}`,
+          message: t('canvasOpenFailedToast', {
+            name: boardNameOf(canvasId),
+            reason: canvasRefusal(useAppStore.getState().language, err),
+          }),
+          tone: 'danger',
+        });
+      }
+    },
+    [loadCanvas, pushToast, t],
+  );
 
   const autoLoadedFirstCanvasRef = useRef<string | null>(null);
   /** The boards last listed, of this notebook. One that is open and not among them may be new. */
@@ -673,7 +687,7 @@ export function CanvasView() {
         if (canvasRequestedId) return;
         const matchesListed = Boolean(
           current &&
-            res.canvases.some((c) => c.id === current.id || c.path === current.id),
+            listedRef.current.keys.has(canvasDraftKey(vaultPath, current.id)),
         );
         const isEmptySynthetic =
           !current ||
@@ -682,9 +696,10 @@ export function CanvasView() {
             current.edges.length === 0 &&
             !getCanvasDraft(canvasDraftKey(vaultPath, current.id)));
         const firstTarget = res.canvases[0]!.path || res.canvases[0]!.id;
-        if (isEmptySynthetic && firstTarget && autoLoadedFirstCanvasRef.current !== firstTarget) {
-          autoLoadedFirstCanvasRef.current = firstTarget;
-          void loadCanvas(firstTarget);
+        const firstKey = canvasDraftKey(vaultPath, firstTarget);
+        if (isEmptySynthetic && firstTarget && autoLoadedFirstCanvasRef.current !== firstKey) {
+          autoLoadedFirstCanvasRef.current = firstKey;
+          void switchCanvas(firstTarget);
         }
       })
       .catch(() => {
@@ -693,7 +708,7 @@ export function CanvasView() {
     return () => {
       cancelled = true;
     };
-  }, [client, vaultPath, justSaved, boardKey, loadCanvas]);
+  }, [client, vaultPath, justSaved, boardKey, switchCanvas]);
 
   const allPages = useMemo(() => {
     const list: Array<{ id: string; title: string }> = [];
@@ -1109,22 +1124,6 @@ export function CanvasView() {
       ...prev,
       edges: prev.edges.map((e) => (e.id === edgeId ? { ...e, ...patch } : e)),
     }));
-  };
-
-  const handleSwitchCanvas = async (canvasId: string) => {
-    if (!client || !canvasId) return;
-    try {
-      await loadCanvas(canvasId);
-    } catch (err) {
-      pushToast({
-        id: `cvs-switch-err-${Date.now()}`,
-        message: t('canvasOpenFailedToast', {
-          name: boardNameOf(canvasId),
-          reason: canvasRefusal(useAppStore.getState().language, err),
-        }),
-        tone: 'danger',
-      });
-    }
   };
 
   const handleNewCanvas = async () => {
@@ -1651,10 +1650,10 @@ export function CanvasView() {
               className="bases-select"
               aria-label={t('canvasSelectAria')}
               value={
-                canvasList.find((c) => c.id === draft.id || c.path === draft.id)?.id ??
+                canvasList.find((c) => canvasDraftKey(open.vaultPath, c.id) === open.key)?.id ??
                 draft.id
               }
-              onChange={(e) => void handleSwitchCanvas(e.target.value)}
+              onChange={(e) => void switchCanvas(e.target.value)}
             >
               {canvasList.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -2216,7 +2215,11 @@ export function CanvasView() {
                           onClick={(e) => e.stopPropagation()}
                           onChange={(e) => handleUpdateNodeText(node.id, e.target.value)}
                           onBlur={commitTextEditHistory}
+                          onCompositionStart={onCompositionStart}
+                          onCompositionEnd={onCompositionEnd}
                           onKeyDown={(e) => {
+                            // (The Enter that ends a composition is its own.)
+                            if (e.nativeEvent.isComposing) return;
                             if (e.key === 'Escape' || e.key === 'Enter') {
                               e.preventDefault();
                               commitTextEditHistory();
@@ -2423,13 +2426,13 @@ export function CanvasView() {
                       e.stopPropagation();
                       if (portal) {
                         if (portal.status === 'ok' && portal.targetPath) {
-                          void handleSwitchCanvas(portal.targetPath);
+                          void switchCanvas(portal.targetPath);
                         }
                         return;
                       }
                       if (isFileNode && resolvedPageId) {
                         if (/\.canvas$/i.test(resolvedPageId)) {
-                          void handleSwitchCanvas(resolvedPageId);
+                          void switchCanvas(resolvedPageId);
                           return;
                         }
                         void openPage(resolvedPageId, {
@@ -2447,7 +2450,7 @@ export function CanvasView() {
                         <CanvasPortalCard
                           node={node}
                           portal={portal}
-                          onOpenTarget={(targetPath) => void handleSwitchCanvas(targetPath)}
+                          onOpenTarget={(targetPath) => void switchCanvas(targetPath)}
                         />
                       ) : editing ? (
                         <textarea
@@ -2458,7 +2461,11 @@ export function CanvasView() {
                           value={node.text}
                           onChange={(e) => handleUpdateNodeText(node.id, e.target.value)}
                           onBlur={commitTextEditHistory}
+                          onCompositionStart={onCompositionStart}
+                          onCompositionEnd={onCompositionEnd}
                           onKeyDown={(e) => {
+                            // (The Enter that ends a composition is its own.)
+                            if (e.nativeEvent.isComposing) return;
                             if (
                               e.key === 'Escape' ||
                               ((e.ctrlKey || e.metaKey) && e.key === 'Enter')

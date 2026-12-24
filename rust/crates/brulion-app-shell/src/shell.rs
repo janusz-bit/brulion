@@ -105,8 +105,8 @@ use crate::protocol::{
     BackupIntervalKind, BackupsCreateResult, BackupsDeleteParams, BackupsListResult,
     BackupsRestoreFromFileParams, BackupsRestoreParams, BackupsRunScheduledResult,
     BackupsSaveConfigParams, BasesEvaluateParams, BasesSaveCellsParams, BasesSaveParams,
-    BookmarksSaveParams, BootstrapResult, CalendarRangeParams, CanvasReadParams, CanvasSaveParams,
-    CleanupTrashParams, CleanupTrashResult, CodeProjectSummary, CommandRunResult,
+    BookmarksSaveParams, BootstrapResult, CalendarRangeParams, CanvasFileChange, CanvasReadParams,
+    CanvasSaveParams, CleanupTrashParams, CleanupTrashResult, CodeProjectSummary, CommandRunResult,
     CommandsListParams, CommandsRunParams, CommentsAddParams, CommentsDeleteParams,
     CommentsResolveParams, ConflictResolutionChoice, ConflictsResolveParams,
     ConflictsResolveResult, DatesParseParams, DestinationKind, DrawingImportExcalidrawParams,
@@ -3358,10 +3358,9 @@ impl AppShell {
             "canvas.save" => {
                 let p: CanvasSaveParams = parse_params::<rpc_method::CanvasSave>(method, params)?;
                 let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                let (saved, is_written) =
-                    save_canvas_document(&mut open.vault, &mut open.index, &p)?;
+                let saved = save_canvas_document(&mut open.vault, &mut open.index, &p)?;
                 let vault_path = open.vault.root_path().to_string();
-                if is_written {
+                if saved.change != CanvasFileChange::None {
                     self.emit(ShellEvent::VaultChanged {
                         vault_path,
                         reason: VaultChangeReason::Pages,

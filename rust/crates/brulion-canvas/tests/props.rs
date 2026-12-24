@@ -142,8 +142,8 @@ proptest! {
     #[test]
     fn an_open_board_saved_into_its_file(
         (specs, edges, how) in canvas_case(),
-        mine in prop::collection::vec((0usize..5, 0usize..8, text()), 0..5),
-        theirs in prop::collection::vec((0usize..5, 0usize..8, text()), 0..5),
+        mine in prop::collection::vec((0usize..6, 0usize..8, text()), 0..5),
+        theirs in prop::collection::vec((0usize..6, 0usize..8, text()), 0..5),
     ) {
         let text = relayout(&write_canvas(&build(&specs, &edges)), how);
         let base = read_canvas(&text).expect("a canvas");
@@ -159,6 +159,7 @@ proptest! {
                     1 => move_nodes(c, &ids, Point::new(7.0, -3.0)),
                     2 => set_node_text(c, &id, &format!("{who}{i}{words}")),
                     3 => set_color(c, &ids, &HashSet::new(), "3"),
+                    4 => reorder(c, &ids, Order::Front),
                     _ => add_node(c, make_text_node(words, &Rect::new(0.0, 0.0, 200.0, 60.0), &mut || {
                         format!("{who}{i}")
                     })),
@@ -183,8 +184,14 @@ proptest! {
         }
         let again = read_canvas(&write_canvas(&saved)).expect("a canvas");
         prop_assert!(again.same_content(&saved));
-        // Sent once more (the answer was lost), it changes nothing.
-        prop_assert_eq!(write_canvas(&merge_into_file(&base, &ours, &again)), write_canvas(&again));
+        // Sent once more (the answer was lost), it changes no card, and adds none.
+        let mut twice = merge_into_file(&base, &ours, &again);
+        let mut once = again.clone();
+        for c in [&mut twice, &mut once] {
+            c.nodes.sort_by(|a, b| a.id.cmp(&b.id));
+            c.edges.sort_by(|a, b| a.id.cmp(&b.id));
+        }
+        prop_assert!(twice.same_content(&once));
     }
 
     #[test]

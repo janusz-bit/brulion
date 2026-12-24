@@ -4456,7 +4456,7 @@ pub struct CanvasNode {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub portal: Option<CanvasPortalInfo>,
     /// The node as the file has it, when that says more than the other fields (another program's
-    /// keys). It goes with the node, so that one put back after a save has all of it again.
+    /// keys, a kind of its own). It goes with the node, so that one put back after a save has all of it again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
 }
@@ -4515,6 +4515,28 @@ pub struct CanvasSaveParams {
     /// there is replaced whole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<CanvasDocument>,
+}
+
+/// What a `canvas.save` did to the board's file. Anything but `none` is told by one `vault.changed`
+/// with the reason `pages`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum CanvasFileChange {
+    /// It said all of it already.
+    None,
+    Changed,
+    /// There was none.
+    Created,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasSaveResult {
+    /// The board as its file has it now.
+    pub canvas: CanvasDocument,
+    pub change: CanvasFileChange,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

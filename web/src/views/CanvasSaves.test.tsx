@@ -1,5 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BrulionClient,
   createMockTransport,
@@ -12,13 +12,19 @@ import {
   type ShellEvent,
 } from '@/rpc';
 import { flushActiveEdits } from '@/shell/draftFlush';
-import { clearAllSessionDrafts, unsavedDrafts } from '@/shell/sessionDrafts';
+import { forgetNotebookSessionDrafts, unsavedDrafts } from '@/shell/sessionDrafts';
 import { UnsavedSourceQuestion } from '@/shell/UnsavedSourceQuestion';
 import { leaveWindow, useAppStore } from '@/store/appStore';
+import { isSameBoard } from './canvasHistory';
 import { CanvasView } from './CanvasView';
 
 // A board saves itself: a moment after each change, and at once when it is left. The guide promised
 // it ("Canvas" → "Saving, sync and export"), and a card added before the journal was opened was gone.
+
+// A save comes 450 ms after a change by the real clock: what is waited for may take a slow machine
+// a good deal longer than the usual second.
+configure({ asyncUtilTimeout: 10_000 });
+vi.setConfig({ testTimeout: 60_000 });
 
 const VAULT = '/notatnik';
 const OGROD = 'Plany/Ogród.canvas';
@@ -71,10 +77,13 @@ function notebook() {
     [REMONT, board(REMONT, 'Remont', 'Kafelki')],
   ]);
   const saves: RpcParams<'canvas.save'>[] = [];
+  /** How often each method was called. */
+  const calls = new Map<string, number>();
   const listeners = new Set<(event: ShellEvent) => void>();
   let refusal: RpcCallError | null = null;
   let held: Array<() => void> | null = null;
   let isQuiet = false;
+  let isLate = false;
   const tell = () => {
     if (isQuiet) return;
     const event: ShellEvent = { type: 'vault.changed', vaultPath: VAULT, reason: 'pages' };
@@ -91,24 +100,30 @@ function notebook() {
         updatedAt: 'teraz',
       })),
     }),
-    'canvas.read': ({ canvasId }: RpcParams<'canvas.read'>) =>
-      ({ ...(files.get(pathOf(canvasId)) ?? board(canvasId, canvasId)), id: canvasId }),
+    'canvas.read': ({ canvasId }: RpcParams<'canvas.read'>) => {
+      // The shell reads a file it would not write over as little as it writes over it.
+      if (refusal && pathOf(canvasId) === OGROD) throw refusal;
+      return { ...(files.get(pathOf(canvasId)) ?? board(canvasId, canvasId)), id: canvasId };
+    },
     'canvas.save': async (params: RpcParams<'canvas.save'>) => {
       const sent = structuredClone(params);
       saves.push(sent);
-      if (refusal) throw refusal;
       const id = pathOf(sent.canvas.id);
+      if (refusal && id === OGROD) throw refusal;
       const file = files.get(id);
       const saved = file && sent.base ? merge(sent.base, sent.canvas, file) : sent.canvas;
+      const change = !file ? 'created' : isSameBoard(file, { ...saved, id }) ? 'none' : 'changed';
       files.set(id, { ...saved, id });
       if (held) await new Promise<void>((resolve) => held!.push(resolve));
-      tell();
-      return { ...saved, id: sent.canvas.id };
+      if (change !== 'none' && !isLate) tell();
+      if (change !== 'none' && isLate) setTimeout(tell, 20);
+      return { canvas: { ...saved, id: sent.canvas.id }, change };
     },
   };
   const transport: RpcTransport = {
     kind: base.kind,
     async call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
+      calls.set(method, (calls.get(method) ?? 0) + 1);
       if (method in answers) {
         const answer = answers[method as keyof typeof answers] as (p: unknown) => unknown;
         return (await answer(params)) as RpcResult<M>;
@@ -123,6 +138,13 @@ function notebook() {
   return {
     client: new BrulionClient(transport),
     saves,
+    callsOf: (method: RpcMethodName) => calls.get(method) ?? 0,
+    /** The event of a save comes after its answer, as Tauri may send it. */
+    tellLate: () => {
+      isLate = true;
+    },
+    tell,
+    files,
     texts: (id = OGROD) => files.get(id)!.nodes.map((n) => n.text),
     file: (id = OGROD) => files.get(id)!,
     refuse: (err: RpcCallError | null) => {
@@ -184,8 +206,11 @@ function typeInto(id: string): HTMLTextAreaElement {
 
 beforeEach(async () => {
   files = notebook();
+  // (The store hears what the shell tells from its start on.)
+  await act(() => store().bootstrap(files.client));
+  await waitFor(() => expect(files.callsOf('graph.data')).toBeGreaterThan(0));
+  await act(() => new Promise((r) => setTimeout(r, 0)));
   useAppStore.setState({
-    client: files.client,
     language: 'pl',
     vaultPath: VAULT,
     activeDestination: 'canvas',
@@ -199,12 +224,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   cleanup();
-  clearAllSessionDrafts();
-  useAppStore.setState({
-    activeCanvas: null,
-    toasts: [],
-    lockStatus: { ...store().lockStatus, locked: false },
-  });
+  store().dispose();
 });
 
 describe('a board saves itself', () => {
@@ -297,6 +317,11 @@ describe('a board saves itself', () => {
     expect(screen.getAllByText('Nowa karta')).toHaveLength(2);
   });
 
+  it('is chosen in the list of boards, opened without the ending', async () => {
+    await show(REMONT.replace('.canvas', ''));
+    expect(screen.getByLabelText('Wybierz tablicę Canvas')).toHaveValue(REMONT);
+  });
+
   it('"Save board" makes the file of a new board at once', async () => {
     await show('Pusta.canvas');
     fireEvent.click(screen.getByRole('button', { name: 'Zapisz tablicę' }));
@@ -375,10 +400,70 @@ describe('a board changed by another program', () => {
   });
 });
 
+describe('what the window reads again after a save', () => {
+  const reads = () => [files.callsOf('canvas.read'), files.callsOf('tree.list')];
+  const isSaved = () => waitFor(() => expect(unsavedDrafts()).toEqual([]));
+
+  for (const [when, prepare] of [
+    ['before the answer', () => {}],
+    ['after the answer', () => files.tellLate()],
+  ] as const) {
+    it(`is nothing while the board is on the screen (told ${when}), and the lists once it is left`, async () => {
+      prepare();
+      const before = reads();
+      addCard();
+      await isSaved();
+      addCard();
+      await waitFor(() => expect(files.saves).toHaveLength(2));
+      await aMoment();
+      expect(reads()).toEqual(before);
+      await goTo('journal');
+      await waitFor(() => expect(reads()).toEqual([before[0], before[1]! + 1]));
+      await goTo('canvas');
+      await goTo('journal');
+      await aMoment();
+      expect(reads()).toEqual([before[0], before[1]! + 1]);
+    });
+  }
+
+  it('is all of it when another program wrote beside the save', async () => {
+    files.holdSaves();
+    addCard();
+    await waitFor(() => expect(files.saves).toHaveLength(1));
+    // After the shell wrote the board, before the window hears of it.
+    const file = files.file();
+    await files.write({ ...file, nodes: [...file.nodes, card('telefon', 'Z telefonu')] });
+    expect(screen.queryByText('Z telefonu')).not.toBeInTheDocument();
+    const [, lists] = reads();
+    await files.releaseSaves();
+    expect(await screen.findByText('Z telefonu')).toBeInTheDocument();
+    expect(screen.getByText('Nowa karta')).toBeInTheDocument();
+    await waitFor(() => expect(reads()[1]).toBeGreaterThan(lists!));
+  });
+
+  it('is all of it when another program wrote while a save changed nothing', async () => {
+    files.holdSaves();
+    fireEvent.click(screen.getByRole('button', { name: 'Zapisz tablicę' }));
+    await waitFor(() => expect(files.saves).toHaveLength(1));
+    const file = files.file();
+    await files.write({ ...file, nodes: [...file.nodes, card('telefon', 'Z telefonu')] });
+    await files.releaseSaves();
+    expect(await screen.findByText('Z telefonu')).toBeInTheDocument();
+  });
+
+  it('is the lists at once for a new board', async () => {
+    await show('Pusta.canvas');
+    const [, lists] = reads();
+    addCard();
+    await waitFor(() => expect(reads()[1]).toBeGreaterThan(lists!));
+    expect(store().activeDestination).toBe('canvas');
+  });
+});
+
 describe('a save that is refused', () => {
   const damaged = new RpcCallError('Nothing was written.', 'canvas_unreadable');
   const said =
-    'Nie udało się zapisać tablicy „Ogród” (jej plik jest uszkodzony albo zsynchronizowany tylko w części). Twoje zmiany zostają na tablicy, a zapis będzie ponawiany.';
+    'Tablica „Ogród” nie jest zapisana: jej plik jest uszkodzony albo niepełny. Zmiany zostają, zapis się powtórzy.';
 
   it('is said once, keeps the board, and is made good when the file is whole again', async () => {
     files.refuse(damaged);
@@ -395,6 +480,82 @@ describe('a save that is refused', () => {
     await waitFor(() => expect(files.texts()).toContain('Nowa karta'));
     await waitFor(() => expect(toastTexts()).toEqual([]));
     expect(unsavedDrafts()).toEqual([]);
+  });
+
+  it('is there when another board was open meanwhile, though its file cannot be read', async () => {
+    files.refuse(damaged);
+    addCard();
+    await waitFor(() => expect(toastTexts()).toEqual([said]));
+    await show(REMONT);
+    expect(screen.getByText('Kafelki')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Wybierz tablicę Canvas'), { target: { value: OGROD } });
+    expect(await screen.findByText('Nowa karta')).toBeInTheDocument();
+    expect(screen.queryByText('Kafelki')).not.toBeInTheDocument();
+    expect(toastTexts()).toEqual([said]);
+    // And from the rail.
+    await act(() => store().navigate({ destination: 'journal' }));
+    await act(() => store().navigate({ destination: 'canvas' }));
+    expect(screen.getByText('Nowa karta')).toBeInTheDocument();
+    expect(toastTexts()).toEqual([said]);
+    // It goes on: what is added now is saved with it.
+    addCard();
+    files.refuse(null);
+    await act(async () => files.tell());
+    await waitFor(() => expect(files.texts()).toEqual(['Żółw', 'Sałata', 'Nowa karta', 'Nowa karta']));
+  });
+
+  it('is saved once the file is whole, also when another view is open', async () => {
+    files.refuse(damaged);
+    addCard();
+    await goTo('journal');
+    await waitFor(() => expect(toastTexts()).toEqual([said]));
+    files.refuse(null);
+    await files.write(files.file());
+    // (By the clock it would be 5 s later.)
+    await waitFor(() => expect(files.texts()).toContain('Nowa karta'), { timeout: 3_000 });
+    expect(toastTexts()).toEqual([]);
+  });
+
+  it('is forgotten with its notebook, and a board made there anew saves itself', async () => {
+    files.refuse(damaged);
+    addCard();
+    await waitFor(() => expect(toastTexts()).toEqual([said]));
+    files.refuse(null);
+    // (Changed again before anybody could tidy up.)
+    act(() => {
+      forgetNotebookSessionDrafts(VAULT);
+      addCard();
+    });
+    expect(toastTexts()).toEqual([]);
+    await waitFor(() => expect(files.saves).toHaveLength(2), { timeout: 3_000 });
+    await waitFor(() => expect(unsavedDrafts()).toEqual([]));
+    files.refuse(damaged);
+    addCard();
+    await waitFor(() => expect(toastTexts()).toEqual([said]));
+    await act(async () => forgetNotebookSessionDrafts(VAULT));
+    expect(toastTexts()).toEqual([]);
+  });
+
+  it('is not tried, nor told anew, while another notebook is open', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    try {
+      files.refuse(damaged);
+      addCard();
+      await pass(1_000);
+      expect(toastTexts()).toEqual([said]);
+      await act(async () => useAppStore.setState({ vaultPath: '/drugi', activeCanvas: null }));
+      await pass(200_000);
+      expect(files.saves).toHaveLength(1);
+      expect(toastTexts()).toEqual([said]);
+      files.refuse(null);
+      await act(async () => useAppStore.setState({ vaultPath: VAULT }));
+      await pass(0);
+      expect(files.saves).toHaveLength(2);
+      expect(toastTexts()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('is asked about before the window closes', async () => {
@@ -440,5 +601,45 @@ describe('a save that is refused', () => {
     expect(toastTexts()).toEqual([]);
     await lock(false);
     await waitFor(() => expect(files.texts()).toContain('Nowa karta'));
+  });
+});
+
+describe('the first board of the list, where none is open', () => {
+  /** The view is opened with no board, as from the rail. */
+  const openNone = async () => {
+    await goTo('journal');
+    await act(async () => useAppStore.setState({ activeCanvas: null }));
+    await goTo('canvas');
+  };
+
+  it('says that it cannot be read', async () => {
+    files.refuse(new RpcCallError('Damaged', 'canvas_unreadable'));
+    await openNone();
+    await waitFor(() =>
+      expect(toastTexts()).toEqual([
+        'Nie udało się otworzyć tablicy „Ogród” (jej plik jest uszkodzony albo niepełny).',
+      ]),
+    );
+  });
+
+  it('opens in every notebook, also where it is called the same', async () => {
+    await openNone();
+    expect(await screen.findByText('Żółw')).toBeInTheDocument();
+    files.files.set(OGROD, board(OGROD, 'Ogród', 'Z drugiego notatnika'));
+    await act(async () => useAppStore.setState({ vaultPath: '/drugi', activeCanvas: null }));
+    expect(await screen.findByText('Z drugiego notatnika')).toBeInTheDocument();
+  });
+});
+
+describe('a card in which something is composed', () => {
+  it('gets no other text before the end of it', async () => {
+    const field = typeInto('Ogród-1');
+    fireEvent.compositionStart(field);
+    const [turtle, ...others] = files.file().nodes;
+    await files.write({ ...files.file(), nodes: [{ ...turtle!, text: 'Z telefonu' }, ...others] });
+    await waitFor(() => expect(store().activeCanvas?.nodes[0]?.text).toBe('Z telefonu'));
+    expect(field).toHaveValue('Żółw');
+    fireEvent.compositionEnd(field);
+    await waitFor(() => expect(field).toHaveValue('Z telefonu'));
   });
 });

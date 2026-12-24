@@ -12,7 +12,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use brulion_canvas::{
     Canvas, Edge, FILE_TYPE, GROUP_TYPE, LINK_TYPE, Node, NodePortal, ReadError, TEXT_TYPE,
     canvas_interdimensional_edges, canvas_title, is_canvas_path, merge_into_file, node_portal,
-    read_canvas, read_edge, read_node, write_canvas,
+    node_with_changes, read_canvas, read_edge, read_node, write_canvas,
 };
 use brulion_comments::{Comment, parse_comment, serialize_comment};
 use brulion_dates::{clock_time, format_date_short};
@@ -43,13 +43,14 @@ use crate::planning::PlanningContext;
 use crate::protocol::{
     AgentThread, AgentThreadState, AttachmentFilterKind, AttachmentItem, AttachmentKind,
     AttachmentReference, AttachmentsListParams, AttachmentsListResult, CanvasDocument, CanvasEdge,
-    CanvasInterdimensionalEdge, CanvasListResult, CanvasNode, CanvasPortalInfo,
+    CanvasFileChange, CanvasInterdimensionalEdge, CanvasListResult, CanvasNode, CanvasPortalInfo,
     CanvasPortalPreview, CanvasPortalPreviewEdge, CanvasPortalPreviewNode, CanvasPortalStatus,
-    CanvasSaveParams, CanvasSummaryDto, ConflictEntry, ConflictHunkDto, ConflictHunkKind,
-    ConflictResolutionChoice, ConflictsListResult, ConflictsResolveParams, ConflictsResolveResult,
-    DestinationKind, NavigateTarget, NotificationItem, NotificationKind, NotificationsListResult,
-    ReplaceApplyParams, ReplaceApplyResult, ReplaceFileMatch, ReplacePageRef, ReplacePreviewParams,
-    ReplacePreviewResult, ReplaceSample, ReplaceUndoResult, RpcError, UiLanguage,
+    CanvasSaveParams, CanvasSaveResult, CanvasSummaryDto, ConflictEntry, ConflictHunkDto,
+    ConflictHunkKind, ConflictResolutionChoice, ConflictsListResult, ConflictsResolveParams,
+    ConflictsResolveResult, DestinationKind, NavigateTarget, NotificationItem, NotificationKind,
+    NotificationsListResult, ReplaceApplyParams, ReplaceApplyResult, ReplaceFileMatch,
+    ReplacePageRef, ReplacePreviewParams, ReplacePreviewResult, ReplaceSample, ReplaceUndoResult,
+    RpcError, UiLanguage,
 };
 use crate::unwritten::{on_disk, read_utf8_for_edit};
 use crate::vault_ops::{ViewContext, format_updated_at, sync_vault_events};
@@ -123,7 +124,7 @@ pub fn read_canvas_document(
     };
 
     let parsed = read_canvas(&raw)
-        .map_err(|err| RpcError::new("canvas_unreadable", canvas_problem(&vault_path, err)))?;
+        .map_err(|err| RpcError::new(canvas_refusal(err), canvas_problem(&vault_path, err)))?;
 
     Ok(build_canvas_document(
         vault,
@@ -132,6 +133,14 @@ pub fn read_canvas_document(
         title,
         &parsed,
     ))
+}
+
+/// The error's code for a file that is not read as a board.
+fn canvas_refusal(err: ReadError) -> &'static str {
+    match err {
+        ReadError::TooLarge => "canvas_too_large",
+        ReadError::NotJson | ReadError::NotCanvas => "canvas_unreadable",
+    }
 }
 
 /// Why the file at `path` is not shown as a board.
@@ -397,6 +406,45 @@ fn build_portal_info(
     }
 }
 
+/// A node as the document has it, with nothing of its portal.
+fn node_dto(n: &Node) -> CanvasNode {
+    let some = |text: &String| (!text.is_empty()).then(|| text.clone());
+    CanvasNode {
+        id: n.id.clone(),
+        kind: some(&n.r#type),
+        x: n.x,
+        y: n.y,
+        width: n.width,
+        height: n.height,
+        text: if n.is_file() && n.text.is_empty() {
+            paths::page_title(&n.file).to_string()
+        } else if n.is_group() {
+            n.label.clone()
+        } else if n.is_link() {
+            n.url.clone()
+        } else {
+            n.text.clone()
+        },
+        color: some(&n.color),
+        page_id: some(&n.file).filter(|_| n.is_file()),
+        subpath: some(&n.subpath),
+        url: some(&n.url),
+        label: some(&n.label),
+        background: some(&n.background),
+        background_style: some(&n.background_style),
+        portal: None,
+        source: None,
+    }
+}
+
+/// The node as its file has it, when `dto` does not say all of that.
+fn source_beyond_document(n: &Node, dto: &CanvasNode) -> Option<String> {
+    let is_whole = n.source_beyond_model().is_none()
+        && node_from_dto(dto, None, LeftOut::Empty).is_ok_and(|read| read.same_as(n));
+    let origin = n.origin.as_ref().filter(|_| !is_whole)?;
+    Some(origin.source.clone())
+}
+
 fn build_canvas_document(
     vault: &mut Vault,
     canvas_id: &str,
@@ -418,52 +466,15 @@ fn build_canvas_document(
                 build_portal_info(vault, vault_path, pm)
             });
 
-            let kind = (!n.r#type.is_empty()).then(|| n.r#type.clone());
-            let page_id = if n.is_file() && !n.file.is_empty() {
-                Some(n.file.clone())
-            } else {
-                None
-            };
-            let text = if let Some(p_info) = &portal {
-                p_info
-                    .preview
-                    .as_ref()
-                    .map(|p| p.title.clone())
-                    .unwrap_or_else(|| canvas_title(&p_info.target_path))
-            } else if n.is_text() {
-                n.text.clone()
-            } else if n.is_file() {
-                if !n.text.is_empty() {
-                    n.text.clone()
-                } else {
-                    paths::page_title(&n.file).to_string()
-                }
-            } else if n.is_group() {
-                n.label.clone()
-            } else if n.is_link() {
-                n.url.clone()
-            } else {
-                n.text.clone()
-            };
-            CanvasNode {
-                id: n.id.clone(),
-                kind,
-                x: n.x,
-                y: n.y,
-                width: n.width,
-                height: n.height,
-                text,
-                color: (!n.color.is_empty()).then(|| n.color.clone()),
-                page_id,
-                subpath: (!n.subpath.is_empty()).then(|| n.subpath.clone()),
-                url: (!n.url.is_empty()).then(|| n.url.clone()),
-                label: (!n.label.is_empty()).then(|| n.label.clone()),
-                background: (!n.background.is_empty()).then(|| n.background.clone()),
-                background_style: (!n.background_style.is_empty())
-                    .then(|| n.background_style.clone()),
-                portal,
-                source: n.source_beyond_model().map(str::to_owned),
-            }
+            let title = portal.as_ref().map(|p| match &p.preview {
+                Some(preview) => preview.title.clone(),
+                None => canvas_title(&p.target_path),
+            });
+            let mut node = node_dto(n);
+            node.source = source_beyond_document(n, &node);
+            node.text = title.unwrap_or(node.text);
+            node.portal = portal;
+            node
         })
         .collect();
 
@@ -558,20 +569,24 @@ enum LeftOut {
     Empty,
 }
 
-/// The node of a board, with what `there` (the file's node of this id) and `n.source` keep of the
-/// keys it does not carry.
+/// The node of a board. What the document does not carry is as `there`, the file's node of this id,
+/// has it; a node the file does not have (any more) is as `n.source` says, with what was changed.
 fn node_from_dto(
     n: &CanvasNode,
     there: Option<&Node>,
     left_out: LeftOut,
 ) -> Result<Node, RpcError> {
-    let from_source = match (there, &n.source) {
-        (None, Some(source)) => Some(read_node(source).ok_or_else(|| {
+    if let (None, Some(source)) = (there, &n.source) {
+        let read = read_node(source).ok_or_else(|| {
             RpcError::invalid_params(format!("canvas.nodes: {} has a damaged source", n.id))
-        })?),
-        _ => None,
-    };
-    let known = there.or(from_source.as_ref());
+        })?;
+        let was = node_from_dto(&node_dto(&read), Some(&read), LeftOut::Empty)?;
+        let now = node_from_dto(n, Some(&read), LeftOut::Empty)?;
+        return Ok(Node {
+            id: n.id.clone(),
+            ..node_with_changes(&read, &was, &now)
+        });
+    }
     let prev = there.filter(|_| left_out == LeftOut::AsInFile);
     let kept = |own: &Option<String>, field: fn(&Node) -> &String| {
         own.clone()
@@ -597,7 +612,7 @@ fn node_from_dto(
         width: n.width,
         height: n.height,
         color: n.color.clone().unwrap_or_default(),
-        origin: known.and_then(|k| k.origin.clone()),
+        origin: there.and_then(|k| k.origin.clone()),
         ..Node::default()
     };
     match kind.as_str() {
@@ -613,7 +628,7 @@ fn node_from_dto(
         }
         _ => {
             // (A portal's text in the document is the title of the canvas it shows.)
-            node.text = match known.filter(|k| node_portal(k).is_some()) {
+            node.text = match there.filter(|k| node_portal(k).is_some()) {
                 Some(portal) => portal.text.clone(),
                 None => n.text.clone(),
             };
@@ -701,7 +716,7 @@ fn canvas_to_replace(
     let board = read_canvas(&text).map_err(|err| {
         let problem = canvas_problem(path, err);
         RpcError::new(
-            "canvas_unreadable",
+            canvas_refusal(err),
             format!("Nothing was written. {problem}"),
         )
     })?;
@@ -709,7 +724,7 @@ fn canvas_to_replace(
 }
 
 /// Saves the board `params.canvas` into its `.canvas` file and answers the board as the file has it
-/// now, and whether the file was written (not when it says all of it already).
+/// now, and what became of the file (nothing when it says all of it already).
 ///
 /// With `params.base`, the board it was made from, only what differs between the two goes into the
 /// file: what another device or program changed meanwhile stays, merged card by card
@@ -719,7 +734,7 @@ pub fn save_canvas_document(
     vault: &mut Vault,
     index: &mut VaultIndex,
     params: &CanvasSaveParams,
-) -> Result<(CanvasDocument, bool), RpcError> {
+) -> Result<CanvasSaveResult, RpcError> {
     let trimmed_id = params.canvas.id.trim();
     if trimmed_id.is_empty() {
         return Err(RpcError::invalid_params("canvas.id cannot be empty"));
@@ -727,7 +742,7 @@ pub fn save_canvas_document(
     let vault_path = resolve_canvas_path(trimmed_id, vault)?;
 
     let mut tries = 0;
-    let (saved, is_written) = loop {
+    let (saved, change) = loop {
         let (text, there) = canvas_to_replace(vault, &vault_path)?;
         let board = match (&there, &params.base) {
             (Some(there), Some(base)) => merge_into_file(
@@ -748,13 +763,14 @@ pub fn save_canvas_document(
             )
         })?;
         if text.as_ref() == Some(&serialized) {
-            break (saved, false);
+            break (saved, CanvasFileChange::None);
         }
         tries += 1;
         let expected = text.as_deref().unwrap_or_default();
         match vault.write_text_if_unchanged(&vault_path, &serialized, expected, ChangeSource::User)
         {
-            WriteOutcome::Written => break (saved, true),
+            WriteOutcome::Written if text.is_none() => break (saved, CanvasFileChange::Created),
+            WriteOutcome::Written => break (saved, CanvasFileChange::Changed),
             WriteOutcome::Changed if tries < CANVAS_WRITE_TRIES => {}
             outcome => return Err(not_written(vault, &vault_path, outcome)),
         }
@@ -768,8 +784,10 @@ pub fn save_canvas_document(
     let title = load_canvas_title(vault, &vault_path);
 
     sync_vault_events(vault, index);
-    let doc = build_canvas_document(vault, trimmed_id, &vault_path, title, &saved);
-    Ok((doc, is_written))
+    Ok(CanvasSaveResult {
+        canvas: build_canvas_document(vault, trimmed_id, &vault_path, title, &saved),
+        change,
+    })
 }
 
 fn resolve_canvas_path(canvas_id: &str, vault: &mut Vault) -> Result<String, RpcError> {

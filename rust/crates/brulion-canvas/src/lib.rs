@@ -8,7 +8,7 @@
 //! | [`json`] (`json_p.h`) | the span-keeping JSON reader [`json::parse_json`], [`json::json_string`], [`json::json_number`] (JSON.stringify's) |
 //! | [`geometry`] (`geometry.h`) | [`node_rect`], [`bounds`], [`Side`], [`anchor`], [`outward`], [`nearest_side`], [`EdgeShape`], [`edge_shape`], [`loose_shape`], [`bezier_point`], [`polyline`], [`distance_to`], [`svg_path`], [`node_at`], [`edge_at`], [`nodes_in`], [`group_contents`], [`with_group_contents`], [`color_hex`], [`preset_index`], [`normalize_color`] |
 //! | [`edit`] (`edit.h`) | pure edits: [`new_id`], [`make_node`] …, [`default_size`], [`add_node`], [`connect_nodes`], [`remove_items`], [`move_nodes`], [`set_node_rect`], [`set_node_text`], [`set_node_file`], [`set_node_url`], [`set_group_label`], [`set_group_background`], [`set_color`], [`set_edge_label`], [`set_edge_ends`], [`set_edge_sides`], [`reverse_edges`], [`duplicate`], [`paste`], [`group`], [`ungroup`], [`align`], [`distribute`], [`reorder`] |
-//! | [`merge`](mod@merge) (`merge.h`) | [`merge()`], [`merge_into_file`], [`merge_counts`] → [`MergeCounts`], [`merge_canvas_files`] |
+//! | [`merge`](mod@merge) (`merge.h`) | [`merge()`], [`merge_into_file`], [`node_with_changes`], [`merge_counts`] → [`MergeCounts`], [`merge_canvas_files`] |
 //! | [`indextext`] (`indextext.h`) | [`IndexText`], [`IndexSegment`], [`index_text`], [`index_text_of_file`], [`file_link`], [`index_note`], [`node_at_line`], [`rewrite_canvas`] |
 //! | [`svg`] (`svg.h`) | [`to_svg`], [`svg_size`], [`SvgOptions`], [`outline_path`], [`plain_lines`] |
 //!
@@ -84,7 +84,9 @@ pub use indextext::{
     IndexSegment, IndexText, file_link, index_note, index_text, index_text_of_file, node_at_line,
     rewrite_canvas,
 };
-pub use merge::{MergeCounts, merge, merge_canvas_files, merge_counts, merge_into_file};
+pub use merge::{
+    MergeCounts, merge, merge_canvas_files, merge_counts, merge_into_file, node_with_changes,
+};
 pub use portal::{
     InterdimensionalEdge, NodePortal, canvas_interdimensional_edges, node_portal,
     parse_portal_node_ref,

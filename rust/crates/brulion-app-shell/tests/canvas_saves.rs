@@ -7,8 +7,8 @@
 use std::sync::Arc;
 
 use brulion_app_shell::{
-    AppShell, CanvasDocument, CanvasEdge, CanvasNode, ExternalChange, ExternalChangeKind,
-    PlatformKind, RpcError, ShellConfig, ShellEvent, UiLanguage,
+    AppShell, CanvasDocument, CanvasEdge, CanvasNode, CanvasSaveResult, ExternalChange,
+    ExternalChangeKind, PlatformKind, RpcError, ShellConfig, ShellEvent, UiLanguage,
 };
 use brulion_host::testing::FixedClock;
 use brulion_vault::{MemFs, VaultFs};
@@ -84,7 +84,8 @@ impl Board {
     ) -> Result<CanvasDocument, RpcError> {
         let params = json!({ "canvas": canvas, "base": base });
         let answer = self.shell.handle_rpc("canvas.save", params)?;
-        Ok(serde_json::from_value(answer).unwrap())
+        let saved: CanvasSaveResult = serde_json::from_value(answer).unwrap();
+        Ok(saved.canvas)
     }
 
     fn save(&mut self, canvas: &CanvasDocument, base: &CanvasDocument) -> CanvasDocument {
@@ -395,4 +396,78 @@ fn a_source_that_is_no_card_is_refused() {
         "invalid_params"
     );
     assert_eq!(board.file(), OBSIDIAN);
+}
+
+#[test]
+fn a_file_over_the_limit_says_so() {
+    let mut board = Board::with(OBSIDIAN);
+    let base = board.read();
+    let cards: Vec<String> = (0..10_001)
+        .map(|i| format!("{{\"id\":\"k{i}\",\"type\":\"text\",\"text\":\"Ł\"}}"))
+        .collect();
+    let huge = format!("{{\"nodes\":[{}],\"edges\":[]}}", cards.join(","));
+    board.is_now(&huge);
+    let read = board
+        .shell
+        .handle_rpc("canvas.read", json!({ "canvasId": PLAN }));
+    assert_eq!(read.unwrap_err().code, "canvas_too_large");
+    let mut mine = base.clone();
+    mine.nodes.push(card("nowa", "Nowa"));
+    let saved = board.try_save(&mine, &base);
+    assert_eq!(saved.unwrap_err().code, "canvas_too_large");
+    assert_eq!(board.file(), huge);
+}
+
+/// Whatever a node has, also under a type of its own or beside what its type shows.
+#[test]
+fn any_card_comes_back_whole_when_its_deletion_is_undone() {
+    let odd = [
+        r#"{"id":"a","type":"portal","file":"Plany/Sub.canvas","portalId":"pid-1","x":0,"y":0,"width":400,"height":300}"#,
+        r#"{"id":"a","type":"portal","file":"Plany/Sub.canvas","text":"Żółw","x":0,"y":0,"width":400,"height":300}"#,
+        r#"{"id":"a","type":"file","file":"Żółw.md","text":"obok","label":"etykieta","x":0,"y":0,"width":400,"height":300}"#,
+        r#"{"id":"a","type":"link","url":"https://example.org","label":"Strona","background":"tło.png","x":0,"y":0,"width":400,"height":300}"#,
+        r#"{"id":"a","type":"group","label":"Wiosna","text":"notka","file":"Maj.md","x":0,"y":0,"width":400,"height":300}"#,
+        r#"{"id":"a","type":"text","text":"Łąka","url":"https://example.org","file":"Maj.md","x":0,"y":0,"width":400,"height":300}"#,
+        r#"{"id":"a","type":"osadzenie","file":"film.mp4","url":"u","label":"l","x":0,"y":0,"width":400,"height":300}"#,
+        r#"{"id":"a","file":"bez-typu.md","x":0,"y":0,"width":400,"height":300}"#,
+    ];
+    for node in odd {
+        let text = format!("{{\n\t\"nodes\":[\n\t\t{node}\n\t],\n\t\"edges\":[]\n}}");
+        let mut board = Board::with(&text);
+        let whole = board.read();
+        let deleted = board.save(&without(&whole, "a"), &whole);
+        assert!(!board.file().contains("\"a\""), "{node}");
+        board.save(&whole, &deleted);
+        assert_eq!(board.file(), text);
+        // Moved before its deletion, it comes back where it was then. (A changed node gets a type.)
+        let mut moved = whole.clone();
+        moved.nodes[0].x = 24.0;
+        board.save(&deleted, &whole);
+        board.save(&moved, &deleted);
+        let file = board.file().replace(",\"type\":\"\"", "");
+        assert_eq!(file, text.replace("\"x\":0", "\"x\":24"));
+        // And whole into a file that is gone.
+        board.is_now("");
+        board.save(&whole, &whole);
+        assert!(board.file().contains(node), "{}", board.file());
+    }
+}
+
+#[test]
+fn a_save_says_what_became_of_the_file() {
+    let mut board = Board::with(OBSIDIAN);
+    let base = board.read();
+    let mut change = |canvas: &CanvasDocument, base: Option<&CanvasDocument>| {
+        let params = json!({ "canvas": canvas, "base": base });
+        board.shell.handle_rpc("canvas.save", params).unwrap()["change"].clone()
+    };
+    let mut mine = base.clone();
+    node(&mut mine, "zolw").y = 3.0;
+    assert_eq!(change(&base, Some(&base)), "none");
+    assert_eq!(change(&mine, Some(&base)), "changed");
+    let new = CanvasDocument {
+        id: "Nowa.canvas".to_string(),
+        ..mine
+    };
+    assert_eq!(change(&new, None), "created");
 }
