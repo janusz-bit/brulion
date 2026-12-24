@@ -89,13 +89,27 @@ export class BrulionApp {
     }
   }
 
+  /**
+   * Ends the app's process. Android starts another one when it was just binding the service of a
+   * job of the app (`BackgroundCheckJob`, scheduled anew at each start, because a force-stop
+   * cancels it), and that one stays: it is stopped as well.
+   */
   async forceStop() {
     await this.disconnect();
-    await this.adb.shell(`am force-stop ${PACKAGE}`);
-    await waitUntil(async () => (await this.adb.pidOf()) === null, {
-      timeoutMs: 15_000,
-      message: 'the app process to end after am force-stop',
-    });
+    const stop = () => this.adb.shell(`am force-stop ${PACKAGE}`);
+    let stopped = await this.adb.pidOf();
+    await stop();
+    await waitUntil(
+      async () => {
+        const pid = await this.adb.pidOf();
+        if (pid !== null && pid !== stopped) {
+          stopped = pid;
+          await stop();
+        }
+        return pid === null;
+      },
+      { timeoutMs: 15_000, message: 'the app process to end after am force-stop' },
+    );
   }
 
   /**
