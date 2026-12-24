@@ -82,12 +82,16 @@ async function openTasks(app, text, ready) {
 
 /**
  * The app started anew in a notebook without the notes of the tests before: the list is sorted by
- * date and then by text, so their tasks (hundreds) would stand above those of `note`.
+ * date and then by text, so their tasks (hundreds) would stand above those of `note`. So would the
+ * task of the first journal in English ("Write your first note…"), which the app puts into the
+ * language that is chosen.
  */
 async function restartWithOnly(note, args) {
   const vault = await (await session.app()).vault();
-  for (const name of fs.readdirSync(vault)) {
-    if (name.endsWith('.md') && name !== `${note}.md`) fs.rmSync(path.join(vault, name));
+  for (const folder of [vault, path.join(vault, 'journals')]) {
+    for (const name of fs.existsSync(folder) ? fs.readdirSync(folder) : []) {
+      if (name.endsWith('.md') && name !== `${note}.md`) fs.rmSync(path.join(folder, name));
+    }
   }
   return session.restart(args);
 }
@@ -328,7 +332,7 @@ test('the dependency dialog keeps "Done" in the window with ten blockers: 844×3
   await checkFooter(app, '844×390', 'phone');
 });
 
-test('the filter chips are all in the window and the count does not wrap onto a line of its own: pl, de, en at 1200×800', async () => {
+test('the filter chips are all in the window and the count does not wrap onto a line of its own: de, en, pl at 1200×800', async () => {
   const app = await session.restart(['--size', '1200x800']);
   // Three-digit counts make every chip wider ("Wszystkie 712"), as in a notebook of hundreds of tasks.
   const many = [
@@ -344,7 +348,8 @@ test('the filter chips are all in the window and the count does not wrap onto a 
     'the long note is indexed (the chip "Wszystkie" counts over 700)',
     60_000,
   );
-  for (const language of ['pl', 'de', 'en']) {
+  // (Polish last: the tests after this one read the texts `finishSetup` chose.)
+  for (const language of ['de', 'en', 'pl']) {
     await app.control.call('set', { key: 'language', value: language });
     await sleep(250);
     await app.idle();
