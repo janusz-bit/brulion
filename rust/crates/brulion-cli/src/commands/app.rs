@@ -641,7 +641,7 @@ fn open_by_message(call: &mut Call<'_>, target: &str) -> CommandResult {
     if let Err(err) = call.ctx.resolve_vault() {
         return CommandResult::failure(err);
     }
-    let Some(reference) = call.page(target, false) else {
+    let Some(reference) = call.page_to_open(target, false) else {
         return call.failed();
     };
     let place = call.has("line") || call.has("blockId") || call.has("heading");

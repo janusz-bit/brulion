@@ -843,6 +843,22 @@ impl AppBackend {
         Ok((res, self.drain_events()))
     }
 
+    /// [`AppShell::change_encrypted_note`], recording our own-write echo; the [`ShellEvent`]s that
+    /// wait are for the windows, also when the note is locked.
+    pub fn change_encrypted_note(
+        &mut self,
+        vault_root: &str,
+        path: &str,
+        change: impl FnMut(&str) -> Result<String, RpcError>,
+    ) -> (Result<(), RpcError>, Vec<ShellEvent>) {
+        let done = self.shell.change_encrypted_note(vault_root, path, change);
+        if done.is_ok() {
+            self.record_own_write_with_ancestors(path);
+            self.record_own_write(".brulion", true);
+        }
+        (done, self.drain_events())
+    }
+
     /// Resolves an `open` reference (`ref`, optional `line`, `block_id`, `heading`) against the
     /// active vault.
     pub fn resolve_open_ref(

@@ -1,0 +1,443 @@
+//! What the app adds to a day whose journal page is encrypted (`journals/2026-12-24.mdenc`): into
+//! that page while it is unlocked, encrypted as the editor saves it, and nowhere while it is
+//! locked — the answer names the lock. No plain page appears beside it, and no file of the disk
+//! holds a word of what was added.
+
+use std::sync::Arc;
+
+use brulion_app_shell::{AppShell, PlatformKind, RpcError, ShellConfig, ShellEvent, UiLanguage};
+use brulion_crypto::SecureBytes;
+use brulion_encryption::meld;
+use brulion_host::testing::FixedClock;
+use brulion_vault::MemFs;
+use serde_json::{Value, json};
+
+const TODAY: &str = "journals/2026-12-24.mdenc";
+const PLAIN: &str = "journals/2026-12-24.md";
+const PASSWORD: &str = "Źdźbło trawy";
+const DAY: &str = "- Wigilia u babci\r\n- Zażółć gęślą jaźń\r\n";
+const PLAN: &str = "tags:: plan-treningowy\n\n- [[Przysiad]] 60 kg 3×5\n";
+
+struct App {
+    shell: AppShell,
+    clock: Arc<FixedClock>,
+    fs: MemFs,
+}
+
+/// Thursday 2026-12-24, 17:30, in a notebook whose page of today is `DAY`, encrypted and locked.
+fn app(files: &[(&str, &str)]) -> App {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault");
+    let cipher =
+        meld::write_note_file(DAY, &SecureBytes::from_utf8(PASSWORD), "trawa", None, 1_000);
+    fs.write_file(&format!("/vault/{TODAY}"), cipher.as_bytes(), None);
+    fs.write_file("/vault/Plan.md", PLAN.as_bytes(), None);
+    for (path, text) in files {
+        fs.write_file(&format!("/vault/{path}"), text.as_bytes(), None);
+    }
+    let start = jiff::civil::date(2026, 12, 24).at(17, 30, 0, 0);
+    let clock = Arc::new(FixedClock::new(start, 1_798_133_400_000));
+    let shell = AppShell::new(
+        Arc::new(fs.clone()),
+        Arc::<FixedClock>::clone(&clock),
+        ShellConfig {
+            platform: PlatformKind::Linux,
+            language: UiLanguage::Pl,
+            vault_path: Some("/vault".to_string()),
+            ..ShellConfig::default()
+        },
+    );
+    App { shell, clock, fs }
+}
+
+impl App {
+    fn rpc(&mut self, method: &str, params: Value) -> Value {
+        self.shell
+            .handle_rpc(method, params)
+            .unwrap_or_else(|e| panic!("{method}: {e:?}"))
+    }
+
+    fn unlock(&mut self) {
+        let done = self.rpc(
+            "encryption.unlockNote",
+            json!({ "pageId": TODAY, "password": PASSWORD }),
+        );
+        assert_eq!(done["ok"], true, "{done}");
+        self.shell.drain_events();
+    }
+
+    fn encrypted(&self) -> Vec<u8> {
+        self.fs
+            .file(&format!("/vault/{TODAY}"))
+            .expect("the encrypted page")
+    }
+
+    /// The day's page, decrypted from what the disk holds.
+    fn day(&self) -> String {
+        let raw = String::from_utf8(self.encrypted()).expect("UTF-8");
+        meld::decrypt_note(&raw, &SecureBytes::from_utf8(PASSWORD))
+            .expect("the day opens with its password")
+            .as_str()
+            .to_owned()
+    }
+
+    fn assert_no_plain_page(&self, what: &str) {
+        let plain = self.fs.file(&format!("/vault/{PLAIN}"));
+        assert_eq!(plain, None, "{what}: {PLAIN} was made");
+        let days = self.fs.files_below("/vault/journals");
+        let of_today = days.iter().filter(|name| name.contains("24")).count();
+        assert_eq!(of_today, 1, "{what}: {days:?}");
+    }
+
+    /// No file on the disk holds one of `words`.
+    fn assert_nowhere(&self, words: &[&str], what: &str) {
+        for path in self.fs.files_below("/") {
+            let bytes = self.fs.file(&format!("/{path}")).expect("a file");
+            for word in words {
+                assert!(
+                    !bytes.windows(word.len()).any(|w| w == word.as_bytes()),
+                    "{what}: “{word}” is in {path}"
+                );
+            }
+        }
+    }
+}
+
+/// A writer of a day: the request, what the day ends with after it, and the words of it to look
+/// for on the disk.
+struct Writer {
+    method: &'static str,
+    params: Value,
+    added: &'static str,
+    words: &'static [&'static str],
+}
+
+/// Every request that adds to a day by itself.
+fn writers() -> Vec<Writer> {
+    vec![
+        Writer {
+            method: "journal.capture",
+            params: json!({ "text": "Prezent dla Łucji jutro o 18" }),
+            added: "- [ ] Prezent dla Łucji ⏰ 2026-12-25 18:00\r\n",
+            words: &["Łucji", "Prezent"],
+        },
+        Writer {
+            method: "tasks.add",
+            params: json!({ "text": "Kupić żłobek", "due": "2026-12-25", "journalDate": "2026-12-24" }),
+            added: "- [ ] Kupić żłobek 📅 2026-12-25\r\n",
+            words: &["żłobek"],
+        },
+        Writer {
+            method: "gym.logSet",
+            params: json!({ "exercise": "Podciąganie", "weight": 12.5, "reps": 5 }),
+            added: "- Trening #trening\r\n  - [x] [[Podciąganie]] 12,5 kg × 5\r\n",
+            words: &["Podciąganie", "12,5 kg"],
+        },
+        Writer {
+            method: "gym.startPlan",
+            params: json!({ "planPageId": "Plan.md" }),
+            added: "- Plan #trening\r\n  plan:: [[Plan]]\r\n  - [ ] [[Przysiad]] 60 kg 3×5\r\n",
+            words: &["plan:: [[Plan]]"],
+        },
+        Writer {
+            method: "gym.logWeight",
+            params: json!({ "weight": 81.5, "note": "po świętach" }),
+            added: "- 81,5 kg po świętach #waga\r\n",
+            words: &["81,5 kg", "świętach"],
+        },
+        Writer {
+            method: "page.append",
+            params: json!({ "pageId": TODAY, "text": "- z menu Udostępnij: śledź", "separator": "line" }),
+            added: "- z menu Udostępnij: śledź\r\n",
+            words: &["śledź"],
+        },
+        Writer {
+            method: "editor.command",
+            params: json!({ "pageId": TODAY, "command": { "type": "appendBlock", "text": "z zasobnika: piernik" } }),
+            added: "- z zasobnika: piernik\r\n",
+            words: &["piernik"],
+        },
+    ]
+}
+
+#[test]
+fn an_unlocked_day_takes_what_is_added_and_stays_encrypted() {
+    for w in writers() {
+        let mut app = app(&[]);
+        app.unlock();
+        let before = app.encrypted();
+
+        app.rpc(w.method, w.params);
+
+        assert_eq!(app.day(), format!("{DAY}{}", w.added), "{}", w.method);
+        assert_ne!(app.encrypted(), before, "{}", w.method);
+        app.assert_no_plain_page(w.method);
+        app.assert_nowhere(w.words, w.method);
+        app.assert_nowhere(&["Wigilia", "Zażółć"], w.method);
+        let told = app.shell.drain_events();
+        assert!(
+            told.iter()
+                .any(|e| matches!(e, ShellEvent::VaultChanged { .. })),
+            "{}: the windows hear of it: {told:?}",
+            w.method
+        );
+        // The open page shows it.
+        let page = app.rpc("page.read", json!({ "pageId": TODAY }));
+        assert_eq!(page["content"], app.day(), "{}", w.method);
+    }
+}
+
+#[test]
+fn a_locked_day_takes_nothing_and_the_answer_names_the_lock() {
+    for w in writers() {
+        let mut app = app(&[]);
+        let _ = app.shell.drain_events();
+        let before = app.encrypted();
+
+        let refused: RpcError = app
+            .shell
+            .handle_rpc(w.method, w.params)
+            .expect_err(w.method);
+
+        assert_eq!(refused.code, "note_locked", "{}: {refused:?}", w.method);
+        assert_eq!(
+            refused.message,
+            "Strona „2026-12-24” jest zaszyfrowana i zablokowana. Odblokuj ją, a potem spróbuj \
+             ponownie.",
+            "{}",
+            w.method
+        );
+        assert_eq!(app.encrypted(), before, "{}", w.method);
+        app.assert_no_plain_page(w.method);
+        app.assert_nowhere(w.words, w.method);
+        assert!(
+            !app.shell
+                .drain_events()
+                .iter()
+                .any(|e| matches!(e, ShellEvent::VaultChanged { .. })),
+            "{}: nothing changed",
+            w.method
+        );
+    }
+}
+
+/// Locked by hand again, and by its time: the host asks for a capture without a request, which
+/// would have found the time over.
+#[test]
+fn a_day_that_got_locked_takes_nothing_more() {
+    let mut by_hand = app(&[]);
+    by_hand.unlock();
+    by_hand.rpc("encryption.lockNote", json!({ "pageId": TODAY }));
+    let refused = by_hand
+        .shell
+        .quick_capture("Prezent dla Łucji")
+        .unwrap_err();
+    assert_eq!(refused.code, "note_locked");
+    assert_eq!(by_hand.day(), DAY);
+
+    let mut by_time = app(&[]);
+    by_time.rpc(
+        "settings.set",
+        json!({ "patch": { "encryptionKeyTimeoutMinutes": 1 } }),
+    );
+    by_time.unlock();
+    by_time.clock.advance(60_000);
+    let refused = by_time
+        .shell
+        .quick_capture("Prezent dla Łucji")
+        .unwrap_err();
+    assert_eq!(refused.code, "note_locked");
+    assert_eq!(by_time.day(), DAY);
+    by_time.assert_no_plain_page("time over");
+}
+
+#[test]
+fn what_the_widgets_took_down_waits_until_the_day_is_unlocked() {
+    let mut app = app(&[]);
+    let inbox = json!({
+        "vault": "/vault",
+        "actionsJson": r#"[
+            {"id":"a1","kind":"task","text":"Zadzwonić do Zośki","date":"2026-12-24"},
+            {"id":"a2","kind":"note","text":"Żółta notatka"}
+        ]"#,
+    });
+
+    let locked = app.rpc("widgets.applyInbox", inbox.clone());
+    // The device removes only what is named in `appliedIds` from its queue.
+    assert_eq!(locked["appliedIds"], json!([]));
+    assert_eq!(locked["failedIds"], json!(["a1", "a2"]));
+    assert_eq!(locked["modifiedPaths"], json!([]));
+    let message = locked["message"].as_str().expect("a message");
+    assert!(message.contains("zaszyfrowana i zablokowana"), "{message}");
+    assert_eq!(app.day(), DAY);
+    app.assert_no_plain_page("locked");
+    app.assert_nowhere(&["Zośki", "Żółta"], "locked");
+
+    app.unlock();
+    let saved = app.rpc("widgets.applyInbox", inbox);
+    assert_eq!(saved["appliedIds"], json!(["a1", "a2"]));
+    assert_eq!(saved["failedIds"], json!([]));
+    assert_eq!(saved["modifiedPaths"], json!([TODAY]));
+    assert_eq!(
+        app.day(),
+        format!("{DAY}- [ ] Zadzwonić do Zośki 📅 2026-12-24\r\n- Żółta notatka\r\n")
+    );
+    app.assert_no_plain_page("unlocked");
+    app.assert_nowhere(&["Zośki", "Żółta"], "unlocked");
+}
+
+/// The widgets write into the day's file themselves when the app is not running: they are told the
+/// encrypted file, which is no Markdown one, so they leave the entry to the app
+/// (`JournalAppend.appendToFile`).
+#[test]
+fn the_widgets_are_told_that_the_day_is_no_plain_page() {
+    let mut app = app(&[("templates/journal.md", "# {{date}}\n")]);
+    let res = app.rpc("widgets.snapshot", json!({}));
+    let snapshot: Value =
+        serde_json::from_str(res["snapshotJson"].as_str().expect("JSON")).expect("JSON");
+    let days = &snapshot["capture"]["days"];
+    assert_eq!(days[0]["path"], TODAY);
+    assert_eq!(days[0]["exists"], true);
+    assert_eq!(days[1]["path"], "journals/2026-12-25.md");
+    assert_eq!(days[1]["exists"], false);
+}
+
+#[test]
+fn the_added_task_is_answered_though_the_list_never_has_it() {
+    let mut app = app(&[("Dom.md", "- [ ] Jawne zadanie\n")]);
+    app.unlock();
+    let added = app.rpc("tasks.add", json!({ "text": "Kupić żłobek" }));
+    assert_eq!(added["task"]["text"], "Kupić żłobek", "{added}");
+    assert_eq!(added["task"]["pageId"], TODAY);
+    assert_eq!(added["task"]["id"], format!("{TODAY}#L2"));
+    let list = app.rpc("tasks.list", json!({ "filter": "all" }));
+    let text = list.to_string();
+    assert!(text.contains("Jawne zadanie"), "{text}");
+    assert!(!text.contains("żłobek"), "{text}");
+}
+
+/// A page chosen for the task (`pageId`) can be an encrypted one, too: its file is no plain text a
+/// line could go behind.
+#[test]
+fn a_task_for_an_encrypted_page_goes_into_its_text() {
+    let mut app = app(&[]);
+    let params = json!({ "text": "Kupić żłobek", "pageId": TODAY });
+    let refused = app
+        .shell
+        .handle_rpc("tasks.add", params.clone())
+        .expect_err("locked");
+    assert_eq!(refused.code, "note_locked");
+    app.unlock();
+    app.rpc("tasks.add", params);
+    assert_eq!(app.day(), format!("{DAY}- [ ] Kupić żłobek\r\n"));
+}
+
+/// Today stands in the journal as its encrypted page: its text only there, and what is typed for
+/// today goes to it.
+#[test]
+fn the_journal_leads_to_the_encrypted_page() {
+    let mut app = app(&[("journals/2026-12-23.md", "- wczoraj\n")]);
+    for open in [false, true] {
+        if open {
+            app.unlock();
+        }
+        let journal = app.rpc("journal.list", json!({}));
+        let today = &journal["days"][0];
+        assert_eq!(today["isToday"], true, "{journal}");
+        assert_eq!(today["pageId"], TODAY);
+        assert_eq!(today["encrypted"], true);
+        assert_eq!(today["blocks"], json!([]));
+        assert_eq!(journal["days"][1]["pageId"], "journals/2026-12-23.md");
+        assert_eq!(journal["days"][1].get("encrypted"), None);
+        assert!(!journal.to_string().contains("Wigilia"));
+    }
+
+    let day = app.rpc("journal.dayPage", json!({ "date": "2026-12-24" }));
+    assert_eq!(day["pageId"], TODAY);
+    assert_eq!(day["exists"], true);
+    let link = app.rpc("page.followLink", json!({ "target": "2026-12-24" }));
+    assert_eq!(link["pageId"], TODAY);
+    let opened = app
+        .shell
+        .resolve_open_ref("2026-12-24", None, None, None)
+        .expect("the day");
+    assert_eq!(opened.path, TODAY);
+    app.assert_no_plain_page("looking at a day makes no file");
+}
+
+/// A day that was open before it had a file, and whose encrypted page came from another device
+/// meanwhile: what is typed into it is refused, not written beside that page.
+#[test]
+fn a_day_opened_before_its_encrypted_page_came_gets_no_plain_one() {
+    for method in ["editor.command", "page.write", "page.append"] {
+        let mut app = app(&[]);
+        let cipher = app.encrypted();
+        let tomorrow = "journals/2026-12-25.md";
+        let page = app.rpc("page.read", json!({ "pageId": tomorrow }));
+        assert_eq!(page["unwritten"], true);
+        app.fs
+            .write_file("/vault/journals/2026-12-25.mdenc", &cipher, None);
+
+        let params = match method {
+            "editor.command" => json!({
+                "pageId": tomorrow,
+                "command": { "type": "appendBlock", "text": "tajne" },
+            }),
+            "page.write" => json!({ "pageId": tomorrow, "content": "- tajne\n" }),
+            _ => json!({ "pageId": tomorrow, "text": "- tajne" }),
+        };
+        let refused = app.shell.handle_rpc(method, params).expect_err(method);
+
+        assert_eq!(refused.code, "note_encrypted", "{method}: {refused:?}");
+        assert!(
+            refused.message.contains("journals/2026-12-25.mdenc"),
+            "{refused:?}"
+        );
+        assert_eq!(app.fs.file(&format!("/vault/{tomorrow}")), None);
+        app.assert_nowhere(&["tajne"], method);
+    }
+}
+
+/// Somebody who met the bug has both files. The plain one is the day the journal, the calendar and
+/// the links show, so what is added goes there; the encrypted one stays as it is.
+#[test]
+fn a_day_with_both_files_takes_it_into_the_plain_one_the_app_shows() {
+    let mut app = app(&[(PLAIN, "- jawne\n")]);
+    let before = app.encrypted();
+    app.unlock();
+    let journal = app.rpc("journal.list", json!({}));
+    assert_eq!(journal["days"][0]["pageId"], PLAIN);
+    assert_eq!(journal["days"][0]["blocks"][0]["text"], "jawne");
+    let day = app.rpc("journal.dayPage", json!({ "date": "2026-12-24" }));
+    assert_eq!(day["pageId"], PLAIN);
+
+    let captured = app.rpc("journal.capture", json!({ "text": "Prezent" }));
+
+    assert_eq!(captured["path"], PLAIN);
+    let plain = app.fs.file(&format!("/vault/{PLAIN}")).expect("plain");
+    assert_eq!(String::from_utf8_lossy(&plain), "- jawne\n- Prezent\n");
+    assert_eq!(app.encrypted(), before);
+}
+
+/// The host's own writers (a `brulion://` address) have no key: they ask the shell, for the
+/// notebook they work in.
+#[test]
+fn the_host_changes_an_encrypted_note_of_the_open_notebook_only() {
+    let mut app = app(&[]);
+    let add = |app: &mut App, root: &str, path: &str| {
+        app.shell
+            .change_encrypted_note(root, path, |text| Ok(format!("{text}- z linku\r\n")))
+            .map_err(|e| e.code)
+    };
+    assert_eq!(add(&mut app, "/vault", TODAY), Err("note_locked".into()));
+    app.unlock();
+    assert_eq!(add(&mut app, "/inny", TODAY), Err("other_vault".into()));
+    assert_eq!(
+        add(&mut app, "/vault", "Plan.md"),
+        Err("invalid_params".into())
+    );
+    assert_eq!(app.day(), DAY);
+    assert_eq!(add(&mut app, "/vault", TODAY), Ok(()));
+    assert_eq!(app.day(), format!("{DAY}- z linku\r\n"));
+    app.assert_nowhere(&["z linku"], "address");
+}

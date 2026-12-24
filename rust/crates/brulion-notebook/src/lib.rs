@@ -5,7 +5,7 @@
 //! | Module | C++ | What |
 //! |---|---|---|
 //! | [`capture`] | `capture.h` | [`build_capture_line`]: "Kupić mleko jutro o 18" → "- [ ] Kupić mleko ⏰ 2026-10-15 18:00" |
-//! | [`journals`] | `journals.h` | [`journal_file_for`], [`existing_journal`], [`ensure_journal`], [`new_journal_text`], [`template_text`], [`append_block`], [`block_from_text`] |
+//! | [`journals`] | `journals.h` | [`day_note`] (which file a day's note is, plain or encrypted), [`encrypted_day_at`], [`journal_file_for`], [`existing_journal`], [`ensure_journal`], [`new_journal_text`], [`template_text`], [`append_block`], [`block_from_text`] |
 //! | [`periodicnotes`] | `periodicnotes.h` | the weekly and monthly notes the same way |
 //! | [`embeds`] | `embeds.h` | [`insert_block_after_embed`], [`insert_block_before_embed`] |
 //! | [`itemref`] | `itemref.h` | [`ItemRef`]: "Dom.md#L12@3f9a01bc", "Dom.md#^id", "^id", "((id))"; [`resolve`] |
@@ -68,8 +68,9 @@ pub use itemref::{
     line_hash, looks_like_item_ref, parse_item_ref, resolve,
 };
 pub use journals::{
-    EnsuredJournal, append_block, block_from_text, ensure_journal, existing_journal,
-    journal_file_for, new_journal_text, template_text,
+    DayNote, EncryptedDay, EnsuredJournal, append_block, block_from_text, day_note,
+    encrypted_day_at, ensure_journal, existing_journal, journal_file_for, new_journal_text,
+    template_text,
 };
 pub use json::{
     block_json, block_kind_name, calendar_item_json, calendar_kind_name, dataview_inline_json,

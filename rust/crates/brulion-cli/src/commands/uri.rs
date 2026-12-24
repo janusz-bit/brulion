@@ -31,7 +31,9 @@ fn exit_for(error: &str) -> i32 {
     match error {
         "page_not_found" | "heading_not_found" | "block_not_found" | "template_not_found"
         | "unknown_notebook" => EXIT_NOT_FOUND,
-        "exists" | "conflict" | "not_utf8" | "ambiguous_notebook" => EXIT_CONFLICT,
+        "exists" | "conflict" | "not_utf8" | "note_encrypted" | "ambiguous_notebook" => {
+            EXIT_CONFLICT
+        }
         "date_not_understood" | "recurrence_not_understood" => EXIT_PARSE,
         "needs_app" => EXIT_UNAVAILABLE,
         "failed" => EXIT_INTERNAL,

@@ -840,6 +840,10 @@ pub struct JournalDay {
     pub short_date: String,
     pub is_today: bool,
     pub blocks: Vec<EditorBlock>,
+    /// The day's page is encrypted: `blocks` is empty, also while the page is unlocked, and the
+    /// text is shown and changed on the page `page_id` only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encrypted: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

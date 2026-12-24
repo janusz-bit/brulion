@@ -1112,6 +1112,26 @@ pub fn localized_encryption_failure(failure: Failure, language: UiLanguage) -> S
     .to_string()
 }
 
+/// The answer to a change of an encrypted note that is locked; `title` is its name.
+pub fn note_locked_error(title: &str, language: UiLanguage) -> RpcError {
+    RpcError::new(
+        "note_locked",
+        match language {
+            UiLanguage::Pl => format!(
+                "Strona „{title}” jest zaszyfrowana i zablokowana. Odblokuj ją, a potem spróbuj \
+                 ponownie."
+            ),
+            UiLanguage::En => {
+                format!("The page “{title}” is encrypted and locked. Unlock it, then try again.")
+            }
+            UiLanguage::De => format!(
+                "Die Seite „{title}“ ist verschlüsselt und gesperrt. Entsperre sie und versuche \
+                 es dann erneut."
+            ),
+        },
+    )
+}
+
 pub fn password_required_message(language: UiLanguage) -> String {
     match language {
         UiLanguage::Pl => "Podaj hasło, aby odszyfrować ten fragment.",

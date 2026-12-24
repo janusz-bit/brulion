@@ -8,8 +8,8 @@ mod common;
 
 use brulion_dates::{UiLocale, ui_locale_or};
 use brulion_notebook::{
-    append_block, block_from_text, ensure_journal, existing_journal, journal_file_for,
-    new_journal_text, template_text,
+    DayNote, EncryptedDay, append_block, block_from_text, day_note, encrypted_day_at,
+    ensure_journal, existing_journal, journal_file_for, new_journal_text, template_text,
 };
 use brulion_vault::ChangeSource;
 use common::{Fixture, now};
@@ -112,7 +112,8 @@ fn ensure_journal_from_the_template() {
             &now(),
             ui_locale_or(language),
             ChangeSource::User,
-        );
+        )
+        .expect("not encrypted");
         assert_eq!(j.path, "journals/2026-10-14.md", "{language}");
         assert!(j.created, "{language}");
         assert_eq!(f.read_str("journals/2026-10-14.md"), expected, "{language}");
@@ -124,7 +125,8 @@ fn ensure_journal_from_the_template() {
             &now(),
             ui_locale_or(language),
             ChangeSource::User,
-        );
+        )
+        .expect("not encrypted");
         assert_eq!(again.path, j.path, "{language}");
         assert!(!again.created, "{language}");
         assert_eq!(
@@ -155,7 +157,8 @@ fn journal_file_format_and_folder() {
         &now(),
         UiLocale::Polish,
         ChangeSource::User,
-    );
+    )
+    .expect("not encrypted");
     assert_eq!(j.path, "Dziennik/14.10.2026.md");
     assert_eq!(
         f.read_str("Dziennik/14.10.2026.md"),
@@ -182,7 +185,8 @@ fn existing_notes_under_other_names() {
         &now(),
         UiLocale::Polish,
         ChangeSource::User,
-    );
+    )
+    .expect("not encrypted");
     assert_eq!(j.path, "journals/2026_10_14.md");
     assert!(!j.created);
     assert_eq!(f.read_raw("journals/2026_10_14.md"), b"- z Logseqa\n");
@@ -197,6 +201,105 @@ fn existing_notes_under_other_names() {
     );
 }
 
+/// The encrypted page of a day is its note, under every name a daily note may have, listed by the
+/// vault or just arrived: a writer of plain text gets no path, and no plain file appears.
+#[test]
+fn an_encrypted_day_is_no_place_for_plain_text() {
+    let day = date(2026, 12, 24);
+    for (config, encrypted, plain) in [
+        ("{}", "journals/2026-12-24.mdenc", "journals/2026-12-24.md"),
+        ("{}", "journals/2026-12-24.MDENC", "journals/2026-12-24.md"),
+        (
+            "{}",
+            "journals/2026-12-24.encrypted",
+            "journals/2026-12-24.md",
+        ),
+        ("{}", "journals/2026_12_24.mdenc", "journals/2026-12-24.md"),
+        ("{}", "Journals/2026-12-24.mdenc", "journals/2026-12-24.md"),
+        (
+            r#"{"journalsFolder": "Dziennik/Świąteczny", "journalFileFormat": "dd.MM.yyyy"}"#,
+            "Dziennik/Świąteczny/24.12.2026.mdenc",
+            "Dziennik/Świąteczny/24.12.2026.md",
+        ),
+        (
+            r#"{"journalsFolder": ""}"#,
+            "2026-12-24.mdenc",
+            "2026-12-24.md",
+        ),
+    ] {
+        let mut f = Fixture::open(&[
+            (".brulion/config.json", config),
+            ("templates/journal.md", "# {{date}}\n- \n"),
+            (encrypted, "{}"),
+        ]);
+        let expected = EncryptedDay {
+            path: encrypted.to_owned(),
+        };
+        let found = day_note(&mut f.vault, day);
+        assert_eq!(found, DayNote::Encrypted(expected.clone()));
+        assert_eq!(found.to_open(), encrypted);
+        assert_eq!(found.to_write(), Err(expected.clone()));
+        let refused = ensure_journal(
+            &mut f.vault,
+            day,
+            &now(),
+            UiLocale::Polish,
+            ChangeSource::User,
+        );
+        assert_eq!(refused, Err(expected.clone()));
+        assert!(!f.exists_behind(plain), "{encrypted}: {plain} was made");
+        assert_eq!(f.read_raw(encrypted), b"{}");
+        assert_eq!(
+            encrypted_day_at(&mut f.vault, plain),
+            Some(expected),
+            "{plain}"
+        );
+    }
+
+    // One that a sync wrote a moment ago, which the vault has not listed.
+    let mut f = Fixture::open(&[]);
+    f.write_behind("journals/2026-12-24.mdenc", b"{}");
+    assert_eq!(
+        day_note(&mut f.vault, day).to_open(),
+        "journals/2026-12-24.mdenc"
+    );
+}
+
+#[test]
+fn a_day_with_both_files_is_its_plain_one() {
+    let day = date(2026, 12, 24);
+    // (Also when the plain one has another name than a new one would get.)
+    for plain in ["journals/2026-12-24.md", "journals/2026_12_24.md"] {
+        let mut f = Fixture::open(&[
+            (plain, "- jawne\n"),
+            ("journals/2026-12-24.mdenc", "{}"),
+            ("Projekty/2026-12-24.mdenc", "{}"),
+        ]);
+        assert_eq!(
+            day_note(&mut f.vault, day),
+            DayNote::Plain(plain.to_owned())
+        );
+        let ensured = ensure_journal(
+            &mut f.vault,
+            day,
+            &now(),
+            UiLocale::Polish,
+            ChangeSource::User,
+        )
+        .expect("the plain page");
+        assert_eq!(ensured.path, plain);
+        assert!(!ensured.created);
+        assert_eq!(encrypted_day_at(&mut f.vault, plain), None);
+    }
+    // An encrypted page that is no day's stands in nobody's way.
+    let mut f = Fixture::open(&[("Projekty/2026-12-24.mdenc", "{}"), ("Dom.mdenc", "{}")]);
+    assert_eq!(
+        day_note(&mut f.vault, day),
+        DayNote::Plain("journals/2026-12-24.md".to_owned())
+    );
+    assert_eq!(encrypted_day_at(&mut f.vault, "Dom.md"), None);
+}
+
 #[test]
 fn never_over_a_journal_created_meanwhile() {
     let mut f = Fixture::open(&[("templates/journal.md", "## Plan\n- \n")]);
@@ -209,7 +312,8 @@ fn never_over_a_journal_created_meanwhile() {
         &now(),
         UiLocale::Polish,
         ChangeSource::User,
-    );
+    )
+    .expect("not encrypted");
     assert_eq!(j.path, "journals/2026-10-15.md");
     assert!(!j.created);
     assert_eq!(f.read_raw("journals/2026-10-15.md"), b"- z telefonu\n");
@@ -221,7 +325,8 @@ fn never_over_a_journal_created_meanwhile() {
         &now(),
         UiLocale::Polish,
         ChangeSource::User,
-    );
+    )
+    .expect("not encrypted");
     assert!(empty.created);
     assert_eq!(bare.vault.read_text(&empty.path).unwrap_or_default(), "");
 }

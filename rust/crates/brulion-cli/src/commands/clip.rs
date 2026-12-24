@@ -34,8 +34,8 @@ use brulion_io::htmlmarkdown::escape_markdown_text;
 use brulion_markdown::{BlockDocument, journal_date_from_path};
 use brulion_notebook::{
     CreatedPage, PathProblem, PathProblemKind, WriteOptions, append_block, block_from_text,
-    create_page, dialect_config, docs_notebook_language, folder_paths, journal_file_for,
-    new_page_text, planned_page,
+    create_page, day_note, dialect_config, docs_notebook_language, folder_paths, new_page_text,
+    planned_page,
 };
 use brulion_qt::{clean_path, eq_ignoring_case, starts_with_ignoring_case, to_percent_encoding};
 use brulion_qtjson::{JsonFormat, Object, Value, to_json};
@@ -1012,7 +1012,12 @@ fn run_clip(
             let Some(nb) = call.nb() else {
                 return call.failed();
             };
+            let journal = day_note(nb.vault(), now_date).to_open().to_owned();
             planned = planned_clip_page(nb.vault(), &built.title, &r.place, &suffix);
+            // Before the page is made: its link could not go into the day afterwards.
+            if r.place.journal_link && call.is_encrypted(&journal) {
+                return call.failed();
+            }
             if planned.path.is_empty() {
                 return fail_with(problem_error(&planned.problem));
             }
@@ -1022,7 +1027,11 @@ fn run_clip(
             let Some(nb) = call.nb() else {
                 return call.failed();
             };
-            journal_file_for(nb.vault(), now_date)
+            let path = day_note(nb.vault(), now_date).to_open().to_owned();
+            if call.is_encrypted(&path) {
+                return call.failed();
+            }
+            path
         }
         PlaceKind::Heading => {
             let Some(path) = call.vault_path(&r.place.page) else {
@@ -1224,7 +1233,7 @@ fn run_clip(
             };
             let current = nb.read(&page.path);
             let j_path = if r.place.journal_link {
-                journal_file_for(nb.vault(), now_date)
+                day_note(nb.vault(), now_date).to_open().to_owned()
             } else {
                 String::new()
             };

@@ -13,7 +13,7 @@ use brulion_extensions::builtin::builtin_extension;
 use brulion_extensions::notebookhost::{DryWrite, NotebookHost};
 use brulion_extensions::{Engine, Host, Limits, Variant, VariantExt, VariantMap, vtext};
 use brulion_markdown::{TaskStatus, VaultConfig as DialectConfig, parse_note};
-use brulion_notebook::{dialect_config, journal_file_for};
+use brulion_notebook::{day_note, dialect_config};
 use brulion_qt::{number_f, simplified};
 use brulion_qtjson::{Object, Value};
 use brulion_tr::tr;
@@ -265,6 +265,15 @@ pub(crate) fn habit_set(call: &mut Call<'_>) -> CommandResult {
     // The day is told about after the name (a name no habit has comes first, as it always did).
     let date = call.date(&call.str("date"));
     let date_error = call.error.take();
+    if let Some(day) = date {
+        let Some(nb) = call.nb() else {
+            return call.failed();
+        };
+        let path = day_note(nb.vault(), day).to_open().to_owned();
+        if call.is_encrypted(&path) {
+            return call.failed();
+        }
+    }
     let mut args = VariantMap::new();
     args.insert("name".into(), vtext(&name));
     args.insert("state".into(), vtext(call.str("state")));
@@ -341,7 +350,7 @@ pub(crate) fn habit_set(call: &mut Call<'_>) -> CommandResult {
             return call.failed();
         };
         let path = if writes.is_empty() {
-            journal_file_for(nb.vault(), date)
+            day_note(nb.vault(), date).to_open().to_owned()
         } else {
             writes[0].path.clone()
         };

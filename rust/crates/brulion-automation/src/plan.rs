@@ -19,9 +19,9 @@ use brulion_markdown::journal_date_from_path;
 use brulion_markdown::types::{NoteMode, VaultPath};
 use brulion_notebook::pages::destination_folder;
 use brulion_notebook::{
-    CaptureKind, Edit, Notebook, WriteOptions, WriteResult, WriteStatus, block_from_text,
-    build_capture_line, dialect_config, journal_file_for, new_journal_text, new_page_path,
-    new_page_text, planned_page, template_text, without_md_extension,
+    CaptureKind, DayNote, Edit, Notebook, WriteOptions, WriteResult, WriteStatus, block_from_text,
+    build_capture_line, day_note, dialect_config, new_journal_text, new_page_path, new_page_text,
+    planned_page, template_text, without_md_extension,
 };
 use brulion_qtjson::{Object, Value, parse};
 use brulion_text::{detect_eol, fold_key};
@@ -83,6 +83,9 @@ pub struct Plan {
     pub path: VaultPath,
     /// It is there now (else it is created, from `initial_text`).
     pub exists: bool,
+    /// It is a day's encrypted page. [`execute`] refuses it (`note_encrypted`); the app writes
+    /// [`planned`]'s text itself while the page is unlocked there.
+    pub encrypted: bool,
     /// A missing note's first text: a daily note's template, a new page's text.
     pub initial_text: String,
     /// Action new: a page that must not exist yet.
@@ -177,6 +180,8 @@ fn split_ref(raw: &str) -> PageRef {
 struct Resolved {
     path: VaultPath,
     exists: bool,
+    /// The page of `day`, encrypted.
+    encrypted: bool,
     day: Option<Date>,
     error: String,
     detail: String,
@@ -207,12 +212,15 @@ fn day_in(vault: &Vault, path: &str) -> Option<Date> {
 }
 
 fn journal_of(vault: &mut Vault, day: Date) -> Resolved {
-    let path = journal_file_for(vault, day);
-    let exists = vault.exists(&path) || file_on_disk(vault, &path);
+    let note = day_note(vault, day);
+    let encrypted = matches!(note, DayNote::Encrypted(_));
+    let path = note.to_open().to_owned();
+    let exists = encrypted || vault.exists(&path) || file_on_disk(vault, &path);
     let error = if path.is_empty() { "failed" } else { "" };
     Resolved {
         path,
         exists,
+        encrypted,
         day: Some(day),
         error: error.to_owned(),
         detail: String::new(),
@@ -328,6 +336,10 @@ fn resolve_page(
         if path.is_empty() || paths::is_ignored(&path) {
             return not_a_page(left(name, 200));
         }
+        // The name of a day in the notebook's own form ("24.12.2026"), or its path.
+        if let Some(day) = day_in(vault, &path) {
+            return journal_of(vault, day);
+        }
         return Resolved {
             path,
             ..Resolved::default()
@@ -426,6 +438,7 @@ fn target(
     }
     plan.path = where_.path;
     plan.exists = where_.exists;
+    plan.encrypted = where_.encrypted;
     plan.journal = where_.day.is_some();
     plan.day = where_.day;
     if !plan.exists
@@ -1118,6 +1131,11 @@ pub fn execute(plan: &Plan, writer: &mut dyn Writer, request_id: &str) -> Outcom
     if plan.access == Access::Run {
         out.error = "needs_app".into();
         out.message = "extension commands run in the app".into();
+        return out;
+    }
+    if plan.encrypted {
+        out.error = "note_encrypted".into();
+        out.message = plan.path.clone();
         return out;
     }
     let options = WriteOptions {

@@ -31,9 +31,9 @@ use brulion_markdown::{
     VaultConfig as DialectConfig, parse_note, set_task_status, status_char, status_from_checkbox,
 };
 use brulion_notebook::{
-    ResolvedStatus, append_block, create_page, dialect_config, ensure_journal, format_line_ref,
-    journal_file_for, new_journal_text, new_page_text, parse_item_ref, planned_page, resolve,
-    vault_config_json,
+    EncryptedDay, ResolvedStatus, append_block, create_page, day_note, dialect_config,
+    ensure_journal, format_line_ref, new_journal_text, new_page_text, parse_item_ref, planned_page,
+    resolve, vault_config_json,
 };
 use brulion_text::{compare_names, fold_key, split_lines};
 use brulion_util::paths;
@@ -963,11 +963,20 @@ impl Host for NotebookHost {
         markdown: &str,
     ) -> Result<(), HostError> {
         let cannot = || format!("cannot open the daily note of {date}");
+        // No host has the key to a note the user opened in the app.
+        let encrypted = |e: EncryptedDay| {
+            format!(
+                "the daily note of {date} is encrypted ({}): nothing was written",
+                e.path
+            )
+        };
         let day = parse_day(date).ok_or_else(cannot)?;
         let locale = ui_locale_or(&self.options.language);
         let clock = self.clock();
         if self.options.dry_run {
-            let path = journal_file_for(&mut self.vault.borrow_mut(), day);
+            let path = day_note(&mut self.vault.borrow_mut(), day)
+                .to_write()
+                .map_err(encrypted)?;
             if path.is_empty() {
                 return Err(cannot());
             }
@@ -991,7 +1000,8 @@ impl Host for NotebookHost {
             &Now::floating(clock),
             locale,
             ChangeSource::User,
-        );
+        )
+        .map_err(encrypted)?;
         if journal.path.is_empty() {
             return Err(if journal.error.is_empty() {
                 cannot()

@@ -7,10 +7,10 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use brulion_dates::{Date, Now, add_days, days_to, iso_date, parse_iso_date};
+use brulion_dates::{Date, add_days, days_to, iso_date, parse_iso_date};
 use brulion_index::VaultIndex;
 use brulion_markdown::{TaskStatus, set_task_status};
-use brulion_notebook::{append_block, ensure_journal};
+use brulion_notebook::{append_block, day_note};
 use brulion_text::{fold_key, preferred_eol, split_lines};
 use brulion_util::paths;
 use brulion_vault::{ChangeSource, Vault};
@@ -18,6 +18,7 @@ use brulion_vault::{ChangeSource, Vault};
 use crate::editor::PageEditorSession;
 use crate::extensions_m9b::stored_extension_settings;
 use crate::gym_media::{CatalogPictures, collect_exercise_media, media_for};
+use crate::open_notes::OpenNotes;
 use crate::planning::PlanningContext;
 use crate::protocol::{
     GymCatalogExerciseDto, GymExerciseEntryDto, GymExerciseMediaDto, GymExerciseProgressDto,
@@ -248,9 +249,7 @@ fn attach_exercise_media(
 
 /// Log or append a set for an exercise into the target day's `#trening` / `#workout` block.
 pub fn log_gym_set(
-    vault: &mut Vault,
-    index: &mut VaultIndex,
-    sessions: &mut HashMap<String, PageEditorSession>,
+    notes: &mut OpenNotes<'_>,
     params: &GymLogSetParams,
     ctx: &PlanningContext,
 ) -> Result<GymMutationResult, RpcError> {
@@ -267,86 +266,67 @@ pub fn log_gym_set(
         .filter(|s| !s.is_empty())
         .and_then(parse_iso_date)
         .unwrap_or(today);
-    let unit = params.unit.unwrap_or_else(|| gym_settings(vault).unit);
-    let now = Now::new(ctx.now_local, ctx.tz.clone());
-    let locale = ctx.language.to_dates_locale();
-
-    let ensured = ensure_journal(vault, target_day, &now, locale, ChangeSource::User);
-    if ensured.path.is_empty() {
-        return Err(RpcError::io(if ensured.error.is_empty() {
-            "Unable to ensure daily note for workout".to_string()
-        } else {
-            ensured.error
-        }));
-    }
-    sync_vault_events(vault, index);
-    let path = ensured.path;
-
+    let unit = params
+        .unit
+        .unwrap_or_else(|| gym_settings(notes.vault).unit);
     let set_spec = format_set_fragment(params, unit, ctx.language);
     let done = params.done.unwrap_or(true);
     let check_mark = if done { "[x]" } else { "[ ]" };
     let ex_key = fold_key(&exercise);
-    let existing = read_utf8_for_edit(vault, &path)?;
-    // Each line with its own terminator: the edit below splices into `existing`, so every other
-    // byte of the note stays as it was.
-    let lines = split_lines(&existing);
+    let day = notes.change_day(target_day, ctx, |path, existing| {
+        // Each line with its own terminator: the edit below splices into `existing`, so every other
+        // byte of the note stays as it was.
+        let lines = split_lines(existing);
 
-    let target = find_workout_target(&existing, &lines, &path, unit, &ex_key);
+        let target = find_workout_target(existing, &lines, path, unit, &ex_key);
 
-    let (updated, set_line) = if let Some(target) = target {
-        let mut out = existing.clone();
-        let set_line = if let Some((ex_idx, entry)) = target.matched {
-            let line = lines[ex_idx];
-            out.replace_range(
-                line.start..line.start + line.text.len(),
-                &with_set(line.text, &entry, &set_spec, done, ctx.language),
-            );
-            ex_idx
-        } else {
-            let child_indent = " ".repeat(target.base_indent + 2);
-            let new_line = format!("{child_indent}- {check_mark} [[{exercise}]] {set_spec}");
-            let eol = preferred_eol(&lines, target.end_idx - 1).as_str();
-            match lines.get(target.end_idx) {
-                Some(next) => out.insert_str(next.start, &format!("{new_line}{eol}")),
-                // The block ends a note without a trailing newline: it stays without one.
-                None => {
-                    out.push_str(eol);
-                    out.push_str(&new_line);
+        Ok(if let Some(target) = target {
+            let mut out = existing.to_owned();
+            let set_line = if let Some((ex_idx, entry)) = target.matched {
+                let line = lines[ex_idx];
+                out.replace_range(
+                    line.start..line.start + line.text.len(),
+                    &with_set(line.text, &entry, &set_spec, done, ctx.language),
+                );
+                ex_idx
+            } else {
+                let child_indent = " ".repeat(target.base_indent + 2);
+                let new_line = format!("{child_indent}- {check_mark} [[{exercise}]] {set_spec}");
+                let eol = preferred_eol(&lines, target.end_idx - 1).as_str();
+                match lines.get(target.end_idx) {
+                    Some(next) => out.insert_str(next.start, &format!("{new_line}{eol}")),
+                    // The block ends a note without a trailing newline: it stays without one.
+                    None => {
+                        out.push_str(eol);
+                        out.push_str(&new_line);
+                    }
                 }
-            }
-            target.end_idx
-        };
-        (out, set_line)
-    } else {
-        let tag = workout_tag(ctx.language);
-        let default_title = match ctx.language {
-            UiLanguage::Pl => "Trening",
-            UiLanguage::De => "Training",
-            UiLanguage::En => "Workout",
-        };
-        let title = params
-            .workout_title
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(default_title);
-        let block = format!("- {title} {tag}\n  - {check_mark} [[{exercise}]] {set_spec}");
-        let out = append_block(&existing, &block);
-        let set_line = out.lines().count() - 1;
-        (out, set_line)
-    };
-
-    if !vault.write_text(&path, &updated, ChangeSource::User) {
-        return Err(RpcError::io(vault.error_string().to_string()));
-    }
-    sync_vault_events(vault, index);
-    if let Some(session) = sessions.get_mut(&path) {
-        session.sync_from_source(&updated);
-    }
+                target.end_idx
+            };
+            (out, set_line)
+        } else {
+            let tag = workout_tag(ctx.language);
+            let default_title = match ctx.language {
+                UiLanguage::Pl => "Trening",
+                UiLanguage::De => "Training",
+                UiLanguage::En => "Workout",
+            };
+            let title = params
+                .workout_title
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(default_title);
+            let block = format!("- {title} {tag}\n  - {check_mark} [[{exercise}]] {set_spec}");
+            let out = append_block(existing, &block);
+            let set_line = out.lines().count() - 1;
+            (out, set_line)
+        })
+    })?;
 
     let summary = build_gym_summary(
-        vault,
-        index,
+        notes.vault,
+        notes.index,
         &GymSummaryParams {
             unit: Some(unit),
             weeks: None,
@@ -358,12 +338,12 @@ pub fn log_gym_set(
     let rest_seconds = summary
         .today_workouts
         .iter()
-        .find(|w| w.page_id == path && w.exercises.iter().any(|e| e.line == set_line))
+        .find(|w| w.page_id == day.path && w.exercises.iter().any(|e| e.line == day.made))
         .map(|w| w.rest_seconds);
 
     Ok(GymMutationResult {
         ok: true,
-        page_id: path,
+        page_id: day.path,
         summary,
         rest_seconds,
     })
@@ -527,9 +507,7 @@ fn read_utf8_for_edit(vault: &mut Vault, path: &str) -> Result<String, RpcError>
 /// Start a workout from a `#plan-treningowy` / `#workout-plan` page by appending its exercises
 /// with auto-progressed weights into today's journal.
 pub fn start_gym_plan(
-    vault: &mut Vault,
-    index: &mut VaultIndex,
-    sessions: &mut HashMap<String, PageEditorSession>,
+    notes: &mut OpenNotes<'_>,
     params: &GymStartPlanParams,
     ctx: &PlanningContext,
 ) -> Result<GymMutationResult, RpcError> {
@@ -541,6 +519,7 @@ pub fn start_gym_plan(
         .filter(|s| !s.is_empty())
         .and_then(parse_iso_date)
         .unwrap_or(today);
+    let (vault, index) = (&mut *notes.vault, &mut *notes.index);
     let settings = gym_settings(vault);
     let unit = params.unit.unwrap_or(settings.unit);
     let plan_norm = paths::normalize(params.plan_page_id.trim());
@@ -569,23 +548,7 @@ pub fn start_gym_plan(
         RpcError::not_found(format!("Workout plan not found: {}", params.plan_page_id))
     })?;
 
-    let now = Now::new(ctx.now_local, ctx.tz.clone());
-    let locale = ctx.language.to_dates_locale();
-    let ensured = ensure_journal(vault, target_day, &now, locale, ChangeSource::User);
-    if ensured.path.is_empty() {
-        return Err(RpcError::io("Unable to ensure daily note for workout plan"));
-    }
-    sync_vault_events(vault, index);
-    let path = ensured.path;
-
-    let tag = workout_tag(ctx.language);
-    let plan_link = index
-        .link_target(&plan.dto.page_id, &path)
-        .unwrap_or_else(|| plan.dto.title.clone());
-    let mut block_lines = vec![
-        format!("- {} {tag}", plan.dto.title),
-        format!("  plan:: [[{plan_link}]]"),
-    ];
+    let mut exercise_lines = Vec::with_capacity(plan.exercises.len());
     for ex in &plan.exercises {
         let spec = if let Some(template) = &ex.template_set {
             format_set_fragment(
@@ -617,22 +580,29 @@ pub fn start_gym_plan(
         } else {
             format!("{}×{}", ex.dto.target_sets, ex.dto.target_reps)
         };
-        block_lines.push(format!("  - [ ] [[{}]] {spec}", ex.dto.name));
+        exercise_lines.push(format!("  - [ ] [[{}]] {spec}", ex.dto.name));
     }
 
-    let existing = read_utf8_for_edit(vault, &path)?;
-    let updated = append_block(&existing, &block_lines.join("\n"));
-    if !vault.write_text(&path, &updated, ChangeSource::User) {
-        return Err(RpcError::io(vault.error_string().to_string()));
-    }
-    sync_vault_events(vault, index);
-    if let Some(session) = sessions.get_mut(&path) {
-        session.sync_from_source(&updated);
-    }
+    // The link from the page the workout goes to, by the index as it is now.
+    let day_file = day_note(vault, target_day).to_open().to_owned();
+    let plan_link = index
+        .link_target(&plan.dto.page_id, &day_file)
+        .unwrap_or_else(|| plan.dto.title.clone());
+    let block = [
+        format!("- {} {}", plan.dto.title, workout_tag(ctx.language)),
+        format!("  plan:: [[{plan_link}]]"),
+    ]
+    .into_iter()
+    .chain(exercise_lines)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let day = notes.change_day(target_day, ctx, |_, existing| {
+        Ok((append_block(existing, &block), ()))
+    })?;
 
     let summary = build_gym_summary(
-        vault,
-        index,
+        notes.vault,
+        notes.index,
         &GymSummaryParams {
             unit: Some(unit),
             weeks: None,
@@ -643,7 +613,7 @@ pub fn start_gym_plan(
 
     Ok(GymMutationResult {
         ok: true,
-        page_id: path,
+        page_id: day.path,
         summary,
         rest_seconds: None,
     })
@@ -711,9 +681,7 @@ pub fn toggle_gym_exercise(
 
 /// Append a body weigh-in block (`- 82,5 kg 18 % note #waga` / `#weight`) to the day's journal.
 pub fn log_gym_weight(
-    vault: &mut Vault,
-    index: &mut VaultIndex,
-    sessions: &mut HashMap<String, PageEditorSession>,
+    notes: &mut OpenNotes<'_>,
     params: &GymLogWeightParams,
     ctx: &PlanningContext,
 ) -> Result<GymMutationResult, RpcError> {
@@ -729,16 +697,9 @@ pub fn log_gym_weight(
         .filter(|s| !s.is_empty())
         .and_then(parse_iso_date)
         .unwrap_or(today);
-    let unit = params.unit.unwrap_or_else(|| gym_settings(vault).unit);
-    let now = Now::new(ctx.now_local, ctx.tz.clone());
-    let locale = ctx.language.to_dates_locale();
-
-    let ensured = ensure_journal(vault, target_day, &now, locale, ChangeSource::User);
-    if ensured.path.is_empty() {
-        return Err(RpcError::io("Unable to ensure daily note for weigh-in"));
-    }
-    sync_vault_events(vault, index);
-    let path = ensured.path;
+    let unit = params
+        .unit
+        .unwrap_or_else(|| gym_settings(notes.vault).unit);
 
     let mut parts = vec![format!(
         "{} {}",
@@ -765,19 +726,13 @@ pub fn log_gym_weight(
     };
     let line = format!("- {} {tag}", parts.join(" "));
 
-    let existing = read_utf8_for_edit(vault, &path)?;
-    let updated = append_block(&existing, &line);
-    if !vault.write_text(&path, &updated, ChangeSource::User) {
-        return Err(RpcError::io(vault.error_string().to_string()));
-    }
-    sync_vault_events(vault, index);
-    if let Some(session) = sessions.get_mut(&path) {
-        session.sync_from_source(&updated);
-    }
+    let day = notes.change_day(target_day, ctx, |_, existing| {
+        Ok((append_block(existing, &line), ()))
+    })?;
 
     let summary = build_gym_summary(
-        vault,
-        index,
+        notes.vault,
+        notes.index,
         &GymSummaryParams {
             unit: Some(unit),
             weeks: None,
@@ -788,7 +743,7 @@ pub fn log_gym_weight(
 
     Ok(GymMutationResult {
         ok: true,
-        page_id: path,
+        page_id: day.path,
         summary,
         rest_seconds: None,
     })
@@ -2923,8 +2878,7 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::Arc;
 
-    use brulion_index::VaultIndex;
-    use brulion_notebook::journal_file_for;
+    use brulion_notebook::day_note;
     use brulion_vault::{MemFs, SystemClock, Vault, VaultFs};
     use jiff::civil::date;
     use jiff::tz::TimeZone;
@@ -2932,14 +2886,14 @@ mod tests {
     use super::{
         format_set_fragment, is_workout_plan_tag, log_gym_set, parse_exercise_line, with_set,
     };
+    use crate::open_notes::tests::OwnNotes;
     use crate::planning::PlanningContext;
     use crate::protocol::{GymLogSetParams, GymMutationResult, GymUnit, RpcError, UiLanguage};
 
     /// A notebook whose journal of 2026-12-17 holds `note`, byte for byte.
     struct Day {
         fs: MemFs,
-        vault: Vault,
-        index: VaultIndex,
+        own: OwnNotes,
         path: String,
     }
 
@@ -2954,12 +2908,13 @@ mod tests {
                 Arc::new(SystemClock),
             );
             assert!(vault.open().is_ok());
-            let path = journal_file_for(&mut vault, date(2026, 12, 17));
+            let path = day_note(&mut vault, date(2026, 12, 17))
+                .to_open()
+                .to_owned();
             assert!(fs.write_file(&format!("/vault/{path}"), note, None));
             Day {
                 fs,
-                vault,
-                index: VaultIndex::new(brulion_markdown::VaultConfig::default()),
+                own: OwnNotes::new(vault),
                 path,
             }
         }
@@ -2985,13 +2940,7 @@ mod tests {
                 language: UiLanguage::Pl,
                 waiting_agents_count: 0,
             };
-            log_gym_set(
-                &mut self.vault,
-                &mut self.index,
-                &mut HashMap::new(),
-                &params,
-                &ctx,
-            )
+            log_gym_set(&mut self.own.notes(), &params, &ctx)
         }
 
         fn bytes(&self) -> Vec<u8> {
@@ -3292,13 +3241,7 @@ mod tests {
             waiting_agents_count: 0,
         };
         let log_set = |day: &mut Day, params: GymLogSetParams| {
-            log_gym_set(
-                &mut day.vault,
-                &mut day.index,
-                &mut HashMap::new(),
-                &params,
-                &ctx,
-            )
+            log_gym_set(&mut day.own.notes(), &params, &ctx)
         };
 
         // Order A: W1 has Przysiad, W2 has Wyciskanie.
@@ -3519,9 +3462,7 @@ mod tests {
         ] {
             let mut day = Day::new(note.as_bytes());
             let result = log_gym_set(
-                &mut day.vault,
-                &mut day.index,
-                &mut HashMap::new(),
+                &mut day.own.notes(),
                 &params,
                 &ctx,
             )
@@ -3548,12 +3489,10 @@ mod tests {
         let mut day = Day::new(b"");
         let plan = "tags:: plan-treningowy\n\n- [[Martwy ciąg]] 100 kg 3×5; 30 s\n";
         assert!(day.fs.write_file("/vault/Plan.md", plan.as_bytes(), None));
-        assert!(day.vault.open().is_ok());
-        day.index.update("Plan.md", plan);
+        assert!(day.own.vault.open().is_ok());
+        day.own.index.update("Plan.md", plan);
         super::start_gym_plan(
-            &mut day.vault,
-            &mut day.index,
-            &mut HashMap::new(),
+            &mut day.own.notes(),
             &crate::protocol::GymStartPlanParams {
                 plan_page_id: "Plan.md".to_owned(),
                 date: None,
@@ -3589,8 +3528,8 @@ mod tests {
             day.fs
                 .write_file("/vault/Plan.md", plan_md.as_bytes(), None)
         );
-        assert!(day.vault.open().is_ok());
-        day.index.update("Plan.md", plan_md);
+        assert!(day.own.vault.open().is_ok());
+        day.own.index.update("Plan.md", plan_md);
         let ctx = PlanningContext {
             now_local: date(2026, 12, 17).at(18, 0, 0, 0),
             tz: TimeZone::UTC,
@@ -3599,7 +3538,8 @@ mod tests {
         };
 
         // Log set form offers time for Deska, distance+clock for Bieg, 61.25 kg for Wyciskanie, added weight for Podciąganie.
-        let (unit, own) = super::own_exercises(&mut day.vault, &day.index, ctx.now_local.date());
+        let (unit, own) =
+            super::own_exercises(&mut day.own.vault, &day.own.index, ctx.now_local.date());
         assert_eq!(unit, GymUnit::Kg);
         for (name, expected_fields, expected_written) in [
             ("Deska", vec![("hold", 60.0)], "60 s"),
@@ -3662,9 +3602,7 @@ mod tests {
 
         // Start plan writes the exact time, distance, 61,25 kg, and MC+10 kg lines.
         let started = super::start_gym_plan(
-            &mut day.vault,
-            &mut day.index,
-            &mut HashMap::new(),
+            &mut day.own.notes(),
             &crate::protocol::GymStartPlanParams {
                 plan_page_id: "Plan.md".to_owned(),
                 date: None,

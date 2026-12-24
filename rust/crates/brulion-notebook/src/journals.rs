@@ -4,7 +4,10 @@
 
 use brulion_dates::{Now, QtLocale, UiLocale};
 use brulion_markdown::templates::{TemplateVars, apply_template};
-use brulion_markdown::{journal_date_from_path, journal_path_for_date};
+use brulion_markdown::{
+    ENCRYPTED_NOTE_EXTENSION, VaultConfig as DialectConfig, is_encrypted_note_path,
+    journal_date_from_path, journal_path_for_date,
+};
 use brulion_text::{Line, detect_eol, join_lines, split_lines};
 use brulion_util::paths;
 use brulion_vault::{ChangeSource, Vault, VaultPath, WriteOutcome};
@@ -37,9 +40,124 @@ pub fn existing_journal(vault: &Vault, date: Date) -> VaultPath {
     found
 }
 
-/// The note of the day `date`: its existing file (also one that just arrived on disk and the
-/// vault has not listed yet, or one under another accepted name), else where it will be created.
-/// Never writes.
+/// The file a day's note is.
+///
+/// A writer has to say what it does with an encrypted day before it gets a path: there is none to
+/// write plain text to, neither in the encrypted file nor beside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[must_use]
+pub enum DayNote {
+    /// The Markdown file that is there, or the one that will be created ("" when there can be
+    /// none).
+    Plain(VaultPath),
+    /// The day's page is encrypted as a whole.
+    Encrypted(EncryptedDay),
+}
+
+impl DayNote {
+    /// The file to open or to name. Never the file to write: see [`Self::to_write`].
+    pub fn to_open(&self) -> &str {
+        match self {
+            Self::Plain(path) | Self::Encrypted(EncryptedDay { path }) => path,
+        }
+    }
+
+    /// The file plain text may be written to.
+    pub fn to_write(self) -> Result<VaultPath, EncryptedDay> {
+        match self {
+            Self::Plain(path) => Ok(path),
+            Self::Encrypted(day) => Err(day),
+        }
+    }
+}
+
+/// A day whose page is encrypted, met by a writer of plain text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EncryptedDay {
+    /// The encrypted file (`journals/2026-12-24.mdenc`).
+    pub path: VaultPath,
+}
+
+impl std::fmt::Display for EncryptedDay {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the page of this day is encrypted ({}); nothing was written",
+            self.path
+        )
+    }
+}
+
+impl std::error::Error for EncryptedDay {}
+
+/// The day of the encrypted daily note `path`.
+fn day_of_encrypted(path: &str, dialect: &DialectConfig) -> Option<Date> {
+    if !is_encrypted_note_path(path) {
+        return None;
+    }
+    let (stem, _) = path.rsplit_once('.')?;
+    journal_date_from_path(&format!("{stem}.md"), dialect)
+}
+
+/// The encrypted note of `date` under any name a daily note may have; `plain` is where its plain
+/// file would be.
+fn encrypted_journal(vault: &Vault, date: Date, plain: &str) -> Option<EncryptedDay> {
+    let stem = paths::strip_markdown_extension(plain);
+    // Also on the disk only: a file that just arrived.
+    for extension in [ENCRYPTED_NOTE_EXTENSION, "encrypted"] {
+        let path = format!("{stem}.{extension}");
+        if on_disk(vault, &path) {
+            return Some(EncryptedDay { path });
+        }
+    }
+    let config = vault.config();
+    let dialect = dialect_config(config);
+    let preferred = format!("{}/", config.journals_folder);
+    let mut found: Option<VaultPath> = None;
+    for f in vault.files() {
+        if f.is_dir || day_of_encrypted(&f.path, &dialect) != Some(date) {
+            continue;
+        }
+        let is_better = found
+            .as_ref()
+            .is_none_or(|old| f.path.starts_with(&preferred) && !old.starts_with(&preferred));
+        if is_better {
+            found = Some(f.path);
+        }
+    }
+    found.map(|path| EncryptedDay { path })
+}
+
+/// The note of the day `date`, plain or encrypted: its existing file (also one that just arrived on
+/// disk and the vault has not listed yet, or one under another accepted name), else where it will
+/// be created. Never writes.
+///
+/// A day that has both files is its plain one: that is the page the journal, the calendar and the
+/// links to a date show.
+pub fn day_note(vault: &mut Vault, date: Date) -> DayNote {
+    let path = journal_file_for(vault, date);
+    if path.is_empty() || vault.exists(&path) || on_disk(vault, &path) {
+        return DayNote::Plain(path);
+    }
+    match encrypted_journal(vault, date, &path) {
+        Some(day) => DayNote::Encrypted(day),
+        None => DayNote::Plain(path),
+    }
+}
+
+/// The encrypted note of the day whose plain file `path` would be: for a writer that was given a
+/// path and is about to create that file. `None` when the file is there or is no day's.
+pub fn encrypted_day_at(vault: &mut Vault, path: &str) -> Option<EncryptedDay> {
+    if vault.exists(path) || on_disk(vault, path) {
+        return None;
+    }
+    let date = journal_date_from_path(path, &dialect_config(vault.config()))?;
+    day_note(vault, date).to_write().err()
+}
+
+/// The plain file of the day `date`: the existing one, else where it would be created. It says
+/// nothing about an encrypted page of that day — a writer asks [`day_note`]. (Only the habits read
+/// it: they look for the encrypted page themselves and then write no line at all.)
 pub fn journal_file_for(vault: &mut Vault, date: Date) -> VaultPath {
     let path = journal_path_for_date(date, &dialect_config(vault.config()), QtLocale::C);
     // Also check the disk: a note that just arrived (Syncthing) may not be known yet.
@@ -125,26 +243,26 @@ pub(crate) fn create_unless_there(
 
 /// The daily note of `date`, created from the journal template (filled for `date` at `now`'s
 /// time) when missing. A note another program creates at the same moment is kept, never
-/// overwritten.
+/// overwritten. A day whose page is encrypted gets no plain one beside it.
 pub fn ensure_journal(
     vault: &mut Vault,
     date: Date,
     now: &Now,
     locale: UiLocale,
     source: ChangeSource,
-) -> EnsuredJournal {
-    let path = journal_file_for(vault, date);
+) -> Result<EnsuredJournal, EncryptedDay> {
+    let path = day_note(vault, date).to_write()?;
     if path.is_empty() {
-        return EnsuredJournal::default();
+        return Ok(EnsuredJournal::default());
     }
     if vault.exists(&path) || on_disk(vault, &path) {
-        return EnsuredJournal {
+        return Ok(EnsuredJournal {
             path,
             ..EnsuredJournal::default()
-        };
+        });
     }
     let content = new_journal_text(vault, date, now, locale);
-    create_unless_there(vault, path, &content, source)
+    Ok(create_unless_there(vault, path, &content, source))
 }
 
 /// `^\s*[-*+]\s*$` (PCRE2's ASCII `\s`): a line that is an empty bullet.
