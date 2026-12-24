@@ -1197,10 +1197,13 @@ fn encrypted_task_item(
     own.update(&read_as, text);
     let clock = Some((ctx.now_local, &ctx.tz));
     let id = format!("{read_as}#L{line}");
-    let mut task = collect_task_items(&own, ctx.now_local.date(), ctx.language, clock)
-        .into_iter()
-        .find(|t| t.id == id)?;
-    task.id = format!("{path}#L{line}");
+    let mut tasks = collect_task_items(&own, ctx.now_local.date(), ctx.language, clock);
+    let at = tasks
+        .iter()
+        .position(|t| t.id == id)
+        .or_else(|| tasks.len().checked_sub(1))?;
+    let mut task = tasks.swap_remove(at);
+    task.id = task.id.replacen(&read_as, path, 1);
     path.clone_into(&mut task.page_id);
     Some(task)
 }

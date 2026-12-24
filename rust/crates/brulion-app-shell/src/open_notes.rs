@@ -12,7 +12,9 @@ use std::collections::HashMap;
 use brulion_dates::{Date, Now};
 use brulion_encryption::meld;
 use brulion_index::VaultIndex;
-use brulion_markdown::is_encrypted_note_path;
+use brulion_markdown::lines::mask_inline_code;
+use brulion_markdown::tokens::find_tokens;
+use brulion_markdown::{TokenKind, is_encrypted_note_path};
 use brulion_notebook::{DayNote, day_note, ensure_journal};
 use brulion_vault::{ChangeSource, Vault, WriteOutcome};
 
@@ -40,6 +42,8 @@ pub struct OpenNotes<'a> {
     pub security: &'a mut SecurityState,
     pub now: Moment,
     pub language: UiLanguage,
+    /// What the user has to be told about a change that was made ([`Self::warn_of_reminders`]).
+    pub warning: Option<String>,
 }
 
 /// A note after a change of it.
@@ -170,11 +174,34 @@ impl OpenNotes<'_> {
         };
         let (text, made) = change(path, &existing)?;
         self.write_encrypted(path, &text)?;
+        self.warn_of_reminders(path, &existing, &text);
         Ok(ChangedNote {
             path: path.to_owned(),
             text,
             made,
         })
+    }
+
+    /// Nothing rings for an encrypted page: the index, which reminders and alarms come from, never
+    /// has its text. Whoever adds one there is told so.
+    fn warn_of_reminders(&mut self, path: &str, before: &str, after: &str) {
+        if reminders_in(after) <= reminders_in(before) {
+            return;
+        }
+        let title = note_display_title(path);
+        self.warning = Some(match self.language {
+            UiLanguage::Pl => {
+                format!("Strona „{title}” jest zaszyfrowana, więc przypomnienie nie zadzwoni.")
+            }
+            UiLanguage::En => {
+                format!("The page “{title}” is encrypted, so the reminder will not ring.")
+            }
+            UiLanguage::De => {
+                format!(
+                    "Die Seite „{title}“ ist verschlüsselt, daher klingelt die Erinnerung nicht."
+                )
+            }
+        });
     }
 
     fn locked(&self, path: &str) -> RpcError {
@@ -270,6 +297,13 @@ impl OpenNotes<'_> {
     }
 }
 
+fn reminders_in(text: &str) -> usize {
+    text.lines()
+        .flat_map(|line| find_tokens(&mask_inline_code(line)))
+        .filter(|t| matches!(t.kind, TokenKind::Reminder | TokenKind::ReminderCompat))
+        .count()
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -306,6 +340,7 @@ pub(crate) mod tests {
                 security: &mut self.security,
                 now: Moment::default(),
                 language: UiLanguage::Pl,
+                warning: None,
             }
         }
     }
@@ -326,6 +361,7 @@ pub(crate) mod tests {
             security: &mut SecurityState::new(0, false, None, 0),
             now: Moment::default(),
             language,
+            warning: None,
         })
     }
 }

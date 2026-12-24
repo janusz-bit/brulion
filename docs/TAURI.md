@@ -439,8 +439,8 @@ the first). Nothing plain is written into it or beside it:
   The draft of a quick capture for such a day is kept in memory only, not in the WebView's storage.
 * **Who has no key refuses always**: `brulion-cli` and its MCP server (`note_encrypted`, exit 4), an
   extension's `brulion.appendToJournal`, and automations (schedules, webhooks, rules).
-* **The index never has its text**, so an added task is in the page and not in Tasks, and a set is
-  not in the gym's statistics.
+* **The index never has its text**, so an added task is in the page and not in Tasks, a set is not in
+  the gym's statistics, and a reminder does not ring: a toast says so when one is added.
 * **A habit's tick** of that day stays in `.brulion/habits.json` (docs/SYNTAX.md "Habits").
 * **A day with both files** — versions up to 0.54 made a plain page beside the encrypted one — is
   its plain page: that is the one the journal, the calendar and links to the date show, so what is

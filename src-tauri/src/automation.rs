@@ -3676,10 +3676,7 @@ pub async fn automation_uri_preview<R: Runtime>(
                 redacted_uri: redacted,
             });
         }
-        let existing_text = if plan.encrypted {
-            // Only what is added: the page's own text is no preview's.
-            String::new()
-        } else if plan.exists {
+        let existing_text = if plan.exists {
             let _ = validate_root(&vault_root)?;
             crate::paths::resolve_entry(&vault_root, plan.path.as_str())
                 .ok()
@@ -3688,9 +3685,14 @@ pub async fn automation_uri_preview<R: Runtime>(
         } else {
             String::new()
         };
-        let (preview_text, line) = match planned_uri(&plan, &existing_text, plan.exists) {
-            Ok(pt) => (truncate_chars(&pt.text, 600), pt.line),
-            Err(_) => (plan.initial_text.clone(), None),
+        let (preview_text, line) = if plan.encrypted {
+            // Only what is added: the page's own text is no preview's.
+            (truncate_chars(&plan.insert.block, 600), None)
+        } else {
+            match planned_uri(&plan, &existing_text, plan.exists) {
+                Ok(pt) => (truncate_chars(&pt.text, 600), pt.line),
+                Err(_) => (plan.initial_text.clone(), None),
+            }
         };
         Ok::<_, String>(AutomationUriPreviewDto {
             ok: true,

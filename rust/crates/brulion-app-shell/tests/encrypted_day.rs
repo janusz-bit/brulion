@@ -187,6 +187,48 @@ fn an_unlocked_day_takes_what_is_added_and_stays_encrypted() {
     }
 }
 
+/// The index, which reminders come from, never has the text of an encrypted page: whoever adds a
+/// reminder to one is told that it will not ring.
+#[test]
+fn a_reminder_that_will_not_ring_is_told() {
+    let warnings = |app: &mut App| -> Vec<String> {
+        let events = app.shell.drain_events();
+        let told = events.into_iter().filter_map(|event| match event {
+            ShellEvent::Toast { message, .. } => Some(message),
+            _ => None,
+        });
+        told.collect()
+    };
+    let silent = ["Strona „2026-12-24” jest zaszyfrowana, więc przypomnienie nie zadzwoni."];
+    let with_reminder = [
+        ("journal.capture", json!({ "text": "Prezent jutro o 18" })),
+        (
+            "tasks.add",
+            json!({ "text": "Prezent", "reminder": "2026-12-25 18:00", "alarm": true }),
+        ),
+        (
+            "widgets.applyInbox",
+            json!({ "actionsJson": r#"[{"id":"a1","kind":"task","text":"Prezent","date":"2026-12-25","time":"18:00"}]"# }),
+        ),
+    ];
+    for (method, params) in with_reminder {
+        let mut encrypted = app(&[]);
+        encrypted.unlock();
+        encrypted.rpc(method, params.clone());
+        assert_eq!(warnings(&mut encrypted), silent, "{method}");
+        // On a plain page it rings.
+        let mut plain = app(&[(PLAIN, "- jawne\n")]);
+        let _ = plain.shell.drain_events();
+        plain.rpc(method, params);
+        assert_eq!(warnings(&mut plain), [""; 0], "{method}");
+    }
+    let mut app = app(&[]);
+    app.unlock();
+    app.rpc("journal.capture", json!({ "text": "Prezent w piątek" }));
+    app.rpc("tasks.add", json!({ "text": "Prezent" }));
+    assert_eq!(warnings(&mut app), [""; 0], "no reminder was added");
+}
+
 #[test]
 fn a_locked_day_takes_nothing_and_the_answer_names_the_lock() {
     for w in writers() {

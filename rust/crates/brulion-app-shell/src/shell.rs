@@ -1704,7 +1704,7 @@ impl AppShell {
         let now = Now::new(ctx.now_local, ctx.tz.clone());
         let locale = ctx.language.to_dates_locale();
 
-        let (result, vault_path) = {
+        let (result, vault_path, warning) = {
             let mut notes = self.open_notes()?;
             let week_start = weekday_of(i32::from(notes.vault.config().week_starts_on))
                 .unwrap_or(Weekday::Monday);
@@ -1738,13 +1738,14 @@ impl AppShell {
                 line: day.made,
                 path: day.path,
             };
-            (res, notes.vault.root_path().to_string())
+            (res, notes.vault.root_path().to_string(), notes.warning)
         };
 
         self.emit(ShellEvent::VaultChanged {
             vault_path,
             reason: VaultChangeReason::Journal,
         });
+        self.warn(warning);
         Ok(result)
     }
 
@@ -1768,10 +1769,12 @@ impl AppShell {
             )));
         }
         notes.change_note(path, |_, text| Ok((change(text)?, ())))?;
+        let warning = notes.warning;
         self.emit(ShellEvent::VaultChanged {
             vault_path,
             reason: VaultChangeReason::Pages,
         });
+        self.warn(warning);
         Ok(())
     }
 
@@ -2526,10 +2529,12 @@ impl AppShell {
                 let mut notes = self.open_notes()?;
                 let vault_path = notes.vault.root_path().to_string();
                 let result = add_task_item(&mut notes, &p, &ctx)?;
+                let warning = notes.warning;
                 self.emit(ShellEvent::VaultChanged {
                     vault_path,
                     reason: VaultChangeReason::Tasks,
                 });
+                self.warn(warning);
                 reply::<rpc_method::TasksAdd>(method, result)
             }
             "tasks.update" => {
@@ -4732,12 +4737,13 @@ impl AppShell {
                 let p: WidgetsApplyInboxParams =
                     parse_optional_params::<rpc_method::WidgetsApplyInbox>(method, params)?;
                 let ctx = self.planning_context();
-                let (res, vault_path) = {
+                let (res, vault_path, warning) = {
                     let mut notes = self.open_notes()?;
                     let r = apply_widget_inbox(&mut notes, &ctx, &p)?;
                     notes.sync_events();
-                    (r, notes.vault.root_path().to_string())
+                    (r, notes.vault.root_path().to_string(), notes.warning)
                 };
+                self.warn(warning);
                 if !res.modified_paths.is_empty() {
                     self.emit(ShellEvent::VaultChanged {
                         vault_path,
@@ -10009,7 +10015,22 @@ impl AppShell {
             security: &mut self.security,
             now,
             language: self.settings.language,
+            warning: None,
         })
+    }
+
+    /// Tells the windows of [`OpenNotes::warning`], once the change is done.
+    fn warn(&mut self, warning: Option<String>) {
+        let Some(message) = warning else {
+            return;
+        };
+        self.emit(ShellEvent::Toast {
+            id: "encrypted-day-reminder".to_owned(),
+            message,
+            tone: Some(ToastTone::Warning),
+            action_label: None,
+            action_command_id: None,
+        });
     }
 
     fn resolve_unlocked_encrypted_note(
