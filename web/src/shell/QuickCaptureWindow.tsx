@@ -33,7 +33,14 @@ function readStoredTarget(): CaptureTarget {
   return 'journal';
 }
 
+/**
+ * A draft for a day whose page is encrypted. It is never put into the browser's storage, which is a
+ * plain file on the disk, so it lasts as long as the window's page does.
+ */
+let secretDraft = '';
+
 function readStoredDraft(): string {
+  if (secretDraft) return secretDraft;
   try {
     return localStorage.getItem(CAPTURE_DRAFT_KEY) ?? '';
   } catch {
@@ -41,9 +48,10 @@ function readStoredDraft(): string {
   }
 }
 
-function saveStoredDraft(text: string): void {
+function saveStoredDraft(text: string, isSecret = false): void {
+  secretDraft = isSecret ? text : '';
   try {
-    if (text.trim()) {
+    if (text.trim() && !isSecret) {
       localStorage.setItem(CAPTURE_DRAFT_KEY, text);
     } else {
       localStorage.removeItem(CAPTURE_DRAFT_KEY);
@@ -143,9 +151,12 @@ export function QuickCaptureBody({
     }
   }, [target]);
 
+  // Today's page is encrypted, and that is where the text goes (a task, too).
+  const isSecret = useAppStore((s) => s.journalDays.some((day) => day.isToday && day.encrypted));
+  const isDraftSecret = isSecret && target !== 'page';
   useEffect(() => {
-    saveStoredDraft(text);
-  }, [text]);
+    saveStoredDraft(text, isDraftSecret);
+  }, [text, isDraftSecret]);
 
   useEffect(() => {
     // (The lock holds the focus; it is given back here once the app is open.)

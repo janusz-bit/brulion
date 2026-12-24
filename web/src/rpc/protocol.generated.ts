@@ -2930,6 +2930,11 @@ export interface JournalCaptureParams {
 export interface JournalDay {
   blocks: EditorBlock[];
   date: string;
+  /**
+   * The day's page is encrypted: `blocks` is empty, also while the page is unlocked, and the
+   * text is shown and changed on the page `page_id` only.
+   */
+  encrypted?: boolean;
   heading: string;
   isToday: boolean;
   pageId: string;

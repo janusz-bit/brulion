@@ -25,6 +25,7 @@ import {
   desktopOpenQuickCapture,
   desktopReturnToMain,
   isTauriRuntime,
+  normalizeRpcError,
   type CalendarItem,
   type TaskItem,
 } from '@/rpc';
@@ -360,8 +361,9 @@ export function TrayCalendarBody({ host, onClose }: TrayCalendarBodyProps) {
       setCaptureInput('');
       setLiveStatus(t('trayCaptureAddedStatus', { date: selectedDate }));
       captureInputRef.current?.focus();
-    } catch {
-      setCaptureError(t('trayCaptureError'));
+    } catch (err) {
+      const { code, message } = normalizeRpcError(err);
+      setCaptureError(code === 'note_locked' ? message : t('trayCaptureError'));
     }
   };
 

@@ -13,7 +13,7 @@ use brulion_dates::{Date, Now};
 use brulion_encryption::meld;
 use brulion_index::VaultIndex;
 use brulion_markdown::is_encrypted_note_path;
-use brulion_notebook::ensure_journal;
+use brulion_notebook::{DayNote, day_note, ensure_journal};
 use brulion_vault::{ChangeSource, Vault, WriteOutcome};
 
 use crate::editor::PageEditorSession;
@@ -86,6 +86,17 @@ impl OpenNotes<'_> {
             }
         };
         self.change_note(&path, change)
+    }
+
+    /// Whether `day` takes what will be typed for it: not while its page is encrypted and locked.
+    /// Asked before a form, whose text would be lost with the refusal.
+    pub fn check_day(&mut self, day: Date) -> Result<(), RpcError> {
+        match day_note(self.vault, day) {
+            DayNote::Encrypted(encrypted) if self.unlocked_text(&encrypted.path)?.is_none() => {
+                Err(self.locked(&encrypted.path))
+            }
+            _ => Ok(()),
+        }
     }
 
     /// Changes the note at `path`, which is there.

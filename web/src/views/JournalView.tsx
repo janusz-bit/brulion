@@ -1,6 +1,6 @@
 import { AlarmClock, Bell, Check, ImagePlus, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { BrulionIcon, Button, Modal } from '@/components';
+import { BrulionIcon, Button, EmptyState, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { normalizeRpcError, type MarginTick } from '@/rpc';
 import { resolveNoteAssetUrl } from '@/shell/assetUrls';
@@ -9,6 +9,7 @@ import { collectLightboxGallery, ImageLightbox, type LightboxImageItem } from '@
 import { markdownToPreviewText } from '@/shell/plainText';
 import { mayTakeFocus } from '@/shell/focusGuard';
 import { leaveSources, useUnsavedSources } from '@/shell/sourceSaves';
+import { useSayNotSaved } from '@/shell/typedField';
 import { useAppStore } from '@/store/appStore';
 import { JournalDaySource } from './JournalDaySource';
 import { useJournalRichBlocks } from './journalRichBlocks';
@@ -153,6 +154,9 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
   const attachments = useAppStore((s) => s.attachments);
   const attachmentsHydrated = useAppStore((s) => s.attachmentsHydrated);
   const pushToast = useAppStore((s) => s.pushToast);
+  const sayNotSaved = useSayNotSaved();
+  const sayNotSavedRef = useRef(sayNotSaved);
+  sayNotSavedRef.current = sayNotSaved;
   // The shared fullscreen viewer, with every picture the stream shows as its gallery.
   const [lightbox, setLightbox] = useState<{ images: LightboxImageItem[]; index: number } | null>(
     null,
@@ -335,16 +339,13 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
       detail.handled = true;
       ev.preventDefault();
       void captureToToday(text).catch((err) => {
-        pushToast({
-          id: `journal-dictation-err-${Date.now()}`,
-          message: normalizeRpcError(err).message,
-          tone: 'danger',
-        });
+        // (Today's page can be encrypted and locked: the text is told, and can be copied.)
+        sayNotSavedRef.current(err, { field: t('dictationBarAria'), text, pageId: undefined });
       });
     };
     window.addEventListener('brulion:dictation-insert', onDictationInsert);
     return () => window.removeEventListener('brulion:dictation-insert', onDictationInsert);
-  }, [days, captureToToday, pushToast]);
+  }, [days, captureToToday, t]);
 
   useEffect(() => {
     const onKey = (ev: globalThis.KeyboardEvent) => {
@@ -689,7 +690,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
                       {relative}
                     </span>
                   ) : null}
-                  {editorSourceMode ? null : (
+                  {editorSourceMode || day.encrypted ? null : (
                     <Button
                       type="button"
                       variant="icon"
@@ -721,7 +722,23 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
               )}
             </div>
 
-            {editorSourceMode ? (
+            {day.encrypted ? (
+              // Its text is on its page only, behind the password.
+              <EmptyState
+                message={t('encLockedTitle')}
+                action={
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    data-testid={`journal-day-encrypted-open-${day.date}`}
+                    onClick={() => openDayAsPage(day.pageId)}
+                  >
+                    {t('openAsPage')}
+                  </Button>
+                }
+              />
+            ) : editorSourceMode ? (
               <JournalDaySource
                 pageId={day.pageId}
                 heading={day.heading}

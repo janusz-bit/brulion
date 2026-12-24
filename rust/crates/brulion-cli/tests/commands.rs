@@ -392,6 +392,80 @@ fn weekly_and_monthly_notes() {
     );
 }
 
+/// A day whose page the app encrypted: the command line has no key, so every command that writes
+/// into the day or reads it says that the page is encrypted, and makes no plain one beside it.
+#[test]
+fn an_encrypted_day_is_refused_by_name() {
+    const CIPHER: &str = r#"{"version": "2.0", "encodedData": "AAAA"}"#;
+    let mut sandbox = Sandbox::new("encrypted-day");
+    for encrypted in ["journals/2026-10-14.mdenc", "journals/2026_10_14.mdenc"] {
+        let dir = sandbox.vault(&[
+            (encrypted, CIPHER),
+            ("templates/journal.md", "## {{weekday}}\n- \n"),
+            ("Nawyki.md", "- Medytacja\n  habit:: codziennie\n"),
+        ]);
+        for args in [
+            &["capture", "tajne jutro o 9"][..],
+            &["journal", "append", "tajne"],
+            &["journal", "append", "tajne", "--date", "dzisiaj"],
+            &["--dry-run", "journal", "append", "tajne"],
+            &["journal", "read"],
+            &["task", "add", "tajne"],
+            &["task", "add", "tajne", "--page", "today"],
+            &["remind", "add", "tajne", "--at", "jutro o 9"],
+            &["page", "append", "today", "tajne"],
+            &["page", "append", "2026-10-14", "tajne"],
+            &["page", "append", "journals/2026-10-14", "tajne"],
+            &["page", "append", "journals/2026-10-14.md", "tajne"],
+            &["page", "read", "today"],
+            &["habit", "tick", "Medytacja"],
+            &["habit", "skip", "Medytacja", "--date", "2026-10-14"],
+            &["uri", "run", "brulion://append?text=tajne"],
+        ] {
+            let r = sandbox.run(&dir, args);
+            assert_eq!(r.code, 4, "{args:?}: {}", r.describe());
+            assert_eq!(r.error_code(), "note_encrypted", "{args:?}");
+            assert!(r.out.contains(encrypted), "{args:?}: {}", r.describe());
+            assert!(
+                !exists(&dir, "journals/2026-10-14.md"),
+                "{args:?}: a plain page"
+            );
+            assert_eq!(read_text(&dir, encrypted), CIPHER, "{args:?}");
+        }
+        // Where the day is can be asked.
+        let r = sandbox.run(&dir, &["journal", "path"]);
+        assert_eq!(r.code, 0, "{}", r.describe());
+        assert_eq!(r.text("path"), encrypted);
+        assert!(r.flag("exists"));
+        assert!(r.flag("encrypted"));
+        // Another day is no business of that page.
+        let r = sandbox.run(&dir, &["journal", "append", "jawne", "--date", "jutro"]);
+        assert_eq!(r.code, 0, "{}", r.describe());
+        assert_eq!(
+            read_text(&dir, "journals/2026-10-15.md"),
+            "## Thursday\n- jawne\n"
+        );
+        // A gym command of the extension that writes a day.
+        let r = sandbox.run(&dir, &["gym", "weigh", "81,5 kg"]);
+        assert_ne!(r.code, 0, "{}", r.describe());
+        assert!(r.out.contains("encrypted"), "{}", r.describe());
+        assert!(!exists(&dir, "journals/2026-10-14.md"));
+    }
+
+    // Both files: the plain page is the day, as in the app.
+    let dir = sandbox.vault(&[
+        ("journals/2026-10-14.mdenc", CIPHER),
+        ("journals/2026-10-14.md", "- jawne\n"),
+    ]);
+    let r = sandbox.run(&dir, &["journal", "append", "dopisane"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(
+        read_text(&dir, "journals/2026-10-14.md"),
+        "- jawne\n- dopisane\n"
+    );
+    assert_eq!(read_text(&dir, "journals/2026-10-14.mdenc"), CIPHER);
+}
+
 #[test]
 fn capture_and_journals() {
     let mut sandbox = Sandbox::new("capture");

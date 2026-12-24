@@ -332,6 +332,21 @@ fn a_task_for_an_encrypted_page_goes_into_its_text() {
     assert_eq!(app.day(), format!("{DAY}- [ ] Kupić żłobek\r\n"));
 }
 
+/// The form of a set is not opened for a day that would refuse what is typed into it.
+#[test]
+fn the_form_of_a_set_is_not_asked_for_a_locked_day() {
+    let mut app = app(&[]);
+    let ask = json!({ "extension": "silownia", "id": "quick-log-set", "slot": "sidebar" });
+    let refused = app
+        .shell
+        .handle_rpc("extensions.activateContribution", ask.clone())
+        .expect_err("locked");
+    assert_eq!(refused.code, "note_locked", "{refused:?}");
+    app.unlock();
+    let asked = app.rpc("extensions.activateContribution", ask);
+    assert!(asked["question"].is_object(), "{asked}");
+}
+
 /// Today stands in the journal as its encrypted page: its text only there, and what is typed for
 /// today goes to it.
 #[test]

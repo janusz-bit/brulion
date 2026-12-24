@@ -442,6 +442,29 @@ fn article_into_new_page() {
     );
 }
 
+/// A clip for a day whose page is encrypted, or whose link would go there: refused before anything
+/// is made.
+#[test]
+fn an_encrypted_day_takes_no_clip() {
+    let encrypted = "journals/2026-11-20.mdenc";
+    let mut sandbox = Sandbox::new("encrypted-day");
+    let dir = sandbox.vault(&[(encrypted, "{}")]);
+    let place = ["--place", "journal"];
+    let link = ["--folder", "Wycinki", "--journal-link"];
+    for where_ in [&place[..], &link[..]] {
+        let mut args = vec!["clip", "save", "--title", "Żółw", "--html", "<p>gad</p>"];
+        args.extend_from_slice(where_);
+        let r = sandbox.run(&dir, &args);
+        assert_eq!(r.code, 4, "{where_:?}: {}", r.describe());
+        assert!(r.out.contains("note_encrypted"), "{}", r.describe());
+        assert!(r.out.contains(encrypted), "{}", r.describe());
+        assert_eq!(read_text(&dir, encrypted), "{}");
+        let made = |name: &str| std::path::Path::new(&dir).join(name).exists();
+        assert!(!made("journals/2026-11-20.md"), "{where_:?}");
+        assert!(!made("Wycinki"), "{where_:?}");
+    }
+}
+
 #[test]
 fn into_journal_and_heading() {
     let journal = "- [ ] Zadanie\r\n- \r\n";
