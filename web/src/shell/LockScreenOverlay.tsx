@@ -16,6 +16,7 @@ import { useI18n } from '@/i18n/useI18n';
 import { authenticateAndroidBiometric, isAndroidDeviceSecure } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { flushActiveEdits, settleWithin } from './draftFlush';
+import { useNoNativeFullscreen } from './nativeFullscreen';
 import { useOverlay } from './overlayStack';
 import { useUnsavedSources } from './sourceSaves';
 
@@ -125,6 +126,7 @@ export function LockScreenOverlay() {
     onEscape: () => true,
     onTab: (event) => trapTab(event, overlayRef.current),
   });
+  useNoNativeFullscreen(lockStatus.locked);
 
   // Biometric button when available (prevents IME popping under system prompt), else PIN input,
   // also once the prompt was cancelled or failed. While that one is disabled (a prompt is up, a

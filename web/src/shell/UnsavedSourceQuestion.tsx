@@ -6,6 +6,7 @@ import { useAppStore } from '@/store/appStore';
 import { InlineConfirm } from '@/views/SettingsM7Primitives';
 import { draftPageTitle, fileNameOf } from './draftNames';
 import { unsavedDrafts, type UnsavedDraft } from './sessionDrafts';
+import { useNoNativeFullscreen } from './nativeFullscreen';
 import { someSourceIsRefused, useUnsavedSources } from './sourceSaves';
 
 /** Names a draft that is lost: a locked note's not at all, another notebook's with the notebook. */
@@ -67,6 +68,7 @@ export function UnsavedSourceQuestion() {
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, []);
+  useNoNativeFullscreen(asked !== null);
   if (!asked || isLocked) return null;
 
   return (

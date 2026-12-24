@@ -48,8 +48,10 @@ rule ends with the test that enforces it (`path :: test title`) or says that not
   Not enforced yet.
 - `z-index` takes a level of the stacking scale: `--brulion-z-raised`, `--brulion-z-sticky`,
   `--brulion-z-floating`, `--brulion-z-popover`, `--brulion-z-overlay`, `--brulion-z-modal`,
-  `--brulion-z-toast`, `--brulion-z-lock`, `--brulion-z-system`. No new number.
-  Enforced by: `web/src/styles/scaleRatchet.test.ts :: holds every stylesheet at its baseline of raw z-index values`
+  `--brulion-z-toast`, `--brulion-z-lock`, `--brulion-z-system`. No new number. What fills the
+  window takes `--brulion-z-modal`; only the toasts, the lock and the recovery screen are above it.
+  Enforced by: `web/src/styles/scaleRatchet.test.ts :: holds every stylesheet at its baseline of raw z-index values`;
+  `web/src/styles/scaleRatchet.test.ts :: lets nothing stand above the dialogs but the toasts, the lock screen and the recovery screen`
 - A control a finger uses is at least `var(--brulion-touch-target)` (44 px) in both directions, a
   row of a phone's list `var(--brulion-touch-target-comfortable)` (48 px). No new `44px` or `48px`
   as a width or a height.

@@ -30,6 +30,11 @@ async function quitAsks(app, expected) {
     async () => (await app.state()).focusedItem?.objectName === 'unsaved-source-keep',
     'the safe answer has the focus',
   );
+  // Seen, not only there: the drawing board used to lie over the question, and took its clicks.
+  for (const objectName of ['unsaved-source-keep', 'unsaved-source-discard']) {
+    const [button] = await app.find({ objectName });
+    assert.deepEqual([button.onScreen, button.obscured ?? false], [true, false], `${objectName} is seen`);
+  }
   await sleep(PAST_THE_GRACE_MS);
   assert.equal(app.running, true, 'the app stays while the user is asked');
   assert.equal((await app.state()).window.visible, true, 'and its window is shown again');

@@ -18,6 +18,7 @@ import {
   type KeyboardEvent,
   type TouchEvent,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { Button, SegmentedControl } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
@@ -253,7 +254,8 @@ export function AndroidShareSheet({
 
   const hasFailedSummary = summaryItems.some((item) => !item.ok);
 
-  return (
+  // (In the body, where the dialogs are: what is shared while one is open comes over it.)
+  return createPortal(
     <div
       role="presentation"
       className="as-scrim"
@@ -548,6 +550,7 @@ export function AndroidShareSheet({
           )}
         </footer>
       </section>
-    </div>
+    </div>,
+    document.body,
   );
 }

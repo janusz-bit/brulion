@@ -8,7 +8,7 @@
     },
     "ai-speech-media.css": {
       "fontSizePx": 0,
-      "zIndex": 11,
+      "zIndex": 10,
       "touchTargetPx": 5
     },
     "android-mobile.css": {
@@ -18,7 +18,7 @@
     },
     "android-platform.css": {
       "fontSizePx": 0,
-      "zIndex": 1,
+      "zIndex": 0,
       "touchTargetPx": 2
     },
     "app.css": {
@@ -63,7 +63,7 @@
     },
     "rich-blocks-views.css": {
       "fontSizePx": 1,
-      "zIndex": 12,
+      "zIndex": 11,
       "touchTargetPx": 4
     },
     "settings-parity.css": {
@@ -148,12 +148,12 @@
     },
     "views-parity-m10a.css": {
       "fontSizePx": 0,
-      "zIndex": 9,
+      "zIndex": 8,
       "touchTargetPx": 0
     },
     "views-polish.css": {
       "fontSizePx": 1,
-      "zIndex": 12,
+      "zIndex": 10,
       "touchTargetPx": 2
     }
   },
