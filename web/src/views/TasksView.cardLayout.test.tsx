@@ -114,6 +114,7 @@ describe('TasksView card layout', () => {
       const at = (y: number, height: number) => box(PANE_TOP + y - paneScroll, height);
       const testId = el.getAttribute('data-testid') ?? '';
       if (el.classList.contains('shell-sheet')) return box(PANE_TOP, paneHeight);
+      if (testId === 'tasks-view') return at(0, 5000);
       if (testId === 'tasks-quick-reminder-btn') return at(80, 28);
       if (testId === 'tasks-filter-toggle') return at(144 + picker, 28);
       if (testId === 'tasks-filter-search') return at(207 + picker, 34);
@@ -229,6 +230,25 @@ describe('TasksView card layout', () => {
       expect(inPane('tasks-filter-search')).toBe(true);
     });
 
+    it('filters opened with a key keep their search in the pane when "Filters" has just left it', () => {
+      renderTasks();
+      scrollTo(175);
+      expect(rect('tasks-filter-toggle').bottom).toBeLessThan(PANE_TOP);
+      pick(2);
+      expect(paneScroll).toBe(175);
+      fireEvent.keyDown(document.body, { key: 'f' });
+      expect(rect('tasks-filter-search').top).toBe(PANE_TOP + GAP);
+    });
+
+    it('a click on an empty place of the view does not hold the card back', () => {
+      renderTasks();
+      pick(0);
+      fireEvent.click(screen.getByTestId('tasks-view'));
+      fireEvent.keyDown(document.body, { key: 'f' });
+      expect(cardIsWhole()).toBe(true);
+      expect(inPane('tasks-filter-search')).toBe(true);
+    });
+
     it('the control just used stays in the pane where it stands above "Filters"', () => {
       // Tall enough for a part of the row above the card, until the reminder's times push it down.
       paneHeight = 880;
@@ -273,6 +293,20 @@ describe('TasksView card layout', () => {
       expect(inPane('tasks-filter-search')).toBe(true);
     });
 
+    it('typing a search beside the picked row moves nothing, though its pill pushes the row down', async () => {
+      // Tall enough for a part of the row above the card.
+      paneHeight = 880;
+      renderTasks({ filters: true });
+      pick(0);
+      scrollTo(0);
+      expect(rect(`task-row-${idAt(0)}`).top).toBeLessThan(rect('task-detail-card').top);
+      const search = screen.getByTestId('tasks-filter-search');
+      search.focus();
+      fireEvent.change(search, { target: { value: 'zadanie' } });
+      expect(await screen.findByTestId('tasks-active-filter-search')).toBeInTheDocument();
+      expect(paneScroll).toBe(0);
+    });
+
     it('a pane made lower while the search has the focus does not go to a picked row far below', () => {
       renderTasks({ filters: true });
       pick(FAR);
@@ -287,14 +321,25 @@ describe('TasksView card layout', () => {
       ).toBe(`${paneHeight}px`);
     });
 
-    it('a pane made lower beside the picked row keeps the focused search in the pane', () => {
+    it('a pane made lower beside the picked row gives the card what the filters leave', () => {
+      paneHeight = 1000;
+      renderTasks({ filters: true });
+      pick(0);
+      expect(paneScroll).toBe(0);
+      paneHeight = 600;
+      act(() => resizePane());
+      expect(rect('tasks-filter-toggle').top).toBe(PANE_TOP + GAP);
+      expect(inPane('tasks-filter-search')).toBe(true);
+    });
+
+    it("a pane made lower by a phone's keyboard moves nothing under who types above the list", () => {
       paneHeight = 1000;
       renderTasks({ filters: true });
       pick(0);
       screen.getByTestId('tasks-filter-search').focus();
       paneHeight = 600;
       act(() => resizePane());
-      expect(paneScroll).toBeGreaterThan(0);
+      expect(paneScroll).toBe(0);
       expect(inPane('tasks-filter-search')).toBe(true);
     });
   });

@@ -30,6 +30,9 @@ function scrollParent(el: Element): HTMLElement | null {
  * the card it opened: the list scrolls by as little as it takes to bring the row above the card
  * (never past the row's own top). Returns the distance scrolled for a docked card.
  *
+ * A `⛔` chip leads anywhere in the list: a picked row of which nothing is in the pane is brought
+ * into it, beside the card as well.
+ *
  * The docked card cannot rise above the list's own top. Where the list starts low (the filters are
  * open above it), the card would run past the window's lower edge: the list is scrolled first by what
  * the card lacks, within the same limit.
@@ -48,6 +51,7 @@ export function keepRowAboveCard(row: Element, card: Element, controls?: Element
   if (!docked && !controls) {
     // (The phone's sheet keeps the pill's room with `scroll-padding-bottom`, android-mobile.css.)
     card.scrollIntoView?.({ block: 'nearest' });
+    if (!isRowInSight(row, card)) row.scrollIntoView?.({ block: 'nearest' });
     return 0;
   }
   const parent = scrollParent(row);
@@ -64,7 +68,9 @@ export function keepRowAboveCard(row: Element, card: Element, controls?: Element
     const delta = Math.min(wanted, room);
     if (delta > 0) parent.scrollTop += delta;
   };
-  if (row.getBoundingClientRect().height === 0 || card.getBoundingClientRect().height === 0) return 0;
+  const picked = row.getBoundingClientRect();
+  if (picked.height === 0 || card.getBoundingClientRect().height === 0) return 0;
+  if (!controls && picked.bottom <= viewport.top) parent.scrollTop += picked.top - viewport.top - GAP;
   // The room the card keeps under itself: the gap, and on a phone the pill.
   const below =
     Number.parseFloat(docked ? cardStyle.bottom : window.getComputedStyle(parent).scrollPaddingBottom) || 0;

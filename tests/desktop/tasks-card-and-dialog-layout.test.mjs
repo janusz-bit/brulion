@@ -577,17 +577,19 @@ test('1200×800 with a pane split top and bottom: the card is shorter than its p
   await app.assertNoJsErrors();
 });
 
-test('1200×800: jumping via a ⛔ chip to a picked row wholly below the card scrolls it above the card', async () => {
+test('1200×800: a ⛔ chip brings the row it leads to into view above the card, from far below and from far above', async () => {
   const deepNote = 'Głęboka zależność';
   const deepBody = [
     `# ${deepNote}`,
     '',
     '- [ ] Pierwsze zadanie z zależnością ⛔ dolne 📅 2020-01-01',
-    ...Array.from({ length: 55 }, (_, i) => `- [ ] Zadanie wypełniające ${String(i + 1).padStart(2, '0')}`),
-    '- [ ] Dolne zadanie blokujące — zażółć gęślą jaźń 🆔 dolne',
+    '- [ ] Górne zadanie blokujące — łąka 🆔 gorne',
+    ...Array.from({ length: 54 }, (_, i) => `- [ ] Zadanie wypełniające ${String(i + 1).padStart(2, '0')}`),
+    '- [ ] Dolne zadanie blokujące — zażółć gęślą jaźń 🆔 dolne ⛔ gorne',
     '',
   ].join('\n');
   const topId = `${deepNote}.md#L2`;
+  const upperId = `${deepNote}.md#L3`;
   const bottomId = `${deepNote}.md#L58`;
   const app = await session.restart(['--size', '1200x800']);
   await openTasks(app, { note: deepNote, body: deepBody }, async () => {
@@ -624,6 +626,33 @@ test('1200×800: jumping via a ⛔ chip to a picked row wholly below the card sc
   assert.ok(
     middle <= cardAfter.geometry.y + 1,
     `jumped-to row (middle ${middle}) scrolled above the card (top ${cardAfter.geometry.y})`,
+  );
+
+  // And back up: that task waits for one whose row is above the pane now.
+  const [pane] = await app.find({ type: 'main' });
+  const [upperBefore] = await app.find({ objectName: `task-row-text-${upperId}`, visibleOnly: false });
+  assert.ok(
+    upperBefore.geometry.y + upperBefore.geometry.height <= pane.geometry.y,
+    `the upper row ${JSON.stringify(upperBefore.geometry)} is wholly above the pane ${JSON.stringify(pane.geometry)}`,
+  );
+  const [chipUp] = await app.find({
+    objectName: `task-dep-open-${bottomId}-gorne`,
+    within: cardAfter.handle,
+    visibleOnly: false,
+  });
+  assert.ok(chipUp, 'the lower task has a dependency chip, too');
+  await app.click({ handle: chipUp.handle });
+  await until(async () => {
+    const [detailText] = await app.find({ objectName: 'task-detail-text' });
+    return detailText?.text?.includes('Górne zadanie blokujące') ? detailText : null;
+  }, 'detail card switched to the upper blocking task');
+  await app.idle();
+  const [cardUp] = await app.find({ objectName: 'task-detail-card' });
+  const [upperAfter] = await app.find({ objectName: `task-row-text-${upperId}`, visibleOnly: false });
+  assert.equal(upperAfter?.onScreen, true, `the upper row ${JSON.stringify(upperAfter?.geometry)} is on screen`);
+  assert.ok(
+    upperAfter.geometry.y + upperAfter.geometry.height / 2 <= cardUp.geometry.y + 1,
+    `the upper row ${JSON.stringify(upperAfter.geometry)} is above the card ${JSON.stringify(cardUp.geometry)}`,
   );
   await app.click({ objectName: 'task-detail-close' });
   await app.waitFor({ objectName: 'task-detail-card', gone: true });

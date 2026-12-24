@@ -502,18 +502,17 @@ export function TasksView() {
   // The control used last. (Clicks count too: WebKit on macOS does not focus a clicked button.)
   const usedControlRef = useRef<Element | null>(null);
   const noteUsedControl = useCallback((event: SyntheticEvent) => {
-    const target = event.target as Element;
-    usedControlRef.current = target.closest('button, input, select') ?? target;
+    usedControlRef.current = (event.target as Element).closest('button, input, select');
   }, []);
 
   // After a change above the list, or of the pane's size, the card gets the room it lacks only from
-  // a user who is at the picked row, and never at the cost of the filters: "Filters" (the panel and
-  // its search field are below it; a key opens it, too) and the control used last stay in the pane.
+  // a user who is at the picked row, and never at the cost of the filters: "Filters", the search
+  // field at the top of their panel (a key opens it, too) and the control used last stay in the pane.
   const makeRoomForCard = useCallback(() => {
     const picked = pickedRowInSightRef.current ? findPickedRow() : null;
     if (picked) {
-      const controls = [filterToggleRef.current, usedControlRef.current].filter((el) => el !== null);
-      keepRowAboveCard(picked.row, picked.card, controls);
+      const controls = [filterToggleRef.current, searchInputRef.current, usedControlRef.current];
+      keepRowAboveCard(picked.row, picked.card, controls.filter((el) => el !== null));
     }
     notePickedRow();
   }, [findPickedRow, notePickedRow]);
@@ -547,12 +546,17 @@ export function TasksView() {
       if (nextWidth !== lastWidth || nextHeight !== lastHeight) {
         lastWidth = nextWidth;
         lastHeight = nextHeight;
-        makeRoomForCard();
+        // A phone's keyboard makes the pane lower, too: nothing moves under who types above the list.
+        const field = document.activeElement;
+        const isTypingAbove =
+          field instanceof HTMLInputElement && pane.contains(field) && !workspace.contains(field);
+        if (isTypingAbove) notePickedRow();
+        else makeRoomForCard();
       }
     });
     observer.observe(pane);
     return () => observer.disconnect();
-  }, [makeRoomForCard]);
+  }, [makeRoomForCard, notePickedRow]);
 
   useEffect(() => {
     const workspace = workspaceRef.current;
@@ -563,27 +567,30 @@ export function TasksView() {
   }, [selectedPresent, notePickedRow]);
 
   // The card docked at the bottom of a narrow column lies over the lower rows: a row picked there
-  // or wholly below it is scrolled up just above it. Only a new pick takes the user to the row.
+  // or wholly below it is scrolled up just above it. Only a new pick takes the user to the row, from
+  // anywhere in the list.
   useLayoutEffect(() => {
     const picked = selectedTaskId && selectedPresent ? findPickedRow() : null;
     if (picked) keepRowAboveCard(picked.row, picked.card);
   }, [selectedTaskId, selectedPresent, findPickedRow]);
 
-  // What is above the list changed its height: the filters, the pills, the bars.
+  // Something opened or closed above the list: the filters, the reminder's times, the saved queries.
+  // (The filters' pills take one line, while a filter is being typed or picked: nothing moves then.)
   useLayoutEffect(() => {
     makeRoomForCard();
-  }, [
-    filterPanelOpen,
-    activeFilterPills.length,
-    savedQueries.length,
-    reminderPickerOpen,
-    makeRoomForCard,
-  ]);
+  }, [filterPanelOpen, savedQueries.length, reminderPickerOpen, makeRoomForCard]);
 
-  // A pick or a new list moves the row without a scroll.
+  // A pick, a new list or the pills move the row without a scroll.
   useLayoutEffect(() => {
     notePickedRow();
-  }, [selectedTaskId, selectedPresent, taskSections, collapsed, notePickedRow]);
+  }, [
+    selectedTaskId,
+    selectedPresent,
+    taskSections,
+    collapsed,
+    activeFilterPills.length,
+    notePickedRow,
+  ]);
 
   const handleResetFilters = useCallback(() => {
     setSearchInput('');

@@ -143,6 +143,37 @@ describe('keepRowAboveCard', () => {
     expect(parent.scrollTop).toBe(0);
   });
 
+  it('brings a picked row wholly above the pane down to its top edge', () => {
+    // A `⛔` chip of a task far down the list leads to one near its start.
+    const { row, card, parent } = setup({ rowTop: 2100, cardTop: 440 });
+    parent.scrollTop = 3000;
+    expect(keepRowAboveCard(row, card)).toBe(-1008);
+    expect(row.getBoundingClientRect().top).toBe(108);
+  });
+
+  it('leaves a row that the edge of the pane cuts where it was clicked', () => {
+    const { row, card, parent } = setup({ rowTop: 80, cardTop: 440 });
+    expect(keepRowAboveCard(row, card)).toBe(0);
+    expect(parent.scrollTop).toBe(0);
+  });
+
+  it('beside a card, brings only a row out of the pane into view', () => {
+    // The pane is y 100–800; the last two rows are cut by its edges.
+    for (const [rowTop, moves] of [
+      [-900, true],
+      [850, true],
+      [300, false],
+      [80, false],
+      [780, false],
+    ] as const) {
+      const { row, card } = setup({ rowTop, cardTop: 440, cardTopStyle: '16px' });
+      const into = vi.fn();
+      row.scrollIntoView = into;
+      keepRowAboveCard(row, card);
+      expect(into.mock.calls, `a row at ${rowTop}`).toEqual(moves ? [[{ block: 'nearest' }]] : []);
+    }
+  });
+
   it('does nothing where nothing is laid out', () => {
     const parent = document.createElement('div');
     parent.style.overflowY = 'auto';
