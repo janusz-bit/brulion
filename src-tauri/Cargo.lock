@@ -470,6 +470,8 @@ dependencies = [
  "libloading",
  "log",
  "notify",
+ "objc2",
+ "objc2-foundation",
  "png",
  "regex",
  "serde",

@@ -858,6 +858,16 @@ neutral values (`granted: true`, `scheduled: 0`, empty activation).
 The plugin also emits the events `notification-activated` `{ path, line }`, `share-received` `{ json }`, `automation-uri` `{ uri }`, `widget-inbox-updated` `{ pendingCount }`, and `agent-stop-requested` `{}` — Stop tapped in the `AgentService` notification (listen with
 `addPluginListener('brulion-android', '<event>', cb)`).
 
+## Typed text on macOS
+
+macOS makes a long dash of a typed `--` and curly quotes of straight ones, in every field of a
+WKWebView that does not turn spell checking off. That breaks what is syntax in Brulion: a CSS
+snippet, an agent's command line, a query, a path. The app turns both off for itself before its first
+window (`src-tauri/src/typed_text_macos.rs`: the user defaults `WebAutomaticDashSubstitutionEnabled`
+and `WebAutomaticQuoteSubstitutionEnabled`; `defaults write` still wins). The words a user has the
+system replace, and Brulion's own input rules in notes, work as before.
+`tests/desktop/ui-zoom.test.mjs` types a snippet with both.
+
 ## Desktop spell-check dictionaries
 
 Desktop packages (Linux, Windows, macOS) bundle three Hunspell `.aff`/`.dic` dictionaries in
