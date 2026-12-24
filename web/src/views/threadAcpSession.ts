@@ -50,6 +50,10 @@ export function blankThreadAcpSession(
   };
 }
 
+/** A turn under way waits while a question of its agent is not answered. */
+const statusAtWork = (session: ThreadAcpSession) =>
+  session.pendingApprovals.length > 0 ? 'waiting_approval' : 'working';
+
 /** `session` after one event of its own; null once its agent is stopped. */
 export function withAcpEvent(session: ThreadAcpSession, ev: AcpEventDto): ThreadAcpSession | null {
   const next = ev.sessionInfo ? { ...session, sessionInfo: ev.sessionInfo } : session;
@@ -57,17 +61,13 @@ export function withAcpEvent(session: ThreadAcpSession, ev: AcpEventDto): Thread
     case 'delta':
       return {
         ...next,
-        status: 'working',
+        status: statusAtWork(next),
         streamingText: typeof ev.text === 'string' ? ev.text : next.streamingText + (ev.delta ?? ''),
         streamingThoughts: typeof ev.thoughts === 'string' ? ev.thoughts : next.streamingThoughts,
       };
     case 'activity':
       return ev.activity
-        ? {
-            ...next,
-            status: next.pendingApprovals.length > 0 ? 'waiting_approval' : 'working',
-            activity: ev.activity,
-          }
+        ? { ...next, status: statusAtWork(next), activity: ev.activity }
         : next;
     case 'toolApproval': {
       const { approval } = ev;
