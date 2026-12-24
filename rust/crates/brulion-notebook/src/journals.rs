@@ -10,7 +10,6 @@ use brulion_markdown::{
 };
 use brulion_text::{Line, detect_eol, join_lines, split_lines};
 use brulion_util::paths;
-use brulion_util::unicode::{case_fold, nfc};
 use brulion_vault::{ChangeSource, Vault, VaultPath, WriteOutcome};
 use jiff::civil::{Date, DateTime};
 
@@ -108,16 +107,15 @@ fn encrypted_journal(vault: &Vault, date: Date, plain: &str) -> Option<Encrypted
     let is_of_day = |path: &str| day_of_encrypted(path, &dialect) == Some(date);
     // What a scan found, then the folders a day's file may be in as they are on the disk: a file
     // that just arrived is in no list yet, and has the name its own device gave it.
-    let mut found: Vec<VaultPath> = vault
-        .files()
-        .into_iter()
-        .filter(|f| !f.is_dir && is_of_day(&f.path) && on_disk(vault, &f.path))
-        .map(|f| f.path)
-        .collect();
+    let listed = vault.files_where(|f| !f.is_dir && is_of_day(&f.path));
+    let mut found: Vec<VaultPath> = listed.into_iter().map(|f| f.path).collect();
+    found.retain(|path| on_disk(vault, path));
     if found.is_empty() {
-        found = files_on_disk(vault, paths::dirname(plain));
-        found.extend(files_on_disk(vault, &config.journals_folder));
-        found.retain(|path| is_of_day(path));
+        let folder = paths::dirname(plain);
+        found = vault.files_on_disk(folder, is_of_day);
+        if folder != config.journals_folder {
+            found.extend(vault.files_on_disk(&config.journals_folder, is_of_day));
+        }
     }
     // Several: the name a plain file would have, the configured folder's spelling, else the first.
     let stem = paths::strip_markdown_extension(plain);
@@ -126,45 +124,6 @@ fn encrypted_journal(vault: &Vault, date: Date, plain: &str) -> Option<Encrypted
     found.sort_by(|a, b| (rank(a), a).cmp(&(rank(b), b)));
     let path = found.into_iter().next()?;
     Some(EncryptedDay { path })
-}
-
-/// A name as names are compared here: letter case and Unicode form aside, as a sync between
-/// devices may change both.
-fn name_key(name: &str) -> String {
-    case_fold(&nfc(name))
-}
-
-/// The files in the folder `folder` names, in any spelling it has on the disk ([`name_key`]), by
-/// the vault's paths; also those no scan has listed yet.
-fn files_on_disk(vault: &Vault, folder: &str) -> Vec<VaultPath> {
-    let fs = vault.fs();
-    let root = vault.root_path().trim_end_matches('/').to_owned();
-    let absolute = |relative: &str| format!("{root}/{relative}");
-    let join = |parent: &str, name: &str| match parent {
-        "" => name.to_owned(),
-        _ => format!("{parent}/{name}"),
-    };
-    let names_in = |folder: &str| fs.read_dir(&absolute(folder)).unwrap_or_default();
-    let mut folders = vec![String::new()];
-    for segment in folder.split('/').filter(|s| !s.is_empty()) {
-        let wanted = name_key(segment);
-        let below = |parent: &String| {
-            names_in(parent)
-                .into_iter()
-                .filter(|name| name_key(name) == wanted)
-                .map(|name| join(parent, &name))
-                .collect::<Vec<_>>()
-        };
-        folders = folders.iter().flat_map(below).collect();
-    }
-    let is_file = |path: &String| fs.metadata(&absolute(path)).is_some_and(|m| m.is_file());
-    folders
-        .iter()
-        .flat_map(|folder| names_in(folder).into_iter().map(|name| join(folder, &name)))
-        .filter(is_file)
-        .map(|path| paths::normalize(&path))
-        .filter(|path| vault.reaches(path))
-        .collect()
 }
 
 /// The note of the day `date`, plain or encrypted: its existing file (also one that just arrived on

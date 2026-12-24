@@ -33,8 +33,6 @@ use crate::vault_ops::sync_vault_events_with_stats;
 /// the write.
 pub const WRITE_ATTEMPTS: usize = 3;
 
-const BOM: &[u8] = "\u{feff}".as_bytes();
-
 /// The open notebook as a change of its notes needs it.
 pub struct OpenNotes<'a> {
     pub vault: &'a mut Vault,
@@ -191,15 +189,10 @@ impl OpenNotes<'_> {
     /// Writes `text` over the file whose bytes were `read`; `false` when it holds others by now, or
     /// is gone: the note may be elsewhere, encrypted (a sync brought that page).
     fn write_over(&mut self, path: &str, text: &str, read: &[u8]) -> Result<bool, RpcError> {
-        let mut data = Vec::with_capacity(text.len() + BOM.len());
-        if read.starts_with(BOM) {
-            data.extend_from_slice(BOM);
-        }
-        data.extend_from_slice(text.as_bytes());
-        match self
+        let written = self
             .vault
-            .write_binary_if_unchanged(path, &data, Some(read), ChangeSource::User)
-        {
+            .write_text_over(path, text, read, ChangeSource::User);
+        match written {
             WriteOutcome::Written => {
                 self.sync_events();
                 Ok(true)

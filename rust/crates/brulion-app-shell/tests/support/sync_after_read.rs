@@ -2,6 +2,7 @@
 
 use std::io::Read;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use brulion_vault::{CreateError, FsWriter, MemFs, Meta, Replaced, VaultFs};
 
@@ -14,12 +15,24 @@ pub struct SyncAfterRead {
     fs: MemFs,
     /// The file, how many reads of it are followed by the act, and the act.
     pending: Mutex<Option<(String, usize, Act)>>,
+    questions: AtomicUsize,
 }
 
 impl SyncAfterRead {
     pub fn new(fs: MemFs) -> Self {
         let pending = Mutex::new(None);
-        Self { fs, pending }
+        let questions = AtomicUsize::new(0);
+        Self {
+            fs,
+            pending,
+            questions,
+        }
+    }
+
+    /// How often the notebook asked the disk what is at a path, or in a folder, since the last time
+    /// this was asked.
+    pub fn questions(&self) -> usize {
+        self.questions.swap(0, Ordering::Relaxed)
     }
 
     /// `act` comes after each of the next `times` reads of `path`.
@@ -35,12 +48,14 @@ impl SyncAfterRead {
 
 impl VaultFs for SyncAfterRead {
     fn metadata(&self, path: &str) -> Option<Meta> {
+        self.questions.fetch_add(1, Ordering::Relaxed);
         self.fs.metadata(path)
     }
     fn canonical_path(&self, path: &str) -> Option<String> {
         self.fs.canonical_path(path)
     }
     fn read_dir(&self, path: &str) -> Result<Vec<String>, String> {
+        self.questions.fetch_add(1, Ordering::Relaxed);
         self.fs.read_dir(path)
     }
     fn read(&self, path: &str, limit: u64) -> Result<Option<Vec<u8>>, String> {

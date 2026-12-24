@@ -731,10 +731,12 @@ export function showSecretSessionDrafts(note: DraftNote): void {
  * when the session's keys are gone (`note` omitted), or one note's in its notebook. Answers the ids
  * of the drawing drafts dropped. Plain notes and files keep theirs.
  */
-export function forgetSecretSessionDrafts(note?: DraftNote): Set<string> {
-  // (Without a note it is the app's lock or another notebook, too: `captureDraft.ts`.)
-  if (note) dropCaptureDrafts(note);
-  else hideCaptureDrafts();
+export function forgetSecretSessionDrafts(
+  note?: DraftNote,
+  { byHand = false } = {},
+): Set<string> {
+  if (byHand) dropCaptureDrafts(note);
+  else hideCaptureDrafts(note);
   const applies = (vaultPath: string, pageId: string | null) => isOf(note, vaultPath, pageId);
   for (const drafts of [commentDrafts, hiddenCommentDrafts]) {
     for (const [key, draft] of drafts) {

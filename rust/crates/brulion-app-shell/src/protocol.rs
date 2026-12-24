@@ -7602,13 +7602,20 @@ pub enum ShellEvent {
     /// notebook, or as they were not used for the time set (`time_over`). A window shows none of
     /// their text. After the time was over, what was typed is taken for a few seconds more, and
     /// the window keeps what cannot be saved until the note is unlocked; a lock by hand drops it.
+    /// `by_hand`: the user locked these notes themselves, not the app or the notebook.
     #[serde(rename = "encryption.locked", rename_all = "camelCase")]
     EncryptionLocked {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         page_id: Option<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         time_over: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        by_hand: bool,
     },
+    /// The encrypted note `page_id` was decrypted for good, with its password, and is gone: what a
+    /// window hid until its unlock is there again.
+    #[serde(rename = "encryption.decrypted", rename_all = "camelCase")]
+    EncryptionDecrypted { page_id: String },
     /// The app was locked or unlocked, in whichever window: each shows the lock, or opens with it.
     #[serde(rename = "lock.changed", rename_all = "camelCase")]
     LockChanged { locked: bool },

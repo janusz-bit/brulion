@@ -38,7 +38,7 @@ function encryptedToday() {
   const base = createMockTransport({ language: 'en', platform: 'linux' });
   const calls: Array<{ method: RpcMethodName; params: unknown }> = [];
   const listeners = new Set<(event: ShellEvent) => void>();
-  const server = { open: false, calls, todayId: '', isOther: false };
+  const server = { open: false, calls, todayId: '', isOther: false, isPlain: false };
   let plainId = '';
   const transport: RpcTransport = {
     kind: base.kind,
@@ -49,6 +49,11 @@ function encryptedToday() {
       if (method === 'encryption.status' && isToday) {
         const status = { pageId: id, path: id, isEncryptedNote: true, isUnlocked: server.open };
         return { ...status, hint: '', inlineSpans: [], keyringCount: 0 } as unknown as RpcResult<M>;
+      }
+      if (method === 'encryption.decryptNotePermanently' && isToday) {
+        const page = await base.call('page.read', { pageId: plainId });
+        server.isPlain = true;
+        return { ok: true, pageId: plainId, path: plainId, page } as unknown as RpcResult<M>;
       }
       const writes =
         method === 'journal.capture' ||
@@ -61,7 +66,7 @@ function encryptedToday() {
       if (method === 'vault.open') {
         server.isOther = (params as RpcParams<'vault.open'>).path === OTHER;
       }
-      if (method === 'journal.list' && !server.isOther) {
+      if (method === 'journal.list' && !server.isOther && !server.isPlain) {
         const list = answer as RpcResult<'journal.list'>;
         const days = list.days.map((day) => {
           if (!day.isToday) return day;
@@ -109,6 +114,9 @@ async function closeCapture() {
   await waitFor(() => expect(screen.queryByTestId('quick-capture')).toBeNull());
 }
 
+const type = (value: string) => fireEvent.change(field(), { target: { value } });
+const state = () => useAppStore.getState();
+const refresh = () => act(async () => void (await state().refreshCoreData()));
 const openNotebook = (path: string) =>
   act(async () => void (await useAppStore.getState().openVault(path)));
 const stored = () => window.localStorage.getItem(DRAFT_KEY);
@@ -230,6 +238,133 @@ describe('today’s page is encrypted', () => {
     await openCapture();
     await act(async () => {});
     expect(field().value).toBe('');
+  }, 30_000);
+
+  it('a draft for it stays off the disk after the target, the day and the dialog change', async () => {
+    const server = await openApp();
+    await openCapture('Prezent dla Łucji');
+    fireEvent.click(screen.getByTestId('capture-target-page'));
+    await closeCapture();
+    await openCapture();
+    expect(field().value).toBe('Prezent dla Łucji');
+    expect(stored()).toBeNull();
+
+    // After midnight: the new day is a plain one.
+    fireEvent.click(screen.getByTestId('capture-target-journal'));
+    server.isPlain = true;
+    await refresh();
+    await closeCapture();
+    await openCapture();
+    type('Prezent dla Łucji i Zosi');
+    expect(field().value).toBe('Prezent dla Łucji i Zosi');
+    expect(stored()).toBeNull();
+  }, 30_000);
+
+  it('every notebook keeps the draft typed in it, however the capture goes between them', async () => {
+    await openApp();
+    const home = state().vaultPath;
+    await openCapture();
+    type('Prezent dla Łucji');
+    await openNotebook(OTHER);
+    type('Jawna myśl');
+    await openNotebook(home);
+    expect(field().value).toBe('Prezent dla Łucji');
+    expect(stored()).toBe('Jawna myśl');
+    await openNotebook(OTHER);
+    expect(field().value).toBe('Jawna myśl');
+  }, 30_000);
+
+  it('the stored draft may be shown there, and stays on the disk', async () => {
+    window.localStorage.setItem(DRAFT_KEY, 'Jawna myśl');
+    await openApp();
+    await openCapture();
+    expect(field().value).toBe('Jawna myśl');
+    expect(screen.getByTestId('capture-draft-restored')).toBeInTheDocument();
+    await act(async () => {});
+    expect(stored()).toBe('Jawna myśl');
+    // What is typed on from it is this day's; the stored one is as it was.
+    type('Jawna myśl i prezent dla Łucji');
+    await closeCapture();
+    expect(stored()).toBe('Jawna myśl');
+    await openCapture();
+    expect(field().value).toBe('Jawna myśl i prezent dla Łucji');
+  }, 30_000);
+
+  it('a text that is handed over goes after the draft that is there', async () => {
+    await openApp();
+    await openCapture('Prezent dla Łucji');
+    await closeCapture();
+    await openCapture('https://przykład.pl');
+    expect(field().value).toBe('Prezent dla Łucji\nhttps://przykład.pl');
+    await closeCapture();
+    await openCapture('https://przykład.pl');
+    fireEvent.click(screen.getByRole('button', { name: 'Clear draft' }));
+    expect(field().value).toBe('');
+  }, 30_000);
+
+  it('what is typed before the day is known is for its own notebook', async () => {
+    await openApp();
+    const home = state().vaultPath;
+    await openCapture();
+    act(() => useAppStore.setState({ journalDays: [] }));
+    type('Prezent dla Łucji');
+    await openNotebook(OTHER);
+    expect(field().value).toBe('');
+    expect(stored()).toBeNull();
+    await openNotebook(home);
+    expect(field().value).toBe('Prezent dla Łucji');
+    expect(stored()).toBeNull();
+
+    // A day that turns out to be plain has it stored, as ever.
+    await openNotebook(OTHER);
+    act(() => useAppStore.setState({ journalDays: [] }));
+    type('Jawna myśl');
+    expect(stored()).toBeNull();
+    await refresh();
+    expect(stored()).toBe('Jawna myśl');
+  }, 30_000);
+
+  it('a hidden draft is back once its page is decrypted for good', async () => {
+    const server = await openApp();
+    server.open = true;
+    await openCapture('Prezent dla Łucji');
+    await act(async () => {});
+    server.open = false;
+    await server.emit({ type: 'encryption.locked', timeOver: true });
+    expect(field().value).toBe('');
+
+    await act(async () => void (await state().decryptNotePermanently(server.todayId, 'hasło')));
+    expect(field().value).toBe('Prezent dla Łucji');
+    expect(stored()).toBeNull();
+    // No lock has it any more: there is no key that would bring it back.
+    await server.emit({ type: 'encryption.locked', timeOver: true });
+    expect(field().value).toBe('Prezent dla Łucji');
+  }, 30_000);
+
+  it('nothing of the text is left in the store after a lock', async () => {
+    const server = await openApp();
+    server.open = true;
+    await act(async () => void (await state().openPage(server.todayId)));
+    const command = { type: 'appendBlock', text: 'Prezent dla Łucji' } as const;
+    await act(async () => void (await state().runEditorCommand(server.todayId, command)));
+    const day = () => JSON.stringify(state().journalDays.find((it) => it.isToday));
+    expect(day()).not.toContain('Prezent');
+    const content = '- Zażółć gęślą jaźń\n';
+    await act(async () => void (await state().savePageContent(server.todayId, content)));
+    expect(day()).not.toContain('Zażółć');
+
+    // One that an older answer put there goes with the lock.
+    act(() =>
+      useAppStore.setState(({ journalDays, activePage }) => ({
+        journalDays: journalDays.map((it) =>
+          it.isToday ? { ...it, blocks: activePage!.blocks } : it,
+        ),
+      })),
+    );
+    expect(day()).toContain('Zażółć');
+    server.open = false;
+    await server.emit({ type: 'encryption.locked', byHand: true });
+    expect(day()).not.toContain('Zażółć');
   }, 30_000);
 
   it('the tray calendar names the lock and keeps the text', async () => {

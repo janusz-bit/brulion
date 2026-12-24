@@ -103,7 +103,8 @@ impl App {
                     e,
                     ShellEvent::EncryptionLocked {
                         page_id: None,
-                        time_over: true
+                        time_over: true,
+                        by_hand: false,
                     }
                 )
             })
@@ -111,8 +112,8 @@ impl App {
     }
 
     /// The locks by hand, with the app or the notebook the window was told of since the last time
-    /// asked, by their page.
-    fn told_by_hand(&mut self) -> Vec<Option<String>> {
+    /// asked, by their page, and whether it was by hand.
+    fn told_of_locks(&mut self) -> Vec<(Option<String>, bool)> {
         self.shell
             .drain_events()
             .into_iter()
@@ -120,7 +121,8 @@ impl App {
                 ShellEvent::EncryptionLocked {
                     page_id,
                     time_over: false,
-                } => Some(page_id),
+                    by_hand,
+                } => Some((page_id, by_hand)),
                 _ => None,
             })
             .collect()
@@ -466,32 +468,52 @@ fn every_window_hears_of_a_lock_by_hand() {
     let mut app = App::with_open_note();
     assert!(app.tick(None).encrypted_notes_open);
     let _: Value = app.rpc("encryption.lockNote", json!({ "pageId": NOTE }));
-    assert_eq!(app.told_by_hand(), [Some(NOTE.to_string())]);
+    assert_eq!(app.told_of_locks(), [(Some(NOTE.to_string()), true)]);
     assert!(!app.tick(None).encrypted_notes_open);
 
     app.unlock();
     let _: Value = app.rpc("encryption.lockNote", json!({}));
-    assert_eq!(app.told_by_hand(), [None]);
+    assert_eq!(app.told_of_locks(), [(None, true)]);
     let _: Value = app.rpc("encryption.lockNote", json!({}));
-    assert!(app.told_by_hand().is_empty(), "nothing was open");
+    assert!(app.told_of_locks().is_empty(), "nothing was open");
 
     app.unlock();
     let _: Value = app.rpc("vault.open", json!({ "path": "/vault" }));
     assert!(
-        app.told_by_hand().is_empty(),
+        app.told_of_locks().is_empty(),
         "the same notebook, read again"
     );
     let _: Value = app.rpc("vault.close", json!({}));
     assert_eq!(
-        app.told_by_hand(),
-        [None],
+        app.told_of_locks(),
+        [(None, false)],
         "a closed notebook leaves none open"
     );
 
     let _: Value = app.rpc("vault.open", json!({ "path": "/vault" }));
     app.unlock();
     let _: Value = app.rpc("lock.lock", json!({}));
-    assert_eq!(app.told_by_hand(), [None], "with the app");
+    assert_eq!(app.told_of_locks(), [(None, false)], "with the app");
+}
+
+/// Every window has what it hid for the note back once it was decrypted with its password.
+#[test]
+fn every_window_hears_of_a_note_decrypted_for_good() {
+    let mut app = App::with_open_note();
+    app.shell.drain_events();
+    let mut told_after = |password: &str| -> Vec<String> {
+        let params = json!({ "pageId": NOTE, "password": password });
+        let _: Value = app.rpc("encryption.decryptNotePermanently", params);
+        let events = app.shell.drain_events().into_iter();
+        events
+            .filter_map(|e| match e {
+                ShellEvent::EncryptionDecrypted { page_id } => Some(page_id),
+                _ => None,
+            })
+            .collect()
+    };
+    assert!(told_after("nie to").is_empty());
+    assert_eq!(told_after(PASSWORD), [NOTE]);
 }
 
 /// Once the time was over the windows keep, hidden, what could not be saved. The lock that drops it
@@ -516,12 +538,13 @@ fn a_lock_by_hand_after_the_time_was_over_is_told_too() {
         assert_eq!(app.locked_events(), 1);
         app.clock.advance(MINUTE);
         let _: Value = app.rpc("vault.open", json!({ "path": "/vault" }));
-        assert!(app.told_by_hand().is_empty(), "a sync drops nothing");
+        assert!(app.told_of_locks().is_empty(), "a sync drops nothing");
 
         let _: Value = app.rpc(method, params.clone());
-        assert_eq!(app.told_by_hand(), [None], "{method}");
+        let by_hand = method == "encryption.lockNote";
+        assert_eq!(app.told_of_locks(), [(None, by_hand)], "{method}");
         let _: Value = app.rpc("lock.lock", json!({}));
-        assert!(app.told_by_hand().is_empty(), "{method}: once");
+        assert!(app.told_of_locks().is_empty(), "{method}: once");
     }
 }
 

@@ -2287,7 +2287,8 @@ mod tests {
             told.lock().unwrap().as_slice(),
             [ShellEvent::EncryptionLocked {
                 page_id: None,
-                time_over: false
+                time_over: false,
+                by_hand: true,
             }]
         ));
         let queued = backend.drain_events();

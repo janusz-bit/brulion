@@ -8,6 +8,7 @@ import {
   type RpcParams,
   type RpcResult,
   type RpcTransport,
+  type ShellEvent,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 
@@ -511,6 +512,45 @@ describe('quick capture', () => {
     isPageOpen = true;
     fireEvent.focus(window);
     await waitFor(async () => expect((await field()).value).toBe('Prezent dla Łucji'));
+  });
+
+  it('hears that the main window locked the notes by hand, and that it decrypted the page', async () => {
+    let isPageOpen = true;
+    encryptToday(() => isPageOpen);
+    const tell: Array<(event: ShellEvent) => void> = [];
+    const { subscribe } = shell;
+    shell = {
+      ...shell,
+      subscribe: (listener) => {
+        tell.push(listener);
+        return subscribe(listener);
+      },
+    };
+    open('quick-capture');
+    const told = (event: ShellEvent) => act(async () => tell.forEach((listener) => listener(event)));
+    const isBack = async () => {
+      fireEvent.focus(window);
+      await act(async () => {});
+      return (await field()).value;
+    };
+    const write = async (value: string) => {
+      fireEvent.change(await field(), { target: { value } });
+      await act(async () => {});
+    };
+    await isBack();
+
+    await write('Prezent dla Łucji');
+    await told({ type: 'encryption.locked', byHand: true });
+    expect(await isBack()).toBe('');
+
+    // The keys went with another notebook, or the app's lock: nobody meant the draft.
+    await write('Prezent dla Zosi');
+    isPageOpen = false;
+    await told({ type: 'encryption.locked' });
+    expect(await isBack()).toBe('');
+    await told({ type: 'encryption.decrypted', pageId: 'journals/dzis.mdenc' });
+    expect((await field()).value).toBe('Prezent dla Zosi');
+    expect(stored()).toBeNull();
   });
 
   it.each([

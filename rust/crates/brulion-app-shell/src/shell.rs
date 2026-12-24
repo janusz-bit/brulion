@@ -9275,7 +9275,7 @@ impl AppShell {
     fn lock_now(&mut self) -> LockLockResult {
         let held = self.security.windows_hold_secrets();
         let locked = self.security.lock_now();
-        self.encrypted_notes_locked(held);
+        self.encrypted_notes_locked(held, false);
         self.drop_texts_behind_lock();
         LockLockResult { locked }
     }
@@ -9338,7 +9338,7 @@ impl AppShell {
         self.expire_secrets();
         let held = self.security.windows_hold_secrets();
         if self.security.handle_activity(params.event, mono_now) {
-            self.encrypted_notes_locked(held);
+            self.encrypted_notes_locked(held, false);
             self.drop_texts_behind_lock();
         }
         self.lock_status()
@@ -9503,11 +9503,12 @@ impl AppShell {
             self.emit(ShellEvent::EncryptionLocked {
                 page_id: Some(norm),
                 time_over: false,
+                by_hand: true,
             });
         } else {
             let held = self.security.windows_hold_secrets();
             self.security.clear_session_secrets();
-            self.encrypted_notes_locked(held);
+            self.encrypted_notes_locked(held, true);
         }
         Ok(EncryptionLockNoteResult {
             ok: true,
@@ -9707,6 +9708,7 @@ impl AppShell {
 
         self.security.lock_page(&norm);
         self.retarget_tabs(&norm, &target_path, &detail.title);
+        self.emit(ShellEvent::EncryptionDecrypted { page_id: norm });
         self.emit(ShellEvent::VaultChanged {
             vault_path,
             reason: VaultChangeReason::Pages,
@@ -10195,13 +10197,14 @@ impl AppShell {
 
     /// Every encrypted note was just locked; the windows are told when they had something to drop
     /// (`held`, `SecurityState::windows_hold_secrets` before the lock).
-    fn encrypted_notes_locked(&mut self, held: bool) {
+    fn encrypted_notes_locked(&mut self, held: bool, by_hand: bool) {
         self.drop_encrypted_sessions();
         if held {
             self.vim_session.forget_text();
             self.emit(ShellEvent::EncryptionLocked {
                 page_id: None,
                 time_over: false,
+                by_hand,
             });
         }
     }
@@ -10210,7 +10213,7 @@ impl AppShell {
     /// window drops what it keeps of them. (The same notebook opened again keeps them open.)
     fn notebook_secrets_gone(&mut self, held: bool) {
         if held && !self.security.windows_hold_secrets() {
-            self.encrypted_notes_locked(true);
+            self.encrypted_notes_locked(true, false);
         }
     }
 
@@ -10219,6 +10222,7 @@ impl AppShell {
         self.emit(ShellEvent::EncryptionLocked {
             page_id: None,
             time_over: true,
+            by_hand: false,
         });
     }
 

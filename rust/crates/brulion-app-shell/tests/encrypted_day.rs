@@ -395,6 +395,70 @@ fn a_day_encrypted_between_read_and_write_does_not_come_back() {
     }
 }
 
+/// The versions before are kept as they were on the disk, encrypted, also those the notebook met
+/// when it was opened: the vault reads no such file by itself.
+#[test]
+fn a_changed_page_has_its_versions_in_the_history() {
+    let mut app = app(&[]);
+    let first = app.encrypted();
+    app.unlock();
+    app.rpc("journal.capture", json!({ "text": "Pierwsza zmiana" }));
+    let second = app.encrypted();
+    app.clock.advance(3_600_000);
+    app.rpc(
+        "editor.command",
+        json!({ "pageId": TODAY, "command": { "type": "appendBlock", "text": "Druga zmiana" } }),
+    );
+
+    let listed = app.rpc("history.list", json!({ "pageId": TODAY }));
+    let ids = listed["entries"].as_array().expect("versions").iter();
+    let kept: Vec<Value> = ids
+        .map(|entry| {
+            let version = json!({ "pageId": TODAY, "snapshotId": entry["id"] });
+            app.rpc("history.read", version)["content"].clone()
+        })
+        .collect();
+    let as_on_disk = |bytes: Vec<u8>| Value::from(String::from_utf8(bytes).expect("UTF-8"));
+    assert_eq!(kept, [as_on_disk(second), as_on_disk(first)]);
+    app.assert_nowhere(&["Wigilia", "zmiana"], "the history");
+}
+
+/// A mark at the start of the file, which Windows' Notepad writes, is there once afterwards.
+#[test]
+fn a_byte_order_mark_stays_alone() {
+    let mut app = app_over(MemFs::new(), &[(PLAIN, "\u{feff}- jawne\r\n")]);
+    app.rpc("journal.capture", json!({ "text": "Prezent" }));
+    let day = app.fs.file(&format!("/vault/{PLAIN}")).expect("the day");
+    assert_eq!(
+        String::from_utf8(day).unwrap(),
+        "\u{feff}- jawne\r\n- Prezent\r\n"
+    );
+}
+
+/// Where the note of a day is, is asked with every key of the calendar and by every widget: the
+/// disk is not asked about each of the notes there are.
+#[test]
+fn a_day_without_a_note_asks_the_disk_little() {
+    let fs = MemFs::new();
+    fs.mkdir_p("/vault/journals");
+    let mut day = jiff::civil::date(2020, 1, 1);
+    for _ in 0..2000 {
+        fs.write_file(&format!("/vault/journals/{day}.md"), b"- a\n", None);
+        day = day.tomorrow().unwrap();
+    }
+    let mut app = app_over(fs, &[]);
+    app.rpc("journal.dayPage", json!({ "date": "2026-12-24" }));
+    app.sync.questions();
+    for (method, params) in [
+        ("journal.dayPage", json!({ "date": "2026-12-24" })),
+        ("widgets.snapshot", json!({ "locked": false })),
+    ] {
+        app.rpc(method, params);
+        let asked = app.sync.questions();
+        assert!(asked < 200, "{method}: the disk was asked {asked} times");
+    }
+}
+
 /// A file system that ignores letter case (macOS, Windows), with the folder as another device
 /// spelled it: the page is unlocked and written to under the one name.
 #[test]

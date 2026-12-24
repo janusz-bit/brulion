@@ -319,6 +319,25 @@ fn an_encrypted_day_has_the_name_of_its_file_where_case_is_ignored() {
     );
 }
 
+/// A folder that is a link to outside the notebook is not the notebook's, whatever Unicode form its
+/// name has: what is in it is no page of the day.
+#[test]
+fn a_linked_folder_has_no_page_of_the_day() {
+    let config = r#"{"journalsFolder": "Świąteczny"}"#;
+    for name in ["Świąteczny", "S\u{301}wia\u{328}teczny"] {
+        let mut f = Fixture::open(&[(".brulion/config.json", config)]);
+        let root = f.vault.root_path().to_owned();
+        f.fs.mkdir_p("/poza/dziennik");
+        f.fs.write_file("/poza/dziennik/2026-12-24.mdenc", b"{}", None);
+        assert!(f.fs.symlink("/poza/dziennik", &format!("{root}/{name}")));
+        assert_eq!(
+            day_note(&mut f.vault, date(2026, 12, 24)),
+            DayNote::Plain("Świąteczny/2026-12-24.md".to_owned()),
+            "{name:?}"
+        );
+    }
+}
+
 #[test]
 fn a_day_with_both_files_is_its_plain_one() {
     let day = date(2026, 12, 24);

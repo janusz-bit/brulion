@@ -1,5 +1,13 @@
 import { AlertCircle, X } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent,
+} from 'react';
 import { Button, Kbd, Modal, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
@@ -11,11 +19,19 @@ import {
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import {
-  getCaptureDraft,
+  addCaptureText,
+  captureText,
+  endCaptureDraft,
   hiddenCaptureDraftPage,
-  putCaptureDraft,
+  openCaptureDraft,
+  secretCaptureDraftPage,
+  setCaptureText,
+  setEarlyCaptureText,
+  settleCaptureDraft,
   showCaptureDrafts,
+  storeEarlyCaptureText,
   watchCaptureDrafts,
+  type CaptureDay,
 } from './captureDraft';
 import { useEncryptedTextOnScreen } from './encryptedTextOnScreen';
 import { LockScreenOverlay } from './LockScreenOverlay';
@@ -36,7 +52,6 @@ function localTodayIso(now: Date = new Date()): string {
 export type CaptureTarget = 'journal' | 'page' | 'task';
 
 const CAPTURE_TARGET_KEY = 'brulion.quickCapture.target.v1';
-const CAPTURE_DRAFT_KEY = 'brulion.quickCapture.draft.v1';
 
 function readStoredTarget(): CaptureTarget {
   try {
@@ -46,31 +61,6 @@ function readStoredTarget(): CaptureTarget {
     // ignore
   }
   return 'journal';
-}
-
-function readStoredDraft(): string {
-  try {
-    return localStorage.getItem(CAPTURE_DRAFT_KEY) ?? '';
-  } catch {
-    return '';
-  }
-}
-
-/** The draft for the notebook: the one in memory (`captureDraft.ts`), else the stored one. */
-function readDraft(vaultPath: string): string {
-  return getCaptureDraft(vaultPath)?.text ?? readStoredDraft();
-}
-
-function saveStoredDraft(text: string): void {
-  try {
-    if (text.trim()) {
-      localStorage.setItem(CAPTURE_DRAFT_KEY, text);
-    } else {
-      localStorage.removeItem(CAPTURE_DRAFT_KEY);
-    }
-  } catch {
-    // ignore
-  }
 }
 
 /** "pon., 14 gru, 18:00": the day and the time a captured line was given, in the UI's language. */
@@ -109,101 +99,84 @@ function logUnknownToday(what: string, err: unknown): void {
   void diagLogEvent('app', 'warning', `quick capture: whether today's page ${what} is unknown: ${reason}`);
 }
 
-/**
- * Keeps what is typed until it is saved: in the browser's storage, or, for a today whose page is
- * encrypted or not known yet, in memory (`captureDraft.ts`). A text that was once for an encrypted
- * page stays in memory, whatever it is for by now.
- */
-function useCaptureDraft({
-  vaultPath,
-  target,
-  text,
-  setText,
-}: {
-  vaultPath: string;
-  target: CaptureTarget;
-  text: string;
-  setText: (text: string) => void;
-}): void {
+/** Whether these encrypted pages are unlocked now; one that is brings its hidden draft back. */
+function useOpenPages(vaultPath: string, pages: string[]): ReadonlySet<string> {
   const client = useAppStore((s) => s.client);
-  const todayPage = useAppStore((s) => s.journalDays.find((day) => day.isToday)?.pageId ?? null);
-  const isEncrypted = useAppStore((s) => s.journalDays.some((d) => d.isToday && d.encrypted));
-  const encryptedPage = isEncrypted ? todayPage : null;
-  // Any answer about the keys is a reason to ask about this page's.
-  const keys = useAppStore(({ lockStatus: l }) => `${l.locked} ${l.keyringCount} ${l.encryptedNotesOpen}`);
-  const [isPageOpen, setPageOpen] = useState(false);
-  const textRef = useRef(text);
-  textRef.current = text;
-  /** What the last save here was for: the notebook, and the encrypted page if it had one. */
-  const keptRef = useRef<{ vaultPath: string; pageId: string | null }>({ vaultPath, pageId: null });
-
-  useEffect(() => {
-    const kept = keptRef.current;
-    if (kept.vaultPath !== vaultPath) {
-      keptRef.current = { vaultPath, pageId: null };
-      if (kept.pageId) {
-        // It belongs to the notebook that was open: that one's draft has it.
-        setText(readDraft(vaultPath));
-        return;
-      }
-      putCaptureDraft(kept.vaultPath, null);
-    }
-    const pageId = (target === 'page' ? null : encryptedPage) ?? keptRef.current.pageId;
-    const isUnknown = target !== 'page' && !todayPage;
-    const isInMemory = text.trim() !== '' && (pageId !== null || isUnknown);
-    keptRef.current = { vaultPath, pageId: isInMemory ? pageId : null };
-    const before = getCaptureDraft(vaultPath);
-    putCaptureDraft(
-      vaultPath,
-      isInMemory ? { text, pageId, secret: isPageOpen || Boolean(before?.secret) } : null,
-    );
-    saveStoredDraft(isInMemory ? '' : text);
-  }, [vaultPath, target, text, setText, todayPage, encryptedPage, isPageOpen]);
-
-  useEffect(
-    () =>
-      watchCaptureDrafts(() => {
-        // A lock took the text away, or the unlock brought it back.
-        const now = getCaptureDraft(vaultPath)?.text ?? '';
-        if (now !== textRef.current && (now || keptRef.current.pageId)) setText(now);
-      }),
-    [vaultPath, setText],
+  // Any answer about the keys is a reason to ask about these.
+  const keys = useAppStore(
+    ({ lockStatus: l }) => `${l.locked} ${l.keyringCount} ${l.encryptedNotesOpen}`,
   );
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const asked = pages.join('\u0000');
 
   useEffect(() => {
-    const page = encryptedPage ?? hiddenCaptureDraftPage(vaultPath);
-    setPageOpen(false);
-    if (!client || !page) return;
+    setOpen(new Set());
+    if (!client || !asked) return;
     let isCurrent = true;
-    const ask = async () => {
+    const ask = async (pageId: string) => {
       try {
-        const { isUnlocked } = await client.call('encryption.status', { pageId: page });
+        const { isUnlocked } = await client.call('encryption.status', { pageId });
         if (!isCurrent) return;
-        setPageOpen(isUnlocked);
-        if (isUnlocked) showCaptureDrafts({ vaultPath, pageId: page });
+        setOpen((now) => {
+          const next = new Set(now);
+          if (isUnlocked) next.add(pageId);
+          else next.delete(pageId);
+          return next;
+        });
+        if (isUnlocked) showCaptureDrafts({ vaultPath, pageId });
       } catch (err) {
         logUnknownToday('is open', err);
       }
     };
-    void ask();
+    const askAll = () => asked.split('\u0000').forEach((pageId) => void ask(pageId));
+    askAll();
     // (The window of its own is hidden, not closed, and another one unlocks the page.)
-    const onFocus = () => void ask();
-    window.addEventListener('focus', onFocus);
+    window.addEventListener('focus', askAll);
     return () => {
       isCurrent = false;
-      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('focus', askAll);
     };
-  }, [client, vaultPath, encryptedPage, keys]);
+  }, [client, vaultPath, asked, keys]);
+
+  return open;
+}
+
+/** The text of the capture: the draft of the notebook that is open, kept by `captureDraft.ts`. */
+function useCaptureDraft(vaultPath: string, target: CaptureTarget) {
+  const todayPage = useAppStore((s) => s.journalDays.find((day) => day.isToday)?.pageId ?? null);
+  const isEncrypted = useAppStore((s) => s.journalDays.some((d) => d.isToday && d.encrypted));
+  const encryptedPage = isEncrypted ? todayPage : null;
+  const read = <T,>(ask: (vaultPath: string) => T) => () => ask(vaultPath);
+  const text = useSyncExternalStore(watchCaptureDrafts, read(captureText));
+  const secretPage = useSyncExternalStore(watchCaptureDrafts, read(secretCaptureDraftPage));
+  const hiddenPage = useSyncExternalStore(watchCaptureDrafts, read(hiddenCaptureDraftPage));
+
+  const pages = [...new Set([encryptedPage, hiddenPage])].filter((page) => page !== null);
+  const openPages = useOpenPages(vaultPath, pages);
+  const isOpen = encryptedPage !== null && openPages.has(encryptedPage);
+  const isKnown = todayPage !== null;
+  const isForNewPage = target === 'page';
+  const dayRef = useRef<CaptureDay>({ isKnown, encryptedPage, isOpen, isForNewPage });
+  dayRef.current = { isKnown, encryptedPage, isOpen, isForNewPage };
+
+  useEffect(
+    () => settleCaptureDraft(vaultPath, { isKnown, encryptedPage, isOpen, isForNewPage }),
+    [vaultPath, isKnown, encryptedPage, isOpen, isForNewPage],
+  );
 
   // Typing it is a use of the page: its time is not over under the hands.
-  useEncryptedTextOnScreen(isPageOpen && encryptedPage && text.trim() ? [encryptedPage] : []);
+  useEncryptedTextOnScreen(secretPage ? [secretPage] : []);
+
+  const setText = useCallback(
+    (next: string) => setCaptureText(vaultPath, next, dayRef.current),
+    [vaultPath],
+  );
+  return { text, setText, dayRef };
 }
 
 export interface QuickCaptureBodyProps {
   host: 'window' | 'modal';
   initialText?: string;
-  /** `initialText` begins with a draft stored before: the window says so. */
-  draftInInitialText?: boolean;
   compact?: boolean;
   onClose?: () => void;
 }
@@ -211,7 +184,6 @@ export interface QuickCaptureBodyProps {
 export function QuickCaptureBody({
   host,
   initialText = '',
-  draftInInitialText = false,
   compact = false,
   onClose,
 }: QuickCaptureBodyProps) {
@@ -229,13 +201,8 @@ export function QuickCaptureBody({
   const [target, setTarget] = useState<CaptureTarget>(readStoredTarget);
   const [title, setTitle] = useState('');
   const vaultPath = useAppStore((s) => s.vaultPath);
-  const [text, setText] = useState(() => {
-    if (initialText.trim()) return initialText;
-    return readDraft(vaultPath);
-  });
-  const [draftRestored, setDraftRestored] = useState(() =>
-    initialText.trim() ? draftInInitialText : readDraft(vaultPath).trim().length > 0,
-  );
+  const { text, setText, dayRef } = useCaptureDraft(vaultPath, target);
+  const [draftRestored, setDraftRestored] = useState(false);
   const [voiceNote, setVoiceNote] = useState<RecordedVoiceNote | null>(null);
   const [isRecording, setIsRecording] = useState(false);
   const [discardConfirm, setDiscardConfirm] = useState(false);
@@ -245,12 +212,19 @@ export function QuickCaptureBody({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const voiceRef = useRef<VoiceNoteStripHandle | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    setDraftRestored(openCaptureDraft(vaultPath));
+  }, [vaultPath]);
+
+  // A text that was handed over goes after the draft that is there.
+  const givenRef = useRef('');
+  useLayoutEffect(() => {
+    if (initialText === givenRef.current) return;
+    givenRef.current = initialText;
     if (initialText.trim()) {
-      setText(initialText);
-      setDraftRestored(draftInInitialText);
+      addCaptureText(useAppStore.getState().vaultPath, initialText, dayRef.current);
     }
-  }, [initialText, draftInInitialText]);
+  }, [initialText, dayRef]);
 
   useEffect(() => {
     try {
@@ -259,8 +233,6 @@ export function QuickCaptureBody({
       // ignore
     }
   }, [target]);
-
-  useCaptureDraft({ vaultPath, target, text, setText });
 
   useEffect(() => {
     // (The lock holds the focus; it is given back here once the app is open.)
@@ -323,7 +295,7 @@ export function QuickCaptureBody({
         el.setSelectionRange(pos, pos);
       });
     } else {
-      setText((prev) => `${prev}${insertion}`);
+      setText(`${text}${insertion}`);
     }
   };
 
@@ -379,13 +351,13 @@ export function QuickCaptureBody({
     setSaving(true);
     setSaveError(null);
     // All of it goes into one notebook: another may be opened between two calls.
-    const { vaultPath } = useAppStore.getState();
     const checkNotebook = () => {
       if (useAppStore.getState().vaultPath !== vaultPath) {
         throw new RpcCallError(t('captureNotebookChanged'), 'other_vault');
       }
     };
     try {
+      checkNotebook();
       let createdPageId: string | null = null;
       let createdPageTitle: string | null = null;
       // What a line of the journal became when a date was written into it (docs/SYNTAX.md §8).
@@ -445,8 +417,7 @@ export function QuickCaptureBody({
         }
       }
 
-      saveStoredDraft('');
-      setText('');
+      endCaptureDraft(vaultPath, text);
       setTitle('');
       setVoiceNote(null);
       setDraftRestored(false);
@@ -504,6 +475,7 @@ export function QuickCaptureBody({
     t,
     target,
     text,
+    vaultPath,
     voiceNote,
   ]);
 
@@ -611,8 +583,7 @@ export function QuickCaptureBody({
               variant="ghost"
               size="sm"
               onClick={() => {
-                setText('');
-                saveStoredDraft('');
+                endCaptureDraft(vaultPath, text);
                 setDraftRestored(false);
               }}
             >
@@ -811,10 +782,8 @@ export function QuickCaptureWindow({
   const { t } = useI18n();
   // What is typed while the notebook loads — the window opens with the keyboard's shortcut, and
   // a quick hand types at once — is kept and becomes the capture's text. An app that turns out to
-  // be locked can take it only later, maybe in another run: it is stored as a draft, after the
-  // one that is there.
+  // be locked can take it only later, maybe in another run.
   const [earlyText, setEarlyText] = useState('');
-  const [earlierDraft] = useState(() => readStoredDraft().trim());
   // Behind the lock a quick hand types the PIN, which belongs in no text: no field takes it
   // before the lock screen's own is there.
   const awaitsLockRef = useRef(startsLocked);
@@ -826,23 +795,26 @@ export function QuickCaptureWindow({
   useEncryptedNotesLock();
 
   const given = handedText.trim() ? handedText : initialText;
-  const startTextWith = (typed: string) => {
-    const text = [given, typed].filter((part) => part.trim()).join(' ');
-    return text && earlierDraft ? `${earlierDraft}\n${text}` : text;
-  };
+  const isEarly = !ready && !hasStartedRef.current;
+  // (The text that was handed over goes before what was typed after it, once.)
+  const givenWithEarlyRef = useRef('');
+  useLayoutEffect(() => {
+    if (!isEarly) return;
+    const isTyped = earlyText.trim() !== '';
+    givenWithEarlyRef.current = isTyped ? given : '';
+    setEarlyCaptureText(isTyped ? [given, earlyText].filter((part) => part.trim()).join(' ') : '');
+  }, [isEarly, given, earlyText]);
 
   // The text typed before the window knows what today's page is stays in memory; it is stored for
   // another run once the shell says, also a locked one, that the page is no encrypted one.
   const client = useAppStore((s) => s.client);
-  const [isTodayPlain, setTodayPlain] = useState(false);
-  const isEarly = !ready && !hasStartedRef.current;
   const waitsForUnlock = isEarly && isLocked;
   useEffect(() => {
     if (!client || !waitsForUnlock) return;
     let isCurrent = true;
     void client.call('app.bootstrap', {}).then(
       (boot) => {
-        if (isCurrent) setTodayPlain(boot.vaultPath !== '' && !boot.todayEncrypted);
+        if (isCurrent && boot.vaultPath !== '' && !boot.todayEncrypted) storeEarlyCaptureText();
       },
       (err: unknown) => logUnknownToday('is encrypted', err),
     );
@@ -850,10 +822,6 @@ export function QuickCaptureWindow({
       isCurrent = false;
     };
   }, [client, waitsForUnlock]);
-  const earlyDraft = earlyText.trim() ? startTextWith(earlyText) : '';
-  useEffect(() => {
-    if (isEarly && isTodayPlain && earlyDraft) saveStoredDraft(earlyDraft);
-  }, [isEarly, isTodayPlain, earlyDraft]);
 
   return (
     <div
@@ -864,8 +832,7 @@ export function QuickCaptureWindow({
       {ready || hasStartedRef.current ? (
         <QuickCaptureBody
           host="window"
-          initialText={startTextWith(earlyText)}
-          draftInInitialText={earlierDraft !== ''}
+          initialText={given === givenWithEarlyRef.current ? '' : given}
         />
       ) : isLocked || awaitsLockRef.current ? (
         <div className="shell-lazy-fallback">

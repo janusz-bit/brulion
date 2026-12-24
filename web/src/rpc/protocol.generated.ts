@@ -4218,8 +4218,13 @@ export type ShellEvent =
     }
   | {
       type: 'encryption.locked';
+      byHand?: boolean;
       pageId?: string;
       timeOver?: boolean;
+    }
+  | {
+      type: 'encryption.decrypted';
+      pageId: string;
     }
   | {
       type: 'lock.changed';

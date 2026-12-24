@@ -138,7 +138,7 @@ internal object JournalAppend {
       val exists = target.exists()
       if (exists && !target.isFile) return Result(false, error = "not a file")
       // The snapshot may be older than the day's encryption (another device's, synced since).
-      if (!exists && isEncrypted(target, day)) return Result(false, error = "encrypted")
+      if (!exists && isEncrypted(root, path, day)) return Result(false, error = "encrypted")
       val size = if (exists) target.length() else -1L
       val mtime = if (exists) target.lastModified() else 0L
       val content = if (exists) decodeUtf8(target.readBytes()) ?: return Result(false, error = "not UTF-8") else newText
@@ -155,7 +155,7 @@ internal object JournalAppend {
         val unchanged = if (exists) target.isFile && target.length() == size && target.lastModified() == mtime else !target.exists()
         if (!unchanged) return Result(false, error = "changed meanwhile")
         // Looked again as late as can be: a sync may have brought the page while this was written.
-        if (!exists && isEncrypted(target, day)) return Result(false, error = "encrypted")
+        if (!exists && isEncrypted(root, path, day)) return Result(false, error = "encrypted")
         if (!temp.renameTo(target)) return Result(false, error = "cannot replace the note")
       } finally {
         if (temp.exists()) temp.delete()
@@ -171,15 +171,22 @@ internal object JournalAppend {
   }
 
   /**
-   * Whether the note [target] is there as an encrypted file, which only the app can add to: under
-   * any name of its folder that stands for it, whatever the device that wrote it made of the letter
-   * case and the Unicode form (as `brulion-notebook::day_note()`).
+   * Whether the note [path] is there as an encrypted file, which only the app can add to: under any
+   * name that stands for it, whatever the device that wrote it made of the letter case and the
+   * Unicode form of the file and of its folders (as `brulion-notebook::day_note()`).
    */
-  private fun isEncrypted(target: File, day: YmdDate?): Boolean {
-    val stems = mutableSetOf(nameKey(target.name.dropLast(".md".length)))
+  private fun isEncrypted(root: File, path: String, day: YmdDate?): Boolean {
+    val segments = path.split('/').filter { it.isNotEmpty() }
+    val stems = mutableSetOf(nameKey(segments.last().dropLast(".md".length)))
     if (day != null) stems += listOf(day.toString(), day.toString().replace('-', '_'))
-    val names = target.parentFile?.list() ?: return false
-    return names.any { name ->
+    val base = root.canonicalFile
+    val folders = segments.dropLast(1).fold(listOf(base)) { parents, segment ->
+      parents.flatMap { parent -> parent.listFiles().orEmpty().asIterable() }.filter {
+        nameKey(it.name) == nameKey(segment) && it.isDirectory &&
+          it.canonicalPath.startsWith(base.path + File.separator)
+      }
+    }
+    return folders.flatMap { it.list().orEmpty().asIterable() }.any { name ->
       val key = nameKey(name)
       ENCRYPTED_EXTENSIONS.any { key.endsWith(it) && key.dropLast(it.length) in stems }
     }

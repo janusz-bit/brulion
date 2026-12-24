@@ -3717,12 +3717,12 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
     sessionKeyring.size > 0 || unlockedNotes.size > 0 || revealedFragments.size > 0;
 
   /** Every encrypted note locks; the windows are told when one was open. */
-  const lockEveryNote = () => {
+  const lockEveryNote = (byHand = false) => {
     const held = holdsSecrets();
     unlockedNotes.clear();
     sessionKeyring.clear();
     revealedFragments.clear();
-    if (held) emit({ type: 'encryption.locked' });
+    if (held) emit({ type: 'encryption.locked', ...(byHand ? { byHand } : {}) });
   };
 
   /** The app locks or opens; the windows are told of a change. */
@@ -7785,9 +7785,9 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             }
           }
         } else {
-          lockEveryNote();
+          lockEveryNote(true);
         }
-        if (target) emit({ type: 'encryption.locked', pageId: target });
+        if (target) emit({ type: 'encryption.locked', pageId: target, byHand: true });
         return reply<'encryption.lockNote'>({ ok: true, keyringCount: sessionKeyring.size });
       }
 
@@ -7868,6 +7868,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
         sessionKeyring.delete(page.id);
         pages.delete(page.id);
         pages.set(targetId, restored);
+        emit({ type: 'encryption.decrypted', pageId: page.id });
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
         return reply<'encryption.decryptNotePermanently'>({
           ok: true,

@@ -15,7 +15,7 @@ import {
   settleWithin,
   unsavedTexts,
 } from '@/shell/draftFlush';
-import { dropCaptureDrafts } from '@/shell/captureDraft';
+import { releaseCaptureDrafts } from '@/shell/captureDraft';
 import {
   allocateDrawingDraftId,
   clearAllSessionDrafts,
@@ -3151,6 +3151,11 @@ export function showsEncryptedText(state: AppState): boolean {
   );
 }
 
+/** A day of the journal after a change; the text of an encrypted one is on its page alone. */
+function dayWithBlocks(day: JournalDay, blocks: JournalDay['blocks']): JournalDay {
+  return day.encrypted ? day : { ...day, blocks };
+}
+
 /** An encrypted note's page with all of its decrypted text taken out. */
 function blankLockedPage(page: PageDetail): PageDetail {
   return { ...page, unlocked: false, content: '', blocks: [], properties: [], tags: [] };
@@ -3203,6 +3208,9 @@ function scrubLockedNotes(
     ...(splitLocked && split ? { splitPage: blankLockedPage(split) } : {}),
     stackedPages: state.stackedPages.map((card) =>
       locks(card.id, !!card.encrypted) ? { ...card, content: '', tags: [] } : card,
+    ),
+    journalDays: state.journalDays.map((day) =>
+      day.blocks.length > 0 && locks(day.pageId, !!day.encrypted) ? { ...day, blocks: [] } : day,
     ),
     ...(encryption && (spansLocked || activeLocked)
       ? {
@@ -3304,9 +3312,10 @@ function resumeDrawingBoard(get: () => AppState, until: SuspendedDrawingBoard['u
  * What a lock of encrypted notes makes of the work that holds a secret and is not in a note yet: a
  * comment being written, a drawing, a text that could not be saved. When the time was over it is
  * hidden until the note is unlocked (`hide`): the user did nothing, and was told nothing. A lock by
- * hand, and that of the app, drops it (`drop`).
+ * hand, and that of the app, drops it (`drop`). Only the one by hand drops the draft of a quick
+ * capture as well (`captureDraft.ts`).
  */
-type SecretDrafts = 'hide' | 'drop';
+type SecretDrafts = 'hide' | 'drop' | 'drop by hand';
 
 /**
  * Keys were taken away — all of them, or one note's (`pageId`): the drafts holding such a secret
@@ -3320,7 +3329,10 @@ function lockSecretDrafts(
   before: AppState = state,
 ): Partial<AppState> {
   const note = pageId === undefined ? undefined : { vaultPath: state.vaultPath, pageId };
-  const taken = drafts === 'hide' ? hideSecretSessionDrafts(note) : forgetSecretSessionDrafts(note);
+  const taken =
+    drafts === 'hide'
+      ? hideSecretSessionDrafts(note)
+      : forgetSecretSessionDrafts(note, { byHand: drafts === 'drop by hand' });
   const holdsSecret = (draftId: string | null, target: string | null) =>
     (draftId !== null && taken.has(draftId)) ||
     (target !== null &&
@@ -3329,7 +3341,7 @@ function lockSecretDrafts(
         : target === pageId));
   const suspended = suspendedDrawingBoard;
   if (
-    drafts === 'drop' &&
+    drafts !== 'hide' &&
     suspended &&
     ((suspended.until === 'note' && pageId === undefined) ||
       holdsSecret(suspended.draftId, suspended.drawingInsertTargetPageId))
@@ -4831,15 +4843,20 @@ export const useAppStore = create<AppState>((set, get) => ({
           }
           case 'encryption.locked': {
             const asked = askLock();
-            const { pageId, timeOver } = event;
+            const { pageId, timeOver, byHand } = event;
+            const drafts = timeOver ? 'hide' : byHand ? 'drop by hand' : 'drop';
             const keys = pageId ? null : { keyringCount: 0 };
             // (Only then does the shell still take what is typed: after any other lock its keys are
             // gone, and waiting for the refusal would leave the text on the screen.)
             const saved = timeOver ? flushEditsOfLockedNotes(pageId) : Promise.resolve();
             notesLockShown = saved.then(() => {
               if (get().client !== client) return;
-              return showNotesLocked(get, set, asked, keys, timeOver ? 'hide' : 'drop', pageId);
+              return showNotesLocked(get, set, asked, keys, drafts, pageId);
             });
+            break;
+          }
+          case 'encryption.decrypted': {
+            releaseCaptureDrafts({ vaultPath: get().vaultPath, pageId: event.pageId });
             break;
           }
           case 'lock.changed': {
@@ -6567,7 +6584,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         ),
         journalDays: state.journalDays.map((day) =>
           day.pageId === pageId && day === journalDayAfterWrite
-            ? { ...day, blocks: updated.blocks }
+            ? dayWithBlocks(day, updated.blocks)
             : day,
         ),
       }));
@@ -6589,7 +6606,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             : card,
         ),
         journalDays: state.journalDays.map((day) =>
-          day.pageId === pageId ? { ...day, blocks: updated.blocks } : day,
+          day.pageId === pageId ? dayWithBlocks(day, updated.blocks) : day,
         ),
       }));
     }
@@ -6688,7 +6705,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             }
           : state.splitPage,
       journalDays: state.journalDays.map((day) =>
-        day.pageId === pageId ? { ...day, blocks: res.blocks } : day,
+        day.pageId === pageId ? dayWithBlocks(day, res.blocks) : day,
       ),
     }));
     onSaved?.(res);
@@ -10120,8 +10137,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     await flushActiveEditsBeforeLock();
     const asked = askLock();
     const res = await client.call('encryption.lockNote', pageId ? { pageId } : {});
-    if (!pageId) dropCaptureDrafts();
-    await showNotesLocked(get, set, asked, res, 'drop', pageId);
+    await showNotesLocked(get, set, asked, res, 'drop by hand', pageId);
   },
 
   encryptNote: async (pageId, password, hint) => {
@@ -10151,7 +10167,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       return { ok: false, pageId, path: pageId, error: 'Client not ready' };
     }
     try {
+      const { vaultPath } = get();
       const res = await client.call('encryption.decryptNotePermanently', { pageId, password });
+      if (res.ok) releaseCaptureDrafts({ vaultPath, pageId });
       await showConvertedNote(client, res, get, set);
       return res;
     } catch (err) {

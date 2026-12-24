@@ -79,6 +79,13 @@ class WidgetInboxAndJournalTest {
       File(days, "24 gru S\u0301wie\u0328ta.mdenc").writeText("{}")
       assertFalse(JournalAppend.appendToFile(tmp, "journals/24 gru \u015awi\u0119ta.md", "", "- tajne", day).ok)
       File(days, "24 gru S\u0301wie\u0328ta.mdenc").delete()
+      // The folder, too, has the name another device gave it.
+      val elsewhere = File(tmp, "S\u0301wie\u0328ta/JOURNALS")
+      elsewhere.mkdirs()
+      File(elsewhere, "2026-12-24.mdenc").writeText("{}")
+      val inOther = JournalAppend.appendToFile(tmp, "\u015awi\u0119ta/journals/2026-12-24.md", "", "- tajne", day)
+      assertFalse("the folder is spelled in another way", inOther.ok)
+      assertEquals(listOf("2026-12-24.mdenc"), elsewhere.list()!!.toList())
       // One that a sync brings while the entry is written.
       val late = File(days, "2026-12-24.mdenc")
       val raced = JournalAppend.appendToFile(tmp, "journals/2026-12-24.md", "", "- tajne", day) { late.writeText("{}") }
