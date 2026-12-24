@@ -1361,12 +1361,17 @@ export interface AppState {
    */
   createNewPage: (title?: string, folderId?: string) => Promise<PageDetail | null>;
   createFolder: (name: string, parentFolderId?: string) => Promise<FolderCreateResult | null>;
+  /** Answers once the page has its new name, as `setPageProperty` once the note is written. */
   renamePage: (pageId: string, title: string) => Promise<void>;
   movePage: (pageId: string, folderId: string) => Promise<PageDetail | null>;
   togglePageFavorite: (pageId: string) => Promise<void>;
   /**
    * `baseValue`: the value the change was made from; another one in the note is a `conflict`.
    * `onlyNew`: adds the property and changes none; a name the note has already is `exists`.
+   *
+   * Answers once the note is written and shown. The lists beside it are read again after that: what
+   * is typed on in the field waits for this answer (`useTypedField`), and Android may not leave the
+   * app the time to read a whole notebook first.
    */
   setPageProperty: (
     pageId: string,
@@ -1390,7 +1395,16 @@ export interface AppState {
     options?: { baseContent?: string; vaultPath?: string },
   ) => Promise<void>;
   deletePage: (pageId: string) => Promise<void>;
-  runEditorCommand: (pageId: string, command: EditorCommand) => Promise<EditorStateResult | null>;
+  /**
+   * Runs `command` on the note. The answer waits for what is read again after it (the tree, the
+   * tasks, the tags, on Android the alarms too); `onSaved` has it as soon as the note is written and
+   * its blocks are shown.
+   */
+  runEditorCommand: (
+    pageId: string,
+    command: EditorCommand,
+    onSaved?: (res: EditorStateResult) => void,
+  ) => Promise<EditorStateResult | null>;
   captureToToday: (text: string) => Promise<void>;
   /**
    * Quick capture: `text` goes to today's journal as the shell reads it — a date phrase in it
@@ -3426,13 +3440,18 @@ async function readAppLock(get: () => AppState, set: StoreSetter): Promise<void>
   // What was typed here and not saved when another window locked the app was refused since.
   flushActiveEdits();
   // The page shows the notebook as it was when the app was locked.
+  readNotebookAgain(get, 'the unlock');
+  void followConflicts(get);
+}
+
+/** `refreshCoreData` after something that is done, for a caller that does not wait for it. */
+function readNotebookAgain(get: () => AppState, after: string): void {
   get()
     .refreshCoreData()
     .catch((err: unknown) => {
       const reason = normalizeRpcError(err).message;
-      void diagLogEvent('app', 'warning', `the notebook was not read after the unlock: ${reason}`);
+      void diagLogEvent('app', 'warning', `the notebook was not read after ${after}: ${reason}`);
     });
-  void followConflicts(get);
 }
 
 /**
@@ -6249,7 +6268,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           : card,
       ),
     }));
-    await get().refreshCoreData();
+    readNotebookAgain(get, 'a new title');
   },
 
   movePage: async (pageId, folderId) => {
@@ -6339,7 +6358,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...options,
     });
     set((state) => shownProperties(state, pageId, res));
-    await get().refreshCoreData();
+    readNotebookAgain(get, 'a property');
   },
 
   deletePageProperty: async (pageId, key, baseValue) => {
@@ -6351,7 +6370,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...(baseValue !== undefined ? { baseValue } : {}),
     });
     set((state) => shownProperties(state, pageId, res));
-    await get().refreshCoreData();
+    readNotebookAgain(get, 'a property');
   },
 
   savePageContent: sentIsSaved(async (pageId, content, title, options) => {
@@ -6477,7 +6496,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().refreshCoreData();
   },
 
-  runEditorCommand: async (pageId, command) => {
+  runEditorCommand: async (pageId, command, onSaved) => {
     const beforeState = get();
     const { client, vaultPath: expectedVaultPath } = beforeState;
     if (!client) return null;
@@ -6553,6 +6572,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         day.pageId === pageId ? { ...day, blocks: res.blocks } : day,
       ),
     }));
+    onSaved?.(res);
 
     if (!sourceChanged) {
       return res;

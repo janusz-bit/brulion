@@ -183,6 +183,13 @@ function holdAnswer({ base }: Awaited<ReturnType<typeof startApp>>) {
   };
 }
 
+/** What is read again after a save (the lists beside the note) gets no answer from now on. */
+function holdLists({ base }: Awaited<ReturnType<typeof startApp>>) {
+  const call = base.call.bind(base);
+  base.call = ((method: RpcMethodName, params: never) =>
+    method === 'tasks.list' ? new Promise(() => {}) : call(method, params)) as typeof call;
+}
+
 /** The text of a block typed as `text`: a marker before it is the block's own. */
 const reads = (text: string) => text.replace(/^(?:(?:[-*]|1\.) )?(?:(?:TODO|\[ \]) )?/, '');
 
@@ -594,6 +601,24 @@ describe('the "add a block" row left open with Home', () => {
     expect(await texts(app)).toEqual([...before, `${TYPED} i źdźbło`]);
   });
 
+  it('is saved by the next Home also while the lists beside the note wait for their answers', async () => {
+    const app = await startApp();
+    await openPage();
+    const before = await texts(app);
+    const row = openRow();
+    typeInto(row, TYPED);
+    holdLists(app);
+    await goHome();
+    // The row stands for its block as soon as the note has it.
+    expect(listed()).toEqual([]);
+    await comeBack();
+    typeInto(row, `${TYPED} i źdźbło`);
+    await goHome();
+    expect(app.commands().map((command) => command.type)).toEqual(['appendBlock', 'updateBlock']);
+    expect(await texts(app)).toEqual([...before, `${TYPED} i źdźbło`]);
+    expectOpen(row, `${TYPED} i źdźbło`);
+  });
+
   it('takes its block away when it was emptied', async () => {
     const app = await startApp();
     await openPage();
@@ -801,6 +826,38 @@ describe('the "add a block" row left open with Home', () => {
     expect(state().toasts).toEqual([]);
   });
 
+  it('is one block below the block shown alone, moved right after it was saved', async () => {
+    const app = await startApp();
+    await openPage();
+    const { blocks: before } = await app.onDisk();
+    fireEvent.click(screen.getByTestId(`block-handle-${BLOCK}`));
+    const row = openRow();
+    typeInto(row, 'Pierwszy');
+    fireEvent.keyDown(row, { key: 'Enter' });
+    await settle();
+    const at = before.findIndex((b) => b.id === BLOCK);
+    const child = (await app.onDisk()).blocks[at + 1]!;
+    typeInto(row, TYPED);
+    holdLists(app);
+    await goHome();
+    fireEvent.keyDown(row, { key: 'Tab' });
+    await goHome();
+    fireEvent.keyDown(row, { key: 'Tab', shiftKey: true });
+    fireEvent.blur(row);
+    await settle();
+    const expected = before.map((b) => [b.text, b.indent]);
+    expected.splice(at + 1, 0, ['Pierwszy', child.indent], [TYPED, child.indent]);
+    expect((await app.onDisk()).blocks.map((b) => [b.text, b.indent])).toEqual(expected);
+    const place = { type: 'insertBlockAfter', afterBlockId: child.id };
+    const insteadOf = { reads: TYPED };
+    expect(app.commands().slice(1)).toMatchObject([
+      { ...place, indent: child.indent },
+      { ...place, indent: child.indent + 1, insteadOf },
+      { ...place, indent: child.indent, insteadOf },
+    ]);
+    expect(state().toasts).toEqual([]);
+  });
+
   it('is in the journal, with the composition in it untouched', async () => {
     const app = await startApp();
     const row = openRow(screen.getByTestId('journal-view'));
@@ -885,6 +942,45 @@ describe('a field of the page left open with Home', () => {
     expect(keys.filter((key) => /^(stan|postęp)/.test(key))).toEqual(['postęp prac']);
     expect(state().toasts).toEqual([]);
   });
+
+  const fields: Array<[string, () => Field, () => Promise<string[]>]> = [
+    [
+      'a property',
+      () => openValue('stan'),
+      async () => (await state().client!.call('page.read', { pageId: PAGE })).properties.map((p) => p.value),
+    ],
+    [
+      'the name of a property',
+      () => {
+        fireEvent.doubleClick(screen.getByTestId('typed-prop-key-stan'));
+        return screen.getByLabelText('Rename stan');
+      },
+      async () => (await state().client!.call('page.read', { pageId: PAGE })).properties.map((p) => p.key),
+    ],
+    [
+      'the title',
+      () => screen.getByLabelText('Page title'),
+      async () => [(await state().client!.call('page.read', { pageId: PAGE })).title],
+    ],
+  ];
+  it.each(fields)(
+    '%s is saved by the next Home also while the lists beside the note wait for their answers',
+    async (_name, open, inNote) => {
+      const app = await start();
+      const input = open();
+      typeInto(input, 'żółw');
+      holdLists(app);
+      await goHome();
+      expect(await inNote()).toContain('żółw');
+      await comeBack();
+      typeInto(input, 'żółw i źdźbło');
+      await goHome();
+      expect(await inNote()).toContain('żółw i źdźbło');
+      expect(await inNote()).not.toContain('żółw');
+      expectOpen(input, 'żółw i źdźbło');
+      expect(state().toasts).toEqual([]);
+    },
+  );
 
   it('keeps a text whose first half is a date a text', async () => {
     const app = await start();

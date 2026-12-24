@@ -532,6 +532,9 @@ a base, and the Source editors before their autosave. It is the request made whe
   with nothing more typed sends nothing. What is typed on in a property, a cell or the title before
   the save has answered is sent after the answer, which says what it is made from: the text saved, or
   the one before it when the save failed (`leave` in `web/src/shell/typedField.ts`).
+* The answer is that the note is written. What is read again after it (the tree, the tasks, the tags,
+  the alarms) holds no field up: in a big notebook it takes longer than Android may leave the app
+  after Home (`onSaved` of `runEditorCommand`, `readNotebookAgain` in `web/src/store/appStore.ts`).
 * The "add a block" row stands for the block it became, which is not listed beside it: typed on, the
   row changes that block; emptied, it takes it away; moved in or out, or made a task, it is that block
   made anew. That is one command (`insteadOf`) and one undo step: when it fails, or the app ends
