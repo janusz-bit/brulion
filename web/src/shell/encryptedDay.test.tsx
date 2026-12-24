@@ -265,25 +265,19 @@ describe('today’s page is encrypted', () => {
   }, 30_000);
 
   it('a storage that takes nothing leaves the draft in memory, and a quit asks about each', async () => {
-    const server = await openApp();
-    const home = state().vaultPath;
-    server.open = true;
+    await openApp();
+    await openNotebook(OTHER);
     await openCapture();
-    await act(async () => {});
-    type('Prezent dla Łucji');
     const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new DOMException('pełny', 'QuotaExceededError');
     });
-    server.open = false;
-    await server.emit({ type: 'encryption.locked', timeOver: true });
-    fireEvent.click(screen.getByTestId('capture-target-page'));
     type('Lista lektur');
     expect(field().value).toBe('Lista lektur');
+    expect(unsavedDrafts()).toHaveLength(1);
+    act(() => useAppStore.setState({ journalDays: [] }));
+    type('Lista lektur i zakupów');
     const found = unsavedDrafts();
-    expect(found.map(({ vaultPath, hidden }) => [vaultPath, hidden])).toEqual([
-      [home, true],
-      [home, false],
-    ]);
+    expect(found.map(({ kind }) => kind)).toEqual(['capture', 'capture']);
     expect(new Set(found.map(({ key }) => key)).size).toBe(2);
     full.mockRestore();
   }, 30_000);

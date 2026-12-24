@@ -548,6 +548,26 @@ fn a_lock_by_hand_after_the_time_was_over_is_told_too() {
     }
 }
 
+/// The app's lock and another notebook hide the draft of a quick capture in its window: a lock by
+/// hand after them still tells it to drop that, once.
+#[test]
+fn a_lock_by_hand_is_told_after_one_that_was_not() {
+    for (method, params) in [
+        ("lock.lock", json!({})),
+        ("vault.close", json!({})),
+        ("vault.open", json!({ "path": "/drugi" })),
+    ] {
+        let mut app = App::with_open_note();
+        app.shell.drain_events();
+        let _: Value = app.rpc(method, params);
+        assert_eq!(app.told_of_locks(), [(None, false)], "{method}");
+        let _: Value = app.rpc("encryption.lockNote", json!({}));
+        assert_eq!(app.told_of_locks(), [(None, true)], "{method}");
+        let _: Value = app.rpc("encryption.lockNote", json!({}));
+        assert!(app.told_of_locks().is_empty(), "{method}: once");
+    }
+}
+
 /// What Vim's keys took from the note is not put into another one after a lock: neither from a
 /// register, nor as the last search, nor by an undo of the change that was being made.
 #[test]

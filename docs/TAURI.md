@@ -452,8 +452,10 @@ name. Nothing plain is written into it or beside it:
   WebView's storage, which is a file; so is one typed before the window knows what today's page is.
   `web/src/shell/captureDraft.ts` keeps it, with its notebook and its page: it is shown in that
   notebook alone, and neither another target, another day nor a closed dialog lets it onto the disk.
-  The stored draft, one for all notebooks, may be shown on such a day and stays as it is until it is
-  saved or emptied. What was in the capture while the page was open is hidden when the page's time is
+  A draft for a plain day is stored, one for each notebook. When today turns out to be encrypted, or
+  the text is meant for it after all, the memory takes it over and the stored one is removed. (The one
+  draft for all notebooks of the versions up to 0.54 goes to the notebook whose capture is opened
+  first.) What was in the capture while the page was open is hidden when the page's time is
   over, by the app's lock and by another notebook, and is there again once the page is open or was
   decrypted for good (`encryption.decrypted`); a lock by hand (`byHand`) drops it. A dictated text
   stays in its bar until the page has it.
@@ -659,7 +661,7 @@ shell knows the notebook of each window (`src-tauri/src/notebook_windows.rs`):
 |---|---|
 | The main one | opens it itself, also for the command line and the remote control: they show the notebook switcher, and `app command open-docs` is the window's own command (`toggleDocs`) |
 | A note's own | closes with its notebook, or stays with a text that could not be saved or a draft |
-| Quick capture, the tray's calendar | start again with it (`app.bootstrap`); what is typed into the capture stays, and is saved there; a draft for an encrypted day waits for its own notebook |
+| Quick capture, the tray's calendar | start again with it (`app.bootstrap`); what is typed into the capture waits for the notebook it was typed in, and the capture shows the draft of the one that is open |
 
 * **One guard for every call.** `rpc` refuses a call about the open notebook with `other_vault`,
   before anything is read or written, when the window is of another one, and when another one was
@@ -696,7 +698,7 @@ shell knows the notebook of each window (`src-tauri/src/notebook_windows.rs`):
   open, and goes into no note there. The text of an encrypted note is not: it goes with its key, as
   when the app is locked.
 * **Quick capture** puts all of one entry into one notebook. When another is opened between two of its
-  calls it stops, says so and keeps the text. Several tasks are saved one by one: those saved before
+  calls it stops, says so and keeps the text for the first one. Several tasks are saved one by one: those saved before
   that stay in the first notebook.
 
 ### Encrypted notes lock on time
