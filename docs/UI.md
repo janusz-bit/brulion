@@ -4412,11 +4412,14 @@ settles; it waits for a notebook that is still being indexed, when links are not
   of any note, as written or percent-encoded, in any letter case. The index does not read
   `<img src="…">` or plugins' own syntax, so the name is what protects such a file; the price is that a
   file named like a linked one in another folder (`old/plan.png` next to `assets/plan.png`) is not
-  offered. Plain-text mentions of a note's title do not count. Links inside native SVG drawings and
-  Obsidian's `.canvas` files are not read, as the index reads them nowhere: a note reached only from
-  one of them is offered. A PDF or picture a drawing lies on is offered when no note links to it: the drawing keeps
+  offered. Plain-text mentions of a note's title do not count. A canvas's links are read by the
+  index (`brulion-canvas`'s `index_text`): file nodes, links in text cards and groups' `background`
+  pictures count as references, show the canvas among their backlinks and are not offered. Links
+  inside native SVG drawings are not read, so a note reached only from one of them is offered. A PDF or picture a drawing lies on is offered when no note links to it: the drawing keeps
   its raster (docs/SYNTAX.md "Backdrop") and only "Another PDF page…" needs the file.
-* **Never offered:** daily notes, the templates folder and the journal template, favourites (nobody
+* **Never offered:** daily notes, the templates folder and the journal template, plugin folders
+  (`Plugins/`, `Wtyczki/`, `Erweiterungen/`, any letter case), the notebook's own extensions
+  (`#extension`) and the page of its theme, favourites (nobody
   links to them on purpose), hidden files and folders (a sync client's `.sync_….db`, `.gitignore`),
   canvases (`.canvas`), bases (`.base`), drawings (`.excalidraw`, `*.excalidraw.md`, Markdown notes
   with `excalidraw-plugin:` frontmatter, and native Brulion `.svg` drawings), and encrypted notes

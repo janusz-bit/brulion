@@ -258,8 +258,14 @@ fn note_text(note: &ParsedNote) -> String {
     out
 }
 
+/// (Without the groups' background pictures: the C++ indexed only a group's label, the index
+/// text here has a link to its picture too — `group_background_in_index_text` in `index.rs`.)
 fn indexing(c: &Canvas) -> String {
-    let t = index_text(c);
+    let mut c = c.clone();
+    for n in c.nodes.iter_mut().filter(|n| n.is_group()) {
+        n.background.clear();
+    }
+    let t = index_text(&c);
     let mut out = t.text.clone();
     for s in &t.segments {
         out += &format!(

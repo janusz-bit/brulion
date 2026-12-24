@@ -1112,3 +1112,41 @@ fn rename_rewrites_canvases() {
     assert_eq!(env.fixture.read_str("Notatka.md"), "- [[Remont.canvas]]\n");
     assert_eq!(env.fixture.read_str("Plany/Remont.canvas"), expected);
 }
+
+#[test]
+fn rename_rewrites_canvas_group_background() {
+    let board = "{\n\t\"nodes\":[\n\
+\t\t{\"id\":\"g1\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":400,\"height\":300,\"label\":\"Kuchnia\",\"background\":\"assets/tło.png\",\"backgroundStyle\":\"cover\"},\n\
+\t\t{\"id\":\"t1\",\"type\":\"text\",\"text\":\"Notatka\",\"x\":20,\"y\":20,\"width\":200,\"height\":60}\n\
+\t],\n\t\"edges\":[],\n\t\"extra\":{\"keep\":1}\n}\n";
+    let mut env = Env::open(&[("assets/tło.png", ""), ("Plany/Tablica.canvas", board)]);
+    assert!(
+        env.index
+            .backlinks("assets/tło.png")
+            .iter()
+            .any(|b| &*b.path == "Plany/Tablica.canvas")
+    );
+    let moved = rename_page(
+        &mut env.fixture.vault,
+        Some(&env.index),
+        "assets/tło.png",
+        "obrazy/tło-2.png",
+        true,
+        USER,
+        None,
+    );
+    env.pump();
+    assert!(moved.problem.is_ok());
+    assert!(moved.rewritten.contains(&"Plany/Tablica.canvas".to_owned()));
+    let expected = board.replace(
+        "\"background\":\"assets/tło.png\"",
+        "\"background\":\"obrazy/tło-2.png\"",
+    );
+    assert_eq!(env.fixture.read_str("Plany/Tablica.canvas"), expected);
+    assert!(
+        env.index
+            .backlinks("obrazy/tło-2.png")
+            .iter()
+            .any(|b| &*b.path == "Plany/Tablica.canvas")
+    );
+}

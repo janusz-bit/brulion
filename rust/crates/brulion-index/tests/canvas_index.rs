@@ -350,3 +350,47 @@ fn moved_canvas_itself() {
     assert!(note.after.contains("[[Archiwum/Kuchnia.canvas]]"));
     assert!(file_of(plan.files(), BOARD_PATH).is_none());
 }
+
+#[test]
+fn group_background_backlink_and_rename() {
+    let json = "{\n\
+\t\"nodes\":[\n\
+\t\t{\"id\":\"g1\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":400,\"height\":300,\"label\":\"Grupa\",\"background\":\"assets/tło.png\",\"backgroundStyle\":\"cover\"},\n\
+\t\t{\"id\":\"g2\",\"type\":\"group\",\"x\":450,\"y\":0,\"width\":400,\"height\":300,\"background\":\"a/[Szkic] 1.png\"},\n\
+\t\t{\"id\":\"t1\",\"type\":\"text\",\"text\":\"Bez zmian\",\"x\":0,\"y\":350,\"width\":200,\"height\":60}\n\
+\t],\n\
+\t\"edges\":[],\n\
+\t\"metadata\":{\"custom\":true}\n\
+}\n";
+    let mut index = VaultIndex::default();
+    index.update("assets/tło.png", "");
+    index.update("a/[Szkic] 1.png", "");
+    index.update("Plany/Tło.canvas", json);
+
+    assert!(sources(&index.backlinks("assets/tło.png")).contains(&"Plany/Tło.canvas".to_owned()));
+    assert!(sources(&index.backlinks("a/[Szkic] 1.png")).contains(&"Plany/Tło.canvas".to_owned()));
+
+    let plan = index.plan_relocation(&[FileMove {
+        from: "assets/tło.png".into(),
+        to: "obrazy/nowe-tło.png".into(),
+    }]);
+    let f = file_of(plan.files(), "Plany/Tło.canvas").expect("the canvas is rewritten");
+    assert_eq!(f.links, 1);
+    let expected = json.replace(
+        "\"background\":\"assets/tło.png\"",
+        "\"background\":\"obrazy/nowe-tło.png\"",
+    );
+    assert_eq!(f.after, expected);
+
+    let plan_brackets = index.plan_relocation(&[FileMove {
+        from: "a/[Szkic] 1.png".into(),
+        to: "b/[Szkic] 2.png".into(),
+    }]);
+    let f2 = file_of(plan_brackets.files(), "Plany/Tło.canvas").expect("the canvas is rewritten");
+    assert_eq!(f2.links, 1);
+    let expected2 = json.replace(
+        "\"background\":\"a/[Szkic] 1.png\"",
+        "\"background\":\"b/[Szkic] 2.png\"",
+    );
+    assert_eq!(f2.after, expected2);
+}

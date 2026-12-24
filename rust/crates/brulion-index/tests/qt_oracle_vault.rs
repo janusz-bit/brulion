@@ -15,7 +15,9 @@ use std::io::Read;
 
 use brulion_dates::DateSpec;
 use brulion_index::access::describe_state;
+use brulion_index::indexcache::content_key;
 use brulion_index::query::{Query, QueryOptions, QueryResult, QueryType, parse_query};
+use brulion_index::relocate::RelocationFile;
 use brulion_index::{FileMove, Links, QueryCache, VaultIndex, run_query};
 use brulion_markdown::{Reminder, Task, TaskStatus};
 use jiff::civil::{Date, DateTime, Time, Weekday};
@@ -167,6 +169,8 @@ struct Session {
     parsed: Vec<Option<Query>>,
     /// Notifications so far (the C++'s changed() signals).
     notified: usize,
+    /// The key of a canvas without its backgrounds → its file as written.
+    canvases: BTreeMap<String, String>,
 }
 
 fn query_type(t: QueryType) -> i32 {
@@ -471,7 +475,12 @@ fn dump(s: &mut Session) -> String {
         ));
     }
     for line in describe_state(index) {
-        out.push(format!("state {line}"));
+        let shown = line
+            .strip_prefix("canvas ")
+            .and_then(|l| l.rsplit_once(' '))
+            .and_then(|(path, key)| Some((path, content_key(s.canvases.get(key)?))))
+            .map(|(path, key)| format!("canvas {path} {key}"));
+        out.push(format!("state {}", shown.unwrap_or(line)));
     }
     let options = QueryOptions {
         current_path: p.froms.first().cloned().unwrap_or_default(),
@@ -515,13 +524,75 @@ fn dump(s: &mut Session) -> String {
             plan.queries()
         ));
         for f in plan.files() {
+            let (after, backgrounds) = shown_backgrounds(&s.canvases, f, &plan.moves());
             out.push(format!(
                 "planfile {m} {}|{}|{}|{}|{}|{}\n{}",
-                f.path, f.new_path, f.links, f.tags, f.queries, f.query_tags, f.after
+                f.path,
+                f.new_path,
+                f.links + backgrounds,
+                f.tags,
+                f.queries,
+                f.query_tags,
+                after
             ));
         }
     }
     out.join("\n") + "\n"
+}
+
+const BACKGROUND: &str = "\"background\"";
+const HIDDEN_BACKGROUND: &str = "\"backgrounD\"";
+
+/// A canvas as the C++ index read it: it took no link from a group's `background` (the index does
+/// now, docs/SYNTAX.md section 2 "Canvases"), so the key is one no canvas knows here.
+fn without_backgrounds(
+    canvases: &mut BTreeMap<String, String>,
+    path: &str,
+    content: &str,
+) -> String {
+    if !brulion_canvas::is_canvas_path(path) {
+        return content.to_owned();
+    }
+    let hidden = content.replace(BACKGROUND, HIDDEN_BACKGROUND);
+    canvases.insert(content_key(&hidden).to_string(), content.to_owned());
+    hidden
+}
+
+/// A planned canvas as the C++ planned it: the keys back, the groups' pictures moved (it rewrote
+/// them in a canvas it planned) and counted, a node without an id named after its own bytes.
+fn shown_backgrounds(
+    canvases: &BTreeMap<String, String>,
+    file: &RelocationFile,
+    moves: &[FileMove],
+) -> (String, usize) {
+    let Some(written) = canvases.get(&content_key(&file.before).to_string()) else {
+        return (file.after.clone(), 0);
+    };
+    let mut after = file.after.replace(HIDDEN_BACKGROUND, BACKGROUND);
+    let read = |json: &str| brulion_canvas::read_canvas(json).expect("a canvas");
+    for (hidden, shown) in read(&file.before).nodes.iter().zip(&read(written).nodes) {
+        if hidden.id != shown.id {
+            after = after.replace(&hidden.id, &shown.id);
+        }
+    }
+    let mut canvas = read(&after);
+    let mut moved = 0;
+    for n in canvas.nodes.iter_mut().filter(|n| n.is_group()) {
+        let from = brulion_util::paths::normalize(&n.background);
+        let to = moves.iter().find(|m| m.from == from).or_else(|| {
+            moves
+                .iter()
+                .find(|m| brulion_qt::eq_ignoring_case(&m.from, &from))
+        });
+        if let Some(m) = to {
+            n.background = m.to.clone();
+            moved += 1;
+        }
+    }
+    if moved > 0 {
+        after = brulion_canvas::write_canvas(&canvas);
+    }
+    (after, moved)
 }
 
 fn run_session(script: &str) -> Vec<String> {
@@ -531,6 +602,7 @@ fn run_session(script: &str) -> Vec<String> {
         caches: BTreeMap::new(),
         parsed: Vec::new(),
         notified: 0,
+        canvases: BTreeMap::new(),
     };
     let mut dumps = Vec::new();
     let mut base = 0u64;
@@ -565,9 +637,15 @@ fn run_session(script: &str) -> Vec<String> {
                 c.journals_folder = f[1].to_owned();
                 s.index.set_config(c);
             }
-            "UP" => s.index.update(f[1], f[2]),
+            "UP" => s
+                .index
+                .update(f[1], &without_backgrounds(&mut s.canvases, f[1], f[2])),
             "RM" => s.index.remove(f[1]),
-            "RN" => s.index.rename(f[1], f[2], f[3]),
+            "RN" => s.index.rename(
+                f[1],
+                f[2],
+                &without_backgrounds(&mut s.canvases, f[2], f[3]),
+            ),
             "BB" => s.index.begin_batch(if f[1] == "1" {
                 Links::AtEnd
             } else {
@@ -593,14 +671,23 @@ fn run_session(script: &str) -> Vec<String> {
                 let mut other = s.index.config().clone();
                 other.journals_folder = f[3].to_owned();
                 s.index.update_prepared(
-                    VaultIndex::prepare(f[1], f[2], &other, &jiff::tz::TimeZone::UTC),
+                    VaultIndex::prepare(
+                        f[1],
+                        &without_backgrounds(&mut s.canvases, f[1], f[2]),
+                        &other,
+                        &jiff::tz::TimeZone::UTC,
+                    ),
                     None,
                 );
             }
             "RS" => base = s.index.reserve_sequence(f[1].parse().expect("count")),
             "PR" => {
-                let prepared =
-                    VaultIndex::prepare(f[1], f[2], s.index.config(), &jiff::tz::TimeZone::UTC);
+                let prepared = VaultIndex::prepare(
+                    f[1],
+                    &without_backgrounds(&mut s.canvases, f[1], f[2]),
+                    s.index.config(),
+                    &jiff::tz::TimeZone::UTC,
+                );
                 let seq = (f[3] != "-").then(|| base + f[3].parse::<u64>().expect("offset"));
                 s.index.update_prepared(prepared, seq);
             }
