@@ -5620,6 +5620,7 @@ export const de: TranslationDict = {
   extQuestionRange: 'Von {min} bis {max}',
   extQuestionMin: 'Mindestens {min}',
   extQuestionMax: 'Höchstens {max}',
+  extQuestionWholeNumber: 'Ganze Zahl eingeben',
 
   // Extension settings
   extPrefsTitle: 'Einstellungen — {name}',

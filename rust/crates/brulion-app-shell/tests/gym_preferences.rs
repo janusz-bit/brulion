@@ -132,6 +132,36 @@ fn lines_written_without_a_unit_of_their_own_are_in_the_settings_unit() {
 }
 
 #[test]
+fn a_logged_set_answers_with_the_rest_of_the_workout_it_went_into() {
+    let mut shell = open(&notebook(Some(concat!(
+        "- [[Bieg]] 5 km 27:30 #trening\n",
+        "- Siłownia #trening\n",
+        "  przerwa:: 3 min\n",
+        "  - [ ] [[Przysiad]] 60 kg 3×5\n",
+        "- [-] Wieczorem #trening\n",
+        "  przerwa:: 1 min\n",
+        "  - [ ] [[Przysiad]] 60 kg 3×5\n",
+    ))));
+    set(&mut shell, "rest", json!(45));
+    let mut rest = |set: Value| rpc(&mut shell, "gym.logSet", set)["restSeconds"].clone();
+
+    // Into its line, under its workout and into the one line that is a workout.
+    assert_eq!(rest(json!({ "exercise": "Przysiad", "weight": 60 })), 180);
+    assert_eq!(rest(json!({ "exercise": "Żuraw", "weight": 40 })), 180);
+    assert_eq!(rest(json!({ "exercise": "Bieg", "distanceKm": 3 })), 45);
+    // Another day's workout is none of those the view shows.
+    assert_eq!(
+        rest(json!({ "exercise": "Żuraw", "weight": 40, "date": "2026-12-16" })),
+        Value::Null
+    );
+
+    // Into a workout of its own.
+    let mut shell = open(&notebook(Some("- Zażółć gęślą jaźń\n")));
+    let logged = rpc(&mut shell, "gym.logSet", json!({ "exercise": "Żuraw" }));
+    assert_eq!(logged["restSeconds"], 120);
+}
+
+#[test]
 fn a_change_of_unit_converts_the_view_and_leaves_the_notebook_as_it_is() {
     let written = "- Trening #trening\n  rest:: 3 min\n  - [x] [[Przysiad]] 60 kg 3×5\n";
     let fs = notebook(Some(written));

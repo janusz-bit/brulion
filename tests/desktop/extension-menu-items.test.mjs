@@ -79,12 +79,22 @@ test('a set logged from the sidebar stands in the journal as it was typed', asyn
   await app.waitFor({ text: 'Wyciskanie żołnierskie' }, 20_000);
   await app.click({ objectName: 'ext-question-option-0' });
   await app.waitFor({ objectName: 'ext-question-field-weight' }, 20_000);
+  await until(
+    async () => (await app.state()).focusedItem?.objectName === 'ext-question-field-weight',
+    'the first field gets focus after choosing an exercise',
+    10_000,
+  );
   const retype = async (field, text) => {
     await app.click({ objectName: `ext-question-field-${field}` });
     await app.key('Ctrl+A');
     await app.type(text);
   };
-  await retype('weight', '51,25');
+  // The number offered is selected: what is typed takes its place.
+  await app.type('51,25');
+  await retype('reps', '5,5');
+  await app.click({ objectName: 'ext-question-ok' });
+  await app.waitFor({ objectName: 'ext-question-problem-reps' });
+  assert.equal(await app.read(journal), before, 'nothing while reps is fractional');
   await retype('reps', '0');
   await app.click({ objectName: 'ext-question-ok' });
   await app.waitFor({ objectName: 'ext-question-problem-reps' });
@@ -94,5 +104,46 @@ test('a set logged from the sidebar stands in the journal as it was typed', asyn
   await app.waitFor({ objectName: 'ext-question', gone: true }, 20_000);
   const added = (await app.read(journal)).slice(before.length).trimStart();
   assert.equal(added, '- Trening #trening\n  - [x] [[Wyciskanie żołnierskie]] 51,25 kg × 6\n');
+  await app.assertNoJsErrors();
+});
+
+test('a planned plank is offered with time and logged apart from a single-line run', async () => {
+  const app = await session.app();
+  // The page tree, where a new note shows up, is not there in the settings, and the test before
+  // ends in them.
+  await app.control.call('navigate', { route: 'journal' });
+  await app.waitFor({ route: 'journal' });
+  await app.writeNote('Plan deska.md', '---\ntags: [plan-treningowy]\n---\n- [[Deska]] 3×60 s\n');
+  const journal = await app.journalFile();
+  const run = '- [[Bieg]] 5 km 27:30 #trening\n';
+  await app.writeNote(journal, run);
+  await app.control.call('navigate', { route: 'settings' });
+  await app.click({ objectName: 'settings-nav-layout' });
+  await app.waitFor({ objectName: 'settings-layout-rail-item-gym-toggle' });
+  if (!(await app.exists({ objectName: 'ext-contrib-sidebar-quick-log-set' }))) {
+    await app.click({ objectName: 'settings-layout-rail-item-gym-toggle' });
+    await app.waitFor({ objectName: 'ext-contrib-sidebar-quick-log-set' });
+  }
+
+  await app.click({ objectName: 'ext-contrib-sidebar-quick-log-set' });
+  await app.waitFor({ text: 'Deska' }, 20_000);
+  const question = await app.handleOf('ext-question');
+  const options = await app.find({ type: 'option', within: question });
+  const plankIdx = options.findIndex((item) => item.text.includes('Deska'));
+  assert.notEqual(plankIdx, -1, JSON.stringify(options));
+  await app.click({ objectName: `ext-question-option-${plankIdx}` });
+  await app.waitFor({ objectName: 'ext-question-field-hold' }, 20_000);
+  assert.equal(await app.exists({ objectName: 'ext-question-field-reps' }), false);
+  await until(
+    async () => (await app.state()).focusedItem?.objectName === 'ext-question-field-hold',
+    'the hold field gets focus',
+    10_000,
+  );
+  await app.click({ objectName: 'ext-question-ok' });
+  await app.waitFor({ objectName: 'ext-question', gone: true }, 20_000);
+  assert.equal(
+    await app.read(journal),
+    '- [[Bieg]] 5 km 27:30 #trening\n- Trening #trening\n  - [x] [[Deska]] 60 s\n',
+  );
   await app.assertNoJsErrors();
 });

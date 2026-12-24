@@ -724,7 +724,7 @@ export function GymView() {
         setLogExercise('');
         setShowAddExerciseForm(false);
         if (autoRest) {
-          startRestTimer(res.summary.todayWorkouts[0]?.restSeconds);
+          startRestTimer(res.restSeconds);
         }
       }
     } catch (err) {
@@ -764,7 +764,7 @@ export function GymView() {
         done: ex.done,
       });
       if (res?.ok && autoRest) {
-        startRestTimer(res.summary.todayWorkouts[0]?.restSeconds);
+        startRestTimer(res.restSeconds);
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));

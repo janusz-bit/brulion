@@ -512,14 +512,14 @@ export class App {
     return path.basename(await this.journalFile(), '.md');
   }
 
-  /** Today's journal file: the only one a new notebook has. */
+  /** Today's journal file (with `/`, as `writeNote` takes it): the only one a new notebook has. */
   async journalFile() {
     const folder = path.join(await this.vault(), 'journals');
     const files = fs.existsSync(folder) ? fs.readdirSync(folder).filter((f) => f.endsWith('.md')) : [];
     if (files.length !== 1) {
       throw new Error(`expected one journal file, found ${JSON.stringify(files)}`);
     }
-    return path.join('journals', files[0]);
+    return `journals/${files[0]}`;
   }
 
   /**

@@ -376,6 +376,29 @@ describe('GymView set writes', () => {
     );
   });
 
+  it('after a set is added the timer rests as long as the workout it went into', async () => {
+    setup(note('\n'));
+    const startGlobalTimer = vi.fn();
+    // The day's first workout rests 90 s, the one the set goes into 180 s.
+    const logGymSet = vi.fn(async () => ({
+      ok: true,
+      pageId: PAGE_ID,
+      summary: summary(),
+      restSeconds: 180,
+    }));
+    useAppStore.setState({ startGlobalTimer: startGlobalTimer as never, logGymSet });
+    render(<GymView />);
+
+    expand('bench');
+    fireEvent.click(screen.getByTestId('gym-add-set-bench'));
+    await waitFor(() => expect(startGlobalTimer).toHaveBeenCalledTimes(1), WAIT);
+    fireEvent.keyDown(window, { key: 'n' });
+    fireEvent.change(screen.getByTestId('gym-log-exercise'), { target: { value: 'Żuraw' } });
+    fireEvent.click(screen.getByTestId('gym-log-submit'));
+    await waitFor(() => expect(startGlobalTimer).toHaveBeenCalledTimes(2), WAIT);
+    for (const [timer] of startGlobalTimer.mock.calls) expect(timer.durationSeconds).toBe(180);
+  });
+
   it('keeps both exercises’ edits when two writes to one page overlap', async () => {
     const h = setup(note('\n'));
     render(<GymView />);

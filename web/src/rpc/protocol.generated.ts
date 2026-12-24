@@ -2571,6 +2571,11 @@ export interface GymMuscleWeekDto {
 export interface GymMutationResult {
   ok: boolean;
   pageId: string;
+  /**
+   * `gym.logSet`: the rest between sets, in seconds, of the workout the set went into; none
+   * when it is not one of today's.
+   */
+  restSeconds?: number;
   summary: GymSummaryResult;
 }
 
