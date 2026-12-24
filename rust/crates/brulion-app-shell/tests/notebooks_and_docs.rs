@@ -321,6 +321,41 @@ fn open_docs_vault_seeds_preserves_edits_skips_recent_and_toggles_back() {
     )));
 }
 
+/// The windows hear that the open notebook was deleted before the next one is opened: what they keep
+/// for it, a draft among it, is for nobody.
+#[test]
+fn a_deleted_notebook_that_was_open_is_told_before_the_next_one() {
+    let fs = MemFs::new();
+    let mut shell = new_shell(&fs, UiLanguage::Pl);
+    for path in ["/vaults/Żółty", "/vaults/temp"] {
+        let create = json!({ "name": "Notatnik", "path": path });
+        shell.handle_rpc("vault.create", create).unwrap();
+    }
+    let _ = shell.drain_events();
+    for delete_files in [false, true] {
+        let open = shell.active_vault_path().expect("one is open").to_owned();
+        let delete = json!({ "path": open, "deleteFiles": delete_files });
+        shell.handle_rpc("vault.delete", delete).unwrap();
+        let told: Vec<_> = shell
+            .drain_events()
+            .into_iter()
+            .filter_map(|event| match event {
+                ShellEvent::VaultChanged { vault_path, reason } => Some((vault_path, reason)),
+                _ => None,
+            })
+            .collect();
+        let next = shell.active_vault_path().expect("the next one").to_owned();
+        assert_eq!(
+            told,
+            [
+                (open.clone(), VaultChangeReason::Closed),
+                (open, VaultChangeReason::Deleted),
+                (next, VaultChangeReason::Opened),
+            ]
+        );
+    }
+}
+
 /// A window saves what is typed before a `vault` method opens another notebook; nothing asks it to
 /// for a command.
 #[test]

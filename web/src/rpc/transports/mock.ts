@@ -4905,6 +4905,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
           previousUserVaultPath = recentVaults[0]?.path ?? null;
         }
         const wasActive = !isDocsVault && vaultPath === targetPath;
+        emit({ type: 'vault.changed', vaultPath: targetPath, reason: 'deleted' });
         if (wasActive) {
           const next = recentVaults[0];
           if (next) {
@@ -4917,10 +4918,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             vaultOpen = false;
             vaultPath = '';
             vaultName = '';
-            emit({ type: 'vault.changed', vaultPath: targetPath, reason: 'deleted' });
           }
-        } else {
-          emit({ type: 'vault.changed', vaultPath: targetPath, reason: 'deleted' });
         }
         const status: VaultStatus = {
           open: vaultOpen,

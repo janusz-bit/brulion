@@ -16,6 +16,7 @@ import {
   QUIT_REQUESTED_EVENT,
 } from '@/rpc/nativeBridge';
 import { useAppStore } from '@/store/appStore';
+import { unsavedDrafts } from './sessionDrafts';
 import { useUnsavedSources } from './sourceSaves';
 
 /**
@@ -764,6 +765,20 @@ describe('the quick capture, when another notebook is opened', () => {
     await app.opened(FIRST);
     await waitFor(() => expect(state().ready).toBe(true));
     expect(field()).toHaveValue('');
+    expect(JSON.stringify({ ...window.localStorage })).not.toContain(TYPED);
+  });
+
+  it('forgets the draft of the open one when that is deleted, and shows the next', async () => {
+    const app = await openFollower('quick-capture');
+    typeInto(field(), TYPED);
+    // (As the shell tells it: closed, deleted, and the next one opened.)
+    await app.tell({ type: 'vault.changed', vaultPath: FIRST, reason: 'closed' });
+    await app.tell({ type: 'vault.changed', vaultPath: FIRST, reason: 'deleted' });
+    await app.opened(SECOND);
+    await waitFor(() => expect(state().ready).toBe(true));
+    expect(state().vaultPath).toBe(SECOND);
+    expect(field()).toHaveValue('');
+    expect(unsavedDrafts()).toEqual([]);
     expect(JSON.stringify({ ...window.localStorage })).not.toContain(TYPED);
   });
 

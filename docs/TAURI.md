@@ -722,7 +722,9 @@ whose time is over.
   saves go (below). The event is about the notes alone: App Lock's idle time neither starts nor ends
   with it. Sleep counts: the shell takes the longer of what the wall clock and the monotonic one say.
 * **Then** every window gets `encryption.locked`: with `timeOver` when the time was over; without it
-  after `encryption.lockNote` (`byHand`, with its `pageId` if it had one), after the app's lock and when the
+  after `encryption.lockNote` (`byHand`, with its `pageId` if it had one; after the app's lock or
+  another notebook once more, though nothing is open, for the draft of a quick capture that these
+  hid), after the app's lock and when the
   notebook was closed, also when the time was over before that: the windows still keep what is below.
   When the time was over, a window that shows such a text saves what is typed first (after any other
   lock the keys are gone, and the text goes at once); every window takes the

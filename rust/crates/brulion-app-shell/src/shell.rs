@@ -1082,6 +1082,11 @@ impl AppShell {
             });
         }
 
+        // (Before the next one is opened: the windows forget what they keep for this one.)
+        self.emit(ShellEvent::VaultChanged {
+            vault_path: clean.clone(),
+            reason: VaultChangeReason::Deleted,
+        });
         if is_active {
             let next_path = self
                 .recent_vaults
@@ -1090,17 +1095,7 @@ impl AppShell {
                 .map(|v| v.path.clone());
             if let Some(next) = next_path {
                 let _ = self.open_vault(&next);
-            } else {
-                self.emit(ShellEvent::VaultChanged {
-                    vault_path: clean.clone(),
-                    reason: VaultChangeReason::Deleted,
-                });
             }
-        } else {
-            self.emit(ShellEvent::VaultChanged {
-                vault_path: clean.clone(),
-                reason: VaultChangeReason::Deleted,
-            });
         }
 
         Ok(VaultDeleteResult {
