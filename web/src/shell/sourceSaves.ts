@@ -176,7 +176,8 @@ export function openSourceSaves(editor: SourceEditor): SourceSaves {
  * Whether the editors `leaves` names may go. `true` at once when none of them has a text that was
  * refused; else each is tried once more (not with `isTried`: the caller just did), and the user is
  * asked about what is still not saved. "Discard" lets go of it and answers `true`. A try that saves
- * it while the question is open answers `true` too, or `false` with `staysWhenSaved`.
+ * it while the question is open answers `true` too, or `false` with `staysWhenSaved` and where the
+ * question was about drafts as well.
  *
  * `drafts`: the work in no file yet that is lost too. The one question is about all of it, and
  * letting go of the drafts is the caller's.
@@ -216,7 +217,10 @@ interface Question {
   /** Texts no Source editor holds. */
   texts?: UnsavedSource[];
   drafts: () => UnsavedDraft[];
-  /** The answer once nothing of it is unsaved any more. */
+  /**
+   * The answer once no text of it is unsaved any more. (`false` where drafts were asked about: one
+   * that is gone was saved, or a lock took it, and only the user's own answer says that it may.)
+   */
   whenSaved: boolean;
 }
 
@@ -225,14 +229,16 @@ function ask({ sources = [], texts = [], drafts, whenSaved }: Question): Promise
   useUnsavedSources.getState().answer(false);
   // The question says it meanwhile, where on a phone the message would lie over it.
   sources.forEach(({ editor }) => editor.tell(null));
+  let isAboutDrafts = false;
   return new Promise((resolve) => {
     askedAbout = sources;
     showQuestion = () => {
       // A text is refused for another reason by now, a drawing was saved, a note was locked.
       const asked = [...texts, ...sources.flatMap(describe)];
       const askedDrafts = drafts();
+      isAboutDrafts ||= askedDrafts.length > 0;
       if (asked.length + askedDrafts.length > 0) useUnsavedSources.setState({ asked, askedDrafts });
-      else useUnsavedSources.getState().answer(whenSaved);
+      else useUnsavedSources.getState().answer(whenSaved && !isAboutDrafts);
     };
     const stopWatching = watchSessionDrafts(() => showQuestion());
     useUnsavedSources.setState({

@@ -626,6 +626,60 @@ describe('a note in a window of its own, when another notebook is opened', () =>
     },
   );
 
+  describe('with a table typed for an encrypted note', () => {
+    const PASSWORD = 'hasło żółwia';
+    /** Another notebook is opened, and the shell has none of the note's keys any more. */
+    const leaveWithTable = async () => {
+      const app = await openNoteWindow(PASSWORD);
+      const { id, title } = state().activePage!;
+      await openMore('page-table-editor-btn');
+      fireEvent.change(cell(), { target: { value: TYPED } });
+      await app.opened(SECOND);
+      const banner = await away();
+      await app.notebooks.get(FIRST)!.call('encryption.lockNote', {});
+      await act(() => state().askEncryptedNotesLock());
+      await settle();
+      return { ...app, banner, id, title };
+    };
+
+    it('stays, says what it holds and how to get at it, and has the table after the unlock', async () => {
+      const app = await leaveWithTable();
+      expect(app.isClosed()).toBe(false);
+      expect(app.banner).toHaveTextContent(
+        'Your unsaved work for a locked note stays in this window. Open that notebook again and unlock the note to go on with it.',
+      );
+      expect(app.banner).not.toHaveTextContent(app.title);
+      expect(within(app.banner).queryByRole('button')).toBeNull();
+      expect(onScreen()).not.toContain(TYPED);
+
+      await app.shell.emit('tauri://close-requested');
+      const asked = await question();
+      expect(asked).toHaveTextContent('Your table for a locked note is not saved.');
+      expect(asked).not.toHaveTextContent(app.title);
+      fireEvent.click(within(asked).getByRole('button', { name: 'Keep editing' }));
+      await settle();
+      expect(app.isClosed()).toBe(false);
+
+      await app.opened(FIRST);
+      await waitFor(() => expect(screen.queryByTestId('page-window-away')).toBeNull());
+      await waitFor(() => expect(state().activePage?.unlocked).toBe(false));
+      await settle();
+      expect(onScreen()).not.toContain(TYPED);
+      await act(() => state().unlockEncryptedNote(app.id, PASSWORD));
+      await waitFor(() => expect(cell()).toHaveValue(TYPED));
+      // Nothing of it went to a notebook meanwhile.
+      expect(JSON.stringify(await app.read(FIRST, app.id))).not.toContain(TYPED);
+      expect(app.answered.filter((call) => /page\.(write|insert)|editor\.command/.test(call))).toEqual([]);
+    });
+
+    it('closes once a lock of the app takes the table', async () => {
+      const app = await leaveWithTable();
+      expect(app.isClosed()).toBe(false);
+      await app.tell({ type: 'lock.changed', locked: true });
+      await waitFor(() => expect(app.isClosed()).toBe(true));
+    });
+  });
+
   it('closes with a dialog in which nothing was typed', async () => {
     const app = await openNoteWindow();
     await openMore('page-table-editor-btn');

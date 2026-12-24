@@ -323,6 +323,16 @@ export function renamePageDrafts(
   renameDraft(tableDrafts, ...keys);
 }
 
+/**
+ * The page was deleted: what is written about it, or for it, goes with it, also what a lock hid. A
+ * drawing is a work of its own, and is for no note from now on.
+ */
+export function forgetPageDrafts(vaultPath: string | null | undefined, pageId: string): void {
+  const key = scopedKey(vaultPath, pageId);
+  for (const drafts of [commentDrafts, hiddenCommentDrafts, tableDrafts]) drafts.delete(key);
+  renameDrawingDraftTarget(vaultPath, pageId, null);
+}
+
 // ---- The table editor of a page -----------------------------------------------------------------
 
 export function getTableDraft(
@@ -629,12 +639,13 @@ export function forgetDrawingDraftBase(draftId: string): void {
   if (draft) drawingDrafts.set(draftId, { ...draft, diskHash: null });
 }
 
+/** `toPageId`: `null` when the note is gone; the drawing is for none then. */
 export function renameDrawingDraftTarget(
   vaultPath: string | null | undefined,
   fromPageId: string,
-  toPageId: string,
+  toPageId: string | null,
 ): void {
-  if (!fromPageId || !toPageId || fromPageId === toPageId) return;
+  if (!fromPageId || toPageId === '' || fromPageId === toPageId) return;
   for (const draft of drawingDrafts.values()) {
     if (draft.vaultPath === (vaultPath ?? '') && draft.insertTargetPageId === fromPageId) {
       drawingDrafts.set(draft.draftId, { ...draft, insertTargetPageId: toPageId });

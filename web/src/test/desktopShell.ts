@@ -6,6 +6,8 @@ export function installShell(label: string) {
   const callbacks = new Map<number, (payload: unknown) => void>();
   const listeners = new Map<string, number>();
   const commands: string[] = [];
+  /** What a command answers with, where that is not `null`. */
+  const answers = new Map<string, () => Promise<unknown>>();
   let nextId = 1;
   const invoke = async (command: string, args: Record<string, unknown> = {}) => {
     if (command === 'plugin:event|listen') {
@@ -13,7 +15,7 @@ export function installShell(label: string) {
       return nextId++;
     }
     commands.push(command);
-    return null;
+    return (await answers.get(command)?.()) ?? null;
   };
   Object.assign(window, {
     __TAURI_INTERNALS__: {
@@ -35,7 +37,7 @@ export function installShell(label: string) {
       callbacks.get(listeners.get(event)!)!({ event, id: 1, payload: null });
     });
   };
-  return { commands, emit };
+  return { answers, commands, emit };
 }
 
 export function removeShell() {

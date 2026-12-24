@@ -12,6 +12,7 @@ import type {
 import { BrulionClient, createMockTransport, loadBrowserParity } from '@/rpc';
 import { handleAndroidBack } from '@/shell/androidBack';
 import { CommentsPanel } from '@/shell/CommentsPanel';
+import * as draftFlush from '@/shell/draftFlush';
 import { DrawingBoardModal } from '@/shell/DrawingBoardModal';
 import { FolderActionModal } from '@/shell/FolderActionModal';
 import { resetOverlayStackForTests } from '@/shell/overlayStack';
@@ -2753,6 +2754,11 @@ describe('Drawing drafts — one map in the session', () => {
       useAppStore.getState().dispose();
       clearAllSessionDrafts();
       resetOverlayStackForTests();
+
+      // What leaves (a lock, another notebook) waits for a save on its way, but not for long. A save
+      // held here answers later than that: the wait is over at once.
+      const settleWithin = draftFlush.settleWithin;
+      vi.spyOn(draftFlush, 'settleWithin').mockImplementation((saves) => settleWithin(saves, 0));
 
       const rand = mulberry32(seed);
       const pick = <T,>(items: readonly T[]): T => items[Math.floor(rand() * items.length)]!;

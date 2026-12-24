@@ -45,6 +45,7 @@ import {
   type PdfTextSpanDto,
 } from '@/rpc';
 import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
+import { draftSave } from '@/shell/draftFlush';
 import {
   findPdfNoteCardDraftAt,
   getOpenPdfNoteCardDraft,
@@ -942,7 +943,7 @@ export function PdfViewer({
     }
     setNoteDraftRestored(false);
     setNoteDraft(null);
-    void persistAnnotation({
+    const saved = persistAnnotation({
       page: draftSnapshot.page,
       kind: 'note',
       color: draftSnapshot.color,
@@ -959,6 +960,7 @@ export function PdfViewer({
         setNoteDraftRestored(true);
       }
     });
+    draftSave(saved);
   };
 
   const handleDeleteNoteCard = () => {

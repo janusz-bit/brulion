@@ -1,7 +1,15 @@
 import { useEffect } from 'react';
+import { diagLogEvent, normalizeRpcError } from '@/rpc';
 
-function leave(): void {
-  if (document.fullscreenElement) void document.exitFullscreen?.().catch(() => {});
+async function leave(): Promise<void> {
+  if (!document.fullscreenElement) return;
+  try {
+    await document.exitFullscreen();
+  } catch (err) {
+    // Something may still lie over the lock screen, or over the question.
+    const reason = normalizeRpcError(err).message;
+    void diagLogEvent('app', 'warning', `the full screen was not left: ${reason}`);
+  }
 }
 
 /**
@@ -13,8 +21,9 @@ function leave(): void {
 export function useNoNativeFullscreen(isForbidden: boolean): void {
   useEffect(() => {
     if (!isForbidden) return;
-    leave();
-    document.addEventListener('fullscreenchange', leave);
-    return () => document.removeEventListener('fullscreenchange', leave);
+    const onChange = () => void leave();
+    onChange();
+    document.addEventListener('fullscreenchange', onChange);
+    return () => document.removeEventListener('fullscreenchange', onChange);
   }, [isForbidden]);
 }

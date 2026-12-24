@@ -3666,6 +3666,8 @@ export const de: TranslationDict = {
   pageWindowTitle: '{title} — Brulion',
   pageWindowNotebookNotOpen: 'Diese Notiz ist im Notizbuch „{name}“, das gerade nicht geöffnet ist.',
   pageWindowTextStays: 'Dein ungespeicherter Text bleibt in diesem Fenster. Öffne das Notizbuch wieder, um ihn zu speichern.',
+  pageWindowWorkStays: 'Deine ungespeicherte Arbeit bleibt in diesem Fenster. Öffne das Notizbuch wieder, um damit weiterzumachen.',
+  pageWindowLockedWorkStays: 'Deine ungespeicherte Arbeit für eine gesperrte Notiz bleibt in diesem Fenster. Öffne das Notizbuch wieder und entsperre die Notiz, um damit weiterzumachen.',
   pageWindowCopyUnsaved: 'Text kopieren',
   pageWindowsClosedToast: 'Fenster mit Notizen aus „{name}“ wurden zusammen mit dem Notizbuch geschlossen.',
 

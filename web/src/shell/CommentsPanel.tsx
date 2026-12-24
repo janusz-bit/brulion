@@ -14,6 +14,7 @@ import { useI18n } from '@/i18n/useI18n';
 import type { EditorBlock } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { markdownToPreviewText } from './plainText';
+import { draftSave } from './draftFlush';
 import {
   clearPageCommentDraft,
   getPageCommentDraft,
@@ -458,7 +459,7 @@ export function CommentsPanel() {
       <form
         className="comments-panel__composer"
         data-testid="comment-add-form"
-        onSubmit={(e) => void handleAddRootComment(e)}
+        onSubmit={(e) => draftSave(handleAddRootComment(e))}
       >
         {draftRestored && (bodyDraft.trim() || quoteDraft.trim() || replyBodyDraft.trim()) ? (
           <div className="capture__draft-bar" data-testid="comment-draft-restored">
@@ -670,7 +671,7 @@ export function CommentsPanel() {
                   <form
                     className="comment-reply-form"
                     data-testid={`comment-reply-form-${root.id}`}
-                    onSubmit={(e) => void handleAddReply(e, root.id, rootBlockId)}
+                    onSubmit={(e) => draftSave(handleAddReply(e, root.id, rootBlockId))}
                   >
                     <input
                       type="text"

@@ -11,7 +11,11 @@ import {
 import { QUIT_CALLED_OFF_EVENT, QUIT_REQUESTED_EVENT } from '@/rpc/nativeBridge';
 import { useAppStore } from '@/store/appStore';
 import { installShell, removeShell } from '@/test/desktopShell';
-import { flushActiveEdits } from './draftFlush';
+import { AttachmentsView } from '@/views/AttachmentsView';
+import { PdfViewer } from '@/views/m10a/pdf/PdfViewer';
+import { PdfTabView } from '@/views/PdfTabView';
+import { CommentsPanel } from './CommentsPanel';
+import { draftSave, flushActiveEdits } from './draftFlush';
 import {
   clearPageCommentDraft,
   deleteDrawingDraft,
@@ -114,12 +118,15 @@ const table = (pageId: string, secret = false) =>
 async function open(kind: 'page' | null = null) {
   const base = createMockTransport({ language: 'en', platform: 'linux' });
   const file = { isWritable: true };
+  /** Calls that take their time, and may fail then. */
+  const slow = new Map<string, () => Promise<void>>();
   const transport: RpcTransport = {
     ...base,
     call: (async (method: string, params: unknown) => {
       if (method === 'page.write' && !file.isWritable) {
         throw new RpcCallError('No space left on device', 'io_error');
       }
+      await slow.get(method)?.();
       return (base.call as (m: string, p: unknown) => Promise<unknown>)(method, params);
     }) as RpcTransport['call'],
   };
@@ -133,7 +140,7 @@ async function open(kind: 'page' | null = null) {
   );
   await screen.findByTestId(kind ? 'page-window-shell' : 'journal-view');
   await waitFor(() => expect(state().ready).toBe(true));
-  return { base, file, shell };
+  return { base, file, shell, slow };
 }
 
 const question = () => screen.findByRole('alertdialog', { name: 'Unsaved changes' });
@@ -247,25 +254,31 @@ describe('unsavedDrafts', () => {
   });
 });
 
+const strokes = () =>
+  screen.getByTestId('drawing-svg-canvas').querySelectorAll('[data-element-id]').length;
+
+/** Opens the drawing board and draws a stroke on it. */
+async function drawOnBoard(insertIntoPageId?: string) {
+  act(() => state().openDrawingBoard({ insertIntoPageId }));
+  const canvas = await screen.findByTestId('drawing-svg-canvas');
+  fireEvent.click(screen.getByTestId('drawing-tool-freedraw'));
+  for (const [type, at] of [
+    ['pointerdown', 30],
+    ['pointermove', 80],
+    ['pointermove', 130],
+    ['pointerup', 130],
+  ] as const) {
+    const event = new MouseEvent(type, { bubbles: true, clientX: at, clientY: at });
+    Object.defineProperty(event, 'pointerType', { value: 'mouse' });
+    fireEvent(canvas, event);
+  }
+  expect(strokes()).toBe(1);
+}
+
 describe('the app asked to quit', () => {
   it('asks about a stroke on the board, and keeps the board as it is', async () => {
     const { shell } = await open();
-    act(() => state().openDrawingBoard());
-    const canvas = await screen.findByTestId('drawing-svg-canvas');
-    fireEvent.click(screen.getByTestId('drawing-tool-freedraw'));
-    for (const [type, at] of [
-      ['pointerdown', 30],
-      ['pointermove', 80],
-      ['pointermove', 130],
-      ['pointerup', 130],
-    ] as const) {
-      const event = new MouseEvent(type, { bubbles: true, clientX: at, clientY: at });
-      Object.defineProperty(event, 'pointerType', { value: 'mouse' });
-      fireEvent(canvas, event);
-    }
-    const strokes = () =>
-      screen.getByTestId('drawing-svg-canvas').querySelectorAll('[data-element-id]').length;
-    expect(strokes()).toBe(1);
+    await drawOnBoard();
 
     await shell.emit(QUIT_REQUESTED_EVENT);
     expect(await told()).toEqual(['Your new drawing is not saved.']);
@@ -444,6 +457,151 @@ describe('the app asked to quit', () => {
   });
 });
 
+describe('the app asked to quit while a save is on its way', () => {
+  const PDF = 'docs/żółw.pdf';
+  const type = (field: HTMLElement, value: string) => fireEvent.change(field, { target: { value } });
+  const openComments = async () => {
+    await act(() => state().openPage(PAGE));
+    render(<CommentsPanel />);
+    return within(await screen.findByTestId('comments-panel'));
+  };
+  const openPdf = () =>
+    act(() =>
+      useAppStore.setState({
+        attachments: [
+          {
+            id: 'att-żółw',
+            kind: 'pdf',
+            name: 'żółw.pdf',
+            path: PDF,
+            pageCount: 1,
+            referencedBy: [],
+            sizeBytes: 1,
+            updatedAt: '2026-12-22T10:00:00Z',
+          },
+        ],
+        attachmentsHydrated: true,
+        tabs: [
+          { id: 'pdf', title: 'żółw.pdf', pinned: false, target: { destination: 'pdf', filePath: PDF } },
+        ],
+        activeTabId: 'pdf',
+      }),
+    );
+  const pdfNote = 'Your note on “żółw.pdf” is not saved.';
+  const aboutPage = 'Your comment on “Nocny 2 — założenia” is not saved.';
+
+  /** What is saved, the call that does it, how it is written and sent, and what the question says. */
+  const SAVES: Array<[string, string, () => Promise<void>, string]> = [
+    [
+      'a drawing',
+      'drawing.save',
+      async () => {
+        await drawOnBoard();
+        fireEvent.click(screen.getByTestId('drawing-save-btn'));
+      },
+      'Your new drawing is not saved.',
+    ],
+    [
+      'a comment',
+      'comments.add',
+      async () => {
+        const panel = await openComments();
+        type(panel.getByTestId('comment-body-input'), 'Czy żółw?');
+        fireEvent.submit(panel.getByTestId('comment-add-form'));
+      },
+      aboutPage,
+    ],
+    [
+      'an answer to a comment',
+      'comments.add',
+      async () => {
+        const panel = await openComments();
+        fireEvent.click(panel.getByTestId('comment-reply-toggle-cmt-seed-1'));
+        type(panel.getByTestId('comment-reply-input-cmt-seed-1'), 'Grab.');
+        fireEvent.submit(panel.getByTestId('comment-reply-form-cmt-seed-1'));
+      },
+      aboutPage,
+    ],
+    [
+      'a passage of a PDF for the journal',
+      'editor.command',
+      async () => {
+        openPdf();
+        render(<PdfTabView />);
+        type(await screen.findByTestId('pdf-cite-input'), 'źdźbło');
+        fireEvent.submit(screen.getByTestId('pdf-cite-bar'));
+      },
+      pdfNote,
+    ],
+    [
+      'a card on a PDF',
+      'pdf_add_visual_annotation',
+      async () => {
+        const card = { page: 1, anchor: { x: 0.1, y: 0.2 }, text: 'Źródło?', color: 'blue' as const };
+        upsertPdfNoteCardDraft(state().vaultPath, PDF, { ...card, open: true });
+        render(
+          <PdfViewer
+            filePath={PDF}
+            fileName="żółw.pdf"
+            pageCount={1}
+            page={1}
+            onPageChange={() => {}}
+            zoom={100}
+            onZoomChange={() => {}}
+          />,
+        );
+        fireEvent.click(await screen.findByTestId('pdf-note-save-btn'));
+      },
+      pdfNote,
+    ],
+    [
+      'a note in the form of a PDF',
+      'pdf_add_annotation',
+      async () => {
+        openPdf();
+        render(<AttachmentsView />);
+        const file = within(await screen.findByTestId('attachment-card-att-żółw'));
+        fireEvent.click(file.getByRole('button', { name: 'żółw.pdf' }));
+        type(await screen.findByTestId('pdf-ann-text-input'), 'uwaga');
+        fireEvent.submit(screen.getByTestId('pdf-add-annotation-form'));
+      },
+      pdfNote,
+    ],
+  ];
+
+  /** `call` answers after a while, or fails then. */
+  function slowDown({ shell, slow }: Awaited<ReturnType<typeof open>>, call: string, fails = false) {
+    const wait = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      if (fails) throw new RpcCallError('No space left on device', 'io_error');
+    };
+    slow.set(call, wait);
+    shell.answers.set(call, async () => {
+      await wait();
+      return { ok: true, annotationsCount: 1 };
+    });
+  }
+
+  it.each(SAVES)('waits for that of %s, and asks nothing', async (_name, call, save) => {
+    const app = await open();
+    slowDown(app, call);
+    await save();
+    expect(unsavedDrafts()).toHaveLength(1);
+    await app.shell.emit(QUIT_REQUESTED_EVENT);
+    await waitFor(() => expect(quits(app.shell.commands)).toEqual(['quit_app']));
+    expect(unsavedDrafts()).toEqual([]);
+  });
+
+  it.each(SAVES)('asks about %s whose save fails', async (_name, call, save, asked) => {
+    const app = await open();
+    slowDown(app, call, true);
+    await save();
+    await app.shell.emit(QUIT_REQUESTED_EVENT);
+    expect(await told()).toEqual([asked]);
+    expect(quits(app.shell.commands)).toEqual(['quit_hold']);
+  });
+});
+
 describe('a window that closes', () => {
   const closed = (commands: string[]) =>
     commands.filter((command) => command === 'plugin:window|destroy').length;
@@ -479,8 +637,11 @@ describe('a window that closes', () => {
     const { name } = recentVaults.find(({ path }) => path === vaultPath)!;
     table('Projekty/Ogród.md');
     act(() => useAppStore.setState({ notebookIsAway: true }));
-    await screen.findByTestId('page-window-away');
+    const banner = await screen.findByTestId('page-window-away');
     await settle();
+    expect(banner).toHaveTextContent(
+      'Your unsaved work stays in this window. Open that notebook again to go on with it.',
+    );
     expect(shell.commands).not.toContain('plugin:window|close');
     await shell.emit(QUIT_REQUESTED_EVENT);
     expect(await told()).toEqual([
@@ -512,6 +673,58 @@ describe('a window that closes', () => {
   });
 });
 
+describe('a note that is deleted', () => {
+  const kept = () => unsavedDrafts().map(({ kind, pageId }) => [kind, pageId]);
+  const writeAbout = (pageId: string) => {
+    comment(pageId, { body: 'Czy żółw?' });
+    comment(pageId, { body: 'Tajne', touchedUnlockedSecret: true });
+    hideSecretSessionDrafts({ vaultPath: state().vaultPath, pageId });
+    comment(pageId, { body: 'Czy żółw?' });
+    table(pageId);
+    draw(`do ${pageId}`, { insertTargetPageId: pageId });
+  };
+
+  it('takes its comment and its table along, and leaves the drawing as a new one', async () => {
+    const { shell } = await open();
+    writeAbout(PAGE);
+    comment('Ogród.md', { body: 'Grab?' });
+    comment(PAGE, { body: 'Grab?' }, '/inny');
+    await act(() => state().deletePage(PAGE));
+    expect(kept()).toEqual([
+      ['drawing', null],
+      ['comment', 'Ogród.md'],
+      ['comment', PAGE],
+    ]);
+    expect(unsavedDrafts()[2]!.vaultPath).toBe('/inny');
+    await shell.emit(QUIT_REQUESTED_EVENT);
+    expect((await told())[0]).toBe('Your new drawing is not saved.');
+  });
+
+  it('keeps everything when it could not be deleted', async () => {
+    const { slow } = await open();
+    writeAbout(PAGE);
+    const before = kept();
+    expect(before).toHaveLength(4);
+    slow.set('page.delete', async () => {
+      expect(kept()).toEqual(before);
+      throw new RpcCallError('No space left on device', 'io_error');
+    });
+    await act(async () => {
+      await expect(state().deletePage(PAGE)).rejects.toThrow('No space left on device');
+    });
+    expect(kept()).toEqual(before);
+  });
+
+  it('is no target of the board that is open for it any more', async () => {
+    await open();
+    await drawOnBoard(PAGE);
+    expect(kept()).toEqual([['drawing', PAGE]]);
+    await act(() => state().deletePage(PAGE));
+    expect(kept()).toEqual([['drawing', null]]);
+    expect(strokes()).toBe(1);
+  });
+});
+
 describe('another notebook', () => {
   it('asks about the drafts that go with the keys, and keeps the others for their notebook', async () => {
     await open();
@@ -539,12 +752,40 @@ describe('another notebook', () => {
     expect(unsavedDrafts()).toMatchObject([{ vaultPath: first, pageId: 'Ogród.md' }]);
   });
 
-  it('asks nothing when the same one is opened again: it keeps its keys', async () => {
+  it('waits for the save of a draft that would go with the keys, and asks nothing', async () => {
+    await open();
+    const first = state().vaultPath;
+    comment('Tajna.md', { body: 'tajne', touchedUnlockedSecret: true });
+    const saved = new Promise((resolve) => setTimeout(resolve, 100));
+    draftSave(saved.then(() => clearPageCommentDraft(first, 'Tajna.md')));
+    await act(async () => expect(await state().openVault(SECOND)).toBe(true));
+    expect(isAsked()).toBe(false);
+  });
+
+  it.each(['', '/'])('asks nothing when the same one is opened again (…%s): it keeps its keys', async (end) => {
     await open();
     comment('Tajna.md', { body: 'tajne', touchedUnlockedSecret: true });
-    await act(async () => {
-      expect(await state().openVault(state().vaultPath)).toBe(true);
-    });
-    expect(unsavedDrafts()).toHaveLength(1);
+    act(() => void state().openVault(`${state().vaultPath}${end}`));
+    await settle();
+    expect(isAsked()).toBe(false);
+  });
+
+  it.each([
+    ['of the app', () => state().lockVault()],
+    ['of the encrypted notes', () => state().lockEncryptedNote()],
+  ])('stays closed when a lock %s takes what is asked about: only an answer leaves', async (_name, lock) => {
+    const { base } = await open();
+    const call = vi.spyOn(base, 'call');
+    const first = state().vaultPath;
+    comment('Tajna.md', { body: 'tajne', touchedUnlockedSecret: true });
+    let opened: Promise<boolean> = Promise.resolve(true);
+    act(() => void (opened = state().openVault(SECOND)));
+    await question();
+    await act(lock);
+    await waitFor(() => expect(unsavedDrafts()).toEqual([]));
+    await act(async () => expect(await opened).toBe(false));
+    expect(state().vaultPath).toBe(first);
+    expect(call.mock.calls.map(([method]) => method)).not.toContain('vault.open');
+    expect(isAsked()).toBe(false);
   });
 });

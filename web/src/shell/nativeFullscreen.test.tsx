@@ -1,6 +1,7 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Modal } from '@/components';
+import * as rpc from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { AndroidShareSheet } from './AndroidShareSheet';
 import { LockScreenOverlay } from './LockScreenOverlay';
@@ -46,6 +47,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   shown = null;
   Reflect.deleteProperty(document, 'fullscreenElement');
   Reflect.deleteProperty(document, 'exitFullscreen');
@@ -80,6 +82,26 @@ describe('the browser’s full screen', () => {
     setLocked(false);
     fireEvent.keyDown(document.body, { key: 'f' });
     expect(shown).toBe(screen.getByTestId('media-fs'));
+  });
+
+  it('that is not left is in the log, with the reason', async () => {
+    document.exitFullscreen = vi.fn(async () => {
+      throw new TypeError('Not in fullscreen mode');
+    });
+    const log = vi.spyOn(rpc, 'diagLogEvent').mockResolvedValue(undefined);
+    render(
+      <>
+        <MediaFullscreen />
+        <LockScreenOverlay />
+      </>,
+    );
+    fireEvent.click(screen.getByTestId('media-fs-fullscreen'));
+    setLocked(true);
+    await waitFor(() =>
+      expect(log.mock.calls).toEqual([
+        ['app', 'warning', 'the full screen was not left: Not in fullscreen mode'],
+      ]),
+    );
   });
 
   it('is left when the window asks about work that is not saved', () => {

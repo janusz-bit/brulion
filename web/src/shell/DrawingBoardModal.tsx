@@ -38,6 +38,7 @@ import { diagLogEvent } from '@/rpc/nativeBridge';
 import { moveDrawingBoard, noteIsSecret, useAppStore } from '@/store/appStore';
 import { resolveTokenColorForSvg } from '@/styles/theme';
 import { findVaultAttachment, joinVaultPath, resolveNoteAssetUrl } from './assetUrls';
+import { draftSave } from './draftFlush';
 import { draftPageTitle, fileNameOf } from './draftNames';
 import {
   drawingReadReason,
@@ -2397,7 +2398,7 @@ export function DrawingBoardModal() {
                 loading={saving}
                 icon={<Save size={14} />}
                 data-testid="drawing-save-btn"
-                onClick={() => void handleSave()}
+                onClick={() => draftSave(handleSave())}
               >
                 {t('drawingSaveButton')}
               </Button>

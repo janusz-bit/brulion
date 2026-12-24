@@ -3689,6 +3689,8 @@ export const pl = {
   pageWindowTitle: '{title} — Brulion',
   pageWindowNotebookNotOpen: 'Ta notatka jest w notatniku „{name}”, który nie jest teraz otwarty.',
   pageWindowTextStays: 'Niezapisany tekst zostaje w tym oknie. Aby go zapisać, otwórz znów ten notatnik.',
+  pageWindowWorkStays: 'Niezapisana praca zostaje w tym oknie. Aby do niej wrócić, otwórz znów ten notatnik.',
+  pageWindowLockedWorkStays: 'Niezapisana praca do zablokowanej notatki zostaje w tym oknie. Aby do niej wrócić, otwórz znów ten notatnik i odblokuj notatkę.',
   pageWindowCopyUnsaved: 'Kopiuj tekst',
   pageWindowsClosedToast: 'Okna z notatkami z notatnika „{name}” zamknięto razem z nim.',
 

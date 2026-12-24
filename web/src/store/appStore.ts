@@ -8,6 +8,7 @@ import { createAnswerOrder, createLatestWins, type LatestTicket } from '@/utils/
 import { findVaultAttachment } from '@/shell/assetUrls';
 import { sentIsSaved } from '@/shell/androidRetire';
 import {
+  draftSavesOnTheirWay,
   flushActiveEdits,
   holdsNotSavedText,
   saveOpenFields,
@@ -20,6 +21,7 @@ import {
   draftsToAskAbout,
   findDrawingDraftFor,
   forgetNotebookSessionDrafts,
+  forgetPageDrafts,
   forgetSecretSessionDrafts,
   hideSecretSessionDrafts,
   keepDraftsAgain,
@@ -2660,7 +2662,8 @@ function navigationLeaves(editor: SourceEditor, target: NavigateTarget): boolean
 
 /** What is typed goes to the shell before the window does. (One whose notebook is not open keeps it.) */
 async function flushBeforeLeaving(ms: number): Promise<void> {
-  if (!useAppStore.getState().notebookIsAway) await settleWithin(flushActiveEdits(), ms);
+  const { notebookIsAway } = useAppStore.getState();
+  await settleWithin(notebookIsAway ? draftSavesOnTheirWay() : flushActiveEdits(), ms);
 }
 
 const flushActiveEditorBeforeQuit = (): Promise<void> => flushBeforeLeaving(500);
@@ -6563,12 +6566,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   }),
 
   deletePage: async (pageId) => {
-    const { client } = get();
+    const { client, vaultPath } = get();
     if (!client) return;
     await client.call('page.delete', { pageId });
     dropSources(pageId);
+    forgetPageDrafts(vaultPath, pageId);
     set((state) => ({
       ...nextWidgetRevisionPatch(state),
+      ...(state.drawingInsertTargetPageId === pageId ? { drawingInsertTargetPageId: null } : {}),
       ...(state.splitPageId === pageId ? { splitPageId: null, splitPage: null } : {}),
       stackedPages: state.stackedPages.filter((card) => card.id !== pageId),
       historyBack: state.historyBack.filter(
@@ -9658,7 +9663,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   openVault: async (path) => {
     const { client, vaultPath: openPath } = get();
     // (The same one opened again keeps its keys.)
-    const isLost = path === openPath ? () => false : undefined;
+    const isLost = path.replace(/[\\/]+$/, '') === openPath ? () => false : undefined;
     if (!client || !(await leaveNotebook(isLost))) return false;
     const needsFullHydration = get().settings === null;
     const status = await client.call('vault.open', { path });

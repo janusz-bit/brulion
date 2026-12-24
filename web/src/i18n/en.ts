@@ -3660,6 +3660,8 @@ export const en: TranslationDict = {
   pageWindowTitle: '{title} — Brulion',
   pageWindowNotebookNotOpen: 'This note is in the notebook “{name}”, which is not open now.',
   pageWindowTextStays: 'Your unsaved text stays in this window. Open that notebook again to save it.',
+  pageWindowWorkStays: 'Your unsaved work stays in this window. Open that notebook again to go on with it.',
+  pageWindowLockedWorkStays: 'Your unsaved work for a locked note stays in this window. Open that notebook again and unlock the note to go on with it.',
   pageWindowCopyUnsaved: 'Copy the text',
   pageWindowsClosedToast: 'Windows with notes from “{name}” were closed together with that notebook.',
 
