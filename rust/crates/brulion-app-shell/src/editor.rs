@@ -1583,7 +1583,8 @@ fn split_task_marker(body: &str) -> (&str, &str) {
 /// Whether `text` written right behind a task's `marker` would take it along ("- [ ]kup"): an empty
 /// task may have no blank there ("- [ ]", as another editor trims it).
 fn is_glued(marker: &str, text: &str) -> bool {
-    let is_blank = |c: char| c == ' ' || c == '\t' || c == '\n';
+    // (The end of a line is none: the mark ends at a blank or with the text, `match_task_marker`.)
+    let is_blank = |c: char| c == ' ' || c == '\t';
     !marker.is_empty() && !marker.ends_with(is_blank) && text.starts_with(|c: char| !is_blank(c))
 }
 
@@ -1599,7 +1600,11 @@ fn is_written_as(text: &str, source: &str) -> bool {
     let unnumbered = |line: &str| {
         let item = line.trim_start_matches([' ', '\t']);
         let rest = item.trim_start_matches(|c: char| c.is_ascii_digit());
-        let is_number = rest.len() < item.len() && rest.starts_with(['.', ')']);
+        // ("1.5 kg" and "2026.12.24" are no items.)
+        let is_number = rest.len() < item.len()
+            && rest
+                .strip_prefix(['.', ')'])
+                .is_some_and(|text| text.starts_with([' ', '\t']));
         let blanks = &line[..line.len() - item.len()];
         if is_number {
             format!("{blanks}1{rest}")
@@ -2653,6 +2658,44 @@ mod tests {
                 let outcome = run(&mut session, NoteMode::Outline, &[EditorCommand::Redo]);
                 assert_eq!(outcome.source, format!("- {marker} ryba{eol}"));
             }
+        }
+    }
+
+    #[test]
+    fn a_line_break_typed_first_into_an_empty_task_leaves_its_mark_a_mark() {
+        for note in ["- [ ]\n", "- TODO\r\n"] {
+            let mut session = PageEditorSession::from_source(note);
+            let id = id_of(&session, "");
+            let typed = [update(&id, "\ndrugi wiersz", "")];
+            let outcome = run(&mut session, NoteMode::Outline, &typed);
+            let mark = note.trim_end();
+            let eol = &note[mark.len()..];
+            assert_eq!(outcome.source, format!("{mark} {eol}  drugi wiersz{eol}"));
+            id_of(&session, "\ndrugi wiersz");
+        }
+    }
+
+    /// A number at the start of a text is no list item's: with another one it is another text.
+    #[test]
+    fn a_text_that_starts_with_a_number_is_not_written_over_one_with_another() {
+        for (mine, theirs) in [
+            ("1.5 kg", "2.5 kg"),
+            ("2025.12.24 spotkanie", "2026.12.24 spotkanie"),
+            ("1)żółw", "2)żółw"),
+        ] {
+            let mut session = PageEditorSession::from_source(&format!("{mine}\n"));
+            let id = id_of(&session, mine);
+            session.sync_from_source(&format!("{theirs}\n"));
+            let mode = NoteMode::Document;
+            let typed = update(&id, &format!("{mine}!"), mine);
+            let outcome = run(&mut session, mode, &[typed]);
+            assert_eq!(outcome.source, format!("{theirs}\n\n{mine}!\n"));
+            assert!(outcome.draft_kept_as.is_some());
+            // And a text that only looks saved is not dropped.
+            let mut session = PageEditorSession::from_source(&format!("{theirs}\n"));
+            let id = id_of(&session, theirs);
+            let outcome = run(&mut session, mode, &[update(&id, mine, "coś innego")]);
+            assert_eq!(outcome.source, format!("{theirs}\n\n{mine}\n"));
         }
     }
 
