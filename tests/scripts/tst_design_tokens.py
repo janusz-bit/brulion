@@ -343,6 +343,7 @@ REPO_TABLES = Tables(
             "pub fn code_token_name(",
         ),
         "applyThemeCssVars": ("web/src/styles/theme.ts", "export function applyThemeCssVars("),
+        "ToastSlot": ("web/src/shell/toastSlot.tsx", "export function ToastSlot("),
         "TooltipBubble": ("web/src/components/Tooltip.tsx", "export function TooltipBubble("),
         "useContextMenu": ("web/src/components/Menu.tsx", "export function useContextMenu("),
         "applyEditorSettingsToDom": (

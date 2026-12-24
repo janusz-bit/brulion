@@ -60,13 +60,26 @@ export function TableEditorModal({ open, page, onInsert, onClose }: TableEditorM
     setHeaders(nextHeaders);
     setRows(nextRows);
     if (!page) return;
+    // Columns and rows alone are no work: a table that is empty again is no draft.
+    const prefix = `${defaultColumnPrefix(language)} `;
+    const isDefault = (header: string) =>
+      header.startsWith(prefix) && /^\d+$/.test(header.slice(prefix.length));
+    const isTyped =
+      nextRows.flat().some((cell) => cell.trim()) ||
+      nextHeaders.some((header) => header.trim() && !isDefault(header));
+    if (!isTyped) {
+      clearTableDraft(vaultPath, page.id);
+      return;
+    }
     const draft = { headers: nextHeaders, rows: nextRows, secret: Boolean(page.encrypted) };
     setTableDraft(vaultPath, page.id, draft);
   };
 
-  const isPutAside = useDialogText(() =>
-    open && getTableDraft(vaultPath, pageId) ? [tableMarkdown(headers, rows)] : [],
-  );
+  // (Its note may be locked, and this not be drawn again yet: nobody copies the text from then on.)
+  const isPutAside = useDialogText(() => {
+    const draft = open ? getTableDraft(vaultPath, pageId) : null;
+    return draft && !draft.hidden ? [tableMarkdown(headers, rows)] : [];
+  });
 
   const close = () => {
     if (pageId) clearTableDraft(vaultPath, pageId);

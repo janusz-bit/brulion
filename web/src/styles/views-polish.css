@@ -815,7 +815,7 @@
 .ofm-lightbox {
   position: fixed;
   inset: 0;
-  z-index: 1000;
+  z-index: var(--brulion-z-modal);
   display: flex;
   flex-direction: column;
   background: var(--brulion-scrim-strong);
@@ -1686,7 +1686,7 @@
 .slides-overlay {
   position: fixed;
   inset: 0;
-  z-index: 900;
+  z-index: var(--brulion-z-modal);
   background: var(--brulion-bg);
   color: var(--brulion-fg);
   display: flex;

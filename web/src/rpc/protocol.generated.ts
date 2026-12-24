@@ -3634,6 +3634,11 @@ export interface PagesBulkActionParams {
 
 export interface PagesBulkActionResult {
   affected: number;
+  /**
+   * The notes that `delete` moved to the trash, as the caller named them: neither one that could
+   * not be deleted nor one that was not there.
+   */
+  deletedPageIds: string[];
   message: string;
 }
 

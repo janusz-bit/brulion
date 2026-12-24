@@ -294,10 +294,10 @@ and the `brulion-android` plugin).
 * `brulion://fs-events` — debounced (~300 ms) raw filesystem batches `{ root, events, rescan? }`.
 * `brulion://quit-requested` — emitted on desktop quit (no payload): flush pending edits, then call
   `quit_app` (forced exit after 3 s grace period), or `quit_hold` to ask the user first about a text
-  that could not be saved, and `quit_request` when they let go of it. The main window and the notes'
-  own windows each answer (one that is gone meanwhile is not waited for); the first `quit_hold` calls
-  the quit off for all of them. A quit asked for while one waits changes nothing: every window still
-  gets to answer. A window whose question is still open answers `quit_hold` again and asks nothing
+  that could not be saved or work that is in no file yet, and `quit_request` when they let go of it.
+  The main window and the notes' own windows each answer (one that is gone meanwhile is not waited
+  for); the first `quit_hold` calls the quit off for all of them. A quit asked for while one waits
+  changes nothing: every window still gets to answer. A window whose question is still open answers `quit_hold` again and asks nothing
   new.
 
   A window whose user chose to stay tells the others with an event of its own, not the shell's:
@@ -504,21 +504,54 @@ cannot be written, the disk is full, the note was locked meanwhile) leaves the t
   browser's own question. Nothing is asked when no save was refused, so leaving stays as quick as it was: a text
   whose first try fails after its page was left is handed over in a toast with "Copy". So is one
   whose split pane or day goes away by itself (a narrower window, focus mode, the file gone). Behind
-  the app lock the quit or the closing is held too, and the lock screen says that a text could not be
-  saved, naming no note: "Discard the text" goes without it, and the unlock tries it once more and
+  the app lock the quit or the closing is held too, and the lock screen says that some work is not
+  saved, naming no note: "Discard unsaved work" goes without it, and the unlock tries it once more and
   asks the question above. A text that gets saved while the question is open closes it, and the user
-  goes where they were going; only a quit does not go on by itself, as they may be at work in another
-  window by then. A deleted note takes its text with it. The journal shows its blocks, when the
-  setting was turned off, once the text is saved and no day is typed in.
+  goes where they were going; a quit does not go on by itself, as they may be at work in another
+  window by then, nor does anything that was asked about drafts as well (below). A deleted note takes
+  its text with it. The journal shows its blocks, when the setting was turned off, once the text is
+  saved and no day is typed in.
 * **On macOS** "Quit Brulion" of the app menu (Cmd+Q) asks as the tray's "Quit" does: it is an item of
   the app's own in the place of the system's (`app_menu` in `src-tauri/src/tray.rs`). "Quit" in the
   Dock, and logging out or shutting down, end the app without asking: the system sends them as
   `terminate:`, which the window library (tao 0.37) gives an app no way to hold. A text that was
-  refused is lost then.
+  refused is lost then, and so are the drafts below.
 * **A composition is not cut** (an input method, a dead key, the word an Android keyboard is on;
   `useComposition`). Saves go on during one, and an outside change is merged into the file as ever,
   but neither the text nor the caret of the field is set before it ends. The Enter that ends a
   composition in the page's title does not rename the page.
+
+**Work that is in no file yet.** A drawing before "Save drawing", a comment or an answer before it is
+sent, a table before it is inserted and a note being written on a PDF are drafts in the memory of
+their window (`web/src/shell/sessionDrafts.ts`), one map of each kind over all notebooks. They wait
+there when their view goes away, and nothing of them is written to the disk, where a draft of an
+encrypted note would be in plain text. Whoever ends that memory asks first (`unsavedDrafts`):
+
+* **Quitting and closing a note's window** ask about every draft with something in it, on the screen or
+  not, in the same question as the texts that could not be saved: one question names all of it, and
+  the notebook of a draft whose notebook is not the open one. "Keep editing" leaves the board, the
+  comment and the rest as they are. "Discard" goes without them, and they stay in memory until the
+  window ends: when another window is told to stay, the next quit asks about them anew, and a draft
+  that changed since is asked about in any case (`letGoOfDrafts`, `keepDraftsAgain`). Closing the main
+  window to the tray asks nothing: nothing is lost.
+* **A save that is on its way** (the button was pressed, the shell has not answered: `draftSave`) is
+  waited for as the saves of typed texts are, before anything is asked. One that is refused, or takes
+  longer than the quit waits, is asked about. A lock and the way to another notebook wait for it too,
+  for as long as for a text, because it needs the keys.
+* **Only the user's own answer** leaves once drafts were asked about. A draft that is gone from the
+  question was saved, or a lock took it, and nothing tells the two apart: when none is left the
+  question closes, and the app, the window or the notebook stays.
+* **Opening another notebook** in the main window keeps the drafts, which are there when their notebook
+  is open again. Only the drafts of encrypted notes go, with the keys, so it asks about those. A note's
+  own window drops none and asks nothing then: it stays ("Each window has its notebook").
+* **Deleting a note** takes its comments and its table with it once it is deleted. A drawing for it stays,
+  as a new drawing for no note (`forgetPageDrafts`).
+* **Behind a lock** nothing is named. The app's lock drops the drafts of encrypted notes, as ever, and
+  its lock screen holds the quit for the others. A draft hidden because its note's time was over still
+  counts, as "a locked note".
+* **Without a question:** a browser's tab asks with the browser's own (`beforeunload`). Android ends an
+  app in the background without a word, and the drafts are lost with it. Deleting a notebook, or taking
+  it off the list, deletes its drafts.
 
 **Left with Home.** On Android the page saves what is typed as soon as it is hidden
 (`visibilitychange` in `AndroidPlatformBridge`, `saveOpenFields` in `web/src/shell/draftFlush.ts`):
@@ -563,7 +596,7 @@ a base, and the Source editors before their autosave. It is the request made whe
 Not covered: what was typed since the last blur or Home when the app's process ends in front of the
 user (a crash, a kill; "When the page's process ends"), and what is no text of a note yet: a tag, link
 or list item in the field of a list before Enter, and a form with a button of its own (a new
-property, a comment).
+property; a comment is a draft, above).
 
 ### Each window has its notebook
 
@@ -574,7 +607,7 @@ shell knows the notebook of each window (`src-tauri/src/notebook_windows.rs`):
 | Window | When another notebook is opened |
 |---|---|
 | The main one | opens it itself, also for the command line and the remote control: they show the notebook switcher, and `app command open-docs` is the window's own command (`toggleDocs`) |
-| A note's own | closes with its notebook, or stays with a text that could not be saved |
+| A note's own | closes with its notebook, or stays with a text that could not be saved or a draft |
 | Quick capture, the tray's calendar | start again with it (`app.bootstrap`); what is typed into the capture stays, and is saved there |
 
 * **One guard for every call.** `rpc` refuses a call about the open notebook with `other_vault`,
@@ -589,7 +622,7 @@ shell knows the notebook of each window (`src-tauri/src/notebook_windows.rs`):
   of the open notebook, at most 3 s. They save as when the app goes to the background
   (`saveOpenFields`): every field stays open, because the notebook may stay too. The main window saves
   its own before it asks for another notebook (`leaveNotebook`), and asks the user about a Source text
-  that cannot be saved.
+  that cannot be saved and about the drafts of encrypted notes.
 * **Then a note's window closes**, and the main window says so in a toast. One with a text that could
   not be saved stays (`useNotebookOfWindow` in `PageWindowShell.tsx`): it names its notebook, offers
   to copy the text, and takes no more typing: the field gives up the keyboard, and has it back later.
@@ -599,6 +632,11 @@ shell knows the notebook of each window (`src-tauri/src/notebook_windows.rs`):
   encrypted note goes with its key: then the window closes, and the main one says that it was lost.
   Once its notebook is open again the text is saved and the window goes on. A note of the same name in
   the other notebook opens in a window of its own (`page_window_label`).
+* **One with a draft stays too** (a table; "Work that is in no file yet"), and says so. A table typed for
+  an encrypted note is not lost with the key: the window hides it as it does when the note's time is
+  over, says that it has work for a locked note, without its name, and that it is there again once that
+  notebook is open and the note unlocked. Nothing of it is shown, copied or written meanwhile, and
+  closing the window, or quitting, asks first. The app's lock drops it, and the window then closes.
 * **A dialog whose text is in no note before its button is pressed** (the table editor, the writing
   assistant, a note made of a passage) says so with `useDialogText` (`web/src/shell/dialogText.ts`).
   It is out of the way while that notebook is not open, and is back with its text afterwards.
@@ -1438,6 +1476,16 @@ Each file starts the app with a new profile and notebook and stops it at its end
   journal, the PIN not. A line typed in a note's own window when the main window locks the app is in
   the note after the unlock. The unlock is tested in the browser edition too
   (`tests/web/wasm-app.e2e.mjs`).
+- `lock-covers-everything.test.mjs` — a presentation and the image viewer, each with a picture in a
+  colour nothing else in the app has: the app is locked, and no point of the display has that colour
+  any more (Linux, the pixels of the X display).
+- `drafts-asked-about.test.mjs` — the app is asked to quit with a stroke on the drawing board, a
+  comment being written, and a drawing of a notebook that was left ("Work that is in no file yet"):
+  one question names them and lies over the board, "Edytuj dalej" leaves everything as it was, also
+  for a second quit, and "Odrzuć" ends the app.
+- `messages-over-the-board.test.mjs` — the message after a drawing was saved, in windows of four sizes
+  (CI's Windows and Mac among them): nothing of the board that can be pressed lies under it, and the
+  board closes while it is there; the scanner, opened under a message, has its buttons free too.
 - `damaged-store-files.test.mjs` — "Damaged files in `.brulion`" in the window: a cut-off file of
   habits is told in place of the figures and the list, N opens no form, "Spróbuj ponownie" says that
   the file still cannot be read, keeps the focus and leaves the file as it is, and shows the habits

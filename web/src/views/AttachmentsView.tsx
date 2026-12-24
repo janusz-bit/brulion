@@ -45,6 +45,7 @@ import {
 } from '@/shell/imageActions';
 import { canPlayEmbeddedMedia, embeddedMediaKind } from '@/shell/MediaEmbedTiles';
 import { ImageLightbox } from '@/shell/OfmBlocks';
+import { draftSave } from '@/shell/draftFlush';
 import {
   clearPdfAttachmentAnnotationDraft,
   getPdfAttachmentAnnotationDraft,
@@ -1765,7 +1766,7 @@ export function AttachmentsView() {
                               <form
                                 className="attachments-tool-form"
                                 data-testid="pdf-add-annotation-form"
-                                onSubmit={(e) => void handleAddPdfAnnotation(e)}
+                                onSubmit={(e) => draftSave(handleAddPdfAnnotation(e))}
                               >
                                 <h4 className="attachments-tool-form__label">
                                   {t('pdfAddAnnotationHeading')}

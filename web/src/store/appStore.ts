@@ -8,6 +8,7 @@ import { createAnswerOrder, createLatestWins, type LatestTicket } from '@/utils/
 import { findVaultAttachment } from '@/shell/assetUrls';
 import { sentIsSaved } from '@/shell/androidRetire';
 import {
+  draftSavesOnTheirWay,
   flushActiveEdits,
   holdsNotSavedText,
   saveOpenFields,
@@ -17,18 +18,24 @@ import {
 import {
   allocateDrawingDraftId,
   clearAllSessionDrafts,
+  draftsToAskAbout,
   findDrawingDraftFor,
   forgetNotebookSessionDrafts,
+  forgetPageDrafts,
   forgetSecretSessionDrafts,
   hideSecretSessionDrafts,
+  keepDraftsAgain,
+  letGoOfDrafts,
   showSecretSessionDrafts,
   getDrawingDraft,
   renameDrawingDraftTarget,
   renamePageDrafts,
+  unsavedDrafts,
+  type UnsavedDraft,
 } from '@/shell/sessionDrafts';
 import { encryptedTextOnScreen } from '@/shell/encryptedTextOnScreen';
 import {
-  askAboutText,
+  askAboutTexts,
   dropSources,
   leaveSources,
   useUnsavedSources,
@@ -2636,6 +2643,33 @@ function pageGotAnotherId(
   return { lastPageRename: { from, to } };
 }
 
+/**
+ * Notes of the notebook `vaultPath` were deleted: what is typed in them, about them and for them goes
+ * along, and so do their places on the screen. (Where the main view goes is up to the caller.)
+ */
+function leaveDeletedPages(
+  get: () => AppState,
+  set: StoreSetter,
+  vaultPath: string | null,
+  pageIds: string[],
+): void {
+  for (const pageId of pageIds) forgetPageDrafts(vaultPath, pageId);
+  // (The notebook that was opened meanwhile may have notes of the same names.)
+  if (get().vaultPath !== vaultPath) return;
+  for (const pageId of pageIds) dropSources(pageId);
+  const isGone = (pageId?: string | null) => !!pageId && pageIds.includes(pageId);
+  const isLeft = ({ destination, pageId }: NavigateTarget) =>
+    destination !== 'page' || !isGone(pageId);
+  set((state) => ({
+    ...nextWidgetRevisionPatch(state),
+    ...(isGone(state.drawingInsertTargetPageId) ? { drawingInsertTargetPageId: null } : {}),
+    ...(isGone(state.splitPageId) ? { splitPageId: null, splitPage: null } : {}),
+    stackedPages: state.stackedPages.filter((card) => !isGone(card.id)),
+    historyBack: state.historyBack.filter(isLeft),
+    historyForward: state.historyForward.filter(isLeft),
+  }));
+}
+
 /** The editor of this day in the journal's stream: it does not follow the note to another name. */
 function isDay(pageId: string): (editor: SourceEditor) => boolean {
   return ({ place, note }) => place === 'day' && note().id === pageId;
@@ -2655,25 +2689,46 @@ function navigationLeaves(editor: SourceEditor, target: NavigateTarget): boolean
 
 /** What is typed goes to the shell before the window does. (One whose notebook is not open keeps it.) */
 async function flushBeforeLeaving(ms: number): Promise<void> {
-  if (!useAppStore.getState().notebookIsAway) await settleWithin(flushActiveEdits(), ms);
+  const { notebookIsAway } = useAppStore.getState();
+  await settleWithin(notebookIsAway ? draftSavesOnTheirWay() : flushActiveEdits(), ms);
 }
 
 const flushActiveEditorBeforeQuit = (): Promise<void> => flushBeforeLeaving(500);
 
 /**
  * The app or a window closes, and what was typed was just tried: whether the user is not to be asked
- * about it first. (Behind the lock the lock screen asks, naming no note.)
+ * first about what is lost with it: a text that could not be saved, and the drafts of every notebook
+ * (`draftsToAskAbout`). (Behind the lock the lock screen asks, naming no note.)
  */
 function mayLeaveWindow({ staysWhenSaved = false } = {}): true | Promise<boolean> {
-  const { notebookIsAway, keptTextIsLetGo, toasts, activePage, language } = useAppStore.getState();
-  if (!notebookIsAway) return leaveSources(undefined, { isTried: true, staysWhenSaved });
-  const holdsText = toasts.some(holdsNotSavedText) || unsavedTexts().length > 0;
-  if (keptTextIsLetGo || !holdsText) return true;
-  return askAboutText({
+  const answer = useAppStore.getState().notebookIsAway
+    ? mayLeaveAway(staysWhenSaved)
+    : leaveSources(undefined, { isTried: true, staysWhenSaved, drafts: draftsToAskAbout });
+  if (answer === true) return true;
+  return answer.then((leave) => {
+    // They are there until the window ends: who asks again on the way there is told nothing more.
+    if (leave) letGoOfDrafts();
+    return leave;
+  });
+}
+
+/** The same of a note's window whose notebook is not open. */
+function mayLeaveAway(staysWhenSaved: boolean): true | Promise<boolean> {
+  const { keptTextIsLetGo, toasts, activePage, language } = useAppStore.getState();
+  const isTextOnScreen = unsavedTexts().length > 0;
+  const holdsText = !keptTextIsLetGo && (toasts.some(holdsNotSavedText) || isTextOnScreen);
+  // (The table being typed for the note on the screen is one of its texts already.)
+  const drafts = () =>
+    draftsToAskAbout().filter(
+      ({ kind, pageId }) => !(isTextOnScreen && kind === 'table' && pageId === activePage?.id),
+    );
+  if (!holdsText && drafts().length === 0) return true;
+  const text = {
     id: activePage?.id ?? '',
     title: activePage?.title || translate(language, 'untitledPage'),
     refusal: { code: 'other_vault', message: translate(language, 'notebookNotOpen') },
-  });
+  };
+  return askAboutTexts(holdsText ? [text] : [], drafts, { staysWhenSaved });
 }
 
 /**
@@ -2691,11 +2746,12 @@ function mayQuit(): true | Promise<boolean> {
 }
 
 /**
- * The quit is off: a window was told to stay. A text let go of for it is on the screen as before,
- * and the next quit asks about it anew; a question still open for it (`isAsking`) goes unanswered.
+ * The quit is off: a window was told to stay. What was let go of for it is there as before, and the
+ * next quit asks about it anew; a question still open for it (`isAsking`) goes unanswered.
  */
 function quitIsOff(isAsking: boolean): void {
   useAppStore.setState({ keptTextIsLetGo: false });
+  keepDraftsAgain();
   if (isAsking) useUnsavedSources.getState().answer(false);
 }
 
@@ -2734,11 +2790,17 @@ async function saveOpenEditors(): Promise<void> {
 
 /**
  * Before another notebook is opened: what is typed goes into the one it was typed for, and the user
- * is asked about what cannot be saved. `false`: they stay.
+ * is asked about what cannot be saved, and about the drafts that are lost with it (`isLost`): those
+ * of encrypted notes go with their keys, the others wait for their notebook. `false`: they stay.
  */
-async function leaveNotebook(): Promise<boolean> {
+async function leaveNotebook(
+  isLost: (draft: UnsavedDraft) => boolean = ({ secret }) => secret,
+): Promise<boolean> {
   await saveOpenEditors();
-  return leaveSources(undefined, { isTried: true });
+  return leaveSources(undefined, {
+    isTried: true,
+    drafts: () => unsavedDrafts().filter(isLost),
+  });
 }
 
 /**
@@ -3450,6 +3512,7 @@ function startAgainWith(vaultPath: string, get: () => AppState, set: StoreSetter
 /** The notebook of this note's window is open again: what waited here is saved, the note read. */
 async function goOnInNotebook(get: () => AppState, set: StoreSetter): Promise<void> {
   set({ notebookIsAway: false, keptTextIsLetGo: false });
+  keepDraftsAgain();
   // (Who was asked whether the window may go without its text stays: it can be saved again.)
   useUnsavedSources.getState().answer(false);
   await settleWithin(saveOpenFields(), 3000);
@@ -6530,21 +6593,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   }),
 
   deletePage: async (pageId) => {
-    const { client } = get();
+    const { client, vaultPath } = get();
     if (!client) return;
     await client.call('page.delete', { pageId });
-    dropSources(pageId);
-    set((state) => ({
-      ...nextWidgetRevisionPatch(state),
-      ...(state.splitPageId === pageId ? { splitPageId: null, splitPage: null } : {}),
-      stackedPages: state.stackedPages.filter((card) => card.id !== pageId),
-      historyBack: state.historyBack.filter(
-        (entry) => !(entry.destination === 'page' && entry.pageId === pageId),
-      ),
-      historyForward: state.historyForward.filter(
-        (entry) => !(entry.destination === 'page' && entry.pageId === pageId),
-      ),
-    }));
+    leaveDeletedPages(get, set, vaultPath, [pageId]);
     if (get().activePageId === pageId) {
       const tabsState = await client.call('tabs.state', {});
       set({ tabs: tabsState.tabs, activeTabId: tabsState.activeTabId });
@@ -9623,8 +9675,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   openVault: async (path) => {
-    const { client } = get();
-    if (!client || !(await leaveNotebook())) return false;
+    const { client, vaultPath: openPath } = get();
+    // (The same one opened again keeps its keys.)
+    const isLost = path.replace(/[\\/]+$/, '') === openPath ? () => false : undefined;
+    if (!client || !(await leaveNotebook(isLost))) return false;
     const needsFullHydration = get().settings === null;
     const status = await client.call('vault.open', { path });
     const dayTicket = calendarPickGuard.begin();
@@ -9680,7 +9734,8 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   deleteVault: async (path, deleteFiles = false) => {
     const { client } = get();
-    if (!client || (path === get().vaultPath && !(await leaveNotebook()))) return null;
+    // (Its drafts are deleted with it: that was asked for.)
+    if (!client || (path === get().vaultPath && !(await leaveNotebook(() => false)))) return null;
     const needsFullHydration = get().settings === null;
     const prevActive = get().vaultPath;
     const res = await client.call('vault.delete', { path, deleteFiles });
@@ -11519,10 +11574,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   runPagesBulkAction: async (params) => {
-    const { client } = get();
+    const { client, vaultPath } = get();
     if (!client) return null;
     try {
       const res = await client.call('pages.bulkAction', params);
+      if (res.deletedPageIds.length > 0) {
+        leaveDeletedPages(get, set, vaultPath, res.deletedPageIds);
+      }
       await Promise.all([get().refreshCoreData(), get().loadPagesMeta()]);
       return res;
     } catch {

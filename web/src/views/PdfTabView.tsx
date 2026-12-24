@@ -13,6 +13,7 @@ import {
   type PdfOutlineEntryDto,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import { draftSave } from '@/shell/draftFlush';
 import { getPdfCiteDraft, setPdfCiteDraft } from '@/shell/sessionDrafts';
 import { PdfViewer } from '@/views/m10a/pdf/PdfViewer';
 
@@ -215,7 +216,7 @@ export function PdfTabView() {
         <form
           className="pdf-cite-bar"
           data-testid="pdf-cite-bar"
-          onSubmit={(e) => void handleCiteToJournal(e)}
+          onSubmit={(e) => draftSave(handleCiteToJournal(e))}
         >
           <span className="pdf-cite-bar__badge voice-meta" aria-hidden="true">
             <Quote size={13} />

@@ -4475,6 +4475,7 @@ impl AppShell {
                 let p: PagesBulkActionParams =
                     parse_params::<rpc_method::PagesBulkAction>(method, params)?;
                 let mut affected = 0usize;
+                let mut deleted_page_ids = Vec::new();
                 match p.action {
                     PagesBulkActionKind::AddTag => {
                         let clean_tag = p
@@ -4561,10 +4562,13 @@ impl AppShell {
                     }
                     PagesBulkActionKind::Delete => {
                         let mut deleted = Vec::new();
-                        for pid in &p.page_ids {
-                            if let Ok(page) = self.trash_page(pid) {
+                        for pid in p.page_ids {
+                            if let Ok(page) = self.trash_page(&pid) {
                                 affected += 1;
-                                deleted.extend(page.deleted.then_some(page.page_id));
+                                if page.deleted {
+                                    deleted.push(page.page_id);
+                                    deleted_page_ids.push(pid);
+                                }
                             }
                         }
                         self.follow_deleted_pages(&deleted)?;
@@ -4574,6 +4578,7 @@ impl AppShell {
                     method,
                     PagesBulkActionResult {
                         affected,
+                        deleted_page_ids,
                         message: format!("Updated {affected} pages"),
                     },
                 )

@@ -12,6 +12,7 @@ import type {
 import { BrulionClient, createMockTransport, loadBrowserParity } from '@/rpc';
 import { handleAndroidBack } from '@/shell/androidBack';
 import { CommentsPanel } from '@/shell/CommentsPanel';
+import * as draftFlush from '@/shell/draftFlush';
 import { DrawingBoardModal } from '@/shell/DrawingBoardModal';
 import { FolderActionModal } from '@/shell/FolderActionModal';
 import { resetOverlayStackForTests } from '@/shell/overlayStack';
@@ -23,6 +24,7 @@ import {
 } from '@/shell/sessionDrafts';
 import { ShellAiReportDialog } from '@/shell/ShellAiReportDialog';
 import { ShellMacroDialog } from '@/shell/ShellMacroDialog';
+import { useUnsavedSources } from '@/shell/sourceSaves';
 import { executeUiPaletteAction } from '@/shell/uiPaletteActions';
 import { useAppStore } from '@/store/appStore';
 import { drawingFile, refuseReplacing } from '@/test/drawingFiles';
@@ -2753,6 +2755,11 @@ describe('Drawing drafts — one map in the session', () => {
       clearAllSessionDrafts();
       resetOverlayStackForTests();
 
+      // What leaves (a lock, another notebook) waits for a save on its way, but not for long. A save
+      // held here answers later than that: the wait is over at once.
+      const settleWithin = draftFlush.settleWithin;
+      vi.spyOn(draftFlush, 'settleWithin').mockImplementation((saves) => settleWithin(saves, 0));
+
       const rand = mulberry32(seed);
       const pick = <T,>(items: readonly T[]): T => items[Math.floor(rand() * items.length)]!;
       const env = await startDrawingEnv();
@@ -3009,7 +3016,12 @@ describe('Drawing drafts — one map in the session', () => {
           }
           case 'switchNotebook':
             await switchNotebook(here() === '/vault-1' ? '/vault-2' : '/vault-1');
-            // Opening another notebook forgets every key.
+            // Opening another notebook forgets every key: the user is asked about what goes with them.
+            if (useUnsavedSources.getState().asked) {
+              const leaves = rand() < 0.5;
+              await run(() => useUnsavedSources.getState().answer(leaves));
+              if (!leaves) break;
+            }
             dropSecrets();
             break;
           case 'openSameNotebook':

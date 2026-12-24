@@ -126,7 +126,7 @@ Brulion kopiuje w tym samym formacie co Excalidraw, więc działa to w obie stro
 - **Myszką** rysujesz z wciśniętym lewym przyciskiem. Kartkę przesuwasz środkowym albo prawym przyciskiem, kółkiem lub ze wciśniętą spacją, a powiększasz z `Ctrl` i kółkiem albo gestem na touchpadzie.
 
 ## Zapisywanie i synchronizacja
-**Zapisz rysunek** zapisuje rysunek, a notatka z jego obrazem SVG pokazuje nowy wygląd. Gdy zamykasz niezapisany rysunek, Brulion pyta, zanim odrzuci zmiany.
+**Zapisz rysunek** zapisuje rysunek, a notatka z jego obrazem SVG pokazuje nowy wygląd. Gdy zamykasz niezapisany rysunek albo wyłączasz Brulion na komputerze, zanim go zapiszesz, Brulion pyta, zanim odrzuci zmiany.
 
 Obok nazwy pliku wybierasz format: **Obraz SVG** albo **Notatka Excalidraw** (`.excalidraw.md`), którą otwiera wtyczka Excalidraw dla Obsidiana. SVG trafia zawsze do folderu `assets`, a notatka Excalidraw do folderu, który wpiszesz; bez folderu — też do `assets`. Gdy wpiszesz sam folder (`Szkice/`), rysunek w nim dostanie nazwę z daty i godziny. Rysunek otwarty z pliku Excalidraw zapisuje się w tym samym pliku.
 

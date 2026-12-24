@@ -60,6 +60,7 @@ import { ShellTimerBanner } from './ShellTimerBanner';
 import { ShellUpdateBanner } from './ShellUpdateBanner';
 import { TrayCalendarPreviewModal } from './TrayCalendarPopup';
 import { WritingDialog } from './WritingDialog';
+import { useToastSlot } from './toastSlot';
 import { useAppLockActivity } from './useAppLockActivity';
 import { useEncryptedNotesLock } from './useEncryptedNotesLock';
 import { useNativeAppEvents } from './useNativeAppEvents';
@@ -244,6 +245,7 @@ export function AppShell() {
   const idleTimeoutMinutes = useAppStore((s) => s.lockStatus.idleTimeoutMinutes);
   const lockOnBackground = useAppStore((s) => s.lockStatus.lockOnBackground);
   const toasts = useAppStore((s) => s.toasts);
+  const toastSlot = useToastSlot();
   const reportLockActivity = useAppStore((s) => s.reportLockActivity);
   const setPaletteOpen = useAppStore((s) => s.setPaletteOpen);
   const setSwitcherOpen = useAppStore((s) => s.setSwitcherOpen);
@@ -1569,7 +1571,12 @@ export function AppShell() {
       )}
       <AndroidPlatformBridge />
       <LockScreenOverlay />
-      <ToastStack toasts={toasts} onDismiss={dismissToast} closeLabel={t('close')} />
+      <ToastStack
+        toasts={toasts}
+        onDismiss={dismissToast}
+        closeLabel={t('close')}
+        slot={toastSlot}
+      />
     </div>
   );
 }

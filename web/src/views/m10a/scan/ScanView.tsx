@@ -28,6 +28,7 @@ import {
 } from 'react';
 import { Button, Modal, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
+import { ToastSlot } from '@/shell/toastSlot';
 import { useLatestWins } from '@/utils/latestWins';
 import {
   docscanDetectCorners,
@@ -965,6 +966,7 @@ export function ScanView() {
                   ) : null}
                 </div>
               ) : null}
+              <ToastSlot />
             </div>
 
             {mode === 'capture' ? (

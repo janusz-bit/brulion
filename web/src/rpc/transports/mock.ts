@@ -10746,6 +10746,7 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
       case 'pages.bulkAction': {
         const p = params as RpcParams<'pages.bulkAction'>;
         let affected = 0;
+        const deletedPageIds: string[] = [];
         for (const pid of p.pageIds) {
           const pg = pages.get(pid);
           if (!pg) continue;
@@ -10764,11 +10765,16 @@ export function createMockTransport(options: MockTransportOptions = {}): RpcTran
             }
           } else if (p.action === 'delete') {
             pages.delete(pid);
+            deletedPageIds.push(pid);
             affected += 1;
           }
         }
         emit({ type: 'vault.changed', vaultPath, reason: 'pages' });
-        return reply<'pages.bulkAction'>({ affected, message: `Updated ${affected} pages` });
+        return reply<'pages.bulkAction'>({
+          affected,
+          deletedPageIds,
+          message: `Updated ${affected} pages`,
+        });
       }
 
       case 'tags.rename': {

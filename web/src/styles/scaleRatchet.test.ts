@@ -124,6 +124,28 @@ function measureAllStylesheets(): {
   return { measured, offBandWidths };
 }
 
+/** The level a `z-index` gives, or null where it gives none of its own (`auto`, `inherit`). */
+function levelOf(value: string): number | null {
+  const bare = value.trim();
+  if (Z_KEYWORDS.has(bare)) return null;
+  const token = /^var\(\s*(--brulion-z-[a-z0-9-]+)\s*\)$/.exec(bare)?.[1];
+  const level = token === undefined ? Number(bare) : new Map(EXPECTED_Z_TOKENS).get(token);
+  // (A sum or a variable of a component's own could hide a level above the lock.)
+  return level !== undefined && Number.isFinite(level) ? level : Number.POSITIVE_INFINITY;
+}
+
+/** What stands above the dialogs in `css`, or beside them by a number: `selector: z-index`. */
+function aboveTheDialogs(css: string): string[] {
+  const dialogs = new Map(EXPECTED_Z_TOKENS).get('--brulion-z-modal')!;
+  return parseStylesheet(css).rules.flatMap(({ selector, declarations }) =>
+    declarations
+      .filter(({ property }) => property === 'z-index')
+      .map(({ value }) => value.trim())
+      .filter((value) => (levelOf(value) ?? 0) >= dialogs && value !== 'var(--brulion-z-modal)')
+      .map((value) => `${selector}: ${value}`),
+  );
+}
+
 describe('Design-system scale tokens and CSS ratchets', () => {
   it('declares the stacking and touch-target tokens once, in ascending order', () => {
     const tokensParsed = parseStylesheet(readRawStylesheet('tokens.css'));
@@ -163,6 +185,43 @@ describe('Design-system scale tokens and CSS ratchets', () => {
       }
     }
     expect(extraDecls).toEqual([]);
+  });
+
+  // A question behind the drawing board cannot be answered, and a presentation or a picture over the
+  // lock screen shows what the lock is there to hide.
+  it('lets nothing stand above the dialogs but the toasts, the lock screen and the recovery screen', () => {
+    const above = listStylesheets().flatMap((sheet) =>
+      aboveTheDialogs(readRawStylesheet(sheet)).map((found) => `${sheet} ${found}`),
+    );
+    expect(above).toEqual([
+      'app.css .b-toast-stack: var(--brulion-z-toast)',
+      'app.css .lock-overlay: var(--brulion-z-lock)',
+      'app.css .recovery-screen: var(--brulion-z-system)',
+    ]);
+  });
+
+  it('finds a level above the dialogs in every form it can be written in', () => {
+    const fixture = `
+      .raised { z-index: 91; }
+      .top { z-index: 9999 !important; }
+      .token { z-index: var(--brulion-z-lock); }
+      .sum { z-index: calc(var(--brulion-z-modal) + 1); }
+      .own { z-index: var(--my-level); }
+      .dialog { z-index: var(--brulion-z-modal); }
+      .number { z-index: 90; }
+      .behind { z-index: -1; }
+      .none { z-index: auto; }
+      @media (max-width: 599px) { .phone { z-index: 110; } }
+    `;
+    expect(aboveTheDialogs(fixture)).toEqual([
+      '.raised: 91',
+      '.top: 9999',
+      '.token: var(--brulion-z-lock)',
+      '.sum: calc(var(--brulion-z-modal) + 1)',
+      '.own: var(--my-level)',
+      '.number: 90',
+      '.phone: 110',
+    ]);
   });
 
   it('keeps the baseline well-formed and its rule in the header', () => {

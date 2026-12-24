@@ -5,6 +5,7 @@ import { BrulionClient, createMockTransport, RpcCallError, type RpcTransport } f
 import { flushActiveEdits } from '@/shell/draftFlush';
 import { SOURCE_RETRY_FIRST_MS } from '@/shell/sourceSaves';
 import { useAppStore } from '@/store/appStore';
+import { installShell, removeShell } from '@/test/desktopShell';
 
 /**
  * A window of the desktop app that closes, and the app that quits, with a text of the Source editor
@@ -13,43 +14,6 @@ import { useAppStore } from '@/store/appStore';
 
 const PAGE = 'page-nocny2';
 const TYPED = 'Dopisane: źdźbło, ąćęłńóśźż';
-
-/** What the shell of the desktop app gets from this window, and the events it sends here. */
-function installShell(label: string) {
-  const callbacks = new Map<number, (payload: unknown) => void>();
-  const listeners = new Map<string, number>();
-  const commands: string[] = [];
-  let nextId = 1;
-  const invoke = async (command: string, args: Record<string, unknown> = {}) => {
-    if (command === 'plugin:event|listen') {
-      listeners.set(String(args.event), Number(args.handler));
-      return nextId++;
-    }
-    commands.push(command);
-    return null;
-  };
-  Object.assign(window, {
-    __TAURI_INTERNALS__: {
-      metadata: { currentWindow: { label }, currentWebview: { label } },
-      invoke,
-      transformCallback: (callback: (payload: unknown) => void) => {
-        callbacks.set(nextId, callback);
-        return nextId++;
-      },
-      unregisterCallback: (id: number) => callbacks.delete(id),
-      convertFileSrc: (path: string) => path,
-    },
-    __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
-  });
-  const hears = (event: string) => waitFor(() => expect(listeners.has(event)).toBe(true));
-  const emit = async (event: string) => {
-    await hears(event);
-    await act(async () => {
-      callbacks.get(listeners.get(event)!)!({ event, id: 1, payload: null });
-    });
-  };
-  return { commands, emit };
-}
 
 async function open(kind: 'page' | null, label: string) {
   const base = createMockTransport({ language: 'en', platform: 'linux' });
@@ -109,9 +73,7 @@ afterEach(() => {
   cleanup();
   useAppStore.getState().dispose();
   useAppStore.setState(useAppStore.getInitialState(), true);
-  delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
-  delete (window as { __TAURI_EVENT_PLUGIN_INTERNALS__?: unknown })
-    .__TAURI_EVENT_PLUGIN_INTERNALS__;
+  removeShell();
   vi.restoreAllMocks();
 });
 
@@ -229,7 +191,7 @@ describe('the app asked to quit', () => {
       await shell.emit(QUIT);
       const notice = await screen.findByTestId('lock-unsaved-text');
       expect(notice).toHaveTextContent(
-        'Some of what you typed could not be saved. Unlock Brulion to keep it.',
+        'Some of your work is not saved. Unlock Brulion to keep it.',
       );
       expect(quits(shell.commands)).toEqual(['quit_hold']);
       expect(screen.queryByRole('alertdialog')).toBeNull();
@@ -252,7 +214,7 @@ describe('the app asked to quit', () => {
     type();
     await lock(true);
     await shell.emit(QUIT);
-    fireEvent.click(await screen.findByRole('button', { name: 'Discard the text' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard unsaved work' }));
     await waitFor(() => expect(quits(shell.commands)).toEqual(['quit_hold', 'quit_request']));
     expect(screen.queryByTestId('lock-unsaved-text')).toBeNull();
   });
@@ -307,7 +269,7 @@ describe('a note in a window of its own', () => {
     await settle();
     expect(held(shell.commands)).toBe(1);
     expect(closed(shell.commands)).toBe(0);
-    fireEvent.click(screen.getByRole('button', { name: 'Discard the text' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard unsaved work' }));
     await waitFor(() => expect(closed(shell.commands)).toBe(1));
   });
 
