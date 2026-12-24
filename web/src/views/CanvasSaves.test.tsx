@@ -241,6 +241,16 @@ describe('a board saves itself', () => {
     });
   }
 
+  it('and is the board that opens again, whichever was listed first', async () => {
+    await show(REMONT);
+    addCard();
+    await act(() => store().navigate({ destination: 'journal' }));
+    await act(() => store().navigate({ destination: 'canvas' }));
+    await aMoment();
+    expect(screen.getByText('Kafelki')).toBeInTheDocument();
+    expect(screen.getByText('Nowa karta')).toBeInTheDocument();
+  });
+
   it('undo and redo are saved too', async () => {
     addCard();
     await waitFor(() => expect(files.texts()).toHaveLength(3));

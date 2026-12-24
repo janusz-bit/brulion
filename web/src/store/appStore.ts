@@ -5888,7 +5888,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (target.canvasId) {
         tabTitle = target.canvasId.split('/').pop() || target.canvasId;
       }
-      const canvasId = target.canvasId ?? 'canvas-main';
+      // (The board that was open last is there again, not an empty one in its place.)
+      const canvasId = target.canvasId ?? get().activeCanvas?.id ?? 'canvas-main';
       get()
         .loadCanvas(canvasId)
         .catch((err: unknown) => sayCanvasNotOpened(get, canvasId, err));

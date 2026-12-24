@@ -49,8 +49,11 @@ test('a card is there again after the journal, and in the file', async () => {
   await addCard(app);
   await app.control.call('navigate', { route: 'journal' });
   await app.waitFor({ objectName: 'canvas-board', gone: true });
-  await openBoard(app, 'Ogród');
+  // (From the rail, which names no board: it is the one that was open.)
+  await app.control.call('navigate', { route: 'canvas' });
   await app.waitFor({ text: 'Nowa karta', exact: true });
+  await app.idle();
+  assert.equal(await app.exists({ text: 'Nowa karta', exact: true }), true);
   assert.deepEqual(cards(file), ['Żółw', 'Sałata', 'Nowa karta']);
   // What the app did not touch is as Obsidian wrote it.
   const text = fs.readFileSync(file, 'utf8');
