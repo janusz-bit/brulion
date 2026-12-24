@@ -19,7 +19,7 @@ Gewohnheiten sind eine in Brulion eingebaute [[Erweiterungen|Erweiterung]], die 
 Jedes Abhaken in der Ansicht lässt sich mit der Schaltfläche **Rückgängig** in der Benachrichtigung zurücknehmen. Eine Gewohnheit, deren Zeitplan Brulion nicht versteht oder die zweimal eingetragen ist, hat eine Karte, die das sagt, mit einem Link zu der Stelle, an der sie steht.
 
 ## Neue Gewohnheit
-Die Schaltfläche **Gewohnheit hinzufügen** (oder die Taste N in der Ansicht) fragt nach einem Namen und danach, wie oft — „täglich“, „Mo, Mi, Fr“, „3-mal pro Woche“; bleibt das Feld leer, ist es jeden Tag. Wenn Brulion den Zeitplan nicht versteht oder es schon eine Gewohnheit mit diesem Namen gibt, sagt es das und fragt noch einmal, mit dem, was du eingegeben hast. Die Gewohnheit kommt auf die Seite mit deiner ersten Gewohnheit, und wenn es noch keine gibt — auf eine neue Seite „Habits“; die Schaltfläche **Öffnen** in der Benachrichtigung bringt dich dorthin.
+Die Schaltfläche **Gewohnheit hinzufügen** (oder die Taste N in der Ansicht) fragt nach einem Namen und danach, wie oft — „täglich“, „Mo, Mi, Fr“, „3-mal pro Woche“; bleibt das Feld leer, ist es jeden Tag. Wenn Brulion den Zeitplan nicht versteht oder es schon eine Gewohnheit mit diesem Namen gibt, sagt es das und fragt noch einmal, mit dem, was du eingegeben hast. Die Gewohnheit kommt auf die Seite mit deiner ersten Gewohnheit, und wenn es noch keine gibt — auf eine neue Seite „Habits“; die Schaltfläche **Öffnen** in der Benachrichtigung bringt dich dorthin. Fügst du eine früher gelöschte Gewohnheit wieder hinzu und stehen ihre Zeilen noch in einer Notiz, ändert die Gewohnheitenansicht diese auf den neuen Zeitplan und entfernt ihr `start::`, statt die Gewohnheit ein zweites Mal einzutragen.
 
 Du kannst eine Gewohnheit auch selbst schreiben, in jeder beliebigen Notiz: Es ist ein Listenpunkt mit der Eigenschaft `habit::` (oder `nawyk::`), deren Wert der Zeitplan ist. Diese drei Punkte zum Beispiel sind echte Gewohnheiten dieses Notizbuchs — wirf einen Blick in die Gewohnheitenansicht:
 
@@ -30,7 +30,7 @@ Du kannst eine Gewohnheit auch selbst schreiben, in jeder beliebigen Notiz: Es i
 - Lesen
   habit:: 3 times a week
 
-Der Name ist der Text des Punkts (Tags und Linkklammern zählen nicht, Groß- und Kleinschreibung auch nicht). Eine ganze Seite machst du zur Gewohnheit, indem du `habit: every day` in ihren YAML-Frontmatter schreibst — der Name ist dann der Titel der Seite. Eine Eigenschaft `start::` mit einem Datum (`start:: 2026-11-01`) gibt an, ab wann gezählt wird; ohne sie beginnt die Zählung mit dem ersten Abhaken.
+Der Name ist der Text des Punkts (Tags und Linkklammern zählen nicht, Groß- und Kleinschreibung auch nicht). Eine ganze Seite machst du zur Gewohnheit, indem du `habit: every day` in ihren YAML-Frontmatter schreibst — der Name ist dann der Titel der Seite. Eine Eigenschaft `start::` mit einem Datum (`start:: 2026-11-01`) gibt an, ab wann gezählt wird; ohne sie beginnt die Zählung am ersten Tag mit einem beliebigen Eintrag der Gewohnheit (auch einem offenen `[ ]` aus der Journalvorlage oder einem Teilwert unter dem Ziel), und das Zurücknehmen des frühesten Häkchens verschiebt den Start nicht.
 
 ## Zeitpläne
 | Schreibweise | Wann |
