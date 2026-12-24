@@ -1,0 +1,398 @@
+//! `canvas.save` with the board it was made from (`base`): what another program wrote into the file
+//! meanwhile stays, what a file has beyond the model stays byte for byte, and a file that is no
+//! board is never written over.
+
+#![forbid(unsafe_code)]
+
+use std::sync::Arc;
+
+use brulion_app_shell::{
+    AppShell, CanvasDocument, CanvasEdge, CanvasNode, ExternalChange, ExternalChangeKind,
+    PlatformKind, RpcError, ShellConfig, ShellEvent, UiLanguage,
+};
+use brulion_host::testing::FixedClock;
+use brulion_vault::{MemFs, VaultFs};
+use jiff::civil::date;
+use jiff::tz::TimeZone;
+use serde_json::json;
+
+const PLAN: &str = "Plany/Ogród.canvas";
+
+/// As Obsidian writes one: tabs, a card on each line, its order of keys; keys of plugins, a group,
+/// colours, a labelled edge, an edge of a plugin that leads to no card here.
+const OBSIDIAN: &str = "{\n\t\"nodes\":[\n\t\t{\"id\":\"grupa\",\"type\":\"group\",\"x\":-40,\"y\":-60,\"width\":700,\"height\":400,\"color\":\"4\",\"label\":\"Wiosna\"},\n\t\t{\"id\":\"zolw\",\"type\":\"text\",\"text\":\"Żółw\",\"styleAttributes\":{\"shape\":\"pill\"},\"x\":0,\"y\":0,\"width\":250,\"height\":60},\n\t\t{\"id\":\"notatka\",\"type\":\"file\",\"file\":\"Grządki.md\",\"subpath\":\"#Maj\",\"x\":300,\"y\":0,\"width\":400,\"height\":400,\"color\":\"#a1b2c3\"},\n\t\t{\"id\":\"strona\",\"type\":\"link\",\"url\":\"https://example.org\",\"x\":0,\"y\":200,\"width\":400,\"height\":200}\n\t],\n\t\"edges\":[\n\t\t{\"id\":\"e1\",\"fromNode\":\"zolw\",\"fromSide\":\"right\",\"toNode\":\"notatka\",\"toSide\":\"left\",\"color\":\"1\",\"label\":\"zjada\",\"pathfinding\":\"square\"},\n\t\t{\"id\":\"e2\",\"fromNode\":\"zolw\",\"toNode\":\"w-portalu\"}\n\t],\n\t\"metadata\":{\"version\":\"1.0-1.0\",\"frontmatter\":{}}\n}";
+
+struct Board {
+    fs: MemFs,
+    shell: AppShell,
+}
+
+impl Board {
+    fn with(text: &str) -> Self {
+        let fs = MemFs::new();
+        fs.mkdir_p("/vault/Plany");
+        let mut board = Self {
+            shell: AppShell::new(
+                Arc::new(fs.clone()),
+                Arc::new(FixedClock::new(
+                    date(2026, 12, 24).at(9, 0, 0, 0),
+                    1_798_102_800_000,
+                )),
+                ShellConfig {
+                    platform: PlatformKind::Linux,
+                    language: UiLanguage::Pl,
+                    vault_path: Some("/vault".to_string()),
+                    time_zone: TimeZone::UTC,
+                    ..ShellConfig::default()
+                },
+            ),
+            fs,
+        };
+        board.is_now(text);
+        board
+    }
+
+    /// Another program writes the file.
+    fn is_now(&mut self, text: &str) {
+        self.fs
+            .write_file(&format!("/vault/{PLAN}"), text.as_bytes(), None);
+        self.changed();
+        let _ = self.shell.drain_events();
+    }
+
+    fn changed(&mut self) {
+        self.shell
+            .apply_external_changes(&[ExternalChange::new(ExternalChangeKind::Modified, PLAN)])
+            .expect("apply_external_changes");
+    }
+
+    fn file(&self) -> String {
+        String::from_utf8(self.fs.file(&format!("/vault/{PLAN}")).unwrap()).unwrap()
+    }
+
+    fn read(&mut self) -> CanvasDocument {
+        let answer = self
+            .shell
+            .handle_rpc("canvas.read", json!({ "canvasId": PLAN }));
+        serde_json::from_value(answer.unwrap()).unwrap()
+    }
+
+    fn try_save(
+        &mut self,
+        canvas: &CanvasDocument,
+        base: &CanvasDocument,
+    ) -> Result<CanvasDocument, RpcError> {
+        let params = json!({ "canvas": canvas, "base": base });
+        let answer = self.shell.handle_rpc("canvas.save", params)?;
+        Ok(serde_json::from_value(answer).unwrap())
+    }
+
+    fn save(&mut self, canvas: &CanvasDocument, base: &CanvasDocument) -> CanvasDocument {
+        self.try_save(canvas, base).unwrap()
+    }
+}
+
+fn node<'a>(doc: &'a mut CanvasDocument, id: &str) -> &'a mut CanvasNode {
+    doc.nodes.iter_mut().find(|n| n.id == id).unwrap()
+}
+
+/// The board without what its file has beyond it: that follows the file.
+fn shown(doc: &CanvasDocument) -> CanvasDocument {
+    let mut out = doc.clone();
+    out.nodes.iter_mut().for_each(|n| n.source = None);
+    out.edges.iter_mut().for_each(|e| e.source = None);
+    out
+}
+
+fn without(doc: &CanvasDocument, id: &str) -> CanvasDocument {
+    let mut out = doc.clone();
+    out.nodes.retain(|n| n.id != id);
+    out.edges.retain(|e| e.from_node != id && e.to_node != id);
+    out
+}
+
+fn card(id: &str, text: &str) -> CanvasNode {
+    CanvasNode {
+        id: id.to_string(),
+        kind: Some("text".to_string()),
+        x: 90.0,
+        y: 90.0,
+        width: 220.0,
+        height: 104.0,
+        text: text.to_string(),
+        ..CanvasNode::default()
+    }
+}
+
+fn ids(doc: &CanvasDocument) -> Vec<&str> {
+    doc.nodes.iter().map(|n| n.id.as_str()).collect()
+}
+
+/// `OBSIDIAN` with a card another device added at the end.
+fn with_card_from_elsewhere() -> String {
+    OBSIDIAN.replace(
+        "\"height\":200}\n\t],",
+        "\"height\":200},\n\t\t{\"id\":\"telefon\",\"type\":\"text\",\"text\":\"Z telefonu\",\"x\":0,\"y\":500,\"width\":250,\"height\":60}\n\t],",
+    )
+}
+
+#[test]
+fn a_change_touches_its_card_only() {
+    for text in [OBSIDIAN.to_string(), OBSIDIAN.replace('\n', "\r\n")] {
+        let mut board = Board::with(&text);
+        let base = board.read();
+        let mut mine = base.clone();
+        node(&mut mine, "zolw").text = "Żółw je sałatę".to_string();
+        node(&mut mine, "zolw").x = 16.0;
+        let saved = board.save(&mine, &base);
+        assert_eq!(
+            shown(&saved),
+            shown(&mine),
+            "the answer is the board as it was sent"
+        );
+        let expected = text
+            .replace("\"Żółw\"", "\"Żółw je sałatę\"")
+            .replace("\"pill\"},\"x\":0", "\"pill\"},\"x\":16");
+        assert_eq!(board.file(), expected);
+    }
+}
+
+#[test]
+fn a_card_added_elsewhere_while_the_board_is_open_stays() {
+    let mut board = Board::with(OBSIDIAN);
+    let base = board.read();
+    board.is_now(&with_card_from_elsewhere());
+    let mut mine = base.clone();
+    mine.nodes.push(card("nowa", "Zażółć gęślą jaźń"));
+    let saved = board.save(&mine, &base);
+    assert_eq!(
+        ids(&saved),
+        ["grupa", "zolw", "notatka", "strona", "telefon", "nowa"],
+        "both are in the answer"
+    );
+    assert_eq!(board.read(), saved);
+    // The next save is made from that answer.
+    let next = without(&saved, "telefon");
+    assert_eq!(ids(&board.save(&next, &saved)).len(), 5);
+}
+
+#[test]
+fn moves_edits_and_deletions_of_both_sides_come_together() {
+    let mut board = Board::with(OBSIDIAN);
+    let base = board.read();
+    // There: the turtle moved, the group recoloured, the web page deleted.
+    let there = OBSIDIAN
+        .replace("\"pill\"},\"x\":0,\"y\":0", "\"pill\"},\"x\":640,\"y\":7")
+        .replace("\"color\":\"4\"", "\"color\":\"2\"")
+        .replace(
+            ",\n\t\t{\"id\":\"strona\",\"type\":\"link\",\"url\":\"https://example.org\",\"x\":0,\"y\":200,\"width\":400,\"height\":200}",
+            "",
+        );
+    board.is_now(&there);
+    // Here: the turtle's text, the note deleted with its edge.
+    let mut mine = without(&base, "notatka");
+    node(&mut mine, "zolw").text = "Żółw śpi".to_string();
+    let mut saved = board.save(&mine, &base);
+    assert_eq!(ids(&saved), ["grupa", "zolw"]);
+    let turtle = node(&mut saved, "zolw");
+    assert_eq!(
+        (turtle.text.as_str(), turtle.x, turtle.y),
+        ("Żółw śpi", 640.0, 7.0)
+    );
+    assert_eq!(node(&mut saved, "grupa").color.as_deref(), Some("2"));
+    let edges: Vec<&str> = saved.edges.iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(
+        edges,
+        ["e2"],
+        "the edge to a card that was never there stays"
+    );
+    assert!(
+        board
+            .file()
+            .contains("\"styleAttributes\":{\"shape\":\"pill\"}")
+    );
+    assert!(board.file().contains("\"metadata\":{\"version\""));
+}
+
+#[test]
+fn a_card_typed_into_here_and_deleted_there_keeps_what_was_typed() {
+    let mut board = Board::with(OBSIDIAN);
+    let base = board.read();
+    let mut there = base.clone();
+    there.nodes.retain(|n| n.id != "zolw");
+    board.save(&there, &base);
+    let mut mine = base.clone();
+    node(&mut mine, "zolw").text = "Pisane właśnie: ąćęłńóśźż".to_string();
+    let saved = board.save(&mine, &base);
+    assert!(
+        saved
+            .nodes
+            .iter()
+            .any(|n| n.text == "Pisane właśnie: ąćęłńóśźż")
+    );
+    assert!(
+        board
+            .file()
+            .contains("\"styleAttributes\":{\"shape\":\"pill\"}")
+    );
+}
+
+#[test]
+fn a_deletion_undone_after_the_save_brings_all_of_the_card_back() {
+    let mut board = Board::with(OBSIDIAN);
+    let whole = board.read();
+    let deleted = board.save(&without(&whole, "zolw"), &whole);
+    assert!(!board.file().contains("styleAttributes"));
+    let undone = board.save(&whole, &deleted);
+    assert_eq!(undone, whole);
+    // The edge that led to no card went with the turtle and is back as well.
+    assert_eq!(board.file(), OBSIDIAN);
+}
+
+#[test]
+fn a_colour_and_a_label_taken_off_are_off() {
+    let mut board = Board::with(OBSIDIAN);
+    let base = board.read();
+    let mut mine = base.clone();
+    mine.edges[0] = CanvasEdge {
+        color: None,
+        label: None,
+        ..mine.edges[0].clone()
+    };
+    node(&mut mine, "notatka").color = None;
+    let saved = board.save(&mine, &base);
+    assert_eq!(shown(&saved), shown(&mine));
+    assert!(!board.file().contains("#a1b2c3") && !board.file().contains("zjada"));
+    assert!(board.file().contains("\"pathfinding\":\"square\""));
+}
+
+#[test]
+fn a_file_that_is_no_board_is_not_written_over() {
+    let half = &OBSIDIAN[..OBSIDIAN.find("notatka").unwrap()];
+    let marks = format!("<<<<<<< ours\n{OBSIDIAN}\n=======\n{OBSIDIAN}\n>>>>>>> theirs\n");
+    for damaged in [half, marks.as_str(), "[]", "{\"nodes\":{}}"] {
+        let mut board = Board::with(OBSIDIAN);
+        let base = board.read();
+        board.is_now(damaged);
+        let mut mine = base.clone();
+        mine.nodes.push(card("nowa", "Nowa"));
+        let refused = board.try_save(&mine, &base).unwrap_err();
+        assert_eq!(refused.code, "canvas_unreadable", "{damaged}");
+        // Neither without a base.
+        let params = json!({ "canvas": mine });
+        let refused = board.shell.handle_rpc("canvas.save", params).unwrap_err();
+        assert_eq!(refused.code, "canvas_unreadable", "{damaged}");
+        assert_eq!(board.file(), damaged);
+        assert_eq!(
+            board
+                .shell
+                .handle_rpc("canvas.read", json!({ "canvasId": PLAN }))
+                .unwrap_err()
+                .code,
+            "canvas_unreadable"
+        );
+        // Whole again, the board is saved into it.
+        board.is_now(&with_card_from_elsewhere());
+        assert_eq!(ids(&board.save(&mine, &base)).last(), Some(&"nowa"));
+        assert!(board.file().contains("Z telefonu"));
+    }
+}
+
+#[test]
+fn a_file_that_is_not_utf_8_keeps_its_letters() {
+    let mut board = Board::with(OBSIDIAN);
+    let base = board.read();
+    let latin2 = [
+        b"{\"nodes\":[{\"id\":\"a\",\"text\":\"".as_slice(),
+        &[0xbf],
+        b"\"}]}",
+    ]
+    .concat();
+    let path = format!("/vault/{PLAN}");
+    board.fs.write_file(&path, &latin2, None);
+    board.changed();
+    let mut mine = base.clone();
+    mine.nodes.push(card("nowa", "Nowa"));
+    assert!(board.try_save(&mine, &base).is_err());
+    assert_eq!(board.fs.file(&path).unwrap(), latin2);
+}
+
+#[test]
+fn a_board_whose_file_is_gone_or_blank_is_written_whole() {
+    for blank in [None, Some(""), Some(" \r\n")] {
+        let mut board = Board::with(OBSIDIAN);
+        let base = board.read();
+        match blank {
+            Some(text) => board.is_now(text),
+            None => {
+                let path = format!("/vault/{PLAN}");
+                assert!(board.fs.remove_file(&path));
+                board.changed();
+            }
+        }
+        let mut mine = base.clone();
+        mine.nodes.push(card("nowa", "Zażółć"));
+        let saved = board.save(&mine, &base);
+        assert_eq!(saved, mine);
+        assert!(
+            board
+                .file()
+                .contains("\"styleAttributes\":{\"shape\":\"pill\"}")
+        );
+    }
+}
+
+#[test]
+fn a_save_that_changes_nothing_writes_and_tells_nothing() {
+    let mut board = Board::with(OBSIDIAN);
+    let base = board.read();
+    let _ = board.shell.drain_events();
+    board.save(&base, &base);
+    assert_eq!(board.file(), OBSIDIAN);
+    let events = board.shell.drain_events();
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, ShellEvent::VaultChanged { .. })),
+        "{events:?}"
+    );
+    let mut mine = base.clone();
+    node(&mut mine, "zolw").y = 3.0;
+    board.save(&mine, &base);
+    let events = board.shell.drain_events();
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, ShellEvent::VaultChanged { .. }))
+    );
+}
+
+#[test]
+fn a_board_over_the_limit_is_refused_before_it_is_written() {
+    let mut board = Board::with(OBSIDIAN);
+    let base = board.read();
+    let mut mine = base.clone();
+    mine.nodes
+        .extend((0..10_000).map(|i| card(&format!("k{i}"), "Ł")));
+    assert_eq!(
+        board.try_save(&mine, &base).unwrap_err().code,
+        "canvas_too_large"
+    );
+    assert_eq!(board.file(), OBSIDIAN);
+}
+
+#[test]
+fn a_source_that_is_no_card_is_refused() {
+    let mut board = Board::with(OBSIDIAN);
+    let base = board.read();
+    let mut mine = base.clone();
+    mine.nodes.push(CanvasNode {
+        source: Some("{\"id\":\"x\"},{\"id\":\"y\"}".to_string()),
+        ..card("nowa", "Nowa")
+    });
+    assert_eq!(
+        board.try_save(&mine, &base).unwrap_err().code,
+        "invalid_params"
+    );
+    assert_eq!(board.file(), OBSIDIAN);
+}

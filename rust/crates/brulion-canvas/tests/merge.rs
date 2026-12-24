@@ -234,3 +234,85 @@ fn deterministic() {
         write_canvas(&merge(Some(&base), &ours, &theirs))
     );
 }
+
+// ---- an open board saved into its file ----------------------------------------------------------
+
+const NOTE: &str = "0f1e2d3c4b5a6978";
+const SECTION: &str = "a1b2c3d4e5f60718";
+
+#[test]
+fn a_file_that_holds_what_was_read_gets_the_open_board() {
+    let base = read(fx::obsidian());
+    let ours = move_nodes(base.clone(), &set(&[NOTE]), Point::new(8.0, 0.0));
+    let saved = merge_into_file(&base, &ours, &base);
+    assert_eq!(write_canvas(&saved), write_canvas(&ours));
+    assert_eq!(
+        write_canvas(&merge_into_file(&base, &base, &base)),
+        fx::obsidian()
+    );
+}
+
+#[test]
+fn a_card_typed_into_here_and_deleted_there_comes_back() {
+    let base = read(fx::obsidian());
+    let there = remove_items(base.clone(), &set(&[SECTION, NOTE]), &none());
+    let typed = set_node_text(base.clone(), SECTION, "Zażółć gęślą jaźń");
+    // Only moved here, it stays deleted.
+    let ours = move_nodes(typed, &set(&[NOTE]), Point::new(8.0, 0.0));
+    let saved = merge_into_file(&base, &ours, &there);
+    assert_eq!(saved.node(SECTION).unwrap().text, "Zażółć gęślą jaźń");
+    assert!(saved.node(NOTE).is_none());
+}
+
+#[test]
+fn a_deletion_undone_goes_back_to_its_place() {
+    let whole = read(fx::obsidian());
+    let (first, last) = (&whole.nodes[0].id, &whole.nodes[whole.nodes.len() - 1].id);
+    let without = remove_items(whole.clone(), &set(&[first, last]), &none());
+    // The file took the deletion already, and another program added a card.
+    let there = add_node(
+        without.clone(),
+        make_text_node(
+            "Dopisane",
+            &Rect::new(0.0, 0.0, 200.0, 60.0),
+            &mut fixed("other"),
+        ),
+    );
+    let saved = merge_into_file(&without, &whole, &there);
+    let mut expected = ids(&whole);
+    let top = expected.pop().unwrap();
+    expected.extend(["other".to_owned(), top]);
+    assert_eq!(ids(&saved), expected);
+    let undone = merge_into_file(&without, &whole, &without);
+    assert_eq!(write_canvas(&undone), fx::obsidian());
+}
+
+#[test]
+fn an_edge_to_a_card_the_file_never_had_stays() {
+    let text = "{\"nodes\":[{\"id\":\"a\",\"type\":\"text\",\"text\":\"A\",\"x\":0,\"y\":0,\"width\":10,\"height\":10}],\n\"edges\":[{\"id\":\"e\",\"fromNode\":\"a\",\"toNode\":\"portal-b\"}]}";
+    let base = read(text);
+    let ours = set_node_text(base.clone(), "a", "Ą");
+    assert_eq!(
+        write_canvas(&merge_into_file(&base, &ours, &base)),
+        text.replace("\"A\"", "\"Ą\"")
+    );
+    // It goes with its card, and when it is deleted here.
+    let gone = remove_items(base.clone(), &none(), &set(&["e"]));
+    assert!(merge_into_file(&base, &gone, &base).edges.is_empty());
+}
+
+#[test]
+fn a_node_as_its_file_has_it() {
+    let plain = r#"{"id":"a","type":"text","text":"Ł","x":1,"y":2,"width":3,"height":4}"#;
+    let styled = r#"{"id":"a", "styleAttributes":{"shape":"pill"},"type":"text","text":"Ł","x":1,"y":2,"width":3,"height":4}"#;
+    assert_eq!(read_node(plain).unwrap().source_beyond_model(), None);
+    let node = read_node(styled).unwrap();
+    assert_eq!(node.source_beyond_model(), Some(styled));
+    assert_eq!(node_style(&node).shape, "pill");
+    let edge = r#"{"id":"e","fromNode":"a","toNode":"b","pathfinding":"square"}"#;
+    assert_eq!(read_edge(edge).unwrap().source_beyond_model(), Some(edge));
+    for damaged in ["", "[]", "1", "{\"id\":", "{},{}"] {
+        assert!(read_node(damaged).is_none(), "{damaged}");
+        assert!(read_edge(damaged).is_none(), "{damaged}");
+    }
+}

@@ -732,6 +732,8 @@ export interface CanvasEdge {
   fromSide?: string;
   id: string;
   label?: string;
+  /** As [`CanvasNode::source`]. */
+  source?: string;
   toEnd?: string;
   toNode: string;
   toSide?: string;
@@ -767,6 +769,11 @@ export interface CanvasNode {
   label?: string;
   pageId?: string;
   portal?: CanvasPortalInfo;
+  /**
+   * The node as the file has it, when that says more than the other fields (another program's
+   * keys). It goes with the node, so that one put back after a save has all of it again.
+   */
+  source?: string;
   subpath?: string;
   text: string;
   url?: string;
@@ -822,6 +829,13 @@ export interface CanvasReadParams {
 }
 
 export interface CanvasSaveParams {
+  /**
+   * The board `canvas` was made from, as `canvas.read` or an earlier `canvas.save` gave it, or as
+   * it was last sent. What differs between the two goes into the file, and what the file has got
+   * meanwhile from elsewhere stays: the answer is both, merged card by card. Left out, the board
+   * there is replaced whole.
+   */
+  base?: CanvasDocument;
   canvas: CanvasDocument;
 }
 

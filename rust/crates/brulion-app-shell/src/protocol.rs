@@ -4455,6 +4455,10 @@ pub struct CanvasNode {
     pub background_style: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub portal: Option<CanvasPortalInfo>,
+    /// The node as the file has it, when that says more than the other fields (another program's
+    /// keys). It goes with the node, so that one put back after a save has all of it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -4476,6 +4480,9 @@ pub struct CanvasEdge {
     pub to_end: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// As [`CanvasNode::source`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -4502,6 +4509,12 @@ pub struct CanvasReadParams {
 #[serde(rename_all = "camelCase")]
 pub struct CanvasSaveParams {
     pub canvas: CanvasDocument,
+    /// The board `canvas` was made from, as `canvas.read` or an earlier `canvas.save` gave it, or as
+    /// it was last sent. What differs between the two goes into the file, and what the file has got
+    /// meanwhile from elsewhere stays: the answer is both, merged card by card. Left out, the board
+    /// there is replaced whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<CanvasDocument>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

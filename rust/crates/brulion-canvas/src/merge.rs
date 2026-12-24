@@ -132,6 +132,16 @@ fn merge_items<T: Item>(base: Option<&[T]>, ours: &[T], theirs: &[T]) -> Vec<T> 
 /// nothing counts as deleted, an item both have is theirs. Deterministic; never reorders theirs.
 /// The result has theirs' layout: what it takes from theirs unchanged is written as theirs has it.
 pub fn merge(base: Option<&Canvas>, ours: &Canvas, theirs: &Canvas) -> Canvas {
+    merge_keeping(base, ours, theirs, &HashSet::new())
+}
+
+/// [`merge`] that leaves the edges named by `loose` though a node of theirs is missing.
+fn merge_keeping(
+    base: Option<&Canvas>,
+    ours: &Canvas,
+    theirs: &Canvas,
+    loose: &HashSet<&str>,
+) -> Canvas {
     let mut out = Canvas {
         layout: theirs.layout.clone(),
         nodes: merge_items(base.map(|b| &b.nodes[..]), &ours.nodes, &theirs.nodes),
@@ -141,9 +151,87 @@ pub fn merge(base: Option<&Canvas>, ours: &Canvas, theirs: &Canvas) -> Canvas {
     let mut seen: HashSet<String> = HashSet::new();
     out.nodes.retain(|n| seen.insert(n.id.clone()));
     // Edges to nodes no longer there go with them.
-    out.edges
-        .retain(|e| seen.contains(&e.from_node) && seen.contains(&e.to_node));
+    out.edges.retain(|e| {
+        (seen.contains(&e.from_node) && seen.contains(&e.to_node)) || loose.contains(e.id.as_str())
+    });
     out
+}
+
+/// What was typed into a card (its words, the note or the address it shows) differs.
+fn typed_differs(a: &Node, b: &Node) -> bool {
+    a.text != b.text || a.label != b.label || a.url != b.url || a.file != b.file
+}
+
+/// The edges that lead to a node the canvas does not have: another program's (a plugin's portals).
+fn loose_edges(c: &Canvas) -> HashSet<&str> {
+    let nodes: HashSet<&str> = c.nodes.iter().map(|n| n.id.as_str()).collect();
+    let is_loose =
+        |e: &&Edge| !nodes.contains(e.from_node.as_str()) || !nodes.contains(e.to_node.as_str());
+    c.edges
+        .iter()
+        .filter(is_loose)
+        .map(|e| e.id.as_str())
+        .collect()
+}
+
+/// A canvas that is open here (`ours`, made from `base`) saved into its file, which may have changed
+/// since (`file`). [`merge`], and because somebody is at work in it:
+///
+/// * a card typed into here and deleted there comes back with what was typed;
+/// * a card or an edge the file does not have and `ours` has below others (a deletion undone) goes
+///   back to its place in the order instead of on top;
+/// * an edge that led to no node before (another program's) stays.
+pub fn merge_into_file(base: &Canvas, ours: &Canvas, file: &Canvas) -> Canvas {
+    let there: HashSet<&str> = file.nodes.iter().map(|n| n.id.as_str()).collect();
+    let was = by_id(&base.nodes);
+    let typed: HashSet<&str> = ours
+        .nodes
+        .iter()
+        .filter(|o| !there.contains(o.id.as_str()))
+        .filter(|o| was.get(o.id.as_str()).is_some_and(|b| typed_differs(b, o)))
+        .map(|o| o.id.as_str())
+        .collect();
+    // (Not in the base, it counts as new here.)
+    let trimmed = (!typed.is_empty()).then(|| {
+        let mut base = base.clone();
+        base.nodes.retain(|n| !typed.contains(n.id.as_str()));
+        base
+    });
+    let mut loose = loose_edges(file);
+    loose.extend(loose_edges(ours));
+    let mut out = merge_keeping(Some(trimmed.as_ref().unwrap_or(base)), ours, file, &loose);
+    let edges: HashSet<&str> = file.edges.iter().map(|e| e.id.as_str()).collect();
+    put_in_place(&mut out.nodes, &ours.nodes, &there);
+    put_in_place(&mut out.edges, &ours.edges, &edges);
+    out
+}
+
+/// Moves the items the file does not have (`there`: the ids it has) before the item they stand
+/// before in `ours`; those with none of the file's after them stay on top.
+fn put_in_place<T: Item>(items: &mut Vec<T>, ours: &[T], there: &HashSet<&str>) {
+    let kept: HashSet<&str> = items.iter().map(Item::id).collect();
+    // By the id of the item they go before, in our order.
+    let mut before: HashMap<&str, Vec<&str>> = HashMap::new();
+    let mut next: Option<&str> = None;
+    for o in ours.iter().rev().filter(|o| kept.contains(o.id())) {
+        if there.contains(o.id()) {
+            next = Some(o.id());
+        } else if let Some(next) = next {
+            before.entry(next).or_default().push(o.id());
+        }
+    }
+    if before.is_empty() {
+        return;
+    }
+    let moved: HashSet<&str> = before.values().flatten().copied().collect();
+    let new = by_id(items);
+    let mut out = Vec::with_capacity(items.len());
+    for item in items.iter().filter(|i| !moved.contains(i.id())) {
+        let first = before.remove(item.id()).unwrap_or_default();
+        out.extend(first.iter().rev().map(|id| new[id].clone()));
+        out.push(item.clone());
+    }
+    *items = out;
 }
 
 /// How two versions and their merge relate (the sync center's card).

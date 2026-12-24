@@ -162,7 +162,11 @@ fn canvas_read_resolves_portal_preview_interdimensional_edges_and_guards() {
         shell
             .handle_rpc(
                 "canvas.save",
-                serde_json::to_value(CanvasSaveParams { canvas: moved_doc }).unwrap(),
+                serde_json::to_value(CanvasSaveParams {
+                    canvas: moved_doc,
+                    base: None,
+                })
+                .unwrap(),
             )
             .expect("canvas.save"),
     )
@@ -319,7 +323,11 @@ fn canvas_alternate_portal_schema_and_inline_base_map_block_work() {
     shell
         .handle_rpc(
             "canvas.save",
-            serde_json::to_value(CanvasSaveParams { canvas: moved }).unwrap(),
+            serde_json::to_value(CanvasSaveParams {
+                canvas: moved,
+                base: None,
+            })
+            .unwrap(),
         )
         .expect("canvas.save Alt");
     let disk = String::from_utf8(fs.file("/vault/Alt.canvas").unwrap()).unwrap();

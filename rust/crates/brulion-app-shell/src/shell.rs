@@ -3357,15 +3357,16 @@ impl AppShell {
             }
             "canvas.save" => {
                 let p: CanvasSaveParams = parse_params::<rpc_method::CanvasSave>(method, params)?;
-                let (saved, vault_path) = {
-                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                    let saved = save_canvas_document(&mut open.vault, &mut open.index, &p)?;
-                    (saved, open.vault.root_path().to_string())
-                };
-                self.emit(ShellEvent::VaultChanged {
-                    vault_path,
-                    reason: VaultChangeReason::Pages,
-                });
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                let (saved, is_written) =
+                    save_canvas_document(&mut open.vault, &mut open.index, &p)?;
+                let vault_path = open.vault.root_path().to_string();
+                if is_written {
+                    self.emit(ShellEvent::VaultChanged {
+                        vault_path,
+                        reason: VaultChangeReason::Pages,
+                    });
+                }
                 reply::<rpc_method::CanvasSave>(method, saved)
             }
             "conflicts.list" => {
