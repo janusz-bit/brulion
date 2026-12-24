@@ -37,10 +37,15 @@ function scrollParent(el: Element): HTMLElement | null {
  * A card beside the list starts under the view's header, so in a low window its lower part is past
  * the window's edge (or under the phone's pill) until the list is scrolled: it is brought into view
  * by as little as that takes. In a window high enough, nothing moves.
+ *
+ * `controls` is given when nothing was picked and what is above the list, or the pane, changed its
+ * size: the controls the user works with there. One that is in the pane stays in it, like the row,
+ * and the card may be cut off: it is the one that can wait.
  */
-export function keepRowAboveCard(row: Element, card: Element): number {
+export function keepRowAboveCard(row: Element, card: Element, controls?: Element[]): number {
   const cardStyle = window.getComputedStyle(card);
-  if (cardStyle.top !== 'auto') {
+  const docked = cardStyle.top === 'auto';
+  if (!docked && !controls) {
     // (The phone's sheet keeps the pill's room with `scroll-padding-bottom`, android-mobile.css.)
     card.scrollIntoView?.({ block: 'nearest' });
     return 0;
@@ -49,20 +54,36 @@ export function keepRowAboveCard(row: Element, card: Element): number {
   if (!parent) return 0;
   const viewport = parent.getBoundingClientRect();
   const before = parent.scrollTop;
-  // Never so far that the row's own top leaves the window.
+  // Never so far that the row's own top, or a control in use, leaves the window.
+  const kept = [
+    row,
+    ...(controls ?? []).filter((el) => el.getBoundingClientRect().bottom > viewport.top),
+  ];
   const scrollBy = (wanted: number) => {
-    const room = row.getBoundingClientRect().top - viewport.top - GAP;
+    const room = Math.min(...kept.map((el) => el.getBoundingClientRect().top)) - viewport.top - GAP;
     const delta = Math.min(wanted, room);
     if (delta > 0) parent.scrollTop += delta;
   };
   if (row.getBoundingClientRect().height === 0 || card.getBoundingClientRect().height === 0) return 0;
   // The room the card keeps under itself: the gap, and on a phone the pill.
-  const below = Number.parseFloat(cardStyle.bottom) || 0;
+  const below =
+    Number.parseFloat(docked ? cardStyle.bottom : window.getComputedStyle(parent).scrollPaddingBottom) || 0;
   scrollBy(card.getBoundingClientRect().bottom + below - viewport.bottom);
+  if (!docked) return parent.scrollTop - before;
   // Any picked row whose bottom falls past the card's top (overlapping it or wholly below it,
   // e.g. behind the pill or jumped to via a dependency chip) moves up above the card.
   const rowBox = row.getBoundingClientRect();
   const cardBox = card.getBoundingClientRect();
   scrollBy(rowBox.bottom + GAP - cardBox.top);
   return parent.scrollTop - before;
+}
+
+/** Whether any of the row can be seen: inside its pane, and not only under the docked card. */
+export function isRowInSight(row: Element, card: Element): boolean {
+  const pane = scrollPane(row)?.getBoundingClientRect();
+  if (!pane) return false;
+  const rowBox = row.getBoundingClientRect();
+  const docked = window.getComputedStyle(card).top === 'auto';
+  const lowest = docked ? Math.min(pane.bottom, card.getBoundingClientRect().top) : pane.bottom;
+  return rowBox.bottom > pane.top && rowBox.top < lowest;
 }

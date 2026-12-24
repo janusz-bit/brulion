@@ -7,8 +7,10 @@
 //   card ends above the pill;
 // - the same with the filters open above the list, at 1200×800 and 412×915: the list starts lower,
 //   and the card still ends in the window;
-// - opening the filters while a task's card is already open keeps the card and the picked row in
-//   the window, at 1200×800 and 412×915;
+// - opening the filters while a task's card is already open leaves the filters where they can be
+//   used, at 1200×800 and 412×915: beside the picked row the list moves up for the card, but only
+//   until "Filters" reaches the top of the pane; with the picked row far below, the list stays where
+//   the user has it, also while a search is typed;
 // - with a pane split top and bottom at 1200×800 the card is shorter than its pane and stays inside
 //   its pane;
 // - jumping via a `⛔` chip to a picked row wholly below the docked card scrolls that row above
@@ -404,7 +406,22 @@ test('a task\'s ⛔ chips follow the blocker when it is done on disk, with no re
   await app.assertNoJsErrors();
 });
 
-test('opening the filters while a task card is open keeps the card in the window: 1200×800 and 412×915', async () => {
+/** "Filters" and the search field, both in the pane; `label` says when. */
+async function assertFiltersInPane(app, label) {
+  const [pane] = await app.find({ type: 'main' });
+  const [toggle] = await app.find({ objectName: 'tasks-filter-toggle', visibleOnly: false });
+  const [search] = await app.find({ objectName: 'tasks-filter-search', visibleOnly: false });
+  for (const [what, item] of [['"Filters"', toggle], ['the search field', search]]) {
+    assert.equal(
+      item?.onScreen,
+      true,
+      `${label}: ${what} is on screen, at ${JSON.stringify(item?.geometry)} in the pane ${JSON.stringify(pane.geometry)}`,
+    );
+  }
+  return { pane, toggle };
+}
+
+test('opening the filters while a task card is open keeps the filters in the pane: 1200×800 and 412×915', async () => {
   for (const [size, name, shell] of [
     ['1200x800', '1200×800', 'desktop'],
     ['412x915', '412×915', 'phone'],
@@ -414,51 +431,85 @@ test('opening the filters while a task card is open keeps the card in the window
     await openTasks(app, { note: LIST_NOTE, body: LIST_BODY }, () =>
       app.find({ objectName: `task-row-text-${taskId(COUNT - 1)}`, visibleOnly: false }),
     );
-    if (await app.exists({ objectName: 'tasks-filter-search' })) {
-      await app.click({ objectName: 'tasks-filter-toggle' });
-      await app.waitFor({ objectName: 'tasks-filter-search', gone: true });
+    const closeFilters = async () => {
+      if (await app.exists({ objectName: 'tasks-filter-search' })) {
+        await app.click({ objectName: 'tasks-filter-toggle' });
+        await app.waitFor({ objectName: 'tasks-filter-search', gone: true });
+        await app.idle();
+      }
+    };
+    const pick = async (n) => {
+      const [row] = await app.find({ objectName: `task-row-text-${taskId(n)}`, visibleOnly: false });
+      assert.ok(row, `${name}: the row of task ${n + 1} exists`);
+      await app.click({ handle: row.handle });
+      await app.waitFor({ objectName: 'task-detail-card' });
       await app.idle();
-    }
-    const [row] = await app.find({ objectName: `task-row-text-${taskId(0)}`, visibleOnly: false });
-    assert.ok(row, `${name}: first task row exists`);
-    await app.click({ handle: row.handle });
-    await app.waitFor({ objectName: 'task-detail-card' });
-    await app.idle();
+      const [card] = await app.find({ objectName: 'task-detail-card' });
+      const [after] = await app.find({ objectName: `task-row-text-${taskId(n)}`, visibleOnly: false });
+      assert.ok(
+        after.onScreen && after.geometry.y + after.geometry.height / 2 <= card.geometry.y + 1,
+        `${name}: the picked row ${JSON.stringify(after.geometry)} is above the card ${JSON.stringify(card.geometry)}`,
+      );
+    };
+    // The top of the view: it moves with a scroll only, not with what opens or wraps under it.
+    const viewTop = async () =>
+      (await app.find({ objectName: 'tasks-view', visibleOnly: false }))[0].geometry.y;
+    await closeFilters();
     try {
-      const [cardBefore] = await app.find({ objectName: 'task-detail-card' });
-      assert.equal(cardBefore?.onScreen, true, `${name}: card starts on screen`);
+      // The first row, with the user at it: the list moves up for the card, and the filters win
+      // where the two do not both fit (a phone; the lower window of a CI Mac).
+      await pick(0);
+      const [before] = await app.find({ objectName: 'tasks-filter-toggle', visibleOnly: false });
+      assert.equal(before.onScreen, true, `${name}: "Filters" can be clicked without a scroll`);
       await app.click({ objectName: 'tasks-filter-toggle' });
       await app.waitFor({ objectName: 'tasks-filter-search' });
       await app.idle();
-      const win = await sizeOf(app);
-      const [card] = await app.find({ objectName: 'task-detail-card' });
-      assert.ok(card, `${name}: card stays open after opening filters`);
-      assert.equal(
-        card.onScreen,
-        true,
-        `${name}: card stays on screen after opening filters ${JSON.stringify(card.geometry)} in ${win.width}×${win.height}`,
-      );
+      const { pane, toggle } = await assertFiltersInPane(app, `${name}, opened beside the picked row`);
+      const [card] = await app.find({ objectName: 'task-detail-card', visibleOnly: false });
+      const [pill] = await app.find({ objectName: 'mobile-pill' });
+      const lowest = pill ? pill.geometry.y : pane.geometry.y + pane.geometry.height;
+      const whole = card.geometry.y + card.geometry.height <= lowest + 1;
+      // 8 px under the pane's top, where it stops.
+      const atTop = toggle.geometry.y - pane.geometry.y <= 10;
       assert.ok(
-        card.geometry.y >= 0 && card.geometry.y + card.geometry.height <= win.height + 1,
-        `${name}: whole card stays inside the window: ${JSON.stringify(card.geometry)} in ${win.width}×${win.height}`,
+        whole || atTop,
+        `${name}: the card ${JSON.stringify(card.geometry)} is cut off, and the list could still move up: "Filters" ${JSON.stringify(toggle.geometry)} in the pane ${JSON.stringify(pane.geometry)}`,
       );
-      await assertAbovePill(app, card, `${name}, filters opened over card`);
-      const [after] = await app.find({ objectName: `task-row-text-${taskId(0)}`, visibleOnly: false });
-      assert.equal(after?.onScreen, true, `${name}: picked row stays on screen`);
-      const middle = after.geometry.y + after.geometry.height / 2;
-      assert.ok(
-        middle <= card.geometry.y + 1,
-        `${name}: picked row (middle ${middle}) stays above the card (top ${card.geometry.y})`,
-      );
+      await app.click({ objectName: 'task-detail-close' });
+      await app.waitFor({ objectName: 'task-detail-card', gone: true });
+      await closeFilters();
+
+      // A row far down, with the user back at the top of the list: nothing moves.
+      await pick(40);
+      await app.control.call('scroll', {
+        x: Math.round(pane.geometry.x + pane.geometry.width / 2),
+        y: pane.geometry.y + 40,
+        dy: -99_000,
+      });
+      await app.idle();
+      const top = await viewTop();
+      assert.ok(top >= pane.geometry.y - 1, `${name}: the list is at its top (${top})`);
+      await app.click({ objectName: 'tasks-filter-toggle' });
+      await app.waitFor({ objectName: 'tasks-filter-search' });
+      await app.idle();
+      await assertFiltersInPane(app, `${name}, opened far from the picked row`);
+      assert.equal(await viewTop(), top, `${name}: opening the filters does not scroll the list`);
+      await app.click({ objectName: 'tasks-filter-search' });
+      await app.type('zadanie');
+      await app.waitFor({ objectName: 'tasks-active-filter-search' });
+      await app.idle();
+      await assertFiltersInPane(app, `${name}, a search typed`);
+      assert.equal(await viewTop(), top, `${name}: typing a search does not scroll the list`);
     } finally {
+      if (await app.exists({ objectName: 'tasks-filters-reset' })) {
+        await app.click({ objectName: 'tasks-filters-reset' });
+        await app.waitFor({ objectName: 'tasks-filters-reset', gone: true });
+      }
       if (await app.exists({ objectName: 'task-detail-close' })) {
         await app.click({ objectName: 'task-detail-close' });
         await app.waitFor({ objectName: 'task-detail-card', gone: true });
       }
-      if (await app.exists({ objectName: 'tasks-filter-search' })) {
-        await app.click({ objectName: 'tasks-filter-toggle' });
-        await app.waitFor({ objectName: 'tasks-filter-search', gone: true });
-      }
+      await closeFilters();
     }
     await app.assertNoJsErrors();
   }

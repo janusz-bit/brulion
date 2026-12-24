@@ -30,6 +30,7 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type SyntheticEvent,
   type TouchEvent,
 } from 'react';
 import { Badge, Button, Chip, EmptyState, useLongPress } from '@/components';
@@ -62,7 +63,7 @@ import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import { markdownToPreviewText } from '@/shell/plainText';
 import { useAppStore } from '@/store/appStore';
-import { keepRowAboveCard, scrollPane } from './keepRowAboveCard';
+import { isRowInSight, keepRowAboveCard, scrollPane } from './keepRowAboveCard';
 import { TaskDependencyChips } from './TaskDependencyChips';
 import { TasksQueryDialog } from './TasksQueryDialog';
 import { TasksTimeDialog } from './TasksTimeDialog';
@@ -238,6 +239,7 @@ export function TasksView() {
   } | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const filterToggleRef = useRef<HTMLButtonElement | null>(null);
   const workspaceRef = useRef<HTMLDivElement | null>(null);
   const touchStartRef = useRef<{ taskId: string; x: number; y: number; active: boolean } | null>(
     null,
@@ -483,20 +485,38 @@ export function TasksView() {
     applyFilterPatch,
   ]);
 
-  const selectedTaskIdRef = useRef<string | null>(null);
-  selectedTaskIdRef.current = selectedPresent ? selectedTaskId : null;
-
-  const keepSelectedCardInView = useCallback((taskId: string | null) => {
-    if (!taskId) return;
-    const workspace = workspaceRef.current;
-    const card = workspace?.querySelector('[data-testid="task-detail-card"]');
-    if (!workspace || !card) return;
-    const rowId = `task-row-${taskId}`;
-    const row = Array.from(workspace.querySelectorAll('[data-testid^="task-row-"]')).find(
-      (el) => el.getAttribute('data-testid') === rowId,
-    );
-    if (row) keepRowAboveCard(row, card);
+  const findPickedRow = useCallback(() => {
+    const row = workspaceRef.current?.querySelector('.task-row--selected');
+    const card = workspaceRef.current?.querySelector('[data-testid="task-detail-card"]');
+    return row && card ? { row, card } : null;
   }, []);
+
+  // Whether the user has the picked row before their eyes. It is noted while they scroll and after
+  // each change, because a layout effect and the ResizeObserver see only what the change has made.
+  const pickedRowInSightRef = useRef(false);
+  const notePickedRow = useCallback(() => {
+    const picked = findPickedRow();
+    pickedRowInSightRef.current = picked !== null && isRowInSight(picked.row, picked.card);
+  }, [findPickedRow]);
+
+  // The control used last. (Clicks count too: WebKit on macOS does not focus a clicked button.)
+  const usedControlRef = useRef<Element | null>(null);
+  const noteUsedControl = useCallback((event: SyntheticEvent) => {
+    const target = event.target as Element;
+    usedControlRef.current = target.closest('button, input, select') ?? target;
+  }, []);
+
+  // After a change above the list, or of the pane's size, the card gets the room it lacks only from
+  // a user who is at the picked row, and never at the cost of the filters: "Filters" (the panel and
+  // its search field are below it; a key opens it, too) and the control used last stay in the pane.
+  const makeRoomForCard = useCallback(() => {
+    const picked = pickedRowInSightRef.current ? findPickedRow() : null;
+    if (picked) {
+      const controls = [filterToggleRef.current, usedControlRef.current].filter((el) => el !== null);
+      keepRowAboveCard(picked.row, picked.card, controls);
+    }
+    notePickedRow();
+  }, [findPickedRow, notePickedRow]);
 
   // Measure the enclosing scroll pane so `.task-detail-card` caps its height to a top-and-bottom
   // split pane instead of the full window, without putting `container-type: size` on `.shell-sheet`.
@@ -527,21 +547,43 @@ export function TasksView() {
       if (nextWidth !== lastWidth || nextHeight !== lastHeight) {
         lastWidth = nextWidth;
         lastHeight = nextHeight;
-        keepSelectedCardInView(selectedTaskIdRef.current);
+        makeRoomForCard();
       }
     });
     observer.observe(pane);
     return () => observer.disconnect();
-  }, [keepSelectedCardInView]);
+  }, [makeRoomForCard]);
+
+  useEffect(() => {
+    const workspace = workspaceRef.current;
+    const pane = selectedPresent && workspace ? scrollPane(workspace) : null;
+    if (!pane) return;
+    pane.addEventListener('scroll', notePickedRow, { passive: true });
+    return () => pane.removeEventListener('scroll', notePickedRow);
+  }, [selectedPresent, notePickedRow]);
 
   // The card docked at the bottom of a narrow column lies over the lower rows: a row picked there
-  // or wholly below it is scrolled up just above it, and opening filters or bars above the list
-  // scrolls the list so the open card stays inside the pane.
-  const aboveWorkspaceLayoutKey = `${filterPanelOpen ? 1 : 0}:${activeFilterPills.length}:${savedQueries.length}:${reminderPickerOpen ? 1 : 0}`;
+  // or wholly below it is scrolled up just above it. Only a new pick takes the user to the row.
   useLayoutEffect(() => {
-    if (!selectedTaskId || !selectedPresent || !aboveWorkspaceLayoutKey) return;
-    keepSelectedCardInView(selectedTaskId);
-  }, [selectedTaskId, selectedPresent, aboveWorkspaceLayoutKey, keepSelectedCardInView]);
+    const picked = selectedTaskId && selectedPresent ? findPickedRow() : null;
+    if (picked) keepRowAboveCard(picked.row, picked.card);
+  }, [selectedTaskId, selectedPresent, findPickedRow]);
+
+  // What is above the list changed its height: the filters, the pills, the bars.
+  useLayoutEffect(() => {
+    makeRoomForCard();
+  }, [
+    filterPanelOpen,
+    activeFilterPills.length,
+    savedQueries.length,
+    reminderPickerOpen,
+    makeRoomForCard,
+  ]);
+
+  // A pick or a new list moves the row without a scroll.
+  useLayoutEffect(() => {
+    notePickedRow();
+  }, [selectedTaskId, selectedPresent, taskSections, collapsed, notePickedRow]);
 
   const handleResetFilters = useCallback(() => {
     setSearchInput('');
@@ -959,6 +1001,8 @@ export function TasksView() {
     <div
       className={`view-container ${selectedTask ? 'tasks-view-container--with-detail' : ''}`.trim()}
       data-testid="tasks-view"
+      onClickCapture={noteUsedControl}
+      onFocusCapture={noteUsedControl}
     >
       <div className="view-header">
         <h1 className="view-title">{t('navTasks')}</h1>
@@ -1132,6 +1176,7 @@ export function TasksView() {
         </div>
 
         <Button
+          ref={filterToggleRef}
           type="button"
           variant="ghost"
           size="sm"

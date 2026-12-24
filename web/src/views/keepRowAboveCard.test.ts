@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { keepRowAboveCard, scrollPane } from './keepRowAboveCard';
+import { isRowInSight, keepRowAboveCard, scrollPane } from './keepRowAboveCard';
 
 function box(top: number, height: number): DOMRect {
   return { top, bottom: top + height, left: 0, right: 100, width: 100, height, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
@@ -152,6 +152,76 @@ describe('keepRowAboveCard', () => {
     parent.append(row);
     document.body.append(parent, card);
     expect(keepRowAboveCard(row, card)).toBe(0);
+  });
+});
+
+describe('keepRowAboveCard with controls in use', () => {
+  afterEach(() => {
+    document.body.replaceChildren();
+  });
+
+  /** A control at `top` in the pane (y 100–800) that scrolls with it. */
+  function control(parent: HTMLElement, top: number) {
+    const el = document.createElement('button');
+    el.getBoundingClientRect = () => box(top - parent.scrollTop, 30);
+    parent.append(el);
+    return el;
+  }
+
+  it('brings the card and the row up while the control keeps its place in the pane', () => {
+    const { row, card, parent } = setup({ rowTop: 460, cardTop: 440, cardLacks: 19 });
+    expect(keepRowAboveCard(row, card, [control(parent, 300)])).toBe(78);
+  });
+
+  it('stops where a control reaches the top of the pane, and the card stays cut off', () => {
+    const { row, card, parent } = setup({ rowTop: 600, cardTop: 440, cardLacks: 90 });
+    const upper = control(parent, 150);
+    expect(keepRowAboveCard(row, card, [control(parent, 200), upper])).toBe(42);
+    expect(upper.getBoundingClientRect().top).toBe(108);
+    expect(card.getBoundingClientRect().bottom).toBe(840);
+  });
+
+  it('is not held back by a control that has left the pane or the page', () => {
+    const { row, card, parent } = setup({ rowTop: 500, cardTop: 440 });
+    const gone = document.createElement('button');
+    expect(keepRowAboveCard(row, card, [control(parent, 40), gone])).toBe(118);
+  });
+
+  it('brings a card beside the list up within the same limit, above the room the phone keeps', () => {
+    const { row, card, parent } = setup({ rowTop: 460, cardTop: 440, cardTopStyle: '16px', cardLacks: 90 });
+    const into = vi.fn();
+    card.scrollIntoView = into;
+    // The card ends at 882 of 800.
+    expect(keepRowAboveCard(row, card, [control(parent, 300)])).toBe(82);
+    parent.scrollTop = 0;
+    parent.style.scrollPaddingBottom = '20px';
+    expect(keepRowAboveCard(row, card, [control(parent, 300)])).toBe(102);
+    parent.scrollTop = 0;
+    expect(keepRowAboveCard(row, card, [control(parent, 150)])).toBe(42);
+    expect(into).not.toHaveBeenCalled();
+  });
+});
+
+describe('isRowInSight', () => {
+  afterEach(() => {
+    document.body.replaceChildren();
+  });
+
+  it('is true for a row of which any part shows above the docked card', () => {
+    const { row, card } = setup({ rowTop: 430, cardTop: 440 });
+    expect(isRowInSight(row, card)).toBe(true);
+  });
+
+  it('is false under the docked card, and past either edge of the pane', () => {
+    for (const rowTop of [440, 850, 40]) {
+      const { row, card } = setup({ rowTop, cardTop: 440 });
+      expect(isRowInSight(row, card)).toBe(false);
+    }
+  });
+
+  it('is true for a row at the height of a card that stands beside the list', () => {
+    const { row, card } = setup({ rowTop: 600, cardTop: 440, cardTopStyle: '16px' });
+    expect(isRowInSight(row, card)).toBe(true);
   });
 });
 
