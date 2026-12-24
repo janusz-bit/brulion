@@ -31,6 +31,7 @@ impl SyncAfterRead {
 
     /// How often the notebook asked the disk what is at a path, or in a folder, since the last time
     /// this was asked.
+    #[allow(dead_code)] // (Not every file of tests that includes this one asks.)
     pub fn questions(&self) -> usize {
         self.questions.swap(0, Ordering::Relaxed)
     }
