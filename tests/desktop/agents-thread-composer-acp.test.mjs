@@ -251,3 +251,53 @@ test('project thread composer routes to a live ACP session while Notes threads a
     `Notes thread should start its own distinct ACP session (before=${JSON.stringify([...projectPaths])}, after=${JSON.stringify((liveAfterNotes.chats ?? []).map((c) => c.path))})`,
   );
 });
+
+test('messages sent right after another, and one sent after a stopped turn, are each answered and saved once', async () => {
+  const runningApp = await ensureApp();
+  const chats = path.join(await runningApp.vault(), '.brulion', 'chats');
+  /** The saved messages of the thread that begins with `first`: `[role, text]`. */
+  const savedAfter = (first) => {
+    for (const file of fs.existsSync(chats) ? fs.readdirSync(chats) : []) {
+      const { messages } = JSON.parse(fs.readFileSync(path.join(chats, file), 'utf8'));
+      if (messages[0]?.text === first) return messages.map((msg) => [msg.role, msg.text]);
+    }
+    return [];
+  };
+  const answer = 'I can add a unit (try “add tablespoons”) or explain the converter.';
+  const prompts = ['Pierwsza — zażółć', 'Druga — gęślą', 'Trzecia — jaźń'];
+
+  // 1. The agent still starts for the first message while the next two are written.
+  await runningApp.click({ objectName: 'agents-new-project-thread-btn' });
+  for (const prompt of prompts) {
+    await runningApp.click({ objectName: 'chat-composer-input' });
+    await runningApp.type(prompt);
+    await runningApp.key('Return');
+  }
+  const answered = prompts.flatMap((prompt) => [
+    ['user', prompt],
+    ['assistant', answer],
+  ]);
+  await until(() => savedAfter(prompts[0]).length >= answered.length, 'three answers saved', 45_000);
+  assert.deepEqual(savedAfter(prompts[0]), answered);
+
+  // 2. A turn stopped while its question waits: the next message is answered, and saved after it.
+  await clickComposerAndSend(runningApp, 'Dodaj łyżkę stołową — add tablespoons');
+  await runningApp.waitFor({ objectName: 'acp-approval-card' }, 30_000);
+  await waitForUnobscured(runningApp, 'chat-stop', { enabled: true });
+  await runningApp.click({ objectName: 'chat-stop' });
+  await until(
+    async () => !(await runningApp.exists({ objectName: 'acp-approval-card' })),
+    'the question is gone with its turn',
+  );
+  const next = 'Jednak nie — co potrafisz zrobić?';
+  await clickComposerAndSend(runningApp, next);
+  await until(
+    () => savedAfter(prompts[0]).filter(([, text]) => text === answer).length === 4,
+    'the answer after the stopped turn is saved',
+    45_000,
+  );
+  assert.deepEqual(savedAfter(prompts[0]).slice(-2), [
+    ['user', next],
+    ['assistant', answer],
+  ]);
+});

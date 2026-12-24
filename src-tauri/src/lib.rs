@@ -672,6 +672,9 @@ fn cleanup_on_exit<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     }
     app.state::<remote_threads::RemoteTerminalRuntime>()
         .close_all();
+    if let Some(acp) = app.try_state::<acp_agents::AcpAgentsRuntime>() {
+        acp.keep_conversations_on_exit(app);
+    }
     index_cache::on_exit(app);
 }
 

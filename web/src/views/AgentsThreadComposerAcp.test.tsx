@@ -1030,4 +1030,176 @@ describe('A linked ACP thread on a slow machine: answers and events cross on the
       `assistant: ${answer}`,
     ]);
   });
+
+  /** A live thread whose `acp_thread_send`s wait until the test lets each go. */
+  async function renderWithSlowSends() {
+    const thread = makeProjectThread();
+    const spy = createSpyPlatformTransport('linux', [thread]);
+    const session = benchSession(thread.id);
+    const onTheWay: Array<{ accept: () => void; refuse: (reason: string) => void }> = [];
+    const harness = installMockTauriHarness((cmd, args) => {
+      if (cmd === 'acp_thread_session') return session.read();
+      if (cmd === 'acp_thread_send') {
+        return new Promise((resolve, reject) => {
+          onTheWay.push({
+            accept: () => {
+              session.status = 'working';
+              addMessage(spy, 'user', String(args.prompt));
+              resolve({ ...session.sent(), queued: Boolean(args.deliveryMode) });
+            },
+            refuse: (reason) => reject(new Error(reason)),
+          });
+        });
+      }
+      return defaultNativeStubs(cmd);
+    });
+    await useAppStore.getState().bootstrap(new BrulionClient(spy.transport));
+    useAppStore.setState({ language: 'en', activeThreadId: thread.id });
+    render(<AgentsView />);
+    const composer = await screen.findByTestId('chat-composer-input');
+    const write = (text: string) => fireEvent.change(composer, { target: { value: text } });
+    const send = async (text: string) => {
+      write(text);
+      await waitFor(() => expect(screen.getByTestId('chat-send')).toBeEnabled());
+      fireEvent.click(screen.getByTestId('chat-send'));
+      await waitFor(() => expect(composer).toHaveValue(''));
+    };
+    const told = () =>
+      harness.calls
+        .filter((call) => call.cmd === 'acp_thread_send')
+        .map((call) => [call.args.prompt, call.args.deliveryMode ?? 'send']);
+    return { composer, write, send, told, onTheWay };
+  }
+
+  it('sends the messages written while the first one is on its way after it, one by one', async () => {
+    const { composer, send, told, onTheWay } = await renderWithSlowSends();
+    await send('Pierwsza — zażółć');
+    await waitFor(() => expect(onTheWay).toHaveLength(1));
+    await send('Druga — gęślą');
+    await send('Trzecia — jaźń');
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(told()).toEqual([['Pierwsza — zażółć', 'send']]);
+
+    for (const sent of [1, 2, 3]) {
+      await waitFor(() => expect(onTheWay).toHaveLength(sent));
+      await act(async () => onTheWay[sent - 1]!.accept());
+    }
+
+    expect(told()).toEqual([
+      ['Pierwsza — zażółć', 'send'],
+      ['Druga — gęślą', 'queue'],
+      ['Trzecia — jaźń', 'queue'],
+    ]);
+    expect(composer).toHaveValue('');
+  });
+
+  it('puts every message that did not go back into the composer, before what was written since', async () => {
+    const { composer, write, send, told, onTheWay } = await renderWithSlowSends();
+    await send('Pierwsza — zażółć');
+    await waitFor(() => expect(onTheWay).toHaveLength(1));
+    await send('Druga — gęślą');
+    write('Trzecia, jeszcze pisana');
+
+    await act(async () => onTheWay[0]!.refuse('agent się nie uruchomił'));
+
+    await waitFor(() =>
+      expect(composer).toHaveValue('Pierwsza — zażółć\n\nDruga — gęślą\n\nTrzecia, jeszcze pisana'),
+    );
+    expect(told()).toEqual([['Pierwsza — zażółć', 'send']]);
+  });
+
+  /** A live thread, a message to send in it, and lists of threads that can be held back. */
+  async function prepareTurn() {
+    const thread = makeProjectThread();
+    const spy = createSpyPlatformTransport('linux', [thread]);
+    const session = benchSession(thread.id);
+    const harness = installMockTauriHarness((cmd, args) => {
+      if (cmd === 'acp_thread_session') return session.read();
+      if (cmd === 'acp_thread_send') {
+        session.status = 'working';
+        addMessage(spy, 'user', String(args.prompt));
+        return session.sent();
+      }
+      return defaultNativeStubs(cmd);
+    });
+    const lists: Array<() => void> = [];
+    const holding = { lists: false };
+    const call = spy.transport.call.bind(spy.transport);
+    spy.transport.call = (async (method: RpcMethodName, params: never) => {
+      const answer = await call(method, params);
+      if (method === 'agents.list' && holding.lists) {
+        await new Promise<void>((resolve) => lists.push(resolve));
+      }
+      return answer;
+    }) as typeof spy.transport.call;
+    await useAppStore.getState().bootstrap(new BrulionClient(spy.transport));
+    useAppStore.setState({ language: 'en', activeThreadId: thread.id });
+    const send = () =>
+      useAppStore.getState().sendAgentMessage({
+        threadId: thread.id,
+        message: FOLLOW_UP,
+        project: 'pantry',
+        mode: 'build',
+      });
+    const emit = (event: Record<string, unknown>) =>
+      harness.emitEvent(ACP_EVENT, {
+        sessionId: session.sessionId,
+        turnId: 'turn_race',
+        timestampMs: Date.now(),
+        ...event,
+      });
+    return { spy, session, send, emit, lists, holding };
+  }
+
+  async function beginTurn() {
+    const turn = await prepareTurn();
+    await turn.send();
+    expect(useAppStore.getState().activeAiStream).not.toBeNull();
+    expect(useAppStore.getState().runningAgentsCount).toBe(1);
+    return turn;
+  }
+
+  it('counts no agent at work once the turn ended, also when a later list of threads came first', async () => {
+    const { spy, session, emit, lists, holding } = await beginTurn();
+    addMessage(spy, 'assistant', 'Gotowe — łyżka stołowa.');
+    session.status = 'ready';
+    holding.lists = true;
+    emit({ kind: 'done', text: 'Gotowe — łyżka stołowa.', status: 'ready' });
+    await waitFor(() => expect(lists).toHaveLength(1));
+    holding.lists = false;
+    await useAppStore.getState().refreshCoreData();
+    lists[0]!();
+
+    await waitFor(() => expect(useAppStore.getState().activeAiStream).toBeNull());
+    expect(useAppStore.getState().runningAgentsCount).toBe(0);
+  });
+
+  it('writes nothing of a failed turn into the notebook opened since', async () => {
+    const { spy, emit } = await beginTurn();
+    useAppStore.setState({ vaultPath: '/notatniki/inny', agentThreads: [] });
+    emit({ kind: 'error', error: 'ACP agent closed its standard output', status: 'error' });
+
+    await waitFor(() => expect(useAppStore.getState().activeAiStream).toBeNull());
+    expect(spy.rpcCalls.filter((call) => call.method === 'agents.recordTurn')).toEqual([]);
+    expect(useAppStore.getState().agentThreads).toEqual([]);
+  });
+
+  it('shows no turn in the notebook opened while its message was on the way', async () => {
+    const { send, lists, holding } = await prepareTurn();
+    holding.lists = true;
+    const sent = send();
+    await waitFor(() => expect(lists).toHaveLength(1));
+    useAppStore.setState({ vaultPath: '/notatniki/inny', agentThreads: [], activeThreadId: null });
+    lists[0]!();
+    await sent;
+
+    const { activeAiStream, agentThreads, activeThreadId } = useAppStore.getState();
+    expect({ activeAiStream, agentThreads, activeThreadId }).toEqual({
+      activeAiStream: null,
+      agentThreads: [],
+      activeThreadId: null,
+    });
+  });
 });

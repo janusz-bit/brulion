@@ -491,6 +491,8 @@ interface StartAcpTurnStreamParams {
   trimmedMessage: string;
   /** The messages of the thread before the send. */
   knownMessageIds: ReadonlySet<string>;
+  /** The notebook the thread is in: the one open at the send. */
+  notebook: string;
   fallbackThreadId?: string;
   effectiveProject?: string;
   effectiveMode?: AgentMode;
@@ -504,6 +506,10 @@ interface StartAcpTurnStreamParams {
   bindSubscription: (targetSessionId: string, onEvent: (ev: AcpEventDto) => void) => void;
 }
 
+function workingThreadsCount(threads: readonly AgentThread[]): number {
+  return threads.filter((th) => th.state === 'working').length;
+}
+
 async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<void> {
   const {
     get,
@@ -511,6 +517,7 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<voi
     acpRouted,
     trimmedMessage,
     knownMessageIds,
+    notebook,
     fallbackThreadId,
     effectiveProject,
     effectiveMode,
@@ -545,6 +552,11 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<voi
 
   const listTicket = agentsListOrder.begin();
   const listRead = client ? await client.call('agents.list', {}).catch(() => null) : null;
+  if (get().vaultPath !== notebook) {
+    // (Another one was opened meanwhile: the shell keeps the thread of its own.)
+    unsubAcp();
+    return;
+  }
   const listAfterSend = listRead && listTicket.take() ? listRead : null;
   const baseThreads = listAfterSend ? listAfterSend.threads : get().agentThreads;
   const existingIdx = baseThreads.findIndex((th) => th.id === targetThreadId);
@@ -714,7 +726,11 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<voi
     const finalThinking = streamSnapshot?.thinking || undefined;
     const errMsg = outcome.error || streamSnapshot?.error || 'ACP agent error';
 
-    if (backendRecordedReply && refreshed && refreshedThread) {
+    if (get().vaultPath !== notebook) {
+      // Another notebook is open: nothing of this thread belongs there. The shell writes the
+      // answer into its own once that is open again.
+      set((state) => (state.activeAiStream?.streamId === streamId ? { activeAiStream: null } : {}));
+    } else if (backendRecordedReply && refreshed && refreshedThread) {
       set((state) => ({
         ...(state.activeAiStream?.streamId === streamId ? { activeAiStream: null } : {}),
         ...(isNewestList
@@ -730,6 +746,7 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<voi
                   ? refreshedThread
                   : th,
               ),
+              runningAgentsCount: workingThreadsCount(state.agentThreads),
             }),
       }));
     } else if (outcome.kind === 'error') {
@@ -852,7 +869,7 @@ async function startAcpTurnStream(params: StartAcpTurnStreamParams): Promise<voi
               waitingAgentsCount: refreshed.waitingCount,
               runningAgentsCount: refreshed.runningCount,
             }
-          : {}),
+          : { runningAgentsCount: workingThreadsCount(state.agentThreads) }),
       }));
     }
 
@@ -7027,7 +7044,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   clearAcpSetupNotice: () => set({ acpSetupNotice: null }),
 
   sendAgentMessage: async (params) => {
-    const { client, language } = get();
+    const { client, language, vaultPath: notebook } = get();
     if (!client) return;
 
     const trimmedMessage = params.message?.trim() ?? '';
@@ -7117,6 +7134,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             acpRouted: { ...acpRouted, sessionId: acpRouted.sessionId },
             trimmedMessage,
             knownMessageIds: new Set(existingThread?.messages.map((msg) => msg.id)),
+            notebook,
             fallbackThreadId: params.threadId,
             effectiveProject,
             effectiveMode,
@@ -7659,6 +7677,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   delegateAgentThread: async (args) => {
     if (!isTauriRuntime()) return null;
+    const notebook = get().vaultPath;
     const trimmedPrompt = args.prompt.trim();
     if (!args.parentThreadId.trim() || !trimmedPrompt) return null;
 
@@ -7703,6 +7722,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         acpRouted: { ...acpRouted, sessionId: acpRouted.sessionId },
         trimmedMessage: trimmedPrompt,
         knownMessageIds: new Set(),
+        notebook,
         fallbackThreadId: acpRouted.threadId,
         effectiveProject: parentThread?.project,
         effectiveMode: parentThread?.mode ?? 'build',
