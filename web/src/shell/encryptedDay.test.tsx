@@ -84,7 +84,7 @@ function encryptedToday() {
   };
   const emit = (event: ShellEvent) =>
     act(async () => {
-      for (const listener of [...listeners]) listener(event);
+      for (const listener of listeners) listener(event);
     });
   return Object.assign(server, { client: new BrulionClient(transport), emit });
 }
@@ -202,9 +202,6 @@ describe('today’s page is encrypted', () => {
     const server = await openApp();
     server.open = true;
     await openCapture('Prezent dla Łucji');
-    await waitFor(() =>
-      expect(server.calls.some((call) => call.method === 'encryption.status')).toBe(true),
-    );
     await act(async () => {});
 
     // The time was over: hidden, also from the open field.

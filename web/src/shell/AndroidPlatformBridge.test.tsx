@@ -295,7 +295,7 @@ describe('AndroidPlatformBridge share import & error handling', () => {
     expect(asked()).toContain('page.saveAttachment');
     const append = server.calls.find((call) => call.method === 'page.append');
     expect(append?.params).toMatchObject({ pageId: ENCRYPTED_TODAY });
-    expect((append?.params as { text: string }).text).toContain('![[assets/żaba.png]]');
+    expect((append!.params as { text: string }).text).toContain('![[assets/żaba.png]]');
   });
 
   it('what the widgets took down for a locked today is saved once its page is unlocked', async () => {

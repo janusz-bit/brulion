@@ -22,7 +22,7 @@ const hiddenDrafts = new Map<string, CaptureDraft>();
 const watchers = new Set<() => void>();
 
 function changed(): void {
-  for (const watcher of [...watchers]) watcher();
+  for (const watcher of watchers) watcher();
 }
 
 export function watchCaptureDrafts(watcher: () => void): () => void {

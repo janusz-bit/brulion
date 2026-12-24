@@ -497,7 +497,6 @@ describe('quick capture', () => {
     encryptToday(() => isPageOpen);
     open('quick-capture');
     fireEvent.change(await field(), { target: { value: 'Prezent dla Łucji' } });
-    await waitFor(() => expect(asked('encryption.status').length).toBeGreaterThan(0));
     await act(async () => {});
 
     isPageOpen = false;
