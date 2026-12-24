@@ -30,6 +30,7 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type SyntheticEvent,
   type TouchEvent,
 } from 'react';
 import { Badge, Button, Chip, EmptyState, useLongPress } from '@/components';
@@ -62,7 +63,7 @@ import { BACK_PRIORITY, useAndroidBackHandler } from '@/shell/androidBack';
 import { InlineMarkdown } from '@/shell/InlineMarkdown';
 import { markdownToPreviewText } from '@/shell/plainText';
 import { useAppStore } from '@/store/appStore';
-import { keepRowAboveCard } from './keepRowAboveCard';
+import { isRowInSight, keepRowAboveCard, scrollPane } from './keepRowAboveCard';
 import { TaskDependencyChips } from './TaskDependencyChips';
 import { TasksQueryDialog } from './TasksQueryDialog';
 import { TasksTimeDialog } from './TasksTimeDialog';
@@ -238,6 +239,7 @@ export function TasksView() {
   } | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const filterToggleRef = useRef<HTMLButtonElement | null>(null);
   const workspaceRef = useRef<HTMLDivElement | null>(null);
   const touchStartRef = useRef<{ taskId: string; x: number; y: number; active: boolean } | null>(
     null,
@@ -358,21 +360,7 @@ export function TasksView() {
     [allDisplayedTasks, openPage],
   );
 
-  // The card docked at the bottom of a narrow column lies over the lower rows: a row picked there is
-  // scrolled up just above it, so the click shows the task and the row stays in view. A card beside
-  // the list is brought into view in a window too low for it.
   const selectedPresent = selectedTask !== null;
-  useLayoutEffect(() => {
-    if (!selectedTaskId || !selectedPresent) return;
-    const workspace = workspaceRef.current;
-    const card = workspace?.querySelector('[data-testid="task-detail-card"]');
-    if (!workspace || !card) return;
-    const rowId = `task-row-${selectedTaskId}`;
-    const row = Array.from(workspace.querySelectorAll('[data-testid^="task-row-"]')).find(
-      (el) => el.getAttribute('data-testid') === rowId,
-    );
-    if (row) keepRowAboveCard(row, card);
-  }, [selectedTaskId, selectedPresent]);
 
   // The card scrolls inside itself: a date popover opened in it is brought into view.
   useLayoutEffect(() => {
@@ -495,6 +483,113 @@ export function TasksView() {
     availablePages,
     t,
     applyFilterPatch,
+  ]);
+
+  const findPickedRow = useCallback(() => {
+    const row = workspaceRef.current?.querySelector('.task-row--selected');
+    const card = workspaceRef.current?.querySelector('[data-testid="task-detail-card"]');
+    return row && card ? { row, card } : null;
+  }, []);
+
+  // Whether the user has the picked row before their eyes. It is noted while they scroll and after
+  // each change, because a layout effect and the ResizeObserver see only what the change has made.
+  const pickedRowInSightRef = useRef(false);
+  const notePickedRow = useCallback(() => {
+    const picked = findPickedRow();
+    pickedRowInSightRef.current = picked !== null && isRowInSight(picked.row, picked.card);
+  }, [findPickedRow]);
+
+  // The control used last. (Clicks count too: WebKit on macOS does not focus a clicked button.)
+  const usedControlRef = useRef<Element | null>(null);
+  const noteUsedControl = useCallback((event: SyntheticEvent) => {
+    usedControlRef.current = (event.target as Element).closest('button, input, select');
+  }, []);
+
+  // After a change above the list, or of the pane's size, the card gets the room it lacks only from
+  // a user who is at the picked row, and never at the cost of the filters: "Filters", the search
+  // field at the top of their panel (a key opens it, too) and the control used last stay in the pane.
+  const makeRoomForCard = useCallback(() => {
+    const picked = pickedRowInSightRef.current ? findPickedRow() : null;
+    if (picked) {
+      const controls = [filterToggleRef.current, searchInputRef.current, usedControlRef.current];
+      keepRowAboveCard(picked.row, picked.card, controls.filter((el) => el !== null));
+    }
+    notePickedRow();
+  }, [findPickedRow, notePickedRow]);
+
+  // Measure the enclosing scroll pane so `.task-detail-card` caps its height to a top-and-bottom
+  // split pane instead of the full window, without putting `container-type: size` on `.shell-sheet`.
+  useLayoutEffect(() => {
+    const workspace = workspaceRef.current;
+    if (!workspace) return;
+    const pane = scrollPane(workspace);
+    if (!pane) {
+      workspace.style.removeProperty('--tasks-pane-height');
+      return;
+    }
+    let lastWidth = pane.clientWidth;
+    let lastHeight = pane.clientHeight;
+    const syncPaneHeight = () => {
+      const height = pane.clientHeight;
+      if (height > 0) {
+        workspace.style.setProperty('--tasks-pane-height', `${height}px`);
+      } else {
+        workspace.style.removeProperty('--tasks-pane-height');
+      }
+    };
+    syncPaneHeight();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      const nextWidth = pane.clientWidth;
+      const nextHeight = pane.clientHeight;
+      syncPaneHeight();
+      if (nextWidth !== lastWidth || nextHeight !== lastHeight) {
+        lastWidth = nextWidth;
+        lastHeight = nextHeight;
+        // A phone's keyboard makes the pane lower, too: nothing moves under who types above the list.
+        const field = document.activeElement;
+        const isTypingAbove =
+          field instanceof HTMLInputElement && pane.contains(field) && !workspace.contains(field);
+        if (isTypingAbove) notePickedRow();
+        else makeRoomForCard();
+      }
+    });
+    observer.observe(pane);
+    return () => observer.disconnect();
+  }, [makeRoomForCard, notePickedRow]);
+
+  useEffect(() => {
+    const workspace = workspaceRef.current;
+    const pane = selectedPresent && workspace ? scrollPane(workspace) : null;
+    if (!pane) return;
+    pane.addEventListener('scroll', notePickedRow, { passive: true });
+    return () => pane.removeEventListener('scroll', notePickedRow);
+  }, [selectedPresent, notePickedRow]);
+
+  // The card docked at the bottom of a narrow column lies over the lower rows: a row picked there
+  // or wholly below it is scrolled up just above it. Only a new pick takes the user to the row, from
+  // anywhere in the list.
+  useLayoutEffect(() => {
+    const picked = selectedTaskId && selectedPresent ? findPickedRow() : null;
+    if (picked) keepRowAboveCard(picked.row, picked.card);
+  }, [selectedTaskId, selectedPresent, findPickedRow]);
+
+  // Something opened or closed above the list: the filters, the reminder's times, the saved queries.
+  // (The filters' pills take one line, while a filter is being typed or picked: nothing moves then.)
+  useLayoutEffect(() => {
+    makeRoomForCard();
+  }, [filterPanelOpen, savedQueries.length, reminderPickerOpen, makeRoomForCard]);
+
+  // A pick, a new list or the pills move the row without a scroll.
+  useLayoutEffect(() => {
+    notePickedRow();
+  }, [
+    selectedTaskId,
+    selectedPresent,
+    taskSections,
+    collapsed,
+    activeFilterPills.length,
+    notePickedRow,
   ]);
 
   const handleResetFilters = useCallback(() => {
@@ -913,6 +1008,8 @@ export function TasksView() {
     <div
       className={`view-container ${selectedTask ? 'tasks-view-container--with-detail' : ''}`.trim()}
       data-testid="tasks-view"
+      onClickCapture={noteUsedControl}
+      onFocusCapture={noteUsedControl}
     >
       <div className="view-header">
         <h1 className="view-title">{t('navTasks')}</h1>
@@ -1086,6 +1183,7 @@ export function TasksView() {
         </div>
 
         <Button
+          ref={filterToggleRef}
           type="button"
           variant="ghost"
           size="sm"

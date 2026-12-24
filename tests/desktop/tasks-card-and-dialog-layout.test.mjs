@@ -7,6 +7,14 @@
 //   card ends above the pill;
 // - the same with the filters open above the list, at 1200×800 and 412×915: the list starts lower,
 //   and the card still ends in the window;
+// - opening the filters while a task's card is already open leaves the filters where they can be
+//   used, at 1200×800 and 412×915: beside the picked row the list moves up for the card, but only
+//   until "Filters" reaches the top of the pane; with the picked row far below, the list stays where
+//   the user has it, also while a search is typed;
+// - with a pane split top and bottom at 1200×800 the card is shorter than its pane and stays inside
+//   its pane;
+// - a `⛔` chip leads to a row wholly below the docked card and to one above the pane, and brings
+//   either into view above the card;
 // - on a phone on its side (844×390) the list and the card stay beside each other and the card, taller
 //   than what is left of the window, ends above the pill and scrolls inside itself to its buttons;
 // - Esc in a date field of the card closes the popover and gives the focus back to its button, and
@@ -70,6 +78,18 @@ async function openTasks(app, text, ready) {
   await app.waitFor({ route: 'tasks' });
   await until(async () => (await ready()).length > 0, 'the watcher indexes the note and Tasks lists it', 30_000);
   await app.idle();
+}
+
+/**
+ * The app started anew in a notebook without the notes of the tests before: the list is sorted by
+ * date and then by text, so their tasks (hundreds) would stand above those of `note`.
+ */
+async function restartWithOnly(note, args) {
+  const vault = await (await session.app()).vault();
+  for (const name of fs.readdirSync(vault)) {
+    if (name.endsWith('.md') && name !== `${note}.md`) fs.rmSync(path.join(vault, name));
+  }
+  return session.restart(args);
 }
 
 const rowItems = async (app) =>
@@ -395,5 +415,259 @@ test('a task\'s ⛔ chips follow the blocker when it is done on disk, with no re
   // Reopened on disk: waiting again.
   fs.writeFileSync(file, chain('[ ]', '[ ]'));
   await until(() => has(`task-dep-open-${id(3)}-fund`), 'the chip is red again', 30_000);
+  await app.assertNoJsErrors();
+});
+
+/** "Filters" and the search field, both in the pane; `label` says when. */
+async function assertFiltersInPane(app, label) {
+  const [pane] = await app.find({ type: 'main' });
+  const [toggle] = await app.find({ objectName: 'tasks-filter-toggle', visibleOnly: false });
+  const [search] = await app.find({ objectName: 'tasks-filter-search', visibleOnly: false });
+  for (const [what, item] of [['"Filters"', toggle], ['the search field', search]]) {
+    assert.equal(
+      item?.onScreen,
+      true,
+      `${label}: ${what} is on screen, at ${JSON.stringify(item?.geometry)} in the pane ${JSON.stringify(pane.geometry)}`,
+    );
+  }
+  return { pane, toggle };
+}
+
+test('opening the filters while a task card is open keeps the filters in the pane: 1200×800 and 412×915', async () => {
+  for (const [size, name, shell] of [
+    ['1200x800', '1200×800', 'desktop'],
+    ['412x915', '412×915', 'phone'],
+  ]) {
+    const app = await restartWithOnly(LIST_NOTE, ['--size', size]);
+    await assertShell(app, shell);
+    await openTasks(app, { note: LIST_NOTE, body: LIST_BODY }, () =>
+      app.find({ objectName: `task-row-text-${taskId(COUNT - 1)}`, visibleOnly: false }),
+    );
+    const closeFilters = async () => {
+      if (await app.exists({ objectName: 'tasks-filter-search' })) {
+        await app.click({ objectName: 'tasks-filter-toggle' });
+        await app.waitFor({ objectName: 'tasks-filter-search', gone: true });
+        await app.idle();
+      }
+    };
+    const pick = async (n) => {
+      const [row] = await app.find({ objectName: `task-row-text-${taskId(n)}`, visibleOnly: false });
+      assert.ok(row, `${name}: the row of task ${n + 1} exists`);
+      await app.click({ handle: row.handle });
+      await app.waitFor({ objectName: 'task-detail-card' });
+      await app.idle();
+      const [card] = await app.find({ objectName: 'task-detail-card' });
+      const [after] = await app.find({ objectName: `task-row-text-${taskId(n)}`, visibleOnly: false });
+      assert.ok(
+        after.onScreen && after.geometry.y + after.geometry.height / 2 <= card.geometry.y + 1,
+        `${name}: the picked row ${JSON.stringify(after.geometry)} is above the card ${JSON.stringify(card.geometry)}`,
+      );
+    };
+    // The top of the view: it moves with a scroll only, not with what opens or wraps under it.
+    const viewTop = async () =>
+      (await app.find({ objectName: 'tasks-view', visibleOnly: false }))[0].geometry.y;
+    await closeFilters();
+    try {
+      // The first row, with the user at it: the list moves up for the card, and the filters win
+      // where the two do not both fit (a phone; the lower window of a CI Mac).
+      await pick(0);
+      const [before] = await app.find({ objectName: 'tasks-filter-toggle', visibleOnly: false });
+      assert.equal(before.onScreen, true, `${name}: "Filters" can be clicked without a scroll`);
+      await app.click({ objectName: 'tasks-filter-toggle' });
+      await app.waitFor({ objectName: 'tasks-filter-search' });
+      await app.idle();
+      const { pane, toggle } = await assertFiltersInPane(app, `${name}, opened beside the picked row`);
+      const [card] = await app.find({ objectName: 'task-detail-card', visibleOnly: false });
+      const [pill] = await app.find({ objectName: 'mobile-pill' });
+      const lowest = pill ? pill.geometry.y : pane.geometry.y + pane.geometry.height;
+      const whole = card.geometry.y + card.geometry.height <= lowest + 1;
+      // 8 px under the pane's top, where it stops.
+      const atTop = toggle.geometry.y - pane.geometry.y <= 10;
+      assert.ok(
+        whole || atTop,
+        `${name}: the card ${JSON.stringify(card.geometry)} is cut off, and the list could still move up: "Filters" ${JSON.stringify(toggle.geometry)} in the pane ${JSON.stringify(pane.geometry)}`,
+      );
+      await app.click({ objectName: 'task-detail-close' });
+      await app.waitFor({ objectName: 'task-detail-card', gone: true });
+      await closeFilters();
+
+      // A row far down, with the user back at the top of the list: nothing moves.
+      await pick(40);
+      await app.control.call('scroll', {
+        x: Math.round(pane.geometry.x + pane.geometry.width / 2),
+        y: pane.geometry.y + 40,
+        dy: -99_000,
+      });
+      await app.idle();
+      const top = await viewTop();
+      assert.ok(top >= pane.geometry.y - 1, `${name}: the list is at its top (${top})`);
+      await app.click({ objectName: 'tasks-filter-toggle' });
+      await app.waitFor({ objectName: 'tasks-filter-search' });
+      await app.idle();
+      await assertFiltersInPane(app, `${name}, opened far from the picked row`);
+      assert.equal(await viewTop(), top, `${name}: opening the filters does not scroll the list`);
+      await app.click({ objectName: 'tasks-filter-search' });
+      await app.type('zadanie');
+      await app.waitFor({ objectName: 'tasks-active-filter-search' });
+      await app.idle();
+      await assertFiltersInPane(app, `${name}, a search typed`);
+      assert.equal(await viewTop(), top, `${name}: typing a search does not scroll the list`);
+    } finally {
+      if (await app.exists({ objectName: 'tasks-filters-reset' })) {
+        await app.click({ objectName: 'tasks-filters-reset' });
+        await app.waitFor({ objectName: 'tasks-filters-reset', gone: true });
+      }
+      if (await app.exists({ objectName: 'task-detail-close' })) {
+        await app.click({ objectName: 'task-detail-close' });
+        await app.waitFor({ objectName: 'task-detail-card', gone: true });
+      }
+      await closeFilters();
+    }
+    await app.assertNoJsErrors();
+  }
+});
+
+test('1200×800 with a pane split top and bottom: the card is shorter than its pane and stays inside it', async () => {
+  const app = await restartWithOnly(LIST_NOTE, ['--size', '1200x800']);
+  await openTasks(app, { note: LIST_NOTE, body: LIST_BODY }, () =>
+    app.find({ objectName: `task-row-text-${taskId(COUNT - 1)}`, visibleOnly: false }),
+  );
+  await app.control.call('command', { id: 'toggle-split' });
+  await app.waitFor({ objectName: 'split-orientation-btn' });
+  try {
+    const win = await sizeOf(app);
+    const [initialSplit] = await app.find({ objectName: 'split-view-pane', visibleOnly: false });
+    assert.ok(initialSplit, 'split view opened alongside Tasks');
+    if (initialSplit.geometry.y <= win.height * 0.3) {
+      await app.click({ objectName: 'split-orientation-btn' });
+    }
+    const splitPane = await until(async () => {
+      const [sp] = await app.find({ objectName: 'split-view-pane', visibleOnly: false });
+      return sp && sp.geometry.y > win.height * 0.3 ? sp : null;
+    }, 'split pane sits below Tasks pane');
+    const [row] = await app.find({ objectName: `task-row-text-${taskId(0)}`, visibleOnly: false });
+    assert.ok(row, 'first task row exists');
+    await app.click({ handle: row.handle });
+    await app.waitFor({ objectName: 'task-detail-card' });
+    await app.idle();
+    const [tabstripBtn] = await app.find({ objectName: 'tabstrip-split-dir-btn' });
+    assert.ok(tabstripBtn, 'tabstrip split orientation button exists');
+    const [card] = await app.find({ objectName: 'task-detail-card' });
+    assert.ok(card, 'task detail card opened');
+    const topPaneTop = tabstripBtn.geometry.y + tabstripBtn.geometry.height;
+    const topPaneHeight = splitPane.geometry.y - topPaneTop;
+    assert.equal(
+      card.onScreen,
+      true,
+      `card is on screen in top split pane ${JSON.stringify(card.geometry)}`,
+    );
+    assert.ok(
+      card.geometry.height < topPaneHeight,
+      `card height ${card.geometry.height} is shorter than top pane height ${topPaneHeight}`,
+    );
+    assert.ok(
+      card.geometry.y >= topPaneTop - 2 && card.geometry.y + card.geometry.height <= splitPane.geometry.y + 2,
+      `card ${JSON.stringify(card.geometry)} stays inside top pane [${topPaneTop}, ${splitPane.geometry.y}]`,
+    );
+    const [after] = await app.find({ objectName: `task-row-text-${taskId(0)}`, visibleOnly: false });
+    assert.equal(after?.onScreen, true, 'picked row is on screen inside the top pane');
+    const middle = after.geometry.y + after.geometry.height / 2;
+    assert.ok(
+      middle <= card.geometry.y + 1,
+      `picked row (middle ${middle}) is above the card (top ${card.geometry.y})`,
+    );
+  } finally {
+    if (await app.exists({ objectName: 'task-detail-close' })) {
+      await app.click({ objectName: 'task-detail-close' });
+      await app.waitFor({ objectName: 'task-detail-card', gone: true });
+    }
+    if (await app.exists({ objectName: 'split-view-pane' })) {
+      await app.control.call('command', { id: 'toggle-split' });
+      await app.waitFor({ objectName: 'split-view-pane', gone: true });
+    }
+  }
+  await app.assertNoJsErrors();
+});
+
+test('1200×800: a ⛔ chip brings the row it leads to into view above the card, from far below and from far above', async () => {
+  const deepNote = 'Głęboka zależność';
+  // In the order of the list: the one with a date first, the others by their text (ż after z).
+  const deepBody = [
+    `# ${deepNote}`,
+    '',
+    '- [ ] Pierwsze zadanie z zależnością ⛔ dolne 📅 2020-01-01',
+    '- [ ] Aż na górze listy — łąka 🆔 gorne',
+    ...Array.from({ length: 54 }, (_, i) => `- [ ] Zadanie wypełniające ${String(i + 1).padStart(2, '0')}`),
+    '- [ ] Żadne nie stoi niżej — zażółć gęślą jaźń 🆔 dolne ⛔ gorne',
+    '',
+  ].join('\n');
+  const topId = `${deepNote}.md#L2`;
+  const upperId = `${deepNote}.md#L3`;
+  const bottomId = `${deepNote}.md#L58`;
+  const app = await restartWithOnly(deepNote, ['--size', '1200x800']);
+  await openTasks(app, { note: deepNote, body: deepBody }, async () => {
+    const top = await app.find({ objectName: `task-row-text-${topId}`, visibleOnly: false });
+    const bottom = await app.find({ objectName: `task-row-text-${bottomId}`, visibleOnly: false });
+    return top.length > 0 && bottom.length > 0 ? bottom : [];
+  });
+  const [topRow] = await app.find({ objectName: `task-row-text-${topId}`, visibleOnly: false });
+  await app.click({ handle: topRow.handle });
+  await app.waitFor({ objectName: 'task-detail-card' });
+  await app.idle();
+  const [initialCard] = await app.find({ objectName: 'task-detail-card' });
+  const [targetBefore] = await app.find({ objectName: `task-row-text-${bottomId}`, visibleOnly: false });
+  assert.ok(
+    targetBefore.geometry.y >= initialCard.geometry.y + initialCard.geometry.height,
+    `target row ${JSON.stringify(targetBefore.geometry)} starts wholly below the card ${JSON.stringify(initialCard.geometry)}`,
+  );
+  const [chip] = await app.find({
+    objectName: `task-dep-open-${topId}-dolne`,
+    within: initialCard.handle,
+    visibleOnly: false,
+  });
+  assert.ok(chip, 'dependency chip is present inside the detail card');
+  await app.click({ handle: chip.handle });
+  await until(async () => {
+    const [detailText] = await app.find({ objectName: 'task-detail-text' });
+    return detailText?.text?.includes('Żadne nie stoi niżej') ? detailText : null;
+  }, 'detail card switched to the bottom blocking task');
+  await app.idle();
+  const [cardAfter] = await app.find({ objectName: 'task-detail-card' });
+  const [targetAfter] = await app.find({ objectName: `task-row-text-${bottomId}`, visibleOnly: false });
+  assert.equal(targetAfter?.onScreen, true, 'jumped-to row is on screen');
+  const middle = targetAfter.geometry.y + targetAfter.geometry.height / 2;
+  assert.ok(
+    middle <= cardAfter.geometry.y + 1,
+    `jumped-to row (middle ${middle}) scrolled above the card (top ${cardAfter.geometry.y})`,
+  );
+
+  // And back up: that task waits for one whose row is above the pane now.
+  const [pane] = await app.find({ type: 'main' });
+  const [upperBefore] = await app.find({ objectName: `task-row-text-${upperId}`, visibleOnly: false });
+  assert.ok(
+    upperBefore.geometry.y + upperBefore.geometry.height <= pane.geometry.y,
+    `the upper row ${JSON.stringify(upperBefore.geometry)} is wholly above the pane ${JSON.stringify(pane.geometry)}`,
+  );
+  const [chipUp] = await app.find({
+    objectName: `task-dep-open-${bottomId}-gorne`,
+    within: cardAfter.handle,
+    visibleOnly: false,
+  });
+  assert.ok(chipUp, 'the lower task has a dependency chip, too');
+  await app.click({ handle: chipUp.handle });
+  await until(async () => {
+    const [detailText] = await app.find({ objectName: 'task-detail-text' });
+    return detailText?.text?.includes('Aż na górze listy') ? detailText : null;
+  }, 'detail card switched to the upper blocking task');
+  await app.idle();
+  const [cardUp] = await app.find({ objectName: 'task-detail-card' });
+  const [upperAfter] = await app.find({ objectName: `task-row-text-${upperId}`, visibleOnly: false });
+  assert.equal(upperAfter?.onScreen, true, `the upper row ${JSON.stringify(upperAfter?.geometry)} is on screen`);
+  assert.ok(
+    upperAfter.geometry.y + upperAfter.geometry.height / 2 <= cardUp.geometry.y + 1,
+    `the upper row ${JSON.stringify(upperAfter.geometry)} is above the card ${JSON.stringify(cardUp.geometry)}`,
+  );
+  await app.click({ objectName: 'task-detail-close' });
+  await app.waitFor({ objectName: 'task-detail-card', gone: true });
   await app.assertNoJsErrors();
 });
