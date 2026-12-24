@@ -11,6 +11,7 @@ import {
   type AgentThread,
   type RpcTransport,
 } from '@/rpc';
+import { unsavedDrafts } from '@/shell/sessionDrafts';
 import { UnsavedSourceQuestion } from '@/shell/UnsavedSourceQuestion';
 import { leaveWindow, useAppStore } from '@/store/appStore';
 import { AgentsView } from './AgentsView';
@@ -278,7 +279,7 @@ describe('a message being written to an agent', () => {
     openView();
     type(FIRST);
     await act(() => state().deleteAgentThread(GARDEN.id));
-    expect(await leaveWindow()).toBe(true);
+    expect(unsavedDrafts()).toEqual([]);
   });
 
   it('is named by its thread before the window goes, and stays on "Keep editing"', async () => {
@@ -304,6 +305,7 @@ describe('a message being written to an agent', () => {
     openView();
     type(FIRST);
     type('');
+    expect(unsavedDrafts()).toEqual([]);
     expect(await leaveWindow()).toBe(true);
   });
 });
