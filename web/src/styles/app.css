@@ -677,6 +677,31 @@ input[type='radio'] {
   pointer-events: none;
 }
 
+/* In a dialog that fills the window (`ToastSlot`): the lower right corner of its work surface. What
+   is drawn or dragged there goes on under a message; only its buttons take the press. */
+.b-toast-slot {
+  position: absolute;
+  right: var(--brulion-space-3);
+  bottom: var(--brulion-space-3);
+  z-index: var(--brulion-z-sticky);
+  max-width: calc(100% - 2 * var(--brulion-space-3));
+  pointer-events: none;
+}
+
+.b-toast-slot > .b-toast-stack {
+  position: static;
+  max-width: none;
+}
+
+.b-toast-slot .b-toast {
+  pointer-events: none;
+  cursor: default;
+}
+
+.b-toast-slot .b-toast > .b-btn {
+  pointer-events: auto;
+}
+
 .b-toast > span {
   min-width: 0;
   overflow-wrap: anywhere;

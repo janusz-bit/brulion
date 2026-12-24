@@ -1483,6 +1483,9 @@ Each file starts the app with a new profile and notebook and stops it at its end
   comment being written, and a drawing of a notebook that was left ("Work that is in no file yet"):
   one question names them and lies over the board, "Edytuj dalej" leaves everything as it was, also
   for a second quit, and "Odrzuć" ends the app.
+- `messages-over-the-board.test.mjs` — the message after a drawing was saved, in windows of four sizes
+  (CI's Windows and Mac among them): nothing of the board that can be pressed lies under it, and the
+  board closes while it is there; the scanner, opened under a message, has its buttons free too.
 - `damaged-store-files.test.mjs` — "Damaged files in `.brulion`" in the window: a cut-off file of
   habits is told in place of the figures and the list, N opens no form, "Spróbuj ponownie" says that
   the file still cannot be read, keeps the focus and leaves the file as it is, and shows the habits

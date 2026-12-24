@@ -141,7 +141,8 @@ test('a comment goes with its note when several notes are deleted at once', asyn
 test('drafts of a notebook that was left are there when it is back, and asked about from the other', async () => {
   const app = await session.restart();
   const first = await app.vault();
-  const second = path.join(path.dirname(first), 'Drugi');
+  // (The app tells every path with slashes, on Windows too.)
+  const second = path.posix.join(path.posix.dirname(first), 'Drugi');
   const isOpen = async (vault) => {
     await until(async () => (await app.vault()) === vault, `the notebook ${vault} is open`);
     await app.idle();

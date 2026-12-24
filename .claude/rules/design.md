@@ -78,8 +78,9 @@ rule ends with the test that enforces it (`path :: test title`) or says that not
   stripe on a row, a card or a block.
   Not enforced yet.
 - A message that needs no answer is a toast: the store's `pushToast`, drawn by `ToastStack` with a
-  tone's icon and at most one action.
-  Enforced by: `web/src/styles/designRules.test.tsx :: marks a toast's tone with an icon, never with a coloured edge`
+  tone's icon and at most one action; a dialog that fills the window takes it in by a `ToastSlot`.
+  Enforced by: `web/src/styles/designRules.test.tsx :: marks a toast's tone with an icon, never with a coloured edge`;
+  `web/src/shell/toastSlot.test.tsx :: stands on the surface of the dialog opened last, and in the corner of the window without one`
 - Nothing to show is `EmptyState` (one line, one action), a key hint is `Kbd`, waiting is `Spinner`
   or a `Button` with `loading`. Icons are `lucide-react` or, for the app's own set, `BrulionIcon`,
   in `currentColor`; never an emoji.

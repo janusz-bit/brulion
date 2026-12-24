@@ -68,6 +68,7 @@ import {
   type DrawingBaselineSnapshot,
   type DrawingDraft,
 } from './sessionDrafts';
+import { ToastSlot } from './toastSlot';
 import { DiscardConfirm, useDiscardConfirm } from './useDiscardConfirm';
 import { useViewport } from './useViewport';
 import {
@@ -2279,6 +2280,7 @@ export function DrawingBoardModal() {
             />
 
             <InkStatusBadges stylus={stylus} />
+            <ToastSlot />
           </div>
         </div>
 

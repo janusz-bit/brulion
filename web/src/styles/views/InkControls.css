@@ -171,6 +171,9 @@
 .ink-width[aria-pressed='true']::before { background: var(--brulion-fg); }
 .ink-width:focus-visible { outline: 2px solid var(--brulion-focus-ring); outline-offset: 1px; }
 .ink-zoom { position: absolute; left: var(--brulion-space-3); bottom: var(--brulion-space-3); z-index: var(--brulion-z-sticky); }
+/* A message stands beside the zoom; on a phone, where it takes the whole width, above it. */
+.ink-stage > .b-toast-slot { max-width: calc(100% - 220px); }
+:root[data-mobile-shell='true'] .ink-stage > .b-toast-slot { bottom: 72px; max-width: calc(100% - 2 * var(--brulion-space-3)); }
 .ink-status { position: absolute; right: var(--brulion-space-3); bottom: var(--brulion-space-3); z-index: var(--brulion-z-sticky); display: inline-flex; align-items: center; gap: var(--brulion-space-2); }
 .ink-pressure { width: 36px; height: 4px; overflow: hidden; border-radius: var(--brulion-radius-full); background: var(--brulion-bg-sunken); }
 .ink-selbar { position: absolute; z-index: 21; transform: translate(-50%, calc(-100% - 14px)); white-space: nowrap; }

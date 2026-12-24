@@ -421,7 +421,7 @@ its readable shades on the look's surfaces); the job colours do not follow the a
 | `Badge` | `web/src/components/Badge.tsx` | `.b-badge` | kinds `neutral`, `danger`, `agent`, `accent`, `success`, `warning`, `info` |
 | `SegmentedControl` | `web/src/components/SegmentedControl.tsx` | `.b-segmented` | `role` `tablist` or `radiogroup`; selected, a disabled option, block |
 | `Modal` | `web/src/components/Modal.tsx` | `.b-modal-backdrop`, `.b-modal` | `role` `dialog` or `alertdialog`; the focus trap, Esc, Android's Back, the focus's return |
-| `ToastStack` | `web/src/components/ToastStack.tsx` | `.b-toast-stack`, `.b-toast` | tones neutral, success, warning, danger, each with its icon; one action; dismiss |
+| `ToastStack` | `web/src/components/ToastStack.tsx` | `.b-toast-stack`, `.b-toast` | tones neutral, success, warning, danger, each with its icon; one action; dismiss; on the work surface of a dialog that has a `ToastSlot` (`web/src/shell/toastSlot.tsx`) |
 | `EmptyState` | `web/src/components/EmptyState.tsx` | `.b-empty` | a message, one action |
 | `Kbd` | `web/src/components/Kbd.tsx` | `.b-kbd` | keyboard shortcut cap |
 | `Spinner` | `web/src/components/Spinner.tsx` | `.b-spinner` | 14 px by default; with a label it is a `status` |
@@ -975,7 +975,10 @@ where it applies selected, error (Crimson text + icon under the field), empty.
   with no visible on state.
 - **Toasts:** Layer 4 capsule with Float above the pill / status bar, one action at most. In the
   right corner; in the left one while "Replace in the whole notebook" is open (desktop and tablet),
-  whose toasts stay for half a minute and whose buttons are on the right.
+  whose toasts stay for half a minute and whose buttons are on the right. The drawing board and the
+  scanner fill the window and have their buttons in that corner: there the toasts stand in the lower
+  right corner of the canvas (`ToastSlot`), what is drawn goes on under them, and the keyboard, which
+  stays inside the dialog, reaches them.
 - **Empty states:** one line of what is missing, one action; no paragraphs, no illustration tiles.
 
 ### Motion
