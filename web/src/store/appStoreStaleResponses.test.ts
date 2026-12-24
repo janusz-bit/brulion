@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BrulionClient,
   createMockTransport,
+  type AgentsListResult,
   type RpcTransport,
   type SearchQueryResult,
+  type ShellEvent,
   type TaskFilter,
   type TasksListResult,
 } from '@/rpc';
@@ -22,21 +24,29 @@ interface Pending {
 
 const GATED = new Set(['search.query', 'tasks.list', 'tasks.toggle']);
 
-function gatedTransport() {
+function gatedTransport(gatedMethods: ReadonlySet<string> = GATED) {
   const base = createMockTransport();
   const pending: Pending[] = [];
   let gate = false;
+  const listeners = new Set<(event: ShellEvent) => void>();
   const transport: RpcTransport = {
     kind: base.kind,
     call: ((method: string, params: Record<string, unknown>) => {
-      if (!gate || !GATED.has(method)) {
+      if (!gate || !gatedMethods.has(method)) {
         return (base.call as (m: string, p: unknown) => Promise<unknown>)(method, params);
       }
       return new Promise<unknown>((resolve, reject) => {
         pending.push({ method, params, resolve, reject });
       });
     }) as RpcTransport['call'],
-    subscribe: base.subscribe,
+    subscribe(listener) {
+      listeners.add(listener);
+      const off = base.subscribe(listener);
+      return () => {
+        listeners.delete(listener);
+        off();
+      };
+    },
     dispose: base.dispose,
   };
   return {
@@ -44,6 +54,9 @@ function gatedTransport() {
     pending,
     enable: () => {
       gate = true;
+    },
+    emit(event: ShellEvent) {
+      for (const listener of listeners) listener(event);
     },
     take(method: string, match: (params: Record<string, unknown>) => boolean): Pending {
       const index = pending.findIndex((p) => p.method === method && match(p.params));
@@ -109,6 +122,8 @@ const byFilter = (filter: TaskFilter) => (params: Record<string, unknown>) =>
 async function flush() {
   for (let i = 0; i < 10; i += 1) await Promise.resolve();
 }
+
+const realRefreshCoreData = useAppStore.getState().refreshCoreData;
 
 async function setup() {
   const gated = gatedTransport();
@@ -359,6 +374,94 @@ describe('stale search.query and tasks.list answers', () => {
       await toggle;
 
       assertTasksDescribe('done');
+    });
+  });
+
+  describe('agents.list', () => {
+    const agentsAnswer = (...texts: string[]): AgentsListResult => ({
+      threads: [
+        {
+          id: 'watek-1',
+          title: 'Przelicznik',
+          project: 'pantry',
+          model: 'Bench Agent',
+          mode: 'build',
+          state: 'idle',
+          updatedAgo: '10:00',
+          updatedAtMs: 1_765_000_000_000,
+          unread: false,
+          changedFilesCount: 0,
+          messages: texts.map((text, index) => ({
+            id: `m-${index}`,
+            role: index % 2 === 0 ? ('user' as const) : ('assistant' as const),
+            text,
+            timestamp: '10:00',
+          })),
+        },
+      ],
+      devices: [],
+      waitingCount: 0,
+      runningCount: 0,
+    });
+    const shownTexts = () =>
+      useAppStore.getState().agentThreads[0]?.messages.map((msg) => msg.text);
+    const statusEvent: ShellEvent = {
+      type: 'agent.status',
+      threadId: 'watek-1',
+      state: 'idle',
+      waitingCount: 0,
+      runningCount: 0,
+    };
+
+    async function setupAgents() {
+      useAppStore.setState({ refreshCoreData: realRefreshCoreData });
+      const gated = gatedTransport(new Set(['agents.list']));
+      await useAppStore.getState().bootstrap(new BrulionClient(gated.transport));
+      gated.enable();
+      return gated;
+    }
+
+    it('keeps an answer recorded while the whole notebook was being read again', async () => {
+      const gated = await setupAgents();
+      const refresh = useAppStore.getState().refreshCoreData();
+      await flush();
+      const early = gated.take('agents.list', () => true);
+      gated.emit(statusEvent);
+      gated.take('agents.list', () => true).resolve(agentsAnswer('Zażółć?', 'Gęślą jaźń.'));
+      await flush();
+      expect(shownTexts()).toEqual(['Zażółć?', 'Gęślą jaźń.']);
+
+      early.resolve(agentsAnswer('Zażółć?'));
+      await refresh;
+
+      expect(shownTexts()).toEqual(['Zażółć?', 'Gęślą jaźń.']);
+    });
+
+    it('keeps the later of two lists when the earlier one answers last', async () => {
+      const gated = await setupAgents();
+      gated.emit(statusEvent);
+      const early = gated.take('agents.list', () => true);
+      gated.emit(statusEvent);
+      gated.take('agents.list', () => true).resolve(agentsAnswer('Zażółć?', 'Gęślą jaźń.'));
+      await flush();
+      early.resolve(agentsAnswer('Zażółć?'));
+      await flush();
+
+      expect(shownTexts()).toEqual(['Zażółć?', 'Gęślą jaźń.']);
+    });
+
+    it('shows an earlier list while a later one is on its way, and after that one failed', async () => {
+      const gated = await setupAgents();
+      gated.emit(statusEvent);
+      const early = gated.take('agents.list', () => true);
+      gated.emit(statusEvent);
+      const later = gated.take('agents.list', () => true);
+      later.reject(new Error('zajęte'));
+      await flush();
+      early.resolve(agentsAnswer('Zażółć?'));
+      await flush();
+
+      expect(shownTexts()).toEqual(['Zażółć?']);
     });
   });
 });

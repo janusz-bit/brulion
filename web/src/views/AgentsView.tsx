@@ -66,7 +66,6 @@ import {
   type AcpApprovalRequestDto,
   type AcpDevicesManageDto,
   type AcpEventDto,
-  type AcpSessionInfoDto,
   type AgentDrawingPreview,
   type AgentLimitsStatusDto,
   type AgentPlanStep,
@@ -88,6 +87,7 @@ import { hasBlockingOverlay, useOverlay } from '@/shell/overlayStack';
 import { useSaveMadeFrom } from '@/shell/PropertiesModal';
 import { useFileMentions } from '@/views/m10a/code/useFileMentions';
 import { useAppStore } from '@/store/appStore';
+import { createAnswerOrder } from '@/utils/latestWins';
 import {
   AgentsAcpOptionsBar,
   AgentsApprovalCard,
@@ -129,6 +129,12 @@ import { AcpSharePanel } from './AcpSharePanel';
 import { RemoteNewThreadComposer, RemoteThreadCanvas } from './RemoteThreadCanvas';
 import { OwnMessagePictures } from './RemoteThreadPictures';
 import { splitChatPictures } from './remotePictures';
+import {
+  blankThreadAcpSession,
+  threadAcpSessionOf,
+  withAcpEvent,
+  type ThreadAcpSession,
+} from './threadAcpSession';
 import {
   ChatChanges,
   ChatDrawingPreview,
@@ -671,26 +677,16 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const [acpToolOpenOverrides, setAcpToolOpenOverrides] = useState<Record<string, boolean>>({});
   const [acpToolsDoneExpanded, setAcpToolsDoneExpanded] = useState(false);
   const [busyAcpOptionId, setBusyAcpOptionId] = useState<string | null>(null);
-  const [threadAcpSession, setThreadAcpSession] = useState<{
-    threadId: string;
-    sessionId: string;
-    agentId?: string;
-    agentName: string;
-    status: string;
-    notesAccess?: boolean;
-    workingDir?: string;
-    worktreePath?: string;
-    branch?: string;
-    acpSessionId?: string;
-    streamingText: string;
-    streamingThoughts: string;
-    pendingApprovals: AcpApprovalRequestDto[];
-    sessionInfo: AcpSessionInfoDto | null;
-    queuedPrompts: string[];
-    queueHeld: boolean;
-    activity: AcpActivityDto | null;
-    error: string | null;
-  } | null>(null);
+  const [threadAcpSession, renderThreadAcpSession] = useState<ThreadAcpSession | null>(null);
+  /** The same, known at once: events come faster than renders. */
+  const threadAcpSessionRef = useRef<ThreadAcpSession | null>(null);
+  const setThreadAcpSession = useCallback(
+    (update: (prev: ThreadAcpSession | null) => ThreadAcpSession | null) => {
+      threadAcpSessionRef.current = update(threadAcpSessionRef.current);
+      renderThreadAcpSession(threadAcpSessionRef.current);
+    },
+    [],
+  );
 
   // Wave 12B: Usage & Subscription Limits state
   const [usageDays, setUsageDays] = useState<number>(30);
@@ -1292,12 +1288,26 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       ? (activeAiStream.acpSessionId ?? null)
       : null;
 
+  // What the open thread's agent says comes on two roads: as events, and as the answers of
+  // `acp_thread_session`. The events are listened to once, for every thread, so that none falls
+  // between two listeners, and no reading begins before the listener is there: together they miss
+  // nothing. See `threadAcpSessionOf` for an answer that events have overtaken.
+  const openAcpThreadRef = useRef(activeThreadIdForAcp);
+  openAcpThreadRef.current = activeThreadIdForAcp;
+  const acpListeningRef = useRef<Promise<void>>(Promise.resolve());
+  const acpReadingsRef = useRef(new Set<AcpEventDto[]>());
+  const acpReadingOrderRef = useRef(createAnswerOrder());
+
   const refreshLinkedThreadAcpSession = useCallback(
     async (
       threadId: string,
       opts?: { project?: string; mode?: string; model?: string; sync?: boolean },
     ) => {
       if (!nativeTauri || !threadId) return;
+      await acpListeningRef.current;
+      const ticket = acpReadingOrderRef.current.begin();
+      const heard: AcpEventDto[] = [];
+      acpReadingsRef.current.add(heard);
       let res: Awaited<ReturnType<typeof acpThreadSession>>;
       try {
         res = await acpThreadSession({
@@ -1310,212 +1320,59 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       } catch {
         // Keep the last linked session read; the next read tries again.
         return;
+      } finally {
+        acpReadingsRef.current.delete(heard);
       }
-      if (res.linked && res.sessionId) {
-        const sid = res.sessionId;
-        const nextStatus = res.status || 'ready';
-        setThreadAcpSession({
-          threadId,
-          sessionId: sid,
-          agentId: res.agentId,
-          agentName: res.agentName || opts?.model || res.agentId || 'ACP',
-          status: nextStatus,
-          notesAccess: res.notesAccess,
-          workingDir: res.workingDir,
-          worktreePath: res.worktreePath,
-          branch: res.branch,
-          acpSessionId: res.acpSessionId,
-          streamingText: res.streamingText || '',
-          streamingThoughts: res.streamingThoughts || '',
-          pendingApprovals: res.pendingApprovals,
-          sessionInfo: res.sessionInfo ?? null,
-          queuedPrompts: res.queuedPrompts ?? [],
-          queueHeld: Boolean(res.queueHeld),
-          activity: res.activity ?? null,
-          error: res.error ?? null,
-        });
-        return nextStatus;
-      } else {
-        setThreadAcpSession((prev) => (prev?.threadId === threadId ? null : prev));
-        return null;
+      const session = threadAcpSessionOf(threadId, res, heard, opts?.model);
+      if (openAcpThreadRef.current === threadId && ticket.take()) {
+        setThreadAcpSession((prev) => session ?? (prev?.threadId === threadId ? null : prev));
       }
+      return session?.status ?? null;
     },
-    [nativeTauri],
+    [nativeTauri, setThreadAcpSession],
   );
 
-  useEffect(() => {
-    if (!nativeTauri || !activeThreadIdForAcp) {
-      setThreadAcpSession(null);
-      return;
+  const hearAcpEvent = (ev: AcpEventDto) => {
+    for (const heard of acpReadingsRef.current) heard.push(ev);
+    const threadId = openAcpThreadRef.current;
+    if (!threadId) return;
+    const stream = useAppStore.getState().activeAiStream;
+    const streamSessionId = stream?.threadId === threadId ? stream.acpSessionId : undefined;
+    const shown = threadAcpSessionRef.current;
+    const shownSessionId = shown?.threadId === threadId ? shown.sessionId : undefined;
+    if (ev.sessionId !== (streamSessionId ?? shownSessionId)) return;
+    setThreadAcpSession((prev) =>
+      withAcpEvent(
+        prev && shownSessionId === ev.sessionId
+          ? prev
+          : blankThreadAcpSession(threadId, ev.sessionId, activeThreadModelForAcp || undefined),
+        ev,
+      ),
+    );
+    if (ev.kind === 'done' && !compact && !userToggledDiffRef.current) {
+      autoOpenDiffAfterTurnRef.current = true;
     }
-    let cancelled = false;
-    void acpThreadSession({
-      threadId: activeThreadIdForAcp,
-      ...(activeThreadProjectForAcp ? { project: activeThreadProjectForAcp } : {}),
-      ...(activeThreadModeForAcp ? { mode: activeThreadModeForAcp } : {}),
-      ...(activeThreadModelForAcp ? { model: activeThreadModelForAcp } : {}),
-    }).then((res) => {
-      if (cancelled) return;
-      if (res.linked && res.sessionId) {
-        setThreadAcpSession({
-          threadId: activeThreadIdForAcp,
-          sessionId: res.sessionId,
-          agentId: res.agentId,
-          agentName: res.agentName || activeThreadModelForAcp || res.agentId || 'ACP',
-          status: res.status || 'ready',
-          notesAccess: res.notesAccess,
-          workingDir: res.workingDir,
-          worktreePath: res.worktreePath,
-          branch: res.branch,
-          acpSessionId: res.acpSessionId,
-          streamingText: res.streamingText || '',
-          streamingThoughts: res.streamingThoughts || '',
-          pendingApprovals: res.pendingApprovals,
-          sessionInfo: res.sessionInfo ?? null,
-          queuedPrompts: res.queuedPrompts ?? [],
-          queueHeld: Boolean(res.queueHeld),
-          activity: res.activity ?? null,
-          error: res.error ?? null,
-        });
-      } else {
-        setThreadAcpSession((prev) => (prev?.threadId === activeThreadIdForAcp ? null : prev));
-      }
-    }).catch(() => {
-      // Keep the last linked session read; the next read tries again.
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    nativeTauri,
-    activeThreadIdForAcp,
-    activeThreadProjectForAcp,
-    activeThreadModeForAcp,
-    activeThreadModelForAcp,
-    activeStreamAcpSessionId,
-  ]);
-
-  const linkedThreadAcpSession =
-    activeThread && threadAcpSession?.threadId === activeThread.id ? threadAcpSession : null;
-  const linkedThreadAcpSessionId =
-    activeStreamAcpSessionId ?? linkedThreadAcpSession?.sessionId ?? null;
+    if (
+      (ev.kind === 'done' && streamSessionId !== ev.sessionId) ||
+      (ev.kind === 'status' && ev.status === 'ready')
+    ) {
+      void refreshLinkedThreadAcpSession(threadId, {
+        project: activeThreadProjectForAcp,
+        mode: activeThreadModeForAcp,
+        model: activeThreadModelForAcp,
+        sync: ev.kind === 'done',
+      });
+    }
+  };
+  const hearAcpEventRef = useRef(hearAcpEvent);
+  hearAcpEventRef.current = hearAcpEvent;
 
   useEffect(() => {
-    if (!nativeTauri || !activeThreadIdForAcp || !linkedThreadAcpSessionId) return;
+    if (!nativeTauri) return;
     let active = true;
     let unsub: (() => void) | null = null;
-    void subscribeAcpEvents((ev: AcpEventDto) => {
-      if (!active || ev.sessionId !== linkedThreadAcpSessionId) return;
-      setThreadAcpSession((prev) => {
-        const base =
-          prev && prev.threadId === activeThreadIdForAcp && prev.sessionId === linkedThreadAcpSessionId
-            ? prev
-            : {
-                threadId: activeThreadIdForAcp,
-                sessionId: linkedThreadAcpSessionId,
-                agentId: undefined,
-                agentName: activeThreadModelForAcp || 'ACP',
-                status: 'ready',
-                notesAccess: undefined,
-                workingDir: undefined,
-                worktreePath: undefined,
-                branch: undefined,
-                acpSessionId: undefined,
-                streamingText: '',
-                streamingThoughts: '',
-                pendingApprovals: [],
-                sessionInfo: null,
-                queuedPrompts: [],
-                queueHeld: false,
-                activity: null,
-                error: null,
-              };
-        const mergedSessionInfo = ev.sessionInfo ?? base.sessionInfo;
-        if (ev.kind === 'sessionInfo' && ev.sessionInfo) {
-          return {
-            ...base,
-            sessionInfo: ev.sessionInfo,
-          };
-        }
-        if (ev.kind === 'delta') {
-          return {
-            ...base,
-            status: 'working',
-            sessionInfo: mergedSessionInfo,
-            streamingText: typeof ev.text === 'string' ? ev.text : base.streamingText + (ev.delta ?? ''),
-            streamingThoughts:
-              typeof ev.thoughts === 'string' ? ev.thoughts : base.streamingThoughts,
-          };
-        }
-        if (ev.kind === 'activity' && ev.activity) {
-          return {
-            ...base,
-            status: base.pendingApprovals.length > 0 ? 'waiting_approval' : 'working',
-            sessionInfo: mergedSessionInfo,
-            activity: ev.activity,
-          };
-        }
-        if (ev.kind === 'toolApproval' && ev.approval) {
-          const approval = ev.approval;
-          return {
-            ...base,
-            status: 'waiting_approval',
-            sessionInfo: mergedSessionInfo,
-            pendingApprovals: base.pendingApprovals.some((p) => p.requestId === approval.requestId)
-              ? base.pendingApprovals
-              : [...base.pendingApprovals, approval],
-          };
-        }
-        if (ev.kind === 'done') {
-          return {
-            ...base,
-            status: 'ready',
-            sessionInfo: mergedSessionInfo,
-            streamingText: '',
-            streamingThoughts: '',
-            pendingApprovals: [],
-            activity: null,
-            error: null,
-          };
-        }
-        if (ev.kind === 'error') {
-          return {
-            ...base,
-            status: 'error',
-            sessionInfo: mergedSessionInfo,
-            pendingApprovals: [],
-            error: ev.error ?? base.error,
-          };
-        }
-        if (ev.kind === 'status' && ev.status) {
-          if (ev.status === 'stopped') {
-            return null;
-          }
-          return {
-            ...base,
-            status: ev.status,
-            sessionInfo: mergedSessionInfo,
-            ...(ev.status === 'ready'
-              ? { streamingText: '', streamingThoughts: '', pendingApprovals: [] }
-              : {}),
-          };
-        }
-        return ev.sessionInfo ? { ...base, sessionInfo: ev.sessionInfo } : base;
-      });
-      if (ev.kind === 'done' && !compact && !userToggledDiffRef.current) {
-        autoOpenDiffAfterTurnRef.current = true;
-      }
-      if (
-        (ev.kind === 'done' && activeStreamAcpSessionId !== linkedThreadAcpSessionId) ||
-        (ev.kind === 'status' && ev.status === 'ready')
-      ) {
-        void refreshLinkedThreadAcpSession(activeThreadIdForAcp, {
-          project: activeThreadProjectForAcp,
-          mode: activeThreadModeForAcp,
-          model: activeThreadModelForAcp,
-          sync: ev.kind === 'done',
-        });
-      }
+    acpListeningRef.current = subscribeAcpEvents((ev) => {
+      if (active) hearAcpEventRef.current(ev);
     }).then((fn) => {
       if (active) {
         unsub = fn;
@@ -1527,17 +1384,33 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       active = false;
       unsub?.();
     };
+  }, [nativeTauri]);
+
+  useEffect(() => {
+    if (!nativeTauri || !activeThreadIdForAcp) {
+      setThreadAcpSession(() => null);
+      return;
+    }
+    void refreshLinkedThreadAcpSession(activeThreadIdForAcp, {
+      project: activeThreadProjectForAcp,
+      mode: activeThreadModeForAcp,
+      model: activeThreadModelForAcp,
+    });
   }, [
-    compact,
     nativeTauri,
     activeThreadIdForAcp,
     activeThreadProjectForAcp,
     activeThreadModeForAcp,
     activeThreadModelForAcp,
-    linkedThreadAcpSessionId,
     activeStreamAcpSessionId,
     refreshLinkedThreadAcpSession,
+    setThreadAcpSession,
   ]);
+
+  const linkedThreadAcpSession =
+    activeThread && threadAcpSession?.threadId === activeThread.id ? threadAcpSession : null;
+  const linkedThreadAcpSessionId =
+    activeStreamAcpSessionId ?? linkedThreadAcpSession?.sessionId ?? null;
 
   const isLinkedAcpBusy = Boolean(
     linkedThreadAcpSession &&

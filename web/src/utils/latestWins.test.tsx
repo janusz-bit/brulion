@@ -1,7 +1,13 @@
 import { act, render, screen } from '@testing-library/react';
 import { StrictMode, useEffect, useState } from 'react';
 import { describe, expect, it } from 'vitest';
-import { createLatestWins, type LatestTicket, type LatestWins, useLatestWins } from './latestWins';
+import {
+  createAnswerOrder,
+  createLatestWins,
+  type LatestTicket,
+  type LatestWins,
+  useLatestWins,
+} from './latestWins';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -255,5 +261,23 @@ describe('useLatestWins', () => {
       await Promise.resolve();
     });
     expect(writes).toEqual(['odpowiedź-b-żółw']);
+  });
+});
+
+describe('createAnswerOrder', () => {
+  it('shows answers in the order their readings began, never an older one after a newer one', () => {
+    const order = createAnswerOrder();
+    const [first, second, third] = [order.begin(), order.begin(), order.begin()];
+    expect(first.take()).toBe(true);
+    expect(third.take()).toBe(true);
+    expect(second.take()).toBe(false);
+    expect(order.begin().take()).toBe(true);
+  });
+
+  it('does not lose an answer because a newer reading is on its way or has failed', () => {
+    const order = createAnswerOrder();
+    const first = order.begin();
+    order.begin();
+    expect(first.take()).toBe(true);
   });
 });
