@@ -2690,6 +2690,64 @@ mod tests {
     }
 
     #[test]
+    fn a_row_with_a_marker_that_is_moved_leaves_nothing_of_it_behind() {
+        let place = |indent: u32, is_task: bool, text: &str, old: Option<(&str, &str)>| {
+            EditorCommand::AppendBlock {
+                text: text.to_string(),
+                indent: Some(indent),
+                is_task: Some(is_task),
+                paste: None,
+                instead_of: old.map(|(id, reads)| ReplacedBlock {
+                    block_id: id.to_string(),
+                    reads: reads.to_string(),
+                }),
+            }
+        };
+        let today = Date::new(2026, 12, 9).expect("valid date");
+        let mut wrong = Vec::new();
+        for (source, mode) in NOTES {
+            for (first, then) in TYPED
+                .into_iter()
+                .flat_map(|first| TYPED.map(|then| (first, then)))
+            {
+                for (from, to) in [
+                    ((0, false), (1, false)),
+                    ((1, false), (0, false)),
+                    ((0, false), (0, true)),
+                    ((0, true), (0, false)),
+                ] {
+                    let mut once = PageEditorSession::from_source(source);
+                    let expected = run(&mut once, mode, &[place(to.0, to.1, then, None)]);
+
+                    let mut kept = PageEditorSession::from_source(source);
+                    let saved = run(&mut kept, mode, &[place(from.0, from.1, first, None)]);
+                    let old = saved.focus.expect("the new block").block_id;
+                    let blocks = kept.to_editor_blocks(None, today, UiLanguage::Pl);
+                    let reads = &blocks.iter().find(|b| b.id == old).expect("the block").text;
+                    let moved = place(to.0, to.1, then, Some((&old, reads)));
+                    let outcome = run(&mut kept, mode, &[moved]);
+                    if outcome.source.trim_end() != expected.source.trim_end() {
+                        wrong.push(format!(
+                            "{first:?} {from:?}, then {then:?} {to:?} in {source:?}:\n  {:?}\n  {:?}",
+                            outcome.source, expected.source
+                        ));
+                    }
+                    let undone = run(&mut kept, mode, &[EditorCommand::Undo]);
+                    assert_eq!(undone.source, saved.source);
+                    let redone = run(&mut kept, mode, &[EditorCommand::Redo]);
+                    assert_eq!(redone.source, outcome.source);
+                }
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "{} wrong\n{}",
+            wrong.len(),
+            wrong[..wrong.len().min(40)].join("\n")
+        );
+    }
+
+    #[test]
     fn a_row_made_anew_takes_away_nothing_but_what_it_was() {
         let mut session = PageEditorSession::from_source("- akapit\n- żółw\n\t- źdźbło\n");
         let old = id_of(&session, "żółw");

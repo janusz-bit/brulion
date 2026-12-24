@@ -843,3 +843,35 @@ fn a_passage_that_comes_by_sync_is_no_use() {
     assert_eq!(app.locked_events(), 1);
     assert_eq!(app.page().unlocked, Some(false));
 }
+
+/// As a plain note's: `a_command_that_cannot_be_written_leaves_the_blocks_and_the_undo_as_they_were`
+/// (editor_outliner.rs).
+#[test]
+fn a_change_of_an_encrypted_note_that_cannot_be_written_leaves_its_blocks_and_undo_as_they_were() {
+    let mut app = App::with_open_note();
+    let command = |command: Value| json!({ "pageId": NOTE, "command": command });
+    let row = |indent: u32, old: Option<&str>| {
+        let instead_of = old.map(|id| json!({ "blockId": id, "reads": "żółw" }));
+        command(json!({
+            "type": "appendBlock", "text": "żółw", "indent": indent, "insteadOf": instead_of,
+        }))
+    };
+    let saved: EditorStateResult = app.rpc("editor.command", row(0, None));
+    let old = saved.focus.clone().expect("the new block").block_id;
+
+    app.fs.set_syncs(true);
+    app.fs.set_fail_syncs(true);
+    let refused = app.shell.handle_rpc("editor.command", row(1, Some(&old)));
+    assert_eq!(refused.unwrap_err().code, "io_error");
+    app.fs.set_fail_syncs(false);
+
+    let read: EditorStateResult = app.rpc("editor.open", json!({ "pageId": NOTE }));
+    let ids = |state: &EditorStateResult| -> Vec<String> {
+        state.blocks.iter().map(|block| block.id.clone()).collect()
+    };
+    assert_eq!(ids(&read), ids(&saved));
+    let moved: EditorStateResult = app.rpc("editor.command", row(1, Some(&old)));
+    assert_eq!(moved.source, format!("- {SECRET}\n\t- żółw\n"));
+    let undone: EditorStateResult = app.rpc("editor.command", command(json!({ "type": "undo" })));
+    assert_eq!(undone.source, saved.source);
+}
