@@ -36,6 +36,7 @@ const deps = (currentPage: { id: string; title: string } | null = null) => ({
   currentPage,
   formatBody: async () => SHARED,
   fallbackTitle: 'Bez tytułu',
+  lockedMessage: (page: string) => `Zablokowana: ${page}`,
   today: '2026-12-07',
 });
 

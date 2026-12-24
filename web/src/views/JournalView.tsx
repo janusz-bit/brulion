@@ -9,7 +9,7 @@ import { collectLightboxGallery, ImageLightbox, type LightboxImageItem } from '@
 import { markdownToPreviewText } from '@/shell/plainText';
 import { mayTakeFocus } from '@/shell/focusGuard';
 import { leaveSources, useUnsavedSources } from '@/shell/sourceSaves';
-import { useSayNotSaved } from '@/shell/typedField';
+import type { DictationInsertDetail } from '@/shell/LiveDictationBar';
 import { useAppStore } from '@/store/appStore';
 import { JournalDaySource } from './JournalDaySource';
 import { useJournalRichBlocks } from './journalRichBlocks';
@@ -154,9 +154,6 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
   const attachments = useAppStore((s) => s.attachments);
   const attachmentsHydrated = useAppStore((s) => s.attachmentsHydrated);
   const pushToast = useAppStore((s) => s.pushToast);
-  const sayNotSaved = useSayNotSaved();
-  const sayNotSavedRef = useRef(sayNotSaved);
-  sayNotSavedRef.current = sayNotSaved;
   // The shared fullscreen viewer, with every picture the stream shows as its gallery.
   const [lightbox, setLightbox] = useState<{ images: LightboxImageItem[]; index: number } | null>(
     null,
@@ -327,9 +324,7 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
 
   useEffect(() => {
     const onDictationInsert = (ev: Event) => {
-      const detail = (
-        ev as CustomEvent<{ text?: string; target?: string; handled?: boolean }>
-      ).detail;
+      const detail = (ev as CustomEvent<Partial<DictationInsertDetail>>).detail;
       const text = detail?.text?.trim();
       if (!text || detail?.target !== 'editor' || detail.handled || ev.defaultPrevented) {
         return;
@@ -338,14 +333,23 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
       if (!today) return;
       detail.handled = true;
       ev.preventDefault();
-      void captureToToday(text).catch((err) => {
-        // (Today's page can be encrypted and locked: the text is told, and can be copied.)
-        sayNotSavedRef.current(err, { field: t('dictationBarAria'), text, pageId: undefined });
+      // (Today's page can be encrypted and locked: the bar keeps what was dictated then.)
+      detail.saved = captureToToday(text).catch((err: unknown) => {
+        const { code, message } = normalizeRpcError(err);
+        const isLocked = code === 'note_locked';
+        pushToast({
+          id: isLocked ? 'dictation-page-locked' : `journal-dictation-err-${Date.now()}`,
+          message: isLocked ? t('dictationPageLocked') : message,
+          tone: isLocked ? 'warning' : 'danger',
+        });
+        throw err;
       });
+      // (The bar answers for a failure; an event nobody waits for has none to answer.)
+      detail.saved.catch(() => {});
     };
     window.addEventListener('brulion:dictation-insert', onDictationInsert);
     return () => window.removeEventListener('brulion:dictation-insert', onDictationInsert);
-  }, [days, captureToToday, t]);
+  }, [days, captureToToday, pushToast, t]);
 
   useEffect(() => {
     const onKey = (ev: globalThis.KeyboardEvent) => {

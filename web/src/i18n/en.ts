@@ -4960,6 +4960,7 @@ export const en: TranslationDict = {
   androidShareUndoFailed: 'Could not undo the share',
   androidShareSaveFailed: 'Could not save: {error}',
   androidShareTooLarge: '{name} is too large and was skipped',
+  androidSharePageLocked: 'The page “{page}” is encrypted and locked. Unlock it, then try again.',
   androidShareUnsupported: "Brulion can't save this kind of content",
   androidShareInboxTitle: 'Added from widgets and automations',
   androidShareInboxDone: 'Saved from outside the app: {count}',

@@ -1,5 +1,11 @@
 import type { DrawingElementDto } from '@/rpc';
 import type { InkBackdrop, InkPaper } from '@/views/m10a/ink/InkControls';
+import {
+  dropCaptureDrafts,
+  forgetCaptureDrafts,
+  hideCaptureDrafts,
+  showCaptureDrafts,
+} from './captureDraft';
 
 export interface CommentTargetDraft {
   editorBlockId: string | null;
@@ -671,6 +677,7 @@ function isOf(note: DraftNote | undefined, vaultPath: string, pageId: string | n
  * drafts that are hidden now. Plain notes and files keep theirs.
  */
 export function hideSecretSessionDrafts(note?: DraftNote): Set<string> {
+  hideCaptureDrafts(note);
   for (const [key, draft] of commentDrafts) {
     const { vaultPath, targetId } = splitScopedKey(key);
     if (!draft.touchedUnlockedSecret || !isOf(note, vaultPath, targetId)) continue;
@@ -693,6 +700,7 @@ export function hideSecretSessionDrafts(note?: DraftNote): Set<string> {
 
 /** The note was unlocked: what a lock hid is there again. */
 export function showSecretSessionDrafts(note: DraftNote): void {
+  showCaptureDrafts(note);
   const key = scopedKey(note.vaultPath, note.pageId);
   const draft = hiddenCommentDrafts.get(key);
   if (draft) {
@@ -724,6 +732,9 @@ export function showSecretSessionDrafts(note: DraftNote): void {
  * of the drawing drafts dropped. Plain notes and files keep theirs.
  */
 export function forgetSecretSessionDrafts(note?: DraftNote): Set<string> {
+  // (Without a note it is the app's lock or another notebook, too: `captureDraft.ts`.)
+  if (note) dropCaptureDrafts(note);
+  else hideCaptureDrafts();
   const applies = (vaultPath: string, pageId: string | null) => isOf(note, vaultPath, pageId);
   for (const drafts of [commentDrafts, hiddenCommentDrafts]) {
     for (const [key, draft] of drafts) {
@@ -747,6 +758,7 @@ export function forgetSecretSessionDrafts(note?: DraftNote): Set<string> {
 
 /** Drops everything kept for a notebook that was deleted, or made anew at its path. */
 export function forgetNotebookSessionDrafts(vaultPath: string): void {
+  forgetCaptureDrafts(vaultPath);
   for (const map of [
     commentDrafts,
     hiddenCommentDrafts,
@@ -765,6 +777,7 @@ export function forgetNotebookSessionDrafts(vaultPath: string): void {
 }
 
 export function clearAllSessionDrafts(): void {
+  forgetCaptureDrafts();
   commentDrafts.clear();
   hiddenCommentDrafts.clear();
   tableDrafts.clear();

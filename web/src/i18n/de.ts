@@ -4971,6 +4971,7 @@ export const de: TranslationDict = {
   androidShareUndoFailed: 'Teilen konnte nicht rückgängig gemacht werden',
   androidShareSaveFailed: 'Speichern fehlgeschlagen: {error}',
   androidShareTooLarge: '{name} ist zu groß und wurde übersprungen',
+  androidSharePageLocked: 'Die Seite „{page}“ ist verschlüsselt und gesperrt. Entsperre sie und versuche es dann erneut.',
   androidShareUnsupported: 'Brulion kann diese Art von Inhalt nicht speichern',
   androidShareInboxTitle: 'Aus Widgets und Automatisierungen hinzugefügt',
   androidShareInboxDone: 'Von außerhalb der App gespeichert: {count}',

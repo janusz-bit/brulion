@@ -15,6 +15,7 @@ import {
   settleWithin,
   unsavedTexts,
 } from '@/shell/draftFlush';
+import { dropCaptureDrafts } from '@/shell/captureDraft';
 import {
   allocateDrawingDraftId,
   clearAllSessionDrafts,
@@ -3557,10 +3558,12 @@ async function readAppLock(get: () => AppState, set: StoreSetter): Promise<void>
 function readNotebookAgain(get: () => AppState, after: string): void {
   get()
     .refreshCoreData()
-    .catch((err: unknown) => {
-      const reason = normalizeRpcError(err).message;
-      void diagLogEvent('app', 'warning', `the notebook was not read after ${after}: ${reason}`);
-    });
+    .catch((err: unknown) => notebookNotRead(after, err));
+}
+
+function notebookNotRead(after: string, err: unknown): void {
+  const reason = normalizeRpcError(err).message;
+  void diagLogEvent('app', 'warning', `the notebook was not read after ${after}: ${reason}`);
 }
 
 /**
@@ -6787,7 +6790,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       pageId: today.pageId,
       command: { type: 'appendBlock', text: trimmed },
     });
-    await get().refreshCoreData();
+    // The text is in the note: a caller that hears of a failure keeps it for another try.
+    await get()
+      .refreshCoreData()
+      .catch((err: unknown) => notebookNotRead('a text for today', err));
   },
 
   quickCapture: async (text) => {
@@ -10114,6 +10120,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     await flushActiveEditsBeforeLock();
     const asked = askLock();
     const res = await client.call('encryption.lockNote', pageId ? { pageId } : {});
+    if (!pageId) dropCaptureDrafts();
     await showNotesLocked(get, set, asked, res, 'drop', pageId);
   },
 

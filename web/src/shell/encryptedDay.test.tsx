@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import { loadLanguage } from '@/i18n';
 import {
@@ -10,6 +10,7 @@ import {
   type RpcParams,
   type RpcResult,
   type RpcTransport,
+  type ShellEvent,
 } from '@/rpc';
 import { TrayCalendarBody } from '@/shell/TrayCalendarPopup';
 import { useAppStore } from '@/store/appStore';
@@ -17,48 +18,79 @@ import { useAppStore } from '@/store/appStore';
 // A day whose journal page is encrypted (`journals/2026-12-24.mdenc`): the journal leads to that
 // page, and what is typed for the day stays where it was typed when the page is locked.
 
+interface SpeechMock {
+  start: () => void;
+  stop: () => void;
+  onresult?: (ev: {
+    results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }>;
+  }) => void;
+}
+
 const initialState = useAppStore.getState();
 const DRAFT_KEY = 'brulion.quickCapture.draft.v1';
+const OTHER = '/home/user/Inny notatnik';
 /** The shell's `note_locked`, in the language of the app. */
 const LOCKED =
   'The page “2026-12-24” is encrypted and locked. Unlock it, then try again.';
 
-/** The mock notebook, with today's page encrypted and locked. */
-function lockedToday() {
+/** The mock notebook; today's page in its first notebook is encrypted, and locked until `open`. */
+function encryptedToday() {
   const base = createMockTransport({ language: 'en', platform: 'linux' });
   const calls: Array<{ method: RpcMethodName; params: unknown }> = [];
-  let todayId = '';
+  const listeners = new Set<(event: ShellEvent) => void>();
+  const server = { open: false, calls, todayId: '', isOther: false };
+  let plainId = '';
   const transport: RpcTransport = {
     kind: base.kind,
     async call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
       calls.push({ method, params });
       const id = (params as { pageId?: string }).pageId;
-      if (
+      const isToday = id !== undefined && id === server.todayId;
+      if (method === 'encryption.status' && isToday) {
+        const status = { pageId: id, path: id, isEncryptedNote: true, isUnlocked: server.open };
+        return { ...status, hint: '', inlineSpans: [], keyringCount: 0 } as unknown as RpcResult<M>;
+      }
+      const writes =
         method === 'journal.capture' ||
         method === 'tasks.add' ||
-        (method === 'editor.command' && id === todayId)
-      ) {
-        throw new RpcCallError(LOCKED, 'note_locked');
+        (method === 'editor.command' && isToday);
+      if (writes && !server.open && !server.isOther) throw new RpcCallError(LOCKED, 'note_locked');
+      // (The page itself is the mock's plain one, under the name of the encrypted file.)
+      const asked = isToday ? { ...params, pageId: plainId } : params;
+      const answer = await base.call(method, asked);
+      if (method === 'vault.open') {
+        server.isOther = (params as RpcParams<'vault.open'>).path === OTHER;
       }
-      const answer = await base.call(method, params);
-      if (method === 'journal.list') {
+      if (method === 'journal.list' && !server.isOther) {
         const list = answer as RpcResult<'journal.list'>;
         const days = list.days.map((day) => {
           if (!day.isToday) return day;
-          todayId = `journals/${day.date}.mdenc`;
-          return { ...day, pageId: todayId, blocks: [], encrypted: true };
+          plainId = day.pageId;
+          server.todayId = `journals/${day.date}.mdenc`;
+          return { ...day, pageId: server.todayId, blocks: [], encrypted: true };
         });
         return { ...list, days } as RpcResult<M>;
       }
       return answer;
     },
-    subscribe: (listener) => base.subscribe(listener),
+    subscribe: (listener) => {
+      listeners.add(listener);
+      const stop = base.subscribe(listener);
+      return () => {
+        listeners.delete(listener);
+        stop();
+      };
+    },
   };
-  return { client: new BrulionClient(transport), calls };
+  const emit = (event: ShellEvent) =>
+    act(async () => {
+      for (const listener of [...listeners]) listener(event);
+    });
+  return Object.assign(server, { client: new BrulionClient(transport), emit });
 }
 
 async function openApp() {
-  const server = lockedToday();
+  const server = encryptedToday();
   render(<App client={server.client} />);
   await screen.findByTestId('app-shell');
   await waitFor(() =>
@@ -67,6 +99,19 @@ async function openApp() {
   return server;
 }
 
+async function openCapture(text = '') {
+  act(() => useAppStore.getState().openQuickCapture(text));
+  await screen.findByTestId('quick-capture');
+}
+
+async function closeCapture() {
+  act(() => useAppStore.getState().closeQuickCapture());
+  await waitFor(() => expect(screen.queryByTestId('quick-capture')).toBeNull());
+}
+
+const openNotebook = (path: string) =>
+  act(async () => void (await useAppStore.getState().openVault(path)));
+const stored = () => window.localStorage.getItem(DRAFT_KEY);
 const field = () => screen.getByTestId<HTMLTextAreaElement>('capture-textarea');
 
 beforeEach(async () => {
@@ -80,6 +125,8 @@ afterEach(() => {
   useAppStore.getState().dispose();
   useAppStore.setState(initialState, true);
   window.localStorage.clear();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe('today’s page is encrypted', () => {
@@ -102,32 +149,90 @@ describe('today’s page is encrypted', () => {
   it('a quick capture says that it is locked and keeps the text, off the disk', async () => {
     await openApp();
     for (const target of ['journal', 'task']) {
-      act(() => useAppStore.getState().openQuickCapture('Prezent dla Łucji'));
-      await screen.findByTestId('quick-capture');
+      await openCapture('Prezent dla Łucji');
       fireEvent.click(screen.getByTestId(`capture-target-${target}`));
       fireEvent.click(screen.getByTestId('capture-save-btn'));
       expect(await screen.findByTestId('capture-error')).toHaveTextContent(LOCKED);
       expect(field().value).toBe('Prezent dla Łucji');
       // The storage is a file on the disk, and the day is one the user encrypted.
-      expect(window.localStorage.getItem(DRAFT_KEY)).toBeNull();
+      expect(stored()).toBeNull();
 
       // Closed and opened again (to unlock the page), the text is still there.
-      act(() => useAppStore.getState().closeQuickCapture());
-      await waitFor(() => expect(screen.queryByTestId('quick-capture')).toBeNull());
-      act(() => useAppStore.getState().openQuickCapture());
-      await screen.findByTestId('quick-capture');
+      await closeCapture();
+      await openCapture();
       expect(field().value).toBe('Prezent dla Łucji');
-      act(() => useAppStore.getState().closeQuickCapture());
-      await waitFor(() => expect(screen.queryByTestId('quick-capture')).toBeNull());
+      // Chosen for a page now, it is still what was typed for that day.
+      fireEvent.click(screen.getByTestId('capture-target-page'));
+      expect(stored()).toBeNull();
+      fireEvent.change(field(), { target: { value: '' } });
+      await closeCapture();
     }
 
-    // A page of its own is a plain one: its draft outlives the app, as any other.
-    act(() => useAppStore.getState().openQuickCapture('Prezent dla Łucji'));
-    await screen.findByTestId('quick-capture');
+    // What was a page's from the start is stored, and outlives the app, as any other draft.
+    await openCapture();
     fireEvent.click(screen.getByTestId('capture-target-page'));
+    fireEvent.change(field(), { target: { value: 'Lista lektur' } });
+    await waitFor(() => expect(stored()).toBe('Lista lektur'));
+  }, 30_000);
+
+  it('a draft for it is never shown or stored in another notebook', async () => {
+    await openApp();
+    const home = useAppStore.getState().vaultPath;
+    await openCapture('Prezent dla Łucji');
+    await closeCapture();
+
+    await openNotebook(OTHER);
+    await openCapture();
+    expect(field().value).toBe('');
+    expect(stored()).toBeNull();
+    await closeCapture();
+
+    await openNotebook(home);
+    await openCapture();
+    expect(field().value).toBe('Prezent dla Łucji');
+    // Also with the capture open while another notebook takes the place of this one.
+    await openNotebook(OTHER);
+    await waitFor(() => expect(field().value).toBe(''));
+    expect(stored()).toBeNull();
+    fireEvent.change(field(), { target: { value: 'Jawna myśl' } });
+    await waitFor(() => expect(stored()).toBe('Jawna myśl'));
+  }, 30_000);
+
+  it('a draft typed while the page is open goes with its lock and comes back with it', async () => {
+    const server = await openApp();
+    server.open = true;
+    await openCapture('Prezent dla Łucji');
     await waitFor(() =>
-      expect(window.localStorage.getItem(DRAFT_KEY)).toBe('Prezent dla Łucji'),
+      expect(server.calls.some((call) => call.method === 'encryption.status')).toBe(true),
     );
+    await act(async () => {});
+
+    // The time was over: hidden, also from the open field.
+    server.open = false;
+    await server.emit({ type: 'encryption.locked', timeOver: true });
+    await waitFor(() => expect(field().value).toBe(''));
+    expect(stored()).toBeNull();
+    fireEvent.change(field(), { target: { value: 'i dla Zosi' } });
+    await closeCapture();
+    server.open = true;
+    await openCapture();
+    await waitFor(() => expect(field().value).toBe('Prezent dla Łucji\ni dla Zosi'));
+
+    // Another notebook hides it, too; a lock by hand drops it.
+    const home = useAppStore.getState().vaultPath;
+    await closeCapture();
+    await openNotebook(OTHER);
+    await openNotebook(home);
+    await openCapture();
+    await waitFor(() => expect(field().value).toBe('Prezent dla Łucji\ni dla Zosi'));
+    server.open = false;
+    await act(async () => useAppStore.getState().lockEncryptedNote());
+    await waitFor(() => expect(field().value).toBe(''));
+    server.open = true;
+    await closeCapture();
+    await openCapture();
+    await act(async () => {});
+    expect(field().value).toBe('');
   }, 30_000);
 
   it('the tray calendar names the lock and keeps the text', async () => {
@@ -140,22 +245,49 @@ describe('today’s page is encrypted', () => {
     expect(input.value).toBe('Kupić żłobek');
   }, 20_000);
 
-  it('a dictated text that could not go into the day is told and can be copied', async () => {
+  it('the tray calendar tells also of a day whose encrypted page came just now', async () => {
     await openApp();
+    render(<TrayCalendarBody host="modal" />);
+    const input = await screen.findByTestId<HTMLInputElement>('tray-capture-input');
+    const message = 'Cannot write: the page of this day is encrypted';
+    vi.spyOn(useAppStore.getState().client!, 'call').mockRejectedValueOnce(
+      new RpcCallError(message, 'note_encrypted'),
+    );
+    fireEvent.change(input, { target: { value: 'Kupić żłobek' } });
+    fireEvent.submit(input.closest('form')!);
+    expect(await screen.findByText(message)).toBeInTheDocument();
+  }, 20_000);
+
+  it('a dictated text waits in its bar until the day takes it', async () => {
+    const server = await openApp();
+    let recognition: SpeechMock | null = null;
+    vi.stubGlobal('SpeechRecognition', function Recognition() {
+      recognition = { start: () => {}, stop: () => {} };
+      return recognition;
+    });
     await act(() => useAppStore.getState().navigate({ destination: 'journal' }));
     await screen.findByTestId('journal-day-today');
+    act(() => useAppStore.getState().startDictation('editor'));
+    await waitFor(() => expect(recognition).not.toBeNull());
     act(() => {
-      window.dispatchEvent(
-        new CustomEvent('brulion:dictation-insert', {
-          detail: { text: 'Zażółć gęślą jaźń', target: 'editor' },
-          cancelable: true,
-        }),
-      );
+      recognition?.onresult?.({
+        results: [{ isFinal: true, 0: { transcript: 'Zażółć gęślą jaźń' } }],
+      });
     });
-    await waitFor(() => {
-      const toast = useAppStore.getState().toasts.find((t) => t.message.includes('Zażółć'));
-      expect(toast?.message).toContain(LOCKED);
-      expect(toast?.actionLabel).toBe('Copy');
-    });
+    const insert = screen.getByTestId('dictation-insert');
+    const messages = () => useAppStore.getState().toasts.map((toast) => toast.message);
+    fireEvent.click(insert);
+    await waitFor(() =>
+      expect(messages()).toEqual([
+        'This page is locked. Unlock it, then insert the dictated text.',
+      ]),
+    );
+    expect(screen.getByTestId('dictation-bar')).toHaveTextContent('Zażółć gęślą jaźń');
+    await waitFor(() => expect(insert).toBeEnabled());
+
+    server.open = true;
+    fireEvent.click(insert);
+    await waitFor(() => expect(messages()).toContain('Dictation inserted'));
+    expect(screen.getByTestId('dictation-bar')).not.toHaveTextContent('Zażółć');
   }, 20_000);
 });

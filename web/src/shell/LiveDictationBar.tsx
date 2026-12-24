@@ -43,6 +43,19 @@ function encodeFloat32PcmBase64(samples: Float32Array): string {
   return btoa(binary);
 }
 
+/** What `brulion:dictation-insert` carries to whoever can take the dictated text. */
+export interface DictationInsertDetail {
+  text: string;
+  target: 'editor' | 'chat';
+  /** Set by the one that takes it. */
+  handled?: boolean;
+  /**
+   * Set beside `handled` when the text is only on its way into the note: the bar keeps it until
+   * then, and for another try when it could not be saved (the taker says why).
+   */
+  saved?: Promise<unknown>;
+}
+
 export function LiveDictationBar() {
   const { t } = useI18n();
   // The Android app asks for no microphone permission on purpose (docs/PRIVACY.md), so its WebView
@@ -68,6 +81,7 @@ export function LiveDictationBar() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [usingWebSpeech, setUsingWebSpeech] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [inserting, setInserting] = useState(false);
 
   const sessionIdRef = useRef<string | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
@@ -264,12 +278,8 @@ export function LiveDictationBar() {
 
   const handleInsert = useCallback(() => {
     const toInsert = fullText;
-    if (!toInsert) return;
-    const detail: { text: string; target: 'editor' | 'chat'; handled?: boolean } = {
-      text: toInsert,
-      target,
-      handled: false,
-    };
+    if (!toInsert || inserting) return;
+    const detail: DictationInsertDetail = { text: toInsert, target, handled: false };
     const event = new CustomEvent('brulion:dictation-insert', {
       detail,
       cancelable: true,
@@ -281,14 +291,33 @@ export function LiveDictationBar() {
       event.defaultPrevented ||
       (target === 'chat' && (activeDestination === 'agents' || chatSidePaneOpen));
     if (!handled) return;
-    setCommitted('');
-    setInterim('');
-    pushToast({
-      id: `dictation-inserted-${Date.now()}`,
-      message: t('dictationInserted'),
-      tone: 'success',
-    });
-  }, [fullText, target, pushToast, t]);
+    const inserted = () => {
+      pushToast({
+        id: `dictation-inserted-${Date.now()}`,
+        message: t('dictationInserted'),
+        tone: 'success',
+      });
+    };
+    if (!detail.saved) {
+      setCommitted('');
+      setInterim('');
+      inserted();
+      return;
+    }
+    // The text stays here until it is in the note: whoever could not save it has said why.
+    setInserting(true);
+    detail.saved
+      .then(
+        () => {
+          // (More may have been dictated meanwhile.)
+          setCommitted((now) => (now.startsWith(committed) ? now.slice(committed.length) : now));
+          setInterim((now) => (now === interim ? '' : now));
+          inserted();
+        },
+        () => {},
+      )
+      .finally(() => setInserting(false));
+  }, [fullText, committed, interim, inserting, target, pushToast, t]);
 
   const handleStopClick = useCallback(() => {
     if (fullText.length > 0 && !confirmDiscard) {
@@ -403,7 +432,7 @@ export function LiveDictationBar() {
             type="button"
             variant="primary"
             size="sm"
-            disabled={fullText.length === 0}
+            disabled={fullText.length === 0 || inserting}
             data-testid="dictation-insert"
             onClick={handleInsert}
           >

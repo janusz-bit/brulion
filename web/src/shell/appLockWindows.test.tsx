@@ -6,6 +6,7 @@ import {
   createMockTransport,
   type RpcMethodName,
   type RpcParams,
+  type RpcResult,
   type RpcTransport,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
@@ -440,6 +441,77 @@ describe('quick capture', () => {
     expect((await field()).value).toBe(
       'Wcześniejsza myśl\nhttps://przykład.pl Oddać książkę Łucji',
     );
+  });
+
+  /** Today's page is encrypted, as the shell says it also behind the lock. */
+  const encryptToday = (isPageOpen: () => boolean) => {
+    const plain = shell;
+    shell = {
+      ...plain,
+      call: async <M extends RpcMethodName>(method: M, params: RpcParams<M>) => {
+        const isAsked = (params as { pageId?: string }).pageId === 'journals/dzis.mdenc';
+        if (method === 'encryption.status' && isAsked) {
+          return { isEncryptedNote: true, isUnlocked: isPageOpen() } as unknown as RpcResult<M>;
+        }
+        const answer = await plain.call(method, params);
+        if (method === 'app.bootstrap') return { ...answer, todayEncrypted: true };
+        if (method !== 'journal.list') return answer;
+        const list = answer as RpcResult<'journal.list'>;
+        const days = list.days.map((day) =>
+          day.isToday
+            ? { ...day, pageId: 'journals/dzis.mdenc', blocks: [], encrypted: true }
+            : day,
+        );
+        return { ...list, days } as RpcResult<M>;
+      },
+    };
+  };
+  const stored = () => window.localStorage.getItem(DRAFT_KEY);
+
+  it.each([
+    { today: 'plain', kept: 'Prezent dla Łucji' },
+    { today: 'encrypted', kept: null },
+  ])('stores what is typed behind the lock only once today is known ($today)', async ({ today, kept }) => {
+    if (today === 'encrypted') encryptToday(() => false);
+    await shell.call('lock.lock', {});
+    let answer = () => {};
+    before['app.bootstrap'] = () => new Promise<void>((resolve) => (answer = resolve));
+    open('quick-capture');
+    fireEvent.change(await screen.findByTestId('capture-early-textarea'), {
+      target: { value: 'Prezent dla Łucji' },
+    });
+    expect(stored()).toBeNull();
+    await act(async () => answer());
+    await waitFor(() => expect(lockScreen()).not.toBeNull());
+    await waitFor(() => expect(asked('app.bootstrap').length).toBeGreaterThan(1));
+    await act(async () => {});
+    expect(stored()).toBe(kept);
+
+    await unlockElsewhere();
+    expect((await field()).value).toBe('Prezent dla Łucji');
+    expect(stored()).toBe(kept);
+  });
+
+  it('hides a draft for an open encrypted today at the lock of the app, until its page is open', async () => {
+    let isPageOpen = true;
+    encryptToday(() => isPageOpen);
+    open('quick-capture');
+    fireEvent.change(await field(), { target: { value: 'Prezent dla Łucji' } });
+    await waitFor(() => expect(asked('encryption.status').length).toBeGreaterThan(0));
+    await act(async () => {});
+
+    isPageOpen = false;
+    await lockElsewhere();
+    await waitFor(() => expect(lockScreen()).not.toBeNull());
+    expect(document.body.innerHTML).not.toContain('Prezent');
+    expect(screen.queryByDisplayValue('Prezent dla Łucji')).toBeNull();
+    await unlockElsewhere();
+    expect((await field()).value).toBe('');
+    expect(stored()).toBeNull();
+
+    isPageOpen = true;
+    fireEvent.focus(window);
+    await waitFor(async () => expect((await field()).value).toBe('Prezent dla Łucji'));
   });
 
   it.each([

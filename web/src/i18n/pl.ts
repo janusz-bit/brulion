@@ -4990,6 +4990,7 @@ export const pl = {
   androidShareUndoFailed: 'Nie udało się cofnąć udostępnienia',
   androidShareSaveFailed: 'Nie udało się zapisać: {error}',
   androidShareTooLarge: 'Plik {name} jest za duży i został pominięty',
+  androidSharePageLocked: 'Strona „{page}” jest zaszyfrowana i zablokowana. Odblokuj ją, a potem spróbuj ponownie.',
   androidShareUnsupported: 'Brulion nie potrafi zapisać tego rodzaju treści',
   androidShareInboxTitle: 'Dodane z widżetów i automatyzacji',
   androidShareInboxDone: 'Zapisano spoza aplikacji: {count}',

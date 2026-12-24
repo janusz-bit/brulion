@@ -4,8 +4,17 @@ import { Button, Kbd, Modal, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import { isTauriRuntime, normalizeRpcError, RpcCallError, type BrulionClient } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
+import {
+  getCaptureDraft,
+  hiddenCaptureDraftPage,
+  putCaptureDraft,
+  showCaptureDrafts,
+  watchCaptureDrafts,
+} from './captureDraft';
+import { useEncryptedTextOnScreen } from './encryptedTextOnScreen';
 import { LockScreenOverlay } from './LockScreenOverlay';
 import { useAppLockActivity } from './useAppLockActivity';
+import { useEncryptedNotesLock } from './useEncryptedNotesLock';
 import {
   formatVoiceDuration,
   VoiceNoteStrip,
@@ -33,14 +42,7 @@ function readStoredTarget(): CaptureTarget {
   return 'journal';
 }
 
-/**
- * A draft for a day whose page is encrypted. It is never put into the browser's storage, which is a
- * plain file on the disk, so it lasts as long as the window's page does.
- */
-let secretDraft = '';
-
 function readStoredDraft(): string {
-  if (secretDraft) return secretDraft;
   try {
     return localStorage.getItem(CAPTURE_DRAFT_KEY) ?? '';
   } catch {
@@ -48,10 +50,14 @@ function readStoredDraft(): string {
   }
 }
 
-function saveStoredDraft(text: string, isSecret = false): void {
-  secretDraft = isSecret ? text : '';
+/** The draft for the notebook: the one in memory (`captureDraft.ts`), else the stored one. */
+function readDraft(vaultPath: string): string {
+  return getCaptureDraft(vaultPath)?.text ?? readStoredDraft();
+}
+
+function saveStoredDraft(text: string): void {
   try {
-    if (text.trim() && !isSecret) {
+    if (text.trim()) {
       localStorage.setItem(CAPTURE_DRAFT_KEY, text);
     } else {
       localStorage.removeItem(CAPTURE_DRAFT_KEY);
@@ -91,6 +97,92 @@ async function closeOrHideWindow(): Promise<void> {
   }
 }
 
+/**
+ * Keeps what is typed until it is saved: in the browser's storage, or, for a today whose page is
+ * encrypted or not known yet, in memory (`captureDraft.ts`). A text that was once for an encrypted
+ * page stays in memory, whatever it is for by now.
+ */
+function useCaptureDraft({
+  vaultPath,
+  target,
+  text,
+  setText,
+}: {
+  vaultPath: string;
+  target: CaptureTarget;
+  text: string;
+  setText: (text: string) => void;
+}): void {
+  const client = useAppStore((s) => s.client);
+  const todayPage = useAppStore((s) => s.journalDays.find((day) => day.isToday)?.pageId ?? null);
+  const isEncrypted = useAppStore((s) => s.journalDays.some((d) => d.isToday && d.encrypted));
+  const encryptedPage = isEncrypted ? todayPage : null;
+  // Any answer about the keys is a reason to ask about this page's.
+  const keys = useAppStore(({ lockStatus: l }) => `${l.locked} ${l.keyringCount} ${l.encryptedNotesOpen}`);
+  const [isPageOpen, setPageOpen] = useState(false);
+  const textRef = useRef(text);
+  textRef.current = text;
+  /** What the last save here was for: the notebook, and the encrypted page if it had one. */
+  const keptRef = useRef<{ vaultPath: string; pageId: string | null }>({ vaultPath, pageId: null });
+
+  useEffect(() => {
+    const kept = keptRef.current;
+    if (kept.vaultPath !== vaultPath) {
+      keptRef.current = { vaultPath, pageId: null };
+      if (kept.pageId) {
+        // It belongs to the notebook that was open: that one's draft has it.
+        setText(readDraft(vaultPath));
+        return;
+      }
+      putCaptureDraft(kept.vaultPath, null);
+    }
+    const pageId = (target === 'page' ? null : encryptedPage) ?? keptRef.current.pageId;
+    const isUnknown = target !== 'page' && !todayPage;
+    const isInMemory = text.trim() !== '' && (pageId !== null || isUnknown);
+    keptRef.current = { vaultPath, pageId: isInMemory ? pageId : null };
+    const before = getCaptureDraft(vaultPath);
+    putCaptureDraft(
+      vaultPath,
+      isInMemory ? { text, pageId, secret: isPageOpen || Boolean(before?.secret) } : null,
+    );
+    saveStoredDraft(isInMemory ? '' : text);
+  }, [vaultPath, target, text, setText, todayPage, encryptedPage, isPageOpen]);
+
+  useEffect(
+    () =>
+      watchCaptureDrafts(() => {
+        // A lock took the text away, or the unlock brought it back.
+        const now = getCaptureDraft(vaultPath)?.text ?? '';
+        if (now !== textRef.current && (now || keptRef.current.pageId)) setText(now);
+      }),
+    [vaultPath, setText],
+  );
+
+  useEffect(() => {
+    const page = encryptedPage ?? hiddenCaptureDraftPage(vaultPath);
+    setPageOpen(false);
+    if (!client || !page) return;
+    let isCurrent = true;
+    const ask = async () => {
+      const status = await client.call('encryption.status', { pageId: page }).catch(() => null);
+      if (!isCurrent || !status) return;
+      setPageOpen(status.isUnlocked);
+      if (status.isUnlocked) showCaptureDrafts({ vaultPath, pageId: page });
+    };
+    void ask();
+    // (The window of its own is hidden, not closed, and another one unlocks the page.)
+    const onFocus = () => void ask();
+    window.addEventListener('focus', onFocus);
+    return () => {
+      isCurrent = false;
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [client, vaultPath, encryptedPage, keys]);
+
+  // Typing it is a use of the page: its time is not over under the hands.
+  useEncryptedTextOnScreen(isPageOpen && encryptedPage && text.trim() ? [encryptedPage] : []);
+}
+
 export interface QuickCaptureBodyProps {
   host: 'window' | 'modal';
   initialText?: string;
@@ -120,12 +212,13 @@ export function QuickCaptureBody({
 
   const [target, setTarget] = useState<CaptureTarget>(readStoredTarget);
   const [title, setTitle] = useState('');
+  const vaultPath = useAppStore((s) => s.vaultPath);
   const [text, setText] = useState(() => {
     if (initialText.trim()) return initialText;
-    return readStoredDraft();
+    return readDraft(vaultPath);
   });
   const [draftRestored, setDraftRestored] = useState(() =>
-    initialText.trim() ? draftInInitialText : readStoredDraft().trim().length > 0,
+    initialText.trim() ? draftInInitialText : readDraft(vaultPath).trim().length > 0,
   );
   const [voiceNote, setVoiceNote] = useState<RecordedVoiceNote | null>(null);
   const [isRecording, setIsRecording] = useState(false);
@@ -151,12 +244,7 @@ export function QuickCaptureBody({
     }
   }, [target]);
 
-  // Today's page is encrypted, and that is where the text goes (a task, too).
-  const isSecret = useAppStore((s) => s.journalDays.some((day) => day.isToday && day.encrypted));
-  const isDraftSecret = isSecret && target !== 'page';
-  useEffect(() => {
-    saveStoredDraft(text, isDraftSecret);
-  }, [text, isDraftSecret]);
+  useCaptureDraft({ vaultPath, target, text, setText });
 
   useEffect(() => {
     // (The lock holds the focus; it is given back here once the app is open.)
@@ -719,12 +807,37 @@ export function QuickCaptureWindow({
   const hasStartedRef = useRef(false);
   if (ready) hasStartedRef.current = true;
   useAppLockActivity(true);
+  useEncryptedNotesLock();
 
   const given = handedText.trim() ? handedText : initialText;
   const startTextWith = (typed: string) => {
     const text = [given, typed].filter((part) => part.trim()).join(' ');
     return text && earlierDraft ? `${earlierDraft}\n${text}` : text;
   };
+
+  // The text typed before the window knows what today's page is stays in memory; it is stored for
+  // another run once the shell says, also a locked one, that the page is no encrypted one.
+  const client = useAppStore((s) => s.client);
+  const [isTodayPlain, setTodayPlain] = useState(false);
+  const isEarly = !ready && !hasStartedRef.current;
+  const waitsForUnlock = isEarly && isLocked;
+  useEffect(() => {
+    if (!client || !waitsForUnlock) return;
+    let isCurrent = true;
+    void client.call('app.bootstrap', {}).then(
+      (boot) => {
+        if (isCurrent) setTodayPlain(boot.vaultPath !== '' && !boot.todayEncrypted);
+      },
+      () => {},
+    );
+    return () => {
+      isCurrent = false;
+    };
+  }, [client, waitsForUnlock]);
+  const earlyDraft = earlyText.trim() ? startTextWith(earlyText) : '';
+  useEffect(() => {
+    if (isEarly && isTodayPlain && earlyDraft) saveStoredDraft(earlyDraft);
+  }, [isEarly, isTodayPlain, earlyDraft]);
 
   return (
     <div
@@ -752,11 +865,7 @@ export function QuickCaptureWindow({
             // oxlint-disable-next-line jsx-a11y/no-autofocus -- the first control of a dialog the user has just opened: focus moves into it (WAI-ARIA APG dialog)
             autoFocus
             value={earlyText}
-            onChange={(e) => {
-              const typed = e.target.value;
-              setEarlyText(typed);
-              saveStoredDraft(typed.trim() ? startTextWith(typed) : earlierDraft);
-            }}
+            onChange={(e) => setEarlyText(e.target.value)}
           />
         </div>
       )}

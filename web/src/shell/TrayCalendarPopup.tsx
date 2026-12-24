@@ -363,7 +363,8 @@ export function TrayCalendarBody({ host, onClose }: TrayCalendarBodyProps) {
       captureInputRef.current?.focus();
     } catch (err) {
       const { code, message } = normalizeRpcError(err);
-      setCaptureError(code === 'note_locked' ? message : t('trayCaptureError'));
+      const isEncrypted = code === 'note_locked' || code === 'note_encrypted';
+      setCaptureError(isEncrypted ? message : t('trayCaptureError'));
     }
   };
 
